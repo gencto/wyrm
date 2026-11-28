@@ -33,12 +33,11 @@
   var BROKER_MIB = 26.6;
   var LINK_IMAGE_MIB = 6.7;
   // The container images (deploy/docker/README.md): `<namespace>/wyrmd`,
-  // `<namespace>/wyrm-link-<id>`, `<namespace>/wyrm-tools`. Until the first
-  // `docker-v<version>` release is on Docker Hub, the compose file builds them
-  // in a clone as `wyrm/…:local`. Set IMAGES_PUBLISHED to true once
-  // `genctouk/wyrmd:<version>` exists: the file then pulls `genctouk/…:<version>`.
+  // `<namespace>/wyrm-link-<id>`, `<namespace>/wyrm-tools`, published on Docker
+  // Hub since `docker-v0.1.0`: the compose file pulls `genctouk/…:<version>`.
+  // With IMAGES_PUBLISHED false it builds them in a clone as `wyrm/…:local`.
   var HUB = 'genctouk';
-  var IMAGES_PUBLISHED = false;
+  var IMAGES_PUBLISHED = true;
   var CATEGORIES = ['Equipment', 'File stores', 'History sync', 'Apps', 'Messaging', 'Test'];
 
   // Whether this site's /start/ carries base images (see the end of this file).

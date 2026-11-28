@@ -26,8 +26,7 @@ postgres, prometheus, s3, s7, scheduler, snmp, uplink, webdav. The simulators: m
 | Tags | `<version>` (for example `0.1.0`), `<major>.<minor>` (`0.1`) and `latest`; a pre-release version (`0.2.0-rc.1`) gets its own tag only |
 | Attestations | SLSA provenance (`mode=max`) and an SPDX SBOM per platform: `docker buildx imagetools inspect genctouk/wyrmd:<version> --format '{{json .Provenance}}'` |
 
-No release is published yet: until the first `docker-v<version>` tag, build the images here
-(below). Then:
+Release `0.1.0` is published (tag `docker-v0.1.0`). Pull it, or build the images here (below):
 
 ```sh
 docker pull genctouk/wyrmd:0.1.0
