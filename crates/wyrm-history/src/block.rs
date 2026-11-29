@@ -250,7 +250,7 @@ pub fn encode(rows: &[Row]) -> Result<(Vec<u8>, Head), BlockError> {
     let mut acc = Acc::default();
     for (r, v) in rows.iter().zip(&vals) {
         if r.q != Quality::Bad {
-            acc.add(v);
+            acc.add(v, r.t);
         }
     }
     let head = Head {
@@ -524,11 +524,11 @@ fn get_cbor(r: &mut Reader<'_>, out: &mut [Row]) -> Result<(), BlockError> {
     clippy::cast_possible_truncation,
     reason = "test code: a failed step fails the test"
 )]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::collections::BTreeMap;
 
-    const BASE: u64 = 20_400 * 86_400 * 1_000_000;
+    pub(crate) const BASE: u64 = 20_400 * 86_400 * 1_000_000;
 
     struct Rng(u64);
     impl Rng {
@@ -550,7 +550,7 @@ mod tests {
         }
     }
 
-    fn rows_of(vals: Vec<Value>) -> Vec<Row> {
+    pub(crate) fn rows_of(vals: Vec<Value>) -> Vec<Row> {
         let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
         vals.into_iter()
             .enumerate()
@@ -568,7 +568,7 @@ mod tests {
         ((23.0 + 5.0 * phase.sin() + noise * 0.4) * 100.0).round() / 100.0
     }
 
-    fn sets() -> Vec<(&'static str, Vec<Value>)> {
+    pub(crate) fn sets() -> Vec<(&'static str, Vec<Value>)> {
         let mut rng = Rng(7);
         let mut floats: Vec<Value> = (0..60).map(|i| Value::Float(sensor(i, &mut rng))).collect();
         floats[3] = Value::Float(-0.0);
@@ -687,7 +687,7 @@ mod tests {
             decode(&bytes, &mut out).unwrap();
             let mut acc = Acc::default();
             for r in out.iter().filter(|r| r.q != Quality::Bad) {
-                acc.add(&r.v);
+                acc.add(&r.v, r.t);
             }
             assert_eq!(acc_bytes(&head.acc), acc_bytes(&acc), "set {name}");
             assert_eq!(head.t_first, rows[0].t, "set {name}");
@@ -706,7 +706,7 @@ mod tests {
     fn some_null_survives_the_head() {
         let acc = {
             let mut a = Acc::default();
-            a.add(&Value::Null);
+            a.add(&Value::Null, BASE);
             a
         };
         let back: Acc = minicbor::decode(&acc_bytes(&acc)).unwrap();
