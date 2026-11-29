@@ -63,7 +63,9 @@ impl std::fmt::Debug for ConfigFiles {
 }
 
 impl ConfigFiles {
-    fn get(&self, file: File) -> Option<&str> {
+    /// The text of `file`, or `None` when the configuration has no such file. `setup` without
+    /// the newline the archive adds.
+    pub fn get(&self, file: File) -> Option<&str> {
         match file {
             File::Wyrmd => Some(&self.wyrmd_json5),
             File::Network => self.network.as_deref(),

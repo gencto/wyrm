@@ -6,7 +6,7 @@ use crate::ImageError;
 
 wyrm_core::name_enum! {
     /// The files of a config archive, in the order they are written.
-    pub(crate) enum File as "config file" without codec {
+    pub enum File as "config file" without codec {
         Wyrmd => "wyrmd.json5",
         Network => "network",
         Seed => "seed.json",

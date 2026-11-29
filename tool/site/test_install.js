@@ -94,6 +94,7 @@ function load(published, builder) {
   source = source.replace(flag, `  var IMAGES_PUBLISHED = ${published};`);
   new Function('window', 'document', source)(window, document);
   if (!api) throw new Error('install.js did not call the test hook');
+  api.document = document;
   return api;
 }
 
@@ -271,7 +272,7 @@ async function builderCheck() {
     { id: 'modbus', form: 'builtin', driver: 'modbus' }, { id: 'opcua', form: 'builtin', driver: 'opcua' },
     { id: 'scheduler', form: 'service' }, { id: 'alarm', form: 'service' }, { id: 'dql', form: 'service' }, { id: 'uplink', form: 'service' },
   ] };
-  const seen = { mounts: 0, given: null, updates: [], prepared: 0 };
+  const seen = { mounts: 0, given: null, updates: [], prepared: 0, files: 0, refuse: false };
   const fake = {
     async readIndex() { return { state: 'ok', text: '{"index":1}', boards: entries }; },
     async prepare(text) {
@@ -282,7 +283,14 @@ async function builderCheck() {
     mount(doc, wasm, e, c, release, given) {
       seen.mounts += 1;
       seen.given = given;
-      return { update(next) { seen.updates.push(JSON.parse(JSON.stringify(next))); } };
+      return {
+        update(next) { seen.updates.push(JSON.parse(JSON.stringify(next))); },
+        files() {
+          seen.files += 1;
+          return seen.refuse ? { error: 'the prefix is no number' }
+            : { files: [{ name: 'wyrmd.json5', text: '// the image config' }, { name: 'timezone', text: 'Europe/Kyiv' }] };
+        },
+      };
     },
   };
   const settle = async () => { for (let i = 0; i < 20; i += 1) await new Promise((r) => setImmediate(r)); };
@@ -316,6 +324,23 @@ async function builderCheck() {
   if (/postgres/.test(m.config)) errors.push('builder: a link the image lacks is in its wyrmd.json5');
   if (m.config.includes('mode: "process"')) errors.push('builder: an image config runs a link as a process');
   if (typeof g.ready !== 'function' || g.ready() !== null) errors.push('builder: Build waits with a good site name');
+  // the files shown are the image's own (the builder's `files`), not this page's wyrmd.json5
+  const shown = b.document.getElementById('cfg-image-files').textContent;
+  if (!shown.includes('// the image config') || !shown.includes('Europe/Kyiv')) {
+    errors.push(`builder: the image's files are not shown: ${shown.slice(0, 200)}`);
+  }
+  if (b.document.getElementById('cfg-files').textContent.includes('made on the WYRM install page')) {
+    errors.push("builder: the image path still shows the page's own wyrmd.json5");
+  }
+  if (typeof g.changed !== 'function') errors.push('builder: the page does not hear of a changed choice');
+  seen.refuse = true;
+  const asked = seen.files;
+  g.changed();
+  if (seen.files !== asked + 1) errors.push('builder: a changed choice does not read the files again');
+  if (!b.document.getElementById('cfg-image-files').textContent.includes('the prefix is no number')) {
+    errors.push('builder: a refusal of the files is not shown');
+  }
+  seen.refuse = false;
   b.state.site = 'Bad Name';
   if (!g.ready()) errors.push('builder: Build does not wait for a site name the page refuses');
   // another path and back: the same board, no update in between

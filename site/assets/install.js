@@ -670,15 +670,7 @@
       ]) : null
     ]);
 
-    var box = function (label, text, tall) {
-      return el('div', { style: 'display: flex; flex-direction: column; gap: 8px' }, [
-        el('span', { style: MONO + 'font-size: 13px; color: #8E979C' }, label),
-        el('pre', {
-          tabindex: '0', role: 'region', 'aria-label': label,
-          style: PRE + (tall ? 'max-height: 520px; overflow: auto; line-height: 1.6' : 'overflow-x: auto; line-height: 1.7')
-        }, text)
-      ]);
-    };
+    var box = fileBox;
     // the image's steps while no image is published; once one is, the builder above takes their place
     fill('cfg-files', [
       m.image && !builderShown(m) ? el('div', { style: 'padding: 20px; border-radius: 12px; background: #161A1D; border: 1px solid #252B30; display: flex; flex-direction: column; gap: 16px' }, [
@@ -695,11 +687,48 @@
       ]) : null,
       box('commands', m.commands, false),
       m.docker ? box('compose.yaml', m.compose, true) : null,
-      // the builder writes the image's own wyrmd.json5; this one is for `wyr image build`
-      box(m.image && builderShown(m) ? 'wyrmd.json5 for wyr image build on your own machine' : 'wyrmd.json5', m.config, true)
+      // with the builder, the image's own files (the WebAssembly writes them); else this page's
+      imageFiles(m) ? el('div', { id: 'cfg-image-files', style: 'display: flex; flex-direction: column; gap: 16px' })
+        : box('wyrmd.json5', m.config, true)
     ]);
 
     syncBuilder(m);
+    showImageFiles();
+  }
+
+  // One file as the page shows it: its name and its text in a box.
+  function fileBox(label, text, tall) {
+    return el('div', { style: 'display: flex; flex-direction: column; gap: 8px' }, [
+      el('span', { style: MONO + 'font-size: 13px; color: #8E979C' }, label),
+      el('pre', {
+        tabindex: '0', role: 'region', 'aria-label': label,
+        style: PRE + (tall ? 'max-height: 520px; overflow: auto; line-height: 1.6' : 'overflow-x: auto; line-height: 1.7')
+      }, text)
+    ]);
+  }
+
+  // Whether the files shown are the image's own: on the image path, with the builder ready.
+  function imageFiles(m) {
+    return m.image && builderShown(m) && IMG.builder === 'ready';
+  }
+
+  // The files the image's config region will carry for the choices of this page and of
+  // the builder (crates/wyrm-image-web `files_for`): the same bytes Build writes, but
+  // `setup`, which holds the hash of the code Build makes.
+  function showImageFiles() {
+    if (!IMG.handle || !document.getElementById('cfg-image-files')) return;
+    var got = IMG.handle.files();
+    fill('cfg-image-files', [
+      el('span', { style: 'font-size: 14px; line-height: 1.6; color: #A3ABAF' }, [
+        'The files of the image\'s configuration, as Build writes them. Build adds ', code('setup'),
+        ', the SHA-256 of the setup code it makes.'
+      ]),
+      got.error
+        ? el('span', { role: 'status', style: 'font-size: 14px; line-height: 1.6; color: #F3A766' }, 'The files are not made yet: ' + got.error)
+        : null
+    ].concat((got.files || []).map(function (f) {
+      return fileBox(f.name, f.text, f.name === 'wyrmd.json5');
+    })));
   }
 
   // ---------------------------------------------------------- image builder
@@ -740,7 +769,8 @@
         board: m.tgt.id,
         site: state.site,
         links: m.sel.map(function (l) { return l.id; }),
-        ready: builderReady
+        ready: builderReady,
+        changed: showImageFiles
       });
       IMG.builder = 'ready';
       render();

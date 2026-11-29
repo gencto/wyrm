@@ -21,6 +21,9 @@
 // tool/site/test_image_builder.mjs under Node. The page mounts the builder
 // once (`mount`) and tells it of a changed board, site or set of links
 // (`update`); a change voids a shown setup code and a download in flight.
+// `files()` gives the files the region will carry (the WebAssembly's
+// `files_for`, all but `setup`), and `given.changed` hears of every change of
+// a choice, so the page shows the image's own files.
 (function (global) {
   'use strict';
 
@@ -459,6 +462,7 @@
       return entries.some(function (e) { return e.board === board; });
     };
     var ready = typeof given.ready === 'function' ? given.ready : function () { return null; };
+    var told = typeof given.changed === 'function' ? given.changed : function () {};
     var st = {
       board: offers(given.board) ? given.board : entries[0].board,
       site: typeof given.site === 'string' ? given.site : 'plant',
@@ -533,6 +537,8 @@
     // A change of any choice voids a build: its code and region go, and the
     // person builds again (with a new code).
     function changed() {
+      // after this call returns: the page reads `files()` of the new choices
+      Promise.resolve().then(told);
       if (st.built) {
         // a download or an assembly of the old choices stops here
         if (st.built.abort) st.built.abort.abort();
@@ -861,8 +867,19 @@
       }
     }
 
+    // The files the region will carry for the choices as they are, without `setup` (the
+    // hash of a code made at Build): `{files: [{name, text}]}`, or `{error}` with the
+    // sentence of the refusal while a choice is not yet one the image takes.
+    function files() {
+      try {
+        return { files: wasm.files_for(JSON.stringify(choices()), JSON.stringify(entry()), catalogJson) };
+      } catch (err) {
+        return { error: message(err) };
+      }
+    }
+
     pruneCache(entries);
-    return { state: st, choices: choices, update: update };
+    return { state: st, choices: choices, update: update, files: files };
   }
 
   // ------------------------------------------------------- loading the parts

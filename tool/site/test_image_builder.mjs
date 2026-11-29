@@ -492,6 +492,7 @@ function spyWasm() {
   const calls = { new_setup: 0, region_for: 0, check_choices: 0, freed: 0 };
   const spy = {
     check_index: wasm.check_index,
+    files_for: wasm.files_for,
     check_choices(...a) { calls.check_choices += 1; return wasm.check_choices(...a); },
     region_for(...a) { calls.region_for += 1; return wasm.region_for(...a); },
     new_setup(r) {
@@ -610,6 +611,38 @@ test('the_page_choices_come_in_by_update', async () => {
     // the page's next choice clears that refusal
     held.page.update({ site: 'plant3' });
     assert.ok(!shown(err) || err.textContent === '', 'a changed choice clears the refusal');
+  });
+});
+
+// The files the page shows are the region's own: those Build writes, but `setup`; a changed
+// choice is told to the page, and a refused choice gives its sentence instead of files.
+test('the_files_shown_are_those_build_writes', async () => {
+  await withGlobals({ localStorage: NO_STORAGE, sessionStorage: NO_STORAGE }, async () => {
+    let told = 0;
+    const { byId, page } = mountPage({ changed: () => { told += 1; } });
+    const got = page.files();
+    assert.ok(Array.isArray(got.files), JSON.stringify(got));
+    const names = got.files.map((f) => f.name);
+    assert.equal(names[0], 'wyrmd.json5');
+    assert.ok(!names.includes('setup'), 'setup is made at Build');
+    assert.ok(names.includes('timezone'));
+
+    // the same bytes as the region of a build with these choices
+    const setup = wasm.new_setup(new Uint8Array(16).fill(7));
+    const region = wasm.region_for(JSON.stringify(page.choices()), JSON.stringify(ENTRY), JSON.stringify(CATALOG), setup.hash_hex);
+    setup.free();
+    const text = new TextDecoder().decode(region);
+    for (const f of got.files) assert.ok(text.includes(f.text), `${f.name} is in the region as shown`);
+
+    typeInto(byId, 'st-ntp', 'ntp.example.org');
+    await new Promise((r) => setImmediate(r));
+    assert.ok(told >= 1, 'the page hears of a changed choice');
+    const ntp = page.files().files.find((f) => f.name === 'ntp');
+    assert.ok(ntp && ntp.text.includes('ntp.example.org'), 'the files follow the choices');
+
+    page.update({ site: 'Not A Site' });
+    const refused = page.files();
+    assert.ok(!refused.files && typeof refused.error === 'string' && refused.error.length > 0, JSON.stringify(refused));
   });
 });
 

@@ -10,7 +10,7 @@
 //! (`crypto.getRandomValues`), and only its hash goes into the region.
 //!
 //! Each binding has a plain Rust function under it ([`offered`], [`setup_from`], [`region_of`],
-//! [`check`]): the native tests call those, since a `JsValue` or a `JsError` exists only in
+//! [`check`], [`shown_files`]): the native tests call those, since a `JsValue` or a `JsError` exists only in
 //! a WebAssembly build.
 
 use std::array::TryFromSliceError;
@@ -20,7 +20,7 @@ use wasm_bindgen::prelude::*;
 use wyrm_core::hex;
 use wyrm_core::setup::{self, CODE_BYTES};
 use wyrm_image::{
-    region, Catalog, Choices, ChoicesError, ConfigFiles, ImageEntry, ImageError, Index,
+    region, Catalog, Choices, ChoicesError, ConfigFiles, File, ImageEntry, ImageError, Index,
 };
 use zeroize::{Zeroize, Zeroizing};
 
@@ -164,6 +164,24 @@ pub fn check(choices: &str, entry: &str, catalog: &str) -> Result<(), WebError> 
     files_of(choices, entry, catalog, &[0; 32]).map(drop)
 }
 
+/// The files the region of [`region_of`] carries for these choices, in the order of the
+/// archive, without [`File::Setup`]: that file is the hash of a setup code, and the code is
+/// made only when the image is built. Each file with its text exactly as the region carries
+/// it. The page shows them, so a person reads the image's own `wyrmd.json5` and not a copy
+/// that could differ from it.
+pub fn shown_files(
+    choices: &str,
+    entry: &str,
+    catalog: &str,
+) -> Result<Vec<(File, String)>, WebError> {
+    let files = files_of(choices, entry, catalog, &[0; 32])?;
+    Ok(File::ALL
+        .iter()
+        .filter(|file| **file != File::Setup)
+        .filter_map(|file| files.get(*file).map(|text| (*file, text.to_owned())))
+        .collect())
+}
+
 #[wasm_bindgen]
 extern "C" {
     /// `JSON.parse`: the entries reach the page as plain objects.
@@ -210,4 +228,20 @@ pub fn check_choices(
     catalog_json: &str,
 ) -> Result<(), JsError> {
     Ok(check(choices_json, entry_json, catalog_json)?)
+}
+
+/// The files of the region for the choices, without `setup`: [`shown_files`], as plain
+/// objects `{name, text}`.
+#[wasm_bindgen]
+pub fn files_for(
+    choices_json: &str,
+    entry_json: &str,
+    catalog_json: &str,
+) -> Result<JsValue, JsError> {
+    let files: Vec<serde_json::Value> = shown_files(choices_json, entry_json, catalog_json)?
+        .into_iter()
+        .map(|(file, text)| serde_json::json!({ "name": file.name(), "text": text }))
+        .collect();
+    json_parse(&serde_json::to_string(&files)?)
+        .map_err(|_e: JsValue| JsError::new("the files could not be handed to the page"))
 }

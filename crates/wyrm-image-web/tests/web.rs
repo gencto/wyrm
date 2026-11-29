@@ -12,7 +12,7 @@ use std::collections::BTreeSet;
 use qrcode::{Color, EcLevel, QrCode};
 use wyrm_core::{hex, setup};
 use wyrm_image::{region, Catalog, Choices, ImageEntry, CONFIG_SIZE};
-use wyrm_image_web::{check, offered, region_of, setup_from, WebError};
+use wyrm_image_web::{check, offered, region_of, setup_from, shown_files, WebError};
 
 const RANDOM: [u8; 16] = [
     0x3f, 0x0a, 0x9c, 0x1e, 0x5b, 0x7d, 0x24, 0x68, 0xac, 0xe0, 0x13, 0x57, 0x9b, 0xdf, 0x02, 0x46,
@@ -249,4 +249,65 @@ fn check_index_offers_only_listed_boards_with_a_download() {
     assert!(offered(&index_json(&[entry_json("rpi4", false)]))
         .unwrap()
         .is_empty());
+}
+
+/// The files the page shows are those the region carries, but `setup`, and a refusal is the
+/// one of `check`.
+#[test]
+fn shown_files_are_the_region_s_files() {
+    let entry = entry_json("rpi4", true);
+    let made = setup_from(&RANDOM).unwrap();
+    let region = region_of(CHOICES, &entry, CATALOG, &made.hash_hex).unwrap();
+    let files = wyrm_image::read_region(&region).unwrap().unwrap();
+    let shown = shown_files(CHOICES, &entry, CATALOG).unwrap();
+    let names: Vec<&str> = shown.iter().map(|(file, _)| file.name()).collect();
+    assert_eq!(
+        names,
+        [
+            "wyrmd.json5",
+            "network",
+            "seed.json",
+            "authorized_keys",
+            "timezone",
+            "ntp"
+        ]
+    );
+    let text = |name: &str| {
+        shown
+            .iter()
+            .find(|(file, _)| file.name() == name)
+            .map(|(_, text)| text.clone())
+    };
+    assert_eq!(text("wyrmd.json5"), Some(files.wyrmd_json5.clone()));
+    assert_eq!(text("network"), files.network);
+    assert_eq!(text("seed.json"), files.seed_json);
+    assert_eq!(text("authorized_keys"), files.authorized_keys);
+    assert_eq!(text("timezone"), files.timezone);
+    assert_eq!(text("ntp"), files.ntp);
+    assert!(text("setup").is_none());
+
+    // DHCP and no SSH key: no `network`, no `authorized_keys`
+    let dhcp = CHOICES
+        .replace(
+            r#"{"mode": "static", "address": "192.168.10.5", "prefix": 24,
+                "gateway": "192.168.10.1", "dns": ["192.168.10.1"]}"#,
+            r#"{"mode": "dhcp"}"#,
+        )
+        .replace(r#", "ssh_keys": "ssh-ed25519 AAAA plant""#, "");
+    let names: Vec<&str> = shown_files(&dhcp, &entry, CATALOG)
+        .unwrap()
+        .iter()
+        .map(|(file, _)| file.name())
+        .collect();
+    assert!(
+        !names.contains(&"network") && !names.contains(&"authorized_keys"),
+        "{names:?}"
+    );
+
+    let bad = CHOICES.replace(r#""site": "plant""#, r#""site": "Plant!""#);
+    let refused = shown_files(&bad, &entry, CATALOG).unwrap_err().to_string();
+    assert_eq!(
+        refused,
+        check(&bad, &entry, CATALOG).unwrap_err().to_string()
+    );
 }

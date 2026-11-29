@@ -117,8 +117,10 @@ and merge to `main`.
    WebAssembly loads before the path is chosen, if the builder is mounted
    more than once over many renders, if it gets other than the page's board,
    site and the picked links the images carry, if a link the images lack is
-   in the image's `wyrmd.json5`, or if Build does not wait for a site name
-   the page refuses. Node 18+, no dependencies.
+   in the image's `wyrmd.json5`, if Build does not wait for a site name
+   the page refuses, or if the image path shows the page's own
+   `wyrmd.json5` instead of the builder's `files()` (also after a changed
+   choice, and a refusal in their place). Node 18+, no dependencies.
 
 6. `node tool/site/test_image_builder.mjs` runs the functions of `site/assets/image-builder.js`
    with the built WebAssembly against a fixture index and a small base image
@@ -307,6 +309,10 @@ workflow `site` on `main` after it publishes.
   link the images do not carry is left out of the image (and of the page's
   `wyrmd.json5`) and named beside Build. On the image path every link runs
   inside the broker, so the page hides the choice of how links run.
+- On the image path the files shown are the image's own: the builder's
+  `files()` (the WebAssembly's `files_for`, the region's files but
+  `setup`), read again after every change of a choice; a choice the image
+  does not take yet shows its refusal there.
 - `/install/#image` opens the page on the image path; the old address
   `/start/` sends there.
 - The WebAssembly loads when the image path is chosen, not before. The

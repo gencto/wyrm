@@ -60,6 +60,7 @@ pub use region::{
     check_slot, read_region, region, ConfigFiles, CONFIG_SIZE, HEADER_SIZE, MAGIC_EMPTY,
     MAGIC_FULL, MAX_PAYLOAD, SEED_DIR, SETUP_FILE,
 };
+pub use tar::File;
 
 /// Why a config region, its files or an index of images are refused.
 #[derive(Debug, thiserror::Error)]
