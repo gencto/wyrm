@@ -75,7 +75,7 @@ class FetchImagesTest(unittest.TestCase):
         self.root = Path(self.tmp.name)
         self.boards = self.root / "boards.json"
         self.boards.write_text(json.dumps(BOARDS))
-        self.out = self.root / "site/start/images"
+        self.out = self.root / "site/install/images"
 
     def tearDown(self):
         self.tmp.cleanup()

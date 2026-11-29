@@ -11,7 +11,7 @@
 //     one (docs/links.md); a link in external mode needs one too;
 //   - no config sets `insecure_plaintext`;
 //   - every key of a config is in the list below, and every top-level key is
-//     a field of the broker's config (crates/wyrmd/src/lib.rs);
+//     a field of the broker's config (crates/wyrmd/src/{config,sections}.rs);
 //   - a config for a board image names the setup file and the seed directory
 //     exactly as the constants SETUP_FILE and SEED_DIR of the crate wyrm-image
 //     (crates/wyrm-image/src/region.rs): an assembler refuses any other path;
@@ -69,7 +69,8 @@ function pageData() {
 
 // `published`: run the script as it will be once the container images are on
 // Docker Hub (IMAGES_PUBLISHED true), so both forms of compose.yaml are checked.
-function load(published) {
+// `builder`: a stand-in for site/assets/image-builder.js (`window.wyrmImageBuilder`).
+function load(published, builder) {
   const byId = {};
   const data = node('script');
   data.text = pageData();
@@ -86,7 +87,7 @@ function load(published) {
     createTextNode(t) { const n = node('#text'); n.text = String(t); return n; },
   };
   let api = null;
-  const window = { wyrmInstallTest(a) { api = a; } };
+  const window = { wyrmInstallTest(a) { api = a; }, wyrmImageBuilder: builder };
   let source = fs.readFileSync(SCRIPT, 'utf8');
   const flag = /^ {2}var IMAGES_PUBLISHED = (true|false);$/m;
   if (!flag.test(source)) throw new Error('install.js has no line `var IMAGES_PUBLISHED = true|false;`');
@@ -119,7 +120,10 @@ function keyPaths(value, prefix, out) {
 // --------------------------------------------------------------------- run
 const apiLocal = load(false);
 const api = apiLocal;
-const configRs = fs.readFileSync(path.join(REPO, 'crates/wyrmd/src/lib.rs'), 'utf8');
+// the config structs of wyrmd: `Config` and its sections
+const configRs = ['config.rs', 'sections.rs']
+  .map((f) => fs.readFileSync(path.join(REPO, 'crates/wyrmd/src', f), 'utf8'))
+  .join('\n');
 const official = JSON.parse(fs.readFileSync(path.join(REPO, 'links/official.json'), 'utf8'));
 const builtin = new Set(official.links.map((l) => (l.forms || {}).builtin).filter(Boolean));
 const errors = [];
@@ -254,9 +258,79 @@ if (withProcess === 0) errors.push('no combination had a process link: the test 
 if (composeChecked === 0) errors.push('no compose file was checked: the test of the images checks nothing');
 if (withSetup === 0) errors.push('no config named a setup file: the test of its path checks nothing');
 if (withSeed === 0) errors.push('no config named a seed directory: the test of its path checks nothing');
-for (const e of errors.slice(0, 40)) console.error(`install: ${e}`);
-if (errors.length) {
-  console.error(`install: ${errors.length} error(s) in ${count} combinations`);
-  process.exit(1);
+
+// ------------------------------------------------------- the image builder
+// With base images published, the image path offers the index's boards and mounts the
+// builder once, whatever the page renders after; the builder gets the page's board, site
+// and the picked links the images carry, and Build waits while the site name is refused.
+async function builderCheck() {
+  const MIB = 1024 * 1024;
+  const board = (id, title) => ({ board: id, title, openwrt: '25.12.6', download: { file: `${id}.img.gz`, size: 300 * MIB, sha256: 'ab'.repeat(32) } });
+  const entries = [board('rpi5', 'Raspberry Pi 5'), board('bpi-r4', 'Banana Pi BPI-R4')];
+  const catalog = { links: [
+    { id: 'modbus', form: 'builtin', driver: 'modbus' }, { id: 'opcua', form: 'builtin', driver: 'opcua' },
+    { id: 'scheduler', form: 'service' }, { id: 'alarm', form: 'service' }, { id: 'dql', form: 'service' }, { id: 'uplink', form: 'service' },
+  ] };
+  const seen = { mounts: 0, given: null, updates: [], prepared: 0 };
+  const fake = {
+    async readIndex() { return { state: 'ok', text: '{"index":1}', boards: entries }; },
+    async prepare(text) {
+      seen.prepared += 1;
+      if (text !== '{"index":1}') throw new Error(`prepare got ${text}`);
+      return { wasm: {}, entries, catalog, release: 'images-v0.1.0' };
+    },
+    mount(doc, wasm, e, c, release, given) {
+      seen.mounts += 1;
+      seen.given = given;
+      return { update(next) { seen.updates.push(JSON.parse(JSON.stringify(next))); } };
+    },
+  };
+  const settle = async () => { for (let i = 0; i < 20; i += 1) await new Promise((r) => setImmediate(r)); };
+  const b = load(true, fake);
+  await settle();
+  const image = b.PATHS.find((p) => p.id === 'image');
+  if (image.st !== 'available') errors.push(`builder: the image path is ${image.st} with images published`);
+  const ids = b.TARGETS.image.map((t) => t.id).join(',');
+  if (ids !== 'rpi5,bpi-r4') errors.push(`builder: the image path offers ${ids}, the index rpi5,bpi-r4`);
+  if (seen.prepared !== 0) errors.push('builder: the WebAssembly is loaded before the image path is chosen');
+
+  Object.assign(b.state, { path: 'image', target: 'bpi-r4', preset: 'plant', picked: null, site: 'plant', mode: 'separate' });
+  b.render();
+  await settle();
+  for (let i = 0; i < 5; i += 1) b.render();
+  b.state.picked = ['modbus', 'postgres', 'alarm'];
+  b.render();
+  b.state.site = 'line-2';
+  b.render();
+  if (seen.prepared !== 1 || seen.mounts !== 1) {
+    errors.push(`builder: prepared ${seen.prepared} and mounted ${seen.mounts} times, not once`);
+  }
+  const g = seen.given || {};
+  if (g.board !== 'bpi-r4' || g.site !== 'plant') errors.push(`builder: mounted with board ${g.board}, site ${g.site}`);
+  const last = seen.updates.at(-1) || {};
+  if (last.board !== 'bpi-r4' || last.site !== 'line-2' || (last.links || []).join(',') !== 'modbus,alarm') {
+    errors.push(`builder: the last update is ${JSON.stringify(last)}, not bpi-r4 / line-2 / modbus,alarm`);
+  }
+  const m = b.model();
+  if (m.later.map((l) => l.id).join(',') !== 'postgres') errors.push(`builder: later links ${m.later.map((l) => l.id)}`);
+  if (/postgres/.test(m.config)) errors.push('builder: a link the image lacks is in its wyrmd.json5');
+  if (m.config.includes('mode: "process"')) errors.push('builder: an image config runs a link as a process');
+  if (typeof g.ready !== 'function' || g.ready() !== null) errors.push('builder: Build waits with a good site name');
+  b.state.site = 'Bad Name';
+  if (!g.ready()) errors.push('builder: Build does not wait for a site name the page refuses');
+  // another path and back: the same board, no update in between
+  const before = seen.updates.length;
+  b.state.site = 'line-2';
+  Object.assign(b.state, { path: 'docker', target: 'arm64' });
+  b.render();
+  if (seen.updates.length !== before) errors.push('builder: updated while another path is shown');
 }
-console.log(`install: ${count} combinations checked, ${withProcess} with a link process; all configs are good`);
+
+builderCheck().catch((e) => errors.push(`builder: ${e.stack || e}`)).then(() => {
+  for (const e of errors.slice(0, 40)) console.error(`install: ${e}`);
+  if (errors.length) {
+    console.error(`install: ${errors.length} error(s) in ${count} combinations`);
+    process.exit(1);
+  }
+  console.log(`install: ${count} combinations checked, ${withProcess} with a link process, the image builder mounted once; all configs are good`);
+});

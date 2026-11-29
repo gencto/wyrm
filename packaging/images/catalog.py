@@ -3,9 +3,9 @@
 
     catalog.py [--official links/official.json] [--seed-dir <dir>] --out <catalog.json>
 
-It is published beside `index.json` (the images release, the page /start/) and
-read by `wyr image build --catalog` and the page's WebAssembly as
-`wyrm_image::Catalog`:
+It is published beside `index.json` (the images release, the image builder of the
+install page /install/) and read by `wyr image build --catalog` and the page's
+WebAssembly as `wyrm_image::Catalog`:
 
     {"links": [{"id", "form", "driver"?, "file"?, "title", "category", "summary"}]}
 

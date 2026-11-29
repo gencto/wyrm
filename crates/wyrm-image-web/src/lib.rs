@@ -1,4 +1,4 @@
-//! The WebAssembly of the image builder page (`/start/`, ADR 0051 §4).
+//! The WebAssembly of the image builder (the install page `/install/`, ADR 0051 §4).
 //!
 //! A thin layer of `wasm-bindgen` over [`wyrm_image`]: each function the page calls turns JS
 //! values into the types of `wyrm-image`, calls it, and turns the result back. The choices,

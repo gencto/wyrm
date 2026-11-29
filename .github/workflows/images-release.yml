@@ -10,15 +10,16 @@
 # them, and `download` names the gzip a reader takes.
 # No seed packages yet: an image carries none until the owner names them (`--seed-dir`
 # of `wyr image base`, and the same directory for catalog.py).
-# After the release, the job starts the workflow `site` on main: the site's /start/
-# then carries the images of the listed boards (tool/site/fetch_images.py). A release
+# After the release, the job starts the workflow `site` on main: the install page
+# (/install/) then carries the images of the listed boards (tool/site/fetch_images.py)
+# for its image builder. A release
 # made with the workflow's token starts no workflow by itself.
 #
 # Tag: `images-v<wyrmd version>`, or `images-v<wyrmd version>-r<n>` for another build of the
 # same broker (a new OpenWrt release, a fix of the package). The version is the one the
 # binary says (`wyrmd release-info`); another tag fails the build.
 #
-#   git tag images-v0.9.0 && git push origin images-v0.9.0   # build, test, publish, deploy /start/
+#   git tag images-v0.9.0 && git push origin images-v0.9.0   # build, test, publish, deploy /install/
 #   Actions ▸ images-release ▸ Run workflow                   # build and test only: artifacts
 #
 # Trust: the release build takes nothing from a cache another run could have written; the
@@ -198,9 +199,9 @@ jobs:
           set -eu
           gh release create "$TAG" out/* --repo "$REPO" --verify-tag --latest=false \
             --title "Board images $TAG" \
-            --notes "Base images of the boards (ADR 0051): build a card on https://wyrm.gencto.uk/start/, or write one with \`wyr image build\` (docs/operations.md, \"Board images\"). index.json binds each image to its config region; catalog.json lists the links the images offer."
+            --notes "Base images of the boards (ADR 0051): build a card on https://wyrm.gencto.uk/install/#image, or write one with \`wyr image build\` (docs/operations.md, \"Board images\"). index.json binds each image to its config region; catalog.json lists the links the images offer."
       - name: Deploy the site with the images
-        # the site's /start/ takes the listed boards of the latest images-v* release
+        # the install page takes the listed boards of the latest images-v* release
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}

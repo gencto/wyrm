@@ -104,7 +104,7 @@ Why one: Raspberry Pi Imager takes the size of a `.gz` image from the last
 four bytes of the file alone (the ISIZE of the last member; `parseGz` of
 its `imagesizeparser.cpp`), so a file of several members would be told the
 size of its last member, and a card smaller than that estimate is refused.
-The image builder page keeps this form: it writes a configuration by
+The image builder of the install page keeps this form: it writes a configuration by
 streaming the verified download through a decompressor, replacing the
 region's bytes and compressing again into one member.
 
@@ -347,8 +347,9 @@ the smoke test, and publishes the release of the tag: per board the
 `.img.gz`, its `.manifest` and `.partitions.txt`, then `index.json`,
 `catalog.json` and `SHA256SUMS`, with build provenance. Then it starts the
 workflow `site` on `main`: `tool/site/fetch_images.py` copies the images of
-the boards marked `listed` into the site's `/start/images/` (with a filtered
-`index.json` and the `catalog.json`), and the image builder page offers them.
+the boards marked `listed` into the site's `/install/images/` (with a filtered
+`index.json` and the `catalog.json`), and the image builder of the install
+page offers them on its path "USB or SD image".
 
 ```
 git tag images-v0.9.0 && git push origin images-v0.9.0
@@ -431,12 +432,12 @@ TCG on a host that has `hvf` or `kvm`: with `QEMU_EFI` set to Ubuntu's
 firmware that is the closest local copy of the CI run.
 `.github/workflows/images-smoke.yml` runs it on pull requests that change
 `packaging/openwrt`, `packaging/images`, `crates/wyrm-image`,
-`tools/wyr/src/image*.rs` or the image builder page: `wyrmd` is built on an
+`tools/wyr/src/image*.rs` or the image builder: `wyrmd` is built on an
 arm64 runner, the image and the boots (TCG) on an x86-64 runner.
 
 With `--assembled <img.gz>` (and `--base`) step 3 takes the image that the
-image builder page's own code assembles: `node tool/site/test_start.mjs
---assemble` runs `site/assets/start.js` and its WebAssembly (built first by
+image builder's own code assembles: `node tool/site/test_image_builder.mjs
+--assemble` runs `site/assets/image-builder.js` and its WebAssembly (built first by
 `tool/site/wasm.sh`) under Node, with choices (`wyrm-choices/1`) of the same
 site, SSH key, zone and NTP servers, Modbus and the broker's four links on,
 and the catalog of `catalog.py` (or `--catalog`). It checks the base gzip
@@ -445,8 +446,8 @@ against the index as the page does, streams it through the page's
 checks that file as the imagers read it; then steps 3 to 5 run with the same
 checks. Step 2 is left out. The job of `images-smoke.yml` runs it after the
 run above, on the same base image; the job also runs on a pull request that
-changes the page (`site/assets/start.js`, `tool/site/**`,
-`crates/wyrm-image-web`, `site/start/**`) or `wyr setup`
+changes the image builder (`site/assets/image-builder.js`, `tool/site/**`,
+`crates/wyrm-image-web`) or `wyr setup`
 (`tools/wyr/src/setup.rs`, `crates/wyrm-gateway-client`). With `hvf` on an
 Apple M4 it passed in 113 s.
 

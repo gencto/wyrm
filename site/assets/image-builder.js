@@ -1,11 +1,14 @@
-// The image builder page (site/start/index.html, ADR 0051 §4).
+// The image builder of the install page (site/install/index.html, path "USB or
+// SD image"; ADR 0051 §4).
 //
-// The person picks a board, a site, the network, the links, the time zone,
-// NTP and an SSH key. The WebAssembly of crates/wyrm-image-web turns the
-// choices into the 4 MiB config region (the same code `wyr image build
-// --choices` runs) and makes the one-time setup code. This script fetches the
-// board's base image from this site, checks it against the index, and streams
-// it: gunzip, the region's bytes replaced, gzip again, into a file to save.
+// The install page asks for the board, the site and the links
+// (site/assets/install.js) and hands them over; this script adds the network,
+// the time zone, NTP and an SSH key. The WebAssembly of crates/wyrm-image-web
+// turns the choices into the 4 MiB config region (the same code `wyr image
+// build --choices` runs) and makes the one-time setup code. This script
+// fetches the board's base image from this site, checks it against the index,
+// and streams it: gunzip, the region's bytes replaced, gzip again, into a file
+// to save.
 //
 // Nothing leaves the browser: the page asks its own origin for the index, the
 // catalog of links and the image, and nothing else. It writes nothing to
@@ -13,8 +16,11 @@
 // checked base image, in the Cache API, so a second build does not download
 // it again. Every text goes into the page as a text node.
 //
-// Under Node (tool/site/test_start.mjs) the script does not touch a DOM: it
-// hands its functions over as `globalThis.wyrmStart`.
+// The script starts nothing by itself: it hands its functions over as
+// `globalThis.wyrmImageBuilder`, to install.js in a browser and to
+// tool/site/test_image_builder.mjs under Node. The page mounts the builder
+// once (`mount`) and tells it of a changed board, site or set of links
+// (`update`); a change voids a shown setup code and a download in flight.
 (function (global) {
   'use strict';
 
@@ -23,7 +29,10 @@
   // Where the index, the catalog and the images are, beside the page.
   var IMAGES = 'images/';
   // The Cache API store of checked base images, keyed by their SHA-256.
-  var CACHE = 'wyrm-start-images';
+  var CACHE = 'wyrm-images';
+  // The store of the page /start/ before the builder moved into /install/:
+  // its keys name /start/images/, so nothing reads them any more.
+  var OLD_CACHES = ['wyrm-start-images'];
   var CHOICES_FORMAT = 'wyrm-choices/1';
   var MIB = 1024 * 1024;
 
@@ -192,8 +201,16 @@
     return blob;
   }
 
-  // Drops the cached images that no offered entry names any more.
+  // Drops the cached images that no offered entry names any more, and the
+  // store of the old page.
   async function pruneCache(entries) {
+    try {
+      if (global.caches && typeof global.caches.delete === 'function') {
+        for (var o = 0; o < OLD_CACHES.length; o += 1) await global.caches.delete(OLD_CACHES[o]);
+      }
+    } catch (e) {
+      // a browser that refuses storage keeps nothing anyway
+    }
     var cache = await openCache();
     if (!cache || !cache.keys) return;
     try {
@@ -339,7 +356,6 @@
   // ------------------------------------------------------------------ page
   var ACCENT = '#E8893A';
   var MONO = "font-family: 'IBM Plex Mono', monospace; ";
-  var CATEGORIES = ['Equipment', 'File stores', 'History sync', 'Apps', 'Messaging', 'Test'];
   var INPUT = 'box-sizing: border-box; width: 100%; height: 46px; padding: 0 14px; border-radius: 10px; border: 1px solid #3A4249; background: #161A1D; color: #ECE9E1; font-size: 16px; ';
   var LABEL = 'font-size: 15px; font-weight: 600';
   var HINT = 'font-size: 13px; line-height: 1.5; color: #8E979C';
@@ -373,10 +389,15 @@
     return 'build';
   }
 
-  // The page itself, in `doc`, with the WebAssembly `wasm`, the offered
+  // The builder, in `doc` (its containers `st-board`, `st-network`, `st-time`,
+  // `st-ssh` and `st-build`), with the WebAssembly `wasm`, the offered
   // `entries` of the index, the `catalog` of links and the `release` tag the
-  // images came from (or nothing).
-  function mount(doc, wasm, entries, catalog, release) {
+  // images came from (or nothing). `given` holds what the install page asks:
+  // `board`, `site`, `links` (ids of the catalog), and `ready`, a function
+  // that says why Build must wait (a text) or null. Mounted once: the returned
+  // `update({board, site, links})` takes a changed choice of the page.
+  function mount(doc, wasm, entries, catalog, release, given) {
+    given = given || {};
     function el(tag, attrs, kids) {
       var n = doc.createElement(tag);
       for (var k in attrs || {}) {
@@ -434,13 +455,18 @@
       }
     });
 
+    var offers = function (board) {
+      return entries.some(function (e) { return e.board === board; });
+    };
+    var ready = typeof given.ready === 'function' ? given.ready : function () { return null; };
     var st = {
-      board: entries[0].board,
-      site: 'plant',
+      board: offers(given.board) ? given.board : entries[0].board,
+      site: typeof given.site === 'string' ? given.site : 'plant',
       mode: 'dhcp',
       address: '', prefix: '24', gateway: '', dns: '',
-      // the broker's own links are on, as wyrmd has them by default
-      links: links.filter(function (l) { return l.form === 'service'; }).map(function (l) { return l.id; }),
+      // without a choice of the page, the broker's own links are on, as wyrmd has them
+      links: Array.isArray(given.links) ? given.links.slice()
+        : links.filter(function (l) { return l.form === 'service'; }).map(function (l) { return l.id; }),
       timezone: zoneOffer.zone,
       ntp: '',
       ssh: '',
@@ -474,8 +500,9 @@
       return c;
     }
 
-    // ---- errors at their fields
-    var errorIds = ['site-name', 'network', 'address', 'prefix', 'gateway', 'dns', 'links', 'timezone', 'ntp', 'build', 'download'];
+    // ---- errors at their fields; a refusal of a choice the page asks (the
+    // site, the links) shows at Build
+    var errorIds = ['network', 'address', 'prefix', 'gateway', 'dns', 'timezone', 'ntp', 'build', 'download'];
     function clearErrors() {
       errorIds.forEach(function (f) {
         var n = doc.getElementById('st-' + f + '-error');
@@ -537,37 +564,19 @@
       ]);
     }
 
-    // ---- 1 Board
-    var boardButtons = entries.map(function (e) {
-      var b = el('button', {
-        type: 'button', 'data-board': e.board,
-        style: 'text-align: left; padding: 20px; border-radius: 12px; border: 1px solid #2A3136; background: #161A1D; color: #ECE9E1; display: flex; flex-direction: column; gap: 8px; min-width: 0',
-        onclick: function () {
-          if (st.board === e.board) return;
-          st.board = e.board;
-          boardButtons.forEach(function (x) { pressed(x, x.getAttribute('data-board') === st.board); });
-          if (!entry().lan && st.mode === 'static') setMode('dhcp');
-          networkState();
-          changed();
-        }
-      }, [
-        el('span', { style: 'font-size: 18px; font-weight: 600' }, e.title || e.board),
+    // ---- the board the page chose: what its image is
+    function showBoard() {
+      var e = entry();
+      fill('st-board', [
+        el('span', { style: 'font-size: 17px; font-weight: 600' }, e.title || e.board),
         e.notes ? el('span', { style: 'font-size: 14px; line-height: 1.55; color: #A3ABAF' }, e.notes) : null,
         el('span', { style: MONO + 'font-size: 12px; color: #8E979C' },
-          e.board + ' · download ' + mib(e.download.size) + ' · image ' + mib(e.size)),
-        el('span', { style: MONO + 'font-size: 12px; color: #8E979C' }, 'OpenWrt ' + e.openwrt + ' · wyrmd ' + e.wyrmd)
+          e.board + ' · download ' + mib(e.download.size) + ' · image ' + mib(e.size) + ' · OpenWrt ' + e.openwrt + ' · wyrmd ' + e.wyrmd)
       ]);
-      pressed(b, e.board === st.board);
-      return b;
-    });
-    fill('st-boards', boardButtons);
+    }
+    showBoard();
 
-    // ---- 2 Site
-    fill('st-site', field('st-site-name', 'Site name',
-      input('st-site-name', st.site, { maxlength: '64', 'aria-describedby': 'st-site-hint' }, function (v) { st.site = v; }),
-      'Every key of this broker starts with wy/<site>/. 1 to 64 of A-Z a-z 0-9 _ . -, not starting with a dot.'));
-
-    // ---- 3 Network
+    // ---- Network
     var dhcpBtn = el('button', { id: 'st-net-dhcp', type: 'button', style: 'min-height: 44px; padding: 8px 18px; border-radius: 999px; border: 1px solid #2A3136; color: #ECE9E1; font-size: 14px', onclick: function () { setMode('dhcp'); changed(); } }, 'DHCP');
     var staticBtn = el('button', { id: 'st-net-static', type: 'button', style: 'min-height: 44px; padding: 8px 18px; border-radius: 999px; border: 1px solid #2A3136; color: #ECE9E1; font-size: 14px', onclick: function () { if (entry().lan) { setMode('static'); changed(); } } }, 'Static address');
     var staticBox = el('div', { id: 'st-static', hidden: true, style: 'display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px' }, [
@@ -605,51 +614,7 @@
     setMode('dhcp');
     networkState();
 
-    // ---- 4 Links
-    var cats = CATEGORIES.slice();
-    links.forEach(function (l) { var c = l.category || 'Other'; if (cats.indexOf(c) < 0) cats.push(c); });
-    fill('st-links', [
-      links.length ? null : el('span', { style: HINT }, 'This image offers no links to choose. More can be installed from Studio once the broker runs.'),
-      cats.map(function (c) {
-        var items = links.filter(function (l) { return (l.category || 'Other') === c; });
-        if (!items.length) return null;
-        return el('div', { role: 'group', 'aria-label': c, style: 'display: flex; flex-direction: column; gap: 10px' }, [
-          el('span', { style: MONO + 'font-size: 13px; letter-spacing: 0.06em; text-transform: uppercase; color: #8E979C' }, c),
-          el('div', { style: 'display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap: 10px' }, items.map(function (l) {
-            var mark = el('span', { 'aria-hidden': 'true', style: 'flex: 0 0 auto; width: 16px; height: 16px; margin-top: 3px; border-radius: 4px; border: 1.5px solid #4A535A' });
-            var b = el('button', {
-              type: 'button', 'data-link': l.id,
-              style: 'text-align: left; min-height: 64px; padding: 12px 14px; border-radius: 10px; border: 1px solid #2A3136; background: #161A1D; color: #ECE9E1; display: flex; gap: 12px; align-items: flex-start; min-width: 0',
-              onclick: function () {
-                var i = st.links.indexOf(l.id);
-                if (i >= 0) st.links.splice(i, 1); else st.links.push(l.id);
-                show();
-                changed();
-              }
-            }, [
-              mark,
-              el('span', { style: 'flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 3px' }, [
-                el('span', { style: 'font-size: 15px; font-weight: 600' }, l.title || l.id),
-                l.summary ? el('span', { style: 'font-size: 13px; line-height: 1.45; color: #A3ABAF' }, l.summary) : null,
-                el('span', { style: MONO + 'font-size: 12px; color: #8E979C' },
-                  l.form === 'service' ? 'in the broker' : l.form === 'builtin' ? 'built-in driver' : 'package, installed at the first start')
-              ])
-            ]);
-            function show() {
-              var on = st.links.indexOf(l.id) >= 0;
-              pressed(b, on);
-              mark.style.borderColor = on ? ACCENT : '#4A535A';
-              mark.style.background = on ? ACCENT : 'transparent';
-            }
-            show();
-            return b;
-          }))
-        ]);
-      }),
-      errorSpan('links')
-    ]);
-
-    // ---- 5 Time
+    // ---- Time
     var zones = zoneOffer.zones;
     var zoneControl;
     if (zones.length) {
@@ -669,12 +634,12 @@
         ntpHint)
     ]));
 
-    // ---- 6 SSH
+    // ---- SSH
     fill('st-ssh', field('st-ssh-keys', 'SSH public keys for root (optional)',
       input('st-ssh-keys', st.ssh, { type: 'textarea', rows: '3', placeholder: 'ssh-ed25519 AAAA… you@laptop', style: INPUT + MONO + 'height: auto; min-height: 92px; padding: 12px 14px; resize: vertical' }, function (v) { st.ssh = v; }),
       'Without a key, the device has no SSH login. Only the public key goes in.'));
 
-    // ---- 7 Build
+    // ---- Build
     var buildBtn = el('button', {
       id: 'st-build-button', type: 'button',
       style: 'align-self: flex-start; min-height: 48px; padding: 10px 24px; border-radius: 10px; border: 1px solid ' + ACCENT + '; background: ' + ACCENT + '; color: #0E1113; font-size: 16px; font-weight: 600',
@@ -693,6 +658,11 @@
       changed();
       var note = doc.getElementById('st-build-note');
       note.hidden = true;
+      var wait = ready();
+      if (wait) {
+        showError('build', wait);
+        return;
+      }
       var e = entry();
       var c = choices();
       var choicesJson = JSON.stringify(c);
@@ -842,7 +812,7 @@
           '). Studio does not ask for the code yet: that screen is planned.']
       ].filter(Boolean);
       fill('st-after', [
-        el('h3', { style: 'margin: 0; font-size: 19px; font-weight: 600' }, 'Write the card'),
+        el('h4', { style: 'margin: 0; font-size: 18px; font-weight: 600' }, 'Write the card'),
         el('ol', { style: 'margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 10px; font-size: 15px; line-height: 1.6; color: #C5CBCE' },
           steps.map(function (s) { return el('li', null, s); })),
         el('div', { style: CARD + 'display: flex; flex-direction: column; gap: 8px; font-size: 14px; line-height: 1.6; color: #A3ABAF' }, [
@@ -859,82 +829,112 @@
       doc.getElementById('st-after').hidden = false;
     }
 
+    // A choice the page asks changed (`next`: any of board, site, links). The
+    // same choice again changes nothing: a page that renders again keeps the
+    // code it shows.
+    function update(next) {
+      next = next || {};
+      var moved = false;
+      if (typeof next.board === 'string' && next.board !== st.board && offers(next.board)) {
+        st.board = next.board;
+        if (!entry().lan && st.mode === 'static') setMode('dhcp');
+        networkState();
+        showBoard();
+        moved = true;
+      }
+      if (typeof next.site === 'string' && next.site !== st.site) {
+        st.site = next.site;
+        moved = true;
+      }
+      if (Array.isArray(next.links)) {
+        var set = function (ids) { return ids.slice().sort().join('\n'); };
+        if (set(next.links) !== set(st.links)) {
+          st.links = next.links.slice();
+          moved = true;
+        }
+      }
+      if (moved) {
+        changed();
+        // a refusal of the old choices says nothing of the new ones
+        var err = doc.getElementById('st-build-error');
+        if (err) { clear(err); err.hidden = true; }
+      }
+    }
+
     pruneCache(entries);
-    return { state: st, choices: choices };
+    return { state: st, choices: choices, update: update };
   }
 
-  var api = {
-    CONFIG_SIZE: CONFIG_SIZE,
-    IMAGES: IMAGES,
-    MSG: MSG,
-    fetchImage: fetchImage,
-    assemble: assemble,
-    regionTransformer: regionTransformer,
-    fileName: fileName,
-    fieldOf: fieldOf,
-    deviceZone: deviceZone,
-    zoneChoices: zoneChoices,
-    hostLabel: hostLabel,
-    sourceLink: sourceLink,
-    mount: mount
-  };
-  if (global.process) {
-    global.wyrmStart = api;
-    return;
+  // ------------------------------------------------------- loading the parts
+  // The script's own address, read while it runs: the WebAssembly is beside it.
+  var script = global.document && global.document.currentScript ? global.document.currentScript.src : '';
+  var wasmLoad = null;
+
+  // A board name as the index has it, safe in a page's attribute and selector.
+  function plainBoard(board) {
+    return typeof board === 'string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(board);
   }
 
-  // ----------------------------------------------------------- in a browser
-  var doc = global.document;
-  var script = doc.currentScript ? doc.currentScript.src : '';
-
-  function status(kids, tone) {
-    var n = doc.getElementById('start-status');
-    if (!n) return;
-    while (n.firstChild) n.removeChild(n.firstChild);
-    (Array.isArray(kids) ? kids : [kids]).forEach(function (k) {
-      n.appendChild(typeof k === 'string' ? doc.createTextNode(k) : k);
-    });
-    n.style.borderColor = tone === 'error' ? '#5A4330' : '#3A4249';
-    n.hidden = false;
-  }
-
-  function none() {
-    var guide = doc.getElementById('start-none');
-    if (guide) guide.hidden = false;
-    var s = doc.getElementById('start-status');
-    if (s) s.hidden = true;
-  }
-
-  async function boot() {
+  // The index beside the page, read before anything else is loaded, so the
+  // page can list the boards: `{state: 'none'}` when no image is published,
+  // `{state: 'error', message}`, or `{state: 'ok', text, boards}` with the
+  // entries that name a download. The WebAssembly checks the text again
+  // (`prepare`) before anything is built from it.
+  async function readIndex() {
     var res;
     try {
       res = await global.fetch(IMAGES + 'index.json', { cache: 'no-cache' });
     } catch (e) {
-      status('The list of images could not be loaded. Check the connection and reload the page.', 'error');
-      return;
+      return { state: 'error', message: 'The list of images could not be loaded. Check the connection and reload the page.' };
     }
-    if (res.status === 404) return none();
+    if (res.status === 404) return { state: 'none' };
     if (!res.ok) {
-      status('The list of images could not be loaded (HTTP ' + res.status + '). Reload the page.', 'error');
-      return;
+      return { state: 'error', message: 'The list of images could not be loaded (HTTP ' + res.status + '). Reload the page.' };
     }
-    var text = await res.text();
+    var text;
+    var index;
+    try {
+      text = await res.text();
+      index = JSON.parse(text);
+    } catch (e) {
+      return { state: 'error', message: 'The list of images is refused: it is no JSON.' };
+    }
+    var boards = (index && Array.isArray(index.images) ? index.images : []).filter(function (e) {
+      return e && plainBoard(e.board) && e.download && typeof e.download === 'object';
+    });
+    if (!boards.length) return { state: 'none' };
+    return { state: 'ok', text: text, boards: boards };
+  }
+
+  // The WebAssembly of crates/wyrm-image-web, loaded once.
+  function loadWasm() {
+    if (!wasmLoad) {
+      wasmLoad = import(new URL('wasm/wyrm_image_web.js', script).href).then(function (m) {
+        return Promise.resolve(m.default()).then(function () { return m; });
+      });
+      wasmLoad.catch(function () { wasmLoad = null; });
+    }
+    return wasmLoad;
+  }
+
+  // What `mount` needs, from the text of the index (`readIndex`): the
+  // WebAssembly, the entries it accepts, the catalog of links and the tag of
+  // the release the images came from. A refusal is an Error with the words to
+  // show.
+  async function prepare(text) {
     var wasm;
     try {
-      wasm = await import(new URL('wasm/wyrm_image_web.js', script).href);
-      await wasm.default();
+      wasm = await loadWasm();
     } catch (e) {
-      status('This browser could not run the image builder (WebAssembly). Use a current Chrome, Edge, Firefox or Safari, or build the image with wyr image build.', 'error');
-      return;
+      throw new Error('This browser could not run the image builder (WebAssembly). Use a current Chrome, Edge, Firefox or Safari, or build the image with wyr image build.');
     }
     var entries;
     try {
       entries = wasm.check_index(text);
     } catch (e) {
-      status('The list of images is refused: ' + message(e), 'error');
-      return;
+      throw new Error('The list of images is refused: ' + message(e));
     }
-    if (!entries.length) return none();
+    if (!entries.length) throw new Error('The list of images names no image this page can fetch.');
     // the tag the deploy copied the images from (an addition to the release's index)
     var release = null;
     try {
@@ -947,12 +947,25 @@
     } catch (e) {
       // no links to choose then
     }
-    var s = doc.getElementById('start-status');
-    if (s) s.hidden = true;
-    var steps = doc.getElementById('start-steps');
-    if (steps) steps.hidden = false;
-    mount(doc, wasm, entries, catalog, release);
+    if (!catalog || !Array.isArray(catalog.links)) catalog = { links: [] };
+    return { wasm: wasm, entries: entries, catalog: catalog, release: release };
   }
 
-  boot();
+  global.wyrmImageBuilder = {
+    CONFIG_SIZE: CONFIG_SIZE,
+    IMAGES: IMAGES,
+    MSG: MSG,
+    fetchImage: fetchImage,
+    assemble: assemble,
+    regionTransformer: regionTransformer,
+    fileName: fileName,
+    fieldOf: fieldOf,
+    deviceZone: deviceZone,
+    zoneChoices: zoneChoices,
+    hostLabel: hostLabel,
+    sourceLink: sourceLink,
+    readIndex: readIndex,
+    prepare: prepare,
+    mount: mount
+  };
 })(globalThis);

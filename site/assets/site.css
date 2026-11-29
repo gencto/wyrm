@@ -1,6 +1,7 @@
-/* The designed pages of the WYRM home site: home (/), install (/install/),
-   the image builder (/start/) and 404. The pages keep the inline styles of the design; this file holds what
-   an inline style cannot say: the base, states, motion and small screens.
+/* The designed pages of the WYRM home site: home (/), install (/install/)
+   with its image builder, the stub /start/ that sends there, and 404. The
+   pages keep the inline styles of the design; this file holds what an inline
+   style cannot say: the base, states, motion and small screens.
    The fonts are in fonts.css. */
 
 html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; scroll-behavior: smooth; }

@@ -3,9 +3,12 @@
 // It reads the official links and the files of the links release from the
 // JSON that tool/site/build.py puts into the page (`#install-data`), and
 // renders the path cards, the link picker and the files for the choice:
-// `wyrmd.json5`, `compose.yaml` and the commands. Nothing leaves the browser.
-// No dependencies. Every text goes into the page as a text node, so the site
-// name a person types is never read as HTML.
+// `wyrmd.json5`, `compose.yaml` and the commands. On the path "USB or SD
+// image" it also runs the image builder (site/assets/image-builder.js, ADR
+// 0051 §4) once the site carries base images: the builder takes the board,
+// the site and the links of this page and asks only what an image adds.
+// Nothing leaves the browser. No dependencies. Every text goes into the page
+// as a text node, so the site name a person types is never read as HTML.
 (function () {
   'use strict';
 
@@ -40,8 +43,14 @@
   var IMAGES_PUBLISHED = true;
   var CATEGORIES = ['Equipment', 'File stores', 'History sync', 'Apps', 'Messaging', 'Test'];
 
-  // Whether this site's /start/ carries base images (see the end of this file).
-  var BASE_IMAGES = false;
+  // The image builder of the path "USB or SD image" (site/assets/image-builder.js,
+  // loaded before this script). `index`: whether a deploy put the base images of
+  // an images release beside this page (`images/`, tool/site/fetch_images.py):
+  // 'loading', 'none', 'error' (`message`) or 'ok' (`text`). `builder`: 'idle',
+  // 'starting', 'ready' (mounted once, `handle`) or 'failed' (`message`).
+  // `catalog`: the links the images offer, by id, once the builder is ready.
+  var BUILDER = window.wyrmImageBuilder || null;
+  var IMG = { index: BUILDER ? 'loading' : 'none', text: null, builder: 'idle', message: '', catalog: null, handle: null };
   var PATHS = [
     { id: 'image', t: 'USB or SD image', s: 'Flash a board. It boots straight into wyrmd.', st: 'planned' },
     { id: 'archive', t: 'Archive for an OS', s: 'One binary for Linux or macOS: unpack, set a password, run.', st: 'planned' },
@@ -50,6 +59,8 @@
   ];
   // `rel`: the target name of a broker archive, the Rust target triple
   // (packaging/wyrmd/README.md). `host`: the host name of a link package.
+  // `image`: the boards the image path offers while no image is published
+  // (planned); the published index's boards take their place.
   var TARGETS = {
     image: [
       { id: 'rpi4', t: 'Raspberry Pi 4', s: 'arm64, SD card', host: 'linux-aarch64' },
@@ -177,11 +188,15 @@
     var preset = PRESETS.filter(function (p) { return p.id === st.preset; })[0];
     var picked = st.picked || (preset ? preset.ids : []);
     var isSel = function (id) { return picked.indexOf(id) >= 0; };
-    var sep = st.mode === 'separate';
-    var siteOk = /^[a-z][a-z0-9-]{0,30}$/.test(st.site);
-    var site = siteOk ? st.site : 'plant';
     var docker = path === 'docker';
     var image = path === 'image';
+    // an image runs every link inside the broker (crates/wyrm-image: no process mode)
+    var sep = st.mode === 'separate' && !image;
+    var siteOk = /^[a-z][a-z0-9-]{0,30}$/.test(st.site);
+    var site = siteOk ? st.site : 'plant';
+    // Whether the published images carry a link: once the builder has their
+    // catalog, a picked link they lack waits for Studio (`later`).
+    var inImage = image && IMG.catalog ? function (l) { return !!IMG.catalog[l.id]; } : null;
     // A container image by name: pulled from Docker Hub once published, else built here.
     var pub = IMAGES_PUBLISHED;
     var img = function (name) { return pub ? HUB + '/' + name + ':' + V : 'wyrm/' + name + ':local'; };
@@ -196,6 +211,7 @@
     };
     // How each link runs on this path.
     var form = function (l) {
+      if (inImage && !inImage(l)) return { k: 'later', t: 'not in the image: from Studio later', mb: 0 };
       if (l.svc || (l.driver && !l.process && !l.wasm)) return { k: 'builtin', t: 'built in', mb: 0 };
       if (l.driver) {
         if (!sep) return { k: 'builtin', t: 'built in', mb: 0 };
@@ -211,12 +227,13 @@
       }
       return { k: 'pkgproc', t: 'process', mb: p ? p.mb : 0, file: p };
     };
-    var sel = LINKS.filter(function (l) { return isSel(l.id); }).map(function (l) {
+    var sel = LINKS.filter(function (l) { return isSel(l.id) && (!inImage || inImage(l)); }).map(function (l) {
       var c = {};
       for (var k in l) c[k] = l[k];
       c.f = form(l);
       return c;
     });
+    var later = inImage ? LINKS.filter(function (l) { return isSel(l.id) && !inImage(l); }) : [];
     var pkgs = sel.filter(function (l) { return l.f.k === 'wasm' || l.f.k === 'pkgproc'; });
     var conts = sel.filter(function (l) { return l.f.k === 'container'; });
     var drivers = sel.filter(function (l) { return l.driver && !l.svc; });
@@ -391,11 +408,10 @@
     // ---- file name, commands, note
     var linksMb = sel.reduce(function (a, l) { return a + (l.f.mb || 0); }, 0);
     var file = '', commands = '', note = '', status = '';
-    if (image && BASE_IMAGES) {
+    if (image && IMG.index === 'ok') {
       file = 'wyrm-' + tgt.id + '-' + site + '.img.gz';
       commands = [
-        '# Build the card in your browser on the image builder page; it saves ' + file + ':',
-        '#   https://wyrm.gencto.uk/start/',
+        '# Build the card above, in your browser: it saves ' + file + '.',
         '# Then write it to the card (check the device name with lsblk first):',
         'gzip -dc ' + file + ' | sudo dd of=/dev/sdX bs=4M conv=fsync status=progress',
         '# Or on your own machine, with wyrmd.json5 from this page and the base image and',
@@ -403,7 +419,7 @@
         '#   wyr image build --image <base image>.img.gz --index index.json --board ' + tgt.id,
         '#     --config wyrmd.json5 --new-setup-code --out wyrm-' + tgt.id + '-' + site + '.img'
       ].join('\n');
-      note = 'Works today: the image builder page puts the card together in your browser from the published base image.';
+      note = 'Works today: the image builder below puts the card together in your browser from the published base image of the board.';
       status = 'available';
     } else if (image) {
       file = 'wyrm-' + V + '-' + tgt.id + '.img.gz';
@@ -469,7 +485,7 @@
       if (docker) sizeRows.push({ k: plural(conts.length, 'link image'), v: (conts.length ? '≈ ' : '') + mib(conts.length * LINK_IMAGE_MIB) });
       var pk = pkgs.reduce(function (a, l) { return a + l.f.mb; }, 0);
       sizeRows.push({ k: plural(pkgs.length, 'package') + (docker ? ', from the repository' : ''), v: mib(pk) });
-      if (image) sizeRows.push({ k: 'base system for the board', v: '[at release]' });
+      if (image) sizeRows.push({ k: 'base image of the board, download', v: tgt.dl ? mib(tgt.dl / MIB) : '[at release]' });
       sizeRows.push({ k: 'WYRM in all', v: '≈ ' + mib(BROKER_MIB + linksMb) });
     }
 
@@ -487,15 +503,19 @@
     ];
     return {
       path: path, tgt: tgt, targets: targets, host: host, picked: picked, isSel: isSel, sep: sep, docker: docker, image: image,
-      siteOk: siteOk, site: site, form: form, sel: sel, pkgs: pkgs, config: C.join('\n'), compose: Y.join('\n'),
+      siteOk: siteOk, site: site, form: form, sel: sel, later: later, pkgs: pkgs, config: C.join('\n'), compose: Y.join('\n'),
       commands: commands, file: file, note: note, status: STATUS[status], sizeRows: sizeRows, today: today,
       summary: summary, imgSteps: imgSteps
     };
   }
 
   // ------------------------------------------------------------------- view
+  // The target last chosen on each path: back on a path, the same board (a
+  // board changed by a detour would void the builder's setup code).
+  var lastTarget = {};
   function set(change) {
     for (var k in change) state[k] = change[k];
+    lastTarget[state.path] = state.target;
     var a = document.activeElement;
     var key = a && a.getAttribute ? a.getAttribute('data-key') : null;
     render();
@@ -517,7 +537,9 @@
       return el('button', {
         type: 'button', 'aria-pressed': on ? 'true' : 'false', 'data-key': 'path-' + p.id,
         style: 'text-align: left; min-height: 168px; padding: 20px; border-radius: 12px; border: 1px solid ' + (on ? ACCENT : '#2A3136') + '; background: ' + (on ? '#1B2025' : '#161A1D') + '; color: #ECE9E1; display: flex; flex-direction: column; gap: 10px',
-        onclick: function () { set({ path: p.id, target: firstTarget(p.id) }); }
+        onclick: function () {
+          if (p.id !== state.path) set({ path: p.id, target: lastTarget[p.id] || firstTarget(p.id) });
+        }
       }, [
         icon(p.id),
         el('span', { style: 'font-size: 18px; font-weight: 600' }, p.t),
@@ -554,7 +576,8 @@
       { id: 'inside', t: 'Inside the broker', s: 'Built-in drivers and WASM: one process, the smallest footprint' },
       { id: 'separate', t: 'Separate processes', s: m.docker ? 'Equipment and file links in their own containers' : 'Each link supervised by the broker, restarted on its own' }
     ];
-    fill('cfg-modes', modes.map(function (md) {
+    fill('cfg-modes', m.image ? el('span', { style: 'grid-column: 1 / -1; font-size: 14px; line-height: 1.6; color: #A3ABAF' },
+      'A board image runs every link inside the broker: the built-in drivers, and the packages it carries as WASM.') : modes.map(function (md) {
       var on = md.id === state.mode;
       return el('button', {
         type: 'button', 'aria-pressed': on ? 'true' : 'false', 'data-key': 'mode-' + md.id,
@@ -576,7 +599,7 @@
         el('div', { style: 'display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px' }, items.map(function (l) {
           var on = m.isSel(l.id);
           var f = m.form(l);
-          var size = f.mb ? (f.about ? '≈ ' : '') + mib(f.mb)
+          var size = f.k === 'later' ? null : f.mb ? (f.about ? '≈ ' : '') + mib(f.mb)
             : (f.k === 'builtin' || f.k === 'process' ? '0 MiB extra' : 'from the release');
           return el('button', {
             type: 'button', 'aria-pressed': on ? 'true' : 'false', 'data-key': 'link-' + l.id,
@@ -592,7 +615,7 @@
             el('span', { style: 'flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 3px' }, [
               el('span', { style: 'font-size: 15px; font-weight: 600' }, l.t),
               el('span', { style: 'font-size: 13px; line-height: 1.45; color: #A3ABAF' }, l.s),
-              el('span', { style: MONO + 'font-size: 12px; color: #8E979C' }, f.t + ' · ' + size)
+              el('span', { style: MONO + 'font-size: 12px; color: #8E979C' }, size ? f.t + ' · ' + size : f.t)
             ])
           ]);
         }))
@@ -656,8 +679,9 @@
         }, text)
       ]);
     };
+    // the image's steps while no image is published; once one is, the builder above takes their place
     fill('cfg-files', [
-      m.image ? el('div', { style: 'padding: 20px; border-radius: 12px; background: #161A1D; border: 1px solid #252B30; display: flex; flex-direction: column; gap: 16px' }, [
+      m.image && !builderShown(m) ? el('div', { style: 'padding: 20px; border-radius: 12px; background: #161A1D; border: 1px solid #252B30; display: flex; flex-direction: column; gap: 16px' }, [
         el('span', { style: 'font-size: 16px; font-weight: 600' }, 'The image will be put together in your browser'),
         el('ol', { style: 'list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px' }, m.imgSteps.map(function (s) {
           return el('li', { style: 'padding: 14px; border-radius: 10px; border: 1px solid #2A3136; background: #0E1113; display: flex; flex-direction: column; gap: 6px' }, [
@@ -666,15 +690,97 @@
             el('span', { style: 'font-size: 13px; line-height: 1.45; color: #A3ABAF' }, s.s)
           ]);
         })),
-        el('span', { style: 'font-size: 13px; line-height: 1.6; color: #8E979C' }, ['The image builder will put the image together in your browser from the release\'s base image, your ', code('wyrmd.json5'), ' and your choice of links. Nothing you choose is uploaded.']),
-        BASE_IMAGES
-          ? el('a', { href: '../start/', style: 'align-self: flex-start; padding: 10px 14px; border-radius: 10px; border: 1px solid ' + ACCENT + '; font-size: 14px; font-weight: 600; line-height: 1.5; color: #ECE9E1' }, 'Open the image builder')
-          : el('span', { style: 'align-self: flex-start; padding: 10px 14px; border-radius: 10px; border: 1px solid #3A4249; font-size: 14px; line-height: 1.5; color: #C5CBCE' }, ['No base image is published yet, so there is nothing to download today. The ', el('a', { href: '../start/' }, 'image builder page'), ' says how to build one on your own machine.'])
+        el('span', { style: 'font-size: 13px; line-height: 1.6; color: #8E979C' }, ['The image builder of this page will put the image together in your browser from the release\'s base image, your site and your choice of links. Nothing you choose is uploaded.']),
+        el('span', { style: 'align-self: flex-start; padding: 10px 14px; border-radius: 10px; border: 1px solid #3A4249; font-size: 14px; line-height: 1.5; color: #C5CBCE' }, ['No base image is published yet, so there is nothing to download today. ', el('a', { href: '../docs/operations.html#board-images-adr-0051-4' }, 'Board images'), ' in the operations guide says how to build one on your own machine with ', code('wyr image base'), ' and ', code('wyr image build'), '.'])
       ]) : null,
       box('commands', m.commands, false),
       m.docker ? box('compose.yaml', m.compose, true) : null,
-      box('wyrmd.json5', m.config, true)
+      // the builder writes the image's own wyrmd.json5; this one is for `wyr image build`
+      box(m.image && builderShown(m) ? 'wyrmd.json5 for wyr image build on your own machine' : 'wyrmd.json5', m.config, true)
     ]);
+
+    syncBuilder(m);
+  }
+
+  // ---------------------------------------------------------- image builder
+  // Whether the image builder's section is shown: on the image path, once the
+  // index is read (an index that failed to load says so there).
+  function builderShown(m) {
+    return m.image && (IMG.index === 'ok' || IMG.index === 'error');
+  }
+
+  // The image path's boards from the published index: the entries with a download.
+  function boardsOf(entries) {
+    return entries.map(function (e) {
+      return {
+        id: e.board, t: e.title || e.board, host: null, dl: e.download.size,
+        s: 'download ' + mib(e.download.size / MIB) + (e.openwrt ? ' · OpenWrt ' + e.openwrt : '')
+      };
+    });
+  }
+
+  // Why Build must wait: a site name this page refuses (the files above then
+  // use "plant", which an image must never take by mistake).
+  function builderReady() {
+    return model().siteOk ? null
+      : 'Give the site a name first (3 Your site): lowercase letters, digits and hyphens, starting with a letter, 31 characters at most.';
+  }
+
+  // Loads the WebAssembly and the catalog and mounts the builder, once.
+  function startBuilder() {
+    if (!BUILDER || IMG.index !== 'ok' || IMG.builder !== 'idle') return;
+    IMG.builder = 'starting';
+    BUILDER.prepare(IMG.text).then(function (p) {
+      IMG.catalog = {};
+      p.catalog.links.forEach(function (l) { if (l && typeof l.id === 'string') IMG.catalog[l.id] = l; });
+      // the boards the WebAssembly took from the index
+      TARGETS.image = boardsOf(p.entries);
+      var m = model();
+      IMG.handle = BUILDER.mount(document, p.wasm, p.entries, p.catalog, p.release, {
+        board: m.tgt.id,
+        site: state.site,
+        links: m.sel.map(function (l) { return l.id; }),
+        ready: builderReady
+      });
+      IMG.builder = 'ready';
+      render();
+    }, function (e) {
+      IMG.builder = 'failed';
+      IMG.message = e && e.message ? e.message : String(e);
+      render();
+    });
+  }
+
+  // Shows the builder's section on the image path and hands it this page's
+  // board, site and links. It is mounted once: a render never rebuilds it.
+  function syncBuilder(m) {
+    var section = document.getElementById('image');
+    var shown = builderShown(m);
+    if (section) section.hidden = !shown;
+    if (!shown) return;
+    var status = document.getElementById('ib-status');
+    var steps = document.getElementById('ib-steps');
+    var wait = '';
+    if (IMG.index === 'error') wait = IMG.message;
+    else if (IMG.builder === 'failed') wait = IMG.message;
+    else if (IMG.builder !== 'ready') wait = 'Loading the image builder…';
+    if (status) {
+      status.hidden = !wait;
+      status.style.borderColor = IMG.index === 'error' || IMG.builder === 'failed' ? '#5A4330' : '#3A4249';
+      fill('ib-status', wait || null);
+    }
+    if (steps) steps.hidden = IMG.builder !== 'ready';
+    startBuilder();
+    if (IMG.builder !== 'ready') return;
+    IMG.handle.update({ board: m.tgt.id, site: state.site, links: m.sel.map(function (l) { return l.id; }) });
+    var later = document.getElementById('ib-later');
+    if (later) {
+      later.hidden = !m.later.length;
+      fill('ib-later', m.later.length ? [
+        'Not in this image: ' + m.later.map(function (l) { return l.t; }).join(', ') + '. ',
+        'The base image does not carry ' + (m.later.length === 1 ? 'it' : 'them') + ': install ' + (m.later.length === 1 ? 'it' : 'them') + ' from Studio (Links ▸ Install Link) once the broker runs.'
+      ] : null);
+    }
   }
 
   var siteInput = document.getElementById('site-name');
@@ -692,25 +798,33 @@
   if (typeof window.wyrmInstallTest === 'function') {
     window.wyrmInstallTest({ state: state, model: model, render: render, PATHS: PATHS, TARGETS: TARGETS, PRESETS: PRESETS, LINKS: LINKS });
   }
+  // `#image` (the old address /start/ sends people here with it): the image path.
+  var hash = typeof location === 'object' && location ? location.hash : '';
+  if (hash === '#image') {
+    state.path = 'image';
+    state.target = firstTarget('image');
+  }
   render();
 
-  // The image builder page (/start/) carries the base images once a deploy of the site
+  // This page carries base images beside it (`images/`) once a deploy of the site
   // copied those of an images release there (tool/site/fetch_images.py): the path
-  // "USB or SD image" then works today. A request to this site only; nothing is sent.
-  if (typeof fetch === 'function') {
-    fetch('../start/images/index.json', { cache: 'no-cache' })
-      .then(function (r) { return r.ok ? r.json() : null; })
-      .then(function (index) {
-        if (!index || !Array.isArray(index.images) || !index.images.length) return;
-        BASE_IMAGES = true;
+  // "USB or SD image" then works today, with the boards of the index. A request to
+  // this site only; nothing is sent.
+  if (BUILDER) {
+    BUILDER.readIndex().then(function (r) {
+      IMG.index = r.state;
+      if (r.state === 'error') IMG.message = r.message;
+      if (r.state === 'ok') {
+        IMG.text = r.text;
+        TARGETS.image = boardsOf(r.boards);
         PATHS[0].st = 'available';
-        var cell = document.getElementById('status-images');
-        if (cell) {
-          cell.textContent = STATUS.available.t;
-          cell.style.color = STATUS.available.c;
-        }
-        render();
-      })
-      .catch(function () { /* planned then */ });
+        var cell = fill('status-images', STATUS.available.t);
+        if (cell) cell.style.color = STATUS.available.c;
+      }
+      render();
+    }, function () {
+      IMG.index = 'none';
+      render();
+    });
   }
 })();

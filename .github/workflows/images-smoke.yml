@@ -4,12 +4,12 @@ name: images-smoke
 # imagers read it (gzip-readers.sh, before the boot: one member, the size in its
 # trailer, four readers), booted once as it is (no broker), then assembled with a test
 # configuration and a setup code and booted twice; `wyr setup` makes the first admin
-# through the gateway. Then the same base image is assembled by the image builder page's
-# own code (site/assets/start.js and its WebAssembly, under Node: `smoke.sh
+# through the gateway. Then the same base image is assembled by the install page's image
+# builder's own code (site/assets/image-builder.js and its WebAssembly, under Node: `smoke.sh
 # --assembled`), its gzip checked by the same readers, and booted twice with the same
 # checks: once with DHCP, once with the page's static address (`--network static`).
 # Seven boots in all. Runs on pull requests that change the package, the images, the
-# format, the tool, `wyr setup` or the page. A path filter leaves the check pending on
+# format, the tool, `wyr setup` or the image builder. A path filter leaves the check pending on
 # other pull requests: do not make it a required check.
 on:
   pull_request:
@@ -21,8 +21,7 @@ on:
       - "tools/wyr/src/setup.rs"
       - "crates/wyrm-gateway-client/**"
       - "crates/wyrm-image-web/**"
-      - "site/start/**"
-      - "site/assets/start.js"
+      - "site/assets/image-builder.js"
       - "tool/site/**"
       - ".github/workflows/images-smoke.yml"
   workflow_dispatch:
@@ -118,7 +117,7 @@ jobs:
           rm wasm-bindgen.tar.gz
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       # site/dist/assets/wasm, where smoke.sh --assembled looks for it
-      - name: The image builder page's WebAssembly
+      - name: The image builder's WebAssembly
         run: tool/site/wasm.sh
       - name: Smoke test of the image the page assembles
         run: |

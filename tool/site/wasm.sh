@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds the WebAssembly of the image builder page (crates/wyrm-image-web, ADR 0051 §4)
+# Builds the WebAssembly of the image builder (crates/wyrm-image-web, ADR 0051 §4)
 # into site/dist/assets/wasm, or into <out dir>: wyrm_image_web.js (an ES module,
 # `--target web`) and wyrm_image_web_bg.wasm. site/dist is a build output: nothing of it
 # is committed. CI builds it into a directory of its own and hands it to

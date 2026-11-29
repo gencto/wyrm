@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Install WYRM</title>
-<meta name="description" content="Put a WYRM broker on your site: pick where it runs and which links go in, and get a wyrmd.json5, a compose file and the commands to start it.">
+<meta name="description" content="Put a WYRM broker on your site: pick where it runs and which links go in, and get a wyrmd.json5, a compose file and the commands to start it, or a card image for a board, made in your browser.">
 <link rel="canonical" href="https://wyrm.gencto.uk/install/">
 <meta property="og:site_name" content="WYRM">
 <meta property="og:title" content="Install WYRM">
-<meta property="og:description" content="Put a WYRM broker on your site: pick where it runs and which links go in, and get a wyrmd.json5, a compose file and the commands to start it.">
+<meta property="og:description" content="Put a WYRM broker on your site: pick where it runs and which links go in, and get a wyrmd.json5, a compose file and the commands to start it, or a card image for a board, made in your browser.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://wyrm.gencto.uk/install/">
 <meta property="og:image" content="https://wyrm.gencto.uk/assets/img/og.png">
@@ -22,6 +22,7 @@
 <link rel="stylesheet" href="{{root}}assets/fonts.css">
 <link rel="stylesheet" href="{{root}}assets/site.css">
 <script type="application/json" id="install-data">{{install_data}}</script>
+<script src="{{root}}assets/image-builder.js" defer></script>
 <script src="{{root}}assets/install.js" defer></script>
 </head>
 <body class="page-install">
@@ -52,7 +53,7 @@ Releases
 <section id="top" style="max-width: 1200px; margin: 0 auto; padding: 72px 24px 32px; display: flex; flex-direction: column; gap: 18px">
 <p style="margin: 0; font-family: 'IBM Plex Mono', monospace; font-size: 14px; letter-spacing: 0.06em; text-transform: uppercase; color: #E8893A">Install</p>
 <h1 style="margin: 0; font-family: 'Unbounded', sans-serif; font-weight: 700; font-size: clamp(34px, 4.6vw, 56px); line-height: 1.08; max-width: 900px">Put a broker on your site</h1>
-<p style="margin: 0; font-size: 18px; line-height: 1.6; color: #C5CBCE; max-width: 780px">Pick where the broker runs and which links go in. This page gives you the file names, the compose file, a <code>wyrmd.json5</code> for your site and the commands to start it. Each path says plainly whether it works today or is still planned.</p>
+<p style="margin: 0; font-size: 18px; line-height: 1.6; color: #C5CBCE; max-width: 780px">Pick where the broker runs and which links go in. This page gives you the file names, the compose file, a <code>wyrmd.json5</code> for your site and the commands to start it; for a board, it builds the card image in your browser. Each path says plainly whether it works today or is still planned.</p>
 </section>
 
 <!-- Three deliveries -->
@@ -78,7 +79,7 @@ Releases
 
 <noscript>
 <div style="max-width: 1200px; margin: 0 auto; padding: 0 24px 40px">
-<p style="margin: 0; padding: 14px 18px; border-radius: 12px; border: 1px solid #5A4330; background: #161A1D; font-size: 14px; line-height: 1.6; color: #C5CBCE">Steps 1 to 4 below make the files in your browser and need JavaScript. Without it, read the <a href="{{root}}docs/broker.html">broker guide</a> and the <a href="{{root}}docs/links.html">links guide</a>; the Studio, Check and Status parts of this page work as they are.</p>
+<p style="margin: 0; padding: 14px 18px; border-radius: 12px; border: 1px solid #5A4330; background: #161A1D; font-size: 14px; line-height: 1.6; color: #C5CBCE">Steps 1 to 4 below make the files in your browser and need JavaScript. Without it, read the <a href="{{root}}docs/broker.html">broker guide</a> and the <a href="{{root}}docs/links.html">links guide</a>, and for a board image use <code>wyr image build</code> (<a href="{{root}}docs/operations.html#board-images-adr-0051-4">Board images</a>); the Studio, Check and Status parts of this page work as they are.</p>
 </div>
 </noscript>
 
@@ -130,6 +131,36 @@ Releases
 <div style="display: flex; flex-direction: column; gap: 10px; padding-bottom: 18px; border-bottom: 1px solid #252B30"><span style="font-family: 'IBM Plex Mono', monospace; font-size: 14px; color: #E8893A">4</span><h2 style="margin: 0; font-family: 'Unbounded', sans-serif; font-weight: 700; font-size: 30px; line-height: 1.15">What you get</h2></div>
 <div id="cfg-status" aria-live="polite" style="display: flex; flex-wrap: wrap; gap: 12px 16px; align-items: center; padding: 14px 18px; border-radius: 12px; border: 1px solid #3A4249; background: #161A1D">
 </div>
+
+<!-- the image builder of the path "USB or SD image": mounted once by install.js, never rebuilt by it -->
+<section id="image" aria-labelledby="image-title" hidden style="display: flex; flex-direction: column; gap: 32px; padding: 24px; border-radius: 12px; border: 1px solid #252B30; background: #121619">
+<div style="display: flex; flex-direction: column; gap: 10px">
+<h3 id="image-title" style="margin: 0; font-family: 'Unbounded', sans-serif; font-weight: 700; font-size: 22px; line-height: 1.2">Build the card</h3>
+<p style="margin: 0; font-size: 16px; line-height: 1.7; color: #C5CBCE; max-width: 820px">Your browser writes the board, the site and the links above, and the network, time and SSH key below, into the board's base image, and gives you a file to write to an SD card with a one-time setup code for the first admin. Nothing you choose leaves the browser: this page asks its own site for the base image and for nothing else.</p>
+</div>
+<div id="ib-status" role="status" style="padding: 14px 18px; border-radius: 12px; border: 1px solid #3A4249; background: #161A1D; font-size: 15px; line-height: 1.6; color: #C5CBCE">Loading the image builder…</div>
+<div id="ib-steps" hidden style="display: flex; flex-direction: column; gap: 32px">
+<div id="st-board" style="display: flex; flex-direction: column; gap: 6px; padding: 16px 18px; border-radius: 12px; background: #161A1D; border: 1px solid #252B30"></div>
+<p id="ib-later" hidden style="margin: 0; font-size: 14px; line-height: 1.6; color: #A3ABAF; max-width: 820px"></p>
+<div style="display: flex; flex-direction: column; gap: 16px">
+<h4 style="margin: 0; font-size: 18px; font-weight: 600">Network</h4>
+<div id="st-network" style="display: flex; flex-direction: column; gap: 16px; max-width: 820px"></div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 16px">
+<h4 style="margin: 0; font-size: 18px; font-weight: 600">Time</h4>
+<div id="st-time" style="max-width: 820px"></div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 16px">
+<h4 style="margin: 0; font-size: 18px; font-weight: 600">SSH key</h4>
+<div id="st-ssh" style="max-width: 820px"></div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 16px">
+<h4 style="margin: 0; font-size: 18px; font-weight: 600">Build</h4>
+<p style="margin: 0; font-size: 16px; line-height: 1.7; color: #C5CBCE; max-width: 820px">Build checks your choices against what the device takes, then makes a one-time setup code. It is shown once: write it down before you download. Download fetches the base image once (it is kept in this browser for the next build), checks its SHA-256, and writes your settings into it here. A change of any choice above or here voids the code: build again.</p>
+<div id="st-build" style="display: flex; flex-direction: column; gap: 18px; max-width: 820px"></div>
+</div>
+</div>
+</section>
 <div style="display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start">
 
 <!-- summary -->
@@ -190,7 +221,7 @@ gh attestation verify modbus-{{version}}-linux-aarch64.zip -R gencto/wyrm</pre>
 <tr style="border-top: 1px solid #252B30"><td style="padding: 12px 16px; color: #ECE9E1">Broker from source</td><td style="padding: 12px 16px; color: #6CC4B0">Available</td><td style="padding: 12px 16px"><code>cargo build --release -p wyrmd</code> on Linux or macOS</td></tr>
 <tr style="border-top: 1px solid #252B30"><td style="padding: 12px 16px; color: #ECE9E1">Container images</td><td style="padding: 12px 16px; color: #E8893A">From source today</td><td style="padding: 12px 16px"><code>deploy/docker</code>: built locally; a <code>docker-v*</code> release will put them on Docker Hub as <code>genctouk/wyrmd</code> and <code>genctouk/wyrm-link-&lt;name&gt;</code> for linux/amd64, arm64, arm/v7 and arm/v6</td></tr>
 <tr style="border-top: 1px solid #252B30"><td style="padding: 12px 16px; color: #ECE9E1">Broker archives</td><td style="padding: 12px 16px; color: #A3ABAF">Planned</td><td style="padding: 12px 16px">a signed <code>wyrmd-v*</code> release per version, beside the links releases: static Linux binaries for x86-64, ARM64, ARMv7 and ARMv6, and macOS for ARM64 and x86-64. On 32-bit ARM, WASM links and the <code>wasm</code> flow node run on an interpreter, about 10 times slower</td></tr>
-<tr style="border-top: 1px solid #252B30"><td style="padding: 12px 16px; color: #ECE9E1">USB and SD images</td><td id="status-images" style="padding: 12px 16px; color: #A3ABAF">Planned</td><td style="padding: 12px 16px">a base image per board, finished in your browser by the <a href="{{root}}start/">image builder</a> (<a href="{{root}}docs/adr/0051-broker-images-and-image-builder.html">ADR 0051</a>)</td></tr>
+<tr style="border-top: 1px solid #252B30"><td style="padding: 12px 16px; color: #ECE9E1">USB and SD images</td><td id="status-images" style="padding: 12px 16px; color: #A3ABAF">Planned</td><td style="padding: 12px 16px">a base image per board, finished in your browser by the image builder of this page: <a href="#where">path “USB or SD image”</a> (<a href="{{root}}docs/adr/0051-broker-images-and-image-builder.html">ADR 0051</a>)</td></tr>
 <tr style="border-top: 1px solid #252B30"><td style="padding: 12px 16px; color: #ECE9E1">Studio</td><td style="padding: 12px 16px; color: #E8893A">From source today</td><td style="padding: 12px 16px">macOS from <code>studio/</code>; installers per platform are planned</td></tr>
 </tbody>
 </table>

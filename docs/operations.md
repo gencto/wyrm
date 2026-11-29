@@ -427,9 +427,9 @@ packages: { seed_dir: "/usr/share/wyrm/seed" },
 A board's **base image** is OpenWrt with `wyrmd` and an empty 4 MiB config
 region. `wyr image build` writes your configuration into that region, on
 your machine: nothing of it goes to a server. The device reads the region
-at its first boot and wipes it. The image builder page
-(https://wyrm.gencto.uk/start/, "The image builder page" below) does the
-same in a browser, with the same code.
+at its first boot and wipes it. The image builder of the install page
+(https://wyrm.gencto.uk/install/, path "USB or SD image"; "The image
+builder" below) does the same in a browser, with the same code.
 
 You need three files: the base image of the board (`.img`, or `.img.gz` as
 downloaded), the index it was published with (`index.json`, format
@@ -456,7 +456,7 @@ code" above). Then write `plant-rpi4.img` to the card.
 | `--authorized-keys <file>` | `authorized_keys` | SSH public keys for `root`; without it the device has no SSH login |
 | `--timezone <tz>` | `timezone` | one IANA name, for example `Europe/Kyiv`: `A-Z a-z 0-9 _ + / -`, not starting with `/`, without `..` |
 | `--ntp <servers>` | `ntp` | NTP servers separated by commas, at most 16; each a host name or an address of `A-Z a-z 0-9 . : _ -`, not starting with `-` (an IPv6 address without brackets: `2001:db8::1`) |
-| `--choices <file>` | all of them | what a person chose (`wyrm-choices/1`, as the image builder page makes it): site, DHCP or a static IPv4 address, links, time zone, NTP, SSH keys; the files are made from it (`wyrm_image::Choices::files`, the page's own code). Not with `--config`, `--network`, `--seed`, `--authorized-keys`, `--timezone`, `--ntp`; needs `--catalog` and `--new-setup-code` or `--setup-hash-file` |
+| `--choices <file>` | all of them | what a person chose (`wyrm-choices/1`, as the image builder of the install page makes it): site, DHCP or a static IPv4 address, links, time zone, NTP, SSH keys; the files are made from it (`wyrm_image::Choices::files`, the page's own code). Not with `--config`, `--network`, `--seed`, `--authorized-keys`, `--timezone`, `--ntp`; needs `--catalog` and `--new-setup-code` or `--setup-hash-file` |
 | `--catalog <file>` | | the links the image offers (built-in drivers, the broker's own links, packages of its seed directory), for `--choices` |
 | `--out <file>` | | the image to write, raw; an existing file is replaced only with `--force` |
 
@@ -521,34 +521,45 @@ device will never read it), or of a configuration the device refuses (the
 rules in "On the device" below). `wyr image build` does not write such an
 image.
 
-#### The image builder page
+#### The image builder
 
-https://wyrm.gencto.uk/start/ builds the card in your browser, from the
-base images of the latest images release (`images-v*`) that the site
-carries. It offers the boards that `packaging/images/boards.json` marks
-`listed`. You choose:
+The install page https://wyrm.gencto.uk/install/ builds the card in your
+browser on its path "USB or SD image", from the base images of the latest
+images release (`images-v*`) that the site carries. The path then offers the
+boards that `packaging/images/boards.json` marks `listed`; with no image on
+the site it is marked planned. The address https://wyrm.gencto.uk/start/,
+where the builder had a page of its own until 2026-11-29, sends to
+`/install/#image`, which opens the page on that path. You choose, on the
+install page:
 
-- the board;
-- the site name;
+- the board (step 1, "Where it runs");
+- the links (step 2): the built-in drivers, the broker's own links (the
+  scheduler, alarms, DQL and uplink), and the packages the image carries. A
+  link the image does not carry is left out of the image and named beside
+  Build: install it from Studio once the broker runs. An image runs every
+  link inside the broker;
+- the site name (step 3);
+
+and in the builder, under step 4:
+
 - DHCP or a static IPv4 address (address, prefix, gateway, DNS), on the
   board's LAN ports. There is no Wi-Fi: the device is a plain host on a
   wire;
-- the links: the built-in drivers, the broker's own links (the scheduler,
-  alarms, DQL and uplink are on by default), and the packages the image
-  carries, by category;
 - the time zone (your browser's by default) and NTP servers;
 - SSH public keys for `root` (optional).
 
 **Build** checks the choices with the device's rules, in the
 WebAssembly of `crates/wyrm-image-web`: the code of `wyr image build
---choices`. A refusal is shown at its field. Then it makes a one-time setup
+--choices`. A refusal is shown at its field (at Build for the site and the
+links). A site name the install page refuses holds Build. Then it makes a one-time setup
 code. The code is shown once, with a QR code; the image holds only its
 hash. **Download** stays off until you tick "I wrote it down". It fetches
 the base image from the site, checks its size and SHA-256 against the index
 and writes your region into it as it streams through the browser. It saves
 `wyrm-<board>-<site>.img.gz`: one gzip member, which the imagers read as
 they read the published base image. A change of any choice voids the build
-and its code, and a download in progress stops.
+and its code, and a download in progress stops; the same choice made again
+(the page drawn again, another path and back) keeps them.
 
 - The page asks only its own origin: the index, the catalog of links, the
   image, the page's files. Your choices, the code and its hash stay in the
@@ -580,7 +591,7 @@ and its code, and a download in progress stops.
   have the browser unpack it on the way; the page sees that the bytes are
   no gzip and says so instead of a hash error.
 
-The site's `start/images/index.json` is a filtered copy of the release's
+The site's `install/images/index.json` is a filtered copy of the release's
 `index.json`: the entries of the listed boards only
 (`tool/site/fetch_images.py`), each entry unchanged, so its SHA-256 is not the
 one in the release's `SHA256SUMS`. `wyr image build` takes either for a

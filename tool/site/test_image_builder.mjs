@@ -1,8 +1,9 @@
 #!/usr/bin/env node
-// Test of the image builder page's script (site/assets/start.js, the page /start/).
+// Test of the image builder's script (site/assets/image-builder.js, mounted by the
+// install page /install/ on its path "USB or SD image").
 //
-//     python3 tool/site/build.py        # builds the page and the WebAssembly (tool/site/wasm.sh)
-//     node tool/site/test_start.mjs
+//     python3 tool/site/build.py        # builds the pages and the WebAssembly (tool/site/wasm.sh)
+//     node tool/site/test_image_builder.mjs
 //
 // It runs the page's own functions under Node with the built WebAssembly
 // (site/dist/assets/wasm) against a fixture index and a small fake base image
@@ -16,7 +17,11 @@
 //   - the file name is plain;
 //   - on the page (a DOM stub): the Download button waits for "I wrote it
 //     down", and a site the device refuses shows the device's words and no code;
-//   - a changed choice calls off a download in flight (AbortController);
+//   - the install page's choices (board, site, links) come in by `update`: the same
+//     choice again keeps a shown code, a changed one voids it, and Build waits while
+//     the page says so (`ready`);
+//   - a changed choice, of the builder or of the page, calls off a download in
+//     flight (AbortController);
 //   - a raw image sent as the encoding of the .img.gz, and a file gone after a new
 //     release, say so (and offer no retry that cannot help);
 //   - time zones are offered as the device's zoneinfo names them (no `Etc/`);
@@ -24,11 +29,11 @@
 //   - the source link names the images release, and the setup step names
 //     `wyrm-<site>.local` as the broker announces it.
 //
-//     node tool/site/test_start.mjs --assemble <choices.json> <out.img.gz> [--images <dir>] [--catalog <file>] [--board <id>]
+//     node tool/site/test_image_builder.mjs --assemble <choices.json> <out.img.gz> [--images <dir>] [--catalog <file>] [--board <id>]
 //
 // assembles a real image with the page's own code instead (packaging/images/smoke.sh
 // boots it): the index, the catalog and the base image from <dir> (default
-// site/dist/start/images, the layout the deploy gives the page; `--catalog` names
+// site/dist/install/images, the layout the deploy gives the page; `--catalog` names
 // another catalog file), the choices
 // (`wyrm-choices/1`) checked and turned into the region by the WebAssembly, a new
 // setup code from 16 random bytes, the download checked by `fetchImage` and
@@ -46,22 +51,22 @@ import vm from 'node:vm';
 import zlib from 'node:zlib';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-const SCRIPT = path.join(REPO, 'site/assets/start.js');
+const SCRIPT = path.join(REPO, 'site/assets/image-builder.js');
 const WASM_DIR = path.join(REPO, 'site/dist/assets/wasm');
 
 // ---------------------------------------------------------------- the code
 const glue = path.join(WASM_DIR, 'wyrm_image_web.js');
 if (!fs.existsSync(glue)) {
-  console.error(`start: ${glue} is missing: run python3 tool/site/build.py (or tool/site/wasm.sh) first`);
+  console.error(`image-builder: ${glue} is missing: run python3 tool/site/build.py (or tool/site/wasm.sh) first`);
   process.exit(1);
 }
 const wasm = await import(pathToFileURL(glue).href);
 wasm.initSync({ module: fs.readFileSync(path.join(WASM_DIR, 'wyrm_image_web_bg.wasm')) });
 
 vm.runInThisContext(fs.readFileSync(SCRIPT, 'utf8'), { filename: SCRIPT });
-const S = globalThis.wyrmStart;
+const S = globalThis.wyrmImageBuilder;
 if (!S) {
-  console.error('start: start.js did not export globalThis.wyrmStart');
+  console.error('image-builder: image-builder.js did not export globalThis.wyrmImageBuilder');
   process.exit(1);
 }
 const CONFIG_SIZE = 4 * 1024 * 1024;
@@ -70,10 +75,10 @@ assert.equal(S.CONFIG_SIZE, CONFIG_SIZE);
 // ------------------------------------------------------- --assemble
 // A real image, assembled as the page does it (see the head of this file).
 async function assembleCommand(args) {
-  const usage = 'usage: node tool/site/test_start.mjs --assemble <choices.json> <out.img.gz> [--images <dir>] [--catalog <file>] [--board <id>]';
+  const usage = 'usage: node tool/site/test_image_builder.mjs --assemble <choices.json> <out.img.gz> [--images <dir>] [--catalog <file>] [--board <id>]';
   const [choicesPath, outPath, ...rest] = args;
   if (!choicesPath || !outPath) throw new Error(usage);
-  let dir = path.join(REPO, 'site/dist/start/images');
+  let dir = path.join(REPO, 'site/dist/install/images');
   let board = null;
   let catalogPath = null;
   for (let i = 0; i < rest.length; i += 2) {
@@ -450,8 +455,8 @@ function makeDocument() {
     createElementNS(ns, tag) { return node(tag); },
     createTextNode(t) { const n = node('#text'); n.text = String(t); return n; },
   };
-  // the containers of site/start/index.html
-  for (const id of ['start-status', 'start-none', 'start-steps', 'st-boards', 'st-site', 'st-network', 'st-links', 'st-time', 'st-ssh', 'st-build']) {
+  // the containers of the builder's section in site/install/index.html
+  for (const id of ['image', 'ib-status', 'ib-steps', 'st-board', 'ib-later', 'st-network', 'st-time', 'st-ssh', 'st-build']) {
     body.appendChild(doc.createElement('div')).setAttribute('id', id);
   }
   return { doc, byId };
@@ -500,11 +505,13 @@ function spyWasm() {
   return { spy, calls };
 }
 
-function mountPage() {
+// The builder as the install page mounts it: the page's board, site and links in `given`.
+const GIVEN = { board: ENTRY.board, site: 'plant', links: ['modbus', 'scheduler'] };
+function mountPage(given = {}, release = undefined) {
   const { doc, byId } = makeDocument();
   const { spy, calls } = spyWasm();
-  S.mount(doc, spy, [ENTRY], CATALOG);
-  return { doc, byId, calls };
+  const page = S.mount(doc, spy, [ENTRY], CATALOG, release, { ...GIVEN, ...given });
+  return { doc, byId, calls, page };
 }
 
 function typeInto(byId, id, value) {
@@ -517,8 +524,7 @@ function typeInto(byId, id, value) {
 
 test('the_download_waits_for_the_confirmation', async () => {
   await withGlobals({ localStorage: NO_STORAGE, sessionStorage: NO_STORAGE }, async () => {
-    const { doc, byId, calls } = mountPage();
-    typeInto(byId, 'st-site-name', 'plant');
+    const { doc, byId, calls, page } = mountPage();
     const download = () => byId.get('st-download');
     assert.ok(!download() || !shown(download()) || download().disabled, 'no download before a build');
 
@@ -549,26 +555,85 @@ test('the_download_waits_for_the_confirmation', async () => {
     // a choice changed after the build: the code and its region are gone
     box.checked = true;
     fire(box, 'change');
-    typeInto(byId, 'st-site-name', 'plant2');
+    page.update({ site: 'plant2' });
     assert.ok(!shown(byId.get('st-code-text')) || byId.get('st-code-text').textContent === '', 'the old code is gone');
     assert.ok(!shown(download()) || download().disabled, 'no download of the old choices');
+  });
+});
+
+test('the_page_choices_come_in_by_update', async () => {
+  await withGlobals({ localStorage: NO_STORAGE, sessionStorage: NO_STORAGE }, async () => {
+    const { byId, calls, page } = mountPage();
+    assert.equal(page.choices().site, 'plant');
+    assert.deepEqual(page.choices().links, ['modbus', 'scheduler'], 'the links of the page');
+    assert.match(byId.get('st-board').textContent, /QEMU virt/, 'the board the page chose is named');
+
+    const built = () => {
+      byId.get('st-build-button').click();
+      const box = byId.get('st-wrote-it');
+      box.checked = true;
+      fire(box, 'change');
+      return byId.get('st-code-text').textContent;
+    };
+    const codeShown = () => shown(byId.get('st-code')) && byId.get('st-code-text') && shown(byId.get('st-code-text'));
+
+    // the page renders again with the same choices (another order of the links too):
+    // the code stays, the download stays on
+    const first = built();
+    page.update({ ...GIVEN });
+    page.update({ board: ENTRY.board, site: 'plant', links: ['scheduler', 'modbus'] });
+    assert.ok(codeShown(), 'the same choices keep the code');
+    assert.equal(byId.get('st-code-text').textContent, first);
+    assert.equal(byId.get('st-download').disabled, false);
+    // a board the index does not offer is no change
+    page.update({ board: 'nope' });
+    assert.ok(codeShown(), 'an unknown board changes nothing');
+    assert.equal(page.state.board, ENTRY.board);
+
+    // other links: the code is void, a new build has a new code
+    page.update({ links: ['modbus'] });
+    assert.ok(!codeShown(), 'changed links void the code');
+    assert.match(byId.get('st-build-note').textContent, /build again/);
+    assert.deepEqual(page.choices().links, ['modbus']);
+    const second = built();
+    assert.notEqual(second, first, 'a new build, a new code');
+    assert.equal(calls.new_setup, 2);
+
+    // the page says Build must wait (its site name is refused there): no code
+    const held = mountPage({ ready: () => 'Give the site a name first (3 Your site).' });
+    held.byId.get('st-build-button').click();
+    const err = held.byId.get('st-build-error');
+    assert.ok(err && shown(err));
+    assert.match(err.textContent, /Give the site a name first/);
+    assert.equal(held.calls.new_setup, 0, 'no setup code is made');
+    assert.equal(held.calls.check_choices, 0, 'nothing is checked either');
+    // the page's next choice clears that refusal
+    held.page.update({ site: 'plant3' });
+    assert.ok(!shown(err) || err.textContent === '', 'a changed choice clears the refusal');
   });
 });
 
 test('a_refused_site_shows_the_device_words_and_no_download', async () => {
   await withGlobals({ localStorage: NO_STORAGE, sessionStorage: NO_STORAGE }, async () => {
     for (const site of ['.hidden', 'a b', 'x'.repeat(65), '']) {
-      const { byId, calls } = mountPage();
-      typeInto(byId, 'st-site-name', site);
+      const { byId, calls } = mountPage({ site });
       byId.get('st-build-button').click();
-      const err = byId.get('st-site-name-error');
-      assert.ok(err && shown(err), `${JSON.stringify(site)}: an error at the site field`);
+      // the site is a field of the install page: the refusal shows at Build
+      const err = byId.get('st-build-error');
+      assert.ok(err && shown(err), `${JSON.stringify(site)}: an error at Build`);
       assert.match(err.textContent, /names no site a board takes/, 'in the device\'s words');
       assert.equal(calls.new_setup, 0, 'no setup code is made');
       const panel = byId.get('st-code');
       assert.ok(!panel || !shown(panel) || panel.textContent === '', 'no code shown');
       const download = byId.get('st-download');
       assert.ok(!download || !shown(download) || download.disabled, 'no download');
+    }
+    // a link the image does not carry (the page leaves those out; the device's words if not)
+    {
+      const { byId, calls } = mountPage({ links: ['postgres'] });
+      byId.get('st-build-button').click();
+      assert.match(byId.get('st-build-error').textContent, /the link `postgres` is not one this image offers/);
+      assert.equal(calls.new_setup, 0);
     }
     // a static address the device refuses: shown at the address
     const { byId, calls } = mountPage();
@@ -627,8 +692,7 @@ test('a_changed_choice_calls_off_the_download', async () => {
   // on the page: a changed choice aborts the download in flight and shows no error
   const g = hangingFetch(GZ.subarray(0, 1000));
   await withGlobals({ localStorage: NO_STORAGE, sessionStorage: NO_STORAGE, caches: undefined, fetch: g.fetch }, async () => {
-    const { byId } = mountPage();
-    typeInto(byId, 'st-site-name', 'plant');
+    const { byId, page } = mountPage();
     byId.get('st-build-button').click();
     const box = byId.get('st-wrote-it');
     box.checked = true;
@@ -637,7 +701,7 @@ test('a_changed_choice_calls_off_the_download', async () => {
     await settle();
     assert.equal(g.seen.calls, 1, 'the download started');
     assert.ok(g.seen.signal && !g.seen.signal.aborted);
-    typeInto(byId, 'st-site-name', 'plant2');
+    page.update({ site: 'plant2' });
     assert.ok(g.seen.signal.aborted, 'the changed choice called the download off');
     await settle();
     const err = byId.get('st-download-error');
@@ -749,9 +813,7 @@ test('the_page_names_the_release_and_the_announced_host', async () => {
     localStorage: NO_STORAGE, sessionStorage: NO_STORAGE, caches: undefined, fetch: f.fetch,
     setTimeout: (fn) => { later.push(fn); return 0; },
   }, async () => {
-    const { doc, byId } = makeDocument();
-    S.mount(doc, spyWasm().spy, [ENTRY], CATALOG, 'images-v0.1.0-r2');
-    typeInto(byId, 'st-site-name', 'Plant_1');
+    const { byId } = mountPage({ site: 'Plant_1' }, 'images-v0.1.0-r2');
     byId.get('st-build-button').click();
     const box = byId.get('st-wrote-it');
     box.checked = true;
@@ -784,7 +846,7 @@ for (const t of tests) {
   }
 }
 if (failed) {
-  console.error(`start: ${failed} of ${tests.length} tests failed`);
+  console.error(`image-builder: ${failed} of ${tests.length} tests failed`);
   process.exit(1);
 }
-console.log(`start: ${tests.length} tests passed`);
+console.log(`image-builder: ${tests.length} tests passed`);

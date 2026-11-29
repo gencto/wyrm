@@ -1,10 +1,10 @@
 name: site
 # The home site https://wyrm.gencto.uk (site/README.md): the designed pages
-# `/`, `/install/` and `/start/` from the templates in site/, and the docs
-# `/docs/` from docs/, spec/ and links/official.json, built by
-# tool/site/build.py and mdBook. `/start/` (the image builder, ADR 0051 §4)
+# `/` and `/install/` (and the stub `/start/`) from the templates in site/, and
+# the docs `/docs/` from docs/, spec/ and links/official.json, built by
+# tool/site/build.py and mdBook. The image builder of `/install/` (ADR 0051 §4)
 # gets its WebAssembly (tool/site/wasm.sh) and, on a deploy, the base images
-# of the latest images-v* release (tool/site/fetch_images.py).
+# of the latest images-v* release in /install/images/ (tool/site/fetch_images.py).
 # A pull request builds and checks it, without images; a push to main also
 # deploys it, and so does a run on main that images-release starts after it
 # published a release (a release made with the workflow's token starts no
@@ -23,7 +23,7 @@ on:
       - "site/**"
       - "tool/site/**"
       - "README*"
-      # the WebAssembly of /start/ and the boards it lists
+      # the WebAssembly of the image builder and the boards it lists
       - "Cargo.lock"
       - "crates/wyrm-image/**"
       - "crates/wyrm-image-web/**"
@@ -42,7 +42,7 @@ on:
       - "site/**"
       - "tool/site/**"
       - "README*"
-      # the WebAssembly of /start/ and the boards it lists
+      # the WebAssembly of the image builder and the boards it lists
       - "Cargo.lock"
       - "crates/wyrm-image/**"
       - "crates/wyrm-image-web/**"
@@ -99,23 +99,23 @@ jobs:
           tar -xzf mdbook.tar.gz -C "$RUNNER_TEMP/bin"
           rm mdbook.tar.gz
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      # the WebAssembly of /start/, in a directory of its own (build.py deletes site/dist)
+      # the WebAssembly of the image builder, in a directory of its own (build.py deletes site/dist)
       - name: Build the image builder's WebAssembly
         run: tool/site/wasm.sh "$RUNNER_TEMP/wasm"
       # site/dist: the designed pages, /assets, CNAME, 404.html; and site/src
       - name: Generate the pages and the docs source
         run: python3 tool/site/build.py --wasm-from "$RUNNER_TEMP/wasm"
-      # site/dist/start/images: the listed boards of the latest images-v* release,
+      # site/dist/install/images: the listed boards of the latest images-v* release,
       # after build.py (which deletes site/dist); nothing when there is no release
       - name: Copy the base images
         if: github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 tool/site/fetch_images.py
-      # a pull request builds without images: the page says none is published
+      # a pull request builds without images: the image path stays planned
       - name: The page without images
         if: github.event_name == 'pull_request'
-        run: test ! -e site/dist/start/images
+        run: test ! -e site/dist/install/images
       # site/dist/docs
       - name: Build the docs
         run: mdbook build site
@@ -124,10 +124,10 @@ jobs:
       # every wyrmd.json5 the install page can write, against the broker's rules
       - name: Test the install configurator
         run: node tool/site/test_install.js
-      # the page's script with the built WebAssembly; the copy of the images
-      - name: Test the image builder page
+      # the image builder's script with the built WebAssembly; the copy of the images
+      - name: Test the image builder
         run: |
-          node tool/site/test_start.mjs
+          node tool/site/test_image_builder.mjs
           python3 tool/site/test_fetch_images.py
       - name: List the site root
         run: ls -la site/dist && du -sh site/dist

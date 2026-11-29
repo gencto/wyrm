@@ -5,9 +5,10 @@
     mdbook build site                          # write site/dist/docs/
     python3 tool/site/build.py --check site/dist   # check the built site
 
-The site has two parts. The designed pages (`/`, `/install/`, `/start/`,
-`404.html`) are the templates `site/home/index.html`,
-`site/install/index.html`, `site/start/index.html` and `site/404.html`: static HTML whose `{{name}}` placeholders this script fills
+The site has two parts. The designed pages (`/`, `/install/`, `404.html`, and
+the stub `/start/` that sends to `/install/#image`) are the templates
+`site/home/index.html`, `site/install/index.html`, `site/404.html` and
+`site/start/index.html`: static HTML whose `{{name}}` placeholders this script fills
 with facts of the repository, so a page never goes stale. The documentation
 (`/docs/`) is an mdBook: the repository's `docs/`, `docs/adr/` and `spec/` are
 the one source of truth. This script copies the guides, ADRs and the spec into
@@ -18,8 +19,8 @@ captions, "More:" rows) and writes `SUMMARY.md` and the docs landing page
 `index.md`. Only files tracked by git are read. `--check` parses every HTML page of a built site and
 fails on a link to a missing page or a missing `#id`, on a file loaded from
 another host and on a security finding ID. The build also runs
-`tool/site/wasm.sh`, which writes the WebAssembly of the image builder page
-(`/start/`) into `site/dist/assets/wasm/` (it needs Rust and the wasm32
+`tool/site/wasm.sh`, which writes the WebAssembly of the image builder of
+`/install/` into `site/dist/assets/wasm/` (it needs Rust and the wasm32
 target); `--wasm-from <dir>` copies the two files that `wasm.sh <dir>` wrote
 before instead. Python 3.10+, standard library only.
 """
@@ -78,14 +79,15 @@ BLOB = f"{GITHUB}/blob/main/"
 TREE = f"{GITHUB}/tree/main/"
 
 # Paths of the site root that no file of `site/static/` or `site/assets/` may
-# take. `/start/` is the image builder of ADR 0051: its page is a designed
-# page, and its `images/` are the base images copied there at deploy.
-RESERVED = ("start",)
-# The image builder page and what it holds besides its page.
-START = "start"
-START_IMAGES = "images"
-# The WebAssembly of the image builder page: written by tool/site/wasm.sh,
-# loaded by site/assets/start.js (not by a tag, so --check names them).
+# take: the directories of designed pages that hold nothing but their page and,
+# for `/install/`, the `images/` of the image builder (ADR 0051 §4), the base
+# images copied there at deploy. `/start/` was the image builder's own page
+# until 2026-11-29; it is a stub that sends to `/install/#image` now.
+PAGE_DIRS = {"install": ("images",), "start": ()}
+RESERVED = tuple(PAGE_DIRS)
+# The WebAssembly of the install page's image builder: written by
+# tool/site/wasm.sh, loaded by site/assets/image-builder.js (not by a tag, so
+# --check names them).
 WASM_SH = REPO / "tool/site/wasm.sh"
 WASM_FILES = ("assets/wasm/wyrm_image_web.js", "assets/wasm/wyrm_image_web_bg.wasm")
 
@@ -989,7 +991,7 @@ def build(wasm_from: Path | None = None) -> int:
                 raise BuildError(f"{f.relative_to(REPO)}: site path /{top} is reserved")
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(f, dest)
-    # the WebAssembly of the image builder page, into DIST/assets/wasm
+    # the WebAssembly of the image builder of /install/, into DIST/assets/wasm
     if wasm_from is not None:
         for f in WASM_FILES:
             src = wasm_from / Path(f).name
@@ -999,7 +1001,7 @@ def build(wasm_from: Path | None = None) -> int:
             (DIST / f).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(src, DIST / f)
     elif subprocess.run([str(WASM_SH)], cwd=REPO).returncode != 0:
-        raise BuildError("tool/site/wasm.sh failed: the image builder page"
+        raise BuildError("tool/site/wasm.sh failed: the image builder"
                          " needs its WebAssembly")
     for f in WASM_FILES:
         if not (DIST / f).is_file():
@@ -1268,12 +1270,13 @@ def check(site: Path) -> int:
                 and 'class="wy-kicker"' not in f.read_text(encoding="utf-8")):
             errors.append(f"{f.relative_to(site).as_posix()}: no section line"
                           " above the title")
-    # /start/ holds its page and the base images, nothing else
-    for f in sorted((site / START).rglob("*")):
-        rel = f.relative_to(site / START)
-        if f.is_file() and rel.as_posix() != "index.html" and rel.parts[0] != START_IMAGES:
-            errors.append(f"/{START}/{rel.as_posix()}: /{START}/ holds its page and"
-                          f" {START_IMAGES}/ only")
+    # /install/ holds its page and the base images, /start/ its stub, nothing else
+    for top, dirs in PAGE_DIRS.items():
+        for f in sorted((site / top).rglob("*")):
+            rel = f.relative_to(site / top)
+            if f.is_file() and rel.as_posix() != "index.html" and rel.parts[0] not in dirs:
+                held = "its page" + "".join(f" and {d}/" for d in dirs)
+                errors.append(f"/{top}/{rel.as_posix()}: /{top}/ holds {held} only")
     official = json.loads((REPO / "links/official.json").read_text(encoding="utf-8"))
     for where, what in (("index.html", "on the home page"),
                         (f"{DOCS}/index.html", "in the table of the docs")):
@@ -1300,7 +1303,7 @@ def main() -> int:
     ap.add_argument("--check", metavar="SITE_DIR", type=Path,
                     help="check a built site (site/dist) instead of building")
     ap.add_argument("--wasm-from", metavar="DIR", type=Path,
-                    help="the WebAssembly of /start/ that tool/site/wasm.sh DIR"
+                    help="the WebAssembly of the image builder that tool/site/wasm.sh DIR"
                          " wrote, instead of running it")
     args = ap.parse_args()
     try:

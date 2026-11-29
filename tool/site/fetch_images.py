@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""Copy the base images of the latest images release into the site (/start/images/).
+"""Copy the base images of the latest images release into the site (/install/images/).
 
     python3 tool/site/build.py                    # first: it deletes and rewrites site/dist
-    python3 tool/site/fetch_images.py             # then: site/dist/start/images/
+    python3 tool/site/fetch_images.py             # then: site/dist/install/images/
     mdbook build site && python3 tool/site/build.py --check site/dist
 
-The image builder page (`/start/`, ADR 0051 §4) fetches its index, its catalog and
-the base images from its own origin, so the deploy of the site carries them. This
-script takes the latest release whose tag starts with `images-v` (not a draft, not a
-prerelease; by publication time, since `images-v<version>-r<n>` tags do not sort as
-versions) of the repository (`--repo`, default the `GITHUB_REPOSITORY` of a workflow,
+The image builder of the install page (`/install/`, ADR 0051 §4) fetches its index,
+its catalog and the base images from its own origin, so the deploy of the site carries
+them. This script takes the latest release whose tag starts with `images-v` (not a
+draft, not a prerelease; by publication time, since `images-v<version>-r<n>` tags do
+not sort as versions) of the repository (`--repo`, default the `GITHUB_REPOSITORY` of a workflow,
 else gencto/wyrm), or a directory that holds such a release's assets (`--from-dir`),
-and writes into `--out` (default site/dist/start/images):
+and writes into `--out` (default site/dist/install/images):
 
   - for each board that `packaging/images/boards.json` marks `listed: true` and the
     release's `index.json` has with a `download`: its `.img.gz` (checked against
@@ -27,8 +27,8 @@ and writes into `--out` (default site/dist/start/images):
 name that is no plain file name is refused before any path is made of it. The total
 may not pass `--max-mib` (900): GitHub Pages publishes at most 1 GB. Any refusal
 exits 1 and leaves no file of this run in `--out`. When the repository has no
-`images-v` release, nothing is written and the exit is 0: the page then says that no
-image is published yet.
+`images-v` release, nothing is written and the exit is 0: the install page then keeps
+its path "USB or SD image" planned.
 
 Python 3.10+, standard library only. A token in `GH_TOKEN` or `GITHUB_TOKEN` is sent
 to api.github.com only (the release list); assets are public downloads.
@@ -49,7 +49,7 @@ from typing import BinaryIO
 
 REPO = Path(__file__).resolve().parents[2]
 BOARDS = REPO / "packaging/images/boards.json"
-OUT = REPO / "site/dist/start/images"
+OUT = REPO / "site/dist/install/images"
 TAG = "images-v"
 INDEX_FORMAT = "wyrm-images/1"
 MAX_MIB = 900
@@ -201,7 +201,7 @@ def fetch(source, out: Path, boards: Path = BOARDS, max_bytes: int = MAX_MIB << 
     images (0 when there is no release)."""
     release = source.latest()
     if release is None:
-        print("fetch_images: no images-v* release: /start/ says that no image is published yet")
+        print("fetch_images: no images-v* release: /install/ keeps its image path planned")
         return 0
     print(f"fetch_images: release {release}")
 

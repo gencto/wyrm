@@ -10,8 +10,8 @@
 #                       kept at the end, with the console logs
 #   --base <dir>        a directory with `index.json` and the raw base image of
 #                       qemu-armsr made before: no build
-#   --assembled <img.gz>  the image of step 3 is assembled by the image builder page's
-#                       own code (`node tool/site/test_start.mjs --assemble`: the page's
+#   --assembled <img.gz>  the image of step 3 is assembled by the image builder's
+#                       own code (`node tool/site/test_image_builder.mjs --assemble`: the page's
 #                       script and its WebAssembly, built by tool/site/wasm.sh) into
 #                       <img.gz> from the gzip of `--base` (required) and the choices of
 #                       this run (its SSH key is in them), and booted, instead of an
@@ -392,7 +392,7 @@ fi
 
 # ---- 3. the assembled image: the first admin ------------------------------------------
 
-if [ -n "$assembled" ]; then by="the image builder page's code"; else by="wyr image build"; fi
+if [ -n "$assembled" ]; then by="the image builder's code"; else by="wyr image build"; fi
 say "3. $by: a test configuration and a new setup code (network: $network)"
 rm -f "$key" "$key.pub"
 ssh-keygen -q -t ed25519 -N '' -C wyrm-smoke -f "$key"
@@ -431,7 +431,7 @@ print(json.dumps({
 }))
 ' "$SITE" "$ZONE" "$NTP" "$key.pub" "$network" > "$work/choices.json"
     say "the page's code assembles $(basename "$assembled") from $gz"
-    node "$repo/tool/site/test_start.mjs" --assemble "$work/choices.json" "$assembled" \
+    node "$repo/tool/site/test_image_builder.mjs" --assemble "$work/choices.json" "$assembled" \
         --images "$base" --catalog "$catalog" --board "$BOARD" > "$work/build.out"
     # what a person writes to a card: the gzip, read as the imagers read it
     gzip -dc "$assembled" > "$disk"
