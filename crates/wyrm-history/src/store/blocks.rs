@@ -26,6 +26,8 @@ thread_local! {
     /// before it commits.
     pub(super) static FAIL_BEFORE_COMMIT: std::cell::Cell<bool> =
         const { std::cell::Cell::new(false) };
+    /// Commits of [`Store::seal`] on this thread.
+    pub(super) static SEAL_COMMITS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 /// A day-file table keyed `(series, u64)` with bytes as values.
@@ -84,8 +86,8 @@ impl Store {
     /// transaction per day file. A call stops before the next span once
     /// `budget` tail rows are sealed and reports `more`; a span is sealed
     /// whole, so the last one may pass the budget, and the first one is
-    /// sealed whatever it is. A tail row that does not decode (no read
-    /// returns it) is removed.
+    /// sealed whatever it is. A tail row that does not decode stays in the
+    /// tail (no read returns it; a newer broker may) and is not sealable.
     pub fn seal(&self, now: u64, budget: usize) -> Result<SealReport> {
         let mut report = SealReport::default();
         let Some(last) = now.checked_sub(SPAN_US + SEAL_GRACE_US) else {
@@ -111,6 +113,11 @@ impl Store {
             if !has_sealable(&h, cut)? {
                 continue;
             }
+            // the budget is spent: no write transaction for this day
+            if report.spans > 0 && report.rows >= budget {
+                report.more = true;
+                break;
+            }
             if seal_day(&h, cut, budget, &mut report, &mut buf)? {
                 report.more = true;
                 break;
@@ -120,26 +127,43 @@ impl Store {
     }
 }
 
-/// Whether the tail of a day file has a row below `cut`, read without a
-/// write transaction (a seal that finds nothing commits nothing).
+/// The first tail key from `at` on of a row that can be sealed: below
+/// `cut`, and decoding. A row that does not decode stays in the tail (a
+/// newer broker may read it) and is passed over.
+fn next_sealable(
+    tail: &impl ReadableTable<(u32, u64), &'static [u8]>,
+    mut at: (u32, u64),
+    cut: u64,
+) -> Result<Option<(u32, u64)>> {
+    'series: loop {
+        for item in tail.range(at..).map_err(db)? {
+            let (k, v) = item.map_err(db)?;
+            let (series, t) = k.value();
+            if t >= cut {
+                // the rest of this series cannot be sealed yet
+                let Some(next) = series.checked_add(1) else {
+                    return Ok(None);
+                };
+                at = (next, 0);
+                continue 'series;
+            }
+            if decode_row(t, v.value()).is_some() {
+                return Ok(Some((series, t)));
+            }
+        }
+        return Ok(None);
+    }
+}
+
+/// Whether the tail of a day file has a row to seal below `cut`, read
+/// without a write transaction (a seal that finds nothing commits nothing).
 fn has_sealable(h: &Database, cut: u64) -> Result<bool> {
     use redb::ReadableDatabase;
     let r = h.begin_read().map_err(db)?;
     let Some(tail) = open_ro(&r, TAIL)? else {
         return Ok(false);
     };
-    let mut at = (0u32, 0u64);
-    while let Some(item) = tail.range(at..).map_err(db)?.next() {
-        let (series, t) = item.map_err(db)?.0.value();
-        if t < cut {
-            return Ok(true);
-        }
-        match series.checked_add(1) {
-            Some(next) => at = (next, 0),
-            None => break,
-        }
-    }
-    Ok(false)
+    Ok(next_sealable(&tail, (0, 0), cut)?.is_some())
 }
 
 /// Seal the spans below `cut` of one day file in one transaction; `true`
@@ -159,19 +183,7 @@ fn seal_day(
         let mut heads = txn.open_table(HEADS).map_err(db)?;
         // the first tail key not looked at yet
         let mut at = (0u32, 0u64);
-        loop {
-            let (series, t) = match tail.range(at..).map_err(db)?.next() {
-                Some(item) => item.map_err(db)?.0.value(),
-                None => break,
-            };
-            if t >= cut {
-                // the rest of this series cannot be sealed yet
-                match series.checked_add(1) {
-                    Some(next) => at = (next, 0),
-                    None => break,
-                }
-                continue;
-            }
+        while let Some((series, t)) = next_sealable(&tail, at, cut)? {
             if report.spans > 0 && report.rows >= budget {
                 stopped = true;
                 break;
@@ -183,8 +195,9 @@ fn seal_day(
             for item in tail.range((series, span)..(series, end)).map_err(db)? {
                 let (k, v) = item.map_err(db)?;
                 let ts = k.value().1;
-                times.push(ts);
+                // a row that does not decode stays in the tail
                 if let Some(row) = decode_row(ts, v.value()) {
+                    times.push(ts);
                     rows.push(row);
                 }
             }
@@ -192,16 +205,15 @@ fn seal_day(
             if let Some(old) = blocks.get((series, span)).map_err(db)? {
                 block::decode(old.value(), buf)?;
             }
+            // never empty: the span has a row that decodes
             let merged = overlay(buf, rows);
-            if !merged.is_empty() {
-                let (bytes, head) = block::encode(&merged)?;
-                blocks
-                    .insert((series, span), bytes.as_slice())
-                    .map_err(db)?;
-                heads
-                    .insert((series, span), block::encode_head(&head)?.as_slice())
-                    .map_err(db)?;
-            }
+            let (bytes, head) = block::encode(&merged)?;
+            blocks
+                .insert((series, span), bytes.as_slice())
+                .map_err(db)?;
+            heads
+                .insert((series, span), block::encode_head(&head)?.as_slice())
+                .map_err(db)?;
             // one `remove` per row: redb's `retain_in` copies a page per
             // removal (it does not change the tree it walks)
             for ts in &times {
@@ -218,6 +230,8 @@ fn seal_day(
             "test: the seal stopped before its commit".into(),
         ));
     }
+    #[cfg(test)]
+    SEAL_COMMITS.with(|n| n.set(n.get() + 1));
     txn.commit().map_err(db)?;
     Ok(stopped)
 }
@@ -281,8 +295,8 @@ pub(super) fn scan_day(
 
 /// The first (`newest: false`) or last row of `series` in one day file:
 /// from its first or last block (by the head's time) or from its tail,
-/// whichever lies further out, the tail on equal `t`. A tail row that does
-/// not decode is no row.
+/// whichever lies further out, the tail on equal `t`. Tail rows that do not
+/// decode are passed over, as in [`scan_day`].
 pub(super) fn edge_day(
     h: &Database,
     series: u32,
@@ -292,18 +306,20 @@ pub(super) fn edge_day(
     use redb::ReadableDatabase;
     let r = h.begin_read().map_err(db)?;
     let all = (series, 0)..=(series, u64::MAX);
+    // the outermost tail row that decodes, as `scan` reads the tail
     let mut tail_edge = None;
     if let Some(t) = open_ro(&r, TAIL)? {
         let mut range = t.range(all.clone()).map_err(db)?;
-        let item = if newest {
+        while let Some(item) = if newest {
             range.next_back()
         } else {
             range.next()
-        };
-        if let Some(item) = item {
+        } {
             let (k, v) = item.map_err(db)?;
-            let ts = k.value().1;
-            tail_edge = Some((ts, decode_row(ts, v.value())));
+            tail_edge = decode_row(k.value().1, v.value());
+            if tail_edge.is_some() {
+                break;
+            }
         }
     }
     let mut block_edge = None;
@@ -323,8 +339,8 @@ pub(super) fn edge_day(
     }
     let span = match (block_edge, &tail_edge) {
         (Some((span, _)), None) => span,
-        (Some((span, bt)), Some((tt, _))) if (newest && bt > *tt) || (!newest && bt < *tt) => span,
-        _ => return Ok(tail_edge.and_then(|(_, row)| row)),
+        (Some((span, bt)), Some(tr)) if (newest && bt > tr.t) || (!newest && bt < tr.t) => span,
+        _ => return Ok(tail_edge),
     };
     let bytes = match open_ro(&r, BLOCKS)? {
         Some(b) => b.get((series, span)).map_err(db)?,
@@ -458,24 +474,26 @@ mod tests {
         }
     }
 
-    #[test]
-    fn scan_after_seal_equals_scan_before() {
-        let dir = temp("seal-scan");
+    /// `secs` seconds of series 1..=3 from `start` (aligned to a span, `secs`
+    /// whole spans) read the same before and after a seal: scans of
+    /// everything, of ranges that start and end inside spans and across the
+    /// day boundary at `BASE + US_PER_DAY`, `read` with a limit and `edge`.
+    fn seal_keeps_reads(name: &str, start: u64, secs: usize) {
+        let dir = temp(name);
         let st = Store::open(&dir).unwrap();
-        write_secs(&st, BASE, 3 * 86_400);
+        write_secs(&st, start, secs);
+        let n = secs as u64;
+        let end = start + n * SEC;
         let ranges = [
             (0, u64::MAX),
             // from and to in the middle of spans
-            (
-                BASE + 1_000 * SEC + 500_000,
-                BASE + 2 * US_PER_DAY + 7 * SEC,
-            ),
+            (start + 1_000 * SEC + 500_000, end - 7 * SEC - 300_000),
             // across a day boundary
             (BASE + US_PER_DAY - 30 * SEC, BASE + US_PER_DAY + 30 * SEC),
             // one row
-            (BASE + 5 * SEC, BASE + 5 * SEC + 4_999),
+            (start + 5 * SEC, start + 5 * SEC + 4_999),
             // none
-            (BASE + 5 * SEC + 5_000, BASE + 6 * SEC - 1),
+            (start + 5 * SEC + 5_000, start + 6 * SEC - 1),
         ];
         let look = |st: &Store| {
             let mut out = Vec::new();
@@ -483,7 +501,7 @@ mod tests {
                 for (from, to) in ranges {
                     out.push(scan_all(st, s, from, to));
                 }
-                out.push(fp(&st.read(s, BASE + 77 * SEC, u64::MAX, 1000).unwrap()));
+                out.push(fp(&st.read(s, start + 77 * SEC, u64::MAX, 1000).unwrap()));
                 let (a, b) = edges(st, s);
                 out.push(a);
                 out.push(b);
@@ -491,30 +509,41 @@ mod tests {
             out
         };
         let before = look(&st);
-        assert_eq!(before[0].len(), 3 * 86_400);
+        assert_eq!(before[0].len(), secs);
+        assert_eq!(before[2].len(), 60, "both sides of the day boundary");
+        let spans = 3 * n / 900;
         let rep = st.seal(FAR, usize::MAX).unwrap();
-        assert_eq!(rep.rows, 3 * 3 * 86_400);
-        assert_eq!(rep.spans, 3 * 3 * 96);
+        assert_eq!(rep.rows, 3 * n);
+        assert_eq!(rep.spans, spans);
         assert!(!rep.more);
         assert_eq!(st.count(super::TAIL), 0);
-        assert_eq!(st.count(super::BLOCKS), 3 * 3 * 96);
-        assert_eq!(st.count(super::HEADS), 3 * 3 * 96);
+        assert_eq!(st.count(super::BLOCKS), spans);
+        assert_eq!(st.count(super::HEADS), spans);
         let after = look(&st);
         assert_eq!(before.len(), after.len());
         for (i, (b, a)) in before.iter().zip(&after).enumerate() {
             assert!(b == a, "look {i} differs after the seal");
         }
         // half sealed, half in the tail: a scan across both
-        st.write(&[(
-            1,
-            BASE + 3 * US_PER_DAY + SEC,
-            encode_row(&Value::Int(1), Quality::Good),
-        )])
-        .unwrap();
+        st.write(&[(1, end + SEC, encode_row(&Value::Int(1), Quality::Good))])
+            .unwrap();
         let all = scan_all(&st, 1, 0, u64::MAX);
-        assert_eq!(all.len(), 3 * 86_400 + 1);
-        assert_eq!(all[..3 * 86_400], before[0][..]);
+        assert_eq!(all.len(), secs + 1);
+        assert_eq!(all[..secs], before[0][..]);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The last 2 h of one day and the first 2 h of the next, at 1 Hz.
+    #[test]
+    fn scan_after_seal_equals_scan_before() {
+        seal_keeps_reads("seal-scan", BASE + US_PER_DAY - 2 * 3_600 * SEC, 4 * 3_600);
+    }
+
+    /// Three whole days at 1 Hz (777 600 rows, about 50 s in a debug build).
+    #[test]
+    #[ignore = "large: run by hand"]
+    fn scan_after_seal_equals_scan_before_three_days() {
+        seal_keeps_reads("seal-scan-3d", BASE, 3 * 86_400);
     }
 
     #[test]
@@ -709,6 +738,138 @@ mod tests {
         st.seal(FAR, usize::MAX).unwrap();
         let after = look(&st);
         assert!(after.0 == before.0 && after.2 == 0);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    /// Bytes that do not decode as a row (a CBOR break).
+    fn garbage(s: u32, t: u64) -> NewRow {
+        (s, t, vec![0xff])
+    }
+
+    fn float(s: u32, t: u64, v: f64) -> NewRow {
+        (s, t, encode_row(&Value::Float(v), Quality::Good))
+    }
+
+    #[test]
+    fn rows_that_do_not_decode_stay_in_the_tail() {
+        let dir = temp("seal-garbage");
+        let st = Store::open(&dir).unwrap();
+        let mut rows: Vec<NewRow> = (1..=10).map(|i| float(1, BASE + i * SEC, 0.5)).collect();
+        // one beside good rows, one alone in its span
+        rows.push(garbage(1, BASE + 5 * SEC + 1));
+        rows.push(garbage(1, BASE + SPAN_US + SEC));
+        st.write(&rows).unwrap();
+        let before = scan_all(&st, 1, 0, u64::MAX);
+        assert_eq!(before.len(), 10);
+        let rep = st.seal(FAR, usize::MAX).unwrap();
+        assert_eq!((rep.spans, rep.rows, rep.more), (1, 10, false));
+        assert_eq!(st.count(super::TAIL), 2);
+        assert_eq!(st.count(super::BLOCKS), 1);
+        assert!(scan_all(&st, 1, 0, u64::MAX) == before);
+        // nothing left to seal: no write transaction
+        let h = st.day(st.days()[0], false).unwrap().unwrap();
+        assert!(!super::has_sealable(&h, u64::MAX).unwrap());
+        let commits = super::SEAL_COMMITS.with(std::cell::Cell::get);
+        let rep = st.seal(FAR, usize::MAX).unwrap();
+        assert_eq!((rep.spans, rep.rows, rep.more), (0, 0, false));
+        assert_eq!(super::SEAL_COMMITS.with(std::cell::Cell::get), commits);
+        assert_eq!(st.count(super::TAIL), 2);
+        // a late good row in the span is sealed; the bad one beside it stays
+        st.write(&[float(1, BASE + 11 * SEC, 1.5)]).unwrap();
+        let rep = st.seal(FAR, usize::MAX).unwrap();
+        assert_eq!((rep.spans, rep.rows), (1, 1));
+        assert_eq!(st.count(super::TAIL), 2);
+        assert_eq!(scan_all(&st, 1, 0, u64::MAX).len(), 11);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_spent_budget_opens_no_transaction_on_the_next_day() {
+        let dir = temp("seal-budget-day");
+        let st = Store::open(&dir).unwrap();
+        // the last span of one day and the first of the next, 900 rows each
+        let day2 = BASE + US_PER_DAY;
+        let rows: Vec<NewRow> = (0..900)
+            .flat_map(|i| {
+                [
+                    float(1, day2 - SPAN_US + i * SEC, 1.0),
+                    float(1, day2 + i * SEC, 2.0),
+                ]
+            })
+            .collect();
+        st.write(&rows).unwrap();
+        let commits = super::SEAL_COMMITS.with(std::cell::Cell::get);
+        let rep = st.seal(FAR, 900).unwrap();
+        assert_eq!((rep.spans, rep.rows, rep.more), (1, 900, true));
+        assert_eq!(super::SEAL_COMMITS.with(std::cell::Cell::get), commits + 1);
+        let rep = st.seal(FAR, 900).unwrap();
+        assert_eq!((rep.spans, rep.rows, rep.more), (1, 900, false));
+        assert_eq!(st.count(super::TAIL), 0);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn edge_passes_over_tail_rows_that_do_not_decode() {
+        let dir = temp("seal-edge-garbage");
+        let st = Store::open(&dir).unwrap();
+        // series 1: a block, with bad tail rows outside it on both sides
+        st.write(
+            &(1..=10)
+                .map(|i| float(1, BASE + i * SEC, i as f64))
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
+        st.seal(FAR, usize::MAX).unwrap();
+        st.write(&[garbage(1, BASE + 500_000), garbage(1, BASE + 20 * SEC)])
+            .unwrap();
+        // series 2: tail only, bad rows at both ends
+        st.write(&[
+            garbage(2, BASE + SEC),
+            float(2, BASE + 2 * SEC, 2.0),
+            float(2, BASE + 3 * SEC, 3.0),
+            garbage(2, BASE + 4 * SEC),
+        ])
+        .unwrap();
+        // series 3: the newest day holds only a bad row
+        st.write(&[
+            float(3, BASE + SEC, 7.0),
+            garbage(3, BASE + US_PER_DAY + SEC),
+        ])
+        .unwrap();
+        let edge = |s, newest| st.edge(s, newest).unwrap().map(|r| r.t);
+        assert_eq!(edge(1, false), Some(BASE + SEC));
+        assert_eq!(edge(1, true), Some(BASE + 10 * SEC));
+        assert_eq!(edge(2, false), Some(BASE + 2 * SEC));
+        assert_eq!(edge(2, true), Some(BASE + 3 * SEC));
+        assert_eq!(edge(3, false), Some(BASE + SEC));
+        assert_eq!(edge(3, true), Some(BASE + SEC));
+        // the edges are the ends of a scan
+        for s in 1..=3 {
+            let all = scan_all(&st, s, 0, u64::MAX);
+            let (first, last) = edges(&st, s);
+            assert!(
+                first[..] == all[..1] && last[..] == all[all.len() - 1..],
+                "series {s}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn edge_finds_a_tail_row_older_than_the_first_block() {
+        let dir = temp("seal-edge-older");
+        let st = Store::open(&dir).unwrap();
+        let hour = BASE + 3_600 * SEC;
+        st.write(
+            &(1..=10)
+                .map(|i| float(1, hour + i * SEC, 1.0))
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
+        st.seal(FAR, usize::MAX).unwrap();
+        st.write(&[float(1, BASE + 10 * SEC, -1.0)]).unwrap();
+        let first = st.edge(1, false).unwrap().unwrap();
+        assert_eq!((first.t, first.v), (BASE + 10 * SEC, Value::Float(-1.0)));
+        assert_eq!(st.edge(1, true).unwrap().unwrap().t, hour + 10 * SEC);
         let _ = std::fs::remove_dir_all(dir);
     }
 }
