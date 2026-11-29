@@ -134,6 +134,35 @@ mod opt_float {
     }
 }
 
+/// `f64::min` with one answer for `+0.0` and `-0.0`: std returns either of
+/// two equal inputs, so `(a min b) min c` and `a min (b min c)` could differ
+/// in the sign of a zero. Here `-0.0` is the smaller zero. NaN keeps std's
+/// behaviour (the other operand wins); the numeric path does not meet it.
+fn min_of(a: f64, b: f64) -> f64 {
+    if a == b {
+        if a.is_sign_negative() {
+            a
+        } else {
+            b
+        }
+    } else {
+        a.min(b)
+    }
+}
+
+/// `f64::max` with `+0.0` as the larger zero; see `min_of`.
+fn max_of(a: f64, b: f64) -> f64 {
+    if a == b {
+        if a.is_sign_positive() {
+            a
+        } else {
+            b
+        }
+    } else {
+        a.max(b)
+    }
+}
+
 impl Acc {
     /// Add the sample of time `t` (non-`bad`, in time order). Numbers are
     /// summed per span of `block::span_start`, then the span sums in order,
@@ -154,8 +183,8 @@ impl Acc {
                 self.first_n = Some(n);
             }
             self.last_n = Some(n);
-            self.min = Some(self.min.map_or(n, |m| m.min(n)));
-            self.max = Some(self.max.map_or(n, |m| m.max(n)));
+            self.min = Some(self.min.map_or(n, |m| min_of(m, n)));
+            self.max = Some(self.max.map_or(n, |m| max_of(m, n)));
             self.span_sum += n;
             self.nums += 1;
         }
@@ -200,11 +229,11 @@ impl Acc {
             self.last_n = block.last_n;
         }
         self.min = match (self.min, block.min) {
-            (Some(a), Some(b)) => Some(a.min(b)),
+            (Some(a), Some(b)) => Some(min_of(a, b)),
             (a, b) => a.or(b),
         };
         self.max = match (self.max, block.max) {
-            (Some(a), Some(b)) => Some(a.max(b)),
+            (Some(a), Some(b)) => Some(max_of(a, b)),
             (a, b) => a.or(b),
         };
         if let Some(b) = block.and {
@@ -294,12 +323,17 @@ impl Folder {
         true
     }
 
-    /// Fold a whole block from its header. The caller guarantees that every
-    /// sample of the block lies in one window of this folder and inside its
-    /// range; the answer is then the one `push` gives for its rows. `false`
+    /// Fold a whole block from its header. The caller guarantees that:
+    /// - every sample of the block lies in one window of this folder and
+    ///   inside its range;
+    /// - no other row of the block's span reaches this folder (the block
+    ///   holds its whole span, so the span sum is one partial).
+    ///
+    /// The answer is then the one `push` gives for the block's rows. `false`
     /// when the answer is full. A header with no non-`bad` sample changes
-    /// nothing, as its rows would. Not for raw mode (no interval, rollup
-    /// `None`): it keeps rows, a header has none, so it has no effect there.
+    /// nothing, as its rows would. In raw mode (no interval, rollup `None`)
+    /// the caller must push the rows: a header has none, so `push_head` does
+    /// nothing there.
     pub fn push_head(&mut self, head: &crate::block::Head) -> bool {
         if self.raw() {
             return true;
@@ -477,7 +511,16 @@ mod tests {
         let base = crate::block::tests::BASE;
         let all = [First, Last, Count, Sum, Avg, Min, Max, Delta, And, Or, None];
         let mut heads_used = 0;
-        for (name, vals) in crate::block::tests::sets() {
+        // Zeros of both signs, across several spans: min and max must not
+        // depend on the grouping.
+        let zeros: Vec<Value> = (0..40)
+            .map(|i| Value::Float(if (i * 7 + i / 3) % 3 == 0 { 0.0 } else { -0.0 }))
+            .collect();
+        let mut data = crate::block::tests::sets();
+        data.push(("zeros", zeros));
+        for (name, vals) in data {
+            // Infinities are left out: inf - inf is NaN on both paths and
+            // NaN != NaN, so no comparison could pass.
             let vals: Vec<Value> = vals
                 .into_iter()
                 .filter(|v| !matches!(v, Value::Float(f) if !f.is_finite()))
@@ -532,9 +575,17 @@ mod tests {
                                     break;
                                 }
                             }
+                            // Compare bits: `Value` equality reads -0.0 == 0.0.
+                            let bits = |o: Vec<Out>| -> Vec<(u64, Vec<u8>, String)> {
+                                o.into_iter()
+                                    .map(|(t, v, q)| {
+                                        (t, wyrm_core::codec::value_to_vec(&v), format!("{q:?}"))
+                                    })
+                                    .collect()
+                            };
                             assert_eq!(
-                                a.finish(),
-                                b.finish(),
+                                bits(a.finish()),
+                                bits(b.finish()),
                                 "set {name} step {step} from {from} interval {interval:?} {r:?} limit {limit}"
                             );
                         }
