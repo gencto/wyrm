@@ -1,0 +1,120 @@
+# ADR 0053 — History store in column blocks
+
+**Status:** accepted (owner chose this path 2026-11-29, over a cache fix alone and over hourly summaries beside the rows; design approved 2026-11-30). Changes the store format of ADR 0014 and the journal form of ADR 0026; their contracts stay. · 2026-11-29
+
+## Context
+
+The historian keeps one redb row per sample: key `(series u32, t µs)`, value canonical CBOR `[v, q]`, and one journal entry `seq → (series, t)` per row (ADR 0026). A read walks the B-tree row by row, decodes each value into a `Value::Array` (one allocation per row) and folds it (`Folder`). Rollups are computed from raw rows every time.
+
+Measured 2026-11-29 (spike `crates/wyrm-history/tests/read_cost.rs`; 10 points × 30 days × 1 Hz = 25.9 M rows, written as the engine writes them; Apple M4 Max, NVMe, OS cache warm; p50 of one series):
+
+| Query | Rows | Rows today | Rows, 32 files open | Column blocks | Block headers only |
+|---|---|---|---|---|---|
+| raw, 1 h | 3 600 | 0.28 ms | 0.28 ms | 0.04 ms | — |
+| raw, 1 day | 86 400 | 5.7 ms | 5.7 ms | 1.0 ms | — |
+| avg / 1 min, 1 day | 86 400 | 6.0 ms | 5.9 ms | 0.65 ms | — |
+| avg / 1 h, 7 days | 604 800 | 173 ms | 42 ms | 0.01 ms | < 0.05 ms |
+| avg / 1 h, 30 days | 2.59 M | 795 ms | 179 ms | 1.3 ms | < 0.05 ms |
+| the same, first query after open | 2.59 M | 700 ms | 366 ms | 2.3 ms | — |
+
+On disk (after compaction, `du`): rows ≈ 94 B/sample, of which 27 B row data and B-tree, 20 B journal, the rest redb free space. Column blocks ≈ 10.6 B/sample (encoded 8.9 B). 10 points at 1 Hz for 30 days: 2.4 GB today, 270 MB in blocks.
+
+The gains have three sources, measured apart: the open-file limit (`MAX_OPEN` 4) makes a read over more than 4 days about 4× slower; decoding columns instead of CBOR rows is 6–9× faster with almost no allocations; aggregates kept per block answer a rollup whose windows cover whole blocks without decoding anything. `MAX_SCAN` (5 M rows) refuses today any query over more than 58 days of a 1 Hz point.
+
+There are no customer installations yet: the old format needs no migration.
+
+## Decision
+
+### Layout
+
+The day files stay (one redb file per UTC day, retention by whole files, `index.redb` for series and `seq`, ADR 0014). Inside a day file:
+
+| Table | Key | Value | Holds |
+|---|---|---|---|
+| `blocks` | `(series u32, span_start u64)` | encoded block | sealed samples |
+| `heads` | `(series u32, span_start u64)` | block header | aggregates of each sealed block |
+| `tail` | `(series u32, t u64)` | CBOR `[v, q]` (today's row) | samples not sealed yet |
+| `journal` | `first_seq u64` | encoded journal block | sealed journal entries |
+| `changes` | `seq u64` | `(series u32, t u64)` (today's) | journal entries not sealed yet |
+
+`index.redb` gains `meta/format = 2`.
+
+### Spans and blocks
+
+- A **span** is 15 minutes of UTC time, aligned (`span_start = t - t % 15 min`). A block holds the samples of one series in one span. 15 minutes bounds the tail (below) and lets a window of 15 min, 30 min, 1 h, 1 day use headers when it is aligned; 4 headers per hour cost nothing to read.
+- A block holds at most `MAX_BLOCK_SAMPLES` (8192) samples. A span with more is split into several blocks keyed by their first sample's time inside the span (`span_start` of the first block = the span start; the next ones = their first `t`). Every block lies inside one span.
+- **Encoding** of a block: a fixed header, then columns.
+  - Header: format byte, value kind, sample count, count of non-`bad` samples, first and last `t`, and for numeric kinds the first, last, min, max, sum of the non-`bad` values (as `Folder` folds them), and for `bool` the and/or of the non-`bad` values.
+  - Time: first `t` in the header, then delta-of-delta, zigzag, LEB128.
+  - Quality: runs `(code, length)`.
+  - Values by kind, chosen per block: `float` (XOR with the previous value's bits, zero bytes trimmed on both ends, as in the spike), `int` (`Int`/`UInt` as i64 delta, zigzag, LEB128; a `UInt` above `i64::MAX` makes the block `cbor`), `bool` (bit set), `cbor` (each value as canonical CBOR, back to back) for `Str`, `Bytes`, `Array`, `Map`, `Null` and blocks of mixed kinds. A `cbor` block has no numeric aggregates.
+  - `heads` holds a copy of the header, so a rollup reads headers without loading blocks (the spike: 1.3 ms with headers inside the blocks, < 0.05 ms with a header table).
+- Lossless: a block decodes to the same `(t, v, q)` rows that were written; `Value` kinds are kept (`Int` stays `Int`, `-0.0` and NaN bits stay).
+
+### Tail and sealing
+
+- `Store::write(rows)` keeps its contract (one transaction per day file, a row with the same `(series, t)` replaces the stored one and takes a new `seq`). It writes each row into `tail` and its entry into `changes`, as today. Durability is the same as today: a row is on disk after the flush that wrote it (`Buffer Flush Time`, default 5 s).
+- `Store::seal(now)` turns tail rows into blocks: for each series, the tail rows of every span that ended before `now - SEAL_GRACE` (1 min) are merged with the span's existing blocks (a tail row replaces a block sample with the same `t`), encoded, written to `blocks` and `heads`, and removed from `tail`, in one transaction per day file. A run seals at most a bounded amount of work (`SEAL_BUDGET` rows) and reports whether work is left. The engine calls it after each flush and once a minute; standby and restore call it after their writes.
+- A late row (up to 31 days back, ADR 0014) goes to its day's tail like any other and is sealed with its span's block by the next `seal`: the block is rewritten whole.
+- `seal` never loses or reorders a row: a crash before its commit leaves the tail as it was.
+
+### Journal
+
+- The contract of ADR 0026 stays exactly: every written row has its own `seq`; `changes(after, limit, want)` answers rows with `seq > after` in `seq` order, the value read being the row's current one (as today); `next` covers every entry looked at; numbers are reserved in blocks in `index.redb`; each day file records its `seq` range.
+- New: `seal` also packs `changes` entries into journal blocks of up to 4096 consecutive numbers whose rows are sealed: key = first `seq`; body = count, then for each entry the series (LEB128) and `t` (zigzag LEB128 delta from the previous entry's `t`; entries of one flush have almost the same `t`). Gaps of numbers (a crash between reservation and write) are kept as a run marker. Expected ≈ 3–4 B per entry instead of 20.
+- `changes` reads journal blocks and tail entries in `seq` order, and fetches each row's value from the tail or from its block; within one call a decoded block is kept for the next rows of the same block.
+- The standby's history replication (`history/<after>/<max>`, ADR 0036 stage C) and sinks keep reading `Store::changes`: nothing changes for them.
+
+### Reads
+
+- `scan(series, from, to, f)` and `edge` keep their signatures and answer the same rows: they decode the blocks that meet the range and merge the series' tail rows (tail wins on equal `t`), in time order.
+- New `Store::fold(series, from, to, interval, rollup, limit) -> Vec<Out>`: the same answer as `scan` + `Folder`, bit for bit. A block whose samples all fall in one window and inside `[from, to]`, and whose span has no tail rows, is folded from its header without decoding; any other block is decoded. `Historian::query` and Get History use it.
+- **One order of addition.** `sum`, `avg` (and so `delta` too) add in one order on every path: the non-`bad` values of each span in time order into a span sum, then the span sums of a window in time order. `Folder` does the same for rows it gets from `scan` (it starts a new span sum when a row's span changes), and the block header's sum is the span sum (or the sum of its part of a span split by `MAX_BLOCK_SAMPLES`, then those parts in order). So a query answers the same bits before and after `seal`. This changes today's `Folder` sums in their last bits; nobody stores them.
+- The header path needs no alignment from the caller. The test is per block: a window of 1 h starting at 10:17:23 covers three whole blocks and two partial ones, so it decodes at most two blocks per window boundary and folds the rest from headers. Windows shorter than two spans (1 min, 5 min, 15 min not aligned) decode their blocks; that path is still the 6–9× of the decoding. No client change is needed (Studio's steps, `load_history`, `wyrm-agent`, MCP send what they send today); a `from` aligned to 15 min only saves the edge blocks.
+- The header carries what `Folder` needs for every rollup it can answer from a block: for numbers first/last/min/max/sum and and/or of `truthy`; for `bool` also their numeric forms (0/1); `first`/`last` keep their `Value` kind (an `Int` block's first is an `Int`). The exact fields are the builder's, with the rule: header path and decode path give equal answers.
+- `MAX_SCAN` bounds decoded samples, with each header-only block counted as 1. A year of 1 Hz at an interval of 1 h is then about 35 000 headers, not 31.5 M rows.
+- Open files: the measurement of the spike shows the cost of reopening day files with a cold cache. The builder measures reads over 30 and 365 days with block files and sets `MAX_OPEN` and the page cache per file from that, within the 2 GB board (ADR 0014's 8 MiB × 4 is the current budget).
+
+### Other users of the store
+
+- `purge(series, from, to)`: whole day files as today; inside a day, the affected blocks are decoded, cut and rewritten (a block emptied is removed), tail rows deleted as today.
+- `drop_oldest_day`, `count_changes`, `copy_day`, `copy_index`, `day_bytes`, `series_under`, sink cursors: same behaviour on the new tables.
+- Backups (`.wyrm-backup` section `history`) copy the `v2/` day files and index as they are; their places (`place_of`) move under `history/v2/`. A backup whose history files are of the old format (paths `history/days/…`, `history/index.redb`) is refused for the `history` section with a clear message (`history_format`); the other sections restore. The standby's replication of history sends rows, so it does not depend on the format.
+- `restore.rs` writes rows through `Store::write`, then `seal`.
+
+### The old format
+
+- The new store lives in `data_dir/history/v2/` (`index.redb`, `days/`). A binary of the old format opens `data_dir/history/index.redb` and `days/` and never sees `v2/`; the new one never reads the old files. No conversion, and the two never write into each other's files.
+- The new binary deletes the old files (`history/index.redb`, `history/days/`) at start, with a log line and an audit record (`history_format_reset`), but not while an update of the broker is on trial (`update.json` says `trial`, ADR 0048): a rollback then finds its old history as it left it. The first start after the update is confirmed deletes them. Data recorded by the new binary during a trial that is rolled back stays in `v2/` and is used again by the next new-format start; data recorded by an old binary after a rollback is deleted with the old files by the next new-format start.
+- A check that must not change a store (`restore_check`, `restore_broker.rs`) opens it with a mode that refuses an old or unknown format (`history_format`) instead of starting an empty one.
+
+### What does not change
+
+Spec 01/03/05 (the `~val?history=` read, `agg`, `window`), the historian's nodes and actions, the sink feed `next {after, max}`, standby replication's wire form, `Folder`'s answers. No fixture changes.
+
+## Consequences
+
+- Reads of long ranges get faster by about 100–1000× when windows are aligned to 15 minutes, and 6–9× otherwise; raw reads 5–7×. Expected disk use falls from ≈ 94 B to ≈ 13–15 B per sample (blocks ≈ 9–10, journal ≈ 3–4), to be measured again on the built code.
+- Writes now cost a second write per sample (tail, then block at `seal`), plus a block rewrite per late row. The tail holds at most about 16 minutes of data per series, plus late rows.
+- No client changes: the header path works per block, whatever `from` is.
+- During a trial of a broker update the old and new history both stay on disk.
+- Better value encodings (decimal-scaled values stored as integers, about 3–5 B/sample instead of 6–7 for two-decimal sensor values) are left for later; the format byte allows them.
+
+## Non-goals
+
+- Converting existing stores; reading old-format backups.
+- Aggregates finer than a block (per minute) inside a header.
+- Compression on top of the encoding (zstd, LZ4).
+- Changing retention, sinks, Get History limits or the spec.
+
+## Alternatives
+
+- **Cache fix only** (`MAX_OPEN`, direct CBOR decode): ≈ 4× on long ranges, no disk gain. Kept inside this ADR as the open-files measurement.
+- **Hourly summaries beside the rows**: the same header-path gain for aligned trends, rows and journal unchanged; no gain for raw reads, no disk gain. Not chosen by the owner.
+- **Blocks of one hour**: better compression, but the tail holds up to an hour per series, and 15-min windows cannot use headers.
+- **A journal entry per block instead of per row**: the feed contract (`next` covers every number up to it) would need rows in `seq` order across interleaved blocks; per-row numbers in packed journal blocks keep the contract with ≈ 3–4 B per entry.
+- **Another engine (fjall, own files)**: ADR 0014's reasons stand.
+
+## Left to the builder
+
+Names of constants and their values within the ranges above (`SEAL_GRACE`, `SEAL_BUDGET`, journal block size, `MAX_BLOCK_SAMPLES`); the header's exact byte layout; how `seal` splits its work across calls; the test plan (the spike's checks become tests: round trip of every value kind, `fold` = `scan` + `Folder` on recorded data, `changes` across tail and sealed journal, late rows, purge inside a block, crash between write and seal); the perf group `history` in `tool/perf.sh` with the spike's table, before and after.
