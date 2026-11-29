@@ -13,8 +13,16 @@
 //! serialised and take their numbers in day order, so a reader never sees a
 //! number while a lower one is still to commit.
 //!
+//! Finished 15-minute spans are sealed from the tail into column blocks
+//! (ADR 0053, [`Store::seal`]); reads merge blocks and tail.
+//!
 //! All calls block (file I/O and fsync): run them off the async runtime.
 
+mod blocks;
+
+pub use blocks::SEAL_GRACE_US;
+
+use crate::block::BlockError;
 use crate::time::{day_name, parse_day, US_PER_DAY};
 use redb::{
     Builder, Database, ReadableDatabase, ReadableTable, ReadableTableMetadata, TableDefinition,
@@ -73,6 +81,9 @@ pub enum Error {
     /// The store is of another disk format (0: none recorded).
     #[error("history store: format {0}, this broker reads format 2")]
     Format(u64),
+    /// A stored block does not decode, or rows do not make one.
+    #[error("history store: {0}")]
+    Block(#[from] BlockError),
 }
 
 /// A redb error as [`Error`]: its words, and its I/O error kept as the
@@ -161,6 +172,17 @@ pub struct Row {
     pub t: u64,
     pub v: Value,
     pub q: Quality,
+}
+
+/// What one [`Store::seal`] did.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SealReport {
+    /// Spans sealed (each one block written).
+    pub spans: u64,
+    /// Tail rows sealed.
+    pub rows: u64,
+    /// The budget stopped the call before a span that can be sealed now.
+    pub more: bool,
 }
 
 /// One journal entry with its row, as a sink reads it (ADR 0026).
@@ -757,7 +779,8 @@ impl Store {
     }
 
     /// Call `f` for each row of `series` in `[from, to]`, oldest first,
-    /// until it returns `false`.
+    /// until it returns `false`: the blocks that meet the range and the tail
+    /// rows, merged in time order (a tail row wins on equal `t`).
     pub fn scan(
         &self,
         series: u32,
@@ -766,6 +789,8 @@ impl Store {
         mut f: impl FnMut(Row) -> bool,
     ) -> Result<()> {
         let (first, last) = ((from / US_PER_DAY) as i64, (to / US_PER_DAY) as i64);
+        // one decode buffer for every block of the scan
+        let mut buf = Vec::new();
         for day in self.days() {
             if day < first || day > last {
                 continue;
@@ -773,19 +798,8 @@ impl Store {
             let Some(h) = self.day(day, false)? else {
                 continue;
             };
-            let r = h.begin_read().map_err(db)?;
-            let t = match r.open_table(TAIL) {
-                Ok(t) => t,
-                Err(TableError::TableDoesNotExist(_)) => continue,
-                Err(e) => return Err(db(e)),
-            };
-            for item in t.range((series, from)..=(series, to)).map_err(db)? {
-                let (k, v) = item.map_err(db)?;
-                if let Some(row) = decode_row(k.value().1, v.value()) {
-                    if !f(row) {
-                        return Ok(());
-                    }
-                }
+            if !blocks::scan_day(&h, series, (from, to), &mut buf, &mut f)? {
+                return Ok(());
             }
         }
         Ok(())
@@ -801,31 +815,20 @@ impl Store {
         Ok(out)
     }
 
-    /// The first (`newest: false`) or last stored row of `series`.
+    /// The first (`newest: false`) or last stored row of `series`, in a
+    /// block or in the tail (the tail's on equal `t`).
     pub fn edge(&self, series: u32, newest: bool) -> Result<Option<Row>> {
         let mut days = self.days();
         if newest {
             days.reverse();
         }
+        let mut buf = Vec::new();
         for day in days {
             let Some(h) = self.day(day, false)? else {
                 continue;
             };
-            let r = h.begin_read().map_err(db)?;
-            let t = match r.open_table(TAIL) {
-                Ok(t) => t,
-                Err(TableError::TableDoesNotExist(_)) => continue,
-                Err(e) => return Err(db(e)),
-            };
-            let mut range = t.range((series, 0)..=(series, u64::MAX)).map_err(db)?;
-            let item = if newest {
-                range.next_back()
-            } else {
-                range.next()
-            };
-            if let Some(item) = item {
-                let (k, v) = item.map_err(db)?;
-                return Ok(decode_row(k.value().1, v.value()));
+            if let Some(row) = blocks::edge_day(&h, series, newest, &mut buf)? {
+                return Ok(Some(row));
             }
         }
         Ok(None)
