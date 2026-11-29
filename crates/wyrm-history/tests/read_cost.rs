@@ -769,7 +769,7 @@ fn perf_history_read() {
     // --- what the row store's bytes are, and what compaction gives back
     let (mut rows_st, mut rows_meta, mut ch_st, mut ch_meta, mut frag) =
         (0u64, 0u64, 0u64, 0u64, 0u64);
-    let days_dir = rdir.join("days");
+    let days_dir = rdir.join("v2/days");
     let mut files: Vec<PathBuf> = std::fs::read_dir(&days_dir)
         .unwrap()
         .map(|e| e.unwrap().path())

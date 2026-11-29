@@ -1019,7 +1019,7 @@ async fn standby_follows_history() {
         .await
     });
     eventually("a day file on the standby", 30, || async {
-        std::fs::read_dir(s_dir.join("history/days"))
+        std::fs::read_dir(s_dir.join("history/v2/days"))
             .ok()
             .and_then(|d| d.flatten().next())
             .map(|_| ())

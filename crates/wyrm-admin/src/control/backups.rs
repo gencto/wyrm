@@ -1110,7 +1110,7 @@ impl Control {
             let days = history_days(store, req.history_days);
             let all: u64 = days.iter().map(|day| store.day_bytes(*day)).sum();
             match req.kind {
-                Kind::Broker => all + len(d.join("history").join("index.redb")),
+                Kind::Broker => all + len(d.join("history").join("v2").join("index.redb")),
                 // a share by series, as a guide: the link's rows are read to know
                 Kind::Link => {
                     let n = store.series_count().max(1) as u64;

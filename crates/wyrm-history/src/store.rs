@@ -1,6 +1,6 @@
 //! The sample store (ADR 0014): one redb file per UTC day under
-//! `<dir>/days/YYYY-MM-DD.redb`, rows keyed `(series, t µs)` with the value
-//! as canonical CBOR `[v, q]`; `<dir>/index.redb` maps point keys to series
+//! `<dir>/v2/days/YYYY-MM-DD.redb`, rows keyed `(series, t µs)` with the value
+//! as canonical CBOR `[v, q]`; `<dir>/v2/index.redb` maps point keys to series
 //! numbers. A day is the unit of retention: deleting old data deletes whole
 //! files, so the disk gets the space back at once (redb reuses freed pages
 //! but does not shrink a file).
@@ -25,16 +25,23 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use wyrm_core::{codec, Quality, Value};
 
-const ROWS: TableDefinition<(u32, u64), &[u8]> = TableDefinition::new("rows");
+/// Day file: the tail, rows not yet sealed into blocks, `(series, t µs)` →
+/// CBOR `[v, q]` (the `rows` table of the old format, renamed).
+const TAIL: TableDefinition<(u32, u64), &[u8]> = TableDefinition::new("tail");
 const SERIES: TableDefinition<&str, u32> = TableDefinition::new("series");
 /// Day file: change journal, `seq → (series, t)`.
 const CHANGES: TableDefinition<u64, (u32, u64)> = TableDefinition::new("changes");
-/// Index: `seq` numbers reserved so far (`"seq_end"`, exclusive).
+/// Index: `seq` numbers reserved so far (`"seq_end"`, exclusive), the
+/// store's `"id"` and its disk `"format"`.
 const META: TableDefinition<&str, u64> = TableDefinition::new("meta");
 /// Index: the `seq` range of each day file, `day → (first, last)`.
 const DAY_SEQ: TableDefinition<i64, (u64, u64)> = TableDefinition::new("day_seq");
 /// Index: each sink's confirmed `seq` (ADR 0026).
 const SINK_SEQ: TableDefinition<&str, u64> = TableDefinition::new("sink_seq");
+/// The disk format this code reads and writes (`meta/format`).
+const FORMAT: u64 = 2;
+/// The store's own directory under the history directory.
+const V2: &str = "v2";
 /// `seq` numbers reserved per index transaction.
 const SEQ_BLOCK: u64 = 4096;
 /// Page cache of each open file. redb's default (1 GiB) does not fit the
@@ -63,6 +70,9 @@ pub enum Error {
     },
     #[error("history store: {0}")]
     Io(#[from] std::io::Error),
+    /// The store is of another disk format (0: none recorded).
+    #[error("history store: format {0}, this broker reads format 2")]
+    Format(u64),
 }
 
 /// A redb error as [`Error`]: its words, and its I/O error kept as the
@@ -111,6 +121,34 @@ redb_storage_error!(
     CompactionError,
     SavepointError
 );
+
+/// Whether an old-format store (`index.redb` or `days/` straight under
+/// `dir`, before `v2`) is there.
+pub fn old_format_present(dir: &Path) -> bool {
+    dir.join("index.redb").exists() || dir.join("days").exists()
+}
+
+/// Remove the old-format store of `dir` (never `dir/v2`): `true` when
+/// something was removed.
+pub fn remove_old_format(dir: &Path) -> std::io::Result<bool> {
+    let mut removed = false;
+    match std::fs::remove_file(dir.join("index.redb")) {
+        Ok(()) => removed = true,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    match std::fs::remove_dir_all(dir.join("days")) {
+        Ok(()) => removed = true,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    Ok(removed)
+}
+
+/// One `u64` of the index's `meta` table.
+fn meta_u64(t: &impl ReadableTable<&'static str, u64>, key: &str) -> Result<Option<u64>> {
+    Ok(t.get(key).map_err(db)?.map(|v| v.value()))
+}
 
 pub type Result<T> = std::result::Result<T, Error>;
 
@@ -207,15 +245,50 @@ fn builder() -> Builder {
 }
 
 impl Store {
-    /// Open or create the store in `dir`.
+    /// Open or create the store in `dir/v2`.
     pub fn open(dir: &Path) -> Result<Self> {
+        let root = dir;
+        let dir = dir.join(V2);
         std::fs::create_dir_all(dir.join("days"))?;
         let index = builder()
             .create(dir.join("index.redb"))
             .map_err(|e| match e {
-                redb::DatabaseError::DatabaseAlreadyOpen => Error::InUse(dir.to_path_buf()),
+                redb::DatabaseError::DatabaseAlreadyOpen => Error::InUse(root.to_path_buf()),
                 e => db(e),
             })?;
+        Self::with_index(dir, index)
+    }
+
+    /// Open the store in `dir/v2` only if it is there with its format
+    /// recorded: [`Error::Format`]`(0)` otherwise. Creates nothing.
+    pub fn open_existing(dir: &Path) -> Result<Self> {
+        let root = dir;
+        let dir = dir.join(V2);
+        let path = dir.join("index.redb");
+        if !path.is_file() {
+            return Err(Error::Format(0));
+        }
+        let index = builder().open(&path).map_err(|e| match e {
+            redb::DatabaseError::DatabaseAlreadyOpen => Error::InUse(root.to_path_buf()),
+            e => db(e),
+        })?;
+        let recorded = {
+            let r = index.begin_read().map_err(db)?;
+            match r.open_table(META) {
+                Ok(t) => meta_u64(&t, "format")?,
+                Err(TableError::TableDoesNotExist(_)) => None,
+                Err(e) => return Err(db(e)),
+            }
+        };
+        if recorded.is_none() {
+            return Err(Error::Format(0));
+        }
+        Self::with_index(dir, index)
+    }
+
+    /// The store of `dir` (its own `v2` directory) on an open `index`:
+    /// checks or records the format, loads the series and the journal.
+    fn with_index(dir: PathBuf, index: Database) -> Result<Self> {
         let mut series = HashMap::new();
         let mut journal = Journal::default();
         let id;
@@ -223,11 +296,19 @@ impl Store {
             let txn = index.begin_write().map_err(db)?;
             {
                 let mut meta = txn.open_table(META).map_err(db)?;
-                let end = meta.get("seq_end").map_err(db)?.map_or(1, |v| v.value());
+                let end = meta_u64(&meta, "seq_end")?.unwrap_or(1);
                 // unused numbers of the last block are skipped: gaps, no repeats
                 journal.next = end;
                 journal.end = end;
-                let stored = meta.get("id").map_err(db)?.map(|v| v.value());
+                let format = meta_u64(&meta, "format")?;
+                match format {
+                    Some(FORMAT) => {}
+                    Some(other) => return Err(Error::Format(other)),
+                    None => {
+                        meta.insert("format", FORMAT).map_err(db)?;
+                    }
+                }
+                let stored = meta_u64(&meta, "id")?;
                 id = match stored {
                     Some(id) if id != 0 => id,
                     _ => {
@@ -274,7 +355,7 @@ impl Store {
             txn.commit().map_err(db)?;
         }
         Ok(Self {
-            dir: dir.to_owned(),
+            dir,
             index,
             id,
             series: Mutex::new(series),
@@ -475,7 +556,7 @@ impl Store {
             };
             let txn = h.begin_write().map_err(db)?;
             {
-                let mut t = txn.open_table(ROWS).map_err(db)?;
+                let mut t = txn.open_table(TAIL).map_err(db)?;
                 let mut c = txn.open_table(CHANGES).map_err(db)?;
                 for (s, ts, v) in rows {
                     t.insert((*s, *ts), v.as_slice()).map_err(db)?;
@@ -534,7 +615,7 @@ impl Store {
                 continue;
             };
             let r = h.begin_read().map_err(db)?;
-            let (c, t) = match (r.open_table(CHANGES), r.open_table(ROWS)) {
+            let (c, t) = match (r.open_table(CHANGES), r.open_table(TAIL)) {
                 (Ok(c), Ok(t)) => (c, t),
                 (Err(TableError::TableDoesNotExist(_)), _)
                 | (_, Err(TableError::TableDoesNotExist(_))) => continue,
@@ -693,7 +774,7 @@ impl Store {
                 continue;
             };
             let r = h.begin_read().map_err(db)?;
-            let t = match r.open_table(ROWS) {
+            let t = match r.open_table(TAIL) {
                 Ok(t) => t,
                 Err(TableError::TableDoesNotExist(_)) => continue,
                 Err(e) => return Err(db(e)),
@@ -731,7 +812,7 @@ impl Store {
                 continue;
             };
             let r = h.begin_read().map_err(db)?;
-            let t = match r.open_table(ROWS) {
+            let t = match r.open_table(TAIL) {
                 Ok(t) => t,
                 Err(TableError::TableDoesNotExist(_)) => continue,
                 Err(e) => return Err(db(e)),
@@ -774,7 +855,7 @@ impl Store {
             let left = {
                 let txn = h.begin_write().map_err(db)?;
                 let left = {
-                    let mut t = txn.open_table(ROWS).map_err(db)?;
+                    let mut t = txn.open_table(TAIL).map_err(db)?;
                     match series {
                         Some(s) => t
                             .retain_in((s, from)..=(s, to), |_, _| {
@@ -806,7 +887,7 @@ impl Store {
 
     fn rows_in(h: &Database) -> Result<u64> {
         let r = h.begin_read().map_err(db)?;
-        match r.open_table(ROWS) {
+        match r.open_table(TAIL) {
             Ok(t) => t.len().map_err(db),
             Err(TableError::TableDoesNotExist(_)) => Ok(0),
             Err(e) => Err(db(e)),
@@ -872,8 +953,8 @@ impl Store {
         let w = out.begin_write().map_err(db)?;
         let mut n = 0u64;
         {
-            let mut rows = w.open_table(ROWS).map_err(db)?;
-            match r.open_table(ROWS) {
+            let mut rows = w.open_table(TAIL).map_err(db)?;
+            match r.open_table(TAIL) {
                 Ok(t) => {
                     for item in t.iter().map_err(db)? {
                         let (k, v) = item.map_err(db)?;
@@ -1038,6 +1119,108 @@ mod tests {
     }
 
     #[test]
+    fn opens_in_v2_and_records_the_format() {
+        let dir = temp("v2");
+        let st = Store::open(&dir).unwrap();
+        assert_eq!(st.dir(), dir.join("v2"));
+        drop(st);
+        assert!(dir.join("v2/index.redb").is_file());
+        assert!(dir.join("v2/days").is_dir());
+        assert!(!dir.join("index.redb").exists() && !dir.join("days").exists());
+        let idx = Builder::new().open(dir.join("v2/index.redb")).unwrap();
+        let r = idx.begin_read().unwrap();
+        let meta = r.open_table(META).unwrap();
+        assert_eq!(meta.get("format").unwrap().map(|v| v.value()), Some(2));
+        drop(meta);
+        drop(r);
+        drop(idx);
+        Store::open(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn refuses_another_format() {
+        let dir = temp("format");
+        drop(Store::open(&dir).unwrap());
+        {
+            let idx = Builder::new().open(dir.join("v2/index.redb")).unwrap();
+            let txn = idx.begin_write().unwrap();
+            txn.open_table(META).unwrap().insert("format", 3).unwrap();
+            txn.commit().unwrap();
+        }
+        let e = Store::open(&dir).err().unwrap();
+        assert!(matches!(e, Error::Format(3)), "{e:?}");
+        assert_eq!(
+            e.to_string(),
+            "history store: format 3, this broker reads format 2"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// An old store: `index.redb` and `days/` straight under the directory,
+    /// with the table named `rows`.
+    fn make_old_store(dir: &Path) {
+        const OLD_ROWS: TableDefinition<(u32, u64), &[u8]> = TableDefinition::new("rows");
+        std::fs::create_dir_all(dir.join("days")).unwrap();
+        let idx = Builder::new().create(dir.join("index.redb")).unwrap();
+        let txn = idx.begin_write().unwrap();
+        txn.open_table(SERIES).unwrap().insert("wy/s/a", 1).unwrap();
+        txn.commit().unwrap();
+        let day = Builder::new()
+            .create(dir.join("days/2026-11-10.redb"))
+            .unwrap();
+        let txn = day.begin_write().unwrap();
+        txn.open_table(OLD_ROWS)
+            .unwrap()
+            .insert((1, 5), &b"x"[..])
+            .unwrap();
+        txn.commit().unwrap();
+    }
+
+    #[test]
+    fn open_existing_refuses_an_empty_dir_and_an_old_store() {
+        let dir = temp("existing");
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(matches!(Store::open_existing(&dir), Err(Error::Format(0))));
+        assert!(
+            std::fs::read_dir(&dir).unwrap().next().is_none(),
+            "nothing is created"
+        );
+        make_old_store(&dir);
+        assert!(matches!(Store::open_existing(&dir), Err(Error::Format(0))));
+        assert!(!dir.join("v2").exists());
+        // a v2 index without a format is refused too, and stays as it is
+        std::fs::create_dir_all(dir.join("v2")).unwrap();
+        drop(Builder::new().create(dir.join("v2/index.redb")).unwrap());
+        assert!(matches!(Store::open_existing(&dir), Err(Error::Format(0))));
+        std::fs::remove_dir_all(dir.join("v2")).unwrap();
+        drop(Store::open(&dir).unwrap());
+        assert!(Store::open_existing(&dir).is_ok());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn old_format_is_found_and_removed_without_touching_v2() {
+        let dir = temp("old-format");
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(!old_format_present(&dir));
+        assert!(!remove_old_format(&dir).unwrap());
+        make_old_store(&dir);
+        let st = Store::open(&dir).unwrap();
+        let a = st.series_id("wy/s/new", true).unwrap().unwrap();
+        st.write(&[row(a, 1_000, 1.0)]).unwrap();
+        drop(st);
+        assert!(old_format_present(&dir));
+        assert!(remove_old_format(&dir).unwrap());
+        assert!(!dir.join("index.redb").exists() && !dir.join("days").exists());
+        assert!(!old_format_present(&dir));
+        assert!(!remove_old_format(&dir).unwrap());
+        let st = Store::open_existing(&dir).unwrap();
+        assert_eq!(st.read(a, 0, u64::MAX, 10).unwrap().len(), 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn copies_made_while_writing_open_as_a_store() {
         let dir = temp("copy");
         let st = Store::open(&dir).unwrap();
@@ -1046,7 +1229,8 @@ mod tests {
         st.write(&[row(a, t0, 1.0), row(a, t0 + US_PER_DAY, 2.0)])
             .unwrap();
         st.set_sink_seq("pg", Some(1)).unwrap();
-        let out = temp("copy-out");
+        let root = temp("copy-out");
+        let out = root.join("v2");
         std::fs::create_dir_all(out.join("days")).unwrap();
         // days first, the index last; a write in between is not in the days
         // copied and does no harm in the index
@@ -1061,7 +1245,7 @@ mod tests {
         let id = st.id();
         let last = st.last_seq();
         drop(st);
-        let copy = Store::open(&out).unwrap();
+        let copy = Store::open(&root).unwrap();
         assert_eq!(copy.id(), id);
         assert_eq!(copy.read(a, 0, u64::MAX, 10).unwrap().len(), 2);
         assert_eq!(copy.read(b, 0, u64::MAX, 10).unwrap().len(), 0);

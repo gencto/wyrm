@@ -127,7 +127,7 @@
     "crates/wyrm-gateway/src/ws.rs": 3,
     "crates/wyrm-history-sync/src/lib.rs": 23,
     "crates/wyrm-history/src/rollup.rs": 1,
-    "crates/wyrm-history/src/store.rs": 3,
+    "crates/wyrm-history/src/store.rs": 1,
     "crates/wyrm-link-api/src/args.rs": 3,
     "crates/wyrm-link-api/src/rights.rs": 7,
     "crates/wyrm-link-portable/src/lib.rs": 6,

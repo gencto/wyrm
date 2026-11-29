@@ -1496,13 +1496,17 @@ async fn a_restore_that_does_not_open_is_undone() {
             })
             .collect()
     };
-    let state = files(&dir.join("history"));
+    let state = files(&dir.join("history/v2"));
     assert!(state.contains_key("index.redb"));
 
     // a history index that is no database, staged as a restore of `history`
     let pending = dir.join("restore.pending");
-    std::fs::create_dir_all(pending.join("data/history/days")).unwrap();
-    std::fs::write(pending.join("data/history/index.redb"), vec![0xA5u8; 4096]).unwrap();
+    std::fs::create_dir_all(pending.join("data/history/v2/days")).unwrap();
+    std::fs::write(
+        pending.join("data/history/v2/index.redb"),
+        vec![0xA5u8; 4096],
+    )
+    .unwrap();
     std::fs::write(
         pending.join("plan.json"),
         br#"{"by":"user:eve","backup":"e2e 2026-11-13T10:00:00Z","sections":["history"],"dirs":["history"]}"#,
@@ -1529,7 +1533,7 @@ async fn a_restore_that_does_not_open_is_undone() {
         "{e}"
     );
     // everything is as it was, and the folder is set aside with the reason
-    assert_eq!(files(&dir.join("history")), state);
+    assert_eq!(files(&dir.join("history/v2")), state);
     assert!(!pending.exists());
     assert!(dir.join("restore.failed/plan.json").is_file());
     assert!(!dir.join("restore.failed/data").exists());

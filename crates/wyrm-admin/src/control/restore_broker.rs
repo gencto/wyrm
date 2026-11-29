@@ -1637,11 +1637,13 @@ impl Staging<'_> {
     /// `history`: its index and day files, which must open.
     fn history(&mut self) -> Result<(), BrokerRestoreError> {
         let dir = self.data.join("history");
-        std::fs::create_dir_all(dir.join("days")).map_err(|e| FileError::new(&dir, e))?;
+        // the store lives in `history/v2` (ADR 0053); the archive's names are unchanged
+        let v2 = dir.join("v2");
+        std::fs::create_dir_all(v2.join("days")).map_err(|e| FileError::new(&v2, e))?;
         for (p, place) in &self.c.places {
             match place {
-                Place::HistoryIndex => self.r.extract(p, &dir.join("index.redb"), None)?,
-                Place::HistoryDay(day) => self.r.extract(p, &dir.join("days").join(day), None)?,
+                Place::HistoryIndex => self.r.extract(p, &v2.join("index.redb"), None)?,
+                Place::HistoryDay(day) => self.r.extract(p, &v2.join("days").join(day), None)?,
                 _ => continue,
             };
         }
