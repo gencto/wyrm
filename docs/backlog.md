@@ -457,7 +457,7 @@ before 1.0. Estimates in person-days, tests included.
 
 - Option 1, supervised restart: done 2026-11-05 (`docs/operations.md`,
   SIGTERM handled, back-off cap 5 s, e2e `broker_restart_rto`). Figures
-  from `cargo test --release -p wyrmd --test e2e broker_restart_rto --
+  from `cargo test --release -p wyrmd --test e2e_standby broker_restart_rto --
   --nocapture`, one embedded and one process mock link, restart at once:
 
   | Host | start → ready | kill → ready | `wyrmd` without links, RSS |

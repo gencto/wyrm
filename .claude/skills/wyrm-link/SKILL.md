@@ -33,7 +33,7 @@ description: Create or extend a WYRM protocol connector (driver) on the driver f
    - Values found on the host for a field (serial ports): `Driver::choices`; a root `rescan` action: `Driver::RESCAN` (modbus: "Rescan For Serial Ports").
    - Make sure a late reply after a timeout cannot be taken for the next request (transaction or sequence ids).
 5. Extend the simulator (`src/sim.rs`, feature `sim`) with the device's behaviour and failure modes (exceptions, silence, disconnect), and the tests in `tests/sim.rs`: values and data types, point errors, write + read-back, silent device → `uncertain/stale` then `bad/comm_fail`, connection down → `failed` (with the `error` leaf) and children `stopped_by_parent`. Tests poll all the time (the default) and use generous waits (10 s).
-6. To run it from `wyrmd`, register the driver in `crates/wyrmd/src/lib.rs` (params validation, `start_boxed::<…>`, `run_link`).
+6. To run it from `wyrmd`, register the driver in `crates/wyrmd/src/embedded.rs` (params validation, `start_boxed::<…>`, `run_link`).
 7. Check: `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`.
 
 ## Rules

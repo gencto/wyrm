@@ -1,0 +1,476 @@
+//! [`Daemon`]: open the stores, start the router and the control plane,
+//! serve until stopped.
+
+use super::*;
+
+pub struct Daemon {
+    pub(super) cfg: Config,
+    pub(super) ctl: Arc<Control>,
+    pub(super) flows: Arc<FlowHost>,
+    /// Opened once: every broker build restarts the storage link on it.
+    pub(super) storage: Arc<wyrm_storage::Store>,
+    pub(super) gateway: Option<Arc<Gateway>>,
+    pub(super) reload: tokio::sync::mpsc::UnboundedReceiver<()>,
+}
+
+/// The control plane's config: its keys (the flow key and the gateway's, at their caps),
+/// its places and the sections of `wyrmd.json5` it runs by.
+fn control_config(
+    cfg: &Config,
+    flows: &FlowHost,
+    gateway: Option<&Arc<Gateway>>,
+    link_exe: PathBuf,
+) -> Result<ControlConfig, Error> {
+    // The gateway signs one token per user request with that user's
+    // grants. Links, the flow engine and the admin trust its key; the
+    // grants decide (only the admin role reaches `sys/**`).
+    // Caps: flows never get config (spec 06); gateway tokens carry the
+    // user's grants, up to config on devices.
+    let devices = vec![format!("wy/{}/downstream", cfg.site)];
+    let mut link_keys = vec![wyrm_link_sdk::LimitedKey {
+        key: flows.verifying_key(),
+        cap: wyrm_core::Perm::Write,
+        scopes: devices.clone(),
+        subject: None,
+    }];
+    link_keys.extend(gateway.map(|g| wyrm_link_sdk::LimitedKey {
+        key: g.verifying_key(),
+        cap: wyrm_core::Perm::Config,
+        scopes: devices.clone(),
+        subject: None,
+    }));
+    Ok(ControlConfig {
+        site: cfg.site.clone(),
+        data_dir: cfg.data_dir.clone(),
+        admin_keys: cfg.admin_keys()?,
+        control_keys: gateway.map(|g| g.verifying_key()).into_iter().collect(),
+        link_keys,
+        operators: cfg.operators.clone(),
+        dev: cfg.profile == Profile::Dev,
+        link_endpoint: cfg.link_endpoint(),
+        tls_names: cfg.tls_names.clone(),
+        metrics_interval: Duration::from_millis(cfg.metrics_interval_ms.max(100)),
+        link_exe,
+        max_restarts: cfg.max_restarts,
+        per_link_router_rules: cfg.peers.upstream_val_hz.is_some(),
+        link_limits: wyrm_link_sdk::limits::Limits {
+            memory_mb: cfg.link_limits.memory_mb,
+            open_files: cfg.link_limits.open_files,
+        },
+        anchor_dir: cfg.state_anchor_dir.clone(),
+        anchor_init: cfg.init_anchors,
+        repository: wyrm_admin::official::repository_url(cfg.packages.repository.as_deref()),
+        scheduler: cfg.scheduler.enabled,
+        dql: cfg.dql.enabled,
+        alarm: cfg.alarm.enabled,
+        uplink: cfg.uplink.enabled,
+        backups: wyrm_admin::BackupConfig {
+            keep_days: cfg.backups.keep_days.clamp(1, 3650),
+            max_mb: cfg.backups.max_mb,
+            export_secrets: cfg.backups.export_secrets,
+            send_links: cfg.backups.checked_send_links()?,
+            config: cfg.config_file.as_deref().and_then(masked_config),
+            schemas: BTreeMap::from([
+                (
+                    "users".to_owned(),
+                    <wyrm_gateway::users::UserDb as wyrm_state::State>::SCHEMA,
+                ),
+                (
+                    "flows".to_owned(),
+                    <wyrm_flow::store::FlowStore as wyrm_state::State>::SCHEMA,
+                ),
+            ]),
+        },
+        keep_previous_days: cfg.packages.keep_previous_days,
+        seed_dir: cfg.packages.seed_dir.clone(),
+        updates: update::update_config(cfg)?,
+    })
+}
+
+/// What a start refuses in the registry: a link under the name of a downstream site, a link
+/// under the id of the storage or of an embedded link, an upstream site that was a
+/// downstream broker of this one.
+fn refuse_taken_names(cfg: &Config, ctl: &Control) -> Result<(), Error> {
+    // A link installed at runtime before its name became a downstream
+    // site would overlap `downstream/<d>` (ADR 0007): refuse to start.
+    if let Some(d) = cfg
+        .peers
+        .downstream
+        .iter()
+        .find(|d| ctl.registry().links.contains_key(&d.site))
+    {
+        return Err(format!(
+            "peers.downstream {:?}: a link with that id exists; remove the link first",
+            d.site
+        )
+        .into());
+    }
+    // The broker storage owns this id since spec 0.2.2 (ADR 0017): a link
+    // stored under it would share its audit records, overlays and logs.
+    if ctl.registry().links.contains_key(STORAGE_LINK) {
+        return Err(format!(
+            "a link with id {STORAGE_LINK:?} exists; the id belongs to the broker storage since spec 0.2.2 (ADR 0017): remove the link with the previous wyrmd first"
+        )
+        .into());
+    }
+    // The same for the embedded scheduler (ADR 0022): it would also share
+    // `downstream/scheduler`.
+    if ctl.registry().links.contains_key(SCHEDULER_LINK) {
+        return Err(format!(
+            "a link with id {SCHEDULER_LINK:?} exists; the id belongs to the embedded scheduler (ADR 0022): remove the link with the previous wyrmd first"
+        )
+        .into());
+    }
+    // And for the embedded DQL link (ADR 0025): `downstream/dql`.
+    if ctl.registry().links.contains_key(DQL_LINK) {
+        return Err(format!(
+            "a link with id {DQL_LINK:?} exists; the id belongs to the embedded DQL link (ADR 0025): remove the link with the previous wyrmd first"
+        )
+        .into());
+    }
+    // And for the embedded alarm link (ADR 0034): `downstream/alarm`.
+    if ctl.registry().links.contains_key(ALARM_LINK) {
+        return Err(format!(
+            "a link with id {ALARM_LINK:?} exists; the id belongs to the embedded alarm link (ADR 0034): remove the link with the previous wyrmd first"
+        )
+        .into());
+    }
+    // And for the embedded uplink (ADR 0035): `downstream/uplink`.
+    if ctl.registry().links.contains_key(UPLINK_LINK) {
+        return Err(format!(
+            "a link with id {UPLINK_LINK:?} exists; the id belongs to the embedded uplink (ADR 0035): remove the link with the previous wyrmd first"
+        )
+        .into());
+    }
+    // A name our CA issued `broker:<site>` for keeps a valid certificate:
+    // as an upstream site it would match that site's ACL subject.
+    if let Some(u) = cfg
+        .peers
+        .upstream
+        .iter()
+        .find(|u| ctl.registry().issued_brokers.contains(&u.site))
+    {
+        return Err(format!(
+            "peers.upstream {:?}: was a downstream broker of this site (ADR 0015)",
+            u.site
+        )
+        .into());
+    }
+    Ok(())
+}
+
+/// A restore applied at this start (`restored`), or one that was not applied: in the log
+/// and in the audit.
+fn record_restore(
+    ctl: &Control,
+    data_dir: &std::path::Path,
+    restored: Option<wyrm_admin::control::restore_broker::Applied>,
+) {
+    if let Some(r) = restored {
+        tracing::info!(sections = %wyrm_admin::backup::section_names(&r.sections), "restore applied");
+        ctl.record(
+            &r.by,
+            AuditOp::RestoreApplied,
+            &r.backup,
+            wyrm_core::Status::Ok,
+            &format!(
+                "sections {}",
+                wyrm_admin::backup::section_names(&r.sections)
+            ),
+        );
+    }
+    // a restore that was not applied: said once, where people look
+    if let Some(f) = wyrm_admin::control::restore_broker::take_failure(data_dir) {
+        tracing::error!(
+            by = %f.by, backup = %f.backup,
+            "the restore was not applied, the state before it is in place: {}", f.error
+        );
+        ctl.record(
+            &f.by,
+            AuditOp::RestoreFailed,
+            &f.backup,
+            wyrm_core::Status::InternalError,
+            &format!(
+                "sections {}; not applied, the state before it is in place: {}",
+                wyrm_admin::backup::section_names(&f.sections),
+                f.error
+            ),
+        );
+    }
+}
+
+impl Daemon {
+    /// Open state and CA, apply `wyrmd.json5` links. `link_exe` hosts
+    /// process links (`<link_exe> link <driver>`), normally this binary.
+    pub fn open(cfg: Config, link_exe: PathBuf) -> Result<Self, Error> {
+        use wyrm_admin::control::restore_broker as restore;
+        std::fs::create_dir_all(&cfg.data_dir)?;
+        // A restore staged by `sys/backups/~act/restore_apply {mode: replace}`
+        // (ADR 0048 §3.6): put in place before any store opens, all of it or
+        // nothing. A plan that cannot be applied leaves the state as it was
+        // (`Ok(None)`) and this start goes on with it.
+        let data_dir = cfg.data_dir.clone();
+        let restored = restore::apply_pending(&data_dir).map_err(|e| {
+            format!("restore.pending: {e}. The state before the restore could not be put back")
+        })?;
+        let applied = restored.is_some();
+        match Self::open_stores(cfg, link_exe, restored) {
+            Ok(d) => {
+                // the stores opened on it: what the restore replaced goes
+                if applied {
+                    restore::commit_pending(&data_dir);
+                }
+                Ok(d)
+            }
+            // The stores did not open on what the restore put in place:
+            // everything goes back, and the next start (the supervisor's)
+            // runs on the state before it and reports the failure.
+            //
+            // The error is text and `e` is not its source, on purpose: `e` is
+            // about the restored state, which `undo_pending` has just taken
+            // away, so it is no longer true of this `data_dir`. A caller that
+            // opens again while `store_held` says so would start on the state
+            // before the restore and never show this report; with a text it
+            // gives the report to the operator, who starts again.
+            Err(e) if applied => match restore::undo_pending(&data_dir, &e.to_string()) {
+                Ok(()) => Err(format!(
+                    "the restore was not applied ({e}): the state before it is back in place, \
+                     start again"
+                )
+                .into()),
+                Err(u) => Err(format!(
+                    "the restore was not applied ({e}) and the state before it could not be \
+                     put back ({u}): see restore.pending"
+                )
+                .into()),
+            },
+            Err(e) => Err(e),
+        }
+    }
+
+    fn open_stores(
+        cfg: Config,
+        link_exe: PathBuf,
+        restored: Option<wyrm_admin::control::restore_broker::Applied>,
+    ) -> Result<Self, Error> {
+        let hmac = wyrm_admin::secret::load_or_create_key(&cfg.data_dir.join("flows.key"))?;
+        let anchor = |name: &str| cfg.state_anchor_dir.as_ref().map(|d| d.join(name));
+        if let Some(d) = &cfg.state_anchor_dir {
+            // Not created here: it belongs on another medium the operator mounts.
+            if !d.is_dir() {
+                return Err(format!(
+                    "state_anchor_dir {}: not a directory (mount it, then run `wyrmd init-anchors`)",
+                    d.display()
+                )
+                .into());
+            }
+        }
+        let flows_anchor = anchor("flows.head");
+        let flows = FlowHost::open_anchored(
+            &cfg.data_dir.join("flows"),
+            &hmac,
+            &cfg.site,
+            flows_anchor.as_deref().map(|a| (a, cfg.init_anchors)),
+        )
+        .map_err(OpenError::named)?;
+        // flow counters in `~val.stats` at the pace of `sys` metrics, never faster than
+        // every 5 s: gateway and historian watchers of `dataflows/**` see each one (ADR 0045)
+        flows.set_stats_every(Duration::from_millis(cfg.metrics_interval_ms.max(5_000)));
+        let storage = Arc::new(
+            wyrm_storage::Store::open(&cfg.data_dir.join("storage")).map_err(OpenError::named)?,
+        );
+        let gateway = match &cfg.gateway {
+            None => None,
+            Some(g) => Some(open_gateway(&cfg, g, true)?),
+        };
+        let ctl_cfg = control_config(&cfg, &flows, gateway.as_ref(), link_exe)?;
+        let (ctl, reload) =
+            Control::open(ctl_cfg, Arc::new(Drivers)).map_err(control_open_error)?;
+        wyrm_link_wasm::set_component_root(ctl.component_store());
+        ctl.set_storage(&storage);
+        ctl.set_peers(cfg.peers.peer_config());
+        // a site now in wyrmd.json5 and still in the registry: json5 wins
+        ctl.drop_shadowed_peers();
+        // watches stored with a tree route before routes resolved
+        ctl.resolve_watch_routes();
+        refuse_taken_names(&cfg, &ctl)?;
+        ctl.issue_broker_certs()?;
+        if let Some(gw) = &gateway {
+            let audit = ctl.clone();
+            gw.set_audit(move |e| gateway_audit(&audit, e));
+            ctl.set_role_grants(Arc::new(GatewayRoles(Arc::downgrade(gw))));
+        }
+        ctl.bootstrap(&cfg.config_links())?;
+        record_restore(&ctl, &cfg.data_dir, restored);
+        // an update the guard took back is recorded by the version it
+        // went back to (ADR 0048 §2.6)
+        ctl.update_started();
+        Ok(Self {
+            cfg,
+            ctl,
+            flows,
+            storage,
+            gateway,
+            reload,
+        })
+    }
+
+    pub fn control(&self) -> Arc<Control> {
+        self.ctl.clone()
+    }
+
+    pub fn gateway(&self) -> Option<Arc<Gateway>> {
+        self.gateway.clone()
+    }
+
+    /// Serve until `shutdown` completes; rebuild the broker on reload requests.
+    pub async fn run_until(mut self, shutdown: impl Future<Output = ()>) -> Result<(), Error> {
+        tokio::pin!(shutdown);
+        let r = self.serve(shutdown).await;
+        // Also on errors: supervised link processes must not outlive us.
+        self.ctl.shutdown().await;
+        r
+    }
+
+    pub(super) async fn serve(
+        &mut self,
+        mut shutdown: std::pin::Pin<&mut impl Future<Output = ()>>,
+    ) -> Result<(), Error> {
+        // Long actions are closed by this loop alone, before a rebuild, and
+        // opened again by it once the next broker is up. A first start opens
+        // nothing: the listeners answer before `Broker::start` returns (by
+        // Zenoh's `scouting/delay`, 500 ms), so an unasked `reopen` there
+        // would undo a `quiesce` taken meanwhile.
+        let mut closed = false;
+        loop {
+            // Both QUIC listeners under one deadline: `STANDBY_HOLD` counts
+            // on a single wait.
+            let peers = &self.cfg.peers;
+            let ports = [peers.listen.as_deref(), peers.enroll.as_deref()];
+            let busy = wait_udp_free(
+                &ports.into_iter().flatten().collect::<Vec<_>>(),
+                QUIC_PORT_WAIT,
+            )
+            .await;
+            if let Some(ep) = peers.listen.as_deref().filter(|ep| busy.contains(ep)) {
+                tracing::warn!(
+                    endpoint = %ep,
+                    "QUIC peer port in use: downstream brokers cannot connect until a restart"
+                );
+            }
+            if let Some(ep) = peers.enroll.as_deref().filter(|ep| busy.contains(ep)) {
+                tracing::warn!(
+                    endpoint = %ep,
+                    "QUIC enrollment port in use: downstream brokers cannot enroll until a restart"
+                );
+            }
+            let broker = Broker::start(
+                &self.cfg,
+                &self.ctl,
+                &self.flows,
+                &self.storage,
+                self.gateway.as_ref(),
+            )
+            .await?;
+            if std::mem::take(&mut closed) {
+                self.ctl.reopen();
+            }
+            self.ctl.release_standby();
+            tracing::info!(site = %self.cfg.site, locators = ?broker.locators(), "broker up");
+            let reload = tokio::select! {
+                _ = shutdown.as_mut() => false,
+                // a restore staged in `restore.pending` (ADR 0048 §3.6):
+                // stop cleanly, the supervisor starts the broker again
+                _ = self.ctl.stop_requested() => {
+                    tracing::info!("stop requested from sys: stopping for a restart");
+                    false
+                }
+                r = self.reload.recv() => r.is_some(),
+            };
+            if reload {
+                // A standby (ADR 0036) must not take the closed listeners
+                // for an absence: it waits until the router is back (or the
+                // hold runs out). It reads the hold with its next poll.
+                self.ctl.hold_standby(STANDBY_HOLD);
+                if self.ctl.standby_recent(Duration::from_secs(5)) {
+                    tokio::time::sleep(STANDBY_HOLD_READ).await;
+                }
+                // A package install in flight finishes on this broker; new
+                // ones answer `busy` until the next broker is up.
+                closed = true;
+                self.ctl.quiesce(Duration::from_secs(180)).await;
+                // Fail closed: an old runtime that did not close may keep
+                // sessions under the old ACL, so the daemon ends and its
+                // supervisor starts it clean.
+                broker.stop().await?;
+            } else if let Err(e) = broker.stop().await {
+                // At exit a close that times out (a busy peer link) is only
+                // reported: nothing runs after it.
+                tracing::warn!("closing the broker at exit: {e}");
+            }
+            if !reload {
+                break;
+            }
+            // Coalesce bursts (several installs in a row).
+            while self.reload.try_recv().is_ok() {}
+            tracing::info!("ACL changed: rebuilding the router runtime");
+        }
+        Ok(())
+    }
+}
+
+/// How long a broker start waits for an old runtime (a rebuild, or a
+/// restart in the same process) to let the QUIC peer ports go: one
+/// deadline for all of them.
+const QUIC_PORT_WAIT: Duration = Duration::from_secs(30);
+
+/// How long a standby waits for a rebuild (ADR 0036): the QUIC port wait
+/// and the router build, with room to spare. Released as soon as the
+/// router is up.
+pub(super) const STANDBY_HOLD: Duration = Duration::from_secs(60);
+
+/// How long the rebuild waits for a connected standby to read the hold (it
+/// polls once a second).
+const STANDBY_HOLD_READ: Duration = Duration::from_millis(2500);
+
+/// Wait until the UDP ports of the `quic/<host>:<port>` endpoints are free,
+/// all under one deadline `max` from now (each address once); returns the
+/// endpoints whose port is still in use. The old runtime's QUIC endpoint
+/// keeps a port while its connections drain; Zenoh 1.10.1 tries a listener
+/// once (`listen/timeout_ms` 0), so a busy port would leave downstream
+/// brokers out until the next restart.
+pub(super) async fn wait_udp_free<'a>(endpoints: &[&'a str], max: Duration) -> Vec<&'a str> {
+    let deadline = std::time::Instant::now() + max;
+    let mut done: Vec<(&str, bool)> = Vec::new();
+    let mut busy = Vec::new();
+    for &ep in endpoints {
+        let Some(addr) = ep.strip_prefix("quic/") else {
+            continue;
+        };
+        let free = match done.iter().find(|(a, _)| *a == addr) {
+            Some(&(_, free)) => free,
+            None => {
+                let free = wait_addr_free(addr, deadline).await;
+                done.push((addr, free));
+                free
+            }
+        };
+        if !free {
+            busy.push(ep);
+        }
+    }
+    busy
+}
+
+/// Wait until UDP `addr` can be bound, at least one try even past `deadline`.
+async fn wait_addr_free(addr: &str, deadline: std::time::Instant) -> bool {
+    loop {
+        if std::net::UdpSocket::bind(addr).is_ok() {
+            return true;
+        }
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}

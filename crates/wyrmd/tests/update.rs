@@ -36,7 +36,7 @@ const SITE: &str = "upd";
 static HEAVY: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// A loopback port below the ephemeral ranges, never handed out twice (the
-/// scheme of `tests/e2e.rs`, with its lock files, so both can run at once).
+/// scheme of `tests/e2e_support`, with its lock files, so both can run at once).
 fn free_port() -> u16 {
     use std::sync::atomic::AtomicU32;
     const FIRST: u32 = 20_000;

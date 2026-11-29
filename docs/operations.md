@@ -757,7 +757,7 @@ processes and the last output of the link process. Run it on the target
 hardware:
 
 ```bash
-cargo test --release -p wyrmd --test e2e broker_restart_rto -- --nocapture
+cargo test --release -p wyrmd --test e2e_standby broker_restart_rto -- --nocapture
 ```
 
 Measured figures live in `docs/backlog.md` item 13 beside the `wyr bench`
