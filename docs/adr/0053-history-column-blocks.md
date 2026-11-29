@@ -42,14 +42,14 @@ The day files stay (one redb file per UTC day, retention by whole files, `index.
 ### Spans and blocks
 
 - A **span** is 15 minutes of UTC time, aligned (`span_start = t - t % 15 min`). A block holds the samples of one series in one span. 15 minutes bounds the tail (below) and lets a window of 15 min, 30 min, 1 h, 1 day use headers when it is aligned; 4 headers per hour cost nothing to read.
-- A block holds at most `MAX_BLOCK_SAMPLES` (8192) samples. A span with more is split into several blocks keyed by their first sample's time inside the span (`span_start` of the first block = the span start; the next ones = their first `t`). Every block lies inside one span.
+- One block holds all samples of one series in one span, however many (1 Hz ≈ 8 KB, 50 Hz ≈ 400 KB). A span is never split into several blocks: the sum of a block is then the sum of its span, and `sum`/`avg` give the same bits before and after `seal` (amended 2026-11-30 while planning; the first draft split spans at 8192 samples, which made the sums of points above 9 Hz change in their last bits at `seal`).
 - **Encoding** of a block: a fixed header, then columns.
   - Header: format byte, value kind, sample count, count of non-`bad` samples, first and last `t`, and for numeric kinds the first, last, min, max, sum of the non-`bad` values (as `Folder` folds them), and for `bool` the and/or of the non-`bad` values.
   - Time: first `t` in the header, then delta-of-delta, zigzag, LEB128.
   - Quality: runs `(code, length)`.
   - Values by kind, chosen per block: `float` (XOR with the previous value's bits, zero bytes trimmed on both ends, as in the spike), `int` (`Int`/`UInt` as i64 delta, zigzag, LEB128; a `UInt` above `i64::MAX` makes the block `cbor`), `bool` (bit set), `cbor` (each value as canonical CBOR, back to back) for `Str`, `Bytes`, `Array`, `Map`, `Null` and blocks of mixed kinds. A `cbor` block has no numeric aggregates.
   - `heads` holds a copy of the header, so a rollup reads headers without loading blocks (the spike: 1.3 ms with headers inside the blocks, < 0.05 ms with a header table).
-- Lossless: a block decodes to the same `(t, v, q)` rows that were written; `Value` kinds are kept (`Int` stays `Int`, `-0.0` and NaN bits stay).
+- Lossless against today's store: a block decodes to the rows `scan` returns today for the same writes, i.e. each value as it comes back from its canonical CBOR (`codec::value_to_vec` then `codec::from_slice`; a non-negative `Int` comes back as `UInt`, a float as the codec gives it back).
 
 ### Tail and sealing
 
@@ -61,7 +61,7 @@ The day files stay (one redb file per UTC day, retention by whole files, `index.
 ### Journal
 
 - The contract of ADR 0026 stays exactly: every written row has its own `seq`; `changes(after, limit, want)` answers rows with `seq > after` in `seq` order, the value read being the row's current one (as today); `next` covers every entry looked at; numbers are reserved in blocks in `index.redb`; each day file records its `seq` range.
-- New: `seal` also packs `changes` entries into journal blocks of up to 4096 consecutive numbers whose rows are sealed: key = first `seq`; body = count, then for each entry the series (LEB128) and `t` (zigzag LEB128 delta from the previous entry's `t`; entries of one flush have almost the same `t`). Gaps of numbers (a crash between reservation and write) are kept as a run marker. Expected ≈ 3–4 B per entry instead of 20.
+- New: `seal` also packs a day file's `changes` entries into journal blocks of 4096 entries, lowest numbers first (the rest stays in `changes` until the day has ended, then is packed whole): key = first `seq`; body = count, last `seq`, then for each entry the `seq` (LEB128 delta from the previous one: the numbers of one day file are not contiguous, since `seq` is one counter for the store and late rows go to older days), the series (LEB128) and `t` (zigzag LEB128 delta from the previous entry's `t`; entries of one flush have almost the same `t`). Expected ≈ 4–5 B per entry instead of 20.
 - `changes` reads journal blocks and tail entries in `seq` order, and fetches each row's value from the tail or from its block; within one call a decoded block is kept for the next rows of the same block.
 - The standby's history replication (`history/<after>/<max>`, ADR 0036 stage C) and sinks keep reading `Store::changes`: nothing changes for them.
 
@@ -69,7 +69,7 @@ The day files stay (one redb file per UTC day, retention by whole files, `index.
 
 - `scan(series, from, to, f)` and `edge` keep their signatures and answer the same rows: they decode the blocks that meet the range and merge the series' tail rows (tail wins on equal `t`), in time order.
 - New `Store::fold(series, from, to, interval, rollup, limit) -> Vec<Out>`: the same answer as `scan` + `Folder`, bit for bit. A block whose samples all fall in one window and inside `[from, to]`, and whose span has no tail rows, is folded from its header without decoding; any other block is decoded. `Historian::query` and Get History use it.
-- **One order of addition.** `sum`, `avg` (and so `delta` too) add in one order on every path: the non-`bad` values of each span in time order into a span sum, then the span sums of a window in time order. `Folder` does the same for rows it gets from `scan` (it starts a new span sum when a row's span changes), and the block header's sum is the span sum (or the sum of its part of a span split by `MAX_BLOCK_SAMPLES`, then those parts in order). So a query answers the same bits before and after `seal`. This changes today's `Folder` sums in their last bits; nobody stores them.
+- **One order of addition.** `sum`, `avg` (and so `delta` too) add in one order on every path: the non-`bad` values of each span in time order into a span sum, then the span sums of a window in time order. `Folder` does the same for rows it gets from `scan` (it starts a new span sum when a row's span changes), and the block header's sum is the span sum. So a query answers the same bits before and after `seal`. This changes today's `Folder` sums in their last bits; nobody stores them.
 - The header path needs no alignment from the caller. The test is per block: a window of 1 h starting at 10:17:23 covers three whole blocks and two partial ones, so it decodes at most two blocks per window boundary and folds the rest from headers. Windows shorter than two spans (1 min, 5 min, 15 min not aligned) decode their blocks; that path is still the 6–9× of the decoding. No client change is needed (Studio's steps, `load_history`, `wyrm-agent`, MCP send what they send today); a `from` aligned to 15 min only saves the edge blocks.
 - The header carries what `Folder` needs for every rollup it can answer from a block: for numbers first/last/min/max/sum and and/or of `truthy`; for `bool` also their numeric forms (0/1); `first`/`last` keep their `Value` kind (an `Int` block's first is an `Int`). The exact fields are the builder's, with the rule: header path and decode path give equal answers.
 - `MAX_SCAN` bounds decoded samples, with each header-only block counted as 1. A year of 1 Hz at an interval of 1 h is then about 35 000 headers, not 31.5 M rows.
@@ -94,7 +94,7 @@ Spec 01/03/05 (the `~val?history=` read, `agg`, `window`), the historian's nodes
 
 ## Consequences
 
-- Reads of long ranges get faster by about 100–1000× when windows are aligned to 15 minutes, and 6–9× otherwise; raw reads 5–7×. Expected disk use falls from ≈ 94 B to ≈ 13–15 B per sample (blocks ≈ 9–10, journal ≈ 3–4), to be measured again on the built code.
+- Reads of long ranges get faster by about 100–1000× when windows are aligned to 15 minutes, and 6–9× otherwise; raw reads 5–7×. Expected disk use falls from ≈ 94 B to ≈ 13–15 B per sample (blocks ≈ 9–10, journal ≈ 4–5), to be measured again on the built code.
 - Writes now cost a second write per sample (tail, then block at `seal`), plus a block rewrite per late row. The tail holds at most about 16 minutes of data per series, plus late rows.
 - No client changes: the header path works per block, whatever `from` is.
 - During a trial of a broker update the old and new history both stay on disk.
@@ -112,9 +112,9 @@ Spec 01/03/05 (the `~val?history=` read, `agg`, `window`), the historian's nodes
 - **Cache fix only** (`MAX_OPEN`, direct CBOR decode): ≈ 4× on long ranges, no disk gain. Kept inside this ADR as the open-files measurement.
 - **Hourly summaries beside the rows**: the same header-path gain for aligned trends, rows and journal unchanged; no gain for raw reads, no disk gain. Not chosen by the owner.
 - **Blocks of one hour**: better compression, but the tail holds up to an hour per series, and 15-min windows cannot use headers.
-- **A journal entry per block instead of per row**: the feed contract (`next` covers every number up to it) would need rows in `seq` order across interleaved blocks; per-row numbers in packed journal blocks keep the contract with ≈ 3–4 B per entry.
+- **A journal entry per block instead of per row**: the feed contract (`next` covers every number up to it) would need rows in `seq` order across interleaved blocks; per-row numbers in packed journal blocks keep the contract with ≈ 4–5 B per entry.
 - **Another engine (fjall, own files)**: ADR 0014's reasons stand.
 
 ## Left to the builder
 
-Names of constants and their values within the ranges above (`SEAL_GRACE`, `SEAL_BUDGET`, journal block size, `MAX_BLOCK_SAMPLES`); the header's exact byte layout; how `seal` splits its work across calls; the test plan (the spike's checks become tests: round trip of every value kind, `fold` = `scan` + `Folder` on recorded data, `changes` across tail and sealed journal, late rows, purge inside a block, crash between write and seal); the perf group `history` in `tool/perf.sh` with the spike's table, before and after.
+Names of constants and their values within the ranges above (`SEAL_GRACE`, `SEAL_BUDGET`, journal block size); the header's exact byte layout; how `seal` splits its work across calls; the test plan (the spike's checks become tests: round trip of every value kind, `fold` = `scan` + `Folder` on recorded data, `changes` across tail and sealed journal, late rows, purge inside a block, crash between write and seal); the perf group `history` in `tool/perf.sh` with the spike's table, before and after.
