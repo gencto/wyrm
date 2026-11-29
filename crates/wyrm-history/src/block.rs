@@ -264,10 +264,13 @@ pub fn encode(rows: &[Row]) -> Result<(Vec<u8>, Head), BlockError> {
 
     let mut out = Vec::with_capacity(head_bytes.len() + rows.len() * 4 + 16);
     out.push(FORMAT);
-    put_varint(&mut out, head_bytes.len() as u64);
+    put_varint(
+        &mut out,
+        u64::try_from(head_bytes.len()).map_err(|_e| BlockError::Input("head too long"))?,
+    );
     out.extend_from_slice(&head_bytes);
     put_times(&mut out, rows)?;
-    put_qualities(&mut out, rows);
+    put_qualities(&mut out, rows)?;
     match kind {
         Kind::Float => put_floats(&mut out, &vals)?,
         Kind::Int => put_ints(&mut out, &vals)?,
@@ -292,14 +295,18 @@ fn put_times(out: &mut Vec<u8>, rows: &[Row]) -> Result<(), BlockError> {
     Ok(())
 }
 
-fn put_qualities(out: &mut Vec<u8>, rows: &[Row]) {
+fn put_qualities(out: &mut Vec<u8>, rows: &[Row]) -> Result<(), BlockError> {
     let mut rest = rows;
     while let Some(first) = rest.first() {
         let run = rest.iter().take_while(|r| r.q == first.q).count();
         out.push(first.q.code());
-        put_varint(out, run as u64);
+        put_varint(
+            out,
+            u64::try_from(run).map_err(|_e| BlockError::Input("quality run"))?,
+        );
         rest = rest.get(run..).unwrap_or_default();
     }
+    Ok(())
 }
 
 fn put_floats(out: &mut Vec<u8>, vals: &[Value]) -> Result<(), BlockError> {
@@ -360,7 +367,7 @@ fn put_bools(out: &mut Vec<u8>, vals: &[Value]) -> Result<(), BlockError> {
 
 /// The head as canonical CBOR (an array).
 pub fn encode_head(h: &Head) -> Result<Vec<u8>, BlockError> {
-    minicbor::to_vec(h).map_err(|_e| BlockError::Input("head does not encode"))
+    codec::to_vec(h).map_err(|_e| BlockError::Input("head does not encode"))
 }
 
 /// The head of `bytes` (exactly the CBOR of [`encode_head`]).

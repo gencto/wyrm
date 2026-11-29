@@ -33,15 +33,15 @@ pub struct Acc {
     first: Option<Value>,
     #[cbor(n(1), with = "opt_value")]
     last: Option<Value>,
-    #[n(2)]
+    #[cbor(n(2), with = "opt_float")]
     first_n: Option<f64>,
-    #[n(3)]
+    #[cbor(n(3), with = "opt_float")]
     last_n: Option<f64>,
-    #[n(4)]
+    #[cbor(n(4), with = "opt_float")]
     min: Option<f64>,
-    #[n(5)]
+    #[cbor(n(5), with = "opt_float")]
     max: Option<f64>,
-    #[n(6)]
+    #[cbor(n(6), with = "float")]
     sum: f64,
     #[n(7)]
     nums: u64,
@@ -80,6 +80,48 @@ mod opt_value {
             Some(0) => Ok(None),
             Some(1) => Value::decode(d, ctx).map(Some),
             _ => Err(decode::Error::message("an optional value has 0 or 1 items")),
+        }
+    }
+}
+
+/// `f64` in the workspace's shortest lossless form (`codec::encode_float`).
+mod float {
+    use super::*;
+
+    pub fn encode<C, W: encode::Write>(
+        v: &f64,
+        e: &mut Encoder<W>,
+        _ctx: &mut C,
+    ) -> Result<(), encode::Error<W::Error>> {
+        wyrm_core::codec::encode_float(e, *v)
+    }
+
+    pub fn decode<C>(d: &mut Decoder<'_>, _ctx: &mut C) -> Result<f64, decode::Error> {
+        d.f64()
+    }
+}
+
+/// `Option<f64>`: `null` or a shortest-form float.
+mod opt_float {
+    use super::*;
+
+    pub fn encode<C, W: encode::Write>(
+        v: &Option<f64>,
+        e: &mut Encoder<W>,
+        _ctx: &mut C,
+    ) -> Result<(), encode::Error<W::Error>> {
+        match v {
+            Some(x) => wyrm_core::codec::encode_float(e, *x),
+            None => e.null().map(|_| ()),
+        }
+    }
+
+    pub fn decode<C>(d: &mut Decoder<'_>, _ctx: &mut C) -> Result<Option<f64>, decode::Error> {
+        if d.datatype()? == minicbor::data::Type::Null {
+            d.null()?;
+            Ok(None)
+        } else {
+            d.f64().map(Some)
         }
     }
 }
