@@ -6,7 +6,7 @@
 //! row is a sample not sealed yet; on equal `t` it replaces the block's
 //! sample, in reads and when its span is sealed again.
 
-use super::{db, decode_row, Result, Row, SealReport, Store, TAIL};
+use super::{db, decode_row, journal, Result, Row, SealReport, Store, TAIL};
 use crate::block::{self, span_start, BlockError, SPAN_US};
 use crate::time::US_PER_DAY;
 use redb::{Database, ReadOnlyTable, ReadTransaction, ReadableTable, TableDefinition, TableError};
@@ -88,6 +88,13 @@ impl Store {
     /// whole, so the last one may pass the budget, and the first one is
     /// sealed whatever it is. A tail row that does not decode stays in the
     /// tail (no read returns it; a newer broker may) and is not sealable.
+    ///
+    /// The same transaction packs the day file's journal (see
+    /// [`journal`]): the lowest [`JOURNAL_BLOCK`](crate::jblock::JOURNAL_BLOCK)
+    /// `changes` entries into one journal block while that many are left,
+    /// and all of them once the day is older than `now`'s day. Packing is
+    /// not counted in the budget, but a day whose only work is packing waits
+    /// for the next call once the budget is spent, as a day with spans does.
     pub fn seal(&self, now: u64, budget: usize) -> Result<SealReport> {
         let mut report = SealReport::default();
         let Some(last) = now.checked_sub(SPAN_US + SEAL_GRACE_US) else {
@@ -95,6 +102,8 @@ impl Store {
         };
         // rows below `cut` are in spans that may be sealed
         let cut = span_start(last) + SPAN_US;
+        // days before this one have ended: their journal is packed whole
+        let today = now / US_PER_DAY;
         let budget = u64::try_from(budget).unwrap_or(u64::MAX);
         let mut buf = Vec::new();
         for day in self.days() {
@@ -110,7 +119,8 @@ impl Store {
             let Some(h) = self.day(day, false)? else {
                 continue;
             };
-            if !has_sealable(&h, cut)? {
+            let ended = start / US_PER_DAY < today;
+            if !has_sealable(&h, cut)? && !journal::has_work(&h, ended)? {
                 continue;
             }
             // the budget is spent: no write transaction for this day
@@ -118,7 +128,7 @@ impl Store {
                 report.more = true;
                 break;
             }
-            if seal_day(&h, cut, budget, &mut report, &mut buf)? {
+            if seal_day(&h, (cut, ended), budget, &mut report, &mut buf)? {
                 report.more = true;
                 break;
             }
@@ -166,11 +176,12 @@ fn has_sealable(h: &Database, cut: u64) -> Result<bool> {
     Ok(next_sealable(&tail, (0, 0), cut)?.is_some())
 }
 
-/// Seal the spans below `cut` of one day file in one transaction; `true`
-/// when the budget stopped it before a span that is left.
+/// Seal the spans below `cut` of one day file and pack its journal (the
+/// rest of it too when the day has `ended`) in one transaction; `true` when
+/// the budget stopped it before a span that is left.
 fn seal_day(
     h: &Database,
-    cut: u64,
+    (cut, ended): (u64, bool),
     budget: u64,
     report: &mut SealReport,
     buf: &mut Vec<Row>,
@@ -224,6 +235,7 @@ fn seal_day(
             at = (series, end);
         }
     }
+    journal::pack(&txn, ended)?;
     #[cfg(test)]
     if FAIL_BEFORE_COMMIT.with(std::cell::Cell::get) {
         return Err(super::Error::Db(
@@ -399,7 +411,7 @@ impl Store {
     clippy::cast_possible_truncation,
     reason = "test code: a failed step fails the test"
 )]
-mod tests {
+pub(crate) mod tests {
     use super::super::tests::temp;
     use crate::block::tests::{sets, BASE};
     use crate::block::SPAN_US;
@@ -408,14 +420,14 @@ mod tests {
     use wyrm_core::{Quality, Value};
 
     /// `now` of a seal that seals every span.
-    const FAR: u64 = u64::MAX;
-    const SEC: u64 = 1_000_000;
+    pub(crate) const FAR: u64 = u64::MAX;
+    pub(crate) const SEC: u64 = 1_000_000;
 
-    type Rows = Vec<(u64, Vec<u8>)>;
+    pub(crate) type Rows = Vec<(u64, Vec<u8>)>;
 
     /// Rows as `(t, stored bytes)`: equal bytes are equal values, NaN and
     /// -0.0 included (`Value`'s `PartialEq` is not).
-    fn fp(rows: &[Row]) -> Rows {
+    pub(crate) fn fp(rows: &[Row]) -> Rows {
         rows.iter().map(|r| (r.t, encode_row(&r.v, r.q))).collect()
     }
 
@@ -460,7 +472,7 @@ mod tests {
 
     /// `secs` seconds of series 1..=3 at 1 Hz from `start`, in 10-minute
     /// batches, each `t` a little off the second.
-    fn write_secs(st: &Store, start: u64, secs: usize) {
+    pub(crate) fn write_secs(st: &Store, start: u64, secs: usize) {
         let vals = values();
         for batch in (0..secs).step_by(600) {
             let mut rows: Vec<NewRow> = Vec::new();

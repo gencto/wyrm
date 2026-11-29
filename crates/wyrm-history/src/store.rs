@@ -14,11 +14,14 @@
 //! number while a lower one is still to commit.
 //!
 //! Finished 15-minute spans are sealed from the tail into column blocks
-//! (ADR 0053, [`Store::seal`]); reads merge blocks and tail.
+//! (ADR 0053, [`Store::seal`]); reads merge blocks and tail. The same seal
+//! packs the journal into journal blocks; the feed reads them and the
+//! entries left in `changes` in `seq` order.
 //!
 //! All calls block (file I/O and fsync): run them off the async runtime.
 
 mod blocks;
+mod journal;
 
 pub use blocks::SEAL_GRACE_US;
 
@@ -181,7 +184,8 @@ pub struct SealReport {
     pub spans: u64,
     /// Tail rows sealed.
     pub rows: u64,
-    /// The budget stopped the call before a span that can be sealed now.
+    /// The budget stopped the call before a day with work it can do now (a
+    /// span to seal or journal entries to pack).
     pub more: bool,
 }
 
@@ -596,7 +600,9 @@ impl Store {
     /// skipped; a row written twice comes once per write. Only numbers
     /// committed when the read starts are read: a write holds the journal
     /// until its last day commits, so every number up to `next - 1` then is
-    /// on disk, and a later write's numbers are all above it.
+    /// on disk, and a later write's numbers are all above it. A row's value
+    /// comes from the tail, or from its block once its span is sealed; its
+    /// size is its stored bytes, canonical CBOR `[v, q]`, in both.
     pub fn changes(
         &self,
         after: u64,
@@ -629,6 +635,9 @@ impl Store {
         let mut bound = upto;
         // a day read stopped before its end: rows above the batch's last one were not looked at
         let mut partial = false;
+        // a decoded journal block, and the rows of the blocks values came from
+        let mut entries = Vec::new();
+        let mut cache = journal::BlockCache::default();
         for (day, lo) in days {
             if lo > bound {
                 break;
@@ -636,43 +645,26 @@ impl Store {
             let Some(h) = self.day(day, false)? else {
                 continue;
             };
-            let r = h.begin_read().map_err(db)?;
-            let (c, t) = match (r.open_table(CHANGES), r.open_table(TAIL)) {
-                (Ok(c), Ok(t)) => (c, t),
-                (Err(TableError::TableDoesNotExist(_)), _)
-                | (_, Err(TableError::TableDoesNotExist(_))) => continue,
-                (Err(e), _) | (_, Err(e)) => return Err(db(e)),
-            };
+            let dj = journal::DayJournal::open(&h)?;
             let (mut taken, mut day_bytes) = (0, 0);
-            for item in c.range(after + 1..=bound).map_err(db)? {
-                let (k, v) = item.map_err(db)?;
-                let (series, ts) = v.value();
+            dj.entries(after, bound, &mut entries, |seq, series, ts| {
                 if !want(series) {
-                    continue;
+                    return Ok(true);
                 }
-                let Some(bytes) = t.get((series, ts)).map_err(db)? else {
-                    continue;
+                let Some((row, n)) = dj.row(series, ts, &mut cache)? else {
+                    return Ok(true);
                 };
-                let bytes = bytes.value();
-                if let Some(row) = decode_row(ts, bytes) {
-                    all.push((
-                        Change {
-                            seq: k.value(),
-                            series,
-                            row,
-                        },
-                        bytes.len(),
-                    ));
-                    taken += 1;
-                    day_bytes += bytes.len();
-                    // a later row of this day comes after these in the merge: past the byte
-                    // bound it cannot be sent either
-                    if taken >= limit.rows || day_bytes > limit.bytes {
-                        partial = true;
-                        break;
-                    }
+                all.push((Change { seq, series, row }, n));
+                taken += 1;
+                day_bytes += n;
+                // a later row of this day comes after these in the merge: past the byte
+                // bound it cannot be sent either
+                if taken >= limit.rows || day_bytes > limit.bytes {
+                    partial = true;
+                    return Ok(false);
                 }
-            }
+                Ok(true)
+            })?;
             // keep what fits the batch so far; once it is full (rows or bytes), nothing above its
             // last row can join: later days and reads stop there
             all.sort_by_key(|(c, _)| c.seq);
@@ -725,17 +717,11 @@ impl Store {
         let Some(h) = self.day(day, false)? else {
             return Ok(0);
         };
-        let r = h.begin_read().map_err(db)?;
-        let c = match r.open_table(CHANGES) {
-            Ok(c) => c,
-            Err(TableError::TableDoesNotExist(_)) => return Ok(0),
-            Err(e) => return Err(db(e)),
-        };
         let mut n = 0;
-        for item in c.range(after.saturating_add(1)..).map_err(db)? {
-            let (_, v) = item.map_err(db)?;
-            n += u64::from(want(v.value().0));
-        }
+        journal::DayJournal::open(&h)?.entries(after, u64::MAX, &mut Vec::new(), |_, s, _| {
+            n += u64::from(want(s));
+            Ok(true)
+        })?;
         Ok(n)
     }
 

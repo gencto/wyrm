@@ -10,13 +10,13 @@
 use crate::block::{put_varint, unzz, zz, BlockError, Reader};
 
 /// The most entries of one journal block.
-pub const JOURNAL_BLOCK: usize = 4096;
+pub(crate) const JOURNAL_BLOCK: usize = 4096;
 
 /// The fewest bytes one entry takes: a series and a `t` delta, one byte each.
 const MIN_ENTRY: usize = 2;
 
 /// Packs `(seq, series, t)` entries, `seq` strictly increasing.
-pub fn encode(entries: &[(u64, u32, u64)]) -> Result<Vec<u8>, BlockError> {
+pub(crate) fn encode(entries: &[(u64, u32, u64)]) -> Result<Vec<u8>, BlockError> {
     let (Some(first), Some(last)) = (entries.first(), entries.last()) else {
         return Err(BlockError::Input("a journal block needs an entry"));
     };
@@ -67,7 +67,7 @@ fn header(r: &mut Reader<'_>) -> Result<(usize, u64, u64), BlockError> {
 }
 
 /// Appends the block's entries to `out`.
-pub fn decode(bytes: &[u8], out: &mut Vec<(u64, u32, u64)>) -> Result<(), BlockError> {
+pub(crate) fn decode(bytes: &[u8], out: &mut Vec<(u64, u32, u64)>) -> Result<(), BlockError> {
     let mut r = Reader { b: bytes, p: 0 };
     let (count, first, last) = header(&mut r)?;
     if r.rest().len() < count.saturating_mul(MIN_ENTRY) {
@@ -108,7 +108,7 @@ pub fn decode(bytes: &[u8], out: &mut Vec<(u64, u32, u64)>) -> Result<(), BlockE
 }
 
 /// The last `seq` of a block, from its header alone.
-pub fn last_seq(bytes: &[u8]) -> Result<u64, BlockError> {
+pub(crate) fn last_seq(bytes: &[u8]) -> Result<u64, BlockError> {
     let mut r = Reader { b: bytes, p: 0 };
     header(&mut r).map(|h| h.2)
 }
