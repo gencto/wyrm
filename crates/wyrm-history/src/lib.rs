@@ -3,6 +3,7 @@
 
 pub mod block;
 pub mod engine;
+pub mod jblock;
 pub mod query;
 pub mod rollup;
 pub mod store;

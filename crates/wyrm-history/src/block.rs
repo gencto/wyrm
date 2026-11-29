@@ -108,7 +108,7 @@ pub struct Head {
 
 // ------------------------------------------------------------- helpers
 
-fn put_varint(out: &mut Vec<u8>, mut x: u64) {
+pub(crate) fn put_varint(out: &mut Vec<u8>, mut x: u64) {
     while x >= 0x80 {
         out.push(x.to_le_bytes()[0] | 0x80);
         x >>= 7;
@@ -116,26 +116,26 @@ fn put_varint(out: &mut Vec<u8>, mut x: u64) {
     out.push(x.to_le_bytes()[0]);
 }
 
-fn zz(x: i64) -> u64 {
+pub(crate) fn zz(x: i64) -> u64 {
     u64::from_le_bytes(((x << 1) ^ (x >> 63)).to_le_bytes())
 }
 
-fn unzz(x: u64) -> i64 {
+pub(crate) fn unzz(x: u64) -> i64 {
     i64::from_le_bytes((x >> 1).to_le_bytes()) ^ -i64::from(x & 1 == 1)
 }
 
 /// A bounds-checked cursor over the bytes of a block.
-struct Reader<'a> {
-    b: &'a [u8],
-    p: usize,
+pub(crate) struct Reader<'a> {
+    pub(crate) b: &'a [u8],
+    pub(crate) p: usize,
 }
 
 impl<'a> Reader<'a> {
-    fn rest(&self) -> &'a [u8] {
+    pub(crate) fn rest(&self) -> &'a [u8] {
         self.b.get(self.p..).unwrap_or_default()
     }
 
-    fn byte(&mut self) -> Result<u8, BlockError> {
+    pub(crate) fn byte(&mut self) -> Result<u8, BlockError> {
         let b = *self
             .b
             .get(self.p)
@@ -144,7 +144,7 @@ impl<'a> Reader<'a> {
         Ok(b)
     }
 
-    fn take(&mut self, len: usize) -> Result<&'a [u8], BlockError> {
+    pub(crate) fn take(&mut self, len: usize) -> Result<&'a [u8], BlockError> {
         let end = self
             .p
             .checked_add(len)
@@ -157,7 +157,7 @@ impl<'a> Reader<'a> {
         Ok(s)
     }
 
-    fn varint(&mut self) -> Result<u64, BlockError> {
+    pub(crate) fn varint(&mut self) -> Result<u64, BlockError> {
         let (mut x, mut shift) = (0u64, 0u32);
         loop {
             let byte = self.byte()?;
@@ -177,7 +177,7 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.p >= self.b.len()
     }
 }
