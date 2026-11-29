@@ -184,8 +184,10 @@ pub struct SealReport {
     pub spans: u64,
     /// Tail rows sealed.
     pub rows: u64,
-    /// The budget stopped the call before a day with work it can do now (a
-    /// span to seal or journal entries to pack).
+    /// Change journal entries packed into journal blocks.
+    pub entries: u64,
+    /// The budget stopped the call before work it can do now (a span to
+    /// seal or journal entries to pack).
     pub more: bool,
 }
 

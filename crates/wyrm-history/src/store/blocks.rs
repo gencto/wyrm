@@ -83,18 +83,19 @@ impl Store {
     /// SEAL_GRACE_US <= now`) into blocks, oldest day first: each span's
     /// rows are laid over its block (a new one when it has none), the block
     /// is written with its head and the rows leave the tail, in one
-    /// transaction per day file. A call stops before the next span once
-    /// `budget` tail rows are sealed and reports `more`; a span is sealed
-    /// whole, so the last one may pass the budget, and the first one is
-    /// sealed whatever it is. A tail row that does not decode stays in the
-    /// tail (no read returns it; a newer broker may) and is not sealable.
+    /// transaction per day file. A tail row that does not decode stays in
+    /// the tail (no read returns it; a newer broker may) and is not sealable.
     ///
-    /// The same transaction packs the day file's journal (see
-    /// [`journal`]): the lowest [`JOURNAL_BLOCK`](crate::jblock::JOURNAL_BLOCK)
-    /// `changes` entries into one journal block while that many are left,
-    /// and all of them once the day is older than `now`'s day. Packing is
-    /// not counted in the budget, but a day whose only work is packing waits
-    /// for the next call once the budget is spent, as a day with spans does.
+    /// The same transaction packs the day file's change journal, after its
+    /// spans: the lowest 4096 `changes` entries into one journal block while
+    /// that many are left, and the rest as one block once the day is older
+    /// than `now`'s day.
+    ///
+    /// `budget` bounds the tail rows sealed plus the journal entries packed:
+    /// a call stops before the next span or journal block once the budget is
+    /// spent and reports `more`. A span and a journal block are done whole,
+    /// so the last one may pass the budget, and the first one is done
+    /// whatever it is.
     pub fn seal(&self, now: u64, budget: usize) -> Result<SealReport> {
         let mut report = SealReport::default();
         let Some(last) = now.checked_sub(SPAN_US + SEAL_GRACE_US) else {
@@ -124,7 +125,7 @@ impl Store {
                 continue;
             }
             // the budget is spent: no write transaction for this day
-            if report.spans > 0 && report.rows >= budget {
+            if spent(&report, budget) {
                 report.more = true;
                 break;
             }
@@ -135,6 +136,13 @@ impl Store {
         }
         Ok(report)
     }
+}
+
+/// Whether a call has spent its budget: work done (tail rows sealed plus
+/// journal entries packed) and at least `budget` of it.
+pub(super) fn spent(report: &SealReport, budget: u64) -> bool {
+    let done = report.rows.saturating_add(report.entries);
+    done > 0 && done >= budget
 }
 
 /// The first tail key from `at` on of a row that can be sealed: below
@@ -178,7 +186,7 @@ fn has_sealable(h: &Database, cut: u64) -> Result<bool> {
 
 /// Seal the spans below `cut` of one day file and pack its journal (the
 /// rest of it too when the day has `ended`) in one transaction; `true` when
-/// the budget stopped it before a span that is left.
+/// the budget stopped it before a span or a journal block that is left.
 fn seal_day(
     h: &Database,
     (cut, ended): (u64, bool),
@@ -195,7 +203,7 @@ fn seal_day(
         // the first tail key not looked at yet
         let mut at = (0u32, 0u64);
         while let Some((series, t)) = next_sealable(&tail, at, cut)? {
-            if report.spans > 0 && report.rows >= budget {
+            if spent(report, budget) {
                 stopped = true;
                 break;
             }
@@ -235,7 +243,7 @@ fn seal_day(
             at = (series, end);
         }
     }
-    journal::pack(&txn, ended)?;
+    stopped |= journal::pack(&txn, ended, budget, report)?;
     #[cfg(test)]
     if FAIL_BEFORE_COMMIT.with(std::cell::Cell::get) {
         return Err(super::Error::Db(
@@ -412,7 +420,9 @@ impl Store {
     reason = "test code: a failed step fails the test"
 )]
 pub(crate) mod tests {
+    use super::super::journal::{self, JOURNAL};
     use super::super::tests::temp;
+    use super::super::CHANGES;
     use crate::block::tests::{sets, BASE};
     use crate::block::SPAN_US;
     use crate::store::{encode_row, NewRow, Row, Store};
@@ -604,24 +614,32 @@ pub(crate) mod tests {
         write_secs(&a, BASE + 77 * SEC, 3334);
         write_secs(&b, BASE + 77 * SEC, 3334);
         assert_eq!(a.count(super::TAIL), 3 * 3334);
+        let pending = |st: &Store| journal::tests::count(st, CHANGES);
         let mut calls = 0;
         loop {
             let rep = a.seal(FAR, 1000).unwrap();
             calls += 1;
-            assert!(rep.spans >= 1, "every call seals a span");
-            // a span is sealed whole: the budget is exceeded by one span at most
+            // journal packing counts in the budget too (the day has ended)
+            assert!(rep.spans >= 1 || rep.entries > 0, "every call does work");
+            // a span or a journal block is done whole: the budget is exceeded
+            // by one of them at most
             assert!(rep.rows < 1000 + 900, "{rep:?}");
+            assert!(rep.rows + rep.entries < 1000 + 4096, "{rep:?}");
             if !rep.more {
                 break;
             }
-            assert!(a.count(super::TAIL) > 0);
+            assert!(a.count(super::TAIL) + pending(&a) > 0);
         }
         assert!(calls > 5, "{calls} calls");
-        assert_eq!(a.count(super::TAIL), 0);
+        assert_eq!(a.count(super::TAIL) + pending(&a), 0);
         let rep = b.seal(FAR, usize::MAX).unwrap();
         assert!(!rep.more);
-        assert_eq!(rep.rows, 3 * 3334);
+        assert_eq!((rep.rows, rep.entries), (3 * 3334, 3 * 3334));
         assert_eq!(a.dump(), b.dump());
+        assert_eq!(
+            journal::tests::count(&a, JOURNAL),
+            journal::tests::count(&b, JOURNAL)
+        );
         for s in 1..=3 {
             assert!(scan_all(&a, s, 0, u64::MAX) == scan_all(&b, s, 0, u64::MAX));
         }
@@ -810,11 +828,22 @@ pub(crate) mod tests {
             .collect();
         st.write(&rows).unwrap();
         let commits = super::SEAL_COMMITS.with(std::cell::Cell::get);
-        let rep = st.seal(FAR, 900).unwrap();
-        assert_eq!((rep.spans, rep.rows, rep.more), (1, 900, true));
-        assert_eq!(super::SEAL_COMMITS.with(std::cell::Cell::get), commits + 1);
-        let rep = st.seal(FAR, 900).unwrap();
-        assert_eq!((rep.spans, rep.rows, rep.more), (1, 900, false));
+        // the budget holds 900 rows or entries: each call does one day's
+        // span or one day's journal (packed entries count too) in one commit
+        let want = [
+            (1, 900, 0, true),
+            (0, 0, 900, true),
+            (1, 900, 0, true),
+            (0, 0, 900, false),
+        ];
+        for (i, w) in want.into_iter().enumerate() {
+            let rep = st.seal(FAR, 900).unwrap();
+            assert_eq!((rep.spans, rep.rows, rep.entries, rep.more), w, "call {i}");
+            assert_eq!(
+                super::SEAL_COMMITS.with(std::cell::Cell::get),
+                commits + i as u64 + 1
+            );
+        }
         assert_eq!(st.count(super::TAIL), 0);
         let _ = std::fs::remove_dir_all(dir);
     }

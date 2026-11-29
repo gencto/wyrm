@@ -9,8 +9,8 @@
 //! left in `changes`: a day's entries in `seq` order are its blocks in key
 //! order, then its `changes`.
 
-use super::blocks::BLOCKS;
-use super::{db, decode_row, encode_row, Result, Row, CHANGES, TAIL};
+use super::blocks::{spent, BLOCKS};
+use super::{db, decode_row, encode_row, Result, Row, SealReport, CHANGES, TAIL};
 use crate::block::{self, span_start};
 use crate::jblock::{self, JOURNAL_BLOCK};
 use redb::{
@@ -52,15 +52,25 @@ pub(super) fn has_work(h: &Database, ended: bool) -> Result<bool> {
 
 /// Pack the lowest `changes` entries of a day file into journal blocks in
 /// the caller's transaction: [`JOURNAL_BLOCK`] at a time while that many are
-/// left, then the rest when the day has `ended`.
-pub(super) fn pack(txn: &WriteTransaction, ended: bool) -> Result<()> {
+/// left, then the rest when the day has `ended`. Each entry packed counts
+/// in `report.entries`; packing stops before a block once the call's budget
+/// is spent (see [`spent`]): `true` then, with entries left to pack.
+pub(super) fn pack(
+    txn: &WriteTransaction,
+    ended: bool,
+    budget: u64,
+    report: &mut SealReport,
+) -> Result<bool> {
     let mut changes = txn.open_table(CHANGES).map_err(db)?;
     if !to_pack(changes.len().map_err(db)?, ended) {
-        return Ok(());
+        return Ok(false);
     }
     let mut journal = txn.open_table(JOURNAL).map_err(db)?;
     let mut entries = Vec::new();
     loop {
+        if spent(report, budget) {
+            return Ok(true);
+        }
         entries.clear();
         for item in changes.iter().map_err(db)?.take(JOURNAL_BLOCK) {
             let (k, v) = item.map_err(db)?;
@@ -68,7 +78,7 @@ pub(super) fn pack(txn: &WriteTransaction, ended: bool) -> Result<()> {
             entries.push((k.value(), series, t));
         }
         let Some(&(first, ..)) = entries.first() else {
-            return Ok(());
+            return Ok(false);
         };
         journal
             .insert(first, jblock::encode(&entries)?.as_slice())
@@ -77,15 +87,19 @@ pub(super) fn pack(txn: &WriteTransaction, ended: bool) -> Result<()> {
         for (seq, ..) in &entries {
             changes.remove(*seq).map_err(db)?;
         }
+        report.entries = report
+            .entries
+            .saturating_add(u64::try_from(entries.len()).unwrap_or(u64::MAX));
         if !to_pack(changes.len().map_err(db)?, ended) {
-            return Ok(());
+            return Ok(false);
         }
     }
 }
 
 /// Decoded rows of the blocks one feed read looked up, by `(series, span)`
 /// (day files are whole spans, so the key is unique across them), with no
-/// rows for a block that is not there. The entries of one flush are of many
+/// rows for a block that is not there (counted as one row, so that the caps
+/// bound the keys of purged spans too). The entries of one flush are of many
 /// series at almost one `t`, so the rows of one block are seldom next to
 /// each other in `seq` order: keeping only the last block would decode a
 /// block per row.
@@ -194,11 +208,12 @@ impl DayJournal {
                     block::decode(bytes.value(), &mut rows)?;
                 }
             }
-            if cache.rows + rows.len() > CACHE_ROWS || cache.bytes + size > CACHE_BLOCK_BYTES {
+            let weight = rows.len().max(1);
+            if cache.rows + weight > CACHE_ROWS || cache.bytes + size > CACHE_BLOCK_BYTES {
                 cache.blocks.clear();
                 (cache.rows, cache.bytes) = (0, 0);
             }
-            cache.rows += rows.len();
+            cache.rows += weight;
             cache.bytes += size;
             cache.blocks.insert(key, rows);
         }
@@ -221,11 +236,11 @@ impl DayJournal {
     clippy::cast_possible_truncation,
     reason = "test code: a failed step fails the test"
 )]
-mod tests {
+pub(crate) mod tests {
     use super::super::blocks::tests::{write_secs, FAR, SEC};
     use super::super::tests::temp;
     use super::super::CHANGES;
-    use super::JOURNAL;
+    use super::{BlockCache, DayJournal, CACHE_ROWS, JOURNAL};
     use crate::block::tests::BASE;
     use crate::store::{encode_row, ChangeLimit, NewRow, Store};
     use crate::time::US_PER_DAY;
@@ -296,7 +311,10 @@ mod tests {
     }
 
     /// Entries of a `u64`-keyed table in every day file.
-    fn count<V: redb::Value + 'static>(st: &Store, def: TableDefinition<'static, u64, V>) -> u64 {
+    pub(crate) fn count<V: redb::Value + 'static>(
+        st: &Store,
+        def: TableDefinition<'static, u64, V>,
+    ) -> u64 {
         st.days()
             .into_iter()
             .map(|day| {
@@ -491,6 +509,77 @@ mod tests {
         assert!(feed(&st, 0, all, |_| true, 10) == before);
         st.seal(now, usize::MAX).unwrap();
         assert_eq!(SEAL_COMMITS.with(std::cell::Cell::get), commits + 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Packing counts in the budget: a day of 20 000 entries is packed over
+    /// several calls, `more` until the last, and the feed is that of one
+    /// unlimited seal.
+    #[test]
+    fn packing_counts_in_the_budget() {
+        let (dir_a, dir_b) = (temp("journal-budget-a"), temp("journal-budget-b"));
+        let (a, b) = (Store::open(&dir_a).unwrap(), Store::open(&dir_b).unwrap());
+        // 20 series × 1000 s, in batches of 100 s
+        for st in [&a, &b] {
+            for batch in 0..10u64 {
+                let rows: Vec<NewRow> = (batch * 100..(batch + 1) * 100)
+                    .flat_map(|i| {
+                        let t = BASE + 3_600 * SEC + i * SEC;
+                        (1..=20).map(move |s| float(s, t, i as f64))
+                    })
+                    .collect();
+                st.write(&rows).unwrap();
+            }
+        }
+        assert_eq!(a.last_seq(), 20_000);
+        let before = feeds(&a);
+        let full = b.seal(FAR, usize::MAX).unwrap();
+        assert_eq!(
+            (full.rows, full.entries, full.more),
+            (20_000, 20_000, false)
+        );
+        let (mut calls, mut packed, mut packing_calls) = (0, 0, 0);
+        loop {
+            let rep = a.seal(FAR, 3_000).unwrap();
+            calls += 1;
+            assert!(rep.rows + rep.entries > 0, "every call does work: {rep:?}");
+            // a journal block is packed whole, and only while the budget is not spent
+            assert!(rep.entries <= 4_096, "{rep:?}");
+            packed += rep.entries;
+            packing_calls += u64::from(rep.entries > 0);
+            if !rep.more {
+                break;
+            }
+            assert!(count(&a, CHANGES) > 0 || a.count(super::super::TAIL) > 0);
+        }
+        assert_eq!(packed, 20_000);
+        // four whole blocks and the rest of the ended day: one call each
+        assert_eq!(packing_calls, 5);
+        assert!(calls > packing_calls, "{calls} calls");
+        assert_eq!(count(&a, CHANGES), 0);
+        assert_eq!(count(&a, JOURNAL), count(&b, JOURNAL));
+        let after = feeds(&a);
+        same(&before, &after);
+        same(&feeds(&b), &after);
+        let _ = std::fs::remove_dir_all(dir_a);
+        let _ = std::fs::remove_dir_all(dir_b);
+    }
+
+    /// A span with no block (its rows purged) counts as one row in the
+    /// cache's caps, so the keys a read looks up stay bounded.
+    #[test]
+    fn missing_blocks_count_in_the_cache() {
+        let dir = temp("journal-cache");
+        let st = Store::open(&dir).unwrap();
+        st.write(&[float(1, BASE, 1.0)]).unwrap();
+        let h = st.day(st.days()[0], false).unwrap().unwrap();
+        let dj = DayJournal::open(&h).unwrap();
+        let mut cache = BlockCache::default();
+        for s in 2..(CACHE_ROWS as u32 + 100) {
+            assert!(dj.row(s, BASE, &mut cache).unwrap().is_none());
+            assert!(cache.blocks.len() <= CACHE_ROWS, "series {s}");
+        }
+        assert!(dj.row(1, BASE, &mut cache).unwrap().is_some());
         let _ = std::fs::remove_dir_all(dir);
     }
 }
