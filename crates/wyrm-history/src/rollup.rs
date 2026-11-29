@@ -2,6 +2,7 @@
 //! Interval and Rollup; spec 01 `agg` and `window`).
 
 use crate::store::Row;
+use minicbor::{decode, encode, Decode, Decoder, Encode, Encoder};
 use wyrm_core::{Quality, Value};
 
 /// How the samples of one interval become one value: one type with the
@@ -22,24 +23,69 @@ fn truthy(v: &Value) -> Option<bool> {
     }
 }
 
-/// The samples of one interval, folded as they arrive.
-#[derive(Default)]
-struct Acc {
+/// The samples of one interval, folded as they arrive. A block header keeps
+/// one for its span (ADR 0053), so it has a CBOR form: an array of its
+/// fields in order.
+#[derive(Debug, Clone, Default, PartialEq, Encode, Decode)]
+#[cbor(array)]
+pub struct Acc {
+    #[cbor(n(0), with = "opt_value")]
     first: Option<Value>,
+    #[cbor(n(1), with = "opt_value")]
     last: Option<Value>,
+    #[n(2)]
     first_n: Option<f64>,
+    #[n(3)]
     last_n: Option<f64>,
+    #[n(4)]
     min: Option<f64>,
+    #[n(5)]
     max: Option<f64>,
+    #[n(6)]
     sum: f64,
+    #[n(7)]
     nums: u64,
+    #[n(8)]
     count: u64,
+    #[n(9)]
     and: Option<bool>,
+    #[n(10)]
     or: Option<bool>,
 }
 
+/// `Option<Value>` as an array of none or one item: `Some(Null)` must not
+/// read back as `None`, which is what CBOR `null` would do.
+mod opt_value {
+    use super::*;
+
+    pub fn encode<C, W: encode::Write>(
+        v: &Option<Value>,
+        e: &mut Encoder<W>,
+        ctx: &mut C,
+    ) -> Result<(), encode::Error<W::Error>> {
+        match v {
+            Some(x) => {
+                e.array(1)?;
+                x.encode(e, ctx)?;
+            }
+            None => {
+                e.array(0)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn decode<C>(d: &mut Decoder<'_>, ctx: &mut C) -> Result<Option<Value>, decode::Error> {
+        match d.array()? {
+            Some(0) => Ok(None),
+            Some(1) => Value::decode(d, ctx).map(Some),
+            _ => Err(decode::Error::message("an optional value has 0 or 1 items")),
+        }
+    }
+}
+
 impl Acc {
-    fn add(&mut self, v: &Value) {
+    pub(crate) fn add(&mut self, v: &Value) {
         self.count += 1;
         if self.first.is_none() {
             self.first = Some(v.clone());

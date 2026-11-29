@@ -1,6 +1,7 @@
 //! WYRM embedded historian (ADR 0014): watch groups record point values into
 //! a day-partitioned redb store; queries return raw rows or rollups.
 
+pub mod block;
 pub mod engine;
 pub mod query;
 pub mod rollup;
