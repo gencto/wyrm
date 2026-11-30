@@ -468,8 +468,8 @@ impl Store {
     /// The set of days with work, from the index's `due` table. An index
     /// without the table gets it from the files once: each day whose tail
     /// or journal is not empty. A day file that does not open or read then
-    /// is left out with a warning (the store opens; that day is sealed again
-    /// once it is written).
+    /// is recorded as due with a warning (the store opens; each seal tries
+    /// that day again and warns while its file does not open).
     fn load_due(&self) -> Result<()> {
         let stored: Option<Vec<i64>> = {
             let r = self.index.begin_read().map_err(db)?;
@@ -492,10 +492,14 @@ impl Store {
                     match day_has_work(&self.day_path(day)) {
                         Ok(true) => days.push(day),
                         Ok(false) => {}
-                        Err(e) => warn!(
-                            day = %day_name(day),
-                            "history store: day file not read at open, not sealed until it is written: {e}"
-                        ),
+                        Err(e) => {
+                            // recorded as due: a seal tries the file again
+                            warn!(
+                                day = %day_name(day),
+                                "history store: day file not read at open, recorded as due: {e}"
+                            );
+                            days.push(day);
+                        }
                     }
                 }
                 let txn = self.index.begin_write().map_err(db)?;
@@ -1053,7 +1057,6 @@ impl Store {
             d.open.remove(&day);
             d.order.retain(|x| *x != day);
         }
-        lock(&self.due).remove(&day);
         match std::fs::remove_file(self.day_path(day)) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
             _ => {}
@@ -1070,6 +1073,9 @@ impl Store {
             txn.open_table(DUE).map_err(db)?.remove(day).map_err(db)?;
         }
         txn.commit().map_err(db)?;
+        // only now: a file or an index that is not removed keeps the day in
+        // the set and in the table alike
+        lock(&self.due).remove(&day);
         Ok(())
     }
 

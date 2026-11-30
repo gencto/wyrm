@@ -1412,16 +1412,48 @@ pub(crate) mod tests {
             w.commit().unwrap();
         }
         let d0 = (BASE / US_PER_DAY) as i64;
+        // a day file that does not open: recorded as due, never left out
+        let bad = d0 + 5;
+        let name = crate::time::day_name(bad);
+        std::fs::write(
+            dir.join("v2/days").join(format!("{name}.redb")),
+            b"not a redb file",
+        )
+        .unwrap();
         let n = opened();
         let st = Store::open(&dir).unwrap();
-        assert_eq!(opened() - n, 3, "each day file looked at once");
-        assert_eq!(st.due_days(), [d0 + 1, d0 + 2]);
-        assert_eq!(st.persisted_due(), [d0 + 1, d0 + 2]);
+        assert_eq!(opened() - n, 3, "each day file that opens looked at once");
+        assert_eq!(st.due_days(), [d0 + 1, d0 + 2, bad]);
+        assert_eq!(st.persisted_due(), [d0 + 1, d0 + 2, bad]);
         drop(st);
         let n = opened();
         let st = Store::open(&dir).unwrap();
         assert_eq!(opened() - n, 0, "the second open reads the index alone");
-        assert_eq!(st.due_days(), [d0 + 1, d0 + 2]);
+        assert_eq!(st.due_days(), [d0 + 1, d0 + 2, bad]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Task 11 fix: a day whose file is not removed (an error other than
+    /// "not found") stays in the set and in the index alike.
+    #[cfg(unix)]
+    #[test]
+    fn a_day_whose_file_is_not_removed_stays_due() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp("due-remove-fails");
+        let st = Store::open(&dir).unwrap();
+        st.write(&[float(1, BASE + SEC, 1.0)]).unwrap();
+        let d0 = (BASE / US_PER_DAY) as i64;
+        let days = dir.join("v2/days");
+        let mode = |m| std::fs::set_permissions(&days, std::fs::Permissions::from_mode(m));
+        mode(0o555).unwrap();
+        let r = st.purge(None, BASE, BASE + US_PER_DAY - 1);
+        mode(0o755).unwrap();
+        assert!(r.is_err(), "{r:?}");
+        assert_eq!(st.due_days(), [d0]);
+        assert_eq!(st.persisted_due(), [d0]);
+        st.purge(None, BASE, BASE + US_PER_DAY - 1).unwrap();
+        assert!(st.due_days().is_empty());
+        assert!(st.persisted_due().is_empty());
         let _ = std::fs::remove_dir_all(dir);
     }
 
