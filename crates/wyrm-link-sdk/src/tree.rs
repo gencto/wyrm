@@ -496,6 +496,70 @@ impl NodeTree {
         )
     }
 
+    /// Call `f` with every node whose own keys (`<path>/~meta`, `<path>/~val`: one chunk
+    /// past its path) may meet `pattern`, a key expression relative to the link root
+    /// (`ahu1/*/~meta`, `**/~val`). It is a superset: the caller checks each key. The
+    /// pattern only prunes the walk: a literal chunk is looked up, a chunk with `*` or `$`
+    /// visits every child, and `**` visits the node and its whole subtree. So a pattern
+    /// that names its nodes costs what it answers, not the size of the tree.
+    pub fn candidates<'a>(&'a self, pattern: &str, f: &mut impl FnMut(&str, &'a Node)) {
+        let chunks: Vec<&str> = pattern.split('/').collect();
+        self.descend("", &chunks, f);
+    }
+
+    fn descend<'a>(&'a self, path: &str, rest: &[&str], f: &mut impl FnMut(&str, &'a Node)) {
+        let Some(node) = self.get(path) else {
+            return;
+        };
+        // no chunk left for the node's own suffix: neither it nor anything below
+        let Some((first, more)) = rest.split_first() else {
+            return;
+        };
+        if *first == "**" {
+            self.subtree(path, f);
+            return;
+        }
+        if more.iter().all(|c| *c == "**") {
+            // `first` may be its suffix (`*` meets `~meta` too)
+            f(path, node);
+        }
+        if more.is_empty() {
+            return;
+        }
+        if first.contains(['*', '$']) {
+            let mut child = String::with_capacity(path.len() + 32);
+            for c in &node.children {
+                child.clear();
+                if !path.is_empty() {
+                    child.push_str(path);
+                    child.push('/');
+                }
+                child.push_str(c);
+                self.descend(&child, more, f);
+            }
+        } else {
+            // a literal chunk (an `@` chunk too: no path has one, so nothing is found)
+            self.descend(&join(path, first), more, f);
+        }
+    }
+
+    /// `f` for the node at `path` and every node below it.
+    fn subtree<'a>(&'a self, path: &str, f: &mut impl FnMut(&str, &'a Node)) {
+        if path.is_empty() {
+            for (p, n) in self.iter() {
+                f(p, n);
+            }
+            return;
+        }
+        let mut stack = vec![path.to_owned()];
+        while let Some(p) = stack.pop() {
+            if let Some(n) = self.get(&p) {
+                stack.extend(n.children.iter().map(|c| join(&p, c)));
+                f(&p, n);
+            }
+        }
+    }
+
     /// `view=keys`: descendant paths relative to `path`, depth-first in
     /// `children` order, filtered by `filter`, not deeper than `depth`.
     pub fn keys(

@@ -32,7 +32,7 @@ use wyrm_core::keyspace::{self, SUFFIX_META, SUFFIX_SET, SUFFIX_VAL};
 use wyrm_core::meta::{is_code, ActionResult, ParamMeta, Profile, TypeCode, Writable};
 use wyrm_core::profile::{self, ProfileDef};
 use wyrm_core::{Attachment, NodeMeta, Perm, SetRequest, Status, StatusGroup, Value};
-use zenoh::key_expr::keyexpr;
+use zenoh::key_expr::{keyexpr, OwnedKeyExpr};
 use zenoh::liveliness::LivelinessToken;
 use zenoh::query::{Query, Queryable};
 use zenoh::Session;
@@ -383,6 +383,8 @@ pub async fn spawn<L: Link>(
         audit_suppressed: Default::default(),
         next_rid: AtomicU32::new(1),
         in_flight: Default::default(),
+        fan_in_meta: OwnedKeyExpr::try_from(format!("{}/**/{SUFFIX_META}", ctx.0.prefix)).ok(),
+        fan_in_val: OwnedKeyExpr::try_from(format!("{}/**/{SUFFIX_VAL}", ctx.0.prefix)).ok(),
     });
     let in_flight = shared.in_flight.clone();
     let profiles = shared.profiles.clone();
@@ -682,6 +684,10 @@ struct Shared<C> {
     audit_suppressed: std::sync::atomic::AtomicU64,
     next_rid: AtomicU32,
     in_flight: Arc<InFlight>,
+    /// `<prefix>/**/~meta` and `<prefix>/**/~val`: every key a fan-in can answer
+    /// ([`Shared::fan_in`]); `None` if one does not parse (nothing is ruled out then).
+    fan_in_meta: Option<OwnedKeyExpr>,
+    fan_in_val: Option<OwnedKeyExpr>,
 }
 
 /// `queryable` stays declared as long as this runs.
@@ -995,14 +1001,19 @@ impl<C: Send + 'static> Shared<C> {
     /// subscriber, `…/**/~val`, at a link whose values a storage answers)
     /// ends here, without the tree's lock and without a key built. Each
     /// such read walked the whole tree before, with two keys per node.
+    ///
+    /// A pattern below the link's own key (`<prefix>/…`) also steers the walk
+    /// ([`NodeTree::candidates`](crate::tree::NodeTree::candidates)): `*/p17/~meta` looks
+    /// `p17` up under each child of the root instead of trying every node.
     async fn fan_in(&self, q: &Query) {
         let qk = q.key_expr();
         let prefix = self.ctx.0.prefix.as_str();
         // a pattern of ours that does not parse rules nothing out: the walk decides
-        let may = |suffix: &str| {
-            keyexpr::new(&format!("{prefix}/**/{suffix}")).map_or(true, |k| k.intersects(qk))
-        };
-        let (meta, val) = (may(SUFFIX_META), self.answer_val && may(SUFFIX_VAL));
+        let may = |all: &Option<OwnedKeyExpr>| all.as_ref().is_none_or(|k| k.intersects(qk));
+        let (meta, val) = (
+            may(&self.fan_in_meta),
+            self.answer_val && may(&self.fan_in_val),
+        );
         if !meta && !val {
             return;
         }
@@ -1023,7 +1034,7 @@ impl<C: Send + 'static> Shared<C> {
         let mut out: Vec<(String, Vec<u8>, Option<Attachment>)> = Vec::new();
         {
             let tree = self.ctx.tree();
-            for (path, node) in tree.iter() {
+            let mut visit = |path: &str, node: &crate::tree::Node| {
                 if meta && !tree.restricted(path) && key(path, SUFFIX_META) {
                     if let Ok(p) = encode(&tree.full(path, false).unwrap_or_default()) {
                         let mut att = status_att(Status::Ok);
@@ -1038,6 +1049,19 @@ impl<C: Send + 'static> Shared<C> {
                                 out.push((self.ctx.key(path, SUFFIX_VAL), p, None));
                             }
                         }
+                    }
+                }
+            };
+            match qk
+                .as_str()
+                .strip_prefix(prefix)
+                .and_then(|r| r.strip_prefix('/'))
+            {
+                Some(below) => tree.candidates(below, &mut visit),
+                // a pattern from above the link (`wy/*/downstream/<link>/…`): every node
+                None => {
+                    for (path, node) in tree.iter() {
+                        visit(path, node);
                     }
                 }
             }
