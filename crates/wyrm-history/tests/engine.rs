@@ -14,8 +14,11 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use wyrm_core::{codec, HistRow, Quality, Sample, Value};
+use wyrm_history::store::NewRow;
 use wyrm_history::time::{parse_iso, US_PER_DAY, US_PER_S};
-use wyrm_history::{GroupCfg, Historian, Logging, Row, WatchCfg};
+use wyrm_history::{
+    encode_row, parse_selector, Folder, GroupCfg, Historian, Logging, Row, WatchCfg,
+};
 
 const P: &str = "wy/s/downstream/mock/p";
 const Q: &str = "wy/s/downstream/mock/q";
@@ -518,6 +521,78 @@ async fn a_link_that_answers_no_read_delays_no_other_point() {
         );
     }
     assert!(!held.lock().unwrap().is_empty(), "the hung link got reads");
+    h.detach().await;
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// ADR 0053: `~val?history=…&agg=avg&window=1h` over a range sealed into
+/// blocks (its whole spans read from their heads) answers the rows the
+/// same range answered from the tail, bit for bit, and those of `scan` +
+/// `Folder`: windows on the span grid and windows cut through spans.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_hourly_average_reads_the_same_after_a_seal() {
+    let dir = temp("sealed-avg");
+    let day0 = parse_iso("2026-03-14T00:00:00Z").unwrap();
+    let (_at, clock) = ticking(day0 + 6 * 3_600 * US_PER_S);
+    let h = Historian::open_with_clock(&dir, clock).unwrap();
+    let st = h.store().clone();
+    let sid = st.series_id(P, true).unwrap().unwrap();
+    // 3 h at 1 Hz, each `t` a little off the second, some `bad`
+    let rows: Vec<NewRow> = (0..3 * 3_600u64)
+        .map(|i| {
+            let q = if i % 97 == 5 {
+                Quality::Bad
+            } else {
+                Quality::Good
+            };
+            let v = Value::Float((i as f64 * 0.37).sin() * 100.0);
+            (
+                sid,
+                day0 + i * US_PER_S + (i * 7_919) % 5_000,
+                encode_row(&v, q),
+            )
+        })
+        .collect();
+    st.write(&rows).unwrap();
+    let s = session().await;
+    h.attach(
+        s.clone(),
+        vec![group("all", Logging::AllData, &[P])],
+        vec!["wy/s/downstream/**/~val".into()],
+        Some("wy/s/sys/history".into()),
+    );
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let params = [
+        "history=2026-03-14T00:00:00Z..2026-03-14T02:59:59Z&agg=avg&window=1h",
+        "history=2026-03-14T00:17:23Z..2026-03-14T02:59:59Z&agg=avg&window=1h",
+    ];
+    let mut before = Vec::new();
+    for p in params {
+        let got = history(&s, &format!("{P}/~val?{p}")).await;
+        assert_eq!(got.len(), 1, "one reply");
+        assert_eq!(got[0].len(), 3, "{p}: three windows");
+        before.push(codec::to_vec(&got).unwrap());
+    }
+    let sealed = st.seal(u64::MAX, usize::MAX).unwrap();
+    assert_eq!(sealed.spans, 12, "every span sealed");
+    for (p, before) in params.into_iter().zip(before) {
+        let after = history(&s, &format!("{P}/~val?{p}")).await;
+        assert_eq!(codec::to_vec(&after).unwrap(), before, "{p}: the same bits");
+        // and what `scan` + `Folder` answer
+        let q = parse_selector(p, h.now_us()).unwrap().unwrap();
+        let mut f = Folder::new(q.from, q.interval, q.rollup, q.limit);
+        st.scan(sid, q.from, q.to, |r| f.push(r)).unwrap();
+        let want: Vec<HistRow> = f
+            .finish()
+            .into_iter()
+            .map(|(t, v, _)| HistRow { t, v, q: None })
+            .collect();
+        assert_eq!(
+            codec::to_vec(&vec![want]).unwrap(),
+            before,
+            "{p}: as scan + Folder"
+        );
+    }
     h.detach().await;
     let _ = std::fs::remove_dir_all(dir);
 }

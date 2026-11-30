@@ -3,7 +3,7 @@
 //! queryable that answers it beside the memory storage.
 
 use crate::engine::Historian;
-use crate::rollup::{Folder, Out, Rollup};
+use crate::rollup::{Out, Rollup};
 use std::sync::Arc;
 use std::time::Duration;
 use tracing::debug;
@@ -15,8 +15,9 @@ use zenoh::Session;
 /// Rows of one answer: by default and at most (spec 01 `limit`).
 pub const DEFAULT_LIMIT: usize = 10_000;
 pub const MAX_LIMIT: usize = 100_000;
-/// Rows one query may read from disk; a longer range is refused, not cut
-/// (a rollup over part of a range would be wrong).
+/// What one query may read from disk: samples decoded or block headers
+/// read, each counting 1 (ADR 0053); a longer range is refused, not cut (a
+/// rollup over part of a range would be wrong).
 pub const MAX_SCAN: u64 = 5_000_000;
 /// Queries reading at the same time; others wait up to [`QUEUE_WAIT`].
 pub const MAX_QUERIES: usize = 4;
@@ -68,7 +69,7 @@ impl HistoryRead {
 pub enum QueryError {
     #[error("history: too many reads at once; try again")]
     Busy,
-    #[error("history: the range has more than {MAX_SCAN} rows; ask for a shorter one")]
+    #[error("history: the range reads more than {MAX_SCAN} samples or block headers; ask for a shorter one")]
     TooLarge,
     #[error(transparent)]
     Store(#[from] crate::store::Error),
@@ -107,20 +108,17 @@ impl Historian {
             let Some(series) = st.series_id(&k, false)? else {
                 return Ok(None);
             };
-            let mut f = Folder::new(q.from, q.interval, q.rollup, q.limit.min(MAX_LIMIT));
-            let (mut scanned, mut over) = (0u64, false);
-            st.scan(series, q.from, q.to, |r| {
-                scanned += 1;
-                if scanned > MAX_SCAN {
-                    over = true;
-                    return false;
-                }
-                f.push(r)
-            })?;
-            if over {
-                return Err(QueryError::TooLarge);
-            }
-            Ok(Some(f.finish()))
+            let limit = q.limit.min(MAX_LIMIT);
+            st.fold(
+                series,
+                (q.from, q.to),
+                q.interval,
+                q.rollup,
+                limit,
+                MAX_SCAN,
+            )?
+            .ok_or(QueryError::TooLarge)
+            .map(Some)
         })
         .await
         .map_err(|_| QueryError::Busy)?

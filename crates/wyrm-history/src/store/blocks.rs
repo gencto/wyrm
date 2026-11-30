@@ -28,15 +28,24 @@ thread_local! {
         const { std::cell::Cell::new(false) };
     /// Commits of [`Store::seal`] on this thread.
     pub(super) static SEAL_COMMITS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// Blocks decoded by reads ([`decode_block`]) on this thread.
+    pub(super) static BLOCKS_DECODED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Decode a block for a read into `buf` (cleared first).
+pub(super) fn decode_block(bytes: &[u8], buf: &mut Vec<Row>) -> Result<()> {
+    #[cfg(test)]
+    BLOCKS_DECODED.with(|n| n.set(n.get() + 1));
+    Ok(block::decode(bytes, buf)?)
 }
 
 /// A day-file table keyed `(series, u64)` with bytes as values.
 type SpanDef = TableDefinition<'static, (u32, u64), &'static [u8]>;
-type SpanTable = ReadOnlyTable<(u32, u64), &'static [u8]>;
+pub(super) type SpanTable = ReadOnlyTable<(u32, u64), &'static [u8]>;
 type SpanRange = redb::Range<'static, (u32, u64), &'static [u8]>;
 
 /// `def` in a read transaction; `None` when the file has no such table.
-fn open_ro(r: &ReadTransaction, def: SpanDef) -> Result<Option<SpanTable>> {
+pub(super) fn open_ro(r: &ReadTransaction, def: SpanDef) -> Result<Option<SpanTable>> {
     match r.open_table(def) {
         Ok(t) => Ok(Some(t)),
         Err(TableError::TableDoesNotExist(_)) => Ok(None),
@@ -44,18 +53,87 @@ fn open_ro(r: &ReadTransaction, def: SpanDef) -> Result<Option<SpanTable>> {
     }
 }
 
-/// The next row of a tail range that decodes (`None` at its end).
-fn next_tail(it: &mut Option<SpanRange>) -> Result<Option<Row>> {
-    let Some(it) = it else {
-        return Ok(None);
-    };
-    for item in it.by_ref() {
-        let (k, v) = item.map_err(db)?;
-        if let Some(row) = decode_row(k.value().1, v.value()) {
-            return Ok(Some(row));
+/// The tail rows of one series in a range that decode, in time order, read
+/// one ahead.
+pub(super) struct TailRows {
+    it: Option<SpanRange>,
+    next: Option<Row>,
+}
+
+impl TailRows {
+    /// The rows of `series` in `[from, to]` of `tail` (none without it).
+    pub(super) fn new(
+        tail: Option<&SpanTable>,
+        series: u32,
+        (from, to): (u64, u64),
+    ) -> Result<Self> {
+        let it = match tail {
+            Some(t) => Some(t.range((series, from)..=(series, to)).map_err(db)?),
+            None => None,
+        };
+        let mut rows = Self { it, next: None };
+        rows.advance()?;
+        Ok(rows)
+    }
+
+    /// Read the next row that decodes into `next` (`None` at the end).
+    fn advance(&mut self) -> Result<()> {
+        self.next = None;
+        let Some(it) = &mut self.it else {
+            return Ok(());
+        };
+        for item in it.by_ref() {
+            let (k, v) = item.map_err(db)?;
+            if let Some(row) = decode_row(k.value().1, v.value()) {
+                self.next = Some(row);
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    /// Give `f` the rows up to `last` (inclusive); `false` when `f` asked
+    /// to stop.
+    pub(super) fn upto(&mut self, last: u64, f: &mut impl FnMut(Row) -> bool) -> Result<bool> {
+        while let Some(tr) = self.next.take_if(|tr| tr.t <= last) {
+            self.advance()?;
+            if !f(tr) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+}
+
+/// Give `f` the rows of a decoded block (`rows`, time order, drained) that
+/// lie in `[from, to]`, with the tail rows laid in up to each: a tail row
+/// replaces the block row of the same `t`. `f` is told whether a row comes
+/// from the tail (`true`) or the block. `false` when `f` asked to stop.
+pub(super) fn merge_block(
+    rows: &mut Vec<Row>,
+    (from, to): (u64, u64),
+    tail: &mut TailRows,
+    f: &mut impl FnMut(Row, bool) -> bool,
+) -> Result<bool> {
+    'rows: for row in rows.drain(..) {
+        if row.t < from || row.t > to {
+            continue;
+        }
+        while let Some(tr) = tail.next.take_if(|tr| tr.t <= row.t) {
+            let same = tr.t == row.t;
+            tail.advance()?;
+            if !f(tr, true) {
+                return Ok(false);
+            }
+            if same {
+                continue 'rows;
+            }
+        }
+        if !f(row, false) {
+            return Ok(false);
         }
     }
-    Ok(None)
+    Ok(true)
 }
 
 /// The `block` rows (time order, drained) with the `tail` rows (time order)
@@ -271,11 +349,7 @@ pub(super) fn scan_day(
     let r = h.begin_read().map_err(db)?;
     let tail = open_ro(&r, TAIL)?;
     let blocks = open_ro(&r, BLOCKS)?;
-    let mut tail_rows = match &tail {
-        Some(t) => Some(t.range((series, from)..=(series, to)).map_err(db)?),
-        None => None,
-    };
-    let mut next = next_tail(&mut tail_rows)?;
+    let mut tail_rows = TailRows::new(tail.as_ref(), series, (from, to))?;
     if let Some(b) = &blocks {
         // a block keyed before `from` can hold rows from `from` on
         for item in b
@@ -283,34 +357,13 @@ pub(super) fn scan_day(
             .map_err(db)?
         {
             let (_, v) = item.map_err(db)?;
-            block::decode(v.value(), buf)?;
-            'rows: for row in buf.drain(..) {
-                if row.t < from || row.t > to {
-                    continue;
-                }
-                while let Some(tr) = next.take_if(|tr| tr.t <= row.t) {
-                    let same = tr.t == row.t;
-                    next = next_tail(&mut tail_rows)?;
-                    if !f(tr) {
-                        return Ok(false);
-                    }
-                    if same {
-                        continue 'rows;
-                    }
-                }
-                if !f(row) {
-                    return Ok(false);
-                }
+            decode_block(v.value(), buf)?;
+            if !merge_block(buf, (from, to), &mut tail_rows, &mut |r, _| f(r))? {
+                return Ok(false);
             }
         }
     }
-    while let Some(tr) = next.take() {
-        if !f(tr) {
-            return Ok(false);
-        }
-        next = next_tail(&mut tail_rows)?;
-    }
-    Ok(true)
+    tail_rows.upto(u64::MAX, f)
 }
 
 /// The first (`newest: false`) or last row of `series` in one day file:
@@ -483,13 +536,32 @@ pub(crate) mod tests {
     /// `secs` seconds of series 1..=3 at 1 Hz from `start`, in 10-minute
     /// batches, each `t` a little off the second.
     pub(crate) fn write_secs(st: &Store, start: u64, secs: usize) {
+        write_every(st, &[1, 2, 3], start, (secs, 1), 600);
+    }
+
+    /// The time of sample `i` of [`write_every`].
+    pub(crate) fn t_of(start: u64, i: usize, step_s: u64) -> u64 {
+        start + i as u64 * step_s * SEC + (i as u64 * 7919) % 5000
+    }
+
+    /// `n` samples every `step_s` seconds from `start` of each of `series`
+    /// (of 1..=3: floats, ints, strings and mixed), `batch` samples per
+    /// write, each `t` a little off the second ([`t_of`]).
+    pub(crate) fn write_every(
+        st: &Store,
+        series: &[u32],
+        start: u64,
+        (n, step_s): (usize, u64),
+        batch: usize,
+    ) {
         let vals = values();
-        for batch in (0..secs).step_by(600) {
+        for first in (0..n).step_by(batch) {
             let mut rows: Vec<NewRow> = Vec::new();
-            for i in batch..(batch + 600).min(secs) {
-                let t = start + i as u64 * SEC + (i as u64 * 7919) % 5000;
-                for (s, v) in vals.iter().enumerate() {
-                    rows.push((s as u32 + 1, t, encode_row(&v[i % v.len()], quality(i))));
+            for i in first..(first + batch).min(n) {
+                let t = t_of(start, i, step_s);
+                for &s in series {
+                    let v = &vals[s as usize - 1];
+                    rows.push((s, t, encode_row(&v[i % v.len()], quality(i))));
                 }
             }
             st.write(&rows).unwrap();

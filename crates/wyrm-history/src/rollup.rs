@@ -297,6 +297,25 @@ impl Folder {
         self.interval.is_none() && self.rollup == Rollup::None
     }
 
+    /// The start of the window that holds time `t` (`t >= from`).
+    fn window_of(&self, t: u64) -> u64 {
+        match self.interval {
+            Some(i) => self.from + (t.saturating_sub(self.from) / i) * i,
+            None => self.from,
+        }
+    }
+
+    /// Whether [`push_head`](Self::push_head) may fold `head` for a range
+    /// that ends at `to`: not raw, every sample of the block inside
+    /// `[from, to]` and in one window. The caller still owes the other half
+    /// of its precondition (no other row of the span reaches this folder).
+    pub(crate) fn takes_head(&self, head: &crate::block::Head, to: u64) -> bool {
+        !self.raw()
+            && head.t_first >= self.from
+            && head.t_last <= to
+            && self.window_of(head.t_first) == self.window_of(head.t_last)
+    }
+
     /// Add one row; `false` when the answer is full.
     pub fn push(&mut self, r: Row) -> bool {
         if self.raw() {
@@ -306,10 +325,7 @@ impl Folder {
         if r.q == Quality::Bad {
             return true;
         }
-        let start = match self.interval {
-            Some(i) => self.from + (r.t.saturating_sub(self.from) / i) * i,
-            None => self.from,
-        };
+        let start = self.window_of(r.t);
         if self.window.as_ref().is_some_and(|(s, _)| *s != start) {
             self.close();
             if self.out.len() >= self.limit {
@@ -341,10 +357,7 @@ impl Folder {
         if head.acc.count == 0 {
             return true;
         }
-        let start = match self.interval {
-            Some(i) => self.from + (head.t_first.saturating_sub(self.from) / i) * i,
-            None => self.from,
-        };
+        let start = self.window_of(head.t_first);
         if self.window.as_ref().is_some_and(|(s, _)| *s != start) {
             self.close();
             if self.out.len() >= self.limit {

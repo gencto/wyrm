@@ -21,6 +21,7 @@
 //! All calls block (file I/O and fsync): run them off the async runtime.
 
 mod blocks;
+mod fold;
 mod journal;
 
 pub use blocks::SEAL_GRACE_US;
@@ -776,13 +777,9 @@ impl Store {
         to: u64,
         mut f: impl FnMut(Row) -> bool,
     ) -> Result<()> {
-        let (first, last) = ((from / US_PER_DAY) as i64, (to / US_PER_DAY) as i64);
         // one decode buffer for every block of the scan
         let mut buf = Vec::new();
-        for day in self.days() {
-            if day < first || day > last {
-                continue;
-            }
+        for day in self.days_of(from, to) {
             let Some(h) = self.day(day, false)? else {
                 continue;
             };
@@ -791,6 +788,15 @@ impl Store {
             }
         }
         Ok(())
+    }
+
+    /// The days with a file that `[from, to]` meets, oldest first.
+    fn days_of(&self, from: u64, to: u64) -> Vec<i64> {
+        let day = |t: u64| i64::try_from(t / US_PER_DAY).unwrap_or(i64::MAX);
+        let (first, last) = (day(from), day(to));
+        let mut days = self.days();
+        days.retain(|d| (first..=last).contains(d));
+        days
     }
 
     /// At most `limit` rows of `series` in `[from, to]`, oldest first.
