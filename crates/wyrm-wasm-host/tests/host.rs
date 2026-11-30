@@ -14,7 +14,7 @@ mod guests;
 use std::time::{Duration, Instant};
 use wyrm_wasm_host::{
     component_world, sha256_hex, ComponentWorld, DriverWorld, Error, FlowNode, Host, Limits,
-    LinkDriver, NetPolicy, NodeWorld, PointDriver, PointWorld, Slot,
+    LinkDriver, NetPolicy, NodeWorld, PointDriver, PointWorld, Slot, MAX_COMPONENT_HANDLES,
 };
 
 /// `~val` payload `{0: v, 1: good, 2: 1}` with a one-byte uint `v`.
@@ -289,6 +289,89 @@ fn an_import_that_only_implements_a_known_interface_is_refused() {
         Ok(_) => panic!("loaded"),
     }
     assert!(host.load::<NodeWorld>(&bytes).is_err());
+}
+
+/// A store holds at most `MAX_COMPONENT_HANDLES` handle slots (ADR 0010, note of
+/// 2026-12-01). A guest that makes its own resource handles runs up to the bound; one more
+/// traps.
+#[test]
+fn component_handles_are_bounded() {
+    let host = Host::new().unwrap();
+    let max = u32::try_from(MAX_COMPONENT_HANDLES).unwrap();
+    let mut n = node(&host, &guests::handles(max), Limits::default());
+    // it ran to its answer `err("")`
+    assert_eq!(
+        n.process("in", &sample(1), &[]),
+        Err(Error::Guest(String::new()))
+    );
+    let mut n = node(&host, &guests::handles(max + 1), Limits::default());
+    match n.process("in", &sample(1), &[]) {
+        Err(Error::Trap(m)) => assert!(m.contains("handle"), "{m}"),
+        other => panic!("{other:?}"),
+    }
+    // the guests of the other tests have no resource and run under the bound
+    let mut n = node(&host, &guests::add(1), Limits::default());
+    assert_eq!(n.process("in", &sample(5), &[]).unwrap().0, emits(6));
+}
+
+/// Hostcall fuel counts what the host allocates, not what the guest holds (ADR 0010, note
+/// of 2026-12-01): a `list<string>` argument costs `size_of::<String>()` per element on the
+/// host (24 bytes on a 64-bit host) where the guest holds 8 (pointer and length). With the
+/// fuel at the default memory limit, a list of empty strings is refused from
+/// `memory / 24 + 1` elements, a third of the guest bytes the limit allows. The worlds of
+/// this host pass only `string` and `list<u8>` (one unit per byte), so this does not reach
+/// them; it measures the bound for a world with a list of small values.
+#[test]
+fn hostcall_fuel_counts_host_side_sizes() {
+    use wasmtime::component::{Component, Linker};
+    use wasmtime::{Config, Engine, Store};
+    let fuel = Limits::default().memory_bytes;
+    let mut cfg = Config::new();
+    cfg.wasm_component_model(true);
+    let engine = Engine::new(&cfg).unwrap();
+    let text = r#"(component
+      (import "f" (func $f (param "xs" (list string))))
+      (core module $libc (memory (export "memory") 100))
+      (core instance $libc (instantiate $libc))
+      (core func $f (canon lower (func $f) (memory (core memory $libc "memory"))))
+      (core module $m
+        (import "host" "f" (func $f (param i32 i32)))
+        (func (export "run") (param $n i32) (call $f (i32.const 0) (local.get $n))))
+      (core instance $i (instantiate $m (with "host" (instance (export "f" (func $f))))))
+      (func (export "run") (param "n" u32) (canon lift (core func $i "run"))))"#;
+    let component = Component::new(&engine, wat::parse_str(text).unwrap()).unwrap();
+    let mut linker = Linker::<usize>::new(&engine);
+    linker
+        .root()
+        .func_wrap("f", |mut c, (xs,): (Vec<String>,)| {
+            *c.data_mut() = xs.len();
+            Ok(())
+        })
+        .unwrap();
+    let per = std::mem::size_of::<String>();
+    let most = fuel / per;
+    let call = |n: usize| {
+        let mut store = Store::new(&engine, 0usize);
+        store.set_hostcall_fuel(fuel);
+        let inst = linker.instantiate(&mut store, &component).unwrap();
+        let run = inst
+            .get_typed_func::<(u32,), ()>(&mut store, "run")
+            .unwrap();
+        run.call(&mut store, (u32::try_from(n).unwrap(),))
+            .map(|()| *store.data())
+    };
+    assert_eq!(call(most).unwrap(), most);
+    let refused = call(most + 1).unwrap_err();
+    assert_eq!(
+        refused.downcast_ref::<wasmtime::Trap>(),
+        Some(&wasmtime::Trap::HostcallFuelExhausted),
+        "{refused:?}"
+    );
+    println!(
+        "hostcall fuel {fuel}: {most} empty strings pass ({} guest bytes), {} are refused",
+        most * 8,
+        most + 1
+    );
 }
 
 #[test]

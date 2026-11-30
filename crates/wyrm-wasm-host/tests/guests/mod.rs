@@ -145,6 +145,39 @@ pub fn with_core(decls: &str) -> Vec<u8> {
     node(&format!("{decls} {ERR_PROCESS}"))
 }
 
+/// A flow node with a resource type of its own: `process` makes `n` handles of it
+/// (`resource.new`, each kept) and then answers `err("")`.
+pub fn handles(n: u32) -> Vec<u8> {
+    let text = format!(
+        r#"(component
+  (type $r (resource (rep i32)))
+  (core func $new (canon resource.new $r))
+  (core instance $res (export "new" (func $new)))
+  (core module $m
+    (import "res" "new" (func $new (param i32) (result i32)))
+    {CORE_PRELUDE}
+    (func (export "process") (param i32 i32 i32 i32 i32 i32) (result i32)
+      (local $k i32)
+      (block $done
+        (loop $more
+          (br_if $done (i32.ge_u (local.get $k) (i32.const {n})))
+          (drop (call $new (local.get $k)))
+          (local.set $k (i32.add (local.get $k) (i32.const 1)))
+          (br $more)))
+      (i32.store8 (i32.const 0) (i32.const 1))
+      (i32.store offset=4 (i32.const 0) (i32.const 0))
+      (i32.store offset=8 (i32.const 0) (i32.const 0))
+      (i32.const 0)))
+  {}
+)"#,
+        NODE_EXPORTS.replace(
+            "(core instance $i (instantiate $m))",
+            "(core instance $i (instantiate $m (with \"res\" (instance $res))))"
+        )
+    );
+    wat::parse_str(text).expect("guest WAT")
+}
+
 /// A flow node component that imports `import` (an empty instance), e.g.
 /// `wasi:filesystem/types@0.2.0`.
 pub fn importing(import: &str) -> Vec<u8> {

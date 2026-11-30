@@ -130,6 +130,11 @@ pub const TICK: Duration = Duration::from_millis(10);
 /// Maximum size of a component binary the host compiles.
 pub const MAX_ARTIFACT_BYTES: usize = 16 << 20;
 
+/// Handle-table slots one instance's store may hold (`Store::set_max_component_handles`;
+/// wasmtime's default is 100 000). No world of the host has a resource, so a guest needs a
+/// handle only for a resource it defines itself; past this bound `resource.new` traps.
+pub const MAX_COMPONENT_HANDLES: usize = 64;
+
 /// Per-call limits of one instance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
@@ -742,9 +747,11 @@ impl<W: World> Runner<W> {
             },
         );
         store.limiter(|c| c);
-        // What one call from the guest may make the host allocate for its arguments. A guest
-        // holds at most its memory limit, so no call that fits the limit is refused.
+        // What one call from the guest may make the host allocate for its arguments: the
+        // memory limit. The engine counts host-side sizes; for the `string` and `list<u8>`
+        // arguments of the worlds here that is one unit per byte the guest holds.
         store.set_hostcall_fuel(self.limits.memory_bytes);
+        store.set_max_component_handles(MAX_COMPONENT_HANDLES);
         Self::arm(&mut store, &self.limits)?;
         let world = match W::instantiate(&art.pre, &mut store) {
             Ok(w) => w,
@@ -1312,9 +1319,11 @@ impl AppRunner {
             },
         );
         store.limiter(|c| c);
-        // What one call from the guest may make the host allocate for its arguments. A guest
-        // holds at most its memory limit, so no call that fits the limit is refused.
+        // What one call from the guest may make the host allocate for its arguments: the
+        // memory limit. The engine counts host-side sizes; for the `string` and `list<u8>`
+        // arguments of the worlds here that is one unit per byte the guest holds.
         store.set_hostcall_fuel(self.limits.memory_bytes);
+        store.set_max_component_handles(MAX_COMPONENT_HANDLES);
         arm(&mut store, &self.limits)?;
         let world = match AppWorld::instantiate(&art.pre, &mut store) {
             Ok(w) => w,
