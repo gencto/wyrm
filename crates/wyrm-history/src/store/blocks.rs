@@ -42,13 +42,75 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
     /// Blocks decoded by reads ([`decode_block`]) on this thread.
     pub(super) static BLOCKS_DECODED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// Warnings [`Skipped`] logged on this thread.
+    pub(super) static SKIP_WARNINGS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
-/// Decode a block for a read into `buf` (cleared first).
-pub(super) fn decode_block(bytes: &[u8], buf: &mut Vec<Row>) -> Result<()> {
+/// What one read passed over: a block or a head that does not decode, a
+/// head without its block. Such content is kept on disk (a newer broker
+/// may read it) and skipped by reads (ADR 0053); one warning per read.
+#[derive(Default)]
+pub(super) struct Skipped {
+    warned: bool,
+}
+
+impl Skipped {
+    /// Note content of `key` passed over: logged on the read's first.
+    pub(super) fn note(&mut self, key: (u32, u64), e: &BlockError) {
+        if self.warned {
+            return;
+        }
+        self.warned = true;
+        #[cfg(test)]
+        SKIP_WARNINGS.with(|n| n.set(n.get() + 1));
+        warn!(
+            series = key.0,
+            span = key.1,
+            "history read: passed over content that does not read (kept on disk): {e}"
+        );
+    }
+}
+
+/// Decode the block of `key` for a read into `buf`: `false`, with `buf`
+/// empty, when it does not decode (noted in `skipped`).
+pub(super) fn decode_block(
+    bytes: &[u8],
+    key: (u32, u64),
+    buf: &mut Vec<Row>,
+    skipped: &mut Skipped,
+) -> bool {
     #[cfg(test)]
     BLOCKS_DECODED.with(|n| n.set(n.get() + 1));
-    Ok(block::decode(bytes, buf)?)
+    match block::decode(bytes, buf) {
+        Ok(()) => true,
+        Err(e) => {
+            // a block that fails part way leaves the rows read up to there
+            buf.clear();
+            skipped.note(key, &e);
+            false
+        }
+    }
+}
+
+/// The block of `key` in `blocks` decoded for a read into `buf`: `false`,
+/// with `buf` empty, when it is not there (a head without its block) or
+/// does not decode (both noted in `skipped`).
+pub(super) fn read_block(
+    blocks: Option<&SpanTable>,
+    key: (u32, u64),
+    buf: &mut Vec<Row>,
+    skipped: &mut Skipped,
+) -> Result<bool> {
+    let bytes = match blocks {
+        Some(b) => b.get(key).map_err(db)?,
+        None => None,
+    };
+    let Some(bytes) = bytes else {
+        buf.clear();
+        skipped.note(key, &BlockError::Corrupt("a head without its block"));
+        return Ok(false);
+    };
+    Ok(decode_block(bytes.value(), key, buf, skipped))
 }
 
 /// A day-file table keyed `(series, u64)` with bytes as values.
@@ -497,13 +559,14 @@ fn seal_day(
 
 /// Call `f` for each row of `series` in `[from, to]` of one day file, in
 /// time order: its blocks decoded into `buf` (one buffer for a whole scan)
-/// and its tail rows merged in, a tail row winning on equal `t`. `false`
-/// when `f` asked to stop.
+/// and its tail rows merged in, a tail row winning on equal `t`. A block
+/// that does not decode is passed over (noted in `skipped`); the tail rows
+/// of its span still come, in their place. `false` when `f` asked to stop.
 pub(super) fn scan_day(
     h: &Database,
     series: u32,
     (from, to): (u64, u64),
-    buf: &mut Vec<Row>,
+    (buf, skipped): (&mut Vec<Row>, &mut Skipped),
     f: &mut impl FnMut(Row) -> bool,
 ) -> Result<bool> {
     use redb::ReadableDatabase;
@@ -517,8 +580,10 @@ pub(super) fn scan_day(
             .range((series, span_start(from))..=(series, to))
             .map_err(db)?
         {
-            let (_, v) = item.map_err(db)?;
-            decode_block(v.value(), buf)?;
+            let (k, v) = item.map_err(db)?;
+            if !decode_block(v.value(), k.value(), buf, skipped) {
+                continue;
+            }
             if !merge_block(buf, (from, to), &mut tail_rows, &mut |r, _| f(r))? {
                 return Ok(false);
             }
@@ -528,14 +593,16 @@ pub(super) fn scan_day(
 }
 
 /// The first (`newest: false`) or last row of `series` in one day file:
-/// from its first or last block (by the head's time) or from its tail,
-/// whichever lies further out, the tail on equal `t`. Tail rows that do not
-/// decode are passed over, as in [`scan_day`].
+/// from its outermost block that reads or from its tail, whichever lies
+/// further out, the tail on equal `t`. Tail rows that do not decode are
+/// passed over, as in [`scan_day`]; so is a block that does not decode or
+/// is not there (the next block inward is read). A head that does not
+/// decode has its block read in its place.
 pub(super) fn edge_day(
     h: &Database,
     series: u32,
     newest: bool,
-    buf: &mut Vec<Row>,
+    (buf, skipped): (&mut Vec<Row>, &mut Skipped),
 ) -> Result<Option<Row>> {
     use redb::ReadableDatabase;
     let r = h.begin_read().map_err(db)?;
@@ -556,39 +623,48 @@ pub(super) fn edge_day(
             }
         }
     }
-    let mut block_edge = None;
+    // whether a block row at `bt` lies further out than the tail row `tr`
+    let further = |bt: u64, tr: &Row| if newest { bt > tr.t } else { bt < tr.t };
+    let blocks = open_ro(&r, BLOCKS)?;
     if let Some(t) = open_ro(&r, HEADS)? {
+        // spans do not overlap: the first block that reads, from the edge
+        // inward, holds the outermost block row
         let mut range = t.range(all).map_err(db)?;
-        let item = if newest {
+        while let Some(item) = if newest {
             range.next_back()
         } else {
             range.next()
-        };
-        if let Some(item) = item {
+        } {
             let (k, v) = item.map_err(db)?;
-            let head = block::decode_head(v.value())?;
-            let bt = if newest { head.t_last } else { head.t_first };
-            block_edge = Some((k.value().1, bt));
+            let key = k.value();
+            match block::decode_head(v.value()) {
+                Ok(head) => {
+                    let bt = if newest { head.t_last } else { head.t_first };
+                    if tail_edge.as_ref().is_some_and(|tr| !further(bt, tr)) {
+                        // the tail lies further out (or equal): no block is read
+                        return Ok(tail_edge);
+                    }
+                }
+                Err(e) => skipped.note(key, &e),
+            }
+            if !read_block(blocks.as_ref(), key, buf, skipped)? {
+                continue;
+            }
+            let row = if newest {
+                buf.pop()
+            } else {
+                buf.drain(..).next()
+            };
+            let Some(row) = row else {
+                continue;
+            };
+            return Ok(match &tail_edge {
+                Some(tr) if !further(row.t, tr) => tail_edge,
+                _ => Some(row),
+            });
         }
     }
-    let span = match (block_edge, &tail_edge) {
-        (Some((span, _)), None) => span,
-        (Some((span, bt)), Some(tr)) if (newest && bt > tr.t) || (!newest && bt < tr.t) => span,
-        _ => return Ok(tail_edge),
-    };
-    let bytes = match open_ro(&r, BLOCKS)? {
-        Some(b) => b.get((series, span)).map_err(db)?,
-        None => None,
-    };
-    let Some(bytes) = bytes else {
-        return Err(BlockError::Corrupt("a head without its block").into());
-    };
-    block::decode(bytes.value(), buf)?;
-    Ok(if newest {
-        buf.pop()
-    } else {
-        buf.drain(..).next()
-    })
+    Ok(tail_edge)
 }
 
 #[cfg(test)]
@@ -1180,6 +1256,36 @@ pub(crate) mod tests {
         w.commit().unwrap();
     }
 
+    /// Write bytes that do not decode over the head `key` in the file of `day`.
+    pub(crate) fn spoil_head(st: &Store, day: i64, key: (u32, u64)) {
+        use redb::ReadableTable;
+        let h = st.day(day, false).unwrap().unwrap();
+        let w = h.begin_write().unwrap();
+        {
+            let mut t = w.open_table(super::HEADS).unwrap();
+            assert!(t.get(key).unwrap().is_some(), "a head at {key:?}");
+            t.insert(key, &[0xffu8][..]).unwrap();
+        }
+        w.commit().unwrap();
+    }
+
+    /// Remove the block `key` of the file of `day`, its head left.
+    pub(crate) fn remove_block(st: &Store, day: i64, key: (u32, u64)) {
+        let h = st.day(day, false).unwrap().unwrap();
+        let w = h.begin_write().unwrap();
+        assert!(w
+            .open_table(super::BLOCKS)
+            .unwrap()
+            .remove(key)
+            .unwrap()
+            .is_some());
+        w.commit().unwrap();
+    }
+
+    pub(crate) fn warnings() -> u64 {
+        super::SKIP_WARNINGS.with(std::cell::Cell::get)
+    }
+
     fn visited() -> u64 {
         super::DAYS_VISITED.with(std::cell::Cell::get)
     }
@@ -1593,6 +1699,127 @@ pub(crate) mod tests {
         let rep = st.seal(FAR, usize::MAX).unwrap();
         assert_eq!((rep.spans, rep.rows), (0, 0));
         assert_eq!(super::SEAL_COMMITS.with(std::cell::Cell::get), commits);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The rows of `series` 1 Hz from `start` for `secs` seconds, as
+    /// `(t, value)`, written and sealed.
+    fn sealed_secs(st: &Store, series: u32, start: u64, secs: u64) {
+        st.write(
+            &(0..secs)
+                .map(|i| float(series, start + i * SEC, i as f64))
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
+        st.seal(FAR, usize::MAX).unwrap();
+    }
+
+    /// Final review C1: a block that does not decode is passed over by
+    /// `scan` (one warning per call) and the tail rows of its span still
+    /// come in their place; a head that does not decode changes nothing for
+    /// `scan` (it reads blocks); a head without its block is passed over.
+    #[test]
+    fn scan_passes_over_blocks_that_do_not_read() {
+        let dir = temp("read-bad-scan");
+        let st = Store::open(&dir).unwrap();
+        let d = (BASE / US_PER_DAY) as i64;
+        // four spans of series 1
+        sealed_secs(&st, 1, BASE, 4 * 900);
+        let all = scan_all(&st, 1, 0, FAR);
+        assert_eq!(all.len(), 3600);
+        // late tail rows in the second span, at new times
+        let late: Vec<NewRow> = [100, 500]
+            .iter()
+            .map(|i| float(1, BASE + SPAN_US + i * SEC + 1, -1.0))
+            .collect();
+        st.write(&late).unwrap();
+        spoil_block(&st, d, (1, BASE + SPAN_US));
+        spoil_head(&st, d, (1, BASE + 2 * SPAN_US));
+        remove_block(&st, d, (1, BASE + 3 * SPAN_US));
+        let in_span = |t: u64, k: u64| t >= BASE + k * SPAN_US && t < BASE + (k + 1) * SPAN_US;
+        let mut want: Rows = all
+            .iter()
+            .filter(|(t, _)| !in_span(*t, 1) && !in_span(*t, 3))
+            .cloned()
+            .collect();
+        want.extend(late.iter().map(|r| (r.1, r.2.clone())));
+        want.sort_by_key(|r| r.0);
+        let w = warnings();
+        let got = scan_all(&st, 1, 0, FAR);
+        assert_eq!(warnings() - w, 1, "one warning per call");
+        assert_eq!(got.len(), 1800 + 2);
+        assert!(got == want, "the late rows in their place, in time order");
+        // a range inside the bad span: its tail rows alone
+        let inner = scan_all(&st, 1, BASE + SPAN_US, BASE + 2 * SPAN_US - 1);
+        assert_eq!(
+            inner.iter().map(|r| r.0).collect::<Vec<_>>(),
+            [late[0].1, late[1].1]
+        );
+        // the blocks are kept as they were
+        assert_eq!(st.count(super::BLOCKS), 3);
+        assert_eq!(st.count(super::HEADS), 4);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Final review C1: `edge` reads the next block inward, the tail or the
+    /// next day when the outermost block does not decode, is gone, or has
+    /// a head that does not decode (its block is read then); the edges are
+    /// the ends of a scan.
+    #[test]
+    fn edge_passes_over_blocks_that_do_not_read() {
+        let dir = temp("read-bad-edge");
+        let st = Store::open(&dir).unwrap();
+        let d = (BASE / US_PER_DAY) as i64;
+        let day2 = BASE + US_PER_DAY;
+        let ends = |st: &Store, s: u32| {
+            let all = scan_all(st, s, 0, FAR);
+            let (first, last) = edges(st, s);
+            assert!(
+                first[..] == all[..1] && last[..] == all[all.len() - 1..],
+                "series {s}: edges are the ends of a scan"
+            );
+            (first[0].0, last[0].0)
+        };
+        // series 1: three spans; the first does not decode, the last is gone
+        sealed_secs(&st, 1, BASE, 3 * 900);
+        spoil_block(&st, d, (1, BASE));
+        remove_block(&st, d, (1, BASE + 2 * SPAN_US));
+        let w = warnings();
+        assert_eq!(st.edge(1, false).unwrap().unwrap().t, BASE + SPAN_US);
+        assert_eq!(warnings() - w, 1);
+        assert_eq!(
+            st.edge(1, true).unwrap().unwrap().t,
+            BASE + 2 * SPAN_US - SEC
+        );
+        assert_eq!(ends(&st, 1), (BASE + SPAN_US, BASE + 2 * SPAN_US - SEC));
+        // series 2: the outer heads do not decode, their blocks answer
+        sealed_secs(&st, 2, BASE, 3 * 900);
+        spoil_head(&st, d, (2, BASE));
+        spoil_head(&st, d, (2, BASE + 2 * SPAN_US));
+        assert_eq!(ends(&st, 2), (BASE, BASE + 3 * SPAN_US - SEC));
+        // a tail row further out than the block of a bad head wins
+        st.write(&[float(2, BASE + 3 * SPAN_US + SEC, 5.0)])
+            .unwrap();
+        assert_eq!(ends(&st, 2).1, BASE + 3 * SPAN_US + SEC);
+        // series 3: only a bad block in its newest day, a tail row inside
+        // it; and a day before with good blocks
+        sealed_secs(&st, 3, BASE, 900);
+        sealed_secs(&st, 3, day2, 900);
+        spoil_block(&st, d + 1, (3, day2));
+        st.write(&[float(3, day2 + 10 * SEC + 1, 1.0)]).unwrap();
+        assert_eq!(ends(&st, 3), (BASE, day2 + 10 * SEC + 1));
+        // the tail row gone: the newest day has nothing that reads, the day
+        // before answers
+        st.purge(Some(3), day2 + 10 * SEC + 1, day2 + 10 * SEC + 1)
+            .unwrap();
+        // series 1: 2, series 2: 3 and its late row's span, series 3: 2
+        assert_eq!(st.count(super::BLOCKS), 2 + 4 + 2, "the bad block is kept");
+        assert_eq!(ends(&st, 3), (BASE, BASE + SPAN_US - SEC));
+        // a series whose only block is gone: no edge, no error
+        sealed_secs(&st, 4, BASE, 10);
+        remove_block(&st, d, (4, BASE));
+        assert_eq!(st.edge(4, true).unwrap(), None);
+        assert_eq!(st.edge(4, false).unwrap(), None);
         let _ = std::fs::remove_dir_all(dir);
     }
 }

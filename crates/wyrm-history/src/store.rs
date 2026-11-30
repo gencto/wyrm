@@ -927,7 +927,9 @@ impl Store {
 
     /// Call `f` for each row of `series` in `[from, to]`, oldest first,
     /// until it returns `false`: the blocks that meet the range and the tail
-    /// rows, merged in time order (a tail row wins on equal `t`).
+    /// rows, merged in time order (a tail row wins on equal `t`). A block
+    /// that does not decode is kept on disk and passed over (one warning per
+    /// call): a newer broker's block, or a damaged one, never stops a read.
     pub fn scan(
         &self,
         series: u32,
@@ -937,11 +939,12 @@ impl Store {
     ) -> Result<()> {
         // one decode buffer for every block of the scan
         let mut buf = Vec::new();
+        let mut skipped = blocks::Skipped::default();
         for day in self.days_of(from, to) {
             let Some(h) = self.day(day, false)? else {
                 continue;
             };
-            if !blocks::scan_day(&h, series, (from, to), &mut buf, &mut f)? {
+            if !blocks::scan_day(&h, series, (from, to), (&mut buf, &mut skipped), &mut f)? {
                 return Ok(());
             }
         }
@@ -968,18 +971,21 @@ impl Store {
     }
 
     /// The first (`newest: false`) or last stored row of `series`, in a
-    /// block or in the tail (the tail's on equal `t`).
+    /// block or in the tail (the tail's on equal `t`). A block that does not
+    /// read is passed over as by [`scan`](Self::scan): the next block
+    /// inward, the tail or the next day answers.
     pub fn edge(&self, series: u32, newest: bool) -> Result<Option<Row>> {
         let mut days = self.days();
         if newest {
             days.reverse();
         }
         let mut buf = Vec::new();
+        let mut skipped = blocks::Skipped::default();
         for day in days {
             let Some(h) = self.day(day, false)? else {
                 continue;
             };
-            if let Some(row) = blocks::edge_day(&h, series, newest, &mut buf)? {
+            if let Some(row) = blocks::edge_day(&h, series, newest, (&mut buf, &mut skipped))? {
                 return Ok(Some(row));
             }
         }

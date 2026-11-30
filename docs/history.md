@@ -169,8 +169,22 @@ delete whole day files. Inside a day file:
   window. A window of 1 h, 1 d or any other length is allowed: the header path
   needs no alignment. Sums and averages add in one order on every path, so a
   query gives the same bits before and after a seal.
-- A row or block that does not decode is kept and skipped when it is read:
-  seal and purge never delete content they cannot decode.
+- A row or block that does not decode (a newer broker's, or a damaged one) is
+  kept on disk: the seal leaves it as it is, and reads (Get History,
+  `~val?history=`, start and end dates, the sinks' feed, a watch group's
+  start) pass over it with one warning per read and go on. A head that does
+  not decode has its block read in its place. A rollup over whole blocks
+  reads only their heads, so a block whose head reads and whose columns do
+  not is still folded from its head there, while a raw read passes over it
+  (ADR 0053). An explicit purge, Auto Purge and Retention Days delete what
+  their range covers, whether it decodes or not.
+- One span of one point is sealed as one block, whole: the seal holds it in
+  memory, about 120–200 B per sample at its peak (measured 2026-11-30:
+  `crates/wyrm-history/tests/seal_peak.rs`). At 1 Hz that is 0.1 MiB, at 10
+  Hz 1.7 MiB, at 100 Hz 11 MiB, at 1 kHz 100 MiB. Record a point at **100 Hz
+  at most** (Interval logging stops at 10 Hz; All Data and Point Change
+  record what the point publishes): a faster point is not refused, but on the
+  2 GB board one seal of it takes a large part of the memory.
 - Old format (`data_dir/history/index.redb`, `days/`): the broker does not
   read it and deletes it at start, with a log line and the audit record
   `history_format_reset`. It does not delete it while an update of the broker is
@@ -190,6 +204,7 @@ delete whole day files. Inside a day file:
 | Sample time | the source's time; more than 5 min ahead of the broker's clock or more than 31 days back: dropped (Rows Dropped) |
 | Get History | 10 000 rows per call (`~val?history=`: 100 000) |
 | One read | at most 5 000 000 units read (`MAX_SCAN`): a sample decoded, a tail row, or a block header read each count 1. A longer range is refused: ask for a shorter one. A year of 1 Hz at an interval of 1 h is about 35 000 headers. 4 reads at a time, others wait up to 5 s |
+| Recording rate | 100 Hz per point at most (one span sealed whole: about 11 MiB at 100 Hz, 100 MiB at 1 kHz); not enforced |
 | Gap at a router rebuild | about a second: samples then are not recorded |
 | Sinks | 16; a batch at most 5 000 rows and 1 MiB |
 

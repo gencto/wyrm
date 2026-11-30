@@ -1547,3 +1547,20 @@ broker today.
    14 B): seal frees the pages of the tail and of the unpacked journal, and
    redb keeps them. The broker does not compact a day file once the day has
    ended and sealed; it should (once, off the write path).
+3. *A sink far behind over many series* (final review I2, 2026-11-30, Apple
+   M4 Max, release; `tests/read_cost.rs` `perf_changes_many_series`,
+   `tests/seal_peak.rs` `perf_changes_peak`). 1000 series at 1 Hz, written
+   time-major as the engine's flushes write them, sealed: catch-up from 0 in
+   5 000-row batches reads 110 665 rows/s (110x ingest; on the board, about
+   5x slower, about 22x). Nearly every row decodes its 900-row block (the
+   per-call block cache holds about 72 blocks, the journal order is time
+   first): 270 MB allocated and freed per call, a peak of 3.7 MiB live per
+   call (the cache's caps: 65 536 decoded rows, 8 MiB of block bytes; one
+   block larger than the caps is held alone). Above the ruling's 50x: no
+   store-wide cache now. A cache must hold one block per series (32 MiB is
+   about 770 blocks of 1 Hz), check each entry against the snapshot's bytes,
+   and decode outside its lock.
+4. *One span is sealed whole* (final review M7): peak heap of one seal 0.1
+   MiB at 1 Hz, 1.7 MiB at 10 Hz, 11.2 MiB at 100 Hz, 102 MiB at 1 kHz
+   (`tests/seal_peak.rs` `perf_seal_peak_per_span`). Documented maximum 100
+   Hz per point; no limit in code.

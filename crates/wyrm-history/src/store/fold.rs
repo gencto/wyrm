@@ -2,9 +2,11 @@
 //! [`Store::scan`] and a [`Folder`] answer, bit for bit, and folds a block
 //! from its head where it can, without reading its columns.
 
-use super::blocks::{decode_block, merge_block, open_ro, SpanTable, TailRows, BLOCKS, HEADS};
+use super::blocks::{
+    merge_block, open_ro, read_block, Skipped, SpanTable, TailRows, BLOCKS, HEADS,
+};
 use super::{db, Result, Row, Store, TAIL};
-use crate::block::{self, span_start, BlockError, Head, SPAN_US};
+use crate::block::{self, span_start, Head, SPAN_US};
 use crate::rollup::{Folder, Out, Rollup};
 use redb::Database;
 
@@ -16,6 +18,8 @@ struct Fold {
     max: u64,
     /// `read` passed `max`.
     over: bool,
+    /// Blocks and heads passed over.
+    skipped: Skipped,
 }
 
 impl Fold {
@@ -58,6 +62,14 @@ impl Store {
     /// any other block that meets the range is decoded and merged with the
     /// tail. Raw reads (no interval, rollup `None`) decode every block.
     ///
+    /// A block to decode that does not decode or is not there is passed
+    /// over (it counts 1), as `scan` passes it over; it is never folded from
+    /// its head then. A head that does not decode has its block decoded in
+    /// its place. A block folded from its head is not read, so one whose
+    /// head decodes and whose columns do not (or are gone) is folded from
+    /// its head where `scan` skips it: an accepted difference (ADR 0053),
+    /// the head being computed from the samples when they were written.
+    ///
     /// `None` when more than `max_scan` units were read: a sample decoded
     /// (each of a decoded block, and each tail row) or a head each count 1.
     pub fn fold(
@@ -74,6 +86,7 @@ impl Store {
             read: 0,
             max: max_scan,
             over: false,
+            skipped: Skipped::default(),
         };
         // one decode buffer for every block of the fold
         let mut buf = Vec::new();
@@ -126,37 +139,54 @@ fn fold_day(
             .map_err(db)?
         {
             let (k, v) = item.map_err(db)?;
-            let span = k.value().1;
-            let head = block::decode_head(v.value())?;
-            if head.t_last < from || head.t_first > to {
+            let key = k.value();
+            let span = key.1;
+            let head = match block::decode_head(v.value()) {
+                Ok(head) => Some(head),
+                Err(e) => {
+                    // its block is decoded in its place
+                    fold.skipped.note(key, &e);
+                    None
+                }
+            };
+            if head
+                .as_ref()
+                .is_some_and(|h| h.t_last < from || h.t_first > to)
+            {
                 // no sample of the block in the range
                 continue;
             }
-            let go = if fold.folder.takes_head(&head, to)
-                && !tail_in_span(tail.as_ref(), series, span)?
-            {
-                // the tail rows before the span come first; none is in it
-                let before = match span.checked_sub(1) {
-                    Some(last) => tail_rows.upto(last, &mut |r| fold.row(r))?,
-                    None => true,
-                };
-                before && fold.head(&head)
-            } else {
-                let Some(bytes) = blocks
-                    .as_ref()
-                    .map(|b| b.get((series, span)))
-                    .transpose()
-                    .map_err(db)?
-                    .flatten()
-                else {
-                    return Err(BlockError::Corrupt("a head without its block").into());
-                };
-                decode_block(bytes.value(), buf)?;
-                // every sample decoded counts, also those outside the range
-                fold.count(buf.len())
-                    && merge_block(buf, (from, to), &mut tail_rows, &mut |r, t| {
-                        fold.merged(r, t)
-                    })?
+            let by_head = match &head {
+                Some(h) => {
+                    fold.folder.takes_head(h, to) && !tail_in_span(tail.as_ref(), series, span)?
+                }
+                None => false,
+            };
+            let go = match head.filter(|_| by_head) {
+                // the head stands for its block, which is not read: a block
+                // that would not decode (or is gone) is folded from its head
+                // all the same (ADR 0053, an accepted difference from `scan`)
+                Some(head) => {
+                    // the tail rows before the span come first; none is in it
+                    let before = match span.checked_sub(1) {
+                        Some(last) => tail_rows.upto(last, &mut |r| fold.row(r))?,
+                        None => true,
+                    };
+                    before && fold.head(&head)
+                }
+                None => {
+                    if read_block(blocks.as_ref(), key, buf, &mut fold.skipped)? {
+                        // every sample decoded counts, also those outside the range
+                        fold.count(buf.len())
+                            && merge_block(buf, (from, to), &mut tail_rows, &mut |r, t| {
+                                fold.merged(r, t)
+                            })?
+                    } else {
+                        // passed over (never folded from its head); its
+                        // tail rows come at the next block or at the end
+                        fold.count(1)
+                    }
+                }
             };
             if !go {
                 return Ok(false);
@@ -232,6 +262,11 @@ pub(super) mod tests {
     /// Every rollup × interval × limit of `fold` over `ranges` equals `scan`
     /// + `Folder`, bit for bit, for series 1..=3.
     pub(in crate::store) fn fold_matches(st: &Store, state: &str, ranges: &[(u64, u64)]) {
+        fold_matches_of(st, state, ranges, &[1, 2, 3]);
+    }
+
+    /// [`fold_matches`] for the series of `series`.
+    fn fold_matches_of(st: &Store, state: &str, ranges: &[(u64, u64)], series: &[u32]) {
         // the brief's intervals; 1 h also with `from` off the span grid
         let intervals = [
             (None, 0),
@@ -241,7 +276,7 @@ pub(super) mod tests {
             (Some(HOUR), 17 * MIN + 23 * SEC),
             (Some(DAY), 0),
         ];
-        for s in 1..=3 {
+        for &s in series {
             for &(start, len) in ranges {
                 for (interval, off) in intervals {
                     let (from, to) = (start + off, start + off + len - 1);
@@ -464,6 +499,118 @@ pub(super) mod tests {
                 assert!(bits(&got) == reference(&rows, from, Some(HOUR), rollup, 100_000));
             }
         }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Final review C1: `fold` passes over a block to decode that does not
+    /// decode or is gone (it counts 1, as `scan` passes it over: raw reads
+    /// and windows that cut such spans answer what `scan` + `Folder`
+    /// answer), decodes the block of a head that does not decode, and folds
+    /// a span from a head that decodes when the head can stand for it,
+    /// without reading the block (ADR 0053: an accepted difference from
+    /// `scan`).
+    #[test]
+    fn fold_passes_over_blocks_that_do_not_read() {
+        use super::super::blocks::tests::{remove_block, spoil_block, spoil_head, warnings};
+        let dir = temp("fold-bad");
+        let st = Store::open(&dir).unwrap();
+        let d = (BASE / DAY) as i64;
+        // series 1..=3 (floats, ints, strings and mixed) and 4, 5 (plain
+        // floats), 4 h every 10 s: 16 spans each
+        write_every(&st, &[1, 2, 3], BASE, (4 * 360, 10), 600);
+        st.write(
+            &(0..4 * 360u64)
+                .flat_map(|i| {
+                    let t = BASE + i * 10 * SEC;
+                    [4, 5].map(|s| (s, t, encode_row(&Value::Float(i as f64), Quality::Good)))
+                })
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
+        st.seal(FAR, usize::MAX).unwrap();
+        let (from, to) = (BASE, BASE + 4 * HOUR - 1);
+        let hours = |s| {
+            bits(
+                &st.fold(s, (from, to), Some(HOUR), Rollup::Avg, 100, u64::MAX)
+                    .unwrap()
+                    .unwrap(),
+            )
+        };
+        let before: Vec<Bits> = (1..=5).map(hours).collect();
+        // series 1 and 4: a block that does not decode with a late tail row
+        // in its span, and one without; series 2: a head that does not
+        // decode; series 3 and 5: a head without its block
+        let late = BASE + HOUR + 33 * SEC + 1;
+        for s in [1, 4] {
+            spoil_block(&st, d, (s, BASE + HOUR));
+            spoil_block(&st, d, (s, BASE + 2 * HOUR));
+            st.write(&[(s, late, encode_row(&Value::Float(-3.0), Quality::Good))])
+                .unwrap();
+        }
+        spoil_head(&st, d, (2, BASE + HOUR));
+        for s in [3, 5] {
+            remove_block(&st, d, (s, BASE + 2 * HOUR));
+        }
+        // raw reads and windows that cut the bad spans (hours from 00:07:23)
+        // decode them: the answer is scan + Folder's
+        let cut = 7 * MIN + 23 * SEC;
+        for s in 1..=5 {
+            for (a, b, interval, rollup) in [
+                (from, to, None, Rollup::None),
+                (from + cut, to, Some(HOUR), Rollup::Avg),
+                (from + cut, to, Some(HOUR), Rollup::Max),
+                (
+                    BASE + HOUR + 5 * MIN,
+                    BASE + 2 * HOUR + 20 * MIN,
+                    Some(MIN),
+                    Rollup::Count,
+                ),
+            ] {
+                let rows = scan_rows(&st, s, a, b);
+                let w = warnings();
+                let got = st
+                    .fold(s, (a, b), interval, rollup, 100_000, u64::MAX)
+                    .unwrap()
+                    .unwrap();
+                assert!(warnings() - w <= 1, "one warning per call");
+                assert!(
+                    bits(&got) == reference(&rows, a, interval, rollup, 100_000),
+                    "series {s} [{a}, {b}] {interval:?} {rollup:?}"
+                );
+            }
+        }
+        // a head that does not decode: every read is scan + Folder's
+        fold_matches_of(
+            &st,
+            "a head that does not decode",
+            &[(BASE, 4 * HOUR)],
+            &[2],
+        );
+        // aligned hours: a span with a tail row is decoded and passed over
+        // (its tail row stays); a bad block without one, and a head without
+        // its block, are folded from their heads: the data as written
+        let s4 = hours(4);
+        assert!(s4[2] == before[3][2], "the bad block's hour, from its head");
+        assert!(
+            s4[1] != before[3][1],
+            "the hour with a tail row was decoded"
+        );
+        let rows = scan_rows(&st, 4, BASE + HOUR, BASE + 2 * HOUR - 1);
+        assert!(
+            s4[1..2] == reference(&rows, BASE + HOUR, Some(HOUR), Rollup::Avg, 100)[..],
+            "that hour as scan + Folder: its tail row and three heads"
+        );
+        assert!(
+            hours(5) == before[4],
+            "a head without its block, from the head"
+        );
+        // 15 heads, the block passed over (1) and its tail row (1)
+        let bound = |max| {
+            st.fold(4, (from, to), Some(HOUR), Rollup::Avg, 100, max)
+                .unwrap()
+        };
+        assert!(bound(17).is_some());
+        assert!(bound(16).is_none());
         let _ = std::fs::remove_dir_all(dir);
     }
 }
