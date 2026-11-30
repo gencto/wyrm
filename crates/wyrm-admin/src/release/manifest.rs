@@ -486,7 +486,7 @@ impl Index {
             .map(|s| {
                 Ok(IndexEntry {
                     release: String::from_utf8(s.document.clone())
-                        .map_err(ReleaseError::DocumentNotText)?,
+                        .map_err(|e| ReleaseError::DocumentNotText(e.utf8_error()))?,
                     signature: s.signature.clone(),
                 })
             })
@@ -504,7 +504,8 @@ impl Index {
 pub fn bundle(index: &[u8], signature: &str) -> Result<Vec<u8>, ReleaseError> {
     let c = Channel {
         wyrmd_channel: FORMAT,
-        index: String::from_utf8(index.to_vec()).map_err(ReleaseError::IndexNotText)?,
+        index: String::from_utf8(index.to_vec())
+            .map_err(|e| ReleaseError::IndexNotText(e.utf8_error()))?,
         signature: signature.trim().to_owned(),
     };
     serde_json::to_vec(&c).map_err(ReleaseError::Encode)

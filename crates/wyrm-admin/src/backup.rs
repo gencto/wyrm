@@ -3075,6 +3075,87 @@ mod tests {
 
     /// An error of a key or of a sealed file shows nothing of what was tried:
     /// not the passphrase, not the key, not a byte of the file.
+    /// A source that fails as a disk does: its seek, or a read that starts in
+    /// `bad` (byte offsets of the zip).
+    struct Faulty {
+        inner: Cursor<Vec<u8>>,
+        seek_fails: bool,
+        bad: std::ops::Range<u64>,
+    }
+
+    impl Read for Faulty {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if self.bad.contains(&self.inner.position()) {
+                return Err(std::io::Error::other("disk gone"));
+            }
+            self.inner.read(buf)
+        }
+    }
+
+    impl Seek for Faulty {
+        fn seek(&mut self, to: std::io::SeekFrom) -> std::io::Result<u64> {
+            if self.seek_fails {
+                return Err(std::io::Error::other("disk gone"));
+            }
+            self.inner.seek(to)
+        }
+    }
+
+    /// A destination that takes nothing.
+    struct Full;
+
+    impl Write for Full {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::other("disk full"))
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Issue #180: the I/O variants come out of a real failure of the
+    /// source or the destination, with the text the literals pin, where a
+    /// test can make one fail. Not made here: `ReadError::Flush` and
+    /// `WriteError::{Zip, Flush}` (a file `extract`/`write` open themselves,
+    /// which fails only on a full disk) and `KeyError::NoRandomness` (the OS
+    /// source of `wyrm_core::rand` has no seam to fail it).
+    #[test]
+    fn io_failures_say_what_failed() {
+        let data: &[u8] = b"records records records";
+        let path = "control/state/wal.00000000000000000001.wyw";
+        let m = manifest_with(&[(path, data.len() as u64, data)]);
+        let zip = zip_of(&serde_json::to_vec(&m).unwrap(), &[(path, data)]);
+        // where each entry's stored bytes are
+        let at = |i: usize| {
+            let mut z = zip::ZipArchive::new(Cursor::new(zip.clone())).unwrap();
+            let f = z.by_index(i).unwrap();
+            f.data_start().unwrap()..f.data_start().unwrap() + f.compressed_size()
+        };
+        let faulty = |seek_fails: bool, bad: std::ops::Range<u64>| Faulty {
+            inner: Cursor::new(zip.clone()),
+            seek_fails,
+            bad,
+        };
+
+        let e = Reader::new(faulty(true, 0..0), 1 << 20).err().unwrap();
+        assert!(matches!(e, ReadError::Seek(_)), "{e:?}");
+        assert_eq!(e.to_string(), "not a backup: disk gone");
+
+        let e = Reader::new(faulty(false, at(0)), 1 << 20).err().unwrap();
+        assert!(matches!(e, ReadError::ManifestRead(_)), "{e:?}");
+        assert_eq!(e.to_string(), "manifest: disk gone");
+
+        let mut r = Reader::new(faulty(false, at(1)), 1 << 20).unwrap();
+        let e = r.copy(path, &mut std::io::sink()).unwrap_err();
+        assert!(matches!(e, ReadError::Stored { .. }), "{e:?}");
+        assert_eq!(e.to_string(), format!("{path}: disk gone"));
+
+        let mut r = Reader::new(Cursor::new(zip.clone()), 1 << 20).unwrap();
+        let e = r.copy(path, &mut Full).unwrap_err();
+        assert!(matches!(e, ReadError::Output { .. }), "{e:?}");
+        assert_eq!(e.to_string(), format!("{path}: disk full"));
+    }
+
     #[test]
     fn errors_show_no_secret_input() {
         let (m, key) = signed(Sealing::Passphrase(PASS));

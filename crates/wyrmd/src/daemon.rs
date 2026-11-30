@@ -272,7 +272,9 @@ impl Daemon {
             &cfg.site,
             flows_anchor.as_deref().map(|a| (a, cfg.init_anchors)),
         )
-        .map_err(OpenError::named)?;
+        // named: the texts of `HostError::Io` and of the store's own I/O
+        // say no store (`File exists (os error 17)`)
+        .map_err(|e| OpenError::new("flows", e))?;
         // flow counters in `~val.stats` at the pace of `sys` metrics, never faster than
         // every 5 s: gateway and historian watchers of `dataflows/**` see each one (ADR 0045)
         flows.set_stats_every(Duration::from_millis(cfg.metrics_interval_ms.max(5_000)));

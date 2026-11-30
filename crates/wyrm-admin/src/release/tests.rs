@@ -106,8 +106,8 @@ fn the_errors_say_what_they_said_as_text() {
     fn file() -> FileError {
         io(Path::new("/p/f"), io_err())
     }
-    fn not_text() -> std::string::FromUtf8Error {
-        String::from_utf8(vec![0xff]).unwrap_err()
+    fn not_text() -> std::str::Utf8Error {
+        String::from_utf8(vec![0xff]).unwrap_err().utf8_error()
     }
     fn json() -> serde_json::Error {
         serde_json::from_slice::<Release>(b"{").unwrap_err()
@@ -251,7 +251,7 @@ fn the_errors_say_what_they_said_as_text() {
     said(
         &R::SeenNotText {
             path: p(),
-            source: not_text().utf8_error(),
+            source: not_text(),
         },
         "/p/f: not a sequence number, no index is taken \
              (docs/operations.md §2 \"A broker that updates itself\")",
@@ -541,14 +541,21 @@ fn the_errors_say_what_they_said_as_text() {
     );
 
     use RestoreError as Rs;
-    said(&Rs::Backup("b.zip: no".into()), "b.zip: no");
+    said(
+        &Rs::Backup(crate::backup::ReadError::File {
+            path: p(),
+            source: io_err(),
+        }),
+        "/p/f: no",
+    );
     said(&Rs::NotBroker, "not a broker backup");
     said(&Rs::NotSealedForBroker, "not sealed for this broker");
     said(&Rs::SecretsKey(io_err()), "secrets.key: not readable");
     said(&Rs::SecretsKeyNotHex, "secrets.key: not readable");
     said(
-        &Rs::Manifest("manifest: changed".into()),
-        "its manifest is not this broker's: manifest: changed",
+        &Rs::Manifest(crate::backup::KeyError::ManifestChanged),
+        "its manifest is not this broker's: the manifest was changed after the backup was \
+         made (its MAC does not match)",
     );
     said(&Rs::NoControl, "the backup has no control section");
     said(
@@ -565,6 +572,48 @@ fn the_errors_say_what_they_said_as_text() {
     );
     said(&Rs::File(file()), "/p/f: no");
     said(&RunError::File(file()), "/p/f: no");
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt as _;
+        said(
+            &RunError::Failed {
+                bin: p(),
+                status: std::process::ExitStatus::from_raw(1 << 8),
+                said: "refused".into(),
+            },
+            "/p/f (exit status: 1): refused",
+        );
+    }
+    // a real `Elapsed`: it has no public constructor
+    let elapsed = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap()
+        .block_on(async {
+            tokio::time::timeout(std::time::Duration::ZERO, std::future::pending::<()>()).await
+        })
+        .unwrap_err();
+    said(
+        &RunError::Timeout {
+            bin: p(),
+            secs: 10,
+            source: elapsed,
+        },
+        "/p/f: no answer in 10 s",
+    );
+}
+
+/// A document that is not text says so without its bytes: the cause is a
+/// `Utf8Error`, whose `Debug` is two numbers, not the up to 1 MiB a
+/// `FromUtf8Error` keeps (issue #180).
+#[test]
+fn a_document_that_is_not_text_is_not_quoted() {
+    let mut doc = vec![b'a'; 1 << 20];
+    doc[0] = 0xff;
+    let e = bundle(&doc, "sig").unwrap_err();
+    assert!(matches!(e, ReleaseError::IndexNotText(_)), "{e}");
+    let debug = format!("{e:?}");
+    assert!(debug.len() < 200, "{} bytes: {debug:.200}", debug.len());
 }
 
 /// The key of `secrets.key` is never in an error: not in its text, and

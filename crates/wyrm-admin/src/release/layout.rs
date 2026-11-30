@@ -162,7 +162,8 @@ impl Layout {
         let found = (|| -> Result<(), Unverified> {
             let doc = read_plain_file(&dir.join(RELEASE_DOC), MAX_RELEASE as u64)?;
             let sig = read_plain_file(&dir.join(RELEASE_SIG), 4096)?;
-            let sig = String::from_utf8(sig).map_err(Unverified::SignatureNotText)?;
+            let sig =
+                String::from_utf8(sig).map_err(|e| Unverified::SignatureNotText(e.utf8_error()))?;
             let release = read_release(&doc, &sig, keys)?;
             if release.version != version {
                 return Err(Unverified::OtherVersion(release.version));

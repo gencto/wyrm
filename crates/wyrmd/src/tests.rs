@@ -79,9 +79,10 @@ async fn a_store_that_does_not_open_prints_its_old_start_line() {
 
 /// Issue #180: a second `wyrmd` on a `data_dir` fails first on the flows
 /// store. A real `Daemon::open` while another host holds that store: the
-/// line is the cause's text in quotes, as for every other store (it was
-/// the cause's `Debug`, `Error: InUse("<data_dir>/flows/state")`), the
-/// text is the one of main, and the held store is told by its type.
+/// line is the text in quotes, as for every other store (it was the
+/// cause's `Debug`, `Error: InUse("<data_dir>/flows/state")`), named
+/// `flows:` like the gateway's (an I/O error of the store says no store by
+/// itself), and the held store is told by its type.
 #[cfg(unix)]
 #[tokio::test]
 async fn a_held_flows_store_prints_its_start_line() {
@@ -99,7 +100,7 @@ async fn a_held_flows_store_prints_its_start_line() {
     let holder = FlowHost::open(&data.join("flows"), b"another-process", "plant").unwrap();
     let e = open(&data);
     let text = format!(
-        "{} is in use by another process",
+        "flows: {} is in use by another process",
         data.join("flows/state").display()
     );
     assert_eq!(start_line(&e), format!("Error: {text:?}"));
@@ -111,12 +112,15 @@ async fn a_held_flows_store_prints_its_start_line() {
         "{cause:?}"
     );
     drop(holder);
-    // the store's place is a file: the old text, and nothing is held
+    // the store's place is a file: the store is named, and nothing is held
     let data = dir.join("file");
     std::fs::create_dir_all(&data).unwrap();
     std::fs::write(data.join("flows"), b"not a directory").unwrap();
     let e = open(&data);
-    assert_eq!(start_line(&e), r#"Error: "File exists (os error 17)""#);
+    assert_eq!(
+        start_line(&e),
+        r#"Error: "flows: File exists (os error 17)""#
+    );
     assert!(!store_held(&*e));
     // a flow key that is no key
     let data = dir.join("key");
@@ -125,7 +129,7 @@ async fn a_held_flows_store_prints_its_start_line() {
     let e = open(&data);
     assert_eq!(
         start_line(&e),
-        r#"Error: "flow.key: expected 32 bytes hex""#
+        r#"Error: "flows: flow.key: expected 32 bytes hex""#
     );
     assert!(!store_held(&*e));
     let _ = std::fs::remove_dir_all(&dir);

@@ -594,13 +594,17 @@ async fn user_cli_offline_only() {
         Ok(_) => panic!("a second daemon opened the held stores"),
         Err(e) => assert!(wyrmd::store_held(&*e), "{e}"),
     }
+    // the whole line, not a part of it (issue #180): the store, what holds
+    // it and what to do instead, as the text `main` prints in quotes
     let out = wyrmd(&["user", "list"], None);
-    assert!(!out.status.success());
+    assert_eq!(out.status.code(), Some(1));
     let err = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        err.contains("in use by another process (stop wyrmd, or use the gateway HTTP API)"),
-        "{err}"
+    let said = format!(
+        "gateway: state: {} is in use by another process (stop wyrmd, or use the gateway \
+         HTTP API)",
+        dir.join("data/gateway/users").display()
     );
+    assert_eq!(err, format!("Error: {said:?}\n"));
     drop(gw);
     drop(daemon);
 }

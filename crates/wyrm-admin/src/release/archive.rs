@@ -67,7 +67,8 @@ fn untar(src: &mut impl Read, dir: &Path) -> Result<Vec<String>, ArchiveError> {
             .copied()
             .take_while(|b| *b != 0)
             .collect();
-        let name = String::from_utf8(name_raw).map_err(ArchiveError::NameNotUtf8)?;
+        let name =
+            String::from_utf8(name_raw).map_err(|e| ArchiveError::NameNotUtf8(e.utf8_error()))?;
         let shown: String = name.chars().take(64).collect();
         let refused = |name: String, refused: Refused| ArchiveError::Entry { name, refused };
         // ustar's prefix field: a longer path, never ours
