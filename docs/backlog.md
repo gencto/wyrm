@@ -951,9 +951,10 @@ one node of 10 000) p50 1276 → 12.5 µs, 778 → 67 000 gets/s (the walk
 looks `p17` up under the 10 folders); `tree/meta_one/10000` 13.2 → 10.9 µs
 and `tree/fan_in_val/10000` 13.1 → 10.2 µs (unchanged within the noise);
 `tree/remove_each/10000` 91 → 2.0 ms, `/30000` 617 → 6.1 ms.
-`tree/declare/30000` p50 1.9 → 2.0–2.1 µs; its rate moved between 54 000
-and 311 000/s from run to run under that load (main: 359 000/s), to be
-taken again on a quiet host.
+`tree/declare/30000`, main and the branch in turn, three runs each in one
+window (load 14–25): main 376 000 / 359 000 / 324 000 per s (p50 1.8–1.9
+µs), the branch 259 000 / 371 000 / 388 000 per s (p50 1.9–2.2 µs): equal
+within the noise, 51 against 57 allocations per declare.
 
 **Pattern (fan-in) consumer (2026-11-20, `perf/fan-in`): partly done.**
 The figure "CPU 10.5 → 121 %" above is not what a pattern consumer costs.
