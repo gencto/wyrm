@@ -199,10 +199,16 @@ nothing measurable):
 | gdrive | 14.2 | s3 | 14.2 |
 | http | 14.4 | s7 | 13.9 |
 | influxdb | 13.9 | scheduler | 14.7 |
-| localfs | 13.7 | snmp | 13.9 |
-| modbus | 14.2 | uplink | 14.2 |
-| mongodb | 13.9 | webdav | 14.2 |
-| mqtt | 14.1 | `wyrm-agent` | 2.0 |
+| knx | 14.0 ¹ | snmp | 13.9 |
+| localfs | 13.7 | uplink | 14.2 |
+| modbus | 14.2 | webdav | 14.2 |
+| mongodb | 13.9 | `wyrm-agent` | 2.0 |
+| mqtt | 14.1 | | |
+
+¹ Measured 2026-12-01, after the others, the same way: `docker buildx build -f deploy/docker/Dockerfile
+--platform linux/arm64 --target link --build-arg LINK=knx --build-arg SIMS= --build-arg JOBS=2`
+(every link of `LINKS` in one build, Rust 1.100), the size of `/wyrm-link` in the image. In that build
+modbus was 14.3, s7 13.9 and snmp 14.0 MiB.
 
 About 13.5 MiB of every link is the shared base: Zenoh with TLS and QUIC, tokio, rustls/ring
 and the link SDK; a protocol adds 0.2-5 MiB (OPC UA the most). The broker carries the WASM
