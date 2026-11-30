@@ -1,7 +1,8 @@
 //! What a history read, a write and the disk cost in the product store
 //! (column blocks, ADR 0053). The "before" of the ADR (the row store, a
-//! spike measured 2026-11-29) is its Context table; this test measures
-//! the built store on the same data.
+//! spike measured 2026-11-29) is its Context table; the spike's code (the
+//! row store and a prototype codec) is in commit `89653d4f`, in this file.
+//! This test measures the built store on the same data.
 //!
 //! `cargo test --release -p wyrm-history --test read_cost -- --ignored --nocapture`
 //! (`tool/perf.sh history`; one `PERF` line per figure).

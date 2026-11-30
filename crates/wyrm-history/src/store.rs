@@ -67,9 +67,10 @@ const SEQ_BLOCK: u64 = 4096;
 /// Page cache of each open file. redb's default (1 GiB) does not fit the
 /// 2 GB reference board. Open files times cache stays at most 64 MiB
 /// ([`MAX_OPEN`] 40 x 1.5 MiB = 60 MiB). Measured 2026-11-30 (ADR 0053,
-/// `tests/read_cost.rs`): the cache size barely matters, 1 MiB to 8 MiB
-/// gave the same read times, since a rollup over whole blocks reads heads and
-/// a raw read of a day touches about 1 MiB; the number of open files decides.
+/// `tests/read_cost.rs`): the sweep changed the cache and `MAX_OPEN` together
+/// (8 MiB with 4 and 8 files, 4 with 16, 2 with 32, 1 with 64) and the read
+/// times followed `MAX_OPEN`; the cache was not varied alone. A rollup over
+/// whole blocks reads heads, and a raw read of a day touches about 1 MiB.
 const CACHE_BYTES: usize = 3 << 19;
 /// Day files kept open (the current one, plus recent reads). A file costs
 /// about 17 ms to open and close again (measured 2026-11-30 on an Apple M4
@@ -83,7 +84,7 @@ const CACHE_BYTES: usize = 3 << 19;
 /// cannot open past, and it refuses a file not closed cleanly: not used.
 /// So a read over more day files than this opens the rest again on every
 /// query: with 4 files the avg/1 h query over 30 days took 510 ms, with 8
-/// and 16 the same, with 32 or more 0.8 to 1 ms. A read of
+/// and 16 the same, with 32 or more 0.7 to 1.0 ms. A read of
 /// 30 days meets up to 31 day files, so 40 holds it with the day being written
 /// and a few late ones. A year (365 files) is not held: it takes about 6 s,
 /// opened file by file; more open files would also press on the process's

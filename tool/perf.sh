@@ -16,7 +16,7 @@
 #           alone), -p wyrm-gateway --test frame_path (the gateway's value frames, no socket)
 #   history cargo test --release -p wyrm-history --test read_cost (ADR 0053: the column-block store,
 #           10 series x 30 days at 1 Hz and 1 series x 365 days: write with sealing, reads, disk,
-#           a lagging sink; about 10 minutes)
+#           a lagging sink; about 18-20 minutes, the 365-day build alone about 14)
 #
 # Every run writes its whole output to target/perf/<group>.log and the table to
 # target/perf/table.txt. The machine and its load (`uptime`) head the table: record both

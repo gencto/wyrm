@@ -1509,21 +1509,41 @@ engine does. "Before" is the row store measured by the spike of 2026-11-29
 | M4 Max, load 2 | release | raw, 1 day (86 400 rows) | 5.7 ms | 1.9 ms, 240 allocations (12.7 MB) | 2026-11-30 |
 | M4 Max, load 2 | release | avg / 1 min, 1 day | 6.0 ms | 1.6 ms, 222 allocations | 2026-11-30 |
 | M4 Max, load 2 | release | avg / 1 h, 7 days | 42 ms with 32 files open (173 ms with 4) | 0.17 ms, 1 890 allocations | 2026-11-30 |
-| M4 Max, load 2 | release | avg / 1 h, 30 days | 179 ms with 32 files open (795 ms with 4) | 0.69 ms, 9 084 allocations (456 KB); 510 ms with `MAX_OPEN` 4, 8 or 16 | 2026-11-30 |
+| M4 Max, load 2 | release | avg / 1 h, 30 days | 179 ms with 32 files open (795 ms with 4) | 0.7–1.0 ms (0.69 and 1.03 in two runs), 9 084 allocations (456 KB); 510 ms with `MAX_OPEN` 4, 8 or 16 | 2026-11-30 |
+| M4 Max, load 2 | release | `Store::open` with 30 / 365 day files (after Task 11, which keeps the pending days in `index.redb`) | 504 ms / 6 170 ms | 8.0 ms / 8.1 ms; a store without the table scans the day files once (606 ms / 7.1 s) | 2026-11-30 |
 | M4 Max, load 2 | release | the same, first query after open | 366 ms (700 ms with 4) | 125 ms (`Store::open` with 30 day files 520 ms before it) | 2026-11-30 |
 | M4 Max, load 2 | release | avg / 1 h, 365 days, one series | refused (`MAX_SCAN`, 31.5 M rows) | 6.3 s (8 760 rows; 365 day files opened at about 17 ms each, 733 000 allocations); not held open | 2026-11-30 |
-| M4 Max, load 2 | release | write with sealing (batches of 10 min + `seal`) | not measured | 221 000 samples/s in all (369 000/s the write alone; sealing 47 s of 117 s) | 2026-11-30 |
+| M4 Max, load 2 | release | write with sealing (batches of 10 min + `seal`) | not measured | 221 000 samples/s in all (368 435/s the write alone; sealing 47 s of 117 s) | 2026-11-30 |
 | M4 Max, load 2 | release | one `seal` of `SEAL_BUDGET` (200 000 rows) | — | p50 87 ms, p95 110 ms (catch-up of an unsealed day); in steady state 6 000 rows per batch, at most 35 ms | 2026-11-30 |
 | M4 Max, load 2 | release | disk, B per sample (allocated, `blocks() * 512`) | ≈ 94 (compacted) | 37.7 as the engine leaves it; 21.7 after redb compaction; stored: blocks 9.1, heads 0.14, journal 5.0, tail 0.01 | 2026-11-30 |
 | M4 Max, load 2 | release | a sink far behind: `changes`, 5 000-row batches over sealed data | — | 5.0–6.2 M rows/s | 2026-11-30 |
 
 `MAX_OPEN` decides the long reads: avg / 1 h over 30 days took 510–519 ms
-with 4, 8 or 16 files open and 0.8–1.0 ms with 32 or 64; the cache of each
-file (1, 2, 4 or 8 MiB) changed nothing. Opening one day file costs about
-17 ms, so a read over more day files than are held opens the rest on every
-query. Open files × cache is at most 64 MiB (40 × 1.5 MiB = 60 MiB). Not
+with 4, 8 or 16 files open and 0.7–1.0 ms with 32 or 64. The sweep changed
+the cache with `MAX_OPEN` (8, 8, 4, 2, 1 MiB for 4, 8, 16, 32, 64 files), so
+the times follow `MAX_OPEN`; the cache alone was not varied. Opening one day
+file costs about 17 ms, so a read over more day files than are held opens the
+rest on every query. The 17 ms are not a redb repair but the syncs of a
+writable handle (Task 11, same machine): the open writes and syncs the header
+(about 4.2 ms), the drop commits the allocator state and closes the file (about
+12.5 ms); a read-only handle opens in 0.03 ms. Open files × cache is at most 64 MiB (40 × 1.5 MiB = 60 MiB). Not
 measured: the reference board (4-core ARM64, 2 GB), a LAN client.
 Open: the disk use after the engine's seals is 37.7 B per sample, more than
 the 13–15 B the ADR expected: redb keeps the pages of the tail and of the
 unpacked journal that seal frees; compaction (21.7 B) is not done by the
 broker today.
+
+**Open items of the historian's store (ADR 0053, 2026-11-30).**
+
+1. *Reads through read-only handles.* A 365-day avg / 1 h query takes about
+   6.3 s because each of its 365 day files is opened and closed through a
+   writable redb handle (about 17 ms of syncs). A read-only handle opens in
+   0.03 ms. Not done: its shared file lock conflicts with a write or a seal of
+   the same day, and it refuses a file that was not closed cleanly. Needs a
+   rule for the day being written (read it through the open writable handle,
+   read-only only for closed days).
+2. *Compacting closed day files.* The allocated file is 37.7 B per sample as
+   the engine leaves it and 21.7 B after a redb compaction (stored bytes about
+   14 B): seal frees the pages of the tail and of the unpacked journal, and
+   redb keeps them. The broker does not compact a day file once the day has
+   ended and sealed; it should (once, off the write path).
