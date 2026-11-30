@@ -282,6 +282,10 @@ async fn main() -> std::process::ExitCode {
     let cli = Cli::parse();
     if let Err(e) = run(cli).await {
         eprintln!("error: {e}");
+        // Ctrl-C at a prompt of `wyr setup`: the exit code of a shell's Ctrl-C
+        if e.downcast_ref::<setup::Cancelled>().is_some() {
+            return std::process::ExitCode::from(130);
+        }
         return std::process::ExitCode::FAILURE;
     }
     std::process::ExitCode::SUCCESS

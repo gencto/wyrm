@@ -87,7 +87,7 @@ fn the_config_of_choices_is_one_wyrmd_loads() {
     );
     let every: Vec<String> = catalog.links.iter().map(|l| l.id.clone()).collect();
     let networks = [
-        Network::Dhcp,
+        Network::Dhcp {},
         Network::Static {
             address: "192.168.10.5".to_owned(),
             prefix: 24,

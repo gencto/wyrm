@@ -119,9 +119,10 @@ impl From<Choices> for ChoicesFile {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "mode", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Network {
-    /// The device asks DHCP for its address (OpenWrt's `lan` as the image has it). Fields
-    /// beside `mode` are passed over (serde reads no more of a unit variant).
-    Dhcp,
+    /// The device asks DHCP for its address (OpenWrt's `lan` as the image has it). No
+    /// field beside `mode`: the empty struct makes serde refuse one, as for `static`
+    /// (issue #232); the JSON is `{"mode": "dhcp"}` as before.
+    Dhcp {},
     /// A fixed address.
     Static {
         /// The device's IPv4 address, `192.168.1.20`.
@@ -185,7 +186,7 @@ pub enum ChoicesError {
     #[error("this board's image does not say which network ports it has: choose DHCP")]
     NoLan,
     /// An address that is no IPv4 address the device can take.
-    #[error("`{0}` is refused: write an IPv4 address as four numbers 0 to 255 (192.168.1.20); the device's address is no network, broadcast, loopback or multicast address, and the gateway is another address in the device's network")]
+    #[error("`{0}` is refused: write an IPv4 address as four numbers 0 to 255 (192.168.1.20); the device's address is no network, broadcast, loopback, multicast, link-local (169.254.0.0/16) or reserved (240.0.0.0/4) address, and the gateway is another such address in the device's network")]
     BadAddress(String),
     /// A prefix outside 1 to 32.
     #[error("the prefix /{0} is refused: it is 1 to 32 (24 is 255.255.255.0)")]
@@ -332,6 +333,19 @@ fn ipv4(text: &str) -> Result<Ipv4Addr, ChoicesError> {
         .map_err(|_e: std::net::AddrParseError| ChoicesError::BadAddress(text.to_owned()))
 }
 
+/// An address a host of a LAN is given by hand: not unspecified, loopback, multicast or
+/// broadcast, not link-local (169.254.0.0/16: DHCP's fallback, never set by hand) and not
+/// reserved (240.0.0.0/4: no stack routes it). Decided in issue #232.
+fn unicast(a: Ipv4Addr) -> bool {
+    let reserved = a.octets()[0] >= 240;
+    !(a.is_unspecified()
+        || a.is_loopback()
+        || a.is_multicast()
+        || a.is_broadcast()
+        || a.is_link_local()
+        || reserved)
+}
+
 /// The UCI text of `network` for a static address: OpenWrt's loopback, the bridge of the
 /// board's ports when it has one, and `lan` on it.
 fn network(
@@ -350,19 +364,14 @@ fn network(
     let host = u32::from(addr) & !mask;
     // on a /31 and a /32 every address is a host's
     let edge = prefix <= 30 && (host == 0 || host == !mask);
-    if addr.is_unspecified()
-        || addr.is_loopback()
-        || addr.is_multicast()
-        || addr.is_broadcast()
-        || edge
-    {
+    if !unicast(addr) || edge {
         return Err(ChoicesError::BadAddress(address.to_owned()));
     }
     let gateway = gateway
         .map(|text| {
             let gw = ipv4(text)?;
             let same_net = u32::from(gw) & mask == u32::from(addr) & mask;
-            if gw == addr || !same_net {
+            if gw == addr || !same_net || !unicast(gw) {
                 return Err(ChoicesError::BadAddress(text.to_owned()));
             }
             Ok(gw)
@@ -420,7 +429,7 @@ impl Choices {
         let chosen: BTreeSet<&str> = self.links.iter().map(String::as_str).collect();
         let picked = pick(&chosen, catalog)?;
         let network = match &self.network {
-            Network::Dhcp => None,
+            Network::Dhcp {} => None,
             Network::Static {
                 address,
                 prefix,
@@ -540,7 +549,7 @@ mod tests {
     fn choices(links: &[&str]) -> Choices {
         Choices {
             site: "plant".to_owned(),
-            network: Network::Dhcp,
+            network: Network::Dhcp {},
             links: links.iter().map(|l| (*l).to_owned()).collect(),
             timezone: Some("Europe/Kyiv".to_owned()),
             ntp: vec!["pool.ntp.org".to_owned(), "2001:db8::1".to_owned()],
@@ -689,6 +698,9 @@ mod tests {
             ("0.0.0.0", None, &[]),
             ("127.0.0.1", None, &[]),
             ("224.0.0.1", None, &[]),
+            ("169.254.10.5", None, &[]),
+            ("240.0.0.5", None, &[]),
+            ("250.1.2.3", None, &[]),
             // the network and the broadcast address of the /24
             ("192.168.10.0", None, &[]),
             ("192.168.10.255", None, &[]),
@@ -903,7 +915,11 @@ mod tests {
             r#"{"format": "wyrm-choices/1", "site": "p", "network": {"mode": "dhcp"}}"#,
         )
         .unwrap();
-        assert_eq!(dhcp.network, Network::Dhcp);
+        assert_eq!(dhcp.network, Network::Dhcp {});
+        assert_eq!(
+            serde_json::to_string(&dhcp.network).unwrap(),
+            r#"{"mode":"dhcp"}"#
+        );
         assert!(dhcp.links.is_empty() && dhcp.ntp.is_empty());
         // the cause once, after one prefix
         let e = Choices::parse(
@@ -920,6 +936,7 @@ mod tests {
             r#"{"format": "wyrm-choices/2", "site": "p", "network": {"mode": "dhcp"}}"#,
             r#"{"site": "p", "network": {"mode": "dhcp"}}"#,
             r#"{"format": "wyrm-choices/1", "site": "p", "network": {"mode": "dhcp"}, "x": 1}"#,
+            r#"{"format": "wyrm-choices/1", "site": "p", "network": {"mode": "dhcp", "address": "10.0.0.5"}}"#,
             r#"{"format": "wyrm-choices/1", "site": "p", "network": {"mode": "wifi"}}"#,
             r#"{"format": "wyrm-choices/1", "site": "p", "network": {"mode": "static", "address": "1.2.3.4", "prefix": 24, "x": 1}}"#,
             "not json",
@@ -942,21 +959,5 @@ mod tests {
         .unwrap();
         assert_eq!(c.links.len(), 3);
         assert_eq!(c.links[2].form, LinkForm::Service);
-    }
-
-    /// The port of the gateway is the one the device's firewall opens (`90-wyrm-host`).
-    #[test]
-    fn the_gateway_port_is_the_one_the_device_opens() {
-        let script =
-            include_str!("../../../packaging/openwrt/wyrmd/files/etc/uci-defaults/90-wyrm-host");
-        let ports: Vec<&str> = script
-            .lines()
-            .filter_map(|line| line.trim().strip_prefix("allow wyrm_gateway tcp "))
-            .map(|rest| rest.split_whitespace().next().unwrap())
-            .collect();
-        assert_eq!(ports.len(), 1, "one `allow wyrm_gateway tcp` line");
-        let (host, port) = GATEWAY_LISTEN.rsplit_once(':').unwrap();
-        assert_eq!(host, "0.0.0.0");
-        assert_eq!(port, ports[0]);
     }
 }

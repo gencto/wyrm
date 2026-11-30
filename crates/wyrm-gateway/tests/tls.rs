@@ -373,8 +373,9 @@ async fn wyr_setup_proves_the_ca_then_makes_the_first_admin() {
     let pending = begin(&url, &code.to_lowercase()).await.unwrap();
     assert_eq!(pending.offer().ca_der, ca);
     assert_eq!(pending.name(), "localhost");
+    // `POST /api/setup` takes the code as typed too (issue #232)
     let admin = pending
-        .finish(&code, "first", &password, HASH_TIMEOUT)
+        .finish(&code.to_lowercase(), "first", &password, HASH_TIMEOUT)
         .await
         .unwrap();
     let me = admin.me().await.unwrap();

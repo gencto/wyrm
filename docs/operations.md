@@ -196,13 +196,15 @@ gateway: { listen: "0.0.0.0:8445", tls: "site_ca" },
   CN `gateway:<site>` and writes it to `data_dir/gateway/tls.pem` and
   `tls.key` (0600).
 - The certificate names `<hostname>.local`, `wyrm-<site>.local` (the name
-  the DNS-SD announce gives) and the addresses clients use: every
-  non-loopback address of the host (IPv4, and IPv6 except link-local) when
-  `listen` is `0.0.0.0` or `[::]`, else only the listen address. On Linux
+  the DNS-SD announce gives; one DNS label: at most 63 characters, no `-`
+  at the end) and the addresses clients use: every non-loopback address of
+  the host when `listen` is unspecified (IPv4 and IPv6 except link-local for
+  `[::]`, IPv4 only for `0.0.0.0`), else only the listen address. On Linux
   (OpenWrt too) the broker reads `/proc/net/if_inet6` and leaves out IPv6
   addresses that are temporary (privacy addresses, RFC 8981), deprecated,
   tentative or failed their duplicate check. On macOS and BSD the address
-  list gives no such flags, so every global IPv6 address is named, and a
+  list gives no such flags (they need an `ioctl` that the broker does not
+  make), so every global IPv6 address is named, and a
   host with privacy addresses gets a new certificate each time one
   rotates; to avoid that, set `listen` to one address. The host
   name is cut at its first dot; a host whose name cannot be read uses
@@ -273,9 +275,11 @@ from a one-time setup code; the image holds only the code's hash.
 
    `wyrm-<site>.local` is the name the broker announces and its
    certificate carries (the site in lower case, each character other than
-   a letter or a digit a `-`); where it does not resolve, use the device's
+   a letter or a digit a `-`, cut to 63 characters with no `-` at the end);
+   where it does not resolve, use the device's
    IP address. `wyr setup` asks for the code (echo off on Linux and macOS;
-   elsewhere the input shows), checks the
+   elsewhere the input shows; Ctrl-C there ends `wyr setup` with exit code
+   130 and the echo back on), checks the
    gateway's proof with it as the steps below say, then asks for the
    admin's password twice (`--user` names the admin, `admin` by default).
    The right code makes that admin, and the setup is over: the code cannot
@@ -296,7 +300,7 @@ the client proves the code to the server. A client (`wyr setup`, through
    `setup_proof`: HMAC-SHA-256 keyed with the setup hash over
    `"wyrm-setup-proof-v1\n"` and the bytes of `ca`.
 2. Compute the hash from the typed code and verify `setup_proof` against
-   the `ca` it was shown (`wyrm_gateway::setup::verify_setup_proof`). Check
+   the `ca` it was shown (`wyrm_core::setup::verify_setup_proof`). Check
    that the certificate of the connection chains to that `ca`. If the proof
    is missing or does not verify, stop: send nothing, and say that the
    device is not the one the code belongs to.
@@ -307,7 +311,10 @@ the client proves the code to the server. A client (`wyr setup`, through
 Without the hash, nobody can make a proof for a CA of their own, so a
 device that answers in place of the broker gets neither the code nor the
 new admin's password. Over plain HTTP (loopback) there is no `ca` and no
-proof.
+proof. With TLS files of your own, the gateway must know the CA that
+issued its certificate: set `gateway.tls_ca`, or put the chain into
+`tls_cert`. A `setup_file` beside one certificate with no `tls_ca` would
+give no proof, so the broker refuses that configuration at start.
 
 - The code may be typed in lower case, with spaces or `-` between the
   groups, or with none.
@@ -379,7 +386,9 @@ packages: { seed_dir: "/usr/share/wyrm/seed" },
   never changes that link or updates its package. A new link of a package
   that is installed at another version is an update, as with
   `install_zip`: the package moves to the seed's version, with every link
-  that runs it ([links.md](links.md) §5a).
+  that runs it ([links.md](links.md) §5a). The seed's version may be the
+  older one: then the shared package goes back to it. Keep the seed's
+  packages at the versions the image is made for.
 - One entry that fails does not stop the others. When every entry was
   tried, the broker writes `data_dir/seed.done` (0600, written whole) and
   never runs the seed again. The file holds the time and, per link, `ok`,
@@ -393,8 +402,9 @@ packages: { seed_dir: "/usr/share/wyrm/seed" },
   next start.
 - To run the seed again, delete both `data_dir/seed.done` and
   `data_dir/seed.progress.json` and restart. Links that exist are skipped,
-  failed entries are tried again. With `seed.progress.json` left in place,
-  entries that have an outcome in it are not tried again.
+  failed entries are tried again. With `seed.progress.json` left in place
+  (only `seed.done` deleted), entries that have an outcome in it are not
+  tried again, and the new `seed.done` repeats their old outcomes.
 - Each install is one operation of its own: a router rebuild (an ACL
   change, a process link that the seed installed) waits for the install in
   progress, not for the whole seed. While a rebuild holds the broker, the
@@ -407,7 +417,8 @@ packages: { seed_dir: "/usr/share/wyrm/seed" },
   - an entry with an outcome keeps it and is not tried again;
   - an entry that started and has no outcome was cut short during its
     install. Its link or package may be half made (a link without its
-    grants). The broker logs a warning, writes `started and not finished: …`
+    grants), so this holds also when its link exists: it is not reported
+    as skipped. The broker logs a warning, writes `started and not finished: …`
     in `seed.done` and does not install it again. Check the link and its
     package: install it again with `install_zip`, or remove it;
   - the other entries are tried.
