@@ -7,7 +7,8 @@
 //! * `perf_a_base`: 1000 points at 10, 20 and 50 Hz (10k, 20k, 50k samples/s), 10 s each.
 //! * `perf_b_wildcard`: 1000 points at 20 Hz while a second client opens
 //!   `WyrmClient::subscribe("wy/<site>/downstream/**")` again and again (its storage `get`,
-//!   item 2); then one `subscribe("wy/**")`, timed to its first event.
+//!   item 2); then one `subscribe("wy/<site>/**")` of the whole site, timed to its first
+//!   event (the site is named: the client refuses `wy/**`, which the ACL drops, issue #219).
 //! * `perf_c_trace`: as the base at 20 Hz with the mock link's log level at `trace` (item 12).
 //! * `perf_d_historian`: 10 000 points at 2 Hz, the historian recording all of them (All
 //!   Data, flush 1 s, item 13). The watches go to the historian directly
@@ -344,10 +345,10 @@ async fn perf_b_wildcard() {
             .field("most_points", most)
             .note("subscribe wy/<site>/downstream/** until every mock point came once (storage get + live), 15 s at most")
     );
-    // the whole key space once: the first event of `wy/**`
+    // the whole site once: the first event of `wy/<site>/**`
     let all = env.client("svc:perf-all").await;
     let t0 = Instant::now();
-    let mut st = all.subscribe("wy/**").await.unwrap();
+    let mut st = all.subscribe(&format!("wy/{SITE}/**")).await.unwrap();
     let got = tokio::time::timeout(Duration::from_secs(15), st.next())
         .await
         .ok()
@@ -362,7 +363,7 @@ async fn perf_b_wildcard() {
         Perf::new("broker/wildcard/all_first_event")
             .lat(&mut one)
             .field("got", got)
-            .note("subscribe wy/** once: time to its first event, 15 s at most")
+            .note("subscribe wy/<site>/** once: time to its first event, 15 s at most")
     );
     drop(c);
     env.stop().await;
