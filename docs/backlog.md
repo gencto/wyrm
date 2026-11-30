@@ -757,6 +757,11 @@ The fix, by rule (CLAUDE.md, Zenoh facts):
   those: with `WyrmClient::with_stored_reads` a `subscribe` declares its
   subscriber and returns at once, and the stream takes a turn before it
   sends the stored read (held until the read's last reply or its timeout).
+  The turn is taken by a task of the stream (ended with it), not by the
+  stream's own poll: a semaphore gives a freed permit to its oldest waiter
+  whether that waiter is polled or not, so a stream that was polled once
+  and then left alone held the turn, and every read behind it (#148, test
+  `a_stream_nobody_polls_holds_no_turn`).
   The historian has one window of 64 over all its groups (below the
   storage's 256) and, before it, one of 16 per owner (a link, or a site
   section). A `get <point>/~val` also reaches the point's link, so a link
@@ -1013,8 +1018,18 @@ about 0.05 ms earlier). The order of a stored value against a live event of
 the same key is, as before, the order the two handlers meet in; a chunk is
 one of the orders single replies could meet a live sample in
 (`chunks_are_an_order_the_single_replies_could_come_in`). A removal has no
-time: a stored value that is pushed after the live removal of its key is
-handed out, as it was when its reply came after the removal.
+time: a stored value that was pushed after the live removal of its key was
+handed out and brought the key back. Since #157 a live removal that comes
+while a stored read is in flight marks its key (at most `MAX_PENDING_KEYS`,
+forgotten when no read is in flight), a stored value of a marked key is
+left out as older than the removal, and a live value takes the mark away
+(test `a_stored_value_after_a_live_removal_does_not_bring_the_key_back`).
+
+The chunk feed counts on Zenoh handing the replies of a `Latest` read out
+in one loop at the end. `Stored::read` names the lines of
+`zenoh-1.10.1/src/api/session.rs` that do it (`Session::query` 2715–2719
+and its timeout task 2747–2765, `send_response` 3540–3571,
+`send_response_final` 3589–3610); read them again at every Zenoh upgrade.
 
 *Figures.* M4 Max, release, other agents' builds running; three runs each,
 before and after in turn, the median first:
@@ -1049,13 +1064,15 @@ Not done:
   none of them in the client: the egress ACL decision per reply (12 % of
   the loop: the router asks its policy for every reply of a query), the
   data routes thrown away by every declaration of a pattern subscriber
-  (9 %), and the storage's answer itself. They need a look at the ACL the
-  broker generates and at Zenoh's interceptor cache, with a measurement of
-  their own; audit item 2 stays open for them;
-- a wake per sample for live samples that come spread out: unchanged, and
-  for the reason above (no end of a run is told to a subscriber's handler;
-  fewer wakes need a delay). A burst already wakes the reader once per
-  time it parks, not once per sample;
+  (9 %), and the storage's answer itself. **Decided (2026-11-30, #157):
+  out of scope.** They are Zenoh's internals (Zenoh is never patched,
+  CLAUDE.md principle 1); audit item 2 is closed for the client and
+  stays a note for a Zenoh upgrade;
+- a wake per sample for live samples that come spread out. **Decided
+  (2026-11-30, #157): not done.** A subscriber's handler is not told the
+  end of a run, so fewer wakes need a delay before the wake, and that
+  delay is latency on every live value. A burst already wakes the reader
+  once per time it parks, not once per sample;
 - the reader still takes the lock once per event (taking several was
   measured in #156 with no gain, and it moves the start of overflow mode);
 - `subscribe("wy/**")` gets no event in 15 s in `perf_b_wildcard`
@@ -1068,8 +1085,47 @@ Not done:
   client's `subscribe` returns a stream that never gives an event or an
   error (the router ends a denied read at once with no reply, like a read
   of nothing stored, and a denied declaration is told to nobody), and the
-  scenario prints a figure for a pattern that can never answer. For an issue of its own; nothing changed here;
+  scenario prints a figure for a pattern that can never answer. **Done
+  (2026-11-30, #219):** the client refuses a key or pattern whose root or
+  site segment is a wildcard with `invalid_parameter` (`subscribe`, `list`,
+  every read, `set`, `invoke`; `docs/links.md` "Name the site"), and the
+  scenario subscribes `wy/<site>/**`: `got=true`, first event after
+  3.16 ms (one run, load about 20; the loop beside it: first event p50
+  3.34 ms, every point p50 3.53 / p99 6.01 ms, 84.7 % CPU);
 - a quiet machine and the reference board.
+
+*Follow-ups of #157 (2026-11-30, `fix/client-gateway-followups`).*
+
+- How long one chunk holds the stream's lock (`perf_stored_read`, part 4:
+  the handler call that completes a chunk of 1024 new keys; M4 Max,
+  release, load 19–28, rough): with room in the queue p50 11.2 µs, p95
+  22.0 µs, p99 25.4 µs; in overflow mode (the queue full, each reply a new
+  pending key: two copies of its key and the growth of the pending map
+  under the lock) p50 77.5 µs, p95 83.2 µs, p99 210 µs. A live handler (in
+  `wyrmd` on the publisher's thread) waits that long at most once per
+  chunk; a smaller chunk in overflow mode only would shorten it, not done.
+- A one-point subscribe (the gateway's, the historian's): a feed's push
+  and end are one boxed object (no `Box` pair, no `Arc` pair) and the
+  first reply of a stored read is held in place. A stream, its read of
+  one reply and the reply read: 18 → 14 allocations (13 → 9 with no
+  reply; test `a_one_reply_read_costs_no_chunk`). A bounded client's
+  stream adds one for its turn's task (#148).
+- The consumers above the client. The gateway's frames are measured by
+  their parts (`perf_frame_path`, `wyrm-gateway` `tests/frame_path.rs`;
+  this branch, with the frame written as a `ValueFrame` through
+  `encode_onto`; M4 Max, release, load 19–25, rough): event → frame bytes
+  74.7 ns and 1 allocation (128 B); one rights check 115 ns, 0
+  allocations; the client's stream alone 151 ns, 1 allocation; the whole
+  path on one thread 421 ns, 2 allocations, 0.008 flushes per frame; 10
+  connections × 1000 points × 10 Hz 15.8 % CPU (11.3 % without the
+  producer), 9 allocations per sample with the producer's. The shares are
+  as on 2026-11-21 (the encode was 60–63 ns on a quieter host): the
+  client's stream and the rights check are the larger parts, and neither
+  changed here. **Open:** the flow sources (`wyrm-flow` `sources.rs`, one
+  `subscribe` per source) and the portable runtime's event queue are not
+  profiled yet; they need a scenario of their own beside a broker.
+- The site of a pattern is named (#219, above): `subscribe("wy/**")` is
+  refused, so `perf_b_wildcard` times `wy/<site>/**`.
 
 **Done (2026-11-20, `perf/ptok-verify`): one signature check per token
 (audit item 3).** A `ptok` names no key (spec 04), so the responder tried the
@@ -1303,12 +1359,31 @@ Not done:
 
 - one allocation per frame is left: the frame's own buffer, which the
   socket takes as `Bytes`. A pool would need the transport to hand the
-  buffers back;
+  buffers back. **Reviewed for #167 (2026-11-30): not done.** The buffer
+  moves into `Message::Binary` without a copy, and the MCP pipe takes the
+  same `Vec`; a reused buffer would cost a copy per frame instead of an
+  allocation, and a shared `BytesMut` split per frame would change the
+  queue's type on both transports for one small allocation;
 - the client's stream (165 ns and 1 allocation per value: the node key
-  copied out of the Zenoh sample) is the client's, not changed here;
+  copied out of the Zenoh sample) is the client's. **Reviewed for #167:
+  not done.** The key is `ValEvent`'s public `String`, read by every
+  consumer (historian, flows, portable links, FFI, gateway); sharing it
+  (an `Arc<str>` per key of a stream) changes that type in all of them
+  for one short allocation;
 - the other frames of a connection (`list` events, answers) are still built
-  as `Value` trees: they are not per sample;
-- the reference board and a quiet machine.
+  as `Value` trees: they are not per sample. **Reviewed for #167: not
+  done**, as it is not contained: a `list` frame carries the `~meta` of
+  every child as bytes inside a `Value` map, and its writer would be a
+  second encoder of the `Child` shapes for frames that come once per
+  change, not per sample;
+- the pump checks every value again to the end of a stream once the
+  connection's grants changed (#167, 2026-11-30: a change of the downstream
+  sites now counts only for a stream of a downstream site's keys). A reset
+  is not sound: the filter decides before the client buffers a value, so a
+  value checked with the old grants can be pushed after the pump saw the
+  buffer empty, and the stream tells nobody when the last such value is
+  in. Grants change per connection and rarely;
+- the reference board and a quiet machine (moved to #235).
 
 **Done: a shared payload for tables (2026-11-22, `perf/flow-table-payload`,
 issue #160 items 1 and 3).** A table (or any list or map) that went from

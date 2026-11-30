@@ -870,6 +870,27 @@ A stream holds its buffer only while it lives: dropping it undeclares its
 subscribers, cancels the query of an `invoke`, and frees the buffer at
 once; Zenoh's later replies to that query are dropped on arrival.
 
+**Name the site.** A key or pattern whose root or site segment is a
+wildcard (`wy/**`, `wy/*/downstream/**`, `wy/$*x/…`, `**`) is refused at
+once with `invalid_parameter` by `subscribe`, `subscribe_reliable`,
+`list` and every read, `set` and `invoke` (issue #219). The router's ACL
+lets a requester declare and query inside `wy/<site>/**` of the sites it
+may reach, and Zenoh allows a declaration or a query only when one rule
+includes the whole expression. Such a pattern reaches outside every rule,
+so the router drops it and tells nobody: the stream would never give an
+event or an error, and a read would answer as if nothing were stored. To
+follow several sites, subscribe once per site (`wy/<site>/downstream/**`).
+
+A stream made by a client with `with_stored_reads` takes its turn for the
+first stored read in a task of its own, ended with the stream: a stream
+that is not polled holds no turn. `subscribe_filtered`'s `keep` runs
+outside the stream's lock, on Zenoh's threads (the live subscriber's and
+the stored read's at the same time), and also after the stream ended with
+an error, until it is dropped. A `list` whose children are declared faster
+than its snapshot is read reads it again, with a wait that grows from 1 ms
+to 50 ms, until the parent's `rev` is quiet or the client's timeout is
+over (`busy`, "children kept changing").
+
 ### A link that has just appeared
 
 A link's liveliness token can arrive before queries to the link do. When a
