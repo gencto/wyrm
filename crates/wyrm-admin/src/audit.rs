@@ -8,6 +8,8 @@ use std::collections::VecDeque;
 use wyrm_core::audit::LinkOp;
 use wyrm_core::named::OrUnknown;
 
+pub use crate::journal::AuditJournal;
+
 /// Records kept in memory for `sys/audit/~act/tail`.
 pub(crate) const RECENT: usize = 1000;
 

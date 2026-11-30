@@ -8,7 +8,9 @@ use super::*;
 /// a running one is managed through the gateway's HTTP API.
 pub struct UserAdmin {
     pub(super) gw: Arc<Gateway>,
-    pub(super) audit: std::sync::Mutex<wyrm_state::Store<wyrm_admin::audit::AuditLog>>,
+    /// The broker's audit journal: its store, its anchor in `state_anchor_dir`
+    /// and its writer, as the broker opens them.
+    pub(super) audit: wyrm_admin::audit::AuditJournal,
 }
 
 impl UserAdmin {
@@ -29,12 +31,13 @@ impl UserAdmin {
         };
         let gw = open_gateway(cfg, g, false).map_err(in_use)?;
         let key = wyrm_admin::secret::load_or_create_key(&cfg.data_dir.join("state.key"))?;
-        let audit = wyrm_state::Store::open(cfg.data_dir.join("audit"), &key)
-            .map_err(|e| in_use(OpenError::named(e).into()))?;
-        Ok(Self {
-            gw,
-            audit: std::sync::Mutex::new(audit),
-        })
+        let audit = wyrm_admin::audit::AuditJournal::open(
+            &cfg.data_dir,
+            &key,
+            cfg.state_anchor_dir.as_deref(),
+        )
+        .map_err(|e| in_use(OpenError::named(e).into()))?;
+        Ok(Self { gw, audit })
     }
 
     pub fn gateway(&self) -> &Gateway {
@@ -51,10 +54,7 @@ impl UserAdmin {
             status: wyrm_core::Status::Ok.code(),
             detail: detail.into(),
         };
-        self.audit
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .apply(rec)?;
+        self.audit.record(rec)?;
         Ok(())
     }
 }

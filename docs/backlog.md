@@ -668,8 +668,14 @@ process (broker, mock, 50 clients) is 200–690 % of a core.
 *Left.* The reference board and a quiet machine. Not changed: the other
 `wyrm-state` stores (registry, flows, users) write one record per `fsync`
 from the caller's thread, as before; they are not on the command path.
-`wyrmd user …` (the offline command line) writes its audit record with a
-plain `apply`.
+Decided 2026-11-30 (#153): they stay so. Their writes are rare operator
+changes, one at a time; group commit would buy nothing there. `wyrmd user …`
+(the offline command line) writes its audit record through the same
+journal as the broker (`wyrm_admin::audit::AuditJournal`): the same store,
+the anchor in `state_anchor_dir` and the writer. Before, it opened the store
+without the anchor, so with `state_anchor_dir` set the next start of the
+broker refused the audit store after two such records (the anchor more than
+one record behind the WAL).
 
 *After the audit of #152 (2026-11-20).*
 

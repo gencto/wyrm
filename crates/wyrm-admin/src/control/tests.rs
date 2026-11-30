@@ -560,6 +560,41 @@ fn the_audit_journal_follows_the_update_state() {
     assert!(!plain.audit.is_one_by_one(), "no update at all");
 }
 
+/// #153: `Control::shutdown` returns once every audit record still queued is
+/// on disk (the journal's own close, drop and flush are tested in
+/// `journal`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shutdown_writes_the_queued_audit_records() {
+    let ctl = control("audit-shutdown", false, |_| {});
+    let before = ctl.audit.lsn();
+    ctl.audit.hold(true);
+    for n in 0..5 {
+        let rec = super::audit_record(
+            "user:a",
+            AuditOp::Event,
+            "k",
+            wyrm_core::Status::Ok,
+            &n.to_string(),
+        );
+        ctl.audit.push_record(rec).await.unwrap();
+    }
+    let stop = tokio::spawn({
+        let ctl = ctl.clone();
+        async move { ctl.shutdown().await }
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert!(!stop.is_finished(), "the shutdown waits for the queue");
+    assert_eq!(ctl.audit.lsn(), before, "held");
+    ctl.audit.hold(false);
+    stop.await.unwrap();
+    assert_eq!(ctl.audit.lsn(), before + 5, "written when it returned");
+    ctl.audit.close();
+    let d = ctl.cfg.data_dir.clone();
+    let key = crate::secret::load_or_create_key(&d.join("state.key")).unwrap();
+    let v = wyrm_state::verify(&d.join("audit"), &key, None).unwrap();
+    assert_eq!(v.records, before + 5, "on disk");
+}
+
 /// #153: `update.json` changes under one lock, and the journal follows each
 /// change in its order. A change that read the file before another was
 /// written never writes it over: the housekeeping's count and a rollback

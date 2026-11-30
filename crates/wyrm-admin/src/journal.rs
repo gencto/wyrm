@@ -310,6 +310,49 @@ impl Drop for Journal {
     }
 }
 
+/// The audit store of `data_dir`, with its anchor `audit.head` in `anchor_dir`
+/// when the broker has one (`init`: made from the head, the operator step), as
+/// the broker and the command line both open it.
+pub(crate) fn open_store(
+    data_dir: &std::path::Path,
+    key: &[u8],
+    anchor_dir: Option<&std::path::Path>,
+    init: bool,
+) -> Result<Store<AuditLog>, StateError> {
+    let store = Store::<AuditLog>::open(data_dir.join("audit"), key)?;
+    match anchor_dir {
+        None => Ok(store),
+        Some(dir) if init => store.init_anchor(dir.join("audit.head")),
+        Some(dir) => store.with_anchor(dir.join("audit.head")),
+    }
+}
+
+/// The audit journal of a broker's `data_dir` for a command that runs while the
+/// broker is stopped (`wyrmd user …`): the same store, anchor and writer as the
+/// broker's, in the form an update in its trial asks for. Records are on disk
+/// when [`AuditJournal::record`] returns; a drop writes what is queued.
+pub struct AuditJournal(Journal);
+
+impl AuditJournal {
+    /// Open it; `key` is the broker's `state.key`. `StateError::InUse` while the
+    /// broker runs.
+    pub fn open(
+        data_dir: &std::path::Path,
+        key: &[u8],
+        anchor_dir: Option<&std::path::Path>,
+    ) -> Result<Self, StateError> {
+        let store = open_store(data_dir, key, anchor_dir, false)?;
+        let one_by_one =
+            crate::release::UpdateFile::load(data_dir).is_some_and(|u| u.previous_may_start());
+        Ok(Self(Journal::start(store, one_by_one)?))
+    }
+
+    /// Write `rec`: `Ok(lsn)` once it is on disk.
+    pub fn record(&self, rec: AuditRecord) -> Result<u64, StateError> {
+        self.0.write_blocking(rec)
+    }
+}
+
 /// Closes the queue when the writer thread ends. After a normal end the queue
 /// is closed and empty already. After a panic it is not: callers would wait for
 /// room or for an answer that never comes. The queue is closed and what it

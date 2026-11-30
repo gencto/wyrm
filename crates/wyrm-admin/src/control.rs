@@ -376,14 +376,17 @@ impl Control {
         std::fs::create_dir_all(&cfg.data_dir)?;
         let key = secret::load_or_create_key(&cfg.data_dir.join("state.key"))?;
         let mut store = Store::<Registry>::open(cfg.data_dir.join("state"), &key)?;
-        let mut audit = Store::<AuditLog>::open(cfg.data_dir.join("audit"), &key)?;
+        let audit = crate::journal::open_store(
+            &cfg.data_dir,
+            &key,
+            cfg.anchor_dir.as_deref(),
+            cfg.anchor_init,
+        )?;
         if let Some(dir) = &cfg.anchor_dir {
             if cfg.anchor_init {
                 store = store.init_anchor(dir.join("state.head"))?;
-                audit = audit.init_anchor(dir.join("audit.head"))?;
             } else {
                 store = store.with_anchor(dir.join("state.head"))?;
-                audit = audit.with_anchor(dir.join("audit.head"))?;
             }
         }
         if store.state().options.allow_all_links {
