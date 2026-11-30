@@ -236,6 +236,9 @@ async fn audit_ops(port: u16) -> Vec<(String, String)> {
 /// empty environment.
 struct Unit {
     stop: Arc<AtomicBool>,
+    /// Set: the broker that runs is killed (SIGKILL) at once, and started
+    /// again as after any other end.
+    kill: Arc<AtomicBool>,
     /// Exit codes of the broker, in order.
     exits: Arc<Mutex<Vec<i32>>>,
     /// Times the guard ended with an error: the broker was not started.
@@ -246,9 +249,11 @@ struct Unit {
 impl Unit {
     fn start(prefix: &Path, cfg: &Path) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
+        let kill = Arc::new(AtomicBool::new(false));
         let exits = Arc::new(Mutex::new(Vec::new()));
         let refused = Arc::new(std::sync::atomic::AtomicU32::new(0));
         let (stop2, exits2, refused2) = (stop.clone(), exits.clone(), refused.clone());
+        let kill2 = kill.clone();
         let (prefix, cfg) = (prefix.to_owned(), cfg.to_owned());
         let thread = std::thread::spawn(move || {
             while !stop2.load(Ordering::SeqCst) {
@@ -281,12 +286,15 @@ impl Unit {
                         let _ = broker.wait();
                         return;
                     }
+                    if kill2.swap(false, Ordering::SeqCst) {
+                        let _ = broker.kill();
+                    }
                     match broker.try_wait() {
                         Ok(Some(status)) => {
                             exits2.lock().unwrap().push(status.code().unwrap_or(-1));
                             break;
                         }
-                        Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+                        Ok(None) => std::thread::sleep(Duration::from_millis(5)),
                         Err(_) => return,
                     }
                 }
@@ -296,6 +304,7 @@ impl Unit {
         });
         Self {
             stop,
+            kill,
             exits,
             refused,
             thread: Some(thread),
@@ -807,6 +816,64 @@ async fn a_broker_updates_itself_and_is_confirmed() {
     site.unit = Unit::start(&site.prefix, &site.cfg);
     site.wait_version(cur()).await;
     assert_eq!(site.unit.refused.load(Ordering::SeqCst), 0);
+    let root = site.root.clone();
+    drop(site);
+    let _ = std::fs::remove_dir_all(root);
+    let _ = std::fs::remove_dir_all(stage);
+}
+
+/// #153: a rollback asked of a confirmed update, and the broker killed before
+/// it stops by itself (it stops 500 ms after the answer). The guard does the
+/// rollback at the next start all the same, and the previous version opens
+/// the files the killed one left.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rollback_asked_is_done_after_a_kill() {
+    let _heavy = HEAVY.lock().await;
+    let id = next_identity();
+    let stage = temp_dir("kill-channel");
+    let file = format!("wyrmd-{}-{}.tar.gz", nxt(), id.target);
+    let asset = testkit::archive_of(&next_bin(), &[], &stage.join(&file)).unwrap();
+    let mut files = channel_files(vec![release_of(&id, asset)]);
+    files.insert(
+        format!("/{file}"),
+        Arc::new(std::fs::read(stage.join(&file)).unwrap()),
+    );
+    let http = serve(files);
+    let site = Site::start(
+        "kill",
+        &format!(r#"channel: "http://127.0.0.1:{http}/releases.json""#),
+    )
+    .await;
+    let c = site.client().await;
+    let node = site.sys_node();
+    let go = args(&[("confirm_site", SITE.into())]);
+    c.invoke_one(&node, "update", go.clone()).await.unwrap();
+    drop(c);
+    site.wait_version(nxt()).await;
+    site.wait_state("confirmed").await;
+    site.wait_links().await;
+    assert_eq!(site.unit.exits(), [0]);
+
+    let c = site.client().await;
+    c.invoke_one(&node, "rollback_update", go).await.unwrap();
+    assert!(!site.update_file().rollback.is_empty(), "asked");
+    // killed inside the 500 ms before its own stop
+    site.unit.kill.store(true, Ordering::SeqCst);
+    drop(c);
+    site.wait_version(cur()).await;
+    site.wait_state("rolled_back").await;
+    assert_eq!(
+        site.unit.exits(),
+        [0, -1],
+        "the new version was killed, not stopped"
+    );
+    assert_eq!(site.current(), format!("versions/{}", cur()));
+    let u = site.update_file();
+    assert!(u.reason.contains("rolled back by"), "{}", u.reason);
+    // the previous version opened the audit journal the killed one wrote,
+    // and records the rollback
+    let ops = audit_ops(site.port).await;
+    assert!(ops.iter().any(|(o, _)| o == "update_rollback"), "{ops:?}");
     let root = site.root.clone();
     drop(site);
     let _ = std::fs::remove_dir_all(root);
