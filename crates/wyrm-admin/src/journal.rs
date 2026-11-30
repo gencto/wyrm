@@ -91,6 +91,15 @@ fn closed() -> StateError {
     StateError::Io(std::io::Error::other("the audit journal is closed"))
 }
 
+/// `e` again, for each item it answers (an I/O error is not `Clone`).
+fn again(e: &StateError) -> StateError {
+    match e {
+        StateError::Io(io) => StateError::Io(std::io::Error::new(io.kind(), io.to_string())),
+        StateError::Broken(why) => StateError::Broken(why.clone()),
+        other => StateError::Io(std::io::Error::other(other.to_string())),
+    }
+}
+
 /// Run `f`, which waits, without holding a worker of a multi-thread runtime.
 fn off_worker<T>(f: impl FnOnce() -> T) -> T {
     match tokio::runtime::Handle::try_current() {
@@ -143,7 +152,9 @@ impl Journal {
     ///
     /// Switching it on returns when it holds: a batch the writer had taken
     /// before is written and the anchor is back at the plain head, and every
-    /// later record is written alone. `Err` when the journal is closed.
+    /// later record is written alone. `Err` when the journal is closed, or
+    /// when the anchor could not be put at the plain head (a write of it
+    /// failed): the files may then hold what an older version refuses.
     pub(crate) fn one_by_one(&self, on: bool) -> Result<(), StateError> {
         self.shared.one_by_one.store(on, Ordering::SeqCst);
         if !on {
@@ -299,6 +310,49 @@ impl Drop for Journal {
     }
 }
 
+/// The audit store of `data_dir`, with its anchor `audit.head` in `anchor_dir`
+/// when the broker has one (`init`: made from the head, the operator step), as
+/// the broker and the command line both open it.
+pub(crate) fn open_store(
+    data_dir: &std::path::Path,
+    key: &[u8],
+    anchor_dir: Option<&std::path::Path>,
+    init: bool,
+) -> Result<Store<AuditLog>, StateError> {
+    let store = Store::<AuditLog>::open(data_dir.join("audit"), key)?;
+    match anchor_dir {
+        None => Ok(store),
+        Some(dir) if init => store.init_anchor(dir.join("audit.head")),
+        Some(dir) => store.with_anchor(dir.join("audit.head")),
+    }
+}
+
+/// The audit journal of a broker's `data_dir` for a command that runs while the
+/// broker is stopped (`wyrmd user …`): the same store, anchor and writer as the
+/// broker's, in the form an update in its trial asks for. Records are on disk
+/// when [`AuditJournal::record`] returns; a drop writes what is queued.
+pub struct AuditJournal(Journal);
+
+impl AuditJournal {
+    /// Open it; `key` is the broker's `state.key`. `StateError::InUse` while the
+    /// broker runs.
+    pub fn open(
+        data_dir: &std::path::Path,
+        key: &[u8],
+        anchor_dir: Option<&std::path::Path>,
+    ) -> Result<Self, StateError> {
+        let store = open_store(data_dir, key, anchor_dir, false)?;
+        let one_by_one =
+            crate::release::UpdateFile::load(data_dir).is_some_and(|u| u.previous_may_start());
+        Ok(Self(Journal::start(store, one_by_one)?))
+    }
+
+    /// Write `rec`: `Ok(lsn)` once it is on disk.
+    pub fn record(&self, rec: AuditRecord) -> Result<u64, StateError> {
+        self.0.write_blocking(rec)
+    }
+}
+
 /// Closes the queue when the writer thread ends. After a normal end the queue
 /// is closed and empty already. After a panic it is not: callers would wait for
 /// room or for an answer that never comes. The queue is closed and what it
@@ -388,6 +442,17 @@ fn run(shared: &Shared, mut store: Store<AuditLog>) {
         } else {
             write(shared, &mut store, &recs)
         };
+        // An item with nothing to write while one by one (the switch, a
+        // flush): it says that the files are in the form every version
+        // opens, so the anchor is put at the plain head first. A failed
+        // anchor write may have left a batch announced in it.
+        let plain = if acks.iter().any(|(at, _)| at.is_none())
+            && shared.one_by_one.load(Ordering::SeqCst)
+        {
+            store.settle_anchor().err()
+        } else {
+            None
+        };
         // readers see the batch before its callers are answered
         {
             let mut v = lock(&shared.view);
@@ -405,7 +470,10 @@ fn run(shared: &Shared, mut store: Store<AuditLog>) {
         }
         for (at, ack) in acks {
             let answer = match at {
-                None => Ok(store.lsn()),
+                None => match &plain {
+                    None => Ok(store.lsn()),
+                    Some(e) => Err(again(e)),
+                },
                 Some(i) => answers
                     .get_mut(i)
                     .and_then(Option::take)
@@ -781,6 +849,60 @@ mod tests {
         assert!(j.one_by_one(true).is_err(), "closed: the switch says so");
         let v = wyrm_state::verify(&d, KEY, Some(&anchor)).unwrap();
         assert_eq!((v.records, v.anchor_ok), (130, Some(true)));
+        assert!(an_older_version_opens(&d, &anchor));
+    }
+
+    /// #153: the switch to one by one answers `Ok` only when the anchor is the
+    /// plain head. A batch whose last anchor write failed left the batch
+    /// announced in it; before, the switch still answered `Ok`, and the
+    /// caller wrote `update.json` over files an older version refuses.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_switch_fails_while_the_anchor_announces_a_batch() {
+        use wyrm_state::{Fault, Step};
+        let d = dir("switch-anchor");
+        let heads = dir("switch-anchor-heads");
+        std::fs::create_dir_all(&heads).unwrap();
+        let anchor = heads.join("audit.head");
+        // set: every write of the plain anchor fails
+        let fail = Arc::new(AtomicBool::new(false));
+        let fail2 = fail.clone();
+        let store = Store::<AuditLog>::open(&d, KEY)
+            .unwrap()
+            .with_anchor(&anchor)
+            .unwrap()
+            .with_probe(Box::new(move |step| {
+                if step == Step::Anchor && fail2.load(Ordering::SeqCst) {
+                    return Err(Fault::Fail(std::io::Error::other("anchor (test)")));
+                }
+                Ok(())
+            }));
+        let j = Arc::new(Journal::start(store, false).unwrap());
+        // a batch of two: announced, written, and its plain anchor fails
+        fail.store(true, Ordering::SeqCst);
+        j.hold(true);
+        for n in 0..2 {
+            j.push_record(rec("user:a", n)).await.unwrap();
+        }
+        j.hold(false);
+        j.flush().await.unwrap();
+        let text = std::fs::read_to_string(&anchor).unwrap();
+        assert!(text.contains(" +2"), "the batch is announced: {text}");
+        let j2 = j.clone();
+        let switch = tokio::task::spawn_blocking(move || j2.one_by_one(true));
+        assert!(
+            switch.await.unwrap().is_err(),
+            "the anchor still announces the batch"
+        );
+        // the anchor can be written again: the switch holds
+        fail.store(false, Ordering::SeqCst);
+        let j2 = j.clone();
+        tokio::task::spawn_blocking(move || j2.one_by_one(true))
+            .await
+            .unwrap()
+            .unwrap();
+        let text = std::fs::read_to_string(&anchor).unwrap();
+        assert_eq!(text.split_whitespace().count(), 2, "plain head: {text}");
+        j.close();
         assert!(an_older_version_opens(&d, &anchor));
     }
 

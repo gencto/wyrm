@@ -884,7 +884,7 @@ impl Control {
     /// update that is over.
     pub fn update_started(&self) {
         let d = &self.cfg.data_dir;
-        let Some(mut u) = UpdateFile::load(d) else {
+        let Some(u) = UpdateFile::load(d) else {
             return;
         };
         if matches!(
@@ -908,9 +908,16 @@ impl Control {
                 ),
             );
             warn!(from = %u.to, to = %u.from, state = %u.state, "broker update: {}", u.reason);
-            u.audited = true;
-            if let Err(e) = u.save(d) {
-                warn!("update.json: {e}");
+            let marked = self.change_update(|f| {
+                let unmarked = matches!(
+                    f.state,
+                    release::UpdateState::RolledBack | release::UpdateState::Failed
+                ) && !f.audited;
+                f.audited |= unmarked;
+                unmarked
+            });
+            if let Some((_, Err(e))) = marked {
+                warn!("update.json: {}", e.message);
             }
         }
         self.update_housekeeping(true);
@@ -920,7 +927,7 @@ impl Control {
     /// can go back to.
     fn update_housekeeping(&self, at_start: bool) {
         let d = &self.cfg.data_dir;
-        let Some(mut u) = UpdateFile::load(d) else {
+        let Some(u) = UpdateFile::load(d) else {
             return;
         };
         // after a rollback: only once the version it left current came up
@@ -941,12 +948,21 @@ impl Control {
                 0
             }
         };
-        let counted = u.expired_starts;
-        let over = u.expire(now, at_start, past_s);
-        if u.expired_starts != counted {
-            if let Err(e) = u.save(d) {
-                warn!("update.json: {e}");
+        // the starts counted, on the file as it is now (a rollback may have
+        // been asked meanwhile: what it wrote stays)
+        let mut over = false;
+        let Some((u, saved)) = self.change_update(|f| {
+            if f.state == release::UpdateState::RolledBack && !f.settled {
+                return false;
             }
+            let counted = f.expired_starts;
+            over = f.expire(now, at_start, past_s);
+            f.expired_starts != counted
+        }) else {
+            return;
+        };
+        if let Err(e) = saved {
+            warn!("update.json: {}", e.message);
         }
         if !over {
             return;
@@ -1439,19 +1455,21 @@ async fn run(
     let previous = UpdateFile::load(&d);
     let u = trial_file(ctl, &plan, me, &job, links, now);
     let exe = ctl.cfg.link_exe.clone();
-    let (layout2, u2, d2) = (layout.clone(), u.clone(), d.clone());
-    tokio::task::spawn_blocking(move || commit_switch(&layout2, &u2, &d2, &exe))
-        .await
-        .map_err(UpdateRunError::Join)?
-        .map_err(|e| {
-            // the backup of an update that never began is an ordinary one
-            ctl.backups().update(&job.id, |j| j.pinned = false);
-            undo(e)
-        })?;
+    // `update.json` says trial from here on: written under the lock of the
+    // file, then the journal writes what the version that may run next,
+    // whichever it is, can open
+    let (layout2, u2, d2, ctl2) = (layout.clone(), u.clone(), d.clone(), ctl.clone());
+    tokio::task::spawn_blocking(move || {
+        ctl2.with_update_file(|| commit_switch(&layout2, &u2, &d2, &exe))
+    })
+    .await
+    .map_err(UpdateRunError::Join)?
+    .map_err(|e| {
+        // the backup of an update that never began is an ordinary one
+        ctl.backups().update(&job.id, |j| j.pinned = false);
+        undo(e)
+    })?;
     unpin_previous(ctl, previous, &job.id);
-    // `update.json` says trial from here on: the journal writes what the version
-    // that may run next, whichever it is, can open
-    ctl.audit_follows_update();
     debug!(bin = %bin.display(), "broker update: staged");
     ctl.record(
         &plan.by,
@@ -1698,8 +1716,9 @@ pub(super) async fn rollback(
 ) -> wyrm_link_sdk::Result<Option<Value>> {
     let d = &ctl.cfg.data_dir;
     let me = &release::identity().version;
-    let mut u = UpdateFile::load(d)
-        .filter(|u| u.state == release::UpdateState::Confirmed && &u.to == me)
+    let confirmed = |u: &UpdateFile| u.state == release::UpdateState::Confirmed && &u.to == me;
+    let u = UpdateFile::load(d)
+        .filter(confirmed)
         .ok_or_else(|| LinkError::not_found("no confirmed update to roll back"))?;
     gates(&Gate {
         mode: ctl.cfg.updates.mode,
@@ -1731,19 +1750,25 @@ pub(super) async fn rollback(
     let _busy = ctl.busy()?;
     // held until the broker has stopped (see `update`)
     ctl.replacing(true)?;
-    u.rollback = sub.to_owned();
     // Once `update.json` names who asked, the guard starts the previous version
     // next, however this process ends. So the journal switches first, and the
     // file is written only after its writer answered: a batch in flight is on
-    // disk, the anchor is the plain head, every later record is written alone.
-    // The other order left a window (file durable, a batch announced in the
-    // anchor, a kill) after which the previous version refused the journal.
-    let asked = ctl.audit_one_by_one().and_then(|()| {
-        ctl.save_update(&u).inspect_err(|_| {
-            // not asked after all: back to what the file on disk says
-            ctl.audit_follows_update();
-        })
+    // disk, the anchor is the plain head, every later record is written alone
+    // (`Control::change_update`). The other order left a window (file
+    // durable, a batch announced in the anchor, a kill) after which the
+    // previous version refused the journal.
+    let mut asked = false;
+    let saved = ctl.change_update(|f| {
+        asked = confirmed(f);
+        if asked {
+            f.rollback = sub.to_owned();
+        }
+        asked
     });
+    let asked = match saved {
+        Some((_, saved)) if asked => saved,
+        _ => Err(LinkError::not_found("no confirmed update to roll back")),
+    };
     if let Err(e) = asked {
         let _ = ctl.replacing(false);
         return Err(e);
@@ -1971,37 +1996,54 @@ async fn healthy(ctl: &Control, session: &Session, u: &UpdateFile) -> Result<(),
     Ok(())
 }
 
-/// The trial of a new version (ADR 0048 §2.5), on every router of it: at
-/// the end of the trial the version is healthy and confirmed, or it gives
-/// up and the process ends with [`release::TRIAL_EXIT`] for the guard.
-async fn trial(ctl: &Arc<Control>, session: &Session) {
-    let d = &ctl.cfg.data_dir;
-    let me = &release::identity().version;
-    // the version a rollback left current came up: the guard leaves it
-    if let Some(mut u) = UpdateFile::load(d).filter(|u| {
-        matches!(
+/// The version a rollback left current came up: the guard leaves it, and the
+/// journal writes batches again.
+async fn settle_rollback(ctl: &Arc<Control>) {
+    let mut settled = false;
+    if let Some((_, Err(e))) = ctl.change_update(|u| {
+        settled = matches!(
             u.state,
             release::UpdateState::RolledBack | release::UpdateState::Failed
-        ) && !u.settled
-    }) {
-        u.settled = true;
-        u.starts = 0;
-        if let Err(e) = u.save(d) {
-            warn!("update.json: {e}");
+        ) && !u.settled;
+        if settled {
+            u.settled = true;
+            u.starts = 0;
         }
+        settled
+    }) {
+        warn!("update.json: {}", e.message);
+    }
+    if settled {
         let ctl2 = ctl.clone();
         let _ = tokio::task::spawn_blocking(move || ctl2.update_housekeeping(false)).await;
         ctl.update.notify();
     }
+}
+
+/// The trial of a new version (ADR 0048 §2.5), on every router of it: at
+/// the end of the trial the version is healthy and confirmed, or it gives
+/// up and the process ends with [`release::TRIAL_EXIT`] for the guard.
+async fn trial(ctl: &Arc<Control>, session: &Session) {
+    let me = &release::identity().version;
+    settle_rollback(ctl).await;
     let mine = |u: &UpdateFile| u.in_trial() && &u.to == me;
-    let Some(mut u) = UpdateFile::load(d).filter(mine) else {
+    let mut first = false;
+    let Some((mut u, saved)) = ctl.change_update(|u| {
+        first = mine(u) && u.without_s == 0;
+        if first {
+            u.without_s = now_s().saturating_sub(u.started).max(1);
+        }
+        first
+    }) else {
         return;
     };
-    if u.without_s == 0 {
-        u.without_s = now_s().saturating_sub(u.started).max(1);
-        if let Err(e) = u.save(d) {
-            warn!("update.json: {e}");
-        }
+    if !mine(&u) {
+        return;
+    }
+    if let Err(e) = saved {
+        warn!("update.json: {}", e.message);
+    }
+    if first {
         ctl.update.notify();
     }
     let trial_s = match u.trial_s {
@@ -2021,14 +2063,23 @@ async fn trial(ctl: &Arc<Control>, session: &Session) {
         let t = tokio::time::Instant::now();
         tokio::time::sleep(step).await;
         part_ms += t.elapsed().as_millis();
-        let Some(mut now) = UpdateFile::load(d).filter(mine) else {
+        let ran = (part_ms / 1000) as u64;
+        part_ms %= 1000;
+        let Some((now, saved)) = ctl.change_update(|f| {
+            if !mine(f) {
+                return false;
+            }
+            f.ran_s += ran;
+            f.deadline = now_s() + trial_s.saturating_sub(f.ran_s);
+            true
+        }) else {
             return;
         };
-        now.ran_s += (part_ms / 1000) as u64;
-        part_ms %= 1000;
-        now.deadline = now_s() + trial_s.saturating_sub(now.ran_s);
-        if let Err(e) = now.save(d) {
-            warn!("update.json: {e}");
+        if !mine(&now) {
+            return;
+        }
+        if let Err(e) = saved {
+            warn!("update.json: {}", e.message);
         }
         u = now;
     }
@@ -2040,20 +2091,30 @@ async fn trial(ctl: &Arc<Control>, session: &Session) {
             Err(_) => tokio::time::sleep(Duration::from_secs(1)).await,
         }
     };
-    // the file may have moved meanwhile (attempts): read it again
-    let Some(mut u) = UpdateFile::load(d).filter(|u| u.in_trial() && &u.to == me) else {
-        return;
-    };
+    // the file may have moved meanwhile (attempts): changed as it is now
     match verdict {
         Ok(()) => {
             let now = now_s();
-            u.state = release::UpdateState::Confirmed;
-            u.ended = now;
-            u.keep_until = now + u64::from(ctl.cfg.updates.keep_days) * 86_400;
-            u.audited = true;
+            let keep = u64::from(ctl.cfg.updates.keep_days) * 86_400;
             // confirmed: the guard no longer goes back by itself, so the journal
             // may write batches again
-            if let Err(e) = ctl.save_update(&u) {
+            let mut confirmed = false;
+            let Some((u, saved)) = ctl.change_update(|f| {
+                confirmed = mine(f);
+                if confirmed {
+                    f.state = release::UpdateState::Confirmed;
+                    f.ended = now;
+                    f.keep_until = now + keep;
+                    f.audited = true;
+                }
+                confirmed
+            }) else {
+                return;
+            };
+            if !confirmed {
+                return;
+            }
+            if let Err(e) = saved {
                 warn!("update.json: {}", e.message);
                 return;
             }
@@ -2086,9 +2147,21 @@ async fn trial(ctl: &Arc<Control>, session: &Session) {
             ctl.update.notify();
         }
         Err(why) => {
-            u.failed = why.to_string();
-            if let Err(e) = u.save(d) {
-                warn!("update.json: {e}");
+            let failed = why.to_string();
+            let Some((u, saved)) = ctl.change_update(|f| {
+                if !mine(f) {
+                    return false;
+                }
+                f.failed.clone_from(&failed);
+                true
+            }) else {
+                return;
+            };
+            if !mine(&u) {
+                return;
+            }
+            if let Err(e) = saved {
+                warn!("update.json: {}", e.message);
             }
             warn!("broker update: wyrmd {me} gives its trial up: {why}");
             ctl.update.exit.store(release::TRIAL_EXIT, Ordering::SeqCst);

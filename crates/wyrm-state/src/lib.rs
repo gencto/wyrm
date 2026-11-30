@@ -91,6 +91,9 @@ pub struct Store<S: State> {
     anchor: Option<PathBuf>,
     /// The last anchor write failed: no new record until it succeeds.
     anchor_stale: bool,
+    /// The anchor file is known to hold the plain head: the last write of it
+    /// was one and it ended. Cleared when any write of it begins.
+    anchor_plain: bool,
     since_snapshot: usize,
     snapshot_every: usize,
     /// A write to the WAL failed and what the file holds is not known to be what
@@ -314,6 +317,7 @@ impl<S: State> Store<S> {
             _lock: lock,
             anchor: None,
             anchor_stale: false,
+            anchor_plain: false,
             since_snapshot: replayed,
             snapshot_every: SNAPSHOT_EVERY,
             broken: None,
@@ -472,6 +476,7 @@ impl<S: State> Store<S> {
         let Some(path) = &self.anchor else {
             return Ok(());
         };
+        self.anchor_plain = false;
         let tmp = path.with_extension("tmp");
         let mut f = File::create(&tmp)?;
         let mut line = format!("{} {}", self.lsn, wyrm_core::hex::encode(self.chain));
@@ -485,6 +490,24 @@ impl<S: State> Store<S> {
         if let Some(dir) = path.parent() {
             sync_dir(dir)?;
         }
+        self.anchor_plain = pending == 0;
+        Ok(())
+    }
+
+    /// See that the anchor holds the plain head (`<lsn> <mac>`, no batch
+    /// announced), when the store has one, and write it when that is not
+    /// known (a write of it failed, or a batch announced in it was not
+    /// followed by the plain head). `Ok`: every version, with or without
+    /// batches, opens the store with it. `Err` when it must be written and the
+    /// store takes no more writes ([`StateError::Broken`]), or the write fails;
+    /// the anchor is then what the last write left.
+    pub fn settle_anchor(&mut self) -> Result<()> {
+        if self.anchor.is_none() || self.anchor_plain {
+            return Ok(());
+        }
+        self.usable()?;
+        self.write_anchor()?;
+        self.anchor_stale = false;
         Ok(())
     }
 

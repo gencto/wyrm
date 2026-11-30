@@ -6770,6 +6770,7 @@ dependencies = [
  "wyrm-bench",
  "wyrm-client",
  "wyrm-core",
+ "wyrm-history",
  "wyrm-link-sdk",
  "zenoh",
 ]

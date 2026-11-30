@@ -589,6 +589,7 @@ and the reference board (4-core ARM64, 2 GB) is not measured yet.
 | M4 Max, loaded (load 14–19), rough | release | historian, 10 000 points at 2 Hz, All Data, after the fix | 20k samples/s kept (lost 125 / 157 of 200k), p99 3.0–3.5 ms, 67–74 % CPU, RSS 165–168 MiB; 18 000 rows/s, 0 dropped, flush 139–149 ms | 2026-11-19 |
 | M4 Max, load 7–12, rough | release | the same two after the merge of main and the bounded query tasks (two runs) | group start: first row 0.2 / 1.2 s, a row of every point 4.2 / 4.2 s; 20k samples/s kept (lost 67 / 75 of 200k), p99 2.4–2.5 ms, 37–39 % CPU, RSS 166–167 MiB; 20 000 rows/s, 0 dropped, flush 52–53 ms | 2026-11-20 |
 | M4 Max, load 5–14, rough | release | the same two with every subscriber declared at once and 16 stored reads per link (audit of #146; two runs) | group start: first row 5.2 / 3.2 s (all 10 000 declarations now run at once, so the first row comes later), a row of every point 6.4 / 4.2 s; 20k samples/s kept (lost 734 / 135 of 200k), p99 6.7 / 2.7 ms, 58 / 40 % CPU, RSS 172–176 MiB; 20 000 rows/s, 0 dropped, flush 52–66 ms | 2026-11-20 |
+| M4 Max, load 6–53, rough | release | the same, group start only (#148, 2026-11-30, branch `fix/history-journal-followups`), before and with a window of 256 subscriber declarations in flight per group (`subscribe` returns once its subscriber is declared, so the window never waits on a read); runs alternated | before (6 runs): first row 0.2 / 0.84 / 0.42 / 1.3 / 3.4 / 0.21 s, a row of every point 4.4 / 5.6 / 4.6 / 3.4 / 4.4 / 3.3 s. With the window (3 runs): first row 1.3 / 2.3 / 0.41 s, every point 3.4 / 3.4 / 3.3 s; 20k samples/s kept in all. The first row moves between 0.2 and 3.4 s from run to run in both, so the window shows no gain on it; not kept. Open: what makes the first row late in some runs (the group flushes every 1 s; not found yet) | 2026-11-30 |
 | M4 Max, load 6–9, rough | release | `verify` before the key index (`d642a85a`), last of 1 / 4 / 10 / 30 limited keys | p50 44.9 / 111 / 242 / 672 µs, 11 / 14 / 20 / 40 allocs; the same for the first limited key and for every other token of a limited key; admin key 22.6 µs | 2026-11-20 |
 | M4 Max, load 6–9, rough | release | `verify` before, refused token (unknown signer), 1 / 4 / 10 / 30 limited keys | p50 44.2 / 110 / 243 / 678 µs | 2026-11-20 |
 | M4 Max, load 12–19, rough | release | `verify` with the key index, first or last of 1 / 4 / 10 / 30 limited keys, also in turn with a `sub` each and with a new `sub` per token from one key | p50 21.8 / 21.7 / 21.8 / 21.7 µs (p99 28–36 µs), 9 allocs with a known `sub`; admin key 21.8 µs, 7 allocs | 2026-11-20 |
@@ -668,8 +669,14 @@ process (broker, mock, 50 clients) is 200–690 % of a core.
 *Left.* The reference board and a quiet machine. Not changed: the other
 `wyrm-state` stores (registry, flows, users) write one record per `fsync`
 from the caller's thread, as before; they are not on the command path.
-`wyrmd user …` (the offline command line) writes its audit record with a
-plain `apply`.
+Decided 2026-11-30 (#153): they stay so. Their writes are rare operator
+changes, one at a time; group commit would buy nothing there. `wyrmd user …`
+(the offline command line) writes its audit record through the same
+journal as the broker (`wyrm_admin::audit::AuditJournal`): the same store,
+the anchor in `state_anchor_dir` and the writer. Before, it opened the store
+without the anchor, so with `state_anchor_dir` set the next start of the
+broker refused the audit store after two such records (the anchor more than
+one record behind the WAL).
 
 *After the audit of #152 (2026-11-20).*
 
@@ -686,7 +693,10 @@ plain `apply`.
   from the moment `rollback_update` is asked (the state stays `confirmed`
   and names who asked); the switch waits for a batch in flight before the
   action answers. Test `a_rollback_asked_switches_the_journal_before_it_answers`
-  (through the action).
+  (through the action). #153 (2026-11-30): the same after a rollback, or a
+  failure, until it settled (the guard may switch again until then); one
+  rule, `UpdateFile::previous_may_start`, for the journal and for the
+  guard's way to an older version.
 - A failed write left its bytes in the WAL and the next record followed
   them (the note above; with batches the window was larger). `Store::append`
   cuts the file back; when it cannot, or when the `fsync` failed, the store

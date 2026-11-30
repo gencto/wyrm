@@ -516,15 +516,20 @@ async fn user_cli_offline_only() {
     use std::io::Write;
     use std::process::{Command, Stdio};
     let dir = temp_dir("usercli");
-    std::fs::create_dir_all(&dir).unwrap();
+    // the anchors of the broker's journals: the command line writes its
+    // audit records with the anchor too (#153), so the broker opens after it
+    let anchors = dir.join("anchors");
+    std::fs::create_dir_all(&anchors).unwrap();
     let cfg_path = dir.join("wyrmd.json5");
     std::fs::write(
         &cfg_path,
         format!(
             r#"{{ site: "{SITE}", data_dir: "{}", listen: ["tcp/127.0.0.1:{}"],
+                 state_anchor_dir: "{}",
                  gateway: {{ listen: "127.0.0.1:{}" }} }}"#,
             dir.join("data").display(),
             free_port(),
+            anchors.display(),
             free_port()
         ),
     )
@@ -553,9 +558,30 @@ async fn user_cli_offline_only() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
+    for (args, said) in [
+        (["user", "disable", "bob"], "disabled"),
+        (["user", "enable", "bob"], "enabled"),
+    ] {
+        let out = wyrmd(&args, None);
+        assert!(
+            out.status.success(),
+            "{said}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
     let out = wyrmd(&["user", "list"], None);
     let list = String::from_utf8_lossy(&out.stdout);
     assert!(list.contains("bob") && list.contains("viewer"), "{list}");
+    // its records, the anchor at the head of them
+    let key = std::fs::read(dir.join("data/state.key")).unwrap();
+    let key = hex::decode(String::from_utf8(key).unwrap().trim()).unwrap();
+    let v = wyrm_state::verify(
+        &dir.join("data/audit"),
+        &key,
+        Some(&anchors.join("audit.head")),
+    )
+    .unwrap();
+    assert!(v.records >= 3 && v.anchor_ok == Some(true), "{v:?}");
 
     // While the broker runs, the stores are locked.
     let cfg = Config::from_json5(&std::fs::read_to_string(&cfg_path).unwrap()).unwrap();

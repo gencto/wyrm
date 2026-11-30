@@ -105,6 +105,11 @@ thread_local! {
     #[allow(clippy::type_complexity, reason = "a test hook")]
     pub(crate) static AFTER_INDEX: std::cell::RefCell<Option<Box<dyn FnOnce(&Store)>>> =
         const { std::cell::RefCell::new(None) };
+    /// Run once by the next creation of series on this thread, right before
+    /// its index commit: what other threads do meanwhile.
+    #[allow(clippy::type_complexity, reason = "a test hook")]
+    pub(crate) static BEFORE_SERIES_COMMIT: std::cell::RefCell<Option<Box<dyn FnOnce(&Store)>>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -302,7 +307,14 @@ pub struct Store {
     /// standby keys its cursor by it (ADR 0036, stage C), since the journal
     /// numbers of another store mean nothing here.
     id: u64,
+    /// Point key to series number. Held only to read or extend the map,
+    /// never across a commit: a history query on an async worker looks a
+    /// series up here.
     series: Mutex<HashMap<String, u32>>,
+    /// Held while series are created, from the choice of their numbers to
+    /// the end of their index commit: only a creator adds to `series`, so
+    /// the highest number does not move under it.
+    creating: Mutex<()>,
     days: Mutex<OpenDays>,
     /// Held while a day file is opened or a handle the cache let go of is
     /// closed (see [`day`](Self::day)): two opens of one file never meet.
@@ -490,6 +502,7 @@ impl Store {
             write_stamp: std::sync::atomic::AtomicU64::new(0),
             id,
             series: Mutex::new(series),
+            creating: Mutex::default(),
             days: Mutex::default(),
             opening: Mutex::default(),
             journal: Mutex::new(journal),
@@ -596,50 +609,59 @@ impl Store {
 
     /// The series number of a point key; `create` adds it when missing.
     pub fn series_id(&self, key: &str, create: bool) -> Result<Option<u32>> {
-        let mut map = self.series.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(id) = map.get(key) {
+        if let Some(id) = lock(&self.series).get(key) {
             return Ok(Some(*id));
         }
         if !create {
             return Ok(None);
         }
-        let id = map.values().max().map_or(1, |m| m + 1);
-        let txn = self.index.begin_write().map_err(db)?;
-        {
-            let mut t = txn.open_table(SERIES).map_err(db)?;
-            t.insert(key, id).map_err(db)?;
-        }
-        txn.commit().map_err(db)?;
-        map.insert(key.to_owned(), id);
-        Ok(Some(id))
+        Ok(self.series_ids(&[key.to_owned()])?.first().copied())
     }
 
     /// The series of every key in `keys`, in order, the missing ones created
     /// in one write transaction (a group of 10 000 new watches is one commit,
-    /// not 10 000).
+    /// not 10 000). The commit runs under `creating` alone: lookups of the
+    /// series go on meanwhile.
     pub fn series_ids(&self, keys: &[String]) -> Result<Vec<u32>> {
-        let mut map = self.series.lock().unwrap_or_else(|p| p.into_inner());
-        let missing: Vec<&String> = {
-            let mut seen = std::collections::HashSet::new();
+        let known = |map: &HashMap<String, u32>| {
             keys.iter()
+                .map(|k| map.get(k).copied())
+                .collect::<Option<Vec<u32>>>()
+        };
+        if let Some(ids) = known(&lock(&self.series)) {
+            return Ok(ids);
+        }
+        let _creating = lock(&self.creating);
+        // another creator may have added some while this one waited
+        let (missing, mut next) = {
+            let map = lock(&self.series);
+            let mut seen = std::collections::HashSet::new();
+            let missing: Vec<String> = keys
+                .iter()
                 .filter(|k| !map.contains_key(k.as_str()) && seen.insert(k.as_str()))
-                .collect()
+                .cloned()
+                .collect();
+            (missing, map.values().max().map_or(1, |m| m + 1))
         };
         if !missing.is_empty() {
-            let mut next = map.values().max().map_or(1, |m| m + 1);
             let mut new = Vec::with_capacity(missing.len());
             let txn = self.index.begin_write().map_err(db)?;
             {
                 let mut t = txn.open_table(SERIES).map_err(db)?;
                 for key in missing {
                     t.insert(key.as_str(), next).map_err(db)?;
-                    new.push((key.clone(), next));
+                    new.push((key, next));
                     next += 1;
                 }
             }
+            #[cfg(test)]
+            if let Some(f) = BEFORE_SERIES_COMMIT.with(std::cell::RefCell::take) {
+                f(self);
+            }
             txn.commit().map_err(db)?;
-            map.extend(new);
+            lock(&self.series).extend(new);
         }
+        let map = lock(&self.series);
         Ok(keys
             .iter()
             .map(|k| map.get(k).copied().unwrap_or_default())
@@ -1521,6 +1543,52 @@ mod tests {
         drop(st);
         let st = Store::open(&dir).unwrap();
         assert_eq!(st.series_ids(&keys).unwrap(), ids, "kept across a reopen");
+    }
+
+    /// #148: a lookup of a known series (a history query on an async
+    /// worker) does not wait for the commit of new series. Before, the
+    /// creation held the map's lock across its commit.
+    #[test]
+    fn a_lookup_does_not_wait_for_a_creation() {
+        let dir = temp("lookup");
+        let st = Arc::new(Store::open(&dir).unwrap());
+        let known = st.series_id("wy/s/downstream/m/a", true).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let other = st.clone();
+        BEFORE_SERIES_COMMIT.with(|h| {
+            *h.borrow_mut() = Some(Box::new(move |_: &Store| {
+                std::thread::spawn(move || {
+                    let _ = tx.send(other.series_id("wy/s/downstream/m/a", false));
+                });
+                let found = rx.recv_timeout(std::time::Duration::from_secs(5));
+                assert_eq!(
+                    found.ok().and_then(|r| r.ok()),
+                    Some(known),
+                    "a lookup during the commit"
+                );
+            }));
+        });
+        let keys: Vec<String> = (0..100)
+            .map(|i| format!("wy/s/downstream/m/n{i}"))
+            .collect();
+        let ids = st.series_ids(&keys).unwrap();
+        assert!(
+            BEFORE_SERIES_COMMIT.with(|h| h.borrow().is_none()),
+            "it ran"
+        );
+        assert_eq!(ids.len(), 100);
+        assert!(ids.iter().all(|i| Some(*i) != known && *i > 0));
+        assert_eq!(st.series_count(), 101);
+        // two creators at once: one number per key
+        let st2 = st.clone();
+        let more: Vec<String> = (0..50).map(|i| format!("wy/s/downstream/m/x{i}")).collect();
+        let other: Vec<String> = (0..50).map(|i| format!("wy/s/downstream/m/y{i}")).collect();
+        let t = std::thread::spawn(move || st2.series_ids(&other).unwrap());
+        let a = st.series_ids(&more).unwrap();
+        let b = t.join().unwrap();
+        let all: std::collections::HashSet<u32> = a.iter().chain(&b).copied().collect();
+        assert_eq!(all.len(), 100, "no number given twice");
+        assert_eq!(st.series_count(), 201);
     }
 
     #[test]

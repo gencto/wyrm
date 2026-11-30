@@ -466,7 +466,11 @@ async fn run_with_standby(cfg: Config) -> Result<ExitCode, Error> {
         let keeper = arbiters
             .clone()
             .map(|a| AbortOnDrop(tokio::spawn(crate::arbiter::keep(a, held.clone()))));
-        let daemon = Daemon::open(cfg.clone(), exe.clone())?;
+        // the follower's own stores may still be closing (tasks that outlive
+        // `follow`): opened again while a store is held, as `follow` opens its
+        // own. A restore that could not be applied answers with a text, which
+        // is no held store: it is not tried again.
+        let daemon = crate::standby::retry_open(|| Daemon::open(cfg.clone(), exe.clone())).await?;
         crate::standby::mark_active(&cfg.data_dir);
         // only the active broker announces its gateway (ADR 0050 §2.1); a step down ends it
         let announced = crate::announce::plan(&cfg, &upstream_sites(&cfg))

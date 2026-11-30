@@ -252,22 +252,48 @@ fn open_later(cfg: &Config, peer: &str, wait: Duration) -> Opening {
     }))
 }
 
-/// One `get` on the active's replication queryable; `None` without an answer.
-pub(crate) async fn ask(session: &Session, key: &str) -> Option<Value> {
+/// Why [`ask`] brought no value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum AskError {
+    /// No reply within [`ASK_TIMEOUT`], or none that reads.
+    #[error("no answer")]
+    NoAnswer,
+    /// The active answered that its queue of replication queries is full:
+    /// it is there, this poll only came at a busy moment.
+    #[error("busy")]
+    Busy,
+}
+
+/// One `get` on the active's replication queryable.
+pub(crate) async fn ask(session: &Session, key: &str) -> Result<Value, AskError> {
     let replies = session
         .get(key)
         .target(zenoh::query::QueryTarget::AllComplete)
         .timeout(ASK_TIMEOUT)
         .await
-        .ok()?;
+        .map_err(|e| {
+            tracing::debug!(%key, "standby: ask: {e}");
+            AskError::NoAnswer
+        })?;
+    let mut busy = false;
     while let Ok(reply) = replies.recv_async().await {
         if let Ok(s) = reply.result() {
+            if s.attachment()
+                .is_some_and(|a| replication::is_busy(&a.to_bytes()))
+            {
+                busy = true;
+                continue;
+            }
             if let Ok(v) = wyrm_core::codec::from_slice::<Value>(&s.payload().to_bytes()) {
-                return Some(v);
+                return Ok(v);
             }
         }
     }
-    None
+    Err(if busy {
+        AskError::Busy
+    } else {
+        AskError::NoAnswer
+    })
 }
 
 /// `true` when the liveliness token `key` answers on this session.
@@ -358,6 +384,9 @@ async fn may_take_over(
 enum SyncError {
     #[error("no answer")]
     NoAnswer,
+    /// The active answered `busy` ([`AskError::Busy`]).
+    #[error("busy")]
+    Busy,
     #[error("bad page")]
     BadPage,
     /// A followed store was not moved aside after a fork.
@@ -393,11 +422,38 @@ enum SyncError {
     },
 }
 
+impl From<AskError> for SyncError {
+    fn from(e: AskError) -> Self {
+        match e {
+            AskError::NoAnswer => Self::NoAnswer,
+            AskError::Busy => Self::Busy,
+        }
+    }
+}
+
+impl SyncError {
+    /// The poll ended on a `busy` answer of the active: it answered, so
+    /// this is no sign that it is away.
+    fn busy(&self) -> bool {
+        matches!(
+            self,
+            Self::Busy
+                | Self::File {
+                    source: FetchError::Busy,
+                    ..
+                }
+        )
+    }
+}
+
 /// Why one replicated file was not copied from the active.
 #[derive(Debug, thiserror::Error)]
 enum FetchError {
     #[error("no answer")]
     NoAnswer,
+    /// The active answered `busy` ([`AskError::Busy`]).
+    #[error("busy")]
+    Busy,
     #[error("bad part")]
     BadPart,
     #[error("changed while copied")]
@@ -430,7 +486,7 @@ async fn sync_wals(
                 s.follower.lsn(),
                 replication::MAX_RECORDS
             );
-            let answer = ask(session, &key).await.ok_or(SyncError::NoAnswer)?;
+            let answer = ask(session, &key).await?;
             if s.name == "state" {
                 *hold = hold_of(&answer);
             }
@@ -578,7 +634,7 @@ async fn report_forks(session: &Session, prefix: &str, forks: &mut Forks) {
     let mut left = Vec::new();
     for f in std::mem::take(&mut forks.list) {
         let key = format!("{prefix}/forked/{}/{}/{}/{}", f.t_ms, f.what, f.count, f.n);
-        if ask(session, &key).await.is_none() {
+        if ask(session, &key).await.is_err() {
             left.push(f);
         }
     }
@@ -734,8 +790,11 @@ async fn fetch_file(
             replication::PART_LEN,
             entry.name
         );
-        let part = replication::parse_part(ask(session, &key).await.ok_or(FetchError::NoAnswer)?)
-            .ok_or(FetchError::BadPart)?;
+        let answer = ask(session, &key).await.map_err(|e| match e {
+            AskError::NoAnswer => FetchError::NoAnswer,
+            AskError::Busy => FetchError::Busy,
+        })?;
+        let part = replication::parse_part(answer).ok_or(FetchError::BadPart)?;
         if part.total != entry.len || part.name != entry.name {
             return Err(FetchError::Changed);
         }
@@ -783,11 +842,12 @@ async fn sync_files(
     files: &mut Files,
     mut aside: Option<&mut Aside>,
 ) -> Result<(), SyncError> {
-    let list = replication::parse_files(
-        ask(session, &format!("{prefix}/files"))
-            .await
-            .ok_or(SyncError::NoFileList)?,
-    )
+    let list = replication::parse_files(ask(session, &format!("{prefix}/files")).await.map_err(
+        |e| match e {
+            AskError::NoAnswer => SyncError::NoFileList,
+            AskError::Busy => SyncError::Busy,
+        },
+    )?)
     .ok_or(SyncError::BadFileList)?;
     let listed: std::collections::BTreeSet<&str> = list.iter().map(|f| f.name.as_str()).collect();
     for entry in &list {
@@ -866,8 +926,8 @@ async fn sync_storage(
             at.1,
             replication::MAX_STORAGE_PATHS
         );
-        let c = replication::parse_changes(ask(session, &key).await.ok_or(SyncError::NoAnswer)?)
-            .ok_or(SyncError::BadChanges)?;
+        let c =
+            replication::parse_changes(ask(session, &key).await?).ok_or(SyncError::BadChanges)?;
         let paths = c.put.len() + c.delete.len();
         if let (true, Some(a)) = (c.full, aside.take()) {
             keep_storage(storage, &c.put, a);
@@ -964,7 +1024,7 @@ async fn sync_history(
     for _ in 0..PAGES_PER_POLL {
         let after = at.as_ref().map_or(0, |c| c.after);
         let key = format!("{prefix}/history/{after}/{}", replication::MAX_HISTORY_ROWS);
-        let page = replication::parse_history(ask(session, &key).await.ok_or(SyncError::NoAnswer)?)
+        let page = replication::parse_history(ask(session, &key).await?)
             .ok_or(SyncError::BadHistoryPage)?;
         let sink = format!("{}{:016x}", replication::STANDBY_SINK, page.id);
         if at.as_ref().map(|c| c.id) != Some(page.id) {
@@ -1072,7 +1132,7 @@ fn carry_sinks(
 
 /// `open` again while it fails because the store is still held (a daemon
 /// in this process that is closing), for at most [`OPEN_WAIT`].
-async fn retry_open<T>(mut open: impl FnMut() -> Result<T, Error>) -> Result<T, Error> {
+pub(crate) async fn retry_open<T>(mut open: impl FnMut() -> Result<T, Error>) -> Result<T, Error> {
     let deadline = Instant::now() + OPEN_WAIT;
     loop {
         match open() {
@@ -1363,6 +1423,16 @@ pub async fn follow_with(
                             failures = 0;
                             retry_at = None;
                             no_witness_said = false;
+                            if gone_since.take().is_some() {
+                                tracing::info!("standby: the active answers again");
+                            }
+                        }
+                        // the active answered, at a busy moment: no sign
+                        // that it is away; the next poll goes on from here
+                        Err(e) if e.busy() => {
+                            tracing::debug!("standby: the active is busy: {e}");
+                            failures = 0;
+                            retry_at = None;
                             if gone_since.take().is_some() {
                                 tracing::info!("standby: the active answers again");
                             }
@@ -1694,6 +1764,106 @@ mod tests {
         assert!(far <= Instant::now() + MAX_HOLD, "capped");
     }
 
+    /// #148: a query that finds the active's replication queue full is
+    /// answered `busy`, which `ask` tells apart from no answer, and a poll
+    /// that ends on it is no sign that the active is away.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_busy_answer_is_not_an_absence() {
+        let mut c = zenoh::Config::default();
+        for (k, v) in [
+            ("mode", r#""peer""#),
+            ("listen/endpoints", "[]"),
+            ("connect/endpoints", "[]"),
+            ("scouting/multicast/enabled", "false"),
+            ("scouting/gossip/enabled", "false"),
+        ] {
+            c.insert_json5(k, v).unwrap();
+        }
+        let s = zenoh::open(c).await.unwrap();
+        let _busy = s
+            .declare_queryable("wy/s/sys/replication/busy/**")
+            .complete(true)
+            .callback(|q| {
+                let _ = zenoh::Wait::wait(
+                    q.reply(q.key_expr(), Vec::<u8>::new())
+                        .attachment(replication::busy_attachment()),
+                );
+            })
+            .await
+            .unwrap();
+        let page = wyrm_core::codec::to_vec(&Value::UInt(7)).unwrap();
+        let _ok = s
+            .declare_queryable("wy/s/sys/replication/ok/**")
+            .complete(true)
+            .callback(move |q| {
+                let _ = zenoh::Wait::wait(q.reply(q.key_expr(), page.clone()));
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            ask(&s, "wy/s/sys/replication/busy/files").await,
+            Err(AskError::Busy)
+        );
+        assert_eq!(
+            ask(&s, "wy/s/sys/replication/ok/files").await,
+            Ok(Value::UInt(7))
+        );
+        assert_eq!(
+            ask(&s, "wy/s/sys/replication/none/files").await,
+            Err(AskError::NoAnswer)
+        );
+        assert!(SyncError::from(AskError::Busy).busy());
+        assert!(!SyncError::from(AskError::NoAnswer).busy());
+        let file = SyncError::File {
+            name: "secrets.bin".into(),
+            source: FetchError::Busy,
+        };
+        assert!(file.busy());
+        assert!(!replication::is_busy(&[]));
+        let _ = s.close().await;
+    }
+
+    /// A full queue whose serve loop stands still answers nothing, so the
+    /// standby counts the active as away as it would without the queue; a
+    /// `busy` answer comes only while the loop takes queries.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_queue_that_does_not_move_is_no_answer() {
+        let mut c = zenoh::Config::default();
+        for (k, v) in [
+            ("mode", r#""peer""#),
+            ("listen/endpoints", "[]"),
+            ("connect/endpoints", "[]"),
+            ("scouting/multicast/enabled", "false"),
+            ("scouting/gossip/enabled", "false"),
+        ] {
+            c.insert_json5(k, v).unwrap();
+        }
+        let s = zenoh::open(c).await.unwrap();
+        let serving = std::sync::Arc::new(replication::Serving::new(Duration::from_secs(1)));
+        // a serve loop that never takes a query: a queue of one, held
+        let (_q, _held) =
+            replication::declare_serving(&s, "wy/s/sys/replication/**".into(), 1, serving.clone())
+                .await
+                .unwrap();
+        let key = "wy/s/sys/replication/files";
+        let first = tokio::spawn({
+            let s = s.clone();
+            async move { ask(&s, key).await }
+        });
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        // the loop counts as moving for a while: full, so busy
+        assert_eq!(ask(&s, key).await, Err(AskError::Busy));
+        tokio::time::sleep(Duration::from_millis(1200)).await;
+        // it took nothing since: no answer, which counts towards "away"
+        assert_eq!(ask(&s, key).await, Err(AskError::NoAnswer));
+        assert!(!SyncError::from(AskError::NoAnswer).busy());
+        // it takes queries again: busy again
+        serving.took();
+        assert_eq!(ask(&s, key).await, Err(AskError::Busy));
+        assert_eq!(first.await.unwrap(), Err(AskError::NoAnswer));
+        let _ = s.close().await;
+    }
+
     /// Every refusal reads as it did when these errors were strings.
     #[test]
     fn errors_read_as_before() {
@@ -1701,6 +1871,7 @@ mod tests {
         let io = || std::io::Error::other("cause");
         for (e, want) in [
             (SyncError::NoAnswer.to_string(), "no answer"),
+            (SyncError::Busy.to_string(), "busy"),
             (SyncError::BadPage.to_string(), "bad page"),
             (
                 SyncError::Reset(state()).to_string(),
