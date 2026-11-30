@@ -55,6 +55,23 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { name: wyr-linux-x86_64, path: bin }
       - run: chmod +x bin/wyr && bin/wyr repo build --form wasm --out dist
+      - name: The components load on this host
+        # crates/wyrm-wasm-host `built_packages_load`: every component of the packages loads
+        # as the world its exports tell (the engine's limits and GUEST_FEATURES hold for
+        # what the guest toolchain emitted). The test does nothing without the variable, so
+        # the step checks that the packages hold components before it runs it.
+        env:
+          WYRM_WASM_PACKAGES: ${{ runner.temp }}/wasm-packages
+        run: |
+          set -eu
+          mkdir -p "$WYRM_WASM_PACKAGES"
+          for z in dist/*.zip; do
+            unzip -q "$z" -d "$WYRM_WASM_PACKAGES/$(basename "$z" .zip)"
+          done
+          n="$(find "$WYRM_WASM_PACKAGES" -name '*.wasm' | wc -l)"
+          echo "$n components"
+          test "$n" -gt 0
+          cargo test --locked -p wyrm-wasm-host --test app_versions built_packages_load -- --exact --nocapture
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: links-wasm, path: dist/*.zip, if-no-files-found: error }
 
