@@ -161,6 +161,6 @@ fn a_wrapped_refusal_is_typed_and_printed_once() {
 
     // an id that is no key segment
     let e = refused(&map(&[("id", s("a/b"))]));
-    assert!(matches!(&e, DefError::Id(_)), "{e:?}");
+    assert!(matches!(&e, DefError::Id { .. }), "{e:?}");
     assert!(e.source().is_none());
 }

@@ -1799,6 +1799,45 @@ mod tests {
         }
     }
 
+    /// Issue #205: the host's own check of a `wasm` node in [`compile`] (its artifact is in
+    /// the store), with the text it refuses with. Its `WasmCfg::parse` cannot refuse there:
+    /// `def::compile` parsed the same config already (`nodes::ports`), so only the artifact
+    /// check is reached.
+    #[test]
+    fn a_wasm_node_without_its_artifact_is_refused_with_its_place() {
+        let dir = std::env::temp_dir().join(format!("wyrm-engine-wasm-{}", std::process::id()));
+        let artifacts = Artifacts::new(&dir);
+        let hash = "0".repeat(64);
+        let def = Value::Map(
+            [
+                ("id".to_owned(), Value::from("f")),
+                (
+                    "nodes".to_owned(),
+                    Value::Map(
+                        [(
+                            "w".to_owned(),
+                            Value::Map(
+                                [
+                                    ("type".to_owned(), Value::from("wasm")),
+                                    ("artifact".to_owned(), Value::from(hash.as_str())),
+                                ]
+                                .into(),
+                            ),
+                        )]
+                        .into(),
+                    ),
+                ),
+            ]
+            .into(),
+        );
+        let e = compile(&def, &artifacts, "s").unwrap_err();
+        assert!(matches!(e, def::DefError::Wasm { .. }), "{e:?}");
+        assert_eq!(
+            e.to_string(),
+            format!("nodes.w.artifact: no artifact {hash}")
+        );
+    }
+
     /// ADR 0038 §3: `watch` and `ports` name the first source the caller may not read.
     #[test]
     fn a_watcher_reads_every_source() {

@@ -879,6 +879,29 @@ fn whole_definitions(l: &mut Lines) {
             block_of_n(&[("outputs", u(1))]),
         ),
         (
+            "too many outputs",
+            block_of_n(&[("outputs", arr(&vec![map(&[]); def::MAX_BLOCK_PORTS + 1]))]),
+        ),
+        (
+            "an output that is no map",
+            block_of_n(&[("outputs", arr(&[u(1)]))]),
+        ),
+        (
+            "an output without a name",
+            block_of_n(&[("outputs", arr(&[map(&[("from", s("n.out"))])]))]),
+        ),
+        (
+            "an output's description that is no text",
+            block_of_n(&[(
+                "outputs",
+                arr(&[map(&[
+                    ("name", s("y")),
+                    ("from", s("n.out")),
+                    ("description", u(1)),
+                ])]),
+            )]),
+        ),
+        (
             "an output's unknown field",
             block_of_n(&[(
                 "outputs",

@@ -62,7 +62,7 @@ pub enum DefError {
     PermRange { at: String },
     /// An edge's end or an inner input that is not `<node>.<port>`; holds the text as written.
     #[error("{at}: expected \"<node>.<port>\", got {got:?}")]
-    Endpoint { at: String, got: String },
+    EndpointText { at: String, got: String },
     /// A node id that is not `[A-Za-z0-9_]+` (in every part, for an inner node).
     #[error("{at}: id must be [A-Za-z0-9_]+")]
     NodeId { at: String },
@@ -174,8 +174,8 @@ pub enum DefError {
     Walk { at: String },
 
     // ----- the fields of `~def` -----
-    #[error("id: {0}")]
-    Id(KeyError),
+    #[error("id: {error}")]
+    Id { error: KeyError },
     #[error("enabled: expected true or false")]
     Enabled,
     #[error("{at}: drop_oldest | drop_newest | block")]
@@ -495,7 +495,7 @@ fn endpoint(s: &str, path: &str) -> Result<Endpoint> {
             node: node.to_owned(),
             port: port.to_owned(),
         }),
-        _ => Err(DefError::Endpoint {
+        _ => Err(DefError::EndpointText {
             at: path.into(),
             got: s.into(),
         }),
@@ -1153,7 +1153,7 @@ pub fn parse(v: &Value) -> Result<FlowDef> {
         Some(Value::Str(s)) => s.clone(),
         _ => return Err(DefError::required_text("id")),
     };
-    wyrm_core::keyspace::validate_segment(&id).map_err(DefError::Id)?;
+    wyrm_core::keyspace::validate_segment(&id).map_err(|error| DefError::Id { error })?;
     let version = uint(m.get("version").unwrap_or(&Value::UInt(0)), "version")?;
     let enabled = match m.get("enabled") {
         None => true,
