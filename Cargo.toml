@@ -54,7 +54,7 @@ wit-bindgen = { version = "=0.57.1", default-features = false, features = ["macr
 # Pinned exactly; upgrade quarterly together with the fixture suite.
 zenoh = { version = "=1.10.1", default-features = false }
 tokio = { version = "1", default-features = false }
-ed25519-dalek = "2"
+ed25519-dalek = "3"
 tracing = "0.1"
 zeroize = "1"
 clap = { version = "4", features = ["derive"] }
