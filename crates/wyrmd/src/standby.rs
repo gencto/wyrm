@@ -1129,7 +1129,7 @@ fn carry_sinks(
 
 /// `open` again while it fails because the store is still held (a daemon
 /// in this process that is closing), for at most [`OPEN_WAIT`].
-async fn retry_open<T>(mut open: impl FnMut() -> Result<T, Error>) -> Result<T, Error> {
+pub(crate) async fn retry_open<T>(mut open: impl FnMut() -> Result<T, Error>) -> Result<T, Error> {
     let deadline = Instant::now() + OPEN_WAIT;
     loop {
         match open() {
