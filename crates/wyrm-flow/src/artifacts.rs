@@ -30,9 +30,17 @@ pub enum ArtifactError {
     /// `get`: the name is not a SHA-256 in lowercase hex.
     #[error("artifact: expected 64 lowercase hex characters")]
     Name,
-    /// `get`: no file of this name could be read.
+    /// `get`: there is no file of this name.
     #[error("artifact: no artifact {sha}")]
     NotFound {
+        sha: String,
+        #[source]
+        source: std::io::Error,
+    },
+    /// `get`: the file of this name is there but could not be read (no permission, an I/O
+    /// error, a directory): the cause is in the text.
+    #[error("artifact: {sha}: {source}")]
+    Read {
         sha: String,
         #[source]
         source: std::io::Error,
@@ -102,9 +110,13 @@ impl Artifacts {
         if let Some(a) = self.cache().get(sha) {
             return Ok(a.clone());
         }
-        let bytes = std::fs::read(self.path(sha)).map_err(|source| ArtifactError::NotFound {
-            sha: sha.to_owned(),
-            source,
+        let bytes = std::fs::read(self.path(sha)).map_err(|source| {
+            let sha = sha.to_owned();
+            if source.kind() == std::io::ErrorKind::NotFound {
+                ArtifactError::NotFound { sha, source }
+            } else {
+                ArtifactError::Read { sha, source }
+            }
         })?;
         if sha256_hex(&bytes) != sha {
             return Err(ArtifactError::Changed {

@@ -112,6 +112,23 @@ fn artifact_errors_keep_their_texts() {
         cause.map(std::io::Error::kind),
         Some(std::io::ErrorKind::NotFound)
     );
+    // issue #180: a name that is there but cannot be read (here a directory) is no missing
+    // artifact; the text says why
+    let unreadable = "1".repeat(64);
+    std::fs::create_dir_all(dir.join(format!("{unreadable}.wasm"))).unwrap();
+    let Err(e) = store.get(&unreadable) else {
+        panic!("a directory was read as an artifact");
+    };
+    assert!(
+        matches!(&e, ArtifactError::Read { sha, .. } if *sha == unreadable),
+        "{e:?}"
+    );
+    let cause = e
+        .source()
+        .and_then(|s| s.downcast_ref::<std::io::Error>())
+        .unwrap();
+    assert_ne!(cause.kind(), std::io::ErrorKind::NotFound);
+    assert_eq!(e.to_string(), format!("artifact: {unreadable}: {cause}"));
     // a file whose bytes are not the ones of its name
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join(format!("{missing}.wasm")), b"other bytes").unwrap();
