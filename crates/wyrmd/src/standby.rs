@@ -751,7 +751,8 @@ fn own_sinks(
                 .map(|(k, s)| (k.clone(), Value::UInt(*s)))
                 .collect(),
         );
-        let bytes = wyrm_core::codec::to_vec(&v)?;
+        // as text in quotes, should `main` print it
+        let bytes = wyrm_core::codec::to_vec(&v).map_err(crate::OpenError::named)?;
         std::fs::create_dir_all(standby_dir(data_dir))?;
         secret::write_private(&path, &bytes)?;
     }
