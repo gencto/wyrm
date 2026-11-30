@@ -16,6 +16,23 @@ use wyrm_core::keyspace::KeyError;
 use wyrm_core::value::IntError;
 use wyrm_core::{Perm, Value};
 
+/// The end of an edge that names a node: where the edge starts (`from`) or where it goes
+/// (`into`), as a refusal says it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EdgeEnd {
+    From,
+    Into,
+}
+
+impl std::fmt::Display for EdgeEnd {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            EdgeEnd::From => "from",
+            EdgeEnd::Into => "into",
+        })
+    }
+}
+
 /// Why a flow definition is refused: the compiler's steps (spec 06) and the host's own checks
 /// of it. Every text starts with the place in the definition (`nodes.sum.expr: …`). A
 /// variant that carries the refusal of another check (a node's config, a script, a scope, a
@@ -175,9 +192,13 @@ pub enum DefError {
     /// A node's config is refused (step 3).
     #[error("nodes.{node}: {error}")]
     Node { node: String, error: ConfigError },
-    /// `at` is the edge.
-    #[error("{at}: unknown node {node}")]
-    UnknownNode { at: String, node: String },
+    /// `at` is the edge; `end` says whether the node is where the edge starts or ends.
+    #[error("{at}: {end} an unknown node {node}")]
+    UnknownNode {
+        at: String,
+        end: EdgeEnd,
+        node: String,
+    },
     #[error("{at}: {node} has no output {port}")]
     NoOutput {
         at: String,
@@ -1292,10 +1313,12 @@ pub fn check(def: &FlowDef) -> Result<BTreeMap<String, Ports>> {
             .get(&e.from.node)
             .ok_or_else(|| DefError::UnknownNode {
                 at: path.clone(),
+                end: EdgeEnd::From,
                 node: e.from.node.clone(),
             })?;
         let to = ports.get(&e.to.node).ok_or_else(|| DefError::UnknownNode {
             at: path.clone(),
+            end: EdgeEnd::Into,
             node: e.to.node.clone(),
         })?;
         let ft = from
