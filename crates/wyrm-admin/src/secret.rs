@@ -617,6 +617,66 @@ pub(crate) fn civil_from_days(z: i64) -> (i64, u32, u32) {
 mod tests {
     use super::*;
 
+    /// #139: a whole chain signed by `EcKey` (the CA's own certificate and the
+    /// leaves it issues) verifies through rustls/webpki, as a TLS server's and
+    /// as a client's; a leaf of another CA, or for another name, does not.
+    #[test]
+    fn leaves_of_the_ca_verify_through_webpki() {
+        use rustls::client::danger::ServerCertVerifier;
+        use rustls::server::danger::ClientCertVerifier;
+        use rustls_pki_types::pem::PemObject;
+        use rustls_pki_types::{CertificateDer, ServerName, UnixTime};
+        use std::sync::Arc;
+        let base = std::env::temp_dir().join(format!("wyrm-webpki-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (dir_a, dir_b) = (base.join("a/pki"), base.join("b/pki"));
+        let (pki, other) = (
+            Pki::open_or_create(&dir_a).unwrap(),
+            Pki::open_or_create(&dir_b).unwrap(),
+        );
+        let mut roots = rustls::RootCertStore::empty();
+        roots
+            .add(CertificateDer::from_pem_file(dir_a.join("ca.pem")).unwrap())
+            .unwrap();
+        let roots = Arc::new(roots);
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let servers = rustls::client::WebPkiServerVerifier::builder_with_provider(
+            roots.clone(),
+            provider.clone(),
+        )
+        .build()
+        .unwrap();
+        let clients = rustls::server::WebPkiClientVerifier::builder_with_provider(roots, provider)
+            .build()
+            .unwrap();
+        let out = base.join("out");
+        let leaf = |pki: &Pki, server: bool, name: &str| {
+            let files = pki
+                .issue("broker:s", &["localhost".into()], server, &out, name)
+                .unwrap();
+            CertificateDer::from_pem_file(files.cert).unwrap()
+        };
+        let now = UnixTime::now();
+        let host = ServerName::try_from("localhost").unwrap();
+        servers
+            .verify_server_cert(&leaf(&pki, true, "server"), &[], &host, &[], now)
+            .unwrap();
+        clients
+            .verify_client_cert(&leaf(&pki, false, "client"), &[], now)
+            .unwrap();
+        let elsewhere = ServerName::try_from("other.example").unwrap();
+        assert!(servers
+            .verify_server_cert(&leaf(&pki, true, "server"), &[], &elsewhere, &[], now)
+            .is_err());
+        assert!(servers
+            .verify_server_cert(&leaf(&other, true, "server-b"), &[], &host, &[], now)
+            .is_err());
+        assert!(clients
+            .verify_client_cert(&leaf(&other, false, "client-b"), &[], now)
+            .is_err());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     /// A directory that others could read is made the owner's only.
     #[cfg(unix)]
     #[test]
