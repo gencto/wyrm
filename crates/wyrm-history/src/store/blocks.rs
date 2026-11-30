@@ -1594,15 +1594,26 @@ pub(crate) mod tests {
             })
         };
         wait_index.recv().unwrap();
-        // the seal finds no file for the day while the write waits
+        // the seal finds no file for the day while the write waits, and
+        // reaches `leave` (which waits for the journal the write holds)
+        // before the write goes on: no sleep, the order is fixed
+        let (at_leave, wait_leave) = mpsc::channel();
         let sealer = {
             let st = st.clone();
-            std::thread::spawn(move || st.seal(FAR, usize::MAX).unwrap())
+            std::thread::spawn(move || {
+                super::BEFORE_LEAVE.with(|h| {
+                    *h.borrow_mut() = Some(Box::new(move |_: &Store| {
+                        at_leave.send(()).unwrap();
+                    }));
+                });
+                st.seal(FAR, usize::MAX).unwrap();
+                super::BEFORE_LEAVE.with(|h| h.borrow().is_none())
+            })
         };
-        std::thread::sleep(std::time::Duration::from_millis(200));
+        wait_leave.recv().unwrap();
         go.send(()).unwrap();
         writer.join().unwrap();
-        sealer.join().unwrap();
+        assert!(sealer.join().unwrap(), "the seal reached `leave`");
         assert_eq!(st.persisted_due(), [d0], "the write's day stays recorded");
         assert_eq!(st.due_days(), [d0]);
         drop(st);
