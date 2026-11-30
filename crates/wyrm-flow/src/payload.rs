@@ -183,10 +183,10 @@ mod tests {
     #[test]
     fn clone_from_writes_a_text_into_the_buffer_it_holds() {
         let mut a = Payload::new(Value::Str(String::with_capacity(64)));
-        let before = match a.get() {
-            Value::Str(s) => s.as_ptr(),
-            _ => unreachable!(),
+        let Value::Str(s) = a.get() else {
+            panic!("{a:?}")
         };
+        let before = s.as_ptr();
         a.clone_from(&Payload::new(Value::Str("a longer text".into())));
         match a.get() {
             Value::Str(s) => {
