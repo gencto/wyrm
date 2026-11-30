@@ -764,10 +764,10 @@ impl LinkCtx {
                 let wait = TURN_WAIT;
                 tokio::time::timeout(wait, self.0.meta_turn.lock())
                     .await
-                    .map_err(|_| {
-                        LinkError::timeout(
-                            "another ~meta put or removal of this link takes too long",
-                        )
+                    .map_err(|e| {
+                        LinkError::timeout(format!(
+                            "another ~meta put or removal of this link takes too long ({e})"
+                        ))
                     })?
             }
         };
@@ -785,7 +785,9 @@ impl LinkCtx {
         }
         tokio::time::timeout(TURN_WAIT, self.0.answers.write())
             .await
-            .map_err(|_| LinkError::timeout("a ~meta answer of this link takes too long"))
+            .map_err(|e| {
+                LinkError::timeout(format!("a ~meta answer of this link takes too long ({e})"))
+            })
     }
 
     /// Held while a `~meta` answer is built and sent ([`Inner::answers`]).
