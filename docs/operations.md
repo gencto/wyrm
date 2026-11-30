@@ -317,7 +317,9 @@ issued its certificate: set `gateway.tls_ca`, or put the chain into
 give no proof, so the broker refuses that configuration at start.
 
 - The code may be typed in lower case, with spaces or `-` between the
-  groups, or with none.
+  groups, or with none. Its last character must be the one `wyrmd
+  setup-code` printed: another one that differs only in the 2 unused bits
+  of base32 is refused as a wrong code, so a code has one text.
 - Wrong codes count against the failed-login limits, as wrong passwords
   do: 5 failures per 60 s for one user name from one address, and 20
   failures per 60 s from one address over all user names (an IPv6 address
@@ -560,7 +562,9 @@ install page:
 and in the builder, under step 4:
 
 - DHCP or a static IPv4 address (address, prefix, gateway, DNS), on the
-  board's LAN ports. There is no Wi-Fi: the device is a plain host on a
+  board's LAN ports. The address and the gateway may not be a network,
+  broadcast, loopback, multicast, link-local (169.254.0.0/16) or reserved
+  (240.0.0.0/4) address. There is no Wi-Fi: the device is a plain host on a
   wire;
 - the time zone (your browser's by default) and NTP servers;
 - SSH public keys for `root` (optional).

@@ -391,7 +391,8 @@ impl Config {
             {
                 return Err(
                     "gateway.setup_file: the gateway's TLS names no CA a setup client \
-                     can pin (tls_cert is one certificate, no tls_ca), so /api/info gives no \
+                     can pin (tls_cert is one certificate and no tls_ca is set, or one of \
+                     them cannot be read), so /api/info gives no \
                      setup_proof and no setup can finish; set gateway.tls_ca to the CA that \
                      issued tls_cert, put the chain into tls_cert, or use tls: \"site_ca\""
                         .into(),
