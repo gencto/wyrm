@@ -456,7 +456,7 @@ is `X::action()`); a change of an action's declared parameters
 `a.params = …`); a decoder written by hand (`impl Args for`, `fn decode(v:
 Value)`). A file named `decode.rs` is no decoder module inside a crate of
 C12: C4 counts its reads. The readers of a stored map in such a crate have
-names of their own (`stored_str`, `stored_u64`, … in `links/alarm`: the store,
+names of their own (`stored_str`, `stored_u64`, `stored_seconds`, `AlarmType::stored(m, "type")`, … in `links/alarm`: the store,
 an import, the link's params), which C4 counts like the argument helpers. (C4
 does not count an arm `Value::Map(m) =>` nor a key
 that is a variable: measured on 2026-11-18, the arm alone would add 580 hits

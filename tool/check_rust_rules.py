@@ -475,13 +475,14 @@ def a4(s: Source) -> list[int]:
     return [s.line_of(o) for o in opened]
 
 
-# `stored_*`: the readers of a stored map in a crate of C12 (`links/alarm`), where the names
-# of the argument readers are C12's: a field read by hand is counted here all the same.
-# Not clap's attribute `#[arg(long, default_value = "x")]`: it declares a command-line
-# argument and reads no `Value`.
+# `stored_*` and `Type::stored(m, "x")`: the readers of a stored map in a crate of C12
+# (`links/alarm`), where the names of the argument readers are C12's: a field read by hand is
+# counted here all the same. Not clap's attribute `#[arg(long, default_value = "x")]`: it
+# declares a command-line argument and reads no `Value`.
 ARG_HELPERS = (
-    r"(?<!#\[)\b(?:arg|arg_str|opt_str|req_str|get_str|get_u64|get_bool|get_f64|enum_arg|text_arg|choice|uint_arg|bool_arg|"
-    r"stored_str|stored_req|stored_bool|stored_u64|stored_f64)\(\s*[^;)]*?\""
+    r"(?:(?<!#\[)\b(?:arg|arg_str|opt_str|req_str|get_str|get_u64|get_bool|get_f64|enum_arg|text_arg|choice|uint_arg|bool_arg|"
+    r"stored_str|stored_req|stored_bool|stored_u64|stored_f64|stored_seconds)\(\s*[^;)]*?\""
+    r"|::stored\(\s*\w+\s*,\s*\")"
 )
 # The codec of `Value` and the decoder behind `#[derive(Args)]`.
 DECODERS = ("crates/wyrm-core/src/value.rs", "crates/wyrm-core/src/args.rs")
@@ -1609,6 +1610,10 @@ PROBES = [
     ("C12", ALARM + "model.rs", 'fn f(m: &Map) -> Option<String> { stored_str(m, "name").ok()? }', 0),
     ("C4", ALARM + "model.rs", 'fn f(m: &Map) -> Option<String> { stored_str(m, "name").ok()? }', 1),
     ("C4", ALARM + "model.rs", 'fn f(m: &Map) -> Option<u64> { stored_u64(m, "n").ok()? }', 1),
+    ("C4", ALARM + "model.rs", 'fn f(m: &Map) -> R<u64> { Ok(stored_seconds(m, "to_alarm_s", 60)?.unwrap_or(0)) }', 1),
+    ("C4", ALARM + "model.rs", 'fn f(m: &Map) -> R<T> { Ok(AlarmType::stored(m, "type")?.unwrap_or(T::Alert)) }', 1),
+    # a reader by a name that comes from a reader (counted there), not by a literal
+    ("C4", ALARM + "model.rs", 'fn f(m: &Map, p: &Map) -> R<A> { Algorithm::stored(&stored_req(m, "algorithm")?, p) }', 1),
     # C4 has no `.as_map()` / `?.as_str()` form: `Value` has neither method (only `as_f64`),
     # so such code does not compile; a key that is a variable is not counted (it would count
     # every map of the workspace)
