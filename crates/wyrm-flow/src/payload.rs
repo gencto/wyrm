@@ -33,6 +33,7 @@ impl Payload {
         }
     }
 
+    /// The value, read in place (shared or not): what [`Deref`] gives too.
     pub fn get(&self) -> &Value {
         match &self.0 {
             Repr::Here(v) => v,
@@ -74,10 +75,13 @@ impl Clone for Payload {
         })
     }
 
-    /// A text or bytes in place reuses its buffer, as [`Value::clone_from`] does.
+    /// A text or bytes in place over a text or bytes in place is written into the buffer
+    /// `self` holds (no allocation while it is large enough); any other value is a
+    /// [`Clone::clone`]. (`Value`'s own `clone_from` is the derived one and reuses nothing.)
     fn clone_from(&mut self, source: &Self) {
         match (&mut self.0, &source.0) {
-            (Repr::Here(a), Repr::Here(b)) => a.clone_from(b),
+            (Repr::Here(Value::Str(a)), Repr::Here(Value::Str(b))) => a.clone_from(b),
+            (Repr::Here(Value::Bytes(a)), Repr::Here(Value::Bytes(b))) => a.clone_from(b),
             _ => *self = source.clone(),
         }
     }
@@ -172,6 +176,32 @@ mod tests {
         let before = c.get() as *const Value;
         c.make_mut();
         assert_eq!(before, c.get() as *const Value);
+    }
+
+    /// Issue #160: the doc said a text in place reused its buffer, but it called `Value`'s
+    /// derived `clone_from`, which allocates a new one.
+    #[test]
+    fn clone_from_writes_a_text_into_the_buffer_it_holds() {
+        let mut a = Payload::new(Value::Str(String::with_capacity(64)));
+        let Value::Str(s) = a.get() else {
+            panic!("{a:?}")
+        };
+        let before = s.as_ptr();
+        a.clone_from(&Payload::new(Value::Str("a longer text".into())));
+        match a.get() {
+            Value::Str(s) => {
+                assert_eq!(s, "a longer text");
+                assert_eq!(s.as_ptr(), before, "the buffer was replaced");
+            }
+            v => panic!("{v:?}"),
+        }
+        // other values are a clone: a table stays shared
+        let t = Payload::new(table());
+        a.clone_from(&t);
+        assert!(a.shares(&t));
+        let mut b = Payload::new(Value::Bytes(Vec::with_capacity(8)));
+        b.clone_from(&Payload::new(Value::Bytes(vec![1, 2])));
+        assert_eq!(b, Value::Bytes(vec![1, 2]));
     }
 
     #[test]

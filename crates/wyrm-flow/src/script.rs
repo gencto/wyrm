@@ -142,16 +142,44 @@ impl Vars {
     /// every call had a scope of its own.
     fn settle(&mut self) {
         let base = self.base();
-        let plain = self.scope.len() == base
-            && self
-                .state_var()
-                .is_some_and(|st| st.is_map() && !st.is_shared() && st.tag() == 0);
-        if plain {
+        let plain = |st: &Dynamic| st.is_map() && !st.is_shared() && st.tag() == 0;
+        if self.scope.len() == base && self.state_var().is_some_and(plain) {
             return;
         }
-        let state = self.scope.get_value::<rhai::Map>(STATE).unwrap_or_default();
+        // the last variable named `state` (the base one, or one the script declared) is moved
+        // out, not copied: a script with a top-level `let` costs no copy of its state
+        let st = self.state_var_mut().map(std::mem::take).unwrap_or_default();
         self.scope.rewind(base);
-        self.set_state(state);
+        let st = if plain(&st) {
+            st
+        } else {
+            // a map a closure holds (read as a copy) or one with a tag; anything else is none
+            Dynamic::from_map(st.flatten().try_cast::<rhai::Map>().unwrap_or_default())
+        };
+        if let Some(slot) = self.state_var_mut() {
+            *slot = st;
+        }
+    }
+
+    /// After a call: what the inputs held goes, so a large text or table is not kept until
+    /// the next call (issue #160). An input that is a plain map keeps its keys with `()` for
+    /// every value, and the next call writes into it with no allocation ([`set_map`]); any
+    /// other input is `()`. `state` is no input and stays.
+    fn release(&mut self) {
+        for name in self.names.iter().flatten() {
+            let Some(v) = self.scope.get_mut(name) else {
+                continue;
+            };
+            if !v.is_shared() && v.tag() == 0 {
+                if let Ok(mut m) = v.as_map_mut() {
+                    for cell in m.values_mut() {
+                        *cell = Dynamic::UNIT;
+                    }
+                    continue;
+                }
+            }
+            *v = Dynamic::UNIT;
+        }
     }
 }
 
@@ -174,12 +202,14 @@ pub fn compile(engine: &Engine, expr: &str, names: &[&str]) -> Result<AST, Compi
 
 /// Evaluate within [`TIMEOUT`] of the thread's CPU time, over `vars` (made by [`Vars::new`]
 /// with the names `ast` was compiled with). `state` is read and written in place; a variable
-/// the script declares is gone after the call, also when the call fails.
+/// the script declares is gone after the call, also when the call fails, and so is what the
+/// inputs held ([`Vars::var`] gives each its value again before the next call).
 pub fn eval(engine: &Engine, ast: &AST, vars: &mut Vars) -> Result<Dynamic, EvalError> {
     STARTED.with(|s| s.set(Some(Budget::start(TIMEOUT))));
     let r = engine.eval_ast_with_scope::<Dynamic>(&mut vars.scope, ast);
     STARTED.with(|s| s.set(None));
     vars.settle();
+    vars.release();
     r.map_err(EvalError)
 }
 
@@ -295,6 +325,43 @@ mod tests {
 
     fn int(vars: &mut Vars, i: usize, x: i64) {
         *vars.var(i).unwrap() = Dynamic::from_int(x);
+    }
+
+    /// Issue #160 (decided): a script block keeps nothing of its last input after the call,
+    /// so a large text or table is not held until the next one. An input that is a map keeps
+    /// its keys (the next call writes into it, no allocation) with every value gone; any
+    /// other input is `()`. `state` stays.
+    #[test]
+    fn the_inputs_are_let_go_after_a_call() {
+        let e = engine();
+        let mut vars = Vars::new(&["x", "v"]);
+        let ast = compile(&e, "state.n = 1; x.v.len() + v.len()", &["x", "v"]).unwrap();
+        let big = "t".repeat(4000);
+        set_map(
+            vars.var(0).unwrap(),
+            ["q", "v"].into_iter(),
+            [Dynamic::from_int(0), Dynamic::from(big.clone())].into_iter(),
+        );
+        *vars.var(1).unwrap() = Dynamic::from(big.clone());
+        assert_eq!(
+            from_dynamic(&eval(&e, &ast, &mut vars).unwrap()),
+            Value::UInt(8000)
+        );
+        let x = vars.var(0).unwrap().as_map_ref().unwrap();
+        assert_eq!(x.keys().map(|k| k.as_str()).collect::<Vec<_>>(), ["q", "v"]);
+        assert!(
+            x.values().all(Dynamic::is_unit),
+            "{} values kept",
+            x.values().filter(|v| !v.is_unit()).count()
+        );
+        drop(x);
+        assert!(vars.var(1).unwrap().is_unit());
+        assert!(vars.state().is_some(), "state stays");
+        // also after a call that failed
+        *vars.var(1).unwrap() = Dynamic::from(big);
+        let bad = compile(&e, "v.nope()", &["x", "v"]).unwrap();
+        assert!(eval(&e, &bad, &mut vars).is_err());
+        assert!(vars.var(1).unwrap().is_unit());
     }
 
     /// The variables are kept between calls, and nothing of one call reaches the next but

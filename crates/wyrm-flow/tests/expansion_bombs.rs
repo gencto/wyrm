@@ -5,8 +5,10 @@
 //! The work is judged by what it allocates, not by the wall clock: a 50 ms bound failed on a
 //! loaded machine though the compiler did the same work. Every node, instance and edge the
 //! expansion makes is an allocation or more, so a count of allocations bounds the expansion,
-//! and it does not move with the machine's load. The test is alone in its binary: the
-//! counters are the whole process's.
+//! and it does not move with the machine's load. A loop of the compiler that allocated
+//! nothing would escape that count: the expander counts its own steps, and
+//! `def::tests::a_refused_expansion_takes_bounded_steps` bounds a refusal by them (issue
+//! #160). The test is alone in its binary: the counters are the whole process's.
 
 #![allow(
     clippy::unwrap_used,
@@ -18,7 +20,7 @@
 )]
 
 use std::io::Write as _;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 use wyrm_bench::{Allocs, Perf};
 use wyrm_core::Value;
 use wyrm_flow::def;
@@ -102,13 +104,11 @@ fn largest() -> Value {
     )
 }
 
-/// What a refusal may allocate, in compiles of [`largest`] (measured: 0.01 to 0.31). The bombs below would make 64⁴
-/// nodes or 16⁴ edges per wire (17 000 and 16 times the limits); a compiler that expanded
-/// them before it counted would allocate thousands of times the unit.
+/// What a refusal may allocate, in compiles of [`largest`] (measured: 0.01 to 0.31 for the
+/// bombs; 0.68 for 4001 plain edges, which are parsed before they are counted). The bombs
+/// below would make 64⁴ nodes or 16⁴ edges per wire (17 000 and 16 times the limits); a
+/// compiler that expanded them before it counted would allocate thousands of times the unit.
 const UNITS: f64 = 1.0;
-
-/// The unbounded case only: no machine under load takes this long for bounded work.
-const WALL: Duration = Duration::from_secs(20);
 
 #[test]
 fn expansion_bombs_are_refused_after_bounded_work() {
@@ -157,7 +157,6 @@ fn expansion_bombs_are_refused_after_bounded_work() {
             "{what}: {} allocations to refuse it; a definition at the limits compiles with {unit}",
             a.calls
         );
-        assert!(took < WALL, "{what}: {took:?}");
     };
     // a fan-out bomb, 4 deep: each block holds 64 instances of the one below (64⁴ nodes)
     let mut blocks = vec![(
@@ -250,7 +249,7 @@ fn expansion_bombs_are_refused_after_bounded_work() {
         &bomb,
         "more than 4000 edges",
     );
-    // more than 64 instances inside one block, and too many plain edges
+    // more than 64 instances inside one block
     let inner: Vec<(String, Value)> = (0..65)
         .map(|k| (format!("i{k}"), node("block:b1", &[])))
         .collect();
@@ -267,4 +266,12 @@ fn expansion_bombs_are_refused_after_bounded_work() {
         &wide,
         "65 instances of custom blocks > 64",
     );
+    // too many plain edges: refused before anything is expanded
+    let edges = vec![("a.out", "b.in"); def::MAX_EDGES + 1];
+    let plain = flow(
+        "f",
+        &[("a", node("not", &[])), ("b", node("not", &[]))],
+        &edges,
+    );
+    quick("too many plain edges", &plain, "edges: 4001 edges > 4000");
 }

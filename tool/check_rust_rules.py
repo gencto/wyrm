@@ -6,7 +6,7 @@ zero. A count that went down must be written down at once (`--lower`): the
 check fails on a count above and on a count below its baseline, so a fixed
 hit cannot be spent again by the next change. Two kinds of rules:
 
-* patterns C1..C13 and the counted exceptions A1..A6, read from the source
+* patterns C1..C14 and the counted exceptions A1..A6, read from the source
   (non-test code: `tests/`, `benches/`, `examples/` and `#[cfg(test)]` items
   are left out);
 * clippy lints that are too costly to deny at once, counted from one
@@ -475,37 +475,79 @@ def a4(s: Source) -> list[int]:
     return [s.line_of(o) for o in opened]
 
 
-# `stored_*`: the readers of a stored map in a crate of C12 (`links/alarm`), where the names
-# of the argument readers are C12's: a field read by hand is counted here all the same.
-# Not clap's attribute `#[arg(long, default_value = "x")]`: it declares a command-line
-# argument and reads no `Value`.
+# `stored_*` and `Type::stored(m, "x")`: the readers of a stored map in a crate of C12
+# (`links/alarm`), where the names of the argument readers are C12's: a field read by hand is
+# counted here all the same. Not clap's attribute `#[arg(long, default_value = "x")]`: it
+# declares a command-line argument and reads no `Value`.
 ARG_HELPERS = (
-    r"(?<!#\[)\b(?:arg|arg_str|opt_str|req_str|get_str|get_u64|get_bool|get_f64|enum_arg|text_arg|choice|uint_arg|bool_arg|"
-    r"stored_str|stored_req|stored_bool|stored_u64|stored_f64)\(\s*[^;)]*?\""
+    r"(?:(?<!#\[)\b(?:arg|arg_str|opt_str|req_str|get_str|get_u64|get_bool|get_f64|enum_arg|text_arg|choice|uint_arg|bool_arg|"
+    r"stored_str|stored_req|stored_bool|stored_u64|stored_f64|stored_seconds)\(\s*[^;)]*?\""
+    r"|::stored\(\s*\w+\s*,\s*\")"
 )
 # The codec of `Value` and the decoder behind `#[derive(Args)]`.
 DECODERS = ("crates/wyrm-core/src/value.rs", "crates/wyrm-core/src/args.rs")
+C4_SOME = r"\bSome\(\s*&?\s*Value::(?:Str|UInt|Int|Bool|Float|Map|Array|Bytes|Null)\b"
 C4_PATTERNS = [
-    r"\bSome\(\s*&?\s*Value::(?:Str|UInt|Int|Bool|Float|Map|Array|Bytes|Null)\b",
+    C4_SOME,
     r"\bif\s+let\s+(?:Some\(\s*)?&?Value::(?:Str|UInt|Int|Bool|Float|Map|Array|Bytes)\(",
     r"\blet\s+(?:Some\(\s*)?&?Value::(?:Str|UInt|Int|Bool|Float|Map|Array|Bytes)\([^)]*\)\s*\)?\s*=",
     r'\.(?:get|get_mut|remove|contains_key)\(\s*&?\s*(?:"[^"\n]*"(?:\.to_\w+\(\))?|[A-Z][A-Z0-9_]+)\s*\)',
-    r'\[\s*"[^"\n]*"\s*\]',
+    # an index `m["x"]`: an expression (a name, a call, an index) right before the `[`; not
+    # a slice pattern (`["links", id, ..]`, `([""], _)`) or a literal (`&["in"]`, `vec!["x"]`,
+    # `: ["quic"]`, `= ["history"]`)
+    r'(?<=[\w)\]])\[\s*"[^"\n]*"\s*\]',
     r"\bValue::as_\w+\b",
     ARG_HELPERS,
 ]
+# What comes before a `Some(Value::…` that builds a value, never a pattern: an answer
+# (`Ok(Some(Value::Map(…)))`, `return`, an arm's body after `=>`), a value given to a name
+# (`x = …`, `let x = …`, a field `default: …`).
+C4_BUILT_AFTER = re.compile(r"(?:\bOk\(|\bErr\(|\breturn|=>|(?<![=!<>])=|\b\w+:)\s*$")
+# What follows a `Some(Value::…(..))` in a pattern: an arm (`=>`), a guard (`if`), another
+# alternative (`|`), the value it is matched against (`let PAT =`, not `==`).
+C4_PATTERN_BEFORE = re.compile(r"\s*(?:=>|if\b|\||=(?!=))")
+
+
+def c4_builds(s: Source, at: int) -> bool:
+    """The `Some(Value::…` at `at` builds a value (an answer, a default), so it reads no field:
+    after `Ok(`, `Err(`, `return`, `=>`, `=` or `name:`, or as a whole statement or tail
+    expression (after `{`, `;` or `}`); and in neither case the pattern of an arm or a `let`
+    (`Ok(Some(Value::Str(s))) =>` reads)."""
+    head = s.masked[max(0, at - 80) : at]
+    if not (C4_BUILT_AFTER.search(head) or re.search(r"[{;}]\s*$", head)):
+        return False
+    j, depth = at + len("Some"), 0
+    while j < len(s.masked):
+        if s.masked[j] == "(":
+            depth += 1
+        elif s.masked[j] == ")":
+            depth -= 1
+            if depth == 0:
+                break
+        j += 1
+    # past the parentheses that close around it (`Ok(…)`)
+    j += 1
+    while j < len(s.masked) and s.masked[j] in ") \t\n":
+        j += 1
+    return not C4_PATTERN_BEFORE.match(s.masked, j)
 
 
 def c4(s: Source) -> list[int]:
-    """A field of a `Value` map read by hand outside a decoder: `Some(Value::…`, `if let
-    Value::…(`, `let Value::…(..) =`, `.get/get_mut/remove/contains_key("x" | CONST)`,
-    `m["x"]`, `Value::as_*`, and the argument helpers (`arg_str(&args, "x")`, …)."""
+    """A field of a `Value` map read by hand outside a decoder: `Some(Value::…` (not one that
+    builds a value), `if let Value::…(`, `let Value::…(..) =`,
+    `.get/get_mut/remove/contains_key("x" | CONST)`, `m["x"]`, `Value::as_*`, and the argument
+    helpers (`arg_str(&args, "x")`, …)."""
     # a `decode.rs` is a decoder module; not in a crate of C12 (`C12_CRATES`), where an
     # action's struct is the decoder and C12 counts every other read of its arguments
     decoder = s.path.endswith("/decode.rs") or "/decode/" in s.path
     if (decoder and not s.path.startswith(C12_CRATES)) or s.path in DECODERS:
         return []
-    hits = [m.start() for p in C4_PATTERNS for m in re.finditer(p, s.code)]
+    hits = [
+        m.start()
+        for p in C4_PATTERNS
+        for m in re.finditer(p, s.code)
+        if p != C4_SOME or not c4_builds(s, m.start())
+    ]
     return s.hits("C4", hits)
 
 
@@ -665,7 +707,8 @@ PERSIST_CALLS = [
     r"getrandom::\w+",  # an RNG fill
     r"\.fill\(",  # SecureRandom::fill
     r"\.apply\(",  # a store's op
-    r"\.(?:write|push)_record\(",  # the audit journal: a record on disk, or queued
+    r"\.write_record\(",  # the audit journal: a record on disk
+    r"\.push_record\(",  # the audit journal: a record queued for its writer
     r"\.write_blocking\(",
     r"\.save\(",
     r"\.persist\(",
@@ -796,6 +839,7 @@ PROBE_CALLS = [
     "rng.fill(&mut b)",
     "store.apply(op)",
     "journal.write_record(rec)",
+    "ctl.audit.push_record(rec).await",
     "journal.write_blocking(rec)",
     "db.save(&x)",
     "f.persist(p)",
@@ -938,6 +982,18 @@ def c13(s: Source) -> list[int]:
     hits += [m.start() for m in HAND_SHA.finditer(s.masked)]
     hits += [m.start() for m in HAND_UNHEX.finditer(s.masked)]
     return s.hits("C13", hits)
+
+
+# An error turned into `None` and then into another error: the cause is gone, as with
+# clippy's `map_err_ignore` (`map_err(|_| …)`), which does not see this form.
+DROPPED_CAUSE = re.compile(r"\.ok\(\)\s*(?:\.map\(\s*Some\s*\)\s*)?\.ok_or(?:_else)?\(")
+
+
+def c14(s: Source) -> list[int]:
+    """A cause dropped by `.ok().ok_or(…)` / `.ok().ok_or_else(…)` (also with `.map(Some)`
+    between them): keep it with `.map_err(|e| …)`. Not a `.ok()` whose `None` has a cause
+    of its own after it (`.ok().and_then(…).ok_or(…)`: a lookup that can miss too)."""
+    return s.hits("C14", [m.start() for m in DROPPED_CAUSE.finditer(s.masked)])
 
 
 # Calls into a library that draws randomness from the OS by itself, not through
@@ -1364,6 +1420,7 @@ PATTERNS = {
     "C11-url-split": c11,
     "C12-admin-arg-read": c12,
     "C13-helper-body": c13,
+    "C14-dropped-cause": c14,
     "A1-allow": a1,
     "A2-short-reason": a2,
     "A3-scratch-discard": a3,
@@ -1390,6 +1447,23 @@ PROBES = [
     ("C4", "x.rs", '#[arg(long, conflicts_with = "base", value_name = "HEX")]\nname: Option<String>,', 0),
     ("C4", "x.rs", '#[arg(\n    long,\n    default_value = "flows"\n)]\nflows: String,', 0),
     ("C4", "x.rs", '#[arg(long)]\nname: String,\nfn f(args: &Value) { let n = arg_str(args, "name"); }', 1),
+    # C4: an index by a literal reads a field; a slice pattern or a slice literal does not
+    ("C4", "x.rs", 'fn f(m: &Map) -> &Value { &m["name"] }', 1),
+    ("C4", "x.rs", 'fn f(m: &Map) -> &Value { &g(m)["name"] }', 1),
+    ("C4", "x.rs", 'fn f(p: &[&str]) -> u8 { match p { ["links", id, ..] => 1, [""] => 2, _ => 0 } }', 0),
+    ("C4", "x.rs", 'fn f(p: &[&str]) -> u8 { match (p, 1) { (["links"], _) => 1, _ => 0 } }', 0),
+    ("C4", "x.rs", 'const N: [&str; 1] = ["h"];\nfn f() { g(&["in"]); let v = vec!["x"]; json!({ "a": ["quic"] }); }', 0),
+    # C4: `Some(Value::…` in a pattern or a comparison reads a field; one that builds an
+    # answer, an arm's value, a default or a tail expression does not
+    ("C4", "x.rs", 'fn f(v: Option<&Value>) -> &str { match v { Some(Value::Str(s)) => s, _ => "" } }', 1),
+    ("C4", "x.rs", "fn f(v: Option<&Value>) -> u8 { match v { None | Some(Value::Null) => 0, _ => 1 } }", 1),
+    ("C4", "x.rs", 'fn f(r: R) -> &str { match r { Ok(Some(Value::Str(s))) => s, _ => "" } }', 1),
+    ("C4", "x.rs", "fn f(v: Option<&Value>) -> bool { v == Some(&Value::Bool(true)) }", 1),
+    ("C4", "x.rs", "fn f(v: Option<&Value>) -> bool { matches!(v, Some(Value::Map(_))) }", 1),
+    ("C4", "x.rs", "fn f(m: Map) -> R { Ok(Some(Value::Map(m))) }", 0),
+    ("C4", "x.rs", "fn f(x: u8) -> Option<Value> { match x { 0 => Some(Value::UInt(1)), _ => None } }", 0),
+    ("C4", "x.rs", "fn f(v: Vec<Value>) -> Option<Value> { let n = v.len(); Some(Value::Array(v)) }", 0),
+    ("C4", "x.rs", "fn f(p: &mut P) { p.default = Some(Value::Bool(false)); let q = P { default: Some(Value::UInt(0)) }; }", 0),
     # C12: wyrm-admin reads and declares an action's arguments only through its struct
     ("C12", ADMIN + "x.rs", 'fn f(args: &Value) { let n = arg_str(args, "name"); }', 2),
     ("C12", ADMIN + "x.rs", 'fn f(args: &Value) { let n = int_arg::<u32>(args, "n")?; }', 2),
@@ -1538,6 +1612,10 @@ PROBES = [
     ("C12", ALARM + "model.rs", 'fn f(m: &Map) -> Option<String> { stored_str(m, "name").ok()? }', 0),
     ("C4", ALARM + "model.rs", 'fn f(m: &Map) -> Option<String> { stored_str(m, "name").ok()? }', 1),
     ("C4", ALARM + "model.rs", 'fn f(m: &Map) -> Option<u64> { stored_u64(m, "n").ok()? }', 1),
+    ("C4", ALARM + "model.rs", 'fn f(m: &Map) -> R<u64> { Ok(stored_seconds(m, "to_alarm_s", 60)?.unwrap_or(0)) }', 1),
+    ("C4", ALARM + "model.rs", 'fn f(m: &Map) -> R<T> { Ok(AlarmType::stored(m, "type")?.unwrap_or(T::Alert)) }', 1),
+    # a reader by a name that comes from a reader (counted there), not by a literal
+    ("C4", ALARM + "model.rs", 'fn f(m: &Map, p: &Map) -> R<A> { Algorithm::stored(&stored_req(m, "algorithm")?, p) }', 1),
     # C4 has no `.as_map()` / `?.as_str()` form: `Value` has neither method (only `as_f64`),
     # so such code does not compile; a key that is a variable is not counted (it would count
     # every map of the workspace)
@@ -1778,6 +1856,12 @@ PROBES = [
     ("C13", "x.rs", "fn d(b: &[u8]) -> String { hex::encode(<sha2::Sha256 as sha2::Digest>::digest(b)) }", 1),
     ("C13", "x.rs", "fn d(b: &[u8]) -> [u8; 32] { wyrm_core::hex::sha256(b) }\ntype M = hmac::Hmac<Sha256>;", 0),
     ("C13", "x.rs", "fn k<D: Digest>(p: &[u8]) -> Vec<u8> { localize::<Sha256>(p); D::digest(p).to_vec() }", 0),
+    # C14: an error made `None` and then another error drops its cause
+    ("C14", "x.rs", "fn f(v: &Value) -> R<u64> { v.to_int().ok().ok_or_else(|| bad(\"id\")) }", 1),
+    ("C14", "x.rs", "fn f(n: u64) -> R<u8> { Ok(u8::try_from(n).ok().ok_or(E::Full)?) }", 1),
+    ("C14", "x.rs", "fn f(v: &Value) -> R<Option<u64>> { v.to_int()\n    .ok()\n    .map(Some)\n    .ok_or_else(bad) }", 1),
+    ("C14", "x.rs", "fn f(v: &Value) -> R<u64> { v.to_int().map_err(|e| bad(e)) }", 0),
+    ("C14", "x.rs", "fn f(i: u64) -> R<&str> { usize::try_from(i).ok().and_then(|i| N.get(i).copied()).ok_or_else(bad) }", 0),
     ("C13", "crates/wyrm-core/src/mac.rs", "fn k(b: &[u8]) { Sha256::digest(b); }", 0),
     ("C13", "x.rs", "fn u(a: u8, b: u8) -> Option<u32> { Some(char::from(a).to_digit(16)? * 16 + (b as char).to_digit(16)?) }", 2),
     ("C13", "x.rs", "fn u(s: &str) -> Option<u8> { u8::from_str_radix(&s[0..2], 16).ok() }", 1),

@@ -4,7 +4,7 @@
 //! larger result is `null` with quality `bad`.
 
 use super::table::{Table, MAX_COLUMNS, MAX_NAME, MAX_ROWS};
-use super::{bounded_text, num, param, text, truth, Outs, Shape, View, MAX_TEXT, N};
+use super::{bounded_text, num, param, s, text, truth, Outs, Shape, View, MAX_TEXT, N};
 use crate::nodes::PortType::{self, *};
 use crate::script;
 use std::cmp::Ordering;
@@ -88,10 +88,6 @@ pub const METHODS: &[&str] = &[
 ];
 
 pub const JOINS: &[&str] = &["left", "inner", "right", "full", "exclude", "union"];
-
-fn s(v: &str) -> Value {
-    Value::Str(v.to_owned())
-}
 
 fn shape_of(
     inputs: &'static [&'static str],
@@ -530,7 +526,7 @@ pub(super) fn calc(op: Op, v: &View, sc: Option<&mut Scripts>) -> Outs {
         Op::Filter | Op::RemoveRows => filter_rows(op, v, sc),
         Op::EditRows => edit_rows(v, sc),
         Op::GroupBy => group_by(v),
-        Op::Join => join_right(v),
+        Op::Join => join_tables(v),
         Op::Page => nul(), // `blocks.rs` pages: it keeps the page
         Op::Rollup => {
             let Some(t) = input_table(v) else {
@@ -858,7 +854,7 @@ fn group_by(v: &View) -> Outs {
 }
 
 /// `table_join`: `in` joined with `right`.
-fn join_right(v: &View) -> Outs {
+fn join_tables(v: &View) -> Outs {
     let (l, r) = (
         input_table(v),
         v.ins.get("right").and_then(|r| Table::from_value(r)),
@@ -1345,8 +1341,7 @@ pub(super) fn aggregate(method: &str, cells: &[&Value]) -> Value {
                 "std_deviation" => super::math::Stat::StdDeviation,
                 _ => super::math::Stat::Mode,
             };
-            let items: Vec<Value> = cells.iter().map(|v| (*v).clone()).collect();
-            super::math::stat(st, &items)
+            super::math::stat(st, cells)
         }
         _ => Value::Null,
     }

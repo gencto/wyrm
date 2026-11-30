@@ -18,6 +18,7 @@
 
 use crate::commands::{MAX_INTERVAL_MS, MIN_INTERVAL_MS};
 use crate::def::Map;
+use crate::nodes::PortType::{Any, Bool, Number};
 use crate::nodes::{
     names, put, ConfigError, Io, Msg, Node, Out, Payload, PortName, PortType, Ports,
 };
@@ -524,11 +525,15 @@ impl Shape {
     }
 }
 
+/// A text as a value: a parameter's default in a block's shape.
+pub(super) fn s(v: &str) -> Value {
+    Value::Str(v.to_owned())
+}
+
 /// The blocks with inputs of their own beside `in` and the variable inputs, or both.
 impl Shape {
     /// `stopwatch`: counts on its clock; `reset` starts it again.
     fn stopwatch() -> Self {
-        use PortType::*;
         Shape {
             inputs: &["reset"],
             params: vec![
@@ -540,14 +545,12 @@ impl Shape {
                 param("reset_value", Value::Int(0), true),
             ],
             items: false,
-            outputs: &[("out", Number), ("on_loop", Map)],
+            outputs: &[("out", Number), ("on_loop", PortType::Map)],
         }
     }
 
     /// `case`: `in` against the case values of its variable inputs.
     fn case() -> Self {
-        use PortType::*;
-        let s = |v: &str| Value::Str(v.to_owned());
         Shape {
             inputs: &["in"],
             params: vec![param("op", s("="), true), param("else", Value::Null, true)],
@@ -558,7 +561,6 @@ impl Shape {
 
     /// `counter`: counts the samples on `in`; `reset` sets it back.
     fn counter() -> Self {
-        use PortType::*;
         Shape {
             inputs: &["in", "reset"],
             params: vec![
@@ -572,7 +574,6 @@ impl Shape {
 
     /// `toggle`: flips on each sample on `in`; `reset` sets it back.
     fn toggle() -> Self {
-        use PortType::*;
         Shape {
             inputs: &["in", "reset"],
             params: vec![param("initial", Value::Bool(false), true)],
@@ -583,7 +584,6 @@ impl Shape {
 
     /// `sample_and_hold`: sends `in` on each sample on `trigger`.
     fn sample_and_hold() -> Self {
-        use PortType::*;
         Shape {
             inputs: &["in", "trigger"],
             params: vec![],
@@ -594,8 +594,6 @@ impl Shape {
 
     /// `router`: sends `in` to the output of the case value `condition` matches.
     fn router() -> Self {
-        use PortType::*;
-        let s = |v: &str| Value::Str(v.to_owned());
         Shape {
             inputs: &["in", "condition"],
             params: vec![
@@ -609,19 +607,16 @@ impl Shape {
 
     /// `event_gate`: fires once every variable input changed; `reset` opens it again.
     fn event_gate() -> Self {
-        use PortType::*;
-        let s = |v: &str| Value::Str(v.to_owned());
         Shape {
             inputs: &["reset"],
             params: vec![param("log_order", s("none"), true)],
             items: true,
-            outputs: &[("on_finish", Map), ("order", Any)],
+            outputs: &[("on_finish", PortType::Map), ("order", Any)],
         }
     }
 
     /// `table_recorder`: records its variable inputs as rows; `reset` replaces them.
     fn recorder() -> Self {
-        use PortType::*;
         Shape {
             inputs: &["reset"],
             params: vec![
@@ -637,8 +632,6 @@ impl Shape {
 }
 
 fn shape(k: Kind) -> Shape {
-    use PortType::*;
-    let s = |v: &str| Value::Str(v.to_owned());
     match k {
         Kind::Number => Shape::variable(Value::Int(0), &[("out", Number)]),
         Kind::Bool => Shape::variable(Value::Bool(false), &[("out", Bool)]),
@@ -670,7 +663,11 @@ fn shape(k: Kind) -> Shape {
         ),
         Kind::Hub => Shape::on_items(
             vec![param("ignore_null", Value::Bool(true), true)],
-            &[("out", Any), ("index", Number), ("on_change", Map)],
+            &[
+                ("out", Any),
+                ("index", Number),
+                ("on_change", PortType::Map),
+            ],
         ),
         Kind::Stopwatch => Shape::stopwatch(),
         Kind::Trace => Shape::on_items(
@@ -708,7 +705,7 @@ fn shape(k: Kind) -> Shape {
         Kind::Split | Kind::Join => {
             Shape::one_in(vec![param("separator", s(","), true)], &[("out", Any)])
         }
-        Kind::MakeObject => Shape::on_items(vec![], &[("out", Map)]),
+        Kind::MakeObject => Shape::on_items(vec![], &[("out", PortType::Map)]),
         Kind::MakeArray => Shape::on_items(vec![], &[("out", Any)]),
         Kind::Get => Shape::one_in(vec![param("path", s(""), true)], &[("out", Any)]),
         Kind::Stats => Shape::one_in(
@@ -721,8 +718,10 @@ fn shape(k: Kind) -> Shape {
                 ("count", Number),
             ],
         ),
-        Kind::Changed => Shape::one_in(vec![], &[("on_change", Map)]),
-        Kind::RisingEdge | Kind::FallingEdge => Shape::one_in(vec![], &[("on_edge", Map)]),
+        Kind::Changed => Shape::one_in(vec![], &[("on_change", PortType::Map)]),
+        Kind::RisingEdge | Kind::FallingEdge => {
+            Shape::one_in(vec![], &[("on_edge", PortType::Map)])
+        }
         Kind::Counter => Shape::counter(),
         Kind::Toggle => Shape::toggle(),
         Kind::SampleAndHold => Shape::sample_and_hold(),
@@ -747,7 +746,7 @@ fn shape(k: Kind) -> Shape {
                 ("out", Any),
                 ("code", Number),
                 ("source", Any),
-                ("on_error", Map),
+                ("on_error", PortType::Map),
             ],
         ),
     }
@@ -1323,10 +1322,18 @@ impl Block {
         self.params.get(name).unwrap_or(&Value::Null)
     }
 
+    /// The values of the variable inputs, copied: for a block that sends them on as one value
+    /// (`make_array`, `make_object`). An input with no value yet is `null`.
     fn item_values(&self) -> Vec<Value> {
+        self.item_refs().into_iter().cloned().collect()
+    }
+
+    /// The values of the variable inputs, read in place (a table is not copied). An input
+    /// with no value yet is `null`.
+    fn item_refs(&self) -> Vec<&Value> {
         self.items
             .iter()
-            .map(|n| self.values.get(n).map_or(Value::Null, |v| v.get().clone()))
+            .map(|n| self.values.get(n).map_or(&Value::Null, Payload::get))
             .collect()
     }
 
@@ -1399,13 +1406,13 @@ impl Block {
             .filter_map(|n| self.values.get(n).and_then(|v| num(v)))
     }
 
-    fn calculate(&mut self, changed: &str, out: &mut Out) {
+    fn calculate(&mut self, port: &str, out: &mut Out) {
         let (q, t) = self.quality();
         match self.kind {
             Kind::Number | Kind::Text | Kind::Bool => self.variable(q, t, out),
             Kind::TableVar => self.table_var(q, t, out),
-            Kind::Recorder => self.record(changed, q, t, out),
-            Kind::Table(tables::Op::Page) => self.page(changed, q, t, out),
+            Kind::Recorder => self.record(port, q, t, out),
+            Kind::Table(tables::Op::Page) => self.page(port, q, t, out),
             Kind::Table(op) => self.table_op(op, q, t, out),
             Kind::Add => {
                 let v = self
@@ -1424,8 +1431,8 @@ impl Block {
             }
             Kind::If => self.if_then(q, t, out),
             Kind::Case => self.case(q, t, out),
-            Kind::Hub => self.hub(changed, q, t, out),
-            Kind::Stopwatch => self.stopwatch(changed, q, t, out),
+            Kind::Hub => self.hub(port, q, t, out),
+            Kind::Stopwatch => self.stopwatch(port, q, t, out),
             Kind::Trace => self.trace(),
             Kind::Concat => self.concat(q, t, out),
             Kind::Substring => self.substring(q, t, out),
@@ -1439,11 +1446,11 @@ impl Block {
             }
             Kind::Get => self.get_path(q, t, out),
             Kind::Stats => self.stats(q, t, out),
-            Kind::Changed | Kind::RisingEdge | Kind::FallingEdge => self.edge(changed, t, out),
-            Kind::Counter | Kind::Toggle => self.counter_toggle(changed, q, t, out),
-            Kind::SampleAndHold => self.sample_and_hold(changed, q, t, out),
+            Kind::Changed | Kind::RisingEdge | Kind::FallingEdge => self.edge(port, t, out),
+            Kind::Counter | Kind::Toggle => self.counter_toggle(port, q, t, out),
+            Kind::SampleAndHold => self.sample_and_hold(port, q, t, out),
             Kind::Select => self.select(q, t, out),
-            Kind::Debounce | Kind::Throttle => self.debounce_throttle(changed, q, t, out),
+            Kind::Debounce | Kind::Throttle => self.debounce_throttle(port, q, t, out),
             Kind::Constant => {
                 let v = math::constant(self.param("name"));
                 self.send("out", v, q, t, out);
@@ -1453,25 +1460,25 @@ impl Block {
                 self.send_all(outs, q, t, out);
             }
             Kind::Stat(st) => {
-                let v = math::stat(st, &self.item_values());
+                let v = math::stat(st, &self.item_refs());
                 self.send("out", v, q, t, out);
             }
             Kind::Str(op) => {
                 let outs = text::calc(op, &self.view());
                 self.send_all(outs, q, t, out);
             }
-            Kind::Date(date::Op::Range) => self.date_range(changed, q, t, out),
+            Kind::Date(date::Op::Range) => self.date_range(port, q, t, out),
             // the time at start, on its clock and on each sample of `in`; never on a change of
             // `interval_ms`
             Kind::Date(date::Op::Now) => {
-                if matches!(changed, "" | "in" | "__tick") {
+                if matches!(port, "" | "in" | "__tick") {
                     let now = now_us();
                     self.send("out", Value::Int(now as i64), q, now, out);
                 }
             }
             Kind::Router => self.router(q, t, out),
-            Kind::EventGate => self.event_gate(changed, q, t, out),
-            Kind::CatchError => self.catch_error(changed, q, t, out),
+            Kind::EventGate => self.event_gate(port, q, t, out),
+            Kind::CatchError => self.catch_error(port, q, t, out),
             Kind::Date(op) => {
                 let outs = date::calc(op, &self.view());
                 self.send_all(outs, q, t, out);
@@ -1608,7 +1615,7 @@ impl Block {
 
     /// `if`: `then` when the inputs pass `op`, else `else`.
     fn if_then(&mut self, q: Quality, t: u64, out: &mut Out) {
-        let vs = self.item_values();
+        let vs = self.item_refs();
         let op = self.ops.if_op;
         // each input against the next, as numbers
         let chain = |c: NumCmp| {
@@ -1621,12 +1628,9 @@ impl Block {
         // the first input as text against any of the others
         let any_text = |c: TextCmp| {
             vs.split_first().is_some_and(|(x, rest)| {
-                let x = if *x == Value::Null {
-                    Value::Str(String::new())
-                } else {
-                    x.clone()
-                };
-                rest.iter().any(|p| text_op(c, &x, p))
+                let empty = Value::Str(String::new());
+                let x = if **x == Value::Null { &empty } else { *x };
+                rest.iter().any(|p| text_op(c, x, p))
             })
         };
         let yes = match op {
@@ -1653,17 +1657,17 @@ impl Block {
 
     /// `case`: what the first case value that `in` matches gives, else `else`.
     fn case(&mut self, q: Quality, t: u64, out: &mut Out) {
-        let x = self.in_value().clone();
         let op = self.ops.case_op;
-        let vs = self.item_values();
         let mut cache = self.re.take();
+        let x = self.in_value();
+        let vs = self.item_refs();
         let hit = vs
             .as_chunks::<2>()
             .0
             .iter()
-            .find(|[p, _]| case_match(op, &x, p, &mut cache));
+            .find(|[p, _]| case_match(op, x, p, &mut cache));
         let v = match hit {
-            Some(pair) => pair[1].clone(),
+            Some([_, v]) => (*v).clone(),
             None => self.param("else").clone(),
         };
         self.re = cache;
@@ -1671,11 +1675,11 @@ impl Block {
     }
 
     /// `hub`: the input that changed, its index and an event.
-    fn hub(&mut self, changed: &str, q: Quality, t: u64, out: &mut Out) {
-        let Some(index) = self.items.iter().position(|n| n == changed) else {
+    fn hub(&mut self, port: &str, q: Quality, t: u64, out: &mut Out) {
+        let Some(index) = self.items.iter().position(|n| n == port) else {
             return;
         };
-        let v = self.values.get(changed).cloned().unwrap_or_default();
+        let v = self.values.get(port).cloned().unwrap_or_default();
         if v == Value::Null && truth(self.param("ignore_null"), true) {
             return;
         }
@@ -1688,11 +1692,11 @@ impl Block {
 
     /// `stopwatch`: `reset`, or a sample before the first count, sets the count to
     /// `reset_value` (its clock steps it, in `step`).
-    fn stopwatch(&mut self, changed: &str, q: Quality, t: u64, out: &mut Out) {
-        if changed == "reset" || self.count.is_none() {
+    fn stopwatch(&mut self, port: &str, q: Quality, t: u64, out: &mut Out) {
+        if port == "reset" || self.count.is_none() {
             self.count = Some(num(self.param("reset_value")).unwrap_or(N::I(0)));
             self.elapsed_us = 0;
-            if changed == "reset" {
+            if port == "reset" {
                 let v = self.count.map_or(Value::Null, N::value);
                 self.send("out", v, q, t, out);
             }
@@ -1706,7 +1710,7 @@ impl Block {
             trace!(
                 block = %self.name,
                 msg = %text(self.param("msg")),
-                values = ?self.item_values(),
+                values = ?self.item_refs(),
                 "trace"
             );
         }
@@ -1714,8 +1718,8 @@ impl Block {
 
     /// `concat`: the inputs as one text.
     fn concat(&mut self, q: Quality, t: u64, out: &mut Out) {
-        let vs = self.item_values();
-        let (v, q) = if truth(self.param("strict"), false) && vs.contains(&Value::Null) {
+        let vs = self.item_refs();
+        let (v, q) = if truth(self.param("strict"), false) && vs.contains(&&Value::Null) {
             (Value::Null, q)
         } else {
             let mut s = String::new();
@@ -1906,8 +1910,8 @@ impl Block {
 
     /// The edge blocks (`rising_edge` and `falling_edge`) and the block `changed`: an event
     /// when `in` turned or changed.
-    fn edge(&mut self, changed: &str, t: u64, out: &mut Out) {
-        if changed != "in" {
+    fn edge(&mut self, port: &str, t: u64, out: &mut Out) {
+        if port != "in" {
             return;
         }
         let v = self.in_sample().cloned().unwrap_or_default();
@@ -1918,27 +1922,27 @@ impl Block {
         }
         let was = prev.as_ref().is_some_and(|p| truth(p, false));
         let is = truth(&v, false);
-        let (port, hit) = match self.kind {
+        let (event, hit) = match self.kind {
             Kind::Changed => ("on_change", prev.is_some_and(|p| p != v)),
             // nothing before counts as false: the first true is an edge
             Kind::RisingEdge => ("on_edge", is && !was),
             _ => ("on_edge", !is && was),
         };
         if hit {
-            self.fire(port, t, out);
+            self.fire(event, t, out);
         }
     }
 
     /// `counter`, `toggle`: a step on each sample on `in`, back to `initial` on `reset`.
-    fn counter_toggle(&mut self, changed: &str, q: Quality, t: u64, out: &mut Out) {
+    fn counter_toggle(&mut self, port: &str, q: Quality, t: u64, out: &mut Out) {
         let initial = match self.kind {
             Kind::Counter => num(self.param("initial")).unwrap_or(N::I(0)),
             _ => N::I(i64::from(truth(self.param("initial"), false))),
         };
         let fresh = self.count.is_none();
         let mut n = self.count.unwrap_or(initial);
-        let hit = changed == "in" && !self.born && *self.in_value() != Value::Null;
-        if changed == "reset"
+        let hit = port == "in" && !self.born && *self.in_value() != Value::Null;
+        if port == "reset"
             && !self.born
             && truth(
                 self.values.get("reset").map_or(&Value::Null, Payload::get),
@@ -1967,12 +1971,12 @@ impl Block {
     }
 
     /// `sample_and_hold`: `in` on each sample on `trigger`.
-    fn sample_and_hold(&mut self, changed: &str, q: Quality, t: u64, out: &mut Out) {
+    fn sample_and_hold(&mut self, port: &str, q: Quality, t: u64, out: &mut Out) {
         let fired = self
             .values
             .get("trigger")
             .is_some_and(|v| *v != Value::Null);
-        if changed == "trigger" && !self.born && fired {
+        if port == "trigger" && !self.born && fired {
             let v = self.in_sample().cloned().unwrap_or_default();
             self.send("out", v, q, t, out);
         }
@@ -1989,8 +1993,8 @@ impl Block {
     }
 
     /// `debounce`, `throttle`: `in` held back for `ms`.
-    fn debounce_throttle(&mut self, changed: &str, q: Quality, t: u64, out: &mut Out) {
-        if changed != "in" {
+    fn debounce_throttle(&mut self, port: &str, q: Quality, t: u64, out: &mut Out) {
+        if port != "in" {
             return;
         }
         let v = self.in_sample().cloned().unwrap_or_default();
@@ -2034,8 +2038,8 @@ impl Block {
     }
 
     /// `event_gate`: an event once every input changed since the reset, and their order.
-    fn event_gate(&mut self, changed: &str, q: Quality, t: u64, out: &mut Out) {
-        if changed == "reset" {
+    fn event_gate(&mut self, port: &str, q: Quality, t: u64, out: &mut Out) {
+        if port == "reset" {
             let v = self.values.get("reset").map_or(&Value::Null, Payload::get);
             if !self.born && *v != Value::Null {
                 self.gate.clear();
@@ -2044,26 +2048,24 @@ impl Block {
             }
             return;
         }
-        if self.born || self.finished || !self.items.iter().any(|n| n == changed) {
+        if self.born || self.finished || !self.items.iter().any(|n| n == port) {
             return;
         }
-        let first = !self.gate.iter().any(|n| n == changed);
+        let first = !self.gate.iter().any(|n| n == port);
         if first {
-            self.gate.push(changed.to_owned());
+            self.gate.push(port.to_owned());
         }
         match self.param("log_order") {
-            Value::Str(m) if m == "first_occurrence" && first => {
-                self.order.push(changed.to_owned())
-            }
+            Value::Str(m) if m == "first_occurrence" && first => self.order.push(port.to_owned()),
             Value::Str(m) if m == "last_occurrence" => {
-                self.order.retain(|n| n != changed);
-                self.order.push(changed.to_owned());
+                self.order.retain(|n| n != port);
+                self.order.push(port.to_owned());
             }
             Value::Str(m) if m == "all" => {
                 if self.order.len() >= MAX_LIST {
                     self.order.remove(0);
                 }
-                self.order.push(changed.to_owned());
+                self.order.push(port.to_owned());
             }
             _ => {}
         }
@@ -2077,11 +2079,11 @@ impl Block {
     }
 
     /// `catch_error`: the message, code and source of an error on an input, and an event.
-    fn catch_error(&mut self, changed: &str, q: Quality, t: u64, out: &mut Out) {
-        if self.born || !self.items.iter().any(|n| n == changed) {
+    fn catch_error(&mut self, port: &str, q: Quality, t: u64, out: &mut Out) {
+        if self.born || !self.items.iter().any(|n| n == port) {
             return;
         }
-        let v = self.values.get(changed).cloned().unwrap_or_default();
+        let v = self.values.get(port).cloned().unwrap_or_default();
         if v == Value::Null {
             return;
         }
@@ -2098,7 +2100,7 @@ impl Block {
         // the same text twice is two errors: `on_error` fires every time
         self.send("out", message, q, t, out);
         self.send("code", code, q, t, out);
-        self.send("source", Value::Str(changed.to_owned()), q, t, out);
+        self.send("source", Value::Str(port.to_owned()), q, t, out);
         self.fire("on_error", t, out);
     }
 
@@ -2123,28 +2125,24 @@ impl Block {
     }
 
     /// `date_range`: the text in use is `in`, or the neighbour a `next` or `previous` moved to.
-    fn date_range(&mut self, changed: &str, q: Quality, t: u64, out: &mut Out) {
+    fn date_range(&mut self, port: &str, q: Quality, t: u64, out: &mut Out) {
         let now = now_us();
         let tz = date::zone(self.param("time_zone")).unwrap_or(jiff::tz::TimeZone::UTC);
         let ws = match self.param("week_start") {
             Value::Str(w) => date::WEEK_STARTS.iter().position(|x| x == w).unwrap_or(0),
             _ => 0,
         };
-        if changed == "in" {
+        if port == "in" {
             self.range = None;
         }
-        let fired = |s: &Self, port: &str| {
-            changed == port && !s.born && s.values.get(port).is_some_and(|v| *v != Value::Null)
+        let fired = |s: &Self, name: &str| {
+            port == name && !s.born && s.values.get(name).is_some_and(|v| *v != Value::Null)
         };
         if fired(self, "next") || fired(self, "previous") {
             if let Some(r) = date::range(&self.range_text(), now as i64, &tz, ws) {
-                self.range = Some(if changed == "next" {
-                    r.next
-                } else {
-                    r.previous
-                });
+                self.range = Some(if port == "next" { r.next } else { r.previous });
             }
-        } else if changed == "next" || changed == "previous" {
+        } else if port == "next" || port == "previous" {
             return;
         }
         let text = Value::Str(self.range_text());
@@ -2163,8 +2161,8 @@ impl Block {
     /// `table_recorder`: a row `{t, <input>…}` for each sample on an input (one born at the
     /// start too: it records, it runs nothing); `buffer_size` rows at most (1 … 10 000), and with
     /// `time_window_s` only the rows that recent.
-    fn record(&mut self, changed: &str, q: Quality, t: u64, out: &mut Out) {
-        if changed == "reset" {
+    fn record(&mut self, port: &str, q: Quality, t: u64, out: &mut Out) {
+        if port == "reset" {
             let v = self.values.get("reset").cloned().unwrap_or_default();
             if self.born || v == Value::Null {
                 return;
@@ -2173,8 +2171,8 @@ impl Block {
             self.rows = table::Table::from_value(&v)
                 .map(|tb| tb.rows.into_iter().collect())
                 .unwrap_or_default();
-        } else if self.items.iter().any(|n| n == changed) {
-            let v = self.values.get(changed).cloned().unwrap_or_default();
+        } else if self.items.iter().any(|n| n == port) {
+            let v = self.values.get(port).cloned().unwrap_or_default();
             if !truth(self.param("enabled"), true)
                 || (v == Value::Null && truth(self.param("ignore_null"), false))
             {
@@ -2193,7 +2191,7 @@ impl Block {
             row.insert("t".into(), Value::UInt(t));
             self.rows.push_back(row);
         } else if !matches!(
-            changed,
+            port,
             "enabled" | "buffer_size" | "time_window_s" | "ignore_null"
         ) {
             return;
@@ -2243,7 +2241,7 @@ impl Block {
 
     /// `table_page`: the page in `count`; `next`, `previous`, `first`, `last` move it (not a
     /// sample born at the start), `page` sets it.
-    fn page(&mut self, changed: &str, q: Quality, t: u64, out: &mut Out) {
+    fn page(&mut self, port: &str, q: Quality, t: u64, out: &mut Out) {
         let tb = table::Table::from_value(self.in_value());
         let n = tb.as_ref().map_or(0, |tb| tb.rows.len());
         let size = num(self.param("page_size")).map(N::f);
@@ -2258,11 +2256,11 @@ impl Block {
             n.div_ceil(size).max(1)
         };
         let mut page = match self.count {
-            Some(p) if changed != "page" => p.f() as i64,
+            Some(p) if port != "page" => p.f() as i64,
             _ => num(self.param("page")).map_or(0, |p| p.f().clamp(0.0, 1e9) as i64),
         };
         let fired = |s: &Self, p: &str| {
-            changed == p && !s.born && s.values.get(p).is_some_and(|v| *v != Value::Null)
+            port == p && !s.born && s.values.get(p).is_some_and(|v| *v != Value::Null)
         };
         if fired(self, "next") {
             page += 1;
@@ -2272,7 +2270,7 @@ impl Block {
             page = 0;
         } else if fired(self, "last") {
             page = pages as i64 - 1;
-        } else if matches!(changed, "next" | "previous" | "first" | "last") {
+        } else if matches!(port, "next" | "previous" | "first" | "last") {
             return;
         }
         let page = page.clamp(0, pages as i64 - 1);

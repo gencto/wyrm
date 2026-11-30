@@ -47,10 +47,12 @@ pub fn stored_bool(m: &Map, k: &str) -> Result<Option<bool>, AppError> {
 
 /// A whole number, or `None` when absent or null.
 pub fn stored_u64(m: &Map, k: &str) -> Result<Option<u64>, AppError> {
-    let bad = || invalid(k, "must be a whole number from 0");
     match m.get(k) {
         None | Some(Value::Null) => Ok(None),
-        Some(v) => v.to_int().ok().map(Some).ok_or_else(bad),
+        Some(v) => v
+            .to_int()
+            .map(Some)
+            .map_err(|e| invalid(k, format_args!("must be a whole number from 0 ({e})"))),
     }
 }
 

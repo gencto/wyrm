@@ -6,8 +6,9 @@
 //! number to the last digit on every target the broker ships for. `+ − × ÷` and `sqrt` are
 //! exact by IEEE 754 and stay as they are.
 
-use super::{fixed, num, param, Outs, Param, Shape, View, MAX_LIST, N};
+use super::{fixed, num, param, s, Outs, Param, Shape, View, MAX_LIST, N};
 use crate::nodes::PortType::{self, *};
+use std::borrow::Borrow;
 use std::collections::BTreeMap;
 use wyrm_core::Value;
 
@@ -104,7 +105,6 @@ fn one_in(params: Vec<Param>, outputs: &'static [(&'static str, PortType)]) -> S
 }
 
 pub(super) fn shape(op: Op) -> Shape {
-    let s = |v: &str| Value::Str(v.to_owned());
     match op {
         Op::Log => one_in(
             vec![param("base", Value::Int(10), true)],
@@ -475,10 +475,10 @@ pub(super) fn parse_number(v: &Value) -> Value {
 
 /// The numbers of the variable inputs; an input that holds a list gives its numbers (at most
 /// [`MAX_LIST`] in all).
-fn numbers(items: &[Value]) -> Vec<N> {
+fn numbers<V: Borrow<Value>>(items: &[V]) -> Vec<N> {
     let mut out = Vec::new();
     for v in items {
-        match v {
+        match v.borrow() {
             Value::Array(a) => out.extend(a.iter().filter_map(num)),
             v => out.extend(num(v)),
         }
@@ -490,7 +490,9 @@ fn numbers(items: &[Value]) -> Vec<N> {
     out
 }
 
-pub(super) fn stat(s: Stat, items: &[Value]) -> Value {
+/// The statistic `s` of `items`: values, or references to values read in place (a block's
+/// inputs, a table's cells), so no list is copied first.
+pub(super) fn stat<V: Borrow<Value>>(s: Stat, items: &[V]) -> Value {
     let xs: Vec<f64> = numbers(items).into_iter().map(N::f).collect();
     let n = xs.len();
     let mean = xs.iter().sum::<f64>() / n as f64;
@@ -518,11 +520,11 @@ pub(super) fn stat(s: Stat, items: &[Value]) -> Value {
 
 /// The most frequent scalar (compared as text); `null` and empty text are left out; on a tie,
 /// the value that first reached the top count.
-fn mode(items: &[Value]) -> Value {
+fn mode<V: Borrow<Value>>(items: &[V]) -> Value {
     let mut counts: BTreeMap<String, usize> = BTreeMap::new();
     let (mut best, mut best_n) = (Value::Null, 0);
     let mut seen = 0;
-    let flat = items.iter().flat_map(|v| match v {
+    let flat = items.iter().flat_map(|v| match v.borrow() {
         Value::Array(a) => a.iter().collect::<Vec<_>>(),
         v => vec![v],
     });

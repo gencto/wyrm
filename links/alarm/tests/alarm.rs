@@ -1094,7 +1094,7 @@ fn refused_arguments_of_records_and_sinks_change_nothing() {
     }
     assert_eq!(
         refused(&mut h, "", "acknowledge", map([("id", Value::Bool(true))])),
-        "id: must be a whole number from 0"
+        "id: must be a whole number from 0 (not a number)"
     );
     assert_eq!(
         refused(

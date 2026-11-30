@@ -1376,7 +1376,7 @@ The hubs' 19 allocations per table are mostly their `on_change` event maps
 
 New checks that run with the other tests: `a_table_through_three_hubs_is_not_copied`
 (under a tenth of one copy per table; it prints `flow/copies/check_hub3`),
-`a_block_that_changes_its_input_leaves_a_sibling_edge_alone` (one table on
+`a_table_on_two_edges_reaches_a_sort_and_a_hub_as_it_came` (one table on
 two edges, into `table_sort` and into a `hub`, in both edge orders: the
 hub's output and every input slot hold the table as it came, the sort's
 output is sorted), `the_edges_share_a_table_and_a_change_stays_on_its_edge`
@@ -1477,6 +1477,32 @@ Not done, by design:
 - `flow/table/filter_sum` and its 100 ms script budget were not measured
   again;
 - the times on a quiet machine and the reference board.
+
+**Follow-ups of #202 (2026-11-30, issue #160).** Done: a script block lets
+go of its inputs after every call (decided by the owner): an input that is a
+map keeps its keys with `()` for each value, so the next call writes into it
+with no allocation, and any other input is `()` (`script::Vars::release`;
+before, `filter` held the whole last `v` and a table block its last row
+until the next call). A script with a top-level `let` beside `state` costs
+no copy of `state` any more: `settle` moves the last `state` back into its
+place instead of reading a copy of the map (3 allocations per call before,
+0 after; check `flow/script/check_let` in `a_script_call_allocates_nothing`).
+`invoke`/`set` keep the last sample on `in` shared (`Payload`) and copy it
+only when a run sends it; `if`, `case`, `concat`, `trace` and the
+statistics read their inputs in place, and so do the table blocks'
+statistics (`average` … `mode` of `tables::aggregate`) their cells. `Payload::clone_from` writes a text or bytes into the buffer the
+slot holds. Still not done, and not contained in a change of their own:
+
+- the parse of a table block's input (5 allocations per row): `Table` owns
+  its rows, so reading the input in place needs a borrowed table through
+  every table block;
+- a text cell shared with a script: `Value::Str` owns a `String` and a rhai
+  string is its own `ImmutableString`, so sharing needs a shared text in
+  `wyrm_core::Value`;
+- the probe's row: `watch` builds each row as a `Value` (a copy of every
+  port's sample, a table too, per row sent), since the row is what is
+  encoded; and the whole-table compare of a probe slot and of a block's
+  `sent` (no pointer shortcut: a NaN cell keeps a table "different").
 
 Not covered yet:
 
