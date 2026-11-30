@@ -781,6 +781,11 @@ struct Expander<'a> {
     /// Every edge as written, with full node ids, and where it was written.
     edges: Vec<(Edge, String)>,
     instances: BTreeMap<String, Instance>,
+    /// The work done: one step per node or instance placed, per edge written, per edge
+    /// resolved, per step of a walk to a plain output and per call of the walk to plain
+    /// inputs. The limits bound it; the tests check that a refusal stays within them
+    /// (`a_refused_expansion_takes_bounded_steps`), which a wall clock cannot.
+    steps: std::cell::Cell<u64>,
 }
 
 /// No custom block holds itself, directly or through others: checked on the definitions,
@@ -825,7 +830,46 @@ fn check_no_recursion(blocks: &BTreeMap<String, BlockDef>) -> Result<()> {
     Ok(())
 }
 
-impl Expander<'_> {
+impl<'a> Expander<'a> {
+    fn new(blocks: &'a BTreeMap<String, BlockDef>) -> Self {
+        Self {
+            blocks,
+            nodes: BTreeMap::new(),
+            edges: Vec::new(),
+            instances: BTreeMap::new(),
+            steps: std::cell::Cell::new(0),
+        }
+    }
+
+    fn step(&self) {
+        self.steps.set(self.steps.get().saturating_add(1));
+    }
+
+    /// The definition's nodes and edges with every instance replaced by its inner nodes:
+    /// the plain edges, and where each was written.
+    fn run(
+        &mut self,
+        top: BTreeMap<String, RawNode>,
+        top_edges: &[Edge],
+    ) -> Result<(Vec<Edge>, Vec<String>)> {
+        self.graph("", top, top_edges, "edges", 0)?;
+        let (mut edges, mut edge_at) = (Vec::new(), Vec::new());
+        for (e, at) in &self.edges {
+            self.step();
+            let from = self.source(&e.from, at)?;
+            let mut to = Vec::new();
+            self.targets(&e.to, at, &mut to, MAX_EDGES - edges.len())?;
+            for to in to {
+                edges.push(Edge {
+                    from: from.clone(),
+                    to,
+                });
+                edge_at.push(at.clone());
+            }
+        }
+        Ok((edges, edge_at))
+    }
+
     /// The nodes and edges of one level: the definition itself (`prefix` empty) or the
     /// inside of the instance `prefix` (`a1/`).
     fn graph(
@@ -841,6 +885,7 @@ impl Expander<'_> {
             port: e.port.clone(),
         };
         for (id, (ty, cfg)) in nodes {
+            self.step();
             let path = format!("{prefix}{id}");
             // every node and every instance, at every depth, is charged against the limit
             // while the definition is expanded: a block that multiplies stops here
@@ -932,6 +977,7 @@ impl Expander<'_> {
             return Err(DefError::ExpandedEdges);
         }
         for (i, e) in edges.iter().enumerate() {
+            self.step();
             let at = if prefix.is_empty() {
                 format!("{edges_at}[{i}]")
             } else {
@@ -954,6 +1000,7 @@ impl Expander<'_> {
         let mut e = e.clone();
         // every step goes one level in: the depth bounds the walk
         for _ in 0..=2 * MAX_BLOCK_DEPTH {
+            self.step();
             let Some(inst) = self.instances.get(&e.node) else {
                 return Ok(e);
             };
@@ -984,6 +1031,7 @@ impl Expander<'_> {
     /// The plain inputs an edge into `e` feeds, added to `out`. `room`: how many edges the
     /// flow may still get; an input that fans out at every level stops when it is used up.
     fn targets(&self, e: &Endpoint, at: &str, out: &mut Vec<Endpoint>, room: usize) -> Result<()> {
+        self.step();
         let Some(inst) = self.instances.get(&e.node) else {
             if out.len() >= room {
                 return Err(DefError::ExpandedEdges);
@@ -1119,26 +1167,8 @@ pub fn parse(v: &Value) -> Result<FlowDef> {
     if top_edges.len() > MAX_EDGES {
         return Err(DefError::too_many_edges("edges", top_edges.len()));
     }
-    let mut x = Expander {
-        blocks: &blocks,
-        nodes: BTreeMap::new(),
-        edges: Vec::new(),
-        instances: BTreeMap::new(),
-    };
-    x.graph("", top, &top_edges, "edges", 0)?;
-    let (mut edges, mut edge_at) = (Vec::new(), Vec::new());
-    for (e, at) in &x.edges {
-        let from = x.source(&e.from, at)?;
-        let mut to = Vec::new();
-        x.targets(&e.to, at, &mut to, MAX_EDGES - edges.len())?;
-        for to in to {
-            edges.push(Edge {
-                from: from.clone(),
-                to,
-            });
-            edge_at.push(at.clone());
-        }
-    }
+    let mut x = Expander::new(&blocks);
+    let (edges, edge_at) = x.run(top, &top_edges)?;
     let instances = x
         .instances
         .iter()
@@ -1424,6 +1454,148 @@ mod tests {
         assert_eq!(e, Err("no inner node gone".to_owned()));
     }
 
+    fn map_of(kv: Vec<(String, Value)>) -> Value {
+        Value::Map(kv.into_iter().collect())
+    }
+
+    fn node_of(ty: &str) -> Value {
+        map_of(vec![("type".into(), Value::from(ty))])
+    }
+
+    /// `blocks` and the top nodes and edges expanded as `parse` does, and the steps it took.
+    fn expand_counted(
+        blocks: Vec<(String, Value)>,
+        top: Vec<(String, Value)>,
+        edges: Vec<(String, String)>,
+    ) -> (Result<usize>, u64) {
+        let blocks: BTreeMap<String, BlockDef> = blocks
+            .iter()
+            .map(|(n, b)| (n.clone(), parse_block(n, b).unwrap()))
+            .collect();
+        let top = parse_nodes(Some(&map_of(top)), "nodes").unwrap();
+        let edges = Value::Array(
+            edges
+                .into_iter()
+                .map(|(a, b)| Value::Array(vec![Value::Str(a), Value::Str(b)]))
+                .collect(),
+        );
+        let edges = parse_edges(Some(&edges), "edges").unwrap();
+        let mut x = Expander::new(&blocks);
+        let r = x.run(top, &edges).map(|(e, _)| e.len());
+        (r, x.steps.get())
+    }
+
+    /// Issue #160: a refusal is judged by the steps of the expansion, not by a wall clock (a
+    /// loop of the compiler that allocated nothing would be bounded by no other check). The
+    /// largest definition the limits allow takes `unit` steps; a block that multiplies, by
+    /// its nodes (64⁴) or by an input that fans out at every level (16⁴ edges per wire), is
+    /// refused within a few units, never after its expansion.
+    #[test]
+    fn a_refused_expansion_takes_bounded_steps() {
+        // the unit: 4 instances of a chain of 240 `not` (960 nodes, 956 edges)
+        let chain = map_of(vec![
+            (
+                "nodes".into(),
+                map_of(
+                    (0..240)
+                        .map(|k| (format!("n{k}"), node_of("not")))
+                        .collect(),
+                ),
+            ),
+            (
+                "edges".into(),
+                Value::Array(
+                    (0..239)
+                        .map(|k| {
+                            Value::Array(vec![
+                                Value::Str(format!("n{k}.out")),
+                                Value::Str(format!("n{}.in", k + 1)),
+                            ])
+                        })
+                        .collect(),
+                ),
+            ),
+        ]);
+        let uses = (0..4)
+            .map(|k| (format!("u{k}"), node_of("block:big")))
+            .collect();
+        let (r, unit) = expand_counted(vec![("big".into(), chain)], uses, vec![]);
+        assert_eq!(r.unwrap(), 956);
+        assert!(unit > 1900, "{unit}");
+        let bound = 2 * unit;
+        // instances in instances: each block holds 64 of the one below
+        let mut blocks = vec![(
+            "b1".to_owned(),
+            map_of(vec![(
+                "nodes".into(),
+                map_of(vec![("n".into(), node_of("not"))]),
+            )]),
+        )];
+        for i in 2..=4 {
+            let inner = (0..64)
+                .map(|k| (format!("i{k}"), node_of(&format!("block:b{}", i - 1))))
+                .collect();
+            blocks.push((
+                format!("b{i}"),
+                map_of(vec![("nodes".into(), map_of(inner))]),
+            ));
+        }
+        let (r, steps) = expand_counted(blocks, vec![("u".into(), node_of("block:b4"))], vec![]);
+        assert!(matches!(r, Err(DefError::ExpandedNodes)), "{r:?}");
+        assert!(
+            steps < bound,
+            "instances in instances: {steps} steps, unit {unit}"
+        );
+        // an input that fans out at every level: 16 inner inputs, 4 levels deep
+        let to16 =
+            |f: &dyn Fn(usize) -> String| Value::Array((0..16).map(|k| Value::Str(f(k))).collect());
+        let input = |to: Value| {
+            Value::Array(vec![map_of(vec![
+                ("name".into(), Value::from("x")),
+                ("to".into(), to),
+            ])])
+        };
+        let hub = map_of(vec![
+            ("type".into(), Value::from("hub")),
+            (
+                "inputs".into(),
+                Value::Array((0..16).map(|k| Value::Str(format!("p{k}"))).collect()),
+            ),
+        ]);
+        let mut fan = vec![(
+            "e1".to_owned(),
+            map_of(vec![
+                ("nodes".into(), map_of(vec![("h".into(), hub)])),
+                ("inputs".into(), input(to16(&|k| format!("h.in.p{k}")))),
+            ]),
+        )];
+        for i in 2..=4 {
+            fan.push((
+                format!("e{i}"),
+                map_of(vec![
+                    (
+                        "nodes".into(),
+                        map_of(vec![("i".into(), node_of(&format!("block:e{}", i - 1)))]),
+                    ),
+                    ("inputs".into(), input(to16(&|_| "i.x".to_owned()))),
+                ]),
+            ));
+        }
+        let (r, steps) = expand_counted(
+            fan,
+            vec![
+                ("v".into(), node_of("number")),
+                ("u".into(), node_of("block:e4")),
+            ],
+            vec![("v.out".into(), "u.x".into())],
+        );
+        assert!(matches!(r, Err(DefError::ExpandedEdges)), "{r:?}");
+        assert!(
+            steps < bound,
+            "an input that fans out: {steps} steps, unit {unit}"
+        );
+    }
+
     /// An edge from an instance's output that leads back to itself: the walk of
     /// [`Expander::source`] stops after its bound. The checks before it (the depth of the
     /// blocks, no block in itself) keep every definition from getting here, so only this test
@@ -1435,19 +1607,15 @@ mod tests {
             node: "a".into(),
             port: "o".into(),
         };
-        let x = Expander {
-            blocks: &blocks,
-            nodes: BTreeMap::new(),
-            edges: Vec::new(),
-            instances: BTreeMap::from([(
-                "a".to_owned(),
-                Instance {
-                    block: "b".into(),
-                    inputs: BTreeMap::new(),
-                    outputs: BTreeMap::from([("o".to_owned(), a.clone())]),
-                },
-            )]),
-        };
+        let mut x = Expander::new(&blocks);
+        x.instances = BTreeMap::from([(
+            "a".to_owned(),
+            Instance {
+                block: "b".into(),
+                inputs: BTreeMap::new(),
+                outputs: BTreeMap::from([("o".to_owned(), a.clone())]),
+            },
+        )]);
         let e = x.source(&a, "edges[0]").map_err(|e| e.to_string());
         assert_eq!(e, Err("edges[0]: custom blocks nest too deep".to_owned()));
     }
