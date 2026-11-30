@@ -1323,10 +1323,18 @@ impl Block {
         self.params.get(name).unwrap_or(&Value::Null)
     }
 
+    /// The values of the variable inputs, copied: for a block that sends them on as one value
+    /// (`make_array`, `make_object`). An input with no value yet is `null`.
     fn item_values(&self) -> Vec<Value> {
+        self.item_refs().into_iter().cloned().collect()
+    }
+
+    /// The values of the variable inputs, read in place (a table is not copied). An input
+    /// with no value yet is `null`.
+    fn item_refs(&self) -> Vec<&Value> {
         self.items
             .iter()
-            .map(|n| self.values.get(n).map_or(Value::Null, |v| v.get().clone()))
+            .map(|n| self.values.get(n).map_or(&Value::Null, Payload::get))
             .collect()
     }
 
@@ -1453,7 +1461,7 @@ impl Block {
                 self.send_all(outs, q, t, out);
             }
             Kind::Stat(st) => {
-                let v = math::stat(st, &self.item_values());
+                let v = math::stat(st, &self.item_refs());
                 self.send("out", v, q, t, out);
             }
             Kind::Str(op) => {
@@ -1608,7 +1616,7 @@ impl Block {
 
     /// `if`: `then` when the inputs pass `op`, else `else`.
     fn if_then(&mut self, q: Quality, t: u64, out: &mut Out) {
-        let vs = self.item_values();
+        let vs = self.item_refs();
         let op = self.ops.if_op;
         // each input against the next, as numbers
         let chain = |c: NumCmp| {
@@ -1621,12 +1629,9 @@ impl Block {
         // the first input as text against any of the others
         let any_text = |c: TextCmp| {
             vs.split_first().is_some_and(|(x, rest)| {
-                let x = if *x == Value::Null {
-                    Value::Str(String::new())
-                } else {
-                    x.clone()
-                };
-                rest.iter().any(|p| text_op(c, &x, p))
+                let empty = Value::Str(String::new());
+                let x = if **x == Value::Null { &empty } else { *x };
+                rest.iter().any(|p| text_op(c, x, p))
             })
         };
         let yes = match op {
@@ -1653,17 +1658,17 @@ impl Block {
 
     /// `case`: what the first case value that `in` matches gives, else `else`.
     fn case(&mut self, q: Quality, t: u64, out: &mut Out) {
-        let x = self.in_value().clone();
         let op = self.ops.case_op;
-        let vs = self.item_values();
         let mut cache = self.re.take();
+        let x = self.in_value();
+        let vs = self.item_refs();
         let hit = vs
             .as_chunks::<2>()
             .0
             .iter()
-            .find(|[p, _]| case_match(op, &x, p, &mut cache));
+            .find(|[p, _]| case_match(op, x, p, &mut cache));
         let v = match hit {
-            Some(pair) => pair[1].clone(),
+            Some([_, v]) => (*v).clone(),
             None => self.param("else").clone(),
         };
         self.re = cache;
@@ -1706,7 +1711,7 @@ impl Block {
             trace!(
                 block = %self.name,
                 msg = %text(self.param("msg")),
-                values = ?self.item_values(),
+                values = ?self.item_refs(),
                 "trace"
             );
         }
@@ -1714,8 +1719,8 @@ impl Block {
 
     /// `concat`: the inputs as one text.
     fn concat(&mut self, q: Quality, t: u64, out: &mut Out) {
-        let vs = self.item_values();
-        let (v, q) = if truth(self.param("strict"), false) && vs.contains(&Value::Null) {
+        let vs = self.item_refs();
+        let (v, q) = if truth(self.param("strict"), false) && vs.contains(&&Value::Null) {
             (Value::Null, q)
         } else {
             let mut s = String::new();

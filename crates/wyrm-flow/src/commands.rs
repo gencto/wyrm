@@ -150,12 +150,12 @@ pub(crate) fn ports(ty: &str, cfg: &Map) -> Result<Ports, ConfigError> {
     })
 }
 
-/// Edge detection of `invoke.on`.
-fn should_fire(on: InvokeOn, last: &mut Option<Value>, v: &Value) -> bool {
+/// Edge detection of `invoke.on`. The last sample is kept as it came: a table stays shared.
+fn should_fire(on: InvokeOn, last: &mut Option<Payload>, v: &Payload) -> bool {
     let prev = last.replace(v.clone());
     match on {
-        InvokeOn::Rising => truthy(v) && !prev.as_ref().is_some_and(truthy),
-        InvokeOn::Falling => !truthy(v) && prev.as_ref().is_some_and(truthy),
+        InvokeOn::Rising => truthy(v) && !prev.as_deref().is_some_and(truthy),
+        InvokeOn::Falling => !truthy(v) && prev.as_deref().is_some_and(truthy),
         InvokeOn::Change => prev.as_ref() != Some(v),
         InvokeOn::Any => true,
     }
@@ -172,17 +172,17 @@ enum What {
         /// Each argument's value: its constant, then the last sample on `arg.<name>`.
         args: Map,
         on: InvokeOn,
-        last_in: Option<Value>,
-        /// The last sample on `in`: what `"$in"` in `args` stands for.
-        input: Value,
+        last_in: Option<Payload>,
+        /// The last sample on `in`: what `"$in"` in `args` stands for (shared, as it came).
+        input: Payload,
     },
     Set {
         change: bool,
         deadband: f64,
         /// The last value written (what `on: change` compares with).
-        written: Option<Value>,
-        /// The last value on `in`: what a trigger or the interval writes.
-        value: Option<Value>,
+        written: Option<Payload>,
+        /// The last value on `in`: what a trigger or the interval writes (shared, as it came).
+        value: Option<Payload>,
     },
 }
 
@@ -248,7 +248,7 @@ pub(crate) fn build(
             },
             on: pick_of(cfg, "on", InvokeOn::Any)?,
             last_in: None,
-            input: Value::Null,
+            input: Payload::default(),
         }
     } else {
         What::Set {
@@ -326,7 +326,7 @@ impl Command {
                 args.iter()
                     .map(|(k, v)| {
                         let v = match v {
-                            Value::Str(s) if s == "$in" => input.clone(),
+                            Value::Str(s) if s == "$in" => input.get().clone(),
                             v => v.clone(),
                         };
                         (k.clone(), v)
@@ -335,8 +335,9 @@ impl Command {
             )),
             What::Set { value, written, .. } => {
                 let v = value.clone()?;
-                *written = Some(v.clone());
-                Some(Job::Set(v))
+                let job = Job::Set(v.get().clone());
+                *written = Some(v);
+                Some(job)
             }
         }
     }
@@ -537,7 +538,7 @@ impl Node for Command {
                     } => {
                         // never act on bad data
                         !bad && {
-                            *input = m.v.get().clone();
+                            *input = m.v.clone();
                             should_fire(*on, last_in, &m.v)
                         }
                     }
@@ -548,9 +549,10 @@ impl Node for Command {
                         value,
                     } => {
                         !bad && {
-                            *value = Some(m.v.get().clone());
+                            *value = Some(m.v.clone());
                             let within = *change
-                                && match (written.as_ref().and_then(Value::as_f64), m.v.as_f64()) {
+                                && match (written.as_deref().and_then(Value::as_f64), m.v.as_f64())
+                                {
                                     (Some(a), Some(b)) => (a - b).abs() <= *deadband,
                                     _ => written.as_ref() == Some(&m.v),
                                 };

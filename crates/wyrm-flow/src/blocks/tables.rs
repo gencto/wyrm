@@ -1345,8 +1345,7 @@ pub(super) fn aggregate(method: &str, cells: &[&Value]) -> Value {
                 "std_deviation" => super::math::Stat::StdDeviation,
                 _ => super::math::Stat::Mode,
             };
-            let items: Vec<Value> = cells.iter().map(|v| (*v).clone()).collect();
-            super::math::stat(st, &items)
+            super::math::stat(st, &cells)
         }
         _ => Value::Null,
     }
