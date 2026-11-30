@@ -133,8 +133,18 @@ struct Sealing {
 impl Sealing {
     /// Seal what is due at `now` (blocking). Failures are logged only: the
     /// rows stay in the tail, where every read finds them, and the next
-    /// seal tries again.
-    fn run(&self, store: &Store, now: u64) -> Option<SealReport> {
+    /// seal tries again. A panic of the seal is caught and logged too: it
+    /// never reaches the write it follows.
+    fn run(&self, store: &Store, counters: &Counters, now: impl FnOnce() -> u64) {
+        let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.seal(store, now)));
+        if ran.is_err() {
+            self.more.store(false, Ordering::Relaxed);
+            warn!("history seal: it panicked; the rows stay in the tail");
+        }
+        counters.seals.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn seal(&self, store: &Store, now: impl FnOnce() -> u64) -> Option<SealReport> {
         let _held = match self.busy.try_lock() {
             Ok(g) => g,
             Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
@@ -143,7 +153,7 @@ impl Sealing {
                 return None;
             }
         };
-        match store.seal(now, SEAL_BUDGET) {
+        match store.seal(now(), SEAL_BUDGET) {
             Ok(r) => {
                 self.more.store(r.more, Ordering::Relaxed);
                 Some(r)
@@ -178,6 +188,9 @@ pub struct Counters {
     /// Duration of the last flush (µs).
     pub last_flush_us: AtomicU64,
     pub write_errors: AtomicU64,
+    /// Seals run to their end since start (after flushes and on the
+    /// minute; ADR 0053), failed ones included.
+    pub seals: AtomicU64,
     last_error: Mutex<Option<String>>,
 }
 
@@ -258,10 +271,11 @@ impl Historian {
     }
 
     /// Seal what is due now into blocks (blocking), as after a flush: for
-    /// rows written past the groups (a restore). `None` when it failed
-    /// (logged) or another seal runs.
-    pub fn seal(&self) -> Option<SealReport> {
-        self.sealing.run(&self.store, self.now_us())
+    /// rows written past the groups (a restore). A failure is logged; when
+    /// another seal runs, that one goes on at the next flush.
+    pub fn seal(&self) {
+        self.sealing
+            .run(&self.store, &self.counters, || self.now_us());
     }
 
     /// This historian's time (µs since the Unix epoch).
@@ -339,6 +353,7 @@ impl Historian {
             run.sealer = Some(tokio::spawn(seal_every(
                 self.store.clone(),
                 self.sealing.clone(),
+                self.counters.clone(),
                 self.clock.clone(),
             )));
         }
@@ -444,17 +459,24 @@ struct Point {
 }
 
 /// Seal every [`SEAL_EVERY`] while the historian is attached.
-async fn seal_every(store: Arc<Store>, sealing: Arc<Sealing>, clock: Clock) {
+async fn seal_every(
+    store: Arc<Store>,
+    sealing: Arc<Sealing>,
+    counters: Arc<Counters>,
+    clock: Clock,
+) {
     let mut tick = tokio::time::interval(SEAL_EVERY);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         tick.tick().await;
-        let (st, s, c) = (store.clone(), sealing.clone(), clock.clone());
-        if tokio::task::spawn_blocking(move || s.run(&st, c()))
-            .await
-            .is_err()
-        {
-            return;
+        let (st, s, n, c) = (
+            store.clone(),
+            sealing.clone(),
+            counters.clone(),
+            clock.clone(),
+        );
+        if let Err(e) = tokio::task::spawn_blocking(move || s.run(&st, &n, || c())).await {
+            warn!("history seal: the task ended without an answer: {e}");
         }
     }
 }
@@ -574,17 +596,20 @@ async fn run_group(
                 }
             }
             _ = flush.tick() => {
-                let to = Flush { store: &store, sealing: &sealing, clock: &clock };
+                let to = Flush { store: &store, sealing: &sealing, clock: &clock, seal: true };
                 write(to, &counters, &last, &points, &mut buffer).await;
             }
             _ = stop.changed() => break,
         }
     }
     subs.shutdown().await;
+    // no seal here: a group stops at every router rebuild, and the minute's
+    // seal and the next flush do it
     let to = Flush {
         store: &store,
         sealing: &sealing,
         clock: &clock,
+        seal: false,
     };
     write(to, &counters, &last, &points, &mut buffer).await;
     debug!(group = %cfg.name, "history group stopped");
@@ -636,10 +661,15 @@ struct Flush<'a> {
     store: &'a Arc<Store>,
     sealing: &'a Arc<Sealing>,
     clock: &'a Clock,
+    /// Seal after the write (not on the last flush of a group that stops).
+    seal: bool,
 }
 
-/// Write the buffer, then seal what is due, in one blocking task. With
-/// nothing to write, seal only when the last seal left work.
+/// Write the buffer, then seal what is due, in one blocking task. The
+/// write is counted (`pending`, `rows_written`) as soon as it is on disk,
+/// before the seal: a long seal does not hold the room of new samples, and
+/// the seal's outcome never changes the write's. With nothing to write,
+/// seal only when the last seal left work.
 async fn write(
     to: Flush<'_>,
     counters: &Arc<Counters>,
@@ -648,29 +678,34 @@ async fn write(
     buffer: &mut Vec<NewRow>,
 ) {
     let (st, sealing, clock) = (to.store.clone(), to.sealing.clone(), to.clock.clone());
+    let n_counters = counters.clone();
     if buffer.is_empty() {
-        if sealing.more.load(Ordering::Relaxed)
-            && tokio::task::spawn_blocking(move || sealing.run(&st, clock()))
-                .await
-                .is_err()
-        {
-            warn!("history seal: the task ended without an answer");
+        if to.seal && sealing.more.load(Ordering::Relaxed) {
+            let sealed =
+                tokio::task::spawn_blocking(move || sealing.run(&st, &n_counters, || clock()));
+            if let Err(e) = sealed.await {
+                warn!("history seal: the task ended without an answer: {e}");
+            }
         }
         return;
     }
     let rows = std::mem::take(buffer);
     let n = rows.len() as u64;
+    let seal = to.seal;
     let r = tokio::task::spawn_blocking(move || {
         let started = std::time::Instant::now();
         let r = st.write(&rows);
         let took = started.elapsed();
+        n_counters.pending.fetch_sub(n, Ordering::Relaxed);
         if r.is_ok() {
-            sealing.run(&st, clock());
+            n_counters.rows_written.fetch_add(n, Ordering::Relaxed);
+            if seal {
+                sealing.run(&st, &n_counters, || clock());
+            }
         }
         (r, took)
     })
     .await;
-    counters.pending.fetch_sub(n, Ordering::Relaxed);
     let r = r.map(|(r, took)| {
         counters
             .last_flush_us
@@ -679,7 +714,6 @@ async fn write(
     });
     match r {
         Ok(Ok(_)) => {
-            counters.rows_written.fetch_add(n, Ordering::Relaxed);
             let mut last = last.lock().unwrap_or_else(|p| p.into_inner());
             for p in points {
                 if let Some(r) = &p.stored {
@@ -696,8 +730,85 @@ async fn write(
                 .lock()
                 .unwrap_or_else(|p| p.into_inner()) = Some(e.to_string());
         }
-        Err(_) => {
+        Err(e) => {
+            // the write panicked before it was counted
+            counters.pending.fetch_sub(n, Ordering::Relaxed);
             counters.dropped.fetch_add(n, Ordering::Relaxed);
+            warn!("history write: the task ended without an answer: {e}");
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "test code: a failed step fails the test"
+)]
+mod tests {
+    use super::{write, Counters, Flush, Point, Sealing};
+    use crate::store::{encode_row, Store};
+    use std::collections::HashMap;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::{Arc, Mutex};
+    use wyrm_core::{Quality, Value};
+
+    /// Task 9 fixes (c), (d): a flush counts its write as soon as it is on
+    /// disk, before the seal (`pending` is back to 0 when the seal starts),
+    /// and a seal that fails, here one that panics, never turns the written
+    /// rows into dropped ones nor skips the last-written values.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_seal_that_panics_leaves_the_write_as_it_was() {
+        let dir = std::env::temp_dir().join(format!("wyrm-hist-flush-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Arc::new(Store::open(&dir).unwrap());
+        let counters = Arc::new(Counters::default());
+        let sealing = Arc::new(Sealing::default());
+        let seen = Arc::new(AtomicU64::new(u64::MAX));
+        let (c, s) = (counters.clone(), seen.clone());
+        // the seal's clock: what `pending` is when the seal starts, then a panic
+        let clock: super::Clock = Arc::new(move || {
+            s.store(c.pending.load(Ordering::Relaxed), Ordering::Relaxed);
+            panic!("the seal fails");
+        });
+        let series = store
+            .series_id("wy/s/downstream/a/p", true)
+            .unwrap()
+            .unwrap();
+        let row = crate::store::Row {
+            t: 1_000_000,
+            v: Value::Float(1.0),
+            q: Quality::Good,
+        };
+        let points = [Point {
+            key: "wy/s/downstream/a/p".into(),
+            series,
+            stored: Some(row.clone()),
+            seen: None,
+        }];
+        let mut buffer = vec![(series, row.t, encode_row(&row.v, row.q))];
+        counters.pending.store(1, Ordering::Relaxed);
+        let last = Arc::new(Mutex::new(HashMap::new()));
+        let to = Flush {
+            store: &store,
+            sealing: &sealing,
+            clock: &clock,
+            seal: true,
+        };
+        write(to, &counters, &last, &points, &mut buffer).await;
+        assert_eq!(seen.load(Ordering::Relaxed), 0, "counted before the seal");
+        let n = |a: &AtomicU64| a.load(Ordering::Relaxed);
+        assert_eq!(n(&counters.rows_written), 1);
+        assert_eq!(n(&counters.dropped), 0);
+        assert_eq!(n(&counters.pending), 0);
+        assert_eq!(n(&counters.seals), 1, "the seal ran and failed");
+        assert_eq!(
+            last.lock().unwrap().get("wy/s/downstream/a/p"),
+            Some(&row),
+            "the last written value"
+        );
+        assert_eq!(store.read(series, 0, u64::MAX, 10).unwrap().len(), 1);
+        drop(store);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

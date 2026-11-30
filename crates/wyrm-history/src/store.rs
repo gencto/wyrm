@@ -245,6 +245,10 @@ pub struct Store {
     /// writes, once at open (days whose tail or journal is not empty), and
     /// a day leaves it when a seal finds nothing left there to seal or pack.
     due: Mutex<BTreeMap<i64, Due>>,
+    /// The number of the last write into any day ([`Due::writes`]), taken
+    /// under the `due` lock: one counter for the store, so a day purged
+    /// and written again has another number than any a seal saw before.
+    write_stamp: std::sync::atomic::AtomicU64,
     /// Identity of this store, made once at creation (`meta/id`): a
     /// standby keys its cursor by it (ADR 0036, stage C), since the journal
     /// numbers of another store mean nothing here.
@@ -262,8 +266,9 @@ struct Due {
     /// this time (a lower bound: a seal looks into the tail only when its
     /// cut is above it).
     from: u64,
-    /// Writes into the day so far: a seal takes the day out of the set
-    /// only when no write came while it looked.
+    /// The store-wide number of the last write into the day (0: none
+    /// since open): a seal takes the day out of the set only when no write
+    /// came while it looked (the same number then).
     writes: u64,
 }
 
@@ -403,6 +408,7 @@ impl Store {
             dir,
             index,
             due: Mutex::default(),
+            write_stamp: std::sync::atomic::AtomicU64::new(0),
             id,
             series: Mutex::new(series),
             days: Mutex::default(),
@@ -436,9 +442,13 @@ impl Store {
     /// `day` has new tail rows from `from` on, committed.
     fn mark_due(&self, day: i64, from: u64) {
         let mut due = lock(&self.due);
+        let stamp = self
+            .write_stamp
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            .wrapping_add(1);
         let d = due.entry(day).or_insert(Due { from, writes: 0 });
         d.from = d.from.min(from);
-        d.writes = d.writes.wrapping_add(1);
+        d.writes = stamp;
     }
 
     /// Identity of this store (see the `id` field).

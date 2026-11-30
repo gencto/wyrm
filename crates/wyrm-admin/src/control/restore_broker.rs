@@ -418,8 +418,8 @@ pub enum BrokerRestoreError {
     /// read: the old one (ADR 0053), or one it does not know.
     #[error(
         "{HISTORY_FORMAT}: the history section of the backup is of another disk format than \
-         this broker reads (a backup made before ADR 0053): it is not restored. Restore the \
-         other sections without it"
+         this broker reads (a backup made before ADR 0053): it is not restored; the other \
+         sections are"
     )]
     HistoryFormat,
     #[error(transparent)]
@@ -712,6 +712,25 @@ fn place_of(path: &str) -> Result<Place, NoPlace> {
     Ok(place)
 }
 
+/// The sections of `chosen` that a `replace` of `c` stages: `history` left
+/// out when it is of another disk format (ADR 0053: refused for that
+/// section, the other sections restore; the answer and `restore_check`
+/// say why). [`BrokerRestoreError::HistoryFormat`] when nothing is left.
+fn replaced_sections(
+    c: &Checked,
+    chosen: &[SectionName],
+) -> Result<Vec<SectionName>, BrokerRestoreError> {
+    let out: Vec<SectionName> = chosen
+        .iter()
+        .copied()
+        .filter(|s| !(c.history_format && *s == SectionName::History))
+        .collect();
+    if out.is_empty() {
+        return Err(BrokerRestoreError::HistoryFormat);
+    }
+    Ok(out)
+}
+
 /// The history store in `dir` (its `v2`), opened only if it is there in
 /// this broker's format: [`BrokerRestoreError::HistoryFormat`] when it is
 /// not (old, unknown or missing), [`BrokerRestoreError::History`] when its
@@ -739,7 +758,7 @@ fn history_opens(
     }
     let dir = scratch.join("history");
     if let Some((p, _)) = places.iter().find(|(_, p)| *p == Place::HistoryIndex) {
-        r.extract(p, &dir.join("v2").join("index.redb"), None)?;
+        r.extract(p, &dir.join("v2").join(HISTORY_INDEX), None)?;
     }
     match open_history(&dir) {
         Err(BrokerRestoreError::HistoryFormat) => Ok(false),
@@ -1487,6 +1506,7 @@ impl Control {
         accept: bool,
         by: &str,
     ) -> Result<Plan, BrokerRestoreError> {
+        let chosen = &replaced_sections(c, chosen)?;
         let d = &self.cfg.data_dir;
         let tmp = d.join(PENDING_TMP);
         // an earlier staging (it may hold opened secrets) goes before this one
@@ -1719,7 +1739,7 @@ impl Staging<'_> {
         std::fs::create_dir_all(v2.join("days")).map_err(|e| FileError::new(&v2, e))?;
         for (p, place) in &self.c.places {
             match place {
-                Place::HistoryIndex => self.r.extract(p, &v2.join("index.redb"), None)?,
+                Place::HistoryIndex => self.r.extract(p, &v2.join(HISTORY_INDEX), None)?,
                 Place::HistoryDay(day) => self.r.extract(p, &v2.join("days").join(day), None)?,
                 _ => continue,
             };
@@ -2018,7 +2038,6 @@ impl Admin {
             (ctl.clone(), path.to_owned(), sub.to_owned(), chosen.clone());
         let staged = tokio::task::spawn_blocking(move || -> Result<Plan, BrokerRestoreError> {
             let ctl = ctl2;
-            let has = |s: SectionName| chosen2.contains(&s);
             let pass = passphrase.as_deref().map(|p| &p[..]);
             let mut r = format::Reader::open(&path2, MAX_UPLOAD)?;
             let c = ctl.check_broker_backup(&mut r, pass)?;
@@ -2028,9 +2047,9 @@ impl Admin {
             if let Some(s) = chosen2.iter().find(|s| c.manifest.section(**s).is_none()) {
                 return Err(BrokerRestoreError::MissingSection(*s));
             }
-            if has(SectionName::History) && c.history_format {
-                return Err(BrokerRestoreError::HistoryFormat);
-            }
+            // `history` of another disk format is left out, the rest goes on
+            let chosen2 = replaced_sections(&c, &chosen2)?;
+            let has = |s: SectionName| chosen2.contains(&s);
             if has(SectionName::Control) && ctl.cfg.anchor_dir.is_some() {
                 return Err(BrokerRestoreError::Anchored);
             }
@@ -2099,25 +2118,32 @@ impl Admin {
             Status::Ok,
             &format!(
                 "replace; sections {}; keys replaced: {}; applied at the next start",
-                format::section_names(&chosen),
+                format::section_names(&plan.sections),
                 plan.strip_link_certs
             ),
         );
-        warn!(by = sub, sections = %format::section_names(&chosen), "restore staged: the broker stops and applies it at the next start");
+        warn!(by = sub, sections = %format::section_names(&plan.sections), "restore staged: the broker stops and applies it at the next start");
         // answer first, then stop: the supervisor starts the broker again
         let stop = ctl.clone();
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_millis(500)).await;
             stop.request_stop();
         });
-        Ok((
-            Value::Map(BTreeMap::from([
-                ("mode".to_owned(), Value::from("replace")),
-                ("sections".to_owned(), section_values(&chosen)),
-                ("restart".to_owned(), Value::Bool(true)),
-            ])),
-            true,
-        ))
+        let mut answer = BTreeMap::from([
+            ("mode".to_owned(), Value::from("replace")),
+            ("sections".to_owned(), section_values(&plan.sections)),
+            ("restart".to_owned(), Value::Bool(true)),
+        ]);
+        if chosen.len() != plan.sections.len() {
+            // `history` was left out (`replaced_sections`): said why
+            answer.insert(
+                "notes".to_owned(),
+                Value::Array(vec![Value::from(
+                    BrokerRestoreError::HistoryFormat.to_string(),
+                )]),
+            );
+        }
+        Ok((Value::Map(answer), true))
     }
 
     /// `mode: add`: what does not exist yet, live.
@@ -2992,8 +3018,9 @@ mod tests {
 
     /// ADR 0053, "Other users of the store": a `history` section of the old
     /// format (`history/index.redb`, `history/days/…`), or one with no index
-    /// of this format, is refused for that section alone (`history_format`),
-    /// told by the check; the other sections of the backup restore.
+    /// of this format, is left out of a `replace` that chooses it
+    /// (`history_format`, told by the check and the answer); the other
+    /// chosen sections restore. History alone is refused.
     #[test]
     fn an_old_format_history_section_is_refused() {
         let ctl = exporting("restore-history-old");
@@ -3025,6 +3052,7 @@ mod tests {
                 "{:?}",
                 c.notes
             );
+            // history alone: nothing to restore
             let e = ctl
                 .stage_replace(&mut r, &c, &[SectionName::History], false, "user:a")
                 .unwrap_err();
@@ -3032,11 +3060,18 @@ mod tests {
             assert_eq!(e.status(), Status::InvalidParameter);
             assert!(e.to_string().starts_with("history_format: "), "{e}");
             assert!(!d.join(PENDING).exists() && !d.join(PENDING_TMP).exists());
-            // the other sections restore
+            // with other sections: history is left out, they restore
+            let chosen = [SectionName::Dataflows, SectionName::History];
+            assert_eq!(
+                replaced_sections(&c, &chosen).unwrap(),
+                [SectionName::Dataflows]
+            );
             let plan = ctl
-                .stage_replace(&mut r, &c, &[SectionName::Dataflows], false, "user:a")
+                .stage_replace(&mut r, &c, &chosen, false, "user:a")
                 .unwrap();
+            assert_eq!(plan.sections, [SectionName::Dataflows]);
             assert_eq!(plan.dirs, ["flows/artifacts"]);
+            assert!(!d.join(PENDING).join("data/history").exists());
             assert_eq!(
                 std::fs::read(d.join(PENDING).join("data/flows/artifacts/ab/cdef.wasm")).unwrap(),
                 b"\0asm"

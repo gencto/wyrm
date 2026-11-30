@@ -633,10 +633,15 @@ async fn a_group_seals_what_it_recorded() {
     assert_eq!(raw[0].len(), 5);
     // 16 minutes on, one more sample: its flush writes it and seals the span
     let later = span + 16 * 60 * US_PER_S + 10 * US_PER_S;
+    let seals = || h.counters().seals.load(Ordering::Relaxed);
+    let before = seals();
     at.store(later, Ordering::Relaxed);
     put(&s, P, 6.0, later).await;
-    // the counter moves when the flush's blocking task (write and seal) ended
-    eventually("the sixth row flushed", || written() == 6).await;
+    // the write is counted when it is on disk, the seal after it
+    eventually("the sixth row flushed and sealed", || {
+        written() == 6 && seals() > before
+    })
+    .await;
     let st = h.store();
     let rep = st.seal(h.now_us(), usize::MAX).unwrap();
     assert_eq!(rep.spans, 0, "the engine sealed the span: {rep:?}");

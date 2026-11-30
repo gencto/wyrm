@@ -32,6 +32,14 @@ thread_local! {
     /// Days of the set of days with work that [`Store::seal`] looked at
     /// on this thread.
     pub(super) static DAYS_VISITED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// Makes the seal of this day fail on this thread (a day file that
+    /// does not read).
+    pub(super) static FAIL_DAY: std::cell::Cell<Option<i64>> = const { std::cell::Cell::new(None) };
+    /// Run once by the next [`Store::leave`] on this thread, before it
+    /// looks at the set: what other threads do in that moment.
+    #[allow(clippy::type_complexity, reason = "a test hook")]
+    pub(super) static BEFORE_LEAVE: std::cell::RefCell<Option<Box<dyn FnOnce(&Store)>>> =
+        const { std::cell::RefCell::new(None) };
     /// Blocks decoded by reads ([`decode_block`]) on this thread.
     pub(super) static BLOCKS_DECODED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
@@ -189,6 +197,8 @@ impl Store {
         let today = now / US_PER_DAY;
         let budget = u64::try_from(budget).unwrap_or(u64::MAX);
         let mut buf = Vec::new();
+        // the first failure of a day: later days are sealed all the same
+        let mut failed = None;
         // only the days that may have work (`Store::due`), oldest first
         let days: Vec<i64> = lock(&self.due).keys().copied().collect();
         for day in days {
@@ -219,12 +229,17 @@ impl Store {
                     break;
                 }
                 Err(e) => {
+                    // the day keeps its bound and is tried again; one bad
+                    // day file does not hold the seal of the others
                     self.unclaim(day, was.from);
-                    return Err(e);
+                    failed.get_or_insert(e);
                 }
             }
         }
-        Ok(report)
+        match failed {
+            Some(e) => Err(e),
+            None => Ok(report),
+        }
     }
 
     /// Take `day` of the set for a seal at `cut`: its entry as it was, the
@@ -268,6 +283,10 @@ impl Store {
                 return Ok(DayDone::Done);
             }
         };
+        #[cfg(test)]
+        if FAIL_DAY.with(std::cell::Cell::get) == Some(day) {
+            return Err(super::Error::Db("test: this day fails".into()));
+        }
         let tail_work = was.from < cut && has_sealable(&h, cut)?;
         if tail_work || journal::has_work(&h, ended)? {
             // the budget is spent: no write transaction for this day
@@ -283,6 +302,10 @@ impl Store {
 
     /// Take `day` out of the set, unless a write came since `was`.
     fn leave(&self, day: i64, was: Due) {
+        #[cfg(test)]
+        if let Some(f) = BEFORE_LEAVE.with(std::cell::RefCell::take) {
+            f(self);
+        }
         let mut due = lock(&self.due);
         if due.get(&day).is_some_and(|d| d.writes == was.writes) {
             due.remove(&day);
@@ -1209,6 +1232,57 @@ pub(crate) mod tests {
         st.seal(FAR, usize::MAX).unwrap();
         assert_eq!(visited() - v, 1);
         assert!(st.due_days().is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Task 9 fix (a): one day whose seal fails does not stop the seal of
+    /// later days; the call answers the failure, the day keeps its rows and
+    /// is sealed by a later call.
+    #[test]
+    fn a_day_that_fails_does_not_stop_later_days() {
+        let dir = temp("seal-day-fails");
+        let st = Store::open(&dir).unwrap();
+        let day2 = BASE + US_PER_DAY;
+        st.write(&[float(1, BASE + SEC, 1.0), float(1, day2 + SEC, 2.0)])
+            .unwrap();
+        let d1 = (BASE / US_PER_DAY) as i64;
+        super::FAIL_DAY.with(|f| f.set(Some(d1)));
+        let r = st.seal(FAR, usize::MAX);
+        super::FAIL_DAY.with(|f| f.set(None));
+        assert!(r.is_err(), "{r:?}");
+        let blocks: Vec<i64> = st.dump().into_iter().map(|b| b.0).collect();
+        assert_eq!(blocks, [d1 + 1], "the later day sealed");
+        assert_eq!(st.due_days(), [d1], "the day that failed stays");
+        let rep = st.seal(FAR, usize::MAX).unwrap();
+        assert_eq!((rep.spans, rep.rows), (1, 1));
+        assert!(st.due_days().is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Task 9 fix (g): a day purged and written again while a seal looks
+    /// at it is not taken out of the set by that seal (the new write has
+    /// another number than the one the seal saw: no ABA).
+    #[test]
+    fn a_day_written_again_while_a_seal_looks_stays_in_the_set() {
+        let dir = temp("seal-aba");
+        let st = Store::open(&dir).unwrap();
+        st.write(&[float(1, BASE + SEC, 1.0)]).unwrap();
+        let d1 = (BASE / US_PER_DAY) as i64;
+        // the day is sealed and packed whole, so the seal takes it out; in
+        // that moment another thread purges it and writes it again
+        super::BEFORE_LEAVE.with(|h| {
+            *h.borrow_mut() = Some(Box::new(|st: &Store| {
+                st.purge(None, 0, u64::MAX).unwrap();
+                st.write(&[float(1, BASE + 2 * SEC, 2.0)]).unwrap();
+            }));
+        });
+        let rep = st.seal(FAR, usize::MAX).unwrap();
+        assert_eq!((rep.spans, rep.rows), (1, 1));
+        assert!(super::BEFORE_LEAVE.with(|h| h.borrow().is_none()), "it ran");
+        assert_eq!(st.due_days(), [d1], "the new write keeps the day");
+        let rep = st.seal(FAR, usize::MAX).unwrap();
+        assert_eq!((rep.spans, rep.rows), (1, 1));
+        assert_eq!(scan_all(&st, 1, 0, FAR).len(), 1);
         let _ = std::fs::remove_dir_all(dir);
     }
 
