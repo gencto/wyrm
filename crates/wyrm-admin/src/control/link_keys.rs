@@ -307,7 +307,7 @@ impl Control {
 
     /// `data_dir/links/<id>`; refuses ids that could leave that directory.
     pub(super) fn link_dir(&self, id: &str) -> Result<PathBuf, LinkError> {
-        crate::registry::validate_link_id(id).map_err(LinkError::invalid_parameter)?;
+        crate::registry::validate_link_id(id).map_err(LinkError::from)?;
         Ok(self.cfg.data_dir.join("links").join(id))
     }
 
@@ -315,7 +315,7 @@ impl Control {
     /// 0700), created on demand and removed with the link. Embedded and
     /// process links get it; external links keep their state themselves.
     pub(super) fn link_data_dir(&self, id: &str) -> Result<PathBuf, LinkError> {
-        crate::registry::validate_link_id(id).map_err(LinkError::invalid_parameter)?;
+        crate::registry::validate_link_id(id).map_err(LinkError::from)?;
         let rel = Path::new("links").join(id).join("data");
         secret::create_missing_private(&self.cfg.data_dir)
             .and_then(|()| secret::private_dir(&self.cfg.data_dir, &rel))

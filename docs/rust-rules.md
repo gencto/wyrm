@@ -490,12 +490,18 @@ Result<_, String>`) or a text error type of the crate (`pub type Error =
 String;`); clippy `map_err_ignore` (baselined), C14 `dropped-cause` (rule 13).
 How an error carries its cause: rule 13, "The cause of an error".
 
-**Left as text on purpose** (decided 2026-11-30, issue #205):
+**Left as text on purpose** (decided 2026-11-30, issues #203, #205):
 
 - an `apply` of the trait `wyrm_state::State` (`FlowStore` in
-  `wyrm-flow/src/store.rs`, the registry): the trait fixes
-  `Result<(), String>`, and the store wraps the text in its own typed
-  `StateError::Rejected`;
+  `wyrm-flow/src/store.rs`, the registry: `Registry::apply` and its steps,
+  `check_profile`): the trait fixes `Result<(), String>`, and the store
+  wraps the text in its own typed `StateError::Rejected`. The bridge
+  `impl From<LinkIdError> for String` in `wyrm-admin/src/registry.rs` serves
+  these steps alone; every other caller keeps the type (`LinkError::from`,
+  `InstallError::LinkId`);
+- `Control.repo` in `wyrm-admin` (`Result<Vec<RepoEntry>, String>`): the
+  state of the repository index, cloned and compared, no function's
+  result; `InstallError::RepoUnreachable` carries its text;
 - the readers of `wyrm-flow/src/readers.rs` (`Result<Msg, (Status, String)>`):
   the pair is the `{code, message}` map the block sends on its port, a status
   that is typed and a message for people; nothing branches on the text;

@@ -1057,3 +1057,103 @@ fn iso_dates() {
     assert_eq!(super::iso_utc(951_782_400), "2000-02-29T00:00:00Z");
     assert_eq!(super::iso_utc(1_792_640_580), "2026-10-22T03:43:00Z");
 }
+
+/// Issue #203: the wire status of each typed error of the control plane
+/// (#201), variant by variant. An error that refuses an action becomes a
+/// `LinkError` through its one `From` (the status of the answer); an error
+/// of an install, update or rollback is no status at all: the action
+/// answers `{success: false, message}` with the error's text.
+#[test]
+fn typed_errors_meet_their_status() {
+    use super::updates::{NoUpdate, RollbackError, UpdateError};
+    use super::{CaPemError, ComponentError, InstallError, LinkError, RoleGrantsError, ViaError};
+    use crate::registry::{LinkIdError, WatchKeyError};
+    use wyrm_core::{Status, Value};
+    use x509_parser::error::{PEMError, X509Error};
+    use x509_parser::nom::Err as Nom;
+    let seg = || wyrm_core::keyspace::validate_segment("").unwrap_err();
+    let s = |t: &str| t.to_owned();
+    let refused: Vec<(String, LinkError)> = vec![
+        (
+            s("RoleGrantsError"),
+            RoleGrantsError(Box::new(std::io::Error::other("no"))).into(),
+        ),
+        (s("CaPemError::TooLarge"), CaPemError::TooLarge.into()),
+        (
+            s("CaPemError::Pem"),
+            CaPemError::Pem(Nom::Error(PEMError::MissingHeader)).into(),
+        ),
+        (s("CaPemError::NotOne"), CaPemError::NotOne.into()),
+        (
+            s("CaPemError::Parse"),
+            CaPemError::Parse(Nom::Error(X509Error::InvalidVersion)).into(),
+        ),
+        (s("CaPemError::NotCa"), CaPemError::NotCa.into()),
+        (s("ViaError::Segment"), ViaError::Segment(seg()).into()),
+        (s("ViaError::Taken"), ViaError::Taken(s("edge")).into()),
+        (
+            s("LinkIdError::Segment"),
+            LinkIdError::Segment(seg()).into(),
+        ),
+        (s("LinkIdError::Dot"), LinkIdError::Dot(s("..")).into()),
+        (
+            s("LinkIdError::Reserved"),
+            LinkIdError::Reserved(s("admin")).into(),
+        ),
+        (
+            s("WatchKeyError::Place"),
+            WatchKeyError::Place(s("wy/s/sys/x")).into(),
+        ),
+        (
+            s("WatchKeyError::Segment"),
+            WatchKeyError::Segment {
+                key: s("wy/s/downstream//x"),
+                source: seg(),
+            }
+            .into(),
+        ),
+        (
+            s("WatchKeyError::Suffix"),
+            WatchKeyError::Suffix(s("wy/s/downstream/l/~val")).into(),
+        ),
+    ];
+    for (what, e) in refused {
+        assert_eq!(e.status, Status::InvalidParameter, "{what}");
+        assert!(!e.is_quiet(), "{what}: the caller reads why");
+    }
+
+    // answered, not refused: the status of the answer is `Ok`
+    let answered: Vec<(&str, Box<dyn std::fmt::Display>)> = vec![
+        (
+            "InstallError::NoListener",
+            Box::new(InstallError::NoListener),
+        ),
+        (
+            "InstallError::Component",
+            Box::new(InstallError::Component(ComponentError::Store(
+                std::io::Error::other("no"),
+            ))),
+        ),
+        (
+            "UpdateError::OnDisk",
+            Box::new(UpdateError::OnDisk {
+                name: s("pkg"),
+                version: s("2.0.0"),
+            }),
+        ),
+        ("NoUpdate::NoLink", Box::new(NoUpdate::NoLink(s("pkg")))),
+        (
+            "RollbackError::NoPrevious",
+            Box::new(RollbackError::NoPrevious(s("pkg"))),
+        ),
+    ];
+    for (what, e) in answered {
+        let text = e.to_string();
+        let v = super::outcome(Err::<String, _>(e));
+        let Value::Map(m) = v else {
+            panic!("{what}: an install result is a map")
+        };
+        assert_eq!(m.get("success"), Some(&Value::Bool(false)), "{what}");
+        assert_eq!(m.get("message"), Some(&Value::Str(text)), "{what}");
+    }
+}

@@ -23,8 +23,19 @@ pub enum LinkIdError {
     Reserved(String),
 }
 
-/// For the callers whose own error is text: `validate_link_id(id)?` reads as
-/// before.
+/// An action that names a link id that is none: `InvalidParameter`.
+impl From<LinkIdError> for wyrm_link_sdk::LinkError {
+    fn from(e: LinkIdError) -> Self {
+        wyrm_link_sdk::LinkError::invalid_parameter(e.to_string())
+    }
+}
+
+/// For two steps of [`wyrm_state::State::apply`] only (`install_link`,
+/// `quarantine_seen`): that trait fixes their error as `String`, and
+/// `validate_link_id(id)?` reads there as before. Every other
+/// caller keeps the type (`LinkError::from`, `InstallError::LinkId`,
+/// `RestoreError::LinkId`); docs/rust-rules.md rule 8, "Left as text on
+/// purpose".
 impl From<LinkIdError> for String {
     fn from(e: LinkIdError) -> Self {
         e.to_string()
@@ -921,6 +932,13 @@ pub fn check_watch_key(key: &str) -> Result<(), WatchKeyError> {
         }
     }
     Ok(())
+}
+
+/// `add_watch` with a key the historian does not watch.
+impl From<WatchKeyError> for wyrm_link_sdk::LinkError {
+    fn from(e: WatchKeyError) -> Self {
+        wyrm_link_sdk::LinkError::invalid_parameter(e.to_string())
+    }
 }
 
 /// Why a key is not watched by the historian; each holds the key as given.

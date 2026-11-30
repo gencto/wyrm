@@ -950,7 +950,7 @@ mod broker_actions {
                 let (role, path, level) = (a.role.as_str(), a.path.as_str(), a.level);
                 roles
                     .set_grant(role, path, level)
-                    .map_err(|e| LinkError::invalid_parameter(e.to_string()))?;
+                    .map_err(LinkError::from)?;
                 admin.ctl.record(
                     sub,
                     AuditOp::UpdatePermissions,
