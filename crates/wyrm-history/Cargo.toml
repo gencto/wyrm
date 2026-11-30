@@ -8,6 +8,10 @@ license.workspace = true
 repository.workspace = true
 authors.workspace = true
 
+[features]
+# `Historian::open_with_clock`: tests run the historian on a clock of their own
+testkit = []
+
 [dependencies]
 redb.workspace = true
 wyrm-core = { workspace = true, features = ["rand"] }
@@ -19,6 +23,7 @@ zenoh.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "time", "macros"] }
 
 [dev-dependencies]
+wyrm-history = { path = ".", features = ["testkit"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
 wyrm-link-sdk = { workspace = true, features = ["harness"] }
 wyrm-bench.workspace = true

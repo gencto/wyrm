@@ -250,13 +250,18 @@ pub struct Historian {
 
 impl Historian {
     pub fn open(dir: &Path) -> crate::store::Result<Arc<Self>> {
-        Self::open_with_clock(dir, Arc::new(now_us))
+        Self::open_on(dir, Arc::new(now_us))
     }
 
     /// [`Historian::open`] on `clock` instead of the wall clock: time is an
     /// input, so a test runs on fixed days (a run across UTC midnight
-    /// included) whatever the hour it is run at.
+    /// included) whatever the hour it is run at (feature `testkit`).
+    #[cfg(feature = "testkit")]
     pub fn open_with_clock(dir: &Path, clock: Clock) -> crate::store::Result<Arc<Self>> {
+        Self::open_on(dir, clock)
+    }
+
+    fn open_on(dir: &Path, clock: Clock) -> crate::store::Result<Arc<Self>> {
         Ok(Arc::new(Self {
             store: Arc::new(Store::open(dir)?),
             counters: Arc::default(),
@@ -451,9 +456,12 @@ async fn stop(r: Running) {
 struct Point {
     key: String,
     series: u32,
-    /// Last row in the store (or written since): duplicates and unchanged
-    /// values are skipped against it.
+    /// Last row on disk: in the store at the start, or written by a flush.
     stored: Option<Row>,
+    /// Last row put in the buffer since the last flush. A write that fails
+    /// drops it, and `stored` stays what is on disk. Duplicates and
+    /// unchanged values are skipped against this one, else `stored`.
+    pushed: Option<Row>,
     /// Last sample seen (`Interval` logging).
     seen: Option<Sample>,
 }
@@ -510,6 +518,7 @@ async fn run_group(
                     key,
                     series,
                     stored,
+                    pushed: None,
                     seen: None,
                 })
             })
@@ -565,25 +574,9 @@ async fn run_group(
                     continue;
                 }
                 let p = &mut points[i];
-                let record = match cfg.logging {
-                    Logging::Interval => {
-                        p.seen = Some(s);
-                        None
-                    }
-                    Logging::AllData => {
-                        let new = p.stored.as_ref().is_none_or(|r| s.t > r.t);
-                        new.then_some(s)
-                    }
-                    Logging::PointChange => {
-                        let changed = p
-                            .stored
-                            .as_ref()
-                            .is_none_or(|r| s.t > r.t && (r.v != s.v || r.q != s.q));
-                        changed.then_some(s)
-                    }
-                    Logging::None => None,
-                };
-                if let Some(s) = record {
+                if cfg.logging == Logging::Interval {
+                    p.seen = Some(s);
+                } else if wanted(cfg.logging, p, &s) {
                     push(&mut buffer, &counters, p, s.t, s.v, s.q);
                 }
             }
@@ -597,7 +590,7 @@ async fn run_group(
             }
             _ = flush.tick() => {
                 let to = Flush { store: &store, sealing: &sealing, clock: &clock, seal: true };
-                write(to, &counters, &last, &points, &mut buffer).await;
+                write(to, &counters, &last, &mut points, &mut buffer).await;
             }
             _ = stop.changed() => break,
         }
@@ -611,7 +604,7 @@ async fn run_group(
         clock: &clock,
         seal: false,
     };
-    write(to, &counters, &last, &points, &mut buffer).await;
+    write(to, &counters, &last, &mut points, &mut buffer).await;
     debug!(group = %cfg.name, "history group stopped");
 }
 
@@ -638,6 +631,18 @@ async fn follow(client: WyrmClient, key: String, i: usize, tx: mpsc::Sender<(usi
     }
 }
 
+/// Is sample `s` a row to record under `logging` (`All Data`, `Point
+/// Change`)? Against the newest row of `p`: the one in the buffer, else the
+/// one on disk.
+fn wanted(logging: Logging, p: &Point, s: &Sample) -> bool {
+    let newest = p.pushed.as_ref().or(p.stored.as_ref());
+    match logging {
+        Logging::AllData => newest.is_none_or(|r| s.t > r.t),
+        Logging::PointChange => newest.is_none_or(|r| s.t > r.t && (r.v != s.v || r.q != s.q)),
+        Logging::Interval | Logging::None => false,
+    }
+}
+
 fn push(
     buffer: &mut Vec<NewRow>,
     counters: &Counters,
@@ -652,7 +657,7 @@ fn push(
     }
     buffer.push((p.series, t, encode_row(&v, q)));
     counters.pending.fetch_add(1, Ordering::Relaxed);
-    p.stored = Some(Row { t, v, q });
+    p.pushed = Some(Row { t, v, q });
 }
 
 /// Where a flush writes: the store, and the seal that follows each write.
@@ -669,12 +674,13 @@ struct Flush<'a> {
 /// write is counted (`pending`, `rows_written`) as soon as it is on disk,
 /// before the seal: a long seal does not hold the room of new samples, and
 /// the seal's outcome never changes the write's. With nothing to write,
-/// seal only when the last seal left work.
+/// seal only when the last seal left work. A point's buffered row becomes
+/// its stored row only once the write is on disk; a failed write drops it.
 async fn write(
     to: Flush<'_>,
     counters: &Arc<Counters>,
     last: &Arc<Mutex<HashMap<String, Row>>>,
-    points: &[Point],
+    points: &mut [Point],
     buffer: &mut Vec<NewRow>,
 ) {
     let (st, sealing, clock) = (to.store.clone(), to.sealing.clone(), to.clock.clone());
@@ -715,11 +721,15 @@ async fn write(
     match r {
         Ok(Ok(_)) => {
             let mut last = last.lock().unwrap_or_else(|p| p.into_inner());
-            for p in points {
+            for p in points.iter_mut() {
+                if let Some(r) = p.pushed.take() {
+                    p.stored = Some(r);
+                }
                 if let Some(r) = &p.stored {
                     last.insert(p.key.clone(), r.clone());
                 }
             }
+            return;
         }
         Ok(Err(e)) => {
             counters.write_errors.fetch_add(1, Ordering::Relaxed);
@@ -737,6 +747,10 @@ async fn write(
             warn!("history write: the task ended without an answer: {e}");
         }
     }
+    // not on disk: the next sample is judged against what is
+    for p in points.iter_mut() {
+        p.pushed = None;
+    }
 }
 
 #[cfg(test)]
@@ -746,12 +760,13 @@ async fn write(
     reason = "test code: a failed step fails the test"
 )]
 mod tests {
-    use super::{write, Counters, Flush, Point, Sealing};
+    use super::{push, wanted, write, Counters, Flush, Logging, Point, Sealing};
     use crate::store::{encode_row, Store};
+    use crate::time::US_PER_DAY;
     use std::collections::HashMap;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::{Arc, Mutex};
-    use wyrm_core::{Quality, Value};
+    use wyrm_core::{Quality, Sample, Value};
 
     /// Task 9 fixes (c), (d): a flush counts its write as soon as it is on
     /// disk, before the seal (`pending` is back to 0 when the seal starts),
@@ -780,10 +795,11 @@ mod tests {
             v: Value::Float(1.0),
             q: Quality::Good,
         };
-        let points = [Point {
+        let mut points = [Point {
             key: "wy/s/downstream/a/p".into(),
             series,
-            stored: Some(row.clone()),
+            stored: None,
+            pushed: Some(row.clone()),
             seen: None,
         }];
         let mut buffer = vec![(series, row.t, encode_row(&row.v, row.q))];
@@ -795,7 +811,7 @@ mod tests {
             clock: &clock,
             seal: true,
         };
-        write(to, &counters, &last, &points, &mut buffer).await;
+        write(to, &counters, &last, &mut points, &mut buffer).await;
         assert_eq!(seen.load(Ordering::Relaxed), 0, "counted before the seal");
         let n = |a: &AtomicU64| a.load(Ordering::Relaxed);
         assert_eq!(n(&counters.rows_written), 1);
@@ -808,6 +824,85 @@ mod tests {
             "the last written value"
         );
         assert_eq!(store.read(series, 0, u64::MAX, 10).unwrap().len(), 1);
+        assert_eq!(points[0].stored, Some(row), "on disk: stored");
+        assert_eq!(points[0].pushed, None);
+        drop(store);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// #179: a write that fails leaves the point's stored row as it is on
+    /// disk. Before, `push` moved it at once, so after a failed write Point
+    /// Change logging skipped the next sample equal to the lost one, and that
+    /// value never reached the store.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_failed_write_keeps_the_stored_row_of_the_disk() {
+        let dir = std::env::temp_dir().join(format!("wyrm-hist-lost-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Arc::new(Store::open(&dir).unwrap());
+        let counters = Arc::new(Counters::default());
+        let sealing = Arc::new(Sealing::default());
+        let clock: super::Clock = Arc::new(|| 0);
+        let key = "wy/s/downstream/a/p";
+        let series = store.series_id(key, true).unwrap().unwrap();
+        let mut points = [Point {
+            key: key.into(),
+            series,
+            stored: None,
+            pushed: None,
+            seen: None,
+        }];
+        let last = Arc::new(Mutex::new(HashMap::new()));
+        let to = Flush {
+            store: &store,
+            sealing: &sealing,
+            clock: &clock,
+            seal: false,
+        };
+        let sample = |t: u64, v: f64| Sample {
+            v: Value::Float(v),
+            q: Quality::Good,
+            t,
+        };
+        let mut buffer = Vec::new();
+        // a change that each step records once, the way the group loop does
+        let offer = |points: &mut [Point], buffer: &mut Vec<_>, s: Sample| {
+            let p = &mut points[0];
+            let w = wanted(Logging::PointChange, p, &s);
+            if w {
+                push(buffer, &counters, p, s.t, s.v, s.q);
+            }
+            w
+        };
+        // day 1: 1.0 is written
+        let day = 20_000 * US_PER_DAY;
+        assert!(offer(&mut points, &mut buffer, sample(day + 1, 1.0)));
+        assert!(
+            !offer(&mut points, &mut buffer, sample(day + 2, 1.0)),
+            "the same value in one flush"
+        );
+        write(to, &counters, &last, &mut points, &mut buffer).await;
+        assert_eq!(counters.rows_written.load(Ordering::Relaxed), 1);
+        // day 2: 2.0, and its day file cannot be made
+        let next = day + US_PER_DAY;
+        assert!(offer(&mut points, &mut buffer, sample(next + 1, 2.0)));
+        let (days, away) = (store.dir().join("days"), store.dir().join("days.away"));
+        std::fs::rename(&days, &away).unwrap();
+        write(to, &counters, &last, &mut points, &mut buffer).await;
+        assert_eq!(counters.write_errors.load(Ordering::Relaxed), 1);
+        assert_eq!(points[0].stored.as_ref().map(|r| r.t), Some(day + 1));
+        // 2.0 again: not on disk, so recorded
+        assert!(
+            offer(&mut points, &mut buffer, sample(next + 2, 2.0)),
+            "the lost value is recorded again"
+        );
+        std::fs::rename(&away, &days).unwrap();
+        write(to, &counters, &last, &mut points, &mut buffer).await;
+        let rows = store.read(series, 0, u64::MAX, 10).unwrap();
+        let got: Vec<(u64, Value)> = rows.into_iter().map(|r| (r.t, r.v)).collect();
+        assert_eq!(
+            got,
+            [(day + 1, Value::Float(1.0)), (next + 2, Value::Float(2.0))]
+        );
         drop(store);
         let _ = std::fs::remove_dir_all(dir);
     }

@@ -380,12 +380,61 @@ fn many_new_watches_do_not_stall_the_runtime() {
     });
 }
 
+/// How one history query ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ended {
+    /// One or more arrays of rows.
+    Rows,
+    /// Refused with `busy`.
+    Busy,
+    /// Another refusal.
+    Other,
+    /// No reply at all.
+    None,
+}
+
+/// One history query, waiting longer than a query waits for its read
+/// ([`wyrm_history::query::QUEUE_WAIT`]): a query the historian keeps is
+/// answered before this gives up.
+async fn history_ended(s: &zenoh::Session, selector: &str) -> Ended {
+    let wait = wyrm_history::query::QUEUE_WAIT + Duration::from_secs(5);
+    let rx = s
+        .get(selector)
+        .consolidation(zenoh::query::ConsolidationMode::None)
+        .timeout(wait)
+        .await
+        .unwrap();
+    let mut ended = Ended::None;
+    while let Ok(r) = rx.recv_async().await {
+        let Ok(smp) = r.result() else {
+            ended = Ended::Other;
+            continue;
+        };
+        let status = smp
+            .attachment()
+            .and_then(|a| codec::from_slice::<wyrm_core::Attachment>(&a.to_bytes()).ok())
+            .and_then(|a| a.status);
+        if status == Some(wyrm_core::Status::Busy.into()) {
+            ended = Ended::Busy;
+        } else if codec::from_slice::<Vec<HistRow>>(&smp.payload().to_bytes()).is_ok() {
+            ended = Ended::Rows;
+        } else {
+            ended = Ended::Other;
+        }
+    }
+    ended
+}
+
 /// Many more history queries at once than the historian takes
 /// (`QUERY_QUEUE` waiting, `MAX_ANSWERS` with a task, `MAX_QUERIES`
 /// reading): every one ends with rows, with a refusal or with nothing, none
-/// holds a worker, and the historian answers the next one as before.
+/// holds a worker, and the historian answers the next one as before. A
+/// query that found room in the queue is answered (rows, or `busy` after
+/// `QUEUE_WAIT`); one that found the queue full is answered `busy` while
+/// the `busy` queue has room, else dropped.
 #[test]
 fn a_flood_of_history_queries_ends() {
+    use wyrm_history::query::{BUSY_QUEUE, QUERY_QUEUE};
     let n = 3000;
     let ended = Arc::new(AtomicUsize::new(0));
     let seen = ended.clone();
@@ -410,17 +459,34 @@ fn a_flood_of_history_queries_ends() {
         for _ in 0..n {
             let (s, selector, seen) = (s.clone(), selector.clone(), seen.clone());
             gets.spawn(async move {
-                let rows = history(&s, &selector).await;
+                let e = history_ended(&s, &selector).await;
                 seen.fetch_add(1, Ordering::Relaxed);
-                !rows.is_empty()
+                e
             });
         }
-        let mut answered = 0;
+        let mut count = std::collections::BTreeMap::<&str, usize>::new();
         while let Some(r) = gets.join_next().await {
-            answered += usize::from(r.unwrap());
+            let name = match r.unwrap() {
+                Ended::Rows => "rows",
+                Ended::Busy => "busy",
+                Ended::Other => "other",
+                Ended::None => "none",
+            };
+            *count.entry(name).or_default() += 1;
         }
-        println!("{answered} of {n} history queries answered with rows");
-        assert!(answered > 0, "no query of the flood got rows");
+        let of = |k: &str| count.get(k).copied().unwrap_or(0);
+        let (rows, busy, none) = (of("rows"), of("busy"), of("none"));
+        println!("{n} history queries: {rows} with rows, {busy} busy, {none} without an answer");
+        assert_eq!(rows + busy + none, n, "every one ends: {count:?}");
+        assert_eq!(of("other"), 0, "no other answer: {count:?}");
+        // the first ones find the queue empty: each is answered, with rows
+        // (their reads are short, well inside `QUEUE_WAIT`)
+        assert!(rows >= QUERY_QUEUE, "{count:?}");
+        // far more than the queue and the tasks hold come at once
+        assert!(busy > 0, "{count:?}");
+        // a query is dropped only while the `busy` queue is full, and each
+        // query in it then gets its answer
+        assert!(none == 0 || busy >= BUSY_QUEUE, "{count:?}");
         // the flood left nothing behind: one more read is answered
         let mut rows = Vec::new();
         for _ in 0..50 {
