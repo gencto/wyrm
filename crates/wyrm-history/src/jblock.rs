@@ -1,7 +1,9 @@
 //! The journal block of ADR 0053: up to 4096 change-journal entries of one
 //! day file, `seq → (series, t)`, packed small.
 //!
-//! Layout: `[count LEB128][first seq u64 LE][last seq u64 LE]`, then for each
+//! Layout: `[format u8 = 1][count LEB128][first seq u64 LE][last seq u64 LE]`
+//! (another format byte is refused as corrupt: a newer broker's block),
+//! then for each
 //! entry the `seq` as a LEB128 delta from the previous entry (the first entry
 //! is the header's `first seq` and has no delta), the series as LEB128 and `t`
 //! as a zigzag LEB128 delta from the previous entry's `t` (the first from 0).
@@ -11,6 +13,9 @@ use crate::block::{put_varint, unzz, zz, BlockError, Reader};
 
 /// The most entries of one journal block.
 pub(crate) const JOURNAL_BLOCK: usize = 4096;
+
+/// The format byte this code writes and reads, first in every block.
+const FORMAT: u8 = 1;
 
 /// The fewest bytes one entry takes: a series and a `t` delta, one byte each.
 const MIN_ENTRY: usize = 2;
@@ -23,7 +28,8 @@ pub(crate) fn encode(entries: &[(u64, u32, u64)]) -> Result<Vec<u8>, BlockError>
     if entries.len() > JOURNAL_BLOCK {
         return Err(BlockError::Input("too many journal entries"));
     }
-    let mut out = Vec::with_capacity(entries.len() * 5 + 24);
+    let mut out = Vec::with_capacity(entries.len() * 5 + 25);
+    out.push(FORMAT);
     put_varint(&mut out, u64::try_from(entries.len()).unwrap_or(u64::MAX));
     out.extend_from_slice(&first.0.to_le_bytes());
     out.extend_from_slice(&last.0.to_le_bytes());
@@ -49,6 +55,9 @@ fn delta(a: u64, b: u64) -> i64 {
 }
 
 fn header(r: &mut Reader<'_>) -> Result<(usize, u64, u64), BlockError> {
+    if r.byte()? != FORMAT {
+        return Err(BlockError::Corrupt("unknown journal block format"));
+    }
     let Ok(count) = usize::try_from(r.varint()?) else {
         return Err(BlockError::Corrupt("bad count"));
     };
@@ -183,7 +192,7 @@ mod tests {
         let want = e.last().unwrap().0;
         assert_eq!(last_seq(&bytes).unwrap(), want);
         // The header alone is enough.
-        let head = &bytes[..bytes.len().min(3 + 16)];
+        let head = &bytes[..bytes.len().min(1 + 3 + 16)];
         assert_eq!(last_seq(head).unwrap(), want);
     }
 
@@ -200,13 +209,24 @@ mod tests {
         long.push(0);
         assert!(decode(&long, &mut Vec::new()).is_err());
         // A huge count with no bytes behind it reserves nothing.
-        let mut huge = Vec::new();
+        let mut huge = vec![FORMAT];
         put_varint(&mut huge, u64::MAX);
         assert!(decode(&huge, &mut Vec::new()).is_err());
-        let mut big = Vec::new();
+        let mut big = vec![FORMAT];
         put_varint(&mut big, 4096);
         big.extend_from_slice(&[0; 16]);
         assert!(decode(&big, &mut Vec::new()).is_err());
+        // Another format byte: a newer broker's block, refused.
+        for f in [0u8, 2, 0xff] {
+            let mut b = bytes.clone();
+            b[0] = f;
+            assert!(matches!(
+                decode(&b, &mut Vec::new()),
+                Err(BlockError::Corrupt(_))
+            ));
+            assert!(last_seq(&b).is_err());
+        }
+        assert_eq!(bytes[0], FORMAT);
         // Flipped bytes never panic.
         for i in 0..bytes.len() {
             let mut b = bytes.clone();
