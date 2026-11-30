@@ -1650,8 +1650,7 @@ impl Alarm {
             Value::Str(s) => s.trim().parse().map_err(|_| invalid("id", "a record id")),
             number => number
                 .to_int()
-                .ok()
-                .ok_or_else(|| invalid("id", "must be a whole number from 0")),
+                .map_err(|e| invalid("id", format_args!("must be a whole number from 0 ({e})"))),
         }
     }
 

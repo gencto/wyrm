@@ -499,9 +499,18 @@ mod tests {
         }
         for (v, msg) in [
             (Value::from("nine"), "id: a record id"),
-            (Value::Int(-1), "id: must be a whole number from 0"),
-            (Value::Float(1.5), "id: must be a whole number from 0"),
-            (Value::Bool(true), "id: must be a whole number from 0"),
+            (
+                Value::Int(-1),
+                "id: must be a whole number from 0 (a negative number)",
+            ),
+            (
+                Value::Float(1.5),
+                "id: must be a whole number from 0 (not a whole number)",
+            ),
+            (
+                Value::Bool(true),
+                "id: must be a whole number from 0 (not a number)",
+            ),
         ] {
             let a = RecordArg::decode(args([("id", v)])).unwrap();
             assert_eq!(Alarm::record_id(&a.id).unwrap_err().msg, msg);
