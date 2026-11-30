@@ -74,16 +74,12 @@ pub(super) async fn watch_states(ctl: Arc<Control>, ctx: LinkCtx, embedded: Runn
     }
 }
 
-/// May the version before this one be the next to open the files? While the
-/// broker's own update is in its trial (a kill, or a trial given up, is
-/// followed by the guard's way back), and from the moment a rollback of a
-/// confirmed update is asked (`rollback_update`: the guard goes back at the
-/// next start, however this process ends).
+/// May the version before this one be the next to open the files? What
+/// `update.json` says ([`crate::release::UpdateFile::previous_may_start`]):
+/// in a trial, from the moment a rollback is asked, and after a rollback
+/// until the version it left current came up.
 pub(super) fn previous_version_may_start(data_dir: &Path) -> bool {
-    use crate::release::UpdateState;
-    crate::release::UpdateFile::load(data_dir).is_some_and(|u| {
-        u.in_trial() || (u.state == UpdateState::Confirmed && !u.rollback.is_empty())
-    })
+    crate::release::UpdateFile::load(data_dir).is_some_and(|u| u.previous_may_start())
 }
 
 impl Admin {

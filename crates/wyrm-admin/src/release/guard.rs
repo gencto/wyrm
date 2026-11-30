@@ -151,6 +151,23 @@ impl UpdateFile {
         self.state == UpdateState::Trial
     }
 
+    /// May the guard start the other version of this update at a next start,
+    /// so the version before the one that runs be the next to open the files?
+    /// While the update is in its trial (a kill, or a trial given up, is
+    /// followed by the way back), from the moment a rollback of a confirmed
+    /// update is asked (the guard goes back at the next start, however the
+    /// process ends), and after a rollback until the version it left current
+    /// came up once (`settled`: until then the guard may switch again). The
+    /// audit journal writes in the form every earlier version opens while this
+    /// holds, and only then may the guard make the older version current.
+    pub fn previous_may_start(&self) -> bool {
+        match self.state {
+            UpdateState::Trial => true,
+            UpdateState::Confirmed => !self.rollback.is_empty(),
+            UpdateState::RolledBack | UpdateState::Failed => !self.settled,
+        }
+    }
+
     /// The stores whose SCHEMA the update moved.
     pub fn moved(&self) -> Vec<String> {
         moved(&self.from_schemas, &self.to_schemas)
@@ -420,6 +437,12 @@ fn restore_for(data_dir: &Path, u: &UpdateFile, moved: &[String]) -> Result<(), 
 
 /// The version `current` names is verified, or another version of the
 /// update that is; `Err` when nothing verified can be started.
+///
+/// The other version is made current only where it opens the files as they
+/// are: the newer one (`to`) always, the older one (`from`) only while
+/// [`UpdateFile::previous_may_start`] holds. In any other state (a
+/// confirmed update, a rollback that settled) the version that runs wrote
+/// what an older one may refuse (a batch announced in the audit anchor).
 fn verified_current(
     layout: &Layout,
     data_dir: &Path,
@@ -434,6 +457,7 @@ fn verified_current(
     let mut u = UpdateFile::load(data_dir);
     let other = u
         .as_ref()
+        .filter(|u| current == u.from || u.previous_may_start())
         .map(|u| other_of(u, &current).to_owned())
         .filter(|o| o != &current && layout.verify(o, keys).is_ok());
     let Some(other) = other else {

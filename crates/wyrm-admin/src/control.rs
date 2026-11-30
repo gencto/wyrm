@@ -235,6 +235,11 @@ pub struct Control {
     store: Mutex<Store<Registry>>,
     /// The audit journal: its writer thread owns the store (`crate::journal`).
     audit: Journal,
+    /// Held while `update.json` is read and written and while the journal is
+    /// made to follow it: one change of the file at a time, and the journal's
+    /// switches in the order of the files they follow
+    /// ([`Control::change_update`]).
+    update_file: Mutex<()>,
     /// Tests look at the files and the journal here: called when `update.json` is
     /// on disk, before the journal is told to follow it.
     #[cfg(test)]
@@ -402,6 +407,7 @@ impl Control {
             cfg,
             store: Mutex::new(store),
             audit: Journal::start(audit, in_trial)?,
+            update_file: Mutex::new(()),
             #[cfg(test)]
             update_saved: Mutex::new(None),
             pki,

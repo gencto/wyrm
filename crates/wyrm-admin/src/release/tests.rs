@@ -1729,26 +1729,45 @@ fn the_guard_starts_only_a_verified_binary() {
     assert_eq!(run().unwrap(), Guarded::Nothing);
     assert_eq!(l.current_version().as_deref(), Some("0.2.0"));
 
-    // the binary is replaced: not started; the other version of the
-    // update, which verifies, is
-    UpdateFile {
+    // the binary is replaced: not started. The update is confirmed: the
+    // version that ran wrote files the older one may refuse (a batch announced
+    // in the audit anchor), so the guard does not go back to it and starts
+    // nothing (#153)
+    let update = |state| UpdateFile {
         from: "0.1.0".into(),
         to: "0.2.0".into(),
-        state: UpdateState::Confirmed,
+        state,
         ..Default::default()
-    }
-    .save(&data)
-    .unwrap();
+    };
+    update(UpdateState::Confirmed).save(&data).unwrap();
     std::fs::write(l.bin_of("0.2.0"), b"evil").unwrap();
     let err = l.verify("0.2.0", &pinned).unwrap_err();
     assert!(
         matches!(unverified(&err), Some(Unverified::BinaryMismatch)),
         "{err}"
     );
+    let err = run().unwrap_err();
+    assert!(matches!(&err, LayoutError::NothingVerified(_)), "{err}");
+    assert_eq!(l.current_version().as_deref(), Some("0.2.0"));
+    for settled in [UpdateState::RolledBack, UpdateState::Failed] {
+        UpdateFile {
+            settled: true,
+            ..update(settled)
+        }
+        .save(&data)
+        .unwrap();
+        assert!(run().is_err(), "{settled:?}, settled");
+        assert_eq!(l.current_version().as_deref(), Some("0.2.0"));
+    }
+    // in its trial the older version may start next (the journal is written
+    // in the form it opens): the other version of the update, which
+    // verifies, is made current
+    update(UpdateState::Trial).save(&data).unwrap();
     assert_eq!(run().unwrap(), Guarded::Nothing);
     assert_eq!(l.current_version().as_deref(), Some("0.1.0"));
     let u = UpdateFile::load(&data).unwrap();
     assert_eq!(u.state, UpdateState::Failed);
+    assert!(u.settled);
     assert!(
         u.reason.contains("not verified") && u.reason.contains("wyrmd 0.1.0 is current"),
         "{}",
@@ -1905,4 +1924,30 @@ async fn a_binary_runs_with_no_environment_and_a_time_limit() {
     .unwrap_err();
     assert!(matches!(err, RunError::Timeout { secs: 0, .. }), "{err}");
     let _ = std::fs::remove_dir_all(&d);
+}
+
+/// #153: the states in which the guard may start the other version of an
+/// update next, so the older one may open the files.
+#[test]
+fn the_previous_version_may_start_in_these_states() {
+    use UpdateState as S;
+    let u = |state, rollback: &str, settled| UpdateFile {
+        from: "0.1.0".into(),
+        to: "0.2.0".into(),
+        state,
+        rollback: rollback.into(),
+        settled,
+        ..Default::default()
+    };
+    for (f, may) in [
+        (u(S::Trial, "", false), true),
+        (u(S::Confirmed, "", false), false),
+        (u(S::Confirmed, "user:root", false), true),
+        (u(S::RolledBack, "", false), true),
+        (u(S::RolledBack, "user:root", true), false),
+        (u(S::Failed, "", false), true),
+        (u(S::Failed, "", true), false),
+    ] {
+        assert_eq!(f.previous_may_start(), may, "{f:?}");
+    }
 }

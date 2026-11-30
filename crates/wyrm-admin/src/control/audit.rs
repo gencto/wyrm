@@ -251,54 +251,104 @@ impl Control {
         self.audit.batches()
     }
 
-    /// Tell the audit journal whether the previous version may be the next to
-    /// open the files (`update.json`: an update in its trial, or a rollback asked),
-    /// after that file changed. While it may, the journal writes record by
-    /// record, in the form every earlier version opens (ADR 0048 §2.5). When this
-    /// returns with that switched on, a batch that was in flight is on disk and
-    /// the anchor is the plain head.
+    /// [`Control::follow_update_file`] with the lock of `update.json` taken
+    /// (tests: after they wrote the file themselves).
+    #[cfg(test)]
     pub(crate) fn audit_follows_update(&self) {
+        let _file = self.update_file_lock();
+        self.follow_update_file();
+    }
+
+    /// Tell the audit journal whether the previous version may be the next to
+    /// open the files ([`UpdateFile::previous_may_start`] of `update.json`), after
+    /// that file changed; the caller holds the lock of the file. While it may,
+    /// the journal writes record by record, in the form every earlier version
+    /// opens (ADR 0048 §2.5). When this returns with that switched on, a batch
+    /// that was in flight is on disk and the anchor is the plain head.
+    ///
+    /// [`UpdateFile::previous_may_start`]: crate::release::UpdateFile::previous_may_start
+    fn follow_update_file(&self) {
         let on = previous_version_may_start(&self.cfg.data_dir);
         if let Err(e) = self.audit.one_by_one(on) {
             warn!("the audit journal did not take the update state: {e}");
         }
     }
 
-    /// Write `update.json` and make the audit journal follow it: the one way the
-    /// state of an update changes while the broker runs.
-    ///
-    /// The journal follows after the file. That is the right order for a change
-    /// that lets it write batches again (confirmed, rolled back). A change after
-    /// which the previous version may start next goes the other way round: the
-    /// journal first ([`Control::audit_one_by_one`]), the file second.
-    pub(crate) fn save_update(&self, u: &crate::release::UpdateFile) -> Result<(), LinkError> {
-        u.save(&self.cfg.data_dir)
-            .map_err(|e| LinkError::internal(e.to_string()))?;
-        #[cfg(test)]
-        if let Some(seen) = self
-            .update_saved
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .as_ref()
-        {
-            seen(self);
-        }
-        self.audit_follows_update();
-        Ok(())
+    fn update_file_lock(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.update_file.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    /// Switch the audit journal to record by record before `update.json` says that
-    /// the previous version may start next. When this returns `Ok`, the writer has
-    /// answered: a batch that was in flight is on disk, the anchor is the plain
-    /// head, and every later record is written alone. A kill after the file is
-    /// written then leaves nothing the previous version refuses. `Err`: the
-    /// journal did not switch, and the caller must not write the file.
-    pub(crate) fn audit_one_by_one(&self) -> Result<(), LinkError> {
-        self.audit.one_by_one(true).map_err(|e| {
-            LinkError::internal(format!(
-                "the audit journal did not switch to the form the previous version opens: {e}"
-            ))
-        })
+    /// Run `f`, which writes `update.json` itself, with the lock of the file
+    /// held, then make the journal follow the file as it is.
+    pub(crate) fn with_update_file<T>(&self, f: impl FnOnce() -> T) -> T {
+        let _file = self.update_file_lock();
+        let t = f();
+        self.follow_update_file();
+        t
+    }
+
+    /// Write `update.json` as `u` and make the audit journal follow it (tests;
+    /// the broker changes the file with [`Control::change_update`]).
+    #[cfg(test)]
+    pub(crate) fn save_update(&self, u: &crate::release::UpdateFile) -> Result<(), LinkError> {
+        let _file = self.update_file_lock();
+        self.save_update_locked(u)
+    }
+
+    /// Change `update.json` with `change` and write it when `change` says
+    /// `true`, all under the lock of the file: a change made meanwhile by
+    /// another task is never written over with what this one read before it.
+    /// With [`Control::with_update_file`], the one way the state of an update
+    /// changes while the broker runs.
+    /// The file as it is after `change`, and whether it was written (`Ok` also
+    /// when `change` left it); `None` when there is no file.
+    pub(crate) fn change_update(
+        &self,
+        change: impl FnOnce(&mut crate::release::UpdateFile) -> bool,
+    ) -> Option<(crate::release::UpdateFile, Result<(), LinkError>)> {
+        let _file = self.update_file_lock();
+        let mut u = crate::release::UpdateFile::load(&self.cfg.data_dir)?;
+        let saved = if change(&mut u) {
+            self.save_update_locked(&u)
+        } else {
+            Ok(())
+        };
+        Some((u, saved))
+    }
+
+    /// The write itself, with the lock held, and the journal in the order that
+    /// keeps every kill safe. A file after which the previous version may start
+    /// next: the journal switches first, and the file is written only after its
+    /// writer answered (a batch in flight is on disk, the anchor is the plain
+    /// head, every later record is written alone); `Err` and no file when it did
+    /// not switch. Any other file (confirmed, rolled back and settled): the file
+    /// first, then the journal writes batches again.
+    fn save_update_locked(&self, u: &crate::release::UpdateFile) -> Result<(), LinkError> {
+        if u.previous_may_start() {
+            if let Err(e) = self.audit.one_by_one(true) {
+                // not written: back to what the file on disk says
+                self.follow_update_file();
+                return Err(LinkError::internal(format!(
+                    "the audit journal did not switch to the form the previous version opens: {e}"
+                )));
+            }
+        }
+        let saved = u
+            .save(&self.cfg.data_dir)
+            .map_err(|e| LinkError::internal(e.to_string()));
+        #[cfg(test)]
+        if saved.is_ok() {
+            if let Some(seen) = self
+                .update_saved
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .as_ref()
+            {
+                seen(self);
+            }
+        }
+        self.follow_update_file();
+        saved
     }
 
     /// Run `seen` each time [`Control::save_update`] has written `update.json`,

@@ -522,9 +522,19 @@ fn the_audit_journal_follows_the_update_state() {
     ctl.audit_follows_update();
     assert!(ctl.audit.is_one_by_one(), "the next update is staged");
     for state in [UpdateState::RolledBack, UpdateState::Failed] {
+        // #153: until the version a rollback left current came up, the guard
+        // may switch again, to the older version too
         file(state).save(&ctl.cfg.data_dir).unwrap();
         ctl.audit_follows_update();
-        assert!(!ctl.audit.is_one_by_one(), "{state:?}");
+        assert!(ctl.audit.is_one_by_one(), "{state:?}, not settled");
+        UpdateFile {
+            settled: true,
+            ..file(state)
+        }
+        .save(&ctl.cfg.data_dir)
+        .unwrap();
+        ctl.audit_follows_update();
+        assert!(!ctl.audit.is_one_by_one(), "{state:?}, settled");
     }
     // a rollback of a confirmed update is asked: the guard goes back at the
     // next start, so the previous version opens what is written from now on
@@ -535,7 +545,11 @@ fn the_audit_journal_follows_the_update_state() {
     // done by the guard: the old version runs, and who asked stays in the file
     asked.state = UpdateState::RolledBack;
     ctl.save_update(&asked).unwrap();
-    assert!(!ctl.audit.is_one_by_one(), "rolled back");
+    assert!(ctl.audit.is_one_by_one(), "rolled back, not settled yet");
+    asked.settled = true;
+    ctl.save_update(&asked).unwrap();
+    assert!(!ctl.audit.is_one_by_one(), "rolled back and settled");
+    asked.settled = false;
     // a start with a rollback asked (the stop did not come: a kill)
     asked.state = UpdateState::Confirmed;
     let again = control("audit-rollback-asked", false, |d| {
@@ -544,6 +558,68 @@ fn the_audit_journal_follows_the_update_state() {
     assert!(again.audit.is_one_by_one(), "a start with a rollback asked");
     let plain = control("audit-no-update", false, |_| {});
     assert!(!plain.audit.is_one_by_one(), "no update at all");
+}
+
+/// #153: `update.json` changes under one lock, and the journal follows each
+/// change in its order. A change that read the file before another was
+/// written never writes it over: the housekeeping's count and a rollback
+/// asked meanwhile both stay. Before, the housekeeping and the trial loop
+/// loaded, changed and saved the file past the lock, and could drop a
+/// `rollback` written between their read and their write.
+#[test]
+fn changes_of_update_json_do_not_overwrite_each_other() {
+    use crate::release::{UpdateFile, UpdateState};
+    let ctl = control("update-file-lock", false, |d| {
+        UpdateFile {
+            from: "0.1.0".into(),
+            to: "0.2.0".into(),
+            state: UpdateState::Confirmed,
+            ..Default::default()
+        }
+        .save(d)
+        .unwrap();
+    });
+    assert!(!ctl.audit.is_one_by_one(), "confirmed");
+    let (inside_tx, inside_rx) = std::sync::mpsc::channel();
+    let (go_tx, go_rx) = std::sync::mpsc::channel::<()>();
+    let slow = std::thread::spawn({
+        let ctl = ctl.clone();
+        move || {
+            ctl.change_update(|u| {
+                inside_tx.send(()).unwrap();
+                go_rx.recv().unwrap();
+                u.expired_starts += 1;
+                true
+            })
+        }
+    });
+    inside_rx.recv().unwrap();
+    let asked = std::thread::spawn({
+        let ctl = ctl.clone();
+        move || {
+            ctl.change_update(|u| {
+                u.rollback = "user:root".into();
+                true
+            })
+        }
+    });
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    assert!(
+        !asked.is_finished(),
+        "the second change waits for the first"
+    );
+    go_tx.send(()).unwrap();
+    assert!(slow.join().unwrap().unwrap().1.is_ok());
+    assert!(asked.join().unwrap().unwrap().1.is_ok());
+    let u = UpdateFile::load(&ctl.cfg.data_dir).unwrap();
+    assert_eq!((u.expired_starts, u.rollback.as_str()), (1, "user:root"));
+    assert!(
+        ctl.audit.is_one_by_one(),
+        "the journal follows the last change"
+    );
+    // no file: nothing to change
+    std::fs::remove_file(ctl.cfg.data_dir.join(crate::release::STATE_FILE)).unwrap();
+    assert!(ctl.change_update(|_| true).is_none());
 }
 
 /// Review 2026-11-16: the files of a removed peer (its CA, our certificate and key for
