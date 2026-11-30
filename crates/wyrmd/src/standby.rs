@@ -1823,6 +1823,47 @@ mod tests {
         let _ = s.close().await;
     }
 
+    /// A full queue whose serve loop stands still answers nothing, so the
+    /// standby counts the active as away as it would without the queue; a
+    /// `busy` answer comes only while the loop takes queries.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_queue_that_does_not_move_is_no_answer() {
+        let mut c = zenoh::Config::default();
+        for (k, v) in [
+            ("mode", r#""peer""#),
+            ("listen/endpoints", "[]"),
+            ("connect/endpoints", "[]"),
+            ("scouting/multicast/enabled", "false"),
+            ("scouting/gossip/enabled", "false"),
+        ] {
+            c.insert_json5(k, v).unwrap();
+        }
+        let s = zenoh::open(c).await.unwrap();
+        let serving = std::sync::Arc::new(replication::Serving::new(Duration::from_secs(1)));
+        // a serve loop that never takes a query: a queue of one, held
+        let (_q, _held) =
+            replication::declare_serving(&s, "wy/s/sys/replication/**".into(), 1, serving.clone())
+                .await
+                .unwrap();
+        let key = "wy/s/sys/replication/files";
+        let first = tokio::spawn({
+            let s = s.clone();
+            async move { ask(&s, key).await }
+        });
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        // the loop counts as moving for a while: full, so busy
+        assert_eq!(ask(&s, key).await, Err(AskError::Busy));
+        tokio::time::sleep(Duration::from_millis(1200)).await;
+        // it took nothing since: no answer, which counts towards "away"
+        assert_eq!(ask(&s, key).await, Err(AskError::NoAnswer));
+        assert!(!SyncError::from(AskError::NoAnswer).busy());
+        // it takes queries again: busy again
+        serving.took();
+        assert_eq!(ask(&s, key).await, Err(AskError::Busy));
+        assert_eq!(first.await.unwrap(), Err(AskError::NoAnswer));
+        let _ = s.close().await;
+    }
+
     /// Every refusal reads as it did when these errors were strings.
     #[test]
     fn errors_read_as_before() {

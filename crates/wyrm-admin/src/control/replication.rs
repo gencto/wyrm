@@ -892,24 +892,73 @@ pub fn is_busy(attachment: &[u8]) -> bool {
         .is_ok_and(|a| a.status == Some(Status::Busy.into()))
 }
 
-/// Serve `wy/<site>/sys/replication/**` for the standby (one complete
-/// queryable; the admin's own `sys/**` queryable is not complete, so the
-/// standby asks this one alone). A query that finds the queue full is
-/// answered `busy` by a task of its own ([`BUSY_QUEUE`]), never on the
-/// querier's thread.
-pub(super) async fn serve_replication(ctl: Arc<Control>, session: Session) {
-    let prefix = replication_key(&ctl.cfg.site);
-    let file_key = match secret::load_or_create_key(&ctl.cfg.data_dir.join("secrets.key")) {
-        Ok(k) => file_key(&k),
-        Err(e) => {
-            warn!("replication: secrets.key: {e}");
-            return;
+/// A full queue is answered `busy` only while the serve loop took a query
+/// within this time: twice the standby's wait for one answer (3 s).
+pub const BUSY_WHILE_SERVED_WITHIN: Duration = Duration::from_secs(6);
+
+/// When the serve loop last took a query from its queue. A `busy` answer
+/// says "the active serves, it is only full"; a loop that stands still
+/// does not serve, and its queries get no answer at all, so the standby
+/// counts the active as away as it would without the queue.
+pub struct Serving {
+    since: std::time::Instant,
+    /// Milliseconds after `since`.
+    last_ms: std::sync::atomic::AtomicU64,
+    within: Duration,
+}
+
+impl Serving {
+    /// Served now; `busy` is answered while the loop took a query within
+    /// `within`.
+    pub fn new(within: Duration) -> Self {
+        Self {
+            since: std::time::Instant::now(),
+            last_ms: std::sync::atomic::AtomicU64::new(0),
+            within,
         }
-    };
+    }
+
+    fn now_ms(&self) -> u64 {
+        u64::try_from(self.since.elapsed().as_millis()).unwrap_or(u64::MAX)
+    }
+
+    /// The loop took a query.
+    pub fn took(&self) {
+        self.last_ms
+            .store(self.now_ms(), std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// The loop took a query within `within`.
+    pub fn moving(&self) -> bool {
+        let last = self.last_ms.load(std::sync::atomic::Ordering::Relaxed);
+        let within = u64::try_from(self.within.as_millis()).unwrap_or(u64::MAX);
+        self.now_ms().saturating_sub(last) <= within
+    }
+}
+
+/// The replication queryable on `key` with a queue of `depth` queries: a
+/// query that finds it full is answered `busy` by a task of its own
+/// ([`BUSY_QUEUE`], never on the querier's thread) while `serving` says the
+/// loop moves, and dropped (no answer) otherwise. The caller takes the
+/// queries from the receiver and calls [`Serving::took`] for each.
+pub async fn declare_serving(
+    session: &Session,
+    key: String,
+    depth: usize,
+    serving: Arc<Serving>,
+) -> zenoh::Result<(
+    zenoh::query::Queryable<()>,
+    tokio::sync::mpsc::Receiver<zenoh::query::Query>,
+)> {
     let (busy_tx, mut busy_rx) = tokio::sync::mpsc::channel::<zenoh::query::Query>(BUSY_QUEUE);
+    let answering = serving.clone();
     // ends with the queryable: its handler holds the only sender
     tokio::spawn(async move {
         while let Some(q) = busy_rx.recv().await {
+            // the loop may have stopped while this one waited
+            if !answering.moving() {
+                continue;
+            }
             if let Err(e) = q
                 .reply(q.key_expr(), Vec::<u8>::new())
                 .attachment(busy_attachment())
@@ -919,17 +968,42 @@ pub(super) async fn serve_replication(ctl: Arc<Control>, session: Session) {
             }
         }
     });
-    let declared =
-        wyrm_client::queryable::bounded(format!("{prefix}/**"), super::ADMIN_QUERY_QUEUE)
-            .complete(true)
-            .on_full(move |q| {
-                if let Err(e) = busy_tx.try_send(q) {
-                    let q = e.into_inner();
-                    debug!(key = %q.key_expr(), "replication: too many queries: one dropped");
-                }
-            })
-            .declare(&session)
-            .await;
+    wyrm_client::queryable::bounded(key, depth)
+        .complete(true)
+        .on_full(move |q| {
+            if !serving.moving() {
+                debug!(key = %q.key_expr(), "replication: the queue is full and does not move: query dropped");
+                return;
+            }
+            if let Err(e) = busy_tx.try_send(q) {
+                let q = e.into_inner();
+                debug!(key = %q.key_expr(), "replication: too many queries: one dropped");
+            }
+        })
+        .declare(session)
+        .await
+}
+
+/// Serve `wy/<site>/sys/replication/**` for the standby (one complete
+/// queryable; the admin's own `sys/**` queryable is not complete, so the
+/// standby asks this one alone), through [`declare_serving`].
+pub(super) async fn serve_replication(ctl: Arc<Control>, session: Session) {
+    let prefix = replication_key(&ctl.cfg.site);
+    let file_key = match secret::load_or_create_key(&ctl.cfg.data_dir.join("secrets.key")) {
+        Ok(k) => file_key(&k),
+        Err(e) => {
+            warn!("replication: secrets.key: {e}");
+            return;
+        }
+    };
+    let serving = Arc::new(Serving::new(BUSY_WHILE_SERVED_WITHIN));
+    let declared = declare_serving(
+        &session,
+        format!("{prefix}/**"),
+        super::ADMIN_QUERY_QUEUE,
+        serving.clone(),
+    )
+    .await;
     let (_q, mut rx) = match declared {
         Ok(d) => d,
         Err(e) => {
@@ -938,6 +1012,7 @@ pub(super) async fn serve_replication(ctl: Arc<Control>, session: Session) {
         }
     };
     while let Some(query) = rx.recv().await {
+        serving.took();
         let key = query.key_expr().to_string();
         let Some(suffix) = key.strip_prefix(&prefix).and_then(|s| s.strip_prefix('/')) else {
             continue;

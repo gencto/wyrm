@@ -818,7 +818,10 @@ of drivers, the agent's store), the installed packages, the seed's
 historian's rows as they change, and takes over when
 the active is away. It runs no router and polls no device until then.
 A poll the active answers `busy` (its queue of replication queries is
-full) counts as an answer: the active is not away.
+full) counts as an answer: the active is not away. It answers `busy` only
+while its serve loop took a query in the last 6 s (twice the standby's
+wait for one answer); a full queue that does not move answers nothing, and
+the standby counts the active as away as before.
 What it does not copy: files over 64 MiB in a link's data or a package
 (they are logged and skipped), the audit journal (it stays on the
 host that wrote it), and a pending setup code (`gateway/setup.hash`,
@@ -1088,7 +1091,13 @@ rollback asked, a rollback that has not settled; §1, the audit journal).
 Else it ends with code 1 and the journal says why. So for a confirmed
 update, or one whose rollback settled, a binary that fails the check is
 not replaced by an older version: put a verified binary back (#153,
-2026-11-30).
+2026-11-30). As root, with the unit stopped, take `wyrmd` from that
+version's release archive (`wyrmd-<v>-<target>.tar.gz` of the channel;
+the binary is at its root):
+`mkdir -p /tmp/w && tar -xzf wyrmd-<v>-<target>.tar.gz -C /tmp/w wyrmd &&
+install -m 0755 -o wyrm -g wyrm /tmp/w/wyrmd <prefix>/versions/<v>/wyrmd`, then
+start the unit; the guard checks it again. A version put there by hand
+(no signed release) is put back from the binary `bin/trusted.json` names.
 
 A `bin/trusted.json` that cannot be read (damaged, not a plain file, more
 than 1 MiB) trusts nothing: a version put there by hand is then not
