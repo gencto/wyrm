@@ -9,26 +9,118 @@ use std::collections::{BTreeMap, HashMap};
 use wyrm_core::meta::{ActionMeta, Profile, TextOrCode, TypeCode};
 use wyrm_core::{NodeMeta, Sample, Value};
 
+/// The names of a node's children, in the order they were declared.
+///
+/// A removed child leaves a hole (an empty name: no path segment is empty)
+/// that the next compaction closes, and each child node knows its place
+/// ([`Node::slot`]): removing one child of n costs O(1), not a search of the
+/// list, so removing them one at a time is O(n) in all, not O(n²).
+#[derive(Debug, Clone, Default)]
+pub struct Children {
+    names: Vec<String>,
+    live: usize,
+}
+
+/// Holes a list may hold beyond its children before it is compacted.
+const HOLES_MIN: usize = 32;
+
+impl Children {
+    /// The names, in declaration order.
+    pub fn iter(&self) -> impl DoubleEndedIterator<Item = &String> {
+        self.names.iter().filter(|n| !n.is_empty())
+    }
+
+    pub fn len(&self) -> usize {
+        self.live
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.live == 0
+    }
+
+    pub fn to_vec(&self) -> Vec<String> {
+        self.iter().cloned().collect()
+    }
+
+    /// Add `name` at the end; its place (`u32::MAX`: none, it is searched).
+    fn push(&mut self, name: &str) -> u32 {
+        let slot = u32::try_from(self.names.len()).unwrap_or(u32::MAX);
+        self.names.push(name.to_owned());
+        self.live += 1;
+        slot
+    }
+
+    /// Remove `name`, found at `slot` (or searched if it is not there).
+    fn take(&mut self, slot: u32, name: &str) {
+        let at = usize::try_from(slot)
+            .ok()
+            .filter(|i| self.names.get(*i).is_some_and(|n| n == name))
+            .or_else(|| self.names.iter().position(|n| n == name));
+        if let Some(n) = at.and_then(|i| self.names.get_mut(i)) {
+            n.clear();
+            n.shrink_to_fit();
+            self.live -= 1;
+        }
+    }
+
+    /// More holes than children (and than [`HOLES_MIN`]): time to compact.
+    fn sparse(&self) -> bool {
+        let holes = self.names.len() - self.live;
+        holes > HOLES_MIN && holes > self.live
+    }
+
+    /// Close the holes; the names in their new places.
+    fn compact(&mut self) -> &[String] {
+        self.names.retain(|n| !n.is_empty());
+        &self.names
+    }
+}
+
+impl PartialEq<[&str]> for Children {
+    fn eq(&self, other: &[&str]) -> bool {
+        self.iter().eq(other.iter().copied())
+    }
+}
+
+impl<const N: usize> PartialEq<[&str; N]> for Children {
+    fn eq(&self, other: &[&str; N]) -> bool {
+        self == other.as_slice()
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Node {
     /// Fields declared by the driver (no tree-owned fields).
     pub meta: NodeMeta,
-    pub children: Vec<String>,
+    pub children: Children,
     pub rev: u32,
+    /// Its place in its parent's [`Children`].
+    slot: u32,
     pub last: Option<Sample>,
-    /// Extra documents served under other spec suffixes (`~def`, `~state`).
-    pub docs: BTreeMap<String, Vec<u8>>,
+    /// Extra documents served under other spec suffixes (`~def`, `~state`);
+    /// boxed, as few nodes have one (16 bytes less per node).
+    docs: Option<Box<Docs>>,
 }
 
+/// The documents of one node, by suffix.
+#[derive(Debug, Clone, Default)]
+struct Docs(BTreeMap<String, Vec<u8>>);
+
 impl Node {
-    fn new(meta: NodeMeta) -> Self {
+    fn new(meta: NodeMeta, slot: u32) -> Self {
         Self {
             meta,
-            children: Vec::new(),
+            children: Children::default(),
             rev: 1,
+            slot,
             last: None,
-            docs: BTreeMap::new(),
+            docs: None,
         }
+    }
+
+    /// The document served under `suffix` ([`NodeTree::set_doc`]).
+    pub fn doc(&self, suffix: &str) -> Option<&Vec<u8>> {
+        self.docs.as_ref()?.0.get(suffix)
     }
 
     pub fn is_leaf(&self) -> bool {
@@ -45,7 +137,7 @@ impl Node {
         let mut m = self.meta.clone();
         m.rev = Some(self.rev);
         if !self.is_leaf() || !self.children.is_empty() {
-            m.children = Some(self.children.clone());
+            m.children = Some(self.children.to_vec());
             m.children_count = Some(self.children.len() as u32);
         }
         m
@@ -174,7 +266,7 @@ impl NodeTree {
         let mut nodes = HashMap::new();
         let mut root = sanitize(root);
         fill_actions(&mut root);
-        nodes.insert(String::new(), Box::new(Node::new(root)));
+        nodes.insert(String::new(), Box::new(Node::new(root, 0)));
         Self {
             nodes,
             overlays: HashMap::new(),
@@ -285,10 +377,10 @@ impl NodeTree {
                 "parent of {path} is a leaf"
             )));
         }
-        p.children.push(name.to_owned());
+        let slot = p.children.push(name);
         p.rev = p.rev.wrapping_add(1);
         self.nodes
-            .insert(path.to_owned(), Box::new(Node::new(meta)));
+            .insert(path.to_owned(), Box::new(Node::new(meta, slot)));
         Ok(Changed {
             node: true,
             parent: Some(parent.to_owned()),
@@ -333,20 +425,30 @@ impl NodeTree {
     pub fn remove(&mut self, path: &str) -> Result<(Vec<String>, String)> {
         let (parent, name) = split_parent(path)
             .ok_or_else(|| LinkError::invalid_parameter("cannot remove the link root"))?;
-        if !self.nodes.contains_key(path) {
+        let Some(top) = self.nodes.remove(path) else {
             return Err(LinkError::not_found(path.to_owned()));
-        }
-        let mut removed = Vec::new();
-        let mut stack = vec![path.to_owned()];
+        };
+        let mut removed = vec![path.to_owned()];
+        let mut stack: Vec<String> = top.children.iter().map(|c| join(path, c)).collect();
         while let Some(p) = stack.pop() {
             if let Some(n) = self.nodes.remove(&p) {
                 stack.extend(n.children.iter().map(|c| join(&p, c)));
                 removed.push(p);
             }
         }
+        let mut moved = Vec::new();
         if let Some(pn) = self.nodes.get_mut(parent) {
-            pn.children.retain(|c| c != name);
+            pn.children.take(top.slot, name);
             pn.rev = pn.rev.wrapping_add(1);
+            if pn.children.sparse() {
+                moved = pn.children.compact().to_vec();
+            }
+        }
+        // after a compaction each child is told its new place
+        for (slot, c) in moved.iter().enumerate() {
+            if let Some(n) = self.nodes.get_mut(&join(parent, c)) {
+                n.slot = u32::try_from(slot).unwrap_or(u32::MAX);
+            }
         }
         Ok((removed, parent.to_owned()))
     }
@@ -358,9 +460,21 @@ impl NodeTree {
             .get_mut(path)
             .ok_or_else(|| LinkError::not_found(path.to_owned()))?;
         match doc {
-            Some(d) => node.docs.insert(suffix.to_owned(), d),
-            None => node.docs.remove(suffix),
-        };
+            Some(d) => {
+                node.docs
+                    .get_or_insert_with(Default::default)
+                    .0
+                    .insert(suffix.to_owned(), d);
+            }
+            None => {
+                if let Some(docs) = &mut node.docs {
+                    docs.0.remove(suffix);
+                    if docs.0.is_empty() {
+                        node.docs = None;
+                    }
+                }
+            }
+        }
         Ok(())
     }
 
@@ -428,7 +542,7 @@ impl NodeTree {
             let mut kids = Vec::with_capacity(node.children.len());
             let mut has_nodes = false;
             let mut key = String::with_capacity(path.len() + 32);
-            for c in &node.children {
+            for c in node.children.iter() {
                 key.clear();
                 if !path.is_empty() {
                     key.push_str(path);
@@ -528,7 +642,7 @@ impl NodeTree {
         }
         if first.contains(['*', '$']) {
             let mut child = String::with_capacity(path.len() + 32);
-            for c in &node.children {
+            for c in node.children.iter() {
                 child.clear();
                 if !path.is_empty() {
                     child.push_str(path);
@@ -834,5 +948,57 @@ mod tests {
             .unwrap();
         assert_eq!(t.full("ahu2", false).unwrap().has_nodes, Some(false));
         assert_eq!(t.full("ahu2", true).unwrap().has_nodes, Some(true));
+    }
+
+    /// Children removed one at a time, from the front, the back and every
+    /// third one, with compactions between: the rest keep their order, and
+    /// each child is still found at its place.
+    #[test]
+    fn children_removed_one_at_a_time_keep_their_order() {
+        let mut t = NodeTree::new(NodeMeta::folder());
+        t.declare("f", NodeMeta::folder()).unwrap();
+        let n = 3_000;
+        for i in 0..n {
+            t.declare(&format!("f/p{i}"), NodeMeta::number()).unwrap();
+        }
+        let mut want: Vec<String> = (0..n).map(|i| format!("p{i}")).collect();
+        let gone: Vec<usize> = (0..500)
+            .chain((2_500..n).rev())
+            .chain((500..2_500).step_by(3))
+            .collect();
+        for (k, i) in gone.iter().enumerate() {
+            t.remove(&format!("f/p{i}")).unwrap();
+            want.retain(|w| *w != format!("p{i}"));
+            if k % 97 == 0 {
+                assert_eq!(t.get("f").unwrap().children.to_vec(), want);
+            }
+        }
+        let f = t.get("f").unwrap();
+        assert_eq!(f.children.to_vec(), want);
+        assert_eq!(f.children.len(), want.len());
+        // every child is at its place: none needs a search
+        for (i, c) in f.children.names.iter().enumerate() {
+            if !c.is_empty() {
+                let node = t.get(&format!("f/{c}")).unwrap();
+                assert_eq!(usize::try_from(node.slot).unwrap(), i, "{c}");
+            }
+        }
+        assert!(!f.children.sparse(), "compacted");
+        // and the rest goes too
+        for w in want.clone() {
+            t.remove(&format!("f/{w}")).unwrap();
+        }
+        assert!(t.get("f").unwrap().children.is_empty());
+        t.declare("f/again", NodeMeta::number()).unwrap();
+        assert_eq!(t.get("f").unwrap().children, ["again"]);
+    }
+
+    /// A node's size (docs/backlog.md §14): 352 bytes before; the boxed
+    /// documents save 16, the count of the child list costs 8 (its place in
+    /// the parent's list fills padding). `NodeMeta` is 248 of them.
+    #[test]
+    fn a_node_stays_small() {
+        let size = std::mem::size_of::<Node>();
+        assert!(size <= 344, "{size}");
     }
 }

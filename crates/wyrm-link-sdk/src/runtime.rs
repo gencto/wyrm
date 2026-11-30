@@ -1200,7 +1200,7 @@ impl<C: Send + 'static> Shared<C> {
             let node = tree
                 .get(path)
                 .ok_or_else(|| LinkError::not_found(path.to_owned()))?;
-            (node.docs.get(suffix).cloned(), tree.restricted(path))
+            (node.doc(suffix).cloned(), tree.restricted(path))
         };
         let doc = doc.ok_or_else(|| LinkError::not_supported(format!("suffix {suffix}")))?;
         if restricted {
