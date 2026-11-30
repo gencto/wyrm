@@ -33,12 +33,21 @@ impl EncodesInto for crate::PtokClaims {}
 /// Canonical CBOR of `v`. It cannot fail: the `Vec` writer is infallible and
 /// the encoder of an [`EncodesInto`] type has no error arm. Use it instead of
 /// `to_vec(v).unwrap_or_default()`, which would write empty bytes instead.
+pub fn encode_to_vec<T: EncodesInto>(v: &T) -> Vec<u8> {
+    encode_onto(v, Vec::new())
+}
+
+/// [`encode_to_vec`] after the bytes `buf` holds, into its room: a caller that
+/// knows the size gives a buffer of that capacity and pays one allocation.
 #[allow(
     clippy::expect_used,
-    reason = "an EncodesInto type into a Vec cannot fail to encode (see above)"
+    reason = "an EncodesInto type into a Vec cannot fail to encode (see encode_to_vec)"
 )]
-pub fn encode_to_vec<T: EncodesInto>(v: &T) -> Vec<u8> {
-    minicbor::to_vec(v).expect("an EncodesInto type into a Vec always encodes")
+pub fn encode_onto<T: EncodesInto>(v: &T, buf: Vec<u8>) -> Vec<u8> {
+    let mut e = minicbor::Encoder::new(buf);
+    e.encode(v)
+        .expect("an EncodesInto type into a Vec always encodes");
+    e.into_writer()
 }
 
 /// Canonical CBOR of a [`Value`](crate::Value) built in memory ([`encode_to_vec`]).
