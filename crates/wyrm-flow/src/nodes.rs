@@ -866,13 +866,13 @@ impl Node for Expression {
             *v = false;
         }
         let now = now_us();
-        // every input's variable anew, in the map the call before left there
+        // every input's variable anew, in the map the call before left there; what a script
+        // sees of one input, in the order of a map's keys
+        let keys = ["age_ms", "q", "t", "v"];
         for (i, n) in self.inputs.iter().enumerate() {
             let (Some(m), Some(var)) = (self.last.get(n), self.vars.var(i)) else {
                 continue;
             };
-            // what a script sees of one input, in the order of a map's keys
-            let keys = ["age_ms", "q", "t", "v"];
             let values = [
                 rhai::Dynamic::from_int((now.saturating_sub(m.t) / 1000) as i64),
                 rhai::Dynamic::from_int(i64::from(m.q.code())),

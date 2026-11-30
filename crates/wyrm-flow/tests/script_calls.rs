@@ -525,6 +525,27 @@ async fn a_script_call_allocates_nothing() {
             &mut out,
         );
     });
+    // a top-level `let` beside `state`: the scope is rolled back after the call, and `state`
+    // is moved back into its place, not copied (issue #160)
+    let mut l = node(
+        "expression",
+        &[
+            ("inputs", Value::Array(vec![s("x")])),
+            (
+                "expr",
+                s("state.n = (state.n ?? 0) + 1; let y = x.v * 2.0; y + 1.0"),
+            ),
+        ],
+    );
+    let rl = measure(1, count, |i| {
+        out.0.clear();
+        l.input(
+            "in.x",
+            Msg::new(Value::Float(i as f64), Quality::Good, i),
+            io,
+            &mut out,
+        );
+    });
     let mut f = node("filter", &[("expr", s("v > 10.0 && q == 0"))]);
     let rf = measure(1, count, |i| {
         out.0.clear();
@@ -576,6 +597,11 @@ async fn a_script_call_allocates_nothing() {
             &r,
             "the check: one expression over two inputs with state",
         ),
+        (
+            "flow/script/check_let",
+            &rl,
+            "the check: one expression with state and a top-level let",
+        ),
         ("flow/script/check_filter", &rf, "the check: one filter"),
         (
             "flow/script/check_table",
@@ -603,6 +629,11 @@ async fn a_script_call_allocates_nothing() {
         r[0].allocs < 1.0,
         "{} allocations per expression call",
         r[0].allocs
+    );
+    assert!(
+        rl[0].allocs < 1.0,
+        "{} allocations per call of an expression with a top-level let",
+        rl[0].allocs
     );
     assert!(
         rf[0].allocs < 1.0,
