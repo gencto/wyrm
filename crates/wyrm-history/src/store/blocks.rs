@@ -6,7 +6,7 @@
 //! row is a sample not sealed yet; on equal `t` it replaces the block's
 //! sample, in reads and when its span is sealed again.
 
-use super::{db, decode_row, journal, lock, Due, Result, Row, SealReport, Store, TAIL};
+use super::{db, decode_row, journal, lock, Due, Result, Row, SealReport, Store, DUE, TAIL};
 use crate::block::{self, span_start, BlockError, SPAN_US};
 use crate::time::{day_name, US_PER_DAY};
 use redb::{Database, ReadOnlyTable, ReadTransaction, ReadableTable, TableDefinition, TableError};
@@ -274,7 +274,7 @@ impl Store {
             Ok(Some(h)) => h,
             Ok(None) => {
                 // the file is gone (purged): nothing to do there
-                self.leave(day, was);
+                self.leave(day, was, false)?;
                 return Ok(DayDone::Done);
             }
             Err(e) => {
@@ -295,21 +295,39 @@ impl Store {
             }
         }
         if !has_rows_or_entries(&h)? {
-            self.leave(day, was);
+            // tail rows that do not decode keep the day in the index, so
+            // that each open hands them to a seal once (a newer broker may
+            // read them)
+            let keep = super::has_any_row_or_entry(&h)?;
+            self.leave(day, was, keep)?;
         }
         Ok(DayDone::Done)
     }
 
-    /// Take `day` out of the set, unless a write came since `was`.
-    fn leave(&self, day: i64, was: Due) {
+    /// Take `day` out of the set, and out of the index's `due` table unless
+    /// `keep_in_index`, unless a write came since `was`. The day's seal has
+    /// committed before: a crash before this leaves the day due with nothing
+    /// to do. Under the journal lock, so that no write is between its index
+    /// commit (which records the day due) and its day commit: a write before
+    /// it has marked the day (another number than `was`), one after it
+    /// records the day again. When the index does not commit, the day stays
+    /// in both.
+    fn leave(&self, day: i64, was: Due, keep_in_index: bool) -> Result<()> {
         #[cfg(test)]
         if let Some(f) = BEFORE_LEAVE.with(std::cell::RefCell::take) {
             f(self);
         }
+        let _journal = lock(&self.journal);
         let mut due = lock(&self.due);
         if due.get(&day).is_some_and(|d| d.writes == was.writes) {
+            if !keep_in_index {
+                let txn = self.index.begin_write().map_err(db)?;
+                txn.open_table(DUE).map_err(db)?.remove(day).map_err(db)?;
+                txn.commit().map_err(db)?;
+            }
             due.remove(&day);
         }
+        Ok(())
     }
 
     /// The days in the set of days with work, oldest first.
@@ -587,6 +605,26 @@ impl Store {
             }
         }
         n
+    }
+
+    /// The days the index records as due, oldest first.
+    pub(super) fn persisted_due(&self) -> Vec<i64> {
+        use redb::ReadableDatabase;
+        let r = self.index.begin_read().unwrap();
+        match r.open_table(DUE) {
+            Ok(t) => t.iter().unwrap().map(|i| i.unwrap().0.value()).collect(),
+            Err(TableError::TableDoesNotExist(_)) => Vec::new(),
+            Err(e) => panic!("{e}"),
+        }
+    }
+
+    /// The days whose file has a tail row to seal or a journal entry to
+    /// pack, oldest first.
+    pub(super) fn days_with_work(&self) -> Vec<i64> {
+        self.days()
+            .into_iter()
+            .filter(|d| has_rows_or_entries(&self.day(*d, false).unwrap().unwrap()).unwrap())
+            .collect()
     }
 
     /// Every block of every day file: `(day, key, bytes)`.
@@ -1149,7 +1187,8 @@ pub(crate) mod tests {
     /// Ruling 1 (Task 9): a seal opens only the day files that may have
     /// work. A day stays in the set while it has rows not due yet or
     /// journal entries to pack later; it leaves once nothing is left; a
-    /// write puts it back; a reopened store finds the set again on disk.
+    /// write puts it back; a reopened store finds the set again in the index
+    /// (a day whose tail rows do not decode stays there for each open).
     #[test]
     fn seal_visits_only_days_with_work() {
         let dir = temp("seal-due");
@@ -1213,8 +1252,8 @@ pub(crate) mod tests {
         let rep = st.seal(FAR, usize::MAX).unwrap();
         assert_eq!((rep.spans, rep.rows, rep.entries), (0, 0, 1));
         assert!(st.due_days().is_empty());
-        // reopened: the set is read from the files (a tail row or an entry;
-        // a tail row that does not decode too, until the first seal)
+        // reopened: the set is read from the index (Task 11), with the day
+        // of the row that does not decode, which stays there (once per open)
         st.write(&[float(1, days[2] + 2 * hour, 3.0)]).unwrap();
         drop(st);
         let st = Store::open(&dir).unwrap();
@@ -1232,6 +1271,207 @@ pub(crate) mod tests {
         st.seal(FAR, usize::MAX).unwrap();
         assert_eq!(visited() - v, 1);
         assert!(st.due_days().is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    fn opened() -> u64 {
+        super::super::DAY_FILES_OPENED.with(std::cell::Cell::get)
+    }
+
+    /// Task 11: the set of days with work lives in the index; a store opens
+    /// without opening a day file, and finds the set as it was.
+    #[test]
+    fn open_reads_no_day_file() {
+        let dir = temp("due-open");
+        let st = Store::open(&dir).unwrap();
+        let days: Vec<u64> = (0..3).map(|d| BASE + d * US_PER_DAY).collect();
+        for d in &days {
+            st.write(&[float(1, d + SEC, 1.0)]).unwrap();
+        }
+        // the first day sealed and packed whole: it leaves the set
+        st.seal(days[1], usize::MAX).unwrap();
+        let day = |t: u64| (t / US_PER_DAY) as i64;
+        let want = [day(days[1]), day(days[2])];
+        assert_eq!(st.due_days(), want);
+        drop(st);
+        let n = opened();
+        let st = Store::open(&dir).unwrap();
+        assert_eq!(opened() - n, 0, "open reads no day file");
+        assert_eq!(st.due_days(), want);
+        assert_eq!(st.persisted_due(), want);
+        // sealed whole: the index forgets them, and so does the next open
+        st.seal(FAR, usize::MAX).unwrap();
+        assert!(st.persisted_due().is_empty());
+        drop(st);
+        let n = opened();
+        let st = Store::open(&dir).unwrap();
+        assert_eq!(opened() - n, 0);
+        assert!(st.due_days().is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Task 11: a crash after the index commit of a write and before its
+    /// day commits leaves the day due (a day due with nothing to do is
+    /// dropped by the next seal).
+    #[test]
+    fn a_crash_between_the_index_and_the_day_leaves_the_day_due() {
+        let dir = temp("due-crash");
+        let st = Store::open(&dir).unwrap();
+        st.write(&[float(1, BASE + SEC, 1.0)]).unwrap();
+        st.seal(FAR, usize::MAX).unwrap();
+        assert!(st.due_days().is_empty());
+        super::super::FAIL_AFTER_INDEX.with(|f| f.set(true));
+        let r = st.write(&[
+            float(1, BASE + 2 * SEC, 2.0),
+            float(1, BASE + US_PER_DAY + SEC, 3.0),
+        ]);
+        super::super::FAIL_AFTER_INDEX.with(|f| f.set(false));
+        assert!(r.is_err(), "{r:?}");
+        drop(st);
+        let st = Store::open(&dir).unwrap();
+        let d0 = (BASE / US_PER_DAY) as i64;
+        assert_eq!(st.due_days(), [d0, d0 + 1]);
+        assert_eq!(st.persisted_due(), [d0, d0 + 1]);
+        let rep = st.seal(FAR, usize::MAX).unwrap();
+        assert_eq!((rep.spans, rep.rows), (0, 0), "nothing was written");
+        assert!(st.due_days().is_empty());
+        assert!(st.persisted_due().is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Task 11: a day with work is never missing from the index, after a
+    /// write, a seal, a purge or the removal of a day; a removed day leaves
+    /// it.
+    #[test]
+    fn days_with_work_are_never_missing_from_the_index() {
+        let dir = temp("due-invariant");
+        let st = Store::open(&dir).unwrap();
+        let check = |st: &Store, what: &str| {
+            let due = st.persisted_due();
+            for d in st.days_with_work() {
+                assert!(due.contains(&d), "{what}: day {d} has work, due {due:?}");
+            }
+            for d in st.due_days() {
+                assert!(due.contains(&d), "{what}: day {d} due in memory, {due:?}");
+            }
+        };
+        let hour = 3_600 * SEC;
+        let days: Vec<u64> = (0..4).map(|d| BASE + d * US_PER_DAY).collect();
+        let d0 = (BASE / US_PER_DAY) as i64;
+        for d in &days {
+            st.write(&[float(1, d + SEC, 1.0), float(2, d + hour, 2.0)])
+                .unwrap();
+        }
+        check(&st, "write");
+        // the first two days sealed, the third one in part
+        st.seal(days[2] + SEC + 20 * 60 * SEC, usize::MAX).unwrap();
+        check(&st, "seal");
+        assert_eq!(st.persisted_due(), [d0 + 2, d0 + 3]);
+        // series 1 of the third day purged: series 2 is left there
+        st.purge(Some(1), days[2], days[2] + 2 * SEC).unwrap();
+        check(&st, "purge of a series");
+        assert_eq!(st.persisted_due(), [d0 + 2, d0 + 3]);
+        // the fourth day purged whole: its file and its record go
+        st.purge(None, days[3], days[3] + US_PER_DAY - 1).unwrap();
+        check(&st, "purge of a day");
+        assert_eq!(st.persisted_due(), [d0 + 2]);
+        // a late row into the first day, then the oldest day dropped
+        st.write(&[float(1, days[0] + 2 * SEC, 3.0)]).unwrap();
+        check(&st, "late row");
+        assert_eq!(st.persisted_due(), [d0, d0 + 2]);
+        assert_eq!(st.drop_oldest_day().unwrap().map(|x| x.0), Some(d0));
+        check(&st, "oldest day dropped");
+        assert_eq!(st.persisted_due(), [d0 + 2]);
+        st.seal(FAR, usize::MAX).unwrap();
+        check(&st, "seal of everything");
+        assert!(st.persisted_due().is_empty());
+        drop(st);
+        let st = Store::open(&dir).unwrap();
+        assert!(st.due_days().is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Task 11: a store of format 2 written before the set was kept in the
+    /// index (or an index restored from a backup, which does not carry it)
+    /// finds the set in the day files once and records it.
+    #[test]
+    fn a_store_without_the_table_is_scanned_once() {
+        let dir = temp("due-fallback");
+        let st = Store::open(&dir).unwrap();
+        let days: Vec<u64> = (0..3).map(|d| BASE + d * US_PER_DAY).collect();
+        for d in &days {
+            st.write(&[float(1, d + SEC, 1.0)]).unwrap();
+        }
+        st.seal(days[1], usize::MAX).unwrap();
+        drop(st);
+        {
+            const DUE: redb::TableDefinition<i64, ()> = redb::TableDefinition::new("due");
+            let index = redb::Database::create(dir.join("v2/index.redb")).unwrap();
+            let w = index.begin_write().unwrap();
+            w.delete_table(DUE).unwrap();
+            w.commit().unwrap();
+        }
+        let d0 = (BASE / US_PER_DAY) as i64;
+        let n = opened();
+        let st = Store::open(&dir).unwrap();
+        assert_eq!(opened() - n, 3, "each day file looked at once");
+        assert_eq!(st.due_days(), [d0 + 1, d0 + 2]);
+        assert_eq!(st.persisted_due(), [d0 + 1, d0 + 2]);
+        drop(st);
+        let n = opened();
+        let st = Store::open(&dir).unwrap();
+        assert_eq!(opened() - n, 0, "the second open reads the index alone");
+        assert_eq!(st.due_days(), [d0 + 1, d0 + 2]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Task 11: a seal that finds a day empty while a write into it has
+    /// committed the index and not yet the day does not take the day out of
+    /// the index (the write's rows would be missing from it after a crash).
+    #[test]
+    fn a_seal_between_the_commits_of_a_write_keeps_the_day_in_the_index() {
+        use std::sync::{mpsc, Arc};
+        let dir = temp("due-race");
+        let st = Store::open(&dir).unwrap();
+        let d0 = (BASE / US_PER_DAY) as i64;
+        // the day recorded due without a file (a crash after the index commit)
+        super::super::FAIL_AFTER_INDEX.with(|f| f.set(true));
+        assert!(st.write(&[float(1, BASE + SEC, 1.0)]).is_err());
+        super::super::FAIL_AFTER_INDEX.with(|f| f.set(false));
+        drop(st);
+        let st = Arc::new(Store::open(&dir).unwrap());
+        assert_eq!(st.due_days(), [d0]);
+        let (at_index, wait_index) = mpsc::channel();
+        let (go, wait_go) = mpsc::channel::<()>();
+        let writer = {
+            let st = st.clone();
+            std::thread::spawn(move || {
+                super::super::AFTER_INDEX.with(|h| {
+                    *h.borrow_mut() = Some(Box::new(move |_: &Store| {
+                        at_index.send(()).unwrap();
+                        wait_go.recv().unwrap();
+                    }));
+                });
+                st.write(&[float(1, BASE + 2 * SEC, 2.0)]).unwrap();
+            })
+        };
+        wait_index.recv().unwrap();
+        // the seal finds no file for the day while the write waits
+        let sealer = {
+            let st = st.clone();
+            std::thread::spawn(move || st.seal(FAR, usize::MAX).unwrap())
+        };
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        go.send(()).unwrap();
+        writer.join().unwrap();
+        sealer.join().unwrap();
+        assert_eq!(st.persisted_due(), [d0], "the write's day stays recorded");
+        assert_eq!(st.due_days(), [d0]);
+        drop(st);
+        let st = Store::open(&dir).unwrap();
+        assert_eq!(st.due_days(), [d0]);
+        let rep = st.seal(FAR, usize::MAX).unwrap();
+        assert_eq!((rep.spans, rep.rows), (1, 1));
         let _ = std::fs::remove_dir_all(dir);
     }
 

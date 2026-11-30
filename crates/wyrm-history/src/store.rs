@@ -49,6 +49,15 @@ const META: TableDefinition<&str, u64> = TableDefinition::new("meta");
 const DAY_SEQ: TableDefinition<i64, (u64, u64)> = TableDefinition::new("day_seq");
 /// Index: each sink's confirmed `seq` (ADR 0026).
 const SINK_SEQ: TableDefinition<&str, u64> = TableDefinition::new("sink_seq");
+/// Index: the days that may have seal or pack work, the set
+/// [`Store::seal`] visits, kept so that an open reads no day file. A day is
+/// put here in the index commit of each write into it, before the day
+/// commits, and taken out only when a seal has found nothing left there or
+/// the day is removed: a crash leaves a day here with nothing to do (the
+/// next seal takes it out), never a day with work missing. An index without
+/// the table (written before it was kept, or restored from a backup, which
+/// does not copy it) is completed from the day files once at open.
+const DUE: TableDefinition<i64, ()> = TableDefinition::new("due");
 /// The disk format this code reads and writes (`meta/format`).
 const FORMAT: u64 = 2;
 /// The store's own directory under the history directory.
@@ -63,14 +72,38 @@ const SEQ_BLOCK: u64 = 4096;
 /// a raw read of a day touches about 1 MiB; the number of open files decides.
 const CACHE_BYTES: usize = 3 << 19;
 /// Day files kept open (the current one, plus recent reads). A file costs
-/// about 17 ms to open, so a read over more day files than this opens the
-/// rest again on every query: with 4 files the avg/1 h query over 30 days took
-/// 510 ms, with 8 and 16 the same, with 32 or more 0.8 to 1 ms. A read of
+/// about 17 ms to open and close again (measured 2026-11-30 on an Apple M4
+/// Max, APFS): not a redb repair (none runs; a freshly compacted file and a
+/// 1 GiB cache cost the same) but the syncs of a writable redb handle. Its
+/// open writes the header and syncs it (4.2 ms, one `sync_data`, which is
+/// F_FULLFSYNC on macOS), its drop commits the allocator state and closes
+/// the file (12.5 ms, three syncs); the reads between cost 0.02 ms. A board
+/// pays what a sync costs on its disk. A read-only handle opens in 0.03 ms,
+/// but it holds a shared file lock that a write or a seal of that day
+/// cannot open past, and it refuses a file not closed cleanly: not used.
+/// So a read over more day files than this opens the rest again on every
+/// query: with 4 files the avg/1 h query over 30 days took 510 ms, with 8
+/// and 16 the same, with 32 or more 0.8 to 1 ms. A read of
 /// 30 days meets up to 31 day files, so 40 holds it with the day being written
 /// and a few late ones. A year (365 files) is not held: it takes about 6 s,
 /// opened file by file; more open files would also press on the process's
 /// file limit.
 const MAX_OPEN: usize = 40;
+
+#[cfg(test)]
+thread_local! {
+    /// Day files opened on this thread (a new handle of [`Store::day`], or
+    /// a look into a file while the store opens).
+    pub(crate) static DAY_FILES_OPENED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// Makes [`Store::write`] fail after the index commits and before any
+    /// day commits: what a crash in that moment leaves.
+    pub(crate) static FAIL_AFTER_INDEX: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Run once by the next [`Store::write`] on this thread, after the index
+    /// commits and before any day commits: what other threads do then.
+    #[allow(clippy::type_complexity, reason = "a test hook")]
+    pub(crate) static AFTER_INDEX: std::cell::RefCell<Option<Box<dyn FnOnce(&Store)>>> =
+        const { std::cell::RefCell::new(None) };
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -252,9 +285,12 @@ pub struct Store {
     dir: PathBuf,
     index: Database,
     /// The days that may have seal or pack work ([`Store::seal`] visits
-    /// these alone): filled by [`write`](Self::write) for each day it
-    /// writes, once at open (days whose tail or journal is not empty), and
-    /// a day leaves it when a seal finds nothing left there to seal or pack.
+    /// these alone): loaded from the index's `due` table at open, filled by
+    /// [`write`](Self::write) for each day it writes, and a day leaves it
+    /// (and the table) when a seal finds nothing left there to seal or pack.
+    /// Every day here is in the table; a change of both is made under the
+    /// `journal` lock, which a write holds from its index commit to its
+    /// last [`mark_due`](Self::mark_due).
     due: Mutex<BTreeMap<i64, Due>>,
     /// The number of the last write into any day ([`Due::writes`]), taken
     /// under the `due` lock: one counter for the store, so a day purged
@@ -425,29 +461,59 @@ impl Store {
             days: Mutex::default(),
             journal: Mutex::new(journal),
         };
-        st.load_due();
+        st.load_due()?;
         Ok(st)
     }
 
-    /// The set of days with work, from the files: each day whose tail or
-    /// journal is not empty. A day file that does not open or read is left
-    /// out with a warning (the store opens; that day is sealed again once
-    /// it is written).
-    fn load_due(&self) {
-        let mut due = BTreeMap::new();
-        for day in self.days() {
-            match day_has_work(&self.day_path(day)) {
-                Ok(true) => {
-                    due.insert(day, Due { from: 0, writes: 0 });
-                }
-                Ok(false) => {}
-                Err(e) => warn!(
-                    day = %day_name(day),
-                    "history store: day file not read at open, not sealed until it is written: {e}"
+    /// The set of days with work, from the index's `due` table. An index
+    /// without the table gets it from the files once: each day whose tail
+    /// or journal is not empty. A day file that does not open or read then
+    /// is left out with a warning (the store opens; that day is sealed again
+    /// once it is written).
+    fn load_due(&self) -> Result<()> {
+        let stored: Option<Vec<i64>> = {
+            let r = self.index.begin_read().map_err(db)?;
+            match r.open_table(DUE) {
+                Ok(t) => Some(
+                    t.iter()
+                        .map_err(db)?
+                        .map(|item| item.map(|(k, _)| k.value()).map_err(db))
+                        .collect::<Result<_>>()?,
                 ),
+                Err(TableError::TableDoesNotExist(_)) => None,
+                Err(e) => return Err(db(e)),
             }
-        }
-        *lock(&self.due) = due;
+        };
+        let days = match stored {
+            Some(days) => days,
+            None => {
+                let mut days = Vec::new();
+                for day in self.days() {
+                    match day_has_work(&self.day_path(day)) {
+                        Ok(true) => days.push(day),
+                        Ok(false) => {}
+                        Err(e) => warn!(
+                            day = %day_name(day),
+                            "history store: day file not read at open, not sealed until it is written: {e}"
+                        ),
+                    }
+                }
+                let txn = self.index.begin_write().map_err(db)?;
+                {
+                    let mut t = txn.open_table(DUE).map_err(db)?;
+                    for day in &days {
+                        t.insert(*day, ()).map_err(db)?;
+                    }
+                }
+                txn.commit().map_err(db)?;
+                days
+            }
+        };
+        *lock(&self.due) = days
+            .into_iter()
+            .map(|day| (day, Due { from: 0, writes: 0 }))
+            .collect();
+        Ok(())
     }
 
     /// `day` has new tail rows from `from` on, committed.
@@ -596,6 +662,8 @@ impl Store {
             return Ok(None);
         }
         let h = Arc::new(builder().create(&path).map_err(db)?);
+        #[cfg(test)]
+        DAY_FILES_OPENED.with(|n| n.set(n.get() + 1));
         d.open.insert(day, h.clone());
         d.order.push_back(day);
         while d.order.len() > MAX_OPEN {
@@ -615,9 +683,11 @@ impl Store {
             by_day.entry((r.1 / US_PER_DAY) as i64).or_default().push(r);
         }
         let mut j = lock(&self.journal);
-        // Number the rows in day order, then record the numbers and the
-        // ranges in the index before any day commits: a crash after this
-        // leaves a range wider than its file, never a row outside its range.
+        // Number the rows in day order, then record the numbers, the ranges
+        // and the days as due in the index before any day commits: a crash
+        // after this leaves a range wider than its file and a day due with
+        // nothing to do, never a row outside its range or a day with work
+        // that is not due.
         let first = j.next;
         let mut next = first;
         let mut ranges = Vec::with_capacity(by_day.len());
@@ -638,14 +708,24 @@ impl Store {
                 let mut meta = txn.open_table(META).map_err(db)?;
                 meta.insert("seq_end", end).map_err(db)?;
                 let mut t = txn.open_table(DAY_SEQ).map_err(db)?;
+                let mut due = txn.open_table(DUE).map_err(db)?;
                 for (day, r) in &ranges {
                     t.insert(*day, *r).map_err(db)?;
+                    due.insert(*day, ()).map_err(db)?;
                 }
             }
             txn.commit().map_err(db)?;
             j.end = end;
             j.next = next;
             j.ranges.extend(ranges);
+        }
+        #[cfg(test)]
+        if FAIL_AFTER_INDEX.with(std::cell::Cell::get) {
+            return Err(Error::Db("test: a crash after the index commit".into()));
+        }
+        #[cfg(test)]
+        if let Some(f) = AFTER_INDEX.with(std::cell::RefCell::take) {
+            f(self);
         }
         let mut seq = first;
         for (day, rows) in by_day {
@@ -961,7 +1041,13 @@ impl Store {
         Ok(Some((day, rows)))
     }
 
+    /// Delete the file of `day` and its records in the index. Holds the
+    /// journal for the whole call: no write is between its index commit and
+    /// its day commits, so the day leaves the `due` table with its file.
+    /// The file goes first: a crash before the index commit leaves the day
+    /// due without a file, which the next seal takes out.
     fn remove_day(&self, day: i64) -> Result<()> {
+        let mut j = lock(&self.journal);
         {
             let mut d = self.days.lock().unwrap_or_else(|p| p.into_inner());
             d.open.remove(&day);
@@ -972,15 +1058,18 @@ impl Store {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
             _ => {}
         }
-        let mut j = lock(&self.journal);
-        if j.ranges.remove(&day).is_some() {
-            let txn = self.index.begin_write().map_err(db)?;
-            txn.open_table(DAY_SEQ)
-                .map_err(db)?
-                .remove(day)
-                .map_err(db)?;
-            txn.commit().map_err(db)?;
+        let ranged = j.ranges.remove(&day).is_some();
+        let txn = self.index.begin_write().map_err(db)?;
+        {
+            if ranged {
+                txn.open_table(DAY_SEQ)
+                    .map_err(db)?
+                    .remove(day)
+                    .map_err(db)?;
+            }
+            txn.open_table(DUE).map_err(db)?.remove(day).map_err(db)?;
         }
+        txn.commit().map_err(db)?;
         Ok(())
     }
 
@@ -1018,6 +1107,9 @@ impl Store {
     /// sink cursors. Copy the days first and the index last: the index then
     /// knows every series and every journal number those days hold (a range
     /// wider than its file is what a crash leaves too, see [`write`](Self::write)).
+    /// The `due` table is not copied: a day sealed between its copy and this
+    /// one would come back with tail rows and not due. The restored store
+    /// finds its days with work in the files at its first open.
     pub fn copy_index(&self, dest: &Path) -> Result<()> {
         let r = self.index.begin_read().map_err(db)?;
         let out = builder().create(dest).map_err(db)?;
@@ -1077,8 +1169,16 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// Whether the day file at `path` has a tail row or a journal entry, read
 /// from a handle of its own (at open, before any other).
 fn day_has_work(path: &Path) -> Result<bool> {
-    use redb::ReadableTableMetadata;
     let h = builder().open(path).map_err(db)?;
+    #[cfg(test)]
+    DAY_FILES_OPENED.with(|n| n.set(n.get() + 1));
+    has_any_row_or_entry(&h)
+}
+
+/// Whether a day file has a tail row (one that does not decode too) or a
+/// journal entry.
+fn has_any_row_or_entry(h: &Database) -> Result<bool> {
+    use redb::ReadableTableMetadata;
     let r = h.begin_read().map_err(db)?;
     let not_empty = |n: Option<u64>| n.is_some_and(|n| n > 0);
     let tail = match r.open_table(TAIL) {
