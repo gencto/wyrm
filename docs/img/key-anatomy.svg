@@ -51,7 +51,7 @@
 <path d="M290 304L200 304" fill="none" stroke="#8E979C" stroke-width="2" stroke-linecap="round"/>
 <polygon points="191,304 200,299.5 200,308.5" fill="#8E979C"/>
 <text x="240" y="242" text-anchor="middle" font-family="'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" fill="#C5CBCE">get boiler/~meta?view=list</text>
-<text x="560" y="242" text-anchor="middle" font-family="'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" fill="#C5CBCE">the body stays closed</text>
+<text x="560" y="242" text-anchor="middle" font-family="'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" fill="#C5CBCE">?view= does not route</text>
 <text x="240" y="350" text-anchor="middle" font-family="'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" fill="#C5CBCE">status ok + a CBOR array</text>
 <text x="560" y="350" text-anchor="middle" font-family="'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" fill="#C5CBCE">one level of children</text>
 </g>

@@ -34,7 +34,7 @@ to run it. The normative protocol is [`spec/`](../spec/README.md).
 
 ![Edit, registry, ACL, rebuild, reconnect](img/config-change.svg)
 
-*What follows a change that touches the ACL. The registry goes to the write-ahead log, the ACL is generated from the registry, and the router runtime is built again, because Zenoh 1.10 has no live ACL reload. Installs in flight finish first; clients reconnect and open their streams again.*
+*What follows a change that touches the ACL. The registry goes to the write-ahead log, the ACL is generated from the registry, and the router runtime is built again, because Zenoh 1.10 has no live ACL reload. Installs in flight finish first; clients reconnect and open their streams again. Changes already queued when the old router stops share one rebuild; a change that comes after that causes one more (ADR 0006).*
 
 Link secrets (device passwords, keys) live in `data_dir/secrets.bin` (ChaCha20-Poly1305, key file 0600), never in the tree, `~def` or logs. `install` refuses params that look like secrets. Embedded links get them at start, process links in the `hello` reply; a link sees a new secret on its next start. `wyr admin set-secret <site> <id> <name>` reads the value from stdin.
 

@@ -22,10 +22,10 @@
 <text x="215" y="88" text-anchor="middle" font-family="'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" fill="#C5CBCE">set boiler/t1 = 22.0</text>
 <path d="M101 104L320 104" fill="none" stroke="#8E979C" stroke-width="2" stroke-linecap="round"/>
 <polygon points="329,104 320,99.5 320,108.5" fill="#8E979C"/>
-<rect x="190" y="128" width="280" height="112" rx="10" fill="#0E1113" stroke="#E8893A"/>
+<rect x="150" y="128" width="360" height="112" rx="10" fill="#0E1113" stroke="#E8893A"/>
 <text x="330" y="152" text-anchor="middle" font-family="'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="600" fill="#ECE9E1">mint ptok</text>
 <text x="330" y="170" text-anchor="middle" font-family="'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" fill="#ECE9E1">sub user:olena · site plant</text>
-<text x="330" y="188" text-anchor="middle" font-family="'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" fill="#ECE9E1">grants modbus/** : write</text>
+<text x="330" y="188" text-anchor="middle" font-family="'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" fill="#ECE9E1">grants wy/plant/downstream/modbus/** : write</text>
 <text x="330" y="206" text-anchor="middle" font-family="'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" fill="#ECE9E1">exp ≤ 15 min · jti: single use</text>
 <text x="330" y="224" text-anchor="middle" font-family="'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" fill="#ECE9E1">Ed25519 signature</text>
 <text x="450" y="274" text-anchor="middle" font-family="'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" fill="#C5CBCE">get …/~set + {4: ptok}</text>
