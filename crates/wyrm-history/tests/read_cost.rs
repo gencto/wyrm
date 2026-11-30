@@ -579,3 +579,46 @@ fn perf_changes_many_series() {
             .note("a sink from 0, 5 000-row batches, time-major journal over sealed blocks")
     );
 }
+
+/// The first start after a restore (final review M4): a copy of the
+/// 365-day store (`copy_day` of each day, then `copy_index`, as a backup
+/// makes it) opens reading no day file, and its first seal visits every
+/// day the copied index records as due. Needs the 365-day store of
+/// [`perf_history_read`] (built when it is missing).
+#[test]
+#[ignore = "measurement, run by hand"]
+fn perf_first_seal_after_restore() {
+    let ldir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("hist-long");
+    let src = if ldir.join("v2/index.redb").is_file() {
+        Store::open(&ldir).unwrap()
+    } else {
+        build(&fresh_dir("hist-long"), 1, LONG_DAYS).store
+    };
+    let out = fresh_dir("hist-restored");
+    let v2 = out.join("v2");
+    std::fs::create_dir_all(v2.join("days")).unwrap();
+    for day in src.days() {
+        let name = format!("{}.redb", wyrm_history::time::day_name(day));
+        src.copy_day(day, &v2.join("days").join(name)).unwrap();
+    }
+    src.copy_index(&v2.join("index.redb")).unwrap();
+    let days = src.days().len();
+    drop(src);
+    let t = Instant::now();
+    let st = Store::open(&out).unwrap();
+    let open_ms = t.elapsed().as_secs_f64() * 1000.0;
+    let now = T0 + (LONG_DAYS + 2) * US_PER_DAY;
+    let t = Instant::now();
+    let mut calls = 0;
+    while st.seal(now, SEAL_BUDGET).unwrap().more {
+        calls += 1;
+    }
+    let seal_ms = t.elapsed().as_secs_f64() * 1000.0;
+    let t = Instant::now();
+    st.seal(now, SEAL_BUDGET).unwrap();
+    let again_ms = t.elapsed().as_secs_f64() * 1000.0;
+    println!(
+        "PERF name=history/first_seal_after_restore days={days} open_ms={open_ms:.1} first_seal_ms={seal_ms:.0} calls={} next_seal_ms={again_ms:.2}",
+        calls + 1
+    );
+}

@@ -54,9 +54,10 @@ const SINK_SEQ: TableDefinition<&str, u64> = TableDefinition::new("sink_seq");
 /// put here in the index commit of each write into it, before the day
 /// commits, and taken out only when a seal has found nothing left there or
 /// the day is removed: a crash leaves a day here with nothing to do (the
-/// next seal takes it out), never a day with work missing. An index without
-/// the table (written before it was kept, or restored from a backup, which
-/// does not copy it) is completed from the day files once at open.
+/// next seal takes it out), never a day with work missing. A copy of the
+/// index ([`Store::copy_index`]) records every day it has a range of. An
+/// index without the table (written before it was kept) is completed from
+/// the day files once at open.
 const DUE: TableDefinition<i64, ()> = TableDefinition::new("due");
 /// The disk format this code reads and writes (`meta/format`).
 const FORMAT: u64 = 2;
@@ -1178,9 +1179,11 @@ impl Store {
     /// sink cursors. Copy the days first and the index last: the index then
     /// knows every series and every journal number those days hold (a range
     /// wider than its file is what a crash leaves too, see [`write`](Self::write)).
-    /// The `due` table is not copied: a day sealed between its copy and this
-    /// one would come back with tail rows and not due. The restored store
-    /// finds its days with work in the files at its first open.
+    /// The `due` table is not copied but written whole: every day the copy
+    /// has a range of is due (a day sealed between its copy and this one may
+    /// come back with tail rows; a day due with nothing to do is allowed,
+    /// the first seal takes it out), so the restored store opens without
+    /// reading its day files.
     pub fn copy_index(&self, dest: &Path) -> Result<()> {
         let r = self.index.begin_read().map_err(db)?;
         let out = builder().create(dest).map_err(db)?;
@@ -1197,9 +1200,11 @@ impl Store {
                 t.insert(k.value(), v.value()).map_err(db)?;
             }
             let mut t = w.open_table(DAY_SEQ).map_err(db)?;
+            let mut due = w.open_table(DUE).map_err(db)?;
             for item in r.open_table(DAY_SEQ).map_err(db)?.iter().map_err(db)? {
                 let (k, v) = item.map_err(db)?;
                 t.insert(k.value(), v.value()).map_err(db)?;
+                due.insert(k.value(), ()).map_err(db)?;
             }
             let mut t = w.open_table(SINK_SEQ).map_err(db)?;
             match r.open_table(SINK_SEQ) {
@@ -1577,6 +1582,49 @@ mod tests {
             .into_iter()
             .map(|c| (c.seq, c.series, c.row.t))
             .collect()
+    }
+
+    /// Final review M4: a copy of the index records every day it has a
+    /// range of as due, so a store restored from it opens without reading
+    /// a day file, and its first seal finds the work.
+    #[test]
+    fn a_copied_index_records_its_days_due() {
+        let dir = temp("copy-index-due");
+        let st = Store::open(&dir).unwrap();
+        let base = 20_400 * US_PER_DAY;
+        let row = |day: u64, i: u64| {
+            (
+                1,
+                base + day * US_PER_DAY + i,
+                encode_row(&Value::Int(1), Quality::Good),
+            )
+        };
+        for day in 0..3 {
+            st.write(&[row(day, 1)]).unwrap();
+        }
+        // the first day sealed and packed whole: no longer due here
+        st.seal(base + US_PER_DAY, usize::MAX).unwrap();
+        let out = temp("copy-index-due-out");
+        let v2 = out.join("v2");
+        std::fs::create_dir_all(v2.join("days")).unwrap();
+        for day in st.days() {
+            let name = format!("{}.redb", crate::time::day_name(day));
+            st.copy_day(day, &v2.join("days").join(name)).unwrap();
+        }
+        st.copy_index(&v2.join("index.redb")).unwrap();
+        let n = DAY_FILES_OPENED.with(std::cell::Cell::get);
+        let copy = Store::open(&out).unwrap();
+        assert_eq!(
+            DAY_FILES_OPENED.with(std::cell::Cell::get) - n,
+            0,
+            "open reads no day file"
+        );
+        assert_eq!(copy.due_days(), [20_400, 20_401, 20_402]);
+        let rep = copy.seal(u64::MAX, usize::MAX).unwrap();
+        assert_eq!(rep.spans, 2, "the two days with tail rows");
+        assert!(copy.due_days().is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+        let _ = std::fs::remove_dir_all(out);
     }
 
     /// Final review I1: a day file still in use elsewhere (a seal, a sink's
