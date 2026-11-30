@@ -139,6 +139,11 @@ jobs:
         run: |
           SH="busybox sh" BB=busybox packaging/openwrt/tests/data_part.sh
           SH=dash packaging/openwrt/tests/data_part.sh
+      - if: steps.changed.outputs.run == 'true'
+        name: The NTP time marker under busybox and dash
+        run: |
+          SH="busybox sh" packaging/openwrt/tests/time_marker.sh
+          SH=dash packaging/openwrt/tests/time_marker.sh
   fixtures-in-sync:
     runs-on: ubuntu-latest
     timeout-minutes: 10

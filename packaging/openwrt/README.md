@@ -284,7 +284,13 @@ SH=dash packaging/openwrt/tests/first_boot.sh
 SH="busybox sh" BB=busybox packaging/openwrt/tests/first_boot.sh   # as CI runs it
 SH=dash packaging/openwrt/tests/data_part.sh
 SH="busybox sh" BB=busybox packaging/openwrt/tests/data_part.sh
+SH=dash packaging/openwrt/tests/time_marker.sh
+SH="busybox sh" packaging/openwrt/tests/time_marker.sh
 ```
+
+`time_marker.sh` sources `20-wyrm-time` as hotplug-call does: no marker
+while the clock is not set (stratum 16, `unsync`), the marker at the first
+set clock, and never written again by a later event.
 
 `data_part.sh` tests what the data partition script decides (which disk,
 when it formats, the order of its steps, the hybrid MBR, the site rule),
