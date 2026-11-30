@@ -177,11 +177,15 @@ fn allocs_of_a_read(n: usize) -> u64 {
 #[test]
 fn a_one_reply_read_costs_no_chunk() {
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
-    let (none, one, two) = (
-        allocs_of_a_read(0),
-        allocs_of_a_read(1),
-        allocs_of_a_read(2),
-    );
+    // the fewest of five: the allocator counts the whole process, and the harness starts
+    // the other tests' threads meanwhile
+    let fewest = |n| {
+        (0..5)
+            .map(|_| allocs_of_a_read(n))
+            .min()
+            .unwrap_or(u64::MAX)
+    };
+    let (none, one, two) = (fewest(0), fewest(1), fewest(2));
     println!(
         "a stream and its read: {none} allocations with no reply, {one} with one, {two} with two"
     );
