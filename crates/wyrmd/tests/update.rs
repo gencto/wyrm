@@ -32,6 +32,20 @@ const SEED: [u8; 32] = [9; 32];
 const RELEASE_SEED: [u8; 32] = [7; 32];
 const SITE: &str = "upd";
 
+/// The version of this build, the next one (`wyrmd_next` says it) and a
+/// later one: derived, so a release bump keeps the tests meaning the same.
+fn cur() -> &'static str {
+    env!("CARGO_PKG_VERSION")
+}
+fn nxt() -> &'static str {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    V.get_or_init(|| wyrmd::update::bump_minor(cur(), 1))
+}
+fn lat() -> &'static str {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    V.get_or_init(|| wyrmd::update::bump_minor(cur(), 2))
+}
+
 /// One broker update at a time: each test runs brokers of 350 MiB binaries.
 static HEAVY: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -308,7 +322,7 @@ impl Drop for Unit {
     }
 }
 
-/// A site in the install layout, on the `wyrmd` of this build (0.1.0 of
+/// A site in the install layout, on the `wyrmd` of this build (the version of
 /// the workspace), with an embedded and a process link.
 struct Site {
     cfg: PathBuf,
@@ -333,7 +347,7 @@ impl Site {
     /// A site with the two links, serving.
     async fn start(name: &str, updates: &str) -> Self {
         let site = Self::launch(name, updates, LINKS, |_| {});
-        site.wait_version("0.1.0").await;
+        site.wait_version(cur()).await;
         site.wait_links().await;
         site
     }
@@ -594,7 +608,7 @@ async fn upload_parts(c: WyrmClient, bytes: Vec<u8>) -> String {
 async fn a_broker_updates_itself_and_is_confirmed() {
     let _heavy = HEAVY.lock().await;
     let id = next_identity();
-    assert_eq!(id.version, "0.2.0");
+    assert_eq!(id.version, nxt());
     assert_ne!(
         release::sha256_file(&next_bin()).unwrap(),
         release::sha256_file(&this_bin()).unwrap(),
@@ -602,7 +616,7 @@ async fn a_broker_updates_itself_and_is_confirmed() {
     );
     // the channel: an index and the archive beside it
     let stage = temp_dir("good-channel");
-    let file = format!("wyrmd-0.2.0-{}.tar.gz", id.target);
+    let file = format!("wyrmd-{}-{}.tar.gz", nxt(), id.target);
     let asset = testkit::archive_of(&next_bin(), &[], &stage.join(&file)).unwrap();
     let mut files = channel_files(vec![release_of(&id, asset)]);
     files.insert(
@@ -626,7 +640,7 @@ async fn a_broker_updates_itself_and_is_confirmed() {
     let Some(Value::Map(found)) = found else {
         panic!("check_updates: a map");
     };
-    assert_eq!(found.get("latest"), Some(&Value::from("0.2.0")));
+    assert_eq!(found.get("latest"), Some(&Value::from(nxt())));
     assert_eq!(found.get("update_available"), Some(&Value::Bool(true)));
     assert_eq!(
         sys_str(site.port, "update_mode").await.as_deref(),
@@ -655,7 +669,7 @@ async fn a_broker_updates_itself_and_is_confirmed() {
     c.invoke_check(&node, "update", go.clone()).await.unwrap();
     assert_eq!(
         site.current(),
-        "versions/0.1.0",
+        format!("versions/{}", cur()),
         "a dry run changes nothing"
     );
 
@@ -663,17 +677,17 @@ async fn a_broker_updates_itself_and_is_confirmed() {
         panic!("update: a map");
     };
     assert_eq!(answer.get("success"), Some(&Value::Bool(true)));
-    assert_eq!(answer.get("version"), Some(&Value::from("0.2.0")));
+    assert_eq!(answer.get("version"), Some(&Value::from(nxt())));
     // a second one while the first is prepared
     let e = c.invoke_one(&node, "update", go).await.unwrap_err();
     assert!(e.is(wyrm_core::Status::Busy), "{}", e.message);
     drop(c);
 
     // the new version serves, in its trial first
-    site.wait_version("0.2.0").await;
-    assert_eq!(site.current(), "versions/0.2.0");
+    site.wait_version(nxt()).await;
+    assert_eq!(site.current(), format!("versions/{}", nxt()));
     let u = site.update_file();
-    assert_eq!((u.from.as_str(), u.to.as_str()), ("0.1.0", "0.2.0"));
+    assert_eq!((u.from.as_str(), u.to.as_str()), (cur(), nxt()));
     assert_eq!(u.links, ["mock", "mockp"], "the links that must come back");
     assert!(u.moved().is_empty());
     assert!(
@@ -728,9 +742,9 @@ async fn a_broker_updates_itself_and_is_confirmed() {
         panic!("update_last: a map");
     };
     assert_eq!(last.get("result"), Some(&Value::from("confirmed")));
-    assert_eq!(last.get("from"), Some(&Value::from("0.1.0")));
+    assert_eq!(last.get("from"), Some(&Value::from(cur())));
 
-    // on purpose, back to 0.1.0: the guard (now 0.2.0) does it at the next start
+    // on purpose, back to the old version: the guard (now the next one) does it at the next start
     let c = site.client().await;
     let e = c
         .invoke_one(
@@ -749,9 +763,9 @@ async fn a_broker_updates_itself_and_is_confirmed() {
     .await
     .unwrap();
     drop(c);
-    site.wait_version("0.1.0").await;
+    site.wait_version(cur()).await;
     site.wait_state("rolled_back").await;
-    assert_eq!(site.current(), "versions/0.1.0");
+    assert_eq!(site.current(), format!("versions/{}", cur()));
     let u = site.update_file();
     assert!(u.reason.contains("rolled back by"), "{}", u.reason);
     assert!(!u.restored, "no SCHEMA moved: nothing is restored");
@@ -763,18 +777,14 @@ async fn a_broker_updates_itself_and_is_confirmed() {
     // one that the release key did sign, for another version): the guard
     // does not let it start, and nothing else is there to start
     let port = site.port;
-    let gone = site.prefix.join("versions").join("0.2.0");
+    let gone = site.prefix.join("versions").join(nxt());
     eventually("the version that was rolled back is removed", 60, || {
         let gone = gone.clone();
         async move { (!gone.exists()).then_some(()) }
     })
     .await;
     site.unit.stop();
-    let bin = site
-        .prefix
-        .join("versions")
-        .join("0.1.0")
-        .join(release::BIN);
+    let bin = site.prefix.join("versions").join(cur()).join(release::BIN);
     let real = site.root.join("wyrmd.real");
     std::fs::rename(&bin, &real).unwrap();
     std::fs::copy(next_bin(), &bin).unwrap();
@@ -795,7 +805,7 @@ async fn a_broker_updates_itself_and_is_confirmed() {
     site.unit.stop();
     std::fs::rename(&real, &bin).unwrap();
     site.unit = Unit::start(&site.prefix, &site.cfg);
-    site.wait_version("0.1.0").await;
+    site.wait_version(cur()).await;
     assert_eq!(site.unit.refused.load(Ordering::SeqCst), 0);
     let root = site.root.clone();
     drop(site);
@@ -812,16 +822,19 @@ async fn a_broker_updates_itself_and_is_confirmed() {
 async fn a_failed_trial_is_rolled_back_by_the_guard() {
     let _heavy = HEAVY.lock().await;
     let mut id = next_identity();
-    id.version = "0.3.0".into();
+    id.version = lat().into();
     *id.schemas.get_mut("registry").unwrap() += 1;
     let stage = temp_dir("bad-archive");
-    let file = format!("wyrmd-0.3.0-{}.tar.gz", id.target);
-    // the same binary with a note beside it: it says it is 0.3.0 and
+    let file = format!("wyrmd-{}-{}.tar.gz", lat(), id.target);
+    // the same binary with a note beside it: it says it is a later version and
     // writes a later registry SCHEMA
-    let note = br#"{"version": "0.3.0", "schema_bump": {"registry": 1}}"#;
+    let note = format!(
+        r#"{{"version": "{}", "schema_bump": {{"registry": 1}}}}"#,
+        lat()
+    );
     let asset = testkit::archive_of(
         &next_bin(),
-        &[("test-build.json", note)],
+        &[("test-build.json", note.as_bytes())],
         &stage.join(&file),
     )
     .unwrap();
@@ -901,8 +914,8 @@ async fn a_failed_trial_is_rolled_back_by_the_guard() {
         reason.contains("bytes") || reason.contains("SHA-256"),
         "{reason}"
     );
-    assert_eq!(site.current(), "versions/0.1.0");
-    assert!(!site.prefix.join("versions").join("0.3.0").exists());
+    assert_eq!(site.current(), format!("versions/{}", cur()));
+    assert!(!site.prefix.join("versions").join(lat()).exists());
     assert!(UpdateFile::load(&site.data).is_none());
 
     // what the old version has before the update
@@ -918,8 +931,8 @@ async fn a_failed_trial_is_rolled_back_by_the_guard() {
         .await
         .unwrap();
     drop(c);
-    site.wait_version("0.3.0").await;
-    assert_eq!(site.current(), "versions/0.3.0");
+    site.wait_version(lat()).await;
+    assert_eq!(site.current(), format!("versions/{}", lat()));
     let u = site.update_file();
     assert_eq!(u.moved(), ["registry"]);
     assert_eq!(u.state.name(), "trial");
@@ -937,9 +950,9 @@ async fn a_failed_trial_is_rolled_back_by_the_guard() {
     );
 
     // the trial ends without the link: 76, the guard, the old version
-    site.wait_version("0.1.0").await;
+    site.wait_version(cur()).await;
     site.wait_state("rolled_back").await;
-    assert_eq!(site.current(), "versions/0.1.0");
+    assert_eq!(site.current(), format!("versions/{}", cur()));
     assert!(
         site.unit.exits().contains(&release::TRIAL_EXIT),
         "the new version ended with 76: {:?}",
@@ -975,7 +988,7 @@ async fn a_failed_trial_is_rolled_back_by_the_guard() {
     assert_eq!(last.get("restored"), Some(&Value::Bool(true)));
     // the version that failed is removed; what it wrote is kept aside
     let port = site.port;
-    let gone = site.prefix.join("versions").join("0.3.0");
+    let gone = site.prefix.join("versions").join(lat());
     eventually("the failed version is removed", 30, || {
         let gone = gone.clone();
         async move {
@@ -998,7 +1011,7 @@ async fn a_standby_is_updated_before_the_active() {
     let _heavy = HEAVY.lock().await;
     let id = next_identity();
     let stage = temp_dir("pair-archive");
-    let file = format!("wyrmd-0.2.0-{}.tar.gz", id.target);
+    let file = format!("wyrmd-{}-{}.tar.gz", nxt(), id.target);
     let asset = testkit::archive_of(&next_bin(), &[], &stage.join(&file)).unwrap();
     let doc = serde_json::to_vec(&release_of(&id, asset)).unwrap();
     let signature = release::sign_release(&doc, &release_key());
@@ -1019,7 +1032,7 @@ async fn a_standby_is_updated_before_the_active() {
     // the active: a broker that has run (it has the site's keys), then one
     // of a pair; it starts alone and takes the role
     let mut a = Site::launch("pair-a", "", &peers(a_quic), |_| {});
-    a.wait_version("0.1.0").await;
+    a.wait_version(cur()).await;
     a.restart_with(&standby(b_quic, true));
     let port = a.port;
     eventually("the active is one of a pair", 120, || async move {
@@ -1038,7 +1051,7 @@ async fn a_standby_is_updated_before_the_active() {
         "the standby follows and says what it runs",
         120,
         || async move {
-            (sys_str(port, "standby_version").await.as_deref() == Some("0.1.0")).then_some(())
+            (sys_str(port, "standby_version").await.as_deref() == Some(cur())).then_some(())
         },
     )
     .await;
@@ -1071,23 +1084,28 @@ async fn a_standby_is_updated_before_the_active() {
         "{}",
         e.message
     );
-    assert_eq!(a.current(), "versions/0.1.0");
+    assert_eq!(a.current(), format!("versions/{}", cur()));
 
     // the order for the standby
     let up = upload_parts(c.clone(), archive.clone()).await;
     c.invoke_one(&node, "update", with(&up, Some("standby")))
         .await
         .unwrap();
-    eventually("the standby runs 0.2.0, proven", 300, || async move {
-        (sys_str(port, "standby_update").await.as_deref() == Some("0.2.0 confirmed")
-            && sys_str(port, "standby_version").await.as_deref() == Some("0.2.0"))
-        .then_some(())
-    })
+    eventually(
+        "the standby runs the next version, proven",
+        300,
+        || async move {
+            (sys_str(port, "standby_update").await.as_deref()
+                == Some(format!("{} confirmed", nxt()).as_str())
+                && sys_str(port, "standby_version").await.as_deref() == Some(nxt()))
+            .then_some(())
+        },
+    )
     .await;
-    assert_eq!(b.current(), "versions/0.2.0");
+    assert_eq!(b.current(), format!("versions/{}", nxt()));
     assert_eq!(
         a.current(),
-        "versions/0.1.0",
+        format!("versions/{}", cur()),
         "the active still runs the old version"
     );
     let u = b.update_file();
@@ -1104,7 +1122,8 @@ async fn a_standby_is_updated_before_the_active() {
     let ops = audit_ops(a.port).await;
     assert!(
         ops.iter()
-            .any(|(o, d)| o == "update_confirmed" && d.contains("the standby runs 0.2.0")),
+            .any(|(o, d)| o == "update_confirmed"
+                && d.contains(&format!("the standby runs {}", nxt()))),
         "{ops:?}"
     );
 
@@ -1114,13 +1133,13 @@ async fn a_standby_is_updated_before_the_active() {
         .await
         .unwrap();
     drop(c);
-    a.wait_version("0.2.0").await;
+    a.wait_version(nxt()).await;
     a.wait_state("confirmed").await;
-    assert_eq!(a.current(), "versions/0.2.0");
+    assert_eq!(a.current(), format!("versions/{}", nxt()));
     assert_eq!(a.unit.exits(), [0]);
     assert_eq!(b.unit.exits(), [0], "the standby kept following");
     eventually("the standby follows the new active", 120, || async move {
-        (sys_str(port, "standby_version").await.as_deref() == Some("0.2.0")).then_some(())
+        (sys_str(port, "standby_version").await.as_deref() == Some(nxt())).then_some(())
     })
     .await;
     let roots = [a.root.clone(), b.root.clone(), stage];

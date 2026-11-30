@@ -171,8 +171,10 @@ delete whole day files. Inside a day file:
   query gives the same bits before and after a seal.
 - A row or block that does not decode (a newer broker's, or a damaged one) is
   kept on disk: the seal leaves it as it is, and reads (Get History,
-  `~val?history=`, start and end dates, the sinks' feed, a watch group's
-  start) pass over it with one warning per read and go on. A head that does
+  `~val?history=`, start and end dates, a watch group's start, and the
+  sinks' feed for a data block) pass over it with one warning per read and
+  go on. A journal block that does not decode stops the sinks' feed and the
+  standby's history at its first number: its entries are unknown. A head that does
   not decode has its block read in its place. A rollup over whole blocks
   reads only their heads, so a block whose head reads and whose columns do
   not is still folded from its head there, while a raw read passes over it

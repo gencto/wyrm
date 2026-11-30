@@ -4,8 +4,9 @@
 //! feature `test-next`, which the crate's tests turn on; a build of
 //! `wyrmd` does not have it, so this never ships.
 //!
-//! It is version 0.2.0 unless a file `test-build.json` sits beside it
-//! (`{"version": "0.3.0", "schema_bump": {"registry": 1}}`): the tests put
+//! It is the next version of the build (`wyrmd::update::bump_minor` of the
+//! workspace version: minor + 1, patch 0) unless a file `test-build.json` sits beside it
+//! (`{"version": "<later>", "schema_bump": {"registry": 1}}`): the tests put
 //! that file into the archive to make a version that says it moves a
 //! SCHEMA.
 
@@ -17,7 +18,7 @@ fn main() -> Result<std::process::ExitCode, wyrmd::Error> {
         .and_then(|p| std::fs::read(p).ok())
         .and_then(|b| serde_json::from_slice::<wyrmd::update::TestBuild>(&b).ok())
         .unwrap_or_else(|| wyrmd::update::TestBuild {
-            version: "0.2.0".into(),
+            version: wyrmd::update::bump_minor(env!("CARGO_PKG_VERSION"), 1),
             ..Default::default()
         });
     wyrmd::cli::main(Some(build))

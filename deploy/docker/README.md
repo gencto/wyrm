@@ -26,14 +26,14 @@ postgres, prometheus, s3, s7, scheduler, snmp, uplink, webdav. The simulators: m
 | Tags | `<version>` (for example `0.1.0`), `<major>.<minor>` (`0.1`) and `latest`; a pre-release version (`0.2.0-rc.1`) gets its own tag only |
 | Attestations | SLSA provenance (`mode=max`) and an SPDX SBOM per platform: `docker buildx imagetools inspect genctouk/wyrmd:<version> --format '{{json .Provenance}}'` |
 
-Release `0.1.0` is published (tag `docker-v0.1.0`). Pull it, or build the images here (below):
+Release `0.2.0` is published (tag `docker-v0.2.0`; `0.1.0` before it). Pull it, or build the images here (below):
 
 ```sh
-docker pull genctouk/wyrmd:0.1.0
-docker run --rm genctouk/wyrmd:0.1.0 --version
+docker pull genctouk/wyrmd:0.2.0
+docker run --rm genctouk/wyrmd:0.2.0 --version
 # the example below with the published images, without a build:
 export WYRM_GATEWAY_ADMIN_PASSWORD='<a password>'
-WYRM_NAMESPACE=genctouk WYRM_TAG=0.1.0 docker compose -f deploy/docker/compose.yaml up -d
+WYRM_NAMESPACE=genctouk WYRM_TAG=0.2.0 docker compose -f deploy/docker/compose.yaml up -d
 ```
 
 Every image of a platform comes from one build of that platform, so `wyrmd`, the links and

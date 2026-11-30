@@ -16,7 +16,7 @@
       "title": "Modbus",
       "summary": "Modbus TCP, RTU over TCP and serial RTU devices, as a master or as a slave",
       "category": "Equipment",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "wyrm_link": 1,
       "min_broker": "0.1.0",
       "forms": {
@@ -30,7 +30,7 @@
       "title": "OPC UA client",
       "summary": "Nodes of OPC UA servers as points: batched reads, typed writes, browse",
       "category": "Equipment",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "wyrm_link": 1,
       "min_broker": "0.1.0",
       "forms": {
@@ -44,7 +44,7 @@
       "title": "BACnet/IP",
       "summary": "BACnet/IP devices: Who-Is discovery, batched reads, writes with priorities, BBMD",
       "category": "Equipment",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "wyrm_link": 1,
       "min_broker": "0.1.0",
       "forms": {
@@ -58,7 +58,7 @@
       "title": "KNX",
       "summary": "KNX installations over KNXnet/IP: tunnelling and routing, group addresses with datapoint types, ETS import",
       "category": "Equipment",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "wyrm_link": 1,
       "min_broker": "0.1.0",
       "forms": {
@@ -72,7 +72,7 @@
       "title": "Siemens S7",
       "summary": "S7-300/400/1200/1500 PLCs over S7comm (ISO-on-TCP)",
       "category": "Equipment",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "wyrm_link": 1,
       "min_broker": "0.1.0",
       "forms": {
@@ -86,7 +86,7 @@
       "title": "SNMP",
       "summary": "SNMP v2c and v3 agents: batched GET, table columns, SET, walk",
       "category": "Equipment",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "wyrm_link": 1,
       "min_broker": "0.1.0",
       "forms": {
@@ -100,7 +100,7 @@
       "title": "MQTT",
       "summary": "MQTT topics as points (JSON, raw, Sparkplug B)",
       "category": "Equipment",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "wyrm_link": 1,
       "min_broker": "0.1.0",
       "forms": {
@@ -114,7 +114,7 @@
       "title": "HTTP / REST",
       "summary": "JSON APIs polled on a schedule, JSONPath selectors as points, JSON writes",
       "category": "Equipment",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "wyrm_link": 1,
       "min_broker": "0.1.0",
       "forms": {
@@ -128,7 +128,7 @@
       "title": "Prometheus",
       "summary": "Prometheus and OpenMetrics endpoints scraped into points",
       "category": "Equipment",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "wyrm_link": 1,
       "min_broker": "0.1.0",
       "forms": {
@@ -142,7 +142,7 @@
       "title": "S3 and compatibles",
       "summary": "A bucket of AWS S3, MinIO, R2, Wasabi, B2 or GCS as a tree of folders and files",
       "category": "File stores",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "wyrm_link": 1,
       "min_broker": "0.1.0",
       "forms": {
@@ -156,7 +156,7 @@
       "title": "Google Drive",
       "summary": "A Google Drive folder or shared drive as a tree of folders and files",
       "category": "File stores",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "wyrm_link": 1,
       "min_broker": "0.1.0",
       "forms": {
@@ -170,7 +170,7 @@
       "title": "WebDAV",
       "summary": "A folder of Nextcloud, ownCloud or another WebDAV server as a tree",
       "category": "File stores",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "wyrm_link": 1,
       "min_broker": "0.1.0",
       "forms": {
@@ -184,7 +184,7 @@
       "title": "Local folder",
       "summary": "A directory of the host (disk, USB/SD card, network mount) as a tree",
       "category": "File stores",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "wyrm_link": 1,
       "min_broker": "0.1.0",
       "forms": {
@@ -268,7 +268,7 @@
       "title": "Scheduler",
       "summary": "Weekly schedules and special days that write values to points",
       "category": "Apps",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "wyrm_link": 1,
       "min_broker": "0.1.0",
       "forms": {
@@ -282,7 +282,7 @@
       "title": "Alarms",
       "summary": "Alarm classes on points, records, acknowledgement and export",
       "category": "Apps",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "wyrm_link": 1,
       "min_broker": "0.1.0",
       "forms": {
@@ -296,7 +296,7 @@
       "title": "DQL queries",
       "summary": "Standing and ad-hoc queries over the tree, as tables",
       "category": "Apps",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "wyrm_link": 1,
       "min_broker": "0.1.0",
       "forms": {
@@ -310,7 +310,7 @@
       "title": "Platform upstreams",
       "summary": "Live values to MQTT/UNS, Sparkplug B, ThingsBoard, Azure IoT Hub, AWS IoT Core",
       "category": "Apps",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "wyrm_link": 1,
       "min_broker": "0.1.0",
       "forms": {
@@ -324,7 +324,7 @@
       "title": "Telegram",
       "summary": "Telegram bots: templates, recipients, paired chat users",
       "category": "Messaging",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "wyrm_link": 1,
       "min_broker": "0.1.0",
       "forms": {
@@ -338,7 +338,7 @@
       "title": "Slack",
       "summary": "Slack bots: templates and recipients, send only",
       "category": "Messaging",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "wyrm_link": 1,
       "min_broker": "0.1.0",
       "forms": {
@@ -352,7 +352,7 @@
       "title": "Assistant agent",
       "summary": "An AI agent that plans changes for a person to approve",
       "category": "Apps",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "wyrm_link": 1,
       "min_broker": "0.1.0",
       "forms": {
@@ -365,7 +365,7 @@
       "title": "Mock device",
       "summary": "Simulated devices on the driver framework, for trials and tests",
       "category": "Test",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "wyrm_link": 1,
       "min_broker": "0.1.0",
       "forms": {

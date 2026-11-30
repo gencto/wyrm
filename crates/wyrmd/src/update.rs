@@ -182,6 +182,22 @@ pub fn update_config(cfg: &Config) -> Result<UpdateConfig, UpdatesError> {
     })
 }
 
+/// `version` with its minor number raised by `by` and its patch set to 0
+/// (`0.2.5`, 1 gives `0.3.0`). The update tests derive the "next" and the
+/// "later" version from the version of the build with it, so a release bump
+/// does not break them. A version that is not dotted numbers is given back.
+#[must_use]
+pub fn bump_minor(version: &str, by: u64) -> String {
+    let mut parts = version.split('.');
+    let (Some(major), Some(minor)) = (parts.next(), parts.next()) else {
+        return version.to_owned();
+    };
+    match minor.parse::<u64>() {
+        Ok(m) => format!("{major}.{}.0", m.saturating_add(by)),
+        Err(_) => version.to_owned(),
+    }
+}
+
 /// A build that says it is another version than the workspace's: for the
 /// tests of the update alone (`src/bin/wyrmd_next.rs`). `wyrmd` itself
 /// never makes one.
