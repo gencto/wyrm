@@ -780,7 +780,26 @@ The fix, by rule (CLAUDE.md, Zenoh facts):
   (Audit of #146: with the turn taken before the subscriber, such a link
   left every other point without a subscriber, 64 points per 10 s.)
 - a group's new series go into the index in one commit
-  (`Store::series_ids`), not one durable commit per key.
+  (`Store::series_ids`), not one durable commit per key;
+- subscribers have the same shape: Zenoh runs a subscriber's handler on
+  the thread of an in-process `put`, and the default FIFO blocks it while
+  full (#148). In-process subscribers use handlers that never wait
+  (`wyrm_link_sdk::feed`, 2026-11-30): a sample that is the whole state
+  (the link's overlays, the broker token watched by `republish_on`, a
+  peer's token in `wyrm-admin` `peers.rs`) keeps the newest only
+  (`RingChannel(1)`); samples of many keys (the link's profile follower,
+  the admin's link-state watch) go through `feed::bounded`, which drops a
+  sample that finds the queue full and then says `Lost`, after the samples
+  queued before, and the reader reads the whole state again. The link's
+  profile follower also reads again (1 s, doubled up to 60 s) while a read
+  brought no profile and no sample came: the broker always answers its
+  built-ins. Still on the FIFO: `wyrm-admin` `control/audit.rs`
+  (`watch_audit`: in-process links put their audit records there; a
+  non-blocking handler would drop records, a decision of its own),
+  `wyrm-flow` `sources.rs` (two), `wyrm-client` `streams.rs`, `wyrmd`
+  `standby.rs` (a remote broker's token), `wyrm-link-sdk` `process.rs` (a
+  link process: remote samples give back-pressure, not a deadlock in one
+  runtime) and `tools/wyr` `bench.rs`.
 
 Chosen by measurement: with the bounded reads the whole group of 10 000 is
 followed in about 9 s (4 to 6 s on 2026-11-20) and the steady state is unchanged (one subscriber per
@@ -874,14 +893,64 @@ once; the folder's last put, seen by its parent's list, carries all).
 Left as it is: a `list` opened while children are declared faster than
 its snapshot is read answers `busy` ("children kept changing"), as
 before; the caller asks again, and the bursts are now some 300 times
-shorter at 10 000 points. A node is still 352 bytes for a 10-byte meta (`NodeMeta` is a
-struct of many optional fields: a change of `wyrm-core`, not done here).
-Removing n children one at a time still searches the parent's list each
-time (n² short string compares; not measured apart). A `~val` put is outside the turns (as before this change): `update` checks
-the tree and then puts, so a value published while its node is removed can
-follow the delete of `~val`; a turn per value would put every sample of a
-link in one queue. The framework's four own `~meta` puts per point (the point,
-then each action) are a constant per point and are not merged.
+shorter at 10 000 points. The framework's four own `~meta` puts per point
+(the point, then each action) are a constant per point and are not merged.
+
+**Follow-ups of #154 (2026-11-30, `fix/sdk-followups`, issues #155 and
+#158).** In `crates/wyrm-link-sdk/src/ctx.rs` and `tree.rs`:
+
+- the hold after a parent's put is kept per parent (a map of the parents
+  put lately, pruned of expired holds when it has doubled since the last
+  prune): a burst under one parent no longer delays the changed list of
+  another (`a_hold_is_per_parent`);
+- a removal notes its deletes and the parent's change before the first
+  delete. A delete that fails, or a `remove_node` future dropped half-way,
+  leaves the rest to the link's task, which makes them after the pause of
+  a failure, never for a path declared again meanwhile. Failed puts and
+  deletes are tried again after 250 ms, doubled with each failure in a row
+  up to 8 s; the first is a warning, the next ones `debug`. A `NodeMeta`
+  always encodes (`encode_to_vec`), so no encode failure is retried;
+- **decided: no timer of ours on the put itself.** In Zenoh 1.10.1 a put or
+  delete is a synchronous call (`IntoFuture` is `ready(self.wait())`): it
+  is done before any timer could run. With `Block`, Zenoh closes a
+  transport blocked longer than `wait_before_close` (5 s by default). The
+  bound is on the wait for the turn of the `~meta` puts: 10 s, then the
+  caller gets `timeout` (a noted parent stays noted); a turn held over 1 s
+  is logged. Check this at every Zenoh upgrade;
+- `set_dynamic(path, true)` checks the node again under the token lock, so
+  a node removed meanwhile keeps no liveliness token;
+- a `~val` put still takes no turn. It reads a removal counter before
+  `set_last` and after the put; when a removal came meanwhile and the node
+  is gone, it deletes `~val` again (two loads of one counter on the hot
+  path). The `~val` delete of a removal goes in the `Data` lane of the
+  value puts. Left open: a node removed, declared again and given a value
+  between that check and that delete loses the value until its next put;
+- a `~meta` answer (single and fan-in) is built and sent under a shared
+  gate that a removal takes alone for its deletes, so no answer built
+  before a removal is sent after its deletes. The order in which a
+  requester receives a reply and a delete sample is Zenoh's (different
+  routes and priorities);
+- each node keeps its place in its parent's child list; a removal leaves a
+  hole, closed by a compaction once holes outnumber the children: removing
+  n children one at a time is O(n), not n² compares;
+- a node is 344 bytes, was 352: its documents (`~def`, `~state`) are
+  boxed (−16) and the child list keeps a count (+8). `NodeMeta` is 248 of
+  the 344, a struct of some 20 optional fields. **Plan, not done:** box the
+  rarely set fields of `NodeMeta` (`actions`, `cfg`, `attr`, the summary
+  fields) in `wyrm-core` behind one `Option<Box<…>>`, keeping the wire
+  format; a change of a core type that every crate builds, for its own
+  slice.
+
+Measured (2026-11-30, M4 Max, release, load 20–38 from other builds:
+the latencies are noisy), `cargo bench -p wyrm-link-sdk --bench tree`,
+main (c27815d2) → this branch: `tree/fan_in/10000` (`bench/*/p17/~meta`,
+one node of 10 000) p50 1276 → 12.5 µs, 778 → 67 000 gets/s (the walk
+looks `p17` up under the 10 folders); `tree/meta_one/10000` 13.2 → 10.9 µs
+and `tree/fan_in_val/10000` 13.1 → 10.2 µs (unchanged within the noise);
+`tree/remove_each/10000` 91 → 2.0 ms, `/30000` 617 → 6.1 ms.
+`tree/declare/30000` p50 1.9 → 2.0–2.1 µs; its rate moved between 54 000
+and 311 000/s from run to run under that load (main: 359 000/s), to be
+taken again on a quiet host.
 
 **Pattern (fan-in) consumer (2026-11-20, `perf/fan-in`): partly done.**
 The figure "CPU 10.5 → 121 %" above is not what a pattern consumer costs.
@@ -1182,6 +1251,18 @@ allocator: nested and 16 MiB claims allocate nothing in the peek and under
 other signers work in turn (the last row above) is found by the search;
 only a key id in the token would remove that, and that is a spec change
 nobody needs yet.
+
+Follow-ups (2026-11-30, #151): the search after a hint missed allocates
+nothing for up to 64 distinct keys (each round takes the untried key with
+the highest `used`, one bit per key; the sorted `Vec` stays above 64), and
+`used` moves only with an accepted token, not with a good signature that is
+refused later. A test sets trust lists while three threads verify.
+**Decided: no key id in the `ptok`.** It is a spec 04 change, and tokens
+without it would still need the search. The worst case stays as the bench
+measures it: `verify/mixed_new_sub` (several signers in turn, a new `sub`
+in every token) p50 22 / 84 / 208 / 621 µs with 1 / 4 / 10 / 30 trusted
+keys (2026-11-30, M4 Max, load about 30; one `verify_strict` is 20 µs),
+11.8 allocations per token, all of them the remembered subject.
 
 **Flow copies (2026-11-21, `perf/flow-copies`): partly done.** What one
 sample costs inside the flow runtime was not measured apart: `throughput`

@@ -166,6 +166,10 @@ struct ParentsState {
     backoff: Duration,
     /// Removed nodes whose `~meta` and `~val` are not deleted yet.
     deletes: BTreeSet<String>,
+    /// When [`flush_parents`] wakes by itself (`None`: it waits to be
+    /// woken). A note due later needs no wake: one task wake per noted child
+    /// would cost a burst more than the puts it saves.
+    planned: Option<Instant>,
 }
 
 impl ParentsState {
@@ -179,6 +183,12 @@ impl ParentsState {
         let deletes = (!self.deletes.is_empty()).then_some(now);
         let first = parents.into_iter().chain(deletes).min()?;
         Some(self.retry_until.map_or(first, |r| first.max(r)))
+    }
+
+    /// When a noted change of `parent` is due.
+    fn due_of(&self, parent: &str, now: Instant) -> Instant {
+        let hold = self.holds.get(parent).copied().unwrap_or(now);
+        self.retry_until.map_or(hold, |r| hold.max(r))
     }
 
     /// The hold of `parent` (or a retry after a failure) lasts at `now`.
@@ -744,15 +754,23 @@ impl LinkCtx {
     /// The turn of the `~meta` puts ([`Inner::meta_turn`]), waited for at
     /// most [`TURN_WAIT`].
     async fn turn(&self) -> Result<Turn<'_>> {
-        #[cfg(feature = "harness")]
-        let wait = self.hooks().turn_wait.unwrap_or(TURN_WAIT);
-        #[cfg(not(feature = "harness"))]
-        let wait = TURN_WAIT;
-        let guard = tokio::time::timeout(wait, self.0.meta_turn.lock())
-            .await
-            .map_err(|_| {
-                LinkError::timeout("another ~meta put or removal of this link takes too long")
-            })?;
+        // free (the common case): no timer
+        let guard = match self.0.meta_turn.try_lock() {
+            Ok(g) => g,
+            Err(_) => {
+                #[cfg(feature = "harness")]
+                let wait = self.hooks().turn_wait.unwrap_or(TURN_WAIT);
+                #[cfg(not(feature = "harness"))]
+                let wait = TURN_WAIT;
+                tokio::time::timeout(wait, self.0.meta_turn.lock())
+                    .await
+                    .map_err(|_| {
+                        LinkError::timeout(
+                            "another ~meta put or removal of this link takes too long",
+                        )
+                    })?
+            }
+        };
         Ok(Turn {
             _guard: guard,
             since: Instant::now(),
@@ -762,6 +780,9 @@ impl LinkCtx {
     /// The `~meta` answers stopped ([`Inner::answers`]), waited for at most
     /// [`TURN_WAIT`].
     async fn answers_alone(&self) -> Result<tokio::sync::RwLockWriteGuard<'_, ()>> {
+        if let Ok(g) = self.0.answers.try_write() {
+            return Ok(g);
+        }
         tokio::time::timeout(TURN_WAIT, self.0.answers.write())
             .await
             .map_err(|_| LinkError::timeout("a ~meta answer of this link takes too long"))
@@ -1043,9 +1064,14 @@ impl LinkCtx {
         {
             let mut st = parents.state();
             st.note(parent);
-            if st.held(parent, Instant::now()) {
+            let now = Instant::now();
+            if st.held(parent, now) {
+                let due = st.due_of(parent, now);
+                let wake = st.planned.is_none_or(|p| due < p);
                 drop(st);
-                parents.wake.notify_one();
+                if wake {
+                    parents.wake.notify_one();
+                }
                 return Ok(());
             }
         }
@@ -1171,7 +1197,12 @@ async fn flush_parents(inner: Weak<Inner>, parents: Arc<Parents>) {
             _ => return,
         }
         let now = Instant::now();
-        let due = parents.state().due(now);
+        let due = {
+            let mut st = parents.state();
+            let due = st.due(now);
+            st.planned = due.filter(|at| *at > now);
+            due
+        };
         match due {
             None => {
                 parents.wake.notified().await;
