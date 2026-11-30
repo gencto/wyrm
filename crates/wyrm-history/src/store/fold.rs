@@ -174,7 +174,7 @@ fn fold_day(
     clippy::cast_possible_truncation,
     reason = "test code: a failed step fails the test"
 )]
-mod tests {
+pub(super) mod tests {
     use super::super::blocks::tests::{t_of, write_every, FAR, SEC};
     use super::super::blocks::{BLOCKS_DECODED, SEAL_GRACE_US};
     use super::super::tests::temp;
@@ -231,7 +231,7 @@ mod tests {
 
     /// Every rollup × interval × limit of `fold` over `ranges` equals `scan`
     /// + `Folder`, bit for bit, for series 1..=3.
-    fn fold_matches(st: &Store, state: &str, ranges: &[(u64, u64)]) {
+    pub(in crate::store) fn fold_matches(st: &Store, state: &str, ranges: &[(u64, u64)]) {
         // the brief's intervals; 1 h also with `from` off the span grid
         let intervals = [
             (None, 0),

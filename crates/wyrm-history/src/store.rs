@@ -21,6 +21,7 @@
 //! All calls block (file I/O and fsync): run them off the async runtime.
 
 mod blocks;
+mod days;
 mod fold;
 mod journal;
 
@@ -828,10 +829,16 @@ impl Store {
         Ok(None)
     }
 
-    /// Delete the rows of `series` (or of every series) in `[from, to]`.
-    /// A day the range covers whole goes as a file when every series is
-    /// purged; a day left empty goes too. Returns the rows deleted.
+    /// Delete the rows of `series` (or of every series) in `[from, to]`:
+    /// block samples (see [`days::purge_blocks`]) and tail rows, those that
+    /// do not decode included. A day the range covers whole goes as a file
+    /// when every series is purged; a day left with no tail row and no block
+    /// goes too, its journal with it (an entry whose row is gone is skipped
+    /// by [`changes`](Self::changes)). Returns the samples deleted.
     pub fn purge(&self, series: Option<u32>, from: u64, to: u64) -> Result<u64> {
+        if from > to {
+            return Ok(0);
+        }
         let mut total = 0;
         for day in self.days() {
             let start = day as u64 * US_PER_DAY;
@@ -870,8 +877,10 @@ impl Store {
                     }
                     t.len().map_err(db)?
                 };
+                let (deleted, blocks_left) = days::purge_blocks(&txn, series, (from, to))?;
+                n += deleted;
                 txn.commit().map_err(db)?;
-                left
+                left + blocks_left
             };
             total += n;
             if left == 0 {
@@ -882,16 +891,15 @@ impl Store {
         Ok(total)
     }
 
+    /// The samples of a day file: the `n` of each block head plus the tail
+    /// rows.
     fn rows_in(h: &Database) -> Result<u64> {
         let r = h.begin_read().map_err(db)?;
-        match r.open_table(TAIL) {
-            Ok(t) => t.len().map_err(db),
-            Err(TableError::TableDoesNotExist(_)) => Ok(0),
-            Err(e) => Err(db(e)),
-        }
+        days::samples_in(&r)
     }
 
-    /// Delete the oldest day file: `(day, rows)`, or `None` if there is none.
+    /// Delete the oldest day file: `(day, samples)` (as [`copy_day`](Self::copy_day)
+    /// counts them), or `None` if there is none.
     pub fn drop_oldest_day(&self) -> Result<Option<(i64, u64)>> {
         let Some(day) = self.days().first().copied() else {
             return Ok(None);
@@ -938,9 +946,11 @@ impl Store {
     }
 
     /// A copy of the file of `day` at `dest` (a new file), made inside one
-    /// read transaction: the rows and the journal as of one commit, while
-    /// writes go on (ADR 0048 §3.3). Returns the rows copied, `None` when
-    /// the day has no file. The copy is compact (no freed pages).
+    /// read transaction: the tail, the blocks with their heads and the
+    /// journal (entries and journal blocks) as of one commit, while writes
+    /// and seals go on (ADR 0048 §3.3). Returns the samples copied (the `n`
+    /// of each head plus the tail rows), `None` when the day has no file.
+    /// The copy is compact (no freed pages).
     pub fn copy_day(&self, day: i64, dest: &Path) -> Result<Option<u64>> {
         let Some(h) = self.day(day, false)? else {
             return Ok(None);
@@ -948,34 +958,9 @@ impl Store {
         let r = h.begin_read().map_err(db)?;
         let out = builder().create(dest).map_err(db)?;
         let w = out.begin_write().map_err(db)?;
-        let mut n = 0u64;
-        {
-            let mut rows = w.open_table(TAIL).map_err(db)?;
-            match r.open_table(TAIL) {
-                Ok(t) => {
-                    for item in t.iter().map_err(db)? {
-                        let (k, v) = item.map_err(db)?;
-                        rows.insert(k.value(), v.value()).map_err(db)?;
-                        n += 1;
-                    }
-                }
-                Err(TableError::TableDoesNotExist(_)) => {}
-                Err(e) => return Err(db(e)),
-            }
-            let mut changes = w.open_table(CHANGES).map_err(db)?;
-            match r.open_table(CHANGES) {
-                Ok(t) => {
-                    for item in t.iter().map_err(db)? {
-                        let (k, v) = item.map_err(db)?;
-                        changes.insert(k.value(), v.value()).map_err(db)?;
-                    }
-                }
-                Err(TableError::TableDoesNotExist(_)) => {}
-                Err(e) => return Err(db(e)),
-            }
-        }
+        days::copy_tables(&r, &w)?;
         w.commit().map_err(db)?;
-        Ok(Some(n))
+        Ok(Some(days::samples_in(&r)?))
     }
 
     /// A copy of the index at `dest` (a new file), made inside one read
