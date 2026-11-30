@@ -342,6 +342,63 @@ async fn quic_ports_wait_under_one_deadline() {
     release.await.unwrap();
 }
 
+/// Issue #162: each socket address is tried once, whichever endpoints name it
+/// (also with metadata or config after the address); a host name is waited
+/// for on every address it resolves to; other protocols are not tried.
+#[tokio::test]
+async fn each_quic_address_is_tried_once() {
+    use std::collections::BTreeMap;
+    use std::net::SocketAddr;
+    let tries = std::sync::Mutex::new(BTreeMap::<SocketAddr, usize>::new());
+    let count = |a: SocketAddr| {
+        *tries.lock().unwrap().entry(a).or_default() += 1;
+        true
+    };
+    let busy = wait_udp_free_with(
+        &[
+            "quic/127.0.0.1:7448",
+            "quic/127.0.0.1:7448?multistream=0",
+            "quic/127.0.0.1:7448#root_ca_certificate_file=/a/ca.pem",
+            "quic/127.0.0.1:7449",
+            "tls/127.0.0.1:7447",
+            "tcp/127.0.0.1:7446",
+        ],
+        Duration::from_secs(2),
+        count,
+    )
+    .await;
+    assert!(busy.is_empty(), "{busy:?}");
+    let a: SocketAddr = "127.0.0.1:7448".parse().unwrap();
+    let b: SocketAddr = "127.0.0.1:7449".parse().unwrap();
+    assert_eq!(*tries.lock().unwrap(), BTreeMap::from([(a, 1), (b, 1)]));
+
+    // `localhost` stands for every address it resolves to, each waited for
+    let local: Vec<SocketAddr> = tokio::net::lookup_host("localhost:7450")
+        .await
+        .unwrap()
+        .collect();
+    tries.lock().unwrap().clear();
+    let busy = wait_udp_free_with(
+        &["quic/localhost:7450"],
+        Duration::from_millis(300),
+        |a: SocketAddr| {
+            *tries.lock().unwrap().entry(a).or_default() += 1;
+            // the first address is free, every other one stays busy
+            a == local[0]
+        },
+    )
+    .await;
+    let tried = tries.lock().unwrap().clone();
+    for a in &local {
+        assert!(tried.contains_key(a), "{a} not waited for: {tried:?}");
+    }
+    if local.len() > 1 {
+        assert_eq!(busy, ["quic/localhost:7450"]);
+    } else {
+        assert!(busy.is_empty(), "{busy:?}");
+    }
+}
+
 /// Every QUIC endpoint of the router is one stream; its config stays after `#`.
 #[test]
 fn quic_endpoints_are_one_stream() {

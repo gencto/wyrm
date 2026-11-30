@@ -343,15 +343,27 @@ impl Daemon {
         // would undo a `quiesce` taken meanwhile.
         let mut closed = false;
         loop {
-            // Both QUIC listeners under one deadline: `STANDBY_HOLD` counts
-            // on a single wait.
+            // Every QUIC listener (the peers', the enrollment's and those of
+            // `listen`) under one deadline: `STANDBY_HOLD` counts on a single
+            // wait.
             let peers = &self.cfg.peers;
-            let ports = [peers.listen.as_deref(), peers.enroll.as_deref()];
-            let busy = wait_udp_free(
-                &ports.into_iter().flatten().collect::<Vec<_>>(),
-                QUIC_PORT_WAIT,
-            )
-            .await;
+            let ports: Vec<&str> = [peers.listen.as_deref(), peers.enroll.as_deref()]
+                .into_iter()
+                .flatten()
+                .chain(self.cfg.listen.iter().map(String::as_str))
+                .collect();
+            let busy = wait_udp_free(&ports, QUIC_PORT_WAIT).await;
+            for ep in self
+                .cfg
+                .listen
+                .iter()
+                .filter(|ep| busy.contains(&ep.as_str()))
+            {
+                tracing::warn!(
+                    endpoint = %ep,
+                    "QUIC listener port in use: this listener is not served until a restart"
+                );
+            }
             if let Some(ep) = peers.listen.as_deref().filter(|ep| busy.contains(ep)) {
                 tracing::warn!(
                     endpoint = %ep,
@@ -434,27 +446,46 @@ pub(super) const STANDBY_HOLD: Duration = Duration::from_secs(60);
 const STANDBY_HOLD_READ: Duration = Duration::from_millis(2500);
 
 /// Wait until the UDP ports of the `quic/<host>:<port>` endpoints are free,
-/// all under one deadline `max` from now (each address once); returns the
-/// endpoints whose port is still in use. The old runtime's QUIC endpoint
-/// keeps a port while its connections drain; Zenoh 1.10.1 tries a listener
-/// once (`listen/timeout_ms` 0), so a busy port would leave downstream
-/// brokers out until the next restart.
+/// all under one deadline `max` from now; returns the endpoints whose port is
+/// still in use. A host name is resolved and every address it gives is waited
+/// for (Zenoh listens on each); each socket address is waited for once,
+/// whichever endpoints name it. Other protocols, and an endpoint that does not
+/// parse or resolve, are not waited for: the router reports those. The old
+/// runtime's QUIC endpoint keeps a port while its connections drain; Zenoh
+/// 1.10.1 tries a listener once (`listen/timeout_ms` 0), so a busy port would
+/// leave downstream brokers out until the next restart.
 pub(super) async fn wait_udp_free<'a>(endpoints: &[&'a str], max: Duration) -> Vec<&'a str> {
+    // only a port in use is waited for: an address the host cannot bind at all (IPv6
+    // off, for `localhost`'s `::1`) is the router's to report, at once
+    let bind = |a| match std::net::UdpSocket::bind(a) {
+        Ok(_) => true,
+        Err(e) => e.kind() != std::io::ErrorKind::AddrInUse,
+    };
+    wait_udp_free_with(endpoints, max, bind).await
+}
+
+/// [`wait_udp_free`] with the bind try `bind` (tests count the tries).
+pub(super) async fn wait_udp_free_with<'a>(
+    endpoints: &[&'a str],
+    max: Duration,
+    bind: impl Fn(std::net::SocketAddr) -> bool,
+) -> Vec<&'a str> {
     let deadline = std::time::Instant::now() + max;
-    let mut done: Vec<(&str, bool)> = Vec::new();
+    let mut done: Vec<(std::net::SocketAddr, bool)> = Vec::new();
     let mut busy = Vec::new();
     for &ep in endpoints {
-        let Some(addr) = ep.strip_prefix("quic/") else {
-            continue;
-        };
-        let free = match done.iter().find(|(a, _)| *a == addr) {
-            Some(&(_, free)) => free,
-            None => {
-                let free = wait_addr_free(addr, deadline).await;
-                done.push((addr, free));
-                free
-            }
-        };
+        let mut free = true;
+        for addr in quic_addrs(ep).await {
+            let ok = match done.iter().find(|(a, _)| *a == addr) {
+                Some(&(_, ok)) => ok,
+                None => {
+                    let ok = wait_addr_free(addr, deadline, &bind).await;
+                    done.push((addr, ok));
+                    ok
+                }
+            };
+            free &= ok;
+        }
         if !free {
             busy.push(ep);
         }
@@ -462,10 +493,38 @@ pub(super) async fn wait_udp_free<'a>(endpoints: &[&'a str], max: Duration) -> V
     busy
 }
 
-/// Wait until UDP `addr` can be bound, at least one try even past `deadline`.
-async fn wait_addr_free(addr: &str, deadline: std::time::Instant) -> bool {
+/// The socket addresses of a `quic/<host>:<port>` endpoint (its `?` metadata
+/// and `#` config aside): every address its host resolves to. Empty for
+/// another protocol or an endpoint that does not parse or resolve.
+async fn quic_addrs(endpoint: &str) -> Vec<std::net::SocketAddr> {
+    let Ok(ep) = endpoint.parse::<zenoh::config::EndPoint>() else {
+        return Vec::new();
+    };
+    if ep.protocol().as_str() != "quic" {
+        return Vec::new();
+    }
+    let mut out: Vec<std::net::SocketAddr> = match tokio::net::lookup_host(ep.address().as_str())
+        .await
+    {
+        Ok(addrs) => addrs.collect(),
+        Err(e) => {
+            tracing::debug!(endpoint, error = %e, "QUIC endpoint not resolved: its port is not waited for");
+            Vec::new()
+        }
+    };
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+/// Wait until `bind(addr)` succeeds, at least one try even past `deadline`.
+async fn wait_addr_free(
+    addr: std::net::SocketAddr,
+    deadline: std::time::Instant,
+    bind: &impl Fn(std::net::SocketAddr) -> bool,
+) -> bool {
     loop {
-        if std::net::UdpSocket::bind(addr).is_ok() {
+        if bind(addr) {
             return true;
         }
         if std::time::Instant::now() >= deadline {
