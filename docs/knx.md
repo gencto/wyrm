@@ -170,7 +170,10 @@ point takes the new value only when the telegram is on the bus:
 | Routing | the datagram left. KNXnet/IP routing has no confirmation. |
 
 Writes and one-shot reads go before the reads that `read_on_start` and
-`poll_s` queue.
+`poll_s` queue. A write or a one-shot read whose caller stopped waiting
+(the bound of the `~set` or of the action ran out, or the connection
+stopped) while it was still queued is not sent: it never reaches the bus
+late.
 
 ## 6. Errors and quality
 
@@ -373,9 +376,9 @@ Behaviour to know:
 - Only 20.102 has value names. Every other 20.x subtype is a number.
 - There are no diagnostics counters (`requests`, `errors`, …) on KNX nodes.
   The framework counts requests per device and per connection, but a KNX
-  device is only a label: every telegram of a connection goes through one
-  queue and one task, and a poll sends nothing itself (it reads what the
-  task received). Counters per device would count the telegrams of other
-  devices, so the link has none. For the connection, `connection_info`
+  device is only a label: the reads a poll queues go out through the
+  connection's one task, after the writes and the reads of other devices,
+  and their answers come to that task, not to the poll. Counters per device
+  would count the telegrams of other devices, so the link has none. For the connection, `connection_info`
   (lost-message and busy signals) and `recent_telegrams` (`acknowledged`)
   show what the bus did.
