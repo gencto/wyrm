@@ -693,7 +693,10 @@ one record behind the WAL).
   from the moment `rollback_update` is asked (the state stays `confirmed`
   and names who asked); the switch waits for a batch in flight before the
   action answers. Test `a_rollback_asked_switches_the_journal_before_it_answers`
-  (through the action).
+  (through the action). #153 (2026-11-30): the same after a rollback, or a
+  failure, until it settled (the guard may switch again until then); one
+  rule, `UpdateFile::previous_may_start`, for the journal and for the
+  guard's way to an older version.
 - A failed write left its bytes in the WAL and the next record followed
   them (the note above; with batches the window was larger). `Store::append`
   cuts the file back; when it cannot, or when the `fsync` failed, the store

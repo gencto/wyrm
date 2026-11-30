@@ -61,7 +61,13 @@ makes; only the number of `fsync`s differs.
   update (`update.json` names who asked): the guard starts the previous
   version next, however this process ends. The action answers only after
   the switch holds: a batch that was being written is on disk and the
-  anchor is the plain head.
+  anchor is the plain head. And after a rollback, or a rollback that could
+  not be done whole (`rolled_back`, `failed`), until the version it left
+  current came up once (`settled`): until then the guard may switch again,
+  to the older version too (#153, 2026-11-30). The switch answers an error
+  when the anchor cannot be written at the plain head; `update.json` is
+  then not written. Every change of `update.json` while the broker runs is
+  made under one lock, and the journal follows each change in its order.
 - A downgrade by hand, outside a trial, to a version from before group
   commit: stop the broker first (a stop leaves the plain head). Only after
   a kill inside a batch can such a version refuse the anchor (`records
@@ -811,6 +817,8 @@ of drivers, the agent's store), the installed packages, the seed's
 `seed.done` and `seed.progress.json`, and the broker storage and the
 historian's rows as they change, and takes over when
 the active is away. It runs no router and polls no device until then.
+A poll the active answers `busy` (its queue of replication queries is
+full) counts as an answer: the active is not away.
 What it does not copy: files over 64 MiB in a link's data or a package
 (they are logged and skipped), the audit journal (it stays on the
 host that wrote it), and a pending setup code (`gateway/setup.hash`,
@@ -1074,7 +1082,13 @@ document names that a key of `updates.keys` (or the built-in key) signed
 and that is kept beside the binary, or the one `bin/trusted.json` names
 for a version put there by hand. A binary that fails is never started.
 The guard makes the other version of the update current if that one
-verifies; else it ends with code 1 and the journal says why.
+verifies and opens the files as they are: the newer version (`to`) always,
+the older one (`from`) only while that version may start next (a trial, a
+rollback asked, a rollback that has not settled; §1, the audit journal).
+Else it ends with code 1 and the journal says why. So for a confirmed
+update, or one whose rollback settled, a binary that fails the check is
+not replaced by an older version: put a verified binary back (#153,
+2026-11-30).
 
 A `bin/trusted.json` that cannot be read (damaged, not a plain file, more
 than 1 MiB) trusts nothing: a version put there by hand is then not

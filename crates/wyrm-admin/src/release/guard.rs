@@ -269,8 +269,9 @@ fn other_of<'a>(u: &'a UpdateFile, current: &str) -> &'a str {
 /// current is verified before the guard lets it start
 /// ([`Layout::verify`]): a binary that is not the one a signed release
 /// names (or one put there by hand) is never started. The other version of
-/// the update is made current if it verifies; else the guard returns `Err`
-/// and nothing starts. That is the one case in which it blocks a start.
+/// the update is made current if it verifies and opens the files as they
+/// are (see [`verified_current`]); else the guard returns `Err` and nothing
+/// starts. That is the one case in which it blocks a start.
 pub fn guard(
     layout: &Layout,
     data_dir: &Path,
