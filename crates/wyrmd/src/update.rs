@@ -431,7 +431,7 @@ pub async fn standby_poll(
     let key = format!("{prefix}/update/{}/{state}/{to}", me.version);
     let answer = crate::standby::ask(session, &key)
         .await
-        .ok_or(StandbyUpdateError::NoAnswer)?;
+        .map_err(|_| StandbyUpdateError::NoAnswer)?;
     let Some(order) = map_get(&answer, "order") else {
         return Ok(false);
     };
@@ -522,7 +522,7 @@ async fn standby_apply(
             let key = format!("{prefix}/update_part/{offset}/{ORDER_PART}");
             let part = crate::standby::ask(session, &key)
                 .await
-                .ok_or(StandbyUpdateError::NoAnswer)?;
+                .map_err(|_| StandbyUpdateError::NoAnswer)?;
             let Some(Value::Bytes(data)) = map_get(&part, "data") else {
                 return Err(StandbyUpdateError::NoArchive);
             };

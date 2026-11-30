@@ -875,9 +875,28 @@ impl Control {
     }
 }
 
+/// Replication queries waiting for their `busy` answer once the queue is
+/// full; one more is dropped (no answer).
+pub const BUSY_QUEUE: usize = 64;
+
+/// The attachment of the answer to a query that found the queue full: no
+/// payload, status `busy`. The standby does not count it as an absence of
+/// the active (it answered).
+pub fn busy_attachment() -> Vec<u8> {
+    wyrm_core::codec::encode_to_vec(&wyrm_core::Attachment::with_status(Status::Busy))
+}
+
+/// Is this the attachment of a `busy` answer ([`busy_attachment`])?
+pub fn is_busy(attachment: &[u8]) -> bool {
+    wyrm_core::codec::from_slice::<wyrm_core::Attachment>(attachment)
+        .is_ok_and(|a| a.status == Some(Status::Busy.into()))
+}
+
 /// Serve `wy/<site>/sys/replication/**` for the standby (one complete
 /// queryable; the admin's own `sys/**` queryable is not complete, so the
-/// standby asks this one alone).
+/// standby asks this one alone). A query that finds the queue full is
+/// answered `busy` by a task of its own ([`BUSY_QUEUE`]), never on the
+/// querier's thread.
 pub(super) async fn serve_replication(ctl: Arc<Control>, session: Session) {
     let prefix = replication_key(&ctl.cfg.site);
     let file_key = match secret::load_or_create_key(&ctl.cfg.data_dir.join("secrets.key")) {
@@ -887,9 +906,28 @@ pub(super) async fn serve_replication(ctl: Arc<Control>, session: Session) {
             return;
         }
     };
+    let (busy_tx, mut busy_rx) = tokio::sync::mpsc::channel::<zenoh::query::Query>(BUSY_QUEUE);
+    // ends with the queryable: its handler holds the only sender
+    tokio::spawn(async move {
+        while let Some(q) = busy_rx.recv().await {
+            if let Err(e) = q
+                .reply(q.key_expr(), Vec::<u8>::new())
+                .attachment(busy_attachment())
+                .await
+            {
+                debug!("replication busy reply: {e}");
+            }
+        }
+    });
     let declared =
         wyrm_client::queryable::bounded(format!("{prefix}/**"), super::ADMIN_QUERY_QUEUE)
             .complete(true)
+            .on_full(move |q| {
+                if let Err(e) = busy_tx.try_send(q) {
+                    let q = e.into_inner();
+                    debug!(key = %q.key_expr(), "replication: too many queries: one dropped");
+                }
+            })
             .declare(&session)
             .await;
     let (_q, mut rx) = match declared {
