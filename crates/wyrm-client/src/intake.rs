@@ -123,12 +123,11 @@ impl<S: Send + 'static> Intake<S> {
     ) -> Feed<S, T> {
         Feed {
             intake: Arc::downgrade(self),
-            push: Box::new(move |intake, t| {
-                if let Some(u) = prepare(t) {
-                    intake.update(|s| push(s, u));
-                }
+            fns: Box::new(Mapped {
+                prepare,
+                push,
+                done,
             }),
-            done: Box::new(move |intake| intake.update(done)),
         }
     }
 
@@ -143,7 +142,8 @@ impl<S: Send + 'static> Intake<S> {
     /// The items the feed holds (fewer than `chunk`) reach the state only
     /// with the next ones or with `done`: never use it for items that come
     /// spread out in time. They are dropped with the feed when the reader is
-    /// gone.
+    /// gone. The first item is held in place: a run of one item (the read of
+    /// one point) allocates nothing for the chunk.
     pub(crate) fn feed_chunks<T: 'static, U: Send + 'static>(
         self: &Arc<Self>,
         chunk: usize,
@@ -151,54 +151,136 @@ impl<S: Send + 'static> Intake<S> {
         push: impl Fn(&mut S, U) + Send + Sync + 'static,
         done: impl FnOnce(&mut S) + Send + Sync + 'static,
     ) -> Feed<S, T> {
-        let held = Arc::new(Mutex::new(Vec::<U>::new()));
-        let push = Arc::new(push);
-        let (held2, push2) = (held.clone(), push.clone());
         Feed {
             intake: Arc::downgrade(self),
-            push: Box::new(move |intake, t| {
-                let Some(u) = prepare(t) else { return };
-                // The feed's own lock, taken by its calls alone and kept over
-                // the push: two calls at once still push in their order.
-                let mut h = held.lock().unwrap_or_else(|e| e.into_inner());
-                h.push(u);
-                if h.len() >= chunk {
-                    intake.update(|s| h.drain(..).for_each(|u| push(s, u)));
-                }
-            }),
-            // Zenoh drops the handler when no call of it runs any more. The
-            // rest is taken before the state's lock, so the two locks are
-            // never taken in the other order.
-            done: Box::new(move |intake| {
-                let rest = std::mem::take(&mut *held2.lock().unwrap_or_else(|e| e.into_inner()));
-                intake.update(|s| {
-                    rest.into_iter().for_each(|u| push2(s, u));
-                    done(s);
-                });
+            fns: Box::new(Chunked {
+                chunk,
+                held: Mutex::new(Held {
+                    first: None,
+                    rest: Vec::new(),
+                }),
+                prepare,
+                push,
+                done,
             }),
         }
     }
 }
 
-type Push<S, T> = Box<dyn Fn(&Intake<S>, T) + Send + Sync>;
-type Done<S> = Box<dyn FnOnce(&Intake<S>) + Send + Sync>;
+/// What a [`Feed`] does with each item and at its end: one object, so a feed
+/// costs one allocation whatever it holds.
+trait FeedFns<S, T>: Send + Sync {
+    fn push(&self, intake: &Intake<S>, t: T);
+    /// Zenoh dropped the handler: no call of `push` runs any more.
+    fn done(self: Box<Self>, intake: &Intake<S>);
+}
+
+struct Mapped<P, F, D> {
+    prepare: P,
+    push: F,
+    done: D,
+}
+
+impl<S, T, U, P, F, D> FeedFns<S, T> for Mapped<P, F, D>
+where
+    S: Send + 'static,
+    P: Fn(T) -> Option<U> + Send + Sync,
+    F: Fn(&mut S, U) + Send + Sync,
+    D: FnOnce(&mut S) + Send + Sync,
+{
+    fn push(&self, intake: &Intake<S>, t: T) {
+        if let Some(u) = (self.prepare)(t) {
+            intake.update(|s| (self.push)(s, u));
+        }
+    }
+
+    fn done(self: Box<Self>, intake: &Intake<S>) {
+        intake.update(self.done);
+    }
+}
+
+/// The items a chunk feed holds, in their order: the first in place, the rest
+/// in a `Vec` that keeps its room from chunk to chunk.
+struct Held<U> {
+    first: Option<U>,
+    rest: Vec<U>,
+}
+
+impl<U> Held<U> {
+    fn len(&self) -> usize {
+        usize::from(self.first.is_some()) + self.rest.len()
+    }
+
+    fn add(&mut self, u: U) {
+        if self.first.is_none() && self.rest.is_empty() {
+            self.first = Some(u);
+        } else {
+            self.rest.push(u);
+        }
+    }
+
+    /// Every held item, oldest first; the feed holds none after it.
+    fn drain(&mut self) -> impl Iterator<Item = U> + '_ {
+        self.first.take().into_iter().chain(self.rest.drain(..))
+    }
+}
+
+struct Chunked<U, P, F, D> {
+    chunk: usize,
+    held: Mutex<Held<U>>,
+    prepare: P,
+    push: F,
+    done: D,
+}
+
+impl<S, T, U, P, F, D> FeedFns<S, T> for Chunked<U, P, F, D>
+where
+    S: Send + 'static,
+    U: Send,
+    P: Fn(T) -> Option<U> + Send + Sync,
+    F: Fn(&mut S, U) + Send + Sync,
+    D: FnOnce(&mut S) + Send + Sync,
+{
+    fn push(&self, intake: &Intake<S>, t: T) {
+        let Some(u) = (self.prepare)(t) else { return };
+        // The feed's own lock, taken by its calls alone and kept over the push:
+        // two calls at once still push in their order.
+        let mut h = self.held.lock().unwrap_or_else(|e| e.into_inner());
+        h.add(u);
+        if h.len() >= self.chunk {
+            intake.update(|s| h.drain().for_each(|u| (self.push)(s, u)));
+        }
+    }
+
+    fn done(self: Box<Self>, intake: &Intake<S>) {
+        // The rest is taken before the state's lock, so the two locks are
+        // never taken in the other order.
+        let Chunked {
+            held, push, done, ..
+        } = *self;
+        let mut held = held.into_inner().unwrap_or_else(|e| e.into_inner());
+        intake.update(|s| {
+            held.drain().for_each(|u| push(s, u));
+            done(s);
+        });
+    }
+}
 
 pub(crate) struct Feed<S, T> {
     intake: Weak<Intake<S>>,
-    push: Push<S, T>,
-    done: Done<S>,
+    fns: Box<dyn FeedFns<S, T>>,
 }
 
 /// Runs `done` when the callback (and so this guard) is dropped by Zenoh.
-struct OnDrop<S: Send + 'static> {
+struct OnDrop<S: Send + 'static, T> {
     intake: Weak<Intake<S>>,
-    done: Option<Done<S>>,
+    fns: Option<Box<dyn FeedFns<S, T>>>,
 }
 
-impl<S: Send + 'static> Drop for OnDrop<S> {
+impl<S: Send + 'static, T> Drop for OnDrop<S, T> {
     fn drop(&mut self) {
-        if let (Some(done), Some(intake)) = (self.done.take(), self.intake.upgrade()) {
-            done(&intake);
+        if let (Some(fns), Some(intake)) = (self.fns.take(), self.intake.upgrade()) {
+            fns.done(&intake);
         }
     }
 }
@@ -209,12 +291,11 @@ impl<S: Send + 'static, T: Send + 'static> IntoHandler<T> for Feed<S, T> {
     fn into_handler(self) -> (Callback<T>, ()) {
         let guard = OnDrop {
             intake: self.intake,
-            done: Some(self.done),
+            fns: Some(self.fns),
         };
-        let push = self.push;
         let cb = move |t: T| {
-            if let Some(intake) = guard.intake.upgrade() {
-                push(&intake, t);
+            if let (Some(fns), Some(intake)) = (&guard.fns, guard.intake.upgrade()) {
+                fns.push(&intake, t);
             }
         };
         (Callback::from(cb), ())

@@ -149,6 +149,47 @@ fn a_stored_read_allocates_per_reply_as_before() {
     );
 }
 
+/// The allocations of a new stream, its stored read of `n` replies, all read.
+fn allocs_of_a_read(n: usize) -> u64 {
+    let keys: Vec<String> = (0..n).map(key).collect();
+    let replies = round(&keys, 7);
+    let mut cx = Context::from_waker(Waker::noop());
+    let mut got = Vec::with_capacity(n);
+    let a0 = Allocs::read();
+    let (live, stored, mut st) = wyrm_client::testkit::value_stream_stored();
+    for s in replies {
+        stored.call(s);
+    }
+    drop(stored);
+    take(&mut st, &mut cx, &mut got);
+    drop((live, st));
+    let a = Allocs::read().since(a0);
+    assert_eq!(got.len(), n);
+    a.calls
+}
+
+/// A one-point subscribe (the gateway's, the historian's) pays nothing for the chunks of a
+/// stored read (issue #157): each feed is one allocation (its push and its end in one
+/// object, no `Arc` between them) and the first reply is held in place, not in a `Vec`.
+/// A stream, its read of one reply and the reply read took 18 allocations before
+/// (13 with no reply), 14 now (9); a reply after the first costs its key's two copies as
+/// before, the second also the room of the chunk.
+#[test]
+fn a_one_reply_read_costs_no_chunk() {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let (none, one, two) = (
+        allocs_of_a_read(0),
+        allocs_of_a_read(1),
+        allocs_of_a_read(2),
+    );
+    println!(
+        "a stream and its read: {none} allocations with no reply, {one} with one, {two} with two"
+    );
+    assert!(none <= 9, "{none} allocations with no reply (13 before)");
+    assert!(one <= 14, "{one} allocations with one reply (18 before)");
+    assert!(two - one <= 3, "the second reply: {}", two - one);
+}
+
 #[test]
 #[ignore = "a measurement, run by hand"]
 fn perf_stored_read() {

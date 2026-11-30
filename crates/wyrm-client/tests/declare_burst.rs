@@ -59,8 +59,8 @@ async fn collect_children(mut s: EventStream<ListEvent>, want: usize) -> BTreeSe
 }
 
 /// Open a list. While children are declared faster than a snapshot is read,
-/// the client answers `busy` ("children kept changing", as it always did):
-/// the caller asks again.
+/// the client reads it again until the `rev` is quiet, up to its timeout, and
+/// only then answers `busy` ("children kept changing"): the caller asks again.
 async fn open_list(c: &WyrmClient, node: &str) -> EventStream<ListEvent> {
     for _ in 0..10_000 {
         match c.list(node).await {
