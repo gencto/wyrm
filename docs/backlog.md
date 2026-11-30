@@ -1066,8 +1066,8 @@ Not done:
   data routes thrown away by every declaration of a pattern subscriber
   (9 %), and the storage's answer itself. **Decided (2026-11-30, #157):
   out of scope.** They are Zenoh's internals (Zenoh is never patched,
-  CLAUDE.md principle 1); audit item 2 is closed for the client and
-  stays a note for a Zenoh upgrade;
+  CLAUDE.md principle 1); the client's part of audit item 2 is done, and
+  Zenoh's part is not WYRM's to change: look again at a Zenoh upgrade;
 - a wake per sample for live samples that come spread out. **Decided
   (2026-11-30, #157): not done.** A subscriber's handler is not told the
   end of a run, so fewer wakes need a delay before the wake, and that
