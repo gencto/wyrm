@@ -63,9 +63,10 @@ const ROUNDS: usize = 7;
 const ROWS: u64 = 10_000;
 /// Rows of the table in `a_script_call_allocates_nothing`. The per-row scripts of one table
 /// share 100 ms of the thread's CPU time (`SCRIPT_BUDGET`, spec 06); a debug build with the
-/// counting allocator takes about 5 µs a row on a fast host and more on a CI runner, so a
-/// table of [`ROWS`] rows could run out of it (issue #225: `out` was `null`, `error` the
-/// budget's text). The allocations per row do not depend on the number of rows.
+/// counting allocator takes about 5 µs a row on a fast host and more on a CI runner (and the
+/// armv7 job runs the release build under qemu), so a table of [`ROWS`] rows could run out of
+/// it (issue #225: `out` was `null`, `error` the budget's text). The allocations per row do
+/// not depend on the number of rows.
 const CHECK_ROWS: u64 = 1_000;
 
 /// The counters are the whole process's: one measurement at a time.
@@ -535,7 +536,9 @@ async fn a_script_call_allocates_nothing() {
         );
     });
     // the table: what `table_sort` (no script) allocates for it is the block's own
-    let tables = 4u64;
+    // 40 tables of 1000 rows: as many rows as 4 tables of 10 000, so the allocations of the
+    // idle session's threads weigh as little per row as before
+    let tables = 40u64;
     let mut made: Vec<Value> = (0..2 * (16 + tables))
         .map(|i| table_of(CHECK_ROWS, i % 8, false))
         .collect();
