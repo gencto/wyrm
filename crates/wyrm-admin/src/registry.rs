@@ -2841,6 +2841,24 @@ mod tests {
             .is_err());
     }
 
+    /// The store in `dir` opened again just after this thread dropped it. A test of this
+    /// binary that starts a process (`git`, a link) gives the child a copy of every descriptor
+    /// from its fork to its exec: `O_CLOEXEC` closes them only at the exec, and the copy of
+    /// `LOCK` keeps the `flock` of the store just dropped for that moment (issue #203). So an
+    /// `InUse` is tried again, for at most one second.
+    fn reopen(dir: &std::path::Path) -> wyrm_state::Result<wyrm_state::Store<Registry>> {
+        let mut tries = 0;
+        loop {
+            match wyrm_state::Store::<Registry>::open(dir, b"state-key") {
+                Err(wyrm_state::StateError::InUse(_)) if tries < 100 => {
+                    tries += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                r => return r,
+            }
+        }
+    }
+
     /// Typing audit T4 for link grants. They were `(path, code)` pairs, and a code this build
     /// did not know was skipped where a grant was read (`filter_map(.. .ok()?)`). Now a
     /// grant holds its `Perm`, an older store opens unchanged (its WAL records and snapshot
@@ -2928,7 +2946,7 @@ mod tests {
             ("wy/{site}/dataflows".to_string(), Perm::List.code()),
         ];
         let dir = old_wal("pairs", pairs);
-        let s = wyrm_state::Store::<Registry>::open(&dir, b"state-key").unwrap();
+        let s = reopen(&dir).unwrap();
         let grants = s.state().links["rec"].grants.clone();
         drop(s);
         let _ = std::fs::remove_dir_all(&dir);
@@ -2941,7 +2959,7 @@ mod tests {
         );
         // the same WAL with a code this build does not know: the store does not open
         let dir = old_wal("unknown", vec![("wy/{site}/downstream/plc".to_string(), 9)]);
-        let r = wyrm_state::Store::<Registry>::open(&dir, b"state-key");
+        let r = reopen(&dir);
         let _ = std::fs::remove_dir_all(&dir);
         match r {
             Ok(s) => panic!(
