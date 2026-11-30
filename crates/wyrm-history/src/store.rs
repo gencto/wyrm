@@ -303,6 +303,9 @@ pub struct Store {
     id: u64,
     series: Mutex<HashMap<String, u32>>,
     days: Mutex<OpenDays>,
+    /// Held while a day file is opened or a handle the cache let go of is
+    /// closed (see [`day`](Self::day)): two opens of one file never meet.
+    opening: Mutex<()>,
     /// Held for a whole [`write`](Self::write): numbers become visible in order.
     journal: Mutex<Journal>,
 }
@@ -333,7 +336,34 @@ struct Journal {
 #[derive(Default)]
 struct OpenDays {
     open: HashMap<i64, Arc<Database>>,
+    /// Least recently used first.
     order: VecDeque<i64>,
+}
+
+impl OpenDays {
+    /// Take out the least recently used handles that nobody else holds
+    /// while more than [`MAX_OPEN`] are open; one still held stays (it may
+    /// keep the count above the limit for a while).
+    fn evict(&mut self) -> Vec<Arc<Database>> {
+        let mut out = Vec::new();
+        let mut i = 0;
+        while self.order.len() > MAX_OPEN {
+            let Some(&day) = self.order.get(i) else {
+                break;
+            };
+            if self
+                .open
+                .get(&day)
+                .is_some_and(|h| Arc::strong_count(h) > 1)
+            {
+                i += 1;
+                continue;
+            }
+            self.order.remove(i);
+            out.extend(self.open.remove(&day));
+        }
+        out
+    }
 }
 
 fn builder() -> Builder {
@@ -460,6 +490,7 @@ impl Store {
             id,
             series: Mutex::new(series),
             days: Mutex::default(),
+            opening: Mutex::default(),
             journal: Mutex::new(journal),
         };
         st.load_due()?;
@@ -654,12 +685,22 @@ impl Store {
     }
 
     /// The open file of `day`; `create` makes it when missing.
+    ///
+    /// A handle is kept open (up to [`MAX_OPEN`], least recently used out)
+    /// and handed out as a clone. One that a caller still holds (a seal, a
+    /// sink's read, a copy, a long scan) is never closed by the cache:
+    /// redb locks its file, so a second open of it would be refused until
+    /// the first handle is gone. Files are opened, and evicted handles
+    /// closed, under `opening` and outside the `days` lock (an open costs
+    /// about 4 ms of syncs, a close about 12 ms), so lookups of open days go
+    /// on meanwhile.
     fn day(&self, day: i64, create: bool) -> Result<Option<Arc<Database>>> {
-        let mut d = self.days.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(h) = d.open.get(&day) {
-            let h = h.clone();
-            d.order.retain(|x| *x != day);
-            d.order.push_back(day);
+        if let Some(h) = self.open_day(day) {
+            return Ok(Some(h));
+        }
+        let _opening = lock(&self.opening);
+        // another opener may have opened it while this one waited
+        if let Some(h) = self.open_day(day) {
             return Ok(Some(h));
         }
         let path = self.day_path(day);
@@ -669,14 +710,25 @@ impl Store {
         let h = Arc::new(builder().create(&path).map_err(db)?);
         #[cfg(test)]
         DAY_FILES_OPENED.with(|n| n.set(n.get() + 1));
-        d.open.insert(day, h.clone());
-        d.order.push_back(day);
-        while d.order.len() > MAX_OPEN {
-            if let Some(old) = d.order.pop_front() {
-                d.open.remove(&old);
-            }
-        }
+        let evicted = {
+            let mut d = lock(&self.days);
+            d.open.insert(day, h.clone());
+            d.order.push_back(day);
+            d.evict()
+        };
+        // closed here: under `opening` (no open of these days meanwhile),
+        // outside the `days` lock
+        drop(evicted);
         Ok(Some(h))
+    }
+
+    /// The handle of `day` if it is open, marked as the most recently used.
+    fn open_day(&self, day: i64) -> Option<Arc<Database>> {
+        let mut d = lock(&self.days);
+        let h = d.open.get(&day)?.clone();
+        d.order.retain(|x| *x != day);
+        d.order.push_back(day);
+        Some(h)
     }
 
     /// Store rows `(series, t, encode_row(..))`; one transaction per day,
@@ -1060,13 +1112,19 @@ impl Store {
     fn remove_day(&self, day: i64) -> Result<()> {
         let mut j = lock(&self.journal);
         {
-            let mut d = self.days.lock().unwrap_or_else(|p| p.into_inner());
-            d.open.remove(&day);
-            d.order.retain(|x| *x != day);
-        }
-        match std::fs::remove_file(self.day_path(day)) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
-            _ => {}
+            // no open of the day while its handle closes and its file goes
+            let _opening = lock(&self.opening);
+            let old = {
+                let mut d = lock(&self.days);
+                d.order.retain(|x| *x != day);
+                d.open.remove(&day)
+            };
+            // closed outside the `days` lock
+            drop(old);
+            match std::fs::remove_file(self.day_path(day)) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+                _ => {}
+            }
         }
         let ranged = j.ranges.remove(&day).is_some();
         let txn = self.index.begin_write().map_err(db)?;
@@ -1519,6 +1577,42 @@ mod tests {
             .into_iter()
             .map(|c| (c.seq, c.series, c.row.t))
             .collect()
+    }
+
+    /// Final review I1: a day file still in use elsewhere (a seal, a sink's
+    /// read, a copy) is not closed by the cache: once more than `MAX_OPEN`
+    /// other days were opened, the next write into it reuses the live
+    /// handle (a second open of the file would be refused by redb's lock).
+    #[test]
+    fn a_day_in_use_is_not_evicted() {
+        let dir = temp("day-in-use");
+        let st = Store::open(&dir).unwrap();
+        let base = 20_400 * US_PER_DAY;
+        let row = |day: u64, i: u64| {
+            (
+                1,
+                base + day * US_PER_DAY + i,
+                encode_row(&Value::Int(1), Quality::Good),
+            )
+        };
+        st.write(&[row(0, 1)]).unwrap();
+        let held = st.day(20_400, false).unwrap().unwrap();
+        for day in 1..=(MAX_OPEN as u64 + 5) {
+            st.write(&[row(day, 1)]).unwrap();
+        }
+        assert!(st.open_files() > MAX_OPEN, "the held day stays open");
+        st.write(&[row(0, 2)]).unwrap();
+        assert_eq!(
+            st.read(1, base, base + US_PER_DAY - 1, 10).unwrap().len(),
+            2
+        );
+        drop(held);
+        // once nobody holds it, it is evicted like any other
+        for day in 100..(100 + MAX_OPEN as u64 + 1) {
+            st.write(&[row(day, 1)]).unwrap();
+        }
+        assert_eq!(st.open_files(), MAX_OPEN + 1, "the index and MAX_OPEN days");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// Review HS-2: many day files, small batches: the merge with early stops gives the same
