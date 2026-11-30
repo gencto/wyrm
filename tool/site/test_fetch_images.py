@@ -153,6 +153,48 @@ class FetchImagesTest(unittest.TestCase):
             self.run_fetch(rel, max_bytes=1 << 20)
         self.assertFalse(self.out.exists(), "refused before anything is written")
 
+    def test_the_rest_of_the_site_counts_against_the_cap(self):
+        rel = Release(self.root)
+        site = self.root / "site"
+        (site / "docs").mkdir(parents=True)
+        (site / "docs" / "big.html").write_bytes(b"x" * (3 << 19))
+        # the images (with 1 MiB counted per manifest) fit in 3 MiB, with 1.5 MiB of docs not
+        with self.assertRaisesRegex(fi.Refused, "rest of the site"):
+            fi.fetch(fi.DirSource(rel.dir), self.out, self.boards, 3 << 20, site)
+        self.assertFalse(self.out.exists())
+        (site / "docs" / "big.html").unlink()
+        self.assertEqual(fi.fetch(fi.DirSource(rel.dir), self.out, self.boards, 3 << 20, site), 2)
+        # what is already in `out` is not the rest of the site
+        self.assertEqual(fi.tree_bytes(site, self.out), 0)
+
+    def test_a_failed_request_is_tried_again(self):
+        import urllib.error
+        waits = []
+        calls = []
+
+        def flaky(errors):
+            def call():
+                calls.append(1)
+                if errors:
+                    raise errors.pop(0)
+                return "answer"
+            return call
+
+        import io
+        err = lambda code: urllib.error.HTTPError("u", code, "x", {}, io.BytesIO())  # noqa: E731
+        self.assertEqual(fi.with_retries(flaky([urllib.error.URLError("reset"), err(503), err(429)]),
+                                         sleep=waits.append), "answer")
+        self.assertEqual(waits, list(fi.RETRY_WAITS))
+        # a 404 is no failure of the network: no second try
+        calls.clear()
+        with self.assertRaises(urllib.error.HTTPError) as refused:
+            fi.with_retries(flaky([err(404)]), sleep=waits.append)
+        refused.exception.close()
+        self.assertEqual(len(calls), 1)
+        # after the last wait the error stands
+        with self.assertRaises(urllib.error.URLError):
+            fi.with_retries(flaky([urllib.error.URLError("x")] * 4), sleep=lambda s: None)
+
     def test_a_name_that_is_not_plain_is_refused(self):
         for bad in ("../x.img.gz", "a/b.img.gz", ".hidden.img.gz", ""):
             with self.subTest(bad):

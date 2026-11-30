@@ -300,13 +300,15 @@ it lists boards with a `download`, the path says that it works today and
 offers those boards. Without it the path stays planned, with the boards of
 `install.js` and the steps to build an image with `wyr image build`. The
 images are not in the repository: the deploy copies them there. After
-`build.py` (which deletes `site/dist`), `tool/site/fetch_images.py` takes the
+`build.py` (which deletes `site/dist`) and the docs, `tool/site/fetch_images.py` takes the
 latest `images-v*` release and copies the `.img.gz` and `.manifest` of each
 board that `packaging/images/boards.json` marks `listed`, `catalog.json`,
 and an `index.json` with those boards' entries only: a filtered copy of the
 release's index, not the published file. It checks each file against the
-index (and the index and catalog against `SHA256SUMS`) and fails above
-900 MiB. With no such release it writes nothing. A pull request builds the
+index (and the index and catalog against `SHA256SUMS`) and fails when the
+whole site would pass 900 MiB: the images get what the rest of `site/dist`
+leaves. A request to GitHub that fails on the network or answers 429 or 5xx
+is tried again (2, 5, 15 s). With no such release it writes nothing. A pull request builds the
 site without images. The images release (`images-release.yml`) starts the
 workflow `site` on `main` after it publishes.
 
