@@ -938,6 +938,93 @@ fn plain_http_only_on_loopback() {
     assert!(Gateway::open(cfg, b"k").is_err());
 }
 
+/// The grants of a user are bounded where they are edited (issue #151): a grant that would
+/// make a user's token longer than a responder reads (spec 04, 64 KiB) is refused with a
+/// clear message, so is a role given to a user whose grants it would push over; and the last
+/// grant accepted still gives the user a token for an action.
+#[test]
+fn grants_stay_within_a_token() {
+    use wyrm_client::TokenSource as _;
+    let dir = temp_dir("grant-bound");
+    let cfg = GatewayConfig::new(SITE, &dir, "127.0.0.1:0".parse().unwrap());
+    let gw = Gateway::open(cfg, b"k").unwrap();
+    gw.ensure_admin("root", ADMIN_PW).unwrap();
+    gw.set_downstream_sites(vec!["a-downstream-site-of-a-longer-name".into()]);
+    gw.add_user("many", "many grants pw", vec!["viewer".into()])
+        .unwrap();
+    // grants on keys of 100 bytes go to a role the user holds
+    let key = |i: usize| format!("wy/{{site}}/downstream/link/{i:0>70}/**");
+    gw.set_grant("viewer", &key(0), Perm::Read).unwrap();
+    let mut n = 1;
+    let refusal = loop {
+        match gw.set_grant("viewer", &key(n), Perm::Read) {
+            Ok(()) => n += 1,
+            Err(e) => break e.to_string(),
+        }
+        assert!(n < 2000, "no bound");
+    };
+    assert!(
+        refusal.contains("user many") || refusal.contains("role viewer"),
+        "{refusal}"
+    );
+    assert!(refusal.contains("65536"), "{refusal}");
+    assert!(n > 300, "only {n} grants of 100 bytes");
+    // what was accepted still makes a token for an action, also on the downstream site
+    let user = gw.user("many").unwrap();
+    let p = wyrm_gateway::Principal {
+        name: "many".into(),
+        roles: user.roles.clone(),
+        grants: gw.grants_of(&user.roles),
+        claims: wyrm_gateway::SessionClaims {
+            sub: "many".into(),
+            roles: user.roles.clone(),
+            exp: u64::MAX,
+            iat: 0,
+            jti: [0; 16],
+            gen: 0,
+            amr: wyrm_gateway::Amr::Password,
+            auth_at: 0,
+            dev: None,
+        },
+    };
+    let long = "x".repeat(200);
+    let tokens = gw.tokens_for(&p);
+    let own = format!("wy/{SITE}/downstream/link/{:0>70}/{long}/~act/run", 0);
+    let down = format!(
+        "wy/a-downstream-site-of-a-longer-name/downstream/link/{:0>70}/{long}/~act/run",
+        0
+    );
+    for k in [own, down] {
+        let tok = tokens.token(&k).expect("a token for an action");
+        assert!(
+            tok.len() <= wyrm_core::ptok::MAX_PTOK_LEN,
+            "{} bytes",
+            tok.len()
+        );
+    }
+    // a role that holds them cannot be given to a user who already has others
+    gw.set_grant("wide", &key(5000), Perm::Read).unwrap();
+    gw.set_grant("wide", "wy/{site}/storage/**", Perm::Read)
+        .unwrap();
+    gw.add_user("two", "two roles pw", vec!["wide".into()])
+        .unwrap();
+    let e = gw
+        .set_roles("two", vec!["wide".into(), "viewer".into()])
+        .unwrap_err();
+    assert!(e.to_string().contains("user two"), "{e}");
+    let e = gw
+        .add_user(
+            "three",
+            "three roles pw",
+            vec!["viewer".into(), "wide".into()],
+        )
+        .unwrap_err();
+    assert!(e.to_string().contains("user three"), "{e}");
+    // taking a grant away is never refused
+    gw.set_grant("viewer", &key(1), Perm::None).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// `sys` Update Permissions: grants of a role change at runtime, persist,
 /// apply to existing users, and never leave the gateway without an admin.
 #[test]

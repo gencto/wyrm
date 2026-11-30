@@ -868,7 +868,7 @@ impl Conn {
         // point the user may not read takes no memory (security review). The
         // pump checks again once the grants or the sites change, as a value
         // may wait in the buffer across the change (`Recheck`).
-        let (recheck, readable) = value_filter(&self.gw, &self.grants);
+        let (recheck, readable) = value_filter(&self.gw, &self.grants, Some(&key));
         let mut s = match self.client(&p).subscribe_filtered(&key, readable).await {
             Ok(s) => s,
             Err(e) => return self.send(client_err(id, &e)).await,
@@ -886,15 +886,25 @@ impl Conn {
     }
 }
 
-/// The read filter of a new `subscribe` stream and the [`Recheck`] of its pump, made in
-/// that order: the pump's view of the grants and sites is taken before the filter can run.
+/// The read filter of a new `subscribe` stream of `pattern` and the [`Recheck`] of its
+/// pump, made in that order: the pump's view of the grants and sites is taken before the
+/// filter can run. `None`: the stream may bring keys of any site (a test's stream).
 fn value_filter(
     gw: &Arc<Gateway>,
     grants: &watch::Sender<Arc<Grants>>,
+    pattern: Option<&str>,
 ) -> (Recheck, impl Fn(&str) -> bool + Send + Sync + 'static) {
+    // A pattern names its site (`check_key`), so every key of its stream is of that site.
+    // The rights on a key of this site do not depend on the downstream sites
+    // (`as_own_into` rewrites only a downstream site's key), so such a stream follows
+    // the grants alone.
+    let own_site = pattern
+        .and_then(|p| p.strip_prefix("wy/"))
+        .and_then(|rest| rest.split('/').next())
+        .is_some_and(|site| site == gw.site());
     let recheck = Recheck {
         grants: grants.subscribe(),
-        sites: gw.sites_gen(),
+        sites: (!own_site).then(|| gw.sites_gen()),
         changed: false,
     };
     let filter = read_filter(gw.clone(), recheck.grants.clone());
@@ -913,11 +923,18 @@ fn read_filter(
     grants: watch::Receiver<Arc<Grants>>,
 ) -> impl Fn(&str) -> bool + Send + Sync + 'static {
     move |key: &str| {
-        OWN_KEY.with(|own| match own.try_borrow_mut() {
+        let fresh = || may_read(&gw, &grants.borrow(), key, &mut String::new());
+        let pooled = OWN_KEY.try_with(|own| match own.try_borrow_mut() {
             Ok(mut own) => may_read(&gw, &grants.borrow(), key, &mut own),
             // (a filter inside a filter on one thread: never seen, still answered)
-            Err(_) => may_read(&gw, &grants.borrow(), key, &mut String::new()),
-        })
+            Err(_) => fresh(),
+        });
+        match pooled {
+            Ok(verdict) => verdict,
+            // the thread's buffer is being destroyed (Zenoh calls the filter while its
+            // thread ends): a buffer of this call alone
+            Err(_) => fresh(),
+        }
     }
 }
 
@@ -936,10 +953,18 @@ fn may_read(gw: &Gateway, g: &Grants, key: &str, own: &mut String) -> bool {
 /// pump checks nothing more. After a change, a value may have waited in the stream's
 /// buffer across it, so every value is checked again before it goes out, to the end of
 /// the stream.
+///
+/// Per stream: a change of the downstream sites counts only for a stream of a
+/// downstream site's keys (issue #167); a stream of this site's keys follows the
+/// connection's grants alone. The check stays on to the end once a change is seen: the
+/// filter runs before the client buffers a value, so a value checked with the old rights
+/// can still be pushed after the pump saw the buffer empty, and nothing tells the pump
+/// when the last such value is in.
 struct Recheck {
     grants: watch::Receiver<Arc<Grants>>,
-    /// [`Gateway::sites_gen`] when the stream began.
-    sites: u64,
+    /// [`Gateway::sites_gen`] when the stream began; `None` for a stream of this site's
+    /// keys, which the downstream sites do not concern.
+    sites: Option<u64>,
     /// Sticky: once a change is seen, every value is checked.
     changed: bool,
 }
@@ -948,8 +973,8 @@ impl Recheck {
     fn needed(&mut self, gw: &Gateway) -> bool {
         if !self.changed {
             // a closed sender counts as a change
-            self.changed =
-                self.grants.has_changed().unwrap_or(true) || gw.sites_gen() != self.sites;
+            self.changed = self.grants.has_changed().unwrap_or(true)
+                || self.sites.is_some_and(|s| gw.sites_gen() != s);
         }
         self.changed
     }
@@ -987,35 +1012,51 @@ fn value_frame_model(id: u64, ev: ValEvent) -> Value {
 /// key, v, q, t, qual?}}` or `{id, event: {type: "removed", key}}`. The bytes are those of
 /// the canonical CBOR of that map built as a [`Value`] (keys shortest first, then by their
 /// bytes), written straight into one buffer.
-fn value_frame(
+struct ValueFrame<'a> {
     id: u64,
-    ev: &ValEvent,
-) -> Result<Vec<u8>, minicbor::encode::Error<std::convert::Infallible>> {
-    let key = event_key(ev);
-    // a float sample of a mock point takes 59 bytes besides its key
-    let mut e = minicbor::Encoder::new(Vec::with_capacity(96 + key.len()));
-    e.map(2)?.str("id")?.u64(id)?.str("event")?;
-    match ev {
-        ValEvent::Sample { key, sample, qual } => {
-            e.map(if qual.is_some() { 6 } else { 5 })?;
-            e.str("q")?.str(sample.q.name())?;
-            e.str("t")?.u64(sample.t)?;
-            e.str("v")?.encode(&sample.v)?;
-            e.str("key")?.str(key)?;
-            if let Some(q) = qual {
-                e.str("qual")?.str(q)?;
+    ev: &'a ValEvent,
+}
+
+impl minicbor::Encode<()> for ValueFrame<'_> {
+    fn encode<W: minicbor::encode::Write>(
+        &self,
+        e: &mut minicbor::Encoder<W>,
+        _: &mut (),
+    ) -> Result<(), minicbor::encode::Error<W::Error>> {
+        e.map(2)?.str("id")?.u64(self.id)?.str("event")?;
+        match self.ev {
+            ValEvent::Sample { key, sample, qual } => {
+                e.map(if qual.is_some() { 6 } else { 5 })?;
+                e.str("q")?.str(sample.q.name())?;
+                e.str("t")?.u64(sample.t)?;
+                e.str("v")?.encode(&sample.v)?;
+                e.str("key")?.str(key)?;
+                if let Some(q) = qual {
+                    e.str("qual")?.str(q)?;
+                }
+                e.str("type")?.str("sample")?;
             }
-            e.str("type")?.str("sample")?;
+            ValEvent::Removed(key) => {
+                e.map(2)?
+                    .str("key")?
+                    .str(key)?
+                    .str("type")?
+                    .str("removed")?;
+            }
         }
-        ValEvent::Removed(key) => {
-            e.map(2)?
-                .str("key")?
-                .str(key)?
-                .str("type")?
-                .str("removed")?;
-        }
+        Ok(())
     }
-    Ok(e.into_writer())
+}
+
+/// Every arm above only writes: maps, texts and integers, and `v`, a [`Value`] (itself an
+/// `EncodesInto`). Into a `Vec` it cannot fail.
+impl wyrm_core::codec::EncodesInto for ValueFrame<'_> {}
+
+/// The bytes of [`ValueFrame`], in one buffer of the size a frame takes.
+fn value_frame(id: u64, ev: &ValEvent) -> Vec<u8> {
+    // a float sample of a mock point takes 59 bytes besides its key
+    let room = Vec::with_capacity(96 + event_key(ev).len());
+    wyrm_core::codec::encode_onto(&ValueFrame { id, ev }, room)
 }
 
 /// The value events of one `subscribe`, each as a frame into the connection's queue,
@@ -1037,10 +1078,7 @@ where
         if recheck.needed(gw) && !may_read(gw, &recheck.grants.borrow(), event_key(&ev), &mut own) {
             continue;
         }
-        // (a `Vec` takes every write: this does not fail)
-        let Ok(frame) = value_frame(id, &ev) else {
-            continue;
-        };
+        let frame = value_frame(id, &ev);
         drop(ev);
         // Wait for room: only this task waits. The client stream keeps
         // one pending value per key meanwhile (newest wins) and never
@@ -1264,7 +1302,7 @@ pub mod testkit {
 
     /// The bytes of the frame of one value event of stream `id`, as a socket gets them.
     pub fn value_frame(id: u64, ev: ValEvent) -> Vec<u8> {
-        super::value_frame(id, &ev).unwrap_or_default()
+        super::value_frame(id, &ev)
     }
 
     /// The rights check of one sample: `grants` let the user read the value of `key`.
@@ -1291,7 +1329,7 @@ pub mod testkit {
     /// [`Served`] of stream `id` for a user with `grants`, its frames to `wire`.
     pub fn serve_values(gw: Arc<Gateway>, grants: Grants, id: u64, wire: Arc<Wire>) -> Served {
         let (tx, _) = watch::channel(Arc::new(grants));
-        let (recheck, filter) = super::value_filter(&gw, &tx);
+        let (recheck, filter) = super::value_filter(&gw, &tx, None);
         let (feed, mut stream) = wyrm_client::testkit::value_stream_filtered(filter);
         let run = Box::pin(async move {
             let (out_tx, out_rx) = mpsc::channel::<Out>(OUT_QUEUE);
@@ -1405,8 +1443,11 @@ mod tests {
     }
 
     /// The frame written straight into its buffer is the frame built as `Value`s, byte
-    /// for byte, for every shape a value can take, every quality, ids and times at the
-    /// widths of CBOR, short and long and non-ASCII keys, with and without `qual`.
+    /// for byte: the envelope (`id`, `event`, `type`, `key`, `q`, `t`, `qual`, `removed`)
+    /// for every quality, ids and times at the widths of CBOR, short and long and
+    /// non-ASCII keys, with and without `qual`. The value `v` goes through the same
+    /// `Value::encode` on both paths, so the many shapes of `v` below prove the place it
+    /// is written at and the map's size around it, not its encoder.
     #[test]
     fn value_frames_are_the_bytes_of_the_value_model() {
         let edges = [
@@ -1430,7 +1471,7 @@ mod tests {
             "wy/s/downstream/модуль/точка ✓".to_owned(),
         ];
         let same = |id: u64, ev: ValEvent| {
-            let new = value_frame(id, &ev).unwrap();
+            let new = value_frame(id, &ev);
             let old = wyrm_core::codec::encode_to_vec(&value_frame_model(id, ev.clone()));
             assert_eq!(new, old, "{id} {ev:?}");
         };
@@ -1540,6 +1581,29 @@ mod tests {
         assert_eq!(gw.as_own("wy/edge/downstream/x"), "wy/s/downstream/x");
         assert_eq!(gw.as_own("wy/edge2/downstream/x"), "wy/edge2/downstream/x");
         assert_eq!(gw.as_own("wy/edge"), "wy/s");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A change of the downstream sites makes the pump of a downstream site's stream check
+    /// again, not the pump of a stream of this site's keys; a change of the grants makes
+    /// both (issue #167).
+    #[test]
+    fn a_change_of_sites_concerns_the_streams_of_downstream_sites() {
+        let (gw, dir) = bare_gateway("recheck-sites");
+        gw.set_downstream_sites(vec!["edge".into()]);
+        let (tx, _) = watch::channel(Arc::new(Grants::new(vec![])));
+        let (mut own, _) = value_filter(&gw, &tx, Some("wy/s/downstream/**"));
+        let (mut edge, _) = value_filter(&gw, &tx, Some("wy/edge/downstream/**"));
+        let (mut any, _) = value_filter(&gw, &tx, None);
+        assert!(!own.needed(&gw) && !edge.needed(&gw) && !any.needed(&gw));
+        gw.set_downstream_sites(vec!["edge".into(), "plant".into()]);
+        assert!(
+            !own.needed(&gw),
+            "this site's keys: the sites do not concern them"
+        );
+        assert!(edge.needed(&gw) && any.needed(&gw));
+        tx.send_replace(Arc::new(Grants::new(vec![])));
+        assert!(own.needed(&gw), "the grants concern every stream");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1662,6 +1726,28 @@ mod tests {
             ok_frame(9, None)
         );
         assert_eq!(l.flushes, [3]);
+    }
+
+    /// A frame larger than a batch (70 KiB, above `WRITE_BATCH_BYTES`) goes out whole and
+    /// in its place: it ends the batch it joins, and the frames after it start the next.
+    #[tokio::test]
+    async fn a_frame_larger_than_a_batch_goes_whole_in_its_place() {
+        const BIG: usize = 70 * 1024;
+        let mut q = numbered(2, 8);
+        let mut big = vec![7u8; BIG];
+        big[..4].copy_from_slice(&2u32.to_be_bytes());
+        q.push(Out::Bytes(big));
+        q.extend(numbered(5, 8).into_iter().skip(3));
+        let l = write_all(q).await;
+        assert_eq!(l.frames.len(), 5);
+        let order: Vec<u32> = l.frames.iter().map(|b| number(b)).collect();
+        assert_eq!(order, [0, 1, 2, 3, 4]);
+        assert_eq!(l.frames[2].len(), BIG);
+        assert!(l.frames[2][4..].iter().all(|b| *b == 7), "the frame whole");
+        assert_eq!(l.flushes, [3, 5]);
+        // alone in the queue it is one batch
+        let l = write_all(vec![Out::Bytes(vec![1u8; BIG])]).await;
+        assert_eq!((l.frames.len(), l.flushes.as_slice()), (1, &[1][..]));
     }
 
     /// A frame that comes while the writer waits is flushed by itself, with no wait for

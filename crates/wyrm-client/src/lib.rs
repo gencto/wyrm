@@ -48,6 +48,11 @@ use zenoh::Session;
 /// Default `get` timeout (spec 05).
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
 const LIST_PAGE: usize = 1000;
+/// The wait before a snapshot of children is read again after their `rev` moved
+/// during the last one; doubled per try up to [`QUIET_MAX`] (issue #155).
+const QUIET_FIRST: Duration = Duration::from_millis(1);
+/// The longest wait between two snapshots of children that kept changing.
+const QUIET_MAX: Duration = Duration::from_millis(50);
 
 /// Request failed: an application status from the responder (`status ≥ 0x20`)
 /// or a transport outcome mapped by the SDK (`timeout`, `disconnected`).
@@ -152,6 +157,30 @@ pub fn owner_key(key: &str) -> Option<String> {
 pub(crate) fn is_links_root(key: &str) -> bool {
     let segs: Vec<&str> = key.split('/').collect();
     segs.len() == 3 && segs[0] == keyspace::ROOT && segs[2] == "downstream"
+}
+
+/// Refuse a key or pattern whose root or site segment is a wildcard (`**`, `wy/*/…`,
+/// `wy/**`, `wy/$*x/…`; issue #219). The router's ACL allows a requester inside
+/// `wy/<site>/**` of the sites it may reach, and Zenoh allows a declaration or a query
+/// only when one rule includes the whole expression: such a pattern reaches outside
+/// every rule, so the router drops it and tells nobody. The stream would never give an
+/// event or an error, and a read would answer as if nothing were stored. Name the site.
+pub(crate) fn check_site(key: &str) -> Result<()> {
+    let key = key.split('?').next().unwrap_or(key);
+    let wild = |s: &str| s.contains('*') || s.contains('$');
+    let mut segs = key.split('/');
+    let root = segs.next().unwrap_or_default();
+    let site = segs.next();
+    if wild(root) || (root == keyspace::ROOT && site.is_some_and(wild)) {
+        return Err(ClientError::new(
+            Status::InvalidParameter,
+            format!(
+                "{key}: the site is never a wildcard (the router drops such a pattern \
+                 without a word); name the site: wy/<site>/…"
+            ),
+        ));
+    }
+    Ok(())
 }
 
 /// The request body of a `~set` of `v`, byte for byte as [`WyrmClient::set`] sends it: what a
@@ -300,6 +329,7 @@ impl WyrmClient {
         H: IntoHandler<Reply> + Send,
         H::Handler: Send,
     {
+        check_site(selector)?;
         let att =
             to_vec(&att).map_err(|e| ClientError::new(Status::InternalError, e.to_string()))?;
         let mut get = self
@@ -574,44 +604,68 @@ impl WyrmClient {
     /// [`children`](Self::children) and, on the links root, the links left
     /// out because their `~meta` gave no reply (a list reads them again).
     pub(crate) async fn snapshot(&self, node: &str) -> Result<(Vec<Child>, Vec<String>)> {
+        check_site(node)?;
         if is_links_root(node) {
             return self.links(node).await;
         }
         Ok((self.children_of(node).await?, Vec::new()))
     }
 
+    /// The children of `node`, read again while their `rev` moves between the pages of
+    /// one snapshot (children declared faster than the snapshot is read): the next try
+    /// waits a little longer each time ([`QUIET_FIRST`], doubled up to [`QUIET_MAX`]),
+    /// so a burst of declarations has a moment to end. At least three tries, then up
+    /// to the client's timeout; beyond it `busy` ("children kept changing").
     async fn children_of(&self, node: &str) -> Result<Vec<Child>> {
-        for _ in 0..3 {
-            let full = self.meta_raw(node, "").await?;
-            let rev = full.att.rev;
-            let names = decode::<NodeMeta>(&full.payload)?
-                .children
-                .unwrap_or_default();
-            let mut summaries: Vec<NodeMeta> = Vec::with_capacity(names.len());
-            let mut consistent = true;
-            while summaries.len() < names.len() {
-                let page = self
-                    .meta_raw(
-                        node,
-                        &format!("view=list&from={}&limit={LIST_PAGE}", summaries.len()),
-                    )
-                    .await?;
-                let items: Vec<NodeMeta> = decode(&page.payload)?;
-                if page.att.rev != rev || items.is_empty() {
-                    consistent = false;
-                    break;
-                }
-                summaries.extend(items);
+        let deadline = tokio::time::Instant::now() + self.timeout;
+        let mut wait = QUIET_FIRST;
+        // at least the three tries a snapshot always had, also when one read is slow
+        for tries in 1.. {
+            if let Some(kids) = self.children_once(node).await? {
+                return Ok(kids);
             }
-            if consistent && summaries.len() == names.len() {
-                return Ok(names
+            if tries >= 3 && tokio::time::Instant::now() + wait > deadline {
+                return Err(ClientError::new(Status::Busy, "children kept changing"));
+            }
+            tokio::time::sleep(wait).await;
+            wait = (wait * 2).min(QUIET_MAX);
+        }
+        Err(ClientError::new(Status::Busy, "children kept changing"))
+    }
+
+    /// One snapshot of the children of `node`; `None` when their `rev` moved meanwhile.
+    async fn children_once(&self, node: &str) -> Result<Option<Vec<Child>>> {
+        let full = self.meta_raw(node, "").await?;
+        let rev = full.att.rev;
+        let names = decode::<NodeMeta>(&full.payload)?
+            .children
+            .unwrap_or_default();
+        let mut summaries: Vec<NodeMeta> = Vec::with_capacity(names.len());
+        let mut consistent = true;
+        while summaries.len() < names.len() {
+            let page = self
+                .meta_raw(
+                    node,
+                    &format!("view=list&from={}&limit={LIST_PAGE}", summaries.len()),
+                )
+                .await?;
+            let items: Vec<NodeMeta> = decode(&page.payload)?;
+            if page.att.rev != rev || items.is_empty() {
+                consistent = false;
+                break;
+            }
+            summaries.extend(items);
+        }
+        if consistent && summaries.len() == names.len() {
+            return Ok(Some(
+                names
                     .into_iter()
                     .zip(summaries)
                     .map(|(name, meta)| Child { name, meta })
-                    .collect());
-            }
+                    .collect(),
+            ));
         }
-        Err(ClientError::new(Status::Busy, "children kept changing"))
+        Ok(None)
     }
 
     /// Links under `wy/<site>/downstream`: liveliness tokens, then each root
@@ -653,6 +707,13 @@ impl WyrmClient {
 
     /// Reactive values for a node pattern (`…/mock/**`): stored values first,
     /// then live samples.
+    ///
+    /// The site is named: a pattern whose root or site segment is a wildcard
+    /// (`wy/**`, `wy/*/downstream/**`, `wy/$*x/…`) is refused at once with
+    /// `invalid_parameter`. The router's ACL drops such a declaration and its read
+    /// without a word (it reaches outside every `wy/<site>/**` rule), so the stream
+    /// would stay silent forever. The same holds for [`list`](Self::list) and every
+    /// read. To follow several sites, subscribe once per site.
     pub async fn subscribe(&self, pattern: &str) -> Result<EventStream<ValEvent>> {
         self.subscribe_filtered(pattern, |_| true).await
     }
@@ -661,6 +722,15 @@ impl WyrmClient {
     /// a refused key never takes room in the stream's buffer (the gateway
     /// passes the user's read grants). `keep` runs on Zenoh's receive path:
     /// keep it short, no I/O.
+    ///
+    /// `keep` is called outside the stream's lock, on whichever Zenoh thread
+    /// brings the sample: calls of the live subscriber and of a stored read can
+    /// run at the same time, so it must be `Sync` in fact, not only in type. It
+    /// may also be called after the stream ended with an error
+    /// ([`EventStream::error`]), until the stream is dropped; what it lets
+    /// through then is not handed out. A verdict of `keep` is the one of the
+    /// moment it ran: a value it let through may wait in the buffer after the
+    /// grants behind it changed (the gateway checks such values again).
     pub async fn subscribe_filtered(
         &self,
         pattern: &str,
@@ -1039,6 +1109,86 @@ mod tests {
         c
     }
 
+    /// Children declared faster than a snapshot is read: the `rev` moves between the
+    /// full read and its page for more tries than the three a snapshot had (issue #155).
+    /// The client waits for a quiet `rev` and lists them; it never answered `busy` here.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_snapshot_waits_for_a_quiet_rev() {
+        use zenoh::Wait;
+        let session = zenoh::open(isolated()).await.unwrap();
+        let node = "wy/t/downstream/m/f";
+        let asked = Arc::new(AtomicU64::new(0));
+        let a = asked.clone();
+        let _q = session
+            .declare_queryable(format!("{node}/~meta"))
+            .callback(move |q: zenoh::query::Query| {
+                // every read sees a new `rev` until the tenth: a burst that ends
+                let n = a.fetch_add(1, Ordering::SeqCst);
+                let rev = u32::try_from(n.min(10)).unwrap();
+                let payload = if q.parameters().as_str().contains("view=list") {
+                    to_vec(&vec![NodeMeta::folder()]).unwrap()
+                } else {
+                    to_vec(&NodeMeta {
+                        children: Some(vec!["c".into()]),
+                        ..NodeMeta::folder()
+                    })
+                    .unwrap()
+                };
+                let att = Attachment {
+                    rev: Some(rev),
+                    ..Attachment::ok()
+                };
+                q.reply(q.key_expr().clone(), payload)
+                    .attachment(to_vec(&att).unwrap())
+                    .wait()
+                    .unwrap();
+            })
+            .await
+            .unwrap();
+        let c = WyrmClient::new(session.clone()).with_timeout(Duration::from_secs(5));
+        let kids = c.children(node).await.unwrap();
+        assert_eq!(kids.len(), 1);
+        assert_eq!(kids[0].name, "c");
+        assert!(asked.load(Ordering::SeqCst) >= 12, "more than three tries");
+    }
+
+    /// A pattern or key whose root or site is a wildcard is refused before anything is
+    /// declared or sent (issue #219): the router would drop it without a word.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_wildcard_site_is_refused_at_once() {
+        let session = zenoh::open(isolated()).await.unwrap();
+        let c = WyrmClient::new(session.clone()).with_timeout(Duration::from_secs(5));
+        let refused = |r: Result<()>, k: &str| {
+            let e = r.expect_err(k);
+            assert!(e.is(Status::InvalidParameter), "{k}: {e}");
+        };
+        for k in [
+            "wy/**",
+            "wy/*",
+            "wy/*/downstream/**",
+            "wy/*/downstream/m/p0",
+            "wy/$*x/downstream/**",
+            "wy/s$*/downstream/**",
+            "**",
+            "*/s/downstream",
+        ] {
+            refused(c.subscribe(k).await.map(drop), k);
+            refused(c.subscribe_reliable(k).await.map(drop), k);
+            refused(c.list(k).await.map(drop), k);
+            refused(c.children(k).await.map(drop), k);
+            refused(c.meta(k).await.map(drop), k);
+            refused(c.doc(k, "~state").await.map(drop), k);
+            refused(c.resolve(k, None, None).await.map(drop), k);
+            refused(c.set(k, 1u64).await, k);
+            refused(c.invoke_check(k, "a", Value::Null).await, k);
+        }
+        // a named site with wildcards below it is a pattern as before
+        let s = c.subscribe("wy/s/downstream/**").await;
+        assert!(s.is_ok());
+        assert!(check_site("wy/s/downstream/*/p0").is_ok());
+        assert!(check_site("wy/s").is_ok());
+    }
+
     /// `with_stored_reads(2)`: of five subscribes at once only two stored
     /// reads reach the storage; a third goes out when one of them ends.
     /// Every subscribe returns at once, and a point whose stored read still
@@ -1108,6 +1258,45 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(rx.try_recv().is_err());
+    }
+
+    /// A bounded stream that was polled once and then left alone holds no turn (issue
+    /// #148): the turn freed while it is not polled goes to its read, which is sent and
+    /// ends, and the next stream's read follows. Before, the freed turn was given to the
+    /// idle stream's wait, and every later read stood behind it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_stream_nobody_polls_holds_no_turn() {
+        let session = zenoh::open(isolated()).await.unwrap();
+        let (_q, mut rx) = queryable::bounded("wy/t/downstream/m/**", 16)
+            .declare(&session)
+            .await
+            .unwrap();
+        let window = Arc::new(tokio::sync::Semaphore::new(1));
+        let c = WyrmClient::new(session.clone()).with_stored_reads(window.clone());
+        // the one turn is taken
+        let held = window.clone().acquire_owned().await.unwrap();
+        let mut idle = c.subscribe("wy/t/downstream/m/idle").await.unwrap();
+        // polled once while it waits, then never again
+        let once = tokio::time::timeout(Duration::from_millis(50), idle.next()).await;
+        assert!(once.is_err(), "nothing to hand out yet");
+        let mut busy = c.subscribe("wy/t/downstream/m/busy").await.unwrap();
+        let reader = tokio::spawn(async move { busy.next().await });
+        drop(held);
+        let key = |q: &zenoh::query::Query| q.key_expr().as_str().to_owned();
+        let first = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+            .await
+            .expect("the idle stream's read goes out")
+            .unwrap();
+        assert_eq!(key(&first), "wy/t/downstream/m/idle/~val");
+        drop(first); // its read ends: its turn is free again
+        let second = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+            .await
+            .expect("the next read is not held up by the idle stream")
+            .unwrap();
+        assert_eq!(key(&second), "wy/t/downstream/m/busy/~val");
+        drop(second);
+        reader.abort();
+        drop(idle);
     }
 
     /// Security review: a stream `invoke` whose reader is gone must not
