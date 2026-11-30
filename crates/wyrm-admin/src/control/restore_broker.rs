@@ -1747,7 +1747,9 @@ impl Staging<'_> {
         // files that do not open would stop every start after the restore;
         // a store of another format is never started empty in their place
         open_history(&dir)?;
-        self.plan.dirs.push("history".into());
+        // the store's own directory only: old-format files beside it are
+        // what a rollback during an update trial needs (ADR 0048, 0053)
+        self.plan.dirs.push("history/v2".into());
         Ok(())
     }
 
@@ -3006,7 +3008,7 @@ mod tests {
         let plan = ctl
             .stage_replace(&mut r, &c, &[SectionName::History], false, "user:a")
             .unwrap();
-        assert_eq!(plan.dirs, ["history"]);
+        assert_eq!(plan.dirs, ["history/v2"]);
         let staged =
             wyrm_history::Store::open_existing(&d.join(PENDING).join("data/history")).unwrap();
         let sid = staged
@@ -3014,6 +3016,31 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(staged.read(sid, 0, u64::MAX, 10).unwrap().len(), 1);
+        drop(staged);
+        // final review M2: old-format files beside `v2` (kept while an
+        // update is on trial, for a rollback) stay where they are; only
+        // the store's own directory is replaced, the one before kept aside
+        put(&d, "history/index.redb", b"old index");
+        put(&d, "history/days/2025-11-12.redb", b"old day");
+        put(&d, "history/v2/marker", b"the v2 before");
+        apply_pending(&d).unwrap().unwrap();
+        let read = |rel: &str| std::fs::read(d.join(rel)).ok();
+        assert_eq!(
+            read("history/index.redb").as_deref(),
+            Some(&b"old index"[..])
+        );
+        assert_eq!(
+            read("history/days/2025-11-12.redb").as_deref(),
+            Some(&b"old day"[..])
+        );
+        assert_eq!(read("history/v2/marker"), None, "v2 replaced");
+        assert_eq!(
+            std::fs::read(d.join(PENDING).join(OLD).join("history/v2/marker")).ok(),
+            Some(b"the v2 before".to_vec()),
+            "the v2 before kept aside until the commit"
+        );
+        let restored = wyrm_history::Store::open_existing(&d.join("history")).unwrap();
+        assert_eq!(restored.read(sid, 0, u64::MAX, 10).unwrap().len(), 1);
     }
 
     /// ADR 0053, "Other users of the store": a `history` section of the old
