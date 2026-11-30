@@ -398,6 +398,47 @@ mod tests {
         headers_only("fold-30d-1hz", 1);
     }
 
+    /// Late rows into a span with no block (a gap), right before sealed
+    /// spans folded from their heads, in the same window: the tail rows go
+    /// to the folder before the heads, so the answer is `scan` + `Folder`'s.
+    #[test]
+    fn tail_rows_before_a_head_folded_span_come_first() {
+        let dir = temp("fold-gap");
+        let st = Store::open(&dir).unwrap();
+        // 00:00–01:00 and 01:15–03:00 every 60 s; the span 01:00 is a gap
+        write_every(&st, &[1], BASE, (60, 60), 600);
+        write_every(&st, &[1], BASE + HOUR + SPAN_US, (105, 60), 600);
+        st.seal(FAR, usize::MAX).unwrap();
+        let late: Vec<_> = [(5, 2.5), (10, -4.0)]
+            .into_iter()
+            .map(|(m, v)| {
+                let t = BASE + HOUR + m * MIN + 1;
+                (1, t, encode_row(&Value::Float(v), Quality::Good))
+            })
+            .collect();
+        st.write(&late).unwrap();
+        let (from, to) = (BASE, BASE + 3 * HOUR - 1);
+        let rows = scan_rows(&st, 1, from, to);
+        for interval in [Some(HOUR), Some(2 * HOUR), None] {
+            for &rollup in Rollup::ALL {
+                let raw = interval.is_none() && rollup == Rollup::None;
+                reset_decoded();
+                let got = st
+                    .fold(1, (from, to), interval, rollup, 100_000, u64::MAX)
+                    .unwrap()
+                    .unwrap();
+                if !raw {
+                    assert_eq!(decoded(), 0, "{interval:?} {rollup:?}: heads only");
+                }
+                assert!(
+                    bits(&got) == reference(&rows, from, interval, rollup, 100_000),
+                    "{interval:?} {rollup:?}: as scan + Folder"
+                );
+            }
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// 1 h windows from 00:17:23 over a day of sealed 10 s samples: each
     /// window covers three whole blocks and shares a cut one with the next,
     /// so a fold decodes at most two blocks per window.
