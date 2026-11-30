@@ -903,9 +903,9 @@ shorter at 10 000 points. The framework's four own `~meta` puts per point
   put lately, pruned of expired holds when it has doubled since the last
   prune): a burst under one parent no longer delays the changed list of
   another (`a_hold_is_per_parent`);
-- a removal notes its deletes and the parent's change before the first
-  delete. A delete that fails, or a `remove_node` future dropped half-way,
-  leaves the rest to the link's task, which makes them after the pause of
+- a removal notes the parent's change before the first delete. A delete
+  that fails, or a `remove_node` future dropped half-way, leaves the
+  deletes not made (and the parent's put) to the link's task, which makes them after the pause of
   a failure, never for a path declared again meanwhile. Failed puts and
   deletes are tried again after 250 ms, doubled with each failure in a row
   up to 8 s; the first is a warning, the next ones `debug`. A `NodeMeta`
@@ -926,8 +926,11 @@ shorter at 10 000 points. The framework's four own `~meta` puts per point
   value puts. Left open: a node removed, declared again and given a value
   between that check and that delete loses the value until its next put;
 - a `~meta` answer (single and fan-in) is built and sent under a shared
-  gate that a removal takes alone for its deletes, so no answer built
-  before a removal is sent after its deletes. The order in which a
+  gate; a removal, after the nodes left the tree and before its deletes,
+  takes it alone for a moment (a barrier, not held over the deletes: a
+  delete blocked by an in-process subscriber's full FIFO would hold every
+  answer, and that subscriber's reader may wait for one). So no answer
+  built before a removal is sent after its deletes. The order in which a
   requester receives a reply and a delete sample is Zenoh's (different
   routes and priorities);
 - each node keeps its place in its parent's child list; a removal leaves a

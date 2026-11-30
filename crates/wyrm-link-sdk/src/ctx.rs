@@ -164,7 +164,8 @@ struct ParentsState {
     retry_until: Option<Instant>,
     /// The pause after the next failure (zero: [`RETRY`]).
     backoff: Duration,
-    /// Removed nodes whose `~meta` and `~val` are not deleted yet.
+    /// Removed nodes whose `~meta` and `~val` a removal left undeleted
+    /// (a failed delete, a dropped call).
     deletes: BTreeSet<String>,
     /// When [`flush_parents`] wakes by itself (`None`: it waits to be
     /// woken). A note due later needs no wake: one task wake per noted child
@@ -221,6 +222,26 @@ struct Unfinished<'a> {
 impl Drop for Unfinished<'_> {
     fn drop(&mut self) {
         if self.armed {
+            self.parents.failed();
+        }
+    }
+}
+
+/// The deletes of a removal: what is not done when it goes (a failed
+/// delete, a dropped call) is left to [`flush_parents`], after the pause of a
+/// failure. Only what is left is shared: the task never waits for the turn of
+/// a removal that is still under way.
+struct Deletes<'a> {
+    parents: &'a Parents,
+    paths: Vec<String>,
+    done: usize,
+}
+
+impl Drop for Deletes<'_> {
+    fn drop(&mut self) {
+        let left = self.paths.get(self.done..).unwrap_or_default();
+        if !left.is_empty() {
+            self.parents.state().deletes.extend(left.iter().cloned());
             self.parents.failed();
         }
     }
@@ -301,9 +322,10 @@ pub(crate) struct Inner {
     /// when the driver's tasks and [`flush_parents`] put the same node.
     /// Waited for at most [`TURN_WAIT`].
     meta_turn: tokio::sync::Mutex<()>,
-    /// Shared by the answers to `~meta` reads (built and sent under it),
-    /// taken alone by a removal for its deletes: an answer built before a
-    /// removal is sent before its deletes, never after them.
+    /// Shared by the answers to `~meta` reads (built and sent under it);
+    /// a removal takes it alone for a moment before its deletes
+    /// ([`LinkCtx::answers_barrier`]): an answer built before a removal is
+    /// sent before its deletes, never after them.
     answers: tokio::sync::RwLock<()>,
     /// Removals so far, counted after the nodes left the tree: a `~val` put
     /// that sees it move may have followed the delete of its node's `~val`
@@ -647,10 +669,11 @@ impl LinkCtx {
     /// Remove a node with its subtree: deletes `~meta`/`~val` of every removed
     /// node, drops their liveliness tokens, republishes the parent's `~meta`.
     ///
-    /// The deletes and the parent's put are noted before the first of them:
-    /// a delete that fails, or a call that is dropped half-way, leaves the
-    /// rest to the link's task, which makes them after the pause of a
-    /// failure (never for a path that was declared again meanwhile).
+    /// The parent's change is noted before the first delete: a delete that
+    /// fails, or a call that is dropped half-way, leaves the deletes not made
+    /// and the parent's put to the link's task, which makes them after the
+    /// pause of a failure (never for a path that was declared again
+    /// meanwhile).
     pub async fn remove_node(&self, path: &str) -> Result<()> {
         self.ensure_open()?;
         let parents = &*self.0.parents;
@@ -662,10 +685,8 @@ impl LinkCtx {
             // The removal and its deletes take a turn of the `~meta` puts: a
             // put of a removed node is either out before its delete or finds
             // no node any more, and a node declared again after the removal
-            // puts its `~meta` after the delete. And no `~meta` answer is
-            // built or sent meanwhile: one built before is out before.
+            // puts its `~meta` after the delete.
             let turn = self.turn().await?;
-            let answers = self.answers_alone().await?;
             let (removed, parent) = self.tree_mut().remove(path)?;
             // after the nodes left the tree: a `~val` put that sees this did
             // not find its node, or may have followed its delete
@@ -688,31 +709,37 @@ impl LinkCtx {
                 for p in &removed {
                     st.dirty.remove(p);
                     st.holds.remove(p);
-                    st.deletes.insert(p.clone());
                 }
                 // the parent's list changed: put below, or by the task if
                 // this call does not get there
                 st.note(&parent);
             }
             unfinished.armed = true;
-            let deleted = self.delete_keys(&removed).await;
-            drop(answers);
+            // what is not deleted when this goes (an error, a dropped call)
+            // is left to the task
+            let mut deletes = Deletes {
+                parents,
+                paths: removed,
+                done: 0,
+            };
+            self.answers_barrier().await;
+            let deleted = self.delete_keys(&mut deletes).await;
+            drop(deletes);
             Self::slow_turn(turn, "removal");
             (parent, deleted)
         };
         // also after a failed delete: the parent's list has changed
         let put = self.publish_parent(&parent).await;
-        // the deletes are done: what is left of the parent's put is its own
-        unfinished.armed = deleted.is_err();
+        // what is left of the deletes and of the parent's put has its own note
+        unfinished.armed = false;
         deleted.and(put)
     }
 
-    /// `delete` the `~meta` and `~val` of every node of `removed`, each in
-    /// the lane of its puts (`~meta` DataHigh, `~val` Data), so that no put
-    /// sent before it can overtake it. A node whose keys are deleted is no
-    /// longer noted.
-    async fn delete_keys(&self, removed: &[String]) -> Result<()> {
-        for p in removed {
+    /// `delete` the `~meta` and `~val` of every node of `d` not done yet,
+    /// each in the lane of its puts (`~meta` DataHigh, `~val` Data), so that
+    /// no put sent before it can overtake it.
+    async fn delete_keys(&self, d: &mut Deletes<'_>) -> Result<()> {
+        while let Some(p) = d.paths.get(d.done) {
             #[cfg(feature = "harness")]
             self.delete_hooks(p).await?;
             for (suffix, priority) in [
@@ -726,29 +753,49 @@ impl LinkCtx {
                     .congestion_control(CongestionControl::Block)
                     .await?;
             }
-            self.0.parents.state().deletes.remove(p);
+            d.done += 1;
         }
         Ok(())
     }
 
-    /// The deletes of a removed node noted in [`Parents`], made again by
+    /// The deletes of a removed node left in [`Parents`], made again by
     /// [`flush_parents`]: not if they were made meanwhile, and not for a
     /// node declared again (its own puts came after the removal's turn).
     async fn redo_deletes(&self, path: &str) -> Result<()> {
         let turn = self.turn().await?;
         self.ensure_open()?;
-        if !self.0.parents.state().deletes.contains(path) {
+        if !self.0.parents.state().deletes.remove(path) || self.has_node(path) {
             return Ok(());
         }
-        if self.has_node(path) {
-            self.0.parents.state().deletes.remove(path);
-            return Ok(());
-        }
-        let answers = self.answers_alone().await?;
-        let r = self.delete_keys(&[path.to_owned()]).await;
-        drop(answers);
+        let mut deletes = Deletes {
+            parents: &self.0.parents,
+            paths: vec![path.to_owned()],
+            done: 0,
+        };
+        self.answers_barrier().await;
+        let r = self.delete_keys(&mut deletes).await;
+        drop(deletes);
         Self::slow_turn(turn, "delete");
         r
+    }
+
+    /// Wait until every `~meta` answer under way is sent ([`Inner::answers`]),
+    /// at most [`TURN_WAIT`]. Called after the nodes left the tree and before
+    /// their deletes: an answer built from the old tree is out before them,
+    /// and one begun later reads the new tree. Only a barrier: holding it over
+    /// the deletes would hold every answer behind a delete that an in-process
+    /// subscriber's full queue blocks, and that subscriber's reader may wait
+    /// for an answer.
+    async fn answers_barrier(&self) {
+        if self.0.answers.try_write().is_ok() {
+            return;
+        }
+        if tokio::time::timeout(TURN_WAIT, self.0.answers.write())
+            .await
+            .is_err()
+        {
+            tracing::warn!("a ~meta answer of this link takes too long: deleting anyway");
+        }
     }
 
     /// The turn of the `~meta` puts ([`Inner::meta_turn`]), waited for at
@@ -775,19 +822,6 @@ impl LinkCtx {
             _guard: guard,
             since: Instant::now(),
         })
-    }
-
-    /// The `~meta` answers stopped ([`Inner::answers`]), waited for at most
-    /// [`TURN_WAIT`].
-    async fn answers_alone(&self) -> Result<tokio::sync::RwLockWriteGuard<'_, ()>> {
-        if let Ok(g) = self.0.answers.try_write() {
-            return Ok(g);
-        }
-        tokio::time::timeout(TURN_WAIT, self.0.answers.write())
-            .await
-            .map_err(|e| {
-                LinkError::timeout(format!("a ~meta answer of this link takes too long ({e})"))
-            })
     }
 
     /// Held while a `~meta` answer is built and sent ([`Inner::answers`]).
@@ -1242,11 +1276,8 @@ async fn flush_parents(inner: Weak<Inner>, parents: Arc<Parents>) {
             if ctx.is_closed() {
                 return;
             }
+            // a failure has paused the retries itself (`Deletes`)
             if let Err(e) = ctx.redo_deletes(path).await {
-                // a failed put has paused the retries itself (`Unfinished`)
-                if failed.is_none() {
-                    parents.failed();
-                }
                 failed.get_or_insert(e);
             }
         }
