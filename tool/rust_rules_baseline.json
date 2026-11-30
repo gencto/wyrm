@@ -433,6 +433,16 @@
   },
   "C12-admin-arg-read": {},
   "C13-helper-body": {},
+  "C14-dropped-cause": {
+    "crates/wyrm-core/src/history.rs": 1,
+    "crates/wyrm-core/src/value.rs": 1,
+    "crates/wyrm-gateway-client/src/setup.rs": 1,
+    "crates/wyrm-link-api/src/args.rs": 1,
+    "links/dql/src/lib.rs": 1,
+    "links/scheduler/src/lib.rs": 1,
+    "links/uplink/src/lib.rs": 1,
+    "tools/wyr/src/image_part.rs": 3
+  },
   "A1-allow": {
     "crates/wyrm-admin/src/control/actions.rs": 2,
     "crates/wyrm-admin/src/official.rs": 1,

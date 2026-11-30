@@ -11,7 +11,7 @@ Two checks run in CI job `check`:
    has `lints.workspace = true`. `cargo clippy --workspace --all-targets
    --all-features -- -D warnings` fails on one hit.
 2. **Baselined rules.** `python3 tool/check_rust_rules.py` counts the patterns
-   C1–C13, the exceptions A1–A6 and seven costly clippy lints per file against
+   C1–C14, the exceptions A1–A6 and seven costly clippy lints per file against
    `tool/rust_rules_baseline.json`. **A count may only go down. A file that is
    not in the baseline starts at zero.** The check fails on a count above its
    baseline and also on a count below it: after you remove hits, run
@@ -487,7 +487,21 @@ pub fn read_manifest(zip: &[u8]) -> Result<Manifest, PackageError>
 `pub trait` whose error is text (`String`, `std::string::String`, `&str`,
 `Box<str>`, `Cow<str>`), also through an alias of the same file (`type Out =
 Result<_, String>`) or a text error type of the crate (`pub type Error =
-String;`); clippy `map_err_ignore` (baselined).
+String;`); clippy `map_err_ignore` (baselined), C14 `dropped-cause` (rule 13).
+How an error carries its cause: rule 13, "The cause of an error".
+
+**Left as text on purpose** (decided 2026-11-30, issue #205):
+
+- an `apply` of the trait `wyrm_state::State` (`FlowStore` in
+  `wyrm-flow/src/store.rs`, the registry): the trait fixes
+  `Result<(), String>`, and the store wraps the text in its own typed
+  `StateError::Rejected`;
+- the readers of `wyrm-flow/src/readers.rs` (`Result<Msg, (Status, String)>`):
+  the pair is the `{code, message}` map the block sends on its port, a status
+  that is typed and a message for people; nothing branches on the text;
+- `Switch::Refused(String)` in `wyrm-flow/src/sources.rs`: the reason a node
+  shows for a key its scope does not admit, made once from the typed
+  `scope::AdmitError` (or `NoScope`) at the place that refuses.
 
 ## 9. A selector or query is written from typed values
 
@@ -765,6 +779,37 @@ macOS and `u64` on Linux: that one cast made macOS count 121 `cast_sign_loss`
 and Linux 120). The check fails on a difference in either direction, so a
 platform drift shows at once. When a new stable clippy counts differently,
 re-measure the baseline in its own commit and say why.
+
+**A cause dropped where the lint does not look.** `map_err_ignore` sees
+`map_err(|_| …)` only. An error made `None` and then another error drops its
+cause the same way: `.ok().ok_or(E)`, `.ok().ok_or_else(|| …)`, also with a
+`.map(Some)` between them. Keep the cause with `.map_err(|e| …)` (the alarm
+link's `id: must be a whole number from 0 (a negative number)`). A `.ok()`
+whose `None` has a second cause after it (`.ok().and_then(|i|
+names.get(i)).ok_or(…)`: a lookup that can miss too) is not this form. C14
+`dropped-cause` counts the form per file, as the lint is counted (added
+2026-11-30, issue #182).
+
+**The cause of an error (decided 2026-11-30; issues #180, #203, #205).** One
+convention for every `thiserror` type of the workspace:
+
+- `Display` carries the whole text, the cause included (`"{path}: {source}"`,
+  `#[error("{0}")]`). A log line, an answer's message and a CLI's last line
+  print `Display` alone, and they must say what went wrong.
+- `#[source]` (or `#[from]`) is kept on a cause that a caller inspects: a
+  downcast or a walk of `source()` that decides something (`store_held` in
+  `crates/wyrmd/src/errors.rs` finds `StateError::InUse` that way). A typed
+  field without `#[source]` (`Id { error: KeyError }`) is also right when
+  nobody inspects it.
+- Nothing in WYRM prints the `source()` chain. A reporter that did
+  (`anyhow`'s `{:#}`, an `Error::sources()` loop) would show the cause twice,
+  and that is why: the text is complete without the chain. Do not add such a
+  reporter; do not strip the cause from `Display` to make room for one.
+- A cause of a unit type that says nothing (`ring::error::Unspecified`) is not
+  kept: it is named by its type in the closure's pattern, `.map_err(
+  |ring::error::Unspecified| EcKeyError::Generate)`, as `wyrm-admin/src/eckey.rs`
+  does, so the reader sees which error is dropped and why that loses nothing
+  (and `map_err_ignore` does not count it).
 
 ---
 

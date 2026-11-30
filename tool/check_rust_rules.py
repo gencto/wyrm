@@ -6,7 +6,7 @@ zero. A count that went down must be written down at once (`--lower`): the
 check fails on a count above and on a count below its baseline, so a fixed
 hit cannot be spent again by the next change. Two kinds of rules:
 
-* patterns C1..C13 and the counted exceptions A1..A6, read from the source
+* patterns C1..C14 and the counted exceptions A1..A6, read from the source
   (non-test code: `tests/`, `benches/`, `examples/` and `#[cfg(test)]` items
   are left out);
 * clippy lints that are too costly to deny at once, counted from one
@@ -981,6 +981,18 @@ def c13(s: Source) -> list[int]:
     return s.hits("C13", hits)
 
 
+# An error turned into `None` and then into another error: the cause is gone, as with
+# clippy's `map_err_ignore` (`map_err(|_| …)`), which does not see this form.
+DROPPED_CAUSE = re.compile(r"\.ok\(\)\s*(?:\.map\(\s*Some\s*\)\s*)?\.ok_or(?:_else)?\(")
+
+
+def c14(s: Source) -> list[int]:
+    """A cause dropped by `.ok().ok_or(…)` / `.ok().ok_or_else(…)` (also with `.map(Some)`
+    between them): keep it with `.map_err(|e| …)`. Not a `.ok()` whose `None` has a cause
+    of its own after it (`.ok().and_then(…).ok_or(…)`: a lookup that can miss too)."""
+    return s.hits("C14", [m.start() for m in DROPPED_CAUSE.finditer(s.masked)])
+
+
 # Calls into a library that draws randomness from the OS by itself, not through
 # `wyrm_core::rand` (rule 10). None of them can be handed our source: each is named, with
 # why, and every call is counted, so a new one shows in review. The second list is what
@@ -1405,6 +1417,7 @@ PATTERNS = {
     "C11-url-split": c11,
     "C12-admin-arg-read": c12,
     "C13-helper-body": c13,
+    "C14-dropped-cause": c14,
     "A1-allow": a1,
     "A2-short-reason": a2,
     "A3-scratch-discard": a3,
@@ -1836,6 +1849,12 @@ PROBES = [
     ("C13", "x.rs", "fn d(b: &[u8]) -> String { hex::encode(<sha2::Sha256 as sha2::Digest>::digest(b)) }", 1),
     ("C13", "x.rs", "fn d(b: &[u8]) -> [u8; 32] { wyrm_core::hex::sha256(b) }\ntype M = hmac::Hmac<Sha256>;", 0),
     ("C13", "x.rs", "fn k<D: Digest>(p: &[u8]) -> Vec<u8> { localize::<Sha256>(p); D::digest(p).to_vec() }", 0),
+    # C14: an error made `None` and then another error drops its cause
+    ("C14", "x.rs", "fn f(v: &Value) -> R<u64> { v.to_int().ok().ok_or_else(|| bad(\"id\")) }", 1),
+    ("C14", "x.rs", "fn f(n: u64) -> R<u8> { Ok(u8::try_from(n).ok().ok_or(E::Full)?) }", 1),
+    ("C14", "x.rs", "fn f(v: &Value) -> R<Option<u64>> { v.to_int()\n    .ok()\n    .map(Some)\n    .ok_or_else(bad) }", 1),
+    ("C14", "x.rs", "fn f(v: &Value) -> R<u64> { v.to_int().map_err(|e| bad(e)) }", 0),
+    ("C14", "x.rs", "fn f(i: u64) -> R<&str> { usize::try_from(i).ok().and_then(|i| N.get(i).copied()).ok_or_else(bad) }", 0),
     ("C13", "crates/wyrm-core/src/mac.rs", "fn k(b: &[u8]) { Sha256::digest(b); }", 0),
     ("C13", "x.rs", "fn u(a: u8, b: u8) -> Option<u32> { Some(char::from(a).to_digit(16)? * 16 + (b as char).to_digit(16)?) }", 2),
     ("C13", "x.rs", "fn u(s: &str) -> Option<u8> { u8::from_str_radix(&s[0..2], 16).ok() }", 1),
