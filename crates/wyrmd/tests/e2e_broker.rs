@@ -19,6 +19,109 @@ use wyrm_client::{ListEvent, SigningTokens, ValEvent, WyrmClient};
 use wyrm_core::Value;
 use wyrmd::Config;
 
+/// Issue #207: what a real `wyrmd` prints when it does not start, for the
+/// errors met most: a config it does not take, a `data_dir` it may not
+/// make, a store another broker holds and a listener port in use. Each is
+/// one line on stderr (`main` prints its error) and exit code 1; the log
+/// goes to stdout.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_that_fails_says_why_on_one_line() {
+    let dir = temp_dir("starterr");
+    std::fs::create_dir_all(&dir).unwrap();
+    let run = |name: &str, cfg: String| {
+        let path = dir.join(format!("{name}.json5"));
+        std::fs::write(&path, cfg).unwrap();
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_wyrmd"))
+            .arg("-c")
+            .arg(&path)
+            .env_clear()
+            .env("RUST_LOG", "warn")
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert_eq!(out.status.code(), Some(1), "{name}: {err}");
+        assert_eq!(err.lines().count(), 1, "{name}: {err}");
+        err
+    };
+
+    // a field the config does not have
+    let err = run(
+        "field",
+        format!(
+            r#"{{ site: "s", data_dir: "{}", colour: "red" }}"#,
+            dir.join("field").display()
+        ),
+    );
+    assert!(
+        err.starts_with("Error: \"wyrmd.json5: unknown field `colour`, expected one of `site`"),
+        "{err}"
+    );
+
+    // a data_dir below a directory this user may not write
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let locked = dir.join("locked");
+        std::fs::create_dir_all(&locked).unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o500)).unwrap();
+        // root writes anyway: nothing to see then
+        if std::fs::create_dir(locked.join("probe")).is_err() {
+            let err = run(
+                "locked",
+                format!(
+                    r#"{{ site: "s", data_dir: "{}" }}"#,
+                    locked.join("data").display()
+                ),
+            );
+            assert_eq!(
+                err,
+                "Error: \"data_dir: Permission denied (os error 13)\"\n"
+            );
+        }
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+
+    // the stores of a broker that runs (here: held in this process)
+    let data = dir.join("held");
+    let cfg = |port: u16| {
+        format!(
+            r#"{{ site: "{SITE}", data_dir: "{}", listen: ["tcp/127.0.0.1:{port}"] }}"#,
+            data.display()
+        )
+    };
+    let daemon = open_daemon(
+        Config::from_json5(&cfg(free_port())).unwrap(),
+        env!("CARGO_BIN_EXE_wyrmd").into(),
+    )
+    .unwrap();
+    let err = run("held", cfg(free_port()));
+    let said = format!(
+        "flows: {} is in use by another process",
+        data.join("flows/state").display()
+    );
+    assert_eq!(err, format!("Error: {said:?}\n"));
+    drop(daemon);
+
+    // a listener port another process has
+    let port = free_port();
+    let _taken = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
+    let err = run(
+        "port",
+        format!(
+            r#"{{ site: "s", data_dir: "{}", listen: ["tcp/127.0.0.1:{port}"] }}"#,
+            dir.join("port").display()
+        ),
+    );
+    assert!(
+        err.starts_with(&format!(
+            "Error: Can not create a new TCP listener bound to tcp/127.0.0.1:{port}: "
+        )) && err.contains("Address already in use"),
+        "{err}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// What two tests on one port did on CI: the second broker cannot open its
 /// listener, and the daemon ends with that error (Zenoh tries a listener
 /// once and gives up).

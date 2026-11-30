@@ -544,6 +544,15 @@ struct Fork {
     n: u32,
 }
 
+/// Why `standby/forks` was not written.
+#[derive(Debug, thiserror::Error)]
+enum ForksError {
+    #[error("{0}")]
+    Encode(#[from] wyrm_core::codec::CodecError),
+    #[error("{0}")]
+    Io(#[from] std::io::Error),
+}
+
 /// The reports not yet answered, kept in `standby/forks` (CBOR) so that a
 /// restart sends them still.
 struct Forks {
@@ -595,26 +604,23 @@ impl Forks {
                 })
                 .collect(),
         );
-        let r = if self.list.is_empty() {
-            match std::fs::remove_file(&self.path) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
-                _ => Ok(()),
-            }
-        } else {
-            wyrm_core::codec::to_vec(&v)
-                .map_err(|e| e.to_string())
-                .and_then(|b| {
-                    if let Some(d) = self.path.parent() {
-                        std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
-                    }
-                    let tmp = self.path.with_extension("tmp");
-                    secret::write_private(&tmp, &b).map_err(|e| e.to_string())?;
-                    std::fs::rename(&tmp, &self.path).map_err(|e| e.to_string())
-                })
-        };
-        if let Err(e) = r {
+        if let Err(e) = self.write(&v) {
             tracing::warn!("standby: {}: {e}", self.path.display());
         }
+    }
+
+    /// `v` in the file, or no file for an empty list.
+    fn write(&self, v: &Value) -> Result<(), ForksError> {
+        if self.list.is_empty() {
+            return Ok(std::fs::remove_file(&self.path).or_else(wyrm_core::files::gone_ok)?);
+        }
+        let b = wyrm_core::codec::to_vec(v)?;
+        if let Some(d) = self.path.parent() {
+            std::fs::create_dir_all(d)?;
+        }
+        let tmp = self.path.with_extension("tmp");
+        secret::write_private(&tmp, &b)?;
+        Ok(std::fs::rename(&tmp, &self.path)?)
     }
 
     fn push(&mut self, f: Fork) {
@@ -745,7 +751,7 @@ fn own_sinks(
                 .map(|(k, s)| (k.clone(), Value::UInt(*s)))
                 .collect(),
         );
-        let bytes = wyrm_core::codec::to_vec(&v).map_err(|e| Error::from(e.to_string()))?;
+        let bytes = wyrm_core::codec::to_vec(&v)?;
         std::fs::create_dir_all(standby_dir(data_dir))?;
         secret::write_private(&path, &bytes)?;
     }

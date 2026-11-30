@@ -204,7 +204,8 @@ impl Daemon {
     /// process links (`<link_exe> link <driver>`), normally this binary.
     pub fn open(cfg: Config, link_exe: PathBuf) -> Result<Self, Error> {
         use wyrm_admin::control::restore_broker as restore;
-        std::fs::create_dir_all(&cfg.data_dir)?;
+        // named: the bare `io::Error` printed as `Error: Os { code: 13, … }`
+        std::fs::create_dir_all(&cfg.data_dir).map_err(|e| OpenError::new("data_dir", e))?;
         // A restore staged by `sys/backups/~act/restore_apply {mode: replace}`
         // (ADR 0048 §3.6): put in place before any store opens, all of it or
         // nothing. A plan that cannot be applied leaves the state as it was

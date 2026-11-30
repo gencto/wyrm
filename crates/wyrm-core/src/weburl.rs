@@ -449,6 +449,41 @@ mod tests {
         assert!(!e.contains("secret"), "{e}");
     }
 
+    /// No refusal repeats the URL, in its text, its `Debug` or a cause:
+    /// a URL may carry a credential (`updates.channel`, an upstream), and
+    /// the refusal is logged and shown. One URL per variant, each with the
+    /// marker `zq7` where the parser stops (issue #207).
+    #[test]
+    fn no_refusal_repeats_the_url() {
+        let mut seen = std::collections::HashSet::new();
+        for s in [
+            "zq7host/path",
+            "zq7://host/",
+            "https:///zq7",
+            "https://zq7:pw@host/",
+            "https://zq7*host/",
+            "https://[::zq7/",
+            "https://[zq7]/",
+            "https://host:zq7/",
+            "https://host/zq7 x",
+        ] {
+            let e = HttpUrl::parse(s, SchemeCase::Lower).unwrap_err();
+            seen.insert(std::mem::discriminant(&e));
+            let mut texts = vec![e.to_string(), format!("{e:?}")];
+            let mut at = std::error::Error::source(&e);
+            while let Some(c) = at {
+                texts.push(c.to_string());
+                texts.push(format!("{c:?}"));
+                at = c.source();
+            }
+            for t in texts {
+                assert!(!t.contains("zq7"), "{s:?}: {t}");
+            }
+        }
+        // each of the nine variants once
+        assert_eq!(seen.len(), 9);
+    }
+
     /// No text panics the parser (it slices only at ASCII it found).
     #[test]
     fn arbitrary_text_never_panics() {
