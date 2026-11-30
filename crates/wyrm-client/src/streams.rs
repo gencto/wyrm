@@ -244,6 +244,7 @@ fn list_step(s: &mut ListIntake) -> Option<Step> {
 }
 
 pub(crate) async fn list(client: WyrmClient, node: String) -> Result<EventStream<ListEvent>> {
+    crate::check_site(&node)?;
     let s = client.session();
     let dropped = Arc::new(AtomicU64::new(0));
     let intake = Intake::new(ListIntake {
@@ -777,9 +778,21 @@ struct ValReader {
     /// Keeps the subscriber declared for as long as the stream lives.
     _sub: Box<dyn Send>,
     stored: Option<Stored>,
-    /// The first stored read of a bounded client, until it is sent: it
-    /// waits for its turn here, polled with the stream.
+    /// The first stored read of a bounded client, until it is sent, when no
+    /// runtime runs it as a task: it waits for its turn here, polled with the
+    /// stream.
     first: Option<FirstRead>,
+    /// The task that waits for the first stored read's turn and sends it:
+    /// ended with the stream.
+    turn: Option<AbortHandle>,
+}
+
+impl Drop for ValReader {
+    fn drop(&mut self) {
+        if let Some(t) = &self.turn {
+            t.abort();
+        }
+    }
 }
 
 type FirstRead = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>;
@@ -873,6 +886,7 @@ pub(crate) async fn subscribe(
     pattern: String,
     keep: KeyFilter,
 ) -> Result<EventStream<ValEvent>> {
+    crate::check_site(&pattern)?;
     let ke = format!("{pattern}/{SUFFIX_VAL}");
     let s = client.session();
     let dropped = Arc::new(AtomicU64::new(0));
@@ -894,14 +908,17 @@ pub(crate) async fn subscribe(
         ke,
         timeout: client.timeout,
     };
-    let first = if client.stored_reads.is_empty() {
+    let (first, turn) = if client.stored_reads.is_empty() {
         stored.read(stored_feed(&intake, &keep, Vec::new())).await?;
-        None
+        (None, None)
     } else {
-        // A bounded client reads the stored value when its turn comes. The
-        // stream runs the wait itself (no task). The turns go with the
-        // read's feed, which Zenoh drops after the last reply (or the
-        // timeout).
+        // A bounded client reads the stored value when its turn comes. A task
+        // waits for the turn and sends the read: a semaphore gives a freed turn
+        // to the oldest waiter whether or not anybody polls it, so a wait run
+        // by the stream itself would hold that turn idle for as long as the
+        // stream is not polled, and every later read behind it (issue #148).
+        // Dropping the stream ends the task. The turns go with the read's
+        // feed, which Zenoh drops after the last reply (or the timeout).
         let (windows, st) = (client.stored_reads.clone(), stored.clone());
         let (intake, keep) = (intake.clone(), keep.clone());
         let first: FirstRead = Box::pin(async move {
@@ -922,7 +939,11 @@ pub(crate) async fn subscribe(
                 debug!("stored value: {e}");
             }
         });
-        Some(first)
+        match tokio::runtime::Handle::try_current() {
+            Ok(rt) => (None, Some(rt.spawn(first).abort_handle())),
+            // no runtime to run a task on: the stream waits for the turn itself
+            Err(_) => (Some(first), None),
+        }
     };
     Ok(EventStream::new(
         ValReader {
@@ -931,6 +952,7 @@ pub(crate) async fn subscribe(
             _sub: Box::new(sub),
             stored: Some(stored),
             first,
+            turn,
         },
         dropped,
     ))
@@ -944,6 +966,7 @@ pub(crate) async fn subscribe_reliable(
     pattern: String,
 ) -> Result<EventStream<ValEvent>> {
     use zenoh_ext::{AdvancedSubscriberBuilderExt, HistoryConfig, RecoveryConfig};
+    crate::check_site(&pattern)?;
     let dropped = Arc::new(AtomicU64::new(0));
     let queue = Policy::Queue(VecDeque::new());
     let keep: KeyFilter = Arc::new(|_| true);
@@ -964,6 +987,7 @@ pub(crate) async fn subscribe_reliable(
             _sub: Box::new(sub),
             stored: None,
             first: None,
+            turn: None,
         },
         dropped,
     ))
@@ -988,6 +1012,7 @@ pub(crate) fn fed(keep: KeyFilter) -> (zenoh::handlers::Callback<ZSample>, Event
         _sub: Box::new(()),
         stored: None,
         first: None,
+        turn: None,
     };
     (cb, EventStream::new(reader, dropped))
 }
@@ -1019,6 +1044,7 @@ pub(crate) fn fed_stored() -> (
         _sub: Box::new(()),
         stored: None,
         first: None,
+        turn: None,
     };
     (live, stored, EventStream::new(reader, dropped))
 }
@@ -1593,6 +1619,7 @@ mod tests {
             _sub: Box::new(()),
             stored: None,
             first: None,
+            turn: None,
         };
         let mut cx = Context::from_waker(std::task::Waker::noop());
         let mut got = Vec::new();
