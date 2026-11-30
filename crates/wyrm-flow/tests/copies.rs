@@ -420,12 +420,15 @@ fn port_value<'a>(row: &'a Value, id: &str, side: &str, port: &str) -> Option<&'
     }
 }
 
-/// Fan-out isolation (issue #160): a table sent on two edges is one value in memory, and a
-/// block that changes it (`table_sort`) changes only its own copy. The sibling edge's `hub`
-/// passes on the table as it came, unsorted, whichever edge comes first; the input's slots in
-/// the probe hold the table as it came too.
+/// Fan-out (issue #160): a table sent on two edges, into `table_sort` and into a `hub`. The
+/// hub passes on the table as it came, unsorted, whichever edge comes first, and the input's
+/// slots in the probe hold it as it came too; the sort's output is sorted. A regression guard
+/// for the edges only: `table_sort` makes rows of its own and never changes its input, so no
+/// copy on write runs here, and the probe's rows are copies, which cannot show sharing. That
+/// the edges share one table and a change stays on its edge is
+/// `runtime::tests::the_edges_share_a_table_and_a_change_stays_on_its_edge`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_block_that_changes_its_input_leaves_a_sibling_edge_alone() {
+async fn a_table_on_two_edges_reaches_a_sort_and_a_hub_as_it_came() {
     let _one = ONE_AT_A_TIME.lock().await;
     let env = env().await;
     for sort_first in [true, false] {
