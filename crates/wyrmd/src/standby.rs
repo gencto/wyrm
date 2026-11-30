@@ -271,7 +271,10 @@ pub(crate) async fn ask(session: &Session, key: &str) -> Result<Value, AskError>
         .target(zenoh::query::QueryTarget::AllComplete)
         .timeout(ASK_TIMEOUT)
         .await
-        .map_err(|_| AskError::NoAnswer)?;
+        .map_err(|e| {
+            tracing::debug!(%key, "standby: ask: {e}");
+            AskError::NoAnswer
+        })?;
     let mut busy = false;
     while let Ok(reply) = replies.recv_async().await {
         if let Ok(s) = reply.result() {

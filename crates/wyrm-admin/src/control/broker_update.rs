@@ -1996,13 +1996,9 @@ async fn healthy(ctl: &Control, session: &Session, u: &UpdateFile) -> Result<(),
     Ok(())
 }
 
-/// The trial of a new version (ADR 0048 §2.5), on every router of it: at
-/// the end of the trial the version is healthy and confirmed, or it gives
-/// up and the process ends with [`release::TRIAL_EXIT`] for the guard.
-async fn trial(ctl: &Arc<Control>, session: &Session) {
-    let me = &release::identity().version;
-    // the version a rollback left current came up: the guard leaves it, and
-    // the journal writes batches again
+/// The version a rollback left current came up: the guard leaves it, and the
+/// journal writes batches again.
+async fn settle_rollback(ctl: &Arc<Control>) {
     let mut settled = false;
     if let Some((_, Err(e))) = ctl.change_update(|u| {
         settled = matches!(
@@ -2022,6 +2018,14 @@ async fn trial(ctl: &Arc<Control>, session: &Session) {
         let _ = tokio::task::spawn_blocking(move || ctl2.update_housekeeping(false)).await;
         ctl.update.notify();
     }
+}
+
+/// The trial of a new version (ADR 0048 §2.5), on every router of it: at
+/// the end of the trial the version is healthy and confirmed, or it gives
+/// up and the process ends with [`release::TRIAL_EXIT`] for the guard.
+async fn trial(ctl: &Arc<Control>, session: &Session) {
+    let me = &release::identity().version;
+    settle_rollback(ctl).await;
     let mine = |u: &UpdateFile| u.in_trial() && &u.to == me;
     let mut first = false;
     let Some((mut u, saved)) = ctl.change_update(|u| {

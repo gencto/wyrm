@@ -623,7 +623,6 @@ mod tests {
     #[test]
     fn leaves_of_the_ca_verify_through_webpki() {
         use rustls::client::danger::ServerCertVerifier;
-        use rustls::server::danger::ClientCertVerifier;
         use rustls_pki_types::pem::PemObject;
         use rustls_pki_types::{CertificateDer, ServerName, UnixTime};
         use std::sync::Arc;

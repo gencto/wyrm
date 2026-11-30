@@ -431,7 +431,7 @@ pub async fn standby_poll(
     let key = format!("{prefix}/update/{}/{state}/{to}", me.version);
     let answer = crate::standby::ask(session, &key)
         .await
-        .map_err(|_| StandbyUpdateError::NoAnswer)?;
+        .map_err(no_answer)?;
     let Some(order) = map_get(&answer, "order") else {
         return Ok(false);
     };
@@ -522,7 +522,7 @@ async fn standby_apply(
             let key = format!("{prefix}/update_part/{offset}/{ORDER_PART}");
             let part = crate::standby::ask(session, &key)
                 .await
-                .map_err(|_| StandbyUpdateError::NoAnswer)?;
+                .map_err(no_answer)?;
             let Some(Value::Bytes(data)) = map_get(&part, "data") else {
                 return Err(StandbyUpdateError::NoArchive);
             };
@@ -587,6 +587,15 @@ async fn standby_apply(
     }
     tracing::warn!(from = %u.from, to = %u.to, "broker update: the standby stops for wyrmd {}", u.to);
     Ok(())
+}
+
+/// Any reply but a value, a `busy` one too, is no answer to the update poll.
+fn no_answer(e: crate::standby::AskError) -> StandbyUpdateError {
+    match e {
+        crate::standby::AskError::NoAnswer | crate::standby::AskError::Busy => {
+            StandbyUpdateError::NoAnswer
+        }
+    }
 }
 
 /// Why a standby did not take the update the active ordered
