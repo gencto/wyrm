@@ -14,7 +14,7 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     # The debug build of every test binary filled the runner's disk (since 2026-11-29: "No space
     # left on device" while linking). Line tables keep file:line in panics and backtraces at a
     # fraction of full debug info's size.
