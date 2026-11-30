@@ -29,10 +29,7 @@ pub use blocks::SEAL_GRACE_US;
 
 use crate::block::BlockError;
 use crate::time::{day_name, parse_day, US_PER_DAY};
-use redb::{
-    Builder, Database, ReadableDatabase, ReadableTable, ReadableTableMetadata, TableDefinition,
-    TableError,
-};
+use redb::{Builder, Database, ReadableDatabase, ReadableTable, TableDefinition, TableError};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -830,11 +827,12 @@ impl Store {
     }
 
     /// Delete the rows of `series` (or of every series) in `[from, to]`:
-    /// block samples (see [`days::purge_blocks`]) and tail rows, those that
-    /// do not decode included. A day the range covers whole goes as a file
+    /// tail rows, those that do not decode included, and block samples (see
+    /// [`days::purge_day`]). A day the range covers whole goes as a file
     /// when every series is purged; a day left with no tail row and no block
     /// goes too, its journal with it (an entry whose row is gone is skipped
-    /// by [`changes`](Self::changes)). Returns the samples deleted.
+    /// by [`changes`](Self::changes)). Returns the rows deleted as reads saw
+    /// them: a tail row that replaces a block row counts once.
     pub fn purge(&self, series: Option<u32>, from: u64, to: u64) -> Result<u64> {
         if from > to {
             return Ok(0);
@@ -850,38 +848,14 @@ impl Store {
                 continue;
             };
             if series.is_none() && from <= start && to >= end {
-                total += Self::rows_in(&h)?;
+                total += days::visible_in(&h.begin_read().map_err(db)?)?;
                 drop(h);
                 self.remove_day(day)?;
                 continue;
             }
-            let mut n = 0u64;
-            let left = {
-                let txn = h.begin_write().map_err(db)?;
-                let left = {
-                    let mut t = txn.open_table(TAIL).map_err(db)?;
-                    match series {
-                        Some(s) => t
-                            .retain_in((s, from)..=(s, to), |_, _| {
-                                n += 1;
-                                false
-                            })
-                            .map_err(db)?,
-                        None => t
-                            .retain(|(_, ts), _| {
-                                let hit = ts >= from && ts <= to;
-                                n += u64::from(hit);
-                                !hit
-                            })
-                            .map_err(db)?,
-                    }
-                    t.len().map_err(db)?
-                };
-                let (deleted, blocks_left) = days::purge_blocks(&txn, series, (from, to))?;
-                n += deleted;
-                txn.commit().map_err(db)?;
-                left + blocks_left
-            };
+            let txn = h.begin_write().map_err(db)?;
+            let (n, left) = days::purge_day(&txn, series, (from, to))?;
+            txn.commit().map_err(db)?;
             total += n;
             if left == 0 {
                 drop(h);
