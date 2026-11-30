@@ -999,11 +999,14 @@ impl<C: Send + 'static> Shared<C> {
         }
         match suffix.as_str() {
             SUFFIX_META => {
+                // built and sent before the deletes of a removal that comes meanwhile
+                let answering = self.ctx.answering().await;
                 let (payload, att) = match self.meta(&q, &path) {
                     Ok(x) => x,
                     Err(e) => (Vec::new(), err_att(&e)),
                 };
                 reply_here(&q, payload, att, false).await;
+                drop(answering);
                 self.ctx.note_read(&path);
             }
             SUFFIX_VAL => {
@@ -1109,6 +1112,8 @@ impl<C: Send + 'static> Shared<C> {
             }
             hits(&k)
         };
+        // built and sent before the deletes of a removal that comes meanwhile
+        let _answering = self.ctx.answering().await;
         let mut out: Vec<(String, Vec<u8>, Option<Attachment>)> = Vec::new();
         {
             let tree = self.ctx.tree();
