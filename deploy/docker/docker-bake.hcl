@@ -37,9 +37,27 @@ variable "REVISION" {
   default = ""
 }
 
+# The GitHub Actions layer cache: a scope prefix per platform (the workflow sets it; empty = no
+# cache). Every image keeps its own final layers in its own scope (mode=min), never the toolchain
+# or the build stage: a re-run of the same sources takes every image from it without compiling,
+# and the four platforms stay well under the repository's 10 GB, which CI's own caches share.
+variable "CACHE" {
+  default = ""
+}
+
 function "image" {
   params = [name]
   result = TAG == "" ? "${NAMESPACE}/${name}" : "${NAMESPACE}/${name}:${TAG}"
+}
+
+function "cache_from" {
+  params = [name]
+  result = CACHE == "" ? [] : ["type=gha,scope=${CACHE}-${name}"]
+}
+
+function "cache_to" {
+  params = [name]
+  result = CACHE == "" ? [] : ["type=gha,scope=${CACHE}-${name},mode=min"]
 }
 
 # An empty LINKS or SIMS leaves its images out.
@@ -54,7 +72,7 @@ group "default" {
 target "_common" {
   context    = "."
   dockerfile = "deploy/docker/Dockerfile"
-  args = {
+  args       = {
     LINKS = LINKS
     SIMS  = SIMS
     JOBS  = JOBS
@@ -70,9 +88,11 @@ target "_common" {
 }
 
 target "wyrmd" {
-  inherits = ["_common"]
-  target   = "wyrmd"
-  tags     = [image("wyrmd")]
+  inherits   = ["_common"]
+  target     = "wyrmd"
+  tags       = [image("wyrmd")]
+  cache-from = cache_from("wyrmd")
+  cache-to   = cache_to("wyrmd")
   labels = {
     "org.opencontainers.image.title"       = "wyrmd"
     "org.opencontainers.image.description" = "The WYRM broker: router, admin, flow engine, gateway and built-in links"
@@ -80,12 +100,14 @@ target "wyrmd" {
 }
 
 target "link" {
-  name     = "link-${l}"
-  matrix   = { l = compact(split(" ", LINKS)) }
-  inherits = ["_common"]
-  target   = "link"
-  args     = { LINK = l }
-  tags     = [image("wyrm-link-${l}")]
+  name       = "link-${l}"
+  matrix     = { l = compact(split(" ", LINKS)) }
+  inherits   = ["_common"]
+  target     = "link"
+  args       = { LINK = l }
+  tags       = [image("wyrm-link-${l}")]
+  cache-from = cache_from("link-${l}")
+  cache-to   = cache_to("link-${l}")
   labels = {
     "org.opencontainers.image.title"       = "wyrm-link-${l}"
     "org.opencontainers.image.description" = "The WYRM ${l} link as an external link (mTLS to the broker)"
@@ -93,12 +115,14 @@ target "link" {
 }
 
 target "sim" {
-  name     = "sim-${s}"
-  matrix   = { s = compact(split(" ", SIMS)) }
-  inherits = ["_common"]
-  target   = "sim"
-  args     = { SIM = s }
-  tags     = [image("wyrm-sim-${s}")]
+  name       = "sim-${s}"
+  matrix     = { s = compact(split(" ", SIMS)) }
+  inherits   = ["_common"]
+  target     = "sim"
+  args       = { SIM = s }
+  tags       = [image("wyrm-sim-${s}")]
+  cache-from = cache_from("sim-${s}")
+  cache-to   = cache_to("sim-${s}")
   labels = {
     "org.opencontainers.image.title"       = "wyrm-sim-${s}"
     "org.opencontainers.image.description" = "A ${s} device simulator for WYRM examples"
@@ -106,9 +130,11 @@ target "sim" {
 }
 
 target "tools" {
-  inherits = ["_common"]
-  target   = "tools"
-  tags     = [image("wyrm-tools")]
+  inherits   = ["_common"]
+  target     = "tools"
+  tags       = [image("wyrm-tools")]
+  cache-from = cache_from("tools")
+  cache-to   = cache_to("tools")
   labels = {
     "org.opencontainers.image.title"       = "wyrm-tools"
     "org.opencontainers.image.description" = "wyr and wyrm-agent on Alpine, with a shell"

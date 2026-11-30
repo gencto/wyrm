@@ -138,15 +138,19 @@ jobs:
         with:
           username: ${{ env.NAMESPACE }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
-      # The layer cache (GHA, one scope per platform) keeps the toolchain layers, and the whole
-      # build when the sources are the same (a re-run, or a tag on a commit that a build-only run
-      # on main built). Cargo's own cache mounts do not survive a runner: changed sources compile
-      # from the start.
+      # The layer cache (GHA): every image keeps its final layers in a scope of its own per
+      # platform (CACHE, deploy/docker/docker-bake.hcl), mode=min. Decided (issue #230): mode=max
+      # kept the toolchain and the build stage of four platforms, several GB, beside about 9 GB
+      # of CI's own caches under the repository's 10 GB limit, so each tag run evicted the caches
+      # every pull request uses. mode=min still takes every image from the cache when the sources
+      # are the same (a re-run, or a tag on a commit that a build-only run on main built); changed
+      # sources compile from the start either way (cargo's cache mounts do not survive a runner).
       - id: bake
         uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
         env:
           TAG: ""
           JOBS: "4"
+          CACHE: docker-${{ matrix.slug }}
           VERSION: ${{ needs.plan.outputs.version }}
           REVISION: ${{ github.sha }}
           # the metadata keeps the digests only; it reaches the next step through env
@@ -159,8 +163,6 @@ jobs:
           sbom: ${{ needs.plan.outputs.push == 'true' }}
           set: |
             *.platform=${{ matrix.platform }}
-            *.cache-from=type=gha,scope=docker-${{ matrix.slug }}
-            wyrmd.cache-to=type=gha,scope=docker-${{ matrix.slug }},mode=max
             *.output=${{ needs.plan.outputs.push == 'true' && 'type=image,push-by-digest=true,name-canonical=true,push=true' || 'type=cacheonly' }}
       - if: needs.plan.outputs.push == 'true'
         env:
@@ -181,6 +183,8 @@ jobs:
           name: digests-${{ matrix.slug }}
           path: digests/${{ matrix.slug }}.json
           if-no-files-found: error
+          # "Re-run all jobs" uploads the digests of the new build under the same name
+          overwrite: true
           # kept for a week: "Re-run failed jobs" of `merge` reads them (deploy/docker/README.md)
           retention-days: 7
 

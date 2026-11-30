@@ -69,10 +69,13 @@ platforms on Arm runners) runs `docker buildx bake` once, which compiles once an
 image of that platform, and pushes each image by digest with its attestations; one job then
 puts the four digests of each image into one manifest list and tags it. The compile runs on the
 runner's own architecture in every job (cargo-zigbuild for arm/v7 and arm/v6, no emulation);
-only `apk add` of the tools image runs under QEMU. The GitHub Actions cache keeps the toolchain
-layers per platform, and the whole build of the same sources (a re-run, or a tag on a commit
-that a build-only run on `main` built); cargo's own cache mounts do not outlive a runner, so
-changed sources compile from the start.
+only `apk add` of the tools image runs under QEMU. The GitHub Actions cache keeps the final
+layers of every image, per platform and image (`mode=min`), so a run on the same sources (a
+re-run, or a tag on a commit that a build-only run on `main` built) takes every image from it
+and compiles nothing. It keeps neither the toolchain nor the build stage: those of four
+platforms (`mode=max`) were several GB, and the repository has 10 GB of Actions cache in all,
+which CI's own caches share. Cargo's own cache mounts do not outlive a runner, so changed
+sources compile from the start.
 
 The pull rate limit. Docker Hub counts every manifest GET as a pull, and a personal account
 has a limit per time window (the `ratelimit-limit` header of a registry answer; anonymous reads
@@ -94,9 +97,17 @@ The `merge` job (`deploy/docker/merge-images.sh`) therefore:
 - stops at the first image it still cannot publish, fails the run and names the images not
   reached.
 
+What still reads manifests with GET: `imagetools create` reads the manifest of each of its
+sources (one per platform digest: four per image, about 100 for a whole release), and the
+platform check of `wyrmd` reads one more. A manifest list names the media type, size and
+platform of each entry, and `imagetools create` reads them from the registry; writing the list
+by hand from the build metadata would avoid those reads, at the cost of a second manifest
+writer to keep right. They stay: the skips and the waits keep a run within the limit.
+
 So when `merge` fails on the limit, re-run it later (Actions ▸ the run ▸ Re-run failed jobs):
 it skips what is already published and goes on. The per-platform digests are kept for 7 days;
-after that, re-run all jobs (the build is then mostly from the GitHub Actions cache). A re-run
+after that, re-run all jobs (the build is then from the GitHub Actions cache, and the new
+digests replace the old ones under the same artifact names). A re-run
 runs the workflow file of the run's own commit, so a run started before this behaviour
 (`docker-v0.1.0`, run 46093973426) re-runs the old `merge`.
 
