@@ -61,6 +61,12 @@ static A: wyrm_bench::Counting = wyrm_bench::Counting;
 const ROUNDS: usize = 7;
 /// Rows of the test table: the most a table may have.
 const ROWS: u64 = 10_000;
+/// Rows of the table in `a_script_call_allocates_nothing`. The per-row scripts of one table
+/// share 100 ms of the thread's CPU time (`SCRIPT_BUDGET`, spec 06); a debug build with the
+/// counting allocator takes about 5 µs a row on a fast host and more on a CI runner, so a
+/// table of [`ROWS`] rows could run out of it (issue #225: `out` was `null`, `error` the
+/// budget's text). The allocations per row do not depend on the number of rows.
+const CHECK_ROWS: u64 = 1_000;
 
 /// The counters are the whole process's: one measurement at a time.
 static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -167,14 +173,19 @@ fn node(ty: &str, cfg: &[(&str, Value)]) -> Box<dyn Node> {
 /// A table of [`ROWS`] rows `{n, v, s}`; `shift` makes each table differ in its third cell
 /// alone (a text with `text`, else a number), so a script over `v` keeps the same rows.
 fn table(shift: u64, text: bool) -> Value {
+    table_of(ROWS, shift, text)
+}
+
+/// [`table`] with `rows` rows.
+fn table_of(rows: u64, shift: u64, text: bool) -> Value {
     Value::Map(map(&[
         ("columns", Value::Array(vec![s("n"), s("v"), s("s")])),
         (
             "rows",
             Value::Array(
-                (0..ROWS)
+                (0..rows)
                     .map(|i| {
-                        let n = (i * 7919) % ROWS;
+                        let n = (i * 7919) % rows;
                         Value::Map(map(&[
                             ("n", Value::UInt(n)),
                             ("v", Value::Float(n as f64 / 8.0)),
@@ -526,7 +537,7 @@ async fn a_script_call_allocates_nothing() {
     // the table: what `table_sort` (no script) allocates for it is the block's own
     let tables = 4u64;
     let mut made: Vec<Value> = (0..2 * (16 + tables))
-        .map(|i| table(i % 8, false))
+        .map(|i| table_of(CHECK_ROWS, i % 8, false))
         .collect();
     let mut sort = node("table_sort", &[("column", s("n"))]);
     let rs = measure(1, tables, |i| {
@@ -550,11 +561,11 @@ async fn a_script_call_allocates_nothing() {
         );
         assert!(
             matches!(sent(&out, "out"), Some(Value::Map(_))),
-            "{out:?}",
-            out = out.0.len()
+            "no table on out; error: {:?}",
+            sent(&out, "error")
         );
     });
-    let per_row = (rt[0].allocs - rs[0].allocs) / ROWS as f64;
+    let per_row = (rt[0].allocs - rs[0].allocs) / CHECK_ROWS as f64;
     let mut err = std::io::stderr().lock();
     for (name, r, note) in [
         (
@@ -566,7 +577,7 @@ async fn a_script_call_allocates_nothing() {
         (
             "flow/script/check_table",
             &rt,
-            "the check: a 10000-row table of numbers through table_filter",
+            "the check: a 1000-row table of numbers through table_filter",
         ),
     ] {
         let mut l = line(
