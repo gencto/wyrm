@@ -8,7 +8,7 @@
 //! moves forward; a repeated one takes the earlier instant. The clock is read once per
 //! calculation by the caller and given as `now`.
 
-use super::{num, param, Outs, Shape, View, N};
+use super::{num, param, s, Outs, Shape, View, N};
 use crate::nodes::PortType::{self, *};
 use jiff::civil::{Date, DateTime};
 use jiff::tz::{Offset, TimeZone};
@@ -50,10 +50,6 @@ pub const WEEK_STARTS: &[&str] = &[
     "saturday",
     "sunday",
 ];
-
-fn s(v: &str) -> Value {
-    Value::Str(v.to_owned())
-}
 
 pub(super) fn shape(op: Op) -> Shape {
     let tz = || param("time_zone", s("UTC"), true);

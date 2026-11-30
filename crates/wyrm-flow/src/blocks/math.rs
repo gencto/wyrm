@@ -6,7 +6,7 @@
 //! number to the last digit on every target the broker ships for. `+ − × ÷` and `sqrt` are
 //! exact by IEEE 754 and stay as they are.
 
-use super::{fixed, num, param, Outs, Param, Shape, View, MAX_LIST, N};
+use super::{fixed, num, param, s, Outs, Param, Shape, View, MAX_LIST, N};
 use crate::nodes::PortType::{self, *};
 use std::borrow::Borrow;
 use std::collections::BTreeMap;
@@ -105,7 +105,6 @@ fn one_in(params: Vec<Param>, outputs: &'static [(&'static str, PortType)]) -> S
 }
 
 pub(super) fn shape(op: Op) -> Shape {
-    let s = |v: &str| Value::Str(v.to_owned());
     match op {
         Op::Log => one_in(
             vec![param("base", Value::Int(10), true)],
