@@ -316,9 +316,10 @@ fn component_handles_are_bounded() {
 
 /// Hostcall fuel counts what the host allocates, not what the guest holds (ADR 0010, note
 /// of 2026-12-01): a `list<string>` argument costs `size_of::<String>()` per element on the
-/// host (24 bytes on a 64-bit host) where the guest holds 8 (pointer and length). With the
-/// fuel at the default memory limit, a list of empty strings is refused from
-/// `memory / 24 + 1` elements, a third of the guest bytes the limit allows. The worlds of
+/// host (24 bytes on a 64-bit host, 12 on a 32-bit one) where the guest holds 8 (pointer and
+/// length). With the fuel at the default memory limit, a list of empty strings is refused
+/// from `memory / 24 + 1` elements on a 64-bit host, a third of the guest bytes the limit
+/// allows. The worlds of
 /// this host pass only `string` and `list<u8>` (one unit per byte), so this does not reach
 /// them; it measures the bound for a world with a list of small values.
 #[test]
@@ -329,17 +330,22 @@ fn hostcall_fuel_counts_host_side_sizes() {
     let mut cfg = Config::new();
     cfg.wasm_component_model(true);
     let engine = Engine::new(&cfg).unwrap();
-    let text = r#"(component
+    // room for the list at any host width: 8 guest bytes per element, at most fuel / 12
+    // elements (a 32-bit host)
+    let pages = fuel / 65536 + 1;
+    let text = format!(
+        r#"(component
       (import "f" (func $f (param "xs" (list string))))
-      (core module $libc (memory (export "memory") 100))
+      (core module $libc (memory (export "memory") {pages}))
       (core instance $libc (instantiate $libc))
       (core func $f (canon lower (func $f) (memory (core memory $libc "memory"))))
       (core module $m
         (import "host" "f" (func $f (param i32 i32)))
         (func (export "run") (param $n i32) (call $f (i32.const 0) (local.get $n))))
       (core instance $i (instantiate $m (with "host" (instance (export "f" (func $f))))))
-      (func (export "run") (param "n" u32) (canon lift (core func $i "run"))))"#;
-    let component = Component::new(&engine, wat::parse_str(text).unwrap()).unwrap();
+      (func (export "run") (param "n" u32) (canon lift (core func $i "run"))))"#
+    );
+    let component = Component::new(&engine, wat::parse_str(&text).unwrap()).unwrap();
     let mut linker = Linker::<usize>::new(&engine);
     linker
         .root()
