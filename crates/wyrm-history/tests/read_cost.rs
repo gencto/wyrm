@@ -499,3 +499,83 @@ fn perf_history_read() {
         MAX_SCAN as f64 / 86_400.0
     );
 }
+
+/// Series of [`perf_changes_many_series`].
+const MANY: u32 = 1_000;
+/// Hours of it, at 1 Hz.
+const MANY_HOURS: u64 = 2;
+/// Seconds of every series per write: rows go in time order, every
+/// series of a second before the next second, as the engine's flushes
+/// write them.
+const MANY_FLUSH_S: u64 = 60;
+
+/// A sink far behind over many series (final review I2): `MANY` series
+/// at 1 Hz, written time-major, sealed and packed whole, read from 0 in
+/// 5 000-row batches. Ingest of these series is `MANY` rows/s.
+#[test]
+#[ignore = "measurement, run by hand"]
+fn perf_changes_many_series() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("hist-many");
+    let store = if reuse() {
+        Store::open(&dir).unwrap()
+    } else {
+        let dir = fresh_dir("hist-many");
+        let st = Store::open(&dir).unwrap();
+        let ids: Vec<u32> = (0..MANY)
+            .map(|s| {
+                st.series_id(&format!("wy/perf/downstream/mock/p{s}/~val"), true)
+                    .unwrap()
+                    .unwrap()
+            })
+            .collect();
+        let mut rngs: Vec<Rng> = (0..MANY).map(|s| Rng(11 + u64::from(s))).collect();
+        let secs = MANY_HOURS * 3_600;
+        let mut batch: Vec<NewRow> = Vec::new();
+        for i0 in (0..secs).step_by(MANY_FLUSH_S as usize) {
+            batch.clear();
+            for i in i0..i0 + MANY_FLUSH_S {
+                for (s, rng) in rngs.iter_mut().enumerate() {
+                    let (t, v, q) = sample(rng, s as u32, i);
+                    batch.push((ids[s], t, encode_row(&Value::Float(v), q)));
+                }
+            }
+            st.write(&batch).unwrap();
+        }
+        // sealed and packed whole: the day has ended
+        while st.seal(T0 + 2 * US_PER_DAY, usize::MAX).unwrap().more {}
+        st
+    };
+    println!(
+        "data: {MANY} series × {MANY_HOURS} h at 1 Hz, last seq {}; size_of::<Row>() = {} B",
+        store.last_seq(),
+        std::mem::size_of::<wyrm_history::store::Row>()
+    );
+    let limit = ChangeLimit {
+        rows: 5_000,
+        bytes: 16 << 20,
+    };
+    let (mut after, mut got, mut calls) = (0u64, 0u64, 0u64);
+    let a0 = Allocs::read();
+    let t = Instant::now();
+    loop {
+        let c = store.changes(after, limit, |_| true).unwrap();
+        got += c.rows.len() as u64;
+        calls += 1;
+        if c.next == after {
+            break;
+        }
+        after = c.next;
+    }
+    let el = t.elapsed().as_secs_f64();
+    let a = Allocs::read().since(a0);
+    println!(
+        "{}",
+        Perf::new("history/changes_many_series")
+            .n(got)
+            .per_s(got as f64 / el)
+            .allocs_op(a.calls_per(calls), a.bytes_per(calls))
+            .field("calls", calls)
+            .field("ingest_rows_per_s", MANY)
+            .note("a sink from 0, 5 000-row batches, time-major journal over sealed blocks")
+    );
+}
