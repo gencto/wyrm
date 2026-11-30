@@ -24,7 +24,7 @@ Principle 2 forbids dynamic Zenoh plugins; extensions come as data and processes
 - **Core modules with a hand-made ABI:** rejected; WIT gives typed, versioned interfaces.
 
 ## Note of 2026-11-20: wasmtime 36.0.20 → 50.0.3
-Three advisories of 2026-11-16 made `cargo audit` fail on 36.0.20 (RUSTSEC-2026-0566, -0569, -0571; fixed in 36.0.21). The owner's rule is the newest version of a dependency, not the oldest one that passes, so the host moved to the newest release line and not to 36.0.21. Two more advisories of that day exist only on the newer lines (RUSTSEC-2026-0567 from 39, -0573 from 47); 50.0.2 fixed all five.
+Three advisories of 2026-11-16 made `cargo audit` fail on 36.0.20 (RUSTSEC-2026-0566, -0569, -0571; fixed in 36.0.21). The owner's rule is the newest version of a dependency, not the oldest one that passes (one exception, 2026-12-01: a version that breaks the way back of data on disk waits for a one-way step, as redb in ADR 0014), so the host moved to the newest release line and not to 36.0.21. Two more advisories of that day exist only on the newer lines (RUSTSEC-2026-0567 from 39, -0573 from 47); 50.0.2 fixed all five.
 
 - **Pin.** `=50.0.3`, features `runtime`, `cranelift`, `component-model`, `std` as before: no WASI, async, cache, GC, threads or profiling. The `wasm-tools` crates (`wasmparser`, `wit-component`, `wit-parser`) follow it to 0.261, the version wasmtime 50 is built on.
 - **Rust.** wasmtime 50 needs Rust 1.97, so the workspace `rust-version` went from 1.89 to 1.97. CI and the container images build with stable (1.99 and later).
