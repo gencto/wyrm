@@ -258,7 +258,7 @@ async fn refresh_sink(ctx: &LinkCtx, ctl: &Control, name: &str, def: &SinkDef) {
     let last = ctl.history.store().last_seq();
     let s = ctl.history.sink_stats(name, |s| s.clone());
     let p = format!("{ROOT}/{SINKS}/{name}");
-    let t = now_us();
+    let t = ctl.history.now_us();
     let last_request = if s.last_request_us == 0 {
         Value::Null
     } else {
@@ -492,10 +492,10 @@ async fn next(ctl: &Control, ctx: &LinkCtx, name: &str, def: &SinkDef, a: Next) 
             ])))
         })
         .collect();
-    let sent = rows.len() as u64;
+    let (sent, now) = (rows.len() as u64, ctl.history.now_us());
     ctl.history.sink_stats(name, |s| {
         s.rows_sent += sent;
-        s.last_request_us = now_us();
+        s.last_request_us = now;
     });
     refresh_sink(ctx, ctl, name, def).await;
     Ok(Value::Map(BTreeMap::from([

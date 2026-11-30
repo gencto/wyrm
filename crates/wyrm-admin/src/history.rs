@@ -17,7 +17,7 @@ use wyrm_core::meta::{ActionResult, Writable, GROUP_EDIT, GROUP_NEW};
 use wyrm_core::{ActionMeta, NodeMeta, Perm, Quality, Status, TypeCode, Value};
 use wyrm_history::time::{iso_us, parse_interval, parse_range, US_PER_DAY};
 use wyrm_history::{GroupCfg, HistoryRead, Logging, Rollup, WatchCfg};
-use wyrm_link_sdk::{now_us, Args, LinkCtx, LinkError};
+use wyrm_link_sdk::{Args, LinkCtx, LinkError};
 
 mod sinks;
 pub use sinks::sink_key;
@@ -182,10 +182,10 @@ struct TimeRange {
 }
 
 impl TimeRange {
-    /// `(from, to)` in µs.
-    fn us(&self) -> Result<(u64, u64)> {
+    /// `(from, to)` in µs; an open end is `now` (the historian's clock).
+    fn us(&self, now: u64) -> Result<(u64, u64)> {
         let r = self.timerange.as_str();
-        parse_range(r, now_us()).ok_or_else(|| {
+        parse_range(r, now).ok_or_else(|| {
             LinkError::invalid_parameter(format!(
                 "timerange {:?}: <from>/<to> in RFC 3339, from before to",
                 wyrm_core::named::shown(r)
@@ -322,7 +322,8 @@ pub(crate) async fn declare(ctx: &LinkCtx, ctl: &Control) -> Result<()> {
         }
         let path = format!("{ROOT}/{key}");
         ctx.declare_node(&path, m).await?;
-        ctx.update(&path, v, Quality::Good, now_us()).await?;
+        ctx.update(&path, v, Quality::Good, ctl.history.now_us())
+            .await?;
     }
     let path = format!("{ROOT}/{KEEP_AFTER_SYNC}");
     ctx.declare_node(
@@ -341,7 +342,7 @@ pub(crate) async fn declare(ctx: &LinkCtx, ctl: &Control) -> Result<()> {
         &path,
         keep_after_sync_value(h.keep_after_sync_days),
         Quality::Good,
-        now_us(),
+        ctl.history.now_us(),
     )
     .await?;
     ctx.declare_action(
@@ -364,15 +365,16 @@ pub(crate) async fn declare(ctx: &LinkCtx, ctl: &Control) -> Result<()> {
     )
     .await?;
     for (name, g) in &h.groups {
-        declare_group(ctx, name, g).await?;
+        declare_group(ctx, name, g, ctl.history.now_us()).await?;
     }
     sinks::declare(ctx, ctl).await
 }
 
-async fn declare_group(ctx: &LinkCtx, name: &str, g: &WatchGroupDef) -> Result<()> {
+/// A watch group's nodes; `t` is the time of its values.
+async fn declare_group(ctx: &LinkCtx, name: &str, g: &WatchGroupDef, t: u64) -> Result<()> {
     let p = format!("{ROOT}/{name}");
     ctx.declare_node(&p, NodeMeta::folder()).await?;
-    group_values(ctx, name, g).await?;
+    group_values(ctx, name, g, t).await?;
     ctx.declare_action(
         &p,
         "add_watch_path",
@@ -392,16 +394,15 @@ async fn declare_group(ctx: &LinkCtx, name: &str, g: &WatchGroupDef) -> Result<(
     )
     .await?;
     for (id, w) in &g.watches {
-        declare_watch(ctx, name, id, w).await?;
+        declare_watch(ctx, name, id, w, t).await?;
     }
     Ok(())
 }
 
-/// A group's setting values, and its Edit action showing them.
-async fn group_values(ctx: &LinkCtx, name: &str, g: &WatchGroupDef) -> Result<()> {
+/// A group's setting values at `t`, and its Edit action showing them.
+async fn group_values(ctx: &LinkCtx, name: &str, g: &WatchGroupDef, t: u64) -> Result<()> {
     let p = format!("{ROOT}/{name}");
     let logging = Logging::try_from(g.logging).ok().unwrap_or(Logging::None);
-    let t = now_us();
     ctx.declare_node(
         &format!("{p}/logging_type"),
         NodeMeta::leaf(TypeCode::String),
@@ -437,7 +438,8 @@ async fn group_values(ctx: &LinkCtx, name: &str, g: &WatchGroupDef) -> Result<()
     .await
 }
 
-async fn declare_watch(ctx: &LinkCtx, group: &str, id: &str, w: &WatchDef) -> Result<()> {
+/// A watch's nodes; `t` is the time of its values.
+async fn declare_watch(ctx: &LinkCtx, group: &str, id: &str, w: &WatchDef, t: u64) -> Result<()> {
     let p = format!("{ROOT}/{group}/{id}");
     ctx.declare_node(
         &p,
@@ -455,7 +457,7 @@ async fn declare_watch(ctx: &LinkCtx, group: &str, id: &str, w: &WatchDef) -> Re
         &format!("{p}/enabled"),
         Value::Bool(w.enabled),
         Quality::Good,
-        now_us(),
+        t,
     )
     .await?;
     for key in ["start_date", "end_date"] {
@@ -527,7 +529,7 @@ async fn refresh_dates(ctl: &Control, ctx: &LinkCtx, group: &str, id: &str, key:
         Err(_) => return false,
     };
     let p = format!("{ROOT}/{group}/{id}");
-    let t = now_us();
+    let t = ctl.history.now_us();
     let date = |r: &Option<wyrm_history::Row>| match r {
         Some(r) => Value::Str(iso_us(r.t)),
         None => Value::Null,
@@ -680,7 +682,7 @@ pub(crate) async fn set(
                     &format!("{ROOT}/{KEEP_AFTER_SYNC}"),
                     keep_after_sync_value(days),
                     Quality::Good,
-                    now_us(),
+                    ctl.history.now_us(),
                 )
                 .await;
         }
@@ -704,7 +706,7 @@ pub(crate) async fn set(
             apply_groups(ctl);
             let path = format!("{ROOT}/{group}/{id}/enabled");
             return ctx
-                .update(&path, Value::Bool(on), Quality::Good, now_us())
+                .update(&path, Value::Bool(on), Quality::Good, ctl.history.now_us())
                 .await;
         }
         _ => {
@@ -727,7 +729,7 @@ pub(crate) async fn set(
         Status::Ok,
         &format!("auto_purge {auto}, disk_space_remaining {keep} MiB, retention_days {days}"),
     );
-    let t = now_us();
+    let t = ctl.history.now_us();
     for (key, v) in [
         ("auto_purge", Value::Bool(auto)),
         ("disk_space_remaining", Value::UInt(keep)),
@@ -754,7 +756,7 @@ pub(crate) async fn invoke(
             add_watch_group(ctl, ctx, AddWatchGroup::decode(args)?, sub).await
         }
         ([], "purge") => {
-            let (from, to) = TimeRange::decode(args)?.us()?;
+            let (from, to) = TimeRange::decode(args)?.us(ctl.history.now_us())?;
             let n = purge(ctl, None, from, to).await?;
             ctl.record(
                 sub,
@@ -786,7 +788,7 @@ pub(crate) async fn invoke(
             // the watch must exist before its arguments are read
             let w = watch_def(ctl, group, id)?;
             let a = GetHistory::decode(args)?;
-            let (from, to) = a.range.us()?;
+            let (from, to) = a.range.us(ctl.history.now_us())?;
             let interval = parse_interval(a.interval.as_deref().unwrap_or("none"))
                 .map_err(LinkError::invalid_parameter)?;
             let rollup = a.rollup.unwrap_or(Rollup::None);
@@ -797,7 +799,7 @@ pub(crate) async fn invoke(
         ([group, id], "purge") => {
             let w = watch_def(ctl, group, id)?;
             let range = TimeRange::decode(args)?;
-            let (from, to) = range.us()?;
+            let (from, to) = range.us(ctl.history.now_us())?;
             let n = purge(ctl, Some(&w.key), from, to).await?;
             ctl.record(
                 sub,
@@ -851,7 +853,7 @@ async fn add_watch_group(
     .map_err(rejected)?;
     ctl.record(sub, AuditOp::HistoryGroup, name, Status::Ok, logging.name());
     let g = ctl.registry().historian.groups[name].clone();
-    declare_group(ctx, name, &g).await?;
+    declare_group(ctx, name, &g, ctl.history.now_us()).await?;
     apply_groups(ctl);
     Ok(None)
 }
@@ -886,7 +888,7 @@ async fn edit_group(
         logging.name(),
     );
     let g = ctl.registry().historian.groups[group].clone();
-    group_values(ctx, group, &g).await?;
+    group_values(ctx, group, &g, ctl.history.now_us()).await?;
     apply_groups(ctl);
     Ok(None)
 }
@@ -926,7 +928,7 @@ async fn add_watch_path(
         .iter()
         .find(|(id, _)| !before.contains(id))
     {
-        declare_watch(ctx, group, id, w).await?;
+        declare_watch(ctx, group, id, w, ctl.history.now_us()).await?;
         refresh_dates(ctl, ctx, group, id, &w.key).await;
     }
     apply_groups(ctl);
@@ -1088,7 +1090,7 @@ pub(crate) async fn watch(ctl: Arc<Control>, ctx: LinkCtx) {
             ("series", ctl.history.store().series_count() as f64),
             ("day_files", days.len() as f64),
         ];
-        let t = now_us();
+        let t = ctl.history.now_us();
         for (key, v) in values {
             let _ = ctx
                 .update(&format!("{ROOT}/{key}"), Value::Float(v), Quality::Good, t)
@@ -1191,7 +1193,7 @@ fn purge_reason(
 async fn auto_purge(ctl: &Control) -> bool {
     let h = ctl.registry().historian;
     let st = ctl.history.store().clone();
-    let today = (now_us() / US_PER_DAY) as i64;
+    let today = (ctl.history.now_us() / US_PER_DAY) as i64;
     let keep_free = h.keep_free_mib as f64;
     let (auto, retention) = (h.auto_purge, i64::from(h.retention_days));
     let cursors = sinks::cursors(ctl);
@@ -1360,7 +1362,7 @@ mod tests {
         };
         let a = get(&[]).unwrap();
         assert_eq!((a.rollup, a.rows()), (None, DEFAULT_ROWS));
-        assert!(a.range.us().is_ok());
+        assert!(a.range.us(wyrm_core::clock::now_us()).is_ok());
         let a = get(&[
             ("rollup", Value::from("avg")),
             ("interval", Value::from(" 7m ")),
