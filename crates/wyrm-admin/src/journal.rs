@@ -880,6 +880,19 @@ mod tests {
         // a batch of two: announced, written, and its plain anchor fails
         fail.store(true, Ordering::SeqCst);
         j.hold(true);
+        // The writer takes what is queued when it wakes and then waits at the
+        // gate: an idle one took the first record alone (a batch of one, no
+        // announcement). An empty item goes first, and the two records queue
+        // behind it once the writer holds it.
+        j.enqueue(Item {
+            rec: None,
+            ack: Ack::Log,
+        })
+        .await
+        .unwrap();
+        while !lock(&j.shared.queue).items.is_empty() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
         for n in 0..2 {
             j.push_record(rec("user:a", n)).await.unwrap();
         }
