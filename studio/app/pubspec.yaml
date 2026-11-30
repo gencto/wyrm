@@ -19,7 +19,7 @@ dependencies:
     path: ../device_key
   equatable: ^3.0.0
   fast_immutable_collections: ^12.0.1
-  file_picker: ^13.3.3
+  file_picker: ^13.4.1
   flutter:
     sdk: flutter
   flutter_localizations:
@@ -31,11 +31,11 @@ dependencies:
     path: ../models
   pro_pretty_logging: ^2.0.0
   pro_validator: ^3.0.0
-  screen_retriever: ^0.4.0
+  screen_retriever: ^0.4.1
   ui:
     path: ../ui
   url_launcher: ^6.3.3
-  window_manager: ^0.7.0
+  window_manager: ^0.7.1
   # The gateway's typed records and closed sets (GatewayDevice,
   # DevicePlatform, …): the domain the mappers in lib/mappers/ map from,
   # and the client's own refusals in the error tests.
