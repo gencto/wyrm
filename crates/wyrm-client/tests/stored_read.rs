@@ -278,4 +278,44 @@ fn perf_stored_read() {
             )
             .note("300 stored reads of 1000 replies, one after another: first reply to the last event read by a tokio task; CPU of the process (feeder + reader)")
     );
+
+    // (4) how long one chunk holds the stream's lock (issue #157): the call of the
+    // handler that fills a chunk of 1024 replies pushes all of them under one lock, and
+    // a live handler (in `wyrmd`, on the publisher's thread) waits for it. Lossless: the
+    // queue has room. Overflow: the queue is full (4096 live samples nobody read), so
+    // every reply of the chunk is a new pending key (two copies of its key and the
+    // growth of the pending map, all under the lock): the longest hold.
+    const CHUNK: usize = 1024;
+    let chunk_keys: Vec<String> = (0..CHUNK).map(key).collect();
+    let fill: Vec<String> = (0..4096).map(|i| key(100_000 + i)).collect();
+    for overflow in [false, true] {
+        let mut hold = Lat::with_capacity(ROUNDS);
+        for _ in 0..ROUNDS {
+            let (live, stored, st) = wyrm_client::testkit::value_stream_stored();
+            if overflow {
+                for s in round(&fill, 7) {
+                    live.call(s);
+                }
+            }
+            let mut replies = round(&chunk_keys, 7);
+            let last = replies.pop().unwrap();
+            for s in replies {
+                stored.call(s);
+            }
+            let t0 = Instant::now();
+            stored.call(last);
+            hold.push(t0.elapsed());
+            drop((stored, live, st));
+        }
+        println!(
+            "{}",
+            Perf::new(if overflow {
+                "client/stored_read/chunk_lock_overflow"
+            } else {
+                "client/stored_read/chunk_lock"
+            })
+            .lat(&mut hold)
+            .note("the handler call that pushes a chunk of 1024 new keys under the stream's lock (300 reads)")
+        );
+    }
 }

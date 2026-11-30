@@ -25,7 +25,7 @@ use crate::intake::Intake;
 use crate::{
     decode, is_links_root, owner_key, Child, ClientError, LinkMeta, ReadLink, Result, WyrmClient,
 };
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -559,6 +559,12 @@ struct Vals {
     last_t: HashMap<String, u64>,
     /// Stored-value `get`s in flight (the first one and the reads again).
     gets: usize,
+    /// Keys whose live removal came while a stored read was in flight: a stored
+    /// value of such a key is older than the removal (a removal has no `t`, so
+    /// the time order cannot tell) and is not handed out. A live sample of the
+    /// key takes it out again; all go when no stored read is in flight. At most
+    /// [`MAX_PENDING_KEYS`]; a removal beyond that is not remembered.
+    gone: HashSet<String>,
     /// A key did not fit into the pending values: read the stored values
     /// again once the consumer has taken what is pending.
     overflowed: bool,
@@ -585,6 +591,7 @@ impl Vals {
             policy,
             last_t: HashMap::new(),
             gets,
+            gone: HashSet::new(),
             overflowed: false,
             live_closed: false,
             resyncs: 0,
@@ -614,9 +621,48 @@ impl Vals {
         ));
     }
 
-    /// One more event of a key the stream's filter accepted (the feed asks
-    /// it before the lock, [`to_val`]).
+    /// A stored read ended (its last reply is pushed, or it was never sent).
+    fn read_ended(&mut self) {
+        self.gets = self.gets.saturating_sub(1);
+        if self.gets == 0 && !self.gone.is_empty() {
+            self.gone = HashSet::new();
+        }
+    }
+
+    /// One more event of a stored read: as [`push`](Self::push), but a value of
+    /// a key whose live removal came during the read is older than that removal
+    /// and is left out (the key stays removed). Not counted as lost: it is not
+    /// the key's latest state.
+    fn push_stored(&mut self, ev: ValEvent) {
+        if let ValEvent::Sample { key, .. } = &ev {
+            if self.gone.contains(key) {
+                return;
+            }
+        }
+        self.add(ev);
+    }
+
+    /// One more live event of a key the stream's filter accepted (the feed
+    /// asks it before the lock, [`to_val`]); stored values come through
+    /// [`push_stored`](Self::push_stored).
     fn push(&mut self, ev: ValEvent) {
+        if self.failed.is_some() {
+            return;
+        }
+        match &ev {
+            ValEvent::Removed(key) if self.gets > 0 && self.gone.len() < MAX_PENDING_KEYS => {
+                self.gone.insert(key.clone());
+            }
+            ValEvent::Sample { key, .. } if !self.gone.is_empty() => {
+                self.gone.remove(key);
+            }
+            _ => {}
+        }
+        self.add(ev);
+    }
+
+    /// One more event, live or stored, into the buffer's policy.
+    fn add(&mut self, ev: ValEvent) {
         if self.failed.is_some() {
             return;
         }
@@ -761,6 +807,28 @@ impl Stored {
     /// time range): one reply per key, the latest, and all of them handed to
     /// the feed in one run when the read is final or timed out. The feed
     /// counts on that run ([`stored_feed_of`]).
+    ///
+    /// Where Zenoh does it (`zenoh-1.10.1/src/api/session.rs`, the pinned
+    /// version):
+    ///
+    /// * `Session::query`, lines 2715–2719: `Auto` becomes `Latest` without a
+    ///   time range, so the default is this one;
+    /// * `Primitives::send_response` of `WeakSession`, lines 3540–3571: a
+    ///   reply of a `Latest` query is kept in `query.replies`, one per key
+    ///   (the newer timestamp wins), and the callback is not called;
+    /// * `Primitives::send_response_final`, lines 3589–3610 (the
+    ///   `EPrimitives` one at 3656 calls it): when the last final comes, the
+    ///   query is removed and every kept reply goes to the callback in one
+    ///   loop on that thread; then the query, and with it the callback, is
+    ///   dropped;
+    /// * the timeout task of `Session::query`, lines 2747–2765: the same loop
+    ///   over the kept replies, then one `Timeout` error reply (no sample, so
+    ///   the feed leaves it out), then the drop.
+    ///
+    /// (`cancel_query`, 2872, drops the kept replies with no call; a stored
+    /// read sets no cancellation token.) Read these lines again at every Zenoh
+    /// upgrade: a reply handed out on arrival would wait in the feed until its
+    /// chunk is full or the read ends.
     async fn read(&self, feed: crate::intake::Feed<Vals, Reply>) -> zenoh::Result<()> {
         self.session
             .get(&self.ke)
@@ -801,7 +869,7 @@ impl ValReader {
     fn resync(&self) {
         let rt = tokio::runtime::Handle::try_current();
         let (Some(st), Ok(rt)) = (self.stored.clone(), rt) else {
-            self.intake.update(|v| v.gets = v.gets.saturating_sub(1));
+            self.intake.update(Vals::read_ended);
             return;
         };
         let feed = stored_feed(&self.intake, &self.keep, Vec::new());
@@ -873,10 +941,10 @@ fn stored_feed_of<T: 'static>(
     intake.feed_chunks(
         STORED_CHUNK,
         move |item: T| to_val(sample(&item)?, &keep),
-        Vals::push,
+        Vals::push_stored,
         move |st| {
             drop(turns);
-            st.gets = st.gets.saturating_sub(1);
+            st.read_ended();
         },
     )
 }
@@ -928,7 +996,7 @@ pub(crate) async fn subscribe(
                     Ok(t) => turns.push(t),
                     Err(e) => {
                         debug!("stored reads: {e}");
-                        intake.update(|v| v.gets = v.gets.saturating_sub(1));
+                        intake.update(Vals::read_ended);
                         return;
                     }
                 }
@@ -1157,6 +1225,31 @@ mod tests {
         assert!(matches!(v.pop(), Some(Pop::End)));
     }
 
+    /// A stored value that comes after the live removal of its key, while the read is in
+    /// flight, is older than the removal: the key stays removed (issue #157; before, it came
+    /// back). A live value after the removal brings the key back, and a stored one after
+    /// that is older than it. With no read in flight nothing is remembered.
+    #[test]
+    fn a_stored_value_after_a_live_removal_does_not_bring_the_key_back() {
+        let removed = |k: &str| ValEvent::Removed(k.into());
+        let mut v = latest(); // the first stored read is in flight
+        v.push(smp("a", 5));
+        v.push(removed("a"));
+        v.push_stored(smp("a", 3)); // its reply, from before the removal
+        v.push_stored(smp("b", 3));
+        assert_eq!(drain(&mut v), [smp("a", 5), removed("a"), smp("b", 3)]);
+        v.push(removed("c"));
+        v.push(smp("c", 9));
+        v.push_stored(smp("c", 4));
+        assert_eq!(drain(&mut v), [removed("c"), smp("c", 9)]);
+        assert_eq!(v.dropped.load(Ordering::Relaxed), 0);
+        v.push(removed("d"));
+        v.read_ended();
+        assert!(v.gone.is_empty(), "forgotten with the read");
+        v.push(removed("e"));
+        assert!(v.gone.is_empty(), "no read in flight: nothing to remember");
+    }
+
     /// The historian's case: quick samples of one key, fewer than the
     /// queue holds, all arrive in order (All Data, Point Change).
     #[test]
@@ -1307,6 +1400,66 @@ mod tests {
         assert_eq!(intake.with(|v| v.dropped.load(Ordering::Relaxed)), 0);
     }
 
+    /// Two Zenoh threads call the live subscriber's handler at once, each with keys of its
+    /// own, while a reader takes what is there (issue #157). Per key the times only go up,
+    /// every key ends with its last value, and what the reader did not get is counted:
+    /// nothing is lost while the reader keeps up, and only replaced values when it does not.
+    #[test]
+    fn a_live_feed_of_two_threads_keeps_the_order_per_key() {
+        use zenoh::handlers::IntoHandler;
+        const N: u64 = 20_000;
+        const KEYS: u64 = 8;
+        let keep: KeyFilter = Arc::new(|_| true);
+        let mut start = latest();
+        start.gets = 0; // no stored read
+        let intake = Intake::new(start);
+        let (cb, ()) = live_feed(&intake, &keep).into_handler();
+        let cb = Arc::new(cb);
+        // the samples are made before the threads start: they time the handler alone
+        let threads: Vec<_> = (0..2u8)
+            .map(|who| {
+                let samples: Vec<ZSample> = (1..=N)
+                    .flat_map(|t| (0..KEYS).map(move |k| zsmp(&format!("t{who}/k{k}"), t)))
+                    .collect();
+                let cb = cb.clone();
+                std::thread::spawn(move || samples.into_iter().for_each(|s| cb.call(s)))
+            })
+            .collect();
+        let mut got: Vec<ValEvent> = Vec::new();
+        while threads.iter().any(|t| !t.is_finished()) {
+            intake.update(|v| got.append(&mut drain(v)));
+            std::hint::spin_loop();
+        }
+        for t in threads {
+            t.join().unwrap();
+        }
+        intake.update(|v| got.append(&mut drain(v)));
+        let mut last: HashMap<String, u64> = HashMap::new();
+        for ev in &got {
+            let ValEvent::Sample { key, sample, .. } = ev else {
+                panic!("only samples were sent")
+            };
+            let before = last.insert(key.clone(), sample.t);
+            assert!(
+                before.is_none_or(|b| b < sample.t),
+                "{key}: {} after {before:?}",
+                sample.t
+            );
+        }
+        assert_eq!(last.len(), 2 * KEYS as usize);
+        assert!(
+            last.values().all(|t| *t == N),
+            "every key ends with its last value"
+        );
+        let dropped = intake.with(|v| v.dropped.load(Ordering::Relaxed));
+        assert_eq!(
+            got.len() as u64 + dropped,
+            2 * KEYS * N,
+            "every sample handed out or counted"
+        );
+        println!("{} events, {dropped} replaced", got.len());
+    }
+
     /// The value buffer as it was before the fan-in work (docs/backlog.md §14), kept as
     /// the model: the filter inside `push`, the key looked up three times and copied in
     /// `pop`. [`the_same_input_gives_the_same_output`] runs both on one input.
@@ -1441,12 +1594,15 @@ mod tests {
         }
     }
 
-    /// One recorded input (events of `keys` keys in bursts of up to `burst`, times that
-    /// go on, repeat and go back, removals, refused keys, reads that end, a session that
-    /// closes) through the model and through the buffer: every `pop` gives the same, in
-    /// the same order, and both count the same losses.
+    /// One recorded input (samples of `keys` keys in bursts of up to `burst`, times that
+    /// go on, repeat and go back, deletes, refused keys, keys of no `~val`, reads that end,
+    /// a session that closes) through the model and through the buffer: every `pop` gives
+    /// the same, in the same order, and both count the same losses. Each input is a Zenoh
+    /// sample turned into an event by [`to_val`], as the live feed turns it: with the
+    /// stream's filter for the buffer, with none for the model (it filters in its `push`).
     fn same_output(seed: u64, keys: u64, burst: u64, steps: usize) {
         let keep: KeyFilter = Arc::new(|k: &str| !k.starts_with("secret"));
+        let any: KeyFilter = Arc::new(|_| true);
         let mut m = Model {
             queue: VecDeque::new(),
             pending: HashMap::new(),
@@ -1478,21 +1634,30 @@ mod tests {
                     0 => format!("secret/p{k}"),
                     _ => format!("wy/s/downstream/l/p{k}"),
                 };
-                let ev = if rnd(64) == 0 {
-                    ValEvent::Removed(key)
-                } else {
-                    // mostly forward; sometimes the same time again, or an older one
-                    let t = clock.entry(k).or_insert(10);
-                    match rnd(8) {
-                        0 => {}
-                        1 => *t = t.saturating_sub(rnd(3) + 1),
-                        _ => *t += rnd(4) + 1,
+                let z = match rnd(64) {
+                    0 => zdel(&key),
+                    // a sample of no `~val` (never an event)
+                    1 => {
+                        let ke =
+                            zenoh::key_expr::KeyExpr::try_from(format!("{key}/~meta")).unwrap();
+                        zenoh::sample::SampleBuilder::put(ke, vec![0u8]).into()
                     }
-                    smp(&key, *t)
+                    _ => {
+                        // mostly forward; sometimes the same time again, or an older one
+                        let t = clock.entry(k).or_insert(10);
+                        match rnd(8) {
+                            0 => {}
+                            1 => *t = t.saturating_sub(rnd(3) + 1),
+                            _ => *t += rnd(4) + 1,
+                        }
+                        zsmp(&key, *t)
+                    }
                 };
-                m.push(ev.clone());
-                // the buffer's filter runs in its feed (`to_val`)
-                if keep(ev.key()) {
+                if let Some(ev) = to_val(&z, &any) {
+                    m.push(ev);
+                }
+                // the buffer's filter runs in its feed
+                if let Some(ev) = to_val(&z, &keep) {
                     v.push(ev);
                 }
             }
@@ -1608,8 +1773,8 @@ mod tests {
             let keep = keep.clone();
             intake.feed_map(
                 move |s: ZSample| to_val(&s, &keep),
-                Vals::push,
-                |st| st.gets = st.gets.saturating_sub(1),
+                Vals::push_stored,
+                Vals::read_ended,
             )
         };
         let mut stored = Some(feed.into_handler().0);
@@ -1789,8 +1954,10 @@ mod tests {
 
     /// Against the single replies where they really came, while nothing is lost: per
     /// key the times only go up in both, and both end every key with the same event.
-    /// (Without removals: a removal has no time, so a stored value that comes after the
-    /// live removal of its key is handed out, with chunks and without.)
+    /// (Without removals: a stored value that comes after the live removal of its key is
+    /// left out, and with chunks a stored value can come after a removal it came before
+    /// as a single reply, or the other way round: both are orders the handlers can meet
+    /// in, see `a_stored_value_after_a_live_removal_does_not_bring_the_key_back`.)
     #[test]
     fn chunks_keep_the_order_per_key_and_the_last_value() {
         let ops = recorded(0x9e37_79b9_7f4a_7c15, 300, 3_000, 6, 60, false);
