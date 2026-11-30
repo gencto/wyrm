@@ -229,9 +229,12 @@ Why these levels:
 - A token with `read` reads values from the points. A token with `write`
   changes values through the `~set` of a writable point only.
 
-No action holds the connection while it waits for the bus. The link sends
-the telegram and waits for the answer beside the connection, so the tree
-goes on taking telegrams and no point changes its quality. One action runs
+No action holds the connection while it waits for the bus. The link queues
+the telegram at once and waits for the answer beside the connection, so the
+tree goes on taking telegrams and no point changes its quality. The wait
+ends with the connection: after a `stop`, an `edit` or a restart the caller
+gets `disconnected`, and a telegram of the action that was still queued is
+not sent. One action runs
 on a connection at a time; a second one answers `busy`. A `~set` waits for
 its confirmation (at most 1 s for the acknowledge, one repeat, then
 `timeout_ms`); the telegrams that come meanwhile are kept and published when
@@ -369,3 +372,10 @@ Behaviour to know:
 - DPT 2, 3 and 18 are numbers, not maps: see section 4 for their bits.
 - Only 20.102 has value names. Every other 20.x subtype is a number.
 - There are no diagnostics counters (`requests`, `errors`, …) on KNX nodes.
+  The framework counts requests per device and per connection, but a KNX
+  device is only a label: every telegram of a connection goes through one
+  queue and one task, and a poll sends nothing itself (it reads what the
+  task received). Counters per device would count the telegrams of other
+  devices, so the link has none. For the connection, `connection_info`
+  (lost-message and busy signals) and `recent_telegrams` (`acknowledged`)
+  show what the bus did.
