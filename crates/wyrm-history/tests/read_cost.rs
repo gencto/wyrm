@@ -1,22 +1,17 @@
-//! The measurement behind ADR 0053: what a history read costs in the row
-//! store, and what a column-block layout with per-block aggregates costs on
-//! the same data (a prototype codec kept here, not the product's). The
-//! "before" of ADR 0053; its build adds the product's blocks beside it.
+//! What a history read, a write and the disk cost in the product store
+//! (column blocks, ADR 0053). The "before" of the ADR (the row store, a
+//! spike measured 2026-11-29) is its Context table; this test measures
+//! the built store on the same data.
 //!
 //! `cargo test --release -p wyrm-history --test read_cost -- --ignored --nocapture`
+//! (`tool/perf.sh history`; one `PERF` line per figure).
 //!
 //! Data: `SERIES` series at 1 Hz for `DAYS` days, written as the historian
-//! writes them (one `Store::write` per `BATCH_S` seconds of every series).
-//! Values look like a scaled sensor: a daily sine, noise, two decimals;
-//! timestamps carry a poll jitter of up to 5 ms; one minute a day is `bad`.
-//!
-//! Row store = `Store::scan` + `Folder`, exactly the body of
-//! `Historian::query` without its task and permit.
-//! Column blocks = one redb row per series and UTC hour: a fixed header
-//! (count, count of non-bad samples, first/last time, first/last/min/max/sum
-//! of the non-bad values), timestamps as delta-of-delta varints, values as
-//! XOR with the previous one (zero bytes trimmed), qualities as runs. A
-//! rollup whose window covers a block whole reads only the header.
+//! writes them (one `Store::write` per `BATCH_S` seconds of every series,
+//! then `Store::seal` with the engine's budget). Values look like a scaled
+//! sensor: a daily sine, noise, two decimals; timestamps carry a poll jitter
+//! of up to 5 ms; one minute a day is `bad`. A second store holds one series
+//! for `LONG_DAYS` days.
 
 #![allow(
     clippy::unwrap_used,
@@ -30,35 +25,37 @@
     reason = "test code: a failed step fails the test"
 )]
 
-use redb::{Database, ReadableDatabase, ReadableTableMetadata, TableDefinition};
+use redb::{ReadableDatabase, ReadableTableMetadata, TableDefinition};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
-use wyrm_bench::{Allocs, Lat};
+use wyrm_bench::{Allocs, Lat, Perf};
 use wyrm_core::{Quality, Value};
-use wyrm_history::store::NewRow;
+use wyrm_history::engine::SEAL_BUDGET;
+use wyrm_history::query::MAX_SCAN;
+use wyrm_history::store::{ChangeLimit, NewRow};
 use wyrm_history::time::US_PER_DAY;
-use wyrm_history::{encode_row, Folder, Rollup, Store};
+use wyrm_history::{encode_row, Rollup, Store};
 
 #[global_allocator]
 static A: wyrm_bench::Counting = wyrm_bench::Counting;
 
 const SERIES: u32 = 10;
 const DAYS: u64 = 30;
+const LONG_DAYS: u64 = 365;
 const BATCH_S: u64 = 600;
 const US_S: u64 = 1_000_000;
 const US_H: u64 = 3600 * US_S;
 const T0: u64 = 20_400 * US_PER_DAY;
 /// The series every query reads.
-const Q_SERIES: usize = 3;
+const Q_SERIES: u32 = 3;
 
-const BLOCKS: TableDefinition<(u32, u64), &[u8]> = TableDefinition::new("blocks");
-/// Variant "summaries beside rows": only the 64-byte header per series and hour.
-const SUMMARY: TableDefinition<(u32, u64), &[u8]> = TableDefinition::new("summary");
-/// The row store's own tables, read for their sizes.
-const ROWS: TableDefinition<(u32, u64), &[u8]> = TableDefinition::new("rows");
+type Pair = TableDefinition<'static, (u32, u64), &'static [u8]>;
+const BLOCKS: Pair = TableDefinition::new("blocks");
+const HEADS: Pair = TableDefinition::new("heads");
+const TAIL: Pair = TableDefinition::new("tail");
+const JOURNAL: TableDefinition<u64, &[u8]> = TableDefinition::new("journal");
 const CHANGES: TableDefinition<u64, (u32, u64)> = TableDefinition::new("changes");
-
-// ---------------------------------------------------------------- data
 
 struct Rng(u64);
 impl Rng {
@@ -88,388 +85,6 @@ fn sample(rng: &mut Rng, s: u32, i: u64) -> (u64, f64, Quality) {
     (t, v, q)
 }
 
-/// All samples, per series, in time order.
-fn data() -> Vec<Vec<(u64, f64, Quality)>> {
-    let n = DAYS * 86_400;
-    (0..SERIES)
-        .map(|s| {
-            let mut rng = Rng(0x9E37_79B9_7F4A_7C15 ^ (u64::from(s) + 1));
-            (0..n).map(|i| sample(&mut rng, s, i)).collect()
-        })
-        .collect()
-}
-
-// ------------------------------------------------------------ the codec
-
-fn put_varint(out: &mut Vec<u8>, mut x: u64) {
-    while x >= 0x80 {
-        out.push((x as u8) | 0x80);
-        x >>= 7;
-    }
-    out.push(x as u8);
-}
-
-fn get_varint(b: &[u8], p: &mut usize) -> u64 {
-    let (mut x, mut shift) = (0u64, 0);
-    loop {
-        let byte = b[*p];
-        *p += 1;
-        x |= u64::from(byte & 0x7f) << shift;
-        if byte < 0x80 {
-            return x;
-        }
-        shift += 7;
-    }
-}
-
-fn zz(x: i64) -> u64 {
-    ((x << 1) ^ (x >> 63)) as u64
-}
-fn unzz(x: u64) -> i64 {
-    ((x >> 1) as i64) ^ -((x & 1) as i64)
-}
-
-const HEADER: usize = 64;
-
-#[derive(Debug, Clone, Copy)]
-struct Head {
-    n: u32,
-    nb: u32,
-    t_first: u64,
-    t_last: u64,
-    first: f64,
-    last: f64,
-    min: f64,
-    max: f64,
-    sum: f64,
-}
-
-fn encode_block(rows: &[(u64, f64, Quality)]) -> Vec<u8> {
-    let mut h = Head {
-        n: rows.len() as u32,
-        nb: 0,
-        t_first: rows[0].0,
-        t_last: rows[rows.len() - 1].0,
-        first: f64::NAN,
-        last: f64::NAN,
-        min: f64::INFINITY,
-        max: f64::NEG_INFINITY,
-        sum: 0.0,
-    };
-    for &(_, v, q) in rows {
-        if q == Quality::Bad {
-            continue;
-        }
-        if h.nb == 0 {
-            h.first = v;
-        }
-        h.last = v;
-        h.min = h.min.min(v);
-        h.max = h.max.max(v);
-        h.sum += v;
-        h.nb += 1;
-    }
-    let mut out = Vec::with_capacity(HEADER + rows.len() * 4);
-    out.extend_from_slice(&h.n.to_le_bytes());
-    out.extend_from_slice(&h.nb.to_le_bytes());
-    for x in [h.t_first, h.t_last] {
-        out.extend_from_slice(&x.to_le_bytes());
-    }
-    for x in [h.first, h.last, h.min, h.max, h.sum] {
-        out.extend_from_slice(&x.to_le_bytes());
-    }
-    // timestamps: delta of delta
-    let (mut prev, mut prev_d) = (h.t_first, 0i64);
-    for &(t, _, _) in &rows[1..] {
-        let d = (t - prev) as i64;
-        put_varint(&mut out, zz(d - prev_d));
-        prev = t;
-        prev_d = d;
-    }
-    // values: XOR with the previous, zero bytes trimmed on both ends
-    let mut pb = 0u64;
-    for (i, &(_, v, _)) in rows.iter().enumerate() {
-        let bits = v.to_bits();
-        if i == 0 {
-            out.extend_from_slice(&bits.to_le_bytes());
-        } else {
-            let x = bits ^ pb;
-            if x == 0 {
-                out.push(0);
-            } else {
-                let lz = (x.leading_zeros() / 8) as u8;
-                let tz = (x.trailing_zeros() / 8) as u8;
-                out.push((lz << 4) | tz);
-                let len = 8 - lz - tz;
-                let le = (x >> (u32::from(tz) * 8)).to_le_bytes();
-                out.extend_from_slice(&le[..len as usize]);
-            }
-        }
-        pb = bits;
-    }
-    // qualities: runs
-    let mut i = 0;
-    while i < rows.len() {
-        let q = rows[i].2;
-        let mut j = i;
-        while j < rows.len() && rows[j].2 == q {
-            j += 1;
-        }
-        out.push(q.code());
-        put_varint(&mut out, (j - i) as u64);
-        i = j;
-    }
-    out
-}
-
-fn head(b: &[u8]) -> Head {
-    let u32_at = |o: usize| u32::from_le_bytes(b[o..o + 4].try_into().unwrap());
-    let u64_at = |o: usize| u64::from_le_bytes(b[o..o + 8].try_into().unwrap());
-    let f64_at = |o: usize| f64::from_bits(u64_at(o));
-    Head {
-        n: u32_at(0),
-        nb: u32_at(4),
-        t_first: u64_at(8),
-        t_last: u64_at(16),
-        first: f64_at(24),
-        last: f64_at(32),
-        min: f64_at(40),
-        max: f64_at(48),
-        sum: f64_at(56),
-    }
-}
-
-/// Decode a whole block into `ts`, `vs`, `qs` (cleared first).
-fn decode_block(b: &[u8], ts: &mut Vec<u64>, vs: &mut Vec<f64>, qs: &mut Vec<u8>) {
-    let h = head(b);
-    let n = h.n as usize;
-    ts.clear();
-    vs.clear();
-    qs.clear();
-    let mut p = HEADER;
-    let (mut t, mut d) = (h.t_first, 0i64);
-    ts.push(t);
-    for _ in 1..n {
-        d += unzz(get_varint(b, &mut p));
-        t = (t as i64 + d) as u64;
-        ts.push(t);
-    }
-    let mut bits = u64::from_le_bytes(b[p..p + 8].try_into().unwrap());
-    p += 8;
-    vs.push(f64::from_bits(bits));
-    for _ in 1..n {
-        let c = b[p];
-        p += 1;
-        if c != 0 {
-            let (lz, tz) = (c >> 4, c & 0x0f);
-            let len = (8 - lz - tz) as usize;
-            let mut le = [0u8; 8];
-            le[..len].copy_from_slice(&b[p..p + len]);
-            p += len;
-            bits ^= u64::from_le_bytes(le) << (u32::from(tz) * 8);
-        }
-        vs.push(f64::from_bits(bits));
-    }
-    while qs.len() < n {
-        let q = b[p];
-        p += 1;
-        let run = get_varint(b, &mut p) as usize;
-        qs.extend(std::iter::repeat_n(q, run));
-    }
-}
-
-// ------------------------------------------------------- column queries
-
-#[derive(Default, Clone, Copy)]
-struct Acc {
-    n: u64,
-    first: f64,
-    last: f64,
-    min: f64,
-    max: f64,
-    sum: f64,
-}
-impl Acc {
-    fn add(&mut self, v: f64) {
-        if self.n == 0 {
-            self.first = v;
-            self.min = v;
-            self.max = v;
-        }
-        self.last = v;
-        self.min = self.min.min(v);
-        self.max = self.max.max(v);
-        self.sum += v;
-        self.n += 1;
-    }
-    fn add_head(&mut self, h: &Head) {
-        if h.nb == 0 {
-            return;
-        }
-        if self.n == 0 {
-            self.first = h.first;
-            self.min = h.min;
-            self.max = h.max;
-        }
-        self.last = h.last;
-        self.min = self.min.min(h.min);
-        self.max = self.max.max(h.max);
-        self.sum += h.sum;
-        self.n += u64::from(h.nb);
-    }
-    fn value(&self, r: Rollup) -> f64 {
-        match r {
-            Rollup::Avg => self.sum / self.n as f64,
-            Rollup::Min => self.min,
-            Rollup::Max => self.max,
-            Rollup::Sum => self.sum,
-            Rollup::Count => self.n as f64,
-            Rollup::First => self.first,
-            Rollup::Last => self.last,
-            other => panic!("not in the spike: {other:?}"),
-        }
-    }
-}
-
-#[derive(Default)]
-struct ColStats {
-    blocks: u64,
-    decoded: u64,
-}
-
-/// Raw rows of `[from, to]` from column blocks, through the same `Folder`.
-fn col_raw(db: &Database, s: u32, from: u64, to: u64, limit: usize) -> (usize, ColStats) {
-    let r = db.begin_read().unwrap();
-    let t = r.open_table(BLOCKS).unwrap();
-    let mut f = Folder::new(from, None, Rollup::None, limit);
-    let mut st = ColStats::default();
-    let (mut ts, mut vs, mut qs) = (Vec::new(), Vec::new(), Vec::new());
-    'outer: for item in t.range((s, from - from % US_H)..=(s, to)).unwrap() {
-        let (_, v) = item.unwrap();
-        let b = v.value();
-        st.blocks += 1;
-        st.decoded += 1;
-        decode_block(b, &mut ts, &mut vs, &mut qs);
-        for i in 0..ts.len() {
-            if ts[i] < from || ts[i] > to {
-                continue;
-            }
-            let row = wyrm_history::Row {
-                t: ts[i],
-                v: Value::Float(vs[i]),
-                q: Quality::try_from(qs[i]).unwrap(),
-            };
-            if !f.push(row) {
-                break 'outer;
-            }
-        }
-    }
-    (f.finish().len(), st)
-}
-
-/// One value per interval (or one for the range), as `Folder` folds it.
-fn col_rollup(
-    db: &Database,
-    table: TableDefinition<(u32, u64), &[u8]>,
-    s: u32,
-    from: u64,
-    to: u64,
-    interval: Option<u64>,
-    rollup: Rollup,
-) -> (Vec<(u64, f64)>, ColStats) {
-    let r = db.begin_read().unwrap();
-    let t = r.open_table(table).unwrap();
-    let start_of = |ts: u64| match interval {
-        Some(i) => from + (ts.saturating_sub(from) / i) * i,
-        None => from,
-    };
-    let mut out = Vec::new();
-    let mut win: Option<(u64, Acc)> = None;
-    let mut st = ColStats::default();
-    let (mut ts, mut vs, mut qs) = (Vec::new(), Vec::new(), Vec::new());
-    let mut push = |win: &mut Option<(u64, Acc)>, start: u64, f: &dyn Fn(&mut Acc)| {
-        if let Some((s0, acc)) = win {
-            if *s0 != start {
-                if acc.n > 0 {
-                    out.push((*s0, acc.value(rollup)));
-                }
-                *win = None;
-            }
-        }
-        let w = win.get_or_insert((start, Acc::default()));
-        f(&mut w.1);
-    };
-    for item in t.range((s, from - from % US_H)..=(s, to)).unwrap() {
-        let (_, v) = item.unwrap();
-        let b = v.value();
-        st.blocks += 1;
-        let h = head(b);
-        let whole =
-            h.t_first >= from && h.t_last <= to && start_of(h.t_first) == start_of(h.t_last);
-        if whole {
-            push(&mut win, start_of(h.t_first), &|a| a.add_head(&h));
-            continue;
-        }
-        st.decoded += 1;
-        assert!(
-            b.len() > HEADER,
-            "a summary alone cannot answer a partial window"
-        );
-        decode_block(b, &mut ts, &mut vs, &mut qs);
-        for i in 0..ts.len() {
-            if ts[i] < from || ts[i] > to || qs[i] == Quality::Bad.code() {
-                continue;
-            }
-            let v = vs[i];
-            push(&mut win, start_of(ts[i]), &|a| a.add(v));
-        }
-    }
-    if let Some((s0, acc)) = win {
-        if acc.n > 0 {
-            out.push((s0, acc.value(rollup)));
-        }
-    }
-    (out, st)
-}
-
-// ---------------------------------------------------------- row queries
-
-fn row_query(
-    store: &Store,
-    s: u32,
-    from: u64,
-    to: u64,
-    interval: Option<u64>,
-    rollup: Rollup,
-    limit: usize,
-) -> (Vec<(u64, Value, Quality)>, u64) {
-    let mut f = Folder::new(from, interval, rollup, limit);
-    let mut scanned = 0u64;
-    store
-        .scan(s, from, to, |r| {
-            scanned += 1;
-            f.push(r)
-        })
-        .unwrap();
-    (f.finish(), scanned)
-}
-
-// --------------------------------------------------------------- build
-
-fn dir_size(p: &Path) -> u64 {
-    let mut total = 0;
-    for e in std::fs::read_dir(p).unwrap() {
-        let e = e.unwrap();
-        let m = e.metadata().unwrap();
-        total += if m.is_dir() {
-            dir_size(&e.path())
-        } else {
-            m.len()
-        };
-    }
-    total
-}
-
 fn fresh_dir(name: &str) -> PathBuf {
     let d = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
     let _ = std::fs::remove_dir_all(&d);
@@ -477,7 +92,132 @@ fn fresh_dir(name: &str) -> PathBuf {
     d
 }
 
-// ---------------------------------------------------------------- test
+/// Allocated bytes of a directory tree (`blocks() * 512`, as `du` counts).
+fn allocated(p: &Path) -> u64 {
+    let mut total = 0;
+    for e in std::fs::read_dir(p).unwrap() {
+        let e = e.unwrap();
+        let m = e.metadata().unwrap();
+        total += if m.is_dir() {
+            allocated(&e.path())
+        } else {
+            m.blocks() * 512
+        };
+    }
+    total
+}
+
+/// `READ_COST_REUSE=1`: read the stores a former run built (it kept them
+/// in the target directory) instead of writing them again; `MAX_OPEN` and
+/// the cache are constants, so each setting is one run over the same data.
+/// `READ_COST_REUSE_LONG=1` does it for the 365-day store alone (its build
+/// takes a quarter of an hour).
+fn reuse() -> bool {
+    std::env::var_os("READ_COST_REUSE").is_some()
+}
+
+fn reuse_long() -> bool {
+    reuse() || std::env::var_os("READ_COST_REUSE_LONG").is_some()
+}
+
+/// The ids of the first `series` series of an existing store.
+fn existing_ids(store: &Store, series: u32) -> Vec<u32> {
+    (0..series)
+        .map(|s| {
+            store
+                .series_id(&format!("wy/perf/downstream/mock/p{s}/~val"), false)
+                .unwrap()
+                .unwrap()
+        })
+        .collect()
+}
+
+struct Built {
+    store: Store,
+    ids: Vec<u32>,
+    rows: u64,
+    write_s: f64,
+    seal_s: f64,
+    /// Longest `seal` call of the run.
+    seal_max_ms: f64,
+}
+
+/// `series` series for `days` days, written in `BATCH_S` batches, each
+/// followed by the engine's seal.
+fn build(dir: &Path, series: u32, days: u64) -> Built {
+    let store = Store::open(dir).unwrap();
+    let ids: Vec<u32> = (0..series)
+        .map(|s| {
+            store
+                .series_id(&format!("wy/perf/downstream/mock/p{s}/~val"), true)
+                .unwrap()
+                .unwrap()
+        })
+        .collect();
+    let mut rngs: Vec<Rng> = (0..series)
+        .map(|s| Rng(0x9E37_79B9_7F4A_7C15 ^ (u64::from(s) + 1)))
+        .collect();
+    let per_series = days * 86_400;
+    let mut batch: Vec<NewRow> = Vec::with_capacity((BATCH_S * u64::from(series)) as usize);
+    let (mut write, mut seal) = (0.0, 0.0);
+    let mut seal_max = 0.0f64;
+    for i0 in (0..per_series).step_by(BATCH_S as usize) {
+        batch.clear();
+        for (s, rng) in rngs.iter_mut().enumerate() {
+            for i in i0..(i0 + BATCH_S).min(per_series) {
+                let (t, v, q) = sample(rng, s as u32, i);
+                batch.push((ids[s], t, encode_row(&Value::Float(v), q)));
+            }
+        }
+        let t = Instant::now();
+        store.write(&batch).unwrap();
+        write += t.elapsed().as_secs_f64();
+        let now = T0 + (i0 + BATCH_S) * US_S;
+        loop {
+            let t = Instant::now();
+            let r = store.seal(now, SEAL_BUDGET).unwrap();
+            let e = t.elapsed().as_secs_f64();
+            seal += e;
+            seal_max = seal_max.max(e * 1000.0);
+            if !r.more {
+                break;
+            }
+        }
+    }
+    Built {
+        store,
+        ids,
+        rows: per_series * u64::from(series),
+        write_s: write,
+        seal_s: seal,
+        seal_max_ms: seal_max,
+    }
+}
+
+/// Stored bytes of each table, summed over the day files.
+#[derive(Default)]
+struct Tables {
+    blocks: u64,
+    heads: u64,
+    tail: u64,
+    journal: u64,
+    changes: u64,
+}
+
+fn tables(dir: &Path) -> Tables {
+    let mut t = Tables::default();
+    for e in std::fs::read_dir(dir.join("v2/days")).unwrap() {
+        let db = redb::Builder::new().open(e.unwrap().path()).unwrap();
+        let r = db.begin_read().unwrap();
+        let sum = |s: redb::TableStats| s.stored_bytes() + s.metadata_bytes();
+        t.blocks += sum(r.open_table(BLOCKS).unwrap().stats().unwrap());
+        t.heads += sum(r.open_table(HEADS).unwrap().stats().unwrap());
+        t.tail += sum(r.open_table(TAIL).unwrap().stats().unwrap());
+        t.journal += sum(r.open_table(JOURNAL).unwrap().stats().unwrap());
+        t.changes += sum(r.open_table(CHANGES).unwrap().stats().unwrap());
+    }
+    t
+}
 
 struct Q {
     name: &'static str,
@@ -488,112 +228,113 @@ struct Q {
     reps: usize,
 }
 
-fn ms(us: f64) -> String {
-    format!("{:.2}", us / 1000.0)
+fn query(store: &Store, s: u32, q: &Q) -> usize {
+    store
+        .fold(s, (q.from, q.to), q.interval, q.rollup, 100_000, MAX_SCAN)
+        .unwrap()
+        .expect("under MAX_SCAN")
+        .len()
+}
+
+fn run_queries(store: &Store, s: u32, qs: &[Q], tag: &str) {
+    for q in qs {
+        let mut lat = Lat::new();
+        let a0 = Allocs::read();
+        let mut n = 0;
+        for _ in 0..q.reps {
+            let t = Instant::now();
+            n = query(store, s, q);
+            lat.push(t.elapsed());
+        }
+        let a = Allocs::read().since(a0);
+        let p50 = lat.pct(50.0);
+        println!(
+            "{}",
+            Perf::new(&format!("history/read/{tag}/{}", q.name))
+                .lat(&mut lat)
+                .allocs_op(a.calls_per(q.reps as u64), a.bytes_per(q.reps as u64))
+                .field("out_rows", n)
+                .note(&format!("p50 {:.3} ms", p50 / 1000.0))
+        );
+    }
 }
 
 #[test]
 #[ignore = "measurement, run by hand"]
 fn perf_history_read() {
-    let data = data();
-    let per_series = data[0].len() as u64;
-    let total = per_series * u64::from(SERIES);
-    println!(
-        "data: {SERIES} series × {DAYS} days at 1 Hz = {total} rows ({per_series} per series)"
-    );
+    let total = DAYS * 86_400 * u64::from(SERIES);
+    println!("data: {SERIES} series × {DAYS} days at 1 Hz = {total} rows");
 
-    // --- row store, written as the historian writes
-    let rdir = fresh_dir("hist-rows");
-    let store = Store::open(&rdir).unwrap();
-    let ids: Vec<u32> = (0..SERIES)
-        .map(|s| {
-            store
-                .series_id(&format!("wy/perf/downstream/mock/p{s}/~val"), true)
-                .unwrap()
-                .unwrap()
-        })
-        .collect();
-    let t = Instant::now();
-    let mut batch: Vec<NewRow> = Vec::with_capacity((BATCH_S * u64::from(SERIES)) as usize);
-    for chunk in (0..per_series).step_by(BATCH_S as usize) {
-        batch.clear();
-        for (s, rows) in data.iter().enumerate() {
-            for &(ts, v, q) in &rows[chunk as usize..((chunk + BATCH_S).min(per_series)) as usize] {
-                batch.push((ids[s], ts, encode_row(&Value::Float(v), q)));
-            }
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("hist-blocks");
+    let (ids, store) = if reuse() {
+        let store = Store::open(&dir).unwrap();
+        (existing_ids(&store, SERIES), store)
+    } else {
+        // --- write with sealing as the engine does it
+        let dir = fresh_dir("hist-blocks");
+        let b = build(&dir, SERIES, DAYS);
+        println!(
+            "{}",
+            Perf::new("history/write")
+                .n(b.rows)
+                .per_s(b.rows as f64 / (b.write_s + b.seal_s))
+                .field("write_s", format!("{:.1}", b.write_s))
+                .field("seal_s", format!("{:.1}", b.seal_s))
+                .field(
+                    "write_only_per_s",
+                    format!("{:.0}", b.rows as f64 / b.write_s)
+                )
+                .field("seal_call_max_ms", format!("{:.1}", b.seal_max_ms))
+                .note("write batches of 10 min + seal(now, SEAL_BUDGET) as the engine")
+        );
+        // --- disk, as the engine leaves it (the tail of the last minutes still in)
+        drop(b.store);
+        let steady = allocated(&dir);
+        let t = tables(&dir);
+        let per = |x: u64| x as f64 / total as f64;
+        println!(
+            "{}",
+            Perf::new("history/disk/steady")
+                .n(total)
+                .field("alloc_B_per_sample", format!("{:.2}", per(steady)))
+                .field("blocks", format!("{:.2}", per(t.blocks)))
+                .field("heads", format!("{:.3}", per(t.heads)))
+                .field("tail", format!("{:.3}", per(t.tail)))
+                .field("journal", format!("{:.2}", per(t.journal)))
+                .field("changes", format!("{:.3}", per(t.changes)))
+                .note("B/sample, allocated bytes (blocks*512) and stored+btree per table")
+        );
+        // what compaction gives back (free pages of the tail and journal
+        // entries that were written and then sealed)
+        for e in std::fs::read_dir(dir.join("v2/days")).unwrap() {
+            let mut db = redb::Builder::new().open(e.unwrap().path()).unwrap();
+            db.compact().unwrap();
         }
-        store.write(&batch).unwrap();
-    }
-    let row_write = t.elapsed();
-    drop(store);
-    let row_bytes = dir_size(&rdir);
+        println!(
+            "{}",
+            Perf::new("history/disk/compacted")
+                .n(total)
+                .field("alloc_B_per_sample", format!("{:.2}", per(allocated(&dir))))
+                .note("B/sample after redb compaction of every day file")
+        );
+        (b.ids, Store::open(&dir).unwrap())
+    };
+    let s = ids[Q_SERIES as usize];
 
-    // --- column blocks, one per series and hour
-    let cdir = fresh_dir("hist-cols");
-    let cpath = cdir.join("cols.redb");
-    let mut b = redb::Builder::new();
-    b.set_cache_size(8 << 20);
-    let cdb = b.create(&cpath).unwrap();
-    let t = Instant::now();
-    let mut body_bytes = 0u64;
-    for day in 0..DAYS {
-        let txn = cdb.begin_write().unwrap();
-        {
-            let mut tab = txn.open_table(BLOCKS).unwrap();
-            let mut sum = txn.open_table(SUMMARY).unwrap();
-            for (s, rows) in data.iter().enumerate() {
-                for h in 0..24 {
-                    let i0 = ((day * 24 + h) * 3600) as usize;
-                    let blk = encode_block(&rows[i0..i0 + 3600]);
-                    body_bytes += blk.len() as u64;
-                    let k = (ids[s], T0 + (day * 24 + h) * US_H);
-                    tab.insert(k, blk.as_slice()).unwrap();
-                    sum.insert(k, &blk[..HEADER]).unwrap();
-                }
-            }
-        }
-        txn.commit().unwrap();
-    }
-    let col_write = t.elapsed();
-    drop(cdb);
-    let col_bytes = dir_size(&cdir);
-
-    println!(
-        "row store: write {:.1} s ({:.0} rows/s), {:.1} MiB on disk, {:.1} B/row",
-        row_write.as_secs_f64(),
-        total as f64 / row_write.as_secs_f64(),
-        row_bytes as f64 / 1048576.0,
-        row_bytes as f64 / total as f64
-    );
-    println!(
-        "col blocks: bulk build {:.2} s, {:.1} MiB on disk, {:.2} B/row (encoded blocks {:.2} B/row)",
-        col_write.as_secs_f64(),
-        col_bytes as f64 / 1048576.0,
-        col_bytes as f64 / total as f64,
-        body_bytes as f64 / total as f64
-    );
-
-    // --- check: the codec round-trips one block exactly
-    {
-        let blk = encode_block(&data[0][..3600]);
-        let (mut ts, mut vs, mut qs) = (Vec::new(), Vec::new(), Vec::new());
-        decode_block(&blk, &mut ts, &mut vs, &mut qs);
-        for (i, &(t0, v0, q0)) in data[0][..3600].iter().enumerate() {
-            assert_eq!(
-                (ts[i], vs[i].to_bits(), qs[i]),
-                (t0, v0.to_bits(), q0.code())
-            );
-        }
-    }
-
-    let store = Store::open(&rdir).unwrap();
-    let cdb = b.open(&cpath).unwrap();
-    let s = ids[Q_SERIES];
+    // --- reads, warm, `MAX_OPEN` as built
     let day = |d: u64| T0 + d * US_PER_DAY;
     let end = |d: u64| T0 + d * US_PER_DAY - 1;
+    let avg_h = |name, d0, d1, reps| Q {
+        name,
+        from: day(d0),
+        to: end(d1),
+        interval: Some(US_H),
+        rollup: Rollup::Avg,
+        reps,
+    };
     let qs = [
         Q {
-            name: "raw 1 h",
+            name: "raw_1h",
             from: day(10),
             to: day(10) + US_H - 1,
             interval: None,
@@ -601,224 +342,159 @@ fn perf_history_read() {
             reps: 50,
         },
         Q {
-            name: "raw 1 day",
+            name: "raw_1day",
             from: day(10),
             to: end(11),
             interval: None,
             rollup: Rollup::None,
-            reps: 10,
+            reps: 20,
         },
         Q {
-            name: "avg/1 min, 1 day",
+            name: "avg_1min_1day",
             from: day(10),
             to: end(11),
             interval: Some(60 * US_S),
             rollup: Rollup::Avg,
-            reps: 10,
+            reps: 20,
         },
+        avg_h("avg_1h_7days", 10, 17, 20),
+        avg_h("avg_1h_30days", 0, DAYS, 20),
         Q {
-            name: "avg/1 h, 7 days",
-            from: day(10),
-            to: end(17),
-            interval: Some(US_H),
-            rollup: Rollup::Avg,
-            reps: 5,
-        },
-        Q {
-            name: "max/1 day, 30 days",
+            name: "max_1day_30days",
             from: day(0),
             to: end(DAYS),
             interval: Some(US_PER_DAY),
             rollup: Rollup::Max,
-            reps: 3,
-        },
-        Q {
-            name: "avg/1 h, 30 days",
-            from: day(0),
-            to: end(DAYS),
-            interval: Some(US_H),
-            rollup: Rollup::Avg,
-            reps: 3,
-        },
-        Q {
-            name: "avg, 30 days",
-            from: day(0),
-            to: end(DAYS),
-            interval: None,
-            rollup: Rollup::Avg,
-            reps: 3,
+            reps: 20,
         },
     ];
+    run_queries(&store, s, &qs, "30d");
 
-    println!();
+    // --- first query after open
+    drop(store);
+    let t0 = Instant::now();
+    let store = Store::open(&dir).unwrap();
+    let open_ms = t0.elapsed().as_secs_f64() * 1000.0;
+    let t = Instant::now();
+    let n = query(&store, s, &qs[4]);
     println!(
-        "| query | rows read | row store p50 ms | allocs/query | col blocks p50 ms | allocs/query | blocks (decoded) | speed-up | summaries only p50 ms |"
+        "{}",
+        Perf::new("history/read/30d/first_after_open_avg_1h_30days")
+            .n(1)
+            .field("p50_us", format!("{:.0}", t.elapsed().as_secs_f64() * 1e6))
+            .field("out_rows", n)
+            .field("open_ms", format!("{open_ms:.1}"))
+            .note("Store::open with 30 day files, then the first 30-day query")
     );
-    println!("|---|---|---|---|---|---|---|---|---|");
-    for q in &qs {
-        // row store
-        let mut lat = Lat::new();
-        let (mut out_r, mut scanned) = (Vec::new(), 0);
-        let a0 = Allocs::read();
-        for _ in 0..q.reps {
-            let t = Instant::now();
-            let (o, n) = row_query(&store, s, q.from, q.to, q.interval, q.rollup, 100_000);
-            lat.push(t.elapsed());
-            out_r = o;
-            scanned = n;
+
+    // --- a sink far behind: changes over sealed data, 5 000-row batches
+    let limit = ChangeLimit {
+        rows: 5_000,
+        bytes: 16 << 20,
+    };
+    let (mut after, mut got) = (0u64, 0u64);
+    let t = Instant::now();
+    for _ in 0..200 {
+        let c = store.changes(after, limit, |_| true).unwrap();
+        got += c.rows.len() as u64;
+        if c.next == after {
+            break;
         }
-        let ar = Allocs::read().since(a0).calls_per(q.reps as u64);
-        let r50 = lat.pct(50.0);
+        after = c.next;
+    }
+    let el = t.elapsed().as_secs_f64();
+    println!(
+        "{}",
+        Perf::new("history/changes_sealed")
+            .n(got)
+            .per_s(got as f64 / el)
+            .note("rows/s, 5 000-row batches over sealed blocks and journal blocks")
+    );
+    drop(store);
 
-        // column blocks
-        let mut lat = Lat::new();
-        let mut st = ColStats::default();
-        let a0 = Allocs::read();
-        let mut out_c: Vec<(u64, f64)> = Vec::new();
-        let mut raw_len = 0;
-        for _ in 0..q.reps {
-            let t = Instant::now();
-            if q.interval.is_none() && q.rollup == Rollup::None {
-                let (n, s2) = col_raw(&cdb, s, q.from, q.to, 100_000);
-                raw_len = n;
-                st = s2;
-            } else {
-                let (o, s2) = col_rollup(&cdb, BLOCKS, s, q.from, q.to, q.interval, q.rollup);
-                out_c = o;
-                st = s2;
+    // --- one seal of the full budget (catch-up: a day written, never sealed)
+    if !reuse() {
+        let d2 = fresh_dir("hist-seal");
+        let st = Store::open(&d2).unwrap();
+        let ids: Vec<u32> = (0..SERIES)
+            .map(|s| {
+                st.series_id(&format!("wy/perf/downstream/mock/p{s}/~val"), true)
+                    .unwrap()
+                    .unwrap()
+            })
+            .collect();
+        let mut rngs: Vec<Rng> = (0..SERIES).map(|s| Rng(7 + u64::from(s))).collect();
+        for i0 in (0..86_400u64).step_by(BATCH_S as usize) {
+            let mut batch: Vec<NewRow> = Vec::new();
+            for (s, rng) in rngs.iter_mut().enumerate() {
+                for i in i0..i0 + BATCH_S {
+                    let (t, v, q) = sample(rng, s as u32, i);
+                    batch.push((ids[s], t, encode_row(&Value::Float(v), q)));
+                }
             }
-            lat.push(t.elapsed());
+            st.write(&batch).unwrap();
         }
-        let ac = Allocs::read().since(a0).calls_per(q.reps as u64);
-        let c50 = lat.pct(50.0);
-
-        // summaries beside the rows: only for windows of whole hours
-        let s50 = if q.interval.is_some_and(|i| i >= US_H)
-            || (q.interval.is_none() && q.rollup != Rollup::None)
-        {
-            let mut lat = Lat::new();
-            for _ in 0..q.reps.max(20) {
-                let t = Instant::now();
-                let (o, _) = col_rollup(&cdb, SUMMARY, s, q.from, q.to, q.interval, q.rollup);
-                lat.push(t.elapsed());
-                assert_eq!(o.len(), out_c.len());
-            }
-            ms(lat.pct(50.0))
-        } else {
-            "-".into()
-        };
-
-        // the two answers agree
-        if q.interval.is_none() && q.rollup == Rollup::None {
-            assert_eq!(raw_len, out_r.len(), "{}", q.name);
-        } else {
-            assert_eq!(out_c.len(), out_r.len(), "{}", q.name);
-            for ((tc, vc), (tr, vr, _)) in out_c.iter().zip(&out_r) {
-                let vr = vr.as_f64().unwrap();
-                assert_eq!(tc, tr, "{}", q.name);
-                assert!(
-                    (vc - vr).abs() <= 1e-9 * vr.abs().max(1.0),
-                    "{}: {vc} vs {vr}",
-                    q.name
-                );
+        let now = T0 + 2 * US_PER_DAY;
+        let mut lat = Lat::new();
+        let (mut calls, mut rows) = (0u64, 0u64);
+        loop {
+            let t = Instant::now();
+            let r = st.seal(now, SEAL_BUDGET).unwrap();
+            lat.push(t.elapsed());
+            calls += 1;
+            rows += r.rows;
+            if !r.more {
+                break;
             }
         }
         println!(
-            "| {} | {} | {} | {:.0} | {} | {:.0} | {} ({}) | {:.1}× | {} |",
-            q.name,
-            scanned,
-            ms(r50),
-            ar,
-            ms(c50),
-            ac,
-            st.blocks,
-            st.decoded,
-            r50 / c50,
-            s50
+            "{}",
+            Perf::new("history/seal_budget")
+                .lat(&mut lat)
+                .field("calls", calls)
+                .field("rows", rows)
+                .field("budget", SEAL_BUDGET)
+                .note("catch-up seal of one unsealed day, each call up to SEAL_BUDGET rows")
         );
     }
 
-    // --- first query after open (redb cache empty, OS page cache warm)
-    drop(store);
-    drop(cdb);
-    let store = Store::open(&rdir).unwrap();
-    let t = Instant::now();
-    let (_, n) = row_query(
-        &store,
-        s,
-        day(0),
-        end(DAYS),
-        Some(US_H),
-        Rollup::Avg,
-        100_000,
-    );
-    let r_first = t.elapsed();
-    let cdb = b.open(&cpath).unwrap();
-    let t = Instant::now();
-    let _ = col_rollup(&cdb, BLOCKS, s, day(0), end(DAYS), Some(US_H), Rollup::Avg);
-    let c_first = t.elapsed();
-    println!();
-    println!(
-        "first query after open, avg/1 h over 30 days ({n} rows): row store {:.1} ms, col blocks {:.2} ms",
-        r_first.as_secs_f64() * 1000.0,
-        c_first.as_secs_f64() * 1000.0
-    );
-    drop(store);
-    drop(cdb);
-
-    // --- what the row store's bytes are, and what compaction gives back
-    let (mut rows_st, mut rows_meta, mut ch_st, mut ch_meta, mut frag) =
-        (0u64, 0u64, 0u64, 0u64, 0u64);
-    let days_dir = rdir.join("v2/days");
-    let mut files: Vec<PathBuf> = std::fs::read_dir(&days_dir)
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .collect();
-    files.sort();
-    for f in &files {
-        let mut db = redb::Builder::new().open(f).unwrap();
-        {
-            let r = db.begin_read().unwrap();
-            let rt = r.open_table(ROWS).unwrap().stats().unwrap();
-            let ct = r.open_table(CHANGES).unwrap().stats().unwrap();
-            rows_st += rt.stored_bytes();
-            rows_meta += rt.metadata_bytes();
-            ch_st += ct.stored_bytes();
-            ch_meta += ct.metadata_bytes();
-            frag += rt.fragmented_bytes() + ct.fragmented_bytes();
-        }
-        db.compact().unwrap();
-    }
-    let row_compacted = dir_size(&rdir);
-    let mut cdb2 = b.open(&cpath).unwrap();
-    let (bst, sst) = {
-        let r = cdb2.begin_read().unwrap();
-        let bt = r.open_table(BLOCKS).unwrap().stats().unwrap();
-        let st = r.open_table(SUMMARY).unwrap().stats().unwrap();
-        (
-            bt.stored_bytes() + bt.metadata_bytes(),
-            st.stored_bytes() + st.metadata_bytes(),
-        )
+    // --- 365 days of one series at 1 Hz
+    let ldir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("hist-long");
+    let (ls, lstore) = if reuse_long() {
+        let st = Store::open(&ldir).unwrap();
+        (existing_ids(&st, 1)[0], st)
+    } else {
+        let ldir = fresh_dir("hist-long");
+        let lb = build(&ldir, 1, LONG_DAYS);
+        println!(
+            "{}",
+            Perf::new("history/write_long")
+                .n(lb.rows)
+                .per_s(lb.rows as f64 / (lb.write_s + lb.seal_s))
+        );
+        (lb.ids[0], lb.store)
     };
-    cdb2.compact().unwrap();
-    drop(cdb2);
-    let col_compacted = dir_size(&cdir);
-    let per = |x: u64| x as f64 / total as f64;
-    println!();
+    let long = [
+        avg_h("avg_1h_365days", 0, LONG_DAYS, 10),
+        avg_h("avg_1h_30days", 100, 130, 10),
+    ];
+    run_queries(&lstore, ls, &long, "365d");
+    drop(lstore);
+    let lt = Instant::now();
+    let lstore = Store::open(&ldir).unwrap();
+    let open_ms = lt.elapsed().as_secs_f64() * 1000.0;
+    let t = Instant::now();
+    let n = query(&lstore, ls, &long[0]);
     println!(
-        "row store, B/row: rows stored {:.1} + rows B-tree {:.1}, journal stored {:.1} + journal B-tree {:.1}, fragmented {:.1}; files {:.1} before, {:.1} after compaction",
-        per(rows_st), per(rows_meta), per(ch_st), per(ch_meta), per(frag), per(row_bytes), per(row_compacted)
+        "{}",
+        Perf::new("history/read/365d/first_after_open_avg_1h_365days")
+            .n(1)
+            .field("p50_us", format!("{:.0}", t.elapsed().as_secs_f64() * 1e6))
+            .field("out_rows", n)
+            .field("open_ms", format!("{open_ms:.1}"))
     );
     println!(
-        "col file, B/row: blocks {:.2}, summaries {:.3}; file {:.2} before, {:.2} after compaction",
-        per(bst),
-        per(sst),
-        per(col_bytes),
-        per(col_compacted)
-    );
-    println!(
-        "today's limit MAX_SCAN = {} rows: at 1 Hz one query reaches {:.0} days",
-        wyrm_history::query::MAX_SCAN,
-        wyrm_history::query::MAX_SCAN as f64 / 86_400.0
+        "limit MAX_SCAN = {MAX_SCAN}: at 1 Hz one raw query reaches {:.0} days",
+        MAX_SCAN as f64 / 86_400.0
     );
 }

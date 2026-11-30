@@ -2,7 +2,7 @@
 # The WYRM performance baseline (docs/backlog.md §14): runs every measurement of slice P0,
 # collects their `PERF` lines and prints one table.
 #
-#   tool/perf.sh            # all: sdk, flow, broker
+#   tool/perf.sh            # all: sdk, flow, broker, history
 #   tool/perf.sh sdk flow   # some groups only
 #   tool/perf.sh --existing # also the older benches (their own output, not in the table)
 #
@@ -14,6 +14,9 @@
 #   broker  cargo test --release -p wyrmd --test perf, one test at a time (items 1, 2, 12, 13, gateway,
 #           a pattern consumer), -p wyrm-client --test fan_in / --test stored_read (its value stream
 #           alone), -p wyrm-gateway --test frame_path (the gateway's value frames, no socket)
+#   history cargo test --release -p wyrm-history --test read_cost (ADR 0053: the column-block store,
+#           10 series x 30 days at 1 Hz and 1 series x 365 days: write with sealing, reads, disk,
+#           a lagging sink; about 10 minutes)
 #
 # Every run writes its whole output to target/perf/<group>.log and the table to
 # target/perf/table.txt. The machine and its load (`uptime`) head the table: record both
@@ -28,19 +31,19 @@ groups=()
 existing=0
 for a in "$@"; do
   case "$a" in
-    sdk | flow | broker) groups+=("$a") ;;
+    sdk | flow | broker | history) groups+=("$a") ;;
     --existing) existing=1 ;;
     -h | --help)
-      sed -n '2,19p' "$0"
+      sed -n '2,23p' "$0"
       exit 0
       ;;
     *)
-      echo "unknown argument: $a (sdk, flow, broker, --existing)" >&2
+      echo "unknown argument: $a (sdk, flow, broker, history, --existing)" >&2
       exit 2
       ;;
   esac
 done
-[ ${#groups[@]} -eq 0 ] && groups=(sdk flow broker)
+[ ${#groups[@]} -eq 0 ] && groups=(sdk flow broker history)
 
 machine() {
   if [ "$(uname)" = Darwin ]; then
@@ -89,6 +92,9 @@ for g in "${groups[@]}"; do
       run broker cargo test --release -p wyrm-client --test stored_read -- --ignored --nocapture
       # the gateway's value path alone (no socket, no session): what one frame costs it
       run broker cargo test --release -p wyrm-gateway --test frame_path -- --ignored --nocapture
+      ;;
+    history)
+      run history cargo test --release -p wyrm-history --test read_cost -- --ignored --nocapture
       ;;
   esac
 done

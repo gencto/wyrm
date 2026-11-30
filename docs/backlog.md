@@ -1493,3 +1493,37 @@ Not covered yet:
   seen only through the broker's CPU);
 - the framework's five `~meta` puts per point (item 4 is measured on the raw
   layer only).
+
+**The historian's store, before and after column blocks (ADR 0053,
+2026-11-30; `tool/perf.sh history`).** Machine: Apple M4 Max (14 cores,
+36 GB), macOS, NVMe, release build, load average 1.9–2.4 (`uptime`), OS cache
+warm, p50 of one series. Data: 10 series × 30 days at 1 Hz = 25.9 M samples
+(a sensor with two decimals), written in 10-minute batches and sealed as the
+engine does. "Before" is the row store measured by the spike of 2026-11-29
+(ADR 0053, Context); "after" is the built store with `MAX_OPEN` 40 and an
+1.5 MiB cache per file.
+
+| Machine | Build | Figure | Before (row store) | After (column blocks) | Date |
+|---|---|---|---|---|---|
+| M4 Max, load 2 | release | raw, 1 h (3 600 rows) | 0.28 ms | 0.16 ms, 137 allocations | 2026-11-30 |
+| M4 Max, load 2 | release | raw, 1 day (86 400 rows) | 5.7 ms | 1.9 ms, 240 allocations (12.7 MB) | 2026-11-30 |
+| M4 Max, load 2 | release | avg / 1 min, 1 day | 6.0 ms | 1.6 ms, 222 allocations | 2026-11-30 |
+| M4 Max, load 2 | release | avg / 1 h, 7 days | 42 ms with 32 files open (173 ms with 4) | 0.17 ms, 1 890 allocations | 2026-11-30 |
+| M4 Max, load 2 | release | avg / 1 h, 30 days | 179 ms with 32 files open (795 ms with 4) | 0.69 ms, 9 084 allocations (456 KB); 510 ms with `MAX_OPEN` 4, 8 or 16 | 2026-11-30 |
+| M4 Max, load 2 | release | the same, first query after open | 366 ms (700 ms with 4) | 125 ms (`Store::open` with 30 day files 520 ms before it) | 2026-11-30 |
+| M4 Max, load 2 | release | avg / 1 h, 365 days, one series | refused (`MAX_SCAN`, 31.5 M rows) | 6.3 s (8 760 rows; 365 day files opened at about 17 ms each, 733 000 allocations); not held open | 2026-11-30 |
+| M4 Max, load 2 | release | write with sealing (batches of 10 min + `seal`) | not measured | 221 000 samples/s in all (369 000/s the write alone; sealing 47 s of 117 s) | 2026-11-30 |
+| M4 Max, load 2 | release | one `seal` of `SEAL_BUDGET` (200 000 rows) | — | p50 87 ms, p95 110 ms (catch-up of an unsealed day); in steady state 6 000 rows per batch, at most 35 ms | 2026-11-30 |
+| M4 Max, load 2 | release | disk, B per sample (allocated, `blocks() * 512`) | ≈ 94 (compacted) | 37.7 as the engine leaves it; 21.7 after redb compaction; stored: blocks 9.1, heads 0.14, journal 5.0, tail 0.01 | 2026-11-30 |
+| M4 Max, load 2 | release | a sink far behind: `changes`, 5 000-row batches over sealed data | — | 5.0–6.2 M rows/s | 2026-11-30 |
+
+`MAX_OPEN` decides the long reads: avg / 1 h over 30 days took 510–519 ms
+with 4, 8 or 16 files open and 0.8–1.0 ms with 32 or 64; the cache of each
+file (1, 2, 4 or 8 MiB) changed nothing. Opening one day file costs about
+17 ms, so a read over more day files than are held opens the rest on every
+query. Open files × cache is at most 64 MiB (40 × 1.5 MiB = 60 MiB). Not
+measured: the reference board (4-core ARM64, 2 GB), a LAN client.
+Open: the disk use after the engine's seals is 37.7 B per sample, more than
+the 13–15 B the ADR expected: redb keeps the pages of the tail and of the
+unpacked journal that seal frees; compaction (21.7 B) is not done by the
+broker today.

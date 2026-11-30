@@ -61,7 +61,7 @@ The day files stay (one redb file per UTC day, retention by whole files, `index.
 ### Journal
 
 - The contract of ADR 0026 stays exactly: every written row has its own `seq`; `changes(after, limit, want)` answers rows with `seq > after` in `seq` order, the value read being the row's current one (as today); `next` covers every entry looked at; numbers are reserved in blocks in `index.redb`; each day file records its `seq` range.
-- New: `seal` also packs a day file's `changes` entries into journal blocks of 4096 entries, lowest numbers first (the rest stays in `changes` until the day has ended, then is packed whole): key = first `seq`; body = count, last `seq`, then for each entry the `seq` (LEB128 delta from the previous one: the numbers of one day file are not contiguous, since `seq` is one counter for the store and late rows go to older days), the series (LEB128) and `t` (zigzag LEB128 delta from the previous entry's `t`; entries of one flush have almost the same `t`). Expected ≈ 4–5 B per entry instead of 20.
+- New: `seal` also packs a day file's `changes` entries into journal blocks of 4096 entries, lowest numbers first (the rest stays in `changes` until the day has ended, then is packed whole): key = first `seq`; the header of the block holds the count, the first `seq` and the last `seq`; the body then holds, for each entry, for each entry the `seq` (LEB128 delta from the previous one: the numbers of one day file are not contiguous, since `seq` is one counter for the store and late rows go to older days), the series (LEB128) and `t` (zigzag LEB128 delta from the previous entry's `t`; entries of one flush have almost the same `t`). Expected ≈ 4–5 B per entry instead of 20.
 - `changes` reads journal blocks and tail entries in `seq` order, and fetches each row's value from the tail or from its block; within one call a decoded block is kept for the next rows of the same block.
 - The standby's history replication (`history/<after>/<max>`, ADR 0036 stage C) and sinks keep reading `Store::changes`: nothing changes for them.
 
@@ -94,11 +94,22 @@ Spec 01/03/05 (the `~val?history=` read, `agg`, `window`), the historian's nodes
 
 ## Consequences
 
-- Reads of long ranges get faster by about 100–1000× when windows are aligned to 15 minutes, and 6–9× otherwise; raw reads 5–7×. Expected disk use falls from ≈ 94 B to ≈ 13–15 B per sample (blocks ≈ 9–10, journal ≈ 4–5), to be measured again on the built code.
+- Measured on the built code (2026-11-30, Apple M4 Max, load 2, release, the data of the Context; `docs/backlog.md` §14): raw 1 h 0.16 ms (before 0.28), raw 1 day 1.9 ms (5.7), avg / 1 min over 1 day 1.6 ms (6.0), avg / 1 h over 7 days 0.17 ms (173 with 4 files open), avg / 1 h over 30 days 0.69 ms (795 with 4 files open, 179 with 32), the first query after open 125 ms (700). A year of 1 Hz at an interval of 1 h answers in 6.3 s (before: refused), opened file by file; it is not held open. The raw reads are 3× faster than the row store, less than the spike's 5–7× (the product decodes every value into a `Value` and merges the tail; the spike decoded into plain arrays).
+- The open-file limit decides the long reads (the three sources of the Context, measured apart): with `MAX_OPEN` 4, 8 and 16 the 30-day query took 510 ms (opening a day file costs about 17 ms); with 32 or 64, 0.8–1.0 ms; the cache per file (1–8 MiB) changed nothing. `MAX_OPEN` is 40 and the cache 1.5 MiB per file (60 MiB in all, within the 2 GB board's 64 MiB).
+- Disk use: stored bytes per sample are blocks 9.1, heads 0.14, journal 5.0 (≈ 14, as expected); the allocated file is 37.7 B per sample as the engine leaves it, 21.7 B after a redb compaction, against ≈ 94 B for the row store. Redb keeps the pages that the tail and the unpacked journal freed at each seal; the broker does not compact day files today (open item).
 - Writes now cost a second write per sample (tail, then block at `seal`), plus a block rewrite per late row. The tail holds at most about 16 minutes of data per series, plus late rows.
 - No client changes: the header path works per block, whatever `from` is.
 - During a trial of a broker update the old and new history both stay on disk.
 - Better value encodings (decimal-scaled values stored as integers, about 3–5 B/sample instead of 6–7 for two-decimal sensor values) are left for later; the format byte allows them.
+
+### Rulings taken during the build (2026-11-30)
+
+- Undecodable tail rows and undecodable blocks are kept and skipped when read; neither `seal` nor `purge` deletes content it cannot decode. A span that keeps such a row is decoded on read, never folded from its header.
+- A count error never blocks a deletion: purge and retention remove a block or a day whatever its count says.
+- A span, and a journal block, is never split by the seal budget: `SEAL_BUDGET` (200 000 rows) is checked between spans and journal blocks, so the last one may pass it and the first one is done whatever its size. `seal` reports `more` when work is left.
+- `seal` visits only the days that may have work (days written since open, and at open the days whose tail or journal is not empty), not every day file.
+- An error while sealing one day does not stop the later days: the others are sealed, the first error is reported.
+- A `replace` restore whose `history` section is of the old format skips that section and restores the others (`history_format` in its notes); `history` alone is refused.
 
 ## Non-goals
 

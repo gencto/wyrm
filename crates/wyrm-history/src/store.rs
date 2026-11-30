@@ -56,10 +56,21 @@ const V2: &str = "v2";
 /// `seq` numbers reserved per index transaction.
 const SEQ_BLOCK: u64 = 4096;
 /// Page cache of each open file. redb's default (1 GiB) does not fit the
-/// 2 GB reference board.
-const CACHE_BYTES: usize = 8 << 20;
-/// Day files kept open (the current one, plus recent reads).
-const MAX_OPEN: usize = 4;
+/// 2 GB reference board. Open files times cache stays at most 64 MiB
+/// ([`MAX_OPEN`] 40 x 1.5 MiB = 60 MiB). Measured 2026-11-30 (ADR 0053,
+/// `tests/read_cost.rs`): the cache size barely matters, 1 MiB to 8 MiB
+/// gave the same read times, since a rollup over whole blocks reads heads and
+/// a raw read of a day touches about 1 MiB; the number of open files decides.
+const CACHE_BYTES: usize = 3 << 19;
+/// Day files kept open (the current one, plus recent reads). A file costs
+/// about 17 ms to open, so a read over more day files than this opens the
+/// rest again on every query: with 4 files the avg/1 h query over 30 days took
+/// 510 ms, with 8 and 16 the same, with 32 or more 0.8 to 1 ms. A read of
+/// 30 days meets up to 31 day files, so 40 holds it with the day being written
+/// and a few late ones. A year (365 files) is not held: it takes about 6 s,
+/// opened file by file; more open files would also press on the process's
+/// file limit.
+const MAX_OPEN: usize = 40;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
