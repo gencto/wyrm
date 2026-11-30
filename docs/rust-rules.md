@@ -406,7 +406,14 @@ literal or a `CONST` key, `m["x"]`, `Value::as_*`, and the argument helpers
 `#[arg(long, default_value = "x")]` declares a command-line argument and is
 not counted). Files named `decode.rs`,
 `decode/`, the codec in `wyrm-core/src/value.rs` and the decoder behind
-`#[derive(Args)]` (`wyrm-core/src/args.rs`) are exempt.
+`#[derive(Args)]` (`wyrm-core/src/args.rs`) are exempt. Not counted, since
+they read no field: a `["x"]` with no expression right before its `[` (a
+slice pattern over path segments in a `match`, `["links", id, ..]`,
+`([""], _)`, and a slice literal, `&["in"]`, `vec!["x"]`, `: ["quic"]`), and
+a `Some(Value::…` that builds a value (after `Ok(`, `Err(`, `return`, `=>`,
+`=` or `name:`, or a whole statement or tail expression) unless it is the
+pattern of an arm or a `let` (`Ok(Some(Value::Str(s))) =>` counts); taught
+to the script on 2026-11-30 (issues #210, #212), 291 hits fewer.
 
 C12 `admin-arg-read`, in `crates/wyrm-admin/src`, `crates/wyrm-storage/src` and
 `links/alarm/src` (`C12_CRATES` in the script; baseline 0; the other crates

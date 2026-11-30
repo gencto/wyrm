@@ -485,27 +485,68 @@ ARG_HELPERS = (
 )
 # The codec of `Value` and the decoder behind `#[derive(Args)]`.
 DECODERS = ("crates/wyrm-core/src/value.rs", "crates/wyrm-core/src/args.rs")
+C4_SOME = r"\bSome\(\s*&?\s*Value::(?:Str|UInt|Int|Bool|Float|Map|Array|Bytes|Null)\b"
 C4_PATTERNS = [
-    r"\bSome\(\s*&?\s*Value::(?:Str|UInt|Int|Bool|Float|Map|Array|Bytes|Null)\b",
+    C4_SOME,
     r"\bif\s+let\s+(?:Some\(\s*)?&?Value::(?:Str|UInt|Int|Bool|Float|Map|Array|Bytes)\(",
     r"\blet\s+(?:Some\(\s*)?&?Value::(?:Str|UInt|Int|Bool|Float|Map|Array|Bytes)\([^)]*\)\s*\)?\s*=",
     r'\.(?:get|get_mut|remove|contains_key)\(\s*&?\s*(?:"[^"\n]*"(?:\.to_\w+\(\))?|[A-Z][A-Z0-9_]+)\s*\)',
-    r'\[\s*"[^"\n]*"\s*\]',
+    # an index `m["x"]`: an expression (a name, a call, an index) right before the `[`; not
+    # a slice pattern (`["links", id, ..]`, `([""], _)`) or a literal (`&["in"]`, `vec!["x"]`,
+    # `: ["quic"]`, `= ["history"]`)
+    r'(?<=[\w)\]])\[\s*"[^"\n]*"\s*\]',
     r"\bValue::as_\w+\b",
     ARG_HELPERS,
 ]
+# What comes before a `Some(Value::…` that builds a value, never a pattern: an answer
+# (`Ok(Some(Value::Map(…)))`, `return`, an arm's body after `=>`), a value given to a name
+# (`x = …`, `let x = …`, a field `default: …`).
+C4_BUILT_AFTER = re.compile(r"(?:\bOk\(|\bErr\(|\breturn|=>|(?<![=!<>])=|\b\w+:)\s*$")
+# What follows a `Some(Value::…(..))` in a pattern: an arm (`=>`), a guard (`if`), another
+# alternative (`|`), the value it is matched against (`let PAT =`, not `==`).
+C4_PATTERN_BEFORE = re.compile(r"\s*(?:=>|if\b|\||=(?!=))")
+
+
+def c4_builds(s: Source, at: int) -> bool:
+    """The `Some(Value::…` at `at` builds a value (an answer, a default), so it reads no field:
+    after `Ok(`, `Err(`, `return`, `=>`, `=` or `name:`, or as a whole statement or tail
+    expression (after `{`, `;` or `}`); and in neither case the pattern of an arm or a `let`
+    (`Ok(Some(Value::Str(s))) =>` reads)."""
+    head = s.masked[max(0, at - 80) : at]
+    if not (C4_BUILT_AFTER.search(head) or re.search(r"[{;}]\s*$", head)):
+        return False
+    j, depth = at + len("Some"), 0
+    while j < len(s.masked):
+        if s.masked[j] == "(":
+            depth += 1
+        elif s.masked[j] == ")":
+            depth -= 1
+            if depth == 0:
+                break
+        j += 1
+    # past the parentheses that close around it (`Ok(…)`)
+    j += 1
+    while j < len(s.masked) and s.masked[j] in ") \t\n":
+        j += 1
+    return not C4_PATTERN_BEFORE.match(s.masked, j)
 
 
 def c4(s: Source) -> list[int]:
-    """A field of a `Value` map read by hand outside a decoder: `Some(Value::…`, `if let
-    Value::…(`, `let Value::…(..) =`, `.get/get_mut/remove/contains_key("x" | CONST)`,
-    `m["x"]`, `Value::as_*`, and the argument helpers (`arg_str(&args, "x")`, …)."""
+    """A field of a `Value` map read by hand outside a decoder: `Some(Value::…` (not one that
+    builds a value), `if let Value::…(`, `let Value::…(..) =`,
+    `.get/get_mut/remove/contains_key("x" | CONST)`, `m["x"]`, `Value::as_*`, and the argument
+    helpers (`arg_str(&args, "x")`, …)."""
     # a `decode.rs` is a decoder module; not in a crate of C12 (`C12_CRATES`), where an
     # action's struct is the decoder and C12 counts every other read of its arguments
     decoder = s.path.endswith("/decode.rs") or "/decode/" in s.path
     if (decoder and not s.path.startswith(C12_CRATES)) or s.path in DECODERS:
         return []
-    hits = [m.start() for p in C4_PATTERNS for m in re.finditer(p, s.code)]
+    hits = [
+        m.start()
+        for p in C4_PATTERNS
+        for m in re.finditer(p, s.code)
+        if p != C4_SOME or not c4_builds(s, m.start())
+    ]
     return s.hits("C4", hits)
 
 
@@ -1390,6 +1431,23 @@ PROBES = [
     ("C4", "x.rs", '#[arg(long, conflicts_with = "base", value_name = "HEX")]\nname: Option<String>,', 0),
     ("C4", "x.rs", '#[arg(\n    long,\n    default_value = "flows"\n)]\nflows: String,', 0),
     ("C4", "x.rs", '#[arg(long)]\nname: String,\nfn f(args: &Value) { let n = arg_str(args, "name"); }', 1),
+    # C4: an index by a literal reads a field; a slice pattern or a slice literal does not
+    ("C4", "x.rs", 'fn f(m: &Map) -> &Value { &m["name"] }', 1),
+    ("C4", "x.rs", 'fn f(m: &Map) -> &Value { &g(m)["name"] }', 1),
+    ("C4", "x.rs", 'fn f(p: &[&str]) -> u8 { match p { ["links", id, ..] => 1, [""] => 2, _ => 0 } }', 0),
+    ("C4", "x.rs", 'fn f(p: &[&str]) -> u8 { match (p, 1) { (["links"], _) => 1, _ => 0 } }', 0),
+    ("C4", "x.rs", 'const N: [&str; 1] = ["h"];\nfn f() { g(&["in"]); let v = vec!["x"]; json!({ "a": ["quic"] }); }', 0),
+    # C4: `Some(Value::…` in a pattern or a comparison reads a field; one that builds an
+    # answer, an arm's value, a default or a tail expression does not
+    ("C4", "x.rs", 'fn f(v: Option<&Value>) -> &str { match v { Some(Value::Str(s)) => s, _ => "" } }', 1),
+    ("C4", "x.rs", "fn f(v: Option<&Value>) -> u8 { match v { None | Some(Value::Null) => 0, _ => 1 } }", 1),
+    ("C4", "x.rs", 'fn f(r: R) -> &str { match r { Ok(Some(Value::Str(s))) => s, _ => "" } }', 1),
+    ("C4", "x.rs", "fn f(v: Option<&Value>) -> bool { v == Some(&Value::Bool(true)) }", 1),
+    ("C4", "x.rs", "fn f(v: Option<&Value>) -> bool { matches!(v, Some(Value::Map(_))) }", 1),
+    ("C4", "x.rs", "fn f(m: Map) -> R { Ok(Some(Value::Map(m))) }", 0),
+    ("C4", "x.rs", "fn f(x: u8) -> Option<Value> { match x { 0 => Some(Value::UInt(1)), _ => None } }", 0),
+    ("C4", "x.rs", "fn f(v: Vec<Value>) -> Option<Value> { let n = v.len(); Some(Value::Array(v)) }", 0),
+    ("C4", "x.rs", "fn f(p: &mut P) { p.default = Some(Value::Bool(false)); let q = P { default: Some(Value::UInt(0)) }; }", 0),
     # C12: wyrm-admin reads and declares an action's arguments only through its struct
     ("C12", ADMIN + "x.rs", 'fn f(args: &Value) { let n = arg_str(args, "name"); }', 2),
     ("C12", ADMIN + "x.rs", 'fn f(args: &Value) { let n = int_arg::<u32>(args, "n")?; }', 2),
