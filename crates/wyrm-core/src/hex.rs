@@ -1,7 +1,9 @@
 //! The one hex and SHA-256 helper of the workspace (review X2, docs/rust-rules.md §11).
 //!
-//! Hex is lowercase on the way out; on the way in both cases are read, and a text
-//! that is not hex is `None`, never a partial or zero result. The digest is
+//! Hex is lowercase on the way out by default ([`encode`], [`encode_sep`],
+//! [`sha256_hex`]); [`encode_upper`] writes uppercase where a protocol or a device
+//! asks for it. On the way in both cases are read, and a text that is not hex is
+//! `None`, never a partial or zero result. The digest is
 //! SHA-256 of `sha2`. A crate does not write its own `{:02x}` loop or
 //! `from_str_radix` pair: twelve of them had three different rules for case and
 //! length.
