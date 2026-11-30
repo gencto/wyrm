@@ -1122,6 +1122,122 @@ fn typed_errors_meet_their_status() {
         assert!(!e.is_quiet(), "{what}: the caller reads why");
     }
 
+    // the other files of #201: the log level, grants, the broker's update
+    // and `send`
+    use super::broker_update::{layout_refusal, ChannelUrlError, IndexError};
+    use super::send::{FolderError, SenderKeyError};
+    use crate::logs::LogError;
+    use crate::registry::GrantError;
+    let directive = || {
+        tracing_subscriber::EnvFilter::try_new("a=b=c")
+            .map(|_| ())
+            .unwrap_err()
+    };
+    let reload = || {
+        use tracing_subscriber::{reload, EnvFilter, Registry};
+        let (layer, handle) = reload::Layer::<EnvFilter, Registry>::new(EnvFilter::new("info"));
+        drop(layer);
+        handle.reload(EnvFilter::new("warn")).unwrap_err()
+    };
+    let url = || wyrm_core::weburl::Url::parse("x").unwrap_err();
+    let other: Vec<(String, LinkError, Status)> = vec![
+        (
+            s("LogError::Directive"),
+            LogError::Directive(directive()).into(),
+            Status::InvalidParameter,
+        ),
+        (
+            s("LogError::Reload"),
+            LogError::Reload(reload()).into(),
+            Status::InvalidParameter,
+        ),
+        (
+            s("GrantError::Root"),
+            GrantError::Root(s("x/y")).into(),
+            Status::InvalidParameter,
+        ),
+        (
+            s("GrantError::Section"),
+            GrantError::Section(s("wy/{site}/sys")).into(),
+            Status::InvalidParameter,
+        ),
+        (
+            s("GrantError::Segment"),
+            GrantError::Segment {
+                path: s("wy/{site}/downstream/*"),
+                source: seg(),
+            }
+            .into(),
+            Status::InvalidParameter,
+        ),
+        (
+            s("GrantError::Suffix"),
+            GrantError::Suffix(s("wy/{site}/downstream/l/~val")).into(),
+            Status::InvalidParameter,
+        ),
+        (
+            s("GrantError::Level"),
+            GrantError::Level(wyrm_core::Perm::Config).into(),
+            Status::InvalidParameter,
+        ),
+        (
+            s("ChannelUrlError::Url"),
+            ChannelUrlError::Url(url()).into(),
+            Status::InvalidParameter,
+        ),
+        (
+            s("ChannelUrlError::NoFile"),
+            ChannelUrlError::NoFile.into(),
+            Status::InvalidParameter,
+        ),
+        (
+            s("FolderError"),
+            FolderError(s("../x")).into(),
+            Status::InvalidParameter,
+        ),
+        (
+            s("IndexError::NoChannel"),
+            IndexError::NoChannel.into(),
+            Status::InternalError,
+        ),
+        (
+            s("IndexError::Fetch"),
+            IndexError::Fetch(crate::fetch::FetchError::Scheme).into(),
+            Status::InternalError,
+        ),
+        (
+            s("IndexError::Release"),
+            IndexError::Release(crate::release::ReleaseError::NoPinnedKey).into(),
+            Status::InternalError,
+        ),
+        (
+            s("SenderKeyError::Store"),
+            SenderKeyError::Store(std::io::Error::other("no").into()).into(),
+            Status::InternalError,
+        ),
+        (
+            s("the update gate's LayoutError"),
+            layout_refusal(&crate::release::LayoutError::Version(
+                crate::release::BadVersion(s("x y")),
+            )),
+            Status::NotSupported,
+        ),
+    ];
+    for (what, e, want) in other {
+        assert_eq!(e.status, want, "{what}");
+        assert!(!e.is_quiet(), "{what}: the caller reads why");
+    }
+    // the index's own text follows the prefix the answers had
+    assert_eq!(
+        LinkError::from(IndexError::NoChannel).message,
+        "releases index: no updates.channel"
+    );
+    assert_eq!(
+        LinkError::from(FolderError(s("../x"))).message,
+        "backups.send_links: folder \"../x\": a relative path of plain names (no `..`, no \
+         empty segment)"
+    );
+
     // answered, not refused: the status of the answer is `Ok`
     let answered: Vec<(&str, Box<dyn std::fmt::Display>)> = vec![
         (

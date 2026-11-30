@@ -58,6 +58,21 @@ pub enum SenderKeyError {
 #[error("folder {0:?}: a relative path of plain names (no `..`, no empty segment)")]
 pub struct FolderError(pub String);
 
+/// `send` with a sender key that could not be made or read: `InternalError`.
+impl From<SenderKeyError> for LinkError {
+    fn from(e: SenderKeyError) -> Self {
+        LinkError::internal(e.to_string())
+    }
+}
+
+/// `send` through a `backups.send_links` entry whose folder is not one:
+/// `InvalidParameter`.
+impl From<FolderError> for LinkError {
+    fn from(e: FolderError) -> Self {
+        LinkError::invalid_parameter(format!("backups.send_links: {e}"))
+    }
+}
+
 /// Why a backup that began its way to a file store did not arrive. The text
 /// is the job's `send_error` and the detail of its audit record.
 #[derive(Debug, thiserror::Error)]
@@ -245,7 +260,7 @@ fn target_of(j: &Job, a: &SendBackup, send_links: &[SendLink]) -> Result<Target,
              backups.send_links in wyrmd.json5 (set on the host)"
         )));
     };
-    check_folder(&entry.folder).map_err(|e| bad(&format!("backups.send_links: {e}")))?;
+    check_folder(&entry.folder).map_err(LinkError::from)?;
     let conn = Some(a.connection.as_str())
         .filter(|c| plain(c))
         .ok_or_else(|| bad("connection: required, a connection of the link"))?;
@@ -458,9 +473,7 @@ pub(super) async fn send(
     if !ctl.registry().links.contains_key(&to.link) {
         return Err(LinkError::not_found(format!("link {}", to.link)));
     }
-    let key = ctl
-        .sender_seed()
-        .map_err(|e| LinkError::internal(e.to_string()))?;
+    let key = ctl.sender_seed().map_err(LinkError::from)?;
     let scope = format!("wy/{}/downstream/{}", ctl.cfg.site, to.link);
     // good for the host's folder and the connection's upload actions only
     let tokens = wyrm_client::SigningTokens::new(key, ctl.cfg.site.clone())

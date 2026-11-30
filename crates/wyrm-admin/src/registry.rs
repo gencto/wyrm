@@ -273,6 +273,14 @@ pub enum GrantError {
     StorageRoot(String),
 }
 
+/// `links/<id> ▸ grant` with a path or level no link is granted:
+/// `InvalidParameter`.
+impl From<GrantError> for wyrm_link_sdk::LinkError {
+    fn from(e: GrantError) -> Self {
+        wyrm_link_sdk::LinkError::invalid_parameter(e.to_string())
+    }
+}
+
 /// A link grant path: `wy/{site}/downstream[/…]` or `wy/{site}/dataflows[/…]`, plain
 /// segments (no wildcards, no suffixes). `dataflows` grants stop at `read`.
 pub fn check_grant(path: &str, level: wyrm_core::Perm) -> Result<(), GrantError> {
