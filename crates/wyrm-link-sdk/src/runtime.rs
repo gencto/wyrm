@@ -456,8 +456,13 @@ pub async fn spawn<L: Link>(
 /// every change. An unreadable sample is ignored.
 async fn follow_overlays(ctx: LinkCtx, key: String) {
     let session = ctx.client().clone();
-    // subscribe first: no update is lost between the get and the subscriber
-    let sub = match session.declare_subscriber(&key).await {
+    // subscribe first: no update is lost between the get and the subscriber. Each sample is
+    // the whole state, so the newest wins and the handler never waits (`crate::feed`).
+    let sub = match session
+        .declare_subscriber(&key)
+        .with(zenoh::handlers::RingChannel::new(1))
+        .await
+    {
         Ok(s) => s,
         Err(e) => {
             debug!("cannot follow {key}: {e}");
@@ -524,7 +529,14 @@ fn decode_overlays(payload: &[u8]) -> Option<crate::tree::Overlays> {
 
 /// Re-publish whenever the broker's liveliness token re-appears.
 async fn republish_on(ctx: LinkCtx, key: String) {
-    let sub = match ctx.client().liveliness().declare_subscriber(&key).await {
+    // the newest presence of one token wins; the handler never waits (`crate::feed`)
+    let sub = match ctx
+        .client()
+        .liveliness()
+        .declare_subscriber(&key)
+        .with(zenoh::handlers::RingChannel::new(1))
+        .await
+    {
         Ok(s) => s,
         Err(e) => {
             warn!("cannot watch {key}: {e}");
@@ -704,8 +716,21 @@ async fn serve<C: Send + 'static>(
 
 type Profiles = Arc<std::sync::RwLock<HashMap<String, ProfileDef>>>;
 
+/// Profile samples queued for [`follow_profiles`]; past them the follower reads all again.
+const PROFILE_FEED: usize = 1024;
+/// The first pause before profiles are read again when none came; it doubles up to
+/// [`PROFILE_READ_MAX`].
+const PROFILE_READ_FIRST: Duration = Duration::from_secs(1);
+const PROFILE_READ_MAX: Duration = Duration::from_secs(60);
+
 /// Keep `cache` equal to `wy/<site>/pub/*/~meta`: subscribe first, then
 /// read everything once (no lost-update window).
+///
+/// The broker always answers its built-in profiles, so a read that brings none
+/// did not reach it (a link started before the admin's queryable, or a full
+/// queue there): it is made again, with a growing pause, until a profile comes
+/// by a read or by the subscriber. When the subscriber's queue was full
+/// ([`crate::feed`]), everything is read again and replaces the cache.
 async fn follow_profiles(session: Session, site: String, cache: Profiles) {
     let prefix = format!("{}/{site}/pub/", keyspace::ROOT);
     let name_of = |k: &str| {
@@ -713,9 +738,80 @@ async fn follow_profiles(session: Session, site: String, cache: Profiles) {
             .and_then(|r| r.strip_suffix("/~meta"))
             .map(str::to_owned)
     };
-    let Ok(sub) = session.declare_subscriber(format!("{prefix}*/~meta")).await else {
+    let (handler, mut feed) = crate::feed::bounded(PROFILE_FEED);
+    let Ok(_sub) = session
+        .declare_subscriber(format!("{prefix}*/~meta"))
+        .callback(handler)
+        .await
+    else {
         return;
     };
+    let write = || cache.write().unwrap_or_else(|p| p.into_inner());
+    // when the next full read is due, and whether it replaces the cache
+    let mut read: Option<(Duration, bool)> = Some((Duration::ZERO, false));
+    let mut pause = PROFILE_READ_FIRST;
+    // a sample came from the subscriber: an empty cache is the state then
+    let mut heard = false;
+    loop {
+        let event = match read {
+            None => feed.next().await,
+            Some((after, replace)) => tokio::select! {
+                e = feed.next() => e,
+                () = tokio::time::sleep(after) => {
+                    let all = read_profiles(&session, &prefix, &name_of).await;
+                    // nothing came: no answer, unless the subscriber has shown the state
+                    let again = all.is_empty() && (replace || (write().is_empty() && !heard));
+                    if !all.is_empty() {
+                        let mut c = write();
+                        if replace {
+                            c.clear();
+                        }
+                        c.extend(all);
+                        pause = PROFILE_READ_FIRST;
+                    }
+                    read = again.then(|| {
+                        let next = pause;
+                        pause = (pause * 2).min(PROFILE_READ_MAX);
+                        (next, replace)
+                    });
+                    continue;
+                }
+            },
+        };
+        match event {
+            None => return,
+            Some(Err(crate::feed::Lost)) => {
+                debug!("profile samples were dropped: reading all again");
+                read = Some((Duration::ZERO, true));
+            }
+            Some(Ok(s)) => {
+                heard = true;
+                let Some(n) = name_of(s.key_expr().as_str()) else {
+                    continue;
+                };
+                let mut c = write();
+                match s.kind() {
+                    zenoh::sample::SampleKind::Delete => {
+                        c.remove(&n);
+                    }
+                    zenoh::sample::SampleKind::Put => {
+                        if let Ok(p) = from_slice::<ProfileDef>(&s.payload().to_bytes()) {
+                            c.insert(n, p);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Every profile `wy/<site>/pub/*/~meta` answers now (none on no answer).
+async fn read_profiles(
+    session: &Session,
+    prefix: &str,
+    name_of: &impl Fn(&str) -> Option<String>,
+) -> HashMap<String, ProfileDef> {
+    let mut out = HashMap::new();
     if let Ok(replies) = session
         .get(format!("{prefix}*/~meta"))
         .timeout(Duration::from_secs(5))
@@ -727,29 +823,11 @@ async fn follow_profiles(session: Session, site: String, cache: Profiles) {
                 name_of(s.key_expr().as_str()),
                 from_slice::<ProfileDef>(&s.payload().to_bytes()),
             ) {
-                cache
-                    .write()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .insert(n, p);
+                out.insert(n, p);
             }
         }
     }
-    while let Ok(s) = sub.recv_async().await {
-        let Some(n) = name_of(s.key_expr().as_str()) else {
-            continue;
-        };
-        let mut c = cache.write().unwrap_or_else(|p| p.into_inner());
-        match s.kind() {
-            zenoh::sample::SampleKind::Delete => {
-                c.remove(&n);
-            }
-            zenoh::sample::SampleKind::Put => {
-                if let Ok(p) = from_slice::<ProfileDef>(&s.payload().to_bytes()) {
-                    c.insert(n, p);
-                }
-            }
-        }
-    }
+    out
 }
 
 /// Spec 04: `origin` is trusted only with a valid token. It must be the

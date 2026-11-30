@@ -89,6 +89,9 @@ async fn watch(ctx: LinkCtx, point: String, site: String) {
             .liveliness()
             .declare_subscriber(&key)
             .history(true)
+            // one token: its newest presence wins, and the handler never waits
+            // (`wyrm_link_sdk::feed`)
+            .with(zenoh::handlers::RingChannel::new(1))
             .await
         {
             Ok(s) => break s,
@@ -138,7 +141,7 @@ pub(crate) trait Presence {
 }
 
 impl Presence
-    for zenoh::pubsub::Subscriber<zenoh::handlers::FifoChannelHandler<zenoh::sample::Sample>>
+    for zenoh::pubsub::Subscriber<zenoh::handlers::RingChannelHandler<zenoh::sample::Sample>>
 {
     async fn next(&mut self) -> Option<bool> {
         let s = self.recv_async().await.ok()?;

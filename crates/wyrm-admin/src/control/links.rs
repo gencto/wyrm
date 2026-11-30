@@ -3,15 +3,22 @@
 
 use super::*;
 
+/// Token changes of links queued for [`watch_states`]; past them it reads the tokens again.
+const LINK_STATE_FEED: usize = 1024;
+
 /// `links/<id>/state` from liveliness (`downstream/<id>`), the supervisor and the
 /// embedded table.
 pub(super) async fn watch_states(ctl: Arc<Control>, ctx: LinkCtx, embedded: Running) {
     let down = format!("wy/{}/downstream/*", ctl.cfg.site);
-    let live = match ctx
+    // an embedded link declares its token in this process: the handler runs on that
+    // thread and never waits (`wyrm_link_sdk::feed`); what it dropped is read again
+    let (handler, mut live) = wyrm_link_sdk::feed::bounded(LINK_STATE_FEED);
+    let _live = match ctx
         .client()
         .liveliness()
         .declare_subscriber(&down)
         .history(true)
+        .callback(handler)
         .await
     {
         Ok(s) => s,
@@ -20,20 +27,34 @@ pub(super) async fn watch_states(ctl: Arc<Control>, ctx: LinkCtx, embedded: Runn
             return;
         }
     };
+    let id_of = |k: &str| k.rsplit('/').next().map(str::to_owned);
     let mut connected: HashSet<String> = HashSet::new();
     let mut shown: HashMap<String, usize> = HashMap::new();
     let mut tick = tokio::time::interval(Duration::from_millis(250));
     loop {
         tokio::select! {
-            s = live.recv_async() => {
-                let Ok(s) = s else { return };
-                if let Some(id) = s.key_expr().as_str().rsplit('/').next() {
-                    match s.kind() {
-                        zenoh::sample::SampleKind::Put => { connected.insert(id.to_owned()); }
-                        zenoh::sample::SampleKind::Delete => { connected.remove(id); }
+            s = live.next() => match s {
+                None => return,
+                Some(Ok(s)) => {
+                    if let Some(id) = id_of(s.key_expr().as_str()) {
+                        match s.kind() {
+                            zenoh::sample::SampleKind::Put => { connected.insert(id); }
+                            zenoh::sample::SampleKind::Delete => { connected.remove(&id); }
+                        }
                     }
                 }
-            }
+                Some(Err(wyrm_link_sdk::feed::Lost)) => {
+                    // the tokens there now are the state
+                    if let Ok(replies) = ctx.client().liveliness().get(&down).await {
+                        connected.clear();
+                        while let Ok(r) = replies.recv_async().await {
+                            if let Some(id) = r.result().ok().and_then(|s| id_of(s.key_expr().as_str())) {
+                                connected.insert(id);
+                            }
+                        }
+                    }
+                }
+            },
             _ = tick.tick() => {}
         }
         let running: HashSet<String> = embedded.lock().await.keys().cloned().collect();
