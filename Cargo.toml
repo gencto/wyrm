@@ -217,3 +217,16 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.wasmparser]
 opt-level = 3
+# The update tests (crates/wyrmd/tests/update.rs) pack, unpack and hash a debug
+# `wyrmd` of some 400 MB several times; unoptimized, gzip and SHA-256 took
+# minutes per test and ran the CI job past its time limit.
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+[profile.dev.package.zlib-rs]
+opt-level = 3
+[profile.dev.package.crc32fast]
+opt-level = 3
+[profile.dev.package.adler2]
+opt-level = 3
+[profile.dev.package.sha2]
+opt-level = 3
