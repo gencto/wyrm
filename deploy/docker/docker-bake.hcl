@@ -39,8 +39,9 @@ variable "REVISION" {
 
 # The GitHub Actions layer cache: a scope prefix per platform (the workflow sets it; empty = no
 # cache). Every image keeps its own final layers in its own scope (mode=min), never the toolchain
-# or the build stage: a re-run of the same sources takes every image from it without compiling,
-# and the four platforms stay well under the repository's 10 GB, which CI's own caches share.
+# or the build stage, so the four platforms stay well under the repository's 10 GB, which CI's
+# own caches share. A re-run of the same sources is expected to take every image from it
+# without compiling (to be confirmed by the first tag run with it).
 variable "CACHE" {
   default = ""
 }

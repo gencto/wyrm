@@ -59,6 +59,9 @@ laptop.
    ```sh
    git tag docker-v0.1.0 && git push origin docker-v0.1.0
    ```
+4. When `merge` has published every image, record the tag for the install page
+   (`site/install/docker.json`, the command is in site/README.md) and merge that: the page pulls
+   the images of the tag recorded there, so until then it keeps the version before.
 
 A run without the secret, or with a tag that is not the workspace version, fails in its first
 job and pushes nothing. Actions ▸ docker-images ▸ Run workflow builds every platform and pushes
@@ -70,11 +73,12 @@ image of that platform, and pushes each image by digest with its attestations; o
 puts the four digests of each image into one manifest list and tags it. The compile runs on the
 runner's own architecture in every job (cargo-zigbuild for arm/v7 and arm/v6, no emulation);
 only `apk add` of the tools image runs under QEMU. The GitHub Actions cache keeps the final
-layers of every image, per platform and image (`mode=min`), so a run on the same sources (a
-re-run, or a tag on a commit that a build-only run on `main` built) takes every image from it
-and compiles nothing. It keeps neither the toolchain nor the build stage: those of four
-platforms (`mode=max`) were several GB, and the repository has 10 GB of Actions cache in all,
-which CI's own caches share. Cargo's own cache mounts do not outlive a runner, so changed
+layers of every image, per platform and image (`mode=min`). It keeps neither the toolchain nor
+the build stage: those of four platforms (`mode=max`) were several GB, and the repository has
+10 GB of Actions cache in all, which CI's own caches share. A run on the same sources (a
+re-run, or a tag on a commit that a build-only run on `main` built) is expected to take every
+image from it without compiling; the first tag run after this change (2026-12-01) is to
+confirm that. Cargo's own cache mounts do not outlive a runner, so changed
 sources compile from the start.
 
 The pull rate limit. Docker Hub counts every manifest GET as a pull, and a personal account

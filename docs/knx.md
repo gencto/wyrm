@@ -235,9 +235,10 @@ Why these levels:
 No action holds the connection while it waits for the bus. The link queues
 the telegram at once and waits for the answer beside the connection, so the
 tree goes on taking telegrams and no point changes its quality. The wait
-ends with the connection: after a `stop`, an `edit` or a restart the caller
-gets `disconnected`, and a telegram of the action that was still queued is
-not sent. One action runs
+ends with the connection: after the connection's `stop` or `restart`, or an
+`edit` that reconnects it, the caller gets `disconnected`, and a telegram of
+the action that was still queued is not sent. An edit of a device or a point
+does not reconnect: the action goes on. One action runs
 on a connection at a time; a second one answers `busy`. A `~set` waits for
 its confirmation (at most 1 s for the acknowledge, one repeat, then
 `timeout_ms`); the telegrams that come meanwhile are kept and published when

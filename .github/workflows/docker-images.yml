@@ -142,9 +142,10 @@ jobs:
       # platform (CACHE, deploy/docker/docker-bake.hcl), mode=min. Decided (issue #230): mode=max
       # kept the toolchain and the build stage of four platforms, several GB, beside about 9 GB
       # of CI's own caches under the repository's 10 GB limit, so each tag run evicted the caches
-      # every pull request uses. mode=min still takes every image from the cache when the sources
-      # are the same (a re-run, or a tag on a commit that a build-only run on main built); changed
-      # sources compile from the start either way (cargo's cache mounts do not survive a runner).
+      # every pull request uses. With mode=min a run on the same sources (a re-run, or a tag on a
+      # commit that a build-only run on main built) is expected to take every image from the
+      # cache (the first tag run with it confirms that); changed sources compile from the start
+      # either way (cargo's cache mounts do not survive a runner).
       - id: bake
         uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
         env:
