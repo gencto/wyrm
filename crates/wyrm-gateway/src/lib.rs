@@ -149,6 +149,10 @@ impl GatewayConfig {
     }
 }
 
+/// Room a user's token keeps for the key of its request (its one grant) when the gateway
+/// bounds the user's grants ([`Gateway::token_fits`]).
+const REQUEST_KEY_ROOM: usize = 4096;
+
 /// Per-request tokens of one user: for the own site, and for a downstream
 /// site with the own-site grants rewritten to it (`wy/<site>/…` →
 /// `wy/<d>/…`, `wy/**` as it is) and the subject `user:<name>@<site>`
@@ -967,6 +971,60 @@ impl Gateway {
         }
     }
 
+    /// The longest token a user `name` with `grants` gets fits the length every responder
+    /// reads (spec 04 0.2.36, [`wyrm_core::ptok::MAX_PTOK_LEN`]). A token of an action
+    /// carries all the user's grants (claim `auth`), for this site or rewritten for the
+    /// downstream site of the longest name, and keeps [`REQUEST_KEY_ROOM`] bytes for the
+    /// key of its request. An edit that would make it longer is refused where it is made,
+    /// not at the user's first action (issue #151).
+    fn token_fits(&self, who: &str, name: &str, grants: &Grants) -> Result<()> {
+        let own = self.cfg.site.as_str();
+        let longest = self
+            .downstream_sites
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .iter()
+            .max_by_key(|s| s.len())
+            .filter(|s| s.len() > own.len())
+            .cloned();
+        let site = longest.as_deref().unwrap_or(own);
+        let auth = grants
+            .list
+            .iter()
+            .map(|g| wyrm_core::ptok::Grant {
+                k: wyrm_core::ptok::grant_for_site(&g.k, own, site),
+                p: g.p,
+            })
+            .collect();
+        let claims = wyrm_core::PtokClaims {
+            sub: format!("user:{name}@{own}"),
+            grants: vec![wyrm_core::ptok::Grant {
+                k: String::new(),
+                p: Perm::Config,
+            }],
+            max: Perm::Config,
+            iat: u64::MAX,
+            exp: u64::MAX,
+            site: site.to_owned(),
+            auth: Some(auth),
+            args: Some([0; 32]),
+            ..Default::default()
+        };
+        let len = 1
+            + wyrm_core::codec::encode_to_vec(&claims).len()
+            + wyrm_core::ptok::SIG_LEN
+            + REQUEST_KEY_ROOM;
+        if len > wyrm_core::ptok::MAX_PTOK_LEN {
+            return Err(Error::Rejected(format!(
+                "{who}: {} grants make a token of {len} bytes with room for its \
+                 request key, more than the {} a responder reads; use fewer, wider grants",
+                grants.list.len(),
+                wyrm_core::ptok::MAX_PTOK_LEN
+            )));
+        }
+        Ok(())
+    }
+
     /// Store the hash of a setup code (64 hex digits) as the pending setup
     /// (ADR 0051 §3), in place of one pending before: `false`, and nothing
     /// written, when a user exists.
@@ -1154,6 +1212,7 @@ impl Gateway {
         }
         users::check_password(password).map_err(Error::Rejected)?;
         self.check_roles(&roles)?;
+        self.token_fits(&format!("user {name}"), name, &self.grants_of(&roles))?;
         let hash = users::hash_password(password).map_err(Error::Rejected)?;
         self.store().apply(Op::AddUser {
             name: name.into(),
@@ -1176,6 +1235,7 @@ impl Gateway {
 
     pub fn set_roles(&self, name: &str, roles: Vec<String>) -> Result<()> {
         self.check_roles(&roles)?;
+        self.token_fits(&format!("user {name}"), name, &self.grants_of(&roles))?;
         self.store().apply(Op::SetRoles {
             name: name.into(),
             roles,
@@ -1246,8 +1306,9 @@ impl Gateway {
 
     /// Add, change or (at `none`) remove the grant on `key` of `role`; a new
     /// role starts empty. Refused when no enabled user would keep `config`
-    /// on `wy/<site>/sys/**` (user management needs one). Sessions see the
-    /// change on their next request.
+    /// on `wy/<site>/sys/**` (user management needs one), and when a user of
+    /// the role would get a token longer than a responder reads (spec 04 0.2.36).
+    /// Sessions see the change on their next request.
     pub fn set_grant(&self, role: &str, key: &str, level: Perm) -> Result<()> {
         if !users::valid_name(role) {
             return Err(Error::Rejected(format!("invalid role name {role:?}")));
@@ -1263,6 +1324,18 @@ impl Gateway {
         let grants = roles::with_grant(table.get(role).unwrap_or_default(), key, level)
             .map_err(Error::Rejected)?;
         table.insert(role, grants.clone());
+        if level != Perm::None {
+            // the role alone (a user given it later), and every user who holds it now
+            let site = self.cfg.site.as_str();
+            let alone = table.grants(site, &[role.to_owned()]);
+            self.token_fits(&format!("role {role}"), "", &alone)?;
+            for (name, u) in &store.state().users {
+                if u.roles.iter().any(|r| r == role) {
+                    let all = table.grants(site, &u.roles);
+                    self.token_fits(&format!("user {name}"), name, &all)?;
+                }
+            }
+        }
         let sys = format!("wy/{}/sys/**", self.cfg.site);
         let admin_left = store.state().users.values().any(|u| {
             !u.disabled
