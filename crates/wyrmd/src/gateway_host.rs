@@ -127,6 +127,7 @@ pub(super) fn open_gateway(
             tracing::info!(user = %g.admin_user, "gateway: first admin created");
         }
     }
+    setup_needs_a_ca(cfg, g, &gw)?;
     if let Some(f) = &g.setup_file {
         import_setup_file(&gw, f);
     }
@@ -143,6 +144,44 @@ pub(super) fn open_gateway(
         ),
     }
     Ok(gw)
+}
+
+/// A setup client checks `setup_proof`, made for the CA it pins, before it sends the code
+/// (ADR 0051 §3): operator TLS with no CA known to the gateway (`tls_cert` one certificate
+/// and no `tls_ca`, or one of them unreadable) gives no proof, so no setup could finish.
+/// Refused at start while a setup can still happen: a pending `setup.hash`, or a
+/// `setup_file` that is there while no user exists. Once the setup is over (a user, no
+/// hash, the file gone) a `setup_file` left in `wyrmd.json5` is only a warning: a board
+/// image keeps it after its first admin (issue #215). `tls: "site_ca"` issues its
+/// certificate from the site CA; plain HTTP on loopback has no TLS to prove.
+fn setup_needs_a_ca(cfg: &Config, g: &GatewaySection, gw: &Gateway) -> Result<(), Error> {
+    if g.tls_files(&cfg.data_dir).is_none() || gateway_ca(cfg).is_some() {
+        return Ok(());
+    }
+    let file_waits = g
+        .setup_file
+        .as_deref()
+        .is_some_and(|f| f.symlink_metadata().is_ok())
+        && gw.list_users().is_empty();
+    if gw.setup_pending() || file_waits {
+        return Err(format!(
+            "gateway.setup_file: the gateway's TLS names no CA a setup client can pin \
+             (tls_cert is one certificate and no tls_ca is set, or one of them cannot be \
+             read), so /api/info gives no setup_proof and no setup can finish; set \
+             gateway.tls_ca to the CA that issued tls_cert, put the chain into tls_cert, use \
+             tls: \"site_ca\", or remove setup_file and {}",
+            pending_setup_path(cfg).display()
+        )
+        .into());
+    }
+    if g.setup_file.is_some() {
+        tracing::warn!(
+            "gateway.setup_file is set, but the gateway's TLS names no CA a setup client can \
+             pin: a new setup code would not be taken (no setup_proof); the setup is over, so \
+             the broker starts"
+        );
+    }
+    Ok(())
 }
 
 /// The gateway's pending setup (`data_dir/gateway/setup.hash`).

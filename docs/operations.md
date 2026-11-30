@@ -313,8 +313,12 @@ device that answers in place of the broker gets neither the code nor the
 new admin's password. Over plain HTTP (loopback) there is no `ca` and no
 proof. With TLS files of your own, the gateway must know the CA that
 issued its certificate: set `gateway.tls_ca`, or put the chain into
-`tls_cert`. A `setup_file` beside one certificate with no `tls_ca` would
-give no proof, so the broker refuses that configuration at start.
+`tls_cert`. One certificate with no `tls_ca` gives no proof, so the
+broker does not start while a setup can still happen with it: a
+`setup_file` is there and no user exists, or `data_dir/gateway/setup.hash`
+is pending. Set `tls_ca`, put the chain into `tls_cert`, or remove
+`setup_file` and `setup.hash`. Once the setup is over, a `setup_file` left
+in `wyrmd.json5` (a board image keeps it) is only a warning in the log.
 
 - The code may be typed in lower case, with spaces or `-` between the
   groups, or with none. Its last character must be the one `wyrmd

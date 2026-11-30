@@ -1549,12 +1549,18 @@ async fn enroll_listener_is_back_after_a_rebuild_during_enrollments() {
         .await
     };
     let ca_file = c_dir.join("pki/ca.pem");
+    // a downstream broker: its site and a request for its own new key
+    let broker = |site: &str| {
+        let key = wyrm_admin::secret::new_broker_key().unwrap().0.to_string();
+        (
+            site.to_owned(),
+            wyrm_admin::secret::broker_csr(site, &key).unwrap(),
+        )
+    };
     // one request on the enrollment endpoint, as a downstream broker sends it
-    let ask = move |site: String, token: Option<String>| {
+    let ask = move |(site, csr): (String, String), token: Option<String>| {
         let ca_file = ca_file.clone();
         async move {
-            let key = wyrm_admin::secret::new_broker_key().unwrap().0.to_string();
-            let csr = wyrm_admin::secret::broker_csr(&site, &key).unwrap();
             let mut zc = zenoh::Config::default();
             zc.insert_json5("mode", r#""client""#).unwrap();
             zc.insert_json5(
@@ -1596,21 +1602,24 @@ async fn enroll_listener_is_back_after_a_rebuild_during_enrollments() {
 
     let token = new_token().await;
     let watch = BrokerWatch::at(loopback_session(c_tcp).await, "central").await;
-    // enrollments in flight across the rebuild: one after another until it is over
+    // enrollments in flight across the rebuild: four brokers, each with its own key, ask
+    // in turn until it is over. A repeat with the same key is a poll, never a new row, so
+    // the waiting brokers stay four (the registry holds at most `MAX_ENROLLMENTS`).
+    let waiting: Vec<(String, String)> = (0..4).map(|i| broker(&format!("wait{i}"))).collect();
     let stop_asking = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let asking = {
-        let (stop, ask) = (stop_asking.clone(), ask.clone());
+        let (stop, ask, waiting) = (stop_asking.clone(), ask.clone(), waiting.clone());
         tokio::spawn(async move {
-            let mut n = 0u32;
+            let mut n = 0usize;
             while !stop.load(std::sync::atomic::Ordering::Relaxed) {
-                let _ = ask(format!("wait{n}"), None).await;
+                let _ = ask(waiting[n % waiting.len()].clone(), None).await;
                 n += 1;
             }
             n
         })
     };
     assert_eq!(
-        ask("plant".to_owned(), Some(token)).await.as_deref(),
+        ask(broker("plant"), Some(token)).await.as_deref(),
         Some("issued")
     );
     watch.rebuilt("the rebuild after plant was admitted").await;
@@ -1618,14 +1627,14 @@ async fn enroll_listener_is_back_after_a_rebuild_during_enrollments() {
     let tries = asking.await.unwrap();
     assert!(tries > 0, "enrollments ran during the rebuild");
 
-    // the listener is back: a pending enrollment answers, a second token admits
+    // the listener is back: a waiting broker's poll answers, a second token admits
     eventually("enroll listener back", 30, || async {
-        (ask("again".to_owned(), None).await.as_deref() == Some("pending")).then_some(())
+        (ask(waiting[0].clone(), None).await.as_deref() == Some("pending")).then_some(())
     })
     .await;
     let token = new_token().await;
     assert_eq!(
-        ask("cell".to_owned(), Some(token)).await.as_deref(),
+        ask(broker("cell"), Some(token)).await.as_deref(),
         Some("issued")
     );
     let _ = c_stop.send(());

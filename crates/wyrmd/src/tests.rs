@@ -1090,12 +1090,14 @@ fn key_files_are_refused_by_variant() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
-/// Issue #215.2: `gateway.setup_file` is refused at load when the gateway's TLS names no
-/// CA a setup client can pin (one operator leaf, no `tls_ca`): `/api/info` would give no
-/// `setup_proof`. A `tls_ca`, a chain in `tls_cert`, `tls: "site_ca"` and plain HTTP on
-/// loopback are taken.
+/// Issue #215.2: while a setup can still happen (a `setup_file` there and no user, or a
+/// pending `setup.hash`), the broker does not start when the gateway's TLS names no CA a
+/// setup client can pin (one operator leaf, no `tls_ca`): `/api/info` would give no
+/// `setup_proof`. Once the setup is over, a `setup_file` left in the config is only a
+/// warning: a board image keeps it after its first admin. A `tls_ca`, a chain in
+/// `tls_cert` and plain HTTP on loopback are taken with a setup pending.
 #[test]
-fn a_setup_file_needs_a_ca_the_client_can_pin() {
+fn a_pending_setup_needs_a_ca_the_client_can_pin() {
     use rcgen::{BasicConstraints, CertificateParams, IsCa, Issuer, KeyPair};
     let dir = std::env::temp_dir().join(format!("wyrmd-setup-ca-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -1119,23 +1121,64 @@ fn a_setup_file_needs_a_ca_the_client_can_pin() {
     let leaf_pem = write("leaf.pem", leaf.pem());
     let chain_pem = write("chain.pem", format!("{}{}", leaf.pem(), ca.pem()));
     let key_pem = write("leaf.key", leaf_key.serialize_pem());
-    let load = |gateway: String| {
-        Config::from_json5(&format!(
-            r#"{{ site: "plant", data_dir: {:?}, gateway: {{ {gateway}, setup_file: "/etc/wyrm/setup" }} }}"#,
-            dir.join("data")
+    let hash = wyrm_core::hex::encode(wyrm_core::setup::code_of(&[7u8; 16]).1);
+    let setup = dir.join("setup");
+    // the broker's start of the gateway, in data directory `data`
+    let open = |data: &str, gateway: String| {
+        let cfg = Config::from_json5(&format!(
+            r#"{{ site: "plant", data_dir: {:?}, gateway: {{ {gateway}, setup_file: {setup:?} }} }}"#,
+            dir.join(data)
         ))
+        .unwrap();
+        let g = cfg.gateway.clone().unwrap();
+        open_gateway(&cfg, &g, true)
     };
     let tls = |cert: &std::path::Path| {
         format!(r#"listen: "0.0.0.0:8445", tls_cert: {cert:?}, tls_key: {key_pem:?}"#)
     };
-    let e = load(tls(&leaf_pem)).unwrap_err().to_string();
-    assert!(
-        e.contains("gateway.setup_file") && e.contains("tls_ca"),
-        "{e}"
-    );
-    load(format!("{}, tls_ca: {ca_pem:?}", tls(&leaf_pem))).unwrap();
-    load(tls(&chain_pem)).unwrap();
-    load(r#"listen: "0.0.0.0:8445", tls: "site_ca""#.to_owned()).unwrap();
-    load(r#"listen: "127.0.0.1:8445""#.to_owned()).unwrap();
+    let refused = |r: Result<Arc<wyrm_gateway::Gateway>, Error>| match r {
+        Ok(_) => panic!("the gateway opened"),
+        Err(e) => {
+            let e = e.to_string();
+            assert!(
+                e.contains("tls_ca") && e.contains("remove setup_file"),
+                "{e}"
+            );
+        }
+    };
+
+    // a setup file waits, no user: refused, and the file stays for the next start
+    std::fs::write(&setup, &hash).unwrap();
+    refused(open("file", tls(&leaf_pem)));
+    assert!(setup.exists());
+    // a pending hash in the gateway's directory: refused
+    std::fs::remove_file(&setup).unwrap();
+    let pending = dir.join("hash/gateway").join(wyrm_gateway::setup::FILE);
+    std::fs::create_dir_all(pending.parent().unwrap()).unwrap();
+    std::fs::write(&pending, &hash).unwrap();
+    refused(open("hash", tls(&leaf_pem)));
+
+    // the setup is over (no file, no hash): the broker starts; a user made, then a
+    // setup file beside it is void, and the broker starts too
+    let gw = open("done", tls(&leaf_pem)).unwrap();
+    gw.add_user("first", "the first admin's password", vec!["admin".into()])
+        .unwrap();
+    drop(gw);
+    std::fs::write(&setup, &hash).unwrap();
+    let gw = open("done", tls(&leaf_pem)).unwrap();
+    assert!(!gw.setup_pending());
+    assert!(!setup.exists(), "the void file is removed");
+    drop(gw);
+
+    // with a CA the client can pin, or no TLS on loopback, a pending setup is taken
+    for (data, gateway) in [
+        ("ca", format!("{}, tls_ca: {ca_pem:?}", tls(&leaf_pem))),
+        ("chain", tls(&chain_pem)),
+        ("plain", r#"listen: "127.0.0.1:8445""#.to_owned()),
+    ] {
+        std::fs::write(&setup, &hash).unwrap();
+        let gw = open(data, gateway).unwrap();
+        assert!(gw.setup_pending(), "{data}");
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
