@@ -707,7 +707,8 @@ PERSIST_CALLS = [
     r"getrandom::\w+",  # an RNG fill
     r"\.fill\(",  # SecureRandom::fill
     r"\.apply\(",  # a store's op
-    r"\.(?:write|push)_record\(",  # the audit journal: a record on disk, or queued
+    r"\.write_record\(",  # the audit journal: a record on disk
+    r"\.push_record\(",  # the audit journal: a record queued for its writer
     r"\.write_blocking\(",
     r"\.save\(",
     r"\.persist\(",
@@ -838,6 +839,7 @@ PROBE_CALLS = [
     "rng.fill(&mut b)",
     "store.apply(op)",
     "journal.write_record(rec)",
+    "ctl.audit.push_record(rec).await",
     "journal.write_blocking(rec)",
     "db.save(&x)",
     "f.persist(p)",
