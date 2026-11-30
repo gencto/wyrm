@@ -1032,3 +1032,53 @@ fn key_files_are_refused_by_variant() {
     assert_eq!(read_key(&d.join("k")).unwrap().len(), 32);
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// Issue #215.2: `gateway.setup_file` is refused at load when the gateway's TLS names no
+/// CA a setup client can pin (one operator leaf, no `tls_ca`): `/api/info` would give no
+/// `setup_proof`. A `tls_ca`, a chain in `tls_cert`, `tls: "site_ca"` and plain HTTP on
+/// loopback are taken.
+#[test]
+fn a_setup_file_needs_a_ca_the_client_can_pin() {
+    use rcgen::{BasicConstraints, CertificateParams, IsCa, Issuer, KeyPair};
+    let dir = std::env::temp_dir().join(format!("wyrmd-setup-ca-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let ca_key = KeyPair::generate().unwrap();
+    let mut ca_p = CertificateParams::new(Vec::<String>::new()).unwrap();
+    ca_p.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    let ca = ca_p.self_signed(&ca_key).unwrap();
+    let issuer = Issuer::new(ca_p, ca_key);
+    let leaf_key = KeyPair::generate().unwrap();
+    let leaf = CertificateParams::new(vec!["broker.example".to_owned()])
+        .unwrap()
+        .signed_by(&leaf_key, &issuer)
+        .unwrap();
+    let write = |name: &str, text: String| {
+        let p = dir.join(name);
+        std::fs::write(&p, text).unwrap();
+        p
+    };
+    let ca_pem = write("ca.pem", ca.pem());
+    let leaf_pem = write("leaf.pem", leaf.pem());
+    let chain_pem = write("chain.pem", format!("{}{}", leaf.pem(), ca.pem()));
+    let key_pem = write("leaf.key", leaf_key.serialize_pem());
+    let load = |gateway: String| {
+        Config::from_json5(&format!(
+            r#"{{ site: "plant", data_dir: {:?}, gateway: {{ {gateway}, setup_file: "/etc/wyrm/setup" }} }}"#,
+            dir.join("data")
+        ))
+    };
+    let tls = |cert: &std::path::Path| {
+        format!(r#"listen: "0.0.0.0:8445", tls_cert: {cert:?}, tls_key: {key_pem:?}"#)
+    };
+    let e = load(tls(&leaf_pem)).unwrap_err().to_string();
+    assert!(
+        e.contains("gateway.setup_file") && e.contains("tls_ca"),
+        "{e}"
+    );
+    load(format!("{}, tls_ca: {ca_pem:?}", tls(&leaf_pem))).unwrap();
+    load(tls(&chain_pem)).unwrap();
+    load(r#"listen: "0.0.0.0:8445", tls: "site_ca""#.to_owned()).unwrap();
+    load(r#"listen: "127.0.0.1:8445""#.to_owned()).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}

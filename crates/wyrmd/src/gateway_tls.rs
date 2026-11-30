@@ -19,7 +19,7 @@ use wyrm_admin::secret::Pki;
 use wyrm_gateway::Gateway;
 use zeroize::Zeroizing;
 
-use crate::announce::host_label;
+use crate::announce::{host_label, site_host};
 use crate::Config;
 
 /// How often [`watch`] reads the host's addresses.
@@ -42,19 +42,25 @@ pub fn files(data_dir: &Path) -> (PathBuf, PathBuf) {
 
 /// The names the gateway's certificate carries: `<hostname>.local`, `wyrm-<site>.local`
 /// (the host name the DNS-SD announce gives) and the listen address, or every usable
-/// address in `addrs` when the gateway listens on an unspecified address. Loopback,
-/// unspecified, multicast and link-local IPv6 addresses of `addrs` are left out. The
-/// host name is cut at its first dot and made a DNS label. Sorted, no duplicates.
+/// address in `addrs` when the gateway listens on an unspecified address: IPv4 ones only
+/// for `0.0.0.0` (the gateway is not reached on IPv6 there), IPv4 and IPv6 for `[::]`.
+/// Loopback, unspecified, multicast and link-local IPv6 addresses of `addrs` are left out.
+/// The host name is cut at its first dot and made a DNS label. Sorted, no duplicates.
 pub fn names(site: &str, hostname: &str, listen: SocketAddr, addrs: &[IpAddr]) -> Vec<String> {
     let mut out = BTreeSet::new();
     let host = host_label(hostname.split('.').next().unwrap_or_default());
-    let host = host.trim_matches('-');
     if !host.is_empty() {
         out.insert(format!("{host}.local"));
     }
-    out.insert(format!("wyrm-{}.local", host_label(site)));
+    out.insert(format!("{}.local", site_host(site)));
     if listen.ip().is_unspecified() {
-        out.extend(addrs.iter().filter(|a| usable(a)).map(IpAddr::to_string));
+        let v6 = listen.is_ipv6();
+        out.extend(
+            addrs
+                .iter()
+                .filter(|a| usable(a) && (v6 || a.is_ipv4()))
+                .map(IpAddr::to_string),
+        );
     } else {
         out.insert(listen.ip().to_string());
     }
@@ -107,6 +113,10 @@ const UNSTABLE_V6_FLAGS: u8 = 0x01 | 0x08 | 0x20 | 0x40;
 /// The IPv6 addresses of this host that are temporary, deprecated, tentative or failed
 /// their duplicate check. Linux only (`/proc/net/if_inet6`); `if-addrs` gives no address
 /// flags, so elsewhere (macOS, BSD) the set is empty and every global address is named.
+/// A known limit (issue #215): there the flags (`IN6_IFF_TEMPORARY` …) come only from the
+/// ioctl `SIOCGIFAFLAG_IN6` on a socket, which is `unsafe` code that `wyrmd` may not hold
+/// (`docs/rust-rules.md` rule 2) and no safe crate of the workspace makes; the boards run
+/// Linux, and `docs/operations.md` tells such a host to listen on one address.
 /// A file that cannot be read gives an empty set too.
 fn unstable_v6() -> BTreeSet<std::net::Ipv6Addr> {
     #[cfg(target_os = "linux")]
@@ -159,7 +169,7 @@ pub fn names_now(cfg: &Config, listen: SocketAddr) -> Vec<String> {
 
 /// [`names_now`] with the addresses from `addrs` (read only for an unspecified listen).
 fn names_from(cfg: &Config, listen: SocketAddr, addrs: &dyn Fn() -> Vec<IpAddr>) -> Vec<String> {
-    let host = hostname().unwrap_or_else(|| format!("wyrm-{}", cfg.site));
+    let host = hostname().unwrap_or_else(|| site_host(&cfg.site));
     let addrs = if listen.ip().is_unspecified() {
         addrs()
     } else {
@@ -291,12 +301,34 @@ mod tests {
         list.iter().map(|a| a.parse().unwrap()).collect()
     }
 
+    /// Issue #215.5b: `0.0.0.0` listens on IPv4 alone, so its certificate names no IPv6
+    /// address; `[::]` names both families.
     #[test]
     fn names_of_an_unspecified_listen() {
         let addrs = ips(&["10.0.0.5", "fe80::1", "2001:db8::5"]);
         assert_eq!(
             names("plant", "bpi", "0.0.0.0:8445".parse().unwrap(), &addrs),
+            ["10.0.0.5", "bpi.local", "wyrm-plant.local"]
+        );
+        assert_eq!(
+            names("plant", "bpi", "[::]:8445".parse().unwrap(), &addrs),
             ["10.0.0.5", "2001:db8::5", "bpi.local", "wyrm-plant.local"]
+        );
+    }
+
+    /// Issue #215.5a: a site name that ends in a character a label has not, or is longer
+    /// than a label, still gives one DNS label.
+    #[test]
+    fn the_site_name_is_one_label() {
+        let long = "p".repeat(70);
+        let want = format!("wyrm-{}.local", "p".repeat(58));
+        assert_eq!(
+            names(&long, "", "10.0.0.5:8445".parse().unwrap(), &[]),
+            ["10.0.0.5", want.as_str()]
+        );
+        assert_eq!(
+            names("plant_", "", "10.0.0.5:8445".parse().unwrap(), &[]),
+            ["10.0.0.5", "wyrm-plant.local"]
         );
     }
 

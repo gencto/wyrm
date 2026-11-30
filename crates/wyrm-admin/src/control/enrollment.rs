@@ -103,7 +103,16 @@ pub(super) async fn enroll_upstreams(ctl: Arc<Control>, ctx: LinkCtx) {
     loop {
         if std::time::Instant::now() >= own_check {
             own_check = std::time::Instant::now() + OWN_CERT_CHECK;
-            if let Some(name) = ctl.due_certificate() {
+            // a due certificate is issued here (key generation, fsync, the process-wide
+            // issue lock): off the runtime's threads
+            let c = Arc::clone(&ctl);
+            let due = tokio::task::spawn_blocking(move || c.due_certificate())
+                .await
+                .unwrap_or_else(|e| {
+                    warn!(error = %e, "the certificate check ended");
+                    None
+                });
+            if let Some(name) = due {
                 warn!(cert = %name, "certificate ends within 30 days: rebuilding to renew it");
                 ctl.schedule_reload();
             }

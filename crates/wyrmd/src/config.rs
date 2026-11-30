@@ -380,6 +380,23 @@ impl Config {
                 }
                 _ => return Err("gateway: set both tls_cert and tls_key".into()),
             }
+            // A setup client checks `setup_proof`, made for the CA it pins, before it
+            // sends the code (ADR 0051 §3): an operator certificate with no CA known to
+            // the gateway gives no proof, so no setup could finish. `site_ca` issues its
+            // certificate at start; plain HTTP on loopback has no TLS to prove.
+            if g.setup_file.is_some()
+                && g.tls.is_none()
+                && g.tls_files(&cfg.data_dir).is_some()
+                && gateway_ca(&cfg).is_none()
+            {
+                return Err(
+                    "gateway.setup_file: the gateway's TLS names no CA a setup client \
+                     can pin (tls_cert is one certificate, no tls_ca), so /api/info gives no \
+                     setup_proof and no setup can finish; set gateway.tls_ca to the CA that \
+                     issued tls_cert, put the chain into tls_cert, or use tls: \"site_ca\""
+                        .into(),
+                );
+            }
             if let Some(d) = &g.devices {
                 d.policy()?;
             }

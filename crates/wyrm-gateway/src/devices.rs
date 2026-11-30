@@ -1134,6 +1134,60 @@ fn limit_key(device: &str) -> String {
 mod tests {
     use super::*;
 
+    /// Issue #215.6: the origins a device may sign for follow the certificate served: after
+    /// `reload_tls` a name of the new certificate is taken and a name only the old one had
+    /// is refused.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn origins_follow_a_reloaded_certificate() {
+        let dir = std::env::temp_dir().join(format!("wyrm-gw-origins-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let pair = |names: &[&str]| {
+            let ck = rcgen::generate_simple_self_signed(
+                names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>(),
+            )
+            .unwrap();
+            (ck.cert.pem(), ck.signing_key.serialize_pem())
+        };
+        let (a_pem, a_key) = pair(&["localhost", "gw-a.example"]);
+        let (b_pem, b_key) = pair(&["localhost", "gw-b.example"]);
+        let (cert, key) = (dir.join("gw.crt"), dir.join("gw.key"));
+        std::fs::write(&cert, &a_pem).unwrap();
+        std::fs::write(&key, &a_key).unwrap();
+        let mut cfg = crate::GatewayConfig::new(
+            wyrm_link_sdk::harness::SITE,
+            dir.join("state"),
+            "127.0.0.1:0".parse().unwrap(),
+        );
+        cfg.tls = Some((cert, key));
+        let gw = Gateway::open(cfg, b"k").unwrap();
+        let session = zenoh::open(wyrm_link_sdk::harness::isolated_config())
+            .await
+            .unwrap();
+        let (stop, rx) = tokio::sync::oneshot::channel::<()>();
+        let server = tokio::spawn(gw.clone().serve(session, async {
+            let _ = rx.await;
+        }));
+        let port = gw.local_addr().await.port();
+        let origin = |host: &str| format!("https://{host}:{port}");
+        assert!(gw.origin_allowed(&origin("gw-a.example")));
+        assert!(!gw.origin_allowed(&origin("gw-b.example")));
+        assert!(!gw.origin_allowed(&format!("http://gw-a.example:{port}")));
+
+        gw.reload_tls(b_pem.into_bytes(), b_key.into_bytes())
+            .unwrap();
+        assert!(gw.origin_allowed(&origin("gw-b.example")));
+        assert!(gw.origin_allowed(&origin("localhost")));
+        assert!(
+            !gw.origin_allowed(&origin("gw-a.example")),
+            "a name only the old certificate had"
+        );
+
+        let _ = stop.send(());
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(10), server).await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// The parser before review S4, kept to compare.
     /// An origin as `(scheme, host, port)`, host in lower case, IPv6 without brackets.
     fn old_parse_origin(s: &str) -> Option<(String, String, u16)> {

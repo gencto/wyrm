@@ -425,31 +425,47 @@ async fn a_seed_cut_short_goes_on_and_reports_the_cut_entry() {
 
 /// A seed link whose id exists (a restored backup) is skipped before its
 /// zip is read: the package installed earlier is not updated by the seed.
+/// One that exists and that a cut run had started (its install ended, the
+/// outcome was not written) is reported as not finished, not as skipped
+/// (issue #215.10a).
 #[tokio::test(flavor = "multi_thread")]
 async fn seed_skips_an_existing_link() {
     let base = temp_dir("seedskip");
     let (data, seed) = (base.join("data"), base.join("seed"));
     let env = Env::start_in(&data, "").await;
-    let args = Value::Map(BTreeMap::from([
-        ("name".to_owned(), Value::from("pk1")),
-        ("zip".to_owned(), Value::Bytes(mock_package("1.0.0"))),
-        ("accept".to_owned(), Value::Bool(true)),
-    ]));
-    invoke_retry(&env, &format!("wy/{SITE}/sys/links"), "install_zip", args).await;
-    eventually("pk1 installed", 30, || async {
-        env.ctl.registry().links.contains_key("pk1").then_some(())
-    })
-    .await;
+    for name in ["pk1", "pk2"] {
+        let args = Value::Map(BTreeMap::from([
+            ("name".to_owned(), Value::from(name)),
+            ("zip".to_owned(), Value::Bytes(mock_package("1.0.0"))),
+            ("accept".to_owned(), Value::Bool(true)),
+        ]));
+        invoke_retry(&env, &format!("wy/{SITE}/sys/links"), "install_zip", args).await;
+        eventually("installed", 30, || async {
+            env.ctl.registry().links.contains_key(name).then_some(())
+        })
+        .await;
+    }
     env.stop().await;
 
     make_seed(
         &seed,
-        serde_json::json!([{ "link": "pk1", "file": "new.zip", "accept": true }]),
+        serde_json::json!([
+            { "link": "pk1", "file": "new.zip", "accept": true },
+            { "link": "pk2", "file": "new.zip", "accept": true },
+        ]),
         &[("new.zip", mock_package("1.1.0"))],
     );
+    std::fs::write(
+        data.join("seed.progress.json"),
+        serde_json::json!({ "links": { "pk2": { "started": "2026-11-25T00:00:01Z" } } })
+            .to_string(),
+    )
+    .unwrap();
     let env = Env::start_in(&data, &seed_extra(&seed)).await;
     let done = seed_done(&data).await;
     assert_eq!(done["links"]["pk1"], "skipped: the link exists", "{done}");
+    let pk2 = done["links"]["pk2"].as_str().unwrap_or_default();
+    assert!(pk2.starts_with("started and not finished"), "{done}");
     assert_eq!(env.ctl.registry().packages["mockpkg"].version, "1.0.0");
     env.stop().await;
 }
