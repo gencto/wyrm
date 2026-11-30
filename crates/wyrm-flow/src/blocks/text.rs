@@ -305,6 +305,76 @@ fn digest(alg: &str, data: &[u8]) -> String {
     }
 }
 
+/// The 64 constants of MD5 (RFC 1321 §3.4, the table `T[1..64]`): the integer part of
+/// `4294967296 × |sin(i)|`, written out as the RFC gives them, so no floating point enters
+/// the hash.
+const MD5_K: [u32; 64] = [
+    0xd76a_a478,
+    0xe8c7_b756,
+    0x2420_70db,
+    0xc1bd_ceee,
+    0xf57c_0faf,
+    0x4787_c62a,
+    0xa830_4613,
+    0xfd46_9501,
+    0x6980_98d8,
+    0x8b44_f7af,
+    0xffff_5bb1,
+    0x895c_d7be,
+    0x6b90_1122,
+    0xfd98_7193,
+    0xa679_438e,
+    0x49b4_0821,
+    0xf61e_2562,
+    0xc040_b340,
+    0x265e_5a51,
+    0xe9b6_c7aa,
+    0xd62f_105d,
+    0x0244_1453,
+    0xd8a1_e681,
+    0xe7d3_fbc8,
+    0x21e1_cde6,
+    0xc337_07d6,
+    0xf4d5_0d87,
+    0x455a_14ed,
+    0xa9e3_e905,
+    0xfcef_a3f8,
+    0x676f_02d9,
+    0x8d2a_4c8a,
+    0xfffa_3942,
+    0x8771_f681,
+    0x6d9d_6122,
+    0xfde5_380c,
+    0xa4be_ea44,
+    0x4bde_cfa9,
+    0xf6bb_4b60,
+    0xbebf_bc70,
+    0x289b_7ec6,
+    0xeaa1_27fa,
+    0xd4ef_3085,
+    0x0488_1d05,
+    0xd9d4_d039,
+    0xe6db_99e5,
+    0x1fa2_7cf8,
+    0xc4ac_5665,
+    0xf429_2244,
+    0x432a_ff97,
+    0xab94_23a7,
+    0xfc93_a039,
+    0x655b_59c3,
+    0x8f0c_cc92,
+    0xffef_f47d,
+    0x8584_5dd1,
+    0x6fa8_7e4f,
+    0xfe2c_e6e0,
+    0xa301_4314,
+    0x4e08_11a1,
+    0xf753_7e82,
+    0xbd3a_f235,
+    0x2ad7_d2bb,
+    0xeb86_d391,
+];
+
 /// MD5 (RFC 1321): only for `hash` (a check sum some devices and services ask for, not a
 /// secret).
 pub(super) fn md5(data: &[u8]) -> [u8; 16] {
@@ -313,9 +383,6 @@ pub(super) fn md5(data: &[u8]) -> [u8; 16] {
         9, 14, 20, 5, 9, 14, 20, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 6, 10,
         15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
     ];
-    let k: Vec<u32> = (0..64)
-        .map(|i| (libm::sin(i as f64 + 1.0).abs() * 4_294_967_296.0) as u32)
-        .collect();
     let mut h: [u32; 4] = [0x6745_2301, 0xefcd_ab89, 0x98ba_dcfe, 0x1032_5476];
     let mut msg = data.to_vec();
     let bits = (data.len() as u64).wrapping_mul(8);
@@ -325,12 +392,10 @@ pub(super) fn md5(data: &[u8]) -> [u8; 16] {
     }
     msg.extend_from_slice(&bits.to_le_bytes());
     for chunk in msg.as_chunks::<64>().0 {
-        let m: Vec<u32> = chunk
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|w| u32::from_le_bytes(*w))
-            .collect();
+        let mut m = [0u32; 16];
+        for (w, bytes) in m.iter_mut().zip(chunk.as_chunks::<4>().0) {
+            *w = u32::from_le_bytes(*bytes);
+        }
         let [mut a, mut b, mut c, mut d] = h;
         for i in 0..64 {
             let (f, g) = match i / 16 {
@@ -339,7 +404,7 @@ pub(super) fn md5(data: &[u8]) -> [u8; 16] {
                 2 => (b ^ c ^ d, (3 * i + 5) % 16),
                 _ => (c ^ (b | !d), (7 * i) % 16),
             };
-            let f = f.wrapping_add(a).wrapping_add(k[i]).wrapping_add(m[g]);
+            let f = f.wrapping_add(a).wrapping_add(MD5_K[i]).wrapping_add(m[g]);
             a = d;
             d = c;
             c = b;
@@ -524,6 +589,16 @@ mod tests {
         );
     }
 
+    /// Issue #227: the table is the RFC's, written out; it is what the RFC's formula gives
+    /// (the formula only here, in a test).
+    #[test]
+    fn the_md5_table_is_the_rfcs() {
+        for (i, k) in MD5_K.iter().enumerate() {
+            let x = libm::sin(f64::from(u32::try_from(i).unwrap() + 1)).abs() * 4_294_967_296.0;
+            assert_eq!(f64::from(*k), x.floor(), "T[{}]", i + 1);
+        }
+    }
+
     #[test]
     fn hashes() {
         assert_eq!(
@@ -539,6 +614,25 @@ mod tests {
             hex::encode(md5(long.as_bytes())),
             "cabe45dcc9ae5b66ba86600cca6b8ba8"
         );
+        // the test suite of RFC 1321 (A.5)
+        for (text, want) in [
+            ("a", "0cc175b9c0f1b6a831c399e269772661"),
+            ("message digest", "f96b697d7cb7938d525a2f31aaf161d0"),
+            (
+                "abcdefghijklmnopqrstuvwxyz",
+                "c3fcd3d76192e4007dfb496cca67e13b",
+            ),
+            (
+                "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789",
+                "d174ab98d277d9f5a5611c2c9f419d9f",
+            ),
+            (
+                "12345678901234567890123456789012345678901234567890123456789012345678901234567890",
+                "57edf4a22be3c955ac49da2e2107b67a",
+            ),
+        ] {
+            assert_eq!(hex::encode(md5(text.as_bytes())), want, "{text}");
+        }
         assert_eq!(
             out(Op::Hash, "abc", &[("algorithm", "sha1".into())]),
             "a9993e364706816aba3e25717850c26c9cd0d89d".into()
