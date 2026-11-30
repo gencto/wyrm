@@ -1525,7 +1525,8 @@ impl Control {
         let mut names = Vec::new();
         for day in chosen {
             let name = wyrm_history::time::day_name(day);
-            let path = format!("history/days/{name}.redb");
+            // the store's own layout under `history/v2` (ADR 0053)
+            let path = format!("history/v2/days/{name}.redb");
             let dest = st.place(&path)?;
             match store.copy_day(day, &dest).map_err(BackupError::History)? {
                 Some(n) => rows += n,
@@ -1534,9 +1535,10 @@ impl Control {
             names.push(serde_json::Value::from(name));
             s.files.push(st.direct(&path, dest, false)?);
         }
-        let dest = st.place("history/index.redb")?;
+        let dest = st.place("history/v2/index.redb")?;
         store.copy_index(&dest).map_err(BackupError::History)?;
-        s.files.push(st.direct("history/index.redb", dest, false)?);
+        s.files
+            .push(st.direct("history/v2/index.redb", dest, false)?);
         s.info = json_map([
             ("days", names.into()),
             ("rows", rows.into()),

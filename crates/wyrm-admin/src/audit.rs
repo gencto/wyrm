@@ -34,6 +34,7 @@ wyrm_core::name_enum! {
         EnrollmentExpire => "enrollment_expire",
         Event => "event",
         Hello => "hello",
+        HistoryFormatReset => "history_format_reset",
         HistoryGroup => "history_group",
         HistoryOptions => "history_options",
         HistoryPurge => "history_purge",

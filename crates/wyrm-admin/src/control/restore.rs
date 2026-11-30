@@ -960,8 +960,8 @@ impl Control {
         self.place_link_data(id, &r)
     }
 
-    /// Write the history rows of a link backup under the link `id`. Returns
-    /// the rows written.
+    /// Write the history rows of a link backup under the link `id`, then
+    /// seal them. Returns the rows written.
     fn place_link_history(&self, id: &str, r: &LinkRestore) -> Result<u64, HistoryError> {
         let store = self.history.store();
         let prefix = link_prefix(&self.cfg.site, id);
@@ -1001,6 +1001,11 @@ impl Control {
                 batch.push((series, t, wyrm_history::encode_row(&v, q)));
             }
             total += store.write(&batch).map_err(HistoryError::Store)? as u64;
+        }
+        if total > 0 {
+            // rows of spans long past: into blocks now, up to the historian's
+            // budget (its next seals do the rest; ADR 0053)
+            self.history.seal();
         }
         Ok(total)
     }

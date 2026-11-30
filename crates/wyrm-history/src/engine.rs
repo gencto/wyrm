@@ -5,10 +5,10 @@
 //! The historian outlives router rebuilds: [`Historian::attach`] binds it to
 //! each new session, [`Historian::detach`] flushes and lets go of the old one.
 
-use crate::store::{encode_row, NewRow, Row, Store};
+use crate::store::{encode_row, NewRow, Row, SealReport, Store};
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{mpsc, watch};
@@ -111,6 +111,52 @@ pub const MAX_AHEAD_US: u64 = 5 * 60 * 1_000_000;
 /// days back.
 pub const MAX_BEHIND_US: u64 = 31 * 86_400 * 1_000_000;
 
+/// Tail rows sealed plus journal entries packed by one [`Store::seal`] of
+/// the historian (ADR 0053): a flush that leaves more seals again at the
+/// next flush.
+pub const SEAL_BUDGET: usize = 200_000;
+/// The historian also seals this often, whether groups flush or not
+/// (rows a restore or a standby wrote, a broker with no group).
+pub const SEAL_EVERY: Duration = Duration::from_secs(60);
+
+/// The seals of one historian: one at a time, and whether the last one
+/// left work.
+#[derive(Default)]
+struct Sealing {
+    /// Held by the seal that runs; another caller leaves it to that one.
+    busy: Mutex<()>,
+    /// The last seal stopped at its budget, or met a seal that ran: the
+    /// next flush seals even with no rows to write.
+    more: AtomicBool,
+}
+
+impl Sealing {
+    /// Seal what is due at `now` (blocking). Failures are logged only: the
+    /// rows stay in the tail, where every read finds them, and the next
+    /// seal tries again.
+    fn run(&self, store: &Store, now: u64) -> Option<SealReport> {
+        let _held = match self.busy.try_lock() {
+            Ok(g) => g,
+            Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => {
+                self.more.store(true, Ordering::Relaxed);
+                return None;
+            }
+        };
+        match store.seal(now, SEAL_BUDGET) {
+            Ok(r) => {
+                self.more.store(r.more, Ordering::Relaxed);
+                Some(r)
+            }
+            Err(e) => {
+                self.more.store(false, Ordering::Relaxed);
+                warn!("history seal: {e}");
+                None
+            }
+        }
+    }
+}
+
 /// The clock of one historian: µs since the Unix epoch. The broker's is
 /// [`now_us`]; a test gives its own to place a run on the days it wants.
 pub type Clock = Arc<dyn Fn() -> u64 + Send + Sync>;
@@ -167,6 +213,8 @@ struct Run {
     groups: HashMap<String, Running>,
     /// The `~val?history=` queryables of this session.
     serve: Option<JoinHandle<()>>,
+    /// The seal of every [`SEAL_EVERY`].
+    sealer: Option<JoinHandle<()>>,
 }
 
 pub struct Historian {
@@ -181,8 +229,10 @@ pub struct Historian {
     follow_reads: Arc<FollowReads>,
     sinks: Mutex<HashMap<String, SinkStats>>,
     /// Every "now" of this historian: the plausibility of a sample's time,
-    /// the time of an `Interval` row, the open end of a history range.
+    /// the time of an `Interval` row, the open end of a history range, the
+    /// `now` of a seal.
     clock: Clock,
+    sealing: Arc<Sealing>,
 }
 
 impl Historian {
@@ -203,7 +253,15 @@ impl Historian {
             follow_reads: Arc::new(FollowReads::new()),
             sinks: Mutex::default(),
             clock,
+            sealing: Arc::default(),
         }))
+    }
+
+    /// Seal what is due now into blocks (blocking), as after a flush: for
+    /// rows written past the groups (a restore). `None` when it failed
+    /// (logged) or another seal runs.
+    pub fn seal(&self) -> Option<SealReport> {
+        self.sealing.run(&self.store, self.now_us())
     }
 
     /// This historian's time (µs since the Unix epoch).
@@ -275,6 +333,14 @@ impl Historian {
                     watches,
                 )));
             }
+            if let Some(old) = run.sealer.take() {
+                old.abort();
+            }
+            run.sealer = Some(tokio::spawn(seal_every(
+                self.store.clone(),
+                self.sealing.clone(),
+                self.clock.clone(),
+            )));
         }
         self.configure(groups);
     }
@@ -286,6 +352,9 @@ impl Historian {
             run.session = None;
             if let Some(serve) = run.serve.take() {
                 serve.abort();
+            }
+            if let Some(sealer) = run.sealer.take() {
+                sealer.abort();
             }
             run.groups.drain().map(|(_, r)| r).collect()
         };
@@ -332,7 +401,7 @@ impl Historian {
             let (tx, rx) = watch::channel(false);
             let task = tokio::spawn(run_group(
                 self.follow_reads.clone(),
-                (self.store.clone(), self.clock.clone()),
+                (self.store.clone(), self.clock.clone(), self.sealing.clone()),
                 self.counters.clone(),
                 self.last.clone(),
                 session.clone(),
@@ -374,9 +443,25 @@ struct Point {
     seen: Option<Sample>,
 }
 
+/// Seal every [`SEAL_EVERY`] while the historian is attached.
+async fn seal_every(store: Arc<Store>, sealing: Arc<Sealing>, clock: Clock) {
+    let mut tick = tokio::time::interval(SEAL_EVERY);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tick.tick().await;
+        let (st, s, c) = (store.clone(), sealing.clone(), clock.clone());
+        if tokio::task::spawn_blocking(move || s.run(&st, c()))
+            .await
+            .is_err()
+        {
+            return;
+        }
+    }
+}
+
 async fn run_group(
     follow_reads: Arc<FollowReads>,
-    (store, clock): (Arc<Store>, Clock),
+    (store, clock, sealing): (Arc<Store>, Clock, Arc<Sealing>),
     counters: Arc<Counters>,
     last: Arc<Mutex<HashMap<String, Row>>>,
     session: Session,
@@ -488,12 +573,20 @@ async fn run_group(
                     }
                 }
             }
-            _ = flush.tick() => write(&store, &counters, &last, &points, &mut buffer).await,
+            _ = flush.tick() => {
+                let to = Flush { store: &store, sealing: &sealing, clock: &clock };
+                write(to, &counters, &last, &points, &mut buffer).await;
+            }
             _ = stop.changed() => break,
         }
     }
     subs.shutdown().await;
-    write(&store, &counters, &last, &points, &mut buffer).await;
+    let to = Flush {
+        store: &store,
+        sealing: &sealing,
+        clock: &clock,
+    };
+    write(to, &counters, &last, &points, &mut buffer).await;
     debug!(group = %cfg.name, "history group stopped");
 }
 
@@ -537,25 +630,53 @@ fn push(
     p.stored = Some(Row { t, v, q });
 }
 
+/// Where a flush writes: the store, and the seal that follows each write.
+#[derive(Clone, Copy)]
+struct Flush<'a> {
+    store: &'a Arc<Store>,
+    sealing: &'a Arc<Sealing>,
+    clock: &'a Clock,
+}
+
+/// Write the buffer, then seal what is due, in one blocking task. With
+/// nothing to write, seal only when the last seal left work.
 async fn write(
-    store: &Arc<Store>,
+    to: Flush<'_>,
     counters: &Arc<Counters>,
     last: &Arc<Mutex<HashMap<String, Row>>>,
     points: &[Point],
     buffer: &mut Vec<NewRow>,
 ) {
+    let (st, sealing, clock) = (to.store.clone(), to.sealing.clone(), to.clock.clone());
     if buffer.is_empty() {
+        if sealing.more.load(Ordering::Relaxed)
+            && tokio::task::spawn_blocking(move || sealing.run(&st, clock()))
+                .await
+                .is_err()
+        {
+            warn!("history seal: the task ended without an answer");
+        }
         return;
     }
     let rows = std::mem::take(buffer);
     let n = rows.len() as u64;
-    let st = store.clone();
-    let started = std::time::Instant::now();
-    let r = tokio::task::spawn_blocking(move || st.write(&rows)).await;
+    let r = tokio::task::spawn_blocking(move || {
+        let started = std::time::Instant::now();
+        let r = st.write(&rows);
+        let took = started.elapsed();
+        if r.is_ok() {
+            sealing.run(&st, clock());
+        }
+        (r, took)
+    })
+    .await;
     counters.pending.fetch_sub(n, Ordering::Relaxed);
-    counters
-        .last_flush_us
-        .store(started.elapsed().as_micros() as u64, Ordering::Relaxed);
+    let r = r.map(|(r, took)| {
+        counters
+            .last_flush_us
+            .store(took.as_micros() as u64, Ordering::Relaxed);
+        r
+    });
     match r {
         Ok(Ok(_)) => {
             counters.rows_written.fetch_add(n, Ordering::Relaxed);

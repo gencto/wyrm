@@ -389,13 +389,15 @@ impl Control {
         }
         let pki = Pki::open_or_create(&cfg.data_dir.join("pki"))?;
         let secrets = crate::secrets::SecretStore::open(&cfg.data_dir)?;
+        let in_trial = previous_version_may_start(&cfg.data_dir);
+        let history_dir = cfg.data_dir.join("history");
+        let history_reset = remove_old_history(&history_dir, in_trial);
         // `?` keeps the error's type: a caller that waits for a closing
         // broker asks it whether the store is held (`InUse`)
-        let history = wyrm_history::Historian::open(&cfg.data_dir.join("history"))?;
+        let history = wyrm_history::Historian::open(&history_dir)?;
         let (reload, rx) = mpsc::unbounded_channel();
         let kept = backups::Backups::open(&cfg.data_dir.join("backups"));
         let update = broker_update::BrokerUpdate::open(&cfg.data_dir);
-        let in_trial = previous_version_may_start(&cfg.data_dir);
         let ctl = Arc::new(Self {
             cfg,
             store: Mutex::new(store),
@@ -434,6 +436,15 @@ impl Control {
             update,
             paused_checks: Mutex::default(),
         });
+        if history_reset {
+            ctl.record(
+                "system",
+                AuditOp::HistoryFormatReset,
+                "history",
+                Status::Ok,
+                "the history of the old disk format was deleted (ADR 0053)",
+            );
+        }
         // before any link runs: what a broker that ended in the middle of a
         // restore of a link's data or of a rollback left (ADR 0048 §1.6, §3.5)
         ctl.recover_link_data();
@@ -532,6 +543,40 @@ impl Control {
             let what = format!("{} stays: {e}", path.display());
             error!(key, "{}: {what}", op.name());
             self.record(sub, op, key, Status::InternalError, &what);
+        }
+    }
+}
+
+/// Delete the history store of the old disk format under `dir` (ADR 0053,
+/// "The old format"), except while a previous version may start again
+/// (`may_roll_back`: an update on trial, or a rollback asked): it then
+/// finds its history as it left it. `true` when files were deleted. A
+/// failure is logged and the broker goes on: the new store never reads
+/// those files.
+fn remove_old_history(dir: &Path, may_roll_back: bool) -> bool {
+    if !wyrm_history::store::old_format_present(dir) {
+        return false;
+    }
+    if may_roll_back {
+        info!(
+            dir = %dir.display(),
+            "history of the old disk format kept while the previous version may start again"
+        );
+        return false;
+    }
+    match wyrm_history::store::remove_old_format(dir) {
+        Ok(removed) => {
+            if removed {
+                warn!(
+                    dir = %dir.display(),
+                    "history of the old disk format deleted: this broker keeps history in history/v2"
+                );
+            }
+            removed
+        }
+        Err(e) => {
+            error!(dir = %dir.display(), "history of the old disk format not deleted: {e}");
+            false
         }
     }
 }

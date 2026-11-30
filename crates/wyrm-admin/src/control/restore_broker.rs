@@ -123,6 +123,17 @@ pub struct Applied {
     pub sections: Vec<SectionName>,
 }
 
+/// The refusal code of a `history` section of another disk format
+/// ([`BrokerRestoreError::HistoryFormat`]): the first word of its message,
+/// and of the note `restore_check` gives. Refusal codes of this file: this
+/// one; `busy`, `permission_denied`, `resource_exhausted`,
+/// `internal_error` and `invalid_parameter` as statuses
+/// ([`BrokerRestoreError::status`]).
+pub const HISTORY_FORMAT: &str = "history_format";
+
+/// The file name of a history index, in both formats ([`place_of`]).
+const HISTORY_INDEX: &str = "index.redb";
+
 /// A file of a broker backup that no section defines ([`place_of`]): the
 /// whole backup is refused.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -403,6 +414,14 @@ pub enum BrokerRestoreError {
     },
     #[error("the history of the backup does not open: {0}")]
     History(#[source] wyrm_history::store::Error),
+    /// The `history` section is of a disk format this broker does not
+    /// read: the old one (ADR 0053), or one it does not know.
+    #[error(
+        "{HISTORY_FORMAT}: the history section of the backup is of another disk format than \
+         this broker reads (a backup made before ADR 0053): it is not restored. Restore the \
+         other sections without it"
+    )]
+    HistoryFormat,
     #[error(transparent)]
     Storage(#[from] StorageError),
     #[error(transparent)]
@@ -515,6 +534,7 @@ impl BrokerRestoreError {
             | BrokerRestoreError::Task(_)
             | BrokerRestoreError::WalKeys { .. }
             | BrokerRestoreError::History(_)
+            | BrokerRestoreError::HistoryFormat
             | BrokerRestoreError::Storage(_)
             | BrokerRestoreError::LinkSecrets(_)
             | BrokerRestoreError::SecretsEncode(_)
@@ -586,9 +606,15 @@ enum Place {
     StorageTree,
     /// For people; never restored.
     StorageExport,
+    /// `history/v2/index.redb`.
     HistoryIndex,
-    /// `<day>.redb` under `history/days`.
+    /// `<day>.redb` under `history/v2/days`.
     HistoryDay(String),
+    /// A file of the old history format (`history/index.redb`,
+    /// `history/days/<day>.redb`, before ADR 0053): this broker does not
+    /// read it, so the `history` section is refused ([`HISTORY_FORMAT`]);
+    /// the other sections restore.
+    HistoryOld,
     LinkSettings(String),
     LinkSecrets(String),
     /// A file of the link's private data.
@@ -660,9 +686,13 @@ fn place_of(path: &str) -> Result<Place, NoPlace> {
         }
         ["storage", "tree.cbor"] => Place::StorageTree,
         ["storage", "export.json"] => Place::StorageExport,
-        ["history", "index.redb"] => Place::HistoryIndex,
-        ["history", "days", day] if day.ends_with(".redb") => {
+        ["history", "v2", HISTORY_INDEX] => Place::HistoryIndex,
+        ["history", "v2", "days", day] if day.ends_with(".redb") => {
             Place::HistoryDay(plain_segment(day).map_err(|_| refuse())?.to_owned())
+        }
+        ["history", HISTORY_INDEX] => Place::HistoryOld,
+        ["history", "days", day] if day.ends_with(".redb") && plain_segment(day).is_ok() => {
+            Place::HistoryOld
         }
         ["links", id, "link.cbor"] => Place::LinkSettings(link(id)?),
         ["links", id, "secrets"] => Place::LinkSecrets(link(id)?),
@@ -680,6 +710,41 @@ fn place_of(path: &str) -> Result<Place, NoPlace> {
         _ => return Err(refuse()),
     };
     Ok(place)
+}
+
+/// The history store in `dir` (its `v2`), opened only if it is there in
+/// this broker's format: [`BrokerRestoreError::HistoryFormat`] when it is
+/// not (old, unknown or missing), [`BrokerRestoreError::History`] when its
+/// files do not open.
+fn open_history(dir: &Path) -> Result<(), BrokerRestoreError> {
+    match wyrm_history::Store::open_existing(dir) {
+        Ok(_) => Ok(()),
+        Err(wyrm_history::store::Error::Format(_)) => Err(BrokerRestoreError::HistoryFormat),
+        Err(e) => Err(BrokerRestoreError::History(e)),
+    }
+}
+
+/// Whether the `history` section of a backup (its files in `places`) is of
+/// this broker's format: no file of the old one, and its index opens as a
+/// store of this format, extracted into `scratch`. Files that are there and
+/// do not open are left to the staging, which refuses them
+/// ([`BrokerRestoreError::History`]).
+fn history_opens(
+    r: &mut format::Reader,
+    places: &[(String, Place)],
+    scratch: &Path,
+) -> Result<bool, BrokerRestoreError> {
+    if places.iter().any(|(_, p)| *p == Place::HistoryOld) {
+        return Ok(false);
+    }
+    let dir = scratch.join("history");
+    if let Some((p, _)) = places.iter().find(|(_, p)| *p == Place::HistoryIndex) {
+        r.extract(p, &dir.join("v2").join("index.redb"), None)?;
+    }
+    match open_history(&dir) {
+        Err(BrokerRestoreError::HistoryFormat) => Ok(false),
+        Ok(()) | Err(_) => Ok(true),
+    }
 }
 
 /// What decides whether `mode: replace` may go on (ADR 0048 §3.6).
@@ -1155,6 +1220,9 @@ struct Checked {
     /// What stands in the way of a `replace`.
     problems: Vec<Problem>,
     notes: Vec<String>,
+    /// The `history` section is of another disk format: refused when it is
+    /// chosen ([`BrokerRestoreError::HistoryFormat`]).
+    history_format: bool,
 }
 
 fn strs(v: &[String]) -> Value {
@@ -1297,6 +1365,11 @@ impl Control {
                     .into(),
             );
         }
+        let history_format = manifest.section(SectionName::History).is_some()
+            && !history_opens(r, &places, &scratch.0)?;
+        if history_format {
+            notes.push(BrokerRestoreError::HistoryFormat.to_string());
+        }
         Ok(Checked {
             manifest,
             key,
@@ -1306,6 +1379,7 @@ impl Control {
             wal_opens_here,
             problems,
             notes,
+            history_format,
         })
     }
 
@@ -1634,10 +1708,13 @@ impl Staging<'_> {
         Ok(())
     }
 
-    /// `history`: its index and day files, which must open.
+    /// `history`: its index and day files, which must open as a store of
+    /// this broker's disk format (`history/v2`, ADR 0053).
     fn history(&mut self) -> Result<(), BrokerRestoreError> {
+        if self.c.history_format {
+            return Err(BrokerRestoreError::HistoryFormat);
+        }
         let dir = self.data.join("history");
-        // the store lives in `history/v2` (ADR 0053); the archive's names are unchanged
         let v2 = dir.join("v2");
         std::fs::create_dir_all(v2.join("days")).map_err(|e| FileError::new(&v2, e))?;
         for (p, place) in &self.c.places {
@@ -1647,10 +1724,9 @@ impl Staging<'_> {
                 _ => continue,
             };
         }
-        // files that do not open would stop every start after the restore
-        wyrm_history::Store::open(&dir)
-            .map(drop)
-            .map_err(BrokerRestoreError::History)?;
+        // files that do not open would stop every start after the restore;
+        // a store of another format is never started empty in their place
+        open_history(&dir)?;
         self.plan.dirs.push("history".into());
         Ok(())
     }
@@ -1951,6 +2027,9 @@ impl Admin {
             }
             if let Some(s) = chosen2.iter().find(|s| c.manifest.section(**s).is_none()) {
                 return Err(BrokerRestoreError::MissingSection(*s));
+            }
+            if has(SectionName::History) && c.history_format {
+                return Err(BrokerRestoreError::HistoryFormat);
             }
             if has(SectionName::Control) && ctl.cfg.anchor_dir.is_some() {
                 return Err(BrokerRestoreError::Anchored);
@@ -2489,6 +2568,8 @@ mod tests {
             "dataflows/artifacts/ab/cdef.wasm",
             "storage/tree.cbor",
             "storage/export.json",
+            "history/v2/index.redb",
+            "history/v2/days/2026-11-13.redb",
             "history/index.redb",
             "history/days/2026-11-13.redb",
             "links/plc1/link.cbor",
@@ -2504,6 +2585,18 @@ mod tests {
         assert_eq!(
             place_of("keys/links/plc1/token"),
             Ok(Place::Key("links/plc1/token".into()))
+        );
+        // ADR 0053: the store's files under `history/v2`; the old format's
+        // have a place too, which no restore fills (`history_format`)
+        assert_eq!(place_of("history/v2/index.redb"), Ok(Place::HistoryIndex));
+        assert_eq!(
+            place_of("history/v2/days/2026-11-13.redb"),
+            Ok(Place::HistoryDay("2026-11-13.redb".into()))
+        );
+        assert_eq!(place_of("history/index.redb"), Ok(Place::HistoryOld));
+        assert_eq!(
+            place_of("history/days/2026-11-13.redb"),
+            Ok(Place::HistoryOld)
         );
         for bad in [
             // anything under keys/ that is no key file
@@ -2528,6 +2621,10 @@ mod tests {
             "history/days/../../state.key",
             "history/days/2026-11-13.txt",
             "history/days/a/b.redb",
+            "history/v2/days/../../state.key",
+            "history/v2/days/2026-11-13.txt",
+            "history/v2/x.redb",
+            "history/v2/days/a/b.redb",
             "links/plc1/token",
             "links/plc1/data/x",
             "links/../files/x",
@@ -2855,6 +2952,97 @@ mod tests {
         }))
         .unwrap();
         staged("one.wyrm-backup", 1);
+    }
+
+    /// ADR 0053: a broker backup carries its history as the store keeps it,
+    /// under `history/v2`; the check finds it of this format and it is
+    /// staged where the store opens it.
+    #[test]
+    fn a_history_section_is_under_v2_and_restores() {
+        let ctl = exporting("restore-history-v2");
+        let d = ctl.cfg.data_dir.clone();
+        let st = ctl.history.store();
+        let s = st.series_id("wy/s/downstream/a/p", true).unwrap().unwrap();
+        let t = 1_763_028_000_000_000; // 2025-11-13T10:00:00Z
+        let row = wyrm_history::encode_row(&Value::Float(1.5), wyrm_core::Quality::Good);
+        st.write(&[(s, t, row)]).unwrap();
+        let path = made(&ctl, "history.wyrm-backup", &[SectionName::History]);
+        let mut r = format::Reader::open(&path, MAX_UPLOAD).unwrap();
+        let section = r.manifest().section(SectionName::History).unwrap().clone();
+        let files: Vec<&str> = section.files.iter().map(|f| f.path.as_str()).collect();
+        // the day files, then the index, as the store lays them out
+        assert_eq!(files.len(), 2, "{files:?}");
+        assert_eq!(files[0], "history/v2/days/2025-11-13.redb");
+        assert_eq!(files[1], "history/v2/index.redb");
+        let c = ctl.check_broker_backup(&mut r, None).unwrap();
+        assert!(!c.history_format, "{:?}", c.notes);
+        assert!(!c.notes.iter().any(|n| n.contains(HISTORY_FORMAT)));
+        let plan = ctl
+            .stage_replace(&mut r, &c, &[SectionName::History], false, "user:a")
+            .unwrap();
+        assert_eq!(plan.dirs, ["history"]);
+        let staged =
+            wyrm_history::Store::open_existing(&d.join(PENDING).join("data/history")).unwrap();
+        let sid = staged
+            .series_id("wy/s/downstream/a/p", false)
+            .unwrap()
+            .unwrap();
+        assert_eq!(staged.read(sid, 0, u64::MAX, 10).unwrap().len(), 1);
+    }
+
+    /// ADR 0053, "Other users of the store": a `history` section of the old
+    /// format (`history/index.redb`, `history/days/…`), or one with no index
+    /// of this format, is refused for that section alone (`history_format`),
+    /// told by the check; the other sections of the backup restore.
+    #[test]
+    fn an_old_format_history_section_is_refused() {
+        let ctl = exporting("restore-history-old");
+        let d = ctl.cfg.data_dir.clone();
+        let artifact: (&str, &[u8], bool) = ("dataflows/artifacts/ab/cdef.wasm", b"\0asm", false);
+        let old = crafted(
+            &d,
+            &[
+                ("history/index.redb", b"old index", false),
+                ("history/days/2026-11-13.redb", b"old day", false),
+                artifact,
+            ],
+        );
+        let no_index = crafted(
+            &d.join("no-index"),
+            &[
+                ("history/v2/days/2026-11-13.redb", b"a day", false),
+                artifact,
+            ],
+        );
+        for path in [old, no_index] {
+            let mut r = format::Reader::open(&path, MAX_UPLOAD).unwrap();
+            let c = ctl.check_broker_backup(&mut r, Some(PASS)).unwrap();
+            assert!(c.history_format, "{}", path.display());
+            assert!(c.problems.is_empty(), "no reason to refuse every replace");
+            // `restore_check` answers these notes
+            assert!(
+                c.notes.iter().any(|n| n.starts_with(HISTORY_FORMAT)),
+                "{:?}",
+                c.notes
+            );
+            let e = ctl
+                .stage_replace(&mut r, &c, &[SectionName::History], false, "user:a")
+                .unwrap_err();
+            assert!(matches!(e, BrokerRestoreError::HistoryFormat), "{e:?}");
+            assert_eq!(e.status(), Status::InvalidParameter);
+            assert!(e.to_string().starts_with("history_format: "), "{e}");
+            assert!(!d.join(PENDING).exists() && !d.join(PENDING_TMP).exists());
+            // the other sections restore
+            let plan = ctl
+                .stage_replace(&mut r, &c, &[SectionName::Dataflows], false, "user:a")
+                .unwrap();
+            assert_eq!(plan.dirs, ["flows/artifacts"]);
+            assert_eq!(
+                std::fs::read(d.join(PENDING).join("data/flows/artifacts/ab/cdef.wasm")).unwrap(),
+                b"\0asm"
+            );
+            std::fs::remove_dir_all(d.join(PENDING)).unwrap();
+        }
     }
 
     /// Finding 1: keys of the same CA that differ in another file are told

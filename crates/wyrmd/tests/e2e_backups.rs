@@ -216,6 +216,14 @@ async fn backup_while_writing() {
         );
     }
     assert!(m.section(wyrm_admin::backup::SectionName::Config).is_none());
+    // the history store as it lies on disk, under `history/v2` (ADR 0053)
+    let history = m.section(wyrm_admin::backup::SectionName::History).unwrap();
+    let paths: Vec<&str> = history.files.iter().map(|f| f.path.as_str()).collect();
+    assert!(paths.contains(&"history/v2/index.redb"), "{paths:?}");
+    assert!(
+        paths.iter().all(|p| p.starts_with("history/v2/")),
+        "{paths:?}"
+    );
     let keys = m.section(wyrm_admin::backup::SectionName::Keys).unwrap();
     assert!(keys.files.iter().all(|f| f.sealed));
     assert!(keys.files.iter().any(|f| f.path == "keys/pki/ca.key"));

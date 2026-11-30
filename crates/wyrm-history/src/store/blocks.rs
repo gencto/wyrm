@@ -6,10 +6,11 @@
 //! row is a sample not sealed yet; on equal `t` it replaces the block's
 //! sample, in reads and when its span is sealed again.
 
-use super::{db, decode_row, journal, Result, Row, SealReport, Store, TAIL};
+use super::{db, decode_row, journal, lock, Due, Result, Row, SealReport, Store, TAIL};
 use crate::block::{self, span_start, BlockError, SPAN_US};
-use crate::time::US_PER_DAY;
+use crate::time::{day_name, US_PER_DAY};
 use redb::{Database, ReadOnlyTable, ReadTransaction, ReadableTable, TableDefinition, TableError};
+use tracing::warn;
 
 /// Day file: sealed samples, `(series, span_start)` → encoded block.
 pub(super) const BLOCKS: TableDefinition<(u32, u64), &[u8]> = TableDefinition::new("blocks");
@@ -28,6 +29,9 @@ thread_local! {
         const { std::cell::Cell::new(false) };
     /// Commits of [`Store::seal`] on this thread.
     pub(super) static SEAL_COMMITS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// Days of the set of days with work that [`Store::seal`] looked at
+    /// on this thread.
+    pub(super) static DAYS_VISITED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// Blocks decoded by reads ([`decode_block`]) on this thread.
     pub(super) static BLOCKS_DECODED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
@@ -185,7 +189,9 @@ impl Store {
         let today = now / US_PER_DAY;
         let budget = u64::try_from(budget).unwrap_or(u64::MAX);
         let mut buf = Vec::new();
-        for day in self.days() {
+        // only the days that may have work (`Store::due`), oldest first
+        let days: Vec<i64> = lock(&self.due).keys().copied().collect();
+        for day in days {
             let Some(start) = u64::try_from(day)
                 .ok()
                 .and_then(|d| d.checked_mul(US_PER_DAY))
@@ -195,24 +201,122 @@ impl Store {
             if start >= cut {
                 break;
             }
-            let Some(h) = self.day(day, false)? else {
+            // what the day was before this seal; the bound moves to `cut`
+            // now, so that a row written while the seal runs lowers it again
+            let Some(was) = self.claim(day, cut) else {
                 continue;
             };
+            #[cfg(test)]
+            DAYS_VISITED.with(|n| n.set(n.get() + 1));
             let ended = start / US_PER_DAY < today;
-            if !has_sealable(&h, cut)? && !journal::has_work(&h, ended)? {
-                continue;
-            }
-            // the budget is spent: no write transaction for this day
-            if spent(&report, budget) {
-                report.more = true;
-                break;
-            }
-            if seal_day(&h, (cut, ended), budget, &mut report, &mut buf)? {
-                report.more = true;
-                break;
+            let done = self.seal_due_day(day, was, (cut, ended), budget, &mut report, &mut buf);
+            match done {
+                Ok(DayDone::Done) => {}
+                Ok(DayDone::Stopped) => {
+                    // rows below `cut` are left: the day keeps its bound
+                    self.unclaim(day, was.from);
+                    report.more = true;
+                    break;
+                }
+                Err(e) => {
+                    self.unclaim(day, was.from);
+                    return Err(e);
+                }
             }
         }
         Ok(report)
+    }
+
+    /// Take `day` of the set for a seal at `cut`: its entry as it was, the
+    /// bound raised to `cut`. `None` when it left the set meanwhile.
+    fn claim(&self, day: i64, cut: u64) -> Option<Due> {
+        let mut due = lock(&self.due);
+        let d = due.get_mut(&day)?;
+        let was = *d;
+        d.from = d.from.max(cut);
+        Some(was)
+    }
+
+    /// Put back the bound `from` of a day whose seal did not end.
+    fn unclaim(&self, day: i64, from: u64) {
+        if let Some(d) = lock(&self.due).get_mut(&day) {
+            d.from = d.from.min(from);
+        }
+    }
+
+    /// Seal and pack one day of the set (see [`seal`](Self::seal)); a day
+    /// left with nothing to seal or pack leaves the set.
+    fn seal_due_day(
+        &self,
+        day: i64,
+        was: Due,
+        (cut, ended): (u64, bool),
+        budget: u64,
+        report: &mut SealReport,
+        buf: &mut Vec<Row>,
+    ) -> Result<DayDone> {
+        let h = match self.day(day, false) {
+            Ok(Some(h)) => h,
+            Ok(None) => {
+                // the file is gone (purged): nothing to do there
+                self.leave(day, was);
+                return Ok(DayDone::Done);
+            }
+            Err(e) => {
+                // tried again once the cut has moved on, or the day is written
+                warn!(day = %day_name(day), "history seal: the day file does not open: {e}");
+                return Ok(DayDone::Done);
+            }
+        };
+        let tail_work = was.from < cut && has_sealable(&h, cut)?;
+        if tail_work || journal::has_work(&h, ended)? {
+            // the budget is spent: no write transaction for this day
+            if spent(report, budget) || seal_day(&h, (cut, ended), budget, report, buf)? {
+                return Ok(DayDone::Stopped);
+            }
+        }
+        if !has_rows_or_entries(&h)? {
+            self.leave(day, was);
+        }
+        Ok(DayDone::Done)
+    }
+
+    /// Take `day` out of the set, unless a write came since `was`.
+    fn leave(&self, day: i64, was: Due) {
+        let mut due = lock(&self.due);
+        if due.get(&day).is_some_and(|d| d.writes == was.writes) {
+            due.remove(&day);
+        }
+    }
+
+    /// The days in the set of days with work, oldest first.
+    #[cfg(test)]
+    pub(super) fn due_days(&self) -> Vec<i64> {
+        lock(&self.due).keys().copied().collect()
+    }
+}
+
+/// How the seal of one day of the set ended.
+enum DayDone {
+    /// Everything due there was done.
+    Done,
+    /// The budget stopped it before work that is left.
+    Stopped,
+}
+
+/// Whether a day file has a tail row that decodes (one that will be sealed
+/// some time) or an entry left in `changes` (to be packed), read without a
+/// write transaction.
+fn has_rows_or_entries(h: &Database) -> Result<bool> {
+    use redb::{ReadableDatabase, ReadableTableMetadata};
+    if has_sealable(h, u64::MAX)? {
+        return Ok(true);
+    }
+    let r = h.begin_read().map_err(db)?;
+    match r.open_table(super::CHANGES) {
+        Ok(c) => Ok(c.len().map_err(db)? > 0),
+        Err(TableError::TableDoesNotExist(_)) => Ok(false),
+        Err(e) => Err(db(e)),
     }
 }
 
@@ -274,6 +378,7 @@ fn seal_day(
 ) -> Result<bool> {
     let txn = h.begin_write().map_err(db)?;
     let mut stopped = false;
+    let before = (report.spans, report.entries);
     {
         let mut tail = txn.open_table(TAIL).map_err(db)?;
         let mut blocks = txn.open_table(BLOCKS).map_err(db)?;
@@ -300,7 +405,17 @@ fn seal_day(
             }
             buf.clear();
             if let Some(old) = blocks.get((series, span)).map_err(db)? {
-                block::decode(old.value(), buf)?;
+                if let Err(e) = block::decode(old.value(), buf) {
+                    // a newer broker may read it: the block and the span's
+                    // tail rows stay as they are, the rest goes on
+                    warn!(
+                        series,
+                        span,
+                        "history seal: a block does not decode, its span stays in the tail: {e}"
+                    );
+                    at = (series, end);
+                    continue;
+                }
             }
             // never empty: the span has a row that decodes
             let merged = overlay(buf, rows);
@@ -322,6 +437,11 @@ fn seal_day(
         }
     }
     stopped |= journal::pack(&txn, ended, budget, report)?;
+    if (report.spans, report.entries) == before {
+        // nothing sealed or packed (every span found was left): no commit
+        txn.abort().map_err(db)?;
+        return Ok(stopped);
+    }
     #[cfg(test)]
     if FAIL_BEFORE_COMMIT.with(std::cell::Cell::get) {
         return Err(super::Error::Db(
@@ -983,6 +1103,150 @@ pub(crate) mod tests {
         let first = st.edge(1, false).unwrap().unwrap();
         assert_eq!((first.t, first.v), (BASE + 10 * SEC, Value::Float(-1.0)));
         assert_eq!(st.edge(1, true).unwrap().unwrap().t, hour + 10 * SEC);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Write bytes that do not decode over the block `key` in the file of `day`.
+    pub(crate) fn spoil_block(st: &Store, day: i64, key: (u32, u64)) {
+        use redb::ReadableTable;
+        let h = st.day(day, false).unwrap().unwrap();
+        let w = h.begin_write().unwrap();
+        {
+            let mut t = w.open_table(super::BLOCKS).unwrap();
+            assert!(t.get(key).unwrap().is_some(), "a block at {key:?}");
+            t.insert(key, &[0xffu8, 0x00, 0x13][..]).unwrap();
+        }
+        w.commit().unwrap();
+    }
+
+    fn visited() -> u64 {
+        super::DAYS_VISITED.with(std::cell::Cell::get)
+    }
+
+    /// Ruling 1 (Task 9): a seal opens only the day files that may have
+    /// work. A day stays in the set while it has rows not due yet or
+    /// journal entries to pack later; it leaves once nothing is left; a
+    /// write puts it back; a reopened store finds the set again on disk.
+    #[test]
+    fn seal_visits_only_days_with_work() {
+        let dir = temp("seal-due");
+        let st = Store::open(&dir).unwrap();
+        // three days, a few rows each, an hour into each day
+        let days: Vec<u64> = (0..3).map(|d| BASE + d * US_PER_DAY).collect();
+        let hour = 3_600 * SEC;
+        for d in &days {
+            st.write(
+                &(1..=5)
+                    .map(|i| float(1, d + hour + i * SEC, 1.0))
+                    .collect::<Vec<_>>(),
+            )
+            .unwrap();
+        }
+        let day = |t: u64| (t / US_PER_DAY) as i64;
+        assert_eq!(
+            st.due_days(),
+            days.iter().map(|t| day(*t)).collect::<Vec<_>>()
+        );
+        // not due yet on the last day: nothing sealed there, the day stays
+        let now = days[2] + hour + 60 * SEC;
+        let rep = st.seal(now, usize::MAX).unwrap();
+        assert_eq!(rep.spans, 2, "the first two days");
+        assert_eq!(st.due_days(), [day(days[2])], "rows not due keep the day");
+        // the next seal opens that day alone and seals nothing; one before
+        // the day's first cut opens no file
+        let v = visited();
+        assert_eq!(st.seal(now, usize::MAX).unwrap(), Default::default());
+        assert_eq!(visited() - v, 1);
+        assert_eq!(
+            st.seal(days[2] + 60 * SEC, usize::MAX).unwrap(),
+            Default::default()
+        );
+        assert_eq!(visited() - v, 1);
+        assert_eq!(st.due_days(), [day(days[2])]);
+        // 17 minutes on: its span is sealed; its journal waits for the day's end
+        let rep = st.seal(now + 16 * 60 * SEC, usize::MAX).unwrap();
+        assert_eq!((rep.spans, rep.rows), (1, 5));
+        assert_eq!(
+            st.due_days(),
+            [day(days[2])],
+            "entries to pack keep the day"
+        );
+        // the next day: everything is done; a further seal opens no file
+        let rep = st.seal(days[2] + US_PER_DAY, usize::MAX).unwrap();
+        assert_eq!((rep.spans, rep.entries), (0, 5));
+        assert!(st.due_days().is_empty());
+        let v = visited();
+        assert_eq!(st.seal(FAR, usize::MAX).unwrap(), Default::default());
+        assert_eq!(visited(), v, "no day visited");
+        // a late row puts its day back, and it is sealed
+        st.write(&[float(1, days[0] + hour + 30 * SEC, 2.0)])
+            .unwrap();
+        assert_eq!(st.due_days(), [day(days[0])]);
+        let rep = st.seal(FAR, usize::MAX).unwrap();
+        assert_eq!((rep.spans, rep.rows), (1, 1));
+        assert!(st.due_days().is_empty());
+        // a day of rows that do not decode leaves the set at its first seal
+        st.write(&[garbage(1, days[1] + hour + 40 * SEC)]).unwrap();
+        let rep = st.seal(FAR, usize::MAX).unwrap();
+        assert_eq!((rep.spans, rep.rows, rep.entries), (0, 0, 1));
+        assert!(st.due_days().is_empty());
+        // reopened: the set is read from the files (a tail row or an entry;
+        // a tail row that does not decode too, until the first seal)
+        st.write(&[float(1, days[2] + 2 * hour, 3.0)]).unwrap();
+        drop(st);
+        let st = Store::open(&dir).unwrap();
+        assert_eq!(st.due_days(), [day(days[1]), day(days[2])]);
+        st.seal(FAR, usize::MAX).unwrap();
+        assert!(st.due_days().is_empty());
+        drop(st);
+        let st = Store::open(&dir).unwrap();
+        assert_eq!(
+            st.due_days(),
+            [day(days[1])],
+            "the row that does not decode"
+        );
+        let v = visited();
+        st.seal(FAR, usize::MAX).unwrap();
+        assert_eq!(visited() - v, 1);
+        assert!(st.due_days().is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Ruling 2 (Task 9): a block that does not decode (a newer broker's,
+    /// or a damaged one) stops neither the seal of its day nor that of later
+    /// days: its span stays as it is, its late tail rows stay in the tail.
+    #[test]
+    fn a_block_that_does_not_decode_is_passed_over() {
+        let dir = temp("seal-bad-block");
+        let st = Store::open(&dir).unwrap();
+        let day2 = BASE + US_PER_DAY;
+        let rows: Vec<NewRow> = (1..=5)
+            .flat_map(|i| [float(1, BASE + i * SEC, 1.0), float(2, BASE + i * SEC, 2.0)])
+            .collect();
+        st.write(&rows).unwrap();
+        assert_eq!(st.seal(FAR, usize::MAX).unwrap().spans, 2);
+        let d1 = (BASE / US_PER_DAY) as i64;
+        spoil_block(&st, d1, (1, BASE));
+        let blocks = st.dump();
+        // late rows into both spans, and rows of the next day
+        st.write(&[
+            float(1, BASE + 30 * SEC, 9.0),
+            float(2, BASE + 30 * SEC, 9.0),
+            float(1, day2 + SEC, 3.0),
+        ])
+        .unwrap();
+        let rep = st.seal(FAR, usize::MAX).unwrap();
+        assert_eq!((rep.spans, rep.rows), (2, 2), "series 2 and the next day");
+        assert_eq!(st.count(super::TAIL), 1, "the late row of the bad span");
+        let kept: Vec<_> = st.dump().into_iter().filter(|b| b.1 == (1, BASE)).collect();
+        assert_eq!(kept, blocks[..1].to_vec(), "the bad block as it was");
+        assert_eq!(scan_all(&st, 2, BASE, BASE + SPAN_US).len(), 6);
+        assert_eq!(scan_all(&st, 1, day2, FAR).len(), 1);
+        // and again: nothing to commit, no error
+        let commits = super::SEAL_COMMITS.with(std::cell::Cell::get);
+        let rep = st.seal(FAR, usize::MAX).unwrap();
+        assert_eq!((rep.spans, rep.rows), (0, 0));
+        assert_eq!(super::SEAL_COMMITS.with(std::cell::Cell::get), commits);
         let _ = std::fs::remove_dir_all(dir);
     }
 }

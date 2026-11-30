@@ -533,7 +533,9 @@ async fn a_link_that_answers_no_read_delays_no_other_point() {
 async fn an_hourly_average_reads_the_same_after_a_seal() {
     let dir = temp("sealed-avg");
     let day0 = parse_iso("2026-03-14T00:00:00Z").unwrap();
-    let (_at, clock) = ticking(day0 + 6 * 3_600 * US_PER_S);
+    // the historian's clock before the rows: its own seals (at attach, then
+    // every minute) find nothing due, the test seals them itself
+    let (_at, clock) = ticking(day0);
     let h = Historian::open_with_clock(&dir, clock).unwrap();
     let st = h.store().clone();
     let sid = st.series_id(P, true).unwrap().unwrap();
@@ -593,6 +595,59 @@ async fn an_hourly_average_reads_the_same_after_a_seal() {
             "{p}: as scan + Folder"
         );
     }
+    h.detach().await;
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// ADR 0053, Task 9: the engine seals what its groups record. After a
+/// flush 16 minutes (span + grace) past a span, the span is in a block: a
+/// seal at the same time finds nothing left to do. The history read
+/// answers the same rows before and after.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_group_seals_what_it_recorded() {
+    let dir = temp("group-seals");
+    let span = parse_iso("2026-03-14T10:00:00Z").unwrap();
+    let (at, clock) = ticking(span + 10 * US_PER_S);
+    let h = Historian::open_with_clock(&dir, clock).unwrap();
+    let s = session().await;
+    h.attach(
+        s.clone(),
+        vec![group("all", Logging::AllData, &[P])],
+        vec!["wy/s/downstream/**/~val".into()],
+        Some("wy/s/sys/history".into()),
+    );
+    tokio::time::sleep(Duration::from_millis(300)).await; // subscribers up
+    for i in 1..=5u64 {
+        put(&s, P, i as f64, span + i * US_PER_S).await;
+    }
+    eventually("five rows", || values(&h, P).len() == 5).await;
+    let written = || h.counters().rows_written.load(Ordering::Relaxed);
+    eventually("counted", || written() == 5).await;
+    let selector = format!("{P}/~val?history=2026-03-14T00:00:00Z..2026-03-14T23:59:59Z");
+    let raw = history(&s, &selector).await;
+    // the first span alone, averaged: from its head once it is sealed
+    let first =
+        format!("{P}/~val?history=2026-03-14T10:00:00Z..2026-03-14T10:14:59Z&agg=avg&window=15m");
+    let avg = history(&s, &first).await;
+    assert_eq!(avg[0].len(), 1);
+    assert_eq!(raw[0].len(), 5);
+    // 16 minutes on, one more sample: its flush writes it and seals the span
+    let later = span + 16 * 60 * US_PER_S + 10 * US_PER_S;
+    at.store(later, Ordering::Relaxed);
+    put(&s, P, 6.0, later).await;
+    // the counter moves when the flush's blocking task (write and seal) ended
+    eventually("the sixth row flushed", || written() == 6).await;
+    let st = h.store();
+    let rep = st.seal(h.now_us(), usize::MAX).unwrap();
+    assert_eq!(rep.spans, 0, "the engine sealed the span: {rep:?}");
+    let raw_after = history(&s, &selector).await;
+    assert_eq!(raw_after[0][..5], raw[0][..]);
+    assert_eq!(raw_after[0].len(), 6);
+    let avg_after = history(&s, &first).await;
+    assert_eq!(
+        codec::to_vec(&avg_after).unwrap(),
+        codec::to_vec(&avg).unwrap()
+    );
     h.detach().await;
     let _ = std::fs::remove_dir_all(dir);
 }

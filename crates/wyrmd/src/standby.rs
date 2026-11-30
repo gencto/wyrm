@@ -953,7 +953,7 @@ const HISTORY_MARKS: usize = 4096;
 /// same series and time replaces the stored one). The active's sink
 /// cursors are carried over in local numbers ([`carry_sinks`]); `own`
 /// holds the sinks a former active must not move (rows of its own that
-/// they have not confirmed).
+/// they have not confirmed). Then what is due is sealed ([`seal_history`]).
 async fn sync_history(
     session: &Session,
     prefix: &str,
@@ -1010,7 +1010,31 @@ async fn sync_history(
             break;
         }
     }
+    seal_history(store);
     Ok(())
+}
+
+/// Seal what the copied rows made due into blocks (ADR 0053), as the
+/// active's historian does after its flushes: up to its budget per poll,
+/// the next poll goes on. Blocking; off the worker where the runtime has
+/// others. A failure is logged only: the rows stay in the tail, where
+/// every read finds them.
+fn seal_history(store: &wyrm_history::Store) {
+    let seal = || {
+        store.seal(
+            wyrm_core::clock::now_us(),
+            wyrm_history::engine::SEAL_BUDGET,
+        )
+    };
+    let sealed = match tokio::runtime::Handle::try_current() {
+        Ok(h) if h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
+            tokio::task::block_in_place(seal)
+        }
+        _ => seal(),
+    };
+    if let Err(e) = sealed {
+        tracing::warn!("standby: history seal: {e}");
+    }
 }
 
 /// Set the local cursor of every sink of the active to the local number of

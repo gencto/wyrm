@@ -18,6 +18,7 @@ use redb::{
     ReadableTableMetadata, TableDefinition, TableError, WriteTransaction,
 };
 use std::collections::HashMap;
+use tracing::warn;
 
 /// Day file: journal blocks, first `seq` → [`jblock`](crate::jblock) bytes.
 pub(super) const JOURNAL: TableDefinition<u64, &[u8]> = TableDefinition::new("journal");
@@ -109,6 +110,8 @@ pub(super) struct BlockCache {
     /// Decoded rows kept, and the stored bytes of their blocks.
     rows: usize,
     bytes: usize,
+    /// A block that does not decode was reported in this read.
+    warned: bool,
 }
 
 /// The most decoded rows a [`BlockCache`] keeps (about 73 blocks of 1 Hz)
@@ -186,7 +189,8 @@ impl DayJournal {
     /// The current row of `(series, t)` with its stored bytes (canonical
     /// CBOR `[v, q]`): from the tail when it holds the key (`None` when that
     /// row does not decode, as before blocks), else from the block of its
-    /// span; `None` when it is in neither (purged).
+    /// span; `None` when it is in neither (purged) or its block does not
+    /// decode (a warning, once per read).
     pub(super) fn row(
         &self,
         series: u32,
@@ -205,7 +209,15 @@ impl DayJournal {
             if let Some(blocks) = &self.blocks {
                 if let Some(bytes) = blocks.get(key).map_err(db)? {
                     size = bytes.value().len();
-                    block::decode(bytes.value(), &mut rows)?;
+                    if let Err(e) = block::decode(bytes.value(), &mut rows) {
+                        // its rows are read as missing (as purged ones): the
+                        // feed goes on past them; once per read in the log
+                        rows.clear();
+                        if !cache.warned {
+                            cache.warned = true;
+                            warn!(series, span = key.1, "history feed: a block does not decode, its rows are passed over: {e}");
+                        }
+                    }
                 }
             }
             let weight = rows.len().max(1);
@@ -580,6 +592,40 @@ pub(crate) mod tests {
             assert!(cache.blocks.len() <= CACHE_ROWS, "series {s}");
         }
         assert!(dj.row(1, BASE, &mut cache).unwrap().is_some());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Ruling 3 (Task 9): the row of a data block that does not decode is
+    /// read as a missing (purged) one: the feed passes over it and goes on;
+    /// a journal block that does not decode stays an error.
+    #[test]
+    fn a_data_block_that_does_not_decode_is_read_as_missing() {
+        let dir = temp("journal-bad-block");
+        let st = Store::open(&dir).unwrap();
+        let rows: Vec<NewRow> = (1..=5)
+            .flat_map(|i| [float(1, BASE + i * SEC, 1.0), float(2, BASE + i * SEC, 2.0)])
+            .collect();
+        st.write(&rows).unwrap();
+        st.seal(FAR, usize::MAX).unwrap();
+        let d1 = (BASE / US_PER_DAY) as i64;
+        super::super::blocks::tests::spoil_block(&st, d1, (1, BASE));
+        let all = ChangeLimit {
+            rows: 100,
+            bytes: usize::MAX,
+        };
+        let b = st.changes(0, all, |_| true).unwrap();
+        assert_eq!(b.rows.len(), 5);
+        assert!(b.rows.iter().all(|c| c.series == 2));
+        assert_eq!(b.next, 10, "past every entry");
+        // a journal block that does not decode: its entries are unknown
+        let h = st.day(d1, false).unwrap().unwrap();
+        let w = h.begin_write().unwrap();
+        w.open_table(JOURNAL)
+            .unwrap()
+            .insert(1, &[0xffu8][..])
+            .unwrap();
+        w.commit().unwrap();
+        assert!(st.changes(0, all, |_| true).is_err());
         let _ = std::fs::remove_dir_all(dir);
     }
 }

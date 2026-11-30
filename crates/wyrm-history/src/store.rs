@@ -33,6 +33,7 @@ use redb::{Builder, Database, ReadableDatabase, ReadableTable, TableDefinition, 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use tracing::warn;
 use wyrm_core::{codec, Quality, Value};
 
 /// Day file: the tail, rows not yet sealed into blocks, `(series, t µs)` →
@@ -239,6 +240,11 @@ fn decode_row(t: u64, bytes: &[u8]) -> Option<Row> {
 pub struct Store {
     dir: PathBuf,
     index: Database,
+    /// The days that may have seal or pack work ([`Store::seal`] visits
+    /// these alone): filled by [`write`](Self::write) for each day it
+    /// writes, once at open (days whose tail or journal is not empty), and
+    /// a day leaves it when a seal finds nothing left there to seal or pack.
+    due: Mutex<BTreeMap<i64, Due>>,
     /// Identity of this store, made once at creation (`meta/id`): a
     /// standby keys its cursor by it (ADR 0036, stage C), since the journal
     /// numbers of another store mean nothing here.
@@ -247,6 +253,18 @@ pub struct Store {
     days: Mutex<OpenDays>,
     /// Held for a whole [`write`](Self::write): numbers become visible in order.
     journal: Mutex<Journal>,
+}
+
+/// What [`Store::seal`] knows of one day in the set of days with work.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Due {
+    /// Every tail row of the day that may still be sealed is at or after
+    /// this time (a lower bound: a seal looks into the tail only when its
+    /// cut is above it).
+    from: u64,
+    /// Writes into the day so far: a seal takes the day out of the set
+    /// only when no write came while it looked.
+    writes: u64,
 }
 
 /// The `seq` counter and the range of each day.
@@ -381,14 +399,46 @@ impl Store {
             }
             txn.commit().map_err(db)?;
         }
-        Ok(Self {
+        let st = Self {
             dir,
             index,
+            due: Mutex::default(),
             id,
             series: Mutex::new(series),
             days: Mutex::default(),
             journal: Mutex::new(journal),
-        })
+        };
+        st.load_due();
+        Ok(st)
+    }
+
+    /// The set of days with work, from the files: each day whose tail or
+    /// journal is not empty. A day file that does not open or read is left
+    /// out with a warning (the store opens; that day is sealed again once
+    /// it is written).
+    fn load_due(&self) {
+        let mut due = BTreeMap::new();
+        for day in self.days() {
+            match day_has_work(&self.day_path(day)) {
+                Ok(true) => {
+                    due.insert(day, Due { from: 0, writes: 0 });
+                }
+                Ok(false) => {}
+                Err(e) => warn!(
+                    day = %day_name(day),
+                    "history store: day file not read at open, not sealed until it is written: {e}"
+                ),
+            }
+        }
+        *lock(&self.due) = due;
+    }
+
+    /// `day` has new tail rows from `from` on, committed.
+    fn mark_due(&self, day: i64, from: u64) {
+        let mut due = lock(&self.due);
+        let d = due.entry(day).or_insert(Due { from, writes: 0 });
+        d.from = d.from.min(from);
+        d.writes = d.writes.wrapping_add(1);
     }
 
     /// Identity of this store (see the `id` field).
@@ -581,6 +631,7 @@ impl Store {
             let Some(h) = self.day(day, true)? else {
                 continue;
             };
+            let from = rows.iter().map(|r| r.1).min().unwrap_or(0);
             let txn = h.begin_write().map_err(db)?;
             {
                 let mut t = txn.open_table(TAIL).map_err(db)?;
@@ -592,6 +643,9 @@ impl Store {
                 }
             }
             txn.commit().map_err(db)?;
+            // after the commit: a seal that looks before it sees no rows and
+            // keeps the day, one that looks after it sees them
+            self.mark_due(day, from);
         }
         Ok(rows.len())
     }
@@ -892,6 +946,7 @@ impl Store {
             d.open.remove(&day);
             d.order.retain(|x| *x != day);
         }
+        lock(&self.due).remove(&day);
         match std::fs::remove_file(self.day_path(day)) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
             _ => {}
@@ -996,6 +1051,26 @@ impl Store {
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// Whether the day file at `path` has a tail row or a journal entry, read
+/// from a handle of its own (at open, before any other).
+fn day_has_work(path: &Path) -> Result<bool> {
+    use redb::ReadableTableMetadata;
+    let h = builder().open(path).map_err(db)?;
+    let r = h.begin_read().map_err(db)?;
+    let not_empty = |n: Option<u64>| n.is_some_and(|n| n > 0);
+    let tail = match r.open_table(TAIL) {
+        Ok(t) => Some(t.len().map_err(db)?),
+        Err(TableError::TableDoesNotExist(_)) => None,
+        Err(e) => return Err(db(e)),
+    };
+    let changes = match r.open_table(CHANGES) {
+        Ok(t) => Some(t.len().map_err(db)?),
+        Err(TableError::TableDoesNotExist(_)) => None,
+        Err(e) => return Err(db(e)),
+    };
+    Ok(not_empty(tail) || not_empty(changes))
 }
 
 #[cfg(test)]

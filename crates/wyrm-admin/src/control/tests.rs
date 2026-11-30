@@ -431,6 +431,65 @@ fn due_certificates_are_renewed() {
     assert!(!crate::secret::cert_due(&pem));
 }
 
+/// ADR 0053, "The old format": the history of the old disk format
+/// (`history/index.redb`, `history/days/`) stays while an update is on
+/// trial (a rollback finds it as it left it) and while a rollback is asked;
+/// the first start with the update confirmed deletes it, with a record
+/// `history_format_reset`. The new store in `history/v2` is never touched.
+#[test]
+fn old_history_is_kept_during_a_trial_and_removed_after() {
+    use crate::release::{UpdateFile, UpdateState};
+    let file = |state| UpdateFile {
+        from: "0.1.0".into(),
+        to: "0.2.0".into(),
+        state,
+        ..Default::default()
+    };
+    let old = |d: &std::path::Path| {
+        std::fs::create_dir_all(d.join("history/days")).unwrap();
+        std::fs::write(d.join("history/index.redb"), b"old index").unwrap();
+        std::fs::write(d.join("history/days/2026-11-13.redb"), b"old day").unwrap();
+    };
+    let present = |d: &std::path::Path| {
+        (
+            d.join("history/index.redb").exists(),
+            d.join("history/days").exists(),
+            d.join("history/v2/index.redb").is_file(),
+        )
+    };
+    let reset = |ctl: &Control| {
+        ctl.audit_tail(100)
+            .iter()
+            .filter(|r| r.op == AuditOp::HistoryFormatReset.into())
+            .count()
+    };
+    let mut asked = file(UpdateState::Confirmed);
+    asked.rollback = "user:root".into();
+    for (name, f) in [("trial", file(UpdateState::Trial)), ("asked", asked)] {
+        let ctl = control(&format!("history-old-{name}"), false, |d| {
+            old(d);
+            f.save(d).unwrap();
+        });
+        let d = ctl.cfg.data_dir.clone();
+        assert_eq!(present(&d), (true, true, true), "{name}: both kept");
+        assert_eq!(reset(&ctl), 0, "{name}");
+    }
+    let ctl = control("history-old-confirmed", false, |d| {
+        old(d);
+        file(UpdateState::Confirmed).save(d).unwrap();
+    });
+    let d = ctl.cfg.data_dir.clone();
+    assert_eq!(present(&d), (false, false, true), "the old files went");
+    assert_eq!(reset(&ctl), 1);
+    // and with no update at all
+    let ctl = control("history-old-none", false, old);
+    assert_eq!(present(&ctl.cfg.data_dir), (false, false, true));
+    assert_eq!(reset(&ctl), 1);
+    // nothing of the old format: no record
+    let ctl = control("history-old-absent", false, |_| {});
+    assert_eq!(reset(&ctl), 0);
+}
+
 /// Audit of #152 (ADR 0048 §2.5): while `update.json` says trial, the audit journal
 /// writes record by record, so a kill is followed by a previous version that opens the
 /// store; from the start of the broker, and until the update is confirmed.
