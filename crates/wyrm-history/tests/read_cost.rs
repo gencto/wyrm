@@ -4,7 +4,8 @@
 //! row store and a prototype codec) is in commit `89653d4f`, in this file.
 //! This test measures the built store on the same data.
 //!
-//! `cargo test --release -p wyrm-history --test read_cost -- --ignored --nocapture`
+//! `cargo test --release -p wyrm-history --test read_cost -- --ignored --nocapture --test-threads 1`
+//! (one at a time: the tests share stores and the machine)
 //! (`tool/perf.sh history`; one `PERF` line per figure).
 //!
 //! Data: `SERIES` series at 1 Hz for `DAYS` days, written as the historian
@@ -583,16 +584,20 @@ fn perf_changes_many_series() {
 /// The first start after a restore (final review M4): a copy of the
 /// 365-day store (`copy_day` of each day, then `copy_index`, as a backup
 /// makes it) opens reading no day file, and its first seal visits every
-/// day the copied index records as due. Needs the 365-day store of
-/// [`perf_history_read`] (built when it is missing).
+/// day the copied index records as due. Reads the 365-day store of
+/// [`perf_history_read`] when a former run left it; else builds one of its
+/// own (`hist-long-own`), never touching that one.
 #[test]
 #[ignore = "measurement, run by hand"]
 fn perf_first_seal_after_restore() {
     let ldir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("hist-long");
+    let own = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("hist-long-own");
     let src = if ldir.join("v2/index.redb").is_file() {
         Store::open(&ldir).unwrap()
+    } else if own.join("v2/index.redb").is_file() {
+        Store::open(&own).unwrap()
     } else {
-        build(&fresh_dir("hist-long"), 1, LONG_DAYS).store
+        build(&fresh_dir("hist-long-own"), 1, LONG_DAYS).store
     };
     let out = fresh_dir("hist-restored");
     let v2 = out.join("v2");

@@ -94,7 +94,7 @@ for g in "${groups[@]}"; do
       run broker cargo test --release -p wyrm-gateway --test frame_path -- --ignored --nocapture
       ;;
     history)
-      run history cargo test --release -p wyrm-history --test read_cost -- --ignored --nocapture
+      run history cargo test --release -p wyrm-history --test read_cost -- --ignored --nocapture --test-threads 1
       ;;
   esac
 done
