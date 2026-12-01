@@ -11,6 +11,7 @@ import 'package:business/redux/login/actions/log_in_action.dart';
 import 'package:business/redux/login/actions/set_gateway_action.dart';
 import 'package:business/redux/login/actions/set_password_action.dart';
 import 'package:business/redux/login/actions/set_user_action.dart';
+import 'package:business/wyrm/decode/plain_value.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -421,7 +422,7 @@ class SystemApp {
       SetLiveValuesAction({
         if (fixture.values)
           for (final e in _sysValues.entries)
-            '$sys/${e.key}': LiveValue(time: now, value: e.value),
+            '$sys/${e.key}': LiveValue(time: now, value: plainValueOf(e.value)),
       }),
     );
   }

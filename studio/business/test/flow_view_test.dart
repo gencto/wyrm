@@ -6,6 +6,7 @@ import 'package:business/redux/flow_editor/actions/save_block_to_library_action.
 import 'package:business/redux/flow_editor/models/flow_editor_state.dart';
 import 'package:business/redux/site/models/site_state.dart';
 import 'package:business/wyrm/decode/node_type.dart';
+import 'package:business/wyrm/decode/plain_value.dart';
 import 'package:business/wyrm/flow_view/flow_view.dart';
 import 'package:business/wyrm/flow_view/inspector_view.dart';
 import 'package:business/wyrm/flow_view/menu_view.dart';
@@ -136,7 +137,7 @@ void main() {
         values: {
           '$root/downstream/elsewhere/x': LiveValue(
             time: DateTime.utc(2026),
-            value: 1,
+            value: plainValueOf(1),
           ),
         }.lock,
       );
@@ -144,7 +145,7 @@ void main() {
       final read = other.copyWith.live(
         values: other.live.values.add(
           ack,
-          LiveValue(time: DateTime.utc(2026), value: 49),
+          LiveValue(time: DateTime.utc(2026), value: plainValueOf(49)),
         ),
       );
       final w = viewOf(read);
@@ -165,7 +166,7 @@ void main() {
       final read = s.copyWith.live(
         values: s.live.values.add(
           ack,
-          LiveValue(time: DateTime.utc(2026), value: 49),
+          LiveValue(time: DateTime.utc(2026), value: plainValueOf(49)),
         ),
       );
       final after = viewOf(read).blocks;
@@ -367,7 +368,10 @@ void main() {
         .copyWith
         .live(
           values: {
-            '$plc/level': LiveValue(time: DateTime.utc(2026), value: 2.5),
+            '$plc/level': LiveValue(
+              time: DateTime.utc(2026),
+              value: plainValueOf(2.5),
+            ),
           }.lock,
         );
     final tree = viewOf(s).tree!;

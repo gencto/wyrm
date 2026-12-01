@@ -590,7 +590,10 @@ class _ExplorerPageState extends State<ExplorerPage> {
               : S.current.wordOrderReason),
       onChanged: f.missing
           ? (_) {}
-          : (v) => _w.onParam?.call(ParamEdit(node, f.code, v)),
+          // a map with a row not named yet is not staged in part
+          : (v) => v.sendable
+                ? _w.onParam?.call(ParamEdit(node, f.code, v))
+                : null,
     );
   }
 

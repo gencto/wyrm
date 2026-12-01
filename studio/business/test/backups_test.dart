@@ -51,6 +51,7 @@ import 'package:business/redux/system/actions/set_shown_action.dart';
 import 'package:business/redux/updates/actions/open_update_action.dart';
 import 'package:business/wyrm/backup_plan.dart';
 import 'package:business/wyrm/decode/backup_job.dart';
+import 'package:business/wyrm/decode/plain_value.dart';
 import 'package:business/wyrm/failures.dart';
 import 'package:business/wyrm/package_check.dart';
 import 'package:business/wyrm/transfer.dart';
@@ -159,7 +160,7 @@ void main() {
       for (final e in values.entries)
         '$_b/$id/${e.key}': LiveValue(
           time: DateTime.utc(2026, 11, 13, 16),
-          value: e.value,
+          value: plainValueOf(e.value),
         ),
     }),
   );
@@ -471,7 +472,7 @@ void main() {
     test('the values of a backup overlay its meta; times are ISO texts', () {
       final j = backupLiveOf(
         const BackupJob(id: 'b1'),
-        (leaf) => switch (leaf) {
+        (leaf) => plainValueOf(switch (leaf) {
           'status' => 'done',
           'progress' => 100,
           'size' => 4096,
@@ -480,7 +481,7 @@ void main() {
           'send_status' => 'sending',
           'send_progress' => 40,
           _ => null,
-        },
+        }),
         'b1',
       );
       expect(j.status, BackupStatus.done);
@@ -1654,7 +1655,7 @@ void main() {
       gate.complete();
       await closing;
       expect(invokes('restore_abort'), hasLength(1));
-      expect(s.state.live.values['$_b/b1/status']?.value, 'done');
+      expect(s.state.live.values['$_b/b1/status']?.value.raw, 'done');
     });
 
     test('closing before the restore drops the upload', () async {

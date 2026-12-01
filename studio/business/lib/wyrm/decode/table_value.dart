@@ -1,7 +1,5 @@
 import 'package:models/plain_value.dart';
 
-import 'plain_value.dart';
-
 /// A table of the flow engine (ADR 0044 §2) read for showing: its columns
 /// in order and its rows as cells by column, [PlainValueNothing] where a
 /// row lacks one.
@@ -25,9 +23,9 @@ final class TableValue {
 ///   first appear. Without it a list stays a list: a value elsewhere (the
 ///   Explorer) is not read as a table by its shape alone.
 ///
-/// Read once per value: the same map or list gives the same [TableValue].
-TableValue? tableValueOf(Object? v, {bool rowsOfMaps = false}) {
-  if (v is! Map<Object?, Object?> && v is! List<Object?>) {
+/// Read once per value: the same value gives the same [TableValue].
+TableValue? tableValueOf(PlainValue? v, {bool rowsOfMaps = false}) {
+  if (v is! PlainValueMap && v is! PlainValueList) {
     return null;
   }
   final cache = rowsOfMaps ? _ofMaps : _tables;
@@ -37,44 +35,64 @@ TableValue? tableValueOf(Object? v, {bool rowsOfMaps = false}) {
 final _tables = Expando<(TableValue?,)>('tables');
 final _ofMaps = Expando<(TableValue?,)>('tables of maps');
 
-TableValue? _read(Object v, {required bool rowsOfMaps}) {
+/// The fields of a map by key, in its order.
+Map<String, PlainValue> _fields(PlainValueMap m) => {
+  for (final e in m.entries) e.key: e.value,
+};
+
+TableValue? _read(PlainValue v, {required bool rowsOfMaps}) {
   switch (v) {
-    case {'columns': final List<Object?> cols, 'rows': final List<Object?> rs}
-        when v.length == 2 && cols.every((c) => c is String):
-      final columns = [for (final c in cols) '$c'];
+    case PlainValueMap(:final entries) when entries.length == 2:
+      final m = _fields(v);
+      final cols = m['columns'];
+      final rs = m['rows'];
+      if (cols is! PlainValueList || rs is! PlainValueList) {
+        return null;
+      }
+      final columns = [
+        for (final c in cols.items)
+          if (c case PlainValueText(:final text)) text else '',
+      ];
+      if (cols.items.any((c) => c is! PlainValueText)) {
+        return null;
+      }
       final rows = <List<PlainValue>>[];
-      for (final r in rs) {
+      for (final r in rs.items) {
         switch (r) {
-          case final Map<Object?, Object?> m:
-            rows.add([for (final c in columns) plainValueOf(m[c])]);
-          case final List<Object?> l:
+          case PlainValueMap():
+            final cells = _fields(r);
+            rows.add([
+              for (final c in columns) cells[c] ?? const PlainValue.nothing(),
+            ]);
+          case PlainValueList(:final items):
             rows.add([
               for (var i = 0; i < columns.length; i++)
-                plainValueOf(i < l.length ? l[i] : null),
+                if (i < items.length) items[i] else const PlainValue.nothing(),
             ]);
           default:
             return null;
         }
       }
       return TableValue(columns, rows);
-    case final List<Object?> l
+    case PlainValueList(:final items)
         when rowsOfMaps &&
-            l.isNotEmpty &&
-            l.every((r) => r is Map<Object?, Object?>):
+            items.isNotEmpty &&
+            items.every((r) => r is PlainValueMap):
       final maps = [
-        for (final r in l)
-          if (r case final Map<Object?, Object?> m) m,
+        for (final r in items)
+          if (r case final PlainValueMap m) _fields(m),
       ];
       final columns = <String>[];
       for (final r in maps) {
         for (final k in r.keys) {
-          if (!columns.contains('$k')) {
-            columns.add('$k');
+          if (!columns.contains(k)) {
+            columns.add(k);
           }
         }
       }
       return TableValue(columns, [
-        for (final r in maps) [for (final c in columns) plainValueOf(r[c])],
+        for (final r in maps)
+          [for (final c in columns) r[c] ?? const PlainValue.nothing()],
       ]);
     default:
       return null;

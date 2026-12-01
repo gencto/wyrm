@@ -8,6 +8,7 @@ import 'package:models/error_secondary.dart';
 import 'package:models/error_title.dart';
 import 'package:models/error_voice.dart';
 import 'package:models/known_call.dart';
+import 'package:models/studio_deed.dart';
 import 'package:models/studio_error.dart';
 
 import 'failures.dart';
@@ -48,7 +49,7 @@ extension ErrorView on StudioError {
     }
     // The offer's `Use <name>` or the Security switch (unlock-discover.md
     // §2): `Touch ID could not be turned on`, the reason under it.
-    if (known == KnownCall.enableDevice) {
+    if (call?.deed == StudioDeed.enableDevice) {
       return ErrorTitle.deviceOff;
     }
     if (report case final r? when r.uncaught) {
@@ -65,7 +66,9 @@ extension ErrorView on StudioError {
             : ErrorTitle.studioCould,
       ErrorKind.reach when call == null && key == null =>
         ErrorTitle.notConnected,
-      ErrorKind.reach when known == KnownCall.logIn || known == KnownCall.me =>
+      ErrorKind.reach
+          when call?.deed == StudioDeed.logIn ||
+              call?.deed == StudioDeed.readMe =>
         ErrorTitle.reachThing,
       ErrorKind.reach =>
         unreachedOf(this) == null

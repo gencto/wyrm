@@ -6,6 +6,7 @@ import 'package:models/flow_edge.dart';
 import 'package:models/flow_frame.dart';
 import 'package:models/live_value.dart';
 
+import '../decode/plain_value.dart';
 import '../mappers/block_cfg.dart';
 import '../mappers/flow_blocks.dart';
 import '../mappers/flow_fields.dart';
@@ -166,7 +167,7 @@ final class FlowLive {
                     : operandValueOf(b, port));
           return switch (constant) {
             JsonNull() => null,
-            final c => LiveValue(time: typedTime, value: c.raw),
+            final c => LiveValue(time: typedTime, value: plainOfJson(c)),
           };
         }
         return of(
@@ -212,7 +213,7 @@ final class FlowLive {
       }
       return switch (b.paramOr(f.name, f.spec?.defaultValue)) {
         JsonNull() => null,
-        final typed => LiveValue(time: typedTime, value: typed.raw),
+        final typed => LiveValue(time: typedTime, value: plainOfJson(typed)),
       };
     }
 

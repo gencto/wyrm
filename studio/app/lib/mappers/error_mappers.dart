@@ -15,6 +15,7 @@ import 'package:models/error_subject.dart';
 import 'package:models/error_title.dart';
 import 'package:models/error_voice.dart';
 import 'package:models/fault_report.dart';
+import 'package:models/studio_deed.dart';
 import 'package:models/studio_error.dart';
 import 'package:models/unreadable_part.dart';
 import 'package:ui/alerts/toast_stack.dart';
@@ -163,8 +164,24 @@ extension CallVerbOf on CallVerb {
 }
 
 extension ErrorCallVmOf on ErrorCall {
-  /// The call with its name and what it does.
-  ErrorCallVm get vm => ErrorCallVm(name, verb: verb.vm);
+  /// The call with its name and what it does; a step of Studio's own by
+  /// its words, never as a call.
+  ErrorCallVm get vm => switch (this) {
+    ErrorCallDeed(:final deed) => ErrorCallVm.deed(deed.ui, verb: verb.vm),
+    ErrorCallKnown() || ErrorCallNamed() => ErrorCallVm(name, verb: verb.vm),
+  };
+}
+
+extension StudioDeedUi on StudioDeed {
+  /// The deed as `ui` says it.
+  ErrorDeed get ui => switch (this) {
+    StudioDeed.logIn => ErrorDeed.logIn,
+    StudioDeed.readMe => ErrorDeed.readMe,
+    StudioDeed.readDevices => ErrorDeed.readDevices,
+    StudioDeed.signOut => ErrorDeed.signOut,
+    StudioDeed.enableDevice => ErrorDeed.enableDevice,
+    StudioDeed.probeRange => ErrorDeed.probeRange,
+  };
 }
 
 extension ErrorHintVmOf on ErrorHint {

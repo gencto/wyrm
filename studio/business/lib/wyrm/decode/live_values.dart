@@ -3,30 +3,33 @@ import 'package:models/flow_summary.dart';
 import 'package:models/json_value.dart';
 import 'package:models/link_state.dart';
 import 'package:models/live_value.dart';
+import 'package:models/plain_value.dart';
 
 import '../mappers/value_text.dart';
 import 'decoded.dart';
+import 'live_fields.dart';
+import 'plain_value.dart';
 
-// Live samples as Explorer reads them. `LiveValue.value` holds a sample as
-// plain Dart (the live values service turns the wire value into one); the
-// shapes below are read from that form, once, here.
+// Live samples as Explorer reads them. `LiveValue.value` holds a sample
+// typed ([PlainValue], `liveValueOf`); the shapes below are read from it,
+// once, here.
 
 /// A sample's value as JSON (a port's value of the flow engine, ADR 0044:
 /// a number, a text, a map, a table …); null when it is no JSON (a value
 /// of the wire may hold bytes) or nests past [JsonValue.maxDepth]. Read
 /// once per sample: the same sample is the same instance.
 JsonValue? liveJsonOf(LiveValue s) =>
-    (_liveJson[s] ??= (JsonValue.tryOf(s.value),)).$1;
+    (_liveJson[s] ??= (jsonOfPlain(s.value),)).$1;
 
 final _liveJson = Expando<(JsonValue?,)>('live json');
 
 /// `sys/links/<id>/state`: an enum code (wyrm-admin `STATES`) or its name.
-Decoded<LinkState> linkStateSampleOf(Object? v) => switch (v) {
-  final int code => switch (LinkState.fromCode(code)) {
+Decoded<LinkState> linkStateSampleOf(PlainValue? v) => switch (v) {
+  PlainValueNumber(value: final int code) => switch (LinkState.fromCode(code)) {
     final s? => Valid(s),
     null => const Invalid('link state', '', 'not a known code'),
   },
-  final String name => switch (LinkState.fromWire(name)) {
+  PlainValueText(text: final name) => switch (LinkState.fromWire(name)) {
     final s? => Valid(s),
     null => const Invalid('link state', '', 'not a known name'),
   },
@@ -34,8 +37,8 @@ Decoded<LinkState> linkStateSampleOf(Object? v) => switch (v) {
 };
 
 /// A broker's `connected`: a bool.
-Decoded<bool> brokerConnectedOf(Object? v) => switch (v) {
-  final bool b => Valid(b),
+Decoded<bool> brokerConnectedOf(PlainValue? v) => switch (v) {
+  PlainValueFlag(:final value) => Valid(value),
   _ => const Invalid('broker connected', '', 'not a bool'),
 };
 
@@ -46,38 +49,29 @@ Decoded<bool> brokerConnectedOf(Object? v) => switch (v) {
 /// µs since the epoch.
 Decoded<FlowSummary> flowSampleOf(
   String id,
-  Object? v, {
+  PlainValue? v, {
   String? description,
 }) {
   final m = switch (v) {
-    null => const <String, Object?>{},
-    final Map<String, Object?> m => m,
-    _ => null,
+    null || PlainValueNothing() => const <String, PlainValue>{},
+    _ => liveFields(v),
   };
   if (m == null) {
     return const Invalid('flow value', '', 'not a map');
   }
-  int? whole(Object? x) => switch (x) {
-    final int i => i,
-    final double d when d == d.truncateToDouble() => d.toInt(),
-    _ => null,
-  };
-  final state = whole(m['state']);
-  final since = whole(m['since']);
+  int? whole(String field) => liveInt(m[field], '', field).orNull;
+  String? text(String field) => liveText(m[field], '', field).orNull;
+  final state = whole('state');
+  final since = whole('since');
   return Valid(
     FlowSummary(
       id: id,
-      version: whole(m['version']),
-      deployedBy: switch (m['deployed_by']) {
-        final String s when s.isNotEmpty => s,
+      version: whole('version'),
+      deployedBy: switch (text('deployed_by')) {
+        final s? when s.isNotEmpty => s,
         _ => null,
       },
-      problem: state == 2
-          ? switch (m['error']) {
-              final String e => e,
-              _ => '',
-            }
-          : null,
+      problem: state == 2 ? text('error') ?? '' : null,
       draft: state == null,
       description: description,
       running: state == 0,
@@ -91,10 +85,21 @@ Decoded<FlowSummary> flowSampleOf(
 /// A connection's or a device's framework `status` (ADR 0004): an index
 /// into [choices] (its enum names) or a name. The name is the driver's own
 /// word, kept as it is; the state is the one this client knows by it.
-({String name, DriverStatus? status}) driverStatusSampleOf(
-  Object? v,
+DriverStatusSample driverStatusSampleOf(
+  PlainValue v,
   List<String> choices,
 ) {
   final name = valueText(v, choices: choices);
-  return (name: name, status: DriverStatus.fromName(name));
+  return DriverStatusSample(name, DriverStatus.fromName(name));
+}
+
+/// A framework `status` as [driverStatusSampleOf] reads it.
+final class DriverStatusSample {
+  const DriverStatusSample(this.name, this.status);
+
+  /// The driver's own word.
+  final String name;
+
+  /// The state this client knows by [name]; null for another word.
+  final DriverStatus? status;
 }

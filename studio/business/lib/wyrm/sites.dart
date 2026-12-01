@@ -3,12 +3,14 @@ import 'package:models/link_state.dart';
 import 'package:models/param_spec.dart';
 import 'package:models/peer.dart';
 import 'package:models/peer_kind.dart';
+import 'package:models/plain_value.dart';
 import 'package:models/quarantine_entry.dart';
 import 'package:models/site_node.dart';
 import 'package:models/site_pick.dart';
 import 'package:wyrm_client/wyrm_client.dart' show Perm;
 
 import '../redux/app_state.dart';
+import 'mappers/value_text.dart';
 import 'rights.dart';
 
 /// One node of the Sites map, with what its line says: a peer's [status]
@@ -298,8 +300,8 @@ final class _Sites with Selectors, StateAlone {
         below: all.where((p) => p.kind == PeerKind.downstream).length,
         devices: all.where((p) => p.kind == PeerKind.device).length,
         version: switch (live.values['$root/sys/version']?.value) {
-          null => null,
-          final v => '$v',
+          null || PlainValueNothing() => null,
+          final v => plainText(v),
         },
       ),
       SiteNode.upstream => UpstreamDetail(

@@ -108,4 +108,38 @@ String toString() {
 
 
 
+/// @nodoc
+
+
+class ErrorCallDeed extends ErrorCall {
+  const ErrorCallDeed(this.deed): super._();
+  
+
+ final  StudioDeed deed;
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is ErrorCallDeed&&(identical(other.deed, deed) || other.deed == deed));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,deed);
+}
+
+@override
+String toString() {
+    return 'ErrorCall.deed(deed: $deed)';
+}
+
+
+}
+
+
+
+
 // dart format on

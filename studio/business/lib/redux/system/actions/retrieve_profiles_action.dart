@@ -26,7 +26,7 @@ class RetrieveProfilesAction extends Action with WaitingAction {
     } on WyrmException catch (e) {
       return state.copyWith.system(
         profiles: const IListConst([]),
-        profilesNote: CallRefusal(status: e.status.name, message: e.message),
+        profilesNote: CallRefusal(status: e.status, message: e.message),
       );
     }
     final profiles = await Future.wait([

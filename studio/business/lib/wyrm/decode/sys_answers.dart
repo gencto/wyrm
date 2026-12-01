@@ -2,6 +2,7 @@ import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:models/link_revision.dart';
 import 'package:models/logging.dart';
 import 'package:models/logging_type.dart';
+import 'package:models/plain_value.dart';
 import 'package:models/watch_group.dart';
 import 'package:wyrm_client/wyrm_client.dart';
 
@@ -49,9 +50,9 @@ Logging loggingOf(String name) => switch (LoggingType.fromWire(name)) {
 
 /// The live `logging_type` of a watch group, read as [watchGroupOf] reads
 /// it; none while no value arrived. A value that is no text is [Invalid].
-Decoded<Logging?> liveLoggingOf(Object? value) => switch (value) {
-  null => const Valid(null),
-  final String name => Valid(loggingOf(name)),
+Decoded<Logging?> liveLoggingOf(PlainValue? value) => switch (value) {
+  null || PlainValueNothing() => const Valid(null),
+  PlainValueText(text: final name) => Valid(loggingOf(name)),
   _ => const Invalid('watch group', 'logging_type', 'not a text'),
 };
 

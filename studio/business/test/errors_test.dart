@@ -24,6 +24,7 @@ import 'package:business/redux/problems/actions/retry_problem_action.dart';
 import 'package:business/redux/problems/actions/show_notice_action.dart';
 import 'package:business/redux/store.dart';
 import 'package:business/wyrm/calls.dart';
+import 'package:business/wyrm/decode/plain_value.dart';
 import 'package:business/wyrm/device_keys.dart';
 import 'package:business/wyrm/error_view.dart';
 import 'package:business/wyrm/failures.dart';
@@ -489,7 +490,7 @@ void main() {
       s.dispatchSync(
         SetLiveValuesAction({
           key: LiveValue(
-            value: 1,
+            value: plainValueOf(1),
 
             time: DateTime.utc(2026),
           ),

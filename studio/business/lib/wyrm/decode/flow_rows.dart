@@ -1,10 +1,14 @@
 import 'package:models/live_value.dart';
+import 'package:models/plain_value.dart';
 import 'package:models/port_side.dart';
 import 'package:models/quality.dart' as m;
 import 'package:wyrm_client/wyrm_client.dart';
 
+import '../mappers/value_text.dart';
 import '../mappers/values.dart';
 import 'decoded.dart';
+import 'live_fields.dart';
+import 'live_value.dart';
 
 /// The key of a live value of [node] in `flowEditor.ports` and
 /// `flowEditor.previewPorts`: `<side>:<node>.<port>` (`in:avg.in`,
@@ -91,7 +95,7 @@ Decoded<FlowRow> flowRowOf(Value r, {required DateTime now}) {
           for (final MapEntry(key: name, value: x) in v.entries) {
             ports[portKey(PortSide.param, node, name)] = LiveValue(
               time: t,
-              value: toDart(x),
+              value: plainOfWire(x),
             );
           }
         }
@@ -107,7 +111,7 @@ Decoded<FlowRow> flowRowOf(Value r, {required DateTime now}) {
       for (final (i, s) in v.indexed) {
         switch (s['node']) {
           case VStr(:final v):
-            sinks[v] = LiveValue(time: t, value: toDart(s['value']));
+            sinks[v] = LiveValue(time: t, value: plainOfWire(s['value']));
           default:
             decodeLog.warning('$_shape: sinks[$i].node: missing');
         }
@@ -135,7 +139,7 @@ LiveValue flowSample(Value s, DateTime t) {
   };
   return LiveValue(
     time: t,
-    value: toDart(v),
+    value: plainOfWire(v),
     quality: switch (Quality.fromValue(q)) {
       Quality.uncertain => m.Quality.uncertain,
       Quality.bad => m.Quality.bad,
@@ -152,8 +156,8 @@ Value watchArgs(int maxHz) => VMap({'max_hz': VInt(maxHz)});
 final class FlowEvent {
   const FlowEvent({this.code, this.message});
 
-  /// An error's code (`busy`, a status name or number), as it came.
-  final Object? code;
+  /// An error's code (`busy`, a status name or number), as its text.
+  final String? code;
 
   /// An error's message; null when it sent none.
   final String? message;
@@ -161,14 +165,20 @@ final class FlowEvent {
 
 /// The event a live value of an event output holds; null when it holds
 /// none (no map, or neither `event` nor `code`).
-FlowEvent? flowEventOf(Object? value) => switch (value) {
-  final Map<String, Object?> m when m['event'] != null || m['code'] != null =>
-    FlowEvent(
-      code: m['code'],
-      message: switch (m['message']) {
-        final String s when s.isNotEmpty => s,
-        _ => null,
-      },
-    ),
-  _ => null,
-};
+FlowEvent? flowEventOf(PlainValue? value) {
+  final m = liveFields(value);
+  bool given(String f) => m?[f] != null && m?[f] is! PlainValueNothing;
+  if (m == null || !(given('event') || given('code'))) {
+    return null;
+  }
+  return FlowEvent(
+    code: switch (m['code']) {
+      null || PlainValueNothing() => null,
+      final c => plainText(c),
+    },
+    message: switch (m['message']) {
+      PlainValueText(:final text) when text.isNotEmpty => text,
+      _ => null,
+    },
+  );
+}

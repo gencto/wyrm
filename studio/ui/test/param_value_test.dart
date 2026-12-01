@@ -93,8 +93,8 @@ void main() {
     expect(got, const [FlagValue(on: true)]);
   });
 
-  testWidgets('a form submits plain arguments by field id', (t) async {
-    Map<String, Object?>? sent;
+  testWidgets('a form submits typed values by field id', (t) async {
+    Map<String, ParamValue>? sent;
     await t.pumpWidget(
       frame(
         ActionForm(
@@ -131,6 +131,11 @@ void main() {
     );
     await t.tap(find.text('Send'));
     await t.pump();
-    expect(sent, {'p': 'plc1', 'port': 502, 'on': true, 'file': null});
+    expect(sent, {
+      'p': const TextValue('plc1'),
+      'port': const NumberValue(502),
+      'on': const FlagValue(on: true),
+      'file': const NoValue(),
+    });
   });
 }

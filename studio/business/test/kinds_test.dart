@@ -1,3 +1,4 @@
+import 'package:business/wyrm/decode/plain_value.dart';
 import 'package:business/wyrm/kinds.dart';
 import 'package:business/wyrm/mappers/flow_value_mapper.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -74,21 +75,27 @@ void main() {
   });
 
   test("a flow's ~val as the demo's broker sends it", () {
-    final f = flowSummaryOfValue('ahu2_ctl', {
-      'deployed_by': 'user:admin@central',
-      'since': 1794144199907560,
-      'state': 0,
-      'version': 2,
-    });
+    final f = flowSummaryOfValue(
+      'ahu2_ctl',
+      plainValueOf({
+        'deployed_by': 'user:admin@central',
+        'since': 1794144199907560,
+        'state': 0,
+        'version': 2,
+      }),
+    );
     expect(f.running, isTrue);
     expect(f.version, 2);
     expect(f.deployedBy, 'user:admin@central');
     expect(f.problem, isNull);
-    final bad = flowSummaryOfValue('x', {
-      'state': 2,
-      'version': 3,
-      'error': 'no such key',
-    });
+    final bad = flowSummaryOfValue(
+      'x',
+      plainValueOf({
+        'state': 2,
+        'version': 3,
+        'error': 'no such key',
+      }),
+    );
     expect(bad.problem, 'no such key');
     expect(bad.running, isFalse);
     final none = flowSummaryOfValue('y', null);

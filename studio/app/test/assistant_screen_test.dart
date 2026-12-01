@@ -9,6 +9,7 @@ import 'package:business/redux/assistant/actions/set_chip_action.dart';
 import 'package:business/redux/assistant/actions/set_drawer_action.dart';
 import 'package:business/redux/live/actions/set_live_values_action.dart';
 import 'package:business/redux/nodes/actions/select_point_action.dart';
+import 'package:business/wyrm/decode/plain_value.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:localization/localization.dart';
@@ -438,7 +439,7 @@ void main() {
       app.store.dispatchSync(
         SetLiveValuesAction({
           _sp: LiveValue(
-            value: 21.5,
+            value: plainValueOf(21.5),
             time: DateTime.utc(2026, 11, 15, 10),
           ),
         }),
@@ -613,8 +614,12 @@ void main() {
       await app.store.dispatchAndWait(SelectPointAction(_valve));
       app.store.dispatchSync(
         SetLiveValuesAction({
-          _tcp: LiveValue(value: 1, time: now),
-          _valve: LiveValue(value: 0, quality: q.Quality.bad, time: now),
+          _tcp: LiveValue(value: plainValueOf(1), time: now),
+          _valve: LiveValue(
+            value: plainValueOf(0),
+            quality: q.Quality.bad,
+            time: now,
+          ),
         }),
       );
       await _drawer(t, app);

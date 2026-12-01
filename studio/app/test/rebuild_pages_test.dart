@@ -1,6 +1,7 @@
 import 'package:business/redux/live/actions/set_live_values_action.dart';
 import 'package:business/redux/nodes/actions/set_tree_filter_action.dart';
 import 'package:business/redux/problems/actions/show_notice_action.dart';
+import 'package:business/wyrm/decode/plain_value.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
@@ -22,7 +23,7 @@ void main() {
   setUpAll(() => S.load(const Locale('en')));
 
   LiveValue sample(Object v) =>
-      LiveValue(time: DateTime.utc(2026, 11, 12, 2, 3), value: v);
+      LiveValue(time: DateTime.utc(2026, 11, 12, 2, 3), value: plainValueOf(v));
 
   testWidgets('System: only what it draws builds it again', (t) async {
     final app = system.SystemApp();

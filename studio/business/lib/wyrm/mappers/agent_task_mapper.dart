@@ -1,8 +1,9 @@
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:models/agent_task.dart';
+import 'package:models/plain_entry.dart';
+import 'package:models/plain_value.dart';
 import 'package:models/plan_step.dart';
 import 'package:models/step_check.dart';
 import 'package:models/step_kind.dart';
@@ -12,6 +13,8 @@ import 'package:models/withheld_args.dart';
 import 'package:wyrm_client/wyrm_client.dart' as wc;
 
 import '../assistant_view.dart';
+import '../decode/plain_value.dart';
+import 'value_text.dart';
 
 // What is made from a decoded task (`decode/agent_task.dart`): the text of
 // a follow-up ask, the plan as a file for `wyrm-agent run`, the arguments a
@@ -100,11 +103,19 @@ PlanChecks planChecks(Iterable<PlanStep> plan) {
 }
 
 /// A value of a step as it is sent, whole: text as it is, anything else as
-/// JSON.
-String argText(Object? v) => switch (v) {
-  final String s => s,
-  _ => jsonEncode(v, toEncodable: _bytes),
+/// JSON. A step's arguments are plain Dart (the agent's JSON), read once
+/// by [plainValueOf].
+String argText(Object? v) => switch (plainValueOf(v)) {
+  PlainValueText(:final text) => text,
+  final p => _json(p),
 };
 
-/// Binary in a value: its length (JSON has no bytes).
-Object? _bytes(Object? v) => v is Uint8List ? '<${v.length} bytes>' : '$v';
+/// [v] as JSON; binary as its length (JSON has no bytes).
+String _json(PlainValue v) => switch (v) {
+  PlainValueBytes(:final bytes) => jsonEncode('<${bytes.length} bytes>'),
+  PlainValueList(:final items) => '[${items.map(_json).join(',')}]',
+  PlainValueMap(:final entries) => '{${entries.map(_field).join(',')}}',
+  _ => jsonText(v),
+};
+
+String _field(PlainEntry e) => '${jsonEncode(e.key)}:${_json(e.value)}';

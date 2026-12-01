@@ -60,7 +60,7 @@ void main() {
     expect(
       const StudioError(
         kind: ErrorKind.reach,
-        call: ErrorCall.known(.logIn),
+        call: ErrorCall.deed(.logIn),
         thing: 'https://plant.local:8445',
       ).titleKind,
       ErrorTitle.reachThing,
@@ -81,7 +81,7 @@ void main() {
     expect(
       const StudioError(
         kind: ErrorKind.studio,
-        call: ErrorCall.known(.enableDevice),
+        call: ErrorCall.deed(.enableDevice),
       ).titleKind,
       ErrorTitle.deviceOff,
     );

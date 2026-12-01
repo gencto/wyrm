@@ -16,6 +16,7 @@ import 'package:business/redux/updates/actions/set_take_point_action.dart';
 import 'package:business/redux/updates/actions/update_package_action.dart';
 import 'package:business/wyrm/decode/decoded.dart';
 import 'package:business/wyrm/decode/package_info.dart';
+import 'package:business/wyrm/decode/plain_value.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:logging/logging.dart';
 import 'package:models/package_info.dart';
@@ -64,7 +65,7 @@ void main() {
   test('the values of a package overlay its meta', () {
     final p = packageLiveOf(
       const PackageInfo(name: 'modbus', version: '0.4.2'),
-      (leaf) => switch (leaf) {
+      (leaf) => plainValueOf(switch (leaf) {
         'latest' => '0.5.0',
         'update_available' => true,
         'changes_state' => true,
@@ -83,7 +84,7 @@ void main() {
           'gone_keys': ['modbus/a'],
         },
         _ => null,
-      },
+      }),
       where: 'test',
     );
     expect(p.version, '0.4.2');
@@ -102,7 +103,7 @@ void main() {
     final p = packageLiveOf(
       const PackageInfo(name: 'x'),
       (leaf) => leaf == 'previous' || leaf == 'last_update'
-          ? <String, Object?>{}
+          ? plainValueOf(<String, Object?>{})
           : null,
       where: 'test',
     );
@@ -111,10 +112,13 @@ void main() {
   });
 
   test('restore points are read newest first as the broker lists them', () {
-    final points = restorePointsOf([
-      {'at': 20, 'version': '0.4.2', 'size': 3000},
-      {'at': 10, 'version': '', 'size': 10},
-    ], where: 'test').orWarn('test')!;
+    final points = restorePointsOf(
+      plainValueOf([
+        {'at': 20, 'version': '0.4.2', 'size': 3000},
+        {'at': 10, 'version': '', 'size': 10},
+      ]),
+      where: 'test',
+    ).orWarn('test')!;
     expect(points.map((p) => p.at), [20, 10]);
     expect(points.last.version, '');
   });
@@ -126,12 +130,12 @@ void main() {
     Logger.root.level = Level.ALL;
     final p = packageLiveOf(
       const PackageInfo(name: 'x', latest: '0.1.0'),
-      (leaf) => switch (leaf) {
+      (leaf) => plainValueOf(switch (leaf) {
         'update_available' => 'yes',
         'latest' => '0.2.0',
         'last_update' => {'result': 'exploded'},
         _ => null,
-      },
+      }),
       where: 'sys/packages/x',
     );
     expect(p.updateAvailable, isFalse);
@@ -151,13 +155,16 @@ void main() {
     final sub = decodeLog.onRecord.listen((r) => warnings.add(r.message));
     addTearDown(sub.cancel);
     Logger.root.level = Level.ALL;
-    final r = updateReportOf({
-      'from': '0.4.1',
-      'to': '0.4.2',
-      'at': 'soon',
-      'result': 'ok',
-      'gone_keys': ['modbus/a', 3],
-    }, where: 'sys/packages/modbus/last_update').orWarn('test')!;
+    final r = updateReportOf(
+      plainValueOf({
+        'from': '0.4.1',
+        'to': '0.4.2',
+        'at': 'soon',
+        'result': 'ok',
+        'gone_keys': ['modbus/a', 3],
+      }),
+      where: 'sys/packages/modbus/last_update',
+    ).orWarn('test')!;
     expect(r.result, UpdateResult.ok);
     expect(r.to, '0.4.2');
     expect(r.at, 0);
@@ -175,11 +182,14 @@ void main() {
     final sub = decodeLog.onRecord.listen((r) => warnings.add(r.message));
     addTearDown(sub.cancel);
     Logger.root.level = Level.ALL;
-    final points = restorePointsOf([
-      {'at': 'yesterday', 'size': 1},
-      'not a row',
-      {'at': 10, 'version': '0.4.2', 'size': 10},
-    ], where: 'sys/links/modbus/restore_points').orWarn('test')!;
+    final points = restorePointsOf(
+      plainValueOf([
+        {'at': 'yesterday', 'size': 1},
+        'not a row',
+        {'at': 10, 'version': '0.4.2', 'size': 10},
+      ]),
+      where: 'sys/links/modbus/restore_points',
+    ).orWarn('test')!;
     expect(points.map((p) => p.at), [10]);
     expect(warnings, [
       'sys/links/modbus/restore_points: restore points.at: not a whole number',

@@ -23,7 +23,7 @@ class RollbackPackageAction extends Action with NonReentrant, WaitingAction {
   @override
   Future<AppState?> reduce() async {
     final key = '${site.root}/sys/packages/$name';
-    final before = updateReportOf(
+    final before = updateReportOfWire(
       await readValue(deps.wyrm, '$key/last_update'),
       where: '$key/last_update',
     ).orWarn('$key/last_update');

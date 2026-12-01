@@ -1,5 +1,8 @@
 import 'package:models/node_info.dart';
+import 'package:models/plain_value.dart';
 import 'package:wyrm_client/wyrm_client.dart';
+
+import 'decode/plain_value.dart';
 
 /// The values the driver framework publishes on every connection and device
 /// (ADR 0004): they describe the node, they are not its points
@@ -27,10 +30,13 @@ bool isPoint(NodeInfo n) => n.type != null && !isDiagnostic(n);
 const pollParam = 'poll_s';
 
 /// A poll rate as the table shows it: `500 ms`, `1 s`, `2.5 s`.
+///
+/// [seconds] is a staged argument or a text of the `cfg` (plain Dart),
+/// read once by [plainValueOf]: a number, or a text of one.
 String pollText(Object? seconds) {
-  final s = switch (seconds) {
-    final num n => n,
-    final String t => num.tryParse(t),
+  final s = switch (plainValueOf(seconds)) {
+    PlainValueNumber(:final value) => value,
+    PlainValueText(:final text) => num.tryParse(text),
     _ => null,
   };
   if (s == null) {

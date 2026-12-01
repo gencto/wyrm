@@ -1,3 +1,4 @@
+import 'package:business/wyrm/decode/plain_value.dart';
 import 'package:business/wyrm/flow_view/inspector_view.dart';
 import 'package:business/wyrm/flow_view/off.dart';
 import 'package:business/wyrm/flow_view/summary_view.dart';
@@ -6,6 +7,7 @@ import 'package:business/wyrm/mappers/flow_canvas.dart';
 import 'package:business/wyrm/mappers/flow_fields.dart';
 import 'package:models/flow_problem.dart';
 import 'package:models/flow_problem_kind.dart';
+import 'package:models/plain_value.dart';
 import 'package:ui/flows/field_inspector.dart';
 import 'package:ui/flows/flow_viewer.dart';
 import 'package:ui/flows/rows_editor.dart';
@@ -332,7 +334,10 @@ extension on FieldViewerView {
     final grid = table?.data;
     return valueViewerOf(
       title: '$block.$field',
-      value: shownTable ? grid?.toJson() : value,
+      value: switch ((shownTable, grid)) {
+        (true, final g?) => plainValueOf(g.toJson()),
+        _ => value ?? const PlainValue.nothing(),
+      },
       known: known,
       editable: table != null,
       rowsOfMaps: rowsOfMaps,

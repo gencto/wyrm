@@ -37,8 +37,8 @@ enum TokenField {
   final String id;
 
   /// The whole number the form gave for this field, or [or].
-  int numberIn(Map<String, Object?> values, int or) => switch (values[id]) {
-    final num n => n.toInt(),
+  int numberIn(Map<String, ParamValue> values, int or) => switch (values[id]) {
+    NumberValue(:final value) => value.toInt(),
     _ => or,
   };
 }
@@ -170,7 +170,7 @@ Future<void> rejectWaiting(BuildContext context) async {
 /// broker's refusal goes back to the form.
 Future<FieldRefusal?> approveBroker(
   BuildContext context,
-  Map<String, Object?> values,
+  Map<String, ParamValue> values,
 ) {
   final store = AppStore.of(context);
   final picked = _Sel(store.state).peers.sitePicked;

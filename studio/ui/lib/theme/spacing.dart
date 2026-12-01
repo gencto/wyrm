@@ -269,6 +269,16 @@ abstract final class Insets {
   /// Above the label of an inspector's group of actions.
   static const inspectorGroup = EdgeInsets.only(top: 6);
 
+  /// Before the rows of a list or a map inside another one (the value
+  /// rows editor of a form).
+  static const nestedRows = EdgeInsets.only(left: AppSpacing.md);
+
+  /// Inside a field of a value rows editor: a key, a text, a number.
+  static const rowField = EdgeInsets.symmetric(
+    horizontal: AppSpacing.sm,
+    vertical: AppSpacing.sm,
+  );
+
   /// Around the label of an inspector's form.
   static const inspectorForm = EdgeInsets.symmetric(vertical: 6);
 

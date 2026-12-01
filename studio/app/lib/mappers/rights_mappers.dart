@@ -29,5 +29,5 @@ extension CallRefusalSaid on CallRefusal {
   /// A call the broker refused (an apply, a list the user may not read),
   /// as the screen writes it.
   BrokerSaidVm get said =>
-      BrokerSaidVm(status: status, message: message, key: key);
+      BrokerSaidVm(status: status.name, message: message, key: key);
 }

@@ -4,6 +4,7 @@ import 'package:business/wyrm/decode/broker_self_update.dart';
 import 'package:business/wyrm/decode/cleared_links.dart';
 import 'package:business/wyrm/decode/decoded.dart';
 import 'package:business/wyrm/decode/log_lines.dart';
+import 'package:business/wyrm/decode/plain_value.dart';
 import 'package:business/wyrm/decode/sys_about.dart';
 import 'package:business/wyrm/decode/sys_status.dart';
 import 'package:business/wyrm/decode/traffic_sample.dart';
@@ -20,6 +21,7 @@ import 'package:models/broker_self_update.dart';
 import 'package:models/live_value.dart';
 import 'package:models/log_level.dart';
 import 'package:models/log_line.dart';
+import 'package:models/plain_value.dart';
 import 'package:models/self_update_state.dart';
 import 'package:models/send_link.dart';
 import 'package:models/sys_value.dart';
@@ -50,9 +52,12 @@ void main() {
       final values = IMap({
         'wy/plant/sys/links_connected': LiveValue(
           time: DateTime.utc(2026),
-          value: 'four',
+          value: plainValueOf('four'),
         ),
-        'wy/plant/sys/sessions': LiveValue(time: DateTime.utc(2026), value: 7),
+        'wy/plant/sys/sessions': LiveValue(
+          time: DateTime.utc(2026),
+          value: plainValueOf(7),
+        ),
       });
       final a = AppState.initial();
       var state = a.copyWith(
@@ -72,7 +77,7 @@ void main() {
       state = state.copyWith.live(
         values: state.live.values.add(
           'wy/plant/downstream/modbus/plc1/t1/~val',
-          LiveValue(time: DateTime.utc(2026), value: 21.5),
+          LiveValue(time: DateTime.utc(2026), value: plainValueOf(21.5)),
         ),
       );
       expect(_Sel(state).sysStatus[SysValue.sessions], 7);
@@ -81,7 +86,7 @@ void main() {
       state = state.copyWith.live(
         values: values.add(
           'wy/plant/sys/sessions',
-          LiveValue(time: DateTime.utc(2026), value: 8),
+          LiveValue(time: DateTime.utc(2026), value: plainValueOf(8)),
         ),
       );
       expect(_Sel(state).sysStatus[SysValue.sessions], 8);
@@ -100,7 +105,7 @@ void main() {
         'uptime': 533000,
         'log_level': 2,
       };
-      final s = sysStatusOf((k) => values[k], 'sys of plant');
+      final s = sysStatusOf((k) => plainValueOf(values[k]), 'sys of plant');
       expect(s[SysValue.linksConnected], 4);
       expect(s[SysValue.cpu], 3.42);
       expect(s[SysValue.historySize], 310);
@@ -121,7 +126,7 @@ void main() {
         'start_time': 'yesterday',
         'version': 1,
       };
-      final s = sysStatusOf((k) => values[k], 'sys of plant');
+      final s = sysStatusOf((k) => plainValueOf(values[k]), 'sys of plant');
       expect(s[SysValue.linksConnected], isNull);
       expect(s[SysValue.sessions], 7);
       expect(s.startTime, isNull);
@@ -135,21 +140,24 @@ void main() {
 
     test('log_level: a code (an int or a whole float) or a name', () {
       for (final l in LogLevel.values) {
-        expect(logLevelOf(l.code), Valid<LogLevel?>(l));
-        expect(logLevelOf(l.code.toDouble()), Valid<LogLevel?>(l));
-        expect(logLevelOf(l.wire), Valid<LogLevel?>(l));
+        expect(logLevelOf(plainValueOf(l.code)), Valid<LogLevel?>(l));
+        expect(
+          logLevelOf(plainValueOf(l.code.toDouble())),
+          Valid<LogLevel?>(l),
+        );
+        expect(logLevelOf(plainValueOf(l.wire)), Valid<LogLevel?>(l));
       }
       expect(logLevelOf(null), const Valid<LogLevel?>(null));
       expect(
-        logLevelOf(9),
+        logLevelOf(plainValueOf(9)),
         const Invalid<LogLevel?>('sys', 'log_level', 'not a level code'),
       );
       expect(
-        logLevelOf('loud'),
+        logLevelOf(plainValueOf('loud')),
         const Invalid<LogLevel?>('sys', 'log_level', 'not a level name'),
       );
       expect(
-        logLevelOf(true),
+        logLevelOf(plainValueOf(true)),
         const Invalid<LogLevel?>('sys', 'log_level', 'not a code or a name'),
       );
     });
@@ -228,7 +236,7 @@ void main() {
       };
       final j = backupLiveOf(
         const BackupJob(id: 'b1', size: 812),
-        (leaf) => values[leaf],
+        (leaf) => plainValueOf(values[leaf]),
         'sys/backups/b1',
       );
       expect(j.status, BackupStatus.running);
@@ -412,7 +420,7 @@ void main() {
         'update_last': {'from': '0.1.0', 'to': '0.2.0', 'down_s': 9},
       };
       expect(
-        brokerSelfUpdateOf((k) => values[k], 'update of plant'),
+        brokerSelfUpdateOf((k) => plainValueOf(values[k]), 'update of plant'),
         const BrokerSelfUpdate(
           version: '0.1.0',
           latest: '0.2.0',
@@ -429,7 +437,7 @@ void main() {
 
     test('a state not known is left at none and logged', () {
       final u = brokerSelfUpdateOf(
-        (k) => k == 'update_state' ? 'sideways' : null,
+        (k) => k == 'update_state' ? const PlainValue.text('sideways') : null,
         'update of plant',
       );
       expect(u.state, SelfUpdateState.none);
@@ -440,7 +448,7 @@ void main() {
 
     test('update_last of another shape names it', () {
       expect(
-        updateLastOf({'from': true}),
+        updateLastOf(plainValueOf({'from': true})),
         const Invalid<UpdateLast>(
           'update_last',
           'from',
@@ -448,15 +456,17 @@ void main() {
         ),
       );
       expect(
-        updateLastOf('0.1.0'),
+        updateLastOf(plainValueOf('0.1.0')),
         const Invalid<UpdateLast>('sys', 'update_last', 'not a map'),
       );
     });
   });
 
   group('traffic rates', () {
-    LiveValue at(int minute, Object? v) =>
-        LiveValue(time: DateTime.utc(2026, 11, 12, 1, minute), value: v);
+    LiveValue at(int minute, Object? v) => LiveValue(
+      time: DateTime.utc(2026, 11, 12, 1, minute),
+      value: plainValueOf(v),
+    );
     List<(String, LiveValue?)> rates(List<LiveValue?> v) => [
       for (final (i, k) in const [
         'messages_in_per_second',

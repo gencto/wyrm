@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart' show VoidCallback;
 import 'package:models/error_kind.dart';
 import 'package:models/json_value.dart';
 import 'package:models/param_spec.dart';
+import 'package:models/plain_value.dart';
 import 'package:ui/forms/action_form.dart';
 import 'package:ui/forms/param_form.dart';
 import 'package:wyrm_client/wyrm_client.dart' show ParamEditor, TypeCode;
@@ -21,8 +22,9 @@ ParamFieldVm paramField(ParamSpec p) {
   final kind = switch (p) {
     ParamSpec(secret: true) => ParamKind.secret,
     ParamSpec(editor: ParamEditor.file) => ParamKind.file,
-    ParamSpec(editor: ParamEditor.textarea) ||
-    ParamSpec(type: TypeCode.map || TypeCode.array) => ParamKind.textarea,
+    ParamSpec(editor: ParamEditor.textarea) => ParamKind.textarea,
+    ParamSpec(type: TypeCode.array) => ParamKind.list,
+    ParamSpec(type: TypeCode.map) => ParamKind.map,
     ParamSpec(choices: final c) when c.isNotEmpty => ParamKind.choice,
     ParamSpec(type: TypeCode.bool_) => ParamKind.toggle,
     ParamSpec(type: TypeCode.number) => ParamKind.number,
@@ -49,9 +51,10 @@ ParamFieldVm paramField(ParamSpec p) {
 /// A parameter's default as its field holds it. This is where the default
 /// of the wire gets its type, by the editor ([kind]) that will show it: a
 /// text for the text kinds and a secret, one of [choices] for a choice, a
-/// number, a flag, a file's name. A default that does not fit its editor
-/// (a map for a file, a number for a text, a choice that is not offered)
-/// is none: the field is empty, and the form sends nothing for it.
+/// number, a flag, a file's name, a list or a map of these. A default that
+/// does not fit its editor (a map for a file, a number for a text, a choice
+/// that is not offered) is none: the field is empty, and the form sends
+/// nothing for it.
 ParamValue defaultValueOf(
   JsonValue? value,
   ParamKind kind,
@@ -67,27 +70,77 @@ ParamValue defaultValueOf(
   (ParamKind.number, JsonNumber(:final value)) => NumberValue(value),
   (ParamKind.toggle, JsonBool(:final value)) => FlagValue(on: value),
   (ParamKind.file, JsonText(:final text)) => FileValue(text),
+  (ParamKind.list, final JsonList l) => itemOfJson(l),
+  (ParamKind.map, final JsonMap m) => itemOfJson(m),
   _ => const NoValue(),
+};
+
+/// A JSON value as an item of a list or a map field: each JSON case the
+/// field case that edits it.
+ParamValue itemOfJson(JsonValue v) => switch (v) {
+  JsonNull() => const NoValue(),
+  JsonBool(:final value) => FlagValue(on: value),
+  JsonNumber(:final value) => NumberValue(value),
+  JsonText(:final text) => TextValue(text),
+  JsonList(:final items) => ListValue(
+    [for (final x in items) itemOfJson(x)].lock,
+  ),
+  JsonMap(:final fields) => MapValue(
+    [
+      for (final MapEntry(:key, :value) in fields.entries)
+        MapField(key, itemOfJson(value)),
+    ].lock,
+  ),
+};
+
+/// A live or staged value as an item of a list or a map field; bytes and
+/// anything else that no field edits are none.
+ParamValue itemOfPlain(PlainValue v) => switch (v) {
+  PlainValueFlag(:final value) => FlagValue(on: value),
+  PlainValueNumber(:final value) => NumberValue(value),
+  PlainValueText(:final text) => TextValue(text),
+  PlainValueList(:final items) => ListValue(
+    [for (final x in items) itemOfPlain(x)].lock,
+  ),
+  PlainValueMap(:final entries) => MapValue(
+    [for (final e in entries) MapField(e.key, itemOfPlain(e.value))].lock,
+  ),
+  PlainValueNothing() ||
+  PlainValueBytes() ||
+  PlainValueOther() => const NoValue(),
 };
 
 /// A value the Explorer holds for a field of an `edit` (a staged change, a
-/// point's value to set: `business` gives it as a text, a number or a flag)
-/// as its field holds it; none for anything else.
-ParamValue heldValueOf(Object? value, ParamKind kind) => switch (value) {
-  final String s => kind == ParamKind.file ? FileValue(s) : TextValue(s),
-  final num n => NumberValue(n),
-  final bool b => FlagValue(on: b),
+/// point's value to set: a text, a number or a flag) as its field holds
+/// it; none for anything else.
+ParamValue heldValueOf(PlainValue? value, ParamKind kind) => switch (value) {
+  PlainValueText(:final text) =>
+    kind == ParamKind.file ? FileValue(text) : TextValue(text),
+  PlainValueNumber(:final value) => NumberValue(value),
+  PlainValueFlag(:final value) => FlagValue(on: value),
+  PlainValueList() when kind == ParamKind.list => itemOfPlain(value),
+  PlainValueMap() when kind == ParamKind.map => itemOfPlain(value),
   _ => const NoValue(),
 };
 
-/// The values of an [ActionForm] as action arguments: a picked file becomes
-/// its bytes, a map typed as JSON text stays text (the broker parses it).
-Map<String, Object?> plainArgs(Map<String, Object?> values) => {
-  for (final MapEntry(:key, :value) in values.entries)
-    key: switch (value) {
-      final PickedFile f => f.bytes,
-      _ => value,
-    },
+/// The values of an [ActionForm] as action arguments ([argOf]).
+Map<String, Object?> plainArgs(Map<String, ParamValue> values) => {
+  for (final MapEntry(:key, :value) in values.entries) key: argOf(value),
+};
+
+/// A field's value as an action's argument: a text, a number, a flag, a
+/// picked file's bytes (a file that is only named: its name), a list or
+/// a map as plain Dart of its items; null for none. A map typed as JSON
+/// text in a textarea stays text (the broker parses it).
+Object? argOf(ParamValue v) => switch (v) {
+  NoValue() => null,
+  TextValue(:final text) => text,
+  NumberValue(:final value) => value,
+  FlagValue(:final on) => on,
+  FileValue(:final bytes?) => bytes,
+  FileValue(:final name) => name,
+  ListValue(:final items) => [for (final x in items) argOf(x)],
+  MapValue(:final fields) => {for (final f in fields) f.key: argOf(f.value)},
 };
 
 /// What a failed dispatch says to the form that sent it

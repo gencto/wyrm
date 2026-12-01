@@ -272,6 +272,7 @@ One mapper in `business/lib/wyrm/mappers/param_spec_mapper.dart` reads an action
 | bool | `ChoiceVm<bool>` | switch |
 | `editor: file` | `FieldVm<FilePick>` | file picker (`file_selector`) |
 | `secret` | `FieldVm<String>` obscured, never prefilled | `PasswordFormField` |
+| map / array (no `editor`) | `ParamValue` `MapValue` / `ListValue` | `ValueRowsEditor`: one row per field (with its key) or item, each with its own kind (text, number, true/false, list, map, null), ✕ and Add; a list or a map inside is edited by the same rows up to 4 levels, deeper it is kept as it came. A map row with no key, or with a key another row has, is never dropped: it says so under it, the value is not `sendable` and the form holds its submit (Explorer stages nothing) until each row has a key of its own; a map that came with a field keyed `""` shows that row so, to be named (decided 2026-12-01, #181) |
 
 The same `param_form` draws link parameters (Links › Edit params), action arguments (Explorer › action flyout, Action detail), install parameters, and the arguments of a plan step (Assistant, read-only unless the plan is being edited).
 

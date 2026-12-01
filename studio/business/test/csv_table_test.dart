@@ -99,7 +99,6 @@ void main() {
   test('the delimiter is the first character, a comma when empty', () {
     expect(csvDelimiter(';;'), ';');
     expect(csvDelimiter(''), ',');
-    expect(csvDelimiter(null), ',');
   });
 
   test('written as table_to_csv writes it', () {

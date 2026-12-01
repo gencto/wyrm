@@ -8,6 +8,7 @@ import 'package:business/redux/nodes/actions/select_point_action.dart';
 import 'package:business/redux/nodes/actions/set_tree_filter_action.dart';
 import 'package:business/redux/nodes/actions/stage_value_action.dart';
 import 'package:business/redux/system/actions/set_filter_action.dart';
+import 'package:business/wyrm/decode/plain_value.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:localization/localization.dart';
@@ -43,7 +44,7 @@ void main() {
   }
 
   LiveValue sample(int i) =>
-      LiveValue(time: DateTime(2026, 11, 15, 12, 1, i), value: i);
+      LiveValue(time: DateTime(2026, 11, 15, 12, 1, i), value: plainValueOf(i));
 
   testWidgets('a dispatch elsewhere does not build the page again', (
     t,
@@ -134,7 +135,7 @@ void main() {
         SetLiveValuesAction({
           '${ExplorerApp.root}/sys/links/opc/state': LiveValue(
             time: DateTime(2026, 11, 15, 12, 2, i),
-            value: i.isEven ? 2 : 5,
+            value: plainValueOf(i.isEven ? 2 : 5),
           ),
         }),
       ),

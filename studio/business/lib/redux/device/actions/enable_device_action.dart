@@ -57,7 +57,7 @@ class EnableDeviceAction extends Action with WaitingAction {
       throw StudioException.hinted(
         ErrorKind.studio,
         ErrorHint.noDeviceKey(host),
-        call: const .known(.enableDevice),
+        call: const .deed(.enableDevice),
         thing: name,
         subject: subject,
       );
@@ -136,7 +136,7 @@ class EnableDeviceAction extends Action with WaitingAction {
       throw StudioException.said(
         ErrorKind.reach,
         e.message,
-        call: const .known(.enableDevice),
+        call: const .deed(.enableDevice),
         thing: name,
         subject: subject,
       );
@@ -147,7 +147,7 @@ class EnableDeviceAction extends Action with WaitingAction {
       throw StudioException.hinted(
         ErrorKind.studio,
         deviceKeyHintOf(e.code),
-        call: const .known(.enableDevice),
+        call: const .deed(.enableDevice),
         thing: name,
         subject: subject,
       );
@@ -157,7 +157,7 @@ class EnableDeviceAction extends Action with WaitingAction {
       throw StudioException.hinted(
         ErrorKind.studio,
         signHintOf(e.result),
-        call: const .known(.enableDevice),
+        call: const .deed(.enableDevice),
         thing: name,
         subject: subject,
       );

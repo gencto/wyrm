@@ -11,6 +11,7 @@ import 'package:business/redux/login/actions/set_user_action.dart';
 import 'package:business/redux/services/flow_preview/flow_preview.dart';
 import 'package:business/wyrm/decode/flow_def.dart';
 import 'package:business/wyrm/decode/node_type.dart';
+import 'package:business/wyrm/decode/plain_value.dart';
 import 'package:business/wyrm/mappers/flow_fields.dart';
 import 'package:business/wyrm/mappers/values.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
@@ -218,7 +219,7 @@ void main() {
       final out = {
         portKey(PortSide.output, 'limit', 'out'): LiveValue(
           time: DateTime(2026),
-          value: 30,
+          value: plainValueOf(30),
         ),
       };
       expect(fieldValue(b, f, free, out.get).text, '30');
@@ -232,7 +233,7 @@ void main() {
       final inSample = {
         portKey(PortSide.input, 'limit', 'in'): LiveValue(
           time: DateTime(2026),
-          value: 21.5,
+          value: plainValueOf(21.5),
         ),
       };
       final v = fieldValue(b, f, bound, inSample.get);
@@ -357,8 +358,8 @@ void main() {
       await settle();
       final (ports, sinks, reset) = heard.values.single;
       expect(reset, isTrue);
-      expect(ports['out:limit.out']!.value, 70);
-      expect(sinks['knob']!.value, 70.7);
+      expect(ports['out:limit.out']!.value.raw, 70);
+      expect(sinks['knob']!.value.raw, 70.7);
 
       // A row of sinks alone: a change row with `nodes: {}`.
       heard.values.clear();
@@ -381,7 +382,7 @@ void main() {
       final (p2, s2, r2) = heard.values.single;
       expect(p2, isEmpty);
       expect(r2, isFalse, reason: 'the ports stay');
-      expect(s2['knob']!.value, 71);
+      expect(s2['knob']!.value.raw, 71);
     });
 
     test('an end at its ttl opens again soon', () async {
@@ -594,7 +595,7 @@ void main() {
           }),
         );
         await Future<void>.delayed(const Duration(milliseconds: 100));
-        expect(s.state.flowEditor.previewPorts['out:limit.out']?.value, 30);
+        expect(s.state.flowEditor.previewPorts['out:limit.out']?.value.raw, 30);
 
         s
           ..dispatchSync(

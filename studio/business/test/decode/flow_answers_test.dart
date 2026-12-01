@@ -3,6 +3,7 @@ import 'package:business/wyrm/decode/flow_check.dart';
 import 'package:business/wyrm/decode/flow_clip.dart';
 import 'package:business/wyrm/decode/flow_rows.dart';
 import 'package:business/wyrm/decode/flow_val.dart';
+import 'package:business/wyrm/decode/plain_value.dart';
 import 'package:business/wyrm/mappers/block_cfg.dart';
 import 'package:business/wyrm/mappers/config_text.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
@@ -80,7 +81,7 @@ void main() {
       });
       expect(r.snapshot, isTrue);
       expect(r.t, DateTime.utc(2025, 11, 15));
-      expect(r.ports[portKey(PortSide.input, 'avg', 'in')]!.value, 20.5);
+      expect(r.ports[portKey(PortSide.input, 'avg', 'in')]!.value.raw, 20.5);
       expect(
         r.ports[portKey(PortSide.output, 'avg', 'out')]!.quality,
         m.Quality.uncertain,
@@ -89,9 +90,9 @@ void main() {
         r.ports[portKey(PortSide.output, 'avg', 'err')]!.quality,
         m.Quality.bad,
       );
-      expect(r.ports[portKey(PortSide.param, 'avg', 'size_s')]!.value, 30);
+      expect(r.ports[portKey(PortSide.param, 'avg', 'size_s')]!.value.raw, 30);
       expect(r.sinks.keys, ['sp'], reason: 'a sink with no node is left out');
-      expect(r.sinks['sp']!.value, 7);
+      expect(r.sinks['sp']!.value.raw, 7);
     });
 
     test('a heartbeat has no t: it is now; a redeploy ends the stream', () {
@@ -113,26 +114,30 @@ void main() {
     });
 
     test('an event output: its code and message', () {
-      final e = flowEventOf({'event': 'error', 'code': 'busy', 'message': ''});
+      final e = flowEventOf(
+        plainValueOf({'event': 'error', 'code': 'busy', 'message': ''}),
+      );
       expect((e?.code, e?.message), ('busy', null));
-      expect(flowEventOf({'value': 1}), isNull);
-      expect(flowEventOf(3), isNull);
+      expect(flowEventOf(plainValueOf({'value': 1})), isNull);
+      expect(flowEventOf(plainValueOf(3)), isNull);
       expect(watchArgs(4), Value.from({'max_hz': 4}));
     });
   });
 
   test("a flow's ~val: state, version, who deployed it", () {
     expect(
-      flowValOf({
-        'state': 0,
-        'version': 4.0,
-        'deployed_by': 'ann',
-        'error': '',
-      }),
+      flowValOf(
+        plainValueOf({
+          'state': 0,
+          'version': 4.0,
+          'deployed_by': 'ann',
+          'error': '',
+        }),
+      ),
       const Valid(FlowVal(state: 0, version: 4, deployedBy: 'ann')),
     );
     expect(flowValOf(null), const Valid(FlowVal()));
-    expect(flowValOf('x'), isA<Invalid<FlowVal>>());
+    expect(flowValOf(plainValueOf('x')), isA<Invalid<FlowVal>>());
     final s = flowSummaryOfVal(
       'f',
       const FlowVal(state: 2, error: 'compile'),

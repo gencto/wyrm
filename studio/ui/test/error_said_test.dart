@@ -153,4 +153,22 @@ void main() {
     expect(text, contains('Message: needs ••• on dataflows'));
     expect(text, contains('As: olena (operator)'));
   });
+
+  test("a step of Studio's own never reads as a call of the broker (#142)", () {
+    const deed = ErrorSaid(
+      id: 9,
+      kind: ErrorKindTag.studio,
+      icon: AppIcon.errStudio,
+      thing: ErrorThingVm.own(ErrorNoun.device, 'mac-1'),
+      titleKind: ErrorTitleTag.studioCould,
+      saying: ErrorSayingTag.broker,
+      chipKind: ErrorChipTag.kind,
+      key: 'wy/plant/sys',
+      call: ErrorCallVm.deed(ErrorDeed.signOut),
+    );
+    expect(deed.where, 'wy/plant/sys', reason: 'no › call for a deed');
+    expect(deed.title, isNot(contains('sign_out')));
+    expect(deed.title, contains('sign out everywhere'));
+    expect(deed.title, isNot(contains('run ')));
+  });
 }

@@ -59,7 +59,7 @@ class UpdatePackageAction extends Action with NonReentrant, WaitingAction {
     String? message;
     for (final (i, name) in names.indexed) {
       final key = '$root/sys/packages/$name';
-      final before = updateReportOf(
+      final before = updateReportOfWire(
         await readValue(deps.wyrm, '$key/last_update'),
         where: '$key/last_update',
       ).orWarn('$key/last_update');
@@ -136,7 +136,7 @@ class UpdatePackageAction extends Action with NonReentrant, WaitingAction {
   Future<void> _settled(String key, int seen) async {
     final until = DateTime.now().add(const Duration(seconds: 700));
     while (DateTime.now().isBefore(until)) {
-      final r = updateReportOf(
+      final r = updateReportOfWire(
         await readValue(deps.wyrm, key),
         where: key,
       ).orWarn(key);

@@ -36,7 +36,7 @@ class RetrieveUserDevicesAction extends Action {
     } on WyrmException catch (e) {
       throw StudioException.refused(
         e,
-        call: const .known(.devices),
+        call: const .deed(.readDevices),
         thing: user,
       );
     } on Object catch (e) {
@@ -44,7 +44,7 @@ class RetrieveUserDevicesAction extends Action {
         ErrorKind.reach,
         // what was thrown says the URL it was asked on: its type only
         ErrorHint.noAnswer(AnswerFault.failed('${e.runtimeType}')),
-        call: const .known(.devices),
+        call: const .deed(.readDevices),
         thing: user,
       );
     }

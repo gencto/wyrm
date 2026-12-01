@@ -10,6 +10,7 @@ import 'package:models/link_mode.dart';
 import 'package:models/link_state.dart';
 import 'package:models/modbus_area.dart';
 import 'package:models/node_kind.dart';
+import 'package:models/plain_value.dart';
 import 'package:models/point_mark.dart';
 import 'package:models/point_param.dart';
 import 'package:models/point_register.dart';
@@ -321,9 +322,9 @@ extension ExplorerFieldOf on ExplorerField {
       label: label,
       word: param?.word,
       kind: kind,
-      value: switch (value) {
-        final WordOrder o => TextValue(o.tag.text),
-        final v => heldValueOf(v, kind),
+      value: switch (order) {
+        final o? => TextValue(o.tag.text),
+        null => heldValueOf(value, kind),
       },
       choices: spec?.choices.unlock ?? const [],
       choiceLabels: switch (spec) {
@@ -511,7 +512,7 @@ extension ExplorerViewerVm on ExplorerViewer {
   /// Its value whole, with its unit and quality (stale offline).
   ValueViewerVm get vm => valueViewerOf(
     title: title,
-    value: sample?.value,
+    value: sample?.value ?? const PlainValue.nothing(),
     known: sample != null,
     unit: unit,
     choices: choices,

@@ -45,13 +45,9 @@ List<TrendSample> trendSamples(
 }
 
 /// The decimals to write values of [rows] with: the point's `precision`
-/// when known (a number, or its text), else 0 for whole numbers and 1
-/// otherwise.
-int trendDecimals(Iterable<HistPoint> rows, {Object? precision}) => decimalsOf(
+/// when known (its text, as the point's `cfg` holds it), else 0 for whole
+/// numbers and 1 otherwise.
+int trendDecimals(Iterable<HistPoint> rows, {String? precision}) => decimalsOf(
   rows,
-  precision: switch (precision) {
-    final num n => n.toInt(),
-    final String t => int.tryParse(t),
-    _ => null,
-  },
+  precision: precision == null ? null : int.tryParse(precision),
 );

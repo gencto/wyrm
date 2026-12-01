@@ -15,6 +15,7 @@ import 'package:business/redux/tasks/actions/set_selected_task_action.dart';
 import 'package:business/wyrm/approval.dart';
 import 'package:business/wyrm/assistant_view.dart';
 import 'package:business/wyrm/context_keys.dart';
+import 'package:business/wyrm/decode/plain_value.dart';
 import 'package:business/wyrm/task_facts.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -256,7 +257,7 @@ void main() {
     }
 
     LiveValue sample(int v) =>
-        LiveValue(time: DateTime(2026, 11, 15, 12), value: v);
+        LiveValue(time: DateTime(2026, 11, 15, 12), value: plainValueOf(v));
 
     setUp(() {
       s

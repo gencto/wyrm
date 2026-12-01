@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:business/redux/live/actions/set_live_values_action.dart';
+import 'package:business/wyrm/decode/plain_value.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
@@ -68,7 +69,7 @@ void main() {
             SetLiveValuesAction({
               key: LiveValue(
                 time: DateTime.utc(2026, 11, 12, 2, 2, i),
-                value: i,
+                value: plainValueOf(i),
               ),
             }),
           );

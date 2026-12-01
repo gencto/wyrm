@@ -1,4 +1,5 @@
 import 'package:app/common/forms.dart';
+import 'package:business/wyrm/decode/plain_value.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:models/json_value.dart';
@@ -81,7 +82,11 @@ void main() {
     expect(of(const JsonNumber(5)), const NoValue());
     expect(of(const JsonBool(false)), const NoValue());
     expect(of(map), const NoValue());
-    expect(of(map, type: TypeCode.map), const NoValue(), reason: 'textarea');
+    expect(
+      of(map, type: TypeCode.map, editor: ParamEditor.textarea),
+      const NoValue(),
+      reason: 'textarea',
+    );
     expect(of(const JsonNumber(5), secret: true), const NoValue());
   });
 
@@ -93,13 +98,98 @@ void main() {
   });
 
   test('what the Explorer holds for a field keeps its own type', () {
-    expect(heldValueOf('plc1', ParamKind.text), const TextValue('plc1'));
-    expect(heldValueOf(2, ParamKind.number), const NumberValue(2));
-    expect(heldValueOf(1.5, ParamKind.text), const NumberValue(1.5));
-    expect(heldValueOf(false, ParamKind.toggle), const FlagValue(on: false));
-    expect(heldValueOf('a.csv', ParamKind.file), const FileValue('a.csv'));
+    expect(
+      heldValueOf(plainValueOf('plc1'), ParamKind.text),
+      const TextValue('plc1'),
+    );
+    expect(
+      heldValueOf(plainValueOf(2), ParamKind.number),
+      const NumberValue(2),
+    );
+    expect(
+      heldValueOf(plainValueOf(1.5), ParamKind.text),
+      const NumberValue(1.5),
+    );
+    expect(
+      heldValueOf(plainValueOf(false), ParamKind.toggle),
+      const FlagValue(on: false),
+    );
+    expect(
+      heldValueOf(plainValueOf('a.csv'), ParamKind.file),
+      const FileValue('a.csv'),
+    );
     expect(heldValueOf(null, ParamKind.text), const NoValue());
-    expect(heldValueOf({'a': 1}, ParamKind.file), const NoValue());
-    expect(heldValueOf([1], ParamKind.text), const NoValue());
+    expect(
+      heldValueOf(plainValueOf({'a': 1}), ParamKind.file),
+      const NoValue(),
+    );
+    expect(heldValueOf(plainValueOf([1]), ParamKind.text), const NoValue());
+  });
+
+  test('a map or an array is edited as rows of typed values (#181)', () {
+    final f = paramField(const ParamSpec(name: 'm', type: TypeCode.map));
+    expect(f.kind, ParamKind.map);
+    expect(
+      paramField(const ParamSpec(name: 'a', type: TypeCode.array)).kind,
+      ParamKind.list,
+    );
+    expect(
+      of(
+        JsonValue.of(const {
+          'a': 1,
+          'b': [true, 'x', null],
+        }),
+        type: TypeCode.map,
+      ),
+      MapValue(
+        [
+          const MapField('a', NumberValue(1)),
+          MapField(
+            'b',
+            ListValue(
+              const [FlagValue(on: true), TextValue('x'), NoValue()].lock,
+            ),
+          ),
+        ].lock,
+      ),
+    );
+    expect(of(map, type: TypeCode.array), const NoValue());
+    expect(
+      heldValueOf(plainValueOf([1, 'a']), ParamKind.list),
+      ListValue(const [NumberValue(1), TextValue('a')].lock),
+    );
+    expect(heldValueOf(plainValueOf([1]), ParamKind.text), const NoValue());
+  });
+
+  test('a number is sent as the number typed: an int stays an int', () {
+    expect(argOf(const NumberValue(2)), isA<int>());
+    expect(argOf(const NumberValue(2.0)), isA<double>());
+    final sent = argOf(
+      MapValue(
+        [
+          const MapField('i', NumberValue(2)),
+          MapField('l', ListValue(const [NumberValue(2.5)].lock)),
+        ].lock,
+      ),
+    );
+    expect((sent! as Map)['i'], isA<int>());
+    expect(((sent as Map)['l'] as List).single, isA<double>());
+  });
+
+  test('a list or a map field is sent as plain Dart', () {
+    expect(
+      argOf(
+        MapValue(
+          [
+            const MapField('n', NumberValue(2)),
+            MapField('l', ListValue(const [TextValue('x'), NoValue()].lock)),
+          ].lock,
+        ),
+      ),
+      {
+        'n': 2,
+        'l': ['x', null],
+      },
+    );
   });
 }

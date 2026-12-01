@@ -12,6 +12,7 @@ import 'package:business/redux/login/actions/set_password_action.dart';
 import 'package:business/redux/login/actions/set_user_action.dart';
 import 'package:business/wyrm/decode/flow_def.dart';
 import 'package:business/wyrm/decode/node_type.dart';
+import 'package:business/wyrm/decode/plain_value.dart';
 import 'package:business/wyrm/mappers/block_cfg.dart';
 import 'package:business/wyrm/mappers/flow_fields.dart';
 import 'package:business/wyrm/mappers/flow_mapper.dart';
@@ -228,7 +229,7 @@ void main() {
       final unbound = FlowDraft(id: 'f', blocks: {'c': c}.lock);
       final bound = unbound.copyWith(edges: const [wire].lock);
       LiveValue? live(String k) => k == 'in:c.in.1'
-          ? LiveValue(time: DateTime.utc(2026), value: 7)
+          ? LiveValue(time: DateTime.utc(2026), value: plainValueOf(7))
           : null;
 
       final typed = fieldValue(c, field(c, 'in.1'), unbound, live);

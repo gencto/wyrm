@@ -1,5 +1,6 @@
 import 'package:business/redux/app_state.dart';
 import 'package:business/wyrm/decode/decoded.dart';
+import 'package:business/wyrm/decode/plain_value.dart';
 import 'package:business/wyrm/mappers/live_overlay_mapper.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -22,7 +23,7 @@ class _Sel with Selectors, NothingInFlight {
 const _root = 'wy/plant';
 
 LiveValue _live(Object? value) =>
-    LiveValue(value: value, time: DateTime.utc(2026));
+    LiveValue(value: plainValueOf(value), time: DateTime.utc(2026));
 
 /// A selector runs on every rebuild and records nothing (re-audit of
 /// #135): a live value that is not of its shape is recorded once, in the

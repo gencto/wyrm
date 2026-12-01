@@ -15,6 +15,7 @@ import 'package:business/redux/login/actions/set_user_action.dart';
 import 'package:business/redux/services/flow_watch/flow_watch.dart';
 import 'package:business/wyrm/decode/flow_def.dart';
 import 'package:business/wyrm/decode/node_type.dart';
+import 'package:business/wyrm/decode/plain_value.dart';
 import 'package:business/wyrm/mappers/flow_fields.dart';
 import 'package:business/wyrm/mappers/values.dart';
 import 'package:fake_async/fake_async.dart';
@@ -592,16 +593,16 @@ void main() {
     final live = <String, LiveValue>{
       portKey(PortSide.input, 'scale1', 'in'): LiveValue(
         time: DateTime(2026),
-        value: 3790,
+        value: plainValueOf(3790),
         quality: m.Quality.bad,
       ),
       portKey(PortSide.output, 'scale1', 'out'): LiveValue(
         time: DateTime(2026),
-        value: 92.554,
+        value: plainValueOf(92.554),
       ),
       portKey(PortSide.input, 'scale1', 'in.input_max'): LiveValue(
         time: DateTime(2026),
-        value: 4000,
+        value: plainValueOf(4000),
       ),
     };
     final unbound = FlowDraft(id: 'x', blocks: {'scale1': b}.lock);
@@ -690,7 +691,7 @@ void main() {
             'gate',
             'in.input_max',
             param: 'input_max',
-            keep: 42,
+            keep: JsonValue.of(42),
           ),
         );
       expect(edges(), isEmpty);
@@ -724,7 +725,7 @@ void main() {
             'gate',
             'in',
             param: 'input_max',
-            keep: 7,
+            keep: JsonValue.of(7),
           ),
         );
       expect(edges(), [
@@ -897,10 +898,10 @@ void main() {
       expect(heard.batches, hasLength(1), reason: 'one flush for both rows');
       final (changed, reset) = heard.batches.single;
       expect(reset, isTrue);
-      expect(changed['in:scale1.in']!.value, 3800);
+      expect(changed['in:scale1.in']!.value.raw, 3800);
       expect(changed['in:scale1.in']!.quality, m.Quality.bad);
-      expect(changed['out:scale1.out']!.value, 92.6);
-      expect(changed['param:scale1.input_max']!.value, 4095);
+      expect(changed['out:scale1.out']!.value.raw, 92.6);
+      expect(changed['param:scale1.input_max']!.value.raw, 4095);
     });
 
     test('an end opens it again; a heartbeat changes nothing', () async {

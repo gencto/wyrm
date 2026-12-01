@@ -48,7 +48,10 @@ Future<String?> putProfile(BuildContext context) async {
         ],
         submit: S.current.sysPut,
         onSubmit: (values) {
-          final name = '${values['name'] ?? ''}'.trim();
+          final name = switch (values['name']) {
+            TextValue(:final text) => text.trim(),
+            _ => '',
+          };
           if (name.isEmpty) {
             return null;
           }

@@ -7,13 +7,13 @@ import 'plain_entry.dart';
 
 part 'plain_value.freezed.dart';
 
-/// Any value a sample holds (`LiveValue.value`: a wire value as plain
-/// Dart), typed for showing it: a viewer, a table's cell. Unlike a
-/// [JsonValue] of a definition, it may hold bytes and keys that are not
-/// texts, and nothing about it is refused.
+/// Any value a sample holds (`LiveValue.value`), typed where it enters:
+/// a viewer, a table's cell and every reader of a live value switch over
+/// its cases. Unlike a [JsonValue] of a definition, it may hold bytes and
+/// keys that are not texts, and nothing about it is refused.
 ///
-/// [raw] is the value as it came (a map or a list the same instance), for
-/// what writes it back or keeps it by identity.
+/// [raw] is the value as plain Dart (a map or a list made once, with the
+/// value), for what writes it back or keeps it by identity.
 @freezed
 sealed class PlainValue with _$PlainValue {
   const PlainValue._();

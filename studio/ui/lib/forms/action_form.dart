@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
@@ -8,14 +7,6 @@ import '../buttons/button.dart';
 import '../theme/extensions/colors.dart';
 import '../theme/typography.dart';
 import 'param_form.dart';
-
-/// A picked file: its name and bytes (an `editor: file` parameter).
-final class PickedFile {
-  const PickedFile(this.name, this.bytes);
-
-  final String name;
-  final Uint8List bytes;
-}
 
 /// What the broker said when it refused a submit as wrong input
 /// (docs/design/specs/errors.md §3, *Back to the form*): its words, and
@@ -30,19 +21,20 @@ final class FieldRefusal {
   final String message;
 }
 
-/// What a form's submit does with the values, by field id. It answers a
-/// [FieldRefusal] when the broker refused them as wrong input, so the form
-/// can mark the field; null in every other case.
+/// What a form's submit does with the values, by field id, each of the
+/// case its editor holds ([ParamValue]). It answers a [FieldRefusal] when
+/// the broker refused them as wrong input, so the form can mark the field;
+/// null in every other case.
 typedef FormSubmit = FutureOr<FieldRefusal?> Function(
-  Map<String, Object?> values,
+  Map<String, ParamValue> values,
 );
 
 /// A [ParamForm] that keeps what is typed and hands it over on submit: the
 /// arguments of an action (Approve, Grant, an Explorer action, an install).
 ///
 /// The fields' own `onChanged` are not called; [onSubmit] gets the values by
-/// field id (a file field gives a [PickedFile]). Required fields left empty
-/// keep the button disabled.
+/// field id (a picked file is a [FileValue] with its bytes). Required fields
+/// left empty keep the button disabled.
 ///
 /// It is the one place where *Back to the form* lands: when [onSubmit]
 /// answers a [FieldRefusal], the values stay as typed, the broker's words go
@@ -87,9 +79,6 @@ class _ActionFormState extends State<ActionForm> {
     for (final f in widget.fields) f.id: f.value,
   };
 
-  /// The files picked, by field id.
-  final _files = <String, PickedFile>{};
-
   final _nodes = <String, FocusNode>{};
 
   /// The refused field was changed since: its error is said no longer.
@@ -110,10 +99,7 @@ class _ActionFormState extends State<ActionForm> {
     });
     FieldRefusal? refused;
     try {
-      refused = await widget.onSubmit({
-        for (final MapEntry(:key, :value) in _values.entries)
-          key: _files[key] ?? value.plain,
-      });
+      refused = await widget.onSubmit(Map.of(_values));
     } finally {
       if (mounted) {
         setState(() => _sending--);
@@ -144,14 +130,17 @@ class _ActionFormState extends State<ActionForm> {
     super.dispose();
   }
 
-  bool get _complete => widget.fields.every(
-    (f) =>
-        !f.required ||
-        switch (_values[f.id]) {
-          null || NoValue() || TextValue(text: '') => false,
-          _ => true,
-        },
-  );
+  bool get _complete =>
+      widget.fields.every(
+        (f) =>
+            !f.required ||
+            switch (_values[f.id]) {
+              null || NoValue() || TextValue(text: '') => false,
+              _ => true,
+            },
+      ) &&
+      // a map row with no key, or a key twice, holds the submit
+      _values.values.every((v) => v.sendable);
 
   Future<void> _pick(ParamFieldVm f) async {
     final file = await FilePicker.pickFile();
@@ -161,8 +150,7 @@ class _ActionFormState extends State<ActionForm> {
     final bytes = await file.readAsBytes();
     if (mounted) {
       setState(() {
-        _values[f.id] = FileValue(file.name);
-        _files[f.id] = PickedFile(file.name, bytes);
+        _values[f.id] = FileValue(file.name, bytes: bytes);
       });
     }
   }
