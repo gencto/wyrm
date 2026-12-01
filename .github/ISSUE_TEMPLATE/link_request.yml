@@ -1,0 +1,65 @@
+name: New link
+description: Ask for a link to a device, protocol or service that WYRM does not connect to yet.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A link connects devices or services to the broker (<https://wyrm.gencto.uk/docs/links.html>). Every official link is tested against a simulator, so the protocol's public documentation and a simulator decide how soon a link can be built. Check the list of official links first (`links/official.json`, the docs home).
+  - type: input
+    id: protocol
+    attributes:
+      label: Protocol or service
+      description: Its name and the version of the standard or API.
+      placeholder: "IEC 60870-5-104 / M-Bus EN 13757 / a vendor's REST API v2"
+    validations:
+      required: true
+  - type: textarea
+    id: devices
+    attributes:
+      label: Devices
+      description: Vendors, models and firmware versions you want to connect, and how many of them on one site.
+    validations:
+      required: true
+  - type: textarea
+    id: operations
+    attributes:
+      label: What the link must do
+      description: For example read points by polling, receive events, write values, run actions, discover devices, read history.
+    validations:
+      required: true
+  - type: dropdown
+    id: transport
+    attributes:
+      label: Transport
+      multiple: true
+      options:
+        - TCP
+        - UDP or multicast
+        - Serial (RS-232, RS-485)
+        - HTTP(S)
+        - MQTT
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: documentation
+    attributes:
+      label: Documentation
+      description: Links to the public specification, the vendor's manuals, or an open-source implementation (name its licence).
+    validations:
+      required: true
+  - type: textarea
+    id: simulator
+    attributes:
+      label: Simulator
+      description: Is there a simulator, an emulator or a test server? Can you run tests against a real device or record its traffic (without secrets)?
+    validations:
+      required: true
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Can you help?
+      options:
+        - label: I can test a first version against a real device.
+        - label: I want to write the link myself (see `docs/links.md` and ADR 0004).

@@ -186,6 +186,10 @@ cargo test --workspace --all-features
 - [CONTRIBUTING.md](CONTRIBUTING.md) has the code rules (wire enums, QoS, logging, drivers).
 - Zenoh is pinned to an exact version, now 1.10.1. The MSRV is Rust 1.97 (wasmtime 51).
 
+## Community
+
+The [wiki](https://github.com/gencto/wyrm/wiki) holds the same documentation as the docs site. [CONTRIBUTING.md](CONTRIBUTING.md) says how to contribute, [SUPPORT.md](SUPPORT.md) where to ask, [SECURITY.md](SECURITY.md) how to report a vulnerability, and everyone follows the [Code of Conduct](CODE_OF_CONDUCT.md).
+
 ## License
 
 [Apache-2.0](LICENSE)

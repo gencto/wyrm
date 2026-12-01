@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a vulnerability
+    url: https://github.com/gencto/wyrm/security/advisories/new
+    about: Report a security weakness privately. Never in a public issue (SECURITY.md).
+  - name: Documentation
+    url: https://wyrm.gencto.uk/docs/
+    about: Guides, the specification and the decisions. Read them first for a question.
+  - name: Wiki
+    url: https://github.com/gencto/wyrm/wiki
+    about: The same documentation inside GitHub.
