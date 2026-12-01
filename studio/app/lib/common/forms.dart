@@ -129,8 +129,9 @@ Map<String, Object?> plainArgs(Map<String, ParamValue> values) => {
 };
 
 /// A field's value as an action's argument: a text, a number, a flag, a
-/// picked file's bytes (a file that is only named: its name); null for
-/// none. A map typed as JSON text stays text (the broker parses it).
+/// picked file's bytes (a file that is only named: its name), a list or
+/// a map as plain Dart of its items; null for none. A map typed as JSON
+/// text in a textarea stays text (the broker parses it).
 Object? argOf(ParamValue v) => switch (v) {
   NoValue() => null,
   TextValue(:final text) => text,

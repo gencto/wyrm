@@ -60,7 +60,8 @@ enum RowKind {
 
 /// The editor of a list or a map parameter (#181): one row per item, or
 /// per field with its key; each row picks the kind of its value and edits
-/// it in a field of that kind; ✕ removes it, Add appends a text row. An
+/// it in a field of that kind; ✕ removes it, Add appends a text row (a
+/// map's row counts once it has a key; two with one key: the last). An
 /// item that is a list or a map is edited by the same rows inside, up to
 /// [maxDepth] levels; one nested deeper is kept as it came and only named.
 ///
@@ -122,7 +123,13 @@ class _ValueRowsEditorState extends State<ValueRowsEditor> {
   void _changed() {
     widget.onChanged(
       widget.map
-          ? MapValue([for (final r in _rows) MapField(r.key, r.value)].lock)
+          // a field with no key yet is not sent (`{"": …}` is no field)
+          ? MapValue(
+              [
+                for (final r in _rows)
+                  if (r.key.isNotEmpty) MapField(r.key, r.value),
+              ].lock,
+            )
           : ListValue([for (final r in _rows) r.value].lock),
     );
   }

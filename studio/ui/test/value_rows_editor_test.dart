@@ -102,6 +102,14 @@ void main() {
 
     await t.enterText(find.widgetWithText(TextFormField, 'host'), 'address');
     expect((got.last as MapValue).fields.first.key, 'address');
+
+    await t.tap(find.text('Add field'));
+    await t.pump();
+    expect(
+      (got.last as MapValue).fields,
+      hasLength(2),
+      reason: 'a field with no key is not sent',
+    );
   });
 
   testWidgets('a row changes kind: its value becomes one of that kind', (
