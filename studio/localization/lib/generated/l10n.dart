@@ -19836,6 +19836,26 @@ class S {
     );
   }
 
+  /// `Clear`
+  String get paramClear {
+    return Intl.message('Clear', name: 'paramClear', desc: '', args: []);
+  }
+
+  /// `Undo`
+  String get paramUndoClear {
+    return Intl.message('Undo', name: 'paramUndoClear', desc: '', args: []);
+  }
+
+  /// `Cleared: the stored value is taken away`
+  String get paramCleared {
+    return Intl.message(
+      'Cleared: the stored value is taken away',
+      name: 'paramCleared',
+      desc: '',
+      args: [],
+    );
+  }
+
   /// `Add item`
   String get rowsAddItem {
     return Intl.message('Add item', name: 'rowsAddItem', desc: '', args: []);

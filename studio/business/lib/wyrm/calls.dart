@@ -1,6 +1,7 @@
 import 'package:models/error_call.dart';
 import 'package:models/error_kind.dart';
 import 'package:models/json_value.dart';
+import 'package:models/known_call.dart';
 import 'package:models/param_spec.dart';
 import 'package:models/studio_error.dart';
 import 'package:wyrm_client/wyrm_client.dart';
@@ -174,10 +175,24 @@ Future<Map<String, Value>> readValues(
 /// Dart values as an argument map.
 Value valueOf(Map<String, Object?> args) => Value.from(args);
 
+/// The argument of a field the user cleared in an `edit` ([clearsFields]):
+/// sent as `null`, which takes the stored value away (spec 05 0.2.38). It is
+/// a value, not Dart's null, so [argsToSend] keeps it.
+final clearedArg = Value.from(null);
+
+/// An action whose form can clear an optional field with an explicit `null`
+/// (ADR 0029, spec 05 0.2.38): an `edit`, by its name. Studio offers *Clear*
+/// on every optional field of an `edit` form and nowhere else; what the
+/// `null` does to a field is the action's (docs/links.md, "An action's
+/// arguments are one struct").
+bool clearsFields(String action) =>
+    KnownCall.fromWire(action) == KnownCall.edit;
+
 /// The arguments of a form that go to the broker: an optional field left
 /// empty is left out, so the action keeps or defaults it. The fields of
 /// [keepEmpty] are the exception: an empty one is sent as `""`
-/// ([clearedNames]: a node's name the user cleared).
+/// ([clearedNames]: a node's name the user cleared). A cleared field
+/// ([clearedArg]) is sent as `null`.
 Map<String, Object?> argsToSend(
   Map<String, Object?> args, {
   Iterable<String> keepEmpty = const [],

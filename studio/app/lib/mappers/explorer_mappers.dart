@@ -1,3 +1,4 @@
+import 'package:business/wyrm/calls.dart' show clearsFields;
 import 'package:business/wyrm/decode/decoded.dart';
 import 'package:business/wyrm/explorer.dart';
 import 'package:business/wyrm/labels.dart';
@@ -417,7 +418,7 @@ extension ExplorerInspectorOf on ExplorerInspector {
       staged: a.staged,
       level: a.action.level.access,
       result: a.action.result,
-      fields: paramFields(a.action.params),
+      fields: paramFields(a.action.params, edit: clearsFields(a.action.name)),
       cli: a.cli,
       user: a.user,
       disabled: a.reach.disabled(),

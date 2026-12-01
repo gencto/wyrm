@@ -3384,7 +3384,12 @@ class MessageLookup extends MessageLookupByLibrary {
     "panelThisTask": MessageLookupByLibrary.simpleMessage("This task"),
     "panelTree": MessageLookupByLibrary.simpleMessage("tree"),
     "panelWorkspace": MessageLookupByLibrary.simpleMessage("workspace"),
+    "paramClear": MessageLookupByLibrary.simpleMessage("Clear"),
+    "paramCleared": MessageLookupByLibrary.simpleMessage(
+      "Cleared: the stored value is taken away",
+    ),
     "paramCount": m277,
+    "paramUndoClear": MessageLookupByLibrary.simpleMessage("Undo"),
     "paramsJson": m278,
     "paramsNotJson": m279,
     "paramsNotObject": MessageLookupByLibrary.simpleMessage(

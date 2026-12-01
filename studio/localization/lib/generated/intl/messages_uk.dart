@@ -3435,7 +3435,12 @@ class MessageLookup extends MessageLookupByLibrary {
     "panelThisTask": MessageLookupByLibrary.simpleMessage("Ця задача"),
     "panelTree": MessageLookupByLibrary.simpleMessage("дерево"),
     "panelWorkspace": MessageLookupByLibrary.simpleMessage("робоча область"),
+    "paramClear": MessageLookupByLibrary.simpleMessage("Очистити"),
+    "paramCleared": MessageLookupByLibrary.simpleMessage(
+      "Очищено: збережене значення буде прибрано",
+    ),
     "paramCount": m277,
+    "paramUndoClear": MessageLookupByLibrary.simpleMessage("Скасувати"),
     "paramsJson": m278,
     "paramsNotJson": m279,
     "paramsNotObject": MessageLookupByLibrary.simpleMessage(
