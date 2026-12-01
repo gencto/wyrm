@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:async_redux/async_redux.dart';
+import 'package:business/dependencies.dart';
 import 'package:business/redux/app_state.dart';
 import 'package:business/redux/links/actions/retrieve_links_action.dart';
 import 'package:business/redux/login/actions/log_in_action.dart';
@@ -107,9 +108,11 @@ void main() {
       // (a) the older answer came last and was dropped
       expect(s.state.links.table.keys, ['old', 'added']);
       expect(s.state.links.view, ['old', 'added']);
-      // (c) nothing is left waiting
+      // (c) nothing is left waiting, and the order of the reads is given
+      // back (#142 F1)
       expect(waiting(), isFalse);
       expect(s.state.problems.items, isEmpty);
+      expect((s.dependencies! as AppDependencies).latest.held, isEmpty);
     });
 
     test('an older answer that comes first is kept until the newer one '

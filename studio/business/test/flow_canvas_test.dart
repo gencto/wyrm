@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:async_redux/async_redux.dart';
+import 'package:business/dependencies.dart';
 import 'package:business/redux/app_state.dart';
 import 'package:business/redux/flow_editor/actions/add_block_action.dart';
 import 'package:business/redux/flow_editor/actions/connect_ports_action.dart';
@@ -467,6 +468,10 @@ void main() {
         ]
         ..invokes['wy/central/dataflows ▸ deploy'] = [const VNull()];
       await s.dispatchAndWait(LoadFlowAction('tank'));
+    });
+
+    test('an ended load gives back its place in the order (#142 F1)', () {
+      expect((s.dependencies! as AppDependencies).latest.held, isEmpty);
     });
 
     test('a field that gets a wire is pinned, stays pinned after it, and '
