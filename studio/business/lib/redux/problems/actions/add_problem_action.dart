@@ -19,6 +19,14 @@ class AddProblemAction extends Action {
 
   @override
   AppState reduce() => problemAdded(state, error)!;
+
+  /// A failure of this action leaves as a [StudioException] but is not
+  /// added to Problems: `Action.wrapError` would record it, and `after()`
+  /// would dispatch this action again for it, which could fail again,
+  /// without end (#142). The caller's `after()` logs it.
+  @override
+  Object? wrapError(Object error, StackTrace stackTrace) =>
+      studioExceptionOf(error, stackTrace, step: stepName);
 }
 
 /// How many problems are kept.
@@ -39,6 +47,7 @@ List<Object?> _same(StudioError e) => [
   // two faults of Studio are two lines: what was thrown, and where
   e.report?.type,
   e.report?.line,
+  e.report?.where,
   e.report?.screen,
 ];
 

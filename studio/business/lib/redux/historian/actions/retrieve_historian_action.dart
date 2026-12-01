@@ -96,6 +96,6 @@ class RetrieveHistorianAction extends Action with WaitingAction {
   @override
   void after() {
     super.after();
-    dispatchSync(FollowHistoryAction());
+    afterSafely(() => dispatchSync(FollowHistoryAction()));
   }
 }

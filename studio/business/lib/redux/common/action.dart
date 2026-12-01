@@ -1,5 +1,6 @@
 import 'package:async_redux/async_redux.dart';
-import 'package:flutter/foundation.dart' show mustCallSuper;
+import 'package:flutter/foundation.dart' show mustCallSuper, protected;
+import 'package:logging/logging.dart';
 
 import 'package:models/studio_error.dart';
 
@@ -80,16 +81,47 @@ abstract class Action extends ReduxAction<AppState> with Selectors {
     );
   }
 
+  /// async_redux runs `after()` once `reduce` ended, failed or not, and
+  /// rethrows what it throws after an async gap: an uncaught error that
+  /// no dialog and no Problems row ever shows. So no `after()` of Studio
+  /// throws (`asyncredux-in-this-template`, "after() never throws"): this
+  /// one adds the failure to Problems and logs, never rethrows, and an
+  /// override runs its steps in [afterSafely].
   @mustCallSuper
   @override
   void after() {
     super.after();
     if (_failed case final e?) {
       _failed = null;
+      _addProblem(e);
+    }
+  }
+
+  /// Runs [steps] of an `after()` override (after `super.after()`): what
+  /// they throw does not leave `after()`, it becomes a line in Problems.
+  @protected
+  void afterSafely(void Function() steps) {
+    try {
+      steps();
+    } on Object catch (error, stack) {
+      _addProblem(
+        studioExceptionOf(error, stack, step: stepName).error,
+      );
+    }
+  }
+
+  /// [e] into Problems. A failure of that (of [AddProblemAction] itself)
+  /// is only logged: adding it again could fail again, without end (#142).
+  void _addProblem(StudioError e) {
+    try {
       dispatchSync(AddProblemAction(e));
+    } on Object catch (error, stack) {
+      _log.shout('$runtimeType: a problem was not added: $e', error, stack);
     }
   }
 }
+
+final _log = Logger('Redux');
 
 /// The action is drawn while it runs: a selector may ask whether it is in
 /// flight, `waiting.on<MyAction>()` (see `Waiting`, `common/waiting.dart`).

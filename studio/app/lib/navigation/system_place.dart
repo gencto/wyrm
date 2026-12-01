@@ -58,9 +58,11 @@ class GoSystemPlaceAction extends Action {
   @override
   void after() {
     super.after();
-    if (_route(place) case final r?) {
-      _go(r, push: place == SystemPlace.gallery);
-    }
+    afterSafely(() {
+      if (_route(place) case final r?) {
+        _go(r, push: place == SystemPlace.gallery);
+      }
+    });
   }
 
   static PageRouteInfo? _route(SystemPlace p) => switch (p) {
@@ -108,18 +110,20 @@ class OpenAttentionAction extends Action {
   @override
   void after() {
     super.after();
-    switch (item) {
-      case AttentionStandbyBehind() || AttentionNoStandby():
-        break;
-      case AttentionLinkFailed() ||
-          AttentionQuarantine() ||
-          AttentionWaitingNotRead():
-        _go(const LinksRoute());
-      case AttentionBrokerWaiting():
-        _go(const SitesRoute());
-      case AttentionAclGrown():
-        _go(const AccessRoute());
-    }
+    afterSafely(() {
+      switch (item) {
+        case AttentionStandbyBehind() || AttentionNoStandby():
+          break;
+        case AttentionLinkFailed() ||
+            AttentionQuarantine() ||
+            AttentionWaitingNotRead():
+          _go(const LinksRoute());
+        case AttentionBrokerWaiting():
+          _go(const SitesRoute());
+        case AttentionAclGrown():
+          _go(const AccessRoute());
+      }
+    });
   }
 }
 

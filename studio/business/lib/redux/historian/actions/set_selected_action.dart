@@ -24,6 +24,6 @@ class SetSelectedAction extends Action {
   @override
   void after() {
     super.after();
-    dispatchSync(FollowHistoryAction());
+    afterSafely(() => dispatchSync(FollowHistoryAction()));
   }
 }

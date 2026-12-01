@@ -95,22 +95,24 @@ class ViewSiteAction extends Action {
   @override
   void after() {
     super.after();
-    if (_assistantWatched.isNotEmpty) {
-      dispatchSync(UnwatchKeysAction(_assistantWatched));
-    }
-    if (_drawerWatched.isNotEmpty) {
-      dispatchSync(UnwatchKeysAction(_drawerWatched));
-    }
-    for (final reload in deps.reloads) {
-      reload(store);
-    }
-    // A shown History or Flows closes the old site's lists and values and
-    // opens the new site's; their lists fill them again.
-    dispatchSync(FollowHistoryAction());
-    dispatchSync(FollowFlowsAction());
-    if (_from case final from?) {
-      dispatchSync(_MoveWatched('wy/$from/', 'wy/$target/'));
-    }
+    afterSafely(() {
+      if (_assistantWatched.isNotEmpty) {
+        dispatchSync(UnwatchKeysAction(_assistantWatched));
+      }
+      if (_drawerWatched.isNotEmpty) {
+        dispatchSync(UnwatchKeysAction(_drawerWatched));
+      }
+      for (final reload in deps.reloads) {
+        reload(store);
+      }
+      // A shown History or Flows closes the old site's lists and values
+      // and opens the new site's; their lists fill them again.
+      dispatchSync(FollowHistoryAction());
+      dispatchSync(FollowFlowsAction());
+      if (_from case final from?) {
+        dispatchSync(_MoveWatched('wy/$from/', 'wy/$target/'));
+      }
+    });
   }
 }
 
