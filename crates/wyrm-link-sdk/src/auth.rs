@@ -1531,6 +1531,9 @@ mod tests {
                 for i in 0..3_000 {
                     v.set_trust(Vec::new(), lists[i % lists.len()].clone());
                 }
+                // end on a list that trusts `a`: on a slow host the verifiers may
+                // run their rounds only after the swaps, and must still see "ok"
+                v.set_trust(Vec::new(), lists[0].clone());
                 done.store(true, Ordering::Release);
             });
             for t in 0..3 {
