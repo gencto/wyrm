@@ -793,7 +793,12 @@ The fix, by rule (CLAUDE.md, Zenoh facts):
   queued before, and the reader reads the whole state again. The link's
   profile follower also reads again (1 s, doubled up to 60 s) while a read
   brought no profile and no sample came: the broker always answers its
-  built-ins. Still on the FIFO: `wyrm-admin` `control/audit.rs`
+  built-ins. The read budget is split per read kind: `~val` reads have
+  a bucket of their own, 4 times the link's `read_rate_limit` rate and
+  burst; a `~val` read past it gets no reply (the storage answers it) and
+  is not told to the driver (`LinkCtx::reads`). Before, a group start of
+  10 000 watches left `~meta` and list reads `rate_limited` (#148 item 4).
+  Still on the FIFO: `wyrm-admin` `control/audit.rs`
   (`watch_audit`: in-process links put their audit records there; a
   non-blocking handler would drop records, a decision of its own),
   `wyrm-flow` `sources.rs` (two), `wyrm-client` `streams.rs`, `wyrmd`
@@ -915,8 +920,13 @@ shorter at 10 000 points. The framework's four own `~meta` puts per point
   is done before any timer could run. With `Block`, Zenoh closes a
   transport blocked longer than `wait_before_close` (5 s by default). The
   bound is on the wait for the turn of the `~meta` puts: 10 s, then the
-  caller gets `timeout` (a noted parent stays noted); a turn held over 1 s
-  is logged. Check this at every Zenoh upgrade;
+  caller gets `timeout`; a turn held over 1 s is logged. Check this at
+  every Zenoh upgrade. Every `~meta` put that does not succeed (no turn in
+  time, an error, a dropped call) leaves its path noted, and the task puts
+  it with the tree as it is then: a declare that answered `timeout` still
+  gets its node's `~meta` and its parent's list out (review of #238);
+- a removal never deletes the keys of a path that is in the tree again,
+  checked just before its deletes;
 - `set_dynamic(path, true)` checks the node again under the token lock, so
   a node removed meanwhile keeps no liveliness token;
 - a `~val` put still takes no turn. It reads a removal counter before
