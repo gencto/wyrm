@@ -392,6 +392,7 @@ pub(crate) fn invoke(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wyrm_link_api::Patch;
 
     fn args<const N: usize>(entries: [(&str, Value); N]) -> Value {
         Value::Map(
@@ -445,8 +446,11 @@ mod tests {
         ]))
         .unwrap();
         assert!(r.ty.is_none() && r.message.is_none());
+        // but a limit of `out_of_range`: `null` takes it away (spec 05 0.2.38), absent keeps it
         let e = EditWatch::decode(args([("min", Value::Null), ("source", Value::Null)])).unwrap();
-        assert!(e.watch.algorithm.min.is_none() && e.source.is_none());
+        assert_eq!(e.watch.algorithm.min, Patch::Clear);
+        assert_eq!(e.watch.algorithm.max, Patch::Keep);
+        assert!(e.source.is_none());
     }
 
     #[test]
@@ -482,8 +486,8 @@ mod tests {
         // a number of the algorithm: an integer is a float too
         let w =
             EditWatch::decode(args([("max", Value::UInt(5)), ("min", Value::Int(-2))])).unwrap();
-        assert_eq!(w.watch.algorithm.max, Some(5.0));
-        assert_eq!(w.watch.algorithm.min, Some(-2.0));
+        assert_eq!(w.watch.algorithm.max, Patch::Set(5.0));
+        assert_eq!(w.watch.algorithm.min, Patch::Set(-2.0));
         assert_eq!(
             refused::<EditWatch>(args([("max", Value::Float(f64::NAN))])),
             "max: expected a finite number"
