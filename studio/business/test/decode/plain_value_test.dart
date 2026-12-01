@@ -18,6 +18,18 @@ void main() {
     expect(sample(const VBool(true)), const PlainValue.flag(true));
     expect(sample(const VInt(7)), const PlainValue.number(7));
     expect(sample(const VFloat(2.5)), const PlainValue.number(2.5));
+    // an int stays an int and a float a float, a whole one too: `==` of
+    // numbers cannot tell 7 from 7.0, the type can
+    expect((sample(const VInt(7)) as PlainValueNumber).value, isA<int>());
+    expect(
+      (sample(const VFloat(7)) as PlainValueNumber).value,
+      isA<double>(),
+    );
+    expect(sample(const VInt(7)).raw, isA<int>());
+    expect(sample(const VFloat(7)).raw, isA<double>());
+    final nested = sample(Value.from({'i': 1, 'f': 1.0}));
+    expect((nested.raw! as Map)['i'], isA<int>());
+    expect((nested.raw! as Map)['f'], isA<double>());
     expect(sample(const VStr('x')), const PlainValue.text('x'));
     final b = sample(VBytes(Uint8List.fromList([1, 2])));
     expect(b, isA<PlainValueBytes>());

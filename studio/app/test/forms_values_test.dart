@@ -161,6 +161,21 @@ void main() {
     expect(heldValueOf(plainValueOf([1]), ParamKind.text), const NoValue());
   });
 
+  test('a number is sent as the number typed: an int stays an int', () {
+    expect(argOf(const NumberValue(2)), isA<int>());
+    expect(argOf(const NumberValue(2.0)), isA<double>());
+    final sent = argOf(
+      MapValue(
+        [
+          const MapField('i', NumberValue(2)),
+          MapField('l', ListValue(const [NumberValue(2.5)].lock)),
+        ].lock,
+      ),
+    );
+    expect((sent! as Map)['i'], isA<int>());
+    expect(((sent as Map)['l'] as List).single, isA<double>());
+  });
+
   test('a list or a map field is sent as plain Dart', () {
     expect(
       argOf(

@@ -16,6 +16,11 @@ void main() {
     );
 
     expect(v.value, const PlainValue.number(21.5));
+    expect(v.value.raw, isA<double>());
+    final whole = liveValueOf(const Sample(VInt(21), t: 1));
+    expect(whole.value.raw, isA<int>(), reason: 'an int is no float');
+    final wholeFloat = liveValueOf(const Sample(VFloat(21), t: 1));
+    expect(wholeFloat.value.raw, isA<double>(), reason: 'a float is no int');
     expect(v.quality, m.Quality.uncertain);
     expect(v.time.microsecondsSinceEpoch, 1794108760204785);
   });
