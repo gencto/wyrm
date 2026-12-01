@@ -1,9 +1,10 @@
 //! `wyrmd`: Zenoh router runtime + static plugins + `wyrm-admin` + links.
 //!
 //! [`Daemon`] owns what survives a reload (the admin [`Control`]: registry,
-//! CA, supervisor, audit; the flow store and signing key). A [`Broker`] is one router runtime with its
-//! plugins and in-process sessions; it is rebuilt when the ACL changes,
-//! because Zenoh 1.10 cannot reload `access_control` live (ADR 0006).
+//! CA, supervisor, audit; the flow store and signing key). A [`Broker`] is
+//! one router runtime with its plugins and in-process sessions; it is rebuilt
+//! when the ACL changes, because Zenoh 1.10 cannot reload `access_control`
+//! live (ADR 0006).
 
 #![forbid(unsafe_code)]
 

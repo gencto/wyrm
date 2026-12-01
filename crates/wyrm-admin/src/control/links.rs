@@ -553,8 +553,7 @@ impl Admin {
         };
         let before = sorted(self.def(id)?.grants);
         if level != Perm::None {
-            crate::registry::check_grant(path, level)
-                .map_err(|e| LinkError::invalid_parameter(e.to_string()))?;
+            crate::registry::check_grant(path, level).map_err(LinkError::from)?;
         }
         self.ctl
             .apply(Op::SetLinkGrant {
@@ -639,8 +638,7 @@ impl Admin {
         match def.mode {
             Mode::Embedded => {
                 if let Some(lc) = crate::logs::global() {
-                    lc.set_link_level(id, level)
-                        .map_err(|e| LinkError::invalid_parameter(e.to_string()))?;
+                    lc.set_link_level(id, level).map_err(LinkError::from)?;
                 }
             }
             Mode::Process => {

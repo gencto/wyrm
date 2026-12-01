@@ -124,10 +124,12 @@ pub enum ReleaseError {
     Twice(String),
     #[error("index: the sequence is used up")]
     SequenceUsedUp,
+    /// The cause is the `Utf8Error`, not the `FromUtf8Error`: that one keeps
+    /// every byte of the document and prints them through `Debug`.
     #[error("a release document is not text")]
-    DocumentNotText(#[source] std::string::FromUtf8Error),
+    DocumentNotText(#[source] std::str::Utf8Error),
     #[error("index: not text")]
-    IndexNotText(#[source] std::string::FromUtf8Error),
+    IndexNotText(#[source] std::str::Utf8Error),
     /// A document could not be written as JSON.
     #[error("{0}")]
     Encode(#[source] serde_json::Error),
@@ -290,7 +292,7 @@ pub enum ArchiveError {
     #[error("archive: bad header checksum")]
     BadChecksum,
     #[error("archive: a name is not UTF-8")]
-    NameNotUtf8(#[source] std::string::FromUtf8Error),
+    NameNotUtf8(#[source] std::str::Utf8Error),
     /// `name`: the name as it is said (at most 64 characters of the
     /// header's; the plain name for `Reserved` and `Twice`).
     #[error("archive: entry {}", entry_said(.name, *.refused))]
@@ -334,7 +336,7 @@ pub enum Unverified {
     #[error(transparent)]
     File(#[from] PlainFileError),
     #[error("signature: not text")]
-    SignatureNotText(#[source] std::string::FromUtf8Error),
+    SignatureNotText(#[source] std::str::Utf8Error),
     /// The kept release document is refused: its signature or its bounds.
     #[error(transparent)]
     Release(#[from] ReleaseError),
@@ -444,10 +446,9 @@ pub enum LayoutError {
 /// ([`restore_control`]).
 #[derive(Debug, thiserror::Error)]
 pub enum RestoreError {
-    /// The backup could not be opened or a file of it not taken out: the
-    /// text of [`crate::backup`], which is not typed yet.
+    /// The backup could not be opened or a file of it not taken out.
     #[error("{0}")]
-    Backup(String),
+    Backup(#[source] crate::backup::ReadError),
     #[error("not a broker backup")]
     NotBroker,
     #[error("not sealed for this broker")]
@@ -460,9 +461,9 @@ pub enum RestoreError {
     #[error("secrets.key: not readable")]
     SecretsKeyNotHex,
     /// The manifest's MAC is not made with this broker's key, or the
-    /// manifest was changed (the text of [`crate::backup`]).
+    /// manifest was changed.
     #[error("its manifest is not this broker's: {0}")]
-    Manifest(String),
+    Manifest(#[source] crate::backup::KeyError),
     #[error("the backup has no control section")]
     NoControl,
     #[error("{0}: not a control-plane store")]

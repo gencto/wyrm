@@ -401,7 +401,11 @@ impl Control {
         let history_dir = cfg.data_dir.join("history");
         let history_reset = remove_old_history(&history_dir, in_trial);
         // `?` keeps the error's type: a caller that waits for a closing
-        // broker asks it whether the store is held (`InUse`)
+        // broker asks it whether the store is held (`InUse`). `wyrmd`'s
+        // `control_open_error` downcasts the boxed error to
+        // `wyrm_history::store::Error` to print its start line: that holds
+        // while this one `?` is all that lies between the store's error and
+        // the caller (no wrapper, no second conversion)
         let history = wyrm_history::Historian::open(&history_dir)?;
         let (reload, rx) = mpsc::unbounded_channel();
         let kept = backups::Backups::open(&cfg.data_dir.join("backups"));
@@ -946,7 +950,7 @@ mod broker_actions {
                 let (role, path, level) = (a.role.as_str(), a.path.as_str(), a.level);
                 roles
                     .set_grant(role, path, level)
-                    .map_err(|e| LinkError::invalid_parameter(e.to_string()))?;
+                    .map_err(LinkError::from)?;
                 admin.ctl.record(
                     sub,
                     AuditOp::UpdatePermissions,

@@ -23,8 +23,19 @@ pub enum LinkIdError {
     Reserved(String),
 }
 
-/// For the callers whose own error is text: `validate_link_id(id)?` reads as
-/// before.
+/// An action that names a link id that is none: `InvalidParameter`.
+impl From<LinkIdError> for wyrm_link_sdk::LinkError {
+    fn from(e: LinkIdError) -> Self {
+        wyrm_link_sdk::LinkError::invalid_parameter(e.to_string())
+    }
+}
+
+/// For two steps of [`wyrm_state::State::apply`] only (`install_link`,
+/// `quarantine_seen`): that trait fixes their error as `String`, and
+/// `validate_link_id(id)?` reads there as before. Every other
+/// caller keeps the type (`LinkError::from`, `InstallError::LinkId`,
+/// `RestoreError::LinkId`); docs/rust-rules.md rule 8, "Left as text on
+/// purpose".
 impl From<LinkIdError> for String {
     fn from(e: LinkIdError) -> Self {
         e.to_string()
@@ -260,6 +271,14 @@ pub enum GrantError {
     /// More than `read` on the whole of the site's storage (ADR 0046).
     #[error("{0}: write on storage needs a folder below it (wy/{{site}}/storage/<folder>)")]
     StorageRoot(String),
+}
+
+/// `links/<id> ▸ grant` with a path or level no link is granted:
+/// `InvalidParameter`.
+impl From<GrantError> for wyrm_link_sdk::LinkError {
+    fn from(e: GrantError) -> Self {
+        wyrm_link_sdk::LinkError::invalid_parameter(e.to_string())
+    }
 }
 
 /// A link grant path: `wy/{site}/downstream[/…]` or `wy/{site}/dataflows[/…]`, plain
@@ -923,6 +942,13 @@ pub fn check_watch_key(key: &str) -> Result<(), WatchKeyError> {
     Ok(())
 }
 
+/// `add_watch` with a key the historian does not watch.
+impl From<WatchKeyError> for wyrm_link_sdk::LinkError {
+    fn from(e: WatchKeyError) -> Self {
+        wyrm_link_sdk::LinkError::invalid_parameter(e.to_string())
+    }
+}
+
 /// Why a key is not watched by the historian; each holds the key as given.
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum WatchKeyError {
@@ -1285,6 +1311,7 @@ impl Registry {
             h.remove(0);
         }
         def.mode = mode;
+        // `clone_from` reuses the buffer: why `params` is a `&Vec`, not a slice
         def.params.clone_from(params);
         def.rev += 1;
         Ok(())

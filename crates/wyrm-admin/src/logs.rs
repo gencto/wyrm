@@ -293,6 +293,14 @@ pub enum LogError {
     Reload(#[source] tracing_subscriber::reload::Error),
 }
 
+/// `sys/log_level` or a link's `log_level` with a level the filter does not
+/// take: `InvalidParameter`.
+impl From<LogError> for wyrm_link_sdk::LinkError {
+    fn from(e: LogError) -> Self {
+        wyrm_link_sdk::LinkError::invalid_parameter(e.to_string())
+    }
+}
+
 type Reload = Box<dyn Fn(&str) -> Result<(), LogError> + Send + Sync>;
 
 /// The broker's log: its ring and its levels.

@@ -458,7 +458,10 @@ fn registry_lsn(data_dir: &std::path::Path) -> u64 {
 /// Install an external mock link `id` on the broker at `port`. The install
 /// rebuilds the router (an ACL change), which closes every session: each
 /// attempt uses a fresh client, and the link showing under `sys/links` is
-/// the sign that it is done.
+/// the sign that it is done. An install whose answer is lost (its session
+/// closed by the rebuild of an earlier install) may still have been
+/// applied: the list is read before every attempt, so such an install is
+/// not asked again and again (`link <id> exists`) until the deadline.
 async fn install_external_mock(port: u16, id: &str) {
     let params = Value::Map(BTreeMap::from([
         ("points".to_owned(), Value::UInt(2)),
@@ -474,7 +477,6 @@ async fn install_external_mock(port: u16, id: &str) {
     ]));
     let links = format!("wy/{SITE}/sys/links");
     let deadline = tokio::time::Instant::now() + Duration::from_secs(40);
-    let mut asked = false;
     loop {
         assert!(
             tokio::time::Instant::now() < deadline,
@@ -484,20 +486,17 @@ async fn install_external_mock(port: u16, id: &str) {
             tokio::time::sleep(Duration::from_millis(200)).await;
             continue;
         };
-        if asked {
-            if let Ok(ch) = c.children(&links).await {
-                if ch.iter().any(|n| n.name == id) {
-                    return;
-                }
+        // the ids here are new: listed means installed, by any attempt
+        if let Ok(ch) = c.children(&links).await {
+            if ch.iter().any(|n| n.name == id) {
+                return;
             }
         }
-        if c.invoke_one(&links, "install", args.clone()).await.is_ok() {
-            asked = true;
-        } else if !asked {
-            tokio::time::sleep(Duration::from_millis(300)).await;
-        } else {
-            tokio::time::sleep(Duration::from_millis(200)).await;
-        }
+        let pause = match c.invoke_one(&links, "install", args.clone()).await {
+            Ok(_) => 200,
+            Err(_) => 300,
+        };
+        tokio::time::sleep(Duration::from_millis(pause)).await;
     }
 }
 

@@ -861,7 +861,7 @@ pub fn release_cmd(cmd: ReleaseCmd) -> Result<(), Error> {
             };
             rel.check().map_err(said)?;
             let out = dir.join(format!("wyrmd-{}.release.json", rel.version));
-            std::fs::write(&out, pretty(&rel).map_err(said)?)?;
+            std::fs::write(&out, serde_json::to_vec_pretty(&rel).map_err(said)?)?;
             println!("{}", out.display());
         }
         ReleaseCmd::Index {
@@ -892,7 +892,10 @@ pub fn release_cmd(cmd: ReleaseCmd) -> Result<(), Error> {
                 .map_err(said)?;
             // not signed yet: an old signature does not cover it
             std::fs::remove_file(sig_path(&index)).or_else(wyrm_core::files::gone_ok)?;
-            std::fs::write(&index, pretty(&idx.to_file().map_err(said)?).map_err(said)?)?;
+            std::fs::write(
+                &index,
+                serde_json::to_vec_pretty(&idx.to_file().map_err(said)?).map_err(said)?,
+            )?;
             println!(
                 "{}: sequence {}, {} releases",
                 index.display(),
@@ -956,7 +959,7 @@ fn pack_this(dir: &Path) -> Result<PathBuf, Error> {
     };
     let mut side = out.clone().into_os_string();
     side.push(".json");
-    std::fs::write(&side, pretty(&packed).map_err(said)?)?;
+    std::fs::write(&side, serde_json::to_vec_pretty(&packed).map_err(said)?)?;
     Ok(out)
 }
 
@@ -1097,10 +1100,6 @@ fn said(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
-fn pretty<T: serde::Serialize>(v: &T) -> Result<Vec<u8>, serde_json::Error> {
-    serde_json::to_vec_pretty(v)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1188,6 +1187,40 @@ mod tests {
             assert!(old_check_channel(s).is_ok(), "{s}");
             assert!(check_channel(s).is_err(), "{s}");
         }
+    }
+
+    /// A refused channel never repeats its URL: not in the text, not in
+    /// the `Debug` `main` prints, not in a cause of `ChannelError::Url` (the
+    /// `UrlError` of `wyrm-core`, whose own test checks each variant). The
+    /// marker `zq7` stands where each refusal is found (issue #207).
+    #[test]
+    fn a_refused_channel_does_not_repeat_its_url() {
+        let mut kinds = std::collections::HashSet::new();
+        for s in [
+            "zq7.example/r.json",
+            "ftp://zq7.example/r.json",
+            "https://zq7*x/r.json",
+            "https://[zq7]/r.json",
+            "https://h:zq7/r.json",
+            "https://h/zq7 x",
+            "https://zq7:pw@h/r.json",
+            "https://h/r.json?zq7",
+            "http://zq7.example/r.json",
+        ] {
+            let e = check_channel(s).unwrap_err();
+            kinds.insert(std::mem::discriminant(&e));
+            let mut texts = vec![e.to_string(), printed(e.clone())];
+            let mut at = std::error::Error::source(&e);
+            while let Some(c) = at {
+                texts.push(c.to_string());
+                texts.push(format!("{c:?}"));
+                at = c.source();
+            }
+            for t in texts {
+                assert!(!t.contains("zq7"), "{s:?}: {t}");
+            }
+        }
+        assert_eq!(kinds.len(), 4, "Url, Form, Credentials and Query");
     }
 
     /// The text `main` prints for an error it returns (`Error: …`).

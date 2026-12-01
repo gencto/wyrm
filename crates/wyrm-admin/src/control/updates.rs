@@ -466,8 +466,8 @@ fn rights_asked(
 /// already, as the kept version of `old` (the same bytes: reused). One that
 /// is the kept version with other bytes refuses the update; one that is
 /// neither is what an install that ended before its registry record left
-/// behind, and goes.
-fn version_dir(
+/// behind, and is removed here.
+fn clear_or_reuse_version_dir(
     old: &PackageDef,
     def: &PackageDef,
     root: &std::path::Path,
@@ -1812,7 +1812,7 @@ impl Admin {
                 asks: asks.into_iter().collect(),
             });
         }
-        let reuse = version_dir(old, &def, &root)?;
+        let reuse = clear_or_reuse_version_dir(old, &def, &root)?;
 
         // Before anything stops: each link's keys.
         let before = self.links_before(&links).await;

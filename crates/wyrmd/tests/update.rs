@@ -1711,3 +1711,57 @@ fn the_updates_section_is_validated() {
     assert!(started.is_some_and(|t| t + 5 >= release::now_s()));
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// Issue #180: the guard as the supervisor runs it (`ExecStartPre`), on a
+/// layout whose current binary is not the one `install-layout` put there
+/// and no update to fall back to: it refuses, says why on one line and
+/// ends with 1, so the broker is not started.
+#[test]
+fn the_guard_starts_nothing_unverified() {
+    let root = temp_dir("guard-refuses");
+    let (prefix, data) = (root.join("opt"), root.join("data"));
+    let made = Command::new(this_bin())
+        .arg("install-layout")
+        .arg(&prefix)
+        .env_clear()
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "install-layout: {made:?}");
+    // another binary in the current version's place (a new file: the one
+    // there may share its bytes with the guard)
+    let current = prefix.join("versions").join(cur());
+    let bin = current.join(release::BIN);
+    std::fs::remove_file(&bin).unwrap();
+    std::fs::write(&bin, b"not the binary").unwrap();
+    let cfg = root.join("wyrmd.json5");
+    let pinned = hex::encode(release_key().verifying_key().to_bytes());
+    std::fs::write(
+        &cfg,
+        format!(
+            r#"{{ site: "{SITE}", data_dir: "{}", updates: {{ mode: "self", keys: ["{pinned}"] }} }}"#,
+            data.display()
+        ),
+    )
+    .unwrap();
+    let out = Command::new(prefix.join("bin").join(release::GUARD))
+        .arg("-c")
+        .arg(&cfg)
+        .arg("update-guard")
+        .env_clear()
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    // a version put there by hand is verified by `bin/trusted.json` only
+    // while its binary is the one named there; then a signed release is
+    // looked for, and there is none
+    let said = format!(
+        "wyrmd {v} in {dir} is not verified: {dir}/release.json: No such file or directory \
+         (os error 2). Nothing is started: a broker in updates.mode \"self\" runs only a \
+         binary that a pinned release key signed or that `wyrmd install-layout` put there",
+        v = cur(),
+        dir = current.display()
+    );
+    assert_eq!(err, format!("Error: {said:?}\n"));
+    let _ = std::fs::remove_dir_all(&root);
+}

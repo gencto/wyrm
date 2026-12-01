@@ -9,6 +9,14 @@ use super::*;
 #[error("{0}")]
 pub struct RoleGrantsError(#[source] pub Box<dyn std::error::Error + Send + Sync>);
 
+/// `update_permissions` refused by the gateway: the role or grant asked for
+/// is not one it takes.
+impl From<RoleGrantsError> for LinkError {
+    fn from(e: RoleGrantsError) -> Self {
+        LinkError::invalid_parameter(e.to_string())
+    }
+}
+
 /// Why a `wasm` package's entry was not put into the component store.
 #[derive(Debug, thiserror::Error)]
 pub enum ComponentError {
@@ -34,6 +42,13 @@ pub enum CaPemError {
     Parse(#[source] x509_parser::nom::Err<x509_parser::error::X509Error>),
     #[error("not a CA certificate (no CA basic constraint)")]
     NotCa,
+}
+
+/// `sys/upstream ▸ add` with a CA that is not one.
+impl From<CaPemError> for LinkError {
+    fn from(e: CaPemError) -> Self {
+        LinkError::invalid_parameter(e.to_string())
+    }
 }
 
 /// Why an upstream site gave no answer to an enrollment request, or one
@@ -89,6 +104,13 @@ pub enum ViaError {
     /// twice; holds the site.
     #[error("via {0}: this broker, a peer or already relayed")]
     Taken(String),
+}
+
+/// Authorize or admit a broker that relays sites that are not free.
+impl From<ViaError> for LinkError {
+    fn from(e: ViaError) -> Self {
+        LinkError::invalid_parameter(e.to_string())
+    }
 }
 
 /// Why a package or its link was not installed. The text is the `message`

@@ -272,7 +272,7 @@ impl Admin {
                 )));
             }
         }
-        crate::registry::validate_new_link_id(&id).map_err(LinkError::invalid_parameter)?;
+        crate::registry::validate_new_link_id(&id).map_err(LinkError::from)?;
         if ctl.peers().downstream.contains(&id) {
             return Err(LinkError::invalid_parameter(format!(
                 "link id {id:?} is a downstream site (downstream/{id} is its broker node)"

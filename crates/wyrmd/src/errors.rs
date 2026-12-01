@@ -45,16 +45,14 @@ impl std::fmt::Display for OpenError {
     }
 }
 
-impl std::fmt::Debug for OpenError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        // as the `String` error it replaces prints
-        std::fmt::Debug::fmt(&self.to_string(), f)
-    }
-}
+crate::debug_as_text!(OpenError);
 
 /// The error of [`Control::open`] for the start line: a history store that
 /// did not open prints its text (`history store: …`), as it did when
 /// `Control::open` made a string of it. Every other error is as it was.
+/// The downcast finds the store's error only while `Control::open` returns
+/// it through one `?` and nothing else (the comment at its
+/// `Historian::open`).
 pub(super) fn control_open_error(e: Error) -> Error {
     match e.downcast::<wyrm_history::store::Error>() {
         Ok(history) => OpenError::named(*history).into(),
@@ -63,14 +61,14 @@ pub(super) fn control_open_error(e: Error) -> Error {
 }
 
 /// `e`, or one of its causes, says that a store is held: a `wyrm-state` WAL
-/// (its `LOCK`), the flows store, the broker storage or the history index is open in another
-/// process, or in a daemon of this one that is still closing. Opening it
-/// again a moment later may succeed.
+/// (its `LOCK`; the flows store's `HostError::InUse` has it as its source),
+/// the broker storage or the history index is open in another process, or
+/// in a daemon of this one that is still closing. Opening it again a moment
+/// later may succeed.
 pub fn store_held(e: &(dyn std::error::Error + 'static)) -> bool {
     let mut at = Some(e);
     while let Some(e) = at {
         if matches!(e.downcast_ref(), Some(wyrm_state::StateError::InUse(_)))
-            || matches!(e.downcast_ref(), Some(wyrm_flow::HostError::InUse(_)))
             || matches!(e.downcast_ref(), Some(wyrm_storage::Error::InUse(_)))
             || matches!(e.downcast_ref(), Some(wyrm_history::store::Error::InUse(_)))
         {

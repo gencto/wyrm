@@ -204,7 +204,8 @@ impl Daemon {
     /// process links (`<link_exe> link <driver>`), normally this binary.
     pub fn open(cfg: Config, link_exe: PathBuf) -> Result<Self, Error> {
         use wyrm_admin::control::restore_broker as restore;
-        std::fs::create_dir_all(&cfg.data_dir)?;
+        // named: the bare `io::Error` printed as `Error: Os { code: 13, … }`
+        std::fs::create_dir_all(&cfg.data_dir).map_err(|e| OpenError::new("data_dir", e))?;
         // A restore staged by `sys/backups/~act/restore_apply {mode: replace}`
         // (ADR 0048 §3.6): put in place before any store opens, all of it or
         // nothing. A plan that cannot be applied leaves the state as it was
@@ -272,7 +273,9 @@ impl Daemon {
             &cfg.site,
             flows_anchor.as_deref().map(|a| (a, cfg.init_anchors)),
         )
-        .map_err(OpenError::named)?;
+        // named: the texts of `HostError::Io` and of the store's own I/O
+        // say no store (`File exists (os error 17)`)
+        .map_err(|e| OpenError::new("flows", e))?;
         // flow counters in `~val.stats` at the pace of `sys` metrics, never faster than
         // every 5 s: gateway and historian watchers of `dataflows/**` see each one (ADR 0045)
         flows.set_stats_every(Duration::from_millis(cfg.metrics_interval_ms.max(5_000)));

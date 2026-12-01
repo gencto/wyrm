@@ -463,7 +463,7 @@ impl Admin {
                 "site {site} was a downstream broker of ours: its certificate stays valid"
             )));
         }
-        check_ca_pem(ca_pem).map_err(|e| LinkError::invalid_parameter(e.to_string()))?;
+        check_ca_pem(ca_pem).map_err(LinkError::from)?;
         let url = a.url.as_str();
         if !url.starts_with("quic/") || url.contains(['#', '?', ';']) || url.len() > 256 {
             return Err(LinkError::invalid_parameter(format!(

@@ -1294,17 +1294,17 @@ impl Admin {
     fn check_restored(
         &self,
         r: &LinkRestore,
-        id: &String,
+        id: &str,
         existing: Option<&LinkDef>,
     ) -> Result<Value, RestoreError> {
         let ctl = &self.ctl;
         if let Some(old) = existing {
             if old.origin == Origin::Config {
-                return Err(RestoreError::ConfigLink(id.clone()));
+                return Err(RestoreError::ConfigLink(id.to_owned()));
             }
             if old.driver != r.def.driver || old.mode != r.def.mode {
                 return Err(RestoreError::OtherLink {
-                    id: id.clone(),
+                    id: id.to_owned(),
                     here: old.driver.clone(),
                     here_mode: old.mode,
                     backup: r.def.driver.clone(),
@@ -1332,8 +1332,10 @@ impl Admin {
         for g in &r.def.grants {
             crate::registry::check_grant(&g.path, g.perm).map_err(RestoreError::Grant)?;
         }
-        if ctl.peers().downstream.contains(id) || ctl.cfg.operators.contains(id) {
-            return Err(RestoreError::IdTaken(id.clone()));
+        if ctl.peers().downstream.iter().any(|d| d == id)
+            || ctl.cfg.operators.iter().any(|o| o == id)
+        {
+            return Err(RestoreError::IdTaken(id.to_owned()));
         }
         Ok(params)
     }

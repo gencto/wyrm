@@ -168,8 +168,7 @@ impl Link for Admin {
                     .ok_or_else(|| LinkError::invalid_parameter(format!("level {l:?}")))?,
                 None => LogLevel::Info,
             };
-            lc.set_level(level)
-                .map_err(|e| LinkError::invalid_parameter(e.to_string()))?;
+            lc.set_level(level).map_err(LinkError::from)?;
             self.ctl
                 .apply(Op::SetLogLevel {
                     link: None,

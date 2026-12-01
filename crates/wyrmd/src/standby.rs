@@ -544,6 +544,15 @@ struct Fork {
     n: u32,
 }
 
+/// Why `standby/forks` was not written.
+#[derive(Debug, thiserror::Error)]
+enum ForksError {
+    #[error("{0}")]
+    Encode(#[from] wyrm_core::codec::CodecError),
+    #[error("{0}")]
+    Io(#[from] std::io::Error),
+}
+
 /// The reports not yet answered, kept in `standby/forks` (CBOR) so that a
 /// restart sends them still.
 struct Forks {
@@ -595,26 +604,23 @@ impl Forks {
                 })
                 .collect(),
         );
-        let r = if self.list.is_empty() {
-            match std::fs::remove_file(&self.path) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
-                _ => Ok(()),
-            }
-        } else {
-            wyrm_core::codec::to_vec(&v)
-                .map_err(|e| e.to_string())
-                .and_then(|b| {
-                    if let Some(d) = self.path.parent() {
-                        std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
-                    }
-                    let tmp = self.path.with_extension("tmp");
-                    secret::write_private(&tmp, &b).map_err(|e| e.to_string())?;
-                    std::fs::rename(&tmp, &self.path).map_err(|e| e.to_string())
-                })
-        };
-        if let Err(e) = r {
+        if let Err(e) = self.write(&v) {
             tracing::warn!("standby: {}: {e}", self.path.display());
         }
+    }
+
+    /// `v` in the file, or no file for an empty list.
+    fn write(&self, v: &Value) -> Result<(), ForksError> {
+        if self.list.is_empty() {
+            return Ok(std::fs::remove_file(&self.path).or_else(wyrm_core::files::gone_ok)?);
+        }
+        let b = wyrm_core::codec::to_vec(v)?;
+        if let Some(d) = self.path.parent() {
+            std::fs::create_dir_all(d)?;
+        }
+        let tmp = self.path.with_extension("tmp");
+        secret::write_private(&tmp, &b)?;
+        Ok(std::fs::rename(&tmp, &self.path)?)
     }
 
     fn push(&mut self, f: Fork) {
@@ -745,7 +751,8 @@ fn own_sinks(
                 .map(|(k, s)| (k.clone(), Value::UInt(*s)))
                 .collect(),
         );
-        let bytes = wyrm_core::codec::to_vec(&v).map_err(|e| Error::from(e.to_string()))?;
+        // as text in quotes, should `main` print it
+        let bytes = wyrm_core::codec::to_vec(&v).map_err(crate::OpenError::named)?;
         std::fs::create_dir_all(standby_dir(data_dir))?;
         secret::write_private(&path, &bytes)?;
     }
@@ -1259,6 +1266,62 @@ impl Replicas {
         }
     }
 
+    /// One poll of the active, and what it tells of the active: it answers, it is busy
+    /// (it answered: no sign that it is away), or it does not answer (three times in a
+    /// row and without its broker token: the session is opened again). A `complete`
+    /// poll that synced also ends what a former active kept aside and asks the active
+    /// whether this standby updates first (ADR 0048 §2.8).
+    async fn poll(
+        &mut self,
+        session: &Session,
+        prefix: &str,
+        broker: &str,
+        cfg: &Config,
+        away: &mut Away,
+        complete: bool,
+    ) -> Polled {
+        match self
+            .sync(session, prefix, cfg, &mut away.hold, complete)
+            .await
+        {
+            Ok(()) => {
+                if complete {
+                    self.no_longer_aside(&cfg.data_dir);
+                    // the broker's own update: a standby goes first, on the
+                    // active's order
+                    crate::update::standby_synced();
+                    match crate::update::standby_poll(session, prefix, cfg).await {
+                        Ok(true) => return Polled::Update,
+                        Ok(false) => {}
+                        Err(e) => tracing::debug!("standby: update: {e}"),
+                    }
+                }
+                report_forks(session, prefix, &mut self.forks).await;
+                away.no_witness_said = false;
+                away.answers();
+            }
+            // the active answered, at a busy moment: the next poll goes on
+            // from here
+            Err(e) if e.busy() => {
+                tracing::debug!("standby: the active is busy: {e}");
+                away.answers();
+            }
+            Err(e) => {
+                away.failures += 1;
+                if away.since.is_none() {
+                    tracing::warn!("standby: the active does not answer: {e}");
+                    away.since = Some(Instant::now());
+                }
+                // a dead session is opened again; Zenoh's own reconnect
+                // keeps a live one
+                if away.failures >= 3 && !token_present(session, broker).await {
+                    return Polled::Reopen;
+                }
+            }
+        }
+        Polled::Go
+    }
+
     /// After a complete sync, files included: the former active's own sets are reported,
     /// and it is a standby like any other.
     fn no_longer_aside(&mut self, data_dir: &Path) {
@@ -1273,6 +1336,55 @@ impl Replicas {
             }
         }
     }
+}
+
+/// What the follow loop knows of the active between two polls.
+struct Away {
+    /// Since when the active counts as away; `None` while it answers.
+    since: Option<Instant>,
+    /// The active's hold (it is rebuilding its router).
+    hold: Option<Instant>,
+    /// The next witness check after one found none.
+    retry_at: Option<Instant>,
+    no_witness_said: bool,
+    /// Polls of this session in a row that got no answer.
+    failures: u32,
+}
+
+impl Away {
+    /// When a takeover is looked at: `takeover` after the active went away,
+    /// not before its hold or the next witness check.
+    fn due(&self, takeover: Duration) -> Option<Instant> {
+        self.since.map(|t| {
+            let mut d = t + takeover;
+            if let Some(h) = self.hold {
+                d = d.max(h);
+            }
+            if let Some(r) = self.retry_at {
+                d = d.max(r);
+            }
+            d
+        })
+    }
+
+    /// The active answered a poll.
+    fn answers(&mut self) {
+        self.failures = 0;
+        self.retry_at = None;
+        if self.since.take().is_some() {
+            tracing::info!("standby: the active answers again");
+        }
+    }
+}
+
+/// What the follow loop does after a poll ([`Replicas::poll`]).
+enum Polled {
+    /// Poll again at the next tick.
+    Go,
+    /// The active ordered this standby's update: the new version is current.
+    Update,
+    /// The session is dead: open it again.
+    Reopen,
 }
 
 /// Follow the active broker until it has been away for this host's
@@ -1304,23 +1416,12 @@ pub async fn follow_with(
     tokio::pin!(shutdown);
     // Until the active answers it counts as away: a lone start takes over
     // after the takeover time (with a witness).
-    let mut gone_since: Option<Instant> = Some(Instant::now());
-    // The active's hold (it is rebuilding its router), and the next witness
-    // check after one found none.
-    let mut hold: Option<Instant> = None;
-    let mut retry_at: Option<Instant> = None;
-    let mut no_witness_said = false;
-    let due = |gone: Option<Instant>, hold: Option<Instant>, retry: Option<Instant>| {
-        gone.map(|t| {
-            let mut d = t + takeover;
-            if let Some(h) = hold {
-                d = d.max(h);
-            }
-            if let Some(r) = retry {
-                d = d.max(r);
-            }
-            d
-        })
+    let mut away = Away {
+        since: Some(Instant::now()),
+        hold: None,
+        retry_at: None,
+        no_witness_said: false,
+        failures: 0,
     };
     tracing::info!(peer = %sb.peer, primary = sb.primary, takeover_s = takeover.as_secs(), "standby: following");
     // The session to the active is opened by a task of its own. `zenoh::open`
@@ -1332,16 +1433,16 @@ pub async fn follow_with(
     let mut opening: Option<Opening> = None;
     let mut wait = Duration::ZERO;
     loop {
-        let deadline = due(gone_since, hold, retry_at);
+        let deadline = away.due(takeover);
         let task = opening.get_or_insert_with(|| open_later(cfg, &sb.peer, wait));
         let session = tokio::select! {
             _ = &mut shutdown => return Ok(Outcome::Stopped),
             _ = async { match deadline { Some(d) => tokio::time::sleep_until(d).await, None => std::future::pending().await } } => {
-                if may_take_over(sb, arbiters.as_ref(), &mut no_witness_said).await {
+                if may_take_over(sb, arbiters.as_ref(), &mut away.no_witness_said).await {
                     tracing::warn!("standby: the active has been away for {takeover:?}: taking over");
                     return Ok(Outcome::Takeover);
                 }
-                retry_at = Some(Instant::now() + POLL);
+                away.retry_at = Some(Instant::now() + POLL);
                 continue;
             }
             r = &mut task.0 => {
@@ -1371,27 +1472,27 @@ pub async fn follow_with(
         let mut tick = tokio::time::interval(POLL);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut polls = 0u32;
-        let mut failures = 0u32;
+        away.failures = 0;
         loop {
-            let deadline = due(gone_since, hold, retry_at);
+            let deadline = away.due(takeover);
             tokio::select! {
                 _ = &mut shutdown => {
                     let _ = session.close().await;
                     return Ok(Outcome::Stopped);
                 }
                 _ = async { match deadline { Some(d) => tokio::time::sleep_until(d).await, None => std::future::pending().await } } => {
-                    if may_take_over(sb, arbiters.as_ref(), &mut no_witness_said).await {
+                    if may_take_over(sb, arbiters.as_ref(), &mut away.no_witness_said).await {
                         let _ = session.close().await;
                         tracing::warn!("standby: the active has been away for {takeover:?}: taking over");
                         return Ok(Outcome::Takeover);
                     }
-                    retry_at = Some(Instant::now() + POLL);
+                    away.retry_at = Some(Instant::now() + POLL);
                 }
                 s = watch.recv_async() => match s {
                     Ok(sample) if sample.kind() == zenoh::sample::SampleKind::Delete => {
-                        if gone_since.is_none() {
+                        if away.since.is_none() {
                             tracing::warn!("standby: the active's broker token is gone");
-                            gone_since = Some(Instant::now());
+                            away.since = Some(Instant::now());
                         }
                     }
                     Ok(_) => {}
@@ -1401,54 +1502,13 @@ pub async fn follow_with(
                     polls += 1;
                     // every FILES_EVERY-th poll is a complete sync, files included
                     let complete = polls % FILES_EVERY == 1;
-                    match rep.sync(&session, &prefix, cfg, &mut hold, complete).await {
-                        Ok(()) => {
-                            if complete {
-                                rep.no_longer_aside(&cfg.data_dir);
-                            }
-                            if complete {
-                                // the broker's own update (ADR 0048 §2.8):
-                                // a standby goes first, on the active's order
-                                crate::update::standby_synced();
-                                match crate::update::standby_poll(&session, &prefix, cfg).await {
-                                    Ok(true) => {
-                                        let _ = session.close().await;
-                                        return Ok(Outcome::Update);
-                                    }
-                                    Ok(false) => {}
-                                    Err(e) => tracing::debug!("standby: update: {e}"),
-                                }
-                            }
-                            report_forks(&session, &prefix, &mut rep.forks).await;
-                            failures = 0;
-                            retry_at = None;
-                            no_witness_said = false;
-                            if gone_since.take().is_some() {
-                                tracing::info!("standby: the active answers again");
-                            }
+                    match rep.poll(&session, &prefix, &broker, cfg, &mut away, complete).await {
+                        Polled::Go => {}
+                        Polled::Update => {
+                            let _ = session.close().await;
+                            return Ok(Outcome::Update);
                         }
-                        // the active answered, at a busy moment: no sign
-                        // that it is away; the next poll goes on from here
-                        Err(e) if e.busy() => {
-                            tracing::debug!("standby: the active is busy: {e}");
-                            failures = 0;
-                            retry_at = None;
-                            if gone_since.take().is_some() {
-                                tracing::info!("standby: the active answers again");
-                            }
-                        }
-                        Err(e) => {
-                            failures += 1;
-                            if gone_since.is_none() {
-                                tracing::warn!("standby: the active does not answer: {e}");
-                                gone_since = Some(Instant::now());
-                            }
-                            // a dead session is opened again; Zenoh's own
-                            // reconnect keeps a live one
-                            if failures >= 3 && !token_present(&session, &broker).await {
-                                break;
-                            }
-                        }
+                        Polled::Reopen => break,
                     }
                 }
             }

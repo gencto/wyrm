@@ -486,8 +486,7 @@ impl Admin {
                 "via: at most {MAX_VIA} sites"
             )));
         }
-        self.via_free(site, &via)
-            .map_err(|e| LinkError::invalid_parameter(e.to_string()))?;
+        self.via_free(site, &via).map_err(LinkError::from)?;
         self.ctl
             .apply(Op::AdmitBroker {
                 site: site.to_owned(),

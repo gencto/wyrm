@@ -285,6 +285,14 @@ pub enum ChannelUrlError {
     NoFile,
 }
 
+/// `sys ▸ update` whose asset has no URL beside the channel's:
+/// `InvalidParameter`.
+impl From<ChannelUrlError> for LinkError {
+    fn from(e: ChannelUrlError) -> Self {
+        LinkError::invalid_parameter(e.to_string())
+    }
+}
+
 /// Why there is no copy of the control plane ([`state_copy`]). No variant
 /// holds a key: a key file is named by its path only.
 #[derive(Debug, thiserror::Error)]
@@ -359,6 +367,20 @@ pub enum IndexError {
     /// The file is not a signed index, or an older one than was read before.
     #[error(transparent)]
     Release(#[from] release::ReleaseError),
+}
+
+/// `update` and `check_updates` that read no index: `InternalError`, the
+/// text after `releases index: `.
+impl From<IndexError> for LinkError {
+    fn from(e: IndexError) -> Self {
+        LinkError::internal(format!("releases index: {e}"))
+    }
+}
+
+/// `update` and `rollback_update` on a broker that is not in the install
+/// layout of a self-update: `NotSupported`.
+pub(super) fn layout_refusal(e: &release::LayoutError) -> LinkError {
+    LinkError::not_supported(e.to_string())
 }
 
 /// Why the standby gets no part of the archive staged for it.
@@ -476,7 +498,7 @@ fn gates(g: &Gate) -> Result<(), LinkError> {
         )));
     }
     if let Err(e) = &g.layout {
-        return Err(LinkError::not_supported(e.to_string()));
+        return Err(layout_refusal(e));
     }
     if !g.guard_ran {
         return Err(LinkError::not_supported(
@@ -1168,13 +1190,9 @@ async fn plan_of(
             )
         })?;
         let cached = lock(&ctl.update.index).is_some();
-        if !fresh && cached {
-            // nothing to read
-        } else if let Err(e) = ctl.poll_index().await {
-            return Err(LinkError::new(
-                Status::InternalError,
-                format!("releases index: {e}"),
-            ));
+        // a cached index is read again only when asked to
+        if fresh || !cached {
+            ctl.poll_index().await.map_err(LinkError::from)?;
         }
         let Some(index) = lock(&ctl.update.index).clone() else {
             return Err(LinkError::internal("releases index: not read"));
@@ -1202,8 +1220,7 @@ async fn plan_of(
             .targets
             .get(&release::identity().target)
             .ok_or_else(|| LinkError::not_found("no build for this host"))?;
-        let url =
-            asset_url(&channel, asset).map_err(|e| LinkError::invalid_parameter(e.to_string()))?;
+        let url = asset_url(&channel, asset).map_err(LinkError::from)?;
         (
             signed.release,
             signed.document,
@@ -1731,9 +1748,7 @@ pub(super) async fn rollback(
     })?;
     // while the old version and the backup are kept: the clock alone does
     // not end it (see `UpdateFile::expire`)
-    let layout = ctl
-        .layout()
-        .map_err(|e| LinkError::not_supported(e.to_string()))?;
+    let layout = ctl.layout().map_err(|e| layout_refusal(&e))?;
     if !layout.bin_of(&u.from).is_file() {
         return Err(LinkError::not_found(format!(
             "wyrmd {} is no longer kept (updates.keep_days are over)",
@@ -1815,9 +1830,7 @@ pub(super) async fn check_updates(ctl: &Arc<Control>) -> wyrm_link_sdk::Result<O
     if ctl.cfg.updates.mode == UpdateMode::Off {
         return Err(LinkError::not_supported("updates.mode is \"off\""));
     }
-    ctl.poll_index()
-        .await
-        .map_err(|e| LinkError::new(Status::InternalError, format!("releases index: {e}")))?;
+    ctl.poll_index().await.map_err(LinkError::from)?;
     let (latest, available, ..) = ctl.update_view();
     Ok(Some(Value::Map(BTreeMap::from([
         ("latest".to_owned(), Value::from(latest)),

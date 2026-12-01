@@ -1172,14 +1172,12 @@ impl Control {
         make_private_dir(&backups)?;
         let stage = StageDir::new(&backups)?;
         let secrets_key;
-        // without a passphrase, what holds secrets is sealed for this site
-        let secret_parts = chosen
-            .iter()
-            .any(|c| matches!(c, SectionName::Links | SectionName::Data));
-        let sealing = match &req.seal {
-            SealWith::None if !secret_parts => format::Sealing::None,
-            SealWith::Passphrase(p) => format::Sealing::Passphrase(p),
-            SealWith::None | SealWith::Broker => {
+        // `how_for` decides, as for the job and the audit: without a
+        // passphrase, what holds secrets is sealed for this site
+        let sealing = match (&req.seal, req.seal.how_for(&chosen)) {
+            (SealWith::Passphrase(p), _) => format::Sealing::Passphrase(p),
+            (_, How::None) => format::Sealing::None,
+            (SealWith::None | SealWith::Broker, _) => {
                 secrets_key = secret::load_or_create_key(&self.cfg.data_dir.join("secrets.key"))
                     .map_err(|source| BackupError::KeyFile {
                         file: "secrets.key",

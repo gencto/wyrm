@@ -199,12 +199,9 @@ impl Embed<'_> {
     /// `downstream` (made by the admin at attach; without it the broker
     /// runs without the scheduler, R22).
     pub(super) async fn scheduler(&self) -> Result<LinkHandle<Portable<Scheduler>>, LinkError> {
-        let cfg = self.cfg;
+        let (cfg, ctl) = (self.cfg, self.ctl);
         let site_down = format!("wy/{}/downstream", cfg.site);
-        match self
-            .ctl
-            .embedded_link_config(SCHEDULER_LINK, vec![(site_down, wyrm_core::Perm::Write)])
-        {
+        match ctl.embedded_link_config(SCHEDULER_LINK, vec![(site_down, wyrm_core::Perm::Write)]) {
             Ok(lcfg) => {
                 let mut params = BTreeMap::new();
                 params.insert("default_tz".to_owned(), Value::Str(system_zone()));
@@ -239,11 +236,8 @@ impl Embed<'_> {
     /// The alarm link (ADR 0034): as the scheduler; it only reads, so its key is trusted
     /// by nobody.
     pub(super) async fn alarm(&self) -> Result<LinkHandle<Portable<Alarm>>, LinkError> {
-        let cfg = self.cfg;
-        match self
-            .ctl
-            .embedded_link_config(ALARM_LINK, alarm_grants(&cfg.site))
-        {
+        let (cfg, ctl) = (self.cfg, self.ctl);
+        match ctl.embedded_link_config(ALARM_LINK, alarm_grants(&cfg.site)) {
             Ok(lcfg) => {
                 let mut params = BTreeMap::new();
                 params.insert(
