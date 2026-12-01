@@ -1499,6 +1499,148 @@ async fn enroll_listener_reaches_one_key() {
     c_task.await.unwrap().unwrap();
 }
 
+/// Issue #162: an ACL rebuild that meets enrollments in flight. A broker admitted by a
+/// token rebuilds central's router (ADR 0006) while other brokers keep asking on
+/// `peers.enroll`; those may fail during the rebuild. The rebuild waits for the
+/// enrollment port as for the peers' (#145), so the listener is back after it, and a
+/// second broker admitted by a token is issued its certificate.
+#[tokio::test(flavor = "multi_thread")]
+async fn enroll_listener_is_back_after_a_rebuild_during_enrollments() {
+    let key = ed25519_dalek::SigningKey::from_bytes(&SEED);
+    let admin = hex::encode(key.verifying_key().to_bytes());
+    let (c_dir, c_tcp, c_quic, c_enroll) = (
+        temp_dir("enroll-rebuild"),
+        free_port(),
+        free_port(),
+        free_port(),
+    );
+    let central = Config::from_json5(&format!(
+        r#"{{ site: "central", data_dir: "{}", listen: ["tcp/127.0.0.1:{c_tcp}"],
+              admin_keys: ["{admin}"],
+              peers: {{ listen: "quic/127.0.0.1:{c_quic}", enroll: "quic/127.0.0.1:{c_enroll}" }} }}"#,
+        c_dir.display()
+    ))
+    .unwrap();
+    let (c_stop, c_task) = spawn_daemon(central);
+    up_on(c_tcp, "central").await;
+    let client = || {
+        let key = key.clone();
+        async move {
+            WyrmClient::new(loopback_session(c_tcp).await)
+                .with_tokens(Arc::new(SigningTokens::new(key, "central")))
+                .with_timeout(Duration::from_secs(3))
+        }
+    };
+    let new_token = || async {
+        eventually("a token", 30, || async {
+            let args = Value::Map(BTreeMap::from([("count".to_owned(), Value::UInt(1))]));
+            match client()
+                .await
+                .invoke_one("wy/central/sys/tokens", "add", args)
+                .await
+            {
+                Ok(Some(Value::Map(m))) => match m.get("token") {
+                    Some(Value::Str(t)) => Some(t.clone()),
+                    _ => None,
+                },
+                _ => None,
+            }
+        })
+        .await
+    };
+    let ca_file = c_dir.join("pki/ca.pem");
+    // a downstream broker: its site and a request for its own new key
+    let broker = |site: &str| {
+        let key = wyrm_admin::secret::new_broker_key().unwrap().0.to_string();
+        (
+            site.to_owned(),
+            wyrm_admin::secret::broker_csr(site, &key).unwrap(),
+        )
+    };
+    // one request on the enrollment endpoint, as a downstream broker sends it
+    let ask = move |(site, csr): (String, String), token: Option<String>| {
+        let ca_file = ca_file.clone();
+        async move {
+            let mut zc = zenoh::Config::default();
+            zc.insert_json5("mode", r#""client""#).unwrap();
+            zc.insert_json5(
+                "connect/endpoints",
+                &format!(r#"["quic/127.0.0.1:{c_enroll}"]"#),
+            )
+            .unwrap();
+            zc.insert_json5("scouting/multicast/enabled", "false")
+                .unwrap();
+            zc.insert_json5(
+                "transport/link/tls",
+                &serde_json::json!({ "root_ca_certificate": ca_file, "enable_mtls": false })
+                    .to_string(),
+            )
+            .unwrap();
+            let s = zenoh::open(zc).await.ok()?;
+            let mut a = BTreeMap::from([
+                ("site".to_owned(), Value::from(site.as_str())),
+                ("csr".to_owned(), Value::from(csr.as_str())),
+                ("via".to_owned(), Value::Array(Vec::new())),
+            ]);
+            if let Some(t) = token {
+                a.insert("token".to_owned(), Value::from(t.as_str()));
+            }
+            let r = WyrmClient::new(s.clone())
+                .with_timeout(Duration::from_secs(3))
+                .invoke_one("wy/central/sys", "enroll", Value::Map(a))
+                .await;
+            let _ = s.close().await;
+            match r {
+                Ok(Some(Value::Map(m))) => match m.get("status") {
+                    Some(Value::Str(s)) => Some(s.clone()),
+                    _ => None,
+                },
+                _ => None,
+            }
+        }
+    };
+
+    let token = new_token().await;
+    let watch = BrokerWatch::at(loopback_session(c_tcp).await, "central").await;
+    // enrollments in flight across the rebuild: four brokers, each with its own key, ask
+    // in turn until it is over. A repeat with the same key is a poll, never a new row, so
+    // the waiting brokers stay four (the registry holds at most `MAX_ENROLLMENTS`).
+    let waiting: Vec<(String, String)> = (0..4).map(|i| broker(&format!("wait{i}"))).collect();
+    let stop_asking = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let asking = {
+        let (stop, ask, waiting) = (stop_asking.clone(), ask.clone(), waiting.clone());
+        tokio::spawn(async move {
+            let mut n = 0usize;
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                let _ = ask(waiting[n % waiting.len()].clone(), None).await;
+                n += 1;
+            }
+            n
+        })
+    };
+    assert_eq!(
+        ask(broker("plant"), Some(token)).await.as_deref(),
+        Some("issued")
+    );
+    watch.rebuilt("the rebuild after plant was admitted").await;
+    stop_asking.store(true, std::sync::atomic::Ordering::Relaxed);
+    let tries = asking.await.unwrap();
+    assert!(tries > 0, "enrollments ran during the rebuild");
+
+    // the listener is back: a waiting broker's poll answers, a second token admits
+    eventually("enroll listener back", 30, || async {
+        (ask(waiting[0].clone(), None).await.as_deref() == Some("pending")).then_some(())
+    })
+    .await;
+    let token = new_token().await;
+    assert_eq!(
+        ask(broker("cell"), Some(token)).await.as_deref(),
+        Some("issued")
+    );
+    let _ = c_stop.send(());
+    c_task.await.unwrap().unwrap();
+}
+
 /// Runs one daemon until the returned sender fires.
 fn spawn_daemon(
     cfg: Config,

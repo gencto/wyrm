@@ -1071,7 +1071,12 @@ impl Gateway {
                 }
                 None
             }
-            Err(_) => None,
+            // the file was read: a damaged one is `settle_setup`'s to report, and the next
+            // read error is told again
+            Err(_) => {
+                self.setup_unreadable.store(false, Ordering::Relaxed);
+                None
+            }
         }
     }
 

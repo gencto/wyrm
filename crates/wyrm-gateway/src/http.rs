@@ -55,14 +55,25 @@ pub(crate) async fn serve(
     shutdown: impl Future + Send,
 ) -> crate::Result<()> {
     // the files again (a router rebuild serves again): a renewed pair is served from now
-    // on; one that cannot be read or is torn leaves the certificate in force
-    if let Some((cert, key)) = &gw.cfg.tls {
-        let read = |p: &std::path::Path| {
-            std::fs::read(p).map_err(|e| Error::Config(format!("tls {}: {e}", p.display())))
-        };
-        let pair = read(cert).and_then(|c| Ok((c, read(key)?)));
-        if let Err(e) = pair.and_then(|(c, k)| gw.reload_tls(c, k)) {
-            warn!(error = %e, "gateway: the TLS files are not served; the certificate in force stays");
+    // on; one that cannot be read or is torn leaves the certificate in force. Read off the
+    // runtime's threads: a slow card must not hold them (issue #215)
+    if let Some((cert, key)) = gw.cfg.tls.clone() {
+        let g = gw.clone();
+        let job = tokio::task::spawn_blocking(move || {
+            let read = |p: &std::path::Path| {
+                std::fs::read(p).map_err(|e| Error::Config(format!("tls {}: {e}", p.display())))
+            };
+            let pair = read(&cert).and_then(|c| Ok((c, read(&key)?)));
+            pair.and_then(|(c, k)| g.reload_tls(c, k))
+        });
+        match job.await {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => {
+                warn!(error = %e, "gateway: the TLS files are not served; the certificate in force stays");
+            }
+            Err(e) => {
+                warn!(error = %e, "gateway: the TLS files task ended; the certificate in force stays");
+            }
         }
     }
     // the gateway's own: a reload (`Gateway::reload_tls`) reaches every serve after it
@@ -348,7 +359,8 @@ impl From<tokio::sync::AcquireError> for ApiError {
     }
 }
 
-/// A blocking task that panicked or was cancelled.
+/// A blocking task that panicked or was cancelled: `500` in every handler (issue #215),
+/// never a `400` that would blame the request.
 impl From<tokio::task::JoinError> for ApiError {
     fn from(e: tokio::task::JoinError) -> Self {
         warn!(error = %e, "gateway: request task failed");
@@ -565,8 +577,7 @@ async fn login(
             tokio::task::spawn_blocking(move || {
                 gw.login(&user, password, device.as_deref(), peer.ip())
             })
-            .await
-            .map_err(|_| Error::Rejected("login task failed".into()))?
+            .await?
         }
     };
     let (session, exp) = r?;
@@ -910,8 +921,7 @@ async fn hashing<T: Send + 'static>(
     let _permit = gw.hashing.acquire().await?;
     let gw = gw.clone();
     tokio::task::spawn_blocking(move || f(&gw))
-        .await
-        .map_err(|_| ApiError::from(Error::Rejected("task failed".into())))?
+        .await?
         .map_err(Into::into)
 }
 
@@ -1151,9 +1161,7 @@ async fn confirm_password(
     }
     let _permit = st.gw.hashing.acquire().await?;
     let gw = st.gw.clone();
-    tokio::task::spawn_blocking(move || gw.confirm_password(&p, password, peer.ip()))
-        .await
-        .map_err(|_| ApiError::from(Error::Rejected("confirm task failed".into())))??;
+    tokio::task::spawn_blocking(move || gw.confirm_password(&p, password, peer.ip())).await??;
     Ok(ok())
 }
 

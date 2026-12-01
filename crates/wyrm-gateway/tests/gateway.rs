@@ -547,6 +547,27 @@ async fn setup_is_rate_limited_like_login() {
     env.stop().await;
 }
 
+/// Issue #215.8b: wrong codes from one address over many user names spend the address's
+/// budget (4 × `LOGIN_FAILURES` = 20 per 60 s): past it, a new user name is refused too,
+/// with the right code and at `/api/login`.
+#[tokio::test(flavor = "multi_thread")]
+async fn setup_is_capped_per_address() {
+    let env = Env::start_empty("setup-addr-cap").await;
+    let code = pending_setup(&env.gw);
+    let (other, _) = wyrm_gateway::setup::new_code().unwrap();
+    for i in 0..4 * wyrm_gateway::LOGIN_FAILURES {
+        let (st, v) = env.setup(&other, &format!("user{i}"), SETUP_PW).await;
+        assert_eq!(st, 403, "attempt {i}: {v:?}");
+    }
+    let (st, v) = env.setup(&code, "fresh", SETUP_PW).await;
+    assert_eq!(st, 429, "{v:?}");
+    assert_eq!(err_status_body(&v), Some(Status::RateLimited));
+    assert_eq!(env.login("another", SETUP_PW).await.0, 429);
+    assert!(env.gw.setup_pending());
+    assert!(env.gw.list_users().is_empty());
+    env.stop().await;
+}
+
 /// A user made after the import (a restored backup, a crash between the admin and the
 /// removal of the file) voids the setup: `409 no_setup` at once (no hashing, no file
 /// touched), no second admin; the void file goes at the next start.
@@ -564,6 +585,7 @@ async fn setup_is_void_once_a_user_exists() {
     let (st, v) = env.setup(&code, "first", SETUP_PW).await;
     assert_eq!(st, 409, "{v:?}");
     assert_eq!(get(&v, "code"), &Value::from("no_setup"));
+    assert!(file.exists(), "the refused request touches no file");
     assert!(env.gw.user("first").is_none());
     // what a start does: the void file is removed
     assert!(!env.gw.settle_setup().unwrap());

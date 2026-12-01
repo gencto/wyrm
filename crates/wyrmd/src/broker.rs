@@ -371,7 +371,13 @@ impl Broker {
         if cfg.rest.is_some() {
             plugins.declare_static_plugin::<RestPlugin, &str>("rest", true);
         }
-        let mut runtime = RuntimeBuilder::new(cfg.zenoh_config(ctl)?)
+        // issues the broker's certificates when due (key generation, fsync, the
+        // process-wide issue lock): off the runtime's threads
+        let zenoh_cfg = {
+            let (cfg, ctl) = (cfg.clone(), Arc::clone(ctl));
+            tokio::task::spawn_blocking(move || cfg.zenoh_config(&ctl)).await??
+        };
+        let mut runtime = RuntimeBuilder::new(zenoh_cfg)
             .plugins_manager(plugins)
             .build()
             .await?;

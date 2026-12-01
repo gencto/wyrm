@@ -373,7 +373,8 @@ impl Admin {
             Mode::Process => {
                 let spec = self
                     .ctl
-                    .proc_spec(&def)
+                    .proc_spec_off(&def)
+                    .await
                     .ok_or_else(|| LinkError::not_supported("no tls listener"))?;
                 self.ctl.supervisor.start(spec);
             }

@@ -341,9 +341,15 @@ impl Admin {
         updates::publish_count(&self.ctx, ctl).await;
         let mut reply = BTreeMap::new();
         if mode.is_remote() {
-            let cert = ctl
-                .link_cert(&id)
-                .map_err(|e| LinkError::internal(e.to_string()))?;
+            // key generation and fsync under the process-wide issue lock: off the
+            // runtime's threads
+            let cert = {
+                let (c, id) = (Arc::clone(ctl), id.clone());
+                tokio::task::spawn_blocking(move || c.link_cert(&id))
+                    .await
+                    .map_err(|e| LinkError::internal(e.to_string()))?
+                    .map_err(|e| LinkError::internal(e.to_string()))?
+            };
             if let Some(t) = token {
                 // External links: shown once; the files stay on the broker host.
                 reply.insert("token".into(), Value::Str(t));

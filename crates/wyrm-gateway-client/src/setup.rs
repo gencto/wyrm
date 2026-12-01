@@ -50,8 +50,8 @@ pub enum SetupError {
     /// The certificate names no host to check it against.
     #[error("the gateway's certificate names no host or address this client can check it against")]
     NoName,
-    /// The pinned connection presented another CA, or no longer offers the setup.
-    #[error("the device answered differently over the pinned connection (another CA, or no setup any more). Nothing was sent. Run wyr setup again")]
+    /// The pinned connection presented another CA or another proof.
+    #[error("the device answered differently over the pinned connection (another CA or proof). Nothing was sent. Run wyr setup again")]
     Changed,
     /// `409 no_setup`: the code was used meanwhile.
     #[error("the first admin of this broker was made meanwhile: the setup code is used up. Log in with that user")]
@@ -260,11 +260,19 @@ pub async fn begin(url: &str, code: &str) -> Result<Pending, SetupError> {
     if st != 200 {
         return Err(Error::Transport(format!("/api/info: HTTP {st}")).into());
     }
-    match read_offer(&again, code) {
-        Ok(o) if o.ca_der == offer.ca_der => {}
-        _ => return Err(SetupError::Changed),
-    }
+    check_again(&again, code, &offer)?;
     Ok(Pending { ep, offer, name })
+}
+
+/// The second read of `/api/info`, over the pinned connection: the same CA, proven by the
+/// code. No setup any more is a setup made between the two reads (the connection proved the
+/// device): [`SetupError::Taken`] (issue #232).
+fn check_again(again: &Value, code: &str, offer: &Offer) -> Result<(), SetupError> {
+    match read_offer(again, code) {
+        Ok(o) if o.ca_der == offer.ca_der => Ok(()),
+        Err(SetupError::NoSetup) => Err(SetupError::Taken),
+        _ => Err(SetupError::Changed),
+    }
 }
 
 fn provider() -> Arc<rustls::crypto::CryptoProvider> {
@@ -419,6 +427,31 @@ mod tests {
         assert!(matches!(
             read_offer(&info(true, &swapped, Some(own)), &code),
             Err(SetupError::ProofMismatch)
+        ));
+    }
+
+    /// Issue #232.2: the second read over the pinned connection: the same offer passes, a
+    /// setup gone meanwhile is `Taken`, another CA is `Changed`.
+    #[test]
+    fn the_second_read_tells_a_taken_setup() {
+        let (code, hash) = code();
+        let ca = b"the CA's DER".to_vec();
+        let proof = wyrm_core::setup::setup_proof(&hash, &ca);
+        let first = read_offer(&info(true, &ca, Some(proof)), &code).unwrap();
+        assert!(check_again(&info(true, &ca, Some(proof)), &code, &first).is_ok());
+        assert!(matches!(
+            check_again(&info(false, &ca, None), &code, &first),
+            Err(SetupError::Taken)
+        ));
+        let other = b"another CA".to_vec();
+        let other_proof = wyrm_core::setup::setup_proof(&hash, &other);
+        assert!(matches!(
+            check_again(&info(true, &other, Some(other_proof)), &code, &first),
+            Err(SetupError::Changed)
+        ));
+        assert!(matches!(
+            check_again(&info(true, &ca, None), &code, &first),
+            Err(SetupError::Changed)
         ));
     }
 

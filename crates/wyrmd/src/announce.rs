@@ -131,7 +131,7 @@ impl Announcer {
                 daemon.enable_interface(IfKind::Addr(a))?;
             }
         }
-        let host = format!("wyrm-{}.local.", host_label(&plan.instance));
+        let host = format!("{}.local.", site_host(&plan.instance));
         let props: Vec<(&str, &str)> = plan
             .txt
             .iter()
@@ -159,9 +159,12 @@ impl Drop for Announcer {
     }
 }
 
-/// A DNS label from a site name (`[a-z0-9-]`).
-pub(crate) fn host_label(site: &str) -> String {
-    site.chars()
+/// A DNS label (RFC 1035) from `text`: lower case, each character other than an ASCII
+/// letter or digit a `-`, cut at 63 characters, with no `-` at either end. Empty when
+/// nothing is left.
+pub(crate) fn host_label(text: &str) -> String {
+    let mapped: String = text
+        .chars()
         .map(|c| {
             if c.is_ascii_alphanumeric() {
                 c.to_ascii_lowercase()
@@ -169,7 +172,18 @@ pub(crate) fn host_label(site: &str) -> String {
                 '-'
             }
         })
-        .collect()
+        .take(MAX_LABEL)
+        .collect();
+    mapped.trim_matches('-').to_owned()
+}
+
+/// The longest DNS label (RFC 1035 §2.3.4).
+const MAX_LABEL: usize = 63;
+
+/// `wyrm-<site>`: the host label of the site that the announce gives and the gateway's
+/// certificate names, one DNS label (`[a-z0-9-]`, ≤ 63 characters, no `-` at the end).
+pub(crate) fn site_host(site: &str) -> String {
+    host_label(&format!("wyrm-{site}"))
 }
 
 #[cfg(test)]
@@ -249,5 +263,21 @@ mod tests {
         );
         assert_eq!(pair_of(&c).as_deref(), Some("gw-b.plant.example:9443"));
         assert_eq!(host_label("Plant_1"), "plant-1");
+    }
+
+    /// Issue #215.5a: the site's host label is one DNS label: no `-` at the end, at most
+    /// 63 characters.
+    #[test]
+    fn the_site_host_is_one_dns_label() {
+        assert_eq!(site_host("Plant_1"), "wyrm-plant-1");
+        assert_eq!(site_host("plant_"), "wyrm-plant");
+        assert_eq!(site_host("plant.."), "wyrm-plant");
+        let long = "a".repeat(80);
+        assert_eq!(site_host(&long), format!("wyrm-{}", "a".repeat(58)));
+        // a cut that ends on a `-` drops it
+        let site = format!("{}_b", "a".repeat(57));
+        assert_eq!(site_host(&site), format!("wyrm-{}", "a".repeat(57)));
+        assert_eq!(host_label("-Host-"), "host");
+        assert_eq!(host_label(&"h".repeat(70)).len(), 63);
     }
 }

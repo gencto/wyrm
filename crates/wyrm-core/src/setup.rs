@@ -31,7 +31,8 @@ pub const PROOF_LABEL: &[u8] = b"wyrm-setup-proof-v1\n";
 const MAX_INPUT: usize = 128;
 
 /// The hash of `code` as a person typed it: upper or lower case, with spaces or `-`
-/// between the groups. `None` when it is not 26 base32 characters of 16 bytes.
+/// between the groups. `None` when it is not 26 base32 characters of 16 bytes, or when the
+/// 2 unused bits of its last character are not zero (not the text [`code_of`] writes).
 pub fn code_hash(code: &str) -> Option<[u8; 32]> {
     if code.len() > MAX_INPUT {
         return None;
@@ -169,6 +170,26 @@ mod tests {
             hash,
             crate::hex::sha256_parts(&[b"wyrm-setup-v1\n", &bytes])
         );
+    }
+
+    /// Issue #215.8a (decided): one code, one text. The last of the 26 characters carries
+    /// 3 bits of the 16 bytes and 2 unused bits; a text whose unused bits are not zero
+    /// would decode to the same bytes, and is refused as no code.
+    #[test]
+    fn a_code_with_unused_bits_set_is_refused() {
+        const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+        let (code, hash) = new_code().unwrap();
+        let plain = code.replace('-', "");
+        let last = plain.as_bytes()[CODE_CHARS - 1];
+        let value = ALPHABET.iter().position(|&c| c == last).unwrap();
+        assert_eq!(value & 0b11, 0, "the code's own unused bits are zero");
+        for pad in 1..4 {
+            let other = char::from(ALPHABET[value | pad]);
+            let typed = format!("{}{other}", &plain[..CODE_CHARS - 1]);
+            assert_eq!(code_hash(&typed), None, "{typed}");
+            assert_eq!(code_hash(&typed.to_lowercase()), None, "{typed}");
+        }
+        assert_eq!(code_hash(&plain), Some(hash));
     }
 
     /// The proof of the spec: HMAC-SHA-256 keyed with the hash over the label and the CA's

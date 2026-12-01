@@ -274,6 +274,18 @@ impl Control {
         Ok(())
     }
 
+    /// [`Control::proc_spec`] from the runtime: on a blocking thread, as it may issue the
+    /// link's certificate (key generation, fsync, the process-wide issue lock).
+    pub(super) async fn proc_spec_off(self: &Arc<Self>, def: &LinkDef) -> Option<ProcSpec> {
+        let (ctl, def) = (Arc::clone(self), def.clone());
+        tokio::task::spawn_blocking(move || ctl.proc_spec(&def))
+            .await
+            .unwrap_or_else(|e| {
+                warn!(error = %e, "the link's process spec task ended");
+                None
+            })
+    }
+
     pub(super) fn proc_spec(&self, def: &LinkDef) -> Option<ProcSpec> {
         let endpoint = self.cfg.link_endpoint.clone()?;
         let dir = self.link_dir(&def.id).ok()?;
@@ -451,7 +463,7 @@ impl Control {
                         warn!(link = %def.id, "embedded start failed: {e}");
                     }
                 }
-                Mode::Process => match self.proc_spec(def) {
+                Mode::Process => match self.proc_spec_off(def).await {
                     Some(spec) => self.supervisor.start(spec),
                     None => {
                         warn!(link = %def.id, "process mode unavailable (no tls listener or link files)")

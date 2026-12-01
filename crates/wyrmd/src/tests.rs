@@ -342,6 +342,63 @@ async fn quic_ports_wait_under_one_deadline() {
     release.await.unwrap();
 }
 
+/// Issue #162: each socket address is tried once, whichever endpoints name it
+/// (also with metadata or config after the address); a host name is waited
+/// for on every address it resolves to; other protocols are not tried.
+#[tokio::test]
+async fn each_quic_address_is_tried_once() {
+    use std::collections::BTreeMap;
+    use std::net::SocketAddr;
+    let tries = std::sync::Mutex::new(BTreeMap::<SocketAddr, usize>::new());
+    let count = |a: SocketAddr| {
+        *tries.lock().unwrap().entry(a).or_default() += 1;
+        true
+    };
+    let busy = wait_udp_free_with(
+        &[
+            "quic/127.0.0.1:7448",
+            "quic/127.0.0.1:7448?multistream=0",
+            "quic/127.0.0.1:7448#root_ca_certificate_file=/a/ca.pem",
+            "quic/127.0.0.1:7449",
+            "tls/127.0.0.1:7447",
+            "tcp/127.0.0.1:7446",
+        ],
+        Duration::from_secs(2),
+        count,
+    )
+    .await;
+    assert!(busy.is_empty(), "{busy:?}");
+    let a: SocketAddr = "127.0.0.1:7448".parse().unwrap();
+    let b: SocketAddr = "127.0.0.1:7449".parse().unwrap();
+    assert_eq!(*tries.lock().unwrap(), BTreeMap::from([(a, 1), (b, 1)]));
+
+    // `localhost` stands for every address it resolves to, each waited for
+    let local: Vec<SocketAddr> = tokio::net::lookup_host("localhost:7450")
+        .await
+        .unwrap()
+        .collect();
+    tries.lock().unwrap().clear();
+    let busy = wait_udp_free_with(
+        &["quic/localhost:7450"],
+        Duration::from_millis(300),
+        |a: SocketAddr| {
+            *tries.lock().unwrap().entry(a).or_default() += 1;
+            // the first address is free, every other one stays busy
+            a == local[0]
+        },
+    )
+    .await;
+    let tried = tries.lock().unwrap().clone();
+    for a in &local {
+        assert!(tried.contains_key(a), "{a} not waited for: {tried:?}");
+    }
+    if local.len() > 1 {
+        assert_eq!(busy, ["quic/localhost:7450"]);
+    } else {
+        assert!(busy.is_empty(), "{busy:?}");
+    }
+}
+
 /// Every QUIC endpoint of the router is one stream; its config stays after `#`.
 #[test]
 fn quic_endpoints_are_one_stream() {
@@ -1031,4 +1088,97 @@ fn key_files_are_refused_by_variant() {
     std::fs::write(d.join("k"), format!("{}\n", "ab".repeat(32))).unwrap();
     assert_eq!(read_key(&d.join("k")).unwrap().len(), 32);
     let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Issue #215.2: while a setup can still happen (a `setup_file` there and no user, or a
+/// pending `setup.hash`), the broker does not start when the gateway's TLS names no CA a
+/// setup client can pin (one operator leaf, no `tls_ca`): `/api/info` would give no
+/// `setup_proof`. Once the setup is over, a `setup_file` left in the config is only a
+/// warning: a board image keeps it after its first admin. A `tls_ca`, a chain in
+/// `tls_cert` and plain HTTP on loopback are taken with a setup pending.
+#[test]
+fn a_pending_setup_needs_a_ca_the_client_can_pin() {
+    use rcgen::{BasicConstraints, CertificateParams, IsCa, Issuer, KeyPair};
+    let dir = std::env::temp_dir().join(format!("wyrmd-setup-ca-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let ca_key = KeyPair::generate().unwrap();
+    let mut ca_p = CertificateParams::new(Vec::<String>::new()).unwrap();
+    ca_p.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    let ca = ca_p.self_signed(&ca_key).unwrap();
+    let issuer = Issuer::new(ca_p, ca_key);
+    let leaf_key = KeyPair::generate().unwrap();
+    let leaf = CertificateParams::new(vec!["broker.example".to_owned()])
+        .unwrap()
+        .signed_by(&leaf_key, &issuer)
+        .unwrap();
+    let write = |name: &str, text: String| {
+        let p = dir.join(name);
+        std::fs::write(&p, text).unwrap();
+        p
+    };
+    let ca_pem = write("ca.pem", ca.pem());
+    let leaf_pem = write("leaf.pem", leaf.pem());
+    let chain_pem = write("chain.pem", format!("{}{}", leaf.pem(), ca.pem()));
+    let key_pem = write("leaf.key", leaf_key.serialize_pem());
+    let hash = wyrm_core::hex::encode(wyrm_core::setup::code_of(&[7u8; 16]).1);
+    let setup = dir.join("setup");
+    // the broker's start of the gateway, in data directory `data`
+    let open = |data: &str, gateway: String| {
+        let cfg = Config::from_json5(&format!(
+            r#"{{ site: "plant", data_dir: {:?}, gateway: {{ {gateway}, setup_file: {setup:?} }} }}"#,
+            dir.join(data)
+        ))
+        .unwrap();
+        let g = cfg.gateway.clone().unwrap();
+        open_gateway(&cfg, &g, true)
+    };
+    let tls = |cert: &std::path::Path| {
+        format!(r#"listen: "0.0.0.0:8445", tls_cert: {cert:?}, tls_key: {key_pem:?}"#)
+    };
+    let refused = |r: Result<Arc<wyrm_gateway::Gateway>, Error>| match r {
+        Ok(_) => panic!("the gateway opened"),
+        Err(e) => {
+            let e = e.to_string();
+            assert!(
+                e.contains("tls_ca") && e.contains("remove setup_file"),
+                "{e}"
+            );
+        }
+    };
+
+    // a setup file waits, no user: refused, and the file stays for the next start
+    std::fs::write(&setup, &hash).unwrap();
+    refused(open("file", tls(&leaf_pem)));
+    assert!(setup.exists());
+    // a pending hash in the gateway's directory: refused
+    std::fs::remove_file(&setup).unwrap();
+    let pending = dir.join("hash/gateway").join(wyrm_gateway::setup::FILE);
+    std::fs::create_dir_all(pending.parent().unwrap()).unwrap();
+    std::fs::write(&pending, &hash).unwrap();
+    refused(open("hash", tls(&leaf_pem)));
+
+    // the setup is over (no file, no hash): the broker starts; a user made, then a
+    // setup file beside it is void, and the broker starts too
+    let gw = open("done", tls(&leaf_pem)).unwrap();
+    gw.add_user("first", "the first admin's password", vec!["admin".into()])
+        .unwrap();
+    drop(gw);
+    std::fs::write(&setup, &hash).unwrap();
+    let gw = open("done", tls(&leaf_pem)).unwrap();
+    assert!(!gw.setup_pending());
+    assert!(!setup.exists(), "the void file is removed");
+    drop(gw);
+
+    // with a CA the client can pin, or no TLS on loopback, a pending setup is taken
+    for (data, gateway) in [
+        ("ca", format!("{}, tls_ca: {ca_pem:?}", tls(&leaf_pem))),
+        ("chain", tls(&chain_pem)),
+        ("plain", r#"listen: "127.0.0.1:8445""#.to_owned()),
+    ] {
+        std::fs::write(&setup, &hash).unwrap();
+        let gw = open(data, gateway).unwrap();
+        assert!(gw.setup_pending(), "{data}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }

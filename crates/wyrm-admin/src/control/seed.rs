@@ -251,14 +251,16 @@ impl Admin {
                 (e.link.clone(), outcome)
             })
             .collect();
-        if let Err(e) = write_json(
+        if let Err(e) = write_json_off(
             &marker,
             SEED_DONE,
             &SeedDone {
                 time: iso_utc(now_s()),
                 links: &links,
             },
-        ) {
+        )
+        .await
+        {
             warn!("seed: {e}; the seed goes on at the next start");
             return;
         }
@@ -307,7 +309,9 @@ impl Admin {
                         return Err(Stopped::Busy);
                     };
                     step.started = Some(iso_utc(now_s()));
-                    write_json(path, SEED_PROGRESS, progress).map_err(Stopped::Progress)?;
+                    write_json_off(path, SEED_PROGRESS, progress)
+                        .await
+                        .map_err(Stopped::Progress)?;
                     let opts = UpdateOpts {
                         accept: e.accept,
                         ..UpdateOpts::default()
@@ -330,7 +334,9 @@ impl Admin {
             }
         };
         progress.links.entry(e.link.clone()).or_default().outcome = Some(outcome);
-        write_json(path, SEED_PROGRESS, progress).map_err(Stopped::Progress)
+        write_json_off(path, SEED_PROGRESS, progress)
+            .await
+            .map_err(Stopped::Progress)
     }
 
     /// One long operation, once no router rebuild holds the broker: `None`
@@ -471,10 +477,33 @@ fn plain_name(file: &str) -> Result<&str, SeedError> {
 
 /// `value` as JSON into `path` (`seed.done`, `seed.progress.json`), written
 /// whole or not at all: a new file renamed into place.
+#[cfg(test)]
 fn write_json<T: Serialize>(path: &Path, name: &'static str, value: &T) -> Result<(), SeedError> {
-    let bytes =
-        serde_json::to_vec_pretty(value).map_err(|source| SeedError::Encode { name, source })?;
-    crate::secret::write_private(path, &bytes).map_err(|source| SeedError::State {
+    write_bytes(path, &encode(name, value)?)
+}
+
+/// [`write_json`] from the runtime: the write and its `fsync` on a blocking thread, so a
+/// slow card holds no thread of the runtime (issue #215).
+async fn write_json_off<T: Serialize>(
+    path: &Path,
+    name: &'static str,
+    value: &T,
+) -> Result<(), SeedError> {
+    let bytes = encode(name, value)?;
+    let path = path.to_owned();
+    tokio::task::spawn_blocking(move || write_bytes(&path, &bytes))
+        .await
+        .map_err(SeedError::Join)?
+}
+
+/// `value` as the JSON of file `name`.
+fn encode<T: Serialize>(name: &'static str, value: &T) -> Result<Vec<u8>, SeedError> {
+    serde_json::to_vec_pretty(value).map_err(|source| SeedError::Encode { name, source })
+}
+
+/// `bytes` into `path`, whole or not at all.
+fn write_bytes(path: &Path, bytes: &[u8]) -> Result<(), SeedError> {
+    crate::secret::write_private(path, bytes).map_err(|source| SeedError::State {
         path: path.to_owned(),
         source,
     })
