@@ -139,7 +139,13 @@ impl Ask {
         let Value::Map(m) = args else {
             return Err(bad("args: {steps, plan} required"));
         };
-        if let Some(k) = m.keys().find(|k| !matches!(k.as_str(), "steps" | "plan")) {
+        // a `null` is not given (spec 05 0.2.38): `approvals: null` is taken as its absence
+        // is, as `asks_for_tokens` takes it
+        if let Some(k) = m
+            .iter()
+            .find(|(k, v)| !matches!(k.as_str(), "steps" | "plan") && **v != Value::Null)
+            .map(|(k, _)| k)
+        {
             return Err(bad(format!("args.{k}: only steps and plan are taken")));
         }
         let Some(Value::Array(items)) = m.get("steps") else {
@@ -485,7 +491,7 @@ mod tests {
             map([
                 steps(vec![Value::UInt(1)]),
                 h.clone(),
-                ("skip", Value::Null),
+                ("skip", Value::UInt(1)),
             ]),
         ] {
             let e = Ask::parse(&bad).unwrap_err();
@@ -503,6 +509,13 @@ mod tests {
             m.insert("approvals".to_owned(), Value::Null);
         }
         assert!(asks_for_tokens(&none));
+        // and it is signed as the call without it: a `null` of any other name is not given
+        assert_eq!(Ask::parse(&none).unwrap(), ask(&[2, 1], "h1"));
+        let mut skip = ok.clone();
+        if let Value::Map(m) = &mut skip {
+            m.insert("skip".to_owned(), Value::Null);
+        }
+        assert_eq!(Ask::parse(&skip).unwrap(), ask(&[2, 1], "h1"));
         assert!(!asks_for_tokens(&map([(
             "approvals",
             Value::Map(BTreeMap::new())

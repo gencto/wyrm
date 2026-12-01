@@ -711,25 +711,32 @@ async fn the_gateway_signs_approvals_for_the_agent_links_of_the_registry() {
         wyrm_gateway_client::Gateway::login(&format!("http://127.0.0.1:{port}"), "root", password)
             .await
             .expect("login");
-    let approve = |link: &'static str| {
+    let approve_with = |link: &'static str, approvals: Option<Value>| {
         let gw = &gw;
         async move {
-            let args = Value::Map(BTreeMap::from([
+            let mut m = BTreeMap::from([
                 ("steps".to_owned(), Value::Array(vec![Value::UInt(1)])),
                 ("plan".to_owned(), Value::from("h")),
-            ]));
+            ]);
+            if let Some(a) = approvals {
+                m.insert("approvals".to_owned(), a);
+            }
+            let args = Value::Map(m);
             let key = format!("wy/{SITE}/downstream/{link}/tasks/1");
             let conn = gw.connect().await.expect("socket");
             let e = conn.invoke(&key, "approve", args).await.unwrap_err();
             (e.is(wyrm_core::Status::PermissionDenied), e.to_string())
         }
     };
+    let approve = |link: &'static str| approve_with(link, None);
     // not an agent link: refused by the gateway, nothing read from the link
     let (denied, e) = approve("mock").await;
     assert!(denied && e.contains("agent link"), "{e}");
     // the agent of the config: the gateway goes on to read the task (there is none)
     let (denied, e) = approve("ai").await;
     assert!(!denied && !e.contains("agent link"), "{e}");
+    // spec 05 0.2.38: `approvals: null` is not given, so the gateway signs as without it
+    assert_eq!(approve_with("ai", Some(Value::Null)).await, (denied, e));
     // an agent installed while the broker runs
     let (denied, e) = approve("ai2").await;
     assert!(denied && e.contains("agent link"), "{e}");
