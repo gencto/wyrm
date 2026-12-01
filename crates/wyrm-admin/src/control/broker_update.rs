@@ -1364,13 +1364,10 @@ pub(super) async fn update(
     tokio::spawn(async move {
         let _busy = busy;
         let (by, to) = (plan.by.clone(), plan.release.version.clone());
-        let upload = match &plan.source {
-            Source::Upload(id) => Some(id.clone()),
-            Source::Url(_) => None,
-        };
-        let r = run(&ctl2, &session, plan, archive, without).await;
-        if let Some(id) = upload {
-            ctl2.upload_release(&id, true);
+        let path = archive.as_ref().map(|u| u.path().to_owned());
+        let r = run(&ctl2, &session, plan, path, without).await;
+        if let Some(u) = archive {
+            u.release(true);
         }
         wyrm_core::files::discard_dir(&ctl2.cfg.data_dir.join("update.fetch"));
         ctl2.update.running.store(false, Ordering::SeqCst);

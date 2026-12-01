@@ -357,6 +357,39 @@ pub struct Upload {
     pub dropped: bool,
 }
 
+/// An upload a call reads ([`Control::upload_take`]): its file, held in
+/// use until [`UploadUse::release`]. A call that ends early (its future
+/// dropped, the invoke's time limit) lets it go when this drops: kept for
+/// another try, or removed when `restore_abort` dropped it meanwhile.
+pub(super) struct UploadUse {
+    ctl: Arc<Control>,
+    id: String,
+    path: PathBuf,
+    released: bool,
+}
+
+impl UploadUse {
+    /// The file of the upload.
+    pub(super) fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// The call ended: `remove` deletes the upload, else it may be used
+    /// again.
+    pub(super) fn release(mut self, remove: bool) {
+        self.released = true;
+        self.ctl.upload_release(&self.id, remove);
+    }
+}
+
+impl Drop for UploadUse {
+    fn drop(&mut self) {
+        if !self.released {
+            self.ctl.upload_release(&self.id, false);
+        }
+    }
+}
+
 /// Room kept free on the disk of `data_dir` beyond what a restore opens.
 const KEEP_FREE: u64 = 64 << 20;
 
@@ -573,8 +606,9 @@ impl Control {
         Ok(up.received)
     }
 
-    /// The file of a complete upload, marked in use.
-    pub(super) fn upload_take(&self, id: &str) -> Result<PathBuf, UploadError> {
+    /// A complete upload, marked in use until the [`UploadUse`] is
+    /// released or dropped.
+    pub(super) fn upload_take(self: &Arc<Self>, id: &str) -> Result<UploadUse, UploadError> {
         let mut ups = self.uploads();
         let up = ups
             .get_mut(id)
@@ -591,12 +625,17 @@ impl Control {
         }
         up.busy = true;
         up.touched = now_s();
-        Ok(self.upload_path(id))
+        Ok(UploadUse {
+            ctl: self.clone(),
+            id: id.to_owned(),
+            path: self.upload_path(id),
+            released: false,
+        })
     }
 
     /// Let an upload go: `remove` deletes it, else it may be used again
     /// (unless `restore_abort` dropped it meanwhile).
-    pub(super) fn upload_release(&self, id: &str, remove: bool) {
+    fn upload_release(&self, id: &str, remove: bool) {
         let mut ups = self.uploads();
         if remove || ups.get(id).is_some_and(|u| u.dropped) {
             self.forget_upload(&mut ups, id);
@@ -1102,10 +1141,15 @@ impl Admin {
     ) -> Result<String, RestoreError> {
         let ctl = &self.ctl;
         let passphrase = backups::passphrase_bytes(a.passphrase);
-        let upload = a.upload.as_deref();
+        let mut taken = None;
         // the file: an upload in parts, or the bytes themselves
-        let (path, _tmp) = match (upload, &a.file) {
-            (Some(id), _) => (ctl.upload_take(id)?, None),
+        let (path, _tmp) = match (a.upload.as_deref(), &a.file) {
+            (Some(id), _) => {
+                let u = ctl.upload_take(id)?;
+                let p = u.path().to_owned();
+                taken = Some(u);
+                (p, None)
+            }
             (None, Some(b)) => {
                 make_private_dir(&ctl.backups_dir())?;
                 let tmp = StageDir::new(&ctl.backups_dir())?;
@@ -1118,9 +1162,9 @@ impl Admin {
         let r = self
             .install_backup_from(&path, a.id.as_deref(), a.opts.accept, passphrase, sub)
             .await;
-        if let Some(id) = upload {
+        if let Some(u) = taken {
             // a refused file can be tried again (another passphrase, accept)
-            ctl.upload_release(id, r.is_ok());
+            u.release(r.is_ok());
         }
         r
     }
@@ -2673,8 +2717,9 @@ mod tests {
             })
         ));
         assert_eq!(ctl.upload_part(&u, 0, b"1234").unwrap(), 4);
-        ctl.upload_take(&u).unwrap();
+        let taken = ctl.upload_take(&u).unwrap();
         assert!(matches!(ctl.upload_take(&u), Err(U::InUse)));
+        drop(taken);
     }
 
     /// #140: an abort while a restore reads the upload (its caller lost the
@@ -2687,18 +2732,37 @@ mod tests {
         let u = ctl.upload_begin(4).unwrap();
         let idle = ctl.upload_begin(4).unwrap();
         ctl.upload_part(&u, 0, b"1234").unwrap();
-        let path = ctl.upload_take(&u).unwrap();
+        let taken = ctl.upload_take(&u).unwrap();
+        let path = taken.path().to_owned();
         ctl.upload_abort(&u);
         assert!(path.exists() && ctl.uploads().contains_key(&u), "in use");
         assert!(ctl.upload_begin(4).is_err(), "both places still held");
         // the restore was refused: it would be kept for another try
-        ctl.upload_release(&u, false);
+        taken.release(false);
         assert!(!path.exists() && !ctl.uploads().contains_key(&u));
         ctl.upload_abort(&idle);
         assert!(ctl.uploads().is_empty());
         ctl.upload_abort("gone");
         ctl.upload_begin(4).unwrap();
         ctl.upload_begin(4).unwrap();
+    }
+
+    /// A call that ends early (its future dropped, the invoke's time
+    /// limit) lets its upload go: kept for another try, or removed when
+    /// `restore_abort` dropped it meanwhile.
+    #[test]
+    fn an_upload_is_released_when_its_call_ends_early() {
+        let ctl = super::super::tests::control("upload-early", false, |_| {});
+        let u = ctl.upload_begin(4).unwrap();
+        ctl.upload_part(&u, 0, b"1234").unwrap();
+        drop(ctl.upload_take(&u).unwrap());
+        assert!(!ctl.uploads()[&u].busy, "free again");
+        // taken again, aborted while in use, then the call ends early
+        let taken = ctl.upload_take(&u).unwrap();
+        let path = taken.path().to_owned();
+        ctl.upload_abort(&u);
+        drop(taken);
+        assert!(!path.exists() && !ctl.uploads().contains_key(&u));
     }
 
     /// A caller tells the refusals of a backup file apart by their type: a

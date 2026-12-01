@@ -1965,7 +1965,8 @@ impl Admin {
         let ctl = &self.ctl;
         let upload = file.upload;
         let passphrase = super::backups::passphrase_bytes(file.passphrase);
-        let path = ctl.upload_take(&upload)?;
+        let taken = ctl.upload_take(&upload)?;
+        let path = taken.path().to_owned();
         let r = match apply {
             None => self.restore_check(&path, passphrase).await,
             Some(how) => {
@@ -1976,7 +1977,7 @@ impl Admin {
         // the file stays for the next call (a check, then an apply) until a
         // replace took it
         let used = matches!(&r, Ok((_, true)));
-        ctl.upload_release(&upload, used);
+        taken.release(used);
         // a restore, a backup, an update or an install in flight is a reason to
         // try again: `BrokerRestoreError::status`
         r.map(|(v, _)| Some(v)).map_err(LinkError::from)
