@@ -5,7 +5,7 @@ import 'retrieve_quarantine_action.dart';
 
 /// `sys/quarantine/<node>` ▸ `reject` (config): this CN is refused from now
 /// on.
-class RejectQuarantineAction extends Action with WaitingAction {
+class RejectQuarantineAction extends Action {
   RejectQuarantineAction(this.node);
 
   @override

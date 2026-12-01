@@ -15,7 +15,7 @@ import '../../common/action.dart';
 /// brokers a link can go to (this one and the sites below it; which ones
 /// the user may install on is `installTargetReason`, read from the grants
 /// when drawn).
-class RetrieveInstallCatalogAction extends Action with WaitingAction {
+class RetrieveInstallCatalogAction extends Action {
   @override
   Action again() => RetrieveInstallCatalogAction();
 

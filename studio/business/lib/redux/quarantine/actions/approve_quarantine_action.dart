@@ -16,7 +16,7 @@ import 'retrieve_quarantine_action.dart';
 /// was answered in a form this Studio does not read (what waits is not
 /// known), is refused here before anything is sent, whoever dispatched
 /// this (#140).
-class ApproveQuarantineAction extends Action with NonReentrant, WaitingAction {
+class ApproveQuarantineAction extends Action with NonReentrant {
   ApproveQuarantineAction(this.node, this.args);
 
   @override

@@ -11,7 +11,7 @@ import '../../common/action.dart';
 
 /// Stages `sys/enable_quarantine` ([holdUnknown]) or `sys/allow_all_links`
 /// ([allowAll]) (config), applied with the other changes.
-class SetAdmissionOptionsAction extends Action with WaitingAction {
+class SetAdmissionOptionsAction extends Action {
   SetAdmissionOptionsAction({this.holdUnknown, this.allowAll});
 
   final bool? holdUnknown;

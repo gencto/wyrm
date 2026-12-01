@@ -13,7 +13,7 @@ import 'create_backup_action.dart';
 /// longer the one open; one this client cannot read is refused (a toast
 /// and a line in Problems say so, the field is in the log) and no size is
 /// shown.
-class EstimateBackupAction extends Action with WaitingAction {
+class EstimateBackupAction extends Action {
   EstimateBackupAction() : super(quiet: true);
 
   @override
