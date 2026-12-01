@@ -154,6 +154,11 @@ async fn arguments_on_the_wire() {
         (p["min"].clone(), p["max"].clone())
     };
     assert_eq!(limits().await, (Value::Float(1.0), Value::Float(5.0)));
+    // the watch's `edit` says which fields a `null` clears (spec 02 0.2.38): the limits only
+    let (_, meta) = h.meta("c/watches/w1").await;
+    let edit = meta.and_then(|m| m.actions).expect("actions")["edit"].clone();
+    assert!(edit.params["min"].clears && edit.params["max"].clears);
+    assert!(!edit.params["deadband"].clears && !edit.params["message"].clears);
     let edit = |args| call_auth(&h, "c/watches/w1", "edit", args);
     assert_eq!(
         edit(map([("max", Value::Float(9.0))])).await,

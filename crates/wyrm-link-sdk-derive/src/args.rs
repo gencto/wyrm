@@ -200,6 +200,11 @@ fn declared(sh: &Shape<'_>, a: &Attrs, code: &Tokens) -> Tokens {
     if !sh.option && !sh.patch && a.absent.is_none() && a.default.is_none() {
         p = quote!(#p.required(true));
     }
+    // a `Patch` field says that a `null` clears it (spec 02 0.2.38): a form
+    // offers *Clear* there only
+    if sh.patch {
+        p = quote!(#p.clears(true));
+    }
     if (a.choice && !sh.list) || a.index {
         let names = quote!(<#set_ty as ::wyrm_core::named::Named>::NAMES.iter().copied());
         p = if a.reversed {

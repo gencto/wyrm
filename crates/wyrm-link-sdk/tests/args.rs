@@ -461,19 +461,26 @@ struct Edit {
 }
 
 /// `Patch<T>` is declared as `Option<T>` is (not required, its bounds and
-/// set kept); absent keeps, `null` clears, a value sets; a bound is checked
+/// set kept) plus `clears` (spec 02 0.2.38), which an `Option` never has; absent keeps, `null` clears, a value sets; a bound is checked
 /// on a value only; an empty `nonempty` text keeps.
 #[test]
 fn a_patch_field_keeps_clears_or_sets() {
     let a = Edit::action();
     assert_eq!(
         a.params["limit"],
-        ParamMeta::of(TypeCode::Number).display("Limit")
+        ParamMeta::of(TypeCode::Number)
+            .display("Limit")
+            .clears(true)
     );
-    assert_eq!(a.params["note"], ParamMeta::of(TypeCode::String));
+    assert_eq!(
+        a.params["note"],
+        ParamMeta::of(TypeCode::String).clears(true)
+    );
     assert_eq!(
         a.params["mode"],
-        ParamMeta::of(TypeCode::String).enum_values(["add", "replace"])
+        ParamMeta::of(TypeCode::String)
+            .enum_values(["add", "replace"])
+            .clears(true)
     );
     assert_eq!(a.params["plain"], ParamMeta::of(TypeCode::Number));
 

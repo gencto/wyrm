@@ -27,13 +27,14 @@
 { "params": { <name>: <param-meta> }, "result": type_code | "stream" | "void", "stream": bool, "level": perm,
   "timeout_ms": uint, "display": tstr, "group": tstr }
 param-meta = { 1: type_code, 3: [enum...], 2: unit, "default": any, "required": bool,
-               "display": tstr, "description": tstr, "placeholder": tstr, "editor": tstr }
+               "display": tstr, "description": tstr, "placeholder": tstr, "editor": tstr, "clears": bool }
 ```
 Поля для UI (як `$name`, `$actionGroup`, `$params` у DSA), усі необов'язкові:
 - `display` дії — назва для людини (`"Add device"`); ключ у `actions` лишається сегментом ключа (`add_device`, spec 01).
 - `group` — меню, у якому UI показує дію: `"new"` — дії, що додають дітей; `"edit"` — дії, що змінюють або видаляють сам вузол; інше ім'я — окреме підменю; без `group` — верхній рівень меню.
 - `display` параметра — підпис поля; ключ параметра лишається ім'ям у `args`.
 - `description` — підказка; `placeholder` — приклад значення в порожньому полі.
+- `clears` (0.2.38) — явний `null` цього параметра очищає поле (поле `edit`, яке можна прибрати; spec 05, «Аргументи `invoke`»). Є лише як `true`; без нього `null` — «не задано». UI пропонує «Очистити» лише тут.
 - `editor`: `"password"` — значення приховане, UI не показує його й не підставляє (секрет); `"textarea"` — багаторядковий текст; `"file"` — параметр типу `binary`, значення — вміст локального файлу, який вибирає користувач (UI може надіслати такий виклик поза WebSocket-кадром, ADR 0011); `"daterange"` — текст `<from>/<to>` у RFC 3339, UI пропонує готові проміжки (сьогодні, вчора, останні 7 днів, …) і вибір дати й часу (0.2.4); `"date"` — одна мить у RFC 3339, вибір дати й часу (0.2.4; також `attr.editor` значення сховища, ADR 0017); `"duration"` — число секунд, UI дає ввести його в одиниці поруч (с, хв, год, дн) і надсилає секунди (0.2.4). Невідомий `editor` UI ігнорує.
 
 ## Назви для людей (0.2.28, ADR 0042)
