@@ -55,10 +55,14 @@ void main() {
     final open = latest.start(opens);
     final read = latest.start(reread, holding: opens);
     final asked = latest.started(opens);
-    // the open ends, and another open starts and ends, while the read runs
+    // the open ends while the read runs: the read still finds the order of
+    // the opens as it was when it began
     open.end();
+    expect(latest.started(opens), asked);
+    expect(latest.held, contains(opens));
+    // a later open is seen as newer by the read
     latest.start(opens).end();
-    expect(latest.started(opens), isNot(asked));
+    expect(latest.started(opens), greaterThan(asked));
     read.end();
     expect(latest.held, isEmpty);
   });
