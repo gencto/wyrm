@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:equatable/equatable.dart';
+import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../indicators/app_icon.dart';
@@ -11,6 +12,7 @@ import '../theme/radii.dart';
 import '../theme/sizes.dart';
 import '../theme/spacing.dart';
 import '../theme/typography.dart';
+import 'value_rows_editor.dart';
 
 /// How one parameter is edited (docs/studio.md §6.6).
 enum ParamKind {
@@ -34,6 +36,13 @@ enum ParamKind {
 
   /// A secret: obscured, never prefilled.
   secret,
+
+  /// A list (spec 02 `array`): rows of typed items ([ValueRowsEditor]).
+  list,
+
+  /// A map (spec 02 `map`): rows of keys and typed values
+  /// ([ValueRowsEditor]).
+  map,
 }
 
 /// What a field of a [ParamForm] holds. The code that builds the field
@@ -53,6 +62,7 @@ sealed class ParamValue extends Equatable {
     NumberValue(:final value) => '$value',
     FlagValue(:final on) => '$on',
     FileValue(:final name) => name,
+    ListValue() || MapValue() => null,
   };
 }
 
@@ -104,6 +114,37 @@ final class FileValue extends ParamValue {
 
   @override
   List<Object?> get props => [name, bytes];
+}
+
+/// A list, its items in order (a `list` field, or an item of one).
+final class ListValue extends ParamValue {
+  const ListValue(this.items);
+
+  final IList<ParamValue> items;
+
+  @override
+  List<Object?> get props => [items];
+}
+
+/// A map, its fields in order (a `map` field, or an item of one).
+final class MapValue extends ParamValue {
+  const MapValue(this.fields);
+
+  final IList<MapField> fields;
+
+  @override
+  List<Object?> get props => [fields];
+}
+
+/// One field of a [MapValue]: its [key] and its [value].
+final class MapField extends Equatable {
+  const MapField(this.key, this.value);
+
+  final String key;
+  final ParamValue value;
+
+  @override
+  List<Object?> get props => [key, value];
 }
 
 /// One parameter of an action, a link's `cfg` or a plan step, ready to draw.
@@ -218,7 +259,11 @@ class ParamForm extends StatelessWidget {
           children: [
             for (final f in fields)
               SizedBox(
-                width: f.kind == .textarea || f.kind == .file
+                width:
+                    f.kind == .textarea ||
+                        f.kind == .file ||
+                        f.kind == .list ||
+                        f.kind == .map
                     ? box.maxWidth
                     : w,
                 child: ParamField(vm: f),
@@ -427,6 +472,14 @@ class ParamField extends StatelessWidget {
               vm.onChanged(TextValue(s));
             }
           },
+        );
+      case .list || .map:
+        return ValueRowsEditor(
+          key: ValueKey('${vm.id}/${vm.kind.name}'),
+          value: vm.value,
+          map: vm.kind == .map,
+          enabled: vm.enabled,
+          onChanged: vm.onChanged,
         );
       case .toggle:
         return const SizedBox.shrink();

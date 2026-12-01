@@ -82,7 +82,11 @@ void main() {
     expect(of(const JsonNumber(5)), const NoValue());
     expect(of(const JsonBool(false)), const NoValue());
     expect(of(map), const NoValue());
-    expect(of(map, type: TypeCode.map), const NoValue(), reason: 'textarea');
+    expect(
+      of(map, type: TypeCode.map, editor: ParamEditor.textarea),
+      const NoValue(),
+      reason: 'textarea',
+    );
     expect(of(const JsonNumber(5), secret: true), const NoValue());
   });
 
@@ -120,5 +124,57 @@ void main() {
       const NoValue(),
     );
     expect(heldValueOf(plainValueOf([1]), ParamKind.text), const NoValue());
+  });
+
+  test('a map or an array is edited as rows of typed values (#181)', () {
+    final f = paramField(const ParamSpec(name: 'm', type: TypeCode.map));
+    expect(f.kind, ParamKind.map);
+    expect(
+      paramField(const ParamSpec(name: 'a', type: TypeCode.array)).kind,
+      ParamKind.list,
+    );
+    expect(
+      of(
+        JsonValue.of(const {
+          'a': 1,
+          'b': [true, 'x', null],
+        }),
+        type: TypeCode.map,
+      ),
+      MapValue(
+        [
+          const MapField('a', NumberValue(1)),
+          MapField(
+            'b',
+            ListValue(
+              const [FlagValue(on: true), TextValue('x'), NoValue()].lock,
+            ),
+          ),
+        ].lock,
+      ),
+    );
+    expect(of(map, type: TypeCode.array), const NoValue());
+    expect(
+      heldValueOf(plainValueOf([1, 'a']), ParamKind.list),
+      ListValue(const [NumberValue(1), TextValue('a')].lock),
+    );
+    expect(heldValueOf(plainValueOf([1]), ParamKind.text), const NoValue());
+  });
+
+  test('a list or a map field is sent as plain Dart', () {
+    expect(
+      argOf(
+        MapValue(
+          [
+            const MapField('n', NumberValue(2)),
+            MapField('l', ListValue(const [TextValue('x'), NoValue()].lock)),
+          ].lock,
+        ),
+      ),
+      {
+        'n': 2,
+        'l': ['x', null],
+      },
+    );
   });
 }

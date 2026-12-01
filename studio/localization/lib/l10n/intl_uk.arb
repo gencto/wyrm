@@ -2457,5 +2457,18 @@
     "bakReadFailed": "Не вдалося прочитати резервні копії цього брокера, тому тут їх не запропоновано. Помилка є в Проблемах.",
     "bakNotReadYet": "Резервні копії цього брокера ще не прочитано.",
     "bakReadAgain": "Прочитати знову",
-    "rstStillUploading": "Файл ще надсилається на брокер"
+    "rstStillUploading": "Файл ще надсилається на брокер",
+    "rowsAddItem": "Додати елемент",
+    "rowsAddField": "Додати поле",
+    "rowsRemove": "Вилучити",
+    "rowsKey": "Ключ",
+    "rowsKindText": "текст",
+    "rowsKindNumber": "число",
+    "rowsKindFlag": "так/ні",
+    "rowsKindList": "список",
+    "rowsKindMap": "мапа",
+    "rowsKindNone": "null",
+    "rowsEmptyList": "Немає елементів",
+    "rowsEmptyMap": "Немає полів",
+    "rowsTooDeep": "Вкладено надто глибоко, щоб редагувати тут; лишається як є"
 }

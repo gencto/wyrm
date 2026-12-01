@@ -8862,14 +8862,9 @@ class S {
     return Intl.message('Add a row', name: 'rowsAdd', desc: '', args: []);
   }
 
-  /// `Remove this row`
+  /// `Remove`
   String get rowsRemove {
-    return Intl.message(
-      'Remove this row',
-      name: 'rowsRemove',
-      desc: '',
-      args: [],
-    );
+    return Intl.message('Remove', name: 'rowsRemove', desc: '', args: []);
   }
 
   /// `No rows yet`
@@ -19836,6 +19831,71 @@ class S {
     return Intl.message(
       'The file is still going to the broker',
       name: 'rstStillUploading',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Add item`
+  String get rowsAddItem {
+    return Intl.message('Add item', name: 'rowsAddItem', desc: '', args: []);
+  }
+
+  /// `Add field`
+  String get rowsAddField {
+    return Intl.message('Add field', name: 'rowsAddField', desc: '', args: []);
+  }
+
+  /// `Key`
+  String get rowsKey {
+    return Intl.message('Key', name: 'rowsKey', desc: '', args: []);
+  }
+
+  /// `text`
+  String get rowsKindText {
+    return Intl.message('text', name: 'rowsKindText', desc: '', args: []);
+  }
+
+  /// `number`
+  String get rowsKindNumber {
+    return Intl.message('number', name: 'rowsKindNumber', desc: '', args: []);
+  }
+
+  /// `true/false`
+  String get rowsKindFlag {
+    return Intl.message('true/false', name: 'rowsKindFlag', desc: '', args: []);
+  }
+
+  /// `list`
+  String get rowsKindList {
+    return Intl.message('list', name: 'rowsKindList', desc: '', args: []);
+  }
+
+  /// `map`
+  String get rowsKindMap {
+    return Intl.message('map', name: 'rowsKindMap', desc: '', args: []);
+  }
+
+  /// `null`
+  String get rowsKindNone {
+    return Intl.message('null', name: 'rowsKindNone', desc: '', args: []);
+  }
+
+  /// `No items`
+  String get rowsEmptyList {
+    return Intl.message('No items', name: 'rowsEmptyList', desc: '', args: []);
+  }
+
+  /// `No fields`
+  String get rowsEmptyMap {
+    return Intl.message('No fields', name: 'rowsEmptyMap', desc: '', args: []);
+  }
+
+  /// `Nested too deep to edit here; kept as it is`
+  String get rowsTooDeep {
+    return Intl.message(
+      'Nested too deep to edit here; kept as it is',
+      name: 'rowsTooDeep',
       desc: '',
       args: [],
     );

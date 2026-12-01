@@ -1655,7 +1655,7 @@ void main() {
       gate.complete();
       await closing;
       expect(invokes('restore_abort'), hasLength(1));
-      expect(s.state.live.values['$_b/b1/status']?.value, 'done');
+      expect(s.state.live.values['$_b/b1/status']?.value.raw, 'done');
     });
 
     test('closing before the restore drops the upload', () async {
