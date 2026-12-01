@@ -515,7 +515,7 @@ void main() {
 
     testWidgets('the field the broker named shows its words and takes the '
         'focus, the values stay; typing in it clears them', (tester) async {
-      final sent = <Map<String, Object?>>[];
+      final sent = <Map<String, ParamValue>>[];
       await tester.pumpWidget(
         form((v) {
           sent.add(v);
@@ -531,7 +531,10 @@ void main() {
       await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
 
-      expect(sent.single, {'name': 'p2', 'poll_rate': 0});
+      expect(sent.single, {
+        'name': const TextValue('p2'),
+        'poll_rate': const NumberValue(0),
+      });
       expect(find.text('0 is below the minimum of 100 ms.'), findsOneWidget);
       expect(find.byKey(const ValueKey('form-refusal')), findsNothing);
       // What was typed is still there.

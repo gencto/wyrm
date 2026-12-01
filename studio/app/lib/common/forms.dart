@@ -80,14 +80,21 @@ ParamValue heldValueOf(Object? value, ParamKind kind) => switch (value) {
   _ => const NoValue(),
 };
 
-/// The values of an [ActionForm] as action arguments: a picked file becomes
-/// its bytes, a map typed as JSON text stays text (the broker parses it).
-Map<String, Object?> plainArgs(Map<String, Object?> values) => {
-  for (final MapEntry(:key, :value) in values.entries)
-    key: switch (value) {
-      final PickedFile f => f.bytes,
-      _ => value,
-    },
+/// The values of an [ActionForm] as action arguments ([argOf]).
+Map<String, Object?> plainArgs(Map<String, ParamValue> values) => {
+  for (final MapEntry(:key, :value) in values.entries) key: argOf(value),
+};
+
+/// A field's value as an action's argument: a text, a number, a flag, a
+/// picked file's bytes (a file that is only named: its name); null for
+/// none. A map typed as JSON text stays text (the broker parses it).
+Object? argOf(ParamValue v) => switch (v) {
+  NoValue() => null,
+  TextValue(:final text) => text,
+  NumberValue(:final value) => value,
+  FlagValue(:final on) => on,
+  FileValue(:final bytes?) => bytes,
+  FileValue(:final name) => name,
 };
 
 /// What a failed dispatch says to the form that sent it

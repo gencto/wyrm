@@ -34,20 +34,20 @@ enum AccessField {
   final String id;
 
   /// The text the form gave for this field, trimmed; empty for none.
-  String textIn(Map<String, Object?> values) => switch (values[id]) {
-    final String s => s.trim(),
+  String textIn(Map<String, ParamValue> values) => switch (values[id]) {
+    TextValue(:final text) => text.trim(),
     _ => '',
   };
 
   /// The secret the form gave for this field, exactly as typed (a
   /// password's spaces are part of it).
-  String secretIn(Map<String, Object?> values) => switch (values[id]) {
-    final String s => s,
+  String secretIn(Map<String, ParamValue> values) => switch (values[id]) {
+    TextValue(:final text) => text,
     _ => '',
   };
 
   /// The roles the form gave for this field: its text split at commas.
-  List<String> rolesIn(Map<String, Object?> values) => [
+  List<String> rolesIn(Map<String, ParamValue> values) => [
     for (final s in textIn(values).split(','))
       if (s.trim().isNotEmpty) s.trim(),
   ];
@@ -62,7 +62,7 @@ class _Sel with Selectors, StateAlone {
 }
 
 /// A password the form refuses before it is sent: empty or only spaces.
-FieldRefusal? _blankPassword(Map<String, Object?> v) =>
+FieldRefusal? _blankPassword(Map<String, ParamValue> v) =>
     AccessField.password.secretIn(v).trim().isEmpty
     ? FieldRefusal(S.current.passwordBlank, field: AccessField.password.id)
     : null;
@@ -75,8 +75,8 @@ Future<void> _form(
   BuildContext context,
   String title,
   List<ParamFieldVm> fields,
-  ReduxAction<AppState>? Function(Map<String, Object?> values) make, {
-  FieldRefusal? Function(Map<String, Object?> values)? refuse,
+  ReduxAction<AppState>? Function(Map<String, ParamValue> values) make, {
+  FieldRefusal? Function(Map<String, ParamValue> values)? refuse,
 }) {
   final store = AppStore.of(context);
   return showDialog<void>(

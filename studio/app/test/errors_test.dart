@@ -930,8 +930,8 @@ void main() {
               store.dispatchAndWait(
                 _Refused(
                   Status.invalidParameter,
-                  'poll_rate: ${v['poll_rate']} is below the minimum of '
-                  '100 ms.',
+                  'poll_rate: ${argOf(v['poll_rate']!)} is below the '
+                  'minimum of 100 ms.',
                   name: 'edit',
                 ),
               ),

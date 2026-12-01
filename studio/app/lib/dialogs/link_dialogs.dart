@@ -323,8 +323,8 @@ enum _Field {
 const List<Perm> _grantLevels = [Perm.none, Perm.list, Perm.read, Perm.write];
 
 /// What a text field of a form holds: its text, or none.
-String? _textOf(Object? v) => switch (v) {
-  final String s => s,
+String? _textOf(ParamValue? v) => switch (v) {
+  TextValue(:final text) => text,
   _ => null,
 };
 

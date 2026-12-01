@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:equatable/equatable.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -52,16 +54,6 @@ sealed class ParamValue extends Equatable {
     FlagValue(:final on) => '$on',
     FileValue(:final name) => name,
   };
-
-  /// The value as an action's argument: a text, a number, a flag, a file's
-  /// name; null for none.
-  Object? get plain => switch (this) {
-    NoValue() => null,
-    TextValue(:final text) => text,
-    NumberValue(:final value) => value,
-    FlagValue(:final on) => on,
-    FileValue(:final name) => name,
-  };
 }
 
 /// Nothing: an empty field.
@@ -102,14 +94,16 @@ final class FlagValue extends ParamValue {
   List<Object?> get props => [on];
 }
 
-/// A file, by its name.
+/// A file, by its name; with its [bytes] once it is picked (a default
+/// names a file and holds none).
 final class FileValue extends ParamValue {
-  const FileValue(this.name);
+  const FileValue(this.name, {this.bytes});
 
   final String name;
+  final Uint8List? bytes;
 
   @override
-  List<Object?> get props => [name];
+  List<Object?> get props => [name, bytes];
 }
 
 /// One parameter of an action, a link's `cfg` or a plan step, ready to draw.
