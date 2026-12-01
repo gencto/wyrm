@@ -502,8 +502,12 @@ impl Host for BufferHost {
     fn invoke(&mut self, key: &str, action: &str, request: Value) -> Result<ReqId, AppError> {
         check_action_name(action)?;
         let id = self.request(key, Perm::Read)?;
-        self.cmds
-            .push(Command::Invoke(id, key.to_owned(), action.to_owned(), request));
+        self.cmds.push(Command::Invoke(
+            id,
+            key.to_owned(),
+            action.to_owned(),
+            request,
+        ));
         Ok(id)
     }
 
