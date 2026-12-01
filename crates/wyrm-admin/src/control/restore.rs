@@ -3,8 +3,9 @@
 //! * A file comes in parts, as ADR 0028: `sys/backups/~act/restore_begin
 //!   {size}` → `{upload, part_size}`, `restore_part {upload, offset, data}`
 //!   (in order, up to 16 MiB each) → `{received}`, `restore_abort`. It is
-//!   kept in `data_dir/backups/.upload-<id>` until it is used or an hour
-//!   passed without a part.
+//!   kept in `data_dir/backups/.upload-<id>` until it is used, aborted (an
+//!   abort while a restore reads it takes effect when that call ends) or
+//!   an hour passed without a part.
 //! * `sys/links/~act/install_backup {upload | file, id?, accept,
 //!   passphrase?}` installs the link of a `.wyrm-link`: under its own id or
 //!   a new one, on this broker or another. An existing link of that id is
@@ -351,6 +352,9 @@ pub struct Upload {
     pub touched: u64,
     /// Used by a restore that runs now: not removed as stale.
     pub busy: bool,
+    /// `restore_abort` came while it was busy: removed when that call
+    /// lets it go, whatever its outcome.
+    pub dropped: bool,
 }
 
 /// Room kept free on the disk of `data_dir` beyond what a restore opens.
@@ -531,6 +535,7 @@ impl Control {
                 received: 0,
                 touched: now_s(),
                 busy: false,
+                dropped: false,
             },
         );
         Ok(id)
@@ -589,16 +594,37 @@ impl Control {
         Ok(self.upload_path(id))
     }
 
-    /// Let an upload go: `remove` deletes it, else it may be used again.
+    /// Let an upload go: `remove` deletes it, else it may be used again
+    /// (unless `restore_abort` dropped it meanwhile).
     pub(super) fn upload_release(&self, id: &str, remove: bool) {
         let mut ups = self.uploads();
-        if remove {
-            ups.remove(id);
-            wyrm_core::files::discard(&self.upload_path(id));
+        if remove || ups.get(id).is_some_and(|u| u.dropped) {
+            self.forget_upload(&mut ups, id);
         } else if let Some(up) = ups.get_mut(id) {
             up.busy = false;
             up.touched = now_s();
         }
+    }
+
+    /// `restore_abort`: the upload goes now, or, while a restore reads it,
+    /// once that call ends. A caller that lost the answer of that call
+    /// (a reach error) can abort it at once and does not hold one of the
+    /// [`MAX_UPLOADS`] places for an hour. An unknown id is no error: it
+    /// was used or removed already.
+    fn upload_abort(&self, id: &str) {
+        let mut ups = self.uploads();
+        match ups.get_mut(id) {
+            Some(up) if up.busy => up.dropped = true,
+            Some(_) => self.forget_upload(&mut ups, id),
+            None => {}
+        }
+    }
+
+    /// Remove the upload `id` and its file: a scratch file, whose removal
+    /// error is only logged (A3).
+    fn forget_upload(&self, ups: &mut BTreeMap<String, Upload>, id: &str) {
+        ups.remove(id);
+        wyrm_core::files::discard(&self.upload_path(id));
     }
 
     /// Remove uploads nobody touched for an hour.
@@ -611,8 +637,7 @@ impl Control {
             .map(|(id, _)| id.clone())
             .collect();
         for id in stale {
-            ups.remove(&id);
-            wyrm_core::files::discard(&self.upload_path(&id));
+            self.forget_upload(&mut ups, &id);
         }
     }
 
@@ -1678,11 +1703,7 @@ pub(super) async fn invoke(
         }
         ([], "restore_abort") => {
             let a = UploadId::decode(args)?;
-            let id = a.upload.as_str();
-            if ctl.uploads().get(id).is_some_and(|u| u.busy) {
-                return Err(UploadError::InUse.into());
-            }
-            ctl.upload_release(id, true);
+            ctl.upload_abort(a.upload.as_str());
             Ok(None)
         }
         _ => Err(LinkError::not_supported(format!(
@@ -2654,6 +2675,30 @@ mod tests {
         assert_eq!(ctl.upload_part(&u, 0, b"1234").unwrap(), 4);
         ctl.upload_take(&u).unwrap();
         assert!(matches!(ctl.upload_take(&u), Err(U::InUse)));
+    }
+
+    /// #140: an abort while a restore reads the upload (its caller lost the
+    /// answer) removes it once that call lets it go, also after a refusal;
+    /// an idle one goes at once, an unknown id is no error. Its place is
+    /// free for a new upload either way.
+    #[test]
+    fn an_abort_frees_the_upload_once_its_restore_ends() {
+        let ctl = super::super::tests::control("upload-abort", false, |_| {});
+        let u = ctl.upload_begin(4).unwrap();
+        let idle = ctl.upload_begin(4).unwrap();
+        ctl.upload_part(&u, 0, b"1234").unwrap();
+        let path = ctl.upload_take(&u).unwrap();
+        ctl.upload_abort(&u);
+        assert!(path.exists() && ctl.uploads().contains_key(&u), "in use");
+        assert!(ctl.upload_begin(4).is_err(), "both places still held");
+        // the restore was refused: it would be kept for another try
+        ctl.upload_release(&u, false);
+        assert!(!path.exists() && !ctl.uploads().contains_key(&u));
+        ctl.upload_abort(&idle);
+        assert!(ctl.uploads().is_empty());
+        ctl.upload_abort("gone");
+        ctl.upload_begin(4).unwrap();
+        ctl.upload_begin(4).unwrap();
     }
 
     /// A caller tells the refusals of a backup file apart by their type: a
