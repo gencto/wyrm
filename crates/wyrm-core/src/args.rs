@@ -484,8 +484,9 @@ impl Reader {
 
     /// The argument `name` as [`Reader::take`] takes it, except that a `null`
     /// that is there is a value: the reader of a required `dynamic` field
-    /// (`Value`), where `null` is a value like any other. Only an absent name
-    /// is not there.
+    /// (`Value`), where `null` is a value like any other, and of a [`Patch`]
+    /// field, where it is [`Patch::Clear`] ([`Field::patch`]). Only an absent
+    /// name is not there.
     pub fn take_present(&mut self, name: &'static str) -> Field {
         let repeated = self.taken.contains(&name);
         self.taken.push(name);
