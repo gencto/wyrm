@@ -2530,5 +2530,8 @@
     "errDeedReadDevices": "read the devices",
     "errDeedSignOut": "sign out everywhere",
     "errDeedEnableDevice": "turn on unlock with this device",
-    "errDeedProbeRange": "probe the address range"
+    "errDeedProbeRange": "probe the address range",
+    "rowsKeyMissing": "Name this field: a field needs a key",
+    "rowsKeyTwice": "The key “{key}” is used by another field",
+    "@rowsKeyTwice": {"placeholders": {"key": {"type": "String"}}}
 }

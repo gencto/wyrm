@@ -19955,6 +19955,26 @@ class S {
       args: [],
     );
   }
+
+  /// `Name this field: a field needs a key`
+  String get rowsKeyMissing {
+    return Intl.message(
+      'Name this field: a field needs a key',
+      name: 'rowsKeyMissing',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The key “{key}” is used by another field`
+  String rowsKeyTwice(String key) {
+    return Intl.message(
+      'The key “$key” is used by another field',
+      name: 'rowsKeyTwice',
+      desc: '',
+      args: [key],
+    );
+  }
 }
 
 class AppLocalizationDelegate extends LocalizationsDelegate<S> {

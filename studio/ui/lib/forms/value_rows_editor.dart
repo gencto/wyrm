@@ -60,8 +60,12 @@ enum RowKind {
 
 /// The editor of a list or a map parameter (#181): one row per item, or
 /// per field with its key; each row picks the kind of its value and edits
-/// it in a field of that kind; ✕ removes it, Add appends a text row (a
-/// map's row counts once it has a key; two with one key: the last). An
+/// it in a field of that kind; ✕ removes it, Add appends a text row. A
+/// map's row with no key, or with a key another row has, says so under it
+/// and makes the value not [ParamValue.sendable]: the form holds its
+/// submit until each row has a key of its own; no row is ever dropped (a
+/// map that came with a field keyed `""` shows that row so, to be named).
+/// An
 /// item that is a list or a map is edited by the same rows inside, up to
 /// [maxDepth] levels; one nested deeper is kept as it came and only named.
 ///
@@ -123,13 +127,9 @@ class _ValueRowsEditorState extends State<ValueRowsEditor> {
   void _changed() {
     widget.onChanged(
       widget.map
-          // a field with no key yet is not sent (`{"": …}` is no field)
-          ? MapValue(
-              [
-                for (final r in _rows)
-                  if (r.key.isNotEmpty) MapField(r.key, r.value),
-              ].lock,
-            )
+          // every row, a bad key too: the value is not sendable then, and
+          // the form holds its submit; no row is dropped
+          ? MapValue([for (final r in _rows) MapField(r.key, r.value)].lock)
           : ListValue([for (final r in _rows) r.value].lock),
     );
   }
@@ -173,8 +173,18 @@ class _ValueRowsEditorState extends State<ValueRowsEditor> {
     );
   }
 
+  /// What is wrong with the key of [r]; null when it is a key of its own.
+  String? _keyError(_Row r) => !widget.map
+      ? null
+      : r.key.isEmpty
+      ? S.current.rowsKeyMissing
+      : _rows.where((x) => x.key == r.key).length > 1
+      ? S.current.rowsKeyTwice(r.key)
+      : null;
+
   Widget _row(_Row r, AppColors c) {
     final nested = r.kind == RowKind.list || r.kind == RowKind.map;
+    final keyError = _keyError(r);
     final deep = widget.depth >= ValueRowsEditor.maxDepth;
     return Column(
       key: ValueKey(r.id),
@@ -191,6 +201,7 @@ class _ValueRowsEditorState extends State<ValueRowsEditor> {
                   key: ValueKey('${r.id}/key'),
                   initial: r.key,
                   hint: S.current.rowsKey,
+                  bad: keyError != null,
                   onChanged: (k) => _edit(() => r.key = k),
                 ),
               ),
@@ -210,6 +221,11 @@ class _ValueRowsEditorState extends State<ValueRowsEditor> {
             ),
           ],
         ),
+        if (keyError != null)
+          Text(
+            keyError,
+            style: TextStyle(fontSize: FontSizes.sm, color: c.bad),
+          ),
         if (nested)
           Padding(
             padding: Insets.nestedRows,
@@ -303,6 +319,7 @@ class _ValueRowsEditorState extends State<ValueRowsEditor> {
     required ValueChanged<String> onChanged,
     String? hint,
     bool number = false,
+    bool bad = false,
   }) => TextFormField(
     key: key,
     initialValue: initial,
@@ -319,7 +336,7 @@ class _ValueRowsEditorState extends State<ValueRowsEditor> {
       contentPadding: Insets.rowField,
       hintStyle: TextStyle(fontSize: FontSizes.md, color: c.text4),
       border: _border(c.line2),
-      enabledBorder: _border(c.line2),
+      enabledBorder: _border(bad ? c.bad : c.line2),
       disabledBorder: _border(c.line1),
       focusedBorder: _border(c.ember),
     ),

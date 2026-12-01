@@ -2,6 +2,7 @@ import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:ui/forms/action_form.dart';
 import 'package:ui/forms/param_form.dart';
 import 'package:ui/forms/value_rows_editor.dart';
 import 'package:ui/inputs/switch_row.dart';
@@ -102,14 +103,6 @@ void main() {
 
     await t.enterText(find.widgetWithText(TextFormField, 'host'), 'address');
     expect((got.last as MapValue).fields.first.key, 'address');
-
-    await t.tap(find.text('Add field'));
-    await t.pump();
-    expect(
-      (got.last as MapValue).fields,
-      hasLength(2),
-      reason: 'a field with no key is not sent',
-    );
   });
 
   testWidgets('a row changes kind: its value becomes one of that kind', (
@@ -148,5 +141,136 @@ void main() {
     );
     expect(find.byType(ValueRowsEditor), findsOneWidget);
     expect(got, isEmpty);
+  });
+
+  group('a map row needs a key of its own (no row is ever dropped)', () {
+    ActionForm form(ParamValue value, List<Map<String, ParamValue>> sent) =>
+        ActionForm(
+          fields: [
+            ParamFieldVm(
+              id: 'm',
+              label: 'M',
+              kind: ParamKind.map,
+              value: value,
+              required: true,
+              onChanged: (_) {},
+            ),
+          ],
+          submit: 'Send',
+          onSubmit: (v) {
+            sent.add(v);
+            return null;
+          },
+        );
+
+    Future<void> showForm(
+      WidgetTester t,
+      ParamValue value,
+      List<Map<String, ParamValue>> sent,
+    ) => t.pumpWidget(
+      frame(
+        SingleChildScrollView(
+          child: SizedBox(width: 600, child: form(value, sent)),
+        ),
+      ),
+    );
+
+    Future<void> send(WidgetTester t) async {
+      await t.tap(find.text('Send'));
+      await t.pump();
+    }
+
+    testWidgets('an empty key: the row says so, the submit waits', (
+      t,
+    ) async {
+      final sent = <Map<String, ParamValue>>[];
+      await showForm(
+        t,
+        MapValue(const [MapField('a', TextValue('x'))].lock),
+        sent,
+      );
+      await t.tap(find.text('Add field'));
+      await t.pump();
+      expect(find.text('Name this field: a field needs a key'), findsOneWidget);
+      await send(t);
+      expect(sent, isEmpty, reason: 'nothing is sent in part');
+
+      await t.enterText(find.widgetWithText(TextFormField, 'Key').last, 'b');
+      await t.pump();
+      expect(find.text('Name this field: a field needs a key'), findsNothing);
+      await send(t);
+      expect(
+        sent.single['m'],
+        MapValue(
+          const [
+            MapField('a', TextValue('x')),
+            MapField('b', TextValue('')),
+          ].lock,
+        ),
+      );
+    });
+
+    testWidgets('a key twice: both rows say so, the submit waits', (t) async {
+      final sent = <Map<String, ParamValue>>[];
+      await showForm(
+        t,
+        MapValue(
+          const [
+            MapField('a', NumberValue(1)),
+            MapField('b', NumberValue(2)),
+          ].lock,
+        ),
+        sent,
+      );
+      await t.enterText(find.widgetWithText(TextFormField, 'b'), 'a');
+      await t.pump();
+      expect(
+        find.text('The key “a” is used by another field'),
+        findsNWidgets(2),
+      );
+      await send(t);
+      expect(sent, isEmpty);
+
+      await t.enterText(find.widgetWithText(TextFormField, 'a').last, 'c');
+      await t.pump();
+      await send(t);
+      expect(
+        sent.single['m'],
+        MapValue(
+          const [
+            MapField('a', NumberValue(1)),
+            MapField('c', NumberValue(2)),
+          ].lock,
+        ),
+      );
+    });
+
+    testWidgets('a field keyed "" that came with the map is shown, not lost', (
+      t,
+    ) async {
+      final got = await show(
+        t,
+        MapValue(
+          const [
+            MapField('', NumberValue(1)),
+            MapField('a', TextValue('x')),
+          ].lock,
+        ),
+        map: true,
+      );
+      expect(find.text('Name this field: a field needs a key'), findsOneWidget);
+      await t.enterText(find.widgetWithText(TextFormField, 'x'), 'y');
+      expect(
+        got.last,
+        MapValue(
+          const [
+            MapField('', NumberValue(1)),
+            MapField('a', TextValue('y')),
+          ].lock,
+        ),
+        reason: 'the row keyed "" stays',
+      );
+      expect(got.last.sendable, isFalse);
+    });
   });
 }

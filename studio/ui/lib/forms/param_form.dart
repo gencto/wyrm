@@ -64,6 +64,17 @@ sealed class ParamValue extends Equatable {
     FileValue(:final name) => name,
     ListValue() || MapValue() => null,
   };
+
+  /// It can be sent as it is: every map in it names each field by a key of
+  /// its own (none empty, none twice). A form holds its submit while a
+  /// value is not (`ActionForm`); nothing of it is sent in part.
+  bool get sendable => switch (this) {
+    ListValue(:final items) => items.every((v) => v.sendable),
+    MapValue(:final fields) =>
+      fields.every((f) => f.key.isNotEmpty && f.value.sendable) &&
+          {for (final f in fields) f.key}.length == fields.length,
+    _ => true,
+  };
 }
 
 /// Nothing: an empty field.

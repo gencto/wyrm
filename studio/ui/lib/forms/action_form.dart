@@ -130,14 +130,17 @@ class _ActionFormState extends State<ActionForm> {
     super.dispose();
   }
 
-  bool get _complete => widget.fields.every(
-    (f) =>
-        !f.required ||
-        switch (_values[f.id]) {
-          null || NoValue() || TextValue(text: '') => false,
-          _ => true,
-        },
-  );
+  bool get _complete =>
+      widget.fields.every(
+        (f) =>
+            !f.required ||
+            switch (_values[f.id]) {
+              null || NoValue() || TextValue(text: '') => false,
+              _ => true,
+            },
+      ) &&
+      // a map row with no key, or a key twice, holds the submit
+      _values.values.every((v) => v.sendable);
 
   Future<void> _pick(ParamFieldVm f) async {
     final file = await FilePicker.pickFile();

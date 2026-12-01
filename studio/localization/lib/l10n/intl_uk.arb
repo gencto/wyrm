@@ -2476,5 +2476,8 @@
     "errDeedReadDevices": "прочитати пристрої",
     "errDeedSignOut": "вийти всюди",
     "errDeedEnableDevice": "увімкнути розблокування цим пристроєм",
-    "errDeedProbeRange": "перевірити діапазон адрес"
+    "errDeedProbeRange": "перевірити діапазон адрес",
+    "rowsKeyMissing": "Назвіть це поле: полю потрібен ключ",
+    "rowsKeyTwice": "Ключ «{key}» уже має інше поле",
+    "@rowsKeyTwice": {"placeholders": {"key": {"type": "String"}}}
 }
