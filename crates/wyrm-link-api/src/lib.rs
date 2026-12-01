@@ -390,7 +390,10 @@ pub trait Host {
     }
     /// The reply comes through [`App::on_reply`].
     fn set(&mut self, key: &str, value: Value) -> Result<ReqId, AppError>;
-    fn invoke(&mut self, key: &str, action: &str, args: Value) -> Result<ReqId, AppError>;
+    /// Sends `request` as the arguments of `action` on `key`; the reply comes through
+    /// [`App::on_reply`]. (A call this link sends is a `request`; `args` names the arguments
+    /// of an action this link answers, [`App::on_invoke`].)
+    fn invoke(&mut self, key: &str, action: &str, request: Value) -> Result<ReqId, AppError>;
     // network, within the link's `net` allowlist; `addr` is an IP literal, or a host name the
     // list names (resolved by the host, ordinary addresses only: ADR 0026)
     fn tcp_connect(&mut self, addr: &str, port: u16, timeout_ms: u32) -> Result<ConnId, AppError>;

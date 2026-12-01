@@ -62,11 +62,11 @@ impl Host for Fake {
     fn set(&mut self, _key: &str, _value: Value) -> Result<ReqId, AppError> {
         Err(AppError::new(Status::NotSupported, "set"))
     }
-    fn invoke(&mut self, key: &str, action: &str, args: Value) -> Result<ReqId, AppError> {
+    fn invoke(&mut self, key: &str, action: &str, request: Value) -> Result<ReqId, AppError> {
         self.next += 1;
         let id = ReqId(self.next);
         self.invokes
-            .push((id, key.to_owned(), action.to_owned(), args));
+            .push((id, key.to_owned(), action.to_owned(), request));
         Ok(id)
     }
     fn tcp_connect(&mut self, _a: &str, _p: u16, _t: u32) -> Result<ConnId, AppError> {

@@ -102,7 +102,8 @@ that is none (`id: required` for `null`, `id: a record id`); these are
 
 An `edit` keeps what it does not give. A `null` is no value of a typed argument (the SDK
 refuses it), so an `edit` cannot take a limit of `out_of_range` away (`min` or `max` back
-to none): remove the watch and add it again.
+to none): remove the watch and add it again. (Decided: a `null` in an `edit` will clear an
+optional field; the change it needs in the SDK is in `docs/backlog.md` §16.)
 
 Common fields: `type` (`alert`, `warning`, `fault`), `message` (a template:
 `{name}` is the key's last segment, `{source}`, `{value}`, `{quality}`, `{class}`, `{watch}`,

@@ -6834,6 +6834,7 @@ name = "wyrm-link-alarm"
 version = "0.2.0"
 dependencies = [
  "jiff",
+ "minicbor",
  "serde_json",
  "tokio",
  "wyrm-core",
