@@ -128,7 +128,7 @@ void main() {
     expect(
       s.state.changes.message,
       isA<CallRefusal>()
-          .having((r) => r.status, 'status', 'permission_denied')
+          .having((r) => r.status.known, 'status', Status.permissionDenied)
           .having((r) => r.message, 'message', contains('no'))
           .having((r) => r.key, 'key', isNotNull),
     );

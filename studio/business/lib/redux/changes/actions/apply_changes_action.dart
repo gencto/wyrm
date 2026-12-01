@@ -41,7 +41,7 @@ class ApplyChangesAction extends Action with WaitingAction {
         touched.add(c.key);
       } on WyrmException catch (e) {
         refusal = CallRefusal(
-          status: e.status.name,
+          status: e.status,
           message: e.message,
           key: c.key,
         );

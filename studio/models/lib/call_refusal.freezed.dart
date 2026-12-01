@@ -15,8 +15,9 @@ T _$identity<T>(T value) => value;
 /// @nodoc
 mixin _$CallRefusal {
 
-/// The status by its wire name (`permission_denied`).
- String get status;/// The broker's words, as they came; empty when it sent none.
+/// The status as the broker sent it (`permission_denied`, or a code
+/// this client does not know by name: [StatusCode.name] words it).
+ StatusCode get status;/// The broker's words, as they came; empty when it sent none.
  String get message;/// The key the call was made on, when the screen names it.
  String? get key;
 /// Create a copy of CallRefusal
@@ -54,7 +55,7 @@ abstract mixin class $CallRefusalCopyWith<$Res>  {
   factory $CallRefusalCopyWith(CallRefusal value, $Res Function(CallRefusal) _then) = _$CallRefusalCopyWithImpl;
 @useResult
 $Res call({
- String status, String message, String? key
+ StatusCode status, String message, String? key
 });
 
 
@@ -74,7 +75,7 @@ class _$CallRefusalCopyWithImpl<$Res>
 @pragma('vm:prefer-inline') @override $Res call({Object? status = null,Object? message = null,Object? key = freezed,}) {
   return _then(CallRefusal(
 status: null == status ? _self.status : status // ignore: cast_nullable_to_non_nullable
-as String,message: null == message ? _self.message : message // ignore: cast_nullable_to_non_nullable
+as StatusCode,message: null == message ? _self.message : message // ignore: cast_nullable_to_non_nullable
 as String,key: freezed == key ? _self.key : key // ignore: cast_nullable_to_non_nullable
 as String?,
   ));
@@ -91,8 +92,9 @@ class _CallRefusal implements CallRefusal {
   const _CallRefusal({required this.status, this.message = '', this.key});
   
 
-/// The status by its wire name (`permission_denied`).
-@override final  String status;
+/// The status as the broker sent it (`permission_denied`, or a code
+/// this client does not know by name: [StatusCode.name] words it).
+@override final  StatusCode status;
 /// The broker's words, as they came; empty when it sent none.
 @override@JsonKey() final  String message;
 /// The key the call was made on, when the screen names it.
@@ -130,7 +132,7 @@ abstract mixin class _$CallRefusalCopyWith<$Res> implements $CallRefusalCopyWith
   factory _$CallRefusalCopyWith(_CallRefusal value, $Res Function(_CallRefusal) _then) = __$CallRefusalCopyWithImpl;
 @override @useResult
 $Res call({
- String status, String message, String? key
+ StatusCode status, String message, String? key
 });
 
 
@@ -150,7 +152,7 @@ class __$CallRefusalCopyWithImpl<$Res>
 @override @pragma('vm:prefer-inline') $Res call({Object? status = null,Object? message = null,Object? key = freezed,}) {
   return _then(_CallRefusal(
 status: null == status ? _self.status : status // ignore: cast_nullable_to_non_nullable
-as String,message: null == message ? _self.message : message // ignore: cast_nullable_to_non_nullable
+as StatusCode,message: null == message ? _self.message : message // ignore: cast_nullable_to_non_nullable
 as String,key: freezed == key ? _self.key : key // ignore: cast_nullable_to_non_nullable
 as String?,
   ));
