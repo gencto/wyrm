@@ -15,6 +15,7 @@ import 'package:ui/models/unlock_prompts.dart';
 
 import 'app.dart';
 import 'common/app_store.dart';
+import 'common/blocking_actions.dart';
 import 'common/window.dart';
 import 'faults.dart';
 import 'navigation/app_router.dart';
@@ -64,6 +65,8 @@ Future<void> runEnv(Environment env) async {
     store = await createStore(
       env,
       prompts: devicePrompts,
+      // the barrier's list keeps up with the mixin (debug builds)
+      actionObservers: [BlockingActionCheck()],
     );
   } on StorageFault catch (fault) {
     debugPrint('settings did not open: $fault');
