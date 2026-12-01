@@ -840,3 +840,44 @@ fn a_check_refuses_what_the_action_would_and_does_nothing() {
         )
         .is_err());
 }
+
+/// Spec 05 0.2.38: a `null` of an optional argument is not given. An ad hoc `send` with
+/// `format: null` uses the bot's format, as one without it; an `edit` with `null` keeps the
+/// field (no parameter of the messenger says `clears`).
+#[test]
+fn a_null_argument_is_not_given() {
+    let api = Api::start();
+    let mut h = telegram(&api);
+    // the bot sends plain text (index 2 of html, markdown, plain)
+    h.invoke("ops", "edit", map(&[("format", Value::UInt(2))]))
+        .expect("plain");
+    for (i, args) in [
+        map(&[("text", s("a < b & c")), ("to", s("team"))]),
+        map(&[
+            ("text", s("a < b & c")),
+            ("to", s("team")),
+            ("format", Value::Null),
+        ]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        h.check("ops", "send", args.clone()).expect("checks");
+        h.invoke("ops", "send", args).expect("send");
+        h.until("sent", |h| api.calls("sendMessage").len() == i + 1);
+        let m = &api.calls("sendMessage")[i].body;
+        assert!(m.get("parse_mode").is_none(), "plain, as the bot: {m:?}");
+        assert_eq!(m["text"], "a < b & c");
+    }
+    // an edit with `null` keeps the recipient's thread
+    h.invoke(
+        "ops/recipients/team",
+        "edit",
+        map(&[("thread", Value::Null)]),
+    )
+    .expect("edit");
+    h.invoke("ops", "send", map(&[("text", s("t")), ("to", s("team"))]))
+        .expect("send");
+    h.until("sent", |h| api.calls("sendMessage").len() == 3);
+    assert_eq!(api.calls("sendMessage")[2].body["message_thread_id"], 7);
+}

@@ -1554,9 +1554,8 @@ impl Uplink {
         }
         for (k, v) in args {
             match v {
-                Value::Null => {
-                    m.remove(k);
-                }
+                // not given (spec 05 0.2.38: no parameter here says `clears`): kept
+                Value::Null => {}
                 Value::Str(s) if s.is_empty() && k != "select" => {
                     m.remove(k);
                 }

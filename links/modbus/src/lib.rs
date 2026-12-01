@@ -342,7 +342,8 @@ fn bit_table_default(v: &Value) -> Value {
     };
     let bits = matches!(m.get("table"), Some(Value::Str(t)) if t == "coil" || t == "discrete");
     let mut m = m.clone();
-    if bits && !m.contains_key("dtype") {
+    // a `null` is not given (spec 05 0.2.38), as absent
+    if bits && m.get("dtype").is_none_or(|d| *d == Value::Null) {
         m.insert("dtype".into(), Value::Str(DType::Binary.name().into()));
     }
     Value::Map(m)
@@ -1716,6 +1717,29 @@ impl Driver for ModbusDriver {
             Transport::Slave(s) => s.note(),
             Transport::Master(_) => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod null_tests {
+    use super::{DType, Point, Value};
+    use wyrm_link_sdk::driver::params::Params;
+
+    /// Spec 05 0.2.38: a `null` `dtype` is not given, so a coil is `binary` as without one.
+    #[test]
+    fn a_null_dtype_of_a_coil_is_binary() {
+        let point = |dtype: Option<Value>| {
+            let mut m = std::collections::BTreeMap::from([
+                ("table".to_owned(), Value::from("coil")),
+                ("addr".to_owned(), Value::UInt(1)),
+            ]);
+            if let Some(d) = dtype {
+                m.insert("dtype".to_owned(), d);
+            }
+            Point::from_value(&Value::Map(m)).map(|p| p.dtype)
+        };
+        assert_eq!(point(None).ok(), Some(DType::Binary));
+        assert_eq!(point(Some(Value::Null)).ok(), Some(DType::Binary));
     }
 }
 

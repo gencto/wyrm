@@ -68,6 +68,12 @@ fn denied(msg: impl Into<String>) -> AppError {
     AppError::new(Status::PermissionDenied, msg)
 }
 
+/// The argument `k` is given: there and not `null` (spec 05 0.2.38: a `null`
+/// of a parameter without `clears` is not given).
+fn given(m: &Map, k: &str) -> bool {
+    !matches!(m.get(k), None | Some(Value::Null))
+}
+
 fn args_of(args: Value) -> Result<Map, AppError> {
     match args {
         Value::Map(m) => Ok(m),
@@ -1387,7 +1393,7 @@ impl<C: Chat> Messenger<C> {
             None => Self::to_of(&args, &[])?,
         };
         args.remove("to");
-        if !args.contains_key("format") {
+        if !given(&args, "format") {
             let f = self.bot(bot)?.def.format;
             args.insert("format".into(), Value::Str(f.name().into()));
         }
@@ -1857,7 +1863,7 @@ impl<C: Chat> Messenger<C> {
                 }
                 let mut fields = m.clone();
                 fields.remove("to");
-                if !fields.contains_key("format") {
+                if !given(&fields, "format") {
                     fields.insert("format".into(), Value::Str(b.def.format.name().into()));
                 }
                 Template::parse("send", kind, &fields).map_err(invalid)?;
@@ -1928,9 +1934,8 @@ impl<C: Chat> Messenger<C> {
         }
         for (k, v) in args {
             match v {
-                Value::Null => {
-                    base.remove(k);
-                }
+                // not given (spec 05 0.2.38: no parameter here says `clears`): kept
+                Value::Null => {}
                 Value::Str(s) if s.is_empty() => {
                     base.remove(k);
                 }

@@ -110,7 +110,10 @@ fn text<'a>(m: &'a BTreeMap<String, Value>, k: &str) -> Option<&'a str> {
 /// Is this `approve` the form of a gateway user (`steps`), for the gateway to sign? With
 /// `approvals` the caller brings its own tokens and the gateway adds nothing.
 pub(crate) fn asks_for_tokens(args: &Value) -> bool {
-    matches!(args, Value::Map(m) if m.contains_key("steps") && !m.contains_key("approvals"))
+    // a `null` is not given (spec 05 0.2.38): `approvals: null` asks as its absence does
+    let given =
+        |m: &BTreeMap<String, Value>, k: &str| !matches!(m.get(k), None | Some(Value::Null));
+    matches!(args, Value::Map(m) if given(m, "steps") && !given(m, "approvals"))
 }
 
 /// Rule 0 of the module, before anything is read: `human` is a person's own session,
@@ -494,6 +497,12 @@ mod tests {
             ("approvals", map([("1", Value::Bytes(vec![1]))])),
         ]);
         assert!(!asks_for_tokens(&own));
+        // spec 05 0.2.38: `approvals: null` is not given, as absent
+        let mut none = ok.clone();
+        if let Value::Map(m) = &mut none {
+            m.insert("approvals".to_owned(), Value::Null);
+        }
+        assert!(asks_for_tokens(&none));
         assert!(!asks_for_tokens(&map([(
             "approvals",
             Value::Map(BTreeMap::new())
