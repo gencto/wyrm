@@ -12,7 +12,7 @@ use wyrm_core::args::{ArgError, Fault};
 use wyrm_core::meta::{Editor, ParamMeta};
 use wyrm_core::value::IntError;
 use wyrm_core::{TypeCode, Value};
-use wyrm_link_sdk::{Args, LinkError, Secret, SecretBytes, SecretLine};
+use wyrm_link_sdk::{Args, LinkError, Patch, Secret, SecretBytes, SecretLine};
 
 wyrm_core::name_enum! {
     pub enum Mode as "mode" {
@@ -446,4 +446,83 @@ fn the_names_are_a_constant() {
     assert!(!n.repeats_in(n));
     // every declared parameter is a name, and the reverse
     assert_eq!(Install::params().len(), n.own.len() + n.flat[0].own.len());
+}
+
+/// An `edit` that can take a value away (ADR 0029): `Patch<T>` fields.
+#[derive(Args, Debug, PartialEq)]
+struct Edit {
+    #[param(display = "Limit", min = 0.0, max = 100.0)]
+    limit: Patch<f64>,
+    #[param(trim, nonempty)]
+    note: Patch<String>,
+    #[param(choice)]
+    mode: Patch<Mode>,
+    plain: Option<u32>,
+}
+
+/// `Patch<T>` is declared as `Option<T>` is (not required, its bounds and
+/// set kept); absent keeps, `null` clears, a value sets; a bound is checked
+/// on a value only; an empty `nonempty` text keeps.
+#[test]
+fn a_patch_field_keeps_clears_or_sets() {
+    let a = Edit::action();
+    assert_eq!(
+        a.params["limit"],
+        ParamMeta::of(TypeCode::Number).display("Limit")
+    );
+    assert_eq!(a.params["note"], ParamMeta::of(TypeCode::String));
+    assert_eq!(
+        a.params["mode"],
+        ParamMeta::of(TypeCode::String).enum_values(["add", "replace"])
+    );
+    assert_eq!(a.params["plain"], ParamMeta::of(TypeCode::Number));
+
+    let keep = Edit {
+        limit: Patch::Keep,
+        note: Patch::Keep,
+        mode: Patch::Keep,
+        plain: None,
+    };
+    assert_eq!(Edit::decode(map(&[])).unwrap(), keep);
+    // `null`: a patch clears, an `Option` is not given
+    assert_eq!(
+        Edit::decode(map(&[
+            ("limit", Value::Null),
+            ("note", Value::Null),
+            ("mode", Value::Null),
+            ("plain", Value::Null),
+        ]))
+        .unwrap(),
+        Edit {
+            limit: Patch::Clear,
+            note: Patch::Clear,
+            mode: Patch::Clear,
+            plain: None,
+        }
+    );
+    assert_eq!(
+        Edit::decode(map(&[
+            ("limit", Value::UInt(7)),
+            ("note", " n ".into()),
+            ("mode", "replace".into()),
+        ]))
+        .unwrap(),
+        Edit {
+            limit: Patch::Set(7.0),
+            note: Patch::Set("n".to_owned()),
+            mode: Patch::Set(Mode::Replace),
+            plain: None,
+        }
+    );
+    // an empty text of a `nonempty` field keeps
+    assert_eq!(Edit::decode(map(&[("note", "  ".into())])).unwrap(), keep);
+    // bounds and types are the value's
+    assert_eq!(
+        Edit::decode(map(&[("limit", Value::UInt(101))])).unwrap_err(),
+        ArgError::new("limit", Fault::Above("101".to_owned(), "100".to_owned()))
+    );
+    assert_eq!(
+        Edit::decode(map(&[("mode", Value::UInt(1))])).unwrap_err(),
+        ArgError::new("mode", Fault::Type("a name"))
+    );
 }

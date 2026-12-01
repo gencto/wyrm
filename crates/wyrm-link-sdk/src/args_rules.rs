@@ -196,6 +196,40 @@
 //! }
 //! ```
 //!
+//! A `Patch<T>` field (an `edit` that `null` clears) keeps the stored value
+//! when it is absent: it takes no `absent` and no `default`.
+//!
+//! ```
+//! use wyrm_link_sdk::{Args, Patch};
+//!
+//! #[derive(Args)]
+//! struct Edit {
+//!     #[param(min = 0.0)]
+//!     limit: Patch<f64>,
+//! }
+//! assert_eq!(Edit::params().len(), 1);
+//! ```
+//!
+//! ```compile_fail
+//! use wyrm_link_sdk::{Args, Patch};
+//!
+//! #[derive(Args)]
+//! struct Edit {
+//!     #[param(absent = Patch::Keep)]
+//!     limit: Patch<f64>,
+//! }
+//! ```
+//!
+//! ```compile_fail
+//! use wyrm_link_sdk::{Args, Patch};
+//!
+//! #[derive(Args)]
+//! struct Edit {
+//!     #[param(default = Patch::Keep)]
+//!     limit: Patch<f64>,
+//! }
+//! ```
+//!
 //! A secret is kept in a secret type: `secret` on a `String` does not compile
 //! (a derived `Debug` would print it, and nothing would clear it).
 //!
