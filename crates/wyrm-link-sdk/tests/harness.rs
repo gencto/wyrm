@@ -693,6 +693,42 @@ async fn val_answered_only_when_enabled() {
     h.stop().await;
 }
 
+/// `~val` reads have a budget of their own (4 times the read budget): twice
+/// that burst leaves a `~meta` read its answer, and a `~val` read past it
+/// gets no reply and is not told to the driver (`LinkCtx::reads`).
+#[tokio::test(flavor = "multi_thread")]
+async fn val_reads_have_their_own_budget() {
+    let h = TestHarness::<Demo>::start_with(Calls::default(), |c| {
+        c.answer_val = true;
+        // burst 4 for `~meta`/list reads, 16 for `~val` reads; almost no refill
+        c.read_rate_limit = Some((0.01, 4.0));
+    })
+    .await;
+    h.ctx()
+        .update("ahu1/fan", true, Quality::Good, 5)
+        .await
+        .unwrap();
+    let mut reads = h.ctx().reads();
+    let mut answered = 0;
+    for _ in 0..32 {
+        answered += h
+            .query(&h.key("ahu1/fan", "~val"), None, Default::default())
+            .await
+            .len();
+    }
+    assert_eq!(answered, 16, "the ~val burst, and nothing past it");
+    let mut told = 0;
+    while let Ok(p) = reads.try_recv() {
+        assert_eq!(p, "ahu1/fan");
+        told += 1;
+    }
+    assert_eq!(told, 16, "a refused ~val read reached the driver");
+    let (att, m) = h.meta("ahu1").await;
+    assert_eq!(status(&att), Status::Ok);
+    assert!(m.is_some());
+    h.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn remove_node_deletes_and_updates_parent() {
     let (h, _) = harness().await;

@@ -106,6 +106,11 @@ const READS: &str = "reads";
 const READ_SHARDS: u64 = 1024;
 /// Per-shard budget as a fraction of the link-wide one.
 const SHARD_SHARE: f64 = 0.05;
+/// `~val` reads have a budget of their own, this many times the link's read
+/// rate and burst (`LinkConfig::read_rate_limit`): a historian's group of
+/// watches reads thousands of values at once, and those reads must not use
+/// up the budget of `~meta` and list reads.
+const VAL_READ_SHARE: f64 = 4.0;
 
 impl LinkConfig {
     pub fn new(site: impl Into<String>, link: impl Into<String>) -> Self {
@@ -372,6 +377,9 @@ pub async fn spawn<L: Link>(
         read_limiter: cfg
             .read_rate_limit
             .map(|(r, b)| crate::guard::RateLimiter::new(r, b)),
+        val_limiter: cfg
+            .read_rate_limit
+            .map(|(r, b)| crate::guard::RateLimiter::new(r * VAL_READ_SHARE, b * VAL_READ_SHARE)),
         shard_limiter: cfg.read_rate_limit.map(|(r, b)| {
             crate::guard::RateLimiter::new(r * SHARD_SHARE, (b * SHARD_SHARE).max(2.0))
         }),
@@ -686,6 +694,8 @@ struct Shared<C> {
     limiter: Option<crate::guard::RateLimiter>,
     anon_limiter: Option<crate::guard::RateLimiter>,
     read_limiter: Option<crate::guard::RateLimiter>,
+    /// The budget of `~val` reads, apart from `read_limiter` ([`VAL_READ_SHARE`]).
+    val_limiter: Option<crate::guard::RateLimiter>,
     /// `pub/**` profiles of the site, followed live (spec 02 inheritance).
     profiles: Profiles,
     shard_limiter: Option<crate::guard::RateLimiter>,
@@ -989,12 +999,26 @@ impl<C: Send + 'static> Shared<C> {
             }
         };
         let (path, suffix) = (path.to_owned(), suffix.to_owned());
+        // `~val` reads have a budget of their own (`VAL_READ_SHARE`); past
+        // it a read gets no reply (a storage answers it) and reaches nothing
+        // of the driver. Other reads share the read budget.
+        if suffix == SUFFIX_VAL {
+            if self.val_limiter.as_ref().is_none_or(|l| l.allow(READS)) {
+                if self.answer_val {
+                    let last = self.ctx.last(&path);
+                    if let Some(Ok(p)) = last.as_ref().map(encode) {
+                        let key = q.key_expr().as_str().to_owned();
+                        reply(&q, &key, p, None, false).await;
+                    }
+                }
+                self.ctx.note_read(&path);
+            }
+            return;
+        }
         let is_read = suffix != SUFFIX_SET && !suffix.starts_with("~act/");
         if is_read && !self.read_allowed(&path) {
-            if suffix != SUFFIX_VAL {
-                let e = LinkError::new(Status::RateLimited, "too many reads");
-                reply_here(&q, Vec::new(), err_att(&e), false).await;
-            }
+            let e = LinkError::new(Status::RateLimited, "too many reads");
+            reply_here(&q, Vec::new(), err_att(&e), false).await;
             return;
         }
         match suffix.as_str() {
@@ -1007,16 +1031,6 @@ impl<C: Send + 'static> Shared<C> {
                 };
                 reply_here(&q, payload, att, false).await;
                 drop(answering);
-                self.ctx.note_read(&path);
-            }
-            SUFFIX_VAL => {
-                if self.answer_val {
-                    let last = self.ctx.last(&path);
-                    if let Some(Ok(p)) = last.as_ref().map(encode) {
-                        let key = q.key_expr().as_str().to_owned();
-                        reply(&q, &key, p, None, false).await;
-                    }
-                }
                 self.ctx.note_read(&path);
             }
             SUFFIX_SET => {
