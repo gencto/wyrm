@@ -12,25 +12,36 @@ import '../../common/action.dart';
 /// (docs/backups.md §3). After a lost answer it would else hold one of the
 /// broker's two upload places for an hour (#140). A download that runs
 /// goes on.
+///
+/// The dialog closes at once, in one state; the abort is sent after it
+/// and changes no state: a store change while it waits (a broker that
+/// restarts after a replace answers late) is never overwritten.
 class CloseBackupAction extends Action {
   @override
   Future<AppState?> reduce() async {
     final upload = backups.upload;
-    final next = state.copyWith.backups(
-      stage: null,
-      link: null,
-      job: null,
-      upload: null,
-      uploadName: null,
-      uploadSize: 0,
-      uploaded: 0,
-      check: null,
-      result: null,
-      staged: const IListConst([]),
-    );
-    if (upload != null && site.root != null) {
-      await abortUpload(deps.wyrm, '${site.root}/sys/backups', upload);
+    final root = site.root;
+    dispatchSync(_Closed());
+    if (upload != null && root != null) {
+      await abortUpload(deps.wyrm, '$root/sys/backups', upload);
     }
-    return next;
+    return null;
   }
+}
+
+/// The dialog's state reset: nothing of it stays shown.
+class _Closed extends Action {
+  @override
+  AppState reduce() => state.copyWith.backups(
+    stage: null,
+    link: null,
+    job: null,
+    upload: null,
+    uploadName: null,
+    uploadSize: 0,
+    uploaded: 0,
+    check: null,
+    result: null,
+    staged: const IListConst([]),
+  );
 }

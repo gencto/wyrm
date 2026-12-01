@@ -1640,6 +1640,23 @@ void main() {
       });
     });
 
+    test('a store change while the abort waits is kept (#140, review of '
+        '#249)', () async {
+      await uploaded();
+      final gate = api.hold('$_b ▸ restore_abort');
+      final closing = s.dispatchAndWait(CloseBackupAction());
+      await Future<void>.delayed(Duration.zero);
+      // closed at once, before the broker answers
+      expect(s.state.backups.stage, isNull);
+      expect(s.state.backups.upload, isNull);
+      // a value arrives while the abort waits (a broker that restarts)
+      live('b1', {'status': 'done'});
+      gate.complete();
+      await closing;
+      expect(invokes('restore_abort'), hasLength(1));
+      expect(s.state.live.values['$_b/b1/status']?.value, 'done');
+    });
+
     test('closing before the restore drops the upload', () async {
       await uploaded();
 
