@@ -5,7 +5,7 @@ import '../../app_state.dart';
 import '../../common/action.dart';
 
 /// `<agent>/tasks/<id>` ▸ `reject {reason}`: the plan is not run.
-class RejectTaskAction extends Action with WaitingAction {
+class RejectTaskAction extends Action {
   RejectTaskAction(this.id, {this.reason = ''});
 
   final String id;

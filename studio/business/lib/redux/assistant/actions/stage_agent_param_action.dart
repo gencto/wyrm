@@ -31,7 +31,7 @@ import '../../links/actions/retrieve_link_history_action.dart';
 /// before, so a second edit keeps the first. An edit that brings every
 /// param back to the revision unstages the update. The review card names
 /// each param that changes, with what it was and what it will be.
-class StageAgentParamAction extends Action with WaitingAction {
+class StageAgentParamAction extends Action {
   /// `require_approval` becomes [mode].
   StageAgentParamAction.mode(ApprovalMode mode)
     : _edit = ((p) => p.copyWith(requireApproval: mode));

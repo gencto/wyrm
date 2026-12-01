@@ -5,7 +5,7 @@ import '../../app_state.dart';
 import '../../common/action.dart';
 
 /// Removes a user of the gateway.
-class RemoveUserAction extends Action with WaitingAction {
+class RemoveUserAction extends Action {
   RemoveUserAction(this.name);
 
   final String name;

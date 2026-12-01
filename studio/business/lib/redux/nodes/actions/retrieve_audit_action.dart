@@ -10,7 +10,7 @@ import '../../common/action.dart';
 /// Explorer › Audit: the records of the site's `sys/audit` ▸ `tail {n}`
 /// whose key is [key] or below it, newest first. The tail needs `config` on
 /// `sys/audit`; the tab says so when the user lacks it.
-class RetrieveAuditAction extends Action with WaitingAction {
+class RetrieveAuditAction extends Action {
   RetrieveAuditAction(this.key, {this.n = 500});
 
   @override

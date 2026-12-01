@@ -4,7 +4,7 @@ import '../../common/action.dart';
 
 /// `<agent>/tasks/<id>` ▸ `cancel`: planning or running stops; what was
 /// done stays done.
-class CancelTaskAction extends Action with WaitingAction {
+class CancelTaskAction extends Action {
   CancelTaskAction(this.id);
 
   final String id;

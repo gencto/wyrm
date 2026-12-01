@@ -6,7 +6,7 @@ import 'retrieve_peers_action.dart';
 /// `sys/upstream` ▸ `add {name, url, ca, token?, enabled?, allow_config?}`
 /// (config): this broker dials out to the upstream and asks it to authorize
 /// it there (ADR 0015).
-class AddUpstreamAction extends Action with WaitingAction {
+class AddUpstreamAction extends Action {
   AddUpstreamAction(this.args);
 
   @override

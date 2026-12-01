@@ -9,7 +9,7 @@ import '../../common/action.dart';
 /// (a tile's tooltip and unit). The admin's `view=list` carries no `attr`,
 /// so each node's `~meta` is read on its own, once per site: a site whose
 /// descriptions are held is not read again.
-class RetrieveSysAboutAction extends Action with WaitingAction {
+class RetrieveSysAboutAction extends Action {
   @override
   Future<AppState?> reduce() async {
     final root = site.root;

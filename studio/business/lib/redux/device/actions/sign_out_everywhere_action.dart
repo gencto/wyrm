@@ -14,7 +14,7 @@ import 'remove_device_action.dart';
 /// user ends and every device is signed out, this one too (a new user
 /// generation, ADR 0050 decision 5). This computer's device is turned off
 /// first, so its key goes with it, then Studio logs out.
-class SignOutEverywhereAction extends Action with NonReentrant, WaitingAction {
+class SignOutEverywhereAction extends Action with NonReentrant {
   @override
   Future<AppState?> reduce() async {
     final session = deps.session;

@@ -7,7 +7,7 @@ import 'retrieve_access_action.dart';
 
 /// `sys` ▸ `update_permissions {role, path, level}` (config): a role's
 /// grant on a key pattern; `none` takes it back.
-class SetGrantAction extends Action with WaitingAction {
+class SetGrantAction extends Action {
   SetGrantAction(this.role, this.path, this.level);
 
   @override

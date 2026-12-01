@@ -11,7 +11,7 @@ import '../../common/action.dart';
 /// (`POST /api/confirm`). Then the dialog closes and the same request goes
 /// again (the gate of `AppDependencies`). A cancelled prompt or a wrong
 /// password keeps the dialog open with its line.
-class ConfirmStepUpAction extends Action with NonReentrant, WaitingAction {
+class ConfirmStepUpAction extends Action with NonReentrant {
   ConfirmStepUpAction({this.reason, this.password});
 
   /// The prompt's line; null for the words of `deps.prompts`.

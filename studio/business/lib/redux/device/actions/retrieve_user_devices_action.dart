@@ -10,7 +10,7 @@ import '../../common/action.dart';
 
 /// The devices of [user] in the Access › Users drawer
 /// (`GET /api/users/<u>/devices`, admin).
-class RetrieveUserDevicesAction extends Action with WaitingAction {
+class RetrieveUserDevicesAction extends Action {
   RetrieveUserDevicesAction(this.user, {super.quiet});
 
   final String user;
