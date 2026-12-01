@@ -61,6 +61,10 @@ class StageInvokeAction extends Action {
   }
 
   static String _short(Object? v) {
+    // A field cleared in an `edit`: sent as `null` (spec 05 0.2.38).
+    if (v == clearedArg) {
+      return 'null';
+    }
     final s = switch (plainValueOf(v)) {
       PlainValueBytes(:final bytes) => '${bytes.length} bytes',
       // A name cleared (`display`, ADR 0042 §4).

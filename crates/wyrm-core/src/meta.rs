@@ -76,6 +76,9 @@ pub struct ParamMeta {
     /// How a form edits the value ([`Editor`]). A name this build does not
     /// know is kept as written and encoded back unchanged; UIs ignore it.
     pub editor: Option<OrUnknown<Editor>>,
+    /// An explicit `null` clears the field (spec 02/05 0.2.38): an `edit`'s
+    /// `Patch<T>` field. On the wire only when true (`"clears": true`).
+    pub clears: bool,
 }
 
 /// Action result kind.
@@ -184,6 +187,7 @@ impl<C> Encode<C> for ParamMeta {
             self.description.is_some(),
             self.placeholder.is_some(),
             self.editor.is_some(),
+            self.clears,
         ]
         .iter()
         .filter(|b| **b)
@@ -200,8 +204,11 @@ impl<C> Encode<C> for ParamMeta {
             e.u8(3)?;
             enc_str_array(e, ev)?;
         }
-        // text keys after int keys, by length then bytes: "editor"(6)
+        // text keys after int keys, by length then bytes: "clears" "editor"(6)
         // "default" "display"(7) "required"(8) "description" "placeholder"(11)
+        if self.clears {
+            e.str("clears")?.bool(true)?;
+        }
         if let Some(x) = &self.editor {
             e.str("editor")?.str(x.name())?;
         }
@@ -446,6 +453,7 @@ impl<'b, C> Decode<'b, C> for ParamMeta {
                     "description" => p.description = Some(d.str()?.to_owned()),
                     "placeholder" => p.placeholder = Some(d.str()?.to_owned()),
                     "editor" => p.editor = Some(OrUnknown::of(d.str()?)),
+                    "clears" => p.clears = d.bool()?,
                     _ => d.skip()?,
                 },
                 _ => match d.u32()? {
@@ -744,6 +752,13 @@ impl ParamMeta {
 
     pub fn required(mut self, r: bool) -> Self {
         self.required = Some(r);
+        self
+    }
+
+    /// An explicit `null` clears the field (`#[derive(Args)]` sets it on a
+    /// `Patch<T>` field).
+    pub fn clears(mut self, c: bool) -> Self {
+        self.clears = c;
         self
     }
 

@@ -2,8 +2,10 @@ import 'dart:typed_data';
 
 import 'package:equatable/equatable.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
+import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../buttons/button.dart';
 import '../indicators/app_icon.dart';
 import '../indicators/app_icon_view.dart';
 import '../inputs/switch_row.dart';
@@ -57,7 +59,7 @@ sealed class ParamValue extends Equatable {
 
   /// What a typed field shows for it; null for none.
   String? get shown => switch (this) {
-    NoValue() => null,
+    NoValue() || ClearedValue() => null,
     TextValue(:final text) => text,
     NumberValue(:final value) => '$value',
     FlagValue(:final on) => '$on',
@@ -83,6 +85,18 @@ final class NoValue extends ParamValue {
 
   @override
   List<Object?> get props => const [];
+}
+
+/// Cleared: a field whose meta says `clears` (spec 02 0.2.38) is sent as
+/// `null`, which takes the stored value away. [was] is what the field held
+/// before, given back by *Undo*.
+final class ClearedValue extends ParamValue {
+  const ClearedValue(this.was);
+
+  final ParamValue was;
+
+  @override
+  List<Object?> get props => [was];
 }
 
 /// A text (the text kinds, a choice, a number typed so far that is none).
@@ -172,6 +186,7 @@ final class ParamFieldVm extends Equatable {
     this.choiceLabels = const {},
     this.code,
     this.required = false,
+    this.clearable = false,
     this.error,
     this.enabled = true,
     this.description,
@@ -204,6 +219,11 @@ final class ParamFieldVm extends Equatable {
   /// it in other words; [id] when null.
   final String? code;
   final bool required;
+
+  /// The field can be cleared: its meta says `clears` (spec 02 0.2.38), so
+  /// a `null` takes the stored value away ([ClearedValue]). It shows
+  /// *Clear*, and *Undo* once cleared.
+  final bool clearable;
   final String? error;
   final bool enabled;
 
@@ -233,6 +253,7 @@ final class ParamFieldVm extends Equatable {
     choiceLabels,
     code,
     required,
+    clearable,
     error,
     enabled,
     description,
@@ -312,8 +333,8 @@ class ParamField extends StatelessWidget {
       crossAxisAlignment: .stretch,
       spacing: 6,
       children: [
-        _label(c),
-        _field(context, c),
+        if (vm.clearable) _clearRow(c) else _label(c),
+        if (vm.value is ClearedValue) _cleared(c) else _field(context, c),
         if (vm.error case final e?)
           Text(
             e,
@@ -341,6 +362,41 @@ class ParamField extends StatelessWidget {
             child: text,
           );
   }
+
+  /// The label with *Clear* beside it, or *Undo* once the field is cleared.
+  Widget _clearRow(AppColors c) {
+    final value = vm.value;
+    return Row(
+      spacing: AppSpacing.sm,
+      children: [
+        Expanded(child: _label(c)),
+        Button.quiet(
+          key: ValueKey('${vm.id}/clear'),
+          label: value is ClearedValue
+              ? S.current.paramUndoClear
+              : S.current.paramClear,
+          size: ButtonSize.small,
+          fontSize: FontSizes.sm,
+          onPressed: !vm.enabled
+              ? null
+              : () => vm.onChanged(switch (value) {
+                  ClearedValue(:final was) => was,
+                  _ => ClearedValue(value),
+                }),
+        ),
+      ],
+    );
+  }
+
+  /// A cleared field: nothing to type, it says what is sent.
+  Widget _cleared(AppColors c) => InputDecorator(
+    key: ValueKey('${vm.id}/cleared'),
+    isEmpty: true,
+    decoration: _decoration(
+      c,
+    ).copyWith(hintText: S.current.paramCleared, enabled: false),
+    child: const SizedBox.shrink(),
+  );
 
   Widget _labelText(AppColors c) => Text.rich(
     TextSpan(

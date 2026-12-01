@@ -1548,6 +1548,8 @@ struct AlarmRun {
     /// After a stop and start (a package link): the open records back (the manual one), and
     /// the point out of range again makes a new record.
     restart: Option<(usize, Value)>,
+    /// The watch's `min` and `max` after an `edit` that set `min` and sent `max: null`.
+    limits: (Value, Value),
 }
 
 /// `get_alarms` rows on alarm link `root`.
@@ -1724,12 +1726,34 @@ async fn alarm_scenario(env: &Env, id: &str, point: &str, restart: bool) -> Alar
     } else {
         None
     };
+    // spec 05 0.2.38 (ADR 0029): through the real responder, an `edit` of the watch sets
+    // `min` and takes `max` away with `null`
+    let limits = {
+        let c = slow_client(env).await;
+        c.invoke_one(
+            &watch,
+            "edit",
+            args_map(&[("min", Value::Float(-1.0)), ("max", Value::Null)]),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{id}: edit w1 with max null: {e}"));
+        eventually(&format!("{id}: w1 without max"), 30, || async {
+            let m = client_now(env).await?.meta(&watch).await.ok()?;
+            let Some(Value::Map(p)) = m.attr_value("params") else {
+                return None;
+            };
+            Some((p.get("min")?.clone(), p.get("max")?.clone()))
+                .filter(|(_, max)| *max == Value::Null)
+        })
+        .await
+    };
     AlarmRun {
         raised,
         closed,
         manual,
         next_refused,
         restart,
+        limits,
     }
 }
 
@@ -1899,6 +1923,7 @@ async fn alarm_three_modes() {
             manual: Value::from("active"),
             next_refused: true,
             restart: restart.then_some((1, Value::from("active"))),
+            limits: (Value::Float(-1.0), Value::Null),
         };
         assert_eq!(run, want, "mode of {id}");
     }

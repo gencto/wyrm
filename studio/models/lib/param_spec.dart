@@ -33,6 +33,10 @@ abstract class ParamSpec with _$ParamSpec {
     @Default(false) bool secret,
     String? description,
 
+    /// An explicit `null` clears it (spec 02 0.2.38 `clears`: a field of an
+    /// `edit` the link can take away); a form offers *Clear* here only.
+    @Default(false) bool clears,
+
     /// The input port that feeds it (`in.<name>`, ADR 0038 §2); null when
     /// the catalog does not say or it has none.
     String? port,

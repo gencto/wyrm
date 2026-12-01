@@ -1,4 +1,5 @@
 import 'package:async_redux/async_redux.dart';
+import 'package:business/wyrm/calls.dart' show clearedArg;
 import 'package:business/wyrm/failures.dart';
 import 'package:business/wyrm/labels.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
@@ -17,7 +18,10 @@ List<ParamFieldVm> paramFields(IList<ParamSpec> specs) => [
   for (final p in specs) paramField(p),
 ];
 
-/// One parameter as a field.
+/// One parameter as a field. A parameter whose meta says `clears` (spec 02
+/// 0.2.38) can be cleared: sent as `null`, which takes the stored value
+/// away. Not a switch (it always holds a value) and not a secret (an empty
+/// secret keeps the stored one; the derive refuses a secret `Patch`).
 ParamFieldVm paramField(ParamSpec p) {
   final kind = switch (p) {
     ParamSpec(secret: true) => ParamKind.secret,
@@ -42,6 +46,11 @@ ParamFieldVm paramField(ParamSpec p) {
     choices: p.choices.unlock,
     choiceLabels: choiceLabels(p.choices),
     required: p.required,
+    clearable:
+        p.clears &&
+        !p.required &&
+        kind != ParamKind.toggle &&
+        kind != ParamKind.secret,
     hint: bounds.length == 2 ? bounds.join('…') : p.description,
     description: bounds.length == 2 ? p.description : null,
     onChanged: (_) {},
@@ -130,10 +139,12 @@ Map<String, Object?> plainArgs(Map<String, ParamValue> values) => {
 
 /// A field's value as an action's argument: a text, a number, a flag, a
 /// picked file's bytes (a file that is only named: its name), a list or
-/// a map as plain Dart of its items; null for none. A map typed as JSON
-/// text in a textarea stays text (the broker parses it).
+/// a map as plain Dart of its items; null for none; [clearedArg] (sent as
+/// `null`) for a cleared field. A map typed as JSON text in a
+/// textarea stays text (the broker parses it).
 Object? argOf(ParamValue v) => switch (v) {
   NoValue() => null,
+  ClearedValue() => clearedArg,
   TextValue(:final text) => text,
   NumberValue(:final value) => value,
   FlagValue(:final on) => on,

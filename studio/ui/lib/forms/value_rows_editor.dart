@@ -29,7 +29,7 @@ enum RowKind {
     FlagValue() => flag,
     ListValue() => list,
     MapValue() => map,
-    NoValue() => none,
+    NoValue() || ClearedValue() => none,
     TextValue() || FileValue() => text,
   };
 

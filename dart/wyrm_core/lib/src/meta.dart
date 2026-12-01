@@ -91,6 +91,10 @@ class ParamMeta {
   /// parameter from a local file); others are ignored.
   String? editor;
 
+  /// An explicit `null` clears the field (spec 02/05 0.2.38): a form offers
+  /// *Clear* here only. On the wire only when true.
+  bool clears;
+
   ParamMeta(
       {this.ty,
       this.unit,
@@ -100,7 +104,8 @@ class ParamMeta {
       this.display,
       this.description,
       this.placeholder,
-      this.editor});
+      this.editor,
+      this.clears = false});
 
   /// [editor] as a [ParamEditor]; null when absent or unknown.
   ParamEditor? get editorKind {
@@ -115,7 +120,7 @@ class ParamMeta {
   void encode(CborWriter w) {
     final n = [ty, unit, enumValues, defaultValue, required, display, description, placeholder, editor]
         .where((x) => x != null)
-        .length;
+        .length + (clears ? 1 : 0);
     w.mapHeader(n);
     if (ty != null) {
       w.uint(1);
@@ -129,8 +134,12 @@ class ParamMeta {
       w.uint(3);
       _encStrings(w, enumValues!);
     }
-    // text keys after int keys, by length then bytes: "editor"(6)
+    // text keys after int keys, by length then bytes: "clears" "editor"(6)
     // "default" "display"(7) "required"(8) "description" "placeholder"(11)
+    if (clears) {
+      w.text('clears');
+      w.boolean(true);
+    }
     if (editor != null) {
       w.text('editor');
       w.text(editor!);
@@ -175,6 +184,8 @@ class ParamMeta {
             p.placeholder = r.readText();
           case 'editor':
             p.editor = r.readText();
+          case 'clears':
+            p.clears = r.readBool();
           default:
             r.skip();
         }

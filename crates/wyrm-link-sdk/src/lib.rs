@@ -51,7 +51,7 @@ pub use support::{Metrics, Secret, SecretBytes, SecretLine, SecretStore};
 pub use wyrm_core::clock::now_us;
 /// `#[derive(Params)]` / `#[derive(ParamEnum)]` for driver parameters (ADR 0004).
 mod args_rules;
-pub use wyrm_core::args::Args;
+pub use wyrm_core::args::{Args, Patch};
 pub use wyrm_link_sdk_derive::{Args, ParamEnum, Params};
 
 /// Version of the contract between the broker and a process link: the

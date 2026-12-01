@@ -378,7 +378,10 @@ a stored map or an import that carries the name is read by the link's own
 reader of stored data, never by the action's struct. A `dynamic` parameter is
 a field of type `Value`: required, any value, and a `null` that is there is a value
 (`Value::Null`, as a DSA broker publishes it); only an absent name is
-refused. Every other field, `Option<Value>` too, reads `null` as absent.
+refused. Every other field, `Option<Value>` too, reads `null` as absent, but
+a `Patch<T>`: the field of an `edit` that can take a value away (absent
+`Keep`, `null` `Clear`, a value `Set`; its param-meta says `"clears": true`;
+spec 02/05 0.2.38, `docs/links.md`).
 
 **Why.** **T3**: ≈508 `Some(Value::…(` matches and ≈343 `.get("literal")`
 reads; the schema is declared twice (`ParamMeta`, which the SDK validates, and

@@ -150,6 +150,9 @@ void main() {
     expect(add.params['unit']!.description, '1..247');
     expect(add.params['host']!.placeholder, '10.0.1.199');
     expect(add.params['password']!.isPassword, isTrue);
+    expect(add.params['host']!.clears, isFalse);
+    // spec 02 0.2.38: a `null` clears this field of the edit
+    expect(m.actions!['edit']!.params['max']!.clears, isTrue);
     expect(m.actions!['restart']!.group, isNull);
   });
 

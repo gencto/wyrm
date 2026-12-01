@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use wyrm_core::{Quality, Sample, Status, Value};
-use wyrm_link_api::{AppError, Args};
+use wyrm_link_api::{AppError, Args, Patch};
 
 use crate::limits::MAX_STALE_S;
 use crate::model::{stored_bool, stored_f64, stored_u64};
@@ -23,15 +23,17 @@ wyrm_core::name_enum! {
 }
 
 /// The parameters of the algorithms as `add_watch` and a watch's `edit` take them, each
-/// optional: the algorithm that is chosen says which it needs ([`Algorithm::build`]).
+/// optional: the algorithm that is chosen says which it needs ([`Algorithm::build`]). The
+/// limits of `out_of_range` are [`Patch`]es: an `edit` takes one away with `null` (spec 05
+/// 0.2.38); in `add_watch` a `null` gives none.
 #[derive(Debug, Default, Clone, PartialEq, Args)]
 pub struct AlgorithmArgs {
     #[param(display = "Alarm value", desc = "boolean: the value in alarm (true).")]
     pub alarm_value: Option<bool>,
     #[param(display = "Min", desc = "out_of_range: below it is an alarm.")]
-    pub min: Option<f64>,
+    pub min: Patch<f64>,
     #[param(display = "Max", desc = "out_of_range: above it is an alarm.")]
-    pub max: Option<f64>,
+    pub max: Patch<f64>,
     #[param(
         display = "Deadband",
         desc = "out_of_range: back to normal only this far inside the limit (0)."
@@ -110,8 +112,9 @@ impl Algorithm {
                     Some(Algorithm::OutOfRange { min, max, deadband }) => (*min, *max, *deadband),
                     _ => (None, None, 0.0),
                 };
-                let min = given.min.or(bmin);
-                let max = given.max.or(bmax);
+                // an edit keeps a limit it does not give and takes one away with `null`
+                let min = given.min.over(bmin);
+                let max = given.max.over(bmax);
                 let deadband = given.deadband.unwrap_or(bdead);
                 if min.is_none() && max.is_none() {
                     return Err(invalid("min", "min or max is required"));
@@ -167,8 +170,8 @@ impl Algorithm {
                 ..AlgorithmArgs::default()
             },
             AlgorithmName::OutOfRange => AlgorithmArgs {
-                min: stored_f64(m, "min")?,
-                max: stored_f64(m, "max")?,
+                min: stored_f64(m, "min")?.into(),
+                max: stored_f64(m, "max")?.into(),
                 deadband: stored_f64(m, "deadband")?,
                 ..AlgorithmArgs::default()
             },
@@ -393,12 +396,67 @@ mod tests {
         );
         // an edit keeps what it does not give
         let given = AlgorithmArgs {
-            min: Some(1.0),
+            min: Patch::Set(1.0),
             ..AlgorithmArgs::default()
         };
         let e = Algorithm::build(AlgorithmName::OutOfRange, &given, Some(&a)).unwrap();
         assert_eq!(e.params()["max"], Value::Float(5.0));
         assert_eq!(e.params()["min"], Value::Float(1.0));
+        // `null` takes a limit away, the other one stays
+        let given = AlgorithmArgs {
+            max: Patch::Clear,
+            ..AlgorithmArgs::default()
+        };
+        let cleared = Algorithm::build(AlgorithmName::OutOfRange, &given, Some(&e)).unwrap();
+        assert_eq!(
+            cleared,
+            Algorithm::OutOfRange {
+                min: Some(1.0),
+                max: None,
+                deadband: 0.0
+            }
+        );
+        // one limit at least, after the patch: both taken away, or the last one, is refused
+        let both = AlgorithmArgs {
+            min: Patch::Clear,
+            max: Patch::Clear,
+            ..AlgorithmArgs::default()
+        };
+        let e2 = Algorithm::build(AlgorithmName::OutOfRange, &both, Some(&e)).unwrap_err();
+        assert_eq!(e2.msg, "min: min or max is required");
+        let last = AlgorithmArgs {
+            min: Patch::Clear,
+            ..AlgorithmArgs::default()
+        };
+        assert!(Algorithm::build(AlgorithmName::OutOfRange, &last, Some(&cleared)).is_err());
+        // a new value and a `null` in one edit
+        let swap = AlgorithmArgs {
+            min: Patch::Clear,
+            max: Patch::Set(9.0),
+            ..AlgorithmArgs::default()
+        };
+        assert_eq!(
+            Algorithm::build(AlgorithmName::OutOfRange, &swap, Some(&cleared)).unwrap(),
+            Algorithm::OutOfRange {
+                min: None,
+                max: Some(9.0),
+                deadband: 0.0
+            }
+        );
+        // no base (`add_watch`): a `null` is no limit, as absent
+        let add = AlgorithmArgs {
+            min: Patch::Clear,
+            max: Patch::Set(3.0),
+            ..AlgorithmArgs::default()
+        };
+        assert_eq!(
+            Algorithm::build(AlgorithmName::OutOfRange, &add, None).unwrap(),
+            Algorithm::OutOfRange {
+                min: None,
+                max: Some(3.0),
+                deadband: 0.0
+            }
+        );
         // a stored limit that is null is no limit; one limit at least is needed
         let m = BTreeMap::from([
             ("min".to_owned(), Value::Float(1.0)),

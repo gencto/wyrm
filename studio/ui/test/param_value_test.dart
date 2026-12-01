@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ui/forms/action_form.dart';
 import 'package:ui/forms/param_form.dart';
@@ -9,6 +10,8 @@ import 'frames/harness.dart';
 /// Each editor of a [ParamForm] reads its own case of [ParamValue] and
 /// reports one; a value of another case shows an empty field.
 void main() {
+  setUpAll(() => S.load(const Locale('en')));
+
   Future<void> show(WidgetTester t, ParamFieldVm vm) => t.pumpWidget(
     frame(
       Padding(
@@ -137,5 +140,65 @@ void main() {
       'on': const FlagValue(on: true),
       'file': const NoValue(),
     });
+  });
+
+  testWidgets('an optional field of an edit is cleared and given back', (
+    t,
+  ) async {
+    Map<String, ParamValue>? sent;
+    ParamFieldVm limit({bool clearable = true}) => ParamFieldVm(
+      id: 'max',
+      label: 'Max',
+      kind: .number,
+      value: const NumberValue(5),
+      clearable: clearable,
+      onChanged: (_) {},
+    );
+    Future<void> form(List<ParamFieldVm> fields) => t.pumpWidget(
+      frame(
+        ActionForm(
+          fields: fields,
+          submit: 'Edit',
+          onSubmit: (v) {
+            sent = v;
+            return null;
+          },
+        ),
+      ),
+    );
+    await form([
+      limit(),
+      ParamFieldVm(
+        id: 'source',
+        label: 'Source',
+        kind: .text,
+        value: const TextValue('a'),
+        required: true,
+        onChanged: (_) {},
+      ),
+    ]);
+    // a required field has no Clear
+    expect(find.text(S.current.paramClear), findsOneWidget);
+
+    await t.tap(find.text(S.current.paramClear));
+    await t.pump();
+    expect(find.text(S.current.paramCleared), findsOneWidget);
+    expect(find.text('5'), findsNothing);
+    await t.tap(find.text('Edit'));
+    await t.pump();
+    expect(sent?['max'], const ClearedValue(NumberValue(5)));
+
+    // Undo gives the field back as it was
+    await t.tap(find.text(S.current.paramUndoClear));
+    await t.pump();
+    expect(find.text(S.current.paramCleared), findsNothing);
+    expect(find.text('5'), findsOneWidget);
+    await t.tap(find.text('Edit'));
+    await t.pump();
+    expect(sent?['max'], const NumberValue(5));
+
+    // a field that cannot be cleared shows no Clear
+    await form([limit(clearable: false)]);
+    expect(find.text(S.current.paramClear), findsNothing);
   });
 }

@@ -1,11 +1,13 @@
 import 'package:app/common/forms.dart';
+import 'package:business/wyrm/calls.dart' show argsToSend, clearedArg;
 import 'package:business/wyrm/decode/plain_value.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:models/json_value.dart';
 import 'package:models/param_spec.dart';
 import 'package:ui/forms/param_form.dart';
-import 'package:wyrm_client/wyrm_client.dart' show ParamEditor, TypeCode;
+import 'package:wyrm_client/wyrm_client.dart'
+    show ParamEditor, TypeCode, VInt, VMap, VNull, Value;
 
 /// A parameter's `default` (spec 02, any JSON) gets its type once, where
 /// its field is built, by the editor that shows it (studio-rules §8). A
@@ -192,4 +194,45 @@ void main() {
       },
     );
   });
+
+  test(
+    'a field whose meta says clears can be cleared, and is sent as null',
+    () {
+      // spec 02 0.2.38: only a `Patch` field (`clears`) offers Clear; an
+      // optional field without it (an `Option`) reads `null` as not given
+      const max = ParamSpec(name: 'max', type: TypeCode.number, clears: true);
+      expect(paramField(max).clearable, isTrue);
+      expect(
+        paramField(
+          const ParamSpec(name: 'escalation1_s', type: TypeCode.number),
+        ).clearable,
+        isFalse,
+      );
+      expect(
+        paramField(
+          const ParamSpec(name: 'on', type: TypeCode.bool_, clears: true),
+        ).clearable,
+        isFalse,
+      );
+      expect(
+        paramField(
+          const ParamSpec(name: 'pw', secret: true, clears: true),
+        ).clearable,
+        isFalse,
+      );
+      expect(paramFields(const [max].lock).single.clearable, isTrue);
+
+      final args = plainArgs({
+        'max': const ClearedValue(NumberValue(5)),
+        'min': const NumberValue(1),
+        'note': const NoValue(),
+      });
+      expect(args['max'], clearedArg);
+      // the cleared field is kept (an empty one is left out) and goes as null
+      expect(
+        Value.from(argsToSend(args)),
+        const VMap({'max': VNull(), 'min': VInt(1)}),
+      );
+    },
+  );
 }

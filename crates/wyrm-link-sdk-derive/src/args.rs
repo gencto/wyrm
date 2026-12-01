@@ -82,7 +82,7 @@ fn inner<'a>(ty: &'a Type, wrapper: &str) -> Option<&'a Type> {
 }
 
 /// What the attributes of one field must not combine.
-fn check(f: &syn::Field, a: &Attrs, option: bool) -> syn::Result<()> {
+fn check(f: &syn::Field, a: &Attrs, option: bool, patch: bool) -> syn::Result<()> {
     let bad = |what: &str| Err(syn::Error::new_spanned(f, what));
     let set = a.choice || a.index;
     if a.choice && a.index {
@@ -107,13 +107,25 @@ fn check(f: &syn::Field, a: &Attrs, option: bool) -> syn::Result<()> {
     if option && (a.absent.is_some() || a.default.is_some()) {
         return bad("an Option field has no value when absent");
     }
+    if patch && (a.absent.is_some() || a.default.is_some()) {
+        return bad("a Patch field keeps the stored value when absent: no absent or default");
+    }
+    if patch && a.secret {
+        return bad(
+            "a secret is not cleared by null: an empty secret keeps the stored one (Option<T>)",
+        );
+    }
     Ok(())
 }
 
-/// One field: its type without `Option`, and the set of a `choice`/`enum`.
+/// One field: its type without `Option` or `Patch`, and the set of a
+/// `choice`/`enum`.
 struct Shape<'a> {
     ty: &'a Type,
     option: bool,
+    /// `Patch<T>` (an `edit`'s field that `null` clears): optional as an
+    /// `Option`, read with `take_present`.
+    patch: bool,
     value_ty: &'a Type,
     /// `#[param(choice)] Vec<T>`: a list of names of one set.
     list: bool,
@@ -123,7 +135,8 @@ struct Shape<'a> {
 impl<'a> Shape<'a> {
     fn of(ty: &'a Type, a: &Attrs) -> Self {
         let option = inner(ty, "Option");
-        let value_ty = option.unwrap_or(ty);
+        let patch = inner(ty, "Patch");
+        let value_ty = option.or(patch).unwrap_or(ty);
         let list = if a.choice {
             inner(value_ty, "Vec")
         } else {
@@ -132,6 +145,7 @@ impl<'a> Shape<'a> {
         Shape {
             ty,
             option: option.is_some(),
+            patch: patch.is_some(),
             value_ty,
             list: list.is_some(),
             set_ty: list.unwrap_or(value_ty),
@@ -188,8 +202,13 @@ fn declared(sh: &Shape<'_>, a: &Attrs, code: &Tokens) -> Tokens {
     let meta = quote!(::wyrm_core::meta);
     let (ty, set_ty) = (sh.ty, sh.set_ty);
     let mut p = quote!(#meta::ParamMeta::of(#code));
-    if !sh.option && a.absent.is_none() && a.default.is_none() {
+    if !sh.option && !sh.patch && a.absent.is_none() && a.default.is_none() {
         p = quote!(#p.required(true));
+    }
+    // a `Patch` field says that a `null` clears it (spec 02 0.2.38): a form
+    // offers *Clear* there only
+    if sh.patch {
+        p = quote!(#p.clears(true));
     }
     if (a.choice && !sh.list) || a.index {
         let names = quote!(<#set_ty as ::wyrm_core::named::Named>::NAMES.iter().copied());
@@ -248,13 +267,20 @@ fn reading(sh: &Shape<'_>, a: &Attrs, name: &str, decode: &Tokens) -> Tokens {
     let ty = sh.ty;
     // an empty text is not there; white space counts only for a trimmed field; a
     // required `dynamic` field takes a present `null` as a value
+    // a `Patch` field sees a present `null` (it clears)
+    let take_field = if sh.patch {
+        quote!(take_present)
+    } else {
+        quote!(take)
+    };
     let field = match (a.nonempty, a.trim) {
-        (true, true) => quote!(r.take(#name).nonblank()),
-        (true, false) => quote!(r.take(#name).nonempty()),
+        (true, true) => quote!(r.#take_field(#name).nonblank()),
+        (true, false) => quote!(r.#take_field(#name).nonempty()),
         (false, _) if present_null(sh, a) => quote!(r.take_present(#name)),
-        (false, _) => quote!(r.take(#name)),
+        (false, _) => quote!(r.#take_field(#name)),
     };
     let take = match (sh.option, a.absent.as_ref().or(a.default.as_ref())) {
+        _ if sh.patch => quote!(#field.patch(#decode)?),
         (true, _) => quote!(#field.optional(#decode)?),
         (false, Some(e)) => quote!(match #field.optional(#decode)? {
             ::std::option::Option::Some(v) => v,
@@ -265,7 +291,12 @@ fn reading(sh: &Shape<'_>, a: &Attrs, name: &str, decode: &Tokens) -> Tokens {
     let mut checks = Vec::new();
     for (bound, check) in [(&a.min, quote!(at_least)), (&a.max, quote!(at_most))] {
         let Some(e) = bound else { continue };
-        checks.push(if sh.option {
+        checks.push(if sh.patch {
+            // a bound is checked on a new value only
+            quote!(if let #args::Patch::Set(x) = &v {
+                #args::#check(#name, x, #e)?;
+            })
+        } else if sh.option {
             quote!(if let ::std::option::Option::Some(x) = &v {
                 #args::#check(#name, x, #e)?;
             })
@@ -356,7 +387,7 @@ fn field(f: &syn::Field, made: &mut Made) -> syn::Result<()> {
         return Ok(());
     }
     let sh = Shape::of(ty, &a);
-    check(f, &a, sh.option)?;
+    check(f, &a, sh.option, sh.patch)?;
     let name = a.name.clone().unwrap_or_else(|| ident.to_string());
     if made.own.contains(&name) {
         return Err(syn::Error::new_spanned(

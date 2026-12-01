@@ -1694,6 +1694,13 @@ fn validate_args(
                     wyrm_core::named::shown(name)
                 ))
             })?;
+        // spec 05 0.2.38: a `null` of an optional parameter is no value to
+        // type-check; the action reads it ("cleared" for an `edit` field that
+        // can be cleared, "not given" everywhere else). A required one is
+        // checked as before (a required `dynamic` takes `null` as a value).
+        if p.required != Some(true) && matches!(v, Value::Null) {
+            continue;
+        }
         let as_meta = NodeMeta {
             ty: p.ty,
             enum_values: p.enum_values.clone(),
@@ -1866,6 +1873,18 @@ mod tests {
         assert_eq!(
             err(&[("mode", Value::UInt(0)), ("extra", Value::Null)]),
             Status::InvalidParameter
+        );
+        // spec 05 0.2.38: a `null` of an optional parameter passes untyped; a
+        // required one is still checked as its type
+        assert!(validate_args(
+            &params,
+            &args(&[("mode", Value::UInt(0)), ("delay", Value::Null)])
+        )
+        .is_ok());
+        let e = validate_args(&params, &args(&[("mode", Value::Null)])).unwrap_err();
+        assert_eq!(
+            (e.status, e.message.as_str()),
+            (Status::InvalidParameter, "mode: expected enum index")
         );
     }
 

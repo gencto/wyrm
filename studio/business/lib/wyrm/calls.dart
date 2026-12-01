@@ -174,10 +174,16 @@ Future<Map<String, Value>> readValues(
 /// Dart values as an argument map.
 Value valueOf(Map<String, Object?> args) => Value.from(args);
 
+/// The argument of a field the user cleared (a parameter whose meta says
+/// `clears`, spec 02 0.2.38): sent as `null`, which takes the stored value
+/// away. It is a value, not Dart's null, so [argsToSend] keeps it.
+final clearedArg = Value.from(null);
+
 /// The arguments of a form that go to the broker: an optional field left
 /// empty is left out, so the action keeps or defaults it. The fields of
 /// [keepEmpty] are the exception: an empty one is sent as `""`
-/// ([clearedNames]: a node's name the user cleared).
+/// ([clearedNames]: a node's name the user cleared). A cleared field
+/// ([clearedArg]) is sent as `null`.
 Map<String, Object?> argsToSend(
   Map<String, Object?> args, {
   Iterable<String> keepEmpty = const [],

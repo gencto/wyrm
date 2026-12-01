@@ -126,7 +126,9 @@ pub fn validate_value(meta: &NodeMeta, v: &Value) -> Result<(), String> {
 }
 
 /// Coerce enum names, then check: no unknown names, every `required`
-/// present, each value checked like a `~set` value against its `ParamMeta`.
+/// present, each value checked like a `~set` value against its `ParamMeta`;
+/// a `null` of an optional parameter goes as it is, as the responder takes it
+/// (spec 05 0.2.38: "cleared" in an `edit` that can clear it).
 pub fn prepare_args(
     params: &BTreeMap<String, ParamMeta>,
     given: BTreeMap<String, Value>,
@@ -136,6 +138,10 @@ pub fn prepare_args(
         let p = params
             .get(&name)
             .ok_or_else(|| format!("unknown param {name}"))?;
+        if p.required != Some(true) && matches!(v, Value::Null) {
+            out.insert(name, v);
+            continue;
+        }
         let v = coerce_enum(p.ty, p.enum_values.as_deref(), v);
         let as_meta = NodeMeta {
             ty: p.ty,
@@ -292,5 +298,12 @@ mod tests {
         assert!(prepare_args(&params, BTreeMap::new()).is_err());
         assert!(prepare_args(&params, BTreeMap::from([("x".into(), Value::UInt(1))])).is_err());
         assert!(prepare_args(&params, BTreeMap::from([("n".into(), Value::UInt(1))])).is_ok());
+        // a `null`: untyped for an optional parameter, still typed for a required one
+        assert!(prepare_args(&params, BTreeMap::from([("n".into(), Value::Null)])).is_err());
+        let params = BTreeMap::from([("max".to_owned(), ParamMeta::of(TypeCode::Number))]);
+        assert_eq!(
+            prepare_args(&params, BTreeMap::from([("max".into(), Value::Null)])),
+            Ok(BTreeMap::from([("max".into(), Value::Null)]))
+        );
     }
 }

@@ -170,6 +170,7 @@ class _ActionFormState extends State<ActionForm> {
           choiceLabels: f.choiceLabels,
           code: f.code,
           required: f.required,
+          clearable: f.clearable,
           error: _refused?.field == f.id && !_edited
               ? _refused?.message
               : f.error,

@@ -200,6 +200,10 @@ fn rate_and_queue_bounds() {
     *broker.connack.lock().unwrap() = 0;
     h.until("the 5 kept go", |h| h.published("slow") == base + 5);
     assert_eq!(h.leaf("slow", "queued"), Value::UInt(0));
+    // spec 05 0.2.38: a `null` is not given, so the edit keeps the field (`url` is required:
+    // were it taken away, the edit would be refused)
+    h.invoke("slow", "edit", map(&[("url", Value::Null)]))
+        .expect("a null keeps the url");
 }
 
 /// A session opens only with a `bdSeq` that is kept: while the store takes no write, no

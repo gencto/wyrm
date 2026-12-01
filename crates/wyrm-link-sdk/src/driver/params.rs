@@ -245,8 +245,8 @@ fn bad(name: &str, what: impl std::fmt::Display) -> LinkError {
     LinkError::invalid_parameter(format!("{name}: {what}"))
 }
 
-/// Check `v` (a map) against `schema`: no unknown keys, required present,
-/// types, enum names, finite numbers within bounds. Returns the map with
+/// Check `v` (a map) against `schema`: no unknown keys, required present
+/// (a `null` is not), types, enum names, finite numbers within bounds. Returns the map with
 /// defaults filled in. Atomic: an error means nothing was accepted.
 pub fn normalize(schema: &[ParamSpec], v: &Value) -> Result<BTreeMap<String, Value>> {
     let empty = BTreeMap::new();
@@ -263,7 +263,12 @@ pub fn normalize(schema: &[ParamSpec], v: &Value) -> Result<BTreeMap<String, Val
     }
     let mut out = BTreeMap::new();
     for s in schema {
-        let v = match (given.get(s.name), &s.default) {
+        // a `null` is not given (spec 05 0.2.38): the default, as when absent;
+        // an `edit` of the framework replaces the whole config
+        let v = match (
+            given.get(s.name).filter(|v| !matches!(v, Value::Null)),
+            &s.default,
+        ) {
             (Some(v), _) => v.clone(),
             (None, Some(d)) => d.clone(),
             (None, None) => return Err(bad(s.name, "required")),
