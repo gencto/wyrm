@@ -1020,6 +1020,62 @@ async fn data_dir_reaches_ctx() {
 /// ADR 0016: the broker's attributes arrive on `sys/overlays/<link>/~val`;
 /// `~meta` and the list summary show them, `rev` moves, a re-declared node
 /// keeps them, unknown names are ignored, an empty map clears them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn overlays_follow_after_a_put_without_a_turn() {
+    let (h, _) = harness().await;
+    let overlay_key = format!("wy/{SITE}/sys/overlays/demo/~val");
+    let publish = |store: &str| {
+        let key = overlay_key.clone();
+        let s = h.session().clone();
+        let v = Value::Map(
+            [(
+                "ahu1/supply_temp".to_owned(),
+                Value::Map(
+                    [("history".to_owned(), Value::Array(vec![store.into()]))]
+                        .into_iter()
+                        .collect(),
+                ),
+            )]
+            .into_iter()
+            .collect(),
+        );
+        async move {
+            let sample = Sample {
+                v,
+                q: Quality::Good,
+                t: 1,
+            };
+            s.put(key, wyrm_core::codec::to_vec(&sample).unwrap())
+                .await
+                .unwrap();
+        }
+    };
+    // another put keeps the turn longer than a put waits for it
+    h.ctx().set_turn_wait(Duration::from_millis(200));
+    let gate = h.ctx().gate_meta_puts("ahu1/fan");
+    let c = h.ctx().clone();
+    let action =
+        tokio::spawn(async move { c.declare_action("ahu1/fan", "x", ActionMeta::new()).await });
+    gate.stopped().await;
+    for store in ["wy/test/sys/history/g/one", "wy/test/sys/history/g/two"] {
+        publish(store).await;
+        let want = Some(Value::Array(vec![store.into()]));
+        let mut seen = None;
+        for _ in 0..100 {
+            let (_, m) = h.meta("ahu1/supply_temp").await;
+            seen = m.and_then(|m| m.attr_value("history").cloned());
+            if seen == want {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(seen, want, "the overlay with {store} reached the tree");
+    }
+    gate.open();
+    action.await.unwrap().unwrap();
+    h.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn broker_overlays_merge_into_meta() {
     let (h, _) = harness().await;

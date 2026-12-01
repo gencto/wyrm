@@ -484,7 +484,11 @@ async fn follow_overlays(ctx: LinkCtx, key: String) {
                 debug!("overlay sample unreadable: ignored");
                 return true;
             };
-            ctx.apply_overlays(o).await.is_ok()
+            // only a stopped link ends the follower: a failed put is made later
+            if let Err(e) = ctx.apply_overlays(o).await {
+                debug!("overlays not applied: {e}");
+            }
+            !ctx.is_closed()
         }
     };
     if let Ok(replies) = session
@@ -508,7 +512,10 @@ async fn follow_overlays(ctx: LinkCtx, key: String) {
             zenoh::sample::SampleKind::Delete => Vec::new(),
         };
         let ok = if payload.is_empty() {
-            ctx.apply_overlays(Default::default()).await.is_ok()
+            if let Err(e) = ctx.apply_overlays(Default::default()).await {
+                debug!("overlays not cleared: {e}");
+            }
+            !ctx.is_closed()
         } else {
             apply(payload).await
         };

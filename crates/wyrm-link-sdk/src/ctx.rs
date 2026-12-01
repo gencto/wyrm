@@ -1101,18 +1101,34 @@ impl LinkCtx {
 
     /// Lay the broker's overlays over the tree (ADR 0016) and publish the
     /// `~meta` of every node they changed (and of its parent).
+    ///
+    /// Only a stopped link is an error: the tree has the overlays at once,
+    /// and a put that fails is noted and made by the link's task (`Retry`).
+    /// After the first failure the rest is noted without a put, so a turn
+    /// that does not come costs one wait, not one per path.
     pub(crate) async fn apply_overlays(&self, overlays: crate::tree::Overlays) -> Result<()> {
         let paths = self.tree_mut().set_overlays(overlays);
-        // every path is tried: one that fails is noted and put by the task
-        let mut first: Result<()> = Ok(());
-        for p in paths {
-            let r = self.publish_meta(&p).await;
-            if first.is_ok() {
-                first = r;
-            }
+        let mut paths = paths.into_iter();
+        for p in paths.by_ref() {
+            let put = self.publish_meta(&p).await;
             self.ensure_open()?;
+            if let Err(e) = put {
+                debug!(path = %p, "overlay ~meta put left to the link's task: {e}");
+                break;
+            }
         }
-        first
+        let rest: Vec<String> = paths.collect();
+        if !rest.is_empty() {
+            let parents = &self.0.parents;
+            {
+                let mut st = parents.state();
+                for p in &rest {
+                    st.note(p);
+                }
+            }
+            parents.failed();
+        }
+        Ok(())
     }
 
     async fn publish_changed(&self, path: &str, changed: Changed) -> Result<()> {
