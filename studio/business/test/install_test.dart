@@ -434,6 +434,29 @@ void main() {
       expect(old.map((i) => i.official), everyElement(isFalse));
     });
 
+    test('the process form is said from the typed form, never from the '
+        'words of the title (#142, F7)', () {
+      final rows = catalogRowsOf({
+        'catalog': Value.from([
+          row(
+            'package:alarm-process',
+            title: 'Process alarms',
+            form: 'process',
+          ),
+          row('package:telegram', title: 'Telegram process', form: 'wasm'),
+        ]),
+      })!;
+      final c = catalogOf(
+        drivers: const [],
+        packages: ['alarm-process', 'telegram'],
+        rows: rows,
+      );
+      expect(
+        [for (final i in c) (i.name, i.processForm)],
+        [('Process alarms', true), ('Telegram process', false)],
+      );
+    });
+
     test('rows give title, summary, category, version and the mark', () {
       final rows = catalogRowsOf({
         'catalog': Value.from([

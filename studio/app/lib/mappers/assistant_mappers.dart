@@ -241,7 +241,7 @@ extension TaskEventLine on TaskEvent {
 
 extension AuditEntryLine on AuditEntry {
   FoundAuditVm get line =>
-      FoundAuditVm(time: time, who: who, op: op, key: key, bad: status != 0);
+      FoundAuditVm(time: time, who: who, op: op, key: key, bad: refused);
 }
 
 extension TaskFindingRow on TaskFinding {

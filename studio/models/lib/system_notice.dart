@@ -1,6 +1,8 @@
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:freezed_annotation/freezed_annotation.dart';
 
+import 'file_write_fault.dart';
+
 part 'system_notice.freezed.dart';
 
 /// What System says in a toast when something went well (or a file could
@@ -26,8 +28,10 @@ sealed class SystemNotice with _$SystemNotice {
   /// The log lines were saved to [path].
   const factory SystemNotice.logSaved(String path) = LogSavedNotice;
 
-  /// The log lines could not be saved: [error].
-  const factory SystemNotice.logNotSaved(String error) = LogNotSavedNotice;
+  /// The log lines could not be saved: why, typed (the system's own
+  /// text goes to the log only).
+  const factory SystemNotice.logNotSaved(FileWriteFault fault) =
+      LogNotSavedNotice;
 
   /// `clear_conns` removed the links [ids] (none: nothing to remove).
   const factory SystemNotice.cleared(IList<String> ids) = ClearedNotice;

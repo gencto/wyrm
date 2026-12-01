@@ -9,6 +9,7 @@ import 'package:models/backup_job.dart';
 import 'package:models/backup_kind.dart';
 import 'package:models/backup_status.dart';
 import 'package:models/broker_self_update.dart';
+import 'package:models/file_write_fault.dart';
 import 'package:models/log_level.dart';
 import 'package:models/log_read_error.dart';
 import 'package:models/notice_kind.dart';
@@ -160,9 +161,18 @@ void main() {
       words(const SystemNotice.logSaved('/tmp/a.log')),
       S.current.sysLogSaved('/tmp/a.log'),
     );
+    // why, typed and worded here: never the system's own text (#142)
     expect(
-      words(const SystemNotice.logNotSaved('no room')),
-      '${S.current.sysLogNotSaved} / no room',
+      words(const SystemNotice.logNotSaved(FileWriteFault.noRoom)),
+      '${S.current.sysLogNotSaved} / ${S.current.sysWriteNoRoom}',
+    );
+    expect(
+      words(const SystemNotice.logNotSaved(FileWriteFault.noAccess)),
+      '${S.current.sysLogNotSaved} / ${S.current.sysWriteNoAccess}',
+    );
+    expect(
+      words(const SystemNotice.logNotSaved(FileWriteFault.failed)),
+      '${S.current.sysLogNotSaved} / ${S.current.sysWriteFailed}',
     );
     expect(
       words(SystemNotice.cleared(['a', 'b'].lock)),

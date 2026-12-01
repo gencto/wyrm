@@ -23,8 +23,8 @@ mixin _$CatalogItem {
 /// none ([described] may then word it).
  String get description;/// The driver Studio words the title of: the broker gave none.
  KnownLink? get titled;/// The driver Studio words the one line of: the broker gave none.
- KnownLink? get described;/// A process package whose title does not say so: the card adds it
-/// (both forms of one link may carry one title).
+ KnownLink? get described;/// A process package (its form, `CatalogForm.process`): the card says
+/// so (both forms of one link carry one title).
  bool get processForm;/// A short tag (`MB`, `PG`).
  String get tag;/// One of the manifest's categories, or the broker's own text.
  CatalogCategory get category;/// Built into wyrmd (`install`), else a repository package
@@ -147,8 +147,8 @@ class _CatalogItem implements CatalogItem {
 @override final  KnownLink? titled;
 /// The driver Studio words the one line of: the broker gave none.
 @override final  KnownLink? described;
-/// A process package whose title does not say so: the card adds it
-/// (both forms of one link may carry one title).
+/// A process package (its form, `CatalogForm.process`): the card says
+/// so (both forms of one link carry one title).
 @override@JsonKey() final  bool processForm;
 /// A short tag (`MB`, `PG`).
 @override@JsonKey() final  String tag;

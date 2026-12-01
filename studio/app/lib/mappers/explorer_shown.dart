@@ -368,6 +368,7 @@ ExplorerShown _shownOf(
           key: e.key,
           who: e.who,
           status: e.status,
+          refused: e.refused,
         ),
     ].lock,
     auditNote: !x.canAudit

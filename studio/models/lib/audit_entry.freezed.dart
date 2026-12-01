@@ -18,7 +18,7 @@ mixin _$AuditEntry {
  DateTime get time;/// `set`, `invoke`, `login`, …
  String get op;/// The key it was on (`…/~set`, `…/~act/<a>`).
  String get key;/// Who did it (`user:admin`, `claimed:flow:<id>`).
- String get who;/// 0 = done; else the refusal's status code.
+ String get who;/// 0 = done; else the status code of its answer.
  int get status;
 /// Create a copy of AuditEntry
 /// with the given fields replaced by the non-null parameter values.
@@ -90,8 +90,8 @@ as int,
 /// @nodoc
 
 
-class _AuditEntry implements AuditEntry {
-  const _AuditEntry({required this.time, required this.op, required this.key, required this.who, this.status = 0});
+class _AuditEntry extends AuditEntry {
+  const _AuditEntry({required this.time, required this.op, required this.key, required this.who, this.status = 0}): super._();
   
 
 @override final  DateTime time;
@@ -101,7 +101,7 @@ class _AuditEntry implements AuditEntry {
 @override final  String key;
 /// Who did it (`user:admin`, `claimed:flow:<id>`).
 @override final  String who;
-/// 0 = done; else the refusal's status code.
+/// 0 = done; else the status code of its answer.
 @override@JsonKey() final  int status;
 
 /// Create a copy of AuditEntry

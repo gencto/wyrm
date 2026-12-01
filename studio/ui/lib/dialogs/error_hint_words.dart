@@ -32,6 +32,7 @@ enum HintTag {
   signLockedOut,
   signKeyGone,
   signUnavailable,
+  signFailed,
   settingsUnreadable;
 
   String get text {
@@ -61,6 +62,7 @@ enum HintTag {
       signLockedOut => s.errSignLockedOut,
       signKeyGone => s.errSignKeyGone,
       signUnavailable => s.errSignUnavailable,
+      signFailed => s.errSignFailed,
       settingsUnreadable => s.fatalBody,
     };
   }

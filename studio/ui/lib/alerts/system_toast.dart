@@ -14,20 +14,37 @@ enum SysToast {
   clearedNone,
 }
 
+/// Why a file was not written on this computer, in the language on
+/// screen.
+enum SysWriteFault {
+  noRoom,
+  noAccess,
+  failed;
+
+  String get text => switch (this) {
+    noRoom => S.current.sysWriteNoRoom,
+    noAccess => S.current.sysWriteNoAccess,
+    failed => S.current.sysWriteFailed,
+  };
+}
+
 /// A toast of System: what it says, about what (a profile, an address, a
-/// path, an error), the ids cleared and how many (log lines).
+/// path), the ids cleared and how many (log lines), and why a file was not
+/// written.
 final class SysToastVm extends Equatable {
   const SysToastVm(
     this.kind, {
     this.subject = '',
     this.items = const [],
     this.count = 0,
+    this.fault,
   });
 
   final SysToast kind;
   final String subject;
   final List<String> items;
   final int count;
+  final SysWriteFault? fault;
 
   String get title => switch (kind) {
     SysToast.profilePut => S.current.sysProfilePut(subject),
@@ -41,9 +58,9 @@ final class SysToastVm extends Equatable {
     SysToast.clearedNone => S.current.sysClearedNone,
   };
 
-  /// The line under the title: the error of a log not saved.
+  /// The line under the title: why a log was not saved.
   String get line => switch (kind) {
-    SysToast.logNotSaved => subject,
+    SysToast.logNotSaved => fault?.text ?? '',
     SysToast.profilePut ||
     SysToast.profileRemoved ||
     SysToast.commandCopied ||
@@ -55,5 +72,5 @@ final class SysToastVm extends Equatable {
   };
 
   @override
-  List<Object?> get props => [kind, subject, items, count];
+  List<Object?> get props => [kind, subject, items, count, fault];
 }
