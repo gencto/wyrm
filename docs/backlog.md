@@ -1797,10 +1797,12 @@ type), `src/store/fold.rs` (import `ReadableTable`), `src/store/blocks.rs`
 `wyrm-mcp`'s `prepare_args`) let an optional `null` through; the driver
 framework's `Params` read a `null` as not given (the default); the alarm
 limits are `Patch<f64>`, tested on the real responder (`links/alarm/tests/wire.rs`)
-and in `alarm_three_modes` (embedded, WASM, process); Studio's *Clear* on
-the optional fields of an `edit` form (`clearsFields`: the action named
-`edit`; not on a secret or a switch). The rule: `docs/links.md`. A field
-that has no "none" (an `Option<T>`) reads the `null` as not given.
+and in `alarm_three_modes` (embedded, WASM, process); the param-meta key
+`"clears": true` (spec 02 0.2.38), which the derive sets on a `Patch` field
+only; Studio's *Clear* only where a field's meta says `clears`. The rule:
+`docs/links.md`. Every other field (an `Option<T>`, the framework's
+`Params`, the hand-written readers of the messenger and uplink) reads the
+`null` as not given.
 
 Decided: an explicit `null` in an `edit` clears an optional field ("not
 given" stays "keep"). First user: the alarm link's `out_of_range` bounds

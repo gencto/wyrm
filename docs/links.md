@@ -84,24 +84,27 @@ optional parameter through without a type check. A required parameter's
 `null` is checked as its type (a `dynamic` one takes it as a value). What the
 `null` means is the field's own, by its type in the struct:
 
-- `Option<T>`: "not given", the same as an absent name. Every action but an
-  `edit` has only these.
+- `Option<T>`: "not given", the same as an absent name.
 - `Patch<T>` (`wyrm_link_sdk::Patch`, `wyrm_link_api::Patch`), for an `edit`
   that can take a value away: absent is `Patch::Keep` (the stored value
   stays), `null` is `Patch::Clear` (it is taken away), a value is
   `Patch::Set` (`#[param(nonempty)]`: `""` is `Keep`). `Patch::over(stored)`
-  gives the value after the edit. It is declared as an `Option<T>` is (not
-  required); `min`/`max` are checked on a value only; `absent` and `default`
-  do not compile on it. Use it only in an action named `edit`.
+  gives the value after the edit. Its param-meta is an `Option<T>`'s (not
+  required) plus `"clears": true` (spec 02 0.2.38), which says so on the
+  wire; `min`/`max` are checked on a value only; `absent` and `default` do
+  not compile on it.
 - The driver framework's `#[derive(Params)]`: "not given", the default (its
   `edit` replaces the whole config); `display` keeps its own rule below
   (`null` or `""` clears the name).
+- A hand-written reader (the messenger, uplink and scheduler links): "not
+  given", as absent. In their `edit`s an empty text `""` still takes a field
+  away where it did before; a `null` keeps it.
 
-So an `edit` of a field with no "none" takes `null` as not given and keeps the
-value. Studio shows a *Clear* control on every optional field of an `edit`
-form (by the action's name: `edit`, and no other action; not on a secret or a
-switch) and sends `null` for a cleared field; a requester that is no form
-(a plan, the MCP tools) sends `null` itself. The alarm link's
+So only a parameter with `clears` is cleared by `null`; every other one
+keeps its value. Studio shows *Clear* beside a field only when its meta has
+`clears` (not on a switch or a required field) and sends `null` for a
+cleared field; a requester that is no form (a plan, the MCP tools, which show
+`clears` in an action's JSON) sends `null` itself. The alarm link's
 `out_of_range` limits are the first `Patch` fields (`docs/alarm.md`).
 
 **SDK API change (2026-11-17, typing audit T3).** A link built on the Rust

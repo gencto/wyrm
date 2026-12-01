@@ -105,7 +105,8 @@ away with `null` (`{"max": null}`: no upper limit any more); one limit at least 
 the `null` of the last one is refused (`min: min or max is required`). Every other field
 reads `null` as not given and keeps its value (the rule of every link: `docs/links.md`,
 "An action's arguments are one struct", spec 05 0.2.38). In `add_watch` a `null` limit is
-no limit. In Studio, *Clear* beside the field sends the `null`.
+no limit. The two limits say `"clears": true` in their param-meta, and Studio shows *Clear*
+beside them, which sends the `null`.
 
 Common fields: `type` (`alert`, `warning`, `fault`), `message` (a template:
 `{name}` is the key's last segment, `{source}`, `{value}`, `{quality}`, `{class}`, `{watch}`,
