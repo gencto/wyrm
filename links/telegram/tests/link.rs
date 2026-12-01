@@ -864,7 +864,7 @@ fn a_null_argument_is_not_given() {
     {
         h.check("ops", "send", args.clone()).expect("checks");
         h.invoke("ops", "send", args).expect("send");
-        h.until("sent", |h| api.calls("sendMessage").len() == i + 1);
+        h.until("sent", |_| api.calls("sendMessage").len() == i + 1);
         let m = &api.calls("sendMessage")[i].body;
         assert!(m.get("parse_mode").is_none(), "plain, as the bot: {m:?}");
         assert_eq!(m["text"], "a < b & c");
@@ -878,6 +878,6 @@ fn a_null_argument_is_not_given() {
     .expect("edit");
     h.invoke("ops", "send", map(&[("text", s("t")), ("to", s("team"))]))
         .expect("send");
-    h.until("sent", |h| api.calls("sendMessage").len() == 3);
+    h.until("sent", |_| api.calls("sendMessage").len() == 3);
     assert_eq!(api.calls("sendMessage")[2].body["message_thread_id"], 7);
 }
