@@ -8,8 +8,9 @@
 # offer: packaging/images/catalog.py from links/official.json and the seed packages the
 # images carry), with `SHA256SUMS`. The raw images are not published: the index names
 # them, and `download` names the gzip a reader takes.
-# No seed packages yet: an image carries none until the owner names them (`--seed-dir`
-# of `wyr image base`, and the same directory for catalog.py).
+# No seed packages yet: an image carries none until the owner names them. SEED_DIR below is
+# the one place for that directory: `wyr image base --seed-dir` puts its packages into every
+# image and catalog.py reads the same directory, so the catalog offers what the images carry.
 # After the release, the job starts the workflow `site` on main: the install page
 # (/install/) then carries the images of the listed boards (tool/site/fetch_images.py)
 # for its image builder. A release
@@ -38,6 +39,8 @@ concurrency:
   cancel-in-progress: false
 env:
   CARGO_TERM_COLOR: never
+  # the seed packages of every image, a directory of the repository; empty = none (see above)
+  SEED_DIR: ""
 jobs:
   wyrmd:
     # The broker of the boards: static aarch64 musl, built and asked for its version on an
@@ -110,7 +113,8 @@ jobs:
           for b in $boards; do
             echo "::group::$b"
             target/release/wyr image base --board "$b" --wyrmd bin/wyrmd \
-              --wyrmd-version "$VERSION" --out dist --cache "$RUNNER_TEMP/cache"
+              --wyrmd-version "$VERSION" --out dist --cache "$RUNNER_TEMP/cache" \
+              ${SEED_DIR:+--seed-dir "$SEED_DIR"}
             echo "::endgroup::"
           done
       - name: Partition tables
@@ -147,7 +151,7 @@ jobs:
         run: |
           set -eu
           python3 packaging/images/test_catalog.py
-          python3 packaging/images/catalog.py --out dist/catalog.json
+          python3 packaging/images/catalog.py --out dist/catalog.json ${SEED_DIR:+--seed-dir "$SEED_DIR"}
       - name: What is published
         run: |
           set -eu

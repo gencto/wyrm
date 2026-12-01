@@ -86,6 +86,9 @@ pub enum SendError {
     NotAcknowledged,
     #[error("no answer to GroupValue_Read {0} in time")]
     NoAnswer(GroupAddr),
+    /// The queue of writes and one-shot reads is full ([`Bus::queue`]).
+    #[error("too many telegrams wait to be sent")]
+    Full,
     #[error(transparent)]
     Frame(#[from] FrameError),
 }
@@ -196,6 +199,12 @@ struct Cmd {
 }
 
 impl Cmd {
+    /// Its caller stopped waiting (a stopped connection dropped the
+    /// action, a write's bound cut it): never put it on the bus late.
+    fn abandoned(&self) -> bool {
+        self.done.as_ref().is_some_and(oneshot::Sender::is_closed)
+    }
+
     fn finish(self, r: Result<(), SendError>) {
         if let Some(done) = self.done {
             if done.send(r).is_err() {
@@ -248,6 +257,41 @@ pub struct Info {
 pub struct Found {
     pub endpoint: SocketAddrV4,
     pub device: DeviceInfo,
+}
+
+/// A telegram in the task's queue ([`Bus::queue`]).
+pub struct Queued {
+    wait: oneshot::Receiver<Result<(), SendError>>,
+    bus: Bus,
+}
+
+impl Queued {
+    /// Wait until it is on the bus (as [`Bus::send`]). Dropping it before
+    /// the task takes it from the queue withdraws it.
+    pub async fn sent(self) -> Result<(), SendError> {
+        match self.wait.await {
+            Ok(r) => r,
+            Err(_closed) => Err(self.bus.gone()),
+        }
+    }
+}
+
+/// A GroupValue_Read in the task's queue ([`Bus::ask`]).
+pub struct Asked {
+    queued: Queued,
+    to: GroupAddr,
+    /// The group's change counter when it was asked.
+    before: u64,
+}
+
+impl Asked {
+    /// Wait until it is on the bus, then at most `wait` for the next value
+    /// of the group (as [`Bus::read`]).
+    pub async fn answer(self, wait: Duration) -> Result<Data, SendError> {
+        let bus = self.queued.bus.clone();
+        self.queued.sent().await?;
+        bus.answer(self.to, self.before, wait).await
+    }
 }
 
 /// The open connection. Dropping it (its last clone) ends the task, which
@@ -440,12 +484,7 @@ impl Bus {
         self.reads.try_send(cmd).is_ok()
     }
 
-    /// Send one telegram and wait until it is on the bus: confirmed by the
-    /// interface (a tunnel) or handed to the network (routing).
-    pub async fn send(&self, to: GroupAddr, apci: Apci, data: Data) -> Result<(), SendError> {
-        if let Some(why) = self.dead() {
-            return Err(SendError::Dead(why));
-        }
+    fn cmd(&self, to: GroupAddr, apci: Apci, data: Data) -> (Cmd, Queued) {
         let (done, wait) = oneshot::channel();
         let cmd = Cmd {
             to,
@@ -453,19 +492,62 @@ impl Bus {
             data,
             done: Some(done),
         };
+        let queued = Queued {
+            wait,
+            bus: self.clone(),
+        };
+        (cmd, queued)
+    }
+
+    /// Send one telegram and wait until it is on the bus: confirmed by the
+    /// interface (a tunnel) or handed to the network (routing).
+    pub async fn send(&self, to: GroupAddr, apci: Apci, data: Data) -> Result<(), SendError> {
+        if let Some(why) = self.dead() {
+            return Err(SendError::Dead(why));
+        }
+        let (cmd, queued) = self.cmd(to, apci, data);
         if self.first.send(cmd).await.is_err() {
             return Err(self.gone());
         }
-        match wait.await {
-            Ok(r) => r,
-            Err(_closed) => Err(self.gone()),
+        queued.sent().await
+    }
+
+    /// Queue one telegram now, without waiting for room (an action started
+    /// on the owner task): [`SendError::Full`] when the queue is full.
+    pub fn queue(&self, to: GroupAddr, apci: Apci, data: Data) -> Result<Queued, SendError> {
+        if let Some(why) = self.dead() {
+            return Err(SendError::Dead(why));
         }
+        let (cmd, queued) = self.cmd(to, apci, data);
+        match self.first.try_send(cmd) {
+            Ok(()) => Ok(queued),
+            Err(mpsc::error::TrySendError::Full(_)) => Err(SendError::Full),
+            Err(mpsc::error::TrySendError::Closed(_)) => Err(self.gone()),
+        }
+    }
+
+    /// Queue a GroupValue_Read now, as [`Bus::queue`]; its answer is the
+    /// next value of the group after this call.
+    pub fn ask(&self, to: GroupAddr) -> Result<Asked, SendError> {
+        let before = self.seq(to);
+        let queued = self.queue(to, Apci::Read, Data::default())?;
+        Ok(Asked { queued, to, before })
+    }
+
+    /// The change counter of a group.
+    fn seq(&self, to: GroupAddr) -> u64 {
+        self.state().values.get(&to.0).map_or(0, |s| s.seq)
     }
 
     /// Send a GroupValue_Read and wait for the next value of the group.
     pub async fn read(&self, to: GroupAddr, wait: Duration) -> Result<Data, SendError> {
-        let before = self.state().values.get(&to.0).map_or(0, |s| s.seq);
+        let before = self.seq(to);
         self.send(to, Apci::Read, Data::default()).await?;
+        self.answer(to, before, wait).await
+    }
+
+    /// Wait at most `wait` for a value of `to` newer than `before`.
+    async fn answer(&self, to: GroupAddr, before: u64, wait: Duration) -> Result<Data, SendError> {
         let deadline = Instant::now() + wait;
         loop {
             let changed = self.shared.changed.notified();
@@ -661,6 +743,10 @@ impl Tunnel {
 
     /// Put `cmd` on the wire as the telegram in flight.
     async fn begin(&mut self, cmd: Cmd) -> Result<(), String> {
+        if cmd.abandoned() {
+            trace!("knx: a telegram nobody waits for is not sent");
+            return Ok(());
+        }
         // the interface puts its own address in as the source
         let telegram = LData::group(
             MessageCode::DataReq,
@@ -898,6 +984,10 @@ impl Routing {
     }
 
     async fn begin(&mut self, cmd: Cmd) -> Result<(), String> {
+        if cmd.abandoned() {
+            trace!("knx: a telegram nobody waits for is not sent");
+            return Ok(());
+        }
         let telegram = LData::group(
             MessageCode::DataInd,
             self.address,

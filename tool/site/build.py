@@ -74,6 +74,10 @@ STUB = """<!doctype html>
 # The file sizes of the links release the install page offers; see
 # site/README.md for the command that records them.
 RELEASE = SITE / "install/release.json"
+# The last `docker-v*` tag whose images are on Docker Hub (`{"tag": null}`: none
+# yet); see site/README.md for the command that records it.
+DOCKER = SITE / "install/docker.json"
+DOCKER_TAG = re.compile(r"docker-v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)")
 GITHUB = "https://github.com/gencto/wyrm"
 BLOB = f"{GITHUB}/blob/main/"
 TREE = f"{GITHUB}/tree/main/"
@@ -903,6 +907,7 @@ def site_facts(tracked: list[str], texts: dict[str, str],
     download = f"{GITHUB}/releases/download/{tag}/"
     data = {
         "version": version,
+        "docker": docker_release(),
         "release": {"tag": tag, "download": download, "assets": release["assets"]},
         "hosts": official.get("hosts", []),
         "links": links,
@@ -916,6 +921,20 @@ def site_facts(tracked: list[str], texts: dict[str, str],
         .replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026"),
     })
     return facts
+
+
+def docker_release() -> dict[str, str] | None:
+    """The container images the install page pulls: the last `docker-v*` tag
+    as recorded in site/install/docker.json, never the workspace version (a
+    version bump comes before its images). `None`: no images yet, the page
+    builds them in a clone."""
+    tag = json.loads(DOCKER.read_text(encoding="utf-8")).get("tag")
+    if tag is None:
+        return None
+    m = DOCKER_TAG.fullmatch(tag) if isinstance(tag, str) else None
+    if not m:
+        raise BuildError(f"{DOCKER}: tag {tag!r} is not docker-v<version>")
+    return {"tag": tag, "version": m.group(1)}
 
 
 def render(template: Path, facts: dict[str, str]) -> str:

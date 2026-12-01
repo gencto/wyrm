@@ -170,7 +170,10 @@ point takes the new value only when the telegram is on the bus:
 | Routing | the datagram left. KNXnet/IP routing has no confirmation. |
 
 Writes and one-shot reads go before the reads that `read_on_start` and
-`poll_s` queue.
+`poll_s` queue. A write or a one-shot read whose caller stopped waiting
+(the bound of the `~set` or of the action ran out, or the connection
+stopped) while it was still queued is not sent: it never reaches the bus
+late.
 
 ## 6. Errors and quality
 
@@ -229,9 +232,13 @@ Why these levels:
 - A token with `read` reads values from the points. A token with `write`
   changes values through the `~set` of a writable point only.
 
-No action holds the connection while it waits for the bus. The link sends
-the telegram and waits for the answer beside the connection, so the tree
-goes on taking telegrams and no point changes its quality. One action runs
+No action holds the connection while it waits for the bus. The link queues
+the telegram at once and waits for the answer beside the connection, so the
+tree goes on taking telegrams and no point changes its quality. The wait
+ends with the connection: after the connection's `stop` or `restart`, or an
+`edit` that reconnects it, the caller gets `disconnected`, and a telegram of
+the action that was still queued is not sent. An edit of a device or a point
+does not reconnect: the action goes on. One action runs
 on a connection at a time; a second one answers `busy`. A `~set` waits for
 its confirmation (at most 1 s for the acknowledge, one repeat, then
 `timeout_ms`); the telegrams that come meanwhile are kept and published when
@@ -369,3 +376,10 @@ Behaviour to know:
 - DPT 2, 3 and 18 are numbers, not maps: see section 4 for their bits.
 - Only 20.102 has value names. Every other 20.x subtype is a number.
 - There are no diagnostics counters (`requests`, `errors`, …) on KNX nodes.
+  The framework counts requests per device and per connection, but a KNX
+  device is only a label: the reads a poll queues go out through the
+  connection's one task, after the writes and the reads of other devices,
+  and their answers come to that task, not to the poll. Counters per device
+  would count the telegrams of other devices, so the link has none. For the connection, `connection_info`
+  (lost-message and busy signals) and `recent_telegrams` (`acknowledged`)
+  show what the bus did.

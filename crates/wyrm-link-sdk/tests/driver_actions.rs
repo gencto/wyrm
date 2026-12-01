@@ -191,6 +191,7 @@ impl Driver for Diag {
                         .timeout_ms(400)
                         .param("ms", ParamMeta::of(TypeCode::Number).required(true)),
                 ),
+                ("hold", read().timeout_ms(30_000)),
                 // Framework names: never declared.
                 ("edit", read()),
                 ("add_thing", read()),
@@ -199,7 +200,8 @@ impl Driver for Diag {
     }
 
     /// `later {ms}` on a device: started on the owner task (logged
-    /// `start:later`), answered `ms` later off it.
+    /// `start:later`), answered `ms` later off it. `hold`: never answered;
+    /// its future logs `drop:hold` when it is dropped.
     fn invoke_later(
         t: &mut Transport,
         _conn: &Conn,
@@ -207,12 +209,21 @@ impl Driver for Diag {
         action: &str,
         args: &Value,
     ) -> Option<wyrm_link_sdk::driver::Later> {
-        if action != "later" {
-            return None;
-        }
         let Target::Device { id, .. } = target else {
             return None;
         };
+        if action == "hold" {
+            t.seen.log.lock().unwrap().push("start:hold".into());
+            let guard = Logged(t.seen.clone(), "drop:hold");
+            return Some(Box::pin(async move {
+                let _guard = guard;
+                std::future::pending::<()>().await;
+                Ok(Value::Null)
+            }));
+        }
+        if action != "later" {
+            return None;
+        }
         let ms = match args {
             Value::Map(m) => m
                 .get("ms")
@@ -285,6 +296,15 @@ impl Driver for Diag {
         };
         t.leave(format!("invoke:{action}"));
         r
+    }
+}
+
+/// Logs its line when dropped.
+struct Logged(Arc<Seen>, &'static str);
+
+impl Drop for Logged {
+    fn drop(&mut self) {
+        self.0.log.lock().unwrap().push(self.1.into());
     }
 }
 
@@ -890,5 +910,70 @@ async fn an_action_answered_later_does_not_hold_the_polls() {
     assert_eq!(status(&r), Some(Status::Timeout));
     let r = later(0).await;
     assert_eq!(status(&r), Some(Status::Ok), "the slot was freed");
+    h.stop().await;
+}
+
+/// An action answered later ends with its connection (issue #220): a stop
+/// drops the future that waits for the answer, so it keeps no handle of the
+/// old transport, and its caller gets `disconnected` at once, not at the
+/// action's bound.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_action_answered_later_ends_with_its_connection() {
+    let s = seen(23);
+    let h = H::start(tree(23, two_points())).await;
+    wait("polling", Duration::from_secs(5), || {
+        s.log.lock().unwrap().len() > 3
+    })
+    .await;
+    let logged = |what: &str| s.log.lock().unwrap().iter().any(|e| e == what);
+    let asked = Instant::now();
+    let (held, ()) = tokio::join!(
+        h.invoke("c1/d2", "hold", map(&[]), Some(h.ptok(Perm::Read))),
+        async {
+            wait("started", Duration::from_secs(5), || logged("start:hold")).await;
+            assert!(!logged("drop:hold"));
+            let r = h
+                .invoke("c1", "stop", map(&[]), Some(h.ptok(Perm::Config)))
+                .await;
+            assert_eq!(status(&r), Some(Status::Ok));
+            assert!(logged("drop:hold"), "dropped by the time the stop answers");
+        }
+    );
+    assert_eq!(status(&held), Some(Status::Disconnected));
+    assert!(
+        asked.elapsed() < Duration::from_secs(10),
+        "not at its bound"
+    );
+    h.stop().await;
+}
+
+/// The requests of an action answered later are counted (ruling 12): one
+/// cut by its bound counts one timeout on its device.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_action_answered_later_is_counted_in_the_diagnostics() {
+    let h = H::start(tree(24, two_points())).await;
+    wait("first values", Duration::from_secs(5), || {
+        val(&h, "c1/d2/timeouts").is_some()
+    })
+    .await;
+    assert_eq!(uint(&h, "c1/d2/timeouts"), 0);
+    let r = h
+        .invoke(
+            "c1/d2",
+            "later",
+            map(&[("ms", Value::UInt(5000))]),
+            Some(h.ptok(Perm::Read)),
+        )
+        .await;
+    assert_eq!(status(&r), Some(Status::Timeout));
+    // A read of the device publishes its counters at once.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while uint(&h, "c1/d2/timeouts") == 0 {
+        assert!(Instant::now() < deadline, "timeout: counted");
+        h.meta("c1/d2").await;
+        tokio::time::sleep(MS(50)).await;
+    }
+    assert_eq!(uint(&h, "c1/d2/timeouts"), 1);
+    assert_eq!(uint(&h, "c1/d2/requests"), 1);
     h.stop().await;
 }

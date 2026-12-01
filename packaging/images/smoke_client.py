@@ -10,6 +10,9 @@ Standard library only; run it as `python3 -I smoke_client.py`.
 
   entry <index.json> <board> <field>   a field of the board's index entry (`a.b`: field b
                                        of field a); fails when it is not there
+  entry-or-none <index.json> <board> <field>
+                                       the same, but prints nothing when the field (or
+                                       one before it) is not there
   wait <port> <seconds>                until a TLS handshake succeeds; prints the seconds
   closed <port>                        exit 0 when no TLS handshake succeeds (three tries)
   after-setup <port> <state dir>       after `wyr setup --ca-out <state dir>/ca.pem`: the
@@ -314,13 +317,15 @@ def cmd_closed(port):
 
 
 def main(argv):
-    if len(argv) == 4 and argv[0] == "entry":
+    if len(argv) == 4 and argv[0] in ("entry", "entry-or-none"):
         with open(argv[1]) as f:
             index = json.load(f)
         for e in index["images"]:
             if e["board"] == argv[2]:
                 for key in argv[3].split("."):
                     if not isinstance(e, dict) or key not in e:
+                        if argv[0] == "entry-or-none":
+                            return
                         fail(f"board {argv[2]} of {argv[1]} has no field {argv[3]}")
                     e = e[key]
                 print(e)

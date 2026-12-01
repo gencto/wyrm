@@ -67,13 +67,23 @@ function pageData() {
   return m[1];
 }
 
-// `published`: run the script as it will be once the container images are on
-// Docker Hub (IMAGES_PUBLISHED true), so both forms of compose.yaml are checked.
+// The version of the container images when they are published: the page's data
+// names the last `docker-v*` tag (site/install/docker.json). It is set apart from
+// the workspace version here, so a compose file that takes the workspace version
+// (a bump before its images) fails the test.
+const IMAGES = '0.0.9';
+
+// `published`: the page's data names a `docker-v*` tag (images on Docker Hub,
+// version IMAGES), else none (`docker: null`: built in a clone), so both forms of
+// compose.yaml are checked whatever site/install/docker.json says today.
 // `builder`: a stand-in for site/assets/image-builder.js (`window.wyrmImageBuilder`).
 function load(published, builder) {
   const byId = {};
   const data = node('script');
-  data.text = pageData();
+  const given = JSON.parse(pageData());
+  if (!('docker' in given)) throw new Error('the page data has no `docker` (site/install/docker.json)');
+  given.docker = published ? { tag: `docker-v${IMAGES}`, version: IMAGES } : null;
+  data.text = JSON.stringify(given);
   byId['install-data'] = data;
   const input = node('input');
   input.value = 'plant';
@@ -88,10 +98,7 @@ function load(published, builder) {
   };
   let api = null;
   const window = { wyrmInstallTest(a) { api = a; }, wyrmImageBuilder: builder };
-  let source = fs.readFileSync(SCRIPT, 'utf8');
-  const flag = /^ {2}var IMAGES_PUBLISHED = (true|false);$/m;
-  if (!flag.test(source)) throw new Error('install.js has no line `var IMAGES_PUBLISHED = true|false;`');
-  source = source.replace(flag, `  var IMAGES_PUBLISHED = ${published};`);
+  const source = fs.readFileSync(SCRIPT, 'utf8');
   new Function('window', 'document', source)(window, document);
   if (!api) throw new Error('install.js did not call the test hook');
   api.document = document;
@@ -162,12 +169,18 @@ const bakeLinks = /variable "LINKS" \{\s*default = "([^"]*)"/.exec(bake);
 if (!bakeLinks) throw new Error('deploy/docker/docker-bake.hcl has no default of LINKS');
 const imageLinks = new Set(bakeLinks[1].split(/\s+/).filter(Boolean));
 const VERSION = JSON.parse(pageData()).version;
+if (VERSION === IMAGES) throw new Error(`the test's image version ${IMAGES} is the workspace version: pick another`);
+// What the built page itself says: a tag of the form docker-v<version>, or none.
+const built = JSON.parse(pageData()).docker;
+if (built !== null && (!/^docker-v\d+\.\d+\.\d+/.test(built.tag) || built.tag !== `docker-v${built.version}`)) {
+  throw new Error(`the page data names images ${JSON.stringify(built)}`);
+}
 const PLATFORMS = new Set(['linux/amd64', 'linux/arm64', 'linux/arm/v7', 'linux/arm/v6']);
 let composeChecked = 0;
 function checkCompose(where, compose, t, published) {
   composeChecked += 1;
   const images = [...compose.matchAll(/^ +image: (\S+)$/gm)].map((x) => x[1]).filter((i) => !i.startsWith('alpine:'));
-  const [ns, tag] = published ? ['genctouk', VERSION] : ['wyrm', 'local'];
+  const [ns, tag] = published ? ['genctouk', IMAGES] : ['wyrm', 'local'];
   for (const i of images) {
     const m = /^([a-z0-9]+)\/(wyrmd|wyrm-tools|wyrm-link-([a-z0-9]+)):(.+)$/.exec(i);
     if (!m || m[1] !== ns || m[4] !== tag) errors.push(`${where}: image ${i} is not ${ns}/<name>:${tag}`);
@@ -249,6 +262,12 @@ for (const [published, api] of [[false, apiLocal], [true, load(true)]]) {
           }
           if (p.id === 'docker' && !m.compose) errors.push(`${where}: no compose.yaml`);
           if (p.id === 'docker' && m.compose) checkCompose(where, m.compose, t, published);
+          if (p.id === 'docker' && p.st !== (published ? 'available' : 'source')) {
+            errors.push(`${where}: the Docker path is ${p.st}`);
+          }
+          if (p.id === 'docker' && published && !m.note.includes(` ${IMAGES} `)) {
+            errors.push(`${where}: the note does not name the images' version ${IMAGES}: ${m.note}`);
+          }
         }
       }
     }

@@ -41,7 +41,7 @@ facts of the repository, so a page does not go stale:
 | `{{chips_<category>}}` | the official links of one category, each a link to its guide | `links/official.json` |
 | `{{docs_sections}}` | the sections of the docs | the generator |
 | `{{release_tag}}`, `{{release_url}}`, `{{release_download}}` | the links release the install page offers | `site/install/release.json` |
-| `{{install_data}}` | the official links and the file sizes of that release, as JSON for `install.js` | `links/official.json`, `site/install/release.json` |
+| `{{install_data}}` | the official links and the file sizes of that release, and the version of the container images, as JSON for `install.js` | `links/official.json`, `site/install/release.json`, `site/install/docker.json` |
 
 An unknown placeholder stops the build. So does a category of
 `links/official.json` that the home page has no `{{chips_…}}` for, and a fact
@@ -58,6 +58,17 @@ the install page offers. After a new `links-v*` release, record it again:
 gh release view <tag> -R gencto/wyrm --json tagName,assets \
   -q '{tag: .tagName, assets: ([.assets[] | select(.name | endswith(".zip")) | {(.name): .size}] | add)}' \
   > site/install/release.json
+```
+
+`site/install/docker.json` records the last `docker-v*` tag whose images are on
+Docker Hub: the install page pulls the images of that version, never the
+workspace version (a version bump comes before its images). After the `merge`
+job of a new `docker-v*` tag published every image, record it again
+(`{"tag": null}`: no images yet, the page builds them in a clone):
+
+```bash
+git ls-remote --tags --refs --sort=-version:refname origin 'docker-v*' |
+  head -n 1 | sed 's|.*refs/tags/||' | jq -R '{tag: .}' > site/install/docker.json
 ```
 
 ## The documentation
@@ -289,13 +300,15 @@ it lists boards with a `download`, the path says that it works today and
 offers those boards. Without it the path stays planned, with the boards of
 `install.js` and the steps to build an image with `wyr image build`. The
 images are not in the repository: the deploy copies them there. After
-`build.py` (which deletes `site/dist`), `tool/site/fetch_images.py` takes the
+`build.py` (which deletes `site/dist`) and the docs, `tool/site/fetch_images.py` takes the
 latest `images-v*` release and copies the `.img.gz` and `.manifest` of each
 board that `packaging/images/boards.json` marks `listed`, `catalog.json`,
 and an `index.json` with those boards' entries only: a filtered copy of the
 release's index, not the published file. It checks each file against the
-index (and the index and catalog against `SHA256SUMS`) and fails above
-900 MiB. With no such release it writes nothing. A pull request builds the
+index (and the index and catalog against `SHA256SUMS`) and fails when the
+whole site would pass 900 MiB: the images get what the rest of `site/dist`
+leaves. A request to GitHub that fails on the network or answers 429 or 5xx
+is tried again (2, 5, 15 s). With no such release it writes nothing. A pull request builds the
 site without images. The images release (`images-release.yml`) starts the
 workflow `site` on `main` after it publishes.
 

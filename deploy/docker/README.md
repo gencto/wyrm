@@ -59,6 +59,9 @@ laptop.
    ```sh
    git tag docker-v0.1.0 && git push origin docker-v0.1.0
    ```
+4. When `merge` has published every image, record the tag for the install page
+   (`site/install/docker.json`, the command is in site/README.md) and merge that: the page pulls
+   the images of the tag recorded there, so until then it keeps the version before.
 
 A run without the secret, or with a tag that is not the workspace version, fails in its first
 job and pushes nothing. Actions ▸ docker-images ▸ Run workflow builds every platform and pushes
@@ -69,10 +72,14 @@ platforms on Arm runners) runs `docker buildx bake` once, which compiles once an
 image of that platform, and pushes each image by digest with its attestations; one job then
 puts the four digests of each image into one manifest list and tags it. The compile runs on the
 runner's own architecture in every job (cargo-zigbuild for arm/v7 and arm/v6, no emulation);
-only `apk add` of the tools image runs under QEMU. The GitHub Actions cache keeps the toolchain
-layers per platform, and the whole build of the same sources (a re-run, or a tag on a commit
-that a build-only run on `main` built); cargo's own cache mounts do not outlive a runner, so
-changed sources compile from the start.
+only `apk add` of the tools image runs under QEMU. The GitHub Actions cache keeps the final
+layers of every image, per platform and image (`mode=min`). It keeps neither the toolchain nor
+the build stage: those of four platforms (`mode=max`) were several GB, and the repository has
+10 GB of Actions cache in all, which CI's own caches share. A run on the same sources (a
+re-run, or a tag on a commit that a build-only run on `main` built) is expected to take every
+image from it without compiling; the first tag run after this change (2026-12-01) is to
+confirm that. Cargo's own cache mounts do not outlive a runner, so changed
+sources compile from the start.
 
 The pull rate limit. Docker Hub counts every manifest GET as a pull, and a personal account
 has a limit per time window (the `ratelimit-limit` header of a registry answer; anonymous reads
@@ -94,9 +101,17 @@ The `merge` job (`deploy/docker/merge-images.sh`) therefore:
 - stops at the first image it still cannot publish, fails the run and names the images not
   reached.
 
+What still reads manifests with GET: `imagetools create` reads the manifest of each of its
+sources (one per platform digest: four per image, about 100 for a whole release), and the
+platform check of `wyrmd` reads one more. A manifest list names the media type, size and
+platform of each entry, and `imagetools create` reads them from the registry; writing the list
+by hand from the build metadata would avoid those reads, at the cost of a second manifest
+writer to keep right. They stay: the skips and the waits keep a run within the limit.
+
 So when `merge` fails on the limit, re-run it later (Actions ▸ the run ▸ Re-run failed jobs):
 it skips what is already published and goes on. The per-platform digests are kept for 7 days;
-after that, re-run all jobs (the build is then mostly from the GitHub Actions cache). A re-run
+after that, re-run all jobs (the build is then from the GitHub Actions cache, and the new
+digests replace the old ones under the same artifact names). A re-run
 runs the workflow file of the run's own commit, so a run started before this behaviour
 (`docker-v0.1.0`, run 46093973426) re-runs the old `merge`.
 
@@ -188,10 +203,16 @@ nothing measurable):
 | gdrive | 14.2 | s3 | 14.2 |
 | http | 14.4 | s7 | 13.9 |
 | influxdb | 13.9 | scheduler | 14.7 |
-| localfs | 13.7 | snmp | 13.9 |
-| modbus | 14.2 | uplink | 14.2 |
-| mongodb | 13.9 | webdav | 14.2 |
-| mqtt | 14.1 | `wyrm-agent` | 2.0 |
+| knx | 14.0 ¹ | snmp | 13.9 |
+| localfs | 13.7 | uplink | 14.2 |
+| modbus | 14.2 | webdav | 14.2 |
+| mongodb | 13.9 | `wyrm-agent` | 2.0 |
+| mqtt | 14.1 | | |
+
+¹ Measured 2026-12-01, after the others, the same way: `docker buildx build -f deploy/docker/Dockerfile
+--platform linux/arm64 --target link --build-arg LINK=knx --build-arg SIMS= --build-arg JOBS=2`
+(every link of `LINKS` in one build, Rust 1.100), the size of `/wyrm-link` in the image. In that build
+modbus was 14.3, s7 13.9 and snmp 14.0 MiB.
 
 About 13.5 MiB of every link is the shared base: Zenoh with TLS and QUIC, tokio, rustls/ring
 and the link SDK; a protocol adds 0.2-5 MiB (OPC UA the most). The broker carries the WASM

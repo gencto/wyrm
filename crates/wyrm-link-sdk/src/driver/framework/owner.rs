@@ -165,7 +165,18 @@ struct Owner<D: Driver> {
     pub(super) served: Option<(u64, Arc<DevMap<D>>)>,
     /// The [`Driver::status_note`] its `status` leaf shows.
     pub(super) note: NoteSlot,
+    /// The tasks that wait for the answers of actions answered later
+    /// ([`Driver::invoke_later`]). They end with the transport they were
+    /// started on: aborted when the connection stops or breaks, and when
+    /// the owner ends (a dropped set aborts its tasks), so none keeps a
+    /// handle of an old transport.
+    later: tokio::task::JoinSet<LaterDone>,
 }
+
+/// What a task of [`Owner::later`] gives back when its action answered:
+/// the device the action ran on (`None`: the connection) and whether its
+/// bound cut it, for [`Owner::record`].
+type LaterDone = (Option<String>, bool);
 
 impl<D: Driver> Owner<D> {
     /// Take the current plan.
@@ -543,6 +554,7 @@ pub(super) async fn owner<D: Driver>(
         server: D::is_server(&cfg),
         served: None,
         note,
+        later: tokio::task::JoinSet::new(),
     };
     let mut attempt = 0u32;
     loop {
@@ -581,7 +593,11 @@ pub(super) async fn owner<D: Driver>(
                 }
                 // A panic anywhere in serving (a driver's write, action or serve) is a
                 // failure of the connection, as a transport error (security review LNK-2).
-                match guarded(serve::<D>(&mut o, &mut t, &mut rx, &mut stop, &cfg)).await {
+                let served = guarded(serve::<D>(&mut o, &mut t, &mut rx, &mut stop, &cfg)).await;
+                // The actions answered later end with this transport: their
+                // callers get `disconnected` (the dropped reply).
+                o.later.shutdown().await;
+                match served {
                     Ok(None) => {
                         o.note(None).await;
                         return;
@@ -664,6 +680,8 @@ pub(super) enum Next {
     Req(Req),
     /// [`Driver::remote`] took a request.
     Remote(std::result::Result<(), DriverError>),
+    /// An action answered later ([`Driver::invoke_later`]) is done.
+    Later(std::result::Result<LaterDone, tokio::task::JoinError>),
 }
 
 /// Serve requests on an open transport. `None` = stopped; `Some(err)` =
@@ -684,8 +702,16 @@ async fn serve<D: Driver>(
         let next = tokio::select! {
             r = rx.recv() => Next::Req(r?),
             r = D::remote(t), if server => Next::Remote(r),
+            Some(r) = o.later.join_next(), if !o.later.is_empty() => Next::Later(r),
             _ = stop.changed() => return None,
         };
+        if let Next::Later(done) = next {
+            // Count its requests, as for an action run here.
+            if let Ok((dev, cut)) = done {
+                o.record(t, dev.as_deref(), cut);
+            }
+            continue;
+        }
         o.refresh().await;
         // Results are published under the plan's read lock, and only while
         // it is still the plan of the request (P19).
@@ -699,6 +725,7 @@ async fn serve<D: Driver>(
         }
         let req = match next {
             Next::Req(r) => r,
+            Next::Later(_) => continue,
             Next::Remote(Err(DriverError::Transport(e))) => return Some(e),
             Next::Remote(Err(e)) => {
                 debug!(conn = %o.conn, "remote request: {e}");
@@ -942,18 +969,22 @@ async fn serve<D: Driver>(
                 let bound = bound.unwrap_or(timeout).min(left);
                 if let Some(later) = D::invoke_later(t, cfg, target, &action, &args) {
                     // Started; its answer is waited for on a task of its own,
-                    // so polls go on. The answer frees the action slot.
-                    tokio::spawn(
+                    // so polls go on. The answer frees the action slot; the
+                    // owner counts its requests when it is done.
+                    o.record(t, dev.as_deref(), false);
+                    o.later.spawn(
                         async move {
-                            let r = match tokio::time::timeout(bound, later).await {
-                                Ok(r) => r,
-                                Err(_elapsed) => {
-                                    Err(LinkError::timeout(format!("action {action} timed out")))
-                                }
+                            let (r, cut) = match tokio::time::timeout(bound, later).await {
+                                Ok(r) => (r, false),
+                                Err(_elapsed) => (
+                                    Err(LinkError::timeout(format!("action {action} timed out"))),
+                                    true,
+                                ),
                             };
                             if reply.send(r).is_err() {
                                 debug!("action answered after its caller stopped waiting");
                             }
+                            (dev, cut)
                         }
                         .in_current_span(),
                     );

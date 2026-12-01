@@ -2,8 +2,9 @@
 """Copy the base images of the latest images release into the site (/install/images/).
 
     python3 tool/site/build.py                    # first: it deletes and rewrites site/dist
+    mdbook build site                             # the docs, before the images are counted
     python3 tool/site/fetch_images.py             # then: site/dist/install/images/
-    mdbook build site && python3 tool/site/build.py --check site/dist
+    python3 tool/site/build.py --check site/dist
 
 The image builder of the install page (`/install/`, ADR 0051 §4) fetches its index,
 its catalog and the base images from its own origin, so the deploy of the site carries
@@ -24,14 +25,19 @@ and writes into `--out` (default site/dist/install/images):
   - `catalog.json`: the release's catalog of links, as published.
 
 `index.json` and `catalog.json` are checked against the release's `SHA256SUMS`. A
-name that is no plain file name is refused before any path is made of it. The total
-may not pass `--max-mib` (900): GitHub Pages publishes at most 1 GB. Any refusal
-exits 1 and leaves no file of this run in `--out`. When the repository has no
+name that is no plain file name is refused before any path is made of it. The whole
+site may not pass `--max-mib` (900): GitHub Pages publishes at most 1 GB. So the images,
+with their manifests, the index and the catalog, get what the rest of `--site`
+(default site/dist; `--out` not counted) leaves of it: run this after everything else
+is in the site. Any refusal exits 1 and leaves no file of this run in `--out`. When the repository has no
 `images-v` release, nothing is written and the exit is 0: the install page then keeps
 its path "USB or SD image" planned.
 
 Python 3.10+, standard library only. A token in `GH_TOKEN` or `GITHUB_TOKEN` is sent
-to api.github.com only (the release list); assets are public downloads.
+to api.github.com only (the release list); assets are public downloads. A request that
+fails on the network, or that GitHub answers 429 or 5xx, is tried again after 2, 5 and
+15 s; a download that breaks off in its body is not resumed (the run fails, nothing is
+kept).
 """
 
 from __future__ import annotations
@@ -43,6 +49,8 @@ import os
 import re
 import shutil
 import sys
+import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import BinaryIO
@@ -50,6 +58,7 @@ from typing import BinaryIO
 REPO = Path(__file__).resolve().parents[2]
 BOARDS = REPO / "packaging/images/boards.json"
 OUT = REPO / "site/dist/install/images"
+SITE = REPO / "site/dist"
 TAG = "images-v"
 INDEX_FORMAT = "wyrm-images/1"
 MAX_MIB = 900
@@ -62,6 +71,8 @@ HEX64 = re.compile(r"[0-9a-f]{64}")
 # a tag of an images release, as the page takes it into a URL
 RELEASE_TAG = re.compile(r"images-v[0-9A-Za-z.+-]+")
 CHUNK = 1 << 20
+# the waits before the next try of a request (network error, 429, 5xx)
+RETRY_WAITS = (2, 5, 15)
 
 
 class Refused(Exception):
@@ -110,7 +121,27 @@ class GitHubSource:
             req.add_header("Accept", "application/vnd.github+json")
             if self.token:
                 req.add_header("Authorization", f"Bearer {self.token}")
-        return urllib.request.urlopen(req, timeout=120)  # noqa: S310 (fixed https hosts)
+        return with_retries(lambda: urllib.request.urlopen(req, timeout=120))  # noqa: S310
+
+
+def with_retries(call, waits=RETRY_WAITS, sleep=time.sleep):
+    """`call()`, tried again after each of `waits` (seconds) when it fails on the network
+    or the server answers 429 or 5xx; any other answer (a 404) fails at once."""
+    for n in range(len(waits) + 1):
+        try:
+            return call()
+        except urllib.error.HTTPError as e:
+            if (e.code != 429 and e.code < 500) or n == len(waits):
+                raise
+            why = f"HTTP {e.code}"
+            e.close()
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+            if n == len(waits):
+                raise
+            why = str(e)
+        print(f"fetch_images: {why}; trying again in {waits[n]} s", file=sys.stderr)
+        sleep(waits[n])
+    raise AssertionError("unreachable")
 
     def latest(self) -> str | None:
         best = None
@@ -196,9 +227,24 @@ def listed_boards(boards: Path) -> set[str]:
     return {b["id"] for b in data.get("boards", []) if b.get("listed") is True}
 
 
-def fetch(source, out: Path, boards: Path = BOARDS, max_bytes: int = MAX_MIB << 20) -> int:
+def tree_bytes(root: Path, skip: Path) -> int:
+    """The bytes of the files below `root`, `skip` and what is below it left out."""
+    total = 0
+    if not root.is_dir():
+        return 0
+    skip = skip.resolve()
+    for dirpath, dirnames, filenames in os.walk(root):
+        here = Path(dirpath).resolve()
+        dirnames[:] = [d for d in dirnames if (here / d) != skip]
+        total += sum((here / f).lstat().st_size for f in filenames)
+    return total
+
+
+def fetch(source, out: Path, boards: Path = BOARDS, max_bytes: int = MAX_MIB << 20,
+          site: Path | None = None) -> int:
     """Writes the listed images of the latest release into `out`; returns the number of
-    images (0 when there is no release)."""
+    images (0 when there is no release). `max_bytes` bounds the whole site: the files of
+    `site` (but `out`) count against it."""
     release = source.latest()
     if release is None:
         print("fetch_images: no images-v* release: /install/ keeps its image path planned")
@@ -241,9 +287,10 @@ def fetch(source, out: Path, boards: Path = BOARDS, max_bytes: int = MAX_MIB << 
         entries.append(e)
     total = sum(len(v) for v in small.values()) + sum(
         e["download"]["size"] + MANIFEST_MAX for e in entries)
-    if total > max_bytes:
-        raise Refused(f"the images take {total >> 20} MiB with their manifests, more than"
-                      f" {max_bytes >> 20} MiB")
+    rest = tree_bytes(site, out) if site is not None else 0
+    if rest + total > max_bytes:
+        raise Refused(f"the images take {total >> 20} MiB with their manifests and the rest of"
+                      f" the site {rest >> 20} MiB, more than {max_bytes >> 20} MiB")
 
     out.mkdir(parents=True, exist_ok=True)
     if any(out.iterdir()):
@@ -280,14 +327,17 @@ def main() -> int:
     ap.add_argument("--tag", help="with --from-dir: the release's tag (images-v...)")
     ap.add_argument("--out", type=Path, default=OUT)
     ap.add_argument("--boards", type=Path, default=BOARDS)
-    ap.add_argument("--max-mib", type=int, default=MAX_MIB)
+    ap.add_argument("--max-mib", type=int, default=MAX_MIB,
+                    help="the whole site at most, MiB (the images get what the rest leaves)")
+    ap.add_argument("--site", type=Path, default=SITE,
+                    help="the site whose other files count against --max-mib")
     args = ap.parse_args()
     if args.from_dir:
         source = DirSource(args.from_dir, args.tag)
     else:
         source = GitHubSource(args.repo, os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN"))
     try:
-        fetch(source, args.out, args.boards, args.max_mib << 20)
+        fetch(source, args.out, args.boards, args.max_mib << 20, args.site)
     except (Refused, OSError, ValueError, KeyError) as e:
         print(f"fetch_images: refused: {e}", file=sys.stderr)
         return 1

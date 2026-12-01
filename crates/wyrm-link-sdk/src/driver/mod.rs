@@ -292,15 +292,24 @@ pub trait Driver: Sized + Send + Sync + 'static {
     /// A driver action whose answer comes later, from the far side through
     /// a task of the transport's own (a telegram of a bus that the
     /// connection listens to): start it here, on the owner task, without
-    /// waiting, and return the future that waits for the answer. The
-    /// framework awaits it on a task of its own, bounded like
-    /// [`Driver::invoke`], so the connection's polls, pings and writes go on
-    /// meanwhile. The action keeps the connection's action slot until it
-    /// answers (one driver action per connection; a `write` or `config`
-    /// one answers a `~set` `busy` as long). An error with status
-    /// `disconnected` does not reconnect here: the transport's next poll or
-    /// ping says so. `None` (the default): the action runs in
-    /// [`Driver::invoke`].
+    /// waiting (put the request into the transport's queue now: a future is
+    /// lazy, and what it would send when first polled could reach the wire
+    /// after the connection stopped), and return the future that only
+    /// waits for the answer. The framework awaits it on a task of its own,
+    /// bounded like [`Driver::invoke`], so the connection's polls, pings and
+    /// writes go on meanwhile. That task ends with the transport: when the
+    /// connection stops, is rebuilt (an edit, a restart) or breaks, the
+    /// future is dropped and its caller answered `disconnected`, so it never
+    /// keeps a handle of an old transport. The action keeps the
+    /// connection's action slot until it answers (one driver action per
+    /// connection; a `write` or `config` one answers a `~set` `busy` as
+    /// long). An error with status `disconnected` does not reconnect here:
+    /// the transport's next poll or ping says so. With
+    /// [`Driver::DIAGNOSTICS`] the owner calls [`Driver::take_outcomes`]
+    /// once this returns and again when the future is done (a cut one
+    /// counts one timeout), so a driver that counts the answer reports it
+    /// through a part of the transport its clones share. `None` (the
+    /// default): the action runs in [`Driver::invoke`].
     fn invoke_later(
         _t: &mut Self::Transport,
         _conn: &Self::Conn,

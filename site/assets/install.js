@@ -36,11 +36,14 @@
   var BROKER_MIB = 26.6;
   var LINK_IMAGE_MIB = 6.7;
   // The container images (deploy/docker/README.md): `<namespace>/wyrmd`,
-  // `<namespace>/wyrm-link-<id>`, `<namespace>/wyrm-tools`, published on Docker
-  // Hub since `docker-v0.1.0`: the compose file pulls `genctouk/…:<version>`.
-  // With IMAGES_PUBLISHED false it builds them in a clone as `wyrm/…:local`.
+  // `<namespace>/wyrm-link-<id>`, `<namespace>/wyrm-tools`, on Docker Hub
+  // under the version of the last `docker-v*` tag (site/install/docker.json,
+  // through the page's data), not the workspace version: a version bump comes
+  // before its images. The compose file pulls `genctouk/…:<that version>`;
+  // with no tag yet it builds them in a clone as `wyrm/…:local`.
   var HUB = 'genctouk';
-  var IMAGES_PUBLISHED = true;
+  var IMAGES = (DATA.docker && DATA.docker.version) || null;
+  var IMAGES_PUBLISHED = !!IMAGES;
   var CATEGORIES = ['Equipment', 'File stores', 'History sync', 'Apps', 'Messaging', 'Test'];
 
   // The image builder of the path "USB or SD image" (site/assets/image-builder.js,
@@ -199,7 +202,7 @@
     var inImage = image && IMG.catalog ? function (l) { return !!IMG.catalog[l.id]; } : null;
     // A container image by name: pulled from Docker Hub once published, else built here.
     var pub = IMAGES_PUBLISHED;
-    var img = function (name) { return pub ? HUB + '/' + name + ':' + V : 'wyrm/' + name + ':local'; };
+    var img = function (name) { return pub ? HUB + '/' + name + ':' + IMAGES : 'wyrm/' + name + ':local'; };
 
     // The release file of a link's package in one form, if the release has it.
     var asset = function (l, kind) {
@@ -299,7 +302,7 @@
       var plat = tgt.t;
       Y.push('# compose.yaml · site ' + site + ' · ' + plat);
       if (pub) {
-        Y.push('# Beside wyrmd.json5; the images are ' + HUB + '/*:' + V + ' from Docker Hub:');
+        Y.push('# Beside wyrmd.json5; the images are ' + HUB + '/*:' + IMAGES + ' from Docker Hub:');
         Y.push("#   export WYRM_GATEWAY_ADMIN_PASSWORD='<a password>'");
         Y.push('#   docker compose up -d');
       } else {
@@ -307,7 +310,7 @@
         Y.push("#   export WYRM_GATEWAY_ADMIN_PASSWORD='<a password>'");
         Y.push('#   docker compose up -d --build');
         Y.push('# Built here until the first docker-v release is on Docker Hub; then this file');
-        Y.push('# pulls ' + HUB + '/wyrmd:' + V + ' and ' + HUB + '/wyrm-link-<link>:' + V + ' instead.');
+        Y.push('# pulls ' + HUB + '/wyrmd and ' + HUB + '/wyrm-link-<link> of that release instead.');
       }
       Y.push('# The gateway listens on the broker\'s loopback: use the tools service, or see');
       Y.push('# deploy/docker/README.md for Studio on this host.');
@@ -464,7 +467,7 @@
         'docker compose run --rm tools      # wyr and wyrm-agent'
       ]).join('\n');
       note = pub
-        ? 'Works today: the images ' + HUB + '/wyrmd and ' + HUB + '/wyrm-link-<link> ' + V + ' are on Docker Hub for linux/amd64, linux/arm64, linux/arm/v7 and linux/arm/v6.'
+        ? 'Works today: the images ' + HUB + '/wyrmd and ' + HUB + '/wyrm-link-<link> ' + IMAGES + ' are on Docker Hub for linux/amd64, linux/arm64, linux/arm/v7 and linux/arm/v6.'
         : 'Works today: the images are built from the repository. A cold build of the broker and every link takes about 90 min on 2 jobs (Apple M4 Max); this file builds only the links you picked. Images on Docker Hub (' + HUB + '/wyrmd, ' + HUB + '/wyrm-link-<link>) come with the first docker-v release.';
       status = pub ? 'available' : 'source';
     } else {

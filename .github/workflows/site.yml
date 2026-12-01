@@ -105,8 +105,12 @@ jobs:
       # site/dist: the designed pages, /assets, CNAME, 404.html; and site/src
       - name: Generate the pages and the docs source
         run: python3 tool/site/build.py --wasm-from "$RUNNER_TEMP/wasm"
-      # site/dist/install/images: the listed boards of the latest images-v* release,
-      # after build.py (which deletes site/dist); nothing when there is no release
+      # site/dist/docs
+      - name: Build the docs
+        run: mdbook build site
+      # site/dist/install/images: the listed boards of the latest images-v* release, last
+      # (build.py deletes site/dist, and the rest of the site counts against the 900 MiB
+      # the images may fill); nothing when there is no release
       - name: Copy the base images
         if: github.event_name != 'pull_request'
         env:
@@ -116,9 +120,6 @@ jobs:
       - name: The page without images
         if: github.event_name == 'pull_request'
         run: test ! -e site/dist/install/images
-      # site/dist/docs
-      - name: Build the docs
-        run: mdbook build site
       - name: Check the site
         run: python3 tool/site/build.py --check site/dist
       # every wyrmd.json5 the install page can write, against the broker's rules

@@ -57,6 +57,10 @@ jobs:
     # core, state and flow tests run on it as a Cortex-A7 under qemu-user. An instruction above
     # ARMv7 fails them; the flow math (libm) gives the digits the host gives. Release profile: a
     # debug rhai under emulation spends the 10 ms CPU limit of a script on translating new code.
+    # The tests run with every feature (wyrm-core `rand`/`ring`, wyrm-state `testkit`): ring is
+    # built for wyrmd already, with zig as the C compiler. Timing (2026-11-30, warm cache): build
+    # 6-8 min, tests 15-20 min; the features add a few crates. The limit stays for a cold cache.
+    # Its cache entry (about 1.1 GB) is smaller than those of `check` and Studio's Flutter.
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     env:
@@ -77,7 +81,7 @@ jobs:
           cargo install --locked cargo-zigbuild --version 0.24.1
       - run: cargo zigbuild --locked --release -p wyrmd --target "$TARGET"
       - run: qemu-arm-static -cpu cortex-a7 "target/$TARGET/release/wyrmd" release-info
-      - run: cargo-zigbuild test --locked --release --no-fail-fast -p wyrm-core -p wyrm-state -p wyrm-flow --target "$TARGET"
+      - run: cargo-zigbuild test --locked --release --no-fail-fast --all-features -p wyrm-core -p wyrm-state -p wyrm-flow --target "$TARGET"
   audit:
     # RUSTSEC advisories against Cargo.lock; accepted ones are listed with reasons in .cargo/audit.toml
     runs-on: ubuntu-latest
@@ -139,6 +143,11 @@ jobs:
         run: |
           SH="busybox sh" BB=busybox packaging/openwrt/tests/data_part.sh
           SH=dash packaging/openwrt/tests/data_part.sh
+      - if: steps.changed.outputs.run == 'true'
+        name: The NTP time marker under busybox and dash
+        run: |
+          SH="busybox sh" packaging/openwrt/tests/time_marker.sh
+          SH=dash packaging/openwrt/tests/time_marker.sh
   fixtures-in-sync:
     runs-on: ubuntu-latest
     timeout-minutes: 10

@@ -61,7 +61,7 @@ pub mod sim;
 
 use addr::{GroupAddr, IndividualAddr};
 use bus::{Bus, RoutingCfg, SendError, State, TunnelCfg};
-use cemi::Apci;
+use cemi::{Apci, Data};
 use dpt::Dpt;
 use std::collections::BTreeMap;
 use std::net::{Ipv4Addr, SocketAddrV4};
@@ -383,7 +383,9 @@ pub struct Transport {
 fn send_error(e: SendError) -> DriverError {
     match e {
         SendError::Dead(why) => DriverError::Transport(why),
-        e @ (SendError::NoConfirm | SendError::NoAnswer(_)) => DriverError::Device(e.to_string()),
+        e @ (SendError::NoConfirm | SendError::NoAnswer(_) | SendError::Full) => {
+            DriverError::Device(e.to_string())
+        }
         e @ (SendError::NotAcknowledged | SendError::Frame(_)) => DriverError::Point(e.to_string()),
     }
 }
@@ -391,6 +393,9 @@ fn send_error(e: SendError) -> DriverError {
 /// A failed action request as the caller sees it. A broken connection is
 /// `disconnected`: the framework reconnects.
 fn action_error(e: SendError) -> LinkError {
+    if e == SendError::Full {
+        return LinkError::new(Status::Busy, e.to_string());
+    }
     match send_error(e) {
         DriverError::Transport(m) => LinkError::new(Status::Disconnected, m),
         DriverError::Device(m) => LinkError::timeout(m),
@@ -604,8 +609,12 @@ fn row<const N: usize>(fields: [(&str, Value); N]) -> Value {
     Value::Map(fields.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
 }
 
-async fn search_gateways(t: &Transport, args: SearchGateways) -> Result<Value, LinkError> {
-    let (default, interface) = t.search;
+/// `search_gateways` on a socket of its own: it holds no handle of the
+/// connection.
+async fn search_gateways(
+    (default, interface): (SocketAddrV4, Ipv4Addr),
+    args: SearchGateways,
+) -> Result<Value, LinkError> {
     let target = match args.address.as_deref().map(str::trim) {
         None | Some("") => default,
         Some(text) => match (text.parse::<SocketAddrV4>(), text.parse::<Ipv4Addr>()) {
@@ -685,9 +694,19 @@ fn connection_info(t: &Transport) -> Value {
     ])
 }
 
-async fn read_group(t: &Transport, args: &ReadGroup) -> Result<Value, LinkError> {
+/// `read_group`: the GroupValue_Read is queued now (on the owner task),
+/// the future only waits for its answer.
+fn read_group(t: &Transport, args: &ReadGroup) -> Result<Later, LinkError> {
     let (to, ty) = group_arg(&args.address, &args.dpt)?;
-    let data = t.bus.read(to, t.answer).await.map_err(action_error)?;
+    let asked = t.bus.ask(to).map_err(action_error)?;
+    let wait = t.answer;
+    Ok(Box::pin(async move {
+        let data = asked.answer(wait).await.map_err(action_error)?;
+        group_value(ty, data)
+    }))
+}
+
+fn group_value(ty: Dpt, data: Data) -> Result<Value, LinkError> {
     let value = ty
         .decode(&data)
         .map_err(|e| LinkError::new(Status::InvalidMessage, e.to_string()))?;
@@ -699,29 +718,42 @@ async fn read_group(t: &Transport, args: &ReadGroup) -> Result<Value, LinkError>
     ]))
 }
 
-/// Point action `read`: a GroupValue_Read of the point's address now.
-async fn read_point(t: &Transport, p: &Point) -> Result<Value, LinkError> {
-    let data = t.bus.read(p.to, t.answer).await.map_err(action_error)?;
-    let value =
-        p.ty.decode(&data)
+/// Point action `read`: a GroupValue_Read of the point's address, queued
+/// now.
+fn read_point(t: &Transport, p: &Point) -> Result<Later, LinkError> {
+    let asked = t.bus.ask(p.to).map_err(action_error)?;
+    let (wait, ty) = (t.answer, p.ty);
+    Ok(Box::pin(async move {
+        let data = asked.answer(wait).await.map_err(action_error)?;
+        let value = ty
+            .decode(&data)
             .map_err(|e| LinkError::new(Status::InvalidMessage, e.to_string()))?;
-    Ok(row([("value", value), ("data", Value::Bytes(data.bytes))]))
+        Ok(row([("value", value), ("data", Value::Bytes(data.bytes))]))
+    }))
 }
 
-async fn write_group(t: &Transport, args: &WriteGroup) -> Result<Value, LinkError> {
+/// `write_group`: the telegram is queued now (on the owner task, so it is
+/// never sent after the connection stopped); the future waits until it is
+/// on the bus. A dropped future withdraws a telegram still queued.
+fn write_group(t: &Transport, args: &WriteGroup) -> Result<Later, LinkError> {
     let (to, ty) = group_arg(&args.address, &args.dpt)?;
     let data = ty
         .encode(&args.value)
         .map_err(|e| LinkError::invalid_parameter(format!("value: {e}")))?;
     let sent = data.bytes.clone();
-    t.bus
-        .send(to, Apci::Write, data)
-        .await
-        .map_err(action_error)?;
-    Ok(row([
-        ("address", Value::Str(to.to_string())),
-        ("data", Value::Bytes(sent)),
-    ]))
+    let queued = t.bus.queue(to, Apci::Write, data).map_err(action_error)?;
+    Ok(Box::pin(async move {
+        queued.sent().await.map_err(action_error)?;
+        Ok(row([
+            ("address", Value::Str(to.to_string())),
+            ("data", Value::Bytes(sent)),
+        ]))
+    }))
+}
+
+/// A refusal before anything was queued, as the answer of an action.
+fn refused(e: LinkError) -> Later {
+    Box::pin(std::future::ready(Err(e)))
 }
 
 pub struct KnxDriver;
@@ -992,8 +1024,9 @@ impl Driver for KnxDriver {
         }
     }
 
-    /// The actions that wait for the bus or the network: answered off the
-    /// owner task, on a handle of the connection.
+    /// The actions that wait for the bus or the network: their telegram
+    /// is queued here, on the owner task, and only its answer is waited
+    /// for off it (a search uses a socket of its own).
     fn invoke_later(
         t: &mut Transport,
         _conn: &Conn,
@@ -1001,26 +1034,26 @@ impl Driver for KnxDriver {
         action: &str,
         args: &Value,
     ) -> Option<Later> {
-        let (t, args) = (t.clone(), args.clone());
-        Some(match (target, action) {
+        let args = args.clone();
+        let started: Result<Later, LinkError> = match (target, action) {
             (Target::Connection, "search_gateways") => {
-                Box::pin(async move { search_gateways(&t, SearchGateways::decode(args)?).await })
+                let search = t.search;
+                SearchGateways::decode(args)
+                    .map_err(LinkError::from)
+                    .map(|a| -> Later { Box::pin(search_gateways(search, a)) })
             }
-            (Target::Device { .. }, "read_group") => {
-                Box::pin(async move { read_group(&t, &ReadGroup::decode(args)?).await })
-            }
-            (Target::Device { .. }, "write_group") => {
-                Box::pin(async move { write_group(&t, &WriteGroup::decode(args)?).await })
-            }
-            (Target::Point { point, .. }, "read") => {
-                let point = point.clone();
-                Box::pin(async move {
-                    <()>::decode(args)?;
-                    read_point(&t, &point).await
-                })
-            }
+            (Target::Device { .. }, "read_group") => ReadGroup::decode(args)
+                .map_err(LinkError::from)
+                .and_then(|a| read_group(t, &a)),
+            (Target::Device { .. }, "write_group") => WriteGroup::decode(args)
+                .map_err(LinkError::from)
+                .and_then(|a| write_group(t, &a)),
+            (Target::Point { point, .. }, "read") => <()>::decode(args)
+                .map_err(LinkError::from)
+                .and_then(|()| read_point(t, point)),
             _ => return None,
-        })
+        };
+        Some(started.unwrap_or_else(refused))
     }
 }
 

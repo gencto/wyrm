@@ -352,13 +352,15 @@ image=$base/$file
 say "base image $file ($size bytes) after $(($(date +%s) - start)) s"
 "$here/verify-table.sh" "$image"
 # the gzip that is published: every reader an imager uses must give the image from it
-gz=$(client entry "$index" "$BOARD" download.file)
+gz=$(client entry-or-none "$index" "$BOARD" download.file)
 if [ -n "$gz" ] && [ -f "$base/$gz" ]; then
     "$here/gzip-readers.sh" "$image" "$base/$gz"
 elif [ "$built" = yes ]; then
-    die "wyr image base left no gzip of the image (download.file: '$gz')"
+    die "wyr image base left no gzip of the image (download.file: '${gz:-none in $index}')"
+elif [ -z "$gz" ]; then
+    say "NOT CHECKED: the entry of $BOARD in $index has no download (an index of an older wyr, or edited); the gzip readers do not run"
 else
-    say "NOT CHECKED: $base holds no gzip of the image; the gzip readers do not run"
+    say "NOT CHECKED: $base holds no $gz; the gzip readers do not run"
 fi
 inspect "$image" | tee "$work/inspect-base.txt"
 grep -qx 'region: empty' "$work/inspect-base.txt" || die "the base image's region is not empty"
