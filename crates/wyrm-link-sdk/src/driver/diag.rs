@@ -11,11 +11,12 @@
 //! `restart` and `start`. A reconnect after a failure keeps the counts.
 
 use super::{Driver, Outcome};
-use crate::ctx::{now_us, LinkCtx};
+use crate::ctx::LinkCtx;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{broadcast, mpsc, watch};
+use wyrm_core::clock::now_us;
 use wyrm_core::meta::Profile;
 use wyrm_core::{NodeMeta, Quality, TypeCode, Value};
 

@@ -12,9 +12,10 @@
 mod guests;
 
 use std::time::{Duration, Instant};
+use wyrm_core::hex::sha256_hex;
 use wyrm_wasm_host::{
-    component_world, sha256_hex, ComponentWorld, DriverWorld, Error, FlowNode, Host, Limits,
-    LinkDriver, NetPolicy, NodeWorld, PointDriver, PointWorld, Slot, MAX_COMPONENT_HANDLES,
+    component_world, ComponentWorld, DriverWorld, Error, FlowNode, Host, Limits, LinkDriver,
+    NetPolicy, NodeWorld, PointDriver, PointWorld, Slot, MAX_COMPONENT_HANDLES,
 };
 
 /// `~val` payload `{0: v, 1: good, 2: 1}` with a one-byte uint `v`.

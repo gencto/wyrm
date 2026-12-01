@@ -1,7 +1,7 @@
 //! AWS Signature Version 4 for S3 (header auth, signed payload hash).
 
 use ring::hmac;
-pub use wyrm_core::hex::sha256_hex;
+use wyrm_core::hex::sha256_hex;
 
 pub const ALGORITHM: &str = "AWS4-HMAC-SHA256";
 /// `x-amz-content-sha256` of an empty body.

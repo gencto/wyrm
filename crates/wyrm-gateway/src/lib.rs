@@ -639,7 +639,7 @@ impl Gateway {
         if !p.is_person() {
             return None;
         }
-        let now = session::now_s();
+        let now = wyrm_core::clock::now_s();
         let raw: [u8; 16] = crate::rng::bytes().ok()?;
         let ticket = wyrm_core::hex::encode(raw);
         let exp = now + TICKET_TTL_S;
@@ -676,7 +676,7 @@ impl Gateway {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .remove(ticket)?;
-        if session::now_s() >= k.exp {
+        if wyrm_core::clock::now_s() >= k.exp {
             return None;
         }
         self.authenticate(&k.session).filter(Principal::is_person)
@@ -1370,13 +1370,13 @@ impl Gateway {
     /// must exist, be enabled and have the same generation as at login.
     /// Grants come from the roles in the store now, not from the token.
     pub fn authenticate(&self, token: &str) -> Option<Principal> {
-        let claims = self.session_key.verify(token, session::now_s())?;
+        let claims = self.session_key.verify(token, wyrm_core::clock::now_s())?;
         self.resolve(claims)
     }
 
     pub(crate) fn resolve(&self, claims: SessionClaims) -> Option<Principal> {
         let u = self.user(&claims.sub)?;
-        if u.disabled || u.gen != claims.gen || session::now_s() >= claims.exp {
+        if u.disabled || u.gen != claims.gen || wyrm_core::clock::now_s() >= claims.exp {
             return None;
         }
         // a device login ends with its device (removed, forgotten, signed out)
@@ -1434,7 +1434,7 @@ impl Gateway {
                 LoginError::Unavailable
             })?;
         }
-        let iat = session::now_s();
+        let iat = wyrm_core::clock::now_s();
         let exp = iat + self.cfg.session_ttl.as_secs().max(1);
         let claims = SessionClaims {
             sub: user.into(),

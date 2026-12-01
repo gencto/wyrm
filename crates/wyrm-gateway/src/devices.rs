@@ -647,14 +647,14 @@ impl Gateway {
         if !p.claims.amr.is_person() {
             return false;
         }
-        let (now, fresh) = (session::now_s(), self.cfg.devices.fresh_s);
+        let (now, fresh) = (wyrm_core::clock::now_s(), self.cfg.devices.fresh_s);
         now.saturating_sub(p.claims.auth_at) < fresh
             || now.saturating_sub(self.fresh.get(&p.claims.jti).confirmed_at) < fresh
     }
 
     /// The session checked the password in the last [`FRESH_S`] (to register a device).
     pub(crate) fn password_fresh(&self, p: &Principal) -> bool {
-        let (now, fresh) = (session::now_s(), self.cfg.devices.fresh_s);
+        let (now, fresh) = (wyrm_core::clock::now_s(), self.cfg.devices.fresh_s);
         (p.claims.amr == Amr::Password && now.saturating_sub(p.claims.auth_at) < fresh)
             || now.saturating_sub(self.fresh.get(&p.claims.jti).password_at) < fresh
     }
@@ -677,7 +677,7 @@ impl Gateway {
                         jti: p.claims.jti,
                         request,
                     },
-                    session::now_s(),
+                    wyrm_core::clock::now_s(),
                 )
             })
             .flatten()
@@ -700,7 +700,7 @@ impl Gateway {
             return Err(Refused::RateLimited);
         }
         self.nonces
-            .issue(&purpose, session::now_s())
+            .issue(&purpose, wyrm_core::clock::now_s())
             .ok_or(Refused::Busy)
     }
 
@@ -800,7 +800,7 @@ impl Gateway {
         {
             return Err(Refused::Bad("attestation: larger than 16 KiB".into()));
         }
-        let now = session::now_s();
+        let now = wyrm_core::clock::now_s();
         let ours = Purpose::Register {
             user: p.name.clone(),
             jti: p.claims.jti,
@@ -864,7 +864,7 @@ impl Gateway {
         ip: IpAddr,
     ) -> Result<(String, u64), Refused> {
         self.device_limited(device, ip)?;
-        let now = session::now_s();
+        let now = wyrm_core::clock::now_s();
         let ours = Purpose::Login {
             device: device.to_owned(),
         };
@@ -957,7 +957,7 @@ impl Gateway {
         ip: IpAddr,
     ) -> Result<(), Refused> {
         self.device_limited(device, ip)?;
-        let now = session::now_s();
+        let now = wyrm_core::clock::now_s();
         let Ok(request32) = <[u8; 32]>::try_from(request) else {
             return Err(self.bare(device, Some(&p.name), ip, "bad_nonce"));
         };
@@ -1015,7 +1015,7 @@ impl Gateway {
             return Err(Refused::Code("bad_password"));
         }
         self.fresh
-            .note(p.claims.jti, session::now_s(), Proof::Password);
+            .note(p.claims.jti, wyrm_core::clock::now_s(), Proof::Password);
         self.audit(AuditEvent::StepUp {
             user: p.name.clone(),
             method: "password",
@@ -1087,7 +1087,7 @@ impl Gateway {
             Op::RemoveDevice {
                 id: id.to_owned(),
                 by: format!("user:{}", by.name),
-                at: session::now_s(),
+                at: wyrm_core::clock::now_s(),
             }
         };
         self.store()
@@ -1119,7 +1119,7 @@ impl Gateway {
         if ok {
             store.apply(Op::DevicePassword {
                 id: device.to_owned(),
-                at: session::now_s(),
+                at: wyrm_core::clock::now_s(),
             })?;
         }
         Ok(())

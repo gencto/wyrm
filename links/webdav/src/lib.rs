@@ -421,7 +421,7 @@ impl Backend for WebDavStore {
             return Err(status_error(r.status, &format!("upload {path}"), ""));
         }
         let mut e = Entry::file(path, len);
-        e.modified = Some(wyrm_filestore::util::now_us());
+        e.modified = Some(wyrm_core::clock::now_us());
         e.etag = r
             .header("etag")
             .map(|t| t.trim_start_matches("W/").trim_matches('"').to_owned());
@@ -450,7 +450,7 @@ impl Backend for WebDavStore {
             return Err(status_error(r.status, &format!("upload {path}"), ""));
         }
         let mut e = Entry::file(path, size);
-        e.modified = Some(wyrm_filestore::util::now_us());
+        e.modified = Some(wyrm_core::clock::now_us());
         e.etag = r
             .header("etag")
             .map(|t| t.trim_start_matches("W/").trim_matches('"').to_owned());

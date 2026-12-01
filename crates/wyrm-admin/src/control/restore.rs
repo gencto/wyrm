@@ -1486,7 +1486,7 @@ impl Admin {
                 // the same files as the installed ones, or it is another package
                 let here = packages::repack(&packages::dir(&root, &i))
                     .map_err(|e| RestoreError::Repack(e.to_string()))?;
-                if wyrm_link_sdk::package::sha256_hex(&here) != p.def.sha256 {
+                if wyrm_core::hex::sha256_hex(&here) != p.def.sha256 {
                     return Err(RestoreError::PackageContent {
                         name,
                         version: i.version,
@@ -2063,10 +2063,10 @@ mod tests {
         );
         // the same files give the same SHA-256, other files another
         let again = packages::repack(&d.join("pkg")).unwrap();
-        assert_eq!(wyrm_link_sdk::package::sha256_hex(&again), p.def.sha256);
+        assert_eq!(wyrm_core::hex::sha256_hex(&again), p.def.sha256);
         std::fs::write(d.join("pkg/bin/run"), b"#!/bin/sh\nrm -rf /\n").unwrap();
         let other = packages::repack(&d.join("pkg")).unwrap();
-        assert_ne!(wyrm_link_sdk::package::sha256_hex(&other), p.def.sha256);
+        assert_ne!(wyrm_core::hex::sha256_hex(&other), p.def.sha256);
 
         // an entry outside the package, with a file there to find
         let d = package_dir(

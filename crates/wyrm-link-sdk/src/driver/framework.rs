@@ -71,7 +71,7 @@ use super::{
     PointId, Served, Target, REPORT_KEYS,
 };
 use crate::auth::Caller;
-use crate::ctx::{now_us, LinkCtx, PointPublisher};
+use crate::ctx::{LinkCtx, PointPublisher};
 use crate::error::{LinkError, Result};
 use crate::link::{Link, ReplySink};
 use crate::params::FromParams;
@@ -83,6 +83,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 use tracing::Instrument;
 use tracing::{debug, error, warn};
+use wyrm_core::clock::now_us;
 use wyrm_core::meta::{ActionResult, Editor, ParamMeta, Writable, GROUP_EDIT, GROUP_NEW};
 use wyrm_core::{ActionMeta, NodeMeta, Perm, Quality, Sample, Status, TypeCode, Value};
 

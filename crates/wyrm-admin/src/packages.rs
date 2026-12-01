@@ -177,7 +177,7 @@ pub fn wrap_component(name: &str, wasm: &[u8]) -> Result<Vec<u8>, PackageError> 
     if wasm.len() > MAX_ZIP {
         return Err(PackageError::ComponentTooLarge(MAX_ZIP >> 20));
     }
-    let sha = wyrm_link_sdk::package::sha256_hex(wasm);
+    let sha = wyrm_core::hex::sha256_hex(wasm);
     let manifest = Manifest {
         state: None,
         reads_state: None,

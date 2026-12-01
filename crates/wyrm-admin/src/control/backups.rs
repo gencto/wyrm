@@ -1670,7 +1670,7 @@ impl Control {
         let prefix = link_prefix(&self.cfg.site, id);
         let from = match days {
             Some(n) => {
-                let today = (wyrm_history::engine::now_us() / US_PER_DAY) as i64;
+                let today = (wyrm_core::clock::now_us() / US_PER_DAY) as i64;
                 ((today - i64::from(n.max(1)) + 1).max(0) as u64) * US_PER_DAY
             }
             None => 0,
@@ -2156,7 +2156,7 @@ fn history_days(store: &wyrm_history::Store, days: Option<u32>) -> Vec<i64> {
     match days {
         None => all,
         Some(n) => {
-            let today = (wyrm_history::engine::now_us() / US_PER_DAY) as i64;
+            let today = (wyrm_core::clock::now_us() / US_PER_DAY) as i64;
             let first = today - i64::from(n.max(1)) + 1;
             all.into_iter().filter(|d| *d >= first).collect()
         }

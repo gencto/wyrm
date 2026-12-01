@@ -1493,7 +1493,8 @@ async fn tickets_are_capped_per_user() {
 /// key; a password session of the same user gets both.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_socket_is_only_for_a_persons_login() {
-    use wyrm_gateway::session::{new_jti, now_s, SessionKey};
+    use wyrm_core::clock::now_s;
+    use wyrm_gateway::session::{new_jti, SessionKey};
     let env = Env::start("ws-person", wyrm_gateway::SESSION_TTL).await;
     let now = now_s();
     let oauth = SessionKey::derive(b"test state key").mint(&wyrm_gateway::SessionClaims {
@@ -1799,7 +1800,7 @@ async fn history_follows_point_grants() {
             let payload = to_vec(&wyrm_core::Sample {
                 v,
                 q: wyrm_core::Quality::Good,
-                t: wyrm_history::engine::now_us(),
+                t: wyrm_core::clock::now_us(),
             })
             .unwrap();
             session

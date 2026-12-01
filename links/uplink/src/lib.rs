@@ -1080,7 +1080,7 @@ impl Up {
             "/topics/{}",
             wyrm_core::weburl::percent_encode(self.def.str("topic"))
         );
-        let payload_hash = sigv4::sha256_hex(body);
+        let payload_hash = wyrm_core::hex::sha256_hex(body);
         let signed = [
             ("host", host_header.as_str()),
             ("x-amz-content-sha256", payload_hash.as_str()),

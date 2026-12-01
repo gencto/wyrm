@@ -393,7 +393,7 @@ pub(crate) async fn serve_frames<St, Si>(
         human: transport_human && p.is_person(),
     });
     let claims = p.claims.clone();
-    let left = Duration::from_secs(claims.exp.saturating_sub(crate::session::now_s()));
+    let left = Duration::from_secs(claims.exp.saturating_sub(wyrm_core::clock::now_s()));
     let expiry = tokio::time::sleep(left);
     tokio::pin!(expiry);
     let mut recheck = tokio::time::interval(RECHECK);
@@ -1898,7 +1898,7 @@ mod tests {
         ]))
         .unwrap();
         let gen = gw.user("root").unwrap().gen;
-        let now = session::now_s();
+        let now = wyrm_core::clock::now_s();
         let principal = |amr: Amr| {
             gw.resolve(SessionClaims {
                 sub: "root".into(),

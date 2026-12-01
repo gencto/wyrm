@@ -2,8 +2,6 @@
 //! date formats of the stores (RFC 3339, HTTP dates, SigV4 stamps), and
 //! file and folder names people enter.
 
-pub use wyrm_core::clock::now_us;
-
 /// Percent-encode everything but the unreserved characters (and `/` when
 /// `keep_slash`), as SigV4 and most REST paths want it.
 pub fn pct_encode(s: &str, keep_slash: bool) -> String {

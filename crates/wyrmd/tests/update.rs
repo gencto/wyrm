@@ -1708,7 +1708,7 @@ fn the_updates_section_is_validated() {
     wyrmd::update::trial_start(&d, 30);
     let cfg = wyrmd::Config::from_json5(r#"{ site: "s" }"#).unwrap();
     let started = wyrmd::update::update_config(&cfg).unwrap().process_start;
-    assert!(started.is_some_and(|t| t + 5 >= release::now_s()));
+    assert!(started.is_some_and(|t| t + 5 >= wyrm_core::clock::now_s()));
     let _ = std::fs::remove_dir_all(&d);
 }
 

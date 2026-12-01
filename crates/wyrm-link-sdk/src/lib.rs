@@ -35,7 +35,7 @@ pub mod support;
 pub mod tree;
 
 pub use auth::{Caller, LimitedKey};
-pub use ctx::{now_us, LinkCtx, PointPublisher};
+pub use ctx::{LinkCtx, PointPublisher};
 /// Admin `ptok` public key type (Ed25519).
 pub use ed25519_dalek::VerifyingKey;
 pub use error::{LinkError, Result};
@@ -45,6 +45,10 @@ pub use link::{Link, ReplySink};
 pub use params::{Fields, FromParams};
 pub use runtime::{spawn, LinkConfig, LinkHandle};
 pub use support::{Metrics, Secret, SecretBytes, SecretLine, SecretStore};
+/// The clock of value timestamps (µs since the Unix epoch): `wyrm_core::clock::now_us`,
+/// re-exported so that a link needs no direct `wyrm-core` dependency for it. Code inside the
+/// workspace's own crates may use either path; there is no third one.
+pub use wyrm_core::clock::now_us;
 /// `#[derive(Params)]` / `#[derive(ParamEnum)]` for driver parameters (ADR 0004).
 mod args_rules;
 pub use wyrm_core::args::Args;
