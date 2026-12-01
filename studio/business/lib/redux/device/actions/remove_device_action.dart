@@ -18,7 +18,7 @@ import 'retrieve_user_devices_action.dart';
 /// key and its record here, so the log-in page asks for the password.
 /// [user] is the drawer's user, whose list is read again; null is the
 /// signed-in user's own list.
-class RemoveDeviceAction extends Action with WaitingAction {
+class RemoveDeviceAction extends Action {
   RemoveDeviceAction(this.id, {this.user});
 
   final String id;

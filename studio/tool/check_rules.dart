@@ -74,12 +74,13 @@ final _rules = <Rule>[
         _matches(c, RegExp(r'dispatchAll\w*\(\s*\[\s*(?:for|if)\b'));
   }),
   // 2. enums, not strings: switch arms and cases on string literals
-  Rule('string-case', ['app/lib/', 'business/lib/', 'ui/lib/'], (t) {
-    final c = _code(t);
-    return _matches(c, RegExp(r"'[^'\n]*'(?:\s*\|\|\s*'[^'\n]*')*\s*=>")) +
-        _matches(c, RegExp(r"^\s*case\s+'[^'\n]*'", multiLine: true)) +
-        _constStringCases(c);
-  }, except: ['business/lib/wyrm/decode/']),
+  Rule(
+    'string-case',
+    ['app/lib/', 'business/lib/', 'ui/lib/'],
+    (t) => _stringCaseAt('', t),
+    countAt: _stringCaseAt,
+    except: ['business/lib/wyrm/decode/'],
+  ),
   // 2. a closed set carried as text: string ids and records of strings
   // (owner, 2026-11-15: `id: 'git'`, `List<(String, String)>`)
   Rule('string-id', ['app/lib/', 'business/lib/', 'ui/lib/'], (t) {
@@ -99,14 +100,16 @@ final _rules = <Rule>[
   // reads})`, a `typedef X = ({…})`): an ad-hoc model with no name, no
   // constructor and no place for its rule (audit of #137). Not a named
   // parameter list: that one follows a name (`f({int a})`).
-  Rule(
-    'record-type',
-    ['app/lib/', 'business/lib/', 'ui/lib/'],
-    (t) => _matches(
-      _code(t),
-      RegExp(r'(?<![\w>?\]])\(\{\s*(?:[A-Za-z_][\w<>?, ]*\s+\w+\s*,?\s*)+\}\)'),
-    ),
-  ),
+  //
+  // Also a positional record (`(Uri, int)`, `(int, {String a})`), a field
+  // of a prefixed type (`({p.Kind kind})`) or of a function type
+  // (`({void Function() onTap})`), and a record in a record (audit of
+  // #137): the type is read by [_recordTypes], not by one expression.
+  const Rule('record-type', [
+    'app/lib/',
+    'business/lib/',
+    'ui/lib/',
+  ], _recordTypes),
   // 3. connectors map, they do not compute: their size
   Rule('connector-lines', [
     'app/lib/connectors/',
@@ -256,6 +259,18 @@ int _untypedWireAt(String path, String t) {
         c,
         RegExp(r'\bcase\s+final\s+(?:String|int|double|bool|num)\b'),
       ) +
+      // the same test as an arm of a switch expression, which has no
+      // `case` (`final String u => …`, `final Map<…> m when … =>`): a
+      // getter is `T get x =>`, a closure has its `)` before the `=>`
+      // (audit of #135)
+      _matches(
+        c,
+        RegExp(
+          r'(?<![\w.<])(?:final\s+)?'
+          r'(?:String|int|double|bool|num|(?:Map|List)<[^=;{}]*>)\??\s+\w+'
+          r'\s*(?:when\b[^;{}]*?)?=>',
+        ),
+      ) +
       // a value read through `JsonValue` outside a decoder is the same
       // untyped read in another spelling (re-audit of #135)
       _matches(c, RegExp(r'\bJsonValue\.(?:of|tryOf)\(')) +
@@ -266,14 +281,17 @@ int _untypedWireAt(String path, String t) {
       // all), so `String text(…)` of its own or an enum value
       // `number(…)` there is no read of the wire (audit of #172).
       (_seesWireHelpers(path, c)
-          ? _matches(
-              c,
-              RegExp(
-                r'(?<![\w.])'
-                r'(?:str|text|integer|number|boolean|strings|time)\(',
-              ),
-            )
+          ? _matches(c, RegExp('(?<![\\w.])$_wireReaders\\('))
           : 0) +
+      // and through a prefix: `import '…/values.dart' as v;` … `v.text(…)`
+      // (audit of #172)
+      [
+        for (final p in _wireHelperPrefixes(path, c))
+          _matches(
+            c,
+            RegExp('(?<![\\w.])${RegExp.escape(p)}\\.$_wireReaders\\('),
+          ),
+      ].fold<int>(0, (a, b) => a + b) +
       // handing the readers on to the files that import this one opens
       // them to code this rule would no longer see
       _matches(c, _wireHelpersExport) +
@@ -281,16 +299,13 @@ int _untypedWireAt(String path, String t) {
       _matches(c, RegExp(r'\bV(?:Map|Str|Int|Float|Bool|Array|Bytes|Null)\('));
 }
 
-/// An import of the loose readers (`business/lib/wyrm/mappers/values.dart`),
-/// by any path: `'values.dart'` beside it, `'../mappers/values.dart'`,
-/// `'package:business/wyrm/mappers/values.dart'`, with or without `show`.
-/// A file named `live_values.dart` is another file.
-final _wireHelpersImport = RegExp(
-  r"""^\s*import\s+['"](?:[^'"]*/)?values\.dart['"]""",
-  multiLine: true,
-);
+/// The names of the loose readers of `values.dart`.
+const _wireReaders = '(?:str|text|integer|number|boolean|strings|time)';
 
-/// The same file handed on by an `export`.
+/// The file of the loose readers handed on by an `export`, by any path
+/// (`'values.dart'` beside it, `'../mappers/values.dart'`,
+/// `'package:business/wyrm/mappers/values.dart'`). A file named
+/// `live_values.dart` is another file.
 final _wireHelpersExport = RegExp(
   r"""^\s*export\s+['"](?:[^'"]*/)?values\.dart['"]""",
   multiLine: true,
@@ -347,13 +362,97 @@ Iterable<String> _directives(String path, String code, String kind) sync* {
   }
 }
 
-/// Whether the code of the file at [path] can call the loose readers: it
-/// imports them, it imports a file that hands them on, or it is a part of
-/// a library.
+/// One `import` of a file: the file it names (as [_directives] gives it,
+/// or the URI as written when it is no file of `studio/`), and its prefix
+/// (`as x`), or null.
+typedef _Import = ({String target, String? prefix});
+
+/// The `import` directives of [code], from the place of [path].
+Iterable<_Import> _imports(String path, String code) sync* {
+  final re = RegExp(
+    r"""^\s*import\s+['"]([^'"]+)['"]\s*(?:deferred\s+)?(?:as\s+(\w+))?""",
+    multiLine: true,
+  );
+  for (final m in re.allMatches(code)) {
+    final uri = m.group(1)!;
+    final package = RegExp(r'^package:([^/]+)/(.*)$').firstMatch(uri);
+    final target = package != null
+        ? '${package.group(1)}/lib/${package.group(2)}'
+        : uri.contains(':')
+        ? uri
+        : Uri.parse(path).resolve(uri).path;
+    yield (target: target, prefix: m.group(2));
+  }
+}
+
+/// Whether [i] names the loose readers or a file that hands them on (the
+/// readers by any path: a file named `values.dart`).
+bool _bringsWireHelpers(_Import i) =>
+    _wireCarriers.contains(i.target) ||
+    RegExp(r'(?:^|/)values\.dart$').hasMatch(i.target);
+
+/// Whether the code of the file at [path] can call the loose readers by
+/// their own names: it imports them, or a file that hands them on, with no
+/// prefix, or it is a part of a library.
 bool _seesWireHelpers(String path, String code) =>
-    _wireHelpersImport.hasMatch(code) ||
     _partOf.hasMatch(code) ||
-    _directives(path, code, 'import').any(_wireCarriers.contains);
+    _imports(path, code).any((i) => i.prefix == null && _bringsWireHelpers(i));
+
+/// The prefixes under which the file at [path] imports the loose readers
+/// (`import '../mappers/values.dart' as v;`).
+Set<String> _wireHelperPrefixes(String path, String code) => {
+  for (final i in _imports(path, code))
+    if (i.prefix != null && _bringsWireHelpers(i)) i.prefix!,
+};
+
+/// A text constant declared at the top of a file, which another file can
+/// import: `const blockInputsId = '~in';`.
+final _topStringConst = RegExp(
+  r"""^const\s+(?:String\s+)?([A-Za-z]\w*)\s*=\s*['"]""",
+  multiLine: true,
+);
+
+/// A text constant anywhere in a file: at the top, private, or `static`.
+final _anyStringConst = RegExp(r"""\bconst\s+(?:String\s+)?(\w+)\s*=\s*['"]""");
+
+/// The text constants each file declares at its top or hands on by an
+/// `export` (path to names). Set by [_measure] before it counts.
+Map<String, Set<String>> _stringConsts = const {};
+
+/// [_stringConsts] of [files] (path to text).
+Map<String, Set<String>> _stringConstsOf(Map<String, String> files) {
+  final own = {
+    for (final e in files.entries)
+      e.key: {
+        for (final m in _topStringConst.allMatches(_code(e.value))) m.group(1)!,
+      },
+  };
+  final exports = {
+    for (final e in files.entries)
+      e.key: _directives(e.key, _code(e.value), 'export').toList(),
+  };
+  Set<String> of(String path, Set<String> seen) => {
+    ...?own[path],
+    for (final x in exports[path] ?? const <String>[])
+      if (seen.add(x)) ...of(x, seen),
+  };
+  return {
+    for (final p in files.keys) p: of(p, {p}),
+  };
+}
+
+/// A string switch (rule 2) in the file at [path]: arms and cases on text
+/// literals, and on text constants the file declares or imports.
+int _stringCaseAt(String path, String t) {
+  final c = _code(t);
+  return _matches(c, RegExp(r"'[^'\n]*'(?:\s*\|\|\s*'[^'\n]*')*\s*=>")) +
+      _matches(c, RegExp(r"^\s*case\s+'[^'\n]*'", multiLine: true)) +
+      _constStringCases(c, {
+        for (final i in _imports(path, c))
+          for (final n in _stringConsts[i.target] ?? const <String>{})
+            i.prefix == null ? n : '${i.prefix}.$n',
+      });
+}
 
 /// The argument list of each call of [head] in [code] (`head` is a regular
 /// expression that ends before the `(`).
@@ -515,22 +614,199 @@ int _iconId(String text) {
 /// switch-expression arm that is a constant this file declares as a text
 /// (`const _stateLeaf = 'state';` … `case _stateLeaf:`). It is the same
 /// closed set carried as text (audit of #135).
-int _constStringCases(String c) {
+///
+/// [imported] are the names the file's imports bring (a prefixed one as
+/// `p.name`): a constant of another file is the same text (audit of #135:
+/// `Boundary.of` switched on `blockInputsId` of `flow_blocks.dart`).
+int _constStringCases(String c, [Set<String> imported = const {}]) {
   final names = {
-    for (final m in RegExp(
-      r"\bconst\s+(?:String\s+)?(\w+)\s*=\s*'",
-    ).allMatches(c))
-      m.group(1)!,
+    for (final m in _anyStringConst.allMatches(c)) m.group(1)!,
+    ...imported,
   };
   if (names.isEmpty) {
     return 0;
   }
   final any = names.map(RegExp.escape).join('|');
-  return _matches(c, RegExp('^\\s*case\\s+(?:$any)\\b', multiLine: true)) +
+  return _matches(
+        c,
+        RegExp('^\\s*case\\s+(?:$any)(?![\\w.])', multiLine: true),
+      ) +
       _matches(
         c,
-        RegExp('^\\s*(?:$any)(?:\\s*\\|\\|\\s*\\w+)*\\s*=>', multiLine: true),
+        RegExp(
+          '^\\s*(?:$any)(?:\\s*\\|\\|\\s*[\\w.]+)*\\s*=>',
+          multiLine: true,
+        ),
       );
+}
+
+/// The index of the bracket that closes the one opened at [open] in [c]
+/// (`(`, `{`, `[` or `<`, each counted by its own kind), or -1.
+int _closing(String c, int open) {
+  const pairs = {'(': ')', '{': '}', '[': ']', '<': '>'};
+  final o = c[open];
+  final x = pairs[o]!;
+  var depth = 0;
+  for (var j = open; j < c.length; j++) {
+    if (c[j] == o) {
+      depth++;
+    } else if (c[j] == x && !(x == '>' && j > 0 && c[j - 1] == '=')) {
+      depth--;
+      if (depth == 0) {
+        return j;
+      }
+    }
+  }
+  return -1;
+}
+
+/// [s] split at the commas of its own level (not inside `()`, `{}`, `[]`
+/// or `<>`), or null when its brackets do not pair up.
+List<String>? _topLevel(String s) {
+  final out = <String>[];
+  var depth = 0;
+  var from = 0;
+  for (var j = 0; j < s.length; j++) {
+    final ch = s[j];
+    if ('({[<'.contains(ch)) {
+      depth++;
+    } else if (')}]>'.contains(ch)) {
+      if (ch == '>' && j > 0 && s[j - 1] == '=') {
+        return null;
+      }
+      depth--;
+      if (depth < 0) {
+        return null;
+      }
+    } else if (ch == ',' && depth == 0) {
+      out.add(s.substring(from, j).trim());
+      from = j + 1;
+    }
+  }
+  if (depth != 0) {
+    return null;
+  }
+  out.add(s.substring(from).trim());
+  return out;
+}
+
+/// A type: a name, maybe with a prefix (`p.Kind`) and type arguments, a
+/// function type (`void Function(int)`), or a record type in brackets;
+/// each maybe `?`.
+bool _isType(String s) {
+  var t = s.trim();
+  if (t.endsWith('?')) {
+    t = t.substring(0, t.length - 1).trimRight();
+  }
+  if (t.startsWith('(') && _closing(t, 0) == t.length - 1) {
+    return _isRecordBody(t.substring(1, t.length - 1));
+  }
+  if (RegExp(
+    r'^(?:.+\s)?Function\s*(?:<.*>)?\s*\(.*\)$',
+    dotAll: true,
+  ).hasMatch(t)) {
+    return true;
+  }
+  final m = RegExp(
+    r'^(?:[a-z_]\w*\.)?(?:_?[A-Z]\w*|int|double|num|bool|void|dynamic)'
+    r'\s*(<.*>)?$',
+    dotAll: true,
+  ).firstMatch(t);
+  if (m == null) {
+    return false;
+  }
+  final args = m.group(1);
+  if (args == null) {
+    return true;
+  }
+  final parts = _topLevel(args.substring(1, args.length - 1));
+  return parts != null && parts.every(_isType);
+}
+
+/// A field of a record: a type, maybe followed by a name.
+bool _isField(String s, {required bool named}) {
+  final m = RegExp(r'^(.*\S)\s+([A-Za-z_]\w*)$', dotAll: true).firstMatch(s);
+  if (m != null && _isType(m.group(1)!)) {
+    return true;
+  }
+  return !named && _isType(s);
+}
+
+/// The inside of `( … )` is the field list of a record type: two or more
+/// positional fields, or one with a trailing comma, or named fields in
+/// `{ … }` (after positional ones or alone).
+bool _isRecordBody(String body) {
+  final parts = _topLevel(body);
+  if (parts == null) {
+    return false;
+  }
+  final trailing = parts.length > 1 && parts.last.isEmpty;
+  if (trailing) {
+    parts.removeLast();
+  }
+  var named = <String>[];
+  if (parts.isNotEmpty &&
+      parts.last.startsWith('{') &&
+      _closing(parts.last, 0) == parts.last.length - 1) {
+    final group = parts.removeLast();
+    final inner = _topLevel(group.substring(1, group.length - 1));
+    if (inner == null) {
+      return false;
+    }
+    named = [
+      for (final f in inner)
+        if (f.isNotEmpty) f,
+    ];
+    if (named.isEmpty) {
+      return false;
+    }
+  }
+  if (parts.any((p) => p.isEmpty)) {
+    return false;
+  }
+  final enough =
+      named.isNotEmpty || parts.length >= 2 || (parts.length == 1 && trailing);
+  return enough &&
+      parts.every((p) => _isField(p, named: false)) &&
+      named.every(
+        (f) => !f.startsWith('required ') && _isField(f, named: true),
+      );
+}
+
+/// Record types written as types (rule 2, 7): `({String key, bool reads})`,
+/// `(Uri, int)`, `(int, {String a})`. Not an argument or a parameter list
+/// (they follow a name, a `>` or a `?`), not the parameters of a closure
+/// (`(int a, String b) =>`, `… {`), and not a pattern (`case (int a, …)`,
+/// `final (String a, int b) = r;`, `for (final (a, b) in …)`).
+int _recordTypes(String text) {
+  final c = _code(text);
+  var n = 0;
+  for (var i = 0; i < c.length; i++) {
+    if (c[i] != '(') {
+      continue;
+    }
+    if (i > 0 && RegExp(r'[\w>?\])]').hasMatch(c[i - 1])) {
+      continue;
+    }
+    final end = _closing(c, i);
+    if (end < 0 || !_isRecordBody(c.substring(i + 1, end))) {
+      continue;
+    }
+    final before = c.substring(i < 16 ? 0 : i - 16, i).trimRight();
+    if (RegExp(r'\b(?:case|when)$').hasMatch(before)) {
+      continue;
+    }
+    final after = c
+        .substring(end + 1, end + 17 > c.length ? c.length : end + 17)
+        .trimLeft();
+    final rest = after.startsWith('?') ? after.substring(1).trimLeft() : after;
+    if (RegExp(r'^(?:=>|=(?!=)|\{|:|(?:async|sync|in|when)\b)')
+        .hasMatch(rest)) {
+      continue;
+    }
+    n++;
+  }
+  return n;
 }
 
 /// Each method whose whole body is a dispatch, but a service listener's
@@ -815,6 +1091,12 @@ const _forms = <String, ({List<String> counted, List<String> left})>{
       'final name = vm.value as String?;',
       'value: toDart(s.v),',
       'return const VNull();',
+      // a switch-expression arm tests the type as `case final` does
+      // (audit of #135)
+      'final unit = switch (v) {\n  final String u => u,\n  _ => null,\n};',
+      'switch (v) {\n  final String? u when u.isNotEmpty => u,\n  _ => \'\',\n}',
+      'switch (v) {\n  final Map<String, Object?> m => m.length,\n  _ => 0,\n}',
+      'switch (v) {\n  int n => n,\n  _ => 0,\n}',
     ],
     left: [
       // the same names declared or called where the readers are not
@@ -825,6 +1107,48 @@ const _forms = <String, ({List<String> counted, List<String> left})>{
           '  onPressed: () => _copy(id, text()),\n);',
       "import '../decode/live_values.dart';\nfinal s = p.text(r.detail);",
       "import 'live_values.dart';\nString text(String detail) => detail;",
+      // a getter and a closure are no arms
+      'String get unit => _unit;',
+      'onPick: (String id) => pick(id),',
+      'list.map((int n) => n + 1);',
+    ],
+  ),
+  'record-type': (
+    counted: [
+      // positional fields, and positional before named ones (audit of
+      // #137)
+      '  (Uri, int) parse(String s) => (Uri(), 0);',
+      'final List<(int, {String a})> rows;',
+      '  Future<(String,)> one() async => ("",);',
+      // a field of a prefixed type, of a function type
+      '  ({m.Quality q, int n})? read() => null;',
+      'typedef Tap = ({void Function() onTap, String label});',
+      'final ({String Function(int) format, int n}) f;',
+      // a record in a record
+      'final ({(int, int) span, String a}) s;',
+      'final (int, (String, bool)) pair;',
+      'typedef Pair = (int a, String b);',
+      'final (int, String) pair = f();',
+    ],
+    left: [
+      // parameters: of a method, a constructor, a function type, a closure
+      '  void onTick(int n, {required bool on}) {}',
+      '  Future<void> open(Uri gateway, {String? user}) async {}',
+      'final void Function(int, String) onPick;',
+      'onPick: (int a, String b) => pick(a, b),',
+      'onPick: (int a, String b) {\n  pick(a, b);\n},',
+      'onPick: (int a, String b) async {\n  await pick(a, b);\n},',
+      'final f = ({int a}) => a;',
+      // patterns and expressions
+      'if (r case (int a, String b)) {}',
+      'switch (r) {\n  case (int a, String b):\n    break;\n}',
+      'final x = switch (r) {\n  (int a, String b) => a,\n};',
+      'final (String a, int b) = r;',
+      'for (final (int a, String b) in rows) {}',
+      'return (a, b);',
+      'if (a < b && c > d) {}',
+      'f((x, y));',
+      'catch (e, s) {}',
     ],
   ),
   'number-literal': (
@@ -889,55 +1213,155 @@ const _forms = <String, ({List<String> counted, List<String> left})>{
   ),
 };
 
-/// Trees of files (path to text) for a form no single file shows: the
-/// files named in `counted` must be counted, each at least once, with the
-/// carriers found in the tree itself.
-const _trees = <({Map<String, String> files, List<String> counted})>[
-  // the readers handed on by an `export` in an excluded folder, called in
-  // a file that imports only that folder's file (second audit of #172)
-  (
-    files: {
-      'business/lib/wyrm/decode/handed.dart':
-          "export '../mappers/values.dart';",
-      'business/lib/wyrm/mappers/via_export.dart':
-          "import '../decode/handed.dart';\nfinal name = text(m['name']);",
-      'app/lib/mappers/via_package.dart':
-          "import 'package:business/wyrm/decode/handed.dart';\n"
-          "final n = integer(m['n']);",
-      // through two exports
-      'business/lib/wyrm/decode/again.dart': "export 'handed.dart';",
-      'business/lib/wyrm/mappers/via_two.dart':
-          "import '../decode/again.dart';\nfinal x = number(v);",
-    },
-    counted: [
-      'business/lib/wyrm/mappers/via_export.dart',
-      'app/lib/mappers/via_package.dart',
-      'business/lib/wyrm/mappers/via_two.dart',
-    ],
-  ),
-];
+/// Trees of files (path to text) for a form no single file shows: with
+/// what the tree itself declares and hands on (the carriers of the loose
+/// readers, the text constants), the files named in `counted` must be
+/// counted by `rule`, each at least once, and those in `left` not at all.
+/// With `byTree`, a file of `counted` is counted only because of the
+/// tree: alone it is not.
+const _trees =
+    <
+      ({
+        String rule,
+        Map<String, String> files,
+        List<String> counted,
+        List<String> left,
+        bool byTree,
+      })
+    >[
+      // the readers handed on by an `export` in an excluded folder, called
+      // in a file that imports only that folder's file (second audit of
+      // #172)
+      (
+        rule: 'untyped-wire',
+        byTree: true,
+        left: [],
+        files: {
+          'business/lib/wyrm/decode/handed.dart':
+              "export '../mappers/values.dart';",
+          'business/lib/wyrm/mappers/via_export.dart':
+              "import '../decode/handed.dart';\nfinal name = text(m['name']);",
+          'app/lib/mappers/via_package.dart':
+              "import 'package:business/wyrm/decode/handed.dart';\n"
+              "final n = integer(m['n']);",
+          // through two exports
+          'business/lib/wyrm/decode/again.dart': "export 'handed.dart';",
+          'business/lib/wyrm/mappers/via_two.dart':
+              "import '../decode/again.dart';\nfinal x = number(v);",
+        },
+        counted: [
+          'business/lib/wyrm/mappers/via_export.dart',
+          'app/lib/mappers/via_package.dart',
+          'business/lib/wyrm/mappers/via_two.dart',
+        ],
+      ),
+      // the readers under a prefix, directly or through a file that hands
+      // them on (audit of #172); a prefix of another file is no reader
+      (
+        rule: 'untyped-wire',
+        byTree: false,
+        files: {
+          'business/lib/wyrm/decode/handed.dart':
+              "export '../mappers/values.dart';",
+          'business/lib/wyrm/mappers/as_direct.dart':
+              "import 'values.dart' as v;\nfinal name = v.text(m['name']);",
+          'app/lib/mappers/as_handed.dart':
+              "import 'package:business/wyrm/decode/handed.dart' as h;\n"
+              "final n = h.integer(m['n']);",
+          'business/lib/wyrm/mappers/as_other.dart':
+              "import 'package:models/quality.dart' as m;\n"
+              "final q = m.text(r);",
+          // a prefixed import alone does not open the bare names
+          'business/lib/wyrm/mappers/as_own.dart':
+              "import 'values.dart' as v;\nString text(String s) => s;\n"
+              "final t = text('a');",
+        },
+        counted: [
+          'business/lib/wyrm/mappers/as_direct.dart',
+          'app/lib/mappers/as_handed.dart',
+        ],
+        left: [
+          'business/lib/wyrm/mappers/as_other.dart',
+          'business/lib/wyrm/mappers/as_own.dart',
+        ],
+      ),
+      // a text constant of another file, imported bare, under a prefix or
+      // through an export (audit of #135: `Boundary.of`)
+      (
+        rule: 'string-case',
+        byTree: true,
+        files: {
+          'business/lib/wyrm/mappers/ids.dart':
+              "const blockInputsId = '~in';\nconst blockOutputsId = '~out';",
+          'business/lib/wyrm/mappers/all.dart': "export 'ids.dart';",
+          'business/lib/wyrm/flow_view/bare.dart':
+              "import '../mappers/ids.dart';\n"
+              'Side? of(String id) => switch (id) {\n'
+              '  blockInputsId => Side.inputs,\n'
+              '  _ => null,\n'
+              '};',
+          'business/lib/wyrm/flow_view/prefixed.dart':
+              "import '../mappers/ids.dart' as ids;\n"
+              'void f(String id) {\n'
+              '  switch (id) {\n'
+              '    case ids.blockOutputsId:\n'
+              '      break;\n'
+              '  }\n'
+              '}',
+          'app/lib/mappers/exported.dart':
+              "import 'package:business/wyrm/mappers/all.dart';\n"
+              'Side? of(String id) => switch (id) {\n'
+              '  blockInputsId || blockOutputsId => Side.inputs,\n'
+              '  _ => null,\n'
+              '};',
+          // the name of another file's constant, not imported here
+          'business/lib/wyrm/flow_view/unrelated.dart':
+              'Side? of(Leaf l) => switch (l) {\n'
+              '  blockInputsId => Side.inputs,\n'
+              '  _ => null,\n'
+              '};',
+        },
+        counted: [
+          'business/lib/wyrm/flow_view/bare.dart',
+          'business/lib/wyrm/flow_view/prefixed.dart',
+          'app/lib/mappers/exported.dart',
+        ],
+        left: ['business/lib/wyrm/flow_view/unrelated.dart'],
+      ),
+    ];
 
-/// The files of [_trees] that the rule `untyped-wire` does not count.
+/// The files of [_trees] that their rule does not count as it must.
 List<String> _failedTrees() {
-  final rule = _rules.firstWhere((r) => r.name == 'untyped-wire');
-  final kept = _wireCarriers;
+  final keptCarriers = _wireCarriers;
+  final keptConsts = _stringConsts;
   final out = <String>[];
   for (final t in _trees) {
+    final rule = _rules.firstWhere((r) => r.name == t.rule);
     _wireCarriers = _carriersOf(t.files);
+    _stringConsts = _stringConstsOf(t.files);
     for (final path in t.counted) {
       if (!rule.covers(path) || rule.hits(path, t.files[path]!) == 0) {
         out.add('${rule.name}: not counted: $path');
       }
     }
-    // the same importer, with no file that hands the readers on
-    _wireCarriers = const {_wireHelpersPath};
-    for (final path in t.counted) {
+    for (final path in t.left) {
       if (rule.hits(path, t.files[path]!) != 0) {
-        out.add('${rule.name}: counted without the export: $path');
+        out.add('${rule.name}: counted: $path');
+      }
+    }
+    if (t.byTree) {
+      // the same files, with nothing handed on by the tree
+      _wireCarriers = const {_wireHelpersPath};
+      _stringConsts = const {};
+      for (final path in t.counted) {
+        if (rule.hits(path, t.files[path]!) != 0) {
+          out.add('${rule.name}: counted without the tree: $path');
+        }
       }
     }
   }
-  _wireCarriers = kept;
+  _wireCarriers = keptCarriers;
+  _stringConsts = keptConsts;
   return out;
 }
 
@@ -1016,6 +1440,7 @@ Map<String, Map<String, int>> _measure() {
   // every file, the excluded folders of a rule too: an export there hands
   // the readers on to files the rule counts
   _wireCarriers = _carriersOf(files);
+  _stringConsts = _stringConstsOf(files);
   for (final e in files.entries) {
     for (final r in _rules) {
       if (r.covers(e.key)) {

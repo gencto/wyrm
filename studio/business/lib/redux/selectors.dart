@@ -1073,6 +1073,8 @@ extension ExplorerSelect on Selectors {
   ExplorerView get explorer => ExplorerView(state);
 }
 
+// Empty on purpose: the frx skill `frx-add-selector` names it as the place
+// for a value read from two slices; `frx doctor` passes without it.
 extension SelectComposites on Selectors {}
 
 /// What a screen decides from the state and from what is in flight

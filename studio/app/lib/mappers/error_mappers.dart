@@ -187,7 +187,7 @@ extension ErrorHintVmOf on ErrorHint {
     ),
     ErrorHintNoEditAction() => const .tag(.noEditAction),
     ErrorHintFileNotRead(:final problem) => .fileNotRead(
-      problem.ui(file ?? ''),
+      problem.ui(file ?? '', of: .profile),
     ),
     ErrorHintBackupNoDigest() => const .tag(.backupNoDigest),
     ErrorHintBackupDigestMismatch() => const .tag(.backupDigestMismatch),

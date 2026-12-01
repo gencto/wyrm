@@ -9,13 +9,9 @@ import '../common/blocking_actions.dart';
 enum _Overlay { barrier, noInternetConnection }
 
 class TopLevelPageConnector extends StatelessWidget {
-  const TopLevelPageConnector({required this.child, this.blocking, super.key});
+  const TopLevelPageConnector({required this.child, super.key});
 
   final Widget? child;
-
-  /// The actions the barrier covers the app for, in a test of the barrier;
-  /// null (the app): [blockingActions].
-  final List<Type>? blocking;
 
   @override
   Widget build(BuildContext context) => StoreConnector<AppState, _Vm>(
@@ -37,7 +33,7 @@ class _Factory extends VmFactory<AppState, TopLevelPageConnector, _Vm>
 
   @override
   _Vm fromStore() => _Vm(
-    overlay: waiting.any(connector.blocking ?? blockingActions)
+    overlay: waiting.any(blockingActions)
         ? .barrier
         : (connectivity.isConnected ? null : .noInternetConnection),
   );

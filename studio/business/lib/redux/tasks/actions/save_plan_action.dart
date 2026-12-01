@@ -16,7 +16,7 @@ import '../../problems/actions/show_notice_action.dart';
 ///
 /// Once written into [path], a notice names it and the arguments left out
 /// (`NoticeKind.planSaved`; `ui` says it).
-class SavePlanAction extends Action with WaitingAction {
+class SavePlanAction extends Action {
   SavePlanAction(
     this.id, {
     required this.write,

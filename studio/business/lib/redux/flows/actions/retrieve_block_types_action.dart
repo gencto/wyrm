@@ -11,7 +11,7 @@ import '../../common/action.dart';
 /// into `flows.blockTypes`, the cache the flow editor opens from. Read once
 /// per session and per site (the log-in preload, docs/design/specs/login.md
 /// §5); a site switch clears it.
-class RetrieveBlockTypesAction extends Action with WaitingAction {
+class RetrieveBlockTypesAction extends Action {
   RetrieveBlockTypesAction({super.quiet});
 
   @override

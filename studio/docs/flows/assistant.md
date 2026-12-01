@@ -276,7 +276,7 @@ sequenceDiagram
     User->>UI: onMode
     UI->>VM: onMode()
     VM->>A1: dispatch
-    Note over A1: WaitingAction · async
+    Note over A1: async
     A1->>ST: copyWith(changes.table, changes.view)
     A1->>ST: dispatchAndWait(RetrieveLinkHistoryAction)
 ```
@@ -295,7 +295,7 @@ sequenceDiagram
     User->>UI: onRemovePrefix
     UI->>VM: onRemovePrefix()
     VM->>A1: dispatch
-    Note over A1: WaitingAction · async
+    Note over A1: async
     A1->>ST: copyWith(changes.table, changes.view)
     A1->>ST: dispatchAndWait(RetrieveLinkHistoryAction)
 ```

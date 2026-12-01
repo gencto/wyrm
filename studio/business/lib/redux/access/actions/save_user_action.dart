@@ -7,7 +7,7 @@ import 'retrieve_access_action.dart';
 
 /// Adds a user ([password] required) or changes one: roles, a new password,
 /// disabled. The gateway's own message is shown when it refuses.
-class SaveUserAction extends Action with WaitingAction {
+class SaveUserAction extends Action {
   SaveUserAction(
     this.name, {
     this.roles,

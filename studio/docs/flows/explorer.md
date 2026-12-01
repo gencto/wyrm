@@ -894,7 +894,7 @@ sequenceDiagram
     User->>UI: AssistantDrawer ▸ onMode
     UI->>R1: onMode()
     R1->>A1: dispatch
-    Note over A1: WaitingAction · async
+    Note over A1: async
     A1->>ST: copyWith(changes.table, changes.view)
     A1->>ST: dispatchAndWait(RetrieveLinkHistoryAction)
 ```
@@ -913,7 +913,7 @@ sequenceDiagram
     User->>UI: AssistantDrawer ▸ onRemovePrefix
     UI->>R1: onRemovePrefix()
     R1->>A1: dispatch
-    Note over A1: WaitingAction · async
+    Note over A1: async
     A1->>ST: copyWith(changes.table, changes.view)
     A1->>ST: dispatchAndWait(RetrieveLinkHistoryAction)
 ```

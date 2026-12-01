@@ -13,7 +13,7 @@ import '../../common/action.dart';
 
 /// Stages `sys/links/<id>` ▸ `update {params}` (config) with [json], the
 /// link's whole parameter map: Edit params, applied with the others.
-class UpdateLinkParamsAction extends Action with NonReentrant, WaitingAction {
+class UpdateLinkParamsAction extends Action with NonReentrant {
   UpdateLinkParamsAction(this.id, this.json, {this.rev});
 
   final String id;

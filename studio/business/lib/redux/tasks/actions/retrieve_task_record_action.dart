@@ -29,7 +29,7 @@ import 'add_tasks_action.dart';
 /// starts a read, the gateway answers each in a task of its own, and the
 /// record replaces the task whole: a read sent before `done` that answered
 /// after the one sent after it would leave the task `running` for good.
-class RetrieveTaskRecordAction extends Action with WaitingAction, Sequential {
+class RetrieveTaskRecordAction extends Action with Sequential {
   RetrieveTaskRecordAction(this.id) : super(quiet: true);
 
   final String id;

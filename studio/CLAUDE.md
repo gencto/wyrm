@@ -55,14 +55,18 @@ To bring a freshly generated waiting action to this form:
    does not compile: `AppState` has no `wait`.
 3. Add the name of the wait to `extension WaitingFor on Waiting` in the same
    file: `bool get myThing => on<MyAction>();` (several actions:
-   `any(const [A, B])`).
+   `any(const [A, B])`), and add the import of the action's file to
+   `selectors.dart` (with `--no-selector` the generator does not write it).
 4. Read it where a store is at hand: `waiting.myThing` in the connector's
    `_Factory.fromStore()` or in another action. Put the answer into the
    `_Vm` (it is compared).
 5. If the action must cover the app with the barrier, add `BlockingAction`
    to its `with` clause **and** its type to `blockingActions`
-   (`app/lib/common/blocking_actions.dart`).
-   `app/test/blocking_actions_test.dart` fails while the two disagree.
+   (`app/lib/common/blocking_actions.dart`). A debug build asserts when
+   an action with the mixin starts and is not listed
+   (`BlockingActionCheck`); `app/test/blocking_actions_test.dart` fails
+   while a class whose own `with` clause names the mixin is not listed, or
+   a listed type does not name it there.
 6. Run `frx doctor`, `dart run tool/check_rules.dart`, `flutter analyze`.
 
 A `StoreConnector` whose `converter` returns only state is not built again
@@ -70,4 +74,5 @@ when an action starts or ends, because the state is the same object. Put the
 wait into the converter's value, or into the `_Vm`.
 
 `frx doctor` accepts this form (it reports the skills warning only). Do not
-run `frx update-skills`: it would write the old "Waiting" text back.
+run `frx update-skills` or `frx doctor --fix`: both rewrite `.claude/skills`
+and would write the old "Waiting" text back.

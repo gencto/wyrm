@@ -7,7 +7,7 @@ import 'retrieve_peers_action.dart';
 
 /// Authorize a broker that waits in quarantine (its entry's `approve` with
 /// the key it was reviewed with and the sites it relays, ADR 0015, 0031).
-class AuthorizeBrokerAction extends Action with NonReentrant, WaitingAction {
+class AuthorizeBrokerAction extends Action with NonReentrant {
   AuthorizeBrokerAction(this.node, this.args);
 
   final String node;

@@ -11,7 +11,7 @@ import '../../nodes/actions/retrieve_audit_action.dart';
 /// Explorer › Audit (`nodes.audit`), which reads the selected node. The
 /// tail needs `config` on `sys/audit`: without it nothing is read and the
 /// drawer says so. A refusal leaves no marks and a quiet line in Problems.
-class RetrieveTimelineAuditAction extends Action with WaitingAction {
+class RetrieveTimelineAuditAction extends Action {
   RetrieveTimelineAuditAction(this.key, {this.n = 500}) : super(quiet: true);
 
   final String key;

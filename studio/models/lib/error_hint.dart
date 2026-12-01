@@ -61,9 +61,9 @@ sealed class ErrorHint with _$ErrorHint {
   /// The node has no `edit` action.
   const factory ErrorHint.noEditAction() = ErrorHintNoEditAction;
 
-  /// A file the user picked is not of the form its kind has (a profile
-  /// that is no profile): nothing of it was sent. [problem] says which
-  /// field or which name, and where the JSON stops.
+  /// A profile file the user picked is not of the form a profile has:
+  /// nothing of it was sent. [problem] says which field or which name, and
+  /// where the JSON stops. The app words it as a profile, not a manifest.
   const factory ErrorHint.fileNotRead(ManifestProblem problem) =
       ErrorHintFileNotRead;
 

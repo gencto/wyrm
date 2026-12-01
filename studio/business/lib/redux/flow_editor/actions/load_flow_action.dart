@@ -101,6 +101,14 @@ class LoadFlowAction extends Action {
     return super.wrapError(error, stackTrace);
   }
 
+  /// The load ended (after [wrapError], which still reads the order): its
+  /// place in the order is given back.
+  @override
+  void after() {
+    _asked?.run.end();
+    super.after();
+  }
+
   @override
   Future<AppState?> reduce() async {
     final root = site.root;
@@ -109,11 +117,14 @@ class LoadFlowAction extends Action {
     }
     final latest = deps.latest;
     final opens = LatestKey(LatestRead.flowOpen, root);
-    final run = latest.start(
-      redeployed
-          ? LatestKey(LatestRead.flowReread, '$root/dataflows/$id')
-          : opens,
-    );
+    // A read after a redeploy compares the order of the opens while it
+    // runs, so it holds that order too.
+    final run = redeployed
+        ? latest.start(
+            LatestKey(LatestRead.flowReread, '$root/dataflows/$id'),
+            holding: opens,
+          )
+        : latest.start(opens);
     _asked = _Asked(
       root: root,
       opens: opens,

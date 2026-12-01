@@ -168,6 +168,7 @@ final class HintFileNotReadVm extends ErrorHintVm {
             field: p.field,
             found: p.found,
             offset: p.offset,
+            of: p.of,
           );
     return S.current.errFileNotReadBecause(named.line);
   }

@@ -1,7 +1,9 @@
 import 'dart:io';
 
 import 'package:app/common/blocking_actions.dart';
+import 'package:async_redux/async_redux.dart';
 import 'package:business/redux/app_state.dart';
+import 'package:business/redux/common/action.dart';
 import 'package:business/redux/login/actions/log_in_action.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -12,8 +14,16 @@ import 'package:flutter_test/flutter_test.dart';
 /// async_redux 30 compares exact runtime types and cannot be asked about a
 /// mixin; the barrier asks about [blockingActions]. What the mixin gave for
 /// free, that an action written later raises the barrier with no second
-/// edit, is now this test: it reads the sources and fails while an action
-/// has the mixin and is not listed, or is listed without it.
+/// edit, is now two checks:
+///
+/// - [BlockingActionCheck] asserts (debug) when an action with the mixin
+///   starts and its exact type is not listed, whatever form gave it the
+///   mixin; the tests below run it on a real store;
+/// - the source test reads `business` and `app` and fails while a class
+///   whose own `with` clause names the mixin is not listed, or a listed
+///   type does not name it there. It does not see a subclass of a blocking
+///   action, `implements`, or a mixin of the code's own that has it; the
+///   assert does.
 void main() {
   /// The actions of `business` and `app` whose `with` clause names
   /// `BlockingAction`, by class name.
@@ -81,4 +91,61 @@ void main() {
   test('nothing in flight raises nothing', () {
     expect(const Waiting.none().any(blockingActions), isFalse);
   });
+
+  group('the assert of a store with BlockingActionCheck (#186)', () {
+    Store<AppState> store() => Store<AppState>(
+      initialState: AppState.initial(),
+      actionObservers: [BlockingActionCheck()],
+    );
+
+    tearDown(() => blockingActionsInTest = null);
+
+    test('an action with the mixin that is not listed asserts, in every '
+        'form', () {
+      for (final action in <ReduxAction<AppState>>[
+        _WithMixin(),
+        _SubclassOfBlocking(),
+        _ThroughOwnMixin(),
+        _Implements(),
+      ]) {
+        expect(
+          () => store().dispatchSync(action),
+          throwsA(isA<AssertionError>()),
+          reason: '${action.runtimeType}',
+        );
+      }
+    });
+
+    test('a listed one, and one without the mixin, run', () {
+      blockingActionsInTest = [_WithMixin];
+      final s = store()
+        ..dispatchSync(_WithMixin())
+        ..dispatchSync(_Plain());
+      expect(s.state, isNotNull);
+    });
+  });
+}
+
+class _WithMixin extends Action with WaitingAction, BlockingAction {
+  @override
+  AppState? reduce() => null;
+}
+
+class _SubclassOfBlocking extends _WithMixin {}
+
+mixin _Blocks on WaitingAction implements BlockingAction {}
+
+class _ThroughOwnMixin extends Action with WaitingAction, _Blocks {
+  @override
+  AppState? reduce() => null;
+}
+
+class _Implements extends Action with WaitingAction implements BlockingAction {
+  @override
+  AppState? reduce() => null;
+}
+
+class _Plain extends Action {
+  @override
+  AppState? reduce() => null;
 }

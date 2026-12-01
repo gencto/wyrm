@@ -10,7 +10,7 @@ import '../../nodes/actions/invoke_node_action.dart';
 /// `sys/tokens` ▸ `add {count, hours}` (config): tokens that admit a broker
 /// below at once. They are shown once: the answer is kept in
 /// `nodes.results` under this action, never persisted.
-class IssueSiteTokenAction extends Action with WaitingAction {
+class IssueSiteTokenAction extends Action {
   IssueSiteTokenAction({this.count = 1, this.hours = 24});
 
   @override

@@ -84,14 +84,18 @@ type that has it. An action that no screen draws does not mix it in.
    does not compile: `AppState` has no `wait`.
 3. Add the name of the wait to `extension WaitingFor on Waiting` in the same
    file: `bool get myThing => on<MyAction>();` (several actions:
-   `any(const [A, B])`).
+   `any(const [A, B])`), and add the import of the action's file to
+   `selectors.dart` (with `--no-selector` the generator does not write it).
 4. Read it where a store is at hand: `waiting.myThing` in the connector's
    `_Factory.fromStore()` or in another action. Put the answer into the
    `_Vm` (it is compared).
 5. If the action must cover the app with the barrier, add `BlockingAction`
    to its `with` clause **and** its type to `blockingActions`
-   (`app/lib/common/blocking_actions.dart`).
-   `app/test/blocking_actions_test.dart` fails while the two disagree.
+   (`app/lib/common/blocking_actions.dart`). A debug build asserts when
+   an action with the mixin starts and is not listed
+   (`BlockingActionCheck`); `app/test/blocking_actions_test.dart` fails
+   while a class whose own `with` clause names the mixin is not listed, or
+   a listed type does not name it there.
 6. Run `frx doctor`, `dart run tool/check_rules.dart`, `flutter analyze`.
 
 ### Rebuilds: the wait must be in what the connector compares
@@ -119,8 +123,12 @@ hold it at the widget level.
 `Store.isWaiting` compares exact runtime types, so it cannot be asked about
 the `BlockingAction` mixin. `TopLevelPageConnector` asks about the list
 `blockingActions` (`app/lib/common/blocking_actions.dart`). An action blocks
-when it has the mixin and is in the list; a test reads the sources and fails
-while they disagree.
+when it has the mixin and is in the list. A debug build asserts when an
+action with the mixin starts and its type is not listed
+(`BlockingActionCheck`, any form of having the mixin); a test reads the
+sources and fails while a class whose own `with` clause names the mixin is
+not listed, or a listed type does not name it there. A test of the barrier
+sets its own list with `blockingActionsInTest`.
 
 ### Several keys under one action type
 

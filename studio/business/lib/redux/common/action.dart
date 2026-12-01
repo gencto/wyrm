@@ -124,7 +124,9 @@ mixin WaitingAction on ReduxAction<AppState> {}
 /// runtime types (`Store.isWaiting`), so no question can be put about "any
 /// action with this mixin". The barrier asks about the types listed in
 /// `blockingActions` (`app/lib/common/blocking_actions.dart`); an action
-/// with this mixin goes into that list, and
-/// `app/test/blocking_actions_test.dart` fails while one is missing from it
-/// or one is listed without the mixin.
+/// with this mixin goes into that list. A debug build asserts when an
+/// action with it starts and its type is not listed (`BlockingActionCheck`,
+/// any form of having the mixin), and `app/test/blocking_actions_test.dart`
+/// fails while a class whose own `with` clause names it is missing from
+/// the list, or one is listed without it.
 mixin BlockingAction on WaitingAction {}

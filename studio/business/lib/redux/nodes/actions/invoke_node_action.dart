@@ -12,7 +12,7 @@ import 'retrieve_node_detail_action.dart';
 ///
 /// A refusal is a user error with the broker's own message; an answer
 /// `{success: false, message}` is one too.
-class InvokeNodeAction extends Action with WaitingAction {
+class InvokeNodeAction extends Action {
   InvokeNodeAction(
     this.key,
     this.action, [

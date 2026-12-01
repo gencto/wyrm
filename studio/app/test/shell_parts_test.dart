@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:app/common/blocking_actions.dart';
 import 'package:app/common/window.dart';
 import 'package:app/connectors/gallery_page_connector.dart';
 import 'package:app/connectors/splash_page_connector.dart';
@@ -193,13 +194,9 @@ void main() {
       await app.logIn(t);
       // the barrier's list as a test gives it: the action it runs here
       // (`blockingActions` itself: `blocking_actions_test.dart`)
-      await app.pump(
-        t,
-        const TopLevelPageConnector(
-          blocking: [_Blocking],
-          child: Text('page'),
-        ),
-      );
+      blockingActionsInTest = [_Blocking];
+      addTearDown(() => blockingActionsInTest = null);
+      await app.pump(t, const TopLevelPageConnector(child: Text('page')));
       expect(find.byType(NoInternetOverlay), findsNothing);
       expect(find.byType(BarrierOverlay), findsNothing);
 

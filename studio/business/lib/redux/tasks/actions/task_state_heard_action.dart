@@ -10,7 +10,7 @@ import 'retrieve_task_record_action.dart';
 /// The agent's `~val` of task [id] was heard: its [heard] and the step of
 /// its run go into the `tasks` table, keeping what is known of the rest of
 /// its record; when the task is the one on screen its record is read
-/// again, the last step (`RetrieveTaskRecordAction`: its own wait, in turn
+/// again, the last step (`RetrieveTaskRecordAction`, in turn
 /// with the other reads of the task). [moved]: a field of the run changed
 /// since the last one heard (the listener remembers them). It changes no
 /// state itself beyond the table.

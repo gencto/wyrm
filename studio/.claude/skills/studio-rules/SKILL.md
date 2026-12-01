@@ -94,7 +94,9 @@ step must see the one before it, or, for a read a person may start again
 before it answered (the links of a site, a flow's load), "the newest
 request wins" — it takes a token from `deps.latest` when it starts, never
 waits for an older one, and drops its own answer and its own failure when
-a newer one took its place (`RetrieveLinksAction`, `LoadFlowAction`); and
+a newer one took its place (`RetrieveLinksAction`, `LoadFlowAction`), and
+ends its run on every path (`run.end()`, or in `after()`): the order of a
+key is dropped when its last run ends; and
 in both a check after its `await`s that what it answered for is still on
 screen (the flow, the site, the draft it validated). Each guard has a test
 whose fake answers the older call last (`invokesInTurn`, `childrenInTurn`,

@@ -9,7 +9,7 @@ import '../../app_state.dart';
 import '../../common/action.dart';
 
 /// *Your devices on `<site>`* in Account › Security (`GET /api/devices`).
-class RetrieveDevicesAction extends Action with WaitingAction {
+class RetrieveDevicesAction extends Action {
   RetrieveDevicesAction({super.quiet});
 
   @override
