@@ -95,10 +95,12 @@ async fn arguments_on_the_wire() {
     let (status, text) = call(&h, "", "add_class", map([("id", Value::from("c"))])).await;
     assert_eq!(status, Status::Ok, "{text}");
 
-    // the SDK: a `null` is no value of a typed argument, so it never says "keep" or "clear"
+    // the SDK lets a `null` of an optional argument through untyped (spec 05 0.2.38): the
+    // link reads it. A field that cannot be cleared takes it as not given (the class keeps
+    // its escalation); a bound of `add_watch` has nothing to clear, so none is given
     assert_eq!(
         call(&h, "c", "edit", map([("escalation1_s", Value::Null)])).await,
-        refused("escalation1_s: expected number")
+        (Status::Ok, String::new())
     );
     let source = ("source", Value::from("wy/test/downstream/plc/temp"));
     assert_eq!(
@@ -113,7 +115,18 @@ async fn arguments_on_the_wire() {
             ])
         )
         .await,
-        refused("max: expected number")
+        refused("min: min or max is required")
+    );
+    // a required argument is still typed: a `null` is no text
+    assert_eq!(
+        call(
+            &h,
+            "c",
+            "add_watch",
+            map([("source", Value::Null), ("algorithm", Value::UInt(1))])
+        )
+        .await,
+        refused("source: value type does not match ~meta.type")
     );
     // the SDK: an `enum` by its index only, a text parameter takes text only
     assert_eq!(

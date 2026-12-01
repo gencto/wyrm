@@ -73,6 +73,16 @@ fn defaults_fill_in() {
         }
     );
     assert!(Conn::from_value(&map(&[])).is_err(), "host has no default");
+    // a `null` is not given (spec 05 0.2.38): the default, or `required`
+    let c = Conn::from_value(&map(&[
+        ("host", "10.0.0.2".into()),
+        ("port", Value::Null),
+        ("write_mode", Value::Null),
+    ]))
+    .unwrap();
+    assert_eq!((c.port, c.write_mode), (502, WriteMode::Auto));
+    let e = Conn::from_value(&map(&[("host", Value::Null)])).unwrap_err();
+    assert_eq!(e.message, "host: required");
 }
 
 #[test]
