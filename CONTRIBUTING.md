@@ -1,5 +1,7 @@
 # Contributing
 
+Everyone who takes part follows the [Code of Conduct](CODE_OF_CONDUCT.md). Open an issue with one of the forms in `.github/ISSUE_TEMPLATE/` (bug report, feature request, new link) before a large change; a pull request fills in `.github/PULL_REQUEST_TEMPLATE.md`, whose checklist follows the rules below. [SUPPORT.md](SUPPORT.md) says where to ask a question. A security weakness never goes into an issue or a pull request: see [SECURITY.md](SECURITY.md).
+
 - `spec/` is normative. Any change there: update `spec/fixtures/gen.py`, regenerate fixtures, make every SDK's compatibility test pass, add a line to `spec/CHANGELOG.md`.
 - Unknown CBOR keys must be ignored by decoders; never remove or renumber a key.
 - `cargo fmt`, `cargo clippy -D warnings`, `cargo test` before a PR.
