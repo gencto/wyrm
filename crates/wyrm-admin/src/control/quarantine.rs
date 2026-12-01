@@ -71,7 +71,8 @@ pub(super) async fn refresh_quarantine(ctx: &LinkCtx, ctl: &Control) -> Result<(
                 a.conflicts = a.conflicts.max(seen.conflicts);
             }
         }
-        declare_quarantined(ctx, cn, &e, asked.as_ref(), &roles).await?;
+        let held = reg.held.contains(cn);
+        declare_quarantined(ctx, cn, &e, held, asked.as_ref(), &roles).await?;
     }
     Ok(())
 }
@@ -86,6 +87,7 @@ async fn declare_quarantined(
     ctx: &LinkCtx,
     cn: &str,
     e: &crate::registry::QuarantineEntry,
+    held: bool,
     asked: Option<&crate::registry::Enrollment>,
     roles: &[String],
 ) -> Result<(), LinkError> {
@@ -100,7 +102,11 @@ async fn declare_quarantined(
         .attr("kind", kind)
         .attr("first_seen", e.first_seen)
         .attr("last_seen", e.last_seen)
-        .attr("attempts", e.attempts);
+        .attr("attempts", e.attempts)
+        // put back by Deauthorize (`Registry::held`, a link or a broker):
+        // only a manual Authorize admits it again. No source address is
+        // kept for a quarantined certificate, so none is shown.
+        .attr("held", held);
     // what the administrators compare on both sides before Authorize
     if let Some(a) = asked {
         m = m
