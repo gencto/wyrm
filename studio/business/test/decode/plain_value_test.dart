@@ -71,12 +71,12 @@ void main() {
       'k': [1, 'a'],
       'n': null,
     });
-    final items = ((m as PlainValueMap).entries.first.value as PlainValueList);
-    expect(identical(items.raw, (m.raw! as Map)['k']), isTrue);
+    final items = (m as PlainValueMap).entries.first.value as PlainValueList;
+    expect(identical(items.raw, (m.raw as Map)['k']), isTrue);
   });
 
   test('JSON of the flow engine typed, and back', () {
-    final j = JsonValue.of({
+    final j = JsonValue.of(const {
       'a': [1, true, 'x', null],
     });
     final p = plainOfJson(j);

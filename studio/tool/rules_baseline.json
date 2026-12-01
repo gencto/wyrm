@@ -148,14 +148,8 @@
     "ui/lib/overlays/value_viewer.dart": 3
   },
   "untyped-wire": {
-    "app/lib/common/trend.dart": 2,
-    "business/lib/redux/nodes/actions/stage_invoke_action.dart": 2,
     "business/lib/redux/peers/actions/add_upstream_action.dart": 1,
-    "business/lib/wyrm/calls.dart": 2,
-    "business/lib/wyrm/explorer.dart": 4,
-    "business/lib/wyrm/mappers/agent_task_mapper.dart": 1,
-    "business/lib/wyrm/mappers/csv_table.dart": 1,
-    "business/lib/wyrm/points.dart": 2
+    "business/lib/wyrm/calls.dart": 2
   },
   "multi-dispatch": {},
   "vm-equality": {},

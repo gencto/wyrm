@@ -993,9 +993,14 @@ extension type ExplorerView(AppState _state) {
   PointRegister registerOf(String key) =>
       pointRegisterOf(_nodes.detail[key]?.cfg.unlock);
 
-  num? _seconds(Object? v) => switch (v) {
-    final num n => n,
-    final String t => num.tryParse(t),
+  /// A poll rate in seconds from a staged argument or a text of the `cfg`
+  /// (plain Dart, read by [plainValueOf]): a number, or a text of one.
+  num? _seconds(Object? v) => _secondsOf(plainValueOf(v));
+
+  /// A poll rate in seconds: a number, or a text of one.
+  static num? _secondsOf(PlainValue? v) => switch (v) {
+    PlainValueNumber(:final value) => value,
+    PlainValueText(:final text) => num.tryParse(text),
     _ => null,
   };
 
@@ -1058,8 +1063,8 @@ extension type ExplorerView(AppState _state) {
     }),
     dtype: _text(c.args['dtype']),
     type: null,
-    unit: switch (c.args['unit']) {
-      final String u when u.isNotEmpty => u,
+    unit: switch (plainValueOf(c.args['unit'])) {
+      PlainValueText(:final text) when text.isNotEmpty => text,
       _ => null,
     },
     poll: _seconds(c.args[pollParam]),
@@ -1076,10 +1081,9 @@ extension type ExplorerView(AppState _state) {
   );
 
   /// A staged argument as text; null when it is not given.
-  static String? _text(Object? v) => switch (v) {
-    null => null,
-    final String t => t,
-    final Object o => '$o',
+  static String? _text(Object? v) => switch (plainValueOf(v)) {
+    PlainValueNothing() => null,
+    final p => plainText(p),
   };
 
   static PointMark _markOf(LiveValue? v) => switch (v?.quality) {
@@ -1306,8 +1310,14 @@ extension type ExplorerView(AppState _state) {
         _missing(PointParam.wordOrder, order: wordOrderOf(dtype)),
       );
     }
-    final pollNow = staged?[PointParam.poll.wire] ?? poll?.defaultValue?.raw;
-    final pollWas = poll?.defaultValue?.raw;
+    final pollWas = switch (poll?.defaultValue) {
+      final d? => plainOfJson(d),
+      null => null,
+    };
+    final pollNow = switch (staged?[PointParam.poll.wire]) {
+      final s? => plainValueOf(s),
+      null => pollWas,
+    };
     return [
       RegisterSection(key, registerFields),
       ValueSection(key, [
@@ -1328,11 +1338,11 @@ extension type ExplorerView(AppState _state) {
       if (poll != null)
         PollingSection(
           key: key,
-          now: _seconds(pollNow),
-          was: _seconds(pollWas),
+          now: _secondsOf(pollNow),
+          was: _secondsOf(pollWas),
           staged:
               (staged?.containsKey(PointParam.poll.wire) ?? false) &&
-              _seconds(pollNow) != _seconds(pollWas),
+              _secondsOf(pollNow) != _secondsOf(pollWas),
         ),
       WriteSection(
         key,

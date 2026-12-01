@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:models/agent_task.dart';
+import 'package:models/plain_value.dart';
 import 'package:models/plan_step.dart';
 import 'package:models/step_check.dart';
 import 'package:models/step_kind.dart';
@@ -12,6 +13,7 @@ import 'package:models/withheld_args.dart';
 import 'package:wyrm_client/wyrm_client.dart' as wc;
 
 import '../assistant_view.dart';
+import '../decode/plain_value.dart';
 
 // What is made from a decoded task (`decode/agent_task.dart`): the text of
 // a follow-up ask, the plan as a file for `wyrm-agent run`, the arguments a
@@ -101,8 +103,8 @@ PlanChecks planChecks(Iterable<PlanStep> plan) {
 
 /// A value of a step as it is sent, whole: text as it is, anything else as
 /// JSON.
-String argText(Object? v) => switch (v) {
-  final String s => s,
+String argText(Object? v) => switch (plainValueOf(v)) {
+  PlainValueText(:final text) => text,
   _ => jsonEncode(v, toEncodable: _bytes),
 };
 

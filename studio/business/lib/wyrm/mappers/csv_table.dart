@@ -17,10 +17,8 @@ const tableMaxColumns = 128;
 
 /// The CSV delimiter a block's `delimiter` text gives: its first character,
 /// `,` when it is empty (the engine's `chars().next().unwrap_or(',')`).
-String csvDelimiter(Object? delimiter) => switch (delimiter) {
-  final String s when s.isNotEmpty => String.fromCharCode(s.runes.first),
-  _ => ',',
-};
+String csvDelimiter(String delimiter) =>
+    delimiter.isEmpty ? ',' : String.fromCharCode(delimiter.runes.first);
 
 /// [s] read as `table_from_csv` reads it (`parse_csv` in
 /// `crates/wyrm-flow/src/blocks/tables.rs`); null where the block says

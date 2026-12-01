@@ -253,7 +253,10 @@ CsvRules _csvRules(
   final delimiter = read(BlockCfgKey.delimiter);
   final header = read(BlockCfgKey.withHeader);
   return CsvRules(
-    delimiter: csvDelimiter(delimiter.raw),
+    delimiter: csvDelimiter(switch (delimiter) {
+      JsonText(:final text) => text,
+      _ => '',
+    }),
     header: switch (header) {
       JsonBool(:final value) => value,
       _ => true,
