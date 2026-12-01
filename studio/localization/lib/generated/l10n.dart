@@ -19701,6 +19701,26 @@ class S {
     );
   }
 
+  /// `{file} nests deeper than a profile may`
+  String chkTooDeepProfile(String file) {
+    return Intl.message(
+      '$file nests deeper than a profile may',
+      name: 'chkTooDeepProfile',
+      desc: '',
+      args: [file],
+    );
+  }
+
+  /// `{field} is not of the form it has in a profile`
+  String chkWrongFormProfile(String field) {
+    return Intl.message(
+      '$field is not of the form it has in a profile',
+      name: 'chkWrongFormProfile',
+      desc: '',
+      args: [field],
+    );
+  }
+
   /// `The file could not be checked, so the install does not go on. Bring another file.`
   String get errCheckNotRun {
     return Intl.message(

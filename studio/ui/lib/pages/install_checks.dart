@@ -21,8 +21,18 @@ enum ManifestFaultKind {
   unknownName,
 }
 
-/// What is wrong with a manifest: the kind, the [file] it is of, the
-/// field at fault (empty: the file itself) and what the file holds there.
+/// What the file of a [ManifestProblemVm] is: the form its sentence names.
+enum ProblemFile {
+  /// The manifest of a package or a backup.
+  manifest,
+
+  /// A profile a person picked (System › Maintenance › Put profile).
+  profile,
+}
+
+/// What is wrong with a manifest (or a file of the same JSON rules, as
+/// [of] says): the kind, the [file] it is of, the field at fault (empty:
+/// the file itself) and what the file holds there.
 final class ManifestProblemVm extends Equatable {
   const ManifestProblemVm({
     required this.kind,
@@ -30,11 +40,15 @@ final class ManifestProblemVm extends Equatable {
     this.field = '',
     this.found,
     this.offset,
+    this.of = ProblemFile.manifest,
   });
 
   final ManifestFaultKind kind;
   final String file;
   final String field;
+
+  /// The form [file] must have.
+  final ProblemFile of;
 
   /// The name the file holds that Studio does not know.
   final String? found;
@@ -48,22 +62,28 @@ final class ManifestProblemVm extends Equatable {
       final at? => S.current.chkNotJsonAt(file, at),
       null => S.current.chkNotJson(file),
     },
-    ManifestFaultKind.tooDeep => S.current.chkTooDeep(file),
+    ManifestFaultKind.tooDeep => switch (of) {
+      ProblemFile.manifest => S.current.chkTooDeep(file),
+      ProblemFile.profile => S.current.chkTooDeepProfile(file),
+    },
     ManifestFaultKind.notObject =>
-      field.isEmpty
-          ? S.current.chkNotObject(file)
-          : S.current.chkWrongForm(field),
+      field.isEmpty ? S.current.chkNotObject(file) : _wrongForm,
     ManifestFaultKind.unknownField => S.current.chkUnknownField(field),
     ManifestFaultKind.missing => S.current.chkMissing(field),
-    ManifestFaultKind.wrongForm => S.current.chkWrongForm(field),
+    ManifestFaultKind.wrongForm => _wrongForm,
     ManifestFaultKind.unknownName => S.current.chkUnknownName(
       field,
       found ?? '',
     ),
   };
 
+  String get _wrongForm => switch (of) {
+    ProblemFile.manifest => S.current.chkWrongForm(field),
+    ProblemFile.profile => S.current.chkWrongFormProfile(field),
+  };
+
   @override
-  List<Object?> get props => [kind, file, field, found, offset];
+  List<Object?> get props => [kind, file, field, found, offset, of];
 }
 
 /// The link of a link backup, and where and when the backup was made.

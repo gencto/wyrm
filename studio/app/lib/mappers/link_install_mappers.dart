@@ -152,14 +152,17 @@ extension PackageCheckUi on PackageCheck {
 }
 
 extension ManifestProblemUi on ManifestProblem {
-  /// The problem of the manifest [file] as `ui` says it.
-  ManifestProblemVm ui(String file) => ManifestProblemVm(
-    kind: fault.ui,
-    file: file,
-    field: field,
-    found: found,
-    offset: offset,
-  );
+  /// The problem of the manifest [file] (or of a file of the form [of])
+  /// as `ui` says it.
+  ManifestProblemVm ui(String file, {ProblemFile of = .manifest}) =>
+      ManifestProblemVm(
+        kind: fault.ui,
+        file: file,
+        field: field,
+        found: found,
+        offset: offset,
+        of: of,
+      );
 }
 
 extension PackageFindingUi on PackageFinding {
