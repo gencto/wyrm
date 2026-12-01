@@ -214,6 +214,12 @@ void main() {
         ).clearable,
         isFalse,
       );
+      expect(
+        paramField(
+          const ParamSpec(name: 'pw', secret: true, clears: true),
+        ).clearable,
+        isFalse,
+      );
       expect(paramFields(const [max].lock).single.clearable, isTrue);
 
       final args = plainArgs({

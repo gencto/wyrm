@@ -91,8 +91,10 @@ optional parameter through without a type check. A required parameter's
   `Patch::Set` (`#[param(nonempty)]`: `""` is `Keep`). `Patch::over(stored)`
   gives the value after the edit. Its param-meta is an `Option<T>`'s (not
   required) plus `"clears": true` (spec 02 0.2.38), which says so on the
-  wire; `min`/`max` are checked on a value only; `absent` and `default` do
-  not compile on it.
+  wire; `min`/`max` are checked on a value only; `absent`, `default` and
+  `secret` do not compile on it. It may stand in an `add_*` too, where a
+  `null` means none (the alarm `add_watch` limits share their struct with
+  the watch's `edit`).
 - The driver framework's `#[derive(Params)]`: "not given", the default (its
   `edit` replaces the whole config); `display` keeps its own rule below
   (`null` or `""` clears the name).
@@ -102,7 +104,7 @@ optional parameter through without a type check. A required parameter's
 
 So only a parameter with `clears` is cleared by `null`; every other one
 keeps its value. Studio shows *Clear* beside a field only when its meta has
-`clears` (not on a switch or a required field) and sends `null` for a
+`clears` (not on a switch, a secret or a required field) and sends `null` for a
 cleared field; a requester that is no form (a plan, the MCP tools, which show
 `clears` in an action's JSON) sends `null` itself. The alarm link's
 `out_of_range` limits are the first `Patch` fields (`docs/alarm.md`).

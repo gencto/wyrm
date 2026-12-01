@@ -199,7 +199,8 @@
 //! A `Patch<T>` field (an `edit` that `null` clears) keeps the stored value
 //! when it is absent: it takes no `absent` and no `default` (the derive refuses
 //! both; a `default` would not compile anyway, as no `Value` is made of a
-//! `Patch`).
+//! `Patch`). Nor is it a secret: a form never offers to clear a password, and
+//! an empty secret keeps the stored one.
 //!
 //! ```
 //! use wyrm_link_sdk::{Args, Patch};
@@ -219,6 +220,16 @@
 //! struct Edit {
 //!     #[param(absent = Patch::Keep)]
 //!     limit: Patch<f64>,
+//! }
+//! ```
+//!
+//! ```compile_fail
+//! use wyrm_link_sdk::{Args, Patch, Secret};
+//!
+//! #[derive(Args)]
+//! struct Edit {
+//!     #[param(secret)]
+//!     passphrase: Patch<Secret>,
 //! }
 //! ```
 //!

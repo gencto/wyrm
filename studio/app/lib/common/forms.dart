@@ -20,7 +20,8 @@ List<ParamFieldVm> paramFields(IList<ParamSpec> specs) => [
 
 /// One parameter as a field. A parameter whose meta says `clears` (spec 02
 /// 0.2.38) can be cleared: sent as `null`, which takes the stored value
-/// away. Not a switch: it always holds a value, and its row has no room.
+/// away. Not a switch (it always holds a value) and not a secret (an empty
+/// secret keeps the stored one; the derive refuses a secret `Patch`).
 ParamFieldVm paramField(ParamSpec p) {
   final kind = switch (p) {
     ParamSpec(secret: true) => ParamKind.secret,
@@ -45,7 +46,11 @@ ParamFieldVm paramField(ParamSpec p) {
     choices: p.choices.unlock,
     choiceLabels: choiceLabels(p.choices),
     required: p.required,
-    clearable: p.clears && !p.required && kind != ParamKind.toggle,
+    clearable:
+        p.clears &&
+        !p.required &&
+        kind != ParamKind.toggle &&
+        kind != ParamKind.secret,
     hint: bounds.length == 2 ? bounds.join('…') : p.description,
     description: bounds.length == 2 ? p.description : null,
     onChanged: (_) {},

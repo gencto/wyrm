@@ -110,6 +110,11 @@ fn check(f: &syn::Field, a: &Attrs, option: bool, patch: bool) -> syn::Result<()
     if patch && (a.absent.is_some() || a.default.is_some()) {
         return bad("a Patch field keeps the stored value when absent: no absent or default");
     }
+    if patch && a.secret {
+        return bad(
+            "a secret is not cleared by null: an empty secret keeps the stored one (Option<T>)",
+        );
+    }
     Ok(())
 }
 
