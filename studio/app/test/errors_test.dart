@@ -132,6 +132,14 @@ class _Refused extends Action {
   );
 }
 
+/// A widget whose build throws, as a real fault of a panel does.
+class _Throws extends StatelessWidget {
+  const _Throws();
+
+  @override
+  Widget build(BuildContext context) => throw StateError('the panel broke');
+}
+
 Store<AppState> _store() => Store<AppState>(
   initialState: AppState.initial(),
   dependencies: (s) => AppDependencies(
@@ -143,7 +151,10 @@ Store<AppState> _store() => Store<AppState>(
 
 /// The app's own arrangement: the dialog host above the Navigator, which
 /// it reaches through `NavigateAction.navigatorKey` (as `run_env` sets it).
-Widget _app(Store<AppState> store) {
+Widget _app(
+  Store<AppState> store, {
+  Widget screen = const Text('the screen'),
+}) {
   final navigator = GlobalKey<NavigatorState>();
   NavigateAction.setNavigatorKey(navigator);
   return StoreProvider<AppState>(
@@ -154,7 +165,7 @@ Widget _app(Store<AppState> store) {
         navigatorKey: navigator,
         theme: darkTheme(),
         localizationsDelegates: const [S.delegate],
-        home: const Scaffold(body: Text('the screen')),
+        home: Scaffold(body: screen),
         builder: (context, child) => ExceptionDialog<AppState>(
           onShowUserExceptionDialog: showUserException,
           child: child!,
@@ -1031,6 +1042,35 @@ void main() {
       expect(e.title, 'Studio hit a fault in the background');
       expect(find.byType(ErrorDialog), findsNothing);
       expect(ErrorWidget.builder, PanelFault.builder);
+      restore();
+    });
+
+    testWidgets('a widget that throws in build is drawn as the card and '
+        'is a quiet studio problem (#142)', (tester) async {
+      final store = _store();
+      final builder = ErrorWidget.builder;
+      final onError = FlutterError.onError;
+      final platform = tester.binding.platformDispatcher.onError;
+      void restore() {
+        ErrorWidget.builder = builder;
+        FlutterError.onError = onError;
+        tester.binding.platformDispatcher.onError = platform;
+        PanelFault.copyReport = null;
+      }
+
+      FlutterError.onError = (_) {};
+      installFaultHooks(store, cardInDebug: true);
+      await tester.pumpWidget(_app(store, screen: const _Throws()));
+      await tester.pumpAndSettle();
+
+      // the card stands where the widget was, the rest of the app draws
+      expect(find.byType(PanelFault), findsOneWidget);
+      expect(find.text('the screen'), findsNothing);
+      final e = store.state.problems.items.single;
+      expect(e.kind, ErrorKind.studio);
+      expect(e.quiet, isTrue);
+      expect(e.report!.type, 'StateError');
+      expect(find.byType(ErrorDialog), findsNothing);
       restore();
     });
   });
