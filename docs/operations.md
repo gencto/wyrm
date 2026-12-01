@@ -1262,8 +1262,6 @@ There is no published index yet. Bring a signed archive:
    lists all targets). An archive of another target is refused.
    `sys/backups/~act/restore_begin {size}`, then `restore_part {upload,
    offset, data}`.
-   `sys/backups/~act/restore_begin {size}`, then `restore_part {upload,
-   offset, data}`.
 2. Call `sys/~act/update {upload, release, signature, confirm_site}` with
    the text of `wyrmd-<v>.release.json` and of its `.sig` file.
 

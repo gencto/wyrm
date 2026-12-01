@@ -1675,3 +1675,22 @@ broker today.
    MiB at 1 Hz, 1.7 MiB at 10 Hz, 11.2 MiB at 100 Hz, 102 MiB at 1 kHz
    (`tests/seal_peak.rs` `perf_seal_peak_per_span`). Documented maximum 100
    Hz per point; no limit in code.
+
+## 15. redb 5 with a one-way history SCHEMA step (2026-12-01)
+
+The historian stays on redb `~4.1` (ADR 0014, note of 2026-12-01). redb 4.2
+and later (5.x too) write a table of a composite type with a classification
+byte that 4.1 panics on, and `wyrm-history` creates tuple-keyed tables in
+every new day file. A newer redb would leave files that an older broker
+cannot open after a trial that crosses midnight, a `rollback_update`, a
+downgrade or a history backup restored on an older broker
+(`docs/operations.md`: a version in its trial leaves on disk only what the
+version before it opens).
+
+The step: the newest redb together with a history SCHEMA bump that the
+update machinery treats as one way (it refuses the way back, and a restore
+of such history on an older broker). The API changes of redb 5.0 touch four
+files: `crates/wyrm-history/src/store/days.rs` (`range(..)` takes no key
+type), `src/store/fold.rs` (import `ReadableTable`), `src/store/blocks.rs`
+(`redb::Range` borrows its table: `TailRows<'a>`) and
+`tests/read_cost.rs` (`compact(CompactionMode::Balanced)`).

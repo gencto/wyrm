@@ -7,11 +7,11 @@ does with it, what goes in a package, and what the limits are.
 
 ![The key wy/plant/downstream/modbus/boiler/t1/~val by segment, and a request that the router hands to the link](img/key-anatomy.svg)
 
-*One key is one address. Every segment has a meaning, and the last one says what you want: meta, the value, a write or an action. The router matches the key and hands the request to the link that declared the branch; it never opens the body (spec 01).*
+*One key is one address. Every segment has a meaning, and the last one says what you want: meta, the value, a write or an action. The router matches the key and hands the request to the link that declared the branch: the selector parameters (`?view=list`) take no part in routing (spec 01), and the link's SDK, not the router, checks the permission token of a write or an action (ADR 0001).*
 
-![The node boiler/t1 with its suffixes ~meta, ~val, ~set and ~act/<name>](img/node-faces.svg)
+![The node boiler/t1 with its suffixes ~meta, ~val, ~set, ~act/<name> and ~state](img/node-faces.svg)
 
-*A node is a key path, and the suffix says which face of it you address. Meta describes the node, the value is published, a write is a query answered with a status, and an action is a query answered with one reply or a stream (spec 05).*
+*A node is a key path, and the suffix says which face of it you address. Meta describes the node, the value is published, a write is a query answered with a status, an action is a query answered with one reply or a stream (spec 05), and `~state` is a document of the node that a reader gets whole, such as the record of an agent task (spec 01).*
 
 Decisions behind this page: ADR 0004 (driver framework), ADR 0006 (ACL and
 quarantine), ADR 0010 (WASM host), ADR 0011 (installing links at runtime),
@@ -464,7 +464,7 @@ A package is a zip with `wyrm-link.json` at its root.
 | `description` | no | Shown under `sys/packages/<name>`. |
 | `wyrm_link` | yes | The link protocol version the package was built for (`LINK_PROTOCOL` in `wyrm-link-sdk`; now `1`). Another value is refused. |
 | `kind` | yes | `process` or `wasm`. |
-| `entries` | `process` | Executable per host, as `<os>-<arch>`: `linux-x86_64`, `linux-aarch64`, `linux-armv7`, `linux-armv6`, `macos-aarch64`, `macos-x86_64`. 32-bit ARM names its level: `armv7-unknown-linux-musleabihf` is `linux-armv7`, `arm-unknown-linux-musleabihf` (ARMv6) is `linux-armv6`. A broker takes the entry of the target it was built for. One zip can carry several hosts. |
+| `entries` | `process` | Executable per host, as `<os>-<arch>`: `linux-x86_64`, `linux-aarch64`, `linux-armv7`, `linux-armv6`, `macos-aarch64`, `macos-x86_64`. 32-bit ARM names its level: `armv7-unknown-linux-musleabihf` is `linux-armv7`, `arm-unknown-linux-musleabihf` (ARMv6) is `linux-armv6`. A broker takes the entry of the target it was built for. One zip can carry several hosts. A package packed on 32-bit ARM before 2026-11-27 without `--target` names its entry `linux-arm`, which no broker takes now (`no entry for this host (linux-armv7)`): pack it again with `wyr link pack --target armv7-unknown-linux-musleabihf` (or `arm-unknown-linux-musleabihf` for ARMv6). |
 | `args` | no | Arguments for the executable. |
 | `requester` | no | Grants the package asks for: `[{"path": "wy/{site}/downstream/mock", "level": "read"}]` (section 10). Name a link or flow: a whole `wy/{site}/downstream` or `wy/{site}/dataflows` is refused. |
 | `entry` | `wasm` | The component file. |

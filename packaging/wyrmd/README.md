@@ -53,7 +53,24 @@ Not built:
 
 The target key was `<arch>-<os>[-musl]` until 2026-11-27 (ADR 0048,
 "Decided 2026-11-27"): `arm` was ARMv6 and ARMv7 alike. No release was
-published under that key, so nothing reads it.
+published under that key. A broker built before that day with
+`updates.mode: "self"` and keys of its own in `updates.keys` still asks
+for the old key: it refuses every new release (`no build for
+x86_64-linux-musl`, for example) before it stages anything, and a new
+guard cannot verify a release document of the old form that is kept
+beside a version. Such a host crosses the change by hand, once. As root,
+with the broker stopped and not during a trial:
+
+1. Run `<new binary> install-layout <prefix>`. It puts the new version in
+   `versions/`, makes it current and the guard, and names its binary in
+   `bin/trusted.json`.
+2. Set the owners of the layout again (`docs/operations.md` §2, "A broker
+   that updates itself", step 2) and start the broker.
+
+An older version kept in `versions/` that came from a signed release is
+not verified any more, so the guard does not start it. To keep it as a way
+back, run `<prefix>/versions/<v>/wyrmd install-layout <prefix>` for it
+before step 1: the version that must be current runs last.
 
 ## Checks
 

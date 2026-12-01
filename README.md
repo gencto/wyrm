@@ -63,9 +63,9 @@ nodes, and it is kin to the dragon on Zenoh's logo.
 
 ## How it fits together
 
-![Devices, links, one wyrmd with its services and the Zenoh router, the user gateway with its clients, and an upstream site](docs/img/overview.svg)
+![Devices, process links over mTLS, one wyrmd with its services, the embedded and WASM links and the user gateway around the Zenoh router, the clients that come in through the gateway, and peer brokers of upstream and downstream sites](docs/img/overview.svg)
 
-*Links poll the devices, own their branch of the tree and publish values and meta into one `wyrmd`. There the admin (`sys/**`), the flow engine (`dataflows/**`), the historian, `storage/**` and the embedded links sit beside the Zenoh router. People and tools come in through the user gateway; sites connect to each other over QUIC with mTLS.*
+*Process links poll the devices, own their branch of the tree and publish values and meta over mTLS into the Zenoh router of one `wyrmd`. There the admin (`sys/**`), the flow engine (`dataflows/**`), the historian, `storage/**`, the embedded and WASM links and the user gateway sit beside the router. People and tools come in through the user gateway; the brokers of upstream and downstream sites connect to the router over QUIC with mTLS.*
 
 Rules that hold everywhere ([ADR 0001–0011](docs/adr/)):
 - Zenoh is the transport; WYRM puts its meaning into the key space, a CBOR attachment, the SDKs and static plugins. It never loads dynamic Zenoh plugins.
@@ -184,7 +184,7 @@ cargo test --workspace --all-features
 - `spec/` is normative. A change there needs four more steps: update `spec/fixtures/gen.py`, regenerate the 28 fixtures, make every SDK's fixture test pass, and add a line to `spec/CHANGELOG.md`.
 - A decision goes into `docs/adr/`.
 - [CONTRIBUTING.md](CONTRIBUTING.md) has the code rules (wire enums, QoS, logging, drivers).
-- Zenoh is pinned to an exact version, now 1.10.1. The MSRV is Rust 1.97 (wasmtime 50).
+- Zenoh is pinned to an exact version, now 1.10.1. The MSRV is Rust 1.97 (wasmtime 51).
 
 ## License
 

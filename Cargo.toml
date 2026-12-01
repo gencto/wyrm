@@ -50,7 +50,7 @@ cel = { version = "=0.15.0", default-features = false, features = ["regex"] }
 # Civil date-times and the bundled tz database; no OS clock or zone (wasm32 builds).
 jiff = { version = "0.2.38", default-features = false }
 # Guest bindings of `wyrm:app/app` (ADR 0023): sync exports only, no async runtime.
-wit-bindgen = { version = "=0.57.1", default-features = false, features = ["macros", "realloc"] }
+wit-bindgen = { version = "=0.63.0", default-features = false, features = ["macros", "realloc"] }
 # Pinned exactly; upgrade quarterly together with the fixture suite.
 zenoh = { version = "=1.10.1", default-features = false }
 tokio = { version = "1", default-features = false }
@@ -148,11 +148,11 @@ wyrm-link-agent = { path = "links/agent" }
 # use: a build without `gc` still takes typed function references, subtypes and casts by
 # default. `wyrm_wasm_host::GUEST_FEATURES` names the accepted WebAssembly features and
 # `Host::new` turns every other one off.
-wasmtime = { version = "=50.0.3", default-features = false, features = ["runtime", "cranelift", "component-model", "std"] }
+wasmtime = { version = "=51.0.0", default-features = false, features = ["runtime", "cranelift", "component-model", "std"] }
 wat = "1"
 # The `wasm-tools` crates of the version this wasmtime is built on: one copy in the binary.
-wasmparser = { version = "0.261", default-features = false, features = ["std"] }
-wit-component = { version = "=0.261.0", default-features = false }
+wasmparser = { version = "0.263", default-features = false, features = ["std"] }
+wit-component = { version = "=0.263.0", default-features = false }
 wyrm-wasm-host = { path = "crates/wyrm-wasm-host" }
 wyrm-link-wasm = { path = "links/wasm" }
 wyrm-example-portable = { path = "examples/links/portable" }
@@ -179,7 +179,7 @@ wyrm-link-slack = { path = "links/slack" }
 # Label matchers of links/prometheus: linear-time regexes, no backreferences.
 regex = { version = "1.13", default-features = false, features = ["std", "perf", "unicode"] }
 # Math of the flow blocks in pure Rust: the same result to the last digit on every target the
-# broker ships for (platform libms differ by an ulp; spec 06, docs/flow-blocks.md).
+# broker ships for (platform libms differ by an ulp; docs/flow-blocks.md).
 libm = "0.2.16"
 
 # Rules every member follows (`lints.workspace = true`); docs/rust-rules.md says why.

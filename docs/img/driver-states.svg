@@ -1,7 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 858 300" width="858" height="300" role="img" aria-labelledby="t d">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 858 340" width="858" height="340" role="img" aria-labelledby="t d">
 <title id="t">The states of a node in the driver framework</title>
 <desc id="d">New goes to Connecting on start, Connecting to Connected when the ping is good. A timeout or an error leads to Failed, and a retry after a backoff leads back to Connecting. Stop leads to Stopped; the children of a stopped or failed parent are StoppedByParent.</desc>
-<rect x="0.5" y="0.5" width="857" height="299" rx="12" fill="#161A1D" stroke="#252B30"/>
+<rect x="0.5" y="0.5" width="857" height="339" rx="12" fill="#161A1D" stroke="#252B30"/>
 <g transform="translate(24 24)">
 <rect x="20" y="52" width="110" height="48" rx="10" fill="#0E1113" stroke="#3A4249"/>
 <text x="75" y="80" text-anchor="middle" font-family="'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="13" fill="#ECE9E1">New</text>
@@ -42,5 +42,10 @@
 <path d="M700 100L700 182" fill="none" stroke="#8E979C" stroke-width="2" stroke-linecap="round"/>
 <polygon points="700,191 695.5,182 704.5,182" fill="#8E979C"/>
 <text x="712" y="150" text-anchor="start" font-family="'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" fill="#C5CBCE">its children</text>
+<path d="M285 240L285 268" fill="none" stroke="#8E979C" stroke-width="2" stroke-linecap="round"/>
+<path d="M285 268L720 268" fill="none" stroke="#8E979C" stroke-width="2" stroke-linecap="round"/>
+<path d="M720 268L720 250" fill="none" stroke="#8E979C" stroke-width="2" stroke-linecap="round"/>
+<polygon points="720,241 715.5,250 724.5,250" fill="#8E979C"/>
+<text x="500" y="290" text-anchor="middle" font-family="'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" fill="#C5CBCE">its children</text>
 </g>
 </svg>
