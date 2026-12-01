@@ -2524,5 +2524,11 @@
     "rowsKindNone": "null",
     "rowsEmptyList": "No items",
     "rowsEmptyMap": "No fields",
-    "rowsTooDeep": "Nested too deep to edit here; kept as it is"
+    "rowsTooDeep": "Nested too deep to edit here; kept as it is",
+    "errDeedLogIn": "log in",
+    "errDeedReadMe": "read your account",
+    "errDeedReadDevices": "read the devices",
+    "errDeedSignOut": "sign out everywhere",
+    "errDeedEnableDevice": "turn on unlock with this device",
+    "errDeedProbeRange": "probe the address range"
 }

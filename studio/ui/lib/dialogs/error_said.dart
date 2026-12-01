@@ -59,16 +59,72 @@ enum ErrorVerb {
   run,
 }
 
-/// The call an error is about: its [name] as it is written in *key › call*
-/// (data) and what it does.
-final class ErrorCallVm extends Equatable {
-  const ErrorCallVm(this.name, {this.verb = ErrorVerb.run});
+/// The call an error is about: a call of the broker by its wire name
+/// ([ErrorCallWire]: *key › call*), or a step of Studio's own
+/// ([ErrorCallDeedVm]: said in Studio's words, never as a call), and what
+/// it does.
+sealed class ErrorCallVm extends Equatable {
+  /// A call by its wire [name] (data).
+  const factory ErrorCallVm(String name, {ErrorVerb verb}) = ErrorCallWire;
+
+  /// A step of Studio's own.
+  const factory ErrorCallVm.deed(ErrorDeed deed, {ErrorVerb verb}) =
+      ErrorCallDeedVm;
+
+  const ErrorCallVm._(this.verb);
+
+  final ErrorVerb verb;
+
+  /// The wire name *key › call* writes; null for a deed.
+  String? get wire => switch (this) {
+    ErrorCallWire(:final name) => name,
+    ErrorCallDeedVm() => null,
+  };
+
+  /// How a title says it: a call by its name, a deed in its words.
+  String get said => switch (this) {
+    ErrorCallWire(:final name) => name,
+    ErrorCallDeedVm(:final deed) => deed.label,
+  };
+}
+
+final class ErrorCallWire extends ErrorCallVm {
+  const ErrorCallWire(this.name, {ErrorVerb verb = ErrorVerb.run})
+    : super._(verb);
 
   final String name;
-  final ErrorVerb verb;
 
   @override
   List<Object?> get props => [name, verb];
+}
+
+final class ErrorCallDeedVm extends ErrorCallVm {
+  const ErrorCallDeedVm(this.deed, {ErrorVerb verb = ErrorVerb.run})
+    : super._(verb);
+
+  final ErrorDeed deed;
+
+  @override
+  List<Object?> get props => [deed, verb];
+}
+
+/// A step Studio takes itself, as an error's title says it.
+enum ErrorDeed {
+  logIn,
+  readMe,
+  readDevices,
+  signOut,
+  enableDevice,
+  probeRange;
+
+  String get label => switch (this) {
+    logIn => S.current.errDeedLogIn,
+    readMe => S.current.errDeedReadMe,
+    readDevices => S.current.errDeedReadDevices,
+    signOut => S.current.errDeedSignOut,
+    enableDevice => S.current.errDeedEnableDevice,
+    probeRange => S.current.errDeedProbeRange,
+  };
 }
 
 /// What the call was about: a thing Studio names itself, a name that came
@@ -375,7 +431,7 @@ final class ErrorSaid extends Equatable {
   /// `wy/plant/dataflows/pump-control › deploy`, or the part there is.
   String get where => [
     if (key case final k? when k.isNotEmpty) k,
-    if (call?.name case final c? when c.isNotEmpty) c,
+    if (call?.wire case final c? when c.isNotEmpty) c,
   ].join(' › ');
 
   ErrorVerb get _verb => call?.verb ?? ErrorVerb.run;
@@ -397,7 +453,8 @@ final class ErrorSaid extends Equatable {
       ErrorVerb.open => s.errDoOpen(t),
       ErrorVerb.logIn => s.errDoLogIn(t),
       ErrorVerb.run => switch (call) {
-        final c? => s.errDoRun(c.name, t),
+        final ErrorCallWire c => s.errDoRun(c.name, t),
+        final ErrorCallDeedVm d => d.deed.label,
         null => s.errDoStep(t),
       },
     };
@@ -419,7 +476,10 @@ final class ErrorSaid extends Equatable {
       ErrorVerb.stop => s.errDoingStop(t),
       ErrorVerb.open => s.errDoingOpen(t),
       ErrorVerb.logIn => s.errDoingLogIn(t),
-      ErrorVerb.run => s.errDoingRun(call?.name ?? '', t),
+      ErrorVerb.run => switch (call) {
+        final ErrorCallDeedVm d => d.deed.label,
+        _ => s.errDoingRun(call?.said ?? '', t),
+      },
     };
   }
 
@@ -438,7 +498,7 @@ final class ErrorSaid extends Equatable {
       ErrorVerb.stop => s.errNounStop,
       ErrorVerb.open => s.errNounOpen,
       ErrorVerb.logIn => s.errNounLogIn,
-      ErrorVerb.run => s.errNounRun(call?.name ?? ''),
+      ErrorVerb.run => s.errNounRun(call?.said ?? ''),
     };
   }
 
@@ -457,7 +517,7 @@ final class ErrorSaid extends Equatable {
       ErrorTitleTag.uncaughtBackground => s.faultUncaught,
       ErrorTitleTag.uncaughtPanel => s.faultProblem(report?.screen ?? t),
       ErrorTitleTag.studioStep => s.errTitleStudio(
-        s.errDoStep(call?.name ?? s.errThingThis),
+        s.errDoStep(call?.said ?? s.errThingThis),
       ),
       ErrorTitleTag.plain => s.errTitlePlain,
       ErrorTitleTag.studioCould => s.errTitleStudio(_toDo),
@@ -469,7 +529,7 @@ final class ErrorSaid extends Equatable {
       ErrorTitleTag.inputValue => s.errTitleInputValue,
       ErrorTitleTag.input => s.errTitleInput,
       ErrorTitleTag.busy => s.errTitleBusy(site ?? s.errThingBroker, _noun),
-      ErrorTitleTag.unsupported => s.errTitleUnsupported(t, call?.name ?? ''),
+      ErrorTitleTag.unsupported => s.errTitleUnsupported(t, call?.said ?? ''),
       ErrorTitleTag.gone => s.errTitleGone(t),
       ErrorTitleTag.broker => switch (site) {
         final site? => s.errTitleBroker(_doing, site),
@@ -558,7 +618,7 @@ final class ErrorSaid extends Equatable {
           if (r.where.isNotEmpty) ErrorRowVm(s.errRowIn, r.where),
           if (r.screen case final sc?) ErrorRowVm(s.errRowScreen, sc),
         ] else ...[
-          if (call?.name case final c? when c.isNotEmpty)
+          if (call?.wire case final c? when c.isNotEmpty)
             ErrorRowVm(s.errRowCall, key == null ? c : s.errCallOn(c, key!)),
           if (site case final site?) ErrorRowVm(s.errRowSite, site),
           if (ctx.user case final user? when user.isNotEmpty)

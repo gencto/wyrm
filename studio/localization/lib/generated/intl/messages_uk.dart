@@ -2339,6 +2339,20 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "errCopyLine": m149,
     "errCopyReport": MessageLookupByLibrary.simpleMessage("Копіювати звіт"),
+    "errDeedEnableDevice": MessageLookupByLibrary.simpleMessage(
+      "увімкнути розблокування цим пристроєм",
+    ),
+    "errDeedLogIn": MessageLookupByLibrary.simpleMessage("увійти"),
+    "errDeedProbeRange": MessageLookupByLibrary.simpleMessage(
+      "перевірити діапазон адрес",
+    ),
+    "errDeedReadDevices": MessageLookupByLibrary.simpleMessage(
+      "прочитати пристрої",
+    ),
+    "errDeedReadMe": MessageLookupByLibrary.simpleMessage(
+      "прочитати ваш обліковий запис",
+    ),
+    "errDeedSignOut": MessageLookupByLibrary.simpleMessage("вийти всюди"),
     "errDetails": MessageLookupByLibrary.simpleMessage("Подробиці"),
     "errDetailsCopied": MessageLookupByLibrary.simpleMessage(
       "Подробиці в буфері обміну.",

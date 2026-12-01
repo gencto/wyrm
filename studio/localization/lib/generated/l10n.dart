@@ -19900,6 +19900,61 @@ class S {
       args: [],
     );
   }
+
+  /// `log in`
+  String get errDeedLogIn {
+    return Intl.message('log in', name: 'errDeedLogIn', desc: '', args: []);
+  }
+
+  /// `read your account`
+  String get errDeedReadMe {
+    return Intl.message(
+      'read your account',
+      name: 'errDeedReadMe',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `read the devices`
+  String get errDeedReadDevices {
+    return Intl.message(
+      'read the devices',
+      name: 'errDeedReadDevices',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `sign out everywhere`
+  String get errDeedSignOut {
+    return Intl.message(
+      'sign out everywhere',
+      name: 'errDeedSignOut',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `turn on unlock with this device`
+  String get errDeedEnableDevice {
+    return Intl.message(
+      'turn on unlock with this device',
+      name: 'errDeedEnableDevice',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `probe the address range`
+  String get errDeedProbeRange {
+    return Intl.message(
+      'probe the address range',
+      name: 'errDeedProbeRange',
+      desc: '',
+      args: [],
+    );
+  }
 }
 
 class AppLocalizationDelegate extends LocalizationsDelegate<S> {

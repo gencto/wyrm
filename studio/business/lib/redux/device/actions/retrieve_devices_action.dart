@@ -30,13 +30,13 @@ class RetrieveDevicesAction extends Action {
         clock: state.clock.copyWith(now: deps.clock()),
       );
     } on WyrmException catch (e) {
-      throw StudioException.refused(e, call: const .known(.devices));
+      throw StudioException.refused(e, call: const .deed(.readDevices));
     } on Object catch (e) {
       throw StudioException.hinted(
         ErrorKind.reach,
         // what was thrown says the URL it was asked on: its type only
         ErrorHint.noAnswer(AnswerFault.failed('${e.runtimeType}')),
-        call: const .known(.devices),
+        call: const .deed(.readDevices),
       );
     }
   }

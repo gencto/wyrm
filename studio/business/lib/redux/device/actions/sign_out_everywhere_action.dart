@@ -31,13 +31,13 @@ class SignOutEverywhereAction extends Action with NonReentrant {
     try {
       await session.signOutEverywhere();
     } on WyrmException catch (e) {
-      throw StudioException.refused(e, call: const .known(.signOut));
+      throw StudioException.refused(e, call: const .deed(.signOut));
     } on Object catch (e) {
       throw StudioException.hinted(
         ErrorKind.reach,
         // what was thrown says the URL it was asked on: its type only
         ErrorHint.noAnswer(AnswerFault.failed('${e.runtimeType}')),
-        call: const .known(.signOut),
+        call: const .deed(.signOut),
       );
     }
     final forgotten = await forgetOwnKey(this);

@@ -77,7 +77,7 @@ class LogInAction extends Action with WaitingAction {
       throw StudioException.hinted(
         ErrorKind.reach,
         ErrorHint.noAnswer(last.why ?? const AnswerFault.timedOut()),
-        call: const .known(.logIn),
+        call: const .deed(.logIn),
         thing: gateways.first.text,
       ).withDialog(false);
     }
@@ -107,7 +107,7 @@ class LogInAction extends Action with WaitingAction {
       // The page shows both inline (spec §5), so no dialog.
       throw StudioException.refused(
         e,
-        call: const .known(.logIn),
+        call: const .deed(.logIn),
         thing: gateways.first.text,
       ).withDialog(false);
     } on Object catch (e) {
@@ -156,13 +156,13 @@ Future<AppState> openedSession(
     throw switch (e) {
       final WyrmException w => StudioException.refused(
         w,
-        call: const .known(.me),
+        call: const .deed(.readMe),
         thing: gateway.text,
       ),
       _ => StudioException.hinted(
         ErrorKind.reach,
         ErrorHint.noAnswer(AnswerFault.failed('${e.runtimeType}')),
-        call: const .known(.me),
+        call: const .deed(.readMe),
         thing: gateway.text,
       ),
     };
@@ -202,6 +202,6 @@ StudioException _unreachable(Object thrown, GatewayAddress gateway) =>
     StudioException.hinted(
       ErrorKind.reach,
       ErrorHint.noAnswer(AnswerFault.failed('${thrown.runtimeType}')),
-      call: const .known(.logIn),
+      call: const .deed(.logIn),
       thing: gateway.text,
     );

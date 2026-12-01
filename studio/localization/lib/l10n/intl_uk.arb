@@ -2470,5 +2470,11 @@
     "rowsKindNone": "null",
     "rowsEmptyList": "Немає елементів",
     "rowsEmptyMap": "Немає полів",
-    "rowsTooDeep": "Вкладено надто глибоко, щоб редагувати тут; лишається як є"
+    "rowsTooDeep": "Вкладено надто глибоко, щоб редагувати тут; лишається як є",
+    "errDeedLogIn": "увійти",
+    "errDeedReadMe": "прочитати ваш обліковий запис",
+    "errDeedReadDevices": "прочитати пристрої",
+    "errDeedSignOut": "вийти всюди",
+    "errDeedEnableDevice": "увімкнути розблокування цим пристроєм",
+    "errDeedProbeRange": "перевірити діапазон адрес"
 }

@@ -85,10 +85,21 @@ Decoded<FlowSummary> flowSampleOf(
 /// A connection's or a device's framework `status` (ADR 0004): an index
 /// into [choices] (its enum names) or a name. The name is the driver's own
 /// word, kept as it is; the state is the one this client knows by it.
-({String name, DriverStatus? status}) driverStatusSampleOf(
+DriverStatusSample driverStatusSampleOf(
   PlainValue v,
   List<String> choices,
 ) {
   final name = valueText(v, choices: choices);
-  return (name: name, status: DriverStatus.fromName(name));
+  return DriverStatusSample(name, DriverStatus.fromName(name));
+}
+
+/// A framework `status` as [driverStatusSampleOf] reads it.
+final class DriverStatusSample {
+  const DriverStatusSample(this.name, this.status);
+
+  /// The driver's own word.
+  final String name;
+
+  /// The state this client knows by [name]; null for another word.
+  final DriverStatus? status;
 }

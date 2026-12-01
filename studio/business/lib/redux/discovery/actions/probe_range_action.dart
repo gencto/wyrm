@@ -35,7 +35,7 @@ class ProbeRangeAction extends Action {
           RangeFault.badPrefix => const ErrorHint.rangeBadPrefix(),
           RangeFault.tooBig => const ErrorHint.rangeTooBig(),
         },
-        call: const .known(.probeRange),
+        call: const .deed(.probeRange),
         thing: range,
       ).withDialog(false);
     }
@@ -43,7 +43,7 @@ class ProbeRangeAction extends Action {
       throw StudioException.hinted(
         ErrorKind.input,
         const ErrorHint.portOutOfRange(),
-        call: const .known(.probeRange),
+        call: const .deed(.probeRange),
         thing: '$port',
       ).withDialog(false);
     }

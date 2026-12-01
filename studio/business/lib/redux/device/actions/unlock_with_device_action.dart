@@ -161,7 +161,7 @@ class UnlockWithDeviceAction extends Action with NonReentrant, WaitingAction {
       throw StudioException.hinted(
         ErrorKind.reach,
         ErrorHint.noAnswer(AnswerFault.failed('${e.runtimeType}')),
-        call: const .known(.logIn),
+        call: const .deed(.logIn),
         thing: account.gateway.text,
       ).withDialog(false);
     }

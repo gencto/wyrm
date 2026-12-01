@@ -27,7 +27,7 @@
     "business/lib/wyrm/decode/block_def.dart": 1,
     "business/lib/wyrm/decode/flow_def.dart": 1,
     "business/lib/wyrm/decode/flow_rows.dart": 1,
-    "business/lib/wyrm/decode/live_values.dart": 2,
+    "business/lib/wyrm/decode/live_values.dart": 1,
     "business/lib/wyrm/decode/point_edit.dart": 1,
     "business/lib/wyrm/decode/requested_rights.dart": 1,
     "business/lib/wyrm/decode/sys_about.dart": 1,

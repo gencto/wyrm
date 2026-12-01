@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:models/call_verb.dart';
 import 'package:models/error_call.dart';
 import 'package:models/known_call.dart';
+import 'package:models/studio_deed.dart';
 
 /// The call of an error is typed where it is made; a wire name that
 /// arrives as data is read once (studio-rules §2, §8).
@@ -33,7 +34,7 @@ void main() {
     }
     expect(verb('set'), CallVerb.write);
     expect(verb('list'), CallVerb.list);
-    for (final w in ['meta', 'subscribe', 'history', 'get_log', 'me']) {
+    for (final w in ['meta', 'subscribe', 'history', 'get_log']) {
       expect(verb(w), CallVerb.read);
     }
     for (final w in ['remove', 'remove_user', 'reject']) {
@@ -45,7 +46,36 @@ void main() {
     expect(verb('start'), CallVerb.start);
     expect(verb('stop'), CallVerb.stop);
     expect(verb('open'), CallVerb.open);
-    expect(verb('log_in'), CallVerb.logIn);
+  });
+
+  test("a wire name is never one of Studio's own deeds (#142)", () {
+    for (final w in [
+      'log_in',
+      'me',
+      'devices',
+      'sign_out',
+      'enable_device',
+      'probe_range',
+      'encode',
+    ]) {
+      final c = ErrorCall.ofWire(w);
+      expect(c, ErrorCall.named(w), reason: w);
+      expect(c.deed, isNull, reason: w);
+    }
+  });
+
+  test('a deed says what it does by its verb, and has no wire name', () {
+    expect(const ErrorCall.deed(StudioDeed.logIn).verb, CallVerb.logIn);
+    expect(const ErrorCall.deed(StudioDeed.readMe).verb, CallVerb.read);
+    expect(const ErrorCall.deed(StudioDeed.signOut).verb, CallVerb.run);
+    expect(const ErrorCall.deed(StudioDeed.signOut).known, isNull);
+    expect(
+      const ErrorCall.deed(StudioDeed.probeRange).deed,
+      StudioDeed.probeRange,
+    );
+    for (final c in KnownCall.values) {
+      expect(StudioDeed.values.map((d) => d.name), isNot(contains(c.name)));
+    }
   });
 
   test('any other action is carried by its name and is run', () {

@@ -2314,6 +2314,20 @@ class MessageLookup extends MessageLookupByLibrary {
     "errCopyDetails": MessageLookupByLibrary.simpleMessage("Copy details"),
     "errCopyLine": m149,
     "errCopyReport": MessageLookupByLibrary.simpleMessage("Copy report"),
+    "errDeedEnableDevice": MessageLookupByLibrary.simpleMessage(
+      "turn on unlock with this device",
+    ),
+    "errDeedLogIn": MessageLookupByLibrary.simpleMessage("log in"),
+    "errDeedProbeRange": MessageLookupByLibrary.simpleMessage(
+      "probe the address range",
+    ),
+    "errDeedReadDevices": MessageLookupByLibrary.simpleMessage(
+      "read the devices",
+    ),
+    "errDeedReadMe": MessageLookupByLibrary.simpleMessage("read your account"),
+    "errDeedSignOut": MessageLookupByLibrary.simpleMessage(
+      "sign out everywhere",
+    ),
     "errDetails": MessageLookupByLibrary.simpleMessage("Details"),
     "errDetailsCopied": MessageLookupByLibrary.simpleMessage(
       "The details are on the clipboard.",
