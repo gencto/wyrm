@@ -1694,3 +1694,40 @@ files: `crates/wyrm-history/src/store/days.rs` (`range(..)` takes no key
 type), `src/store/fold.rs` (import `ReadableTable`), `src/store/blocks.rs`
 (`redb::Range` borrows its table: `TailRows<'a>`) and
 `tests/read_cost.rs` (`compact(CompactionMode::Balanced)`).
+
+## 16. An `edit` that clears an optional field with `null` (#182, 2026-12-01)
+
+Decided: an explicit `null` in an `edit` clears an optional field ("not
+given" stays "keep"). First user: the alarm link's `out_of_range` bounds
+(`min`, `max`), which an `edit` cannot take away today (`docs/alarm.md`).
+Not built yet, because the `null` is refused before a link sees it: the
+responder SDK checks every argument against the action's `~meta`
+(`crates/wyrm-link-sdk/src/runtime.rs` `validate_args`), and a `null` for
+a `number` parameter is `expected number`. A link test on `SimHost` skips
+that check, so a change in the link alone would pass its tests and still
+be refused on a broker.
+
+The design, in one change:
+
+- **SDK:** `validate_args` lets a `null` through for a parameter that is
+  not `required` (no type check). A required one stays `missing <name>`.
+  One line in spec 05 (the arguments are checked against `~meta`): a
+  `null` of an optional parameter is "cleared" for an action that says so,
+  "not given" for every other one.
+- **Type:** `wyrm_core::args::Patch<T> { Keep, Clear, Set(T) }`, a named
+  tri-state (an `Option<Option<T>>` would be read as `Option` by the
+  derive). Its field is read with `Reader::take_present`: absent → `Keep`,
+  `null` → `Clear`, a value → `Set` through the decoder of `T`.
+- **Derive:** `#[derive(Args)]` (`crates/wyrm-link-sdk-derive/src/args.rs`)
+  knows `Patch<T>` as it knows `Option<T>`: the same `ParamMeta` (no
+  `required`), `min`/`max` checked on `Set` only, `absent`/`default`
+  refused on it, `nonempty` makes `""` → `Keep`.
+- **Alarm:** `AlgorithmArgs.min`/`max` become `Patch<f64>`; in
+  `Algorithm::build` `Keep` takes the base, `Clear` gives `None`, and
+  "min or max is required" still holds after the patch. In `add_watch`
+  `Clear` is the same as `Keep` (no base). Tests: absent, `null`, a value,
+  and `null` of both bounds refused.
+- **Studio:** a form leaves an empty field out (`argsToSend`), so it has
+  no way to send a `null` yet: a "clear" control per optional field of an
+  `edit` comes with this change.
+- **Docs:** the rule in `docs/links.md` (every `edit`) and `docs/alarm.md`.
