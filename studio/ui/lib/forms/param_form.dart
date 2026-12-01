@@ -87,8 +87,8 @@ final class NoValue extends ParamValue {
   List<Object?> get props => const [];
 }
 
-/// Cleared: the optional field of an `edit` is sent as `null`, which takes
-/// the stored value away (spec 05 0.2.38). [was] is what the field held
+/// Cleared: a field whose meta says `clears` (spec 02 0.2.38) is sent as
+/// `null`, which takes the stored value away. [was] is what the field held
 /// before, given back by *Undo*.
 final class ClearedValue extends ParamValue {
   const ClearedValue(this.was);
@@ -220,9 +220,9 @@ final class ParamFieldVm extends Equatable {
   final String? code;
   final bool required;
 
-  /// The field can be cleared: an optional field of an `edit`, which a
-  /// `null` takes away ([ClearedValue]). It shows *Clear*, and *Undo* once
-  /// cleared.
+  /// The field can be cleared: its meta says `clears` (spec 02 0.2.38), so
+  /// a `null` takes the stored value away ([ClearedValue]). It shows
+  /// *Clear*, and *Undo* once cleared.
   final bool clearable;
   final String? error;
   final bool enabled;

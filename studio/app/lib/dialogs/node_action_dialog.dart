@@ -2,7 +2,7 @@ import 'package:async_redux/async_redux.dart';
 import 'package:business/redux/app_state.dart';
 import 'package:business/redux/nodes/actions/invoke_node_action.dart';
 import 'package:business/redux/nodes/actions/retrieve_node_detail_action.dart';
-import 'package:business/wyrm/calls.dart' show clearedNames, clearsFields;
+import 'package:business/wyrm/calls.dart' show clearedNames;
 import 'package:business/wyrm/labels.dart';
 import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
@@ -65,7 +65,7 @@ Future<void> runNodeAction(
       width: 600,
       note: confirm,
       child: ActionForm(
-        fields: paramFields(a.params, edit: clearsFields(a.name)),
+        fields: paramFields(a.params),
         submit: labelOf(a.name, display: a.display),
         onSubmit: (v) => sendForm(
           ranThen(

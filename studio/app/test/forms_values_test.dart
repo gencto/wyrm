@@ -1,6 +1,5 @@
 import 'package:app/common/forms.dart';
-import 'package:business/wyrm/calls.dart'
-    show argsToSend, clearedArg, clearsFields;
+import 'package:business/wyrm/calls.dart' show argsToSend, clearedArg;
 import 'package:business/wyrm/decode/plain_value.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -196,43 +195,38 @@ void main() {
     );
   });
 
-  test('an optional field of an edit can be cleared, and is sent as null', () {
-    ParamFieldVm f(ParamSpec p, {bool edit = true}) =>
-        paramField(p, edit: edit);
-    expect(clearsFields('edit'), isTrue);
-    expect(clearsFields('add_watch'), isFalse);
-    const max = ParamSpec(name: 'max', type: TypeCode.number);
-    expect(f(max).clearable, isTrue);
-    expect(f(max, edit: false).clearable, isFalse);
-    expect(
-      f(
-        const ParamSpec(name: 'source', required: true),
-      ).clearable,
-      isFalse,
-    );
-    expect(
-      f(const ParamSpec(name: 'on', type: TypeCode.bool_)).clearable,
-      isFalse,
-    );
-    expect(f(const ParamSpec(name: 'pw', secret: true)).clearable, isFalse);
-    expect(
-      paramFields(
-        const [max].lock,
-        edit: true,
-      ).single.clearable,
-      isTrue,
-    );
+  test(
+    'a field whose meta says clears can be cleared, and is sent as null',
+    () {
+      // spec 02 0.2.38: only a `Patch` field (`clears`) offers Clear; an
+      // optional field without it (an `Option`) reads `null` as not given
+      const max = ParamSpec(name: 'max', type: TypeCode.number, clears: true);
+      expect(paramField(max).clearable, isTrue);
+      expect(
+        paramField(
+          const ParamSpec(name: 'escalation1_s', type: TypeCode.number),
+        ).clearable,
+        isFalse,
+      );
+      expect(
+        paramField(
+          const ParamSpec(name: 'on', type: TypeCode.bool_, clears: true),
+        ).clearable,
+        isFalse,
+      );
+      expect(paramFields(const [max].lock).single.clearable, isTrue);
 
-    final args = plainArgs({
-      'max': const ClearedValue(NumberValue(5)),
-      'min': const NumberValue(1),
-      'note': const NoValue(),
-    });
-    expect(args['max'], clearedArg);
-    // the cleared field is kept (an empty one is left out) and goes as null
-    expect(
-      Value.from(argsToSend(args)),
-      const VMap({'max': VNull(), 'min': VInt(1)}),
-    );
-  });
+      final args = plainArgs({
+        'max': const ClearedValue(NumberValue(5)),
+        'min': const NumberValue(1),
+        'note': const NoValue(),
+      });
+      expect(args['max'], clearedArg);
+      // the cleared field is kept (an empty one is left out) and goes as null
+      expect(
+        Value.from(argsToSend(args)),
+        const VMap({'max': VNull(), 'min': VInt(1)}),
+      );
+    },
+  );
 }

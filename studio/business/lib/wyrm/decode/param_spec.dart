@@ -26,6 +26,7 @@ ParamSpec paramSpecOf(String name, ParamMeta p) {
     editor: p.isPassword ? null : p.editorKind,
     secret: p.isPassword,
     description: p.description ?? p.placeholder,
+    clears: p.clears,
   );
 }
 

@@ -546,6 +546,11 @@ void main() {
       );
     });
 
+    test('clears (spec 02 0.2.38) is read from the meta', () {
+      expect(paramSpecOf('max', ParamMeta(clears: true)).clears, isTrue);
+      expect(paramSpecOf('min', ParamMeta()).clears, isFalse);
+    });
+
     test('a default JSON has no form for is refused', () {
       expect(
         paramDefaultOf(VBytes(Uint8List.fromList([1, 2]))),

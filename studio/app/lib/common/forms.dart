@@ -13,17 +13,15 @@ import 'package:ui/forms/param_form.dart';
 import 'package:wyrm_client/wyrm_client.dart' show ParamEditor, TypeCode;
 
 /// The fields of a form built from an action's parameters (docs/studio.md
-/// §6.6). Values are kept by the form; `onChanged` here does nothing. In
-/// the form of an [edit] (`clearsFields`) an optional field can be cleared.
-List<ParamFieldVm> paramFields(IList<ParamSpec> specs, {bool edit = false}) => [
-  for (final p in specs) paramField(p, edit: edit),
+/// §6.6). Values are kept by the form; `onChanged` here does nothing.
+List<ParamFieldVm> paramFields(IList<ParamSpec> specs) => [
+  for (final p in specs) paramField(p),
 ];
 
-/// One parameter as a field. In the form of an [edit] an optional field
-/// that is no secret and no switch can be cleared (sent as `null`, spec 05
-/// 0.2.38): an empty secret already keeps the stored one, and a switch
-/// always holds a value.
-ParamFieldVm paramField(ParamSpec p, {bool edit = false}) {
+/// One parameter as a field. A parameter whose meta says `clears` (spec 02
+/// 0.2.38) can be cleared: sent as `null`, which takes the stored value
+/// away. Not a switch: it always holds a value, and its row has no room.
+ParamFieldVm paramField(ParamSpec p) {
   final kind = switch (p) {
     ParamSpec(secret: true) => ParamKind.secret,
     ParamSpec(editor: ParamEditor.file) => ParamKind.file,
@@ -47,11 +45,7 @@ ParamFieldVm paramField(ParamSpec p, {bool edit = false}) {
     choices: p.choices.unlock,
     choiceLabels: choiceLabels(p.choices),
     required: p.required,
-    clearable:
-        edit &&
-        !p.required &&
-        kind != ParamKind.secret &&
-        kind != ParamKind.toggle,
+    clearable: p.clears && !p.required && kind != ParamKind.toggle,
     hint: bounds.length == 2 ? bounds.join('…') : p.description,
     description: bounds.length == 2 ? p.description : null,
     onChanged: (_) {},
@@ -141,7 +135,7 @@ Map<String, Object?> plainArgs(Map<String, ParamValue> values) => {
 /// A field's value as an action's argument: a text, a number, a flag, a
 /// picked file's bytes (a file that is only named: its name), a list or
 /// a map as plain Dart of its items; null for none; [clearedArg] (sent as
-/// `null`) for a field cleared in an `edit`. A map typed as JSON text in a
+/// `null`) for a cleared field. A map typed as JSON text in a
 /// textarea stays text (the broker parses it).
 Object? argOf(ParamValue v) => switch (v) {
   NoValue() => null,
