@@ -223,8 +223,12 @@ TaskSheetVm _result(
       l.updUnknownResult(word),
       r.reason.isEmpty ? l.updUnknownResultNote : r.reason,
     ),
-    _ when r.gone > 0 => (Tone.warn, l.updRuns(r.to), r.reason),
-    _ => (Tone.good, l.updRuns(r.to), l.updRunsNote(r.links.join(', '))),
+    // every end is named: a new kind of end does not compile until it is
+    // drawn here
+    null || LinkUpdateChecking() || LinkUpdateOk() =>
+      r.gone > 0
+          ? (Tone.warn, l.updRuns(r.to), r.reason)
+          : (Tone.good, l.updRuns(r.to), l.updRunsNote(r.links.join(', '))),
   };
   final rolled = r.end is LinkUpdateRolledBack;
   final first = r.links.isEmpty ? null : r.links.first;
@@ -237,7 +241,7 @@ TaskSheetVm _result(
       LinkUpdateRolledBack() => l.updPillRolledBack,
       LinkUpdateFailed() => l.updPillFailed,
       LinkUpdateUnknown() => l.updPillUnknown,
-      _ => l.updPillDone,
+      null || LinkUpdateChecking() || LinkUpdateOk() => l.updPillDone,
     },
     pillTone: tone,
     blocks: [
