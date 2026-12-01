@@ -771,6 +771,57 @@ fn watches_edit_disable_remove_and_the_class_goes_last() {
     assert_eq!(h.store_get("c/c"), None);
 }
 
+/// ADR 0029: an `edit` without `source` keeps the rights of the watch's author; an `edit` with
+/// `source` takes the editor's, and is refused when the editor may not read it.
+#[test]
+fn an_edit_keeps_the_author_rights_unless_it_gives_a_source() {
+    let mut h = started();
+    h.invoke("", "add_class", map([("id", text("c"))])).unwrap();
+    let narrow = Who {
+        subject: Some("user:narrow".into()),
+        grants: vec![("wy/s/downstream/alarm/**".into(), Perm::Config)],
+        authority: Some(vec![("wy/s/downstream/plc/ok/**".into(), Perm::Read)]),
+    };
+    let all = format!("{PLC}/**");
+    let (r, _) = h.invoke_as(&narrow, "c", "add_watch", boolean_args(&all));
+    r.unwrap();
+    let both = |h: &mut SimHost| {
+        h.deliver(&format!("{PLC}/ok/a"), Value::Bool(false));
+        h.deliver(&format!("{PLC}/secret/x"), Value::Bool(false));
+    };
+    // an engineer edits the algorithm only: the watch still reads with the author's rights
+    let (r, _) = h.invoke_as(
+        &engineer("user:wide"),
+        "c/watches/w1",
+        "edit",
+        map([("algorithm", BOOLEAN), ("alarm_value", Value::Bool(false))]),
+    );
+    r.unwrap();
+    both(&mut h);
+    assert_eq!(h.attr("c/watches/w1", "keys"), Value::UInt(1));
+    assert_eq!(h.attr("c/watches/w1", "in_alarm"), Value::UInt(1));
+    assert_eq!(open_alarms(&mut h).len(), 1);
+    // a narrow editor may not give a source outside their own rights
+    let (r, _) = h.invoke_as(
+        &narrow,
+        "c/watches/w1",
+        "edit",
+        map([("source", text(fault()))]),
+    );
+    assert_eq!(status(r).0, Status::PermissionDenied);
+    // the engineer gives the source (the same key): the watch takes the engineer's rights
+    let (r, _) = h.invoke_as(
+        &engineer("user:wide"),
+        "c/watches/w1",
+        "edit",
+        map([("source", text(&all))]),
+    );
+    r.unwrap();
+    both(&mut h);
+    assert_eq!(h.attr("c/watches/w1", "keys"), Value::UInt(2));
+    assert_eq!(h.attr("c/watches/w1", "in_alarm"), Value::UInt(2));
+}
+
 #[test]
 fn export_imports_with_the_importer_rights() {
     let mut h = started();
