@@ -1266,8 +1266,10 @@ ARGS_FN = re.compile(r"\bfn\s+(on_invoke|on_check|invoke|decode)\b")
 ARGS_PARAM = re.compile(r"(?<![.\w])(?:mut\s+)?args\s*:\s*&?\s*Value\s*(?=[,)])")
 # The outbound call of a portable link's `Host` (`wyrm-link-api`), which a link that wraps its
 # host implements: `fn invoke(&mut self, key: &str, action: &str, request: Value) ->
-# Result<ReqId, …>`. It is told by both: the call it sends is a `request` (never `args`), and
-# it answers the handle of a request, which no action of a link does.
+# Result<ReqId, …>`. It is told by both: the call it sends is a `request` (never `args`; the
+# trait names it so too), and it answers the handle of a request, which no action of a link
+# does. It stays while a crate of C12 wraps its host (`links/alarm` `Counted`): there an
+# `args` handed on to `self.host.invoke` would count as a use.
 REQUEST_PARAM = re.compile(r"(?<![.\w])request\s*:\s*Value\s*(?=[,)])")
 REQUEST_HANDLE = re.compile(r"\s*->\s*Result\s*<\s*ReqId\b")
 # The structs that derive `Args` in each crate of C12 (by `crate_of`), each with the stems

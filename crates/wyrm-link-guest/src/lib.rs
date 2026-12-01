@@ -200,8 +200,8 @@ impl Host for GuestHost {
             .map_err(|e| AppError::from_cbor(&e))
     }
 
-    fn invoke(&mut self, key: &str, action: &str, args: Value) -> Result<ReqId, AppError> {
-        let b = encode_value(&args)?;
+    fn invoke(&mut self, key: &str, action: &str, request: Value) -> Result<ReqId, AppError> {
+        let b = encode_value(&request)?;
         imports::invoke(key, action, &b)
             .map(ReqId)
             .map_err(|e| AppError::from_cbor(&e))
