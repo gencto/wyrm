@@ -603,3 +603,79 @@ async fn no_value_outlives_its_removed_node() {
     }
     h.stop().await;
 }
+
+/// A `~meta` put that gets no turn in time (another put keeps it): the
+/// declare answers `timeout`, and the node's `~meta` and its parent's new
+/// list still go out once the turn is free. (The driver declaring the same
+/// meta again would put nothing: the tree has it already.)
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_put_without_a_turn_is_made_later() {
+    let h = TestHarness::<Bare>::start(()).await;
+    let ctx = h.ctx().clone();
+    ctx.declare_node("g", NodeMeta::folder()).await.unwrap();
+    ctx.declare_node("f", NodeMeta::folder()).await.unwrap();
+    let (seen, _sub) = kinds_of(&h, "f/x", "~meta").await;
+    let (puts, _psub) = follow(&h, "f").await;
+    ctx.set_turn_wait(Duration::from_millis(200));
+    let gate = ctx.gate_meta_puts("g");
+    let c = ctx.clone();
+    let action =
+        tokio::spawn(async move { c.declare_action("g", "a", ActionMeta::default()).await });
+    gate.stopped().await;
+    let e = ctx
+        .declare_node("f/x", NodeMeta::number())
+        .await
+        .unwrap_err();
+    assert_eq!(e.status, wyrm_core::Status::Timeout);
+    assert!(seen.lock().unwrap().is_empty(), "nothing put yet");
+    gate.open();
+    action.await.unwrap().unwrap();
+    last_is(&seen, true, "the node's ~meta put by the task").await;
+    let last = settled(&h, "f", &puts).await;
+    assert_eq!(last.children, Some(vec!["x".to_owned()]));
+    h.stop().await;
+}
+
+/// A node removed and declared again while the removal's deletes wait,
+/// given a value meanwhile: the removal deletes neither its `~meta` nor
+/// that value.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_node_declared_again_keeps_its_new_value() {
+    let h = TestHarness::<Bare>::start(()).await;
+    let ctx = h.ctx().clone();
+    let (vals, _vsub) = kinds_of(&h, "v", "~val").await;
+    ctx.declare_node("v", NodeMeta::number()).await.unwrap();
+    ctx.update("v", 1.0, wyrm_core::Quality::Good, 1)
+        .await
+        .unwrap();
+    last_is(&vals, true, "the first value").await;
+    let gate = ctx.gate_deletes("v");
+    let c = ctx.clone();
+    let remove = tokio::spawn(async move { c.remove_node("v").await });
+    gate.stopped().await;
+    // declared again: in the tree at once, its `~meta` put waits for the turn
+    let c = ctx.clone();
+    let declare = tokio::spawn(async move { c.declare_node("v", NodeMeta::number()).await });
+    for _ in 0..200 {
+        if ctx.has_node("v") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert!(ctx.has_node("v"));
+    // a value of the new node, from another task of the driver
+    ctx.update("v", 2.0, wyrm_core::Quality::Good, 2)
+        .await
+        .unwrap();
+    gate.open();
+    remove.await.unwrap().unwrap();
+    declare.await.unwrap().unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(
+        vals.lock().unwrap().last(),
+        Some(&true),
+        "the new node's value was deleted: {:?}",
+        vals.lock().unwrap()
+    );
+    h.stop().await;
+}

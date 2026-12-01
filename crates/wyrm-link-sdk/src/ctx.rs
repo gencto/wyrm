@@ -227,6 +227,26 @@ impl Drop for Unfinished<'_> {
     }
 }
 
+/// Until disarmed: a `~meta` put of `path` did not succeed (no turn in
+/// time, an error, or its future was dropped). `path` is noted, as a changed
+/// parent is, and the task puts it after the pause of a failure with the
+/// tree as it is then: no change of a node's `~meta` is lost because one put
+/// of it failed (a driver that declares the same meta again puts nothing).
+struct Retry<'a> {
+    parents: &'a Parents,
+    path: &'a str,
+    armed: bool,
+}
+
+impl Drop for Retry<'_> {
+    fn drop(&mut self) {
+        if self.armed {
+            self.parents.state().note(self.path);
+            self.parents.failed();
+        }
+    }
+}
+
 /// The deletes of a removal: what is not done when it goes (a failed
 /// delete, a dropped call) is left to [`flush_parents`], after the pause of a
 /// failure. Only what is left is shared: the task never waits for the turn of
@@ -738,10 +758,18 @@ impl LinkCtx {
     /// `delete` the `~meta` and `~val` of every node of `d` not done yet,
     /// each in the lane of its puts (`~meta` DataHigh, `~val` Data), so that
     /// no put sent before it can overtake it.
+    ///
+    /// Not for a path declared again meanwhile, checked just before its
+    /// deletes: its value may be put already (a `~val` put takes no turn),
+    /// and its own `~meta` put comes after this turn.
     async fn delete_keys(&self, d: &mut Deletes<'_>) -> Result<()> {
         while let Some(p) = d.paths.get(d.done) {
             #[cfg(feature = "harness")]
             self.delete_hooks(p).await?;
+            if self.has_node(p) {
+                d.done += 1;
+                continue;
+            }
             for (suffix, priority) in [
                 (SUFFIX_META, Priority::DataHigh),
                 (SUFFIX_VAL, Priority::Data),
@@ -760,11 +788,11 @@ impl LinkCtx {
 
     /// The deletes of a removed node left in [`Parents`], made again by
     /// [`flush_parents`]: not if they were made meanwhile, and not for a
-    /// node declared again (its own puts came after the removal's turn).
+    /// node declared again ([`Self::delete_keys`] checks that last).
     async fn redo_deletes(&self, path: &str) -> Result<()> {
         let turn = self.turn().await?;
         self.ensure_open()?;
-        if !self.0.parents.state().deletes.remove(path) || self.has_node(path) {
+        if !self.0.parents.state().deletes.remove(path) {
             return Ok(());
         }
         let mut deletes = Deletes {
@@ -1075,15 +1103,28 @@ impl LinkCtx {
     /// `~meta` of every node they changed (and of its parent).
     pub(crate) async fn apply_overlays(&self, overlays: crate::tree::Overlays) -> Result<()> {
         let paths = self.tree_mut().set_overlays(overlays);
+        // every path is tried: one that fails is noted and put by the task
+        let mut first: Result<()> = Ok(());
         for p in paths {
-            self.publish_meta(&p).await?;
+            let r = self.publish_meta(&p).await;
+            if first.is_ok() {
+                first = r;
+            }
+            self.ensure_open()?;
         }
-        Ok(())
+        first
     }
 
     async fn publish_changed(&self, path: &str, changed: Changed) -> Result<()> {
         if changed.node {
-            self.publish_meta(path).await?;
+            if let Err(e) = self.publish_meta(path).await {
+                // the node's put is noted (`Retry`); so is the parent's
+                // changed list, for the same task, without a second wait
+                if let Some(parent) = changed.parent {
+                    self.0.parents.state().note(&parent);
+                }
+                return Err(e);
+            }
         }
         if let Some(parent) = changed.parent {
             self.publish_parent(&parent).await?;
@@ -1112,14 +1153,9 @@ impl LinkCtx {
             }
         }
         let start = Instant::now();
-        // also when this future is dropped while it waits for its turn
-        let mut unfinished = Unfinished {
-            parents,
-            armed: true,
-        };
+        // a put that fails or is dropped, also while it waits for its turn,
+        // leaves the note and wakes the task (`Retry` in `put_meta`)
         let done = self.put_meta(parent, false).await;
-        // an error has armed the retry inside
-        unfinished.armed = false;
         if done.is_ok() {
             parents.hold_after(parent, start.elapsed());
         }
@@ -1134,21 +1170,27 @@ impl LinkCtx {
     /// [`publish_meta`](Self::publish_meta); with `noted_only`, nothing when
     /// no change of `path`'s child list waits (another put carried it).
     async fn put_meta(&self, path: &str, noted_only: bool) -> Result<()> {
+        let parents = &*self.0.parents;
+        // from here on, a put that does not succeed is made again by the task
+        let mut retry = Retry {
+            parents,
+            path,
+            armed: true,
+        };
         // One put at a time, the tree read inside the turn: a put never
         // carries an older meta than the put before it, and none follows the
         // delete of a removed node (`remove_node` takes the same turn).
         let turn = self.turn().await?;
         // a stopped link puts nothing more (its next start may already declare)
-        self.ensure_open()?;
-        let parents = &*self.0.parents;
+        if let Err(e) = self.ensure_open() {
+            retry.armed = false;
+            return Err(e);
+        }
         let noted = parents.noted(path);
         if noted_only && noted.is_none() {
+            retry.armed = false;
             return Ok(());
         }
-        let mut unfinished = Unfinished {
-            parents,
-            armed: noted.is_some(),
-        };
         // Restricted nodes are never broadcast: `~meta` only on an authorized get.
         let meta = {
             let tree = self.tree();
@@ -1179,7 +1221,7 @@ impl LinkCtx {
         if let Some(change) = noted {
             parents.done(path, change);
         }
-        unfinished.armed = false;
+        retry.armed = false;
         Self::slow_turn(turn, "~meta put");
         Ok(())
     }
