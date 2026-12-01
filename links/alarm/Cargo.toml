@@ -52,6 +52,8 @@ capabilities = { store_mb = 16 }
 wyrm-link-sdk = { workspace = true, features = ["harness"] }
 wyrm-link-portable.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
+# src/tree.rs: the actions' snapshot in CBOR diagnostic notation
+minicbor.workspace = true
 
 [lints]
 workspace = true
