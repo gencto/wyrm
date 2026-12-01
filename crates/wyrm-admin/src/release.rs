@@ -23,7 +23,7 @@ use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-pub use wyrm_core::clock::now_s;
+use wyrm_core::clock::now_s;
 use wyrm_core::files::read_full;
 
 mod archive;

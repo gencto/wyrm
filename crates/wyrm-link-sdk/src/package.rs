@@ -6,7 +6,6 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use std::io::{Cursor, Read, Write};
 /// Lower-case hex SHA-256.
-pub use wyrm_core::hex::sha256_hex;
 use wyrm_core::named::OrUnknown;
 
 /// The manifest at the root of a package zip.

@@ -185,7 +185,7 @@ fn read_zips(dir: &Path) -> Result<Vec<Built>, Error> {
             Ok(Built {
                 file,
                 manifest,
-                sha256: package::sha256_hex(&bytes),
+                sha256: wyrm_core::hex::sha256_hex(&bytes),
             })
         })
         .collect()

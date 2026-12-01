@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock, Weak};
 use std::time::{Duration, Instant};
 use tracing::{debug, Instrument};
-pub use wyrm_core::clock::now_us;
+use wyrm_core::clock::now_us;
 use wyrm_core::keyspace::{self, SUFFIX_META, SUFFIX_VAL};
 use wyrm_core::meta::ActionMeta;
 use wyrm_core::{Attachment, NodeMeta, Quality, Sample, Value};

@@ -19,7 +19,7 @@
 //! OAuth and MCP are JSON by their own standards; this is the edge, the WYRM wire stays CBOR.
 
 use crate::http::AppState;
-use crate::session::{now_s, Sealer};
+use crate::session::Sealer;
 use crate::LoginError;
 use axum::extract::{ConnectInfo, Query, State};
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, LOCATION};
@@ -33,6 +33,7 @@ use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::Mutex;
 use std::time::Duration;
+use wyrm_core::clock::now_s;
 use wyrm_core::weburl::{HttpUrl, SchemeCase};
 use wyrm_core::Value;
 use zeroize::Zeroizing;

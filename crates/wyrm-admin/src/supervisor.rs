@@ -10,7 +10,8 @@ use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tracing::{info, warn, Level};
 
-use crate::logs::{now_ms, strip_ansi, LogLine, Ring};
+use crate::logs::{strip_ansi, LogLine, Ring};
+use wyrm_core::clock::now_ms;
 
 const STOP_GRACE: Duration = Duration::from_secs(10);
 const BACKOFF_MAX: Duration = Duration::from_secs(60);

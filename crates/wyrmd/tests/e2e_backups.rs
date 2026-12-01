@@ -721,7 +721,7 @@ async fn link_backup_restores_on_a_second_broker() {
     // SHA-256 as a package again), never read from the backup
     assert!(pdef.source.starts_with("backup m1@"), "{}", pdef.source);
     let files = wyrm_admin::packages::repack(&dir_a.join("packages/mockpkg/1.0.0")).unwrap();
-    assert_eq!(pdef.sha256, wyrm_link_sdk::package::sha256_hex(&files));
+    assert_eq!(pdef.sha256, wyrm_core::hex::sha256_hex(&files));
     eventually("m2 runs on the second broker", 30, || async {
         let c = client_now(&b).await?;
         c.meta(&format!("wy/{SITE}/downstream/m2")).await.ok()

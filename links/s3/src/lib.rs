@@ -220,7 +220,7 @@ impl S3Store {
             let hash = if body.is_empty() {
                 sigv4::EMPTY_SHA256.to_owned()
             } else {
-                sigv4::sha256_hex(&body)
+                wyrm_core::hex::sha256_hex(&body)
             };
             let mut signed = vec![
                 ("host".to_owned(), self.http.endpoint.authority()),
@@ -682,7 +682,7 @@ impl Backend for S3Store {
             return Err(Self::fail(&r, &format!("upload {path}")));
         }
         let mut e = Entry::file(path, len);
-        e.modified = Some(wyrm_filestore::util::now_us());
+        e.modified = Some(wyrm_core::clock::now_us());
         e.etag = r.header("etag").map(|t| t.trim_matches('"').to_owned());
         e.content_type = Some(content_type.to_owned());
         Ok(e)
@@ -732,7 +732,7 @@ impl Backend for S3Store {
         let r = match sent {
             Ok(etag) => {
                 let mut e = Entry::file(path, size);
-                e.modified = Some(wyrm_filestore::util::now_us());
+                e.modified = Some(wyrm_core::clock::now_us());
                 e.etag = etag;
                 e.content_type = Some(content_type.to_owned());
                 Ok(e)

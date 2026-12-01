@@ -284,11 +284,11 @@ static SYNCED: AtomicBool = AtomicBool::new(false);
 /// itself is counted in the time the version ran, and its starts by the
 /// guard.
 pub fn trial_start(data_dir: &Path, trial_s: u64) {
-    STARTED.store(release::now_s(), Ordering::SeqCst);
+    STARTED.store(wyrm_core::clock::now_s(), Ordering::SeqCst);
     let me = &release::identity().version;
     if let Some(mut u) = UpdateFile::load(data_dir).filter(|u| u.in_trial() && &u.to == me) {
         let s = if u.trial_s == 0 { trial_s } else { u.trial_s };
-        u.deadline = release::now_s() + s.saturating_sub(u.ran_s);
+        u.deadline = wyrm_core::clock::now_s() + s.saturating_sub(u.ran_s);
         if let Err(e) = u.save(data_dir) {
             tracing::warn!("update.json: {e}");
         }
@@ -363,7 +363,7 @@ pub async fn standby_trial(data_dir: &Path, exe: &Path) {
         };
         now.ran_s += (part_ms / 1000) as u64;
         part_ms %= 1000;
-        now.deadline = release::now_s() + trial_s.saturating_sub(now.ran_s);
+        now.deadline = wyrm_core::clock::now_s() + trial_s.saturating_sub(now.ran_s);
         if let Err(e) = now.save(data_dir) {
             tracing::warn!("update.json: {e}");
         }
@@ -381,7 +381,7 @@ pub async fn standby_trial(data_dir: &Path, exe: &Path) {
     };
     if SYNCED.load(Ordering::SeqCst) {
         u.state = release::UpdateState::Confirmed;
-        u.ended = release::now_s();
+        u.ended = wyrm_core::clock::now_s();
         u.audited = true;
         if let Err(e) = u.save(data_dir) {
             tracing::warn!("update.json: {e}");
@@ -452,7 +452,7 @@ pub async fn standby_poll(
                 to: version.clone(),
                 state: release::UpdateState::Failed,
                 reason: e.to_string(),
-                ended: release::now_s(),
+                ended: wyrm_core::clock::now_s(),
                 role: Some(release::UpdateRole::Standby),
                 audited: true,
                 ..Default::default()
@@ -552,7 +552,7 @@ async fn standby_apply(
     )
     .await?;
     wyrm_core::files::discard_dir(&dir);
-    let now = release::now_s();
+    let now = wyrm_core::clock::now_s();
     let u = UpdateFile {
         from: me.version.clone(),
         to: rel.version.clone(),

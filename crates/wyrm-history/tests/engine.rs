@@ -361,7 +361,7 @@ fn many_new_watches_do_not_stall_the_runtime() {
         );
         // every point followed: a put on each is recorded
         let started = std::time::Instant::now();
-        let mut t = wyrm_history::engine::now_us();
+        let mut t = wyrm_core::clock::now_us();
         loop {
             t += 1;
             for k in &keys {
@@ -448,7 +448,7 @@ fn a_flood_of_history_queries_ends() {
             vec!["wy/s/downstream/**/~val".into()],
             Some("wy/s/sys/history".into()),
         );
-        let mut t = wyrm_history::engine::now_us();
+        let mut t = wyrm_core::clock::now_us();
         while values(&h, P).is_empty() {
             t += 1;
             put(&s, P, 1.0, t).await;
@@ -527,7 +527,7 @@ async fn a_link_that_answers_no_read_delays_no_other_point() {
     let stored = codec::to_vec(&Sample {
         v: Value::Float(42.0),
         q: Quality::Good,
-        t: wyrm_history::engine::now_us(),
+        t: wyrm_core::clock::now_us(),
     })
     .unwrap();
     let _storage = s
@@ -570,7 +570,7 @@ async fn a_link_that_answers_no_read_delays_no_other_point() {
     }
     // Then a live value of each.
     let started = std::time::Instant::now();
-    let mut t = wyrm_history::engine::now_us();
+    let mut t = wyrm_core::clock::now_us();
     loop {
         t += 1;
         for k in &ok {

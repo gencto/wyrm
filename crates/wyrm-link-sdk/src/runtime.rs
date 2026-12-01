@@ -1363,7 +1363,7 @@ impl<C: Send + 'static> Shared<C> {
         if suppressed > 0 {
             m.insert("suppressed".to_owned(), Value::UInt(suppressed));
         }
-        m.insert("t".to_owned(), Value::UInt(crate::ctx::now_us()));
+        m.insert("t".to_owned(), Value::UInt(wyrm_core::clock::now_us()));
         m.insert("sub".to_owned(), Value::Str(sub.to_owned()));
         m.insert("op".to_owned(), Value::Str(op.name().to_owned()));
         m.insert(

@@ -461,7 +461,11 @@ fn write_zip(out: &Path, file: &str, zip: &[u8]) -> Result<PathBuf, Error> {
     std::fs::create_dir_all(out)?;
     let path = out.join(file);
     std::fs::write(&path, zip)?;
-    println!("{}  sha256 {}", path.display(), package::sha256_hex(zip));
+    println!(
+        "{}  sha256 {}",
+        path.display(),
+        wyrm_core::hex::sha256_hex(zip)
+    );
     Ok(path)
 }
 
@@ -689,7 +693,7 @@ pub fn run_repo(cmd: RepoCmd) -> Result<(), Error> {
             Some(base) => format!("{}/{rel}", base.trim_end_matches('/')),
             None => rel.clone(),
         };
-        add_to_index(&mut index, &m, url, package::sha256_hex(&bytes));
+        add_to_index(&mut index, &m, url, wyrm_core::hex::sha256_hex(&bytes));
         println!("{} {} → {rel}", m.name, m.version);
     }
     let text = serde_json::to_string_pretty(&index)? + "\n";
@@ -950,7 +954,7 @@ pub(crate) mod tests {
         let a = index[0].asset("linux-x86_64").unwrap();
         assert_eq!(a.url, "acme/1.0.0/acme-1.0.0-linux-x86_64.zip");
         assert_eq!(std::fs::read(repo.join(&a.url)).unwrap(), zip);
-        assert_eq!(a.sha256, package::sha256_hex(&zip));
+        assert_eq!(a.sha256, wyrm_core::hex::sha256_hex(&zip));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
