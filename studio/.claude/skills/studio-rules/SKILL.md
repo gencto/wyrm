@@ -415,8 +415,10 @@ that imports `values.dart`, directly or through a file that exports it (an
 counts as well. The same name
 declared by a file that does not import them (`String text(…)` in `ui`) is
 no read of the wire. A file in `decode/` whose result is not typed yet is
-listed in the rule's `still` and stays counted (`decode/live_value.dart`:
-`LiveValue.value` is the plain Dart of `toDart`).
+listed in the rule's `still` and stays counted. A live sample is typed
+where it enters (`liveValueOf`, `plainOfWire`): `LiveValue.value` is a
+`PlainValue`, and every reader switches over its cases
+(#181).
 
 ## 9. One intent, one dispatch; rebuilds are decided, not accepted
 

@@ -1,4 +1,5 @@
 import 'package:app/common/forms.dart';
+import 'package:business/wyrm/decode/plain_value.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:models/json_value.dart';
@@ -93,13 +94,31 @@ void main() {
   });
 
   test('what the Explorer holds for a field keeps its own type', () {
-    expect(heldValueOf('plc1', ParamKind.text), const TextValue('plc1'));
-    expect(heldValueOf(2, ParamKind.number), const NumberValue(2));
-    expect(heldValueOf(1.5, ParamKind.text), const NumberValue(1.5));
-    expect(heldValueOf(false, ParamKind.toggle), const FlagValue(on: false));
-    expect(heldValueOf('a.csv', ParamKind.file), const FileValue('a.csv'));
+    expect(
+      heldValueOf(plainValueOf('plc1'), ParamKind.text),
+      const TextValue('plc1'),
+    );
+    expect(
+      heldValueOf(plainValueOf(2), ParamKind.number),
+      const NumberValue(2),
+    );
+    expect(
+      heldValueOf(plainValueOf(1.5), ParamKind.text),
+      const NumberValue(1.5),
+    );
+    expect(
+      heldValueOf(plainValueOf(false), ParamKind.toggle),
+      const FlagValue(on: false),
+    );
+    expect(
+      heldValueOf(plainValueOf('a.csv'), ParamKind.file),
+      const FileValue('a.csv'),
+    );
     expect(heldValueOf(null, ParamKind.text), const NoValue());
-    expect(heldValueOf({'a': 1}, ParamKind.file), const NoValue());
-    expect(heldValueOf([1], ParamKind.text), const NoValue());
+    expect(
+      heldValueOf(plainValueOf({'a': 1}), ParamKind.file),
+      const NoValue(),
+    );
+    expect(heldValueOf(plainValueOf([1]), ParamKind.text), const NoValue());
   });
 }

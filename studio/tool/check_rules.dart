@@ -168,10 +168,6 @@ final _rules = <Rule>[
       'business/lib/wyrm/decode/',
       'business/lib/wyrm/mappers/values.dart',
     ],
-    // `liveValueOf` is where a sample enters, but what it makes is not
-    // typed yet: `LiveValue.value` is the plain Dart of `toDart`, read
-    // again by its readers. It is counted until that value has a type.
-    still: ['business/lib/wyrm/decode/live_value.dart'],
   ),
   // 9. one intent, one dispatch
   const Rule('multi-dispatch', [

@@ -5,6 +5,7 @@ import 'package:business/redux/assistant/actions/set_drawer_action.dart';
 import 'package:business/redux/live/actions/set_live_values_action.dart';
 import 'package:business/redux/nodes/actions/set_tree_filter_action.dart';
 import 'package:business/redux/system/actions/set_filter_action.dart';
+import 'package:business/wyrm/decode/plain_value.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
@@ -26,7 +27,7 @@ void main() {
   setUpAll(() => S.load(const Locale('en')));
 
   LiveValue sample(int i) =>
-      LiveValue(time: DateTime(2026, 11, 15, 12, 1, i), value: i);
+      LiveValue(time: DateTime(2026, 11, 15, 12, 1, i), value: plainValueOf(i));
 
   testWidgets('the tab: only what it draws builds it again', (t) async {
     final app = AssistantApp()..task('t-1', planRecord());

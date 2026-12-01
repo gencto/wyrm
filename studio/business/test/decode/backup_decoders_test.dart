@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:business/wyrm/decode/backup_job.dart';
 import 'package:business/wyrm/decode/decoded.dart';
 import 'package:business/wyrm/decode/package_manifest.dart';
+import 'package:business/wyrm/decode/plain_value.dart';
 import 'package:business/wyrm/decode/restore.dart';
 import 'package:business/wyrm/decode/transfer.dart';
 import 'package:business/wyrm/decode/unreadable.dart';
@@ -593,8 +594,11 @@ void main() {
         id: 'b1',
         step: BackupStep.section(BackupSection.control),
       );
-      BackupStep step(Object? v) =>
-          backupLiveOf(j, (leaf) => leaf == 'step' ? v : null, 'b1').step;
+      BackupStep step(Object? v) => backupLiveOf(
+        j,
+        (leaf) => leaf == 'step' ? plainValueOf(v) : null,
+        'b1',
+      ).step;
 
       expect(step('storage'), const BackupStep.section(BackupSection.storage));
       expect(step('writing'), const BackupStep.writing());

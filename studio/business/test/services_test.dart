@@ -61,7 +61,7 @@ void main() {
       expect(s.state.live.values, isEmpty, reason: 'still in the buffer');
 
       await settle();
-      expect(s.state.live.values['wy/edge/downstream/mock/a']?.value, 9);
+      expect(s.state.live.values['wy/edge/downstream/mock/a']?.value.raw, 9);
     });
 
     test('unwatching closes the key and forgets its value', () async {

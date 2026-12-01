@@ -2,6 +2,7 @@ import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:models/backup_job.dart';
 import 'package:models/flow_summary.dart';
 import 'package:models/live_value.dart';
+import 'package:models/plain_value.dart';
 import 'package:models/watch_group.dart';
 
 import '../decode/backup_job.dart';
@@ -14,13 +15,16 @@ import '../decode/sys_answers.dart';
 
 /// A live value as the historian's text: a number without a trailing `.0`,
 /// a text or a bool as it is; null for anything else.
-String? liveText(Object? v) => switch (v) {
-  final String s => s,
-  final int i => '$i',
-  final double d when d == d.truncateToDouble() && d.abs() < 1e15 =>
-    '${d.toInt()}',
-  final double d => '$d',
-  final bool b => '$b',
+String? liveText(PlainValue v) => switch (v) {
+  PlainValueText(:final text) => text,
+  PlainValueNumber(:final value) =>
+    value is double &&
+            value.isFinite &&
+            value == value.truncateToDouble() &&
+            value.abs() < 1e15
+        ? '${value.toInt()}'
+        : '$value',
+  PlainValueFlag(:final value) => '$value',
   _ => null,
 };
 
@@ -60,7 +64,7 @@ IList<WatchGroup> liveGroups(
 ) => [
   for (final g in groups)
     () {
-      Object? v(GroupLiveLeaf leaf) =>
+      PlainValue? v(GroupLiveLeaf leaf) =>
           values['$base/${g.name}/${leaf.wire}']?.value;
       num? liveNum(GroupLiveLeaf leaf) =>
           liveNumber(v(leaf), 'watch group', leaf.wire).orNull;

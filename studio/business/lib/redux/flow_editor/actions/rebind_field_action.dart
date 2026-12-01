@@ -1,5 +1,6 @@
 import 'package:models/port_end.dart';
 
+import '../../../wyrm/decode/live_values.dart';
 import '../../../wyrm/flow_view/flow_view.dart';
 import '../../app_state.dart';
 import '../../common/action.dart';
@@ -32,7 +33,7 @@ class RebindFieldAction extends Action {
         to.block,
         to.port,
         param: old?.spec?.name,
-        keep: last?.value,
+        keep: last == null ? null : liveJsonOf(last),
       ),
     );
     return null;

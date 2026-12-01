@@ -39,6 +39,7 @@ import 'package:business/wyrm/decode/block_def.dart';
 import 'package:business/wyrm/decode/decoded.dart';
 import 'package:business/wyrm/decode/flow_def.dart';
 import 'package:business/wyrm/decode/node_type.dart';
+import 'package:business/wyrm/decode/plain_value.dart';
 import 'package:business/wyrm/failures.dart';
 import 'package:business/wyrm/mappers/flow_blocks.dart';
 import 'package:business/wyrm/mappers/flow_canvas.dart';
@@ -554,19 +555,21 @@ void main() {
     test('an event reads when it fired, an error its code and message', () {
       final at = DateTime(2026, 11, 9, 14, 3, 27);
       expect(
-        eventText(LiveValue(time: at, value: {'event': 'ok', 'id': 4})),
+        eventText(
+          LiveValue(time: at, value: plainValueOf({'event': 'ok', 'id': 4})),
+        ),
         '14:03:27',
       );
       expect(
         eventText(
           LiveValue(
             time: at,
-            value: {
+            value: plainValueOf({
               'event': 'error',
               'id': 5,
               'code': 'busy',
               'message': 'queue full',
-            },
+            }),
           ),
         ),
         '14:03:27 · busy: queue full',
@@ -956,7 +959,7 @@ void main() {
           'level',
           'in.key',
           param: 'key',
-          keep: 'downstream/modbus/line1/pump1',
+          keep: JsonValue.of('downstream/modbus/line1/pump1'),
         ),
       );
       expect(now().blocks['level']!.cfg.unlock, {

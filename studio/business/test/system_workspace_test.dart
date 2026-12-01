@@ -27,6 +27,7 @@ import 'package:business/redux/system/actions/set_shown_action.dart';
 import 'package:business/redux/system/actions/set_source_action.dart';
 import 'package:business/redux/system/actions/set_tab_action.dart';
 import 'package:business/redux/system/actions/zoom_traffic_action.dart';
+import 'package:business/wyrm/decode/plain_value.dart';
 import 'package:business/wyrm/decode/profile_draft.dart';
 import 'package:business/wyrm/failures.dart';
 import 'package:business/wyrm/mappers/log_line_mapper.dart';
@@ -95,7 +96,7 @@ void main() {
       for (final e in values.entries)
         '$_sys/${e.key}': LiveValue(
           time: at ?? DateTime.utc(2026, 11, 10, 1),
-          value: e.value,
+          value: plainValueOf(e.value),
         ),
     }),
   );
@@ -378,7 +379,7 @@ void main() {
 
       expect(status.isCompletedOk, isTrue);
       expect(s.state.system.profiles, isEmpty);
-      expect(s.state.system.profilesNote?.status, 'not_found');
+      expect(s.state.system.profilesNote?.status.known, Status.notFound);
     });
 
     test('put sends a .cbor file as it is', () async {

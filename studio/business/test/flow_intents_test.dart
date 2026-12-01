@@ -27,6 +27,7 @@ import 'package:business/redux/login/actions/log_in_action.dart';
 import 'package:business/redux/login/actions/set_gateway_action.dart';
 import 'package:business/redux/login/actions/set_password_action.dart';
 import 'package:business/redux/login/actions/set_user_action.dart';
+import 'package:business/wyrm/decode/plain_value.dart';
 import 'package:business/wyrm/flow_view/flow_view.dart';
 import 'package:business/wyrm/mappers/block_cfg.dart';
 import 'package:business/wyrm/mappers/flow_fields.dart';
@@ -239,7 +240,7 @@ void main() {
           SetFlowPortsAction({
             portKey(PortSide.input, 'count', 'in.step'): LiveValue(
               time: DateTime.utc(2026),
-              value: deep,
+              value: plainValueOf(deep),
             ),
           }),
         )
@@ -274,7 +275,7 @@ void main() {
             {
               portKey(PortSide.input, 'count', 'in.step'): LiveValue(
                 time: DateTime.utc(2026),
-                value: 7,
+                value: plainValueOf(7),
               ),
             },
           ),

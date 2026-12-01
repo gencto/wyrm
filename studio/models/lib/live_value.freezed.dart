@@ -15,7 +15,9 @@ T _$identity<T>(T value) => value;
 /// @nodoc
 mixin _$LiveValue {
 
- DateTime get time; Object? get value; Quality get quality;
+ DateTime get time;/// The value, typed once where the sample enters (a wire value of
+/// `subscribe`, a port's value of the flow engine).
+ PlainValue get value; Quality get quality;
 /// Create a copy of LiveValue
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -27,14 +29,14 @@ $LiveValueCopyWith<LiveValue> get copyWith => _$LiveValueCopyWithImpl<LiveValue>
 @override
 bool operator ==(Object other) {
   final _this = this as LiveValue;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is LiveValue&&(identical(other.time, _this.time) || other.time == _this.time)&&const DeepCollectionEquality().equals(other.value, _this.value)&&(identical(other.quality, _this.quality) || other.quality == _this.quality));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is LiveValue&&(identical(other.time, _this.time) || other.time == _this.time)&&(identical(other.value, _this.value) || other.value == _this.value)&&(identical(other.quality, _this.quality) || other.quality == _this.quality));
 }
 
 
 @override
 int get hashCode {
   final _this = this as LiveValue;
-  return Object.hash(runtimeType,_this.time,const DeepCollectionEquality().hash(_this.value),_this.quality);
+  return Object.hash(runtimeType,_this.time,_this.value,_this.quality);
 }
 
 @override
@@ -51,11 +53,11 @@ abstract mixin class $LiveValueCopyWith<$Res>  {
   factory $LiveValueCopyWith(LiveValue value, $Res Function(LiveValue) _then) = _$LiveValueCopyWithImpl;
 @useResult
 $Res call({
- DateTime time, Object? value, Quality quality
+ DateTime time, PlainValue value, Quality quality
 });
 
 
-
+$PlainValueCopyWith<$Res> get value;
 
 }
 /// @nodoc
@@ -68,14 +70,24 @@ class _$LiveValueCopyWithImpl<$Res>
 
 /// Create a copy of LiveValue
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? time = null,Object? value = freezed,Object? quality = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? time = null,Object? value = null,Object? quality = null,}) {
   return _then(LiveValue(
 time: null == time ? _self.time : time // ignore: cast_nullable_to_non_nullable
-as DateTime,value: freezed == value ? _self.value : value ,quality: null == quality ? _self.quality : quality // ignore: cast_nullable_to_non_nullable
+as DateTime,value: null == value ? _self.value : value // ignore: cast_nullable_to_non_nullable
+as PlainValue,quality: null == quality ? _self.quality : quality // ignore: cast_nullable_to_non_nullable
 as Quality,
   ));
 }
-
+/// Create a copy of LiveValue
+/// with the given fields replaced by the non-null parameter values.
+@override
+@pragma('vm:prefer-inline')
+$PlainValueCopyWith<$Res> get value {
+  
+  return $PlainValueCopyWith<$Res>(_self.value, (value) {
+    return _then(_self.copyWith(value: value));
+  });
+}
 }
 
 
@@ -84,11 +96,13 @@ as Quality,
 
 
 class _LiveValue implements LiveValue {
-  const _LiveValue({required this.time, this.value, this.quality = Quality.good});
+  const _LiveValue({required this.time, this.value = const PlainValue.nothing(), this.quality = Quality.good});
   
 
 @override final  DateTime time;
-@override final  Object? value;
+/// The value, typed once where the sample enters (a wire value of
+/// `subscribe`, a port's value of the flow engine).
+@override@JsonKey() final  PlainValue value;
 @override@JsonKey() final  Quality quality;
 
 /// Create a copy of LiveValue
@@ -101,13 +115,13 @@ _$LiveValueCopyWith<_LiveValue> get copyWith => __$LiveValueCopyWithImpl<_LiveVa
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _LiveValue&&(identical(other.time, time) || other.time == time)&&const DeepCollectionEquality().equals(other.value, value)&&(identical(other.quality, quality) || other.quality == quality));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _LiveValue&&(identical(other.time, time) || other.time == time)&&(identical(other.value, value) || other.value == value)&&(identical(other.quality, quality) || other.quality == quality));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,time,const DeepCollectionEquality().hash(value),quality);
+    return Object.hash(runtimeType,time,value,quality);
 }
 
 @override
@@ -123,11 +137,11 @@ abstract mixin class _$LiveValueCopyWith<$Res> implements $LiveValueCopyWith<$Re
   factory _$LiveValueCopyWith(_LiveValue value, $Res Function(_LiveValue) _then) = __$LiveValueCopyWithImpl;
 @override @useResult
 $Res call({
- DateTime time, Object? value, Quality quality
+ DateTime time, PlainValue value, Quality quality
 });
 
 
-
+@override $PlainValueCopyWith<$Res> get value;
 
 }
 /// @nodoc
@@ -140,15 +154,25 @@ class __$LiveValueCopyWithImpl<$Res>
 
 /// Create a copy of LiveValue
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? time = null,Object? value = freezed,Object? quality = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? time = null,Object? value = null,Object? quality = null,}) {
   return _then(_LiveValue(
 time: null == time ? _self.time : time // ignore: cast_nullable_to_non_nullable
-as DateTime,value: freezed == value ? _self.value : value ,quality: null == quality ? _self.quality : quality // ignore: cast_nullable_to_non_nullable
+as DateTime,value: null == value ? _self.value : value // ignore: cast_nullable_to_non_nullable
+as PlainValue,quality: null == quality ? _self.quality : quality // ignore: cast_nullable_to_non_nullable
 as Quality,
   ));
 }
 
-
+/// Create a copy of LiveValue
+/// with the given fields replaced by the non-null parameter values.
+@override
+@pragma('vm:prefer-inline')
+$PlainValueCopyWith<$Res> get value {
+  
+  return $PlainValueCopyWith<$Res>(_self.value, (value) {
+    return _then(_self.copyWith(value: value));
+  });
+}
 }
 
 // dart format on

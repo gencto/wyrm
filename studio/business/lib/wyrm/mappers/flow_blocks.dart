@@ -346,7 +346,7 @@ String? eventText(LiveValue? v) {
   }
   final at = v.time.microsecondsSinceEpoch == 0 ? null : clockText(v.time);
   final what = [
-    if (e.code case final code?) '$code',
+    ?e.code,
     ?e.message,
   ].join(': ');
   return [?at, if (what.isNotEmpty) what].join(' · ');

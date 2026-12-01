@@ -4,6 +4,7 @@ import 'package:business/wyrm/decode/block_config.dart';
 import 'package:business/wyrm/decode/decoded.dart';
 import 'package:business/wyrm/decode/flow_def.dart';
 import 'package:business/wyrm/decode/live_values.dart';
+import 'package:business/wyrm/decode/plain_value.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:models/json_value.dart';
@@ -49,7 +50,7 @@ void main() {
 
   test("a sample's value as JSON, once per sample; none for bytes", () {
     LiveValue of(Object? v) => LiveValue(
-      value: v,
+      value: plainValueOf(v),
       time: DateTime.utc(2026),
     );
 

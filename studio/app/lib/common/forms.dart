@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart' show VoidCallback;
 import 'package:models/error_kind.dart';
 import 'package:models/json_value.dart';
 import 'package:models/param_spec.dart';
+import 'package:models/plain_value.dart';
 import 'package:ui/forms/action_form.dart';
 import 'package:ui/forms/param_form.dart';
 import 'package:wyrm_client/wyrm_client.dart' show ParamEditor, TypeCode;
@@ -71,12 +72,13 @@ ParamValue defaultValueOf(
 };
 
 /// A value the Explorer holds for a field of an `edit` (a staged change, a
-/// point's value to set: `business` gives it as a text, a number or a flag)
-/// as its field holds it; none for anything else.
-ParamValue heldValueOf(Object? value, ParamKind kind) => switch (value) {
-  final String s => kind == ParamKind.file ? FileValue(s) : TextValue(s),
-  final num n => NumberValue(n),
-  final bool b => FlagValue(on: b),
+/// point's value to set: a text, a number or a flag) as its field holds
+/// it; none for anything else.
+ParamValue heldValueOf(PlainValue? value, ParamKind kind) => switch (value) {
+  PlainValueText(:final text) =>
+    kind == ParamKind.file ? FileValue(text) : TextValue(text),
+  PlainValueNumber(:final value) => NumberValue(value),
+  PlainValueFlag(:final value) => FlagValue(on: value),
   _ => const NoValue(),
 };
 

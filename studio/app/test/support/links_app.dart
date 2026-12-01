@@ -7,6 +7,7 @@ import 'package:business/redux/login/actions/log_in_action.dart';
 import 'package:business/redux/login/actions/set_gateway_action.dart';
 import 'package:business/redux/login/actions/set_password_action.dart';
 import 'package:business/redux/login/actions/set_user_action.dart';
+import 'package:business/wyrm/decode/plain_value.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:localization/localization.dart';
@@ -327,7 +328,7 @@ class LinksApp {
     store.dispatchSync(
       SetLiveValuesAction({
         for (final e in _values.entries)
-          e.key: LiveValue(time: now, value: e.value),
+          e.key: LiveValue(time: now, value: plainValueOf(e.value)),
       }),
     );
   }

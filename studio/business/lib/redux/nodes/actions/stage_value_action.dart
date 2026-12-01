@@ -4,6 +4,7 @@ import 'package:models/change_side.dart';
 import 'package:models/staged_change.dart';
 import 'package:models/staged_change_kind.dart';
 
+import '../../../wyrm/decode/plain_value.dart';
 import '../../../wyrm/failures.dart';
 import '../../../wyrm/mappers/value_text.dart';
 import '../../app_state.dart';
@@ -75,7 +76,7 @@ class StageValueAction extends Action {
             from: ChangeSide.text(from),
             to: ChangeSide.text(
               valueText(
-                value,
+                plainValueOf(value),
                 choices: state.nodes.detail[key]?.choices.unlock ?? const [],
               ),
             ),

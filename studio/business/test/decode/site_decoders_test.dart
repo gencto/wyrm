@@ -5,6 +5,7 @@ import 'package:business/wyrm/decode/decoded.dart';
 import 'package:business/wyrm/decode/flow_val.dart';
 import 'package:business/wyrm/decode/param_spec.dart';
 import 'package:business/wyrm/decode/peers.dart';
+import 'package:business/wyrm/decode/plain_value.dart';
 import 'package:business/wyrm/decode/sys_answers.dart';
 import 'package:business/wyrm/mappers/live_overlay_mapper.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
@@ -486,7 +487,7 @@ void main() {
       Map<String, LiveValue> at(Map<String, Object?> values) => {
         for (final e in values.entries)
           'wy/p/sys/history/fast/${e.key}': LiveValue(
-            value: e.value,
+            value: plainValueOf(e.value),
             time: DateTime.utc(2026),
           ),
       };

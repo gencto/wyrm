@@ -8,6 +8,7 @@ import 'package:business/redux/login/actions/set_gateway_action.dart';
 import 'package:business/redux/login/actions/set_password_action.dart';
 import 'package:business/redux/login/actions/set_user_action.dart';
 import 'package:business/wyrm/decode/node_type.dart';
+import 'package:business/wyrm/decode/plain_value.dart';
 import 'package:business/wyrm/decode/table_value.dart';
 import 'package:business/wyrm/mappers/flow_canvas.dart';
 import 'package:business/wyrm/mappers/flow_fields.dart';
@@ -252,13 +253,13 @@ void main() {
       ).toLocal();
       String two(int n) => '$n'.padLeft(2, '0');
       expect(
-        dateText(at),
+        dateText(plainValueOf(at)),
         '${local.year}-${two(local.month)}-${two(local.day)} '
         '${two(local.hour)}:${two(local.minute)}:03',
       );
-      expect(dateTextUtc(at), '2026-11-11T10:29:03Z');
-      expect(dateText(1.5), isNull);
-      expect(dateText('today'), isNull);
+      expect(dateTextUtc(plainValueOf(at)), '2026-11-11T10:29:03Z');
+      expect(dateText(plainValueOf(1.5)), isNull);
+      expect(dateText(plainValueOf('today')), isNull);
     });
 
     test('the date fields of the date blocks show it', () {
@@ -276,11 +277,11 @@ void main() {
         out,
         d,
         (k) => k == portKey(PortSide.output, 'b', 'out')
-            ? LiveValue(time: DateTime.utc(2026), value: at)
+            ? LiveValue(time: DateTime.utc(2026), value: plainValueOf(at))
             : null,
       );
-      expect(v.text, dateText(at));
-      expect(v.raw, at, reason: 'the viewer keeps the number');
+      expect(v.text, dateText(plainValueOf(at)));
+      expect(v.shown, plainValueOf(at), reason: 'the viewer keeps the number');
     });
 
     test('a time zone field offers zones, date_format also auto; a range '
@@ -369,14 +370,16 @@ void main() {
     });
 
     test('{columns, rows} is a table, rows by name or by position', () {
-      final t = tableValueOf({
-        'columns': ['name', 'kw'],
-        'rows': [
-          {'name': 'pump', 'kw': 3},
-          ['fan', 7.5],
-          {'name': 'gap'},
-        ],
-      })!;
+      final t = tableValueOf(
+        plainValueOf({
+          'columns': ['name', 'kw'],
+          'rows': [
+            {'name': 'pump', 'kw': 3},
+            ['fan', 7.5],
+            {'name': 'gap'},
+          ],
+        }),
+      )!;
       expect(t.columns, ['name', 'kw']);
       expect(
         [
@@ -393,7 +396,10 @@ void main() {
         'rows': <Object?>[],
       };
       expect(
-        identical(tableValueOf(empty), tableValueOf(empty)),
+        identical(
+          tableValueOf(plainValueOf(empty)),
+          tableValueOf(plainValueOf(empty)),
+        ),
         isTrue,
         reason: 'read once per value',
       );
@@ -404,12 +410,16 @@ void main() {
         {'t': DateTime.utc(2026).microsecondsSinceEpoch, 'v': 1, 'q': 0},
         {'t': DateTime.utc(2026).microsecondsSinceEpoch, 'v': 2, 'x': true},
       ];
-      expect(tableValueOf(rows), isNull, reason: 'the Explorer keeps a list');
-      final t = tableValueOf(rows, rowsOfMaps: true)!;
+      expect(
+        tableValueOf(plainValueOf(rows)),
+        isNull,
+        reason: 'the Explorer keeps a list',
+      );
+      final t = tableValueOf(plainValueOf(rows), rowsOfMaps: true)!;
       expect(t.columns, ['t', 'v', 'q', 'x']);
       expect(
         tableCellText('t', DateTime.utc(2026).microsecondsSinceEpoch),
-        dateText(rows[0]['t']),
+        dateText(plainValueOf(rows[0]['t'])),
         reason: 't is a date',
       );
       expect(tableCellText('v', 1), isNull);
@@ -427,10 +437,12 @@ void main() {
       );
       expect(holdsTable(types['add'], field('add', 'out:out')), isFalse);
       expect(
-        tableValueOf({
-          'columns': ['a'],
-          'rows': [1],
-        }),
+        tableValueOf(
+          plainValueOf({
+            'columns': ['a'],
+            'rows': [1],
+          }),
+        ),
         isNull,
       );
     });

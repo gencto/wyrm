@@ -5,6 +5,7 @@ import 'package:business/wyrm/decode/live_values.dart';
 import 'package:business/wyrm/decode/package_info.dart';
 import 'package:business/wyrm/decode/param_spec.dart';
 import 'package:business/wyrm/decode/peers.dart';
+import 'package:business/wyrm/decode/plain_value.dart';
 import 'package:business/wyrm/mappers/node_info_mapper.dart';
 import 'package:business/wyrm/mappers/value_text.dart';
 import 'package:business/wyrm/mappers/values.dart';
@@ -119,7 +120,7 @@ void main() {
           ),
         ),
         where: 'test',
-        state: linkStateSampleOf(2).orWarn('test'),
+        state: linkStateSampleOf(plainValueOf(2)).orWarn('test'),
       );
 
       expect(l.id, 'modbus');
@@ -131,11 +132,17 @@ void main() {
 
     test('state codes follow wyrm-admin STATES', () {
       expect(
-        [for (var i = 0; i < 6; i++) linkStateSampleOf(i).orWarn('test')],
+        [
+          for (var i = 0; i < 6; i++)
+            linkStateSampleOf(plainValueOf(i)).orWarn('test'),
+        ],
         LinkState.values,
       );
-      expect(linkStateSampleOf(99), isA<Invalid<LinkState>>());
-      expect(linkStateSampleOf('failed'), const Valid(LinkState.failed));
+      expect(linkStateSampleOf(plainValueOf(99)), isA<Invalid<LinkState>>());
+      expect(
+        linkStateSampleOf(plainValueOf('failed')),
+        const Valid(LinkState.failed),
+      );
     });
 
     test('an attribute it cannot read is left at its default and logged, '
@@ -377,33 +384,33 @@ void main() {
     ];
 
     test('an enum index is its name', () {
-      expect(valueText(2, choices: levels), 'info');
-      expect(valueText(2, choices: status), 'Connected');
-      expect(valueText(0, choices: status), 'Unknown');
-      expect(valueText(2.0, choices: levels), 'info');
+      expect(valueText(plainValueOf(2), choices: levels), 'info');
+      expect(valueText(plainValueOf(2), choices: status), 'Connected');
+      expect(valueText(plainValueOf(0), choices: status), 'Unknown');
+      expect(valueText(plainValueOf(2.0), choices: levels), 'info');
     });
 
     test('an index out of range is the number', () {
-      expect(valueText(9, choices: levels), '9');
-      expect(valueText(-1, choices: levels), '-1');
+      expect(valueText(plainValueOf(9), choices: levels), '9');
+      expect(valueText(plainValueOf(-1), choices: levels), '-1');
     });
 
     test('a unit follows a number only, never an enum', () {
-      expect(valueText(2, choices: levels, unit: 'ms'), 'info');
-      expect(valueText(9, choices: levels, unit: 'ms'), '9');
-      expect(valueText(21.5, unit: '°C'), '21.5 °C');
-      expect(valueText(true, unit: '°C'), 'true');
-      expect(valueText('high', unit: '°C'), 'high');
+      expect(valueText(plainValueOf(2), choices: levels, unit: 'ms'), 'info');
+      expect(valueText(plainValueOf(9), choices: levels, unit: 'ms'), '9');
+      expect(valueText(plainValueOf(21.5), unit: '°C'), '21.5 °C');
+      expect(valueText(plainValueOf(true), unit: '°C'), 'true');
+      expect(valueText(plainValueOf('high'), unit: '°C'), 'high');
     });
 
     test('numbers are rounded for reading; structures are JSON', () {
-      expect(valueText(1.0 / 3), '0.333');
-      expect(valueText(1234.56), '1234.6');
-      expect(valueText(20.0), '20');
-      expect(valueText(7), '7');
-      expect(valueText(null), 'null');
-      expect(valueText({'a': 1}), '{"a":1}');
-      expect(valueText([1, 2]), '[1,2]');
+      expect(valueText(plainValueOf(1.0 / 3)), '0.333');
+      expect(valueText(plainValueOf(1234.56)), '1234.6');
+      expect(valueText(plainValueOf(20.0)), '20');
+      expect(valueText(plainValueOf(7)), '7');
+      expect(valueText(plainValueOf(null)), 'null');
+      expect(valueText(plainValueOf({'a': 1})), '{"a":1}');
+      expect(valueText(plainValueOf([1, 2])), '[1,2]');
     });
   });
 }

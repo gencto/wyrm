@@ -1,4 +1,5 @@
 import 'package:models/live_value.dart';
+import 'package:models/plain_value.dart';
 import 'package:models/traffic_sample.dart';
 
 import 'decoded.dart';
@@ -14,7 +15,7 @@ Decoded<TrafficSample?> trafficSampleOf(List<(String, LiveValue?)> rates) {
     switch (v?.value) {
       case null:
         return const Valid(null);
-      case final num x:
+      case PlainValueNumber(value: final x):
         n.add(x.toDouble());
       default:
         return Invalid('sys', key, 'not a number');

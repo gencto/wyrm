@@ -13,6 +13,7 @@ import 'package:business/redux/login/actions/set_user_action.dart';
 import 'package:business/redux/nodes/actions/add_nodes_action.dart';
 import 'package:business/redux/nodes/actions/toggle_node_action.dart';
 import 'package:business/redux/panels/actions/set_panel_width_action.dart';
+import 'package:business/wyrm/decode/plain_value.dart';
 import 'package:device_key/testing.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:flutter/services.dart';
@@ -330,22 +331,26 @@ class ExplorerApp {
   /// The live values: the link connected, the connection's status, the
   /// points (the alarm's read failed), the flow's `~val`.
   Map<String, LiveValue?> get values => {
-    '$root/sys/links/modbus/state': LiveValue(time: at, value: 2),
-    '$root/sys/links/opc/state': LiveValue(time: at, value: 5),
-    '$conn/status': LiveValue(time: at, value: 0),
-    '$conn/requests': LiveValue(time: at, value: 120),
-    '$conn/mirror': LiveValue(time: at, value: 1.5),
-    temp: LiveValue(time: at, value: 21.5),
-    mode: LiveValue(time: at, value: 1, quality: m.Quality.uncertain),
-    '$dev/status': LiveValue(time: at, value: 'connected'),
+    '$root/sys/links/modbus/state': LiveValue(time: at, value: plainValueOf(2)),
+    '$root/sys/links/opc/state': LiveValue(time: at, value: plainValueOf(5)),
+    '$conn/status': LiveValue(time: at, value: plainValueOf(0)),
+    '$conn/requests': LiveValue(time: at, value: plainValueOf(120)),
+    '$conn/mirror': LiveValue(time: at, value: plainValueOf(1.5)),
+    temp: LiveValue(time: at, value: plainValueOf(21.5)),
+    mode: LiveValue(
+      time: at,
+      value: plainValueOf(1),
+      quality: m.Quality.uncertain,
+    ),
+    '$dev/status': LiveValue(time: at, value: plainValueOf('connected')),
     flow: LiveValue(
       time: at,
-      value: {
+      value: plainValueOf({
         'state': 0,
         'version': 3,
         'deployed_by': 'user:olena',
         'since': DateTime(2026, 11, 14, 9, 30, 5).microsecondsSinceEpoch,
-      },
+      }),
     ),
   };
 

@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:business/wyrm/decode/live_value.dart';
 import 'package:business/wyrm/decode/plain_value.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:models/json_value.dart';
 import 'package:models/plain_entry.dart';
 import 'package:models/plain_value.dart';
 import 'package:wyrm_client/wyrm_client.dart';
@@ -10,8 +11,7 @@ import 'package:wyrm_client/wyrm_client.dart';
 /// A sample's value as the viewers read it (studio-rules §8): decoded
 /// once into a [PlainValue], from the form a sample holds.
 void main() {
-  PlainValue sample(Value v) =>
-      plainValueOf(liveValueOf(Sample(v, t: 1)).value);
+  PlainValue sample(Value v) => liveValueOf(Sample(v, t: 1)).value;
 
   test('every form a sample of the wire takes', () {
     expect(sample(const VNull()), const PlainValue.nothing());
@@ -58,5 +58,42 @@ void main() {
     expect(plainJsonOf('[1]'), isA<PlainValueList>());
     expect(plainJsonOf('3'), const PlainValue.number(3));
     expect(plainJsonOf('{oops'), isNull);
+  });
+
+  test('a list or a map of the wire keeps its plain Dart as raw', () {
+    final m = sample(
+      Value.from({
+        'k': [1, 'a'],
+        'n': null,
+      }),
+    );
+    expect(m.raw, {
+      'k': [1, 'a'],
+      'n': null,
+    });
+    final items = ((m as PlainValueMap).entries.first.value as PlainValueList);
+    expect(identical(items.raw, (m.raw! as Map)['k']), isTrue);
+  });
+
+  test('JSON of the flow engine typed, and back', () {
+    final j = JsonValue.of({
+      'a': [1, true, 'x', null],
+    });
+    final p = plainOfJson(j);
+    expect(identical(plainOfJson(j), p), isTrue, reason: 'typed once');
+    expect(jsonOfPlain(p), j);
+    expect(p.raw, j.raw);
+    expect(jsonOfPlain(sample(VBytes(Uint8List.fromList([1])))), isNull);
+    expect(
+      jsonOfPlain(
+        sample(
+          Value.from([
+            VBytes(Uint8List.fromList([1])),
+          ]),
+        ),
+      ),
+      isNull,
+      reason: 'bytes inside are no JSON either',
+    );
   });
 }

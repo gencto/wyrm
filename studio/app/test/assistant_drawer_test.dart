@@ -8,6 +8,7 @@ import 'package:business/redux/live/actions/set_live_values_action.dart';
 import 'package:business/redux/nodes/actions/add_nodes_action.dart';
 import 'package:business/redux/nodes/actions/select_point_action.dart';
 import 'package:business/redux/site/actions/view_site_action.dart';
+import 'package:business/wyrm/decode/plain_value.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:localization/localization.dart';
@@ -142,7 +143,7 @@ void _live(AssistantApp app, Map<String, q.Quality> qualities) =>
         for (final e in qualities.entries)
           e.key: LiveValue(
             time: DateTime.utc(2026),
-            value: 1,
+            value: plainValueOf(1),
             quality: e.value,
           ),
       }),

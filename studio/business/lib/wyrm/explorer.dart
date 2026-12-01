@@ -14,12 +14,14 @@ import 'package:models/node_glyph.dart';
 import 'package:models/node_info.dart';
 import 'package:models/node_kind.dart';
 import 'package:models/param_spec.dart';
+import 'package:models/plain_value.dart';
 import 'package:models/point_mark.dart';
 import 'package:models/point_param.dart';
 import 'package:models/point_register.dart';
 import 'package:models/quality.dart';
 import 'package:models/read_failure.dart';
 import 'package:models/staged_change.dart';
+import 'package:models/word_order.dart';
 import 'package:wyrm_client/wyrm_client.dart' show Perm, TypeCode;
 
 import '../common/memo.dart';
@@ -29,6 +31,7 @@ import '../redux/nodes/actions/stage_point_edit_action.dart';
 import 'decode/decoded.dart';
 import 'decode/live_values.dart';
 import 'decode/node_glyph.dart';
+import 'decode/plain_value.dart';
 import 'decode/point_edit.dart';
 import 'history_steps.dart';
 import 'kinds.dart';
@@ -241,19 +244,36 @@ final class ExplorerNodeRow extends ExplorerChildRow {
 }
 
 /// One field of a node's or a point's `edit` (or one the board shows the
-/// driver has no parameter for: `missing`).
-typedef ExplorerField = ({
+/// driver has no parameter for: [missing]).
+final class ExplorerField {
+  const ExplorerField({
+    required this.code,
+    required this.param,
+    required this.label,
+    required this.spec,
+    required this.description,
+    required this.missing,
+    this.value,
+    this.order,
+  });
+
   /// The parameter's name in the `edit`.
-  String code,
-  PointParam? param,
+  final String code;
+  final PointParam? param;
 
   /// The domain's label: the parameter's display name, else its name.
-  String label,
-  ParamSpec? spec,
-  Object? value,
-  String? description,
-  bool missing,
-});
+  final String label;
+  final ParamSpec? spec;
+
+  /// What it holds: the staged value, else the parameter's default; null
+  /// for none.
+  final PlainValue? value;
+
+  /// The word order a register's type gives (the board's own field).
+  final WordOrder? order;
+  final String? description;
+  final bool missing;
+}
 
 /// A section of the inspector or of the Parameters tab.
 sealed class ExplorerSection {
@@ -443,7 +463,10 @@ final class PointInspector extends ExplorerInspector {
 
   /// How a new value is typed; null when the point cannot be set.
   final TypeCode? edit;
-  final Object? editValue;
+
+  /// The value a new one starts from: the point's own, when it is a
+  /// number, a flag or a text (an enum by its name); null for none.
+  final PlainValue? editValue;
   final List<String> choices;
 
   /// Why the user cannot set it.
@@ -1154,12 +1177,18 @@ extension type ExplorerView(AppState _state) {
     final staged = _state.changes.table[StagePointEditAction.idOf(key)]?.args;
     return [
       for (final (:spec, :param) in params)
-        (
+        ExplorerField(
           code: spec.name,
           param: param,
           label: labelOf(spec.name, display: spec.display),
           spec: spec,
-          value: staged?[spec.name] ?? spec.defaultValue?.raw,
+          value: switch (staged?[spec.name]) {
+            final s? => plainValueOf(s),
+            null => switch (spec.defaultValue) {
+              final d? => plainOfJson(d),
+              null => null,
+            },
+          },
           description: spec.description,
           missing: false,
         ),
@@ -1167,15 +1196,16 @@ extension type ExplorerView(AppState _state) {
   }
 
   /// A field the board shows that the driver has no parameter for.
-  static ExplorerField _missing(PointParam param, {Object? value}) => (
-    code: param.wire,
-    param: param,
-    label: param.wire,
-    spec: null,
-    value: value,
-    description: null,
-    missing: true,
-  );
+  static ExplorerField _missing(PointParam param, {WordOrder? order}) =>
+      ExplorerField(
+        code: param.wire,
+        param: param,
+        label: param.wire,
+        spec: null,
+        order: order,
+        description: null,
+        missing: true,
+      );
 
   /// The node's `edit` as a form, its attributes, its diagnostics (the
   /// inspector's; the Parameters tab has none).
@@ -1273,7 +1303,7 @@ extension type ExplorerView(AppState _state) {
       final dtype = '${staged?['dtype'] ?? d?.cfg['dtype'] ?? ''}';
       registerFields.insert(
         registerFields.indexWhere((f) => f.param == PointParam.dtype) + 1,
-        _missing(PointParam.wordOrder, value: wordOrderOf(dtype)),
+        _missing(PointParam.wordOrder, order: wordOrderOf(dtype)),
       );
     }
     final pollNow = staged?[PointParam.poll.wire] ?? poll?.defaultValue?.raw;
@@ -1367,9 +1397,15 @@ extension type ExplorerView(AppState _state) {
               },
         editValue: switch (v?.value) {
           // An enum is edited by its name and staged as its index.
-          final int i when choices.isNotEmpty =>
-            i >= 0 && i < choices.length ? choices[i] : null,
-          final Object x when x is num || x is bool || x is String => x,
+          PlainValueNumber(value: final i) when choices.isNotEmpty =>
+            i is int && i >= 0 && i < choices.length
+                ? PlainValue.text(choices[i])
+                : null,
+          final x?
+              when x is PlainValueNumber ||
+                  x is PlainValueFlag ||
+                  x is PlainValueText =>
+            x,
           _ => null,
         },
         choices: choices,
@@ -1516,8 +1552,8 @@ extension type ExplorerView(AppState _state) {
           (
             time: h.time,
             value: switch (h.value) {
-              final num n when choices.isNotEmpty => valueText(
-                n,
+              final n? when choices.isNotEmpty => valueText(
+                PlainValue.number(n),
                 choices: choices,
               ),
               _ => h.text,

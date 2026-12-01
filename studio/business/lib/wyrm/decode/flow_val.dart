@@ -1,12 +1,14 @@
 import 'package:models/flow_summary.dart';
+import 'package:models/plain_value.dart';
 import 'package:wyrm_client/wyrm_client.dart';
 
-import '../mappers/values.dart';
 import 'decoded.dart';
 import 'fields.dart';
+import 'live_fields.dart';
+import 'live_value.dart';
 
 /// A flow's own `~val` (`dataflows/<id>`, spec 06): `{state, error,
-/// version, deployed_by, since}`, as a live sample hands it (JSON). State
+/// version, deployed_by, since}`, as a live sample hands it. State
 /// 0 runs, 2 is an error; no state is a draft never deployed.
 final class FlowVal {
   const FlowVal({this.state, this.error, this.version, this.deployedBy});
@@ -28,27 +30,26 @@ final class FlowVal {
   int get hashCode => Object.hash(state, error, version, deployedBy);
 }
 
-/// [value] (a flow's `~val` as JSON) read. No value is an empty one (a
+/// [value] (a flow's `~val`) read. No value is an empty one (a
 /// draft never deployed). A value that is no map, or a field of another
 /// type, is [Invalid] with the field: a flow whose state cannot be read is
 /// never taken for a draft.
-Decoded<FlowVal> flowValOf(Object? value) {
-  if (value == null) {
-    return const Valid(FlowVal());
-  }
-  if (value is! Map<String, Object?>) {
+Decoded<FlowVal> flowValOf(PlainValue? value) {
+  final fields = switch (value) {
+    null || PlainValueNothing() => const <String, PlainValue>{},
+    _ => liveFields(value),
+  };
+  if (fields == null) {
     return const Invalid('flow value', '', 'not a map');
   }
-  int? whole(String field) => switch (value[field]) {
-    null => null,
-    final int i => i,
-    final double d when d == d.truncateToDouble() => d.toInt(),
-    _ => throw BadField(field, 'not a whole number'),
+  int? whole(String field) => switch (liveInt(fields[field], '', field)) {
+    Valid(:final value) => value,
+    Invalid() => throw BadField(field, 'not a whole number'),
   };
-  String? text(String field) => switch (value[field]) {
-    null || '' => null,
-    final String s => s,
-    _ => throw BadField(field, 'not a text'),
+  String? text(String field) => switch (liveText(fields[field], '', field)) {
+    Valid(value: '') => null,
+    Valid(:final value) => value,
+    Invalid() => throw BadField(field, 'not a text'),
   };
   return decoding(
     'flow value',
@@ -63,7 +64,7 @@ Decoded<FlowVal> flowValOf(Object? value) {
 
 /// [value] (a flow's `~val` as it is read from the wire) read, as
 /// [flowValOf] reads a live one.
-Decoded<FlowVal> flowValOfWire(Value? value) => flowValOf(toDart(value));
+Decoded<FlowVal> flowValOfWire(Value? value) => flowValOf(plainOfWire(value));
 
 /// The summary of flow [id] from its `~val` as [read]. A value Studio
 /// cannot read gives a summary that says so ([FlowSummary.unreadable]):

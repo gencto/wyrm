@@ -7,8 +7,10 @@ import 'package:models/flow_draft.dart';
 import 'package:models/live_value.dart';
 import 'package:models/node_info.dart';
 import 'package:models/node_type.dart';
+import 'package:models/plain_value.dart';
 import 'package:models/quality.dart';
 
+import '../decode/plain_value.dart';
 import '../decode/table_value.dart';
 import '../mappers/block_cfg.dart';
 import '../mappers/csv_table.dart';
@@ -40,7 +42,7 @@ final class ViewerTable extends Equatable {
   const ViewerTable(this.value) : empty = false;
   const ViewerTable.empty() : value = null, empty = true;
 
-  final Object? value;
+  final PlainValue? value;
   final bool empty;
 
   @override
@@ -104,7 +106,7 @@ final class FieldViewerView extends ViewerView {
 
   /// The engine's name of the field.
   final String field;
-  final Object? value;
+  final PlainValue? value;
   final bool known;
 
   /// The value shown is the typed [table] (the field has no value of its
@@ -177,19 +179,17 @@ ViewerView? viewerViewOf(
           JsonNull() || JsonText(text: '')
               when b.type.known != KnownBlock.tableFromJson =>
             const ViewerTable.empty(),
-          final x when tableValueOf(x.raw, rowsOfMaps: true) != null =>
-            ViewerTable(
-              x.raw,
-            ),
+          final x when tableValueOf(plainOfJson(x), rowsOfMaps: true) != null =>
+            ViewerTable(plainOfJson(x)),
           _ => null,
         }
       : null;
-  final shownTable = v.raw == null && typedTable != null;
+  final shownTable = v.shown == null && typedTable != null;
   return FieldViewerView(
     b.id,
     field: f.name,
-    value: v.raw,
-    known: shownTable || v.raw != null || v.live,
+    value: v.shown,
+    known: shownTable || v.shown != null || v.live,
     shownTable: shownTable,
     table: typedTable,
     // A table's rows (ADR 0044 §2) and a date (µs, §3) by the field.

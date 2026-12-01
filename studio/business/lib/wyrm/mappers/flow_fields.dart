@@ -12,6 +12,7 @@ import 'package:models/flow_edge.dart';
 import 'package:models/live_value.dart';
 import 'package:models/node_type.dart';
 import 'package:models/param_spec.dart';
+import 'package:models/plain_value.dart';
 import 'package:models/port_end.dart';
 import 'package:models/port_side.dart';
 import 'package:models/port_type.dart';
@@ -20,6 +21,7 @@ import 'package:wyrm_client/wyrm_client.dart' show TypeCode;
 
 import '../decode/flow_rows.dart';
 import '../decode/live_values.dart';
+import '../decode/plain_value.dart';
 import '../labels.dart';
 import 'block_cfg.dart';
 import 'config_text.dart';
@@ -1603,7 +1605,7 @@ final class FieldValue {
     this.bound = false,
     this.bad = false,
     this.live = false,
-    this.raw,
+    this.shown,
     this.json,
     this.quality,
   });
@@ -1611,10 +1613,10 @@ final class FieldValue {
   final String text;
 
   /// The value itself, as [text] reads it in short: a map or a list whole,
-  /// for the field's viewer.
-  final Object? raw;
+  /// for the field's viewer; null when nothing is shown.
+  final PlainValue? shown;
 
-  /// [raw] as JSON, decoded where it was read (a typed value as the config
+  /// [shown] as JSON, decoded where it was read (a typed value as the config
   /// holds it, a sample by [liveJsonOf]); null when there is none or it is
   /// no JSON.
   final JsonValue? json;
@@ -1654,16 +1656,23 @@ FieldValue fieldValue(
       f.inPort != null &&
       d.edges.any((e) => e.to == b.id && e.toPort == f.inPort);
   LiveValue? sample;
-  Object? shown;
+  PlainValue? shown;
   JsonValue? json;
-  // What the field shows: a sample's value, or a typed one (as JSON).
+  // What the field shows: a sample's value (a sample of nothing shows
+  // nothing), or a typed one (as JSON).
   void showLive(LiveValue? s) {
-    shown = s?.value;
+    shown = switch (s?.value) {
+      null || PlainValueNothing() => null,
+      final v => v,
+    };
     json = s == null ? null : liveJsonOf(s);
   }
 
   void showTyped(JsonValue v) {
-    shown = v.raw;
+    shown = switch (v) {
+      JsonNull() => null,
+      _ => plainOfJson(v),
+    };
     json = v;
   }
 
@@ -1676,7 +1685,7 @@ FieldValue fieldValue(
         sample =
             live(portKey(PortSide.output, b.id, f.outPort!)) ??
             (bound ? live(portKey(PortSide.input, b.id, f.inPort!)) : null);
-        if (sample?.value != null) {
+        if (sample != null && sample.value is! PlainValueNothing) {
           showLive(sample);
         } else if (bound) {
           showLive(null);
@@ -1732,24 +1741,25 @@ FieldValue fieldValue(
       }
   }
   final point = f.kind == FieldKind.input || f.kind == FieldKind.output;
+  final value = shown ?? const PlainValue.nothing();
   return FieldValue(
-    switch (shown) {
+    switch (value) {
       _ when jsonShortText(json) != null => jsonShortText(json)!,
       // A date of the engine (µs) reads as a date and time.
-      _ when isTimeField(b.type, f.port) && dateText(shown) != null => dateText(
-        shown,
+      _ when isTimeField(b.type, f.port) && dateText(value) != null => dateText(
+        value,
       )!,
       _ when point && sample != null => valueText(
-        shown,
+        value,
         unit: unit,
         choices: choices,
       ),
-      _ => valueText(shown),
+      _ => valueText(value),
     },
     bound: bound,
     bad: sample?.quality == Quality.bad,
     live: sample != null,
-    raw: shown,
+    shown: shown,
     json: json,
     quality: sample?.quality,
   );

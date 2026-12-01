@@ -2,6 +2,7 @@ import 'package:async_redux/async_redux.dart';
 import 'package:business/redux/app_state.dart';
 import 'package:business/redux/services/live_values/live_values_dispatcher.dart';
 import 'package:business/redux/services/tree_watch/tree_watch_dispatcher.dart';
+import 'package:business/wyrm/decode/plain_value.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:models/live_value.dart';
 import 'package:wyrm_client/wyrm_client.dart';
@@ -32,8 +33,14 @@ void main() {
 
   test('a batch of live values is one state', () async {
     LiveValuesDispatcher(store: s).onValues({
-      'wy/central/downstream/m/a': LiveValue(time: DateTime(2026), value: 1),
-      'wy/central/downstream/m/b': LiveValue(time: DateTime(2026), value: 2),
+      'wy/central/downstream/m/a': LiveValue(
+        time: DateTime(2026),
+        value: plainValueOf(1),
+      ),
+      'wy/central/downstream/m/b': LiveValue(
+        time: DateTime(2026),
+        value: plainValueOf(2),
+      ),
     });
     await pumpEventQueue();
     expect(changes, hasLength(1));
@@ -56,7 +63,10 @@ void main() {
     expect(s.state.problems.toasts, isNotEmpty);
     changes.clear();
     d.onValues({
-      'wy/central/downstream/m/a': LiveValue(time: DateTime(2026), value: 1),
+      'wy/central/downstream/m/a': LiveValue(
+        time: DateTime(2026),
+        value: plainValueOf(1),
+      ),
     });
     await pumpEventQueue();
     expect(changes, hasLength(1));

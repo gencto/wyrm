@@ -15,7 +15,10 @@ class DisconnectEdgeAction extends Action {
   final String to;
   final String toPort;
   final String? param;
-  final Object? keep;
+
+  /// The value kept, as JSON; null when there is none or it is no JSON
+  /// within the bound (`liveJsonOf`).
+  final JsonValue? keep;
 
   @override
   AppState? reduce() {
@@ -31,8 +34,8 @@ class DisconnectEdgeAction extends Action {
     // kept: the parameter shows its default again.
     final keep = this.keep;
     final blocks =
-        b != null && param != null && keep != null && JsonValue.isJson(keep)
-        ? d.blocks.add(to, b.copyWith(cfg: b.cfg.add(param, keep)))
+        b != null && param != null && keep != null && keep is! JsonNull
+        ? d.blocks.add(to, b.copyWith(cfg: b.cfg.add(param, keep.raw)))
         : d.blocks;
     return state.copyWith.flowEditor(
       draft: d.copyWith(

@@ -8,6 +8,7 @@ import 'package:business/redux/login/actions/log_in_action.dart';
 import 'package:business/redux/login/actions/set_gateway_action.dart';
 import 'package:business/redux/login/actions/set_password_action.dart';
 import 'package:business/redux/login/actions/set_user_action.dart';
+import 'package:business/wyrm/decode/plain_value.dart';
 import 'package:business/wyrm/mappers/values.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
@@ -363,7 +364,7 @@ class FlowApp {
       for (final e in values.entries)
         e.key: LiveValue(
           time: DateTime.utc(2026, 11, 12, 2, 2),
-          value: e.value,
+          value: plainValueOf(e.value),
         ),
     }),
   );

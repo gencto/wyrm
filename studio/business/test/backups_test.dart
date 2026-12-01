@@ -51,6 +51,7 @@ import 'package:business/redux/system/actions/set_shown_action.dart';
 import 'package:business/redux/updates/actions/open_update_action.dart';
 import 'package:business/wyrm/backup_plan.dart';
 import 'package:business/wyrm/decode/backup_job.dart';
+import 'package:business/wyrm/decode/plain_value.dart';
 import 'package:business/wyrm/failures.dart';
 import 'package:business/wyrm/package_check.dart';
 import 'package:business/wyrm/transfer.dart';
@@ -471,7 +472,7 @@ void main() {
     test('the values of a backup overlay its meta; times are ISO texts', () {
       final j = backupLiveOf(
         const BackupJob(id: 'b1'),
-        (leaf) => switch (leaf) {
+        (leaf) => plainValueOf(switch (leaf) {
           'status' => 'done',
           'progress' => 100,
           'size' => 4096,
@@ -480,7 +481,7 @@ void main() {
           'send_status' => 'sending',
           'send_progress' => 40,
           _ => null,
-        },
+        }),
         'b1',
       );
       expect(j.status, BackupStatus.done);

@@ -1,5 +1,6 @@
 import 'package:models/field_id.dart';
 
+import '../../../wyrm/decode/live_values.dart';
 import '../../../wyrm/flow_view/flow_view.dart';
 import '../../app_state.dart';
 import '../../common/action.dart';
@@ -31,7 +32,7 @@ class UnbindFieldAction extends Action {
         block,
         port,
         param: f.spec?.name,
-        keep: f.typed ? last?.value : null,
+        keep: f.typed && last != null ? liveJsonOf(last) : null,
       ),
     );
     return null;

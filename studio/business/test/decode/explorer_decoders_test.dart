@@ -3,6 +3,7 @@ import 'package:business/wyrm/decode/audit_entry.dart';
 import 'package:business/wyrm/decode/decoded.dart';
 import 'package:business/wyrm/decode/hist_point.dart';
 import 'package:business/wyrm/decode/live_values.dart';
+import 'package:business/wyrm/decode/plain_value.dart';
 import 'package:business/wyrm/decode/point_edit.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -143,26 +144,38 @@ void main() {
 
   group('live samples', () {
     test('a link state by code or by name', () {
-      expect(linkStateSampleOf(2), const Valid(LinkState.connected));
-      expect(linkStateSampleOf('failed'), const Valid(LinkState.failed));
-      expect(linkStateSampleOf(9), isA<Invalid<LinkState>>());
-      expect(linkStateSampleOf('gone'), isA<Invalid<LinkState>>());
-      expect(linkStateSampleOf(1.5), isA<Invalid<LinkState>>());
+      expect(
+        linkStateSampleOf(plainValueOf(2)),
+        const Valid(LinkState.connected),
+      );
+      expect(
+        linkStateSampleOf(plainValueOf('failed')),
+        const Valid(LinkState.failed),
+      );
+      expect(linkStateSampleOf(plainValueOf(9)), isA<Invalid<LinkState>>());
+      expect(
+        linkStateSampleOf(plainValueOf('gone')),
+        isA<Invalid<LinkState>>(),
+      );
+      expect(linkStateSampleOf(plainValueOf(1.5)), isA<Invalid<LinkState>>());
     });
 
     test("a broker's connected is a bool", () {
-      expect(brokerConnectedOf(false), const Valid(false));
-      expect(brokerConnectedOf('yes'), isA<Invalid<bool>>());
+      expect(brokerConnectedOf(plainValueOf(false)), const Valid(false));
+      expect(brokerConnectedOf(plainValueOf('yes')), isA<Invalid<bool>>());
     });
 
     test("a flow's value: running, an error, a draft, since", () {
       final run = valid(
-        flowSampleOf('f', {
-          'state': 0,
-          'version': 3,
-          'deployed_by': 'user:olena',
-          'since': 1700000000000000,
-        }),
+        flowSampleOf(
+          'f',
+          plainValueOf({
+            'state': 0,
+            'version': 3,
+            'deployed_by': 'user:olena',
+            'since': 1700000000000000,
+          }),
+        ),
       );
       expect(
         (run.running, run.version, run.deployedBy),
@@ -174,13 +187,15 @@ void main() {
       );
       expect(run.since?.microsecondsSinceEpoch, 1700000000000000);
       // an error with no words of its own: an empty problem, `ui` words it
-      final err = valid(flowSampleOf('f', {'state': 2}));
+      final err = valid(flowSampleOf('f', plainValueOf({'state': 2})));
       expect(err.problem, '');
-      final said = valid(flowSampleOf('f', {'state': 2, 'error': 'boom'}));
+      final said = valid(
+        flowSampleOf('f', plainValueOf({'state': 2, 'error': 'boom'})),
+      );
       expect(said.problem, 'boom');
       final draft = valid(flowSampleOf('f', null));
       expect(draft.draft, isTrue);
-      expect(flowSampleOf('f', 'x'), isA<Invalid<Object?>>());
+      expect(flowSampleOf('f', plainValueOf('x')), isA<Invalid<Object?>>());
     });
   });
 
@@ -234,9 +249,13 @@ void main() {
   });
 
   test("a driver's status: its name, and the state this client knows", () {
-    final s = driverStatusSampleOf(1, ['connected', 'Connecting', 'gone']);
+    final s = driverStatusSampleOf(plainValueOf(1), [
+      'connected',
+      'Connecting',
+      'gone',
+    ]);
     expect((s.name, s.status), ('Connecting', DriverStatus.connecting));
-    final own = driverStatusSampleOf('warming', const []);
+    final own = driverStatusSampleOf(plainValueOf('warming'), const []);
     expect((own.name, own.status), ('warming', null));
   });
 }

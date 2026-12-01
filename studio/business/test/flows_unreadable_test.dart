@@ -8,6 +8,7 @@ import 'package:business/redux/login/actions/set_password_action.dart';
 import 'package:business/redux/login/actions/set_user_action.dart';
 import 'package:business/wyrm/decode/decoded.dart';
 import 'package:business/wyrm/decode/flow_val.dart';
+import 'package:business/wyrm/decode/plain_value.dart';
 import 'package:business/wyrm/mappers/flow_value_mapper.dart';
 import 'package:business/wyrm/mappers/live_overlay_mapper.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -42,7 +43,7 @@ void main() {
         ([0, 4], '', 'not a map'),
       ]) {
         expect(
-          flowValOf(value),
+          flowValOf(plainValueOf(value)),
           Invalid<FlowVal>('flow value', field, reason),
           reason: '$value',
         );
@@ -51,7 +52,10 @@ void main() {
 
     test('no value, and a value without a state, is a draft', () {
       expect(flowValOf(null), const Valid(FlowVal()));
-      expect(flowValOf(<String, Object?>{}), const Valid(FlowVal()));
+      expect(
+        flowValOf(plainValueOf(<String, Object?>{})),
+        const Valid(FlowVal()),
+      );
       final draft = flowSummaryOfValue('f', null);
       expect(
         (draft.draft, draft.running, draft.unreadable),
@@ -73,7 +77,11 @@ void main() {
         'running',
         7,
       ]) {
-        final f = flowSummaryOfValue('pump', value, description: 'Pump');
+        final f = flowSummaryOfValue(
+          'pump',
+          plainValueOf(value),
+          description: 'Pump',
+        );
         expect(f.unreadable, isTrue, reason: '$value');
         expect(f.draft, isFalse, reason: '$value');
         expect(f.running, isFalse, reason: '$value');
@@ -85,7 +93,10 @@ void main() {
     });
 
     test('a value it reads is as before', () {
-      final f = flowSummaryOfValue('pump', {'state': 0, 'version': 2});
+      final f = flowSummaryOfValue(
+        'pump',
+        plainValueOf({'state': 0, 'version': 2}),
+      );
       expect(
         (f.running, f.draft, f.unreadable, f.version),
         (
@@ -107,7 +118,7 @@ void main() {
 
   group('the live value over a row (Flows while it is shown)', () {
     LiveValue live(Object? value) =>
-        LiveValue(time: DateTime.utc(2026), value: value);
+        LiveValue(time: DateTime.utc(2026), value: plainValueOf(value));
 
     test('a row that ran, a live value Studio cannot read: the state is '
         'not known, the last version read stays', () {
@@ -248,11 +259,11 @@ void main() {
           ApplyLiveValuesAction({
             '$base/ok': LiveValue(
               time: DateTime.utc(2026),
-              value: const {'state': 'running', 'version': 3},
+              value: plainValueOf(const {'state': 'running', 'version': 3}),
             ),
             '$base/odd': LiveValue(
               time: DateTime.utc(2026),
-              value: const {'state': 0, 'version': 4},
+              value: plainValueOf(const {'state': 0, 'version': 4}),
             ),
           }),
         );

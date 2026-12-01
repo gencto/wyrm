@@ -19,8 +19,8 @@ import 'package:ui/trees/json_tree.dart';
 /// Bytes a viewer dumps as hex; the rest is counted (16 a row).
 const int _maxBytes = 16 * 1024;
 
-/// The viewer of a value (a flow field's, a point's): [value] as a live
-/// value holds it, drawn by its type (docs/studio.md §6.8).
+/// The viewer of a value (a flow field's, a point's): [value] typed as a
+/// live value holds it, drawn by its type (docs/studio.md §6.8).
 ///
 /// - a table (ADR 0044 §2: `{columns, rows}`, or with [rowsOfMaps] a list
 ///   of maps): a grid of all its rows ([tableDataOf]);
@@ -38,7 +38,7 @@ const int _maxBytes = 16 * 1024;
 /// (its grid adds the first one).
 ValueViewerVm valueViewerOf({
   required String title,
-  required Object? value,
+  required PlainValue value,
   bool known = true,
   String? unit,
   List<String> choices = const [],
@@ -60,7 +60,7 @@ ValueViewerVm valueViewerOf({
       content: t.columns.isEmpty && !editable
           ? EmptyContentVm(s.tableNoColumns)
           : TableContentVm(t),
-      copy: _prettyOnce(value!),
+      copy: _prettyOnce(value),
       quality: quality,
     );
   }
@@ -72,7 +72,7 @@ ValueViewerVm valueViewerOf({
         dateText(value)!,
         unit: '${dateTextUtc(value)} · ${valueText(value)} µs',
       ),
-      copy: jsonEncode(value),
+      copy: jsonText(value),
       quality: quality,
     );
   }
@@ -85,7 +85,7 @@ ValueViewerVm valueViewerOf({
       quality: quality,
     );
   }
-  final shown = plainValueOf(value);
+  final shown = value;
   switch (shown) {
     case PlainValueNothing():
       return ValueViewerVm(
@@ -150,14 +150,14 @@ ValueViewerVm valueViewerOf({
         quality: quality,
       );
     case PlainValueNumber(value: final n):
-      final named = valueText(n, choices: choices);
-      final isEnum = choices.isNotEmpty && named != valueText(n);
+      final named = valueText(shown, choices: choices);
+      final isEnum = choices.isNotEmpty && named != valueText(shown);
       return ValueViewerVm(
         title: title,
         type: isEnum ? 'enum' : 'number',
         content: NumberContentVm(
           named,
-          unit: isEnum ? '= ${valueText(n)}' : (unit ?? ''),
+          unit: isEnum ? '= ${valueText(shown)}' : (unit ?? ''),
         ),
         copy: jsonEncode(n),
         quality: quality,
@@ -183,7 +183,7 @@ final _jsonTexts = Expando<String>('json texts');
 
 /// [v] as the grid of a table ([tableValueOf]), the same instance for the
 /// same value; null when it is none.
-TableDataVm? tableDataOf(Object? v, {bool rowsOfMaps = false}) =>
+TableDataVm? tableDataOf(PlainValue? v, {bool rowsOfMaps = false}) =>
     switch (tableValueOf(v, rowsOfMaps: rowsOfMaps)) {
       final t? => _tables[t] ??= TableDataVm(t.columns, [
         for (final r in t.rows) [for (final c in r) cellVmOf(c)],
@@ -192,7 +192,7 @@ TableDataVm? tableDataOf(Object? v, {bool rowsOfMaps = false}) =>
     };
 
 /// [_pretty] of the table [v], once per value.
-String _prettyOnce(Object v) => _jsonTexts[v] ??= _pretty(plainValueOf(v));
+String _prettyOnce(PlainValue v) => _jsonTexts[v] ??= _pretty(v);
 
 /// A cell of a table as the grid holds it.
 CellVm cellVmOf(PlainValue v) => switch (v) {

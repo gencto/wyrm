@@ -72,6 +72,7 @@ import 'package:models/panel_slot.dart';
 import 'package:models/param_spec.dart';
 import 'package:models/peer.dart';
 import 'package:models/peer_kind.dart';
+import 'package:models/plain_value.dart';
 import 'package:models/plan_step.dart';
 import 'package:models/profile_info.dart';
 import 'package:models/quarantine_entry.dart';
@@ -738,7 +739,7 @@ extension AssistantScreen on Selectors {
   /// The LLM tokens the agent used today, from its live value.
   num? get budgetUsed =>
       switch (live.values['${assistant.agent}/budget_used_today']?.value) {
-        final num n => n,
+        PlainValueNumber(:final value) => value,
         _ => null,
       };
 
@@ -1387,7 +1388,7 @@ extension LinksTables on Selectors {
     '$_linksRoot/sys/links/*/restore_points',
   ];
 
-  Object? _live(String key) => live.values['$_linksRoot/sys/$key']?.value;
+  PlainValue? _live(String key) => live.values['$_linksRoot/sys/$key']?.value;
 
   /// The state of each link: its live `sys/links/<id>/state` when watched.
   Map<String, LinkState> get _states => _linkStates.of(
@@ -1531,8 +1532,10 @@ extension LinksTables on Selectors {
 
   /// `sys/enable_quarantine` and `sys/allow_all_links` as the broker says
   /// them (false when it says nothing).
-  bool get holdsUnknown => _live('enable_quarantine') == true;
-  bool get allowsAllLinks => _live('allow_all_links') == true;
+  bool get holdsUnknown =>
+      _live('enable_quarantine') == const PlainValue.flag(true);
+  bool get allowsAllLinks =>
+      _live('allow_all_links') == const PlainValue.flag(true);
 }
 
 /// What System says about the broker on screen, from the values it serves
