@@ -160,7 +160,7 @@ void main() {
       for (final e in values.entries)
         '$_b/$id/${e.key}': LiveValue(
           time: DateTime.utc(2026, 11, 13, 16),
-          value: e.value,
+          value: plainValueOf(e.value),
         ),
     }),
   );
