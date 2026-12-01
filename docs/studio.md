@@ -110,7 +110,7 @@ Then the model fields by hand (`models/lib/*.dart`, freezed). One mapper per mod
 | `NodeInfo` | `key`, `name`, `display?`, `type?` (TypeCode name), `unit?`, `writable` (level or null), `hasChildren`, `hasHistory`, `isAction`, `profile?` | `list(key)` children (`~meta?view=list`) |
 | `LiveValue` | `value` (Object?), `quality` (`Quality`), `time` (DateTime) | `subscribe(pattern)` |
 | `LinkInfo` | `id`, `driver`, `mode` (`LinkMode`), `state` (installed/starting/connected/stopping/stopped/failed), `package?`, `version?`, `source?`, `sha256?`, `device?` (external: address), `certificateCn?`, `note?` | `sys/links/<id>` children and values |
-| `QuarantineEntry` | `cn`, `kind` (link/broker), `from?`, `firstSeen?`, `via` (List<String>), `key?` (broker key hash), `deauthorized` (bool) | `sys/quarantine/<cn>` |
+| `QuarantineEntry` | `cn`, `kind` (link/broker), `firstSeen?`, `via` (List<String>), `key?` (broker key hash), `deauthorized` (bool, `attr.held`); the broker keeps no source address | `sys/quarantine/<cn>` |
 | `PackageInfo` | `name`, `version`, `kind` (process/wasm), `source`, `sha256` | `sys/packages/<name>` |
 | `PackageCheck` | `title`, `detail`, `result` (ok/failed/skipped) | §6.2 custom package check |
 | `Peer` | `site`, `kind` (`PeerKind`), `parent?`, `connected`, `url?`, `status?`, `allowConfig?`, `valHz?`, `via` (List<String>), `platform?` (mqtt/sparkplug/thingsboard/azure/aws) | `sys/upstream/<u>`, `wy/<site>/downstream/<d>`, `sys/quarantine` (kind broker), uplink `<name>` |
@@ -388,7 +388,7 @@ Boards: *Studio · Sites*, *Sites · Chain, a broker waits*, *Sites · Star*, *S
 | upstream | url, status, certificate, our key hash | `set('sys/upstream/<u>/enabled', bool)`, `set(…/allow_config, bool)`, `invoke('sys/upstream/<u>', 'remove')`; add: `invoke('sys/upstream', 'add', {name, url, ca, token, enabled})` |
 | this broker | listeners, version, counts | `invoke('sys/tokens', 'add', {count, hours})` → token shown once |
 | downstream broker | admitted how, relays, rights it gives | open its tree; `invoke('sys/quarantine', 'deauthorize', {link: <site>})` |
-| broker waiting | from, relays (`via`), key hash to compare | `invoke('sys/quarantine', 'authorize', {dsid, group, name, via})`, `reject` |
+| broker waiting | relays (`via`), key hash to compare | `invoke('sys/quarantine', 'authorize', {dsid, group, name, via})`, `reject` |
 | relayed site | through, admitted by | none from here (deauthorize its relay) |
 | device (external link) | address, CN | as Links › On other devices |
 | platform (uplink) | kind, url, status, counters | opens `downstream/uplink/<name>` in Explorer |

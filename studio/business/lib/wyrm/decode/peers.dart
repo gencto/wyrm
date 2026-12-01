@@ -76,27 +76,27 @@ Decoded<Peer> upstreamPeerOf(
 });
 
 /// The full `~meta` of `sys/quarantine/<node>` (`wy:quarantine`) as a
-/// [QuarantineEntry]: `attr {kind, first_seen, key, via, from | addr,
-/// held}`. `kind` is required and one of the broker's two: what waits
-/// under another kind is not shown as a link (its Authorize differs), it
-/// is [Invalid].
+/// [QuarantineEntry]: `attr {kind, first_seen, key, via, held}`
+/// (docs/broker.md; `held`: put back by Deauthorize). `kind` is required
+/// and one of the broker's two: what waits under another kind is not
+/// shown as a link (its Authorize differs), it is [Invalid]. The broker
+/// keeps no source address of a quarantined certificate.
 Decoded<QuarantineEntry> quarantineEntryOf(String node, NodeMeta m) =>
     decoding('quarantine entry', () {
       final f = Fields.attrs(m);
       final cn = m.displayName ?? node;
-      final from = f.textOr('from') ?? f.textOr('addr');
       final firstSeen = f.timeOr('first_seen');
       final deauthorized = f.flagOr('held') ?? false;
-      // read whatever the kind, so that one of another shape is refused
-      // with its name; a link keeps neither (the broker sends them for a
-      // broker's enrollment only)
+      // Read whatever the kind, so that one of another shape is refused
+      // with its name: these reads validate and are not dead code. A link
+      // keeps neither (the broker sends them for a broker's enrollment
+      // only).
       final via = f.listOr('via').lock;
       final key = f.textOr('key');
       return switch (f.name('kind', QuarantineKind.fromWire)) {
         QuarantineKind.link => QuarantineEntry.link(
           cn: cn,
           node: node,
-          from: from,
           firstSeen: firstSeen,
           deauthorized: deauthorized,
         ),
@@ -104,7 +104,6 @@ Decoded<QuarantineEntry> quarantineEntryOf(String node, NodeMeta m) =>
         QuarantineKind.broker => QuarantineEntry.broker(
           cn: cn,
           node: node,
-          from: from,
           firstSeen: firstSeen,
           via: via,
           key: key,

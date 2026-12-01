@@ -74,7 +74,6 @@ void sitesBroker(FakeWyrmApi api) {
       display: 'broker:line2',
       attr: {
         'kind': const VStr('broker'),
-        'from': const VStr('10.0.0.9:51234'),
         'via': const VArray([VStr('line4')]),
         'key': const VStr('SHA256:ab12…'),
       },
@@ -93,7 +92,6 @@ void sitesBroker(FakeWyrmApi api) {
       // `kind` is always there (control.rs `declare_quarantine`)
       attr: {
         'kind': const VStr('link'),
-        'from': const VStr('10.0.0.12:40001'),
       },
     )
     // the action forms and answers

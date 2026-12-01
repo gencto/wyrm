@@ -233,6 +233,16 @@ void main() {
         _valid(quarantineEntryOf('x', entry({'kind': const VStr('link')}))),
         isA<QuarantineLink>(),
       );
+      // the broker keeps no source address (#165): one is not read
+      expect(
+        _valid(
+          quarantineEntryOf(
+            'x',
+            entry({'kind': const VStr('link'), 'from': const VInt(3)}),
+          ),
+        ),
+        isA<QuarantineLink>(),
+      );
     });
 
     test('a kind that is missing or unknown is never shown as a link', () {
@@ -259,7 +269,6 @@ void main() {
         ('key', const VInt(1), 'not a text'),
         ('held', const VStr('yes'), 'not a bool'),
         ('via', const VInt(3), 'not an array'),
-        ('from', const VInt(3), 'not a text'),
       ]) {
         final i = _invalid(
           quarantineEntryOf(

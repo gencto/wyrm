@@ -224,14 +224,12 @@ final class QuarantineLinkData extends QuarantineData {
   const QuarantineLinkData({
     required super.node,
     required super.cn,
-    this.from,
     this.firstSeen,
     this.deauthorized = false,
     this.fields,
     this.reason,
   });
 
-  final String? from;
   final DateTime? firstSeen;
   final bool deauthorized;
 
@@ -245,7 +243,6 @@ final class QuarantineLinkData extends QuarantineData {
   List<Object?> get props => [
     node,
     cn,
-    from,
     firstSeen,
     deauthorized,
     fields,
@@ -259,7 +256,6 @@ final class QuarantineBrokerData extends QuarantineData {
   const QuarantineBrokerData({
     required super.node,
     required super.cn,
-    this.from,
     this.firstSeen,
     this.via = const [],
     this.key,
@@ -267,7 +263,6 @@ final class QuarantineBrokerData extends QuarantineData {
     this.reason,
   });
 
-  final String? from;
   final DateTime? firstSeen;
   final List<String> via;
   final String? key;
@@ -282,7 +277,6 @@ final class QuarantineBrokerData extends QuarantineData {
   List<Object?> get props => [
     node,
     cn,
-    from,
     firstSeen,
     via,
     key,

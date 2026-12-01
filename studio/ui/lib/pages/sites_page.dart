@@ -200,17 +200,10 @@ sealed class WaitingSiteVm extends SiteDetailVm {
 
 /// A link's certificate, decided in Links.
 final class WaitingLinkSiteVm extends WaitingSiteVm {
-  const WaitingLinkSiteVm(
-    super.name,
-    super.key, {
-    required super.cn,
-    this.from,
-  });
-
-  final String? from;
+  const WaitingLinkSiteVm(super.name, super.key, {required super.cn});
 
   @override
-  List<Object?> get props => [name, key, cn, from];
+  List<Object?> get props => [name, key, cn];
 }
 
 /// A downstream broker asking for Authorize.
@@ -219,13 +212,11 @@ final class WaitingBrokerSiteVm extends WaitingSiteVm {
     super.name,
     super.key, {
     required super.cn,
-    this.from,
     this.via = const [],
     this.hash,
     this.fields,
   });
 
-  final String? from;
   final List<String> via;
 
   /// The key hash to compare.
@@ -233,7 +224,7 @@ final class WaitingBrokerSiteVm extends WaitingSiteVm {
   final List<ParamFieldVm>? fields;
 
   @override
-  List<Object?> get props => [name, key, cn, from, via, hash, fields];
+  List<Object?> get props => [name, key, cn, via, hash, fields];
 }
 
 /// An entry Studio could not read: what waits is not known.
@@ -549,10 +540,6 @@ class SitesPage extends StatelessWidget {
         ),
         keyName: key,
         facts: [
-          if (d
-              case WaitingLinkSiteVm(from: final f?) ||
-                  WaitingBrokerSiteVm(from: final f?))
-            FactVm(label: s.factFrom, value: f, mono: true),
           if (d case WaitingBrokerSiteVm(:final via) when via.isNotEmpty)
             FactVm(label: s.factRelays, value: via.join(', '), mono: true),
           if (d case WaitingBrokerSiteVm(hash: final k?))
