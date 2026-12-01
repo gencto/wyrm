@@ -18,15 +18,16 @@ import '../mappers/value_text.dart';
 /// The two blocks of the inside of a custom block: its inputs and its
 /// outputs ([blockInputsId], [blockOutputsId]).
 enum Boundary {
-  inputs,
-  outputs;
+  inputs(blockInputsId),
+  outputs(blockOutputsId);
+
+  const Boundary(this.id);
+
+  /// The id of the block in the inside of a custom block.
+  final String id;
 
   /// The boundary block [id] is, or null for a block of the flow.
-  static Boundary? of(String id) => switch (id) {
-    blockInputsId => inputs,
-    blockOutputsId => outputs,
-    _ => null,
-  };
+  static Boundary? of(String id) => values.where((b) => b.id == id).firstOrNull;
 }
 
 /// The width of the inputs and outputs blocks of an inside view: names
