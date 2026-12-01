@@ -1,4 +1,7 @@
+import 'package:models/plain_value.dart';
+
 import '../../../wyrm/calls.dart';
+import '../../../wyrm/decode/plain_value.dart';
 import '../../app_state.dart';
 import '../../common/action.dart';
 import 'retrieve_peers_action.dart';
@@ -44,8 +47,8 @@ class AddUpstreamAction extends Action {
         r,
         '${site.root}/sys/upstream',
         'add',
-        thing: switch (args['name']) {
-          final String n => n,
+        thing: switch (plainValueOf(args['name'])) {
+          PlainValueText(:final text) => text,
           _ => null,
         },
       );
