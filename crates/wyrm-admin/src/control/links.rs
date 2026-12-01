@@ -31,6 +31,9 @@ pub(super) async fn watch_states(ctl: Arc<Control>, ctx: LinkCtx, embedded: Runn
     let mut connected: HashSet<String> = HashSet::new();
     let mut shown: HashMap<String, usize> = HashMap::new();
     let mut tick = tokio::time::interval(Duration::from_millis(250));
+    // samples were dropped and the tokens are not read again yet: tried on
+    // every tick until a read answers
+    let mut reread = false;
     loop {
         tokio::select! {
             s = live.next() => match s {
@@ -43,19 +46,22 @@ pub(super) async fn watch_states(ctl: Arc<Control>, ctx: LinkCtx, embedded: Runn
                         }
                     }
                 }
-                Some(Err(wyrm_link_sdk::feed::Lost)) => {
-                    // the tokens there now are the state
-                    if let Ok(replies) = ctx.client().liveliness().get(&down).await {
-                        connected.clear();
-                        while let Ok(r) = replies.recv_async().await {
-                            if let Some(id) = r.result().ok().and_then(|s| id_of(s.key_expr().as_str())) {
-                                connected.insert(id);
-                            }
-                        }
-                    }
-                }
+                Some(Err(wyrm_link_sdk::feed::Lost)) => reread = true,
             },
             _ = tick.tick() => {}
+        }
+        if reread {
+            // the tokens there now are the state
+            if let Ok(replies) = ctx.client().liveliness().get(&down).await {
+                let mut now = HashSet::new();
+                while let Ok(r) = replies.recv_async().await {
+                    if let Some(id) = r.result().ok().and_then(|s| id_of(s.key_expr().as_str())) {
+                        now.insert(id);
+                    }
+                }
+                connected = now;
+                reread = false;
+            }
         }
         let running: HashSet<String> = embedded.lock().await.keys().cloned().collect();
         for def in ctl.registry().links.values() {
