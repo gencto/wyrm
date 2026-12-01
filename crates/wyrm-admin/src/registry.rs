@@ -1297,7 +1297,7 @@ impl Registry {
 
     /// `Op::Update`: new mode and params; the replaced params go to the
     /// link's history.
-    fn update_link(&mut self, id: &str, mode: Mode, params: &[u8]) -> Result<(), String> {
+    fn update_link(&mut self, id: &str, mode: Mode, params: &Vec<u8>) -> Result<(), String> {
         let def = self
             .links
             .get_mut(id)
@@ -1311,7 +1311,8 @@ impl Registry {
             h.remove(0);
         }
         def.mode = mode;
-        params.clone_into(&mut def.params);
+        // `clone_from` reuses the buffer: why `params` is a `&Vec`, not a slice
+        def.params.clone_from(params);
         def.rev += 1;
         Ok(())
     }
