@@ -378,11 +378,8 @@ extension WaitingFor on Waiting {
   bool get systemLog => on<RetrieveSystemLogAction>();
 
   /// `ClearConnsAction` is in flight.
-  bool get systemActing => any(const [
-    ClearConnsAction,
-    PutProfileAction,
-    RemoveProfileAction,
-  ]);
+  bool get systemActing =>
+      any(const [ClearConnsAction, PutProfileAction, RemoveProfileAction]);
 
   /// `UpdatePackageAction` is in flight.
   bool get updatePackage => on<UpdatePackageAction>();
@@ -403,10 +400,8 @@ extension WaitingFor on Waiting {
   bool get setDeviceUnlock => on<SetDeviceUnlockAction>();
 
   /// The key or the password of the lock is being checked.
-  bool get unlocking => any(const [
-    UnlockWithDeviceAction,
-    UnlockWithPasswordAction,
-  ]);
+  bool get unlocking =>
+      any(const [UnlockWithDeviceAction, UnlockWithPasswordAction]);
 
   /// A key is being made and registered.
   bool get enableDevice => on<EnableDeviceAction>();
@@ -610,9 +605,7 @@ extension AssistantScreen on Selectors {
       writeHold ??
       (waiting.answerTask
           ? const HoldBusy()
-          : (t.questions.every(
-                  (q) => q.answered || picksOf(t.id, q.id).isEmpty,
-                )
+          : (t.questions.every((q) => q.answered || picksOf(t.id, q.id).isEmpty)
                 ? const HoldPickOne()
                 : null));
 
@@ -718,9 +711,7 @@ extension AssistantScreen on Selectors {
 
   /// The nodes the drawer watches for the marks of *What I found*.
   List<String> get drawerFindingKeys => switch (shownTask) {
-    final t? when assistant.drawer => [
-      for (final f in findingsShown(t)) f.key,
-    ],
+    final t? when assistant.drawer => [for (final f in findingsShown(t)) f.key],
     _ => const [],
   };
 
@@ -1268,9 +1259,8 @@ extension LinkInstallScreen on Selectors {
       categoriesOf(linkInstall.catalog);
 
   /// A check of the package or the backup failed.
-  bool get installCheckFailed => linkInstall.checks.any(
-    (c) => c.result == PackageCheckResult.failed,
-  );
+  bool get installCheckFailed =>
+      linkInstall.checks.any((c) => c.result == PackageCheckResult.failed);
 
   /// A link of the backup's id is on the broker: the install replaces it
   /// (in place, after a restore point).
@@ -1766,17 +1756,14 @@ extension SelectBrokerHealth on Selectors {
 
   /// The kept backups with their live values, newest first (the ids are in
   /// the order the broker made them).
-  List<BackupJob> get backupRows => _backupRows.of(
-    [
-      backups.table,
-      backups.view,
-      ..._sysInputs([
-        for (final id in backups.view)
-          for (final leaf in backupLeaves) 'backups/$id/$leaf',
-      ]),
-    ],
-    () => [for (final id in backups.view.reversed) ?backupJob(id)],
-  );
+  List<BackupJob> get backupRows => _backupRows.of([
+    backups.table,
+    backups.view,
+    ..._sysInputs([
+      for (final id in backups.view)
+        for (final leaf in backupLeaves) 'backups/$id/$leaf',
+    ]),
+  ], () => [for (final id in backups.view.reversed) ?backupJob(id)]);
 
   /// The broker's update as System offers it: null while the broker part
   /// does not exist ([Features.brokerUpdate]) and for a broker that says
@@ -2998,9 +2985,6 @@ extension type SelectBackups(AppState _state) {
 
   /// Returns unread
   IList<String> get unread => _state.backups.unread;
-
-  /// Returns applySent
-  bool get applySent => _state.backups.applySent;
 }
 
 extension type SelectBrokerUpdate(AppState _state) {

@@ -52,7 +52,6 @@ class UploadRestoreAction extends Action with NonReentrant, WaitingAction {
     return state.copyWith.backups(
       upload: upload,
       uploaded: size,
-      applySent: false,
     );
   }
 }
