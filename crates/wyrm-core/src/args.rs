@@ -20,6 +20,9 @@
 //!   struct, never copied;
 //! * a field of type `T` is required, `Option<T>` is optional; an argument that
 //!   is absent or `null` is not there;
+//! * a field of type [`Patch<T>`] is optional too, for an `edit` that can take
+//!   a value away (ADR 0029, spec 05 0.2.38): absent is [`Patch::Keep`], `null`
+//!   is [`Patch::Clear`], a value is [`Patch::Set`];
 //! * a name that is not a field is refused ([`Fault::Unknown`]): a typo must not
 //!   pass as "not given";
 //! * a name is one field: a struct that names a parameter twice, by two of its
@@ -400,6 +403,51 @@ pub fn at_most<T: PartialOrd + fmt::Display>(field: &str, v: &T, max: T) -> Resu
     Ok(())
 }
 
+/// One field of an `edit` that can also take a value away (ADR 0029, spec 05
+/// 0.2.38): absent keeps what is stored, `null` clears it, a value sets it.
+/// `#[derive(Args)]` declares it as it declares `Option<T>` (not required) and
+/// reads it with [`Reader::take_present`] and [`Field::patch`]. A named type,
+/// not `Option<Option<T>>`: the derive reads that as an `Option`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Patch<T> {
+    /// Not given: the stored value stays.
+    #[default]
+    Keep,
+    /// `null`: the stored value is taken away.
+    Clear,
+    /// A new value.
+    Set(T),
+}
+
+impl<T> Patch<T> {
+    /// The value after the patch over `base`, the value stored before it.
+    pub fn over(self, base: Option<T>) -> Option<T> {
+        match self {
+            Patch::Keep => base,
+            Patch::Clear => None,
+            Patch::Set(v) => Some(v),
+        }
+    }
+
+    /// The new value, if one is given.
+    pub fn set(&self) -> Option<&T> {
+        match self {
+            Patch::Set(v) => Some(v),
+            Patch::Keep | Patch::Clear => None,
+        }
+    }
+}
+
+/// A value that is or is not there, with no "clear": `None` keeps.
+impl<T> From<Option<T>> for Patch<T> {
+    fn from(v: Option<T>) -> Self {
+        match v {
+            Some(v) => Patch::Set(v),
+            None => Patch::Keep,
+        }
+    }
+}
+
 /// The arguments of one call while a struct takes its fields out of them.
 pub struct Reader {
     map: BTreeMap<String, Value>,
@@ -510,6 +558,23 @@ impl Field {
             self.value = None;
         }
         self
+    }
+
+    /// The field of an `edit` ([`Patch`]): absent is `Keep`, a `null` that is
+    /// there `Clear` (so it is taken with [`Reader::take_present`]), any other
+    /// value `Set` through `f`. After `nonempty`/`nonblank` an empty text is
+    /// absent, so `Keep`.
+    pub fn patch<T>(
+        self,
+        f: impl FnOnce(&mut Value) -> Result<T, Fault>,
+    ) -> Result<Patch<T>, ArgError> {
+        if matches!(self.value, Some(Value::Null)) {
+            if self.repeated {
+                return Err(ArgError::new(self.name, Fault::Repeated));
+            }
+            return Ok(Patch::Clear);
+        }
+        Ok(self.optional(f)?.into())
     }
 
     pub fn required<T>(
@@ -694,6 +759,56 @@ mod tests {
         assert_eq!(r.take("o").optional(Value::from_value), Ok(None));
         assert_eq!(r.finish(), Ok(()));
         assert_eq!(<Value as ArgValue>::TYPE, TypeCode::Dynamic);
+    }
+
+    /// An `edit`'s field: absent keeps, `null` clears, a value sets; an empty
+    /// text of a `nonempty` field keeps; an `Option` still reads `null` as not
+    /// there.
+    #[test]
+    fn a_patch_keeps_clears_or_sets() {
+        let mut r = Reader::new(map(&[
+            ("cleared", Value::Null),
+            ("set", Value::Float(2.5)),
+            ("empty", Value::from("")),
+            ("bad", Value::from("x")),
+            ("plain", Value::Null),
+        ]))
+        .unwrap();
+        assert_eq!(
+            r.take_present("cleared").patch(f64::from_value),
+            Ok(Patch::Clear)
+        );
+        assert_eq!(
+            r.take_present("set").patch(f64::from_value),
+            Ok(Patch::Set(2.5))
+        );
+        assert_eq!(
+            r.take_present("absent").patch(f64::from_value),
+            Ok(Patch::Keep)
+        );
+        assert_eq!(
+            r.take_present("empty").nonempty().patch(String::from_value),
+            Ok(Patch::Keep)
+        );
+        assert_eq!(
+            r.take_present("bad").patch(f64::from_value),
+            Err(ArgError::new("bad", Fault::Type("a number")))
+        );
+        // a name is still taken once, `null` or not
+        assert_eq!(
+            r.take_present("cleared").patch(f64::from_value),
+            Err(ArgError::new("cleared", Fault::Repeated))
+        );
+        assert_eq!(r.take("plain").optional(f64::from_value), Ok(None));
+        assert_eq!(r.finish(), Ok(()));
+
+        assert_eq!(Patch::Keep.over(Some(1)), Some(1));
+        assert_eq!(Patch::Clear.over(Some(1)), None);
+        assert_eq!(Patch::Set(2).over(Some(1)), Some(2));
+        assert_eq!(Patch::Set(2).set(), Some(&2));
+        assert_eq!(Patch::<u8>::from(None), Patch::Keep);
+        assert_eq!(Patch::from(Some(3)), Patch::Set(3));
+        assert_eq!(Patch::<u8>::default(), Patch::Keep);
     }
 
     #[test]
