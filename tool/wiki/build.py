@@ -423,6 +423,28 @@ HEADING = re.compile(r"^ {0,3}(#{1,6})[ \t]+(.*?)[ \t]*$")
 HTML_ID = re.compile(r"""<[^>]*\b(?:id|name)\s*=\s*["']([^"']+)["']""")
 
 
+def heading_text(raw: str) -> str:
+    """The text GitHub renders for a heading: without the closing hashes,
+    links, HTML tags and emphasis marks. The text of a code span is literal:
+    it is set aside first and put back without its backticks."""
+    spans: list[str] = []
+
+    def keep(m: re.Match) -> str:
+        ticks = len(m.group(1))
+        body = m.group(0)[ticks:-ticks]
+        if body.startswith(" ") and body.endswith(" ") and body.strip():
+            body = body[1:-1]
+        spans.append(body)
+        return f"\0{len(spans) - 1}\0"
+
+    t = re.sub(r"[ \t]+#+$", "", raw)
+    t = site.CODE_SPAN.sub(keep, t)
+    t = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", t)
+    t = re.sub(r"<[^>]+>", "", t)
+    t = re.sub(r"\*+|(?<!\w)_+|_+(?!\w)", "", t)
+    return re.sub("\0(\\d+)\0", lambda m: spans[int(m.group(1))], t).strip()
+
+
 def anchors(text: str) -> set[str]:
     """The anchors GitHub gives a Markdown page: one per heading (the text
     without its formatting, lower case, without punctuation, a dash for each
@@ -436,12 +458,7 @@ def anchors(text: str) -> set[str]:
         m = HEADING.match(line)
         if not m:
             continue
-        t = re.sub(r"[ \t]+#+$", "", m.group(2))
-        t = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", t)
-        t = re.sub(r"<[^>]+>", "", t)
-        t = t.replace("`", "")
-        t = re.sub(r"\*+|(?<!\w)_+|_+(?!\w)", "", t)
-        slug = re.sub(r"[^\w\- ]", "", t.strip().lower()).replace(" ", "-")
+        slug = re.sub(r"[^\w\- ]", "", heading_text(m.group(2)).lower()).replace(" ", "-")
         n = seen.get(slug, 0)
         seen[slug] = n + 1
         found.add(slug if n == 0 else f"{slug}-{n}")

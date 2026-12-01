@@ -357,6 +357,11 @@ class SlugTest(unittest.TestCase):
         self.assertEqual(wiki.anchors("```\n# not a heading\n```\n"), set())
         self.assertEqual(wiki.anchors('<a id="here"></a>\n'), {"here"})
         self.assertEqual(wiki.anchors("## [Link](x.md) and *em*\n"), {"link-and-em"})
+        # the text of a code span is literal: no tag, emphasis or link removed
+        self.assertEqual(wiki.anchors("# 06 — `dataflows/<id>/~def`\n"),
+                         {"06--dataflowsiddef"})
+        self.assertEqual(wiki.anchors("## `__init__` and _em_\n"), {"__init__-and-em"})
+        self.assertEqual(wiki.anchors("## [`x_y`](a.md) #\n"), {"x_y"})
 
 
 if __name__ == "__main__":
