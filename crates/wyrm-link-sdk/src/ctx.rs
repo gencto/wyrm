@@ -3,12 +3,12 @@
 use crate::error::{LinkError, Result};
 use crate::support::{Metrics, SecretStore};
 use crate::tree::{Changed, NodeTree};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock, Weak};
 use std::time::{Duration, Instant};
-use tracing::Instrument;
+use tracing::{debug, Instrument};
 pub use wyrm_core::clock::now_us;
 use wyrm_core::keyspace::{self, SUFFIX_META, SUFFIX_VAL};
 use wyrm_core::meta::ActionMeta;
@@ -22,7 +22,7 @@ use zenoh::Session;
 /// The root attribute that says the responder answers `~act/<a>?check` (spec 05 0.2.33).
 pub const CHECK_ATTR: &str = "check";
 
-/// After a parent's `~meta` (its `children`) was put, the next put of a
+/// After a parent's `~meta` (its `children`) was put, the next put of that
 /// parent waits this many times as long as that put took: the lists of a
 /// burst of new children cost at most 1/(1 + `HOLD_FACTOR`) of its time.
 const HOLD_FACTOR: u32 = 4;
@@ -30,41 +30,82 @@ const HOLD_FACTOR: u32 = 4;
 /// The longest a changed child list waits for its put.
 const HOLD_MAX: Duration = Duration::from_millis(500);
 
-/// A put of a changed child list that failed is tried again after this.
+/// A put or delete that failed is tried again after this; the pause doubles
+/// with each failure in a row, up to [`RETRY_MAX`].
 const RETRY: Duration = Duration::from_millis(250);
+const RETRY_MAX: Duration = Duration::from_secs(8);
 
-/// Parents whose child list changed and whose `~meta` is not put yet.
+/// Holds kept before the expired ones are dropped ([`Parents::hold_after`]).
+const HOLDS_PRUNE: usize = 1024;
+
+/// The longest a `~meta` put or a removal waits for its turn
+/// ([`Inner::meta_turn`]); past it the caller gets `timeout`.
+///
+/// The put itself has no timer of ours: in Zenoh 1.10.1 a put or delete is a
+/// synchronous call (`IntoFuture` is `ready(self.wait())`), so it is done
+/// before any timer could run. With `CongestionControl::Block` Zenoh bounds
+/// it: a transport blocked longer than `wait_before_close` (5 s by default)
+/// is closed; an in-process subscriber on Zenoh's default FIFO can still hold
+/// it while that FIFO is full (`crate::feed` has the handlers that never
+/// wait). What a slow put does is keep the turn; the others wait at most this
+/// long.
+const TURN_WAIT: Duration = Duration::from_secs(10);
+
+/// A put or removal that held the turn longer than this is logged.
+const TURN_SLOW: Duration = Duration::from_secs(1);
+
+/// What waits for [`flush_parents`]: parents whose child list changed and
+/// whose `~meta` is not put yet, and removed nodes whose keys are not
+/// deleted yet.
 ///
 /// A parent's `~meta` lists every child, so one put per new child makes a
 /// burst of n children cost n² (docs/backlog.md §14). The first change of a
-/// list is put at once, as it always was; while the hold that follows it
-/// lasts, a changed parent is only noted here and one task
-/// ([`flush_parents`]) puts it when the hold ends, once, with the list as
-/// it is then. A set, not a queue: it holds a path once, so it never grows
-/// beyond the tree, and nothing is lost when the driver is faster than the
-/// puts.
+/// list is put at once, as it always was; while the hold of that parent that
+/// follows lasts, a change is only noted here and one task
+/// ([`flush_parents`]) puts it when the hold ends, once, with the list as it
+/// is then. A hold is per parent: a burst under one parent never delays the
+/// list of another. A set, not a queue: it holds a path once, so it never
+/// grows beyond the tree, and nothing is lost when the driver is faster than
+/// the puts.
 ///
 /// A parent is noted before its put, also when the put is made at once,
 /// and the note goes only when a put that carried that change (or a later
 /// one) has succeeded, the node is gone or the link has stopped: a put
-/// that failed or was dropped half-way is made again by the task.
+/// that failed or was dropped half-way is made again by the task. The
+/// deletes of a removal are noted the same way, before the first one, and
+/// each note goes when its delete is done.
 #[derive(Default)]
 struct Parents {
     state: Mutex<ParentsState>,
-    /// Wakes [`flush_parents`]: a parent was noted, or the link has ended.
+    /// Wakes [`flush_parents`]: something was noted, or the link has ended.
     wake: tokio::sync::Notify,
     /// Puts of a parent's `~meta` for a changed child list (for tests and
     /// benches: it grows much slower than the children of a burst).
     puts: AtomicU64,
-    /// Test hooks: `~meta` puts to fail, and a gate before the puts of a node.
+    /// Test hooks ([`Hooks`]).
     #[cfg(feature = "harness")]
-    hooks: Mutex<(u32, Option<MetaGate>)>,
+    hooks: Mutex<Hooks>,
 }
 
-/// Test hook ([`LinkCtx::gate_meta_puts`]): every `~meta` put of one node
-/// stops between its read of the tree and the put, inside its turn, until
-/// the gate is opened.
+/// Test hooks of the `~meta` puts and the deletes of a link.
 #[cfg(feature = "harness")]
+#[derive(Default)]
+struct Hooks {
+    /// The next this many `~meta` puts fail.
+    fail_puts: u32,
+    /// The next this many removed nodes fail their delete.
+    fail_deletes: u32,
+    put_gate: Option<MetaGate>,
+    delete_gate: Option<MetaGate>,
+    /// Instead of [`TURN_WAIT`].
+    turn_wait: Option<Duration>,
+}
+
+/// Test hook ([`LinkCtx::gate_meta_puts`], [`LinkCtx::gate_deletes`]):
+/// every `~meta` put (or delete) of one node stops inside its turn, a put
+/// between its read of the tree and the put, until the gate is opened.
+#[cfg(feature = "harness")]
+#[doc(hidden)]
 #[derive(Clone)]
 pub struct MetaGate {
     path: Arc<str>,
@@ -76,6 +117,14 @@ pub struct MetaGate {
 
 #[cfg(feature = "harness")]
 impl MetaGate {
+    fn new(path: &str) -> Self {
+        Self {
+            path: path.into(),
+            stopped: Arc::new(tokio::sync::Semaphore::new(0)),
+            open: Arc::new(tokio::sync::Semaphore::new(0)),
+        }
+    }
+
     /// Wait until a put of the node has stopped at the gate (each stopped
     /// put is told once).
     pub async fn stopped(&self) {
@@ -88,6 +137,17 @@ impl MetaGate {
     pub fn open(&self) {
         self.open.close();
     }
+
+    /// Stop here if `gate` is for `path`, until it is opened.
+    async fn pass(gate: Option<MetaGate>, path: &str) {
+        if let Some(gate) = gate.filter(|g| &*g.path == path) {
+            gate.stopped.add_permits(1);
+            // an error = the gate was opened
+            if let Ok(p) = gate.open.acquire().await {
+                p.forget();
+            }
+        }
+    }
 }
 
 #[derive(Default)]
@@ -95,12 +155,65 @@ struct ParentsState {
     /// Parent → the number of its last change (`changes`).
     dirty: BTreeMap<String, u64>,
     changes: u64,
-    /// Until then a changed parent is noted, not put.
-    hold_until: Option<Instant>,
+    /// Parent → until then a change of its child list is noted, not put.
+    /// Kept for parents put lately only ([`HOLDS_PRUNE`]).
+    holds: HashMap<String, Instant>,
+    /// The size of `holds` at which expired holds are dropped next.
+    prune_at: usize,
+    /// After a failure: nothing waiting is tried before then.
+    retry_until: Option<Instant>,
+    /// The pause after the next failure (zero: [`RETRY`]).
+    backoff: Duration,
+    /// Removed nodes whose `~meta` and `~val` a removal left undeleted
+    /// (a failed delete, a dropped call).
+    deletes: BTreeSet<String>,
+    /// When [`flush_parents`] wakes by itself (`None`: it waits to be
+    /// woken). A note due later needs no wake: one task wake per noted child
+    /// would cost a burst more than the puts it saves.
+    planned: Option<Instant>,
 }
 
-/// Until disarmed: the put of a noted parent did not succeed (an error, or
-/// its future was dropped). The note stays; the task tries again.
+impl ParentsState {
+    /// The earliest time something waiting is due, if anything waits.
+    fn due(&self, now: Instant) -> Option<Instant> {
+        let parents = self
+            .dirty
+            .keys()
+            .map(|p| self.holds.get(p).copied().unwrap_or(now))
+            .min();
+        let deletes = (!self.deletes.is_empty()).then_some(now);
+        let first = parents.into_iter().chain(deletes).min()?;
+        Some(self.retry_until.map_or(first, |r| first.max(r)))
+    }
+
+    /// When a noted change of `parent` is due.
+    fn due_of(&self, parent: &str, now: Instant) -> Instant {
+        let hold = self.holds.get(parent).copied().unwrap_or(now);
+        self.retry_until.map_or(hold, |r| hold.max(r))
+    }
+
+    /// The hold of `parent` (or a retry after a failure) lasts at `now`.
+    fn held(&self, parent: &str, now: Instant) -> bool {
+        self.retry_until.is_some_and(|r| now < r)
+            || self.holds.get(parent).is_some_and(|until| now < *until)
+    }
+
+    /// Note a change of `parent`'s child list.
+    fn note(&mut self, parent: &str) {
+        self.changes += 1;
+        let change = self.changes;
+        match self.dirty.get_mut(parent) {
+            Some(c) => *c = change,
+            None => {
+                self.dirty.insert(parent.to_owned(), change);
+            }
+        }
+    }
+}
+
+/// Until disarmed: the put or the deletes of a noted path did not succeed
+/// (an error, or its future was dropped). The note stays; the task tries
+/// again after the pause of a failure.
 struct Unfinished<'a> {
     parents: &'a Parents,
     armed: bool,
@@ -109,13 +222,47 @@ struct Unfinished<'a> {
 impl Drop for Unfinished<'_> {
     fn drop(&mut self) {
         if self.armed {
-            let retry = Instant::now() + RETRY;
-            let mut st = self.parents.state();
-            if st.hold_until.is_none_or(|until| until < retry) {
-                st.hold_until = Some(retry);
-            }
-            drop(st);
-            self.parents.wake.notify_one();
+            self.parents.failed();
+        }
+    }
+}
+
+/// Until disarmed: a `~meta` put of `path` did not succeed (no turn in
+/// time, an error, or its future was dropped). `path` is noted, as a changed
+/// parent is, and the task puts it after the pause of a failure with the
+/// tree as it is then: no change of a node's `~meta` is lost because one put
+/// of it failed (a driver that declares the same meta again puts nothing).
+struct Retry<'a> {
+    parents: &'a Parents,
+    path: &'a str,
+    armed: bool,
+}
+
+impl Drop for Retry<'_> {
+    fn drop(&mut self) {
+        if self.armed {
+            self.parents.state().note(self.path);
+            self.parents.failed();
+        }
+    }
+}
+
+/// The deletes of a removal: what is not done when it goes (a failed
+/// delete, a dropped call) is left to [`flush_parents`], after the pause of a
+/// failure. Only what is left is shared: the task never waits for the turn of
+/// a removal that is still under way.
+struct Deletes<'a> {
+    parents: &'a Parents,
+    paths: Vec<String>,
+    done: usize,
+}
+
+impl Drop for Deletes<'_> {
+    fn drop(&mut self) {
+        let left = self.paths.get(self.done..).unwrap_or_default();
+        if !left.is_empty() {
+            self.parents.state().deletes.extend(left.iter().cloned());
+            self.parents.failed();
         }
     }
 }
@@ -125,10 +272,47 @@ impl Parents {
         self.state.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    /// Start the hold that follows parent puts which took `took`.
-    fn hold_after(&self, took: Duration) {
-        let hold = took.saturating_mul(HOLD_FACTOR).min(HOLD_MAX);
-        self.state().hold_until = Some(Instant::now() + hold);
+    /// Hold `parent` after its put, which took `took`.
+    fn hold_after(&self, parent: &str, took: Duration) {
+        let now = Instant::now();
+        let until = now + took.saturating_mul(HOLD_FACTOR).min(HOLD_MAX);
+        let mut st = self.state();
+        // amortized: after a prune the next one waits until the map doubled
+        if st.holds.len() >= st.prune_at.max(HOLDS_PRUNE) {
+            st.holds.retain(|_, u| now < *u);
+            st.prune_at = st.holds.len().saturating_mul(2);
+        }
+        match st.holds.get_mut(parent) {
+            Some(u) => *u = until,
+            None => {
+                st.holds.insert(parent.to_owned(), until);
+            }
+        }
+    }
+
+    /// A put or delete failed (or was dropped): try again after a pause that
+    /// grows with each failure in a row.
+    fn failed(&self) {
+        let mut st = self.state();
+        let pause = if st.backoff.is_zero() {
+            RETRY
+        } else {
+            st.backoff
+        };
+        let retry = Instant::now() + pause;
+        if st.retry_until.is_none_or(|until| until < retry) {
+            st.retry_until = Some(retry);
+        }
+        st.backoff = pause.saturating_mul(2).min(RETRY_MAX);
+        drop(st);
+        self.wake.notify_one();
+    }
+
+    /// A put or delete succeeded: the next failure pauses [`RETRY`] again.
+    fn succeeded(&self) {
+        let mut st = self.state();
+        st.backoff = Duration::ZERO;
+        st.retry_until = None;
     }
 
     /// The number of the noted change of `path`, if one waits.
@@ -156,7 +340,17 @@ pub(crate) struct Inner {
     /// One `~meta` put at a time, each with the tree as it is when its turn
     /// comes: the last put of a node always carries its newest meta, also
     /// when the driver's tasks and [`flush_parents`] put the same node.
+    /// Waited for at most [`TURN_WAIT`].
     meta_turn: tokio::sync::Mutex<()>,
+    /// Shared by the answers to `~meta` reads (built and sent under it);
+    /// a removal takes it alone for a moment before its deletes
+    /// ([`LinkCtx::answers_barrier`]): an answer built before a removal is
+    /// sent before its deletes, never after them.
+    answers: tokio::sync::RwLock<()>,
+    /// Removals so far, counted after the nodes left the tree: a `~val` put
+    /// that sees it move may have followed the delete of its node's `~val`
+    /// ([`LinkCtx::after_val_put`]).
+    removals: AtomicU64,
     parents: Arc<Parents>,
     #[cfg(feature = "advanced")]
     reliable: Mutex<HashMap<String, Arc<zenoh_ext::AdvancedPublisher<'static>>>>,
@@ -213,6 +407,8 @@ impl LinkCtx {
             tree: RwLock::new(NodeTree::new(root)),
             tokens: Mutex::new(HashMap::new()),
             meta_turn: tokio::sync::Mutex::new(()),
+            answers: tokio::sync::RwLock::new(()),
+            removals: AtomicU64::new(0),
             parents: parents.clone(),
             #[cfg(feature = "advanced")]
             reliable: Mutex::new(HashMap::new()),
@@ -230,38 +426,60 @@ impl LinkCtx {
         ctx
     }
 
-    /// Test hook: the next `n` puts of a `~meta` fail.
     #[cfg(feature = "harness")]
-    pub fn fail_meta_puts(&self, n: u32) {
+    fn hooks(&self) -> std::sync::MutexGuard<'_, Hooks> {
         self.0
             .parents
             .hooks
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .0 = n;
+    }
+
+    /// Test hook: the next `n` puts of a `~meta` fail.
+    #[cfg(feature = "harness")]
+    #[doc(hidden)]
+    pub fn fail_meta_puts(&self, n: u32) {
+        self.hooks().fail_puts = n;
+    }
+
+    /// Test hook: the deletes of the next `n` removed nodes fail.
+    #[cfg(feature = "harness")]
+    #[doc(hidden)]
+    pub fn fail_deletes(&self, n: u32) {
+        self.hooks().fail_deletes = n;
     }
 
     /// Test hook: every `~meta` put of `path` stops between reading the
     /// tree and the put until the returned gate is opened.
     #[cfg(feature = "harness")]
+    #[doc(hidden)]
     pub fn gate_meta_puts(&self, path: &str) -> MetaGate {
-        let gate = MetaGate {
-            path: path.into(),
-            stopped: Arc::new(tokio::sync::Semaphore::new(0)),
-            open: Arc::new(tokio::sync::Semaphore::new(0)),
-        };
-        self.0
-            .parents
-            .hooks
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .1 = Some(gate.clone());
+        let gate = MetaGate::new(path);
+        self.hooks().put_gate = Some(gate.clone());
         gate
+    }
+
+    /// Test hook: the deletes of a removed `path` stop before they are made
+    /// until the returned gate is opened.
+    #[cfg(feature = "harness")]
+    #[doc(hidden)]
+    pub fn gate_deletes(&self, path: &str) -> MetaGate {
+        let gate = MetaGate::new(path);
+        self.hooks().delete_gate = Some(gate.clone());
+        gate
+    }
+
+    /// Test hook: wait at most `d` for the turn of the `~meta` puts.
+    #[cfg(feature = "harness")]
+    #[doc(hidden)]
+    pub fn set_turn_wait(&self, d: Duration) {
+        self.hooks().turn_wait = Some(d);
     }
 
     /// How many times a parent's `~meta` was put because its child list
     /// changed (a child declared or removed).
     #[cfg(feature = "harness")]
+    #[doc(hidden)]
     pub fn parent_puts(&self) -> u64 {
         self.0.parents.puts.load(Ordering::Relaxed)
     }
@@ -312,8 +530,13 @@ impl LinkCtx {
             .clear();
         #[cfg(feature = "advanced")]
         self.reliable().clear();
-        // a stopped link puts nothing more: the flusher ends
-        self.0.parents.state().dirty.clear();
+        // a stopped link puts and deletes nothing more: the flusher ends
+        {
+            let mut st = self.0.parents.state();
+            st.dirty.clear();
+            st.deletes.clear();
+            st.holds.clear();
+        }
         self.0.parents.wake.notify_one();
     }
 
@@ -465,15 +688,29 @@ impl LinkCtx {
 
     /// Remove a node with its subtree: deletes `~meta`/`~val` of every removed
     /// node, drops their liveliness tokens, republishes the parent's `~meta`.
+    ///
+    /// The parent's change is noted before the first delete: a delete that
+    /// fails, or a call that is dropped half-way, leaves the deletes not made
+    /// and the parent's put to the link's task, which makes them after the
+    /// pause of a failure (never for a path that was declared again
+    /// meanwhile).
     pub async fn remove_node(&self, path: &str) -> Result<()> {
         self.ensure_open()?;
+        let parents = &*self.0.parents;
+        let mut unfinished = Unfinished {
+            parents,
+            armed: false,
+        };
         let (parent, deleted) = {
             // The removal and its deletes take a turn of the `~meta` puts: a
             // put of a removed node is either out before its delete or finds
             // no node any more, and a node declared again after the removal
             // puts its `~meta` after the delete.
-            let _turn = self.0.meta_turn.lock().await;
+            let turn = self.turn().await?;
             let (removed, parent) = self.tree_mut().remove(path)?;
+            // after the nodes left the tree: a `~val` put that sees this did
+            // not find its node, or may have followed its delete
+            self.0.removals.fetch_add(1, Ordering::SeqCst);
             {
                 let mut tokens = self.0.tokens.lock().unwrap_or_else(|p| p.into_inner());
                 for p in &removed {
@@ -488,31 +725,144 @@ impl LinkCtx {
                 }
             }
             {
-                let mut st = self.0.parents.state();
+                let mut st = parents.state();
                 for p in &removed {
                     st.dirty.remove(p);
+                    st.holds.remove(p);
                 }
+                // the parent's list changed: put below, or by the task if
+                // this call does not get there
+                st.note(&parent);
             }
-            (parent, self.delete_keys(&removed).await)
+            unfinished.armed = true;
+            // what is not deleted when this goes (an error, a dropped call)
+            // is left to the task
+            let mut deletes = Deletes {
+                parents,
+                paths: removed,
+                done: 0,
+            };
+            self.answers_barrier().await;
+            let deleted = self.delete_keys(&mut deletes).await;
+            drop(deletes);
+            Self::slow_turn(turn, "removal");
+            (parent, deleted)
         };
         // also after a failed delete: the parent's list has changed
         let put = self.publish_parent(&parent).await;
+        // what is left of the deletes and of the parent's put has its own note
+        unfinished.armed = false;
         deleted.and(put)
     }
 
-    /// `delete` the `~meta` and `~val` of every node of `removed`.
-    async fn delete_keys(&self, removed: &[String]) -> Result<()> {
-        for p in removed {
-            for suffix in [SUFFIX_META, SUFFIX_VAL] {
+    /// `delete` the `~meta` and `~val` of every node of `d` not done yet,
+    /// each in the lane of its puts (`~meta` DataHigh, `~val` Data), so that
+    /// no put sent before it can overtake it.
+    ///
+    /// Not for a path declared again meanwhile, checked just before its
+    /// deletes: its value may be put already (a `~val` put takes no turn),
+    /// and its own `~meta` put comes after this turn.
+    async fn delete_keys(&self, d: &mut Deletes<'_>) -> Result<()> {
+        while let Some(p) = d.paths.get(d.done) {
+            #[cfg(feature = "harness")]
+            self.delete_hooks(p).await?;
+            if self.has_node(p) {
+                d.done += 1;
+                continue;
+            }
+            for (suffix, priority) in [
+                (SUFFIX_META, Priority::DataHigh),
+                (SUFFIX_VAL, Priority::Data),
+            ] {
                 self.0
                     .session
                     .delete(self.key(p, suffix))
-                    .priority(Priority::DataHigh)
+                    .priority(priority)
                     .congestion_control(CongestionControl::Block)
                     .await?;
             }
+            d.done += 1;
         }
         Ok(())
+    }
+
+    /// The deletes of a removed node left in [`Parents`], made again by
+    /// [`flush_parents`]: not if they were made meanwhile, and not for a
+    /// node declared again ([`Self::delete_keys`] checks that last).
+    async fn redo_deletes(&self, path: &str) -> Result<()> {
+        let turn = self.turn().await?;
+        self.ensure_open()?;
+        if !self.0.parents.state().deletes.remove(path) {
+            return Ok(());
+        }
+        let mut deletes = Deletes {
+            parents: &self.0.parents,
+            paths: vec![path.to_owned()],
+            done: 0,
+        };
+        self.answers_barrier().await;
+        let r = self.delete_keys(&mut deletes).await;
+        drop(deletes);
+        Self::slow_turn(turn, "delete");
+        r
+    }
+
+    /// Wait until every `~meta` answer under way is sent ([`Inner::answers`]),
+    /// at most [`TURN_WAIT`]. Called after the nodes left the tree and before
+    /// their deletes: an answer built from the old tree is out before them,
+    /// and one begun later reads the new tree. Only a barrier: holding it over
+    /// the deletes would hold every answer behind a delete that an in-process
+    /// subscriber's full queue blocks, and that subscriber's reader may wait
+    /// for an answer.
+    async fn answers_barrier(&self) {
+        if self.0.answers.try_write().is_ok() {
+            return;
+        }
+        if tokio::time::timeout(TURN_WAIT, self.0.answers.write())
+            .await
+            .is_err()
+        {
+            tracing::warn!("a ~meta answer of this link takes too long: deleting anyway");
+        }
+    }
+
+    /// The turn of the `~meta` puts ([`Inner::meta_turn`]), waited for at
+    /// most [`TURN_WAIT`].
+    async fn turn(&self) -> Result<Turn<'_>> {
+        // free (the common case): no timer
+        let guard = match self.0.meta_turn.try_lock() {
+            Ok(g) => g,
+            Err(_) => {
+                #[cfg(feature = "harness")]
+                let wait = self.hooks().turn_wait.unwrap_or(TURN_WAIT);
+                #[cfg(not(feature = "harness"))]
+                let wait = TURN_WAIT;
+                tokio::time::timeout(wait, self.0.meta_turn.lock())
+                    .await
+                    .map_err(|e| {
+                        LinkError::timeout(format!(
+                            "another ~meta put or removal of this link takes too long ({e})"
+                        ))
+                    })?
+            }
+        };
+        Ok(Turn {
+            _guard: guard,
+            since: Instant::now(),
+        })
+    }
+
+    /// Held while a `~meta` answer is built and sent ([`Inner::answers`]).
+    pub(crate) async fn answering(&self) -> tokio::sync::RwLockReadGuard<'_, ()> {
+        self.0.answers.read().await
+    }
+
+    /// Log a turn held longer than [`TURN_SLOW`].
+    fn slow_turn(turn: Turn<'_>, what: &str) {
+        let held = turn.since.elapsed();
+        if held > TURN_SLOW {
+            tracing::warn!(?held, "a {what} held the turn of the ~meta puts");
+        }
     }
 
     /// Per-node liveliness at `downstream/<link>/<path>` for nodes that come and go
@@ -539,6 +889,12 @@ impl LinkCtx {
                 let mut tokens = self.0.tokens.lock().unwrap_or_else(|p| p.into_inner());
                 // `close` may have run while the token was being declared.
                 self.ensure_open()?;
+                // And `remove_node`: it takes the node out of the tree before
+                // it drops tokens, so a node still there now has its token
+                // dropped by a removal that comes later.
+                if self.tree().get(path).is_none() {
+                    return Err(LinkError::not_found(path.to_owned()));
+                }
                 tokens.insert(path.to_owned(), token);
             }
         } else {
@@ -562,6 +918,7 @@ impl LinkCtx {
     pub async fn update_sample(&self, path: &str, s: Sample, qual: Option<&str>) -> Result<()> {
         self.ensure_open()?;
         let payload = encode(&s)?;
+        let removals = self.0.removals.load(Ordering::SeqCst);
         self.tree_mut().set_last(path, s)?;
         #[cfg(feature = "advanced")]
         {
@@ -573,6 +930,7 @@ impl LinkCtx {
                 }
                 put.await?;
                 Metrics::inc(&self.0.metrics.samples_out);
+                self.after_val_put(path, removals).await;
                 return Ok(());
             }
         }
@@ -588,7 +946,32 @@ impl LinkCtx {
         }
         put.await?;
         Metrics::inc(&self.0.metrics.samples_out);
+        self.after_val_put(path, removals).await;
         Ok(())
+    }
+
+    /// After a `~val` put of `path` made when `removals` removals were
+    /// counted: if a removal came meanwhile and took the node, the put may
+    /// have followed the delete of its `~val`, so it is deleted again.
+    ///
+    /// The hot path pays two loads of one counter that only removals write;
+    /// a `~val` put takes no turn. Left open: a node removed, declared again
+    /// and given a value between the check and this delete loses that value
+    /// until its next put.
+    async fn after_val_put(&self, path: &str, removals: u64) {
+        if self.0.removals.load(Ordering::SeqCst) == removals || self.has_node(path) {
+            return;
+        }
+        if let Err(e) = self
+            .0
+            .session
+            .delete(self.key(path, SUFFIX_VAL))
+            .priority(Priority::Data)
+            .congestion_control(CongestionControl::Block)
+            .await
+        {
+            debug!(%path, "delete of a removed node's ~val after a late put: {e}");
+        }
     }
 
     /// A declared publisher for a high-rate point (skips per-put key resolution).
@@ -718,17 +1101,46 @@ impl LinkCtx {
 
     /// Lay the broker's overlays over the tree (ADR 0016) and publish the
     /// `~meta` of every node they changed (and of its parent).
+    ///
+    /// Only a stopped link is an error: the tree has the overlays at once,
+    /// and a put that fails is noted and made by the link's task (`Retry`).
+    /// After the first failure the rest is noted without a put, so a turn
+    /// that does not come costs one wait, not one per path.
     pub(crate) async fn apply_overlays(&self, overlays: crate::tree::Overlays) -> Result<()> {
         let paths = self.tree_mut().set_overlays(overlays);
-        for p in paths {
-            self.publish_meta(&p).await?;
+        let mut paths = paths.into_iter();
+        for p in paths.by_ref() {
+            let put = self.publish_meta(&p).await;
+            self.ensure_open()?;
+            if let Err(e) = put {
+                debug!(path = %p, "overlay ~meta put left to the link's task: {e}");
+                break;
+            }
+        }
+        let rest: Vec<String> = paths.collect();
+        if !rest.is_empty() {
+            let parents = &self.0.parents;
+            {
+                let mut st = parents.state();
+                for p in &rest {
+                    st.note(p);
+                }
+            }
+            parents.failed();
         }
         Ok(())
     }
 
     async fn publish_changed(&self, path: &str, changed: Changed) -> Result<()> {
         if changed.node {
-            self.publish_meta(path).await?;
+            if let Err(e) = self.publish_meta(path).await {
+                // the node's put is noted (`Retry`); so is the parent's
+                // changed list, for the same task, without a second wait
+                if let Some(parent) = changed.parent {
+                    self.0.parents.state().note(&parent);
+                }
+                return Err(e);
+            }
         }
         if let Some(parent) = changed.parent {
             self.publish_parent(&parent).await?;
@@ -737,38 +1149,31 @@ impl LinkCtx {
     }
 
     /// `put ~meta` of a parent whose child list changed: now, or, while the
-    /// hold after an earlier such put lasts, by [`flush_parents`] when it
-    /// ends. The change is noted first and the note goes with the put that
-    /// carried it.
+    /// hold of that parent after its last such put lasts (or the pause after
+    /// a failure), by [`flush_parents`] when it ends. The change is noted
+    /// first and the note goes with the put that carried it.
     async fn publish_parent(&self, parent: &str) -> Result<()> {
-        let parents = &self.0.parents;
+        let parents = &*self.0.parents;
         {
             let mut st = parents.state();
-            st.changes += 1;
-            let change = st.changes;
-            match st.dirty.get_mut(parent) {
-                Some(c) => *c = change,
-                None => {
-                    st.dirty.insert(parent.to_owned(), change);
-                }
-            }
-            if st.hold_until.is_some_and(|until| Instant::now() < until) {
+            st.note(parent);
+            let now = Instant::now();
+            if st.held(parent, now) {
+                let due = st.due_of(parent, now);
+                let wake = st.planned.is_none_or(|p| due < p);
                 drop(st);
-                parents.wake.notify_one();
+                if wake {
+                    parents.wake.notify_one();
+                }
                 return Ok(());
             }
         }
         let start = Instant::now();
-        // also when this future is dropped while it waits for its turn
-        let mut unfinished = Unfinished {
-            parents,
-            armed: true,
-        };
+        // a put that fails or is dropped, also while it waits for its turn,
+        // leaves the note and wakes the task (`Retry` in `put_meta`)
         let done = self.put_meta(parent, false).await;
-        // an error has armed the retry inside
-        unfinished.armed = false;
         if done.is_ok() {
-            parents.hold_after(start.elapsed());
+            parents.hold_after(parent, start.elapsed());
         }
         done
     }
@@ -781,21 +1186,27 @@ impl LinkCtx {
     /// [`publish_meta`](Self::publish_meta); with `noted_only`, nothing when
     /// no change of `path`'s child list waits (another put carried it).
     async fn put_meta(&self, path: &str, noted_only: bool) -> Result<()> {
+        let parents = &*self.0.parents;
+        // from here on, a put that does not succeed is made again by the task
+        let mut retry = Retry {
+            parents,
+            path,
+            armed: true,
+        };
         // One put at a time, the tree read inside the turn: a put never
         // carries an older meta than the put before it, and none follows the
         // delete of a removed node (`remove_node` takes the same turn).
-        let _turn = self.0.meta_turn.lock().await;
+        let turn = self.turn().await?;
         // a stopped link puts nothing more (its next start may already declare)
-        self.ensure_open()?;
-        let parents = &*self.0.parents;
+        if let Err(e) = self.ensure_open() {
+            retry.armed = false;
+            return Err(e);
+        }
         let noted = parents.noted(path);
         if noted_only && noted.is_none() {
+            retry.armed = false;
             return Ok(());
         }
-        let mut unfinished = Unfinished {
-            parents,
-            armed: noted.is_some(),
-        };
         // Restricted nodes are never broadcast: `~meta` only on an authorized get.
         let meta = {
             let tree = self.tree();
@@ -806,9 +1217,14 @@ impl LinkCtx {
         if let Some(meta) = meta {
             #[cfg(feature = "harness")]
             self.meta_put_hooks(path).await?;
+            // a `NodeMeta` always encodes (`EncodesInto`): no failure that a
+            // retry could not mend
             self.0
                 .session
-                .put(self.key(path, SUFFIX_META), encode(&meta)?)
+                .put(
+                    self.key(path, SUFFIX_META),
+                    wyrm_core::codec::encode_to_vec(&meta),
+                )
                 .priority(Priority::DataHigh)
                 .congestion_control(CongestionControl::Block)
                 .await?;
@@ -821,75 +1237,134 @@ impl LinkCtx {
         if let Some(change) = noted {
             parents.done(path, change);
         }
-        unfinished.armed = false;
+        retry.armed = false;
+        Self::slow_turn(turn, "~meta put");
         Ok(())
     }
 
     #[cfg(feature = "harness")]
     async fn meta_put_hooks(&self, path: &str) -> Result<()> {
         let (fail, gate) = {
-            let mut h = self
-                .0
-                .parents
-                .hooks
-                .lock()
-                .unwrap_or_else(|p| p.into_inner());
-            let fail = h.0 > 0;
-            h.0 = h.0.saturating_sub(1);
-            (fail, h.1.clone().filter(|g| &*g.path == path))
+            let mut h = self.hooks();
+            let fail = h.fail_puts > 0;
+            h.fail_puts = h.fail_puts.saturating_sub(1);
+            (fail, h.put_gate.clone())
         };
-        if let Some(gate) = gate {
-            gate.stopped.add_permits(1);
-            // an error = the gate was opened
-            if let Ok(p) = gate.open.acquire().await {
-                p.forget();
-            }
-        }
+        MetaGate::pass(gate, path).await;
         if fail {
             return Err(LinkError::internal("test: this ~meta put fails"));
         }
         Ok(())
     }
+
+    #[cfg(feature = "harness")]
+    async fn delete_hooks(&self, path: &str) -> Result<()> {
+        let (fail, gate) = {
+            let mut h = self.hooks();
+            let fail = h.fail_deletes > 0;
+            h.fail_deletes = h.fail_deletes.saturating_sub(1);
+            (fail, h.delete_gate.clone())
+        };
+        MetaGate::pass(gate, path).await;
+        if fail {
+            return Err(LinkError::internal("test: this delete fails"));
+        }
+        Ok(())
+    }
 }
 
-/// The one task that puts the `~meta` of the parents noted in [`Parents`]
-/// when their hold ends. It ends with the link (`close`, or its last
-/// context dropped).
+/// The turn of the `~meta` puts, and since when it is held.
+struct Turn<'a> {
+    _guard: tokio::sync::MutexGuard<'a, ()>,
+    since: Instant,
+}
+
+/// The one task that makes what waits in [`Parents`]: the deletes of
+/// removed nodes, and the `~meta` puts of the parents whose hold has ended.
+/// It ends with the link (`close`, or its last context dropped).
 async fn flush_parents(inner: Weak<Inner>, parents: Arc<Parents>) {
+    // the first failure in a row is a warning, the next ones are not
+    let mut warned = false;
     loop {
-        parents.wake.notified().await;
-        let until = parents.state().hold_until;
-        if let Some(until) = until {
-            tokio::time::sleep_until(until.into()).await;
+        match inner.upgrade() {
+            Some(i) if !i.closed.load(Ordering::Acquire) => {}
+            _ => return,
+        }
+        let now = Instant::now();
+        let due = {
+            let mut st = parents.state();
+            let due = st.due(now);
+            st.planned = due.filter(|at| *at > now);
+            due
+        };
+        match due {
+            None => {
+                parents.wake.notified().await;
+                continue;
+            }
+            Some(at) if at > now => {
+                tokio::select! {
+                    () = tokio::time::sleep_until(at.into()) => {}
+                    () = parents.wake.notified() => {}
+                }
+                continue;
+            }
+            Some(_) => {}
         }
         let Some(ctx) = inner.upgrade().map(LinkCtx) else {
             return;
         };
-        let batch: Vec<String> = {
+        let (deletes, batch): (Vec<String>, Vec<String>) = {
             let mut st = parents.state();
+            let now = Instant::now();
+            let batch: Vec<String> = st
+                .dirty
+                .keys()
+                .filter(|p| st.holds.get(*p).is_none_or(|until| *until <= now))
+                .cloned()
+                .collect();
             // children declared while this batch is put wait for the next one
-            st.hold_until = Some(Instant::now() + HOLD_MAX);
-            st.dirty.keys().cloned().collect()
+            for p in &batch {
+                st.holds.insert(p.clone(), now + HOLD_MAX);
+            }
+            (st.deletes.iter().cloned().collect(), batch)
         };
-        let start = Instant::now();
-        let mut failed = false;
+        let mut failed: Option<LinkError> = None;
+        for path in &deletes {
+            if ctx.is_closed() {
+                return;
+            }
+            // a failure has paused the retries itself (`Deletes`)
+            if let Err(e) = ctx.redo_deletes(path).await {
+                failed.get_or_insert(e);
+            }
+        }
         for parent in &batch {
             if ctx.is_closed() {
                 return;
             }
-            // the note stays when the put fails: `Unfinished` wakes this task again
-            if let Err(e) = ctx.put_meta(parent, true).await {
-                failed = true;
-                tracing::debug!(%parent, "put of a changed child list failed: {e}");
+            let start = Instant::now();
+            // the note stays when the put fails
+            match ctx.put_meta(parent, true).await {
+                Ok(()) => parents.hold_after(parent, start.elapsed()),
+                Err(e) => {
+                    failed.get_or_insert(e);
+                }
             }
         }
-        if ctx.is_closed() {
-            return;
-        }
-        if failed {
-            parents.state().hold_until = Some(Instant::now() + RETRY);
-        } else {
-            parents.hold_after(start.elapsed());
+        match failed {
+            Some(e) => {
+                if warned {
+                    tracing::debug!("a ~meta put or delete failed again: {e}");
+                } else {
+                    tracing::warn!("a ~meta put or delete failed, tried again later: {e}");
+                    warned = true;
+                }
+            }
+            None => {
+                warned = false;
+                parents.succeeded();
+            }
         }
     }
 }
@@ -940,6 +1415,7 @@ impl PointPublisher {
         self.ctx.ensure_open()?;
         let s = Sample { v: v.into(), q, t };
         let payload = encode(&s)?;
+        let removals = self.ctx.0.removals.load(Ordering::SeqCst);
         self.ctx.tree_mut().set_last(&self.path, s)?;
         match &self.inner {
             PubInner::Plain(p) => p.put(payload).await?,
@@ -947,6 +1423,7 @@ impl PointPublisher {
             PubInner::Reliable(p) => p.put(payload).await?,
         }
         Metrics::inc(&self.ctx.0.metrics.samples_out);
+        self.ctx.after_val_put(&self.path, removals).await;
         Ok(())
     }
 }

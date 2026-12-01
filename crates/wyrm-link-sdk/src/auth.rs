@@ -206,7 +206,7 @@ struct TrustedKey {
     /// Every limited entry with this key, in the order of the trust list. All of them
     /// count together: the widest cap that covers the request, the scopes of each.
     limited: Vec<LimitedKey>,
-    /// [`Trust::clock`] at its last good signature: the keys in use are tried first.
+    /// [`Trust::clock`] at its last accepted token: the keys in use are tried first.
     used: AtomicU64,
 }
 
@@ -312,16 +312,23 @@ impl Trust {
         #[cfg(test)]
         tests::VERIFIES.with(|c| c.set(c.get() + 1));
         t.key.verify_strict(signed, sig).ok()?;
-        t.used.store(
-            self.clock.fetch_add(1, Ordering::Relaxed) + 1,
-            Ordering::Relaxed,
-        );
         Some(t)
+    }
+
+    /// Key `at` signed a token that was accepted: it goes first among the keys tried for a
+    /// subject without a hint. A token refused after its signature moves nothing.
+    fn stamp(&self, at: usize) {
+        if let Some(t) = self.keys.get(at) {
+            t.used.store(
+                self.clock.fetch_add(1, Ordering::Relaxed) + 1,
+                Ordering::Relaxed,
+            );
+        }
     }
 
     /// The trusted key that signed `signed`, and whether `sub_hint` (the token's unverified
     /// `sub`) told it. The key remembered for the `sub` is tried first, then every other one,
-    /// the last used first.
+    /// the last used first (keys never used in list order, the admin keys first).
     fn signer(
         &self,
         signed: &[u8],
@@ -336,6 +343,9 @@ impl Trust {
                 return Some((i, t, true));
             }
         }
+        if self.keys.len() <= ORDER_INLINE {
+            return self.search_inline(hint, signed, sig);
+        }
         // `used` is read once per key: other requests move it while this one sorts
         let mut order: Vec<(std::cmp::Reverse<u64>, usize)> = self
             .keys
@@ -344,13 +354,48 @@ impl Trust {
             .filter(|(i, _)| Some(*i) != hint)
             .map(|(i, t)| (std::cmp::Reverse(t.used.load(Ordering::Relaxed)), i))
             .collect();
-        // keys never used stay in list order, the admin keys first
         order.sort_unstable();
         order
             .into_iter()
             .find_map(|(_, i)| self.signed_by(i, signed, sig).map(|t| (i, t, false)))
     }
+
+    /// [`Self::signer`] after a hint missed, without an allocation, for at most
+    /// [`ORDER_INLINE`] keys: each round tries the untried key with the highest `used`, the
+    /// first in list order on a tie. A bit per key says it was tried, so each is tried once
+    /// also while other requests move `used` meanwhile.
+    fn search_inline(
+        &self,
+        hint: Option<usize>,
+        signed: &[u8],
+        sig: &Signature,
+    ) -> Option<(usize, &TrustedKey, bool)> {
+        let bit = |i: usize| 1u64.checked_shl(u32::try_from(i).ok()?);
+        let mut tried: u64 = hint.and_then(bit).unwrap_or(0);
+        loop {
+            let mut best: Option<(u64, usize)> = None;
+            for (i, t) in self.keys.iter().enumerate() {
+                let Some(b) = bit(i) else { break };
+                if tried & b != 0 {
+                    continue;
+                }
+                let used = t.used.load(Ordering::Relaxed);
+                if best.is_none_or(|(u, _)| used > u) {
+                    best = Some((used, i));
+                }
+            }
+            let (_, i) = best?;
+            tried |= bit(i).unwrap_or(0);
+            if let Some(t) = self.signed_by(i, signed, sig) {
+                return Some((i, t, false));
+            }
+        }
+    }
 }
+
+/// Up to this many distinct trusted keys, a search after a hint missed allocates nothing
+/// ([`Trust::search_inline`]); a `u64` holds one bit per key.
+const ORDER_INLINE: usize = 64;
 
 #[derive(Debug)]
 pub struct Verifier {
@@ -488,7 +533,9 @@ impl Verifier {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .remember(&claims.sub, claims.jti, claims.exp, now)?;
-        // Accepted: the next token of this subject tries this key first.
+        // Accepted: the next token of this subject tries this key first, and so does the next
+        // subject without a hint.
+        trust.stamp(at);
         if !hinted {
             trust.remember(&claims.sub, at);
         }
@@ -804,8 +851,9 @@ mod tests {
     type Verdict = Result<(PtokClaims, Perm, Option<SignerScopes>), Denied>;
 
     /// The verifier as it was before the key index (every admin key, then every limited key,
-    /// one `verify_strict` each), kept word for word as the oracle: the new one must give the
-    /// same answer for every token.
+    /// one `verify_strict` each), kept as the oracle: the new one must give the same answer
+    /// for every token. The length bound of spec 04 0.2.36 came later and is checked first
+    /// here too.
     #[allow(
         clippy::too_many_arguments,
         reason = "the old method's state, spelled out"
@@ -820,6 +868,9 @@ mod tests {
         maxperm: Option<Perm>,
         now: u64,
     ) -> Verdict {
+        if token.len() > ptok::MAX_PTOK_LEN {
+            return Err(Denied::TooLarge);
+        }
         let parts = ptok::split(token).ok_or(Denied::Malformed)?;
         let sig = Signature::from_bytes(parts.sig);
         let admin = keys
@@ -1400,5 +1451,109 @@ mod tests {
         assert_eq!(hints(&v), HINTS_MAX);
         // the newest is there
         assert_eq!(t.hint(&format!("user:u{}", HINTS_MAX + 499)), Some(0));
+    }
+
+    /// A token with a good signature that is refused later (expired here) does not move its
+    /// key ahead of the keys of accepted tokens.
+    #[test]
+    fn a_refused_token_does_not_reorder_the_search() {
+        let pool = pool();
+        let (a, b) = (&pool[0], &pool[1]);
+        let v = Verifier::new(Vec::new(), "s").with_limited(vec![
+            limited(a, Perm::Write, "wy/s/downstream"),
+            limited(b, Perm::Write, "wy/s/downstream"),
+        ]);
+        let plc = keyexpr::new("wy/s/downstream/plc/p/~set").unwrap();
+        // `b` signed the last accepted token
+        assert!(v
+            .verify(&signed(b, "link:b", "wy/s/**", 1, 100), plc, None, 10)
+            .is_ok());
+        // `a` signs a token that is refused after its signature was checked
+        let (r, _) = verifies(|| v.verify(&signed(a, "user:x", "wy/s/**", 2, 5), plc, None, 10));
+        assert_eq!(r, Err(Denied::Expired));
+        // a new subject signed by `b`: `b` is still the first key tried
+        let (r, n) = verifies(|| v.verify(&signed(b, "user:y", "wy/s/**", 3, 100), plc, None, 10));
+        assert!(r.is_ok());
+        assert_eq!(n, 1, "the key of the last accepted token first");
+    }
+
+    /// More keys than the search without allocation holds: the sorted search gives the same
+    /// order (the last used first, the others in list order).
+    #[test]
+    fn many_keys_are_searched_in_the_same_order() {
+        let keys: Vec<ed25519_dalek::SigningKey> = (0..(ORDER_INLINE + 6))
+            .map(|i| ed25519_dalek::SigningKey::from_bytes(&[u8::try_from(i).unwrap() + 100; 32]))
+            .collect();
+        let list: Vec<LimitedKey> = keys
+            .iter()
+            .map(|k| limited(k, Perm::Write, "wy/s/downstream"))
+            .collect();
+        let v = Verifier::new(Vec::new(), "s").with_limited(list);
+        let plc = keyexpr::new("wy/s/downstream/plc/p/~set").unwrap();
+        let last = keys.last().unwrap();
+        let (r, n) = verifies(|| v.verify(&signed(last, "a", "wy/s/**", 1, 100), plc, None, 10));
+        assert!(r.is_ok());
+        assert_eq!(n, keys.len(), "list order: the last key last");
+        let (r, n) = verifies(|| v.verify(&signed(last, "b", "wy/s/**", 2, 100), plc, None, 10));
+        assert!(r.is_ok());
+        assert_eq!(n, 1, "the key used last first");
+        let (r, n) =
+            verifies(|| v.verify(&signed(&keys[0], "c", "wy/s/**", 3, 100), plc, None, 10));
+        assert!(r.is_ok());
+        assert_eq!(n, 2, "then the first of the list");
+    }
+
+    /// Trust lists set while other threads verify: every answer is that of one whole list
+    /// (the keys, their limits and what was learned on them go together). `a` is trusted
+    /// at `write` in one list, at `read` in another, not at all in the third.
+    #[test]
+    fn set_trust_while_verifying() {
+        let pool = pool();
+        let (a, b) = (&pool[0], &pool[1]);
+        let lists = [
+            vec![
+                limited(a, Perm::Write, "wy/s/downstream"),
+                limited(b, Perm::Write, "wy/s/downstream"),
+            ],
+            vec![
+                limited(b, Perm::Write, "wy/s/downstream"),
+                limited(a, Perm::Read, "wy/s/downstream"),
+            ],
+            vec![limited(b, Perm::Write, "wy/s/downstream")],
+        ];
+        let v = Verifier::new(Vec::new(), "s").with_limited(lists[0].clone());
+        let plc = keyexpr::new("wy/s/downstream/plc/p/~set").unwrap();
+        let next = std::sync::atomic::AtomicU32::new(1);
+        let done = std::sync::atomic::AtomicBool::new(false);
+        let seen = Mutex::new(HashMap::<String, usize>::new());
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                for i in 0..3_000 {
+                    v.set_trust(Vec::new(), lists[i % lists.len()].clone());
+                }
+                done.store(true, Ordering::Release);
+            });
+            for t in 0..3 {
+                let (v, next, done, seen) = (&v, &next, &done, &seen);
+                s.spawn(move || {
+                    // a few subjects per thread: hints are learned and used across the swaps
+                    let mut round = 0;
+                    while !done.load(Ordering::Acquire) || round < 200 {
+                        round += 1;
+                        let jti = next.fetch_add(1, Ordering::Relaxed);
+                        let sub = format!("user:t{t}s{}", round % 4);
+                        let tok = signed(a, &sub, "wy/s/**", jti, 100);
+                        let got = match v.verify(&tok, plc, None, 10) {
+                            Ok((c, Perm::Write | Perm::Read)) if c.sub == sub => "ok",
+                            Err(Denied::Signature) => "signature",
+                            other => panic!("not the answer of one whole list: {other:?}"),
+                        };
+                        *seen.lock().unwrap().entry(got.into()).or_default() += 1;
+                    }
+                });
+            }
+        });
+        let seen = seen.into_inner().unwrap();
+        assert!(seen.get("ok").is_some_and(|n| *n > 0), "{seen:?}");
     }
 }

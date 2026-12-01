@@ -16,6 +16,8 @@
 //!    (`…/**/~val`), which no node of this link answers.
 //! 3. **`view=list`** of 1 000 children, each `is: "wy:number"` (a profile name, so the runtime
 //!    resolves the profile per child) and, beside it, the same children without `is`.
+//! 4. **Remove** (`tree/remove_each/<n>`): `NodeTree::remove` of every child of one folder,
+//!    one at a time.
 //!
 //! One `PERF` line per figure (`tool/perf.sh`).
 
@@ -97,6 +99,30 @@ fn declare_pure(n: usize) {
                 std::mem::size_of::<wyrm_link_sdk::tree::Node>(),
             )
             .note("NodeTree::declare + encode of point and parent ~meta, no Zenoh")
+    );
+}
+
+/// `tree/remove_each/<n>`: `NodeTree::remove` of `n` children of one folder, one at a time,
+/// from the first (each removal searched the parent's list before: n²/2 compares).
+fn remove_each(n: usize) {
+    let mut tree = NodeTree::new(NodeMeta::default());
+    tree.declare("f", NodeMeta::folder()).unwrap();
+    for i in 0..n {
+        tree.declare(&format!("f/p{i}"), NodeMeta::number())
+            .unwrap();
+    }
+    let t0 = Instant::now();
+    for i in 0..n {
+        tree.remove(&format!("f/p{i}")).unwrap();
+    }
+    let wall = t0.elapsed();
+    println!(
+        "{}",
+        Perf::new(&format!("tree/remove_each/{n}"))
+            .n(n as u64)
+            .per_s(n as f64 / wall.as_secs_f64())
+            .num("total_ms", wall.as_secs_f64() * 1e3)
+            .note("NodeTree::remove of each child of one folder, no Zenoh")
     );
 }
 
@@ -314,6 +340,9 @@ fn main() {
     }
     for n in [1_000, 10_000, 30_000] {
         declare_pure(n);
+    }
+    for n in [10_000, 30_000] {
+        remove_each(n);
     }
     rt.block_on(async {
         for n in [1_000, 10_000, 30_000] {

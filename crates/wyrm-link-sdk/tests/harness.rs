@@ -557,6 +557,27 @@ async fn fan_in_answers_what_the_pattern_meets() {
             h.key("**/fan/*", ""),
             h.key("*/fan", "~val"),
             h.key("**/nothing/**", ""),
+            // chunks with `$*` and `@` chunks (no path has one: they meet nothing)
+            h.key("ahu1/f$*", "~val"),
+            h.key("ahu1/f$*", "~meta"),
+            h.key("a$*", "~meta"),
+            h.key("a$*/**", ""),
+            h.key("*", "~m$*"),
+            h.key("", "~m$*"),
+            h.key("$*1/*", "~val"),
+            h.key("@x/**", ""),
+            h.key("**/@x", "~meta"),
+            h.key("ahu1/@x", "~val"),
+            format!("{site}/downstream/de$*/**"),
+            format!("{site}/downstream/de$*/ahu1/*/~val"),
+            format!("{site}/downstream/@x/**"),
+            // the walk is steered by the pattern: literal, wild and `**` chunks in turn
+            h.key("ahu1", "~meta"),
+            h.key("ahu1/**", "~meta"),
+            h.key("*/fan", "~meta"),
+            h.key("**/ahu1/*", "~val"),
+            h.key("ahu1/*/**", ""),
+            h.key("**", "~m$*"),
             // patterns from above the link: the root's own key has no path
             format!("{site}/downstream/*/~meta"),
             format!("{site}/downstream/*/~val"),
@@ -669,6 +690,42 @@ async fn val_answered_only_when_enabled() {
     assert_eq!(r.len(), 1);
     let v: Sample = wyrm_core::codec::from_slice(&r[0].payload).unwrap();
     assert_eq!(v.v, Value::Bool(true));
+    h.stop().await;
+}
+
+/// `~val` reads have a budget of their own (4 times the read budget): twice
+/// that burst leaves a `~meta` read its answer, and a `~val` read past it
+/// gets no reply and is not told to the driver (`LinkCtx::reads`).
+#[tokio::test(flavor = "multi_thread")]
+async fn val_reads_have_their_own_budget() {
+    let h = TestHarness::<Demo>::start_with(Calls::default(), |c| {
+        c.answer_val = true;
+        // burst 4 for `~meta`/list reads, 16 for `~val` reads; almost no refill
+        c.read_rate_limit = Some((0.01, 4.0));
+    })
+    .await;
+    h.ctx()
+        .update("ahu1/fan", true, Quality::Good, 5)
+        .await
+        .unwrap();
+    let mut reads = h.ctx().reads();
+    let mut answered = 0;
+    for _ in 0..32 {
+        answered += h
+            .query(&h.key("ahu1/fan", "~val"), None, Default::default())
+            .await
+            .len();
+    }
+    assert_eq!(answered, 16, "the ~val burst, and nothing past it");
+    let mut told = 0;
+    while let Ok(p) = reads.try_recv() {
+        assert_eq!(p, "ahu1/fan");
+        told += 1;
+    }
+    assert_eq!(told, 16, "a refused ~val read reached the driver");
+    let (att, m) = h.meta("ahu1").await;
+    assert_eq!(status(&att), Status::Ok);
+    assert!(m.is_some());
     h.stop().await;
 }
 
@@ -963,6 +1020,62 @@ async fn data_dir_reaches_ctx() {
 /// ADR 0016: the broker's attributes arrive on `sys/overlays/<link>/~val`;
 /// `~meta` and the list summary show them, `rev` moves, a re-declared node
 /// keeps them, unknown names are ignored, an empty map clears them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn overlays_follow_after_a_put_without_a_turn() {
+    let (h, _) = harness().await;
+    let overlay_key = format!("wy/{SITE}/sys/overlays/demo/~val");
+    let publish = |store: &str| {
+        let key = overlay_key.clone();
+        let s = h.session().clone();
+        let v = Value::Map(
+            [(
+                "ahu1/supply_temp".to_owned(),
+                Value::Map(
+                    [("history".to_owned(), Value::Array(vec![store.into()]))]
+                        .into_iter()
+                        .collect(),
+                ),
+            )]
+            .into_iter()
+            .collect(),
+        );
+        async move {
+            let sample = Sample {
+                v,
+                q: Quality::Good,
+                t: 1,
+            };
+            s.put(key, wyrm_core::codec::to_vec(&sample).unwrap())
+                .await
+                .unwrap();
+        }
+    };
+    // another put keeps the turn longer than a put waits for it
+    h.ctx().set_turn_wait(Duration::from_millis(200));
+    let gate = h.ctx().gate_meta_puts("ahu1/fan");
+    let c = h.ctx().clone();
+    let action =
+        tokio::spawn(async move { c.declare_action("ahu1/fan", "x", ActionMeta::new()).await });
+    gate.stopped().await;
+    for store in ["wy/test/sys/history/g/one", "wy/test/sys/history/g/two"] {
+        publish(store).await;
+        let want = Some(Value::Array(vec![store.into()]));
+        let mut seen = None;
+        for _ in 0..100 {
+            let (_, m) = h.meta("ahu1/supply_temp").await;
+            seen = m.and_then(|m| m.attr_value("history").cloned());
+            if seen == want {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(seen, want, "the overlay with {store} reached the tree");
+    }
+    gate.open();
+    action.await.unwrap().unwrap();
+    h.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn broker_overlays_merge_into_meta() {
     let (h, _) = harness().await;

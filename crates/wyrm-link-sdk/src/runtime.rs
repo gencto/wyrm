@@ -32,7 +32,7 @@ use wyrm_core::keyspace::{self, SUFFIX_META, SUFFIX_SET, SUFFIX_VAL};
 use wyrm_core::meta::{is_code, ActionResult, ParamMeta, Profile, TypeCode, Writable};
 use wyrm_core::profile::{self, ProfileDef};
 use wyrm_core::{Attachment, NodeMeta, Perm, SetRequest, Status, StatusGroup, Value};
-use zenoh::key_expr::keyexpr;
+use zenoh::key_expr::{keyexpr, OwnedKeyExpr};
 use zenoh::liveliness::LivelinessToken;
 use zenoh::query::{Query, Queryable};
 use zenoh::Session;
@@ -106,6 +106,11 @@ const READS: &str = "reads";
 const READ_SHARDS: u64 = 1024;
 /// Per-shard budget as a fraction of the link-wide one.
 const SHARD_SHARE: f64 = 0.05;
+/// `~val` reads have a budget of their own, this many times the link's read
+/// rate and burst (`LinkConfig::read_rate_limit`): a historian's group of
+/// watches reads thousands of values at once, and those reads must not use
+/// up the budget of `~meta` and list reads.
+const VAL_READ_SHARE: f64 = 4.0;
 
 impl LinkConfig {
     pub fn new(site: impl Into<String>, link: impl Into<String>) -> Self {
@@ -372,6 +377,9 @@ pub async fn spawn<L: Link>(
         read_limiter: cfg
             .read_rate_limit
             .map(|(r, b)| crate::guard::RateLimiter::new(r, b)),
+        val_limiter: cfg
+            .read_rate_limit
+            .map(|(r, b)| crate::guard::RateLimiter::new(r * VAL_READ_SHARE, b * VAL_READ_SHARE)),
         shard_limiter: cfg.read_rate_limit.map(|(r, b)| {
             crate::guard::RateLimiter::new(r * SHARD_SHARE, (b * SHARD_SHARE).max(2.0))
         }),
@@ -383,6 +391,8 @@ pub async fn spawn<L: Link>(
         audit_suppressed: Default::default(),
         next_rid: AtomicU32::new(1),
         in_flight: Default::default(),
+        fan_in_meta: OwnedKeyExpr::try_from(format!("{}/**/{SUFFIX_META}", ctx.0.prefix)).ok(),
+        fan_in_val: OwnedKeyExpr::try_from(format!("{}/**/{SUFFIX_VAL}", ctx.0.prefix)).ok(),
     });
     let in_flight = shared.in_flight.clone();
     let profiles = shared.profiles.clone();
@@ -454,8 +464,13 @@ pub async fn spawn<L: Link>(
 /// every change. An unreadable sample is ignored.
 async fn follow_overlays(ctx: LinkCtx, key: String) {
     let session = ctx.client().clone();
-    // subscribe first: no update is lost between the get and the subscriber
-    let sub = match session.declare_subscriber(&key).await {
+    // subscribe first: no update is lost between the get and the subscriber. Each sample is
+    // the whole state, so the newest wins and the handler never waits (`crate::feed`).
+    let sub = match session
+        .declare_subscriber(&key)
+        .with(zenoh::handlers::RingChannel::new(1))
+        .await
+    {
         Ok(s) => s,
         Err(e) => {
             debug!("cannot follow {key}: {e}");
@@ -469,7 +484,11 @@ async fn follow_overlays(ctx: LinkCtx, key: String) {
                 debug!("overlay sample unreadable: ignored");
                 return true;
             };
-            ctx.apply_overlays(o).await.is_ok()
+            // only a stopped link ends the follower: a failed put is made later
+            if let Err(e) = ctx.apply_overlays(o).await {
+                debug!("overlays not applied: {e}");
+            }
+            !ctx.is_closed()
         }
     };
     if let Ok(replies) = session
@@ -493,7 +512,10 @@ async fn follow_overlays(ctx: LinkCtx, key: String) {
             zenoh::sample::SampleKind::Delete => Vec::new(),
         };
         let ok = if payload.is_empty() {
-            ctx.apply_overlays(Default::default()).await.is_ok()
+            if let Err(e) = ctx.apply_overlays(Default::default()).await {
+                debug!("overlays not cleared: {e}");
+            }
+            !ctx.is_closed()
         } else {
             apply(payload).await
         };
@@ -522,7 +544,14 @@ fn decode_overlays(payload: &[u8]) -> Option<crate::tree::Overlays> {
 
 /// Re-publish whenever the broker's liveliness token re-appears.
 async fn republish_on(ctx: LinkCtx, key: String) {
-    let sub = match ctx.client().liveliness().declare_subscriber(&key).await {
+    // the newest presence of one token wins; the handler never waits (`crate::feed`)
+    let sub = match ctx
+        .client()
+        .liveliness()
+        .declare_subscriber(&key)
+        .with(zenoh::handlers::RingChannel::new(1))
+        .await
+    {
         Ok(s) => s,
         Err(e) => {
             warn!("cannot watch {key}: {e}");
@@ -672,6 +701,8 @@ struct Shared<C> {
     limiter: Option<crate::guard::RateLimiter>,
     anon_limiter: Option<crate::guard::RateLimiter>,
     read_limiter: Option<crate::guard::RateLimiter>,
+    /// The budget of `~val` reads, apart from `read_limiter` ([`VAL_READ_SHARE`]).
+    val_limiter: Option<crate::guard::RateLimiter>,
     /// `pub/**` profiles of the site, followed live (spec 02 inheritance).
     profiles: Profiles,
     shard_limiter: Option<crate::guard::RateLimiter>,
@@ -682,6 +713,10 @@ struct Shared<C> {
     audit_suppressed: std::sync::atomic::AtomicU64,
     next_rid: AtomicU32,
     in_flight: Arc<InFlight>,
+    /// `<prefix>/**/~meta` and `<prefix>/**/~val`: every key a fan-in can answer
+    /// ([`Shared::fan_in`]); `None` if one does not parse (nothing is ruled out then).
+    fan_in_meta: Option<OwnedKeyExpr>,
+    fan_in_val: Option<OwnedKeyExpr>,
 }
 
 /// `queryable` stays declared as long as this runs.
@@ -698,8 +733,21 @@ async fn serve<C: Send + 'static>(
 
 type Profiles = Arc<std::sync::RwLock<HashMap<String, ProfileDef>>>;
 
+/// Profile samples queued for [`follow_profiles`]; past them the follower reads all again.
+const PROFILE_FEED: usize = 1024;
+/// The first pause before profiles are read again when none came; it doubles up to
+/// [`PROFILE_READ_MAX`].
+const PROFILE_READ_FIRST: Duration = Duration::from_secs(1);
+const PROFILE_READ_MAX: Duration = Duration::from_secs(60);
+
 /// Keep `cache` equal to `wy/<site>/pub/*/~meta`: subscribe first, then
 /// read everything once (no lost-update window).
+///
+/// The broker always answers its built-in profiles, so a read that brings none
+/// did not reach it (a link started before the admin's queryable, or a full
+/// queue there): it is made again, with a growing pause, until a profile comes
+/// by a read or by the subscriber. When the subscriber's queue was full
+/// ([`crate::feed`]), everything is read again and replaces the cache.
 async fn follow_profiles(session: Session, site: String, cache: Profiles) {
     let prefix = format!("{}/{site}/pub/", keyspace::ROOT);
     let name_of = |k: &str| {
@@ -707,9 +755,80 @@ async fn follow_profiles(session: Session, site: String, cache: Profiles) {
             .and_then(|r| r.strip_suffix("/~meta"))
             .map(str::to_owned)
     };
-    let Ok(sub) = session.declare_subscriber(format!("{prefix}*/~meta")).await else {
+    let (handler, mut feed) = crate::feed::bounded(PROFILE_FEED);
+    let Ok(_sub) = session
+        .declare_subscriber(format!("{prefix}*/~meta"))
+        .callback(handler)
+        .await
+    else {
         return;
     };
+    let write = || cache.write().unwrap_or_else(|p| p.into_inner());
+    // when the next full read is due, and whether it replaces the cache
+    let mut read: Option<(Duration, bool)> = Some((Duration::ZERO, false));
+    let mut pause = PROFILE_READ_FIRST;
+    // a sample came from the subscriber: an empty cache is the state then
+    let mut heard = false;
+    loop {
+        let event = match read {
+            None => feed.next().await,
+            Some((after, replace)) => tokio::select! {
+                e = feed.next() => e,
+                () = tokio::time::sleep(after) => {
+                    let all = read_profiles(&session, &prefix, &name_of).await;
+                    // nothing came: no answer, unless the subscriber has shown the state
+                    let again = all.is_empty() && (replace || (write().is_empty() && !heard));
+                    if !all.is_empty() {
+                        let mut c = write();
+                        if replace {
+                            c.clear();
+                        }
+                        c.extend(all);
+                        pause = PROFILE_READ_FIRST;
+                    }
+                    read = again.then(|| {
+                        let next = pause;
+                        pause = (pause * 2).min(PROFILE_READ_MAX);
+                        (next, replace)
+                    });
+                    continue;
+                }
+            },
+        };
+        match event {
+            None => return,
+            Some(Err(crate::feed::Lost)) => {
+                debug!("profile samples were dropped: reading all again");
+                read = Some((Duration::ZERO, true));
+            }
+            Some(Ok(s)) => {
+                heard = true;
+                let Some(n) = name_of(s.key_expr().as_str()) else {
+                    continue;
+                };
+                let mut c = write();
+                match s.kind() {
+                    zenoh::sample::SampleKind::Delete => {
+                        c.remove(&n);
+                    }
+                    zenoh::sample::SampleKind::Put => {
+                        if let Ok(p) = from_slice::<ProfileDef>(&s.payload().to_bytes()) {
+                            c.insert(n, p);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Every profile `wy/<site>/pub/*/~meta` answers now (none on no answer).
+async fn read_profiles(
+    session: &Session,
+    prefix: &str,
+    name_of: &impl Fn(&str) -> Option<String>,
+) -> HashMap<String, ProfileDef> {
+    let mut out = HashMap::new();
     if let Ok(replies) = session
         .get(format!("{prefix}*/~meta"))
         .timeout(Duration::from_secs(5))
@@ -721,29 +840,11 @@ async fn follow_profiles(session: Session, site: String, cache: Profiles) {
                 name_of(s.key_expr().as_str()),
                 from_slice::<ProfileDef>(&s.payload().to_bytes()),
             ) {
-                cache
-                    .write()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .insert(n, p);
+                out.insert(n, p);
             }
         }
     }
-    while let Ok(s) = sub.recv_async().await {
-        let Some(n) = name_of(s.key_expr().as_str()) else {
-            continue;
-        };
-        let mut c = cache.write().unwrap_or_else(|p| p.into_inner());
-        match s.kind() {
-            zenoh::sample::SampleKind::Delete => {
-                c.remove(&n);
-            }
-            zenoh::sample::SampleKind::Put => {
-                if let Ok(p) = from_slice::<ProfileDef>(&s.payload().to_bytes()) {
-                    c.insert(n, p);
-                }
-            }
-        }
-    }
+    out
 }
 
 /// Spec 04: `origin` is trusted only with a valid token. It must be the
@@ -905,24 +1006,11 @@ impl<C: Send + 'static> Shared<C> {
             }
         };
         let (path, suffix) = (path.to_owned(), suffix.to_owned());
-        let is_read = suffix != SUFFIX_SET && !suffix.starts_with("~act/");
-        if is_read && !self.read_allowed(&path) {
-            if suffix != SUFFIX_VAL {
-                let e = LinkError::new(Status::RateLimited, "too many reads");
-                reply_here(&q, Vec::new(), err_att(&e), false).await;
-            }
-            return;
-        }
-        match suffix.as_str() {
-            SUFFIX_META => {
-                let (payload, att) = match self.meta(&q, &path) {
-                    Ok(x) => x,
-                    Err(e) => (Vec::new(), err_att(&e)),
-                };
-                reply_here(&q, payload, att, false).await;
-                self.ctx.note_read(&path);
-            }
-            SUFFIX_VAL => {
+        // `~val` reads have a budget of their own (`VAL_READ_SHARE`); past
+        // it a read gets no reply (a storage answers it) and reaches nothing
+        // of the driver. Other reads share the read budget.
+        if suffix == SUFFIX_VAL {
+            if self.val_limiter.as_ref().is_none_or(|l| l.allow(READS)) {
                 if self.answer_val {
                     let last = self.ctx.last(&path);
                     if let Some(Ok(p)) = last.as_ref().map(encode) {
@@ -930,6 +1018,26 @@ impl<C: Send + 'static> Shared<C> {
                         reply(&q, &key, p, None, false).await;
                     }
                 }
+                self.ctx.note_read(&path);
+            }
+            return;
+        }
+        let is_read = suffix != SUFFIX_SET && !suffix.starts_with("~act/");
+        if is_read && !self.read_allowed(&path) {
+            let e = LinkError::new(Status::RateLimited, "too many reads");
+            reply_here(&q, Vec::new(), err_att(&e), false).await;
+            return;
+        }
+        match suffix.as_str() {
+            SUFFIX_META => {
+                // built and sent before the deletes of a removal that comes meanwhile
+                let answering = self.ctx.answering().await;
+                let (payload, att) = match self.meta(&q, &path) {
+                    Ok(x) => x,
+                    Err(e) => (Vec::new(), err_att(&e)),
+                };
+                reply_here(&q, payload, att, false).await;
+                drop(answering);
                 self.ctx.note_read(&path);
             }
             SUFFIX_SET => {
@@ -995,14 +1103,19 @@ impl<C: Send + 'static> Shared<C> {
     /// subscriber, `…/**/~val`, at a link whose values a storage answers)
     /// ends here, without the tree's lock and without a key built. Each
     /// such read walked the whole tree before, with two keys per node.
+    ///
+    /// A pattern below the link's own key (`<prefix>/…`) also steers the walk
+    /// ([`NodeTree::candidates`](crate::tree::NodeTree::candidates)): `*/p17/~meta` looks
+    /// `p17` up under each child of the root instead of trying every node.
     async fn fan_in(&self, q: &Query) {
         let qk = q.key_expr();
         let prefix = self.ctx.0.prefix.as_str();
         // a pattern of ours that does not parse rules nothing out: the walk decides
-        let may = |suffix: &str| {
-            keyexpr::new(&format!("{prefix}/**/{suffix}")).map_or(true, |k| k.intersects(qk))
-        };
-        let (meta, val) = (may(SUFFIX_META), self.answer_val && may(SUFFIX_VAL));
+        let may = |all: &Option<OwnedKeyExpr>| all.as_ref().is_none_or(|k| k.intersects(qk));
+        let (meta, val) = (
+            may(&self.fan_in_meta),
+            self.answer_val && may(&self.fan_in_val),
+        );
         if !meta && !val {
             return;
         }
@@ -1020,10 +1133,12 @@ impl<C: Send + 'static> Shared<C> {
             }
             hits(&k)
         };
+        // built and sent before the deletes of a removal that comes meanwhile
+        let _answering = self.ctx.answering().await;
         let mut out: Vec<(String, Vec<u8>, Option<Attachment>)> = Vec::new();
         {
             let tree = self.ctx.tree();
-            for (path, node) in tree.iter() {
+            let mut visit = |path: &str, node: &crate::tree::Node| {
                 if meta && !tree.restricted(path) && key(path, SUFFIX_META) {
                     if let Ok(p) = encode(&tree.full(path, false).unwrap_or_default()) {
                         let mut att = status_att(Status::Ok);
@@ -1038,6 +1153,19 @@ impl<C: Send + 'static> Shared<C> {
                                 out.push((self.ctx.key(path, SUFFIX_VAL), p, None));
                             }
                         }
+                    }
+                }
+            };
+            match qk
+                .as_str()
+                .strip_prefix(prefix)
+                .and_then(|r| r.strip_prefix('/'))
+            {
+                Some(below) => tree.candidates(below, &mut visit),
+                // a pattern from above the link (`wy/*/downstream/<link>/…`): every node
+                None => {
+                    for (path, node) in tree.iter() {
+                        visit(path, node);
                     }
                 }
             }
@@ -1093,7 +1221,7 @@ impl<C: Send + 'static> Shared<C> {
             let node = tree
                 .get(path)
                 .ok_or_else(|| LinkError::not_found(path.to_owned()))?;
-            (node.docs.get(suffix).cloned(), tree.restricted(path))
+            (node.doc(suffix).cloned(), tree.restricted(path))
         };
         let doc = doc.ok_or_else(|| LinkError::not_supported(format!("suffix {suffix}")))?;
         if restricted {

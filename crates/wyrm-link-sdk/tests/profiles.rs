@@ -97,3 +97,52 @@ async fn expand_and_has_override() {
     assert_eq!(flags, [None, Some(true)], "{list:?}");
     h.stop().await;
 }
+
+/// The profiles' queryable comes after the link's first read (an admin that is not up yet,
+/// or one whose queue was full): the link reads again, and no sample is ever put.
+#[tokio::test(flavor = "multi_thread")]
+async fn profiles_are_read_again_while_none_came() {
+    let h = TestHarness::<P>::start(()).await;
+    // the first read has found nothing
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let profile = ProfileDef {
+        meta: NodeMeta {
+            unit: Some(TextOrCode::Text("°C".into())),
+            ..Default::default()
+        },
+        extends: Some("wy:number".into()),
+    };
+    let payload = wyrm_core::codec::to_vec(&profile).unwrap();
+    let key = format!("wy/{SITE}/pub/acme:temp/~meta");
+    let k2 = key.clone();
+    let _q = h
+        .session()
+        .declare_queryable(format!("wy/{SITE}/pub/*/~meta"))
+        .callback(move |q| {
+            use zenoh::Wait;
+            let _ = q.reply(k2.as_str(), payload.clone()).wait();
+        })
+        .await
+        .unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let expanded = loop {
+        let r = h
+            .query(
+                &format!("{}?view=full&expand=true", h.key("plain", "~meta")),
+                None,
+                Default::default(),
+            )
+            .await;
+        let m: NodeMeta = wyrm_core::codec::from_slice(&get_meta(&r)).unwrap();
+        if m.unit.is_some() || tokio::time::Instant::now() > deadline {
+            break m;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    assert_eq!(
+        expanded.unit,
+        Some(TextOrCode::Text("°C".into())),
+        "{key} was never read again"
+    );
+    h.stop().await;
+}
