@@ -85,13 +85,12 @@ as String,
 
 
 class QuarantineLink extends QuarantineEntry {
-  const QuarantineLink({required this.cn, required this.node, this.from, this.firstSeen, this.deauthorized = false}): super._();
+  const QuarantineLink({required this.cn, required this.node, this.firstSeen, this.deauthorized = false}): super._();
   
 
 @override final  String cn;
 /// The node under `sys/quarantine` (the CN made a key segment).
 @override final  String node;
- final  String? from;
  final  DateTime? firstSeen;
 @JsonKey() final  bool deauthorized;
 
@@ -105,18 +104,18 @@ $QuarantineLinkCopyWith<QuarantineLink> get copyWith => _$QuarantineLinkCopyWith
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is QuarantineLink&&(identical(other.cn, cn) || other.cn == cn)&&(identical(other.node, node) || other.node == node)&&(identical(other.from, from) || other.from == from)&&(identical(other.firstSeen, firstSeen) || other.firstSeen == firstSeen)&&(identical(other.deauthorized, deauthorized) || other.deauthorized == deauthorized));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is QuarantineLink&&(identical(other.cn, cn) || other.cn == cn)&&(identical(other.node, node) || other.node == node)&&(identical(other.firstSeen, firstSeen) || other.firstSeen == firstSeen)&&(identical(other.deauthorized, deauthorized) || other.deauthorized == deauthorized));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,cn,node,from,firstSeen,deauthorized);
+    return Object.hash(runtimeType,cn,node,firstSeen,deauthorized);
 }
 
 @override
 String toString() {
-    return 'QuarantineEntry.link(cn: $cn, node: $node, from: $from, firstSeen: $firstSeen, deauthorized: $deauthorized)';
+    return 'QuarantineEntry.link(cn: $cn, node: $node, firstSeen: $firstSeen, deauthorized: $deauthorized)';
 }
 
 
@@ -127,7 +126,7 @@ abstract mixin class $QuarantineLinkCopyWith<$Res> implements $QuarantineEntryCo
   factory $QuarantineLinkCopyWith(QuarantineLink value, $Res Function(QuarantineLink) _then) = _$QuarantineLinkCopyWithImpl;
 @override @useResult
 $Res call({
- String cn, String node, String? from, DateTime? firstSeen, bool deauthorized
+ String cn, String node, DateTime? firstSeen, bool deauthorized
 });
 
 
@@ -144,12 +143,11 @@ class _$QuarantineLinkCopyWithImpl<$Res>
 
 /// Create a copy of QuarantineEntry
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? cn = null,Object? node = null,Object? from = freezed,Object? firstSeen = freezed,Object? deauthorized = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? cn = null,Object? node = null,Object? firstSeen = freezed,Object? deauthorized = null,}) {
   return _then(QuarantineLink(
 cn: null == cn ? _self.cn : cn // ignore: cast_nullable_to_non_nullable
 as String,node: null == node ? _self.node : node // ignore: cast_nullable_to_non_nullable
-as String,from: freezed == from ? _self.from : from // ignore: cast_nullable_to_non_nullable
-as String?,firstSeen: freezed == firstSeen ? _self.firstSeen : firstSeen // ignore: cast_nullable_to_non_nullable
+as String,firstSeen: freezed == firstSeen ? _self.firstSeen : firstSeen // ignore: cast_nullable_to_non_nullable
 as DateTime?,deauthorized: null == deauthorized ? _self.deauthorized : deauthorized // ignore: cast_nullable_to_non_nullable
 as bool,
   ));
@@ -162,12 +160,11 @@ as bool,
 
 
 class QuarantineBroker extends QuarantineEntry {
-  const QuarantineBroker({required this.cn, required this.node, this.from, this.firstSeen, this.via = const IListConst([]), this.key, this.deauthorized = false}): super._();
+  const QuarantineBroker({required this.cn, required this.node, this.firstSeen, this.via = const IListConst([]), this.key, this.deauthorized = false}): super._();
   
 
 @override final  String cn;
 @override final  String node;
- final  String? from;
  final  DateTime? firstSeen;
 @JsonKey() final  IList<String> via;
  final  String? key;
@@ -183,18 +180,18 @@ $QuarantineBrokerCopyWith<QuarantineBroker> get copyWith => _$QuarantineBrokerCo
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is QuarantineBroker&&(identical(other.cn, cn) || other.cn == cn)&&(identical(other.node, node) || other.node == node)&&(identical(other.from, from) || other.from == from)&&(identical(other.firstSeen, firstSeen) || other.firstSeen == firstSeen)&&const DeepCollectionEquality().equals(other.via, via)&&(identical(other.key, key) || other.key == key)&&(identical(other.deauthorized, deauthorized) || other.deauthorized == deauthorized));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is QuarantineBroker&&(identical(other.cn, cn) || other.cn == cn)&&(identical(other.node, node) || other.node == node)&&(identical(other.firstSeen, firstSeen) || other.firstSeen == firstSeen)&&const DeepCollectionEquality().equals(other.via, via)&&(identical(other.key, key) || other.key == key)&&(identical(other.deauthorized, deauthorized) || other.deauthorized == deauthorized));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,cn,node,from,firstSeen,const DeepCollectionEquality().hash(via),key,deauthorized);
+    return Object.hash(runtimeType,cn,node,firstSeen,const DeepCollectionEquality().hash(via),key,deauthorized);
 }
 
 @override
 String toString() {
-    return 'QuarantineEntry.broker(cn: $cn, node: $node, from: $from, firstSeen: $firstSeen, via: $via, key: $key, deauthorized: $deauthorized)';
+    return 'QuarantineEntry.broker(cn: $cn, node: $node, firstSeen: $firstSeen, via: $via, key: $key, deauthorized: $deauthorized)';
 }
 
 
@@ -205,7 +202,7 @@ abstract mixin class $QuarantineBrokerCopyWith<$Res> implements $QuarantineEntry
   factory $QuarantineBrokerCopyWith(QuarantineBroker value, $Res Function(QuarantineBroker) _then) = _$QuarantineBrokerCopyWithImpl;
 @override @useResult
 $Res call({
- String cn, String node, String? from, DateTime? firstSeen, IList<String> via, String? key, bool deauthorized
+ String cn, String node, DateTime? firstSeen, IList<String> via, String? key, bool deauthorized
 });
 
 
@@ -222,12 +219,11 @@ class _$QuarantineBrokerCopyWithImpl<$Res>
 
 /// Create a copy of QuarantineEntry
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? cn = null,Object? node = null,Object? from = freezed,Object? firstSeen = freezed,Object? via = null,Object? key = freezed,Object? deauthorized = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? cn = null,Object? node = null,Object? firstSeen = freezed,Object? via = null,Object? key = freezed,Object? deauthorized = null,}) {
   return _then(QuarantineBroker(
 cn: null == cn ? _self.cn : cn // ignore: cast_nullable_to_non_nullable
 as String,node: null == node ? _self.node : node // ignore: cast_nullable_to_non_nullable
-as String,from: freezed == from ? _self.from : from // ignore: cast_nullable_to_non_nullable
-as String?,firstSeen: freezed == firstSeen ? _self.firstSeen : firstSeen // ignore: cast_nullable_to_non_nullable
+as String,firstSeen: freezed == firstSeen ? _self.firstSeen : firstSeen // ignore: cast_nullable_to_non_nullable
 as DateTime?,via: null == via ? _self.via : via // ignore: cast_nullable_to_non_nullable
 as IList<String>,key: freezed == key ? _self.key : key // ignore: cast_nullable_to_non_nullable
 as String?,deauthorized: null == deauthorized ? _self.deauthorized : deauthorized // ignore: cast_nullable_to_non_nullable

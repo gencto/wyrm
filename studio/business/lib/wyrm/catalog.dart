@@ -131,9 +131,10 @@ IList<CatalogItem> catalogOf({
       },
       name: title.isNotEmpty ? title : (titled == null ? code : ''),
       titled: titled,
-      // Both forms of one link may carry one title: the process form says
-      // so.
-      processForm: process && !title.toLowerCase().contains('process'),
+      // Both forms of one link carry one title: the card of the process
+      // form says which it is, from its typed form, never from words of
+      // the title (#142).
+      processForm: process,
       description: summary,
       described: summary.isEmpty ? k : null,
       category: switch (row?.category) {

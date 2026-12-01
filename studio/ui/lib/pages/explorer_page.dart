@@ -933,7 +933,7 @@ class _ExplorerPageState extends State<ExplorerPage> {
                       monospace: true,
                     ),
                     CellVm(title: e.who, monospace: true),
-                    if (e.status == 0)
+                    if (!e.refused)
                       CellVm(title: S.current.auditDone, tone: .good)
                     else
                       CellVm(

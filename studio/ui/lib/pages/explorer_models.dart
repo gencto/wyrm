@@ -366,6 +366,7 @@ final class AuditRowVm extends Equatable {
     required this.key,
     required this.who,
     required this.status,
+    required this.refused,
   });
 
   final DateTime time;
@@ -373,11 +374,15 @@ final class AuditRowVm extends Equatable {
   final String key;
   final String who;
 
-  /// 0: the call went through; else the status code that refused it.
+  /// The status code of its answer (0: the call went through).
   final int status;
 
+  /// [status] is a refusal (the error group); a status below `0x20` is
+  /// not (docs/links.md §1).
+  final bool refused;
+
   @override
-  List<Object?> get props => [time, op, key, who, status];
+  List<Object?> get props => [time, op, key, who, status, refused];
 }
 
 /// Why the Audit tab shows no rows.

@@ -28,7 +28,7 @@ import 'installing_action.dart';
 /// wizard's own state and goes nowhere else. An install the broker did not
 /// make drops its upload (`restore_abort`), so a second try leaves none
 /// hanging (the broker keeps two at once).
-class InstallBackupAction extends Action with NonReentrant, WaitingAction {
+class InstallBackupAction extends Action with NonReentrant {
   InstallBackupAction({required this.read, this.passphrase});
 
   final PartReader read;

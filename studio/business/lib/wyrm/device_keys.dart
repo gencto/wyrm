@@ -264,14 +264,23 @@ final class SignStopped implements Exception {
   };
 }
 
-/// What Studio says of a prompt that gave no signature; null when the
-/// system gave its own words ([SignFailed]), which are shown as they came.
-ErrorHint? signHintOf(SignResult r) => switch (r) {
+/// What Studio says of a prompt that gave no signature. The system's own
+/// words of a [SignFailed] go to the log only (#142).
+ErrorHint signHintOf(SignResult r) => switch (r) {
   SignCancelled() => const ErrorHint.signCancelled(),
   SignLockout() => const ErrorHint.signLockedOut(),
   SignInvalidated() => const ErrorHint.signKeyGone(),
   SignUnavailable() => const ErrorHint.signUnavailable(),
-  SignFailed() || Signed() => null,
+  SignFailed() || Signed() => const ErrorHint.signFailed(),
+};
+
+/// What Studio says of a device key the system did not make
+/// ([DeviceKeyException]); its message goes to the log only (#142).
+ErrorHint deviceKeyHintOf(DeviceKeyErrorCode code) => switch (code) {
+  DeviceKeyErrorCode.cancelled => const ErrorHint.signCancelled(),
+  DeviceKeyErrorCode.lockout => const ErrorHint.signLockedOut(),
+  DeviceKeyErrorCode.unavailable => const ErrorHint.signUnavailable(),
+  DeviceKeyErrorCode.failed => const ErrorHint.signFailed(),
 };
 
 /// A `sign` callback of `wyrm_client` over the device key [alias]: the OS

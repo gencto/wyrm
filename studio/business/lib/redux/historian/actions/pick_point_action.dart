@@ -55,6 +55,6 @@ class PickPointAction extends Action {
   @override
   void after() {
     super.after();
-    dispatchSync(FollowHistoryAction());
+    afterSafely(() => dispatchSync(FollowHistoryAction()));
   }
 }

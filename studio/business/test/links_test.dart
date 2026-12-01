@@ -13,9 +13,12 @@ import 'package:business/redux/login/actions/set_user_action.dart';
 import 'package:business/redux/quarantine/actions/approve_quarantine_action.dart';
 import 'package:business/redux/quarantine/actions/retrieve_quarantine_action.dart';
 import 'package:business/redux/quarantine/actions/set_admission_options_action.dart';
+import 'package:business/wyrm/failures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:models/call_refusal.dart';
 import 'package:models/change_side.dart';
+import 'package:models/error_call.dart';
+import 'package:models/error_hint.dart';
 import 'package:models/link_mode.dart';
 import 'package:models/quarantine_entry.dart';
 import 'package:models/quarantine_kind.dart';
@@ -195,6 +198,41 @@ void main() {
     expect(_Sel(s.state).oldestWaitingLink?.node, 'plc-gw-7');
     // the wire never names this kind
     expect(QuarantineKind.fromWire(''), isNull);
+
+    // Approve of an entry that was not read, or that is not in the table,
+    // is refused by the action itself: nothing is sent (#140)
+    for (final node in ['gw-9', 'nobody']) {
+      final status = await s.dispatchAndWait(
+        ApproveQuarantineAction(node, {'name': 'x'}),
+      );
+      expect(status.isCompletedFailed, isTrue, reason: node);
+      final e = (status.originalError! as StudioException).error;
+      expect(
+        (e.hint, e.call),
+        (const ErrorHint.stepBlocked(), const ErrorCall.named('approve')),
+        reason: node,
+      );
+    }
+    expect(api.calls.where((c) => c.op == 'invoke'), isEmpty);
+    expect(s.state.quarantine.view, ['plc-gw-7', 'gw-9', 'old']);
+  });
+
+  test('the held flag and the first time of a quarantine entry are read; no '
+      'source address (#165)', () async {
+    api.children_['wy/central/sys/quarantine'] = [Child('dev-7', NodeMeta())];
+    api.metas['wy/central/sys/quarantine/dev-7'] = NodeMeta(
+      attr: {
+        'kind': const VStr('link'),
+        'first_seen': const VInt(1764547200),
+        'last_seen': const VInt(1764547200),
+        'attempts': const VInt(0),
+        'held': const VBool(true),
+      },
+    );
+    await s.dispatchAndWait(RetrieveQuarantineAction());
+    final e = s.state.quarantine.table['dev-7']!;
+    expect(e, isA<QuarantineLink>());
+    expect(e.held, isTrue);
   });
 }
 

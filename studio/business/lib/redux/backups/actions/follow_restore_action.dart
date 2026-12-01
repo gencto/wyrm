@@ -26,7 +26,7 @@ import 'retrieve_backups_action.dart';
 ///    said as it is.
 ///
 /// Closing the dialog ends the watch; the restore goes on in the broker.
-class FollowRestoreAction extends Action with WaitingAction {
+class FollowRestoreAction extends Action {
   FollowRestoreAction({
     this.lose = const Duration(seconds: 20),
     this.back = const Duration(seconds: 180),

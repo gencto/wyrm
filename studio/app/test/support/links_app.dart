@@ -164,7 +164,6 @@ class LinksApp {
         display: 'link:field-gw',
         attr: {
           'kind': const VStr('link'),
-          'from': const VStr('10.0.4.20:51234'),
           'first_seen': VStr(seen.toIso8601String()),
         },
         actions: {

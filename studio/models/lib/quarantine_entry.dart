@@ -10,14 +10,14 @@ part 'quarantine_entry.freezed.dart';
 sealed class QuarantineEntry with _$QuarantineEntry {
   const QuarantineEntry._();
 
-  /// A link's certificate: where it connects from, when it was first
-  /// seen, and whether Deauthorize holds it back.
+  /// A link's certificate: when it was first seen, and whether
+  /// Deauthorize holds it back. The broker keeps no source address for a
+  /// quarantined certificate (docs/broker.md), so none is shown.
   const factory QuarantineEntry.link({
     required String cn,
 
     /// The node under `sys/quarantine` (the CN made a key segment).
     required String node,
-    String? from,
     DateTime? firstSeen,
     @Default(false) bool deauthorized,
   }) = QuarantineLink;
@@ -27,7 +27,6 @@ sealed class QuarantineEntry with _$QuarantineEntry {
   const factory QuarantineEntry.broker({
     required String cn,
     required String node,
-    String? from,
     DateTime? firstSeen,
     @Default(IListConst([])) IList<String> via,
     String? key,

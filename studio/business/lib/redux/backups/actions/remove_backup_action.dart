@@ -7,7 +7,7 @@ import 'retrieve_backups_action.dart';
 
 /// `sys/backups/<id>` ▸ `remove` (config). A backup that is being made or
 /// sent answers `busy`.
-class RemoveBackupAction extends Action with NonReentrant, WaitingAction {
+class RemoveBackupAction extends Action with NonReentrant {
   RemoveBackupAction(this.id);
 
   final String id;

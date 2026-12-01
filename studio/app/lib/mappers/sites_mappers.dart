@@ -76,23 +76,12 @@ extension SiteDetailVmOf on SiteDetail {
     ),
     WaitingDetail(:final name, :final key, :final entry, :final form) =>
       switch (entry) {
-        QuarantineLink(:final cn, :final from) => WaitingLinkSiteVm(
-          name,
-          key,
-          cn: cn,
-          from: from,
-        ),
-        QuarantineBroker(
-          :final cn,
-          :final from,
-          :final via,
-          key: final hash,
-        ) =>
+        QuarantineLink(:final cn) => WaitingLinkSiteVm(name, key, cn: cn),
+        QuarantineBroker(:final cn, :final via, key: final hash) =>
           WaitingBrokerSiteVm(
             name,
             key,
             cn: cn,
-            from: from,
             via: via.unlock,
             hash: hash,
             fields: form == null ? null : paramFields(form),

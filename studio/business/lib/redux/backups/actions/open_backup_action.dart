@@ -61,7 +61,6 @@ class OpenBackupAction extends Action {
     check: null,
     mode: RestoreMode.add,
     staged: const IListConst([]),
-    applySent: false,
     replaceKeys: false,
     acceptRights: false,
     result: null,

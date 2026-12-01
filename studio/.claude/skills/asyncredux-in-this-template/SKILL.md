@@ -152,6 +152,32 @@ installs a `GlobalErrorObserver` that logs, wraps anything else into a
 `UserErrorWrapperHandler` returning a `LocalizedMessage` (title + message) — so a
 message can be localised without `business` depending on the app's locale.
 
+## after() never throws
+
+async_redux runs `after()` once `reduce` ended, whether it failed or not.
+When `after()` throws, the store rethrows the error after an async gap: it
+is uncaught, no dialog shows it and the action's own failure handling is
+past (owner decision 2026-12-01, #142). So no `after()` in Studio may
+throw:
+
+- The base `Action.after()` adds the action's failure to Problems and
+  never rethrows. When adding the Problem fails, it only logs: adding it
+  again could fail again, without end. `AddProblemAction` overrides
+  `wrapError`, so a failure of its own is never recorded as a Problem.
+- An override calls `super.after()` first and runs its own steps inside
+  `afterSafely(() { … })`. What the steps throw becomes a line in
+  Problems.
+
+```dart
+@override
+void after() {
+  super.after();
+  afterSafely(() => dispatchSync(FollowHistoryAction()));
+}
+```
+
+`business/test/after_never_throws_test.dart` holds this.
+
 ## Persistence
 
 `AppPersistor` (`business/lib/persistor.dart`) is a `Persistor<AppState>` over

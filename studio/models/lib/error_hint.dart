@@ -127,6 +127,10 @@ sealed class ErrorHint with _$ErrorHint {
   /// This computer has no biometrics to open the device key with.
   const factory ErrorHint.signUnavailable() = ErrorHintSignUnavailable;
 
+  /// The system could not make or use the device key for another reason;
+  /// its own text is in the log only.
+  const factory ErrorHint.signFailed() = ErrorHintSignFailed;
+
   /// An update from a file of the package [name], which no link runs.
   const factory ErrorHint.packageHasNoLink(String name) =
       ErrorHintPackageHasNoLink;

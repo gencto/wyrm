@@ -30,11 +30,13 @@ import 'package:business/redux/link_install/actions/choose_install_source_action
 import 'package:business/redux/link_install/actions/continue_install_action.dart';
 import 'package:business/redux/link_install/actions/install_backup_action.dart';
 import 'package:business/redux/link_install/actions/set_accept_rights_action.dart';
+import 'package:business/redux/link_install/actions/set_method_action.dart';
 import 'package:business/redux/link_install/actions/set_name_action.dart';
 import 'package:business/redux/link_install/actions/set_source_action.dart';
 import 'package:business/redux/links/actions/hide_links_action.dart';
 import 'package:business/redux/links/actions/retrieve_links_action.dart';
 import 'package:business/redux/links/actions/show_links_action.dart';
+import 'package:business/redux/live/actions/set_live_values_action.dart';
 import 'package:business/redux/live/actions/unwatch_keys_action.dart';
 import 'package:business/redux/live/actions/watch_keys_action.dart';
 import 'package:business/redux/login/actions/log_in_action.dart';
@@ -70,11 +72,13 @@ import 'package:models/install_phase.dart';
 import 'package:models/install_source.dart';
 import 'package:models/install_step.dart';
 import 'package:models/link_mode.dart';
+import 'package:models/live_value.dart';
 import 'package:models/manifest_fault.dart';
 import 'package:models/manifest_problem.dart';
 import 'package:models/package_check.dart';
 import 'package:models/package_check_result.dart';
 import 'package:models/package_finding.dart';
+import 'package:models/package_method.dart';
 import 'package:models/restore_keys.dart';
 import 'package:models/restore_link_state.dart';
 import 'package:models/restore_mode.dart';
@@ -148,6 +152,17 @@ class _Sel with Selectors, NothingInFlight {
 void main() {
   late FakeWyrmApi api;
   late Store<AppState> s;
+
+  /// Live values of the kept backup [id], as the live service hands them.
+  void live(String id, Map<String, Object?> values) => s.dispatchSync(
+    SetLiveValuesAction({
+      for (final e in values.entries)
+        '$_b/$id/${e.key}': LiveValue(
+          time: DateTime.utc(2026, 11, 13, 16),
+          value: e.value,
+        ),
+    }),
+  );
 
   setUp(() async {
     final login = FakeLogin();
@@ -793,6 +808,7 @@ void main() {
     });
 
     test('remove and send call the backup', () async {
+      live('b1', {'status': 'done'});
       api
         ..invokes['$_b/b1 ▸ remove'] = []
         ..invokes['$_b/b1 ▸ send'] = [
@@ -876,7 +892,30 @@ void main() {
       );
     });
 
+    test('a kept backup whose step is not the send (#140)', () async {
+      s
+        ..dispatchSync(OpenBackupAction(job: 'b1'))
+        ..dispatchSync(
+          SetBackupFormAction(
+            where: BackupPlace.store,
+            sendLink: 'files',
+            sendConnection: 's3',
+          ),
+        );
+      // still being made
+      live('b1', {'status': 'running'});
+      await refused(() => s.dispatchAndWait(SendBackupAction('b1')), 'send');
+      // being sent already
+      live('b1', {'status': 'done', 'send_status': 'sending'});
+      await refused(() => s.dispatchAndWait(SendBackupAction('b1')), 'send');
+      // to this computer, not to a file store
+      live('b1', {'send_status': null});
+      s.dispatchSync(SetBackupFormAction(where: BackupPlace.computer));
+      await refused(() => s.dispatchAndWait(SendBackupAction('b1')), 'send');
+    });
+
     test('a kept backup: no connection, or the keys in it', () async {
+      live('b1', {'status': 'done'});
       s
         ..dispatchSync(OpenBackupAction(job: 'b1'))
         ..dispatchSync(
@@ -1332,9 +1371,11 @@ void main() {
       expect(args['passphrase'], const VStr(_secret));
       expect(s.state.backups.stage, BackupStage.restarting);
 
-      // An applied upload is the broker's: closing does not abort it.
+      // Closing drops the upload whatever came of the apply: a replace
+      // took it already, and the broker answers an unknown one with no
+      // error (#140).
       await s.dispatchAndWait(CloseBackupAction());
-      expect(invokes('restore_abort'), isEmpty);
+      expect(invokes('restore_abort').single.args!['upload'], const VStr('u9'));
       expect(s.state.backups.stage, isNull);
     });
 
@@ -1354,7 +1395,6 @@ void main() {
         );
         expect(invokes('restore_apply'), isEmpty);
         expect(s.state.backups.stage, BackupStage.restore);
-        expect(s.state.backups.applySent, isFalse);
       }
 
       test('the file step: no check without a file on the broker, no '
@@ -1518,45 +1558,68 @@ void main() {
       });
     });
 
-    group('the upload once the apply was sent (audit 3 of #135, 6)', () {
+    group('the upload once the apply was sent: closing drops it whatever '
+        'came of the apply (#140; was audit 3 of #135, 6)', () {
+      // The abort removes only the uploaded file, never what a restore did,
+      // and the broker refuses nothing of it: an upload a replace took is
+      // gone already, one an apply still reads goes when the apply ends.
+      // Kept after a lost answer, it held one of the broker's two upload
+      // places for an hour.
       Future<void> checked() async {
         await uploaded();
         api.invokes['$_b ▸ restore_check'] = [check];
         await s.dispatchAndWait(CheckRestoreAction());
       }
 
-      test('an answer Studio cannot read: the broker applied it, so '
-          'closing aborts nothing', () async {
+      test('an answer Studio cannot read', () async {
         await checked();
         api.invokes['$_b ▸ restore_apply'] = [const VNull()];
 
         final status = await s.dispatchAndWait(ApplyRestoreAction());
         expect(status.isCompletedFailed, isTrue);
         expect(s.state.backups.stage, BackupStage.restore);
-        expect(s.state.backups.applySent, isTrue);
 
         await s.dispatchAndWait(CloseBackupAction());
-        expect(invokes('restore_abort'), isEmpty);
-        expect(s.state.backups.applySent, isFalse);
+        expect(
+          invokes('restore_abort').single.args!['upload'],
+          const VStr('u9'),
+        );
       });
 
-      test(
-        'no answer at all: it may be applied, closing aborts nothing',
-        () async {
-          await checked();
-          api.errors['$_b ▸ restore_apply'] = WyrmException.of(
-            Status.closed,
-            'the session closed',
-          );
+      test('no answer at all: the same upload is tried again, and closing '
+          'drops it', () async {
+        await checked();
+        api.errors['$_b ▸ restore_apply'] = WyrmException.of(
+          Status.closed,
+          'the session closed',
+        );
 
-          final status = await s.dispatchAndWait(ApplyRestoreAction());
-          expect(status.isCompletedFailed, isTrue);
-          expect(s.state.backups.applySent, isTrue);
+        final status = await s.dispatchAndWait(ApplyRestoreAction());
+        expect(status.isCompletedFailed, isTrue);
+        expect(s.state.backups.upload, 'u9', reason: 'kept to try again');
 
-          await s.dispatchAndWait(CloseBackupAction());
-          expect(invokes('restore_abort'), isEmpty);
-        },
-      );
+        // tried again: the upload the broker holds, no second one
+        api.errors.remove('$_b ▸ restore_apply');
+        api.invokes['$_b ▸ restore_apply'] = [
+          const VMap({
+            'done': VArray([]),
+            'skipped': VArray([]),
+            'restart': VBool(false),
+          }),
+        ];
+        await s.dispatchAndWait(ApplyRestoreAction());
+        expect(
+          [for (final c in invokes('restore_apply')) c.args!['upload']],
+          [const VStr('u9'), const VStr('u9')],
+        );
+        expect(invokes('restore_begin'), hasLength(1));
+
+        await s.dispatchAndWait(CloseBackupAction());
+        expect(
+          invokes('restore_abort').single.args!['upload'],
+          const VStr('u9'),
+        );
+      });
 
       test('a refusal of the broker: nothing was applied, closing drops '
           'the upload', () async {
@@ -1568,7 +1631,6 @@ void main() {
 
         final status = await s.dispatchAndWait(ApplyRestoreAction());
         expect(status.isCompletedFailed, isTrue);
-        expect(s.state.backups.applySent, isFalse);
 
         await s.dispatchAndWait(CloseBackupAction());
         expect(
@@ -1576,6 +1638,23 @@ void main() {
           const VStr('u9'),
         );
       });
+    });
+
+    test('a store change while the abort waits is kept (#140, review of '
+        '#249)', () async {
+      await uploaded();
+      final gate = api.hold('$_b ▸ restore_abort');
+      final closing = s.dispatchAndWait(CloseBackupAction());
+      await Future<void>.delayed(Duration.zero);
+      // closed at once, before the broker answers
+      expect(s.state.backups.stage, isNull);
+      expect(s.state.backups.upload, isNull);
+      // a value arrives while the abort waits (a broker that restarts)
+      live('b1', {'status': 'done'});
+      gate.complete();
+      await closing;
+      expect(invokes('restore_abort'), hasLength(1));
+      expect(s.state.live.values['$_b/b1/status']?.value, 'done');
     });
 
     test('closing before the restore drops the upload', () async {
@@ -1854,6 +1933,33 @@ void main() {
       // not on Check with an empty list, which would read as "all fine"
       expect(s.state.linkInstall.step, InstallStep.choose);
       expect(s.state.linkInstall.checks, isEmpty);
+    });
+
+    test('a check of the package before is not read for the next one '
+        '(#140)', () async {
+      await picked();
+      expect(s.state.linkInstall.checks, isNotEmpty);
+      expect(s.state.linkInstall.manifest, isNotNull);
+
+      // another source (here: none): what the check found goes with it
+      s.dispatchSync(SetSourceAction(null));
+      expect(s.state.linkInstall.checks, isEmpty);
+      expect(s.state.linkInstall.manifest, isNull);
+      expect(s.state.linkInstall.rights, isNull);
+      final status = await s.dispatchAndWait(ContinueInstallAction());
+      expect(status.isCompletedFailed, isTrue);
+      expect(
+        (status.originalError! as StudioException).error.hint,
+        const ErrorHint.checkNotRun(),
+      );
+      expect(s.state.linkInstall.step, InstallStep.choose);
+
+      // another method: the same
+      await picked();
+      expect(s.state.linkInstall.checks, isNotEmpty);
+      s.dispatchSync(SetMethodAction(PackageMethod.url));
+      expect(s.state.linkInstall.checks, isEmpty);
+      expect(s.state.linkInstall.manifest, isNull);
     });
 
     test('a backup whose manifest nests without end: Check shows the '

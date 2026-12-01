@@ -1,5 +1,6 @@
 import 'package:async_redux/async_redux.dart';
 
+import '../../../wyrm/backup_plan.dart';
 import '../../../wyrm/calls.dart';
 import '../../../wyrm/failures.dart';
 import '../../app_state.dart';
@@ -22,13 +23,16 @@ class SendBackupAction extends Action with NonReentrant, WaitingAction {
     final link = backups.sendLink;
     final connection = backups.sendConnection;
     final job = backups.table[id];
-    // Decided here, whoever dispatched this: a backup with the keys is
-    // never sent, and a send needs a link the host lists and a
-    // connection (`backupJobPlan`).
-    if (job == null ||
+    // Decided here, whoever dispatched this: only a backup whose step is
+    // the send (done, to a file store, not sent or being sent) goes; a
+    // backup with the keys is never sent, and a send needs a link the
+    // host lists and a connection (`backupJobPlan`).
+    final plan = job == null ? null : backupJobPlan(job);
+    if (plan == null ||
+        plan.step != BackupJobStep.send ||
+        !plan.canRun ||
         link == null ||
-        connection == null ||
-        backupJobPlan(job).sendBlock != null) {
+        connection == null) {
       throw stepBlockedOf(key, const .named('send'));
     }
     final path = backups.sendPath?.trim() ?? '';

@@ -1,4 +1,5 @@
 import 'package:device_key/device_key.dart';
+import 'package:logging/logging.dart';
 import 'package:models/error_hint.dart';
 import 'package:models/error_kind.dart';
 import 'package:models/error_subject.dart';
@@ -139,34 +140,27 @@ class EnableDeviceAction extends Action with WaitingAction {
         thing: name,
         subject: subject,
       );
-    } on DeviceKeyException catch (e) {
+    } on DeviceKeyException catch (e, st) {
       dispatchSync(_Left());
-      throw StudioException.said(
+      // The system's own words are for the log; the screen says the code.
+      _log.warning('no device key was made: $e', e, st);
+      throw StudioException.hinted(
         ErrorKind.studio,
-        e.message.isEmpty ? e.code.name : e.message,
+        deviceKeyHintOf(e.code),
         call: const .known(.enableDevice),
         thing: name,
         subject: subject,
       );
-    } on SignStopped catch (e) {
+    } on SignStopped catch (e, st) {
       dispatchSync(_Left());
-      throw switch (signHintOf(e.result)) {
-        final hint? => StudioException.hinted(
-          ErrorKind.studio,
-          hint,
-          call: const .known(.enableDevice),
-          thing: name,
-          subject: subject,
-        ),
-        // the system's own words
-        null => StudioException.said(
-          ErrorKind.studio,
-          '$e',
-          call: const .known(.enableDevice),
-          thing: name,
-          subject: subject,
-        ),
-      };
+      _log.warning('the device key did not sign: $e', e, st);
+      throw StudioException.hinted(
+        ErrorKind.studio,
+        signHintOf(e.result),
+        call: const .known(.enableDevice),
+        thing: name,
+        subject: subject,
+      );
     }
   }
 }
@@ -188,3 +182,5 @@ class _NeedPassword extends Action {
   AppState reduce() =>
       state.copyWith.device(needPassword: true, passwordRefused: refused);
 }
+
+final _log = Logger('DeviceKey');

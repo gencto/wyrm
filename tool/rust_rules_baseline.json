@@ -487,7 +487,7 @@
     "crates/wyrm-admin/src/backup.rs": 3,
     "crates/wyrm-admin/src/control/backups.rs": 7,
     "crates/wyrm-admin/src/control/broker_update.rs": 3,
-    "crates/wyrm-admin/src/control/restore.rs": 2,
+    "crates/wyrm-admin/src/control/restore.rs": 1,
     "crates/wyrm-admin/src/control/restore_broker.rs": 3,
     "crates/wyrm-admin/src/control/updates.rs": 4,
     "crates/wyrm-admin/src/git.rs": 1,

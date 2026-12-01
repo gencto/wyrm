@@ -211,7 +211,7 @@ class LinksScreen extends StatelessWidget {
     ],
     LinksTabKey.quarantine => [
       ColumnVm(S.current.colWho, flex: 3),
-      ColumnVm(S.current.colFrom, flex: 3),
+      ColumnVm(S.current.colCertificate, flex: 3),
       ColumnVm(S.current.colWhyHere, flex: 2),
       ColumnVm(S.current.colState, flex: 3),
     ],
@@ -322,20 +322,15 @@ class LinksScreen extends StatelessWidget {
     selected: vm.selectedEntry == q.node,
     cells: [
       CellVm(title: q.cn, subtitle: _kind(q), strong: true),
+      // The certificate: the broker keeps no source address of it.
       CellVm(
-        title: switch (q) {
-          QuarantineLinkData(from: final f?) ||
-          QuarantineBrokerData(from: final f?) => S.current.fromAddress(f),
-          QuarantineLinkData() ||
-          QuarantineBrokerData() ||
-          QuarantineNotReadData() => '—',
-        },
+        title: S.current.caSigned(vm.site),
         subtitle: switch (q) {
           QuarantineBrokerData(:final via) when via.isNotEmpty =>
             S.current.asksToRelay(via.join(', ')),
           QuarantineBrokerData() ||
           QuarantineLinkData() ||
-          QuarantineNotReadData() => S.current.caSigned(vm.site),
+          QuarantineNotReadData() => null,
         },
       ),
       CellVm(
@@ -601,10 +596,6 @@ class LinksScreen extends StatelessWidget {
       pill: StatusPillVm(label: s.stateWaiting, tone: Tone.warn, mark: .ring),
       keyName: 'sys/quarantine/${q.node}',
       facts: [
-        if (q
-            case QuarantineLinkData(from: final f?) ||
-                QuarantineBrokerData(from: final f?))
-          FactVm(label: s.factFrom, value: s.fromAddress(f)),
         FactVm(label: s.factKind, value: _kind(q)),
         if (q
             case QuarantineLinkData(firstSeen: final t?) ||

@@ -778,11 +778,6 @@ class S {
     );
   }
 
-  /// `From`
-  String get colFrom {
-    return Intl.message('From', name: 'colFrom', desc: '', args: []);
-  }
-
   /// `Link`
   String get colLink {
     return Intl.message('Link', name: 'colLink', desc: '', args: []);
@@ -970,16 +965,6 @@ class S {
       name: 'firstSeen',
       desc: '',
       args: [when],
-    );
-  }
-
-  /// `from {address}`
-  String fromAddress(Object address) {
-    return Intl.message(
-      'from $address',
-      name: 'fromAddress',
-      desc: '',
-      args: [address],
     );
   }
 
@@ -7538,6 +7523,36 @@ class S {
     return Intl.message(
       'Cannot save the log',
       name: 'sysLogNotSaved',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The disk is full.`
+  String get sysWriteNoRoom {
+    return Intl.message(
+      'The disk is full.',
+      name: 'sysWriteNoRoom',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The system does not let Studio write there.`
+  String get sysWriteNoAccess {
+    return Intl.message(
+      'The system does not let Studio write there.',
+      name: 'sysWriteNoAccess',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The system did not write the file. The log of Studio says why.`
+  String get sysWriteFailed {
+    return Intl.message(
+      'The system did not write the file. The log of Studio says why.',
+      name: 'sysWriteFailed',
       desc: '',
       args: [],
     );
@@ -17874,6 +17889,16 @@ class S {
     return Intl.message(
       'Biometrics are not available on this computer.',
       name: 'errSignUnavailable',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The system could not use the device key. The log of Studio says why.`
+  String get errSignFailed {
+    return Intl.message(
+      'The system could not use the device key. The log of Studio says why.',
+      name: 'errSignFailed',
       desc: '',
       args: [],
     );

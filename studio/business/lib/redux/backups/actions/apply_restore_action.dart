@@ -1,7 +1,5 @@
 import 'package:async_redux/async_redux.dart';
 import 'package:models/backup_stage.dart';
-import 'package:models/error_kind.dart';
-import 'package:wyrm_client/wyrm_client.dart';
 
 import '../../../wyrm/calls.dart';
 import '../../../wyrm/decode/restore.dart';
@@ -23,9 +21,9 @@ import '../../common/action.dart';
 /// locked replace or nothing ticked is refused before anything is sent;
 /// only the sections the plan takes go.
 ///
-/// Once the broker answered, the upload is its own: that is recorded
-/// (`applySent`) before the answer is read, so a refused answer does not
-/// make closing the dialog abort an applied upload.
+/// After a refusal or a lost answer the upload stays in the state: the same
+/// upload is tried again, and closing the dialog drops it on the broker
+/// (`CloseBackupAction`).
 class ApplyRestoreAction extends Action with NonReentrant, WaitingAction {
   ApplyRestoreAction({this.passphrase});
 
@@ -40,32 +38,22 @@ class ApplyRestoreAction extends Action with NonReentrant, WaitingAction {
       throw stepBlockedOf(key, const .named('restore_apply'));
     }
     final mode = backups.mode;
-    final Value answer;
-    try {
-      answer = await invokeOne(
-        deps.wyrm,
-        key,
-        'restore_apply',
-        valueOf({
-          'upload': upload,
-          'sections': [
-            for (final s in mode.sections)
-              if (plan.sent.contains(s)) s.wire,
-          ],
-          'mode': mode.wire,
-          if (passphrase case final p? when p.isNotEmpty) 'passphrase': p,
-          if (backups.acceptRights) 'accept': true,
-          if (backups.replaceKeys) 'replace_keys': true,
-        }),
-      );
-    } on StudioException catch (e) {
-      // No answer came: the broker may have applied it all the same.
-      if (e.error.kind == ErrorKind.reach) {
-        dispatchSync(_ApplySent());
-      }
-      rethrow;
-    }
-    dispatchSync(_ApplySent(), notify: false);
+    final answer = await invokeOne(
+      deps.wyrm,
+      key,
+      'restore_apply',
+      valueOf({
+        'upload': upload,
+        'sections': [
+          for (final s in mode.sections)
+            if (plan.sent.contains(s)) s.wire,
+        ],
+        'mode': mode.wire,
+        if (passphrase case final p? when p.isNotEmpty) 'passphrase': p,
+        if (backups.acceptRights) 'accept': true,
+        if (backups.replaceKeys) 'replace_keys': true,
+      }),
+    );
     final applied = restoreAnswerOf(
       answer,
     ).orRefuse(key: key, call: const .named('restore_apply'));
@@ -77,11 +65,4 @@ class ApplyRestoreAction extends Action with NonReentrant, WaitingAction {
           : [...applied.done, ...applied.skipped].join('\n'),
     );
   }
-}
-
-/// The broker has (or may have) the apply: the upload is no longer
-/// Studio's to drop.
-class _ApplySent extends Action {
-  @override
-  AppState reduce() => state.copyWith.backups(applySent: true);
 }

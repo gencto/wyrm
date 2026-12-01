@@ -114,14 +114,12 @@ extension QuarantineEntryUi on QuarantineEntry {
         QuarantineLink(
           :final node,
           :final cn,
-          :final from,
           :final firstSeen,
           :final deauthorized,
         ) =>
           QuarantineLinkData(
             node: node,
             cn: cn,
-            from: from,
             firstSeen: firstSeen,
             deauthorized: deauthorized,
             fields: fields,
@@ -130,7 +128,6 @@ extension QuarantineEntryUi on QuarantineEntry {
         QuarantineBroker(
           :final node,
           :final cn,
-          :final from,
           :final firstSeen,
           :final via,
           :final key,
@@ -138,7 +135,6 @@ extension QuarantineEntryUi on QuarantineEntry {
           QuarantineBrokerData(
             node: node,
             cn: cn,
-            from: from,
             firstSeen: firstSeen,
             via: via.unlock,
             key: key,

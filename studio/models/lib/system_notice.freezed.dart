@@ -419,10 +419,10 @@ as String,
 
 
 class LogNotSavedNotice implements SystemNotice {
-  const LogNotSavedNotice(this.error);
+  const LogNotSavedNotice(this.fault);
   
 
- final  String error;
+ final  FileWriteFault fault;
 
 /// Create a copy of SystemNotice
 /// with the given fields replaced by the non-null parameter values.
@@ -434,18 +434,18 @@ $LogNotSavedNoticeCopyWith<LogNotSavedNotice> get copyWith => _$LogNotSavedNotic
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is LogNotSavedNotice&&(identical(other.error, error) || other.error == error));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is LogNotSavedNotice&&(identical(other.fault, fault) || other.fault == fault));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,error);
+    return Object.hash(runtimeType,fault);
 }
 
 @override
 String toString() {
-    return 'SystemNotice.logNotSaved(error: $error)';
+    return 'SystemNotice.logNotSaved(fault: $fault)';
 }
 
 
@@ -456,7 +456,7 @@ abstract mixin class $LogNotSavedNoticeCopyWith<$Res> implements $SystemNoticeCo
   factory $LogNotSavedNoticeCopyWith(LogNotSavedNotice value, $Res Function(LogNotSavedNotice) _then) = _$LogNotSavedNoticeCopyWithImpl;
 @useResult
 $Res call({
- String error
+ FileWriteFault fault
 });
 
 
@@ -473,10 +473,10 @@ class _$LogNotSavedNoticeCopyWithImpl<$Res>
 
 /// Create a copy of SystemNotice
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') $Res call({Object? error = null,}) {
+@pragma('vm:prefer-inline') $Res call({Object? fault = null,}) {
   return _then(LogNotSavedNotice(
-null == error ? _self.error : error // ignore: cast_nullable_to_non_nullable
-as String,
+null == fault ? _self.fault : fault // ignore: cast_nullable_to_non_nullable
+as FileWriteFault,
   ));
 }
 

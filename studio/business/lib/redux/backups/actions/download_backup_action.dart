@@ -26,7 +26,7 @@ import '../../common/action.dart';
 ///
 /// The saved path is kept by the backup's id (`backups.saved`): another
 /// backup's dialog never shows it.
-class DownloadBackupAction extends Action with NonReentrant, WaitingAction {
+class DownloadBackupAction extends Action with NonReentrant {
   DownloadBackupAction(
     this.id, {
     required this.write,

@@ -245,7 +245,9 @@ class ExplorerApp {
             'op': 'invoke',
             'key': dev,
             'sub': 'user:ivan',
-            'status': 3,
+            // a refusal is of the error group (0x21 permission_denied); a
+            // status below 0x20 reads as done (docs/links.md §1)
+            'status': 0x21,
           },
           {
             't': DateTime(2026, 11, 15, 11, 56).microsecondsSinceEpoch,

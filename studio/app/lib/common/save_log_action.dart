@@ -1,10 +1,13 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:business/redux/app_state.dart';
 import 'package:business/redux/common/action.dart';
 import 'package:business/redux/problems/actions/show_notice_action.dart';
 import 'package:business/wyrm/mappers/log_line_mapper.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:logging/logging.dart';
+import 'package:models/file_write_fault.dart';
 import 'package:models/system_notice.dart';
 
 /// `Save as .log` of System's Log tab: the lines the log box shows, one
@@ -28,9 +31,11 @@ class SaveLogAction extends Action {
         bytes: utf8.encode('${logText(lines)}\n'),
         mimeType: 'text/plain',
       );
-    } on Object catch (e) {
+    } on Object catch (e, st) {
+      // The system's own text is for the log; the toast says why, typed.
+      _log.warning('the log was not saved', e, st);
       await dispatchAndWait(
-        ShowNoticeAction.system(SystemNotice.logNotSaved('$e')),
+        ShowNoticeAction.system(SystemNotice.logNotSaved(writeFaultOf(e))),
       );
       return null;
     }
@@ -44,3 +49,16 @@ class SaveLogAction extends Action {
     return null;
   }
 }
+
+final _log = Logger('SaveLog');
+
+/// Why a write on this computer failed, from what the system threw: a full
+/// disk (`ENOSPC` 28, Windows 112) or a refusal (`EACCES` 13, `EPERM` 1,
+/// Windows 5); anything else is [FileWriteFault.failed].
+FileWriteFault writeFaultOf(Object e) => switch (e) {
+  FileSystemException(osError: OSError(errorCode: 28 || 112)) =>
+    FileWriteFault.noRoom,
+  FileSystemException(osError: OSError(errorCode: 1 || 5 || 13)) =>
+    FileWriteFault.noAccess,
+  _ => FileWriteFault.failed,
+};

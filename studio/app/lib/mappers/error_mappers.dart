@@ -208,6 +208,7 @@ extension ErrorHintVmOf on ErrorHint {
     ErrorHintSignLockedOut() => const .tag(.signLockedOut),
     ErrorHintSignKeyGone() => const .tag(.signKeyGone),
     ErrorHintSignUnavailable() => const .tag(.signUnavailable),
+    ErrorHintSignFailed() => const .tag(.signFailed),
     ErrorHintPackageHasNoLink(:final name) => .packageHasNoLink(name),
     ErrorHintEmptyPart() => const .tag(.emptyPart),
     ErrorHintSettingsUnreadable() => const .tag(.settingsUnreadable),

@@ -33,8 +33,8 @@ abstract class CatalogItem with _$CatalogItem {
     /// The driver Studio words the one line of: the broker gave none.
     KnownLink? described,
 
-    /// A process package whose title does not say so: the card adds it
-    /// (both forms of one link may carry one title).
+    /// A process package (its form, `CatalogForm.process`): the card says
+    /// so (both forms of one link carry one title).
     @Default(false) bool processForm,
 
     /// A short tag (`MB`, `PG`).

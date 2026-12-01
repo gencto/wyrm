@@ -7,7 +7,7 @@ import '../../common/action.dart';
 /// The connections of the file-store link [link]: the child nodes of
 /// `downstream/<link>` that are no values (a connection is a folder with
 /// `files` in it).
-class RetrieveSendConnectionsAction extends Action with WaitingAction {
+class RetrieveSendConnectionsAction extends Action {
   RetrieveSendConnectionsAction(this.link) : super(quiet: true);
 
   final String link;

@@ -8,6 +8,7 @@ import 'package:models/backup_kind.dart';
 import 'package:models/backup_status.dart';
 import 'package:models/backups_read.dart';
 import 'package:models/broker_self_update.dart';
+import 'package:models/file_write_fault.dart';
 import 'package:models/link_info.dart';
 import 'package:models/log_level.dart';
 import 'package:models/log_line.dart';
@@ -309,9 +310,9 @@ extension SystemNoticeToast on SystemNotice {
       SysToast.logSaved,
       subject: path,
     ),
-    LogNotSavedNotice(:final error) => SysToastVm(
+    LogNotSavedNotice(:final fault) => SysToastVm(
       SysToast.logNotSaved,
-      subject: error,
+      fault: fault.ui,
     ),
     ClearedNotice(:final ids) when ids.isEmpty => const SysToastVm(
       SysToast.clearedNone,
@@ -367,5 +368,13 @@ extension LogReadErrorSys on LogReadError {
       message,
     ),
     LogInvalid(:final field, :final reason) => SysLogInvalid(field, reason),
+  };
+}
+
+extension FileWriteFaultUi on FileWriteFault {
+  SysWriteFault get ui => switch (this) {
+    FileWriteFault.noRoom => SysWriteFault.noRoom,
+    FileWriteFault.noAccess => SysWriteFault.noAccess,
+    FileWriteFault.failed => SysWriteFault.failed,
   };
 }

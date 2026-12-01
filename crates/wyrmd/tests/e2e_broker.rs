@@ -574,6 +574,12 @@ async fn authorize_and_deauthorize() {
     .await;
     let groups = meta.params["group"].enum_values.clone().unwrap();
     assert!(groups.contains(&"operator".to_owned()) && groups[0] == "-");
+    // a first wait is not held (#165)
+    let entry = eventually("dev-7 has its entry", 5, || async {
+        c.meta(&format!("{q}/dev-7")).await.ok()
+    })
+    .await;
+    assert_eq!(entry.attr_value("held"), Some(&Value::Bool(false)));
 
     let args = |pairs: &[(&str, &str)]| {
         Value::Map(
@@ -636,6 +642,13 @@ async fn authorize_and_deauthorize() {
         "a restrictive grant made by hand stays"
     );
     assert!(reg.quarantine.contains_key("dev-7") && reg.held.contains("dev-7"));
+    // its entry says so: Studio shows it as Deauthorized (#165)
+    eventually("dev-7 held in its entry", 15, || async {
+        let c = env.client().await;
+        let m = c.meta(&format!("{q}/dev-7")).await.ok()?;
+        (m.attr_value("held") == Some(&Value::Bool(true))).then_some(())
+    })
+    .await;
 
     // allow-all does not re-admit a deauthorized CN
     eventually("allow all on", 15, || async {
