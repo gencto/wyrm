@@ -1,5 +1,6 @@
 import Cocoa
 import FlutterMacOS
+import desktop_multi_window
 
 class MainFlutterWindow: NSWindow {
   override func awakeFromNib() {
@@ -35,6 +36,12 @@ class MainFlutterWindow: NSWindow {
     self.isReleasedWhenClosed = false
 
     RegisterGeneratedPlugins(registry: flutterViewController)
+
+    // A project's preview window (docs/studio.md §7.9) runs an engine of
+    // its own; it gets the same plugins.
+    FlutterMultiWindowPlugin.setOnWindowCreatedCallback { controller in
+      RegisterGeneratedPlugins(registry: controller)
+    }
 
     super.awakeFromNib()
   }

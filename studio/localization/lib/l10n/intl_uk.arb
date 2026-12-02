@@ -2529,5 +2529,6 @@
     "trayOpenStudio": "Відкрити WYRM Studio",
     "trayProjects": "Проєкти",
     "trayNoProjects": "Проєктів ще немає",
-    "trayQuit": "Вийти з WYRM Studio"
+    "trayQuit": "Вийти з WYRM Studio",
+    "previewGone": "Цей проєкт тут не показати: увійди в Studio і відкрий його знову з іконки в треї."
 }

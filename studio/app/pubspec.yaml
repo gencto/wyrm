@@ -14,6 +14,8 @@ dependencies:
   business:
     path: ../business
   cupertino_ui: ^1.1.7
+  # A project's preview window: a second engine (docs/studio.md §7.9).
+  desktop_multi_window: ^0.3.1
   # Declared here too so the app registers the plugin's platform code.
   device_key:
     path: ../device_key
@@ -30,6 +32,10 @@ dependencies:
   material_ui: ^1.11.1
   models:
     path: ../models
+  # The tray icon, its menu and the Dock icon (docs/studio.md §7.9); the
+  # same native API window_manager runs on.
+  nativeapi: ^0.6.1
+  nativeapi_flutter: ^0.6.1
   pro_pretty_logging: ^2.0.0
   pro_validator: ^3.0.0
   screen_retriever: ^0.4.0
@@ -65,6 +71,8 @@ flutter:
   # The samples of the views lab (copies of docs/design/genui).
   assets:
     - assets/views/
+    # The icon of the system tray (macOS draws it as a template).
+    - assets/tray/
 
   # assets:
     # BASE_URL="http://localhost:8080"

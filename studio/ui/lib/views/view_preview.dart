@@ -1,7 +1,10 @@
+import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../charts/trend.dart';
 import '../theme/extensions/colors.dart';
+import '../theme/spacing.dart';
+import '../theme/typography.dart';
 import 'view_project_shell.dart';
 import 'view_style.dart';
 import 'view_surface.dart';
@@ -66,4 +69,28 @@ class ViewPreview extends StatelessWidget {
       },
     ),
   );
+}
+
+/// A preview window with nothing to show (docs/studio.md §7.9): the
+/// session ended, or the project is no longer kept.
+class PreviewGone extends StatelessWidget {
+  const PreviewGone({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Scaffold(
+      backgroundColor: c.ground0,
+      body: Center(
+        child: Padding(
+          padding: Insets.lg,
+          child: Text(
+            S.current.previewGone,
+            textAlign: .center,
+            style: boardText(size: FontSizes.md, color: c.text2),
+          ),
+        ),
+      ),
+    );
+  }
 }

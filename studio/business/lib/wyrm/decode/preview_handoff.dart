@@ -61,6 +61,21 @@ final class PreviewHandoff {
 
 const _shape = 'preview handoff';
 
+/// The window channel between Studio's main engine and its preview
+/// windows. Only the main engine answers it.
+const previewChannel = 'wyrm.studio/preview';
+
+/// A preview window asks the main engine for its [PreviewHandoff]; the
+/// argument is the project's id.
+const previewHandoffMethod = 'handoff';
+
+/// The main engine tells a preview window that it closed (or the session
+/// ended): it lets its session go.
+const previewStopMethod = 'stop';
+
+/// The project id a preview window asks for ([v], the call's argument).
+String? previewProjectOf(Object? v) => v is String && v.isNotEmpty ? v : null;
+
 /// [v] as a [PreviewHandoff]: what [PreviewHandoff.toWire] wrote.
 Decoded<PreviewHandoff> previewHandoffOf(Object? v) {
   if (v is! Map<Object?, Object?>) {

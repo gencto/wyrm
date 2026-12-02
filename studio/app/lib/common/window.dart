@@ -7,6 +7,7 @@ import 'package:business/redux/window/actions/set_window_bounds_action.dart';
 import 'package:business/redux/window/actions/set_window_mode_action.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
+import 'package:nativeapi/nativeapi.dart' as na show Application;
 import 'package:screen_retriever/screen_retriever.dart';
 import 'package:ui/shell/window_bar.dart';
 import 'package:ui/shell/window_controls.dart';
@@ -151,11 +152,20 @@ final class _NativeWindow extends AppWindow {
 
 /// Opens the desktop window without a title bar, where the user left it
 /// and as large, and keeps the store's `window` slice in step with it.
-void setUpWindow(Store<AppState> store) =>
-    _whenShown((window) => _setUpFrameless(window, store));
+/// With [inTray] closing the window hides it: Studio runs on in the
+/// system tray (docs/studio.md §7.9).
+void setUpWindow(Store<AppState> store, {bool inTray = false}) =>
+    _whenShown((window) => _setUpFrameless(window, store, inTray: inTray));
 
-void _setUpFrameless(Window window, Store<AppState> store) {
+void _setUpFrameless(
+  Window window,
+  Store<AppState> store, {
+  required bool inTray,
+}) {
   _native.attach(window);
+  if (inTray) {
+    window.addListener(_hideOnClose);
+  }
   // The style first: it sets the buttons back to its own default.
   window
     ..titleBarStyle = .hidden
@@ -176,6 +186,60 @@ void _setUpFrameless(Window window, Store<AppState> store) {
       fullScreen: window.isFullScreen,
     ),
   );
+}
+
+/// A close of Studio's window, by its own button or the system's, hides
+/// it instead (docs/studio.md §7.9). A close nobody may hold (the system
+/// shutting down, Quit) goes on.
+void _hideOnClose(WindowEvent event) {
+  if (event is WindowCloseRequestedEvent &&
+      event.request.isCancelable &&
+      event.request.cancel()) {
+    hideStudioWindow();
+  }
+}
+
+/// Hides Studio's window; Studio runs on in the tray. On macOS the Dock
+/// icon goes with it, as for an app of the menu bar.
+void hideStudioWindow() {
+  _native._window?.hide();
+  if (defaultTargetPlatform == .macOS) {
+    na.Application.instance.setDockIconVisible(false);
+  }
+}
+
+/// Shows Studio's window again, in front (the tray's *Open*); on macOS
+/// with its Dock icon.
+void showStudioWindow() {
+  if (defaultTargetPlatform == .macOS) {
+    na.Application.instance.setDockIconVisible(true);
+  }
+  final window = _native._window;
+  if (window == null) {
+    return;
+  }
+  if (window.isMinimized) {
+    window.restore();
+  }
+  window
+    ..show()
+    ..focus();
+}
+
+/// Quits Studio: the tray's *Quit*, the one way out once closing the window
+/// only hides it.
+void quitStudio() => na.Application.instance.quit(0);
+
+/// The first frame of a project's preview window (docs/studio.md §7.9).
+const previewWindowSize = Size(900, 600);
+
+/// Gives the new preview [window] its title and frame: [previewWindowSize]
+/// in the middle of the screen the pointer is on, over other windows.
+void placePreviewWindow(Window window, String title) {
+  window
+    ..title = title
+    ..isAlwaysOnTop = true
+    ..bounds = _centred(previewWindowSize).toNative();
 }
 
 /// Opens the desktop window for the start screen shown when the settings do

@@ -20335,6 +20335,16 @@ class S {
       args: [],
     );
   }
+
+  /// `This project cannot be shown here: open it again from Studio's icon in the tray once you are logged in.`
+  String get previewGone {
+    return Intl.message(
+      'This project cannot be shown here: open it again from Studio\'s icon in the tray once you are logged in.',
+      name: 'previewGone',
+      desc: '',
+      args: [],
+    );
+  }
 }
 
 class AppLocalizationDelegate extends LocalizationsDelegate<S> {

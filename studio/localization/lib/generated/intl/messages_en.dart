@@ -3496,6 +3496,9 @@ class MessageLookup extends MessageLookupByLibrary {
     "preloadLinks": MessageLookupByLibrary.simpleMessage("Reading the links"),
     "preloadSites": MessageLookupByLibrary.simpleMessage("Reading the sites"),
     "preloadTree": m297,
+    "previewGone": MessageLookupByLibrary.simpleMessage(
+      "This project cannot be shown here: open it again from Studio\'s icon in the tray once you are logged in.",
+    ),
     "previewInvalid": m298,
     "previewTag": MessageLookupByLibrary.simpleMessage("preview"),
     "probeButton": MessageLookupByLibrary.simpleMessage("Probe"),

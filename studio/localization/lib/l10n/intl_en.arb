@@ -2587,5 +2587,6 @@
     "trayOpenStudio": "Open WYRM Studio",
     "trayProjects": "Projects",
     "trayNoProjects": "No projects yet",
-    "trayQuit": "Quit WYRM Studio"
+    "trayQuit": "Quit WYRM Studio",
+    "previewGone": "This project cannot be shown here: open it again from Studio's icon in the tray once you are logged in."
 }

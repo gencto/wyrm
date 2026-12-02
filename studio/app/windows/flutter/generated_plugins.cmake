@@ -6,6 +6,7 @@ list(APPEND FLUTTER_PLUGIN_LIST
   audioplayers_windows
   bonsoir_windows
   connectivity_plus
+  desktop_multi_window
   device_key
   file_selector_windows
   url_launcher_windows

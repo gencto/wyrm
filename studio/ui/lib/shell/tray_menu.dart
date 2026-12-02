@@ -1,4 +1,5 @@
 import 'package:equatable/equatable.dart';
+import 'package:flutter/widgets.dart' show Locale;
 import 'package:localization/localization.dart';
 
 import 'studio_frame.dart';
@@ -30,14 +31,15 @@ final class TrayOpenWorkspace extends TrayPick {
   List<Object?> get props => [tab];
 }
 
-/// Opens the preview window of the project [id].
+/// Opens the preview window of the project [id], titled [title].
 final class TrayOpenProject extends TrayPick {
-  const TrayOpenProject(this.id);
+  const TrayOpenProject(this.id, this.title);
 
   final String id;
+  final String title;
 
   @override
-  List<Object?> get props => [id];
+  List<Object?> get props => [id, title];
 }
 
 /// Quits Studio.
@@ -106,10 +108,18 @@ List<TrayLine> trayMenu({
       for (final p in projects)
         TrayItem(
           label: p.title,
-          pick: TrayOpenProject(p.id),
+          pick: TrayOpenProject(p.id, p.title),
           enabled: signedIn,
         ),
     const TraySeparator(),
     TrayItem(label: s.trayQuit, pick: const TrayQuit()),
   ];
 }
+
+/// The tray is drawn outside the app's widgets, so nothing loads its words
+/// for it: they are loaded for [locale] before its menu is built (at the
+/// start, and when the language changes).
+Future<void> loadTrayWords(String locale) => S.load(Locale(locale));
+
+/// The words over the tray's icon.
+String trayTooltip() => S.current.trayTooltip;

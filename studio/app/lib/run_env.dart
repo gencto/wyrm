@@ -16,6 +16,8 @@ import 'package:ui/models/unlock_prompts.dart';
 import 'app.dart';
 import 'common/app_store.dart';
 import 'common/blocking_actions.dart';
+import 'common/preview_windows.dart';
+import 'common/tray.dart';
 import 'common/window.dart';
 import 'faults.dart';
 import 'navigation/app_router.dart';
@@ -106,7 +108,13 @@ Future<void> runEnv(Environment env) async {
   );
 
   if (isDesktop) {
-    setUpWindow(store);
+    // Closing the window keeps Studio in the system tray, with the
+    // workspaces and the kept projects' previews in its menu
+    // (docs/studio.md §7.9; owner, 2026-12-02).
+    final previews = PreviewWindows(store);
+    await previews.install();
+    final tray = await StudioTray.install(store, previews);
+    setUpWindow(store, inTray: tray != null);
   }
 
   runApp(
