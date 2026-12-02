@@ -1,11 +1,11 @@
 import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../charts/trend.dart';
 import '../theme/extensions/colors.dart';
 import '../theme/spacing.dart';
 import '../theme/typography.dart';
 import 'view_project_shell.dart';
+import 'view_stage.dart';
 import 'view_style.dart';
 import 'view_surface.dart';
 
@@ -15,26 +15,18 @@ import 'view_surface.dart';
 /// lab: no samples, no checks, no width to pick.
 class ViewPreview extends StatelessWidget {
   const ViewPreview({
-    required this.surfaceId,
-    required this.messages,
-    required this.data,
-    required this.format,
+    required this.stage,
     required this.onAction,
-    required this.shell,
     required this.onItem,
     required this.onCrumb,
     required this.onPageBack,
     super.key,
   });
 
-  final String surfaceId;
-  final List<String> messages;
-  final Map<String, Object?> data;
-  final TrendFormat format;
+  /// The page and the project around it (`shell`; null while the
+  /// project is not read yet).
+  final ViewStageVm stage;
   final ValueChanged<ViewActionVm> onAction;
-
-  /// The project around the page; null while it is not read yet.
-  final ViewProjectVm? shell;
   final ValueChanged<String> onItem;
   final ValueChanged<int> onCrumb;
   final VoidCallback? onPageBack;
@@ -47,15 +39,15 @@ class ViewPreview extends StatelessWidget {
         final density = ViewDensity.forWidth(box.maxWidth);
         final surface = ViewSurface(
           // Another surface, another state: its controller starts again.
-          key: ValueKey(surfaceId),
-          surfaceId: surfaceId,
-          messages: messages,
-          data: data,
+          key: ValueKey(stage.surfaceId),
+          surfaceId: stage.surfaceId,
+          messages: stage.messages.unlockView,
+          data: stage.data.unlockView,
           density: density,
-          format: format,
+          format: stage.format,
           onAction: onAction,
         );
-        return switch (shell) {
+        return switch (stage.shell) {
           final vm? => ViewProjectShell(
             vm: vm,
             density: density,

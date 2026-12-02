@@ -221,7 +221,7 @@ sequenceDiagram
     actor User
     participant UI as ViewsLabPage
     participant VM as ViewsLabPageConnector
-    participant A1 as OpenViewPageAction
+    participant A1 as OpenViewPageAction.menu
     participant ST as AppState
 
     User->>UI: onItem
@@ -267,6 +267,23 @@ sequenceDiagram
     A1->>ST: copyWith(views.stack)
 ```
 
+## onTick
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as ViewsLabPage
+    participant VM as ViewsLabPageConnector
+    participant A1 as TickClockAction
+    participant ST as AppState
+
+    User->>UI: onTick
+    UI->>VM: onTick()
+    VM->>A1: dispatchSync
+    A1->>ST: copyWith(clock.now)
+```
+
 _Not drawn — these files dispatch outside any interaction:_
 
 - `ViewsLabPageConnector` — 2 dispatches
@@ -285,9 +302,10 @@ _Not drawn — these files dispatch outside any interaction:_
 | `tab.onChanged` | `SetTabAction` | `views.tab` |
 | `onBack` | `GoAction.pop` | — |
 | `onAction` | `RunViewAction` | `views.result` |
-| `onItem` | `OpenViewPageAction` | `views.result` |
+| `onItem` | `OpenViewPageAction.menu` | `views.result` |
 | `onCrumb` | `GoViewCrumbAction` | `views.stack` |
 | `onPageBack` | `BackViewPageAction` | `views.stack` |
+| `onTick` | `TickClockAction` | `clock.now` |
 
 `?` marks a dispatch that only runs under a condition.
 

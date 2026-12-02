@@ -1,12 +1,12 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ui/buttons/button.dart';
-import 'package:ui/buttons/pill_tabs.dart';
 import 'package:ui/charts/trend.dart';
 import 'package:ui/models/value_changed.dart';
 import 'package:ui/pages/views_lab_data.dart';
@@ -21,6 +21,7 @@ import 'package:ui/views/view_lamp.dart';
 import 'package:ui/views/view_placeholder.dart';
 import 'package:ui/views/view_project_shell.dart';
 import 'package:ui/views/view_slider.dart';
+import 'package:ui/views/view_stage.dart';
 import 'package:ui/views/view_style.dart';
 import 'package:ui/views/view_surface.dart';
 import 'package:ui/views/view_symbol.dart';
@@ -107,7 +108,6 @@ Widget _app(
           ? ViewProjectShell(
               vm: const ViewProjectVm(
                 title: 'Plant · demo',
-                clock: '12:00',
                 crumbs: ['Overview'],
                 rotation: 2,
                 items: [
@@ -603,7 +603,7 @@ void main() {
         window: window,
         onBack: () {},
         theme: FieldVm(value: ThemeMode.dark, onChanged: (_) {}),
-        samples: const [PillTabVm(id: 'demo-plant', label: 'demo-plant')],
+        samples: const ['demo-plant'],
         sample: FieldVm(value: 'demo-plant', onChanged: (_) {}),
         onRefine: null,
         project: FieldVm(value: false, onChanged: (_) {}),
@@ -612,12 +612,17 @@ void main() {
         result: '',
         width: FieldVm(value: LabWidth.desktop, onChanged: (_) {}),
         density: FieldVm(value: LabDensity.auto, onChanged: (_) {}),
-        surfaceId: 'demo-plant',
-        messages: _lines('demo-plant.a2ui.jsonl'),
-        data: _plant(),
-        format: _format(),
+        stage: ViewStageVm(
+          surfaceId: 'demo-plant',
+          messages: _lines('demo-plant.a2ui.jsonl').lock,
+          data: {
+            for (final MapEntry(:key, :value) in _plant().entries)
+              key: ?value,
+          }.lock,
+          format: _format(),
+          shell: shell,
+        ),
         onAction: _fired.add,
-        shell: shell,
         onItem: (_) {},
         onCrumb: (_) {},
         onPageBack: null,

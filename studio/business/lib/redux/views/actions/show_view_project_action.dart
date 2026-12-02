@@ -23,21 +23,25 @@ class ShowViewProjectAction extends Action with SyncsView {
   Future<AppState?> reduce() async {
     final me = await deps.session?.identity();
     syncView = resetView = true;
-    return state.copyWith.views(
-      sample: ViewOrigin.kept(project.id),
-      manifest: project.manifest,
-      docs: project.docs,
-      source: '',
-      refine: '',
-      catalog: viewCatalogOf(catalog),
-      grants: [
-        if (me != null)
-          for (final g in me.grants) Grant(key: g.k, level: g.p),
-      ].lock,
-      project: true,
-      open: true,
-      stack: const .empty(),
-      result: null,
-    );
+    // The project's frame shows the time from the first frame on.
+    return state
+        .copyWith(clock: state.clock.copyWith(now: deps.clock()))
+        .copyWith
+        .views(
+          sample: ViewOrigin.kept(project.id),
+          manifest: project.manifest,
+          docs: project.docs,
+          source: '',
+          refine: '',
+          catalog: viewCatalogOf(catalog),
+          grants: [
+            if (me != null)
+              for (final g in me.grants) Grant(key: g.k, level: g.p),
+          ].lock,
+          project: true,
+          open: true,
+          stack: const .empty(),
+          result: null,
+        );
   }
 }

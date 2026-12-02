@@ -3,6 +3,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
@@ -10,6 +11,7 @@ import 'package:ui/charts/trend.dart';
 import 'package:ui/theme/common.dart';
 import 'package:ui/views/view_preview.dart';
 import 'package:ui/views/view_project_shell.dart';
+import 'package:ui/views/view_stage.dart';
 
 List<String> _lines(String file) {
   final dir = Directory('../docs/design/genui').existsSync()
@@ -50,20 +52,25 @@ void main() {
       MaterialApp(
         theme: darkTheme(),
         home: ViewPreview(
-          surfaceId: 'demo-plant',
-          messages: _lines('demo-plant.a2ui.jsonl'),
-          data: const {},
-          format: _format,
-          onAction: (_) {},
-          shell: const ViewProjectVm(
-            title: 'Plant · demo',
-            clock: '12:00',
-            crumbs: ['Overview'],
-            items: [
-              ViewNavItemVm(id: 'overview', label: 'Overview', selected: true),
-              ViewNavItemVm(id: 'device', label: 'Device'),
-            ],
+          stage: ViewStageVm(
+            surfaceId: 'demo-plant',
+            messages: _lines('demo-plant.a2ui.jsonl').lock,
+            data: const IMapConst({}),
+            format: _format,
+            shell: const ViewProjectVm(
+              title: 'Plant · demo',
+              crumbs: ['Overview'],
+              items: [
+                ViewNavItemVm(
+                  id: 'overview',
+                  label: 'Overview',
+                  selected: true,
+                ),
+                ViewNavItemVm(id: 'device', label: 'Device'),
+              ],
+            ),
           ),
+          onAction: (_) {},
           onItem: picked.add,
           onCrumb: (_) {},
           onPageBack: null,

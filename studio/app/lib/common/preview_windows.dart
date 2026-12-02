@@ -4,9 +4,12 @@ import 'package:async_redux/async_redux.dart';
 import 'package:business/dependencies.dart';
 import 'package:business/redux/app_state.dart';
 import 'package:business/wyrm/decode/preview_handoff.dart';
+import 'package:business/wyrm/views/preview_push.dart';
 import 'package:desktop_multi_window/desktop_multi_window.dart';
 import 'package:flutter/services.dart';
 import 'package:logging/logging.dart';
+import 'package:models/preview_call.dart';
+import 'package:models/view_project_content.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'window.dart';
@@ -14,14 +17,16 @@ import 'window.dart';
 /// The preview windows of the projects Studio keeps (docs/studio.md §7.9),
 /// as the main engine holds them: one window per project, each a Flutter
 /// engine of its own (`desktop_multi_window`), which asks this engine for
-/// its project and session over [previewChannel] and is told to let the
-/// session go when its window closes or the session here ends.
+/// its project and session over [previewChannel], is handed its project
+/// again when the views lab edits it ([PreviewPush]), and is told to let
+/// the session go when its window closes or the session here ends.
 final class PreviewWindows {
   PreviewWindows(this._store);
 
   final Store<AppState> _store;
   final _open = <String, _Preview>{};
   StreamSubscription<bool>? _ended;
+  PreviewPush? _push;
 
   static const _channel = WindowMethodChannel(
     previewChannel,
@@ -41,10 +46,16 @@ final class PreviewWindows {
         .distinct()
         .where((available) => !available)
         .listen((_) => closeAll());
+    _push = PreviewPush(
+      states: _store.onChange,
+      now: _store.state,
+      send: _hand,
+    );
   }
 
   Future<void> dispose() async {
     await _ended?.cancel();
+    await _push?.cancel();
     await _channel.setMethodCallHandler(null);
     closeAll();
   }
@@ -53,10 +64,28 @@ final class PreviewWindows {
   /// is none to give (no session, no such project): the window says so.
   Future<Object?> _answer(MethodCall call) async {
     final id = previewProjectOf(call.arguments);
-    if (call.method != previewHandoffMethod || id == null) {
+    if (PreviewCall.fromWire(call.method) != .handoff || id == null) {
       throw MissingPluginException('preview: ${call.method}');
     }
     return (await _deps.previewHandoff(id))?.toWire();
+  }
+
+  /// Hands [project], as the views lab holds it now, to its preview window
+  /// when one is open (docs/studio.md §7.9). The window keeps the last
+  /// good document of what does not read.
+  void _hand(ViewProjectContent project) {
+    final preview = _open[project.id];
+    if (preview == null) {
+      return;
+    }
+    preview.controller
+        .invokeMethod<void>(PreviewCall.project.wire, projectWireOf(project))
+        .catchError((Object e) {
+          // A window whose engine does not answer yet: it is handed the
+          // lab's project when it asks for its handoff.
+          _log.fine('preview ${project.id}: not handed on: $e');
+        })
+        .ignore();
   }
 
   /// Shows the preview window of the project [id] (titled [title]): the
@@ -111,7 +140,7 @@ final class PreviewWindows {
     if (_open[id] == preview) {
       _open.remove(id);
     }
-    preview.controller.invokeMethod<void>(previewStopMethod).ignore();
+    preview.controller.invokeMethod<void>(PreviewCall.stop.wire).ignore();
   }
 }
 

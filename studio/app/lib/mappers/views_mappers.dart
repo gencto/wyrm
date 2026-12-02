@@ -1,10 +1,18 @@
+import 'package:business/redux/app_state.dart';
+import 'package:business/wyrm/views/view_shell.dart';
+import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:models/view_alarm_level.dart';
+import 'package:models/view_check.dart';
 import 'package:models/view_check_level.dart';
 import 'package:models/views_density.dart';
 import 'package:models/views_tab.dart';
 import 'package:models/views_width.dart';
+import 'package:ui/charts/trend.dart';
 import 'package:ui/models/tone.dart';
 import 'package:ui/pages/views_lab_data.dart';
+import 'package:ui/views/view_checks.dart';
+import 'package:ui/views/view_project_shell.dart';
+import 'package:ui/views/view_stage.dart';
 import 'package:ui/views/view_style.dart';
 
 // The views lab's state (business) as its page draws it (ui), and back.
@@ -76,4 +84,61 @@ extension ViewAlarmLevelState on ViewAlarmLevel {
     ViewAlarmLevel.warn => ViewState.warn,
     ViewAlarmLevel.bad => ViewState.alarm,
   };
+}
+
+/// The page on screen in [views] and the project around it, as the lab's
+/// stage and a preview window draw them; the frame's clock at [now].
+ViewStageVm viewStageOf(
+  SelectViews views, {
+  required DateTime now,
+  required TrendFormat format,
+}) {
+  final doc = views.doc;
+  return ViewStageVm(
+    surfaceId: doc.surfaceId ?? '',
+    messages: doc.lines.lock,
+    data: views.data,
+    format: format,
+    shell: views.shell?.vm(now),
+  );
+}
+
+/// A line of the Checks tab.
+extension ViewCheckLine on ViewCheck {
+  ViewCheckVm get vm =>
+      ViewCheckVm(tone: level.tone, text: text, where: part ?? key ?? '');
+}
+
+/// The project's frame and menu (business) as the shell draws them (ui).
+extension ViewShellDrawn on ViewShell {
+  /// The shell at the time [now], to the minute: the frame's clock moves
+  /// once a minute, and the shell stays equal in between.
+  ViewProjectVm vm(DateTime now) => ViewProjectVm(
+    title: title,
+    items: [for (final i in items) i.vm],
+    crumbs: crumbs.unlock,
+    clock: now.subtract(
+      Duration(
+        seconds: now.second,
+        milliseconds: now.millisecond,
+        microseconds: now.microsecond,
+      ),
+    ),
+    alarms: alarms,
+    alarmText: alarmText,
+    rotation: rotation,
+    rotationAt: rotationAt,
+  );
+}
+
+/// A menu entry: a page (its link is what a tap reports) or a group.
+extension ViewNavEntryDrawn on ViewNavEntry {
+  ViewNavItemVm get vm => ViewNavItemVm(
+    id: link ?? '',
+    label: label,
+    selected: selected,
+    badge: badge.count,
+    badgeState: badge.worst.state,
+    children: [for (final c in children) c.vm],
+  );
 }

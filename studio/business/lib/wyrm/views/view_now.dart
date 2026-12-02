@@ -39,6 +39,11 @@ extension ViewSampleFiles on ViewSample {
   };
 }
 
+/// The names of the lab's samples, in their order.
+final IList<String> viewSampleTitles = [
+  for (final s in ViewSample.values) s.title,
+].lock;
+
 /// The sample named [title] ([ViewSampleFiles.title]); null for none.
 ViewSample? viewSampleTitled(String title) =>
     ViewSample.values.where((s) => s.title == title).firstOrNull;

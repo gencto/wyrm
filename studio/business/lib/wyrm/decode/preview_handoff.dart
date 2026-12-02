@@ -60,19 +60,6 @@ const _shape = 'preview handoff';
 /// windows. Only the main engine answers it.
 const previewChannel = 'wyrm.studio/preview';
 
-/// A preview window asks the main engine for its [PreviewHandoff]; the
-/// argument is the project's id.
-const previewHandoffMethod = 'handoff';
-
-/// The main engine tells a preview window that it closed (or the session
-/// ended): it lets its session go.
-const previewStopMethod = 'stop';
-
-/// The main engine hands a preview window its project again, edited in
-/// the views lab (docs/studio.md §7.9): the argument is
-/// [projectWireOf] the project, never the session.
-const previewProjectMethod = 'project';
-
 /// [p] as it crosses the window channel; [viewProjectContentOf] reads it
 /// back.
 Map<String, Object?> projectWireOf(ViewProjectContent p) => {

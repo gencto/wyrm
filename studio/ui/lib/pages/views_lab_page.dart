@@ -4,7 +4,6 @@ import 'package:material_ui/material_ui.dart';
 import '../buttons/button.dart';
 import '../buttons/pill_tabs.dart';
 import '../buttons/theme_switcher.dart';
-import '../charts/trend.dart';
 import '../inputs/switch_row.dart';
 import '../models/value_changed.dart';
 import '../shell/window_bar.dart';
@@ -16,6 +15,7 @@ import '../theme/spacing.dart';
 import '../theme/typography.dart';
 import '../views/view_checks.dart';
 import '../views/view_project_shell.dart';
+import '../views/view_stage.dart';
 import '../views/view_surface.dart';
 import 'views_lab_data.dart';
 
@@ -37,12 +37,8 @@ class ViewsLabPage extends StatelessWidget {
     required this.result,
     required this.width,
     required this.density,
-    required this.surfaceId,
-    required this.messages,
-    required this.data,
-    required this.format,
+    required this.stage,
     required this.onAction,
-    required this.shell,
     required this.onItem,
     required this.onCrumb,
     required this.onPageBack,
@@ -50,6 +46,7 @@ class ViewsLabPage extends StatelessWidget {
     required this.checks,
     required this.problems,
     this.onSaveProject,
+    this.pasted,
     this.window = const WindowBarVm(),
     super.key,
   });
@@ -60,8 +57,12 @@ class ViewsLabPage extends StatelessWidget {
   final WindowBarVm window;
   final FieldVm<ThemeMode> theme;
 
-  /// The samples to pick from: id and label.
-  final List<PillTabVm> samples;
+  /// The names of the samples to pick from.
+  final List<String> samples;
+
+  /// The name pasted text goes by while it is shown; null while a sample
+  /// or a project is (the tab is drawn only then).
+  final String? pasted;
   final FieldVm<String> sample;
 
   /// Applies the sample's refine turn; null when it has none or it is
@@ -85,14 +86,10 @@ class ViewsLabPage extends StatelessWidget {
   final FieldVm<LabWidth> width;
   final FieldVm<LabDensity> density;
 
-  final String surfaceId;
-  final List<String> messages;
-  final Map<String, Object?> data;
-  final TrendFormat format;
+  /// The page on the stage, and the project around it with the switch
+  /// on.
+  final ViewStageVm stage;
   final ValueChanged<ViewActionVm> onAction;
-
-  /// The project around the page; null with the switch off.
-  final ViewProjectVm? shell;
   final ValueChanged<String> onItem;
   final ValueChanged<int> onCrumb;
   final VoidCallback? onPageBack;
@@ -194,7 +191,11 @@ class ViewsLabPage extends StatelessWidget {
           label(s.viewsSample),
           Gaps.sm,
           PillTabs(
-            tabs: samples,
+            tabs: [
+              for (final name in samples) PillTabVm(id: name, label: name),
+              if (pasted case final id?)
+                PillTabVm(id: id, label: s.viewsPasted),
+            ],
             selected: sample.value,
             onSelect: sample.onChanged,
             equal: true,
@@ -302,12 +303,12 @@ class ViewsLabPage extends StatelessWidget {
               final surface = ViewSurface(
                 // Another surface, another state: its controller starts
                 // again.
-                key: ValueKey(surfaceId),
-                surfaceId: surfaceId,
-                messages: messages,
-                data: data,
+                key: ValueKey(stage.surfaceId),
+                surfaceId: stage.surfaceId,
+                messages: stage.messages.unlockView,
+                data: stage.data.unlockView,
                 density: d,
-                format: format,
+                format: stage.format,
                 onAction: onAction,
               );
               return Align(
@@ -327,7 +328,7 @@ class ViewsLabPage extends StatelessWidget {
                       borderRadius: Radii.panel,
                       side: BorderSide(color: c.line2),
                     ),
-                    child: switch (shell) {
+                    child: switch (stage.shell) {
                       final vm? => ViewProjectShell(
                         vm: vm,
                         density: d,
@@ -350,7 +351,9 @@ class ViewsLabPage extends StatelessWidget {
 
   Widget _findings(BuildContext context) {
     final c = context.colors;
-    final rows = data.entries.toList()..sort((a, b) => a.key.compareTo(b.key));
+    final messages = stage.messages;
+    final rows = stage.data.entries.toList()
+      ..sort((a, b) => a.key.compareTo(b.key));
     return DecoratedBox(
       decoration: BoxDecoration(
         color: c.ground1,

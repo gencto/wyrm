@@ -134,6 +134,7 @@ import '../wyrm/decode/broker_self_update.dart';
 import '../wyrm/decode/live_values.dart';
 import '../wyrm/decode/package_info.dart';
 import '../wyrm/decode/sys_status.dart';
+import '../wyrm/decode/view_doc.dart';
 import '../wyrm/device_keys.dart';
 import '../wyrm/discovery.dart' show RangeFault, codeGroups;
 import '../wyrm/explorer.dart';
@@ -157,7 +158,7 @@ import '../wyrm/shell.dart';
 import '../wyrm/sites.dart';
 import '../wyrm/task_facts.dart';
 import '../wyrm/trend_window.dart';
-import '../wyrm/views/view_now.dart' show shownChecksOf;
+import '../wyrm/views/view_now.dart' show shownChecksOf, viewNow;
 import '../wyrm/views/view_projects.dart' show labProjectOf;
 import '../wyrm/views/view_shell.dart';
 import 'access/actions/retrieve_access_action.dart';
@@ -3376,6 +3377,10 @@ extension type SelectViews(AppState _state) {
   /// The project the lab holds, unsaved edits included
   /// (docs/studio.md §7.9): what a preview of it is handed.
   ViewProjectContent? get labProject => labProjectOf(_state.views);
+
+  /// The document on screen: the page of the project, or the sample or
+  /// pasted text alone.
+  ViewDoc get doc => viewNow(_state.views).doc;
 }
 
 /// How many projects the tray's menu names (owner, 2026-12-02).

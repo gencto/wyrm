@@ -4,6 +4,7 @@ import 'package:business/environment.dart';
 import 'package:business/redux/app_state.dart';
 import 'package:business/redux/store.dart';
 import 'package:business/redux/views/actions/show_view_project_action.dart';
+import 'package:business/redux/views/actions/update_view_project_action.dart';
 import 'package:business/wyrm/decode/preview_handoff.dart';
 import 'package:business/wyrm/discovery.dart';
 import 'package:business/wyrm/session.dart';
@@ -13,12 +14,13 @@ import 'package:flutter_localizations/flutter_localizations.dart'
 import 'package:localization/localization.dart';
 import 'package:logging/logging.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:models/preview_call.dart';
 import 'package:ui/theme/common.dart';
 import 'package:ui/views/catalog/wyrm_catalog.dart';
 import 'package:ui/views/view_preview.dart';
 
 import 'connectors/step_up_dialog_connector.dart';
-import 'connectors/views_lab_page_connector.dart';
+import 'connectors/view_preview_connector.dart';
 import 'run_env.dart';
 
 /// The first argument the engine of a `desktop_multi_window` window gets:
@@ -40,7 +42,10 @@ Future<void> runPreview(Environment env, String projectId) async {
   );
   final Object? answer;
   try {
-    answer = await main.invokeMethod<Object?>(previewHandoffMethod, projectId);
+    answer = await main.invokeMethod<Object?>(
+      PreviewCall.handoff.wire,
+      projectId,
+    );
   } on Object catch (e) {
     _log.warning('preview $projectId: no answer from Studio: $e');
     runApp(const _NoPreview());
@@ -76,21 +81,32 @@ Future<void> runPreview(Environment env, String projectId) async {
 
   final window = await WindowController.fromCurrentEngine();
   await window.setWindowMethodHandler((call) async {
-    if (call.method == previewStopMethod) {
-      await deps.detach();
+    switch (PreviewCall.fromWire(call.method)) {
+      case .stop:
+        await deps.detach();
+      case .project:
+        // The views lab edited the project: the documents that read
+        // replace the ones shown, the page on screen stays.
+        final project = viewProjectContentOf(
+          call.arguments,
+        ).orWarn('preview $projectId');
+        if (project != null) {
+          await store.dispatchAndWait(UpdateViewProjectAction(project));
+        }
+      case .handoff || null:
+        break;
     }
     return null;
   });
 
-  runApp(
-    StoreProvider(store: store, child: const _PreviewApp()),
-  );
+  runApp(StoreProvider(store: store, child: const PreviewApp()));
 }
 
 /// The preview window's app: the theme and language it was handed, the
-/// project's page, and the confirmation of a write the gateway asks for.
-class _PreviewApp extends StatelessWidget {
-  const _PreviewApp();
+/// project (its own frame, menu and pages: nothing of Studio), and the
+/// confirmation of a write of the project's that the gateway asks for.
+class PreviewApp extends StatelessWidget {
+  const PreviewApp({super.key});
 
   @override
   Widget build(BuildContext context) => StoreConnector<AppState, _Vm>(
@@ -118,7 +134,7 @@ class _PreviewApp extends StatelessWidget {
   );
 }
 
-class _Factory extends VmFactory<AppState, _PreviewApp, _Vm> with Selectors {
+class _Factory extends VmFactory<AppState, PreviewApp, _Vm> with Selectors {
   _Factory(super._connector);
 
   @override

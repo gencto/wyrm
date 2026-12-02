@@ -46,11 +46,10 @@ class _Opened extends Action {
   final IMap<String, JsonMap> catalog;
   final IList<Grant> grants;
 
+  // The project's frame shows the time from the first frame on.
   @override
-  AppState reduce() => state.copyWith.views(
-    docs: docs,
-    catalog: catalog,
-    grants: grants,
-    open: true,
-  );
+  AppState reduce() => state
+      .copyWith(clock: state.clock.copyWith(now: deps.clock()))
+      .copyWith
+      .views(docs: docs, catalog: catalog, grants: grants, open: true);
 }

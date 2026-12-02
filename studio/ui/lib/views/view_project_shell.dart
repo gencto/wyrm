@@ -46,7 +46,7 @@ final class ViewProjectVm extends Equatable {
     required this.title,
     required this.items,
     required this.crumbs,
-    this.clock = '',
+    this.clock,
     this.alarms = 0,
     this.alarmText = '',
     this.rotation = 0,
@@ -59,7 +59,10 @@ final class ViewProjectVm extends Equatable {
   /// `Overview › BACnet devices › d1`: the back stack, the last is the
   /// page shown.
   final List<String> crumbs;
-  final String clock;
+
+  /// The time the frame shows (`14:25`, formatted here); none before the
+  /// first tick.
+  final DateTime? clock;
 
   /// Unacknowledged alarms: the banner is drawn above the page when > 0.
   final int alarms;
@@ -188,7 +191,10 @@ class _Header extends StatelessWidget {
             ),
           ),
           Text(
-            vm.clock,
+            switch (vm.clock) {
+              final t? => Formats.clock(t),
+              null => '',
+            },
             style: boardText(
               size: density.type.body,
               color: c.text3,
