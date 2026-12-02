@@ -67,6 +67,8 @@ Everything through `frx` (see `CLAUDE.md`, `wiring-artifacts`), dry run first.
 - **Project shell (Q8):** in the lab, a *Project* switch loads `demo-plant.project.json` and shows the menu (sidebar / top tabs / bottom bar by width), a fixed frame widget with the alarm banner, and one genui surface per page; `wyrm.open` from the device cards of Overview opens `Device {device}`, with breadcrumbs and back. Navigation inside the lab is local state (not new routes) for the prototype.
 - **Density and theme (Q7):** a `ViewDensity` (desktop, panel, phone, kiosk) chosen by width with an override in the lab, and the app's light/dark switch; render `demo-plant` in all eight combinations in one widget test (goldens optional).
 
+- **Kept projects and their previews (owner, 2026-12-02):** a project lives in Studio on this computer, not on the broker; *Save to Studio* in the lab keeps the sample's project, and the tray's menu opens the first five kept in a preview window of their own (an engine of its own, the same renderer without the lab). Details: `docs/studio.md` §7.9.
+
 ## 5. Web (question 6)
 Studio does not build for the browser today: `dart/wyrm_client/lib/src/gateway.dart` uses `dart:io` (`HttpClient`, `WebSocket`), so do `business/lib/wyrm/session.dart` and `business/lib/redux/store.dart`, and the gateway sends no CORS headers. For the lab:
 1. Measure first: `cd studio/app && flutter run -d chrome --wasm --route /views-lab` and write down every compile error with its file.
