@@ -11,12 +11,13 @@ import '../shell/window_bar.dart';
 import '../theme/common.dart';
 import '../theme/extensions/colors.dart';
 import '../theme/radii.dart';
+import '../theme/sizes.dart';
 import '../theme/spacing.dart';
 import '../theme/typography.dart';
 import '../views/view_checks.dart';
 import '../views/view_project_shell.dart';
-import '../views/view_style.dart';
 import '../views/view_surface.dart';
+import 'views_lab_data.dart';
 
 /// The views lab (docs/design/specs/genui-views.md §4): a sample or pasted
 /// A2UI document on the left, its surface in the middle at the width of a
@@ -53,10 +54,6 @@ class ViewsLabPage extends StatelessWidget {
     super.key,
   });
 
-  /// The frame of a 10" panel and of a phone, in logical pixels.
-  static const double panelWidth = 1024;
-  static const double phoneWidth = 390;
-
   final VoidCallback onBack;
 
   /// The frameless window's side of the top bar.
@@ -85,11 +82,8 @@ class ViewsLabPage extends StatelessWidget {
   /// What the last action did (`Wrote 22.5 to …`).
   final String result;
 
-  /// `desktop`, `panel` or `phone`.
-  final FieldVm<String> width;
-
-  /// A density name, or empty for the one the width gives.
-  final FieldVm<String> density;
+  final FieldVm<LabWidth> width;
+  final FieldVm<LabDensity> density;
 
   final String surfaceId;
   final List<String> messages;
@@ -103,20 +97,11 @@ class ViewsLabPage extends StatelessWidget {
   final ValueChanged<int> onCrumb;
   final VoidCallback? onPageBack;
 
-  /// `checks`, `a2ui` or `data`.
-  final FieldVm<String> tab;
+  final FieldVm<LabTab> tab;
   final List<ViewCheckVm> checks;
 
   /// How many checks are not passed: the dot on the Checks tab.
   final int problems;
-
-  ViewDensity _density(double frame) => switch (density.value) {
-    'desktop' => .desktop,
-    'panel' => .panel,
-    'phone' => .phone,
-    'kiosk' => .kiosk,
-    _ => .forWidth(frame),
-  };
 
   @override
   Widget build(BuildContext context) {
@@ -143,7 +128,7 @@ class ViewsLabPage extends StatelessWidget {
                   spacing: 12,
                   children: [
                     SizedBox(
-                      height: 32,
+                      height: AppSizes.smallButton,
                       child: Button.quiet(
                         label: s.viewsBack,
                         onPressed: onBack,
@@ -167,9 +152,15 @@ class ViewsLabPage extends StatelessWidget {
               child: Row(
                 crossAxisAlignment: .stretch,
                 children: [
-                  SizedBox(width: 260, child: _source(context)),
+                  SizedBox(
+                    width: AppSizes.viewsLabSource,
+                    child: _source(context),
+                  ),
                   Expanded(child: _stage(context)),
-                  SizedBox(width: 340, child: _findings(context)),
+                  SizedBox(
+                    width: AppSizes.viewsLabFindings,
+                    child: _findings(context),
+                  ),
                 ],
               ),
             ),
@@ -198,17 +189,17 @@ class ViewsLabPage extends StatelessWidget {
         border: Border(right: BorderSide(color: c.line1)),
       ),
       child: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: Insets.md,
         children: [
           label(s.viewsSample),
-          const SizedBox(height: 8),
+          Gaps.sm,
           PillTabs(
             tabs: samples,
             selected: sample.value,
             onSelect: sample.onChanged,
             equal: true,
           ),
-          const SizedBox(height: 12),
+          Gaps.viewsLabGroup,
           Button.secondary(
             label: s.viewsRefine,
             onPressed: onRefine,
@@ -216,7 +207,7 @@ class ViewsLabPage extends StatelessWidget {
             size: .compact,
             fontSize: FontSizes.md,
           ),
-          const SizedBox(height: 4),
+          Gaps.xs,
           SwitchRow(title: s.viewsProject, vm: project),
           if (onSaveProject case final save?) ...[
             Gaps.xs,
@@ -228,9 +219,9 @@ class ViewsLabPage extends StatelessWidget {
               fontSize: FontSizes.md,
             ),
           ],
-          const SizedBox(height: 12),
+          Gaps.viewsLabGroup,
           label(s.viewsPaste),
-          const SizedBox(height: 8),
+          Gaps.sm,
           TextFormField(
             initialValue: draft.value,
             minLines: 6,
@@ -244,7 +235,7 @@ class ViewsLabPage extends StatelessWidget {
             ),
             onChanged: (v) => draft.onChanged(v.isEmpty ? null : v),
           ),
-          const SizedBox(height: 8),
+          Gaps.sm,
           Button.secondary(
             label: s.viewsShow,
             onPressed: onShowDraft,
@@ -253,9 +244,9 @@ class ViewsLabPage extends StatelessWidget {
             fontSize: FontSizes.md,
           ),
           if (result.isNotEmpty) ...[
-            const SizedBox(height: 16),
+            Gaps.md,
             label(s.viewsResult),
-            const SizedBox(height: 6),
+            Gaps.caption,
             Text(
               result,
               style: boardText(size: FontSizes.md, color: c.text2),
@@ -273,31 +264,28 @@ class ViewsLabPage extends StatelessWidget {
       crossAxisAlignment: .stretch,
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+          padding: Insets.viewsLabBar,
           child: Wrap(
             spacing: 12,
             runSpacing: 8,
             children: [
               PillTabs(
                 tabs: [
-                  PillTabVm(id: 'desktop', label: s.viewsWidthDesktop),
-                  PillTabVm(id: 'panel', label: s.viewsWidthPanel),
-                  PillTabVm(id: 'phone', label: s.viewsWidthPhone),
+                  for (final w in LabWidth.values)
+                    PillTabVm(id: w.name, label: w.label),
                 ],
-                selected: width.value,
-                onSelect: width.onChanged,
+                selected: width.value.name,
+                onSelect: (id) => width.onChanged(LabWidth.values.byName(id)),
               ),
               PillTabs(
                 label: s.viewsDensity,
                 tabs: [
-                  PillTabVm(id: '', label: s.viewsDensityAuto),
-                  PillTabVm(id: 'desktop', label: s.viewsWidthDesktop),
-                  PillTabVm(id: 'panel', label: s.viewsDensityPanel),
-                  PillTabVm(id: 'phone', label: s.viewsWidthPhone),
-                  PillTabVm(id: 'kiosk', label: s.viewsDensityKiosk),
+                  for (final d in LabDensity.values)
+                    PillTabVm(id: d.name, label: d.label),
                 ],
-                selected: density.value,
-                onSelect: density.onChanged,
+                selected: density.value.name,
+                onSelect: (id) =>
+                    density.onChanged(LabDensity.values.byName(id)),
               ),
             ],
           ),
@@ -305,12 +293,12 @@ class ViewsLabPage extends StatelessWidget {
         Expanded(
           child: LayoutBuilder(
             builder: (context, box) {
-              final frame = switch (width.value) {
-                'panel' => panelWidth.clamp(0.0, box.maxWidth - 32),
-                'phone' => phoneWidth.clamp(0.0, box.maxWidth - 32),
-                _ => box.maxWidth - 32,
+              final room = box.maxWidth - AppSpacing.xl;
+              final frame = switch (width.value.frame) {
+                final w? => w.clamp(0.0, room),
+                null => room,
               };
-              final d = _density(frame);
+              final d = density.value.at(frame);
               final surface = ViewSurface(
                 // Another surface, another state: its controller starts
                 // again.
@@ -326,7 +314,7 @@ class ViewsLabPage extends StatelessWidget {
                 alignment: .topCenter,
                 child: Container(
                   width: frame,
-                  margin: const EdgeInsets.only(bottom: 16),
+                  margin: Insets.viewsLabFrame,
                   // One shape owns the fill, the radius and the border: the
                   // child is clipped to it and the border is drawn over the
                   // child. (A `BoxDecoration` border is drawn under the
@@ -362,7 +350,6 @@ class ViewsLabPage extends StatelessWidget {
 
   Widget _findings(BuildContext context) {
     final c = context.colors;
-    final s = S.current;
     final rows = data.entries.toList()..sort((a, b) => a.key.compareTo(b.key));
     return DecoratedBox(
       decoration: BoxDecoration(
@@ -373,38 +360,37 @@ class ViewsLabPage extends StatelessWidget {
         crossAxisAlignment: .stretch,
         children: [
           Padding(
-            padding: const EdgeInsets.all(12),
+            padding: Insets.viewsLabTabs,
             child: PillTabs(
               tabs: [
-                PillTabVm(
-                  id: 'checks',
-                  label: s.viewsTabChecks,
-                  dot: problems > 0 ? .bad : null,
-                ),
-                PillTabVm(id: 'a2ui', label: s.viewsTabMessages),
-                PillTabVm(id: 'data', label: s.viewsTabData),
+                for (final t in LabTab.values)
+                  PillTabVm(
+                    id: t.name,
+                    label: t.label,
+                    dot: t == .checks && problems > 0 ? .bad : null,
+                  ),
               ],
-              selected: tab.value,
-              onSelect: tab.onChanged,
+              selected: tab.value.name,
+              onSelect: (id) => tab.onChanged(LabTab.values.byName(id)),
               equal: true,
             ),
           ),
           Expanded(
             child: switch (tab.value) {
-              'a2ui' => ListView.separated(
-                padding: const EdgeInsets.all(16),
+              .a2ui => ListView.separated(
+                padding: Insets.md,
                 itemCount: messages.length,
-                separatorBuilder: (_, _) => const SizedBox(height: 12),
+                separatorBuilder: (_, _) => Gaps.viewsLabGroup,
                 itemBuilder: (context, i) => SelectableText(
                   messages[i],
                   style: mono(size: FontSizes.xs, color: c.text2),
                 ),
               ),
-              'data' => ListView.builder(
-                padding: const EdgeInsets.all(16),
+              .data => ListView.builder(
+                padding: Insets.md,
                 itemCount: rows.length,
                 itemBuilder: (context, i) => Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
+                  padding: Insets.viewsLabDataRow,
                   child: Column(
                     crossAxisAlignment: .start,
                     children: [
@@ -420,7 +406,7 @@ class ViewsLabPage extends StatelessWidget {
                   ),
                 ),
               ),
-              _ => ViewChecks(checks: checks),
+              .checks => ViewChecks(checks: checks),
             },
           ),
         ],

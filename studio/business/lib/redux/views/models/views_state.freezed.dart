@@ -15,7 +15,7 @@ T _$identity<T>(T value) => value;
 /// @nodoc
 mixin _$ViewsState {
 
- String get sample; String get source; String get refine; IMap<String, String> get docs; IMap<String, Object> get catalog; String get width; String? get density; String get tab; bool get project; IList<ViewPlace> get stack; IMap<String, Object> get data; IMap<String, IList<String>> get children; IList<ViewCheck> get checks; String? get result; bool get open; IMap<String, String> get keys; IMap<String, String> get alarms; IList<(String, String,)> get grants; String get draft;/// The view projects Studio keeps on this computer, the first one kept
+ ViewOrigin get sample; String get source; String get refine; IMap<String, String> get docs; IMap<String, JsonMap> get catalog; ViewsWidth get width; ViewsDensity get density; ViewsTab get tab; bool get project; IList<ViewPlace> get stack; IMap<String, Object> get data; IMap<String, IList<String>> get children; IList<ViewCheck> get checks; String? get result; bool get open; IMap<String, ViewKeyState> get keys; IMap<String, ViewAlarmLevel> get alarms; IList<Grant> get grants; String get draft;/// The view projects Studio keeps on this computer, the first one kept
 /// first (docs/studio.md §7.9): the tray's menu names them.
  IList<ViewProjectEntry> get projects;/// The file of the manifest of a kept project on screen (a preview
 /// window); null: the manifest of the sample on screen.
@@ -55,11 +55,11 @@ abstract mixin class $ViewsStateCopyWith<$Res>  {
   factory $ViewsStateCopyWith(ViewsState value, $Res Function(ViewsState) _then) = _$ViewsStateCopyWithImpl;
 @useResult
 $Res call({
- String sample, String source, String refine, IMap<String, String> docs, IMap<String, Object> catalog, String width, String? density, String tab, bool project, IList<ViewPlace> stack, IMap<String, Object> data, IMap<String, IList<String>> children, IList<ViewCheck> checks, String? result, bool open, IMap<String, String> keys, IMap<String, String> alarms, IList<(String, String,)> grants, String draft, IList<ViewProjectEntry> projects, String? manifest
+ ViewOrigin sample, String source, String refine, IMap<String, String> docs, IMap<String, JsonMap> catalog, ViewsWidth width, ViewsDensity density, ViewsTab tab, bool project, IList<ViewPlace> stack, IMap<String, Object> data, IMap<String, IList<String>> children, IList<ViewCheck> checks, String? result, bool open, IMap<String, ViewKeyState> keys, IMap<String, ViewAlarmLevel> alarms, IList<Grant> grants, String draft, IList<ViewProjectEntry> projects, String? manifest
 });
 
 
-
+$ViewOriginCopyWith<$Res> get sample;
 
 }
 /// @nodoc
@@ -72,17 +72,17 @@ class _$ViewsStateCopyWithImpl<$Res>
 
 /// Create a copy of ViewsState
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? sample = null,Object? source = null,Object? refine = null,Object? docs = null,Object? catalog = null,Object? width = null,Object? density = freezed,Object? tab = null,Object? project = null,Object? stack = null,Object? data = null,Object? children = null,Object? checks = null,Object? result = freezed,Object? open = null,Object? keys = null,Object? alarms = null,Object? grants = null,Object? draft = null,Object? projects = null,Object? manifest = freezed,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? sample = null,Object? source = null,Object? refine = null,Object? docs = null,Object? catalog = null,Object? width = null,Object? density = null,Object? tab = null,Object? project = null,Object? stack = null,Object? data = null,Object? children = null,Object? checks = null,Object? result = freezed,Object? open = null,Object? keys = null,Object? alarms = null,Object? grants = null,Object? draft = null,Object? projects = null,Object? manifest = freezed,}) {
   return _then(ViewsState(
 sample: null == sample ? _self.sample : sample // ignore: cast_nullable_to_non_nullable
-as String,source: null == source ? _self.source : source // ignore: cast_nullable_to_non_nullable
+as ViewOrigin,source: null == source ? _self.source : source // ignore: cast_nullable_to_non_nullable
 as String,refine: null == refine ? _self.refine : refine // ignore: cast_nullable_to_non_nullable
 as String,docs: null == docs ? _self.docs : docs // ignore: cast_nullable_to_non_nullable
 as IMap<String, String>,catalog: null == catalog ? _self.catalog : catalog // ignore: cast_nullable_to_non_nullable
-as IMap<String, Object>,width: null == width ? _self.width : width // ignore: cast_nullable_to_non_nullable
-as String,density: freezed == density ? _self.density : density // ignore: cast_nullable_to_non_nullable
-as String?,tab: null == tab ? _self.tab : tab // ignore: cast_nullable_to_non_nullable
-as String,project: null == project ? _self.project : project // ignore: cast_nullable_to_non_nullable
+as IMap<String, JsonMap>,width: null == width ? _self.width : width // ignore: cast_nullable_to_non_nullable
+as ViewsWidth,density: null == density ? _self.density : density // ignore: cast_nullable_to_non_nullable
+as ViewsDensity,tab: null == tab ? _self.tab : tab // ignore: cast_nullable_to_non_nullable
+as ViewsTab,project: null == project ? _self.project : project // ignore: cast_nullable_to_non_nullable
 as bool,stack: null == stack ? _self.stack : stack // ignore: cast_nullable_to_non_nullable
 as IList<ViewPlace>,data: null == data ? _self.data : data // ignore: cast_nullable_to_non_nullable
 as IMap<String, Object>,children: null == children ? _self.children : children // ignore: cast_nullable_to_non_nullable
@@ -90,15 +90,24 @@ as IMap<String, IList<String>>,checks: null == checks ? _self.checks : checks //
 as IList<ViewCheck>,result: freezed == result ? _self.result : result // ignore: cast_nullable_to_non_nullable
 as String?,open: null == open ? _self.open : open // ignore: cast_nullable_to_non_nullable
 as bool,keys: null == keys ? _self.keys : keys // ignore: cast_nullable_to_non_nullable
-as IMap<String, String>,alarms: null == alarms ? _self.alarms : alarms // ignore: cast_nullable_to_non_nullable
-as IMap<String, String>,grants: null == grants ? _self.grants : grants // ignore: cast_nullable_to_non_nullable
-as IList<(String, String,)>,draft: null == draft ? _self.draft : draft // ignore: cast_nullable_to_non_nullable
+as IMap<String, ViewKeyState>,alarms: null == alarms ? _self.alarms : alarms // ignore: cast_nullable_to_non_nullable
+as IMap<String, ViewAlarmLevel>,grants: null == grants ? _self.grants : grants // ignore: cast_nullable_to_non_nullable
+as IList<Grant>,draft: null == draft ? _self.draft : draft // ignore: cast_nullable_to_non_nullable
 as String,projects: null == projects ? _self.projects : projects // ignore: cast_nullable_to_non_nullable
 as IList<ViewProjectEntry>,manifest: freezed == manifest ? _self.manifest : manifest // ignore: cast_nullable_to_non_nullable
 as String?,
   ));
 }
-
+/// Create a copy of ViewsState
+/// with the given fields replaced by the non-null parameter values.
+@override
+@pragma('vm:prefer-inline')
+$ViewOriginCopyWith<$Res> get sample {
+  
+  return $ViewOriginCopyWith<$Res>(_self.sample, (value) {
+    return _then(_self.copyWith(sample: value));
+  });
+}
 }
 
 
@@ -107,17 +116,17 @@ as String?,
 
 
 class _ViewsState implements ViewsState {
-  const _ViewsState({this.sample = 'demo-plant', this.source = '', this.refine = '', this.docs = const IMapConst({}), this.catalog = const IMapConst({}), this.width = 'desktop', this.density, this.tab = 'checks', this.project = false, this.stack = const IListConst([]), this.data = const IMapConst({}), this.children = const IMapConst({}), this.checks = const IListConst([]), this.result, this.open = false, this.keys = const IMapConst({}), this.alarms = const IMapConst({}), this.grants = const IListConst([]), this.draft = '', this.projects = const IListConst([]), this.manifest});
+  const _ViewsState({this.sample = const ViewOrigin.sample(ViewSample.demoPlant), this.source = '', this.refine = '', this.docs = const IMapConst({}), this.catalog = const IMapConst({}), this.width = ViewsWidth.desktop, this.density = ViewsDensity.auto, this.tab = ViewsTab.checks, this.project = false, this.stack = const IListConst([]), this.data = const IMapConst({}), this.children = const IMapConst({}), this.checks = const IListConst([]), this.result, this.open = false, this.keys = const IMapConst({}), this.alarms = const IMapConst({}), this.grants = const IListConst([]), this.draft = '', this.projects = const IListConst([]), this.manifest});
   
 
-@override@JsonKey() final  String sample;
+@override@JsonKey() final  ViewOrigin sample;
 @override@JsonKey() final  String source;
 @override@JsonKey() final  String refine;
 @override@JsonKey() final  IMap<String, String> docs;
-@override@JsonKey() final  IMap<String, Object> catalog;
-@override@JsonKey() final  String width;
-@override final  String? density;
-@override@JsonKey() final  String tab;
+@override@JsonKey() final  IMap<String, JsonMap> catalog;
+@override@JsonKey() final  ViewsWidth width;
+@override@JsonKey() final  ViewsDensity density;
+@override@JsonKey() final  ViewsTab tab;
 @override@JsonKey() final  bool project;
 @override@JsonKey() final  IList<ViewPlace> stack;
 @override@JsonKey() final  IMap<String, Object> data;
@@ -125,9 +134,9 @@ class _ViewsState implements ViewsState {
 @override@JsonKey() final  IList<ViewCheck> checks;
 @override final  String? result;
 @override@JsonKey() final  bool open;
-@override@JsonKey() final  IMap<String, String> keys;
-@override@JsonKey() final  IMap<String, String> alarms;
-@override@JsonKey() final  IList<(String, String,)> grants;
+@override@JsonKey() final  IMap<String, ViewKeyState> keys;
+@override@JsonKey() final  IMap<String, ViewAlarmLevel> alarms;
+@override@JsonKey() final  IList<Grant> grants;
 @override@JsonKey() final  String draft;
 /// The view projects Studio keeps on this computer, the first one kept
 /// first (docs/studio.md §7.9): the tray's menu names them.
@@ -168,11 +177,11 @@ abstract mixin class _$ViewsStateCopyWith<$Res> implements $ViewsStateCopyWith<$
   factory _$ViewsStateCopyWith(_ViewsState value, $Res Function(_ViewsState) _then) = __$ViewsStateCopyWithImpl;
 @override @useResult
 $Res call({
- String sample, String source, String refine, IMap<String, String> docs, IMap<String, Object> catalog, String width, String? density, String tab, bool project, IList<ViewPlace> stack, IMap<String, Object> data, IMap<String, IList<String>> children, IList<ViewCheck> checks, String? result, bool open, IMap<String, String> keys, IMap<String, String> alarms, IList<(String, String,)> grants, String draft, IList<ViewProjectEntry> projects, String? manifest
+ ViewOrigin sample, String source, String refine, IMap<String, String> docs, IMap<String, JsonMap> catalog, ViewsWidth width, ViewsDensity density, ViewsTab tab, bool project, IList<ViewPlace> stack, IMap<String, Object> data, IMap<String, IList<String>> children, IList<ViewCheck> checks, String? result, bool open, IMap<String, ViewKeyState> keys, IMap<String, ViewAlarmLevel> alarms, IList<Grant> grants, String draft, IList<ViewProjectEntry> projects, String? manifest
 });
 
 
-
+@override $ViewOriginCopyWith<$Res> get sample;
 
 }
 /// @nodoc
@@ -185,17 +194,17 @@ class __$ViewsStateCopyWithImpl<$Res>
 
 /// Create a copy of ViewsState
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? sample = null,Object? source = null,Object? refine = null,Object? docs = null,Object? catalog = null,Object? width = null,Object? density = freezed,Object? tab = null,Object? project = null,Object? stack = null,Object? data = null,Object? children = null,Object? checks = null,Object? result = freezed,Object? open = null,Object? keys = null,Object? alarms = null,Object? grants = null,Object? draft = null,Object? projects = null,Object? manifest = freezed,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? sample = null,Object? source = null,Object? refine = null,Object? docs = null,Object? catalog = null,Object? width = null,Object? density = null,Object? tab = null,Object? project = null,Object? stack = null,Object? data = null,Object? children = null,Object? checks = null,Object? result = freezed,Object? open = null,Object? keys = null,Object? alarms = null,Object? grants = null,Object? draft = null,Object? projects = null,Object? manifest = freezed,}) {
   return _then(_ViewsState(
 sample: null == sample ? _self.sample : sample // ignore: cast_nullable_to_non_nullable
-as String,source: null == source ? _self.source : source // ignore: cast_nullable_to_non_nullable
+as ViewOrigin,source: null == source ? _self.source : source // ignore: cast_nullable_to_non_nullable
 as String,refine: null == refine ? _self.refine : refine // ignore: cast_nullable_to_non_nullable
 as String,docs: null == docs ? _self.docs : docs // ignore: cast_nullable_to_non_nullable
 as IMap<String, String>,catalog: null == catalog ? _self.catalog : catalog // ignore: cast_nullable_to_non_nullable
-as IMap<String, Object>,width: null == width ? _self.width : width // ignore: cast_nullable_to_non_nullable
-as String,density: freezed == density ? _self.density : density // ignore: cast_nullable_to_non_nullable
-as String?,tab: null == tab ? _self.tab : tab // ignore: cast_nullable_to_non_nullable
-as String,project: null == project ? _self.project : project // ignore: cast_nullable_to_non_nullable
+as IMap<String, JsonMap>,width: null == width ? _self.width : width // ignore: cast_nullable_to_non_nullable
+as ViewsWidth,density: null == density ? _self.density : density // ignore: cast_nullable_to_non_nullable
+as ViewsDensity,tab: null == tab ? _self.tab : tab // ignore: cast_nullable_to_non_nullable
+as ViewsTab,project: null == project ? _self.project : project // ignore: cast_nullable_to_non_nullable
 as bool,stack: null == stack ? _self.stack : stack // ignore: cast_nullable_to_non_nullable
 as IList<ViewPlace>,data: null == data ? _self.data : data // ignore: cast_nullable_to_non_nullable
 as IMap<String, Object>,children: null == children ? _self.children : children // ignore: cast_nullable_to_non_nullable
@@ -203,16 +212,25 @@ as IMap<String, IList<String>>,checks: null == checks ? _self.checks : checks //
 as IList<ViewCheck>,result: freezed == result ? _self.result : result // ignore: cast_nullable_to_non_nullable
 as String?,open: null == open ? _self.open : open // ignore: cast_nullable_to_non_nullable
 as bool,keys: null == keys ? _self.keys : keys // ignore: cast_nullable_to_non_nullable
-as IMap<String, String>,alarms: null == alarms ? _self.alarms : alarms // ignore: cast_nullable_to_non_nullable
-as IMap<String, String>,grants: null == grants ? _self.grants : grants // ignore: cast_nullable_to_non_nullable
-as IList<(String, String,)>,draft: null == draft ? _self.draft : draft // ignore: cast_nullable_to_non_nullable
+as IMap<String, ViewKeyState>,alarms: null == alarms ? _self.alarms : alarms // ignore: cast_nullable_to_non_nullable
+as IMap<String, ViewAlarmLevel>,grants: null == grants ? _self.grants : grants // ignore: cast_nullable_to_non_nullable
+as IList<Grant>,draft: null == draft ? _self.draft : draft // ignore: cast_nullable_to_non_nullable
 as String,projects: null == projects ? _self.projects : projects // ignore: cast_nullable_to_non_nullable
 as IList<ViewProjectEntry>,manifest: freezed == manifest ? _self.manifest : manifest // ignore: cast_nullable_to_non_nullable
 as String?,
   ));
 }
 
-
+/// Create a copy of ViewsState
+/// with the given fields replaced by the non-null parameter values.
+@override
+@pragma('vm:prefer-inline')
+$ViewOriginCopyWith<$Res> get sample {
+  
+  return $ViewOriginCopyWith<$Res>(_self.sample, (value) {
+    return _then(_self.copyWith(sample: value));
+  });
+}
 }
 
 // dart format on

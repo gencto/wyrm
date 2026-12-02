@@ -26,10 +26,12 @@ import 'package:flutter/foundation.dart';
 import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:models/view_check.dart';
+import 'package:models/view_origin.dart';
+import 'package:models/view_sample.dart';
 import 'package:ui/buttons/pill_tabs.dart';
 import 'package:ui/charts/trend.dart';
-import 'package:ui/models/tone.dart';
 import 'package:ui/models/value_changed.dart';
+import 'package:ui/pages/views_lab_data.dart';
 import 'package:ui/pages/views_lab_page.dart';
 import 'package:ui/shell/window_bar.dart';
 import 'package:ui/views/catalog/wyrm_catalog.dart';
@@ -41,6 +43,7 @@ import 'package:ui/views/view_surface.dart';
 
 import '../common/trend.dart';
 import '../common/window.dart';
+import '../mappers/views_mappers.dart';
 import '../navigation/go_action.dart';
 
 /// The views lab (docs/design/specs/genui-views.md §4), reached from
@@ -122,9 +125,9 @@ class _Factory extends VmFactory<AppState, StatelessWidget, _Vm>
   @override
   _Vm fromStore() {
     final now = viewNow(state.views);
-    final sample = viewSamples[views.sample];
+    final sample = views.sample.sample;
     final checks = [
-      if (now.fault case final f?) ViewCheck(level: 'bad', text: f),
+      if (now.fault case final f?) ViewCheck(level: .bad, text: f),
       ...views.checks,
     ];
     final draft = views.draft;
@@ -135,13 +138,15 @@ class _Factory extends VmFactory<AppState, StatelessWidget, _Vm>
         onChanged: (m) => dispatchSync(SetThemeModeAction(m)),
       ),
       samples: [
-        for (final name in viewSamples.keys) PillTabVm(id: name, label: name),
-        if (views.sample == 'pasted')
-          PillTabVm(id: 'pasted', label: S.current.viewsPasted),
+        for (final s in ViewSample.values)
+          PillTabVm(id: s.title, label: s.title),
+        if (views.sample is ViewOriginPasted)
+          PillTabVm(id: views.sample.title, label: S.current.viewsPasted),
       ],
       sample: FieldVm(
-        value: views.sample,
-        onChanged: (name) => dispatchSync(PickViewSampleAction(name)),
+        value: views.sample.title,
+        onChanged: (name) =>
+            dispatchSync(PickViewSampleAction(viewSampleTitled(name))),
       ),
       onRefine: sample?.refine != null && views.refine.isEmpty
           ? () => dispatchSync(ApplyViewRefineAction())
@@ -163,12 +168,12 @@ class _Factory extends VmFactory<AppState, StatelessWidget, _Vm>
           : () => dispatchSync(SetViewSourceAction(draft)),
       result: views.result ?? '',
       width: FieldVm(
-        value: views.width,
-        onChanged: (w) => dispatchSync(SetWidthAction(w)),
+        value: views.width.lab,
+        onChanged: (w) => dispatchSync(SetWidthAction(w.domain)),
       ),
       density: FieldVm(
-        value: views.density ?? '',
-        onChanged: (d) => dispatchSync(SetDensityAction(d.isEmpty ? null : d)),
+        value: views.density.lab,
+        onChanged: (d) => dispatchSync(SetDensityAction(d.domain)),
       ),
       surfaceId: now.doc.surfaceId ?? '',
       messages: now.doc.lines,
@@ -176,22 +181,18 @@ class _Factory extends VmFactory<AppState, StatelessWidget, _Vm>
       format: trendFormat(),
       shell: _shell(now),
       tab: FieldVm(
-        value: views.tab,
-        onChanged: (t) => dispatchSync(SetTabAction(t)),
+        value: views.tab.lab,
+        onChanged: (t) => dispatchSync(SetTabAction(t.domain)),
       ),
       checks: [
         for (final c in checks)
           ViewCheckVm(
-            tone: switch (c.level) {
-              'ok' => Tone.good,
-              'warn' => Tone.warn,
-              _ => Tone.bad,
-            },
+            tone: c.level.tone,
             text: c.text,
             where: c.part ?? c.key ?? '',
           ),
       ],
-      problems: checks.where((c) => c.level != 'ok').length,
+      problems: checks.where((c) => c.level != .ok).length,
       onBack: () => dispatch(GoAction.pop()),
       onAction: (a) => dispatch(RunViewAction(a.name, a.context)),
       onItem: (id) {
@@ -229,7 +230,7 @@ class _Factory extends VmFactory<AppState, StatelessWidget, _Vm>
       for (final MapEntry(key: source, value: level) in views.alarms.entries) {
         if (keys.any((k) => source == k || source.startsWith('$k/'))) {
           n++;
-          if (level == 'bad') {
+          if (level == .bad) {
             worst = .alarm;
           }
         }
@@ -384,14 +385,14 @@ class _Vm extends Vm {
   final FieldVm<String?> draft;
   final VoidCallback? onShowDraft;
   final String result;
-  final FieldVm<String> width;
-  final FieldVm<String> density;
+  final FieldVm<LabWidth> width;
+  final FieldVm<LabDensity> density;
   final String surfaceId;
   final List<String> messages;
   final IMap<String, Object> data;
   final TrendFormat format;
   final ViewProjectVm? shell;
-  final FieldVm<String> tab;
+  final FieldVm<LabTab> tab;
   final List<ViewCheckVm> checks;
   final int problems;
   final VoidCallback onBack;

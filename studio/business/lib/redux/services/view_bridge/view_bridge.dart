@@ -1,10 +1,11 @@
 import 'dart:async';
 
+import 'package:models/view_key_state.dart';
 import 'package:wyrm_client/wyrm_client.dart';
 
 import '../../../common/services/interface.dart';
-import '../../../wyrm/mappers/values.dart';
-import '../../../wyrm/views/view_doc.dart';
+import '../../../wyrm/decode/view_data.dart';
+import '../../../wyrm/decode/view_doc.dart';
 
 /// Where the unit and the decimals of a key's `~meta` are written in a
 /// surface's data model: `/~meta/<escaped key>/{unit,decimals}`. A root of
@@ -12,8 +13,31 @@ import '../../../wyrm/views/view_doc.dart';
 const viewMetaRoot = '~meta';
 
 /// Where a quality other than good is written: `/~q/<escaped key>`
-/// (`uncertain`, `bad`, or `none` for a key that cannot be read).
+/// ([ViewQualityMark]).
 const viewQualityRoot = '~q';
+
+/// What is written at `/~q/<escaped key>` for a value whose quality is not
+/// good. The catalog in `ui` reads the same names back.
+enum ViewQualityMark {
+  uncertain('uncertain'),
+  bad('bad'),
+
+  /// The key cannot be read: no value, an error.
+  none('none');
+
+  const ViewQualityMark(this.wire);
+
+  /// The text in the data model.
+  final String wire;
+}
+
+/// A value of a key, and the mark of its quality (null: good).
+final class _Shown {
+  const _Shown(this.value, this.quality);
+
+  final Object? value;
+  final ViewQualityMark? quality;
+}
 
 /// [key] as one JSON-pointer segment.
 String escapeKey(String key) => key.replaceAll('~', '~0').replaceAll('/', '~1');
@@ -24,9 +48,8 @@ abstract class ViewBridgeServiceListener {
   /// what is at the path. At most every [ViewBridgeService.flushEvery].
   void onData(Map<String, Object?> changed);
 
-  /// What the broker said about keys the view reads: key → `ok`, or the
-  /// wire name of the status that refused it (`not_found`, …).
-  void onKeys(Map<String, String> states);
+  /// What the broker said about keys the view reads.
+  void onKeys(Map<String, ViewKeyState> states);
 
   /// The children of [key], a node the project's menu lists.
   void onChildren(String key, List<String> names);
@@ -58,11 +81,11 @@ class ViewBridgeService extends DisposableServiceInterface {
   final _lists = <String, StreamSubscription<ListUpdate>>{};
   final _children = <String, Map<String, String>>{};
   final _routes = <String, Set<String>>{};
-  final _values = <String, (Object?, String?)>{};
-  final _meta = <String, (String?, int?)>{};
+  final _values = <String, _Shown>{};
+  final _meta = <String, ViewMeta>{};
   final _asked = <String>{};
   final _pending = <String, Object?>{};
-  final _states = <String, String>{};
+  final _states = <String, ViewKeyState>{};
   Timer? _timer;
 
   /// The keys subscribed now.
@@ -170,13 +193,14 @@ class ViewBridgeService extends DisposableServiceInterface {
               logger.fine('subscribe $k: $e');
               unawaited(_subs.remove(k)?.cancel());
               _state(k, _status(e));
-              _pending['/$viewQualityRoot/${escapeKey(k)}'] = 'none';
+              _pending['/$viewQualityRoot/${escapeKey(k)}'] =
+                  ViewQualityMark.none.wire;
               _schedule();
             },
           );
       _ask(k);
-      if (_values[k] case (final v, final q)?) {
-        _write(k, v, q);
+      if (_values[k] case final shown?) {
+        _write(k, shown.value, shown.quality);
       }
       if (_meta[k] case final m?) {
         _writeMeta(k, m);
@@ -196,7 +220,7 @@ class ViewBridgeService extends DisposableServiceInterface {
             for (final c in children)
               if (_isNode(c)) c.name: _display(c),
           });
-        _state(key, 'ok');
+        _state(key, const ViewKeyState.ok());
       case ChildAdded(:final child) || ChildChanged(:final child):
         if (!_isNode(child)) {
           return;
@@ -231,30 +255,30 @@ class ViewBridgeService extends DisposableServiceInterface {
       case ValSample(:final key, :final sample):
         final q = switch (sample.q) {
           Quality.good => null,
-          Quality.uncertain => 'uncertain',
-          Quality.bad => 'bad',
+          Quality.uncertain => ViewQualityMark.uncertain,
+          Quality.bad => ViewQualityMark.bad,
         };
-        final v = toDart(sample.v);
-        _values[key] = (v, q);
+        final v = viewDataOf(sample.v);
+        _values[key] = _Shown(v, q);
         _write(key, v, q);
       case ValRemoved(:final key):
         _values.remove(key);
-        _write(key, null, 'none');
+        _write(key, null, ViewQualityMark.none);
     }
     _schedule();
   }
 
-  void _write(String key, Object? v, String? q) {
+  void _write(String key, Object? v, ViewQualityMark? q) {
     for (final path in _routes[key] ?? const <String>{}) {
       _pending[path] = v;
     }
-    _pending['/$viewQualityRoot/${escapeKey(key)}'] = q;
+    _pending['/$viewQualityRoot/${escapeKey(key)}'] = q?.wire;
   }
 
-  void _writeMeta(String key, (String?, int?) m) {
+  void _writeMeta(String key, ViewMeta m) {
     final at = '/$viewMetaRoot/${escapeKey(key)}';
-    _pending['$at/unit'] = m.$1;
-    _pending['$at/decimals'] = m.$2;
+    _pending['$at/unit'] = m.unit;
+    _pending['$at/decimals'] = m.decimals;
   }
 
   /// Reads the `~meta` of [key] once: whether it exists, its unit and
@@ -268,9 +292,9 @@ class ViewBridgeService extends DisposableServiceInterface {
       api
           .meta(key)
           .then((m) {
-            final meta = (m.unit?.toString(), integer(attrOf(m, 'precision')));
+            final meta = viewMetaOf(m);
             _meta[key] = meta;
-            _state(key, 'ok');
+            _state(key, const ViewKeyState.ok());
             if (_routes.containsKey(key)) {
               _writeMeta(key, meta);
               _schedule();
@@ -280,19 +304,20 @@ class ViewBridgeService extends DisposableServiceInterface {
             _asked.remove(key);
             _state(key, _status(e));
             if (_routes.containsKey(key)) {
-              _pending['/$viewQualityRoot/${escapeKey(key)}'] = 'none';
+              _pending['/$viewQualityRoot/${escapeKey(key)}'] =
+                  ViewQualityMark.none.wire;
               _schedule();
             }
           }),
     );
   }
 
-  static String _status(Object e) => switch (e) {
-    WyrmException(:final status) => status.name,
-    _ => 'failed',
+  static ViewKeyState _status(Object e) => switch (e) {
+    WyrmException(:final status) => ViewKeyState.refused(status),
+    _ => const ViewKeyState.failed(),
   };
 
-  void _state(String key, String state) {
+  void _state(String key, ViewKeyState state) {
     if (_states[key] != state) {
       _states[key] = state;
       _listener.onKeys({key: state});

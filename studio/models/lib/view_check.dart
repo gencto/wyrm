@@ -1,5 +1,7 @@
 import 'package:freezed_annotation/freezed_annotation.dart';
 
+import 'view_check_level.dart';
+
 part 'view_check.freezed.dart';
 
 /// One line of the Checks tab of a view (docs/design/specs/genui-views.md
@@ -7,9 +9,8 @@ part 'view_check.freezed.dart';
 @freezed
 abstract class ViewCheck with _$ViewCheck {
   const factory ViewCheck({
-    /// `ok`, `warn` (drawn, with a placeholder or without an effect) or
-    /// `bad` (the document is refused or a part cannot work).
-    required String level,
+    /// How it came out.
+    required ViewCheckLevel level,
 
     /// The sentence shown.
     required String text,

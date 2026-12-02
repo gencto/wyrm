@@ -1,4 +1,5 @@
 import 'package:async_redux/async_redux.dart';
+import 'package:models/view_key_state.dart';
 
 import '../../app_state.dart';
 import '../../views/actions/add_view_keys_action.dart';
@@ -17,7 +18,7 @@ class ViewBridgeDispatcher implements ViewBridgeServiceListener {
       _store.dispatchSync(SetViewDataAction(changed));
 
   @override
-  void onKeys(Map<String, String> states) =>
+  void onKeys(Map<String, ViewKeyState> states) =>
       _store.dispatchSync(AddViewKeysAction(states));
 
   @override

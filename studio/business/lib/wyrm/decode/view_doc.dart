@@ -1,5 +1,14 @@
 import 'dart:convert';
 
+import 'package:models/json_value.dart';
+import 'package:models/view_action_kind.dart';
+
+// The A2UI document of a view (docs/design/specs/genui-views.md §3), read
+// once here: the JSONL text into its messages and components, typed as
+// [JsonMap]s, and what the document reads and writes into [ViewBindings].
+// A2UI is JSON handed to genui as it is, so its messages stay JSON; every
+// reading of their fields is in this file.
+
 /// The catalog a WYRM view is written against
 /// (docs/design/specs/genui-views.md §3).
 const viewCatalogId = 'wyrm:views/0.1';
@@ -26,10 +35,10 @@ final class ViewDoc {
 
   /// The messages in order, `version` rewritten to the one genui accepts
   /// and page parameters filled in.
-  final List<Map<String, Object?>> messages;
+  final List<JsonMap> messages;
 
   /// Component id → its last definition (`id`, `component`, properties).
-  final Map<String, Map<String, Object?>> components;
+  final Map<String, JsonMap> components;
   final String? surfaceId;
   final String? catalogId;
 
@@ -40,7 +49,7 @@ final class ViewDoc {
   final List<String> faults;
 
   /// [messages] as JSON text, one line each: what the surface is handed.
-  late final List<String> lines = [for (final m in messages) jsonEncode(m)];
+  late final List<String> lines = [for (final m in messages) jsonEncode(m.raw)];
 
   bool get isEmpty => messages.isEmpty;
 }
@@ -53,8 +62,8 @@ ViewDoc parseViewDoc(
   String refine = '',
   Map<String, String> params = const {},
 }) {
-  final messages = <Map<String, Object?>>[];
-  final components = <String, Map<String, Object?>>{};
+  final messages = <JsonMap>[];
+  final components = <String, JsonMap>{};
   final faults = <String>[];
   String? surfaceId;
   String? catalogId;
@@ -77,6 +86,10 @@ ViewDoc parseViewDoc(
     }
     if (decoded is! Map<String, Object?>) {
       faults.add('Line $n is not an A2UI message.');
+      continue;
+    }
+    if (!JsonValue.isJson(decoded)) {
+      faults.add('Line $n nests deeper than a message is read.');
       continue;
     }
     final version = decoded['version'];
@@ -104,8 +117,8 @@ ViewDoc parseViewDoc(
         continue;
       }
       for (final c in list) {
-        if (c case {'id': final String id}) {
-          components[id] = c as Map<String, Object?>;
+        if (c case {'id': final String id} && final Map<String, Object?> m) {
+          components[id] = _json(m);
         } else {
           faults.add('Line $n has a component without an id.');
         }
@@ -117,7 +130,7 @@ ViewDoc parseViewDoc(
       faults.add('Line $n is not an A2UI message.');
       continue;
     }
-    messages.add(msg);
+    messages.add(_json(msg));
   }
   return ViewDoc(
     messages: messages,
@@ -128,6 +141,12 @@ ViewDoc parseViewDoc(
     faults: faults,
   );
 }
+
+/// [m] typed: a message or a component read from JSON text is JSON.
+JsonMap _json(Map<String, Object?> m) => switch (JsonValue.of(m)) {
+  final JsonMap j => j,
+  _ => throw StateError('a map is a JSON object'),
+};
 
 /// [v] with `{name}` filled in: in every `path`, and in the texts of an
 /// action's `context`.
@@ -194,12 +213,16 @@ final class ViewTemplate {
 
 /// One action of a document.
 final class ViewActionUse {
-  const ViewActionUse({required this.part, required this.name, this.key});
+  ViewActionUse({required this.part, required this.name, this.key})
+    : kind = ViewActionKind.fromWire(name);
 
   final String part;
 
-  /// `wyrm.set`, `wyrm.invoke`, `wyrm.open`, or anything else (refused).
+  /// The event name as the document gives it.
   final String name;
+
+  /// The action [name] stands for; null for one Studio does not run.
+  final ViewActionKind? kind;
 
   /// The key written or invoked, when the document names it outright.
   final String? key;
@@ -239,7 +262,7 @@ ViewBindings bindingsOf(ViewDoc doc) {
   final reached = <String>{};
 
   void walk(String id, Set<String>? rel, Set<String>? targets) {
-    final c = doc.components[id];
+    final c = doc.components[id]?.raw;
     if (c == null || !reached.add(id)) {
       return;
     }
@@ -356,3 +379,28 @@ ViewBindings bindingsOf(ViewDoc doc) {
     reached: reached,
   );
 }
+
+/// The ids of the children [c] names: a list, one id, or a template's
+/// component.
+Iterable<String> childIdsOf(JsonMap c) sync* {
+  for (final name in const ['children', 'child']) {
+    switch (c.raw[name]) {
+      case final List<Object?> ids:
+        yield* ids.whereType<String>();
+      case final String id:
+        yield id;
+      case {'componentId': final String id}:
+        yield id;
+      default:
+    }
+  }
+}
+
+/// The part [c] is (`component`): its name, or null when it names none.
+String? partTypeOf(JsonMap c) => switch (c.fields['component']) {
+  JsonText(:final text) => text,
+  _ => null,
+};
+
+/// The `component` of [c] as the document writes it, for a sentence.
+String partTypeText(JsonMap c) => '${c.raw['component']}';

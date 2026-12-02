@@ -381,6 +381,22 @@ abstract final class AppSizes {
   static const double errorClose = 32;
   static const double fieldEye = 36;
   static const double reviewClose = 40;
+
+  /// A view project's menu as a row of tabs (a panel, docs/design/specs/
+  /// genui-views.md §3.3).
+  static const double viewTabs = 52;
+
+  /// The views lab's frame of a 10" panel, in logical pixels.
+  static const double viewsLabPanel = 1024;
+
+  /// The views lab's frame of a phone.
+  static const double viewsLabPhone = 390;
+
+  /// The views lab's left side: the samples and the pasted JSONL.
+  static const double viewsLabSource = 260;
+
+  /// The views lab's right side: checks, messages, data.
+  static const double viewsLabFindings = 340;
 }
 
 /// The sizes an icon is drawn at (board *Icons*: the set is drawn on 24 and

@@ -1,9 +1,9 @@
 import 'package:models/error_kind.dart';
-import 'package:wyrm_client/wyrm_client.dart';
+import 'package:models/view_action_kind.dart';
 
 import '../../../wyrm/calls.dart';
+import '../../../wyrm/decode/view_command.dart';
 import '../../../wyrm/failures.dart';
-import '../../../wyrm/mappers/values.dart';
 import '../../app_state.dart';
 import '../../common/action.dart';
 import 'open_view_page_action.dart';
@@ -17,6 +17,9 @@ class RunViewAction extends Action with WaitingAction {
   RunViewAction(this.name, this.context);
 
   final String name;
+
+  /// The event's context as genui hands it over, read once in [reduce]
+  /// ([viewCommandOf]).
   final Map<String, Object?> context;
 
   @override
@@ -24,66 +27,45 @@ class RunViewAction extends Action with WaitingAction {
 
   @override
   Future<AppState?> reduce() async {
-    switch (name) {
-      case 'wyrm.set':
-        final key = context['key'];
-        final value = context['value'];
-        if (key is! String || key.isEmpty || value == null) {
-          throw StudioException.said(
-            ErrorKind.studio,
-            'The view names no key or no value to write.',
-            call: const .known(.set),
-            write: true,
-          );
-        }
+    switch (viewCommandOf(name, context)) {
+      case ViewCommandIncomplete(kind: ViewActionKind.set):
+        throw StudioException.said(
+          ErrorKind.studio,
+          'The view names no key or no value to write.',
+          call: const .known(.set),
+          write: true,
+        );
+      case ViewSetCommand(:final key, :final value, :final shown):
         await call(
           const .known(.set),
           key,
-          () => deps.wyrm.set(key, Value.from(value)),
+          () => deps.wyrm.set(key, value),
           write: true,
         );
-        return state.copyWith.views(result: 'Wrote $value to $key');
-      case 'wyrm.invoke':
-        final key = context['key'];
-        final action = context['action'];
-        if (key is! String || action is! String) {
-          throw StudioException.said(
-            ErrorKind.studio,
-            'The view names no key or no action to run.',
-            call: const .named('invoke'),
-          );
-        }
-        final args = context['args'];
-        final rows = await invokeAll(
-          deps.wyrm,
-          key,
-          action,
-          args is Map && args.isNotEmpty ? Value.from(args) : null,
+        return state.copyWith.views(result: 'Wrote $shown to $key');
+      case ViewCommandIncomplete(
+        kind: ViewActionKind.invoke || ViewActionKind.open,
+      ):
+        throw StudioException.said(
+          ErrorKind.studio,
+          'The view names no key or no action to run.',
+          call: const .named('invoke'),
         );
+      case ViewInvokeCommand(:final key, :final action, :final args):
+        final rows = await invokeAll(deps.wyrm, key, action, args);
         for (final r in rows) {
           requireSuccess(r, key, action);
         }
         return state.copyWith.views(
           result: rows.isEmpty
               ? 'Ran $action on $key'
-              : 'Ran $action on $key: ${toDart(rows.first)}',
+              : 'Ran $action on $key: ${viewAnswerText(rows.first)}',
         );
-      case 'wyrm.open':
-        final page = context['page'];
-        final params = context['params'];
+      case ViewOpenCommand(:final page, :final params):
         await null;
-        dispatchSync(
-          OpenViewPageAction(
-            page is String ? page : '',
-            params: {
-              if (params is Map)
-                for (final e in params.entries)
-                  if (e.value case final String v) '${e.key}': v,
-            },
-          ),
-        );
+        dispatchSync(OpenViewPageAction(page, params: params.unlock));
         return null;
-      default:
+      case ViewCommandUnknown():
         throw StudioException.said(
           ErrorKind.studio,
           'Studio runs no action named `$name`.',

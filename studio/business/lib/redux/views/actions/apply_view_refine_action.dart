@@ -13,7 +13,7 @@ class ApplyViewRefineAction extends Action with SyncsView {
 
   @override
   AppState? reduce() {
-    final turn = text ?? views.docs[viewSamples[views.sample]?.refine ?? ''];
+    final turn = text ?? views.docs[views.sample.sample?.refine ?? ''];
     if (turn == null || turn == views.refine) {
       return null;
     }

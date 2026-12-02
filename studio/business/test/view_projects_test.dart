@@ -18,9 +18,11 @@ import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart' show ThemeMode;
 import 'package:models/ca_pin.dart';
+import 'package:models/grant.dart';
 import 'package:models/view_project_content.dart';
+import 'package:models/view_sample.dart';
 import 'package:storage/storage.dart';
-import 'package:wyrm_client/wyrm_client.dart';
+import 'package:wyrm_client/wyrm_client.dart' hide Grant;
 
 import 'support/fake_wyrm.dart';
 import 'support/view_samples.dart';
@@ -76,7 +78,7 @@ void main() {
 
     test('a sample without a project saves nothing', () async {
       final store = await lab();
-      store.dispatchSync(PickViewSampleAction('pump-station'));
+      store.dispatchSync(PickViewSampleAction(ViewSample.pumpStation));
       await store.dispatchAndWait(SaveViewProjectAction());
 
       expect(store.state.views.projects, isEmpty);
@@ -159,7 +161,9 @@ void main() {
     final now = viewNow(store.state.views);
     expect(now.project?.title, 'Plant · demo');
     expect(now.doc.surfaceId, 'demo-plant');
-    expect(store.state.views.grants, [('wy/plant/**', 'config')]);
+    expect(store.state.views.grants, [
+      const Grant(key: 'wy/plant/**', level: Perm.config),
+    ]);
   });
 
   group('handoff', () {

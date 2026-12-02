@@ -1,18 +1,20 @@
+import 'package:models/grant.dart';
+import 'package:models/json_value.dart';
+import 'package:models/view_action_kind.dart';
 import 'package:models/view_check.dart';
-import 'package:wyrm_client/wyrm_client.dart' show Perm;
+import 'package:models/view_check_level.dart';
+import 'package:models/view_key_state.dart';
+import 'package:wyrm_client/wyrm_client.dart' show Perm, Status;
 
-import 'view_doc.dart';
+import '../decode/view_doc.dart';
+import '../decode/view_schema.dart';
 import 'view_project.dart';
-
-/// The actions Studio runs for a view; any other name is refused.
-const viewActions = {'wyrm.set', 'wyrm.invoke', 'wyrm.open'};
 
 /// Checks [doc] before and while it is shown (genui-views.md §4): every part
 /// in [catalog] (part name → the JSON schema of its properties) and valid
-/// against its schema, every key in [tree] (key → `ok` or the status that
-/// refused its meta; a key not in it is not answered yet), read right on
-/// each key and write right on each action target by [grants]
-/// (`(pattern, level)`).
+/// against its schema, every key in [tree] (key → what the broker said of
+/// its meta; a key not in it is not answered yet), read right on each key
+/// and write right on each action target by [grants].
 ///
 /// A schema is checked strictly: a property the schema does not name is
 /// refused, which is how a colour, a font or a pixel size in a document
@@ -20,16 +22,19 @@ const viewActions = {'wyrm.set', 'wyrm.invoke', 'wyrm.open'};
 /// (`CatalogItem.dataSchema` forces `additionalProperties: true`).
 List<ViewCheck> checkView(
   ViewDoc doc,
-  Map<String, Object?> catalog,
-  Map<String, String> tree,
-  List<(String, String)> grants,
+  Map<String, JsonMap> catalog,
+  Map<String, ViewKeyState> tree,
+  List<Grant> grants,
 ) {
   final out = <ViewCheck>[];
-  void bad(String text, {String? part, String? key}) =>
-      out.add(ViewCheck(level: 'bad', text: text, part: part, key: key));
-  void warn(String text, {String? part, String? key}) =>
-      out.add(ViewCheck(level: 'warn', text: text, part: part, key: key));
-  void ok(String text) => out.add(ViewCheck(level: 'ok', text: text));
+  void bad(String text, {String? part, String? key}) => out.add(
+    ViewCheck(level: ViewCheckLevel.bad, text: text, part: part, key: key),
+  );
+  void warn(String text, {String? part, String? key}) => out.add(
+    ViewCheck(level: ViewCheckLevel.warn, text: text, part: part, key: key),
+  );
+  void ok(String text) =>
+      out.add(ViewCheck(level: ViewCheckLevel.ok, text: text));
 
   for (final f in doc.faults) {
     bad(f);
@@ -52,30 +57,27 @@ List<ViewCheck> checkView(
   final b = bindingsOf(doc);
   var parts = 0;
   for (final MapEntry(key: id, value: c) in doc.components.entries) {
-    final type = c['component'];
+    final type = partTypeOf(c);
     if (!b.reached.contains(id)) {
       warn('`$id` is not reached from `root`.', part: id);
       continue;
     }
-    final schema = catalog[type];
-    if (type is! String || schema is! Map<String, Object?>) {
+    final schema = type == null ? null : catalog[type];
+    if (type == null || schema == null) {
       warn(
-        '`$type` is not in the catalog: a placeholder is drawn.',
+        '`${partTypeText(c)}` is not in the catalog: a placeholder is drawn.',
         part: id,
       );
       continue;
     }
-    final props = {...c}
-      ..remove('id')
-      ..remove('component');
-    final errors = validateStrict(props, schema);
+    final errors = partErrors(c, schema);
     if (errors.isEmpty) {
       parts++;
     }
     for (final e in errors) {
       bad('$type `$id`: $e', part: id);
     }
-    for (final child in _childIds(c)) {
+    for (final child in childIdsOf(c)) {
       if (!doc.components.containsKey(child)) {
         bad('`$id` names the child `$child`, which is not defined.', part: id);
       }
@@ -93,18 +95,22 @@ List<ViewCheck> checkView(
     switch (tree[key]) {
       case null:
         break;
-      case 'ok':
+      case ViewKeyStateOk():
         if (levelOn(key, grants) < Perm.read) {
           bad('You may not read `$key`.', key: key);
         } else {
           readable++;
         }
-      case 'not_found':
+      case ViewKeyStateRefused(:final status)
+          when status.known == Status.notFound:
         bad('`$key` does not exist.', key: key);
-      case 'permission_denied':
+      case ViewKeyStateRefused(:final status)
+          when status.known == Status.permissionDenied:
         bad('You may not read `$key`.', key: key);
-      case final status:
-        warn('`$key` did not answer ($status).', key: key);
+      case ViewKeyStateRefused(:final status):
+        warn('`$key` did not answer (${status.name}).', key: key);
+      case ViewKeyStateFailed():
+        warn('`$key` did not answer (failed).', key: key);
     }
   }
   if (readable > 0) {
@@ -113,12 +119,13 @@ List<ViewCheck> checkView(
 
   var writable = 0;
   for (final a in b.actions) {
-    if (!viewActions.contains(a.name)) {
+    final kind = a.kind;
+    if (kind == null) {
       bad('The action `${a.name}` is not one Studio runs.', part: a.part);
       continue;
     }
     final key = a.key;
-    if (a.name == 'wyrm.open' || key == null) {
+    if (kind == ViewActionKind.open || key == null) {
       continue;
     }
     if (levelOn(key, grants) < Perm.write) {
@@ -148,95 +155,6 @@ List<ViewCheck> checkView(
   }
   if (writable > 0) {
     ok('Action targets you may write: $writable.');
-  }
-  return out;
-}
-
-Iterable<String> _childIds(Map<String, Object?> c) sync* {
-  for (final name in const ['children', 'child']) {
-    switch (c[name]) {
-      case final List<Object?> ids:
-        yield* ids.whereType<String>();
-      case final String id:
-        yield id;
-      case {'componentId': final String id}:
-        yield id;
-      default:
-    }
-  }
-}
-
-/// What is wrong with [value] against [schema], a JSON schema of the
-/// keywords the catalog uses (`type`, `enum`, `properties`, `required`,
-/// `items`, `anyOf`, `oneOf`). An object may carry only the properties its
-/// schema names.
-List<String> validateStrict(
-  Object? value,
-  Map<String, Object?> schema, [
-  String at = '',
-]) {
-  final where = at.isEmpty ? '' : '`$at` ';
-  for (final any in const ['anyOf', 'oneOf']) {
-    if (schema[any] case final List<Object?> options) {
-      List<String>? best;
-      for (final o in options) {
-        final e = validateStrict(value, o! as Map<String, Object?>, at);
-        if (e.isEmpty) {
-          return const [];
-        }
-        if (best == null || e.length < best.length) {
-          best = e;
-        }
-      }
-      return best ?? const [];
-    }
-  }
-  if (schema['enum'] case final List<Object?> allowed) {
-    return allowed.contains(value)
-        ? const []
-        : ['${where}is `$value`; one of ${allowed.join(', ')} is read.'];
-  }
-  final type = schema['type'];
-  final fits = switch (type) {
-    'string' => value is String,
-    'number' => value is num,
-    'integer' => value is int,
-    'boolean' => value is bool,
-    'array' => value is List,
-    'object' => value is Map,
-    _ => true,
-  };
-  if (!fits) {
-    return ['${where}is not a $type.'];
-  }
-  final out = <String>[];
-  if (value is Map<String, Object?>) {
-    final props = schema['properties'] as Map<String, Object?>? ?? const {};
-    for (final r in schema['required'] as List<Object?>? ?? const []) {
-      if (!value.containsKey(r)) {
-        out.add('${where}has no `$r`.');
-      }
-    }
-    for (final e in value.entries) {
-      final s = props[e.key];
-      if (s is Map<String, Object?>) {
-        out.addAll(
-          validateStrict(e.value, s, at.isEmpty ? e.key : '$at.${e.key}'),
-        );
-      } else if (schema['additionalProperties'] != true) {
-        out.add(
-          'the property `${at.isEmpty ? e.key : '$at.${e.key}'}` is not one '
-          'a document may set.',
-        );
-      }
-    }
-  }
-  if (value is List<Object?>) {
-    if (schema['items'] case final Map<String, Object?> items) {
-      for (var i = 0; i < value.length; i++) {
-        out.addAll(validateStrict(value[i], items, '$at[$i]'));
-      }
-    }
   }
   return out;
 }

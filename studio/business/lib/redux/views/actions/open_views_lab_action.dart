@@ -1,7 +1,9 @@
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:flutter/services.dart';
-import 'package:wyrm_client/wyrm_client.dart' show Grant;
+import 'package:models/grant.dart';
+import 'package:models/json_value.dart';
 
+import '../../../wyrm/decode/view_schema.dart';
 import '../../../wyrm/views/view_now.dart';
 import '../../app_state.dart';
 import '../../common/action.dart';
@@ -28,10 +30,11 @@ class OpenViewsLabAction extends Action with WaitingAction {
     }
     final me = await deps.session?.identity();
     final grants = [
-      for (final g in me?.grants ?? const <Grant>[]) (g.k, g.p.wire),
+      if (me != null)
+        for (final g in me.grants) Grant(key: g.k, level: g.p),
     ];
-    dispatchSync(_Opened(docs.lock, catalog.lock, grants.lock));
-    dispatchSync(PickViewSampleAction(views.sample));
+    dispatchSync(_Opened(docs.lock, viewCatalogOf(catalog), grants.lock));
+    dispatchSync(PickViewSampleAction(views.sample.sample));
     return null;
   }
 }
@@ -40,8 +43,8 @@ class _Opened extends Action {
   _Opened(this.docs, this.catalog, this.grants);
 
   final IMap<String, String> docs;
-  final IMap<String, Object> catalog;
-  final IList<(String, String)> grants;
+  final IMap<String, JsonMap> catalog;
+  final IList<Grant> grants;
 
   @override
   AppState reduce() => state.copyWith.views(

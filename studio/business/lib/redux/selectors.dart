@@ -45,6 +45,7 @@ import 'package:models/install_phase.dart';
 import 'package:models/install_source.dart';
 import 'package:models/install_step.dart';
 import 'package:models/install_target.dart';
+import 'package:models/json_value.dart';
 import 'package:models/key_kind.dart';
 import 'package:models/library_off.dart';
 import 'package:models/link_info.dart';
@@ -107,9 +108,15 @@ import 'package:models/unlock_refusal.dart';
 import 'package:models/unlock_stage.dart';
 import 'package:models/update_view.dart';
 import 'package:models/user_info.dart';
+import 'package:models/view_alarm_level.dart';
 import 'package:models/view_check.dart';
+import 'package:models/view_key_state.dart';
+import 'package:models/view_origin.dart';
 import 'package:models/view_place.dart';
 import 'package:models/view_project_entry.dart';
+import 'package:models/views_density.dart';
+import 'package:models/views_tab.dart';
+import 'package:models/views_width.dart';
 import 'package:models/watch_group.dart';
 import 'package:models/workspace.dart';
 import 'package:wyrm_client/wyrm_client.dart'
@@ -3283,7 +3290,7 @@ final _epoch = DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
 
 extension type SelectViews(AppState _state) {
   /// Returns sample
-  String get sample => _state.views.sample;
+  ViewOrigin get sample => _state.views.sample;
 
   /// Returns source
   String get source => _state.views.source;
@@ -3295,16 +3302,16 @@ extension type SelectViews(AppState _state) {
   IMap<String, String> get docs => _state.views.docs;
 
   /// Returns catalog
-  IMap<String, Object> get catalog => _state.views.catalog;
+  IMap<String, JsonMap> get catalog => _state.views.catalog;
 
   /// Returns width
-  String get width => _state.views.width;
+  ViewsWidth get width => _state.views.width;
 
   /// Returns density
-  String? get density => _state.views.density;
+  ViewsDensity get density => _state.views.density;
 
   /// Returns tab
-  String get tab => _state.views.tab;
+  ViewsTab get tab => _state.views.tab;
 
   /// Returns project
   bool get project => _state.views.project;
@@ -3328,13 +3335,13 @@ extension type SelectViews(AppState _state) {
   bool get open => _state.views.open;
 
   /// Returns keys
-  IMap<String, String> get keys => _state.views.keys;
+  IMap<String, ViewKeyState> get keys => _state.views.keys;
 
   /// Returns alarms
-  IMap<String, String> get alarms => _state.views.alarms;
+  IMap<String, ViewAlarmLevel> get alarms => _state.views.alarms;
 
   /// Returns grants
-  IList<(String, String)> get grants => _state.views.grants;
+  IList<Grant> get grants => _state.views.grants;
 
   /// Returns draft
   String get draft => _state.views.draft;

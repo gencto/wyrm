@@ -9,6 +9,7 @@ import 'package:ui/buttons/button.dart';
 import 'package:ui/buttons/pill_tabs.dart';
 import 'package:ui/charts/trend.dart';
 import 'package:ui/models/value_changed.dart';
+import 'package:ui/pages/views_lab_data.dart';
 import 'package:ui/pages/views_lab_page.dart';
 import 'package:ui/shell/window_bar.dart';
 import 'package:ui/theme/common.dart';
@@ -609,8 +610,8 @@ void main() {
         draft: FieldVm(value: '', onChanged: (_) {}),
         onShowDraft: null,
         result: '',
-        width: FieldVm(value: 'desktop', onChanged: (_) {}),
-        density: FieldVm(value: '', onChanged: (_) {}),
+        width: FieldVm(value: LabWidth.desktop, onChanged: (_) {}),
+        density: FieldVm(value: LabDensity.auto, onChanged: (_) {}),
         surfaceId: 'demo-plant',
         messages: _lines('demo-plant.a2ui.jsonl'),
         data: _plant(),
@@ -620,7 +621,7 @@ void main() {
         onItem: (_) {},
         onCrumb: (_) {},
         onPageBack: null,
-        tab: FieldVm(value: 'checks', onChanged: (_) {}),
+        tab: FieldVm(value: LabTab.checks, onChanged: (_) {}),
         checks: const [],
         problems: 0,
       ),

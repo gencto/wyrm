@@ -15,9 +15,8 @@ T _$identity<T>(T value) => value;
 /// @nodoc
 mixin _$ViewCheck {
 
-/// `ok`, `warn` (drawn, with a placeholder or without an effect) or
-/// `bad` (the document is refused or a part cannot work).
- String get level;/// The sentence shown.
+/// How it came out.
+ ViewCheckLevel get level;/// The sentence shown.
  String get text;/// The component the line is about, if one.
  String? get part;/// The key the line is about, if one.
  String? get key;
@@ -56,7 +55,7 @@ abstract mixin class $ViewCheckCopyWith<$Res>  {
   factory $ViewCheckCopyWith(ViewCheck value, $Res Function(ViewCheck) _then) = _$ViewCheckCopyWithImpl;
 @useResult
 $Res call({
- String level, String text, String? part, String? key
+ ViewCheckLevel level, String text, String? part, String? key
 });
 
 
@@ -76,7 +75,7 @@ class _$ViewCheckCopyWithImpl<$Res>
 @pragma('vm:prefer-inline') @override $Res call({Object? level = null,Object? text = null,Object? part = freezed,Object? key = freezed,}) {
   return _then(ViewCheck(
 level: null == level ? _self.level : level // ignore: cast_nullable_to_non_nullable
-as String,text: null == text ? _self.text : text // ignore: cast_nullable_to_non_nullable
+as ViewCheckLevel,text: null == text ? _self.text : text // ignore: cast_nullable_to_non_nullable
 as String,part: freezed == part ? _self.part : part // ignore: cast_nullable_to_non_nullable
 as String?,key: freezed == key ? _self.key : key // ignore: cast_nullable_to_non_nullable
 as String?,
@@ -94,9 +93,8 @@ class _ViewCheck implements ViewCheck {
   const _ViewCheck({required this.level, required this.text, this.part, this.key});
   
 
-/// `ok`, `warn` (drawn, with a placeholder or without an effect) or
-/// `bad` (the document is refused or a part cannot work).
-@override final  String level;
+/// How it came out.
+@override final  ViewCheckLevel level;
 /// The sentence shown.
 @override final  String text;
 /// The component the line is about, if one.
@@ -136,7 +134,7 @@ abstract mixin class _$ViewCheckCopyWith<$Res> implements $ViewCheckCopyWith<$Re
   factory _$ViewCheckCopyWith(_ViewCheck value, $Res Function(_ViewCheck) _then) = __$ViewCheckCopyWithImpl;
 @override @useResult
 $Res call({
- String level, String text, String? part, String? key
+ ViewCheckLevel level, String text, String? part, String? key
 });
 
 
@@ -156,7 +154,7 @@ class __$ViewCheckCopyWithImpl<$Res>
 @override @pragma('vm:prefer-inline') $Res call({Object? level = null,Object? text = null,Object? part = freezed,Object? key = freezed,}) {
   return _then(_ViewCheck(
 level: null == level ? _self.level : level // ignore: cast_nullable_to_non_nullable
-as String,text: null == text ? _self.text : text // ignore: cast_nullable_to_non_nullable
+as ViewCheckLevel,text: null == text ? _self.text : text // ignore: cast_nullable_to_non_nullable
 as String,part: freezed == part ? _self.part : part // ignore: cast_nullable_to_non_nullable
 as String?,key: freezed == key ? _self.key : key // ignore: cast_nullable_to_non_nullable
 as String?,

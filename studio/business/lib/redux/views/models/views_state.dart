@@ -1,22 +1,31 @@
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:freezed_annotation/freezed_annotation.dart';
+import 'package:models/grant.dart';
+import 'package:models/json_value.dart';
+import 'package:models/view_alarm_level.dart';
 import 'package:models/view_check.dart';
+import 'package:models/view_key_state.dart';
+import 'package:models/view_origin.dart';
 import 'package:models/view_place.dart';
 import 'package:models/view_project_entry.dart';
+import 'package:models/view_sample.dart';
+import 'package:models/views_density.dart';
+import 'package:models/views_tab.dart';
+import 'package:models/views_width.dart';
 
 part 'views_state.freezed.dart';
 
 @freezed
 abstract class ViewsState with _$ViewsState {
   const factory ViewsState({
-    @Default('demo-plant') String sample,
+    @Default(ViewOrigin.sample(ViewSample.demoPlant)) ViewOrigin sample,
     @Default('') String source,
     @Default('') String refine,
     @Default(IMapConst({})) IMap<String, String> docs,
-    @Default(IMapConst({})) IMap<String, Object> catalog,
-    @Default('desktop') String width,
-    String? density,
-    @Default('checks') String tab,
+    @Default(IMapConst({})) IMap<String, JsonMap> catalog,
+    @Default(ViewsWidth.desktop) ViewsWidth width,
+    @Default(ViewsDensity.auto) ViewsDensity density,
+    @Default(ViewsTab.checks) ViewsTab tab,
     @Default(false) bool project,
     @Default(IListConst([])) IList<ViewPlace> stack,
     @Default(IMapConst({})) IMap<String, Object> data,
@@ -24,9 +33,9 @@ abstract class ViewsState with _$ViewsState {
     @Default(IListConst([])) IList<ViewCheck> checks,
     String? result,
     @Default(false) bool open,
-    @Default(IMapConst({})) IMap<String, String> keys,
-    @Default(IMapConst({})) IMap<String, String> alarms,
-    @Default(IListConst([])) IList<(String, String)> grants,
+    @Default(IMapConst({})) IMap<String, ViewKeyState> keys,
+    @Default(IMapConst({})) IMap<String, ViewAlarmLevel> alarms,
+    @Default(IListConst([])) IList<Grant> grants,
     @Default('') String draft,
 
     /// The view projects Studio keeps on this computer, the first one kept

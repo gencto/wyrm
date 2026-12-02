@@ -1,28 +1,64 @@
+import 'package:models/view_origin.dart';
 import 'package:models/view_place.dart';
+import 'package:models/view_sample.dart';
 
+import '../../common/memo.dart';
 import '../../redux/views/models/views_state.dart';
-import 'view_doc.dart';
+import '../decode/view_doc.dart';
+import '../decode/view_project.dart';
 import 'view_project.dart';
 
-/// The samples of the lab: name → (document, refine turn, project manifest),
-/// files of `app/assets/views/`.
-const Map<String, ({String doc, String? refine, String? project})> viewSamples =
-    {
-      'demo-plant': (
-        doc: 'demo-plant.a2ui.jsonl',
-        refine: null,
-        project: 'demo-plant.project.json',
-      ),
-      'pump-station': (
-        doc: 'pump-station.a2ui.jsonl',
-        refine: 'pump-station.refine.a2ui.jsonl',
-        project: null,
-      ),
-    };
+/// The files of a sample of the lab (files of `app/assets/views/`) and the
+/// name it goes by.
+extension ViewSampleFiles on ViewSample {
+  /// The name the lab shows, and a project's id when it has none.
+  String get title => switch (this) {
+    ViewSample.demoPlant => 'demo-plant',
+    ViewSample.pumpStation => 'pump-station',
+  };
+
+  /// The A2UI document.
+  String get doc => switch (this) {
+    ViewSample.demoPlant => 'demo-plant.a2ui.jsonl',
+    ViewSample.pumpStation => 'pump-station.a2ui.jsonl',
+  };
+
+  /// The refine turn, if it has one.
+  String? get refine => switch (this) {
+    ViewSample.demoPlant => null,
+    ViewSample.pumpStation => 'pump-station.refine.a2ui.jsonl',
+  };
+
+  /// The project manifest, if it has one.
+  String? get project => switch (this) {
+    ViewSample.demoPlant => 'demo-plant.project.json',
+    ViewSample.pumpStation => null,
+  };
+}
+
+/// The sample named [title] ([ViewSampleFiles.title]); null for none.
+ViewSample? viewSampleTitled(String title) =>
+    ViewSample.values.where((s) => s.title == title).firstOrNull;
+
+/// What [ViewOrigin] the lab shows, as the lab names it.
+extension ViewOriginTitle on ViewOrigin {
+  /// The sample's name, `pasted`, or the kept project's id.
+  String get title => switch (this) {
+    ViewOriginSample(:final sample) => sample.title,
+    ViewOriginPasted() => 'pasted',
+    ViewOriginKept(:final id) => id,
+  };
+
+  /// The sample shown; null for pasted text and a kept project.
+  ViewSample? get sample => switch (this) {
+    ViewOriginSample(:final sample) => sample,
+    ViewOriginPasted() || ViewOriginKept() => null,
+  };
+}
 
 /// Every file the lab reads.
 List<String> get viewSampleFiles => [
-  for (final s in viewSamples.values) ...[s.doc, ?s.refine, ?s.project],
+  for (final s in ViewSample.values) ...[s.doc, ?s.refine, ?s.project],
   'demo-device.a2ui.jsonl',
 ];
 
@@ -49,31 +85,25 @@ final class ViewNow {
 
   /// What is written at the root of the data model: `$name` and `$key` of
   /// the page's first parameter.
-  Map<String, Object?> get root => switch (place?.params.values.firstOrNull) {
+  Map<String, String> get root => switch (place?.params.values.firstOrNull) {
     final key? => {r'$name': key.split('/').last, r'$key': key},
     null => const {},
   };
 }
 
-(ViewsState, ViewNow)? _last;
+final _last = Memo<ViewNow>();
 
 /// [v] as a [ViewNow]. The answer for the same texts and place is kept, so
 /// a connector that asks on every store change parses nothing.
-ViewNow viewNow(ViewsState v) {
-  if (_last case (final l, final now)?
-      when identical(l.docs, v.docs) &&
-          l.source == v.source &&
-          l.refine == v.refine &&
-          l.project == v.project &&
-          l.sample == v.sample &&
-          l.manifest == v.manifest &&
-          l.stack == v.stack) {
-    return now;
-  }
-  final now = _viewNow(v);
-  _last = (v, now);
-  return now;
-}
+ViewNow viewNow(ViewsState v) => _last.of([
+  v.docs,
+  v.source,
+  v.refine,
+  v.project,
+  v.sample,
+  v.manifest,
+  v.stack,
+], () => _viewNow(v));
 
 ViewNow _viewNow(ViewsState v) {
   ViewNow plain([String? fault]) {
@@ -81,13 +111,13 @@ ViewNow _viewNow(ViewsState v) {
     return ViewNow(doc: doc, bindings: bindingsOf(doc), fault: fault);
   }
 
-  final manifest = v.docs[v.manifest ?? viewSamples[v.sample]?.project ?? ''];
+  final manifest = v.docs[v.manifest ?? v.sample.sample?.project ?? ''];
   if (!v.project || manifest == null) {
     return plain();
   }
   final ViewProject project;
   try {
-    project = ViewProject.parse(manifest);
+    project = viewProjectOf(manifest);
   } on FormatException catch (e) {
     return plain(e.message);
   }

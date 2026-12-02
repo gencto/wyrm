@@ -9,12 +9,23 @@ import 'package:business/redux/views/actions/open_views_lab_action.dart';
 import 'package:business/redux/views/actions/pick_view_sample_action.dart';
 import 'package:business/redux/views/actions/run_view_action.dart';
 import 'package:business/redux/views/actions/set_view_project_action.dart';
+import 'package:business/wyrm/decode/view_command.dart';
+import 'package:business/wyrm/decode/view_data.dart';
+import 'package:business/wyrm/decode/view_doc.dart';
+import 'package:business/wyrm/decode/view_project.dart';
+import 'package:business/wyrm/decode/view_schema.dart';
 import 'package:business/wyrm/views/view_check.dart';
-import 'package:business/wyrm/views/view_doc.dart';
 import 'package:business/wyrm/views/view_now.dart';
 import 'package:business/wyrm/views/view_project.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:wyrm_client/wyrm_client.dart';
+import 'package:models/grant.dart';
+import 'package:models/json_value.dart';
+import 'package:models/view_action_kind.dart';
+import 'package:models/view_check_level.dart';
+import 'package:models/view_key_state.dart';
+import 'package:models/view_origin.dart';
+import 'package:models/view_sample.dart';
+import 'package:wyrm_client/wyrm_client.dart' hide Grant;
 
 import 'support/fake_wyrm.dart';
 import 'support/view_samples.dart';
@@ -24,7 +35,7 @@ const _cpu = 'wy/plant/downstream/s7/plc1/cpu';
 
 class _Heard implements ViewBridgeServiceListener {
   final data = <String, Object?>{};
-  final keys = <String, String>{};
+  final keys = <String, ViewKeyState>{};
   final children = <String, List<String>>{};
   var batches = 0;
 
@@ -41,7 +52,7 @@ class _Heard implements ViewBridgeServiceListener {
   }
 
   @override
-  void onKeys(Map<String, String> states) => keys.addAll(states);
+  void onKeys(Map<String, ViewKeyState> states) => keys.addAll(states);
 
   @override
   void onChildren(String key, List<String> names) => children[key] = names;
@@ -51,6 +62,8 @@ ValSample _sample(String key, Object v) => ValSample(
   key,
   Sample(Value.from(v), t: DateTime.now().microsecondsSinceEpoch),
 );
+
+Grant _g(String key, Perm level) => Grant(key: key, level: level);
 
 Child _node(String name) => Child(name, NodeMeta());
 Child _point(String name) => Child(name, NodeMeta(ty: TypeCode.number));
@@ -66,7 +79,10 @@ void main() {
           expect(doc.components, contains('root'), reason: f);
         }
         // genui's parser takes this exact text and no other.
-        expect(doc.messages.map((m) => m['version']), everyElement('v0.9'));
+        expect(
+          doc.messages.map((m) => m.fields['version']),
+          everyElement(const JsonText('v0.9')),
+        );
       }
     });
 
@@ -113,7 +129,10 @@ void main() {
       expect(doc.lines.sublist(0, base.lines.length), base.lines);
       expect(doc.lines.length, base.lines.length + 1);
       expect(doc.components.keys, containsAll(['lamps', 'l_v1', 'l_v2']));
-      expect((doc.components['trend']!['series']! as List).length, 3);
+      expect(
+        (doc.components['trend']!.fields['series']! as JsonList).items.length,
+        3,
+      );
     });
 
     test('what is not a stored view is a fault', () {
@@ -128,8 +147,89 @@ not json
     });
   });
 
+  group('decode', () {
+    test('an action of a surface becomes a command', () {
+      expect(
+        viewCommandOf('wyrm.set', {'key': '$_sim/d1/sp', 'value': 22.5}),
+        isA<ViewSetCommand>()
+            .having((c) => c.key, 'key', '$_sim/d1/sp')
+            .having((c) => c.value, 'value', Value.from(22.5))
+            .having((c) => c.shown, 'shown', '22.5'),
+      );
+      expect(
+        viewCommandOf('wyrm.invoke', {
+          'key': _cpu,
+          'action': 'reset',
+          'args': {'n': 1},
+        }),
+        isA<ViewInvokeCommand>()
+            .having((c) => c.action, 'action', 'reset')
+            .having((c) => c.args, 'args', Value.from({'n': 1})),
+      );
+      expect(
+        viewCommandOf('wyrm.invoke', {'key': _cpu, 'action': 'x', 'args': {}}),
+        isA<ViewInvokeCommand>().having((c) => c.args, 'args', isNull),
+      );
+      expect(
+        viewCommandOf('wyrm.open', {
+          'page': 'device',
+          'params': {'device': '$_sim/d1', 'n': 1},
+        }),
+        isA<ViewOpenCommand>().having((c) => c.page, 'page', 'device').having(
+          (c) => c.params.unlock,
+          'params',
+          {'device': '$_sim/d1'},
+        ),
+      );
+    });
+
+    test('what lacks its key, or is no action of Studio, is told', () {
+      expect(
+        viewCommandOf('wyrm.set', {'key': '', 'value': 1}),
+        isA<ViewCommandIncomplete>().having(
+          (c) => c.kind,
+          'kind',
+          ViewActionKind.set,
+        ),
+      );
+      expect(
+        viewCommandOf('wyrm.invoke', {'key': _cpu}),
+        isA<ViewCommandIncomplete>().having(
+          (c) => c.kind,
+          'kind',
+          ViewActionKind.invoke,
+        ),
+      );
+      expect(
+        viewCommandOf('open', const {}),
+        isA<ViewCommandUnknown>().having((c) => c.name, 'name', 'open'),
+      );
+    });
+
+    test('the catalog keeps the schemas that are JSON objects', () {
+      final catalog = viewCatalogOf(const {
+        'Text': {'type': 'object'},
+        'Odd': 'not a schema',
+      });
+
+      expect(catalog.keys, ['Text']);
+      expect(catalog['Text']!.fields['type'], const JsonText('object'));
+    });
+
+    test('a value is plain JSON in the data model; a meta its unit', () {
+      expect(viewDataOf(Value.from({'a': 1, 'b': 'x'})), {'a': 1, 'b': 'x'});
+      expect(viewDataOf(null), isNull);
+      expect(
+        viewMetaOf(
+          NodeMeta(unit: const TText('C'), attr: {'precision': Value.from(2)}),
+        ),
+        ViewMeta(unit: const TText('C').toString(), decimals: 2),
+      );
+    });
+  });
+
   group('checks', () {
-    const catalog = <String, Object?>{
+    final catalog = viewCatalogOf(const <String, Object>{
       'Column': {
         'type': 'object',
         'properties': {
@@ -166,7 +266,7 @@ not json
         'required': ['value'],
         'additionalProperties': false,
       },
-    };
+    }).unlock;
 
     ViewDoc doc(String value) => parseViewDoc('''
 {"version":"v0.9.1","createSurface":{"surfaceId":"t","catalogId":"wyrm:views/0.1"}}
@@ -177,11 +277,11 @@ not json
       final checks = checkView(
         doc('{"id":"v","component":"Value","value":{"path":"/wy/a/x"}}'),
         catalog,
-        {'wy/a/x': 'ok'},
-        [('wy/a/**', 'read')],
+        {'wy/a/x': const ViewKeyState.ok()},
+        [_g('wy/a/**', Perm.read)],
       );
 
-      expect(checks.map((c) => c.level), everyElement('ok'));
+      expect(checks.map((c) => c.level), everyElement(ViewCheckLevel.ok));
     });
 
     test('a colour, a font or a pixel size fails the check', () {
@@ -199,7 +299,7 @@ not json
         );
 
         expect(
-          checks.where((c) => c.level == 'bad').single.text,
+          checks.where((c) => c.level == ViewCheckLevel.bad).single.text,
           contains('is not one a document may set'),
           reason: extra,
         );
@@ -218,11 +318,11 @@ not json
       );
 
       expect(
-        checks.where((c) => c.level == 'bad').single.text,
+        checks.where((c) => c.level == ViewCheckLevel.bad).single.text,
         contains('size'),
       );
       expect(
-        checks.where((c) => c.level == 'warn').single.text,
+        checks.where((c) => c.level == ViewCheckLevel.warn).single.text,
         contains('theme'),
       );
     });
@@ -237,30 +337,30 @@ not json
           const [],
         );
         expect(
-          unknown.where((c) => c.level == 'warn').single.text,
+          unknown.where((c) => c.level == ViewCheckLevel.warn).single.text,
           contains('placeholder'),
         );
-        expect(unknown.where((c) => c.level == 'bad'), isEmpty);
+        expect(unknown.where((c) => c.level == ViewCheckLevel.bad), isEmpty);
 
         final missing = checkView(
           doc('{"id":"v","component":"Value","value":{"path":"/wy/a/x"}}'),
           catalog,
-          {'wy/a/x': 'not_found'},
-          [('wy/**', 'config')],
+          {'wy/a/x': ViewKeyState.refused(StatusCode.of(Status.notFound))},
+          [_g('wy/**', Perm.config)],
         );
         expect(
-          missing.where((c) => c.level == 'bad').single.text,
+          missing.where((c) => c.level == ViewCheckLevel.bad).single.text,
           '`wy/a/x` does not exist.',
         );
 
         final unread = checkView(
           doc('{"id":"v","component":"Value","value":{"path":"/wy/a/x"}}'),
           catalog,
-          {'wy/a/x': 'ok'},
-          [('wy/b/**', 'read')],
+          {'wy/a/x': const ViewKeyState.ok()},
+          [_g('wy/b/**', Perm.read)],
         );
         expect(
-          unread.where((c) => c.level == 'bad').single.text,
+          unread.where((c) => c.level == ViewCheckLevel.bad).single.text,
           'You may not read `wy/a/x`.',
         );
       },
@@ -272,26 +372,26 @@ not json
       // Only the action checks: an empty catalog makes every part a
       // placeholder warning.
       final reader = checkView(d, const {}, const {}, [
-        ('wy/plant/**', 'read'),
+        _g('wy/plant/**', Perm.read),
       ]);
       final writer = checkView(
         d,
         const {},
         const {},
-        [('wy/plant/**', 'write')],
+        [_g('wy/plant/**', Perm.write)],
       );
 
       expect(b.actions, isNotEmpty);
       expect(
-        reader.where((c) => c.level == 'bad').map((c) => c.key),
+        reader.where((c) => c.level == ViewCheckLevel.bad).map((c) => c.key),
         ['$_cpu/mw', '$_sim/*/sp'],
       );
-      expect(writer.where((c) => c.level == 'bad'), isEmpty);
+      expect(writer.where((c) => c.level == ViewCheckLevel.bad), isEmpty);
     });
   });
 
   group('project', () {
-    final project = ViewProject.parse(viewSample('demo-plant.project.json'));
+    final project = viewProjectOf(viewSample('demo-plant.project.json'));
 
     test('the manifest gives pages, a menu and the kiosk rotation', () {
       expect(project.home, 'overview');
@@ -316,10 +416,13 @@ not json
 
       expect(keys, {'$_sim/d1/temp', '$_sim/d1/sp'});
       expect(
-        pageShown(keys, [('wy/plant/downstream/bacnet/**', 'read')]),
+        pageShown(keys, [_g('wy/plant/downstream/bacnet/**', Perm.read)]),
         true,
       );
-      expect(pageShown(keys, [('wy/plant/downstream/s7/**', 'config')]), false);
+      expect(
+        pageShown(keys, [_g('wy/plant/downstream/s7/**', Perm.config)]),
+        false,
+      );
       expect(pageShown(const {}, const []), true);
     });
   });
@@ -360,9 +463,12 @@ not json
           heard.data['/$viewMetaRoot/${escapeKey('$_cpu/temp')}/unit'],
           '°C',
         );
-        expect(heard.keys['$_cpu/temp'], 'ok');
+        expect(heard.keys['$_cpu/temp'], const ViewKeyState.ok());
         // A key the broker does not have is said so, and marked unreadable.
-        expect(heard.keys['$_cpu/counter'], 'not_found');
+        expect(
+          heard.keys['$_cpu/counter'],
+          ViewKeyState.refused(StatusCode.of(Status.notFound)),
+        );
         expect(
           heard.data['/$viewQualityRoot/${escapeKey('$_cpu/counter')}'],
           'none',
@@ -501,7 +607,10 @@ not json
       final store = await open();
 
       expect(store.state.views.open, isTrue);
-      expect(store.state.views.sample, 'demo-plant');
+      expect(
+        store.state.views.sample,
+        const ViewOrigin.sample(ViewSample.demoPlant),
+      );
       expect(viewNow(store.state.views).doc.surfaceId, 'demo-plant');
       expect(
         api.calls.where((c) => c.op == 'subscribe').map((c) => c.key),
@@ -590,7 +699,7 @@ not json
 
     test('the refine turn adds lines to the same surface', () async {
       final store = await open();
-      store.dispatchSync(PickViewSampleAction('pump-station'));
+      store.dispatchSync(PickViewSampleAction(ViewSample.pumpStation));
       final before = viewNow(store.state.views).doc.lines;
 
       store.dispatchSync(ApplyViewRefineAction());

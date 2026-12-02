@@ -1,7 +1,9 @@
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
+import 'package:models/grant.dart';
+import 'package:models/view_origin.dart';
 import 'package:models/view_project_content.dart';
-import 'package:wyrm_client/wyrm_client.dart' show Grant;
 
+import '../../../wyrm/decode/view_schema.dart';
 import '../../app_state.dart';
 import '../../common/action.dart';
 import 'sync_view_action.dart';
@@ -9,8 +11,8 @@ import 'sync_view_action.dart';
 /// Shows a kept project in a preview window (docs/studio.md §7.9): its
 /// documents replace the lab's samples, the project's manifest is the one
 /// read, and the bridge follows its home page. [catalog] is the catalog's
-/// schemas, as the lab keeps them; the viewer's grants decide which pages
-/// the menu shows.
+/// schemas, as the catalog in `ui` writes them; the viewer's grants decide
+/// which pages the menu shows.
 class ShowViewProjectAction extends Action with SyncsView {
   ShowViewProjectAction(this.project, {required this.catalog});
 
@@ -22,14 +24,15 @@ class ShowViewProjectAction extends Action with SyncsView {
     final me = await deps.session?.identity();
     syncView = resetView = true;
     return state.copyWith.views(
-      sample: project.id,
+      sample: ViewOrigin.kept(project.id),
       manifest: project.manifest,
       docs: project.docs,
       source: '',
       refine: '',
-      catalog: catalog.lock,
+      catalog: viewCatalogOf(catalog),
       grants: [
-        for (final g in me?.grants ?? const <Grant>[]) (g.k, g.p.wire),
+        if (me != null)
+          for (final g in me.grants) Grant(key: g.k, level: g.p),
       ].lock,
       project: true,
       open: true,

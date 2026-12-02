@@ -1,3 +1,5 @@
+import 'package:models/view_origin.dart';
+
 import '../../app_state.dart';
 import '../../common/action.dart';
 import 'sync_view_action.dart';
@@ -12,7 +14,7 @@ class SetViewSourceAction extends Action with SyncsView {
   AppState? reduce() {
     syncView = resetView = true;
     return state.copyWith.views(
-      sample: 'pasted',
+      sample: const ViewOrigin.pasted(),
       source: text,
       refine: '',
       project: false,

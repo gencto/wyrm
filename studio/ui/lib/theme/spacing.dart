@@ -140,6 +140,13 @@ abstract final class Gaps {
 
   /// Between the parts of a toast: its mark, its words, its close.
   static const Widget hToastParts = SizedBox(width: 12);
+
+  /// Between the groups of the views lab's left side, and between the
+  /// messages of its A2UI tab.
+  static const Widget viewsLabGroup = SizedBox(height: 12);
+
+  /// Between the lines of a view's checks.
+  static const Widget viewChecks = SizedBox(height: 10);
 }
 
 /// Padding built from the same scale, and the paddings the canvas repeats,
@@ -933,4 +940,42 @@ abstract final class Insets {
   );
   static const gridCell = EdgeInsets.symmetric(horizontal: AppSpacing.sm);
   static const gridCellEditing = EdgeInsets.symmetric(horizontal: 6);
+
+  /// The views lab's bar of width and density above the surface.
+  static const viewsLabBar = EdgeInsets.fromLTRB(16, 12, 16, 12);
+
+  /// Under the views lab's frame of a surface.
+  static const viewsLabFrame = EdgeInsets.only(bottom: AppSpacing.md);
+
+  /// Around the views lab's tabs (checks, messages, data).
+  static const viewsLabTabs = EdgeInsets.all(12);
+
+  /// Under one row of the views lab's Data tab.
+  static const viewsLabDataRow = EdgeInsets.only(bottom: AppSpacing.sm);
+
+  /// Above a check's mark, to set it on the first line of its text.
+  static const viewCheckMark = EdgeInsets.only(top: 5);
+
+  /// Inside the alarm count of a view project's menu item.
+  static const viewBadge = EdgeInsets.symmetric(horizontal: 6);
+
+  /// A view project's sidebar item, at the top level and inside a group.
+  static const viewMenuItem = EdgeInsets.only(left: 10, right: AppSpacing.sm);
+  static const viewMenuNested = EdgeInsets.only(left: 22, right: AppSpacing.sm);
+
+  /// Around a view project's sidebar.
+  static const viewSidebar = EdgeInsets.all(10);
+
+  /// Above the items of a group of a view project's sidebar: its label.
+  static const viewMenuGroup = EdgeInsets.fromLTRB(10, 12, 8, 4);
+
+  /// Inside one of a view project's top tabs, and one item of its *More*
+  /// sheet.
+  static const viewTab = EdgeInsets.symmetric(horizontal: 20);
+
+  /// Inside one place of a view project's bottom bar.
+  static const viewBottomPlace = EdgeInsets.symmetric(horizontal: 4);
+
+  /// Around the rotation dots of a view project on a kiosk.
+  static const viewDots = EdgeInsets.symmetric(vertical: 10);
 }
