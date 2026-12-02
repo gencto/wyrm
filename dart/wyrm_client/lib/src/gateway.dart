@@ -52,6 +52,28 @@ class WyrmGateway {
   /// Session expiry, seconds since the Unix epoch.
   int get expires => _expires;
 
+  /// The session in use, to carry on in another engine of the same app (a
+  /// Studio preview window). [GatewaySession.toString] leaves the bearer
+  /// out; never log [GatewaySession.session].
+  GatewaySession get held => GatewaySession(session: _session, exp: _expires);
+
+  /// Carries on the session another engine of this app logged in ([held]
+  /// there), on [base], without a login of its own. No credentials are
+  /// kept: when the gateway no longer knows the session, this ends too.
+  static WyrmGateway resume(
+    Uri base,
+    GatewaySession held, {
+    HttpClient? http,
+  }) => WyrmGateway._(
+    [base],
+    0,
+    held.session,
+    held.exp,
+    http ?? HttpClient(),
+    null,
+    null,
+  );
+
   /// Log in with [user] and [password]. Pass [http] for a custom
   /// `SecurityContext` (a private CA for the gateway certificate).
   static Future<WyrmGateway> login(

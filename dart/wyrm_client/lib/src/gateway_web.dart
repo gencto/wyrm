@@ -18,6 +18,7 @@ import 'package:wyrm_core/wyrm_core.dart';
 
 import 'api.dart';
 import 'frames.dart';
+import 'gateway_types.dart';
 import 'reconnect.dart';
 
 /// A logged-in gateway session (see `gateway.dart` for the contract).
@@ -44,6 +45,13 @@ class WyrmGateway {
 
   /// Session expiry, seconds since the Unix epoch.
   int get expires => _expires;
+
+  /// The session in use (see `gateway.dart`).
+  GatewaySession get held => GatewaySession(session: _session, exp: _expires);
+
+  /// Carries on a session another engine logged in (see `gateway.dart`).
+  static WyrmGateway resume(Uri base, GatewaySession held) =>
+      WyrmGateway._([base], 0, held.session, held.exp, null, null);
 
   /// Log in with [user] and [password].
   static Future<WyrmGateway> login(
@@ -305,7 +313,7 @@ class WebSocketTransport implements FrameTransport {
         final data = e.data;
         if (data.isA<JSArrayBuffer>()) {
           try {
-            _in.add(decodeFrame((data as JSArrayBuffer).toDart.asUint8List()));
+            _in.add(decodeFrame((data! as JSArrayBuffer).toDart.asUint8List()));
           } on CborError {
             // not a frame: dropped, as on the `dart:io` transport
           }
@@ -348,7 +356,7 @@ class WebSocketTransport implements FrameTransport {
   Stream<Value> get incoming => _in.stream;
 
   @override
-  void send(Map<String, Value> frame) => _ws.send(encodeFrame(frame).toJS);
+  void send(FrameRequest frame) => _ws.send(encodeFrame(frame).toJS);
 
   @override
   Future<void> close() async => _ws.close();

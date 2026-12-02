@@ -20285,6 +20285,56 @@ class S {
   String get viewsMore {
     return Intl.message('More', name: 'viewsMore', desc: '', args: []);
   }
+
+  /// `Save to Studio`
+  String get viewsSaveProject {
+    return Intl.message(
+      'Save to Studio',
+      name: 'viewsSaveProject',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `WYRM Studio`
+  String get trayTooltip {
+    return Intl.message('WYRM Studio', name: 'trayTooltip', desc: '', args: []);
+  }
+
+  /// `Open WYRM Studio`
+  String get trayOpenStudio {
+    return Intl.message(
+      'Open WYRM Studio',
+      name: 'trayOpenStudio',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Projects`
+  String get trayProjects {
+    return Intl.message('Projects', name: 'trayProjects', desc: '', args: []);
+  }
+
+  /// `No projects yet`
+  String get trayNoProjects {
+    return Intl.message(
+      'No projects yet',
+      name: 'trayNoProjects',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Quit WYRM Studio`
+  String get trayQuit {
+    return Intl.message(
+      'Quit WYRM Studio',
+      name: 'trayQuit',
+      desc: '',
+      args: [],
+    );
+  }
 }
 
 class AppLocalizationDelegate extends LocalizationsDelegate<S> {

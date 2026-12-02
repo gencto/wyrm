@@ -109,6 +109,7 @@ import 'package:models/update_view.dart';
 import 'package:models/user_info.dart';
 import 'package:models/view_check.dart';
 import 'package:models/view_place.dart';
+import 'package:models/view_project_entry.dart';
 import 'package:models/watch_group.dart';
 import 'package:models/workspace.dart';
 import 'package:wyrm_client/wyrm_client.dart'
@@ -3337,4 +3338,18 @@ extension type SelectViews(AppState _state) {
 
   /// Returns draft
   String get draft => _state.views.draft;
+
+  /// Returns projects
+  IList<ViewProjectEntry> get projects => _state.views.projects;
+
+  /// Returns manifest
+  String? get manifest => _state.views.manifest;
+
+  /// The projects the tray's menu names: the first [trayProjectCount]
+  /// kept (docs/studio.md §7.9).
+  IList<ViewProjectEntry> get firstProjects =>
+      _state.views.projects.take(trayProjectCount).toIList();
 }
+
+/// How many projects the tray's menu names (owner, 2026-12-02).
+const trayProjectCount = 5;

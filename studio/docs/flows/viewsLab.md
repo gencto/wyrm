@@ -75,6 +75,24 @@ sequenceDiagram
     A1->>ST: copyWith(views.project, views.stack)
 ```
 
+## onSaveProject
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as ViewsLabPage
+    participant VM as ViewsLabPageConnector
+    participant A1 as SaveViewProjectAction
+    participant ST as AppState
+
+    User->>UI: onSaveProject
+    UI->>VM: onSaveProject()
+    VM->>A1: dispatch
+    Note over A1: NonReentrant · async
+    A1->>ST: copyWith(views.projects)
+```
+
 ## draft.onChanged
 
 ```mermaid
@@ -259,6 +277,7 @@ _Not drawn — these files dispatch outside any interaction:_
 | `sample.onChanged` | `PickViewSampleAction` | `views.sample, views.source, views.refine, views.project, views.stack, views.result` |
 | `onRefine` | `ApplyViewRefineAction` | `views.refine` |
 | `project.onChanged` | `SetViewProjectAction` | `views.project, views.stack` |
+| `onSaveProject` | `SaveViewProjectAction` | `views.projects` |
 | `draft.onChanged` | `SetDraftAction` | `views.draft` |
 | `onShowDraft` | `SetViewSourceAction` | `views.sample, views.source, views.refine, views.project, views.stack, views.result` |
 | `width.onChanged` | `SetWidthAction` | `views.width` |

@@ -1,0 +1,213 @@
+// The view projects Studio keeps on this computer and the preview window's
+// handoff (docs/studio.md §7.9): *Save to Studio* in the lab, the list the
+// tray names, and what one engine hands the other.
+import 'package:async_redux/async_redux.dart';
+import 'package:business/persistor.dart';
+import 'package:business/redux/app_state.dart';
+import 'package:business/redux/views/actions/open_views_lab_action.dart';
+import 'package:business/redux/views/actions/pick_view_sample_action.dart';
+import 'package:business/redux/views/actions/save_view_project_action.dart';
+import 'package:business/redux/views/actions/set_view_project_action.dart';
+import 'package:business/redux/views/actions/show_view_project_action.dart';
+import 'package:business/wyrm/decode/decoded.dart';
+import 'package:business/wyrm/decode/preview_handoff.dart';
+import 'package:business/wyrm/session.dart';
+import 'package:business/wyrm/views/view_now.dart';
+import 'package:business/wyrm/views/view_projects.dart';
+import 'package:fast_immutable_collections/fast_immutable_collections.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart' show ThemeMode;
+import 'package:models/ca_pin.dart';
+import 'package:models/view_project_content.dart';
+import 'package:storage/storage.dart';
+import 'package:wyrm_client/wyrm_client.dart';
+
+import 'support/fake_wyrm.dart';
+import 'support/view_samples.dart';
+
+void main() {
+  late InMemoryKeyValueStorage settings;
+  var now = DateTime.utc(2026, 12, 2, 10);
+
+  Future<Store<AppState>> lab() async {
+    final session = FakeSession(
+      api: FakeWyrmApi(),
+      who: identityOf(
+        subject: 'user:admin',
+        site: 'plant',
+        roles: const ['admin'],
+        max: 'config',
+        grants: const [('wy/plant/**', 'config')],
+      ),
+    );
+    final store = fakeStore(
+      login: FakeLogin(session: session),
+      settings: settings,
+      clock: () => now,
+    );
+    await depsOf(store).attach(session);
+    await store.dispatchAndWait(
+      OpenViewsLabAction(catalog: const {}, bundle: SampleBundle()),
+    );
+    return store;
+  }
+
+  setUp(() {
+    settings = InMemoryKeyValueStorage();
+    now = DateTime.utc(2026, 12, 2, 10);
+  });
+
+  group('save to Studio', () {
+    test('keeps the project on screen with its documents', () async {
+      final store = await lab();
+      store.dispatchSync(SetViewProjectAction(on: true));
+      await store.dispatchAndWait(SaveViewProjectAction());
+
+      expect(store.state.views.projects.map((p) => p.id), ['demo-plant']);
+      expect(store.state.views.projects.single.created, now);
+      final kept = await ViewProjects(settings).read('demo-plant');
+      expect(kept?.manifest, 'demo-plant.project.json');
+      expect(kept?.docs.keys, {
+        'demo-plant.project.json',
+        'demo-plant.a2ui.jsonl',
+        'demo-device.a2ui.jsonl',
+      });
+    });
+
+    test('a sample without a project saves nothing', () async {
+      final store = await lab();
+      store.dispatchSync(PickViewSampleAction('pump-station'));
+      await store.dispatchAndWait(SaveViewProjectAction());
+
+      expect(store.state.views.projects, isEmpty);
+      expect(await ViewProjects(settings).list(), isEmpty);
+    });
+
+    test('saving again keeps the time it was first kept', () async {
+      final store = await lab();
+      store.dispatchSync(SetViewProjectAction(on: true));
+      await store.dispatchAndWait(SaveViewProjectAction());
+      final first = now;
+      now = now.add(const Duration(hours: 1));
+      await store.dispatchAndWait(SaveViewProjectAction());
+
+      expect(store.state.views.projects.single.created, first);
+    });
+
+    test('the list is read at the start', () async {
+      await ViewProjects(settings).save(
+        const StoredProject(
+          id: 'b',
+          title: 'B',
+          manifest: 'b.json',
+          docs: {'b.json': '{}'},
+        ),
+        nowUs: 20,
+      );
+      await ViewProjects(settings).save(
+        const StoredProject(
+          id: 'a',
+          title: 'A',
+          manifest: 'a.json',
+          docs: {'a.json': '{}'},
+        ),
+        nowUs: 10,
+      );
+      final state = await AppPersistor(settings).readState();
+
+      expect(state?.views.projects.map((p) => p.id), ['a', 'b']);
+    });
+  });
+
+  test('the tray names the first five projects kept', () {
+    final projects = [
+      for (var i = 0; i < 7; i++)
+        StoredProjectEntry(id: 'p$i', title: 'P$i', createdUs: i),
+    ];
+    final state = AppState.initial().copyWith.views(
+      projects: projectEntriesOf(projects),
+    );
+
+    expect(SelectViews(state).firstProjects.map((p) => p.id), [
+      'p0',
+      'p1',
+      'p2',
+      'p3',
+      'p4',
+    ]);
+  });
+
+  test('a preview window shows the project it was handed', () async {
+    final store = await lab();
+    final content = ViewProjectContent(
+      id: 'plant',
+      title: 'Plant',
+      manifest: 'demo-plant.project.json',
+      docs: {
+        for (final f in [
+          'demo-plant.project.json',
+          'demo-plant.a2ui.jsonl',
+          'demo-device.a2ui.jsonl',
+        ])
+          f: viewSample(f),
+      }.lock,
+    );
+    await store.dispatchAndWait(
+      ShowViewProjectAction(content, catalog: const {}),
+    );
+
+    final now = viewNow(store.state.views);
+    expect(now.project?.title, 'Plant · demo');
+    expect(now.doc.surfaceId, 'demo-plant');
+    expect(store.state.views.grants, [('wy/plant/**', 'config')]);
+  });
+
+  group('handoff', () {
+    final gateway = gatewayOf('https://plant.local:8445')!;
+    final handoff = PreviewHandoff(
+      project: ViewProjectContent(
+        id: 'plant',
+        title: 'Plant',
+        manifest: 'm.json',
+        docs: {'m.json': '{}', 'p.jsonl': '{}'}.lock,
+      ),
+      gateway: GatewayHandoff(
+        base: gateway,
+        held: const GatewaySession(session: 'secret-bearer', exp: 99),
+      ),
+      pin: const CaPin(
+        origin: 'https://plant.local:8445',
+        ca: 'AAAA',
+        code: '0123',
+        site: 'plant',
+      ),
+      mode: ThemeMode.light,
+      locale: 'uk',
+    );
+
+    test('reads back what it wrote', () {
+      final read = previewHandoffOf(handoff.toWire());
+
+      expect(read, isA<Valid<PreviewHandoff>>());
+      final h = read.orNull!;
+      expect(h.project, handoff.project);
+      expect(h.gateway.base, gateway);
+      expect(h.gateway.held, handoff.gateway.held);
+      expect(h.pin, handoff.pin);
+      expect(h.mode, ThemeMode.light);
+      expect(h.locale, 'uk');
+    });
+
+    test('never says the session', () {
+      expect(handoff.toString(), isNot(contains('secret-bearer')));
+      expect(handoff.gateway.toString(), isNot(contains('secret-bearer')));
+    });
+
+    test('a value without a session is no handoff', () {
+      final wire = handoff.toWire()..remove('session');
+
+      expect(previewHandoffOf(wire), isA<Invalid<PreviewHandoff>>());
+      expect(previewHandoffOf('x'), isA<Invalid<PreviewHandoff>>());
+    });
+  });
+}

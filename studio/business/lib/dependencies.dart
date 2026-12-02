@@ -120,6 +120,9 @@ class AppDependencies {
   /// Which device key is whose on this computer, and their choices.
   late final deviceRecords = DeviceRecords(settings);
 
+  /// The view projects Studio keeps on this computer (docs/studio.md §7.9).
+  late final viewProjects = ViewProjects(settings);
+
   WyrmSession? _session;
   StepUpSession? _guarded;
 

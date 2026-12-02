@@ -66,6 +66,7 @@ ViewNow viewNow(ViewsState v) {
           l.refine == v.refine &&
           l.project == v.project &&
           l.sample == v.sample &&
+          l.manifest == v.manifest &&
           l.stack == v.stack) {
     return now;
   }
@@ -80,7 +81,7 @@ ViewNow _viewNow(ViewsState v) {
     return ViewNow(doc: doc, bindings: bindingsOf(doc), fault: fault);
   }
 
-  final manifest = v.docs[viewSamples[v.sample]?.project ?? ''];
+  final manifest = v.docs[v.manifest ?? viewSamples[v.sample]?.project ?? ''];
   if (!v.project || manifest == null) {
     return plain();
   }

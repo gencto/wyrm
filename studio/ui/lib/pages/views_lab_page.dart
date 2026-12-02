@@ -11,6 +11,7 @@ import '../shell/window_bar.dart';
 import '../theme/common.dart';
 import '../theme/extensions/colors.dart';
 import '../theme/radii.dart';
+import '../theme/spacing.dart';
 import '../theme/typography.dart';
 import '../views/view_checks.dart';
 import '../views/view_project_shell.dart';
@@ -47,6 +48,7 @@ class ViewsLabPage extends StatelessWidget {
     required this.tab,
     required this.checks,
     required this.problems,
+    this.onSaveProject,
     this.window = const WindowBarVm(),
     super.key,
   });
@@ -71,6 +73,10 @@ class ViewsLabPage extends StatelessWidget {
 
   /// The *Project* switch; disabled for a sample without a manifest.
   final FieldVm<bool> project;
+
+  /// *Save to Studio*: keeps the project on screen among Studio's projects
+  /// (docs/studio.md §7.9); null with the switch off.
+  final VoidCallback? onSaveProject;
 
   /// The JSONL being pasted, and *Show* for it.
   final FieldVm<String?> draft;
@@ -212,6 +218,16 @@ class ViewsLabPage extends StatelessWidget {
           ),
           const SizedBox(height: 4),
           SwitchRow(title: s.viewsProject, vm: project),
+          if (onSaveProject case final save?) ...[
+            Gaps.xs,
+            Button.secondary(
+              label: s.viewsSaveProject,
+              onPressed: save,
+              expand: true,
+              size: .compact,
+              fontSize: FontSizes.md,
+            ),
+          ],
           const SizedBox(height: 12),
           label(s.viewsPaste),
           const SizedBox(height: 8),

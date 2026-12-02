@@ -2523,5 +2523,11 @@
     "viewsAlarmsActive": "{n} активних",
     "viewsAcknowledge": "Підтвердити",
     "viewsBack": "Назад",
-    "viewsMore": "Ще"
+    "viewsMore": "Ще",
+    "viewsSaveProject": "Зберегти в Studio",
+    "trayTooltip": "WYRM Studio",
+    "trayOpenStudio": "Відкрити WYRM Studio",
+    "trayProjects": "Проєкти",
+    "trayNoProjects": "Проєктів ще немає",
+    "trayQuit": "Вийти з WYRM Studio"
 }

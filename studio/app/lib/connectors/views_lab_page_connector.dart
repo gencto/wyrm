@@ -12,6 +12,7 @@ import 'package:business/redux/views/actions/open_view_page_action.dart';
 import 'package:business/redux/views/actions/open_views_lab_action.dart';
 import 'package:business/redux/views/actions/pick_view_sample_action.dart';
 import 'package:business/redux/views/actions/run_view_action.dart';
+import 'package:business/redux/views/actions/save_view_project_action.dart';
 import 'package:business/redux/views/actions/set_density_action.dart';
 import 'package:business/redux/views/actions/set_draft_action.dart';
 import 'package:business/redux/views/actions/set_tab_action.dart';
@@ -33,6 +34,7 @@ import 'package:ui/pages/views_lab_page.dart';
 import 'package:ui/shell/window_bar.dart';
 import 'package:ui/views/catalog/wyrm_catalog.dart';
 import 'package:ui/views/view_checks.dart';
+import 'package:ui/views/view_preview.dart';
 import 'package:ui/views/view_project_shell.dart';
 import 'package:ui/views/view_style.dart';
 import 'package:ui/views/view_surface.dart';
@@ -83,12 +85,37 @@ class ViewsLabPageConnector extends StatelessWidget {
       tab: vm.tab,
       checks: vm.checks,
       problems: vm.problems,
+      onSaveProject: vm.onSaveProject,
+    ),
+  );
+}
+
+/// A kept project in its own preview window (docs/studio.md §7.9): the
+/// lab's stage alone, on the same state. The preview engine shows the
+/// project (`ShowViewProjectAction`) before it draws this.
+class ViewPreviewConnector extends StatelessWidget {
+  const ViewPreviewConnector({super.key});
+
+  @override
+  Widget build(BuildContext context) => StoreConnector<AppState, _Vm>(
+    debug: this,
+    vm: () => _Factory(this),
+    builder: (context, vm) => ViewPreview(
+      surfaceId: vm.surfaceId,
+      messages: vm.messages,
+      data: vm.data.unlockView,
+      format: vm.format,
+      onAction: vm.onAction,
+      shell: vm.shell,
+      onItem: vm.onItem,
+      onCrumb: vm.onCrumb,
+      onPageBack: vm.onPageBack,
     ),
   );
 }
 
 /// Factory that creates a view-model for the StoreConnector.
-class _Factory extends VmFactory<AppState, ViewsLabPageConnector, _Vm>
+class _Factory extends VmFactory<AppState, StatelessWidget, _Vm>
     with Selectors {
   _Factory(super._connector);
 
@@ -124,6 +151,9 @@ class _Factory extends VmFactory<AppState, ViewsLabPageConnector, _Vm>
         enabled: sample?.project != null,
         onChanged: (on) => dispatchSync(SetViewProjectAction(on: on)),
       ),
+      onSaveProject: views.project
+          ? () => dispatch(SaveViewProjectAction())
+          : null,
       draft: FieldVm(
         value: draft,
         onChanged: (text) => dispatchSync(SetDraftAction(text ?? '')),
@@ -318,6 +348,7 @@ class _Vm extends Vm {
     required this.onItem,
     required this.onCrumb,
     required this.onPageBack,
+    required this.onSaveProject,
   }) : super(
          equals: [
            window,
@@ -340,6 +371,7 @@ class _Vm extends Vm {
            checks,
            problems,
            onPageBack != null,
+           onSaveProject != null,
          ],
        );
 
@@ -367,4 +399,5 @@ class _Vm extends Vm {
   final ValueChanged<String> onItem;
   final ValueChanged<int> onCrumb;
   final VoidCallback? onPageBack;
+  final VoidCallback? onSaveProject;
 }

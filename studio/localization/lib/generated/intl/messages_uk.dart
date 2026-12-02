@@ -4698,6 +4698,13 @@ class MessageLookup extends MessageLookupByLibrary {
       "Один токен одразу допускає брокер. Показується один раз; задайте кількість використань і години.",
     ),
     "tokenUses": MessageLookupByLibrary.simpleMessage("Використань"),
+    "trayNoProjects": MessageLookupByLibrary.simpleMessage("Проєктів ще немає"),
+    "trayOpenStudio": MessageLookupByLibrary.simpleMessage(
+      "Відкрити WYRM Studio",
+    ),
+    "trayProjects": MessageLookupByLibrary.simpleMessage("Проєкти"),
+    "trayQuit": MessageLookupByLibrary.simpleMessage("Вийти з WYRM Studio"),
+    "trayTooltip": MessageLookupByLibrary.simpleMessage("WYRM Studio"),
     "treeAction": MessageLookupByLibrary.simpleMessage("Дія"),
     "treeActionNote": MessageLookupByLibrary.simpleMessage(
       "блок, що запускає її, коли run when стає true; її аргументи — поля.",
@@ -5186,6 +5193,9 @@ class MessageLookup extends MessageLookupByLibrary {
     "viewsRun": MessageLookupByLibrary.simpleMessage("Виконати"),
     "viewsRunning": MessageLookupByLibrary.simpleMessage("працює"),
     "viewsSample": MessageLookupByLibrary.simpleMessage("Зразок"),
+    "viewsSaveProject": MessageLookupByLibrary.simpleMessage(
+      "Зберегти в Studio",
+    ),
     "viewsShow": MessageLookupByLibrary.simpleMessage("Показати"),
     "viewsStopped": MessageLookupByLibrary.simpleMessage("зупинено"),
     "viewsTabChecks": MessageLookupByLibrary.simpleMessage("Перевірки"),

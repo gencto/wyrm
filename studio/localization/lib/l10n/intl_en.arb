@@ -2581,5 +2581,11 @@
     "@viewsAlarmsActive": {"placeholders": {"n": {"type": "int"}}},
     "viewsAcknowledge": "Acknowledge",
     "viewsBack": "Back",
-    "viewsMore": "More"
+    "viewsMore": "More",
+    "viewsSaveProject": "Save to Studio",
+    "trayTooltip": "WYRM Studio",
+    "trayOpenStudio": "Open WYRM Studio",
+    "trayProjects": "Projects",
+    "trayNoProjects": "No projects yet",
+    "trayQuit": "Quit WYRM Studio"
 }
