@@ -1844,7 +1844,8 @@ board itself with the broker at 10k/s (target < 2 ms over a LAN). The LAN
 figures above are not a fair test of the target: repeat with a wired client
 on a quiet host.
 
-Found by this run, not fixed (open questions for the performance work):
+Found by this run, not fixed; tracked in issue #254, the owner's priority 1
+(2026-12-02):
 
 - The historian with All Data on 10 000 points at 2 Hz loses 38 % of the
   samples on this board.
