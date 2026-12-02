@@ -3,6 +3,7 @@
 .DS_Store
 admin.key
 *.key
+.env
 data/
 # built by examples/packages/build.sh
 examples/packages/out/
