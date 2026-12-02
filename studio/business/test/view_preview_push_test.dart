@@ -30,6 +30,7 @@ import 'support/view_samples.dart';
 
 const _manifest = 'demo-plant.project.json';
 const _overview = 'demo-plant.a2ui.jsonl';
+const _device = 'demo-device.a2ui.jsonl';
 const _d1 = 'wy/plant/downstream/bacnet/sim/d1';
 
 /// The overview page with one more line: a Text under the root.
@@ -184,6 +185,30 @@ void main() {
       );
 
       expect(p.state.views.docs[_overview], _overviewEdited);
+      expect(viewNow(p.state.views).doc.components.keys, contains('note'));
+    });
+
+    test('an edit of a page with parameters reaches the preview', () async {
+      final main = await lab();
+      final p = await preview(SelectViews(main.state).labProject!);
+      p.dispatchSync(OpenViewPageAction('device', params: {'device': _d1}));
+      main.dispatchSync(
+        OpenViewPageAction('device', params: {'device': _d1}),
+      );
+      final edited =
+          '${viewSample(_device).trimRight()}\n'
+          '{"version": "v0.9.1", "updateComponents": {"surfaceId": "device", '
+          '"components": [{"id": "note", "component": "Text", '
+          '"text": {"path": "{device}/name"}}]}}\n';
+
+      main.dispatchSync(SetViewSourceAction(edited));
+      expect(main.state.views.docs[_device], edited);
+      p.dispatchSync(
+        UpdateViewProjectAction(overWire(SelectViews(main.state).labProject!)),
+      );
+
+      expect(p.state.views.docs[_device], edited);
+      expect(p.state.views.stack.last.page, 'device');
       expect(viewNow(p.state.views).doc.components.keys, contains('note'));
     });
 

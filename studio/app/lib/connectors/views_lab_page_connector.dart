@@ -53,6 +53,7 @@ class ViewsLabPageConnector extends StatelessWidget {
     onDispose: (store) => store.dispatchSync(CloseViewsLabAction()),
     builder: (context, vm) => Every(
       period: const Duration(seconds: 10),
+      enabled: vm.stage.shell != null,
       onTick: vm.onTick,
       child: ViewsLabPage(
         onBack: vm.onBack,
