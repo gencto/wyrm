@@ -5,6 +5,11 @@
 #
 #   examples/demo/run.sh            build, start everything, Ctrl+C stops it
 #   examples/demo/run.sh --clean    also delete ./data first (fresh sites)
+#   examples/demo/run.sh --sims     simulators and the link repository only;
+#                                   the brokers run elsewhere (the VS Code
+#                                   launch "Broker stack (debug)"). WYRMD names
+#                                   the wyrmd that makes the sites' CAs
+#                                   (default target/release/wyrmd).
 #
 # Platforms for the uplink and the alarm export (MQTT, PostgreSQL and two web
 # views): docker compose -f examples/demo/platforms/compose.yaml up -d, then
@@ -19,12 +24,20 @@ ROOT=../..
 BIN=$ROOT/target/release
 export WYRM_GATEWAY_ADMIN_PASSWORD=${WYRM_GATEWAY_ADMIN_PASSWORD:-wyrm-demo-1}
 
-if [[ "${1:-}" == "--clean" ]]; then rm -rf data; fi
+sims_only=false
+for arg in "$@"; do
+  case $arg in
+    --clean) rm -rf data ;;
+    --sims) sims_only=true ;;
+    *) echo "usage: run.sh [--clean] [--sims]" >&2; exit 2 ;;
+  esac
+done
 mkdir -p data
+WYRMD=${WYRMD:-$BIN/wyrmd}
 
 # wyrmd and the device simulators the demo links talk to.
-(cd $ROOT && cargo build --release -p wyrmd \
-  && cargo build --release -p wyrm-link-modbus --features bin --bin wyrm-modbus-sim \
+if ! $sims_only; then (cd $ROOT && cargo build --release -p wyrmd); fi
+(cd $ROOT && cargo build --release -p wyrm-link-modbus --features bin --bin wyrm-modbus-sim \
   && cargo build --release -p wyrm-link-http --features bin --bin wyrm-http-sim \
   && cargo build --release -p wyrm-link-snmp --features bin --bin wyrm-snmp-sim \
   && cargo build --release -p wyrm-link-prometheus --features bin --bin wyrm-prometheus-sim \
@@ -35,9 +48,9 @@ mkdir -p data
 
 # Each upstream site's CA, and the certificate it issues for the site below
 # it (ADR 0015), must exist before that site starts.
-$BIN/wyrmd -c central.json5 ca >/dev/null
-$BIN/wyrmd -c edge.json5 ca >/dev/null
-$BIN/wyrmd -c plant.json5 ca >/dev/null
+"$WYRMD" -c central.json5 ca >/dev/null
+"$WYRMD" -c edge.json5 ca >/dev/null
+"$WYRMD" -c plant.json5 ca >/dev/null
 
 pids=()
 stop() { kill "${pids[@]}" 2>/dev/null || true; wait 2>/dev/null || true; }
@@ -66,6 +79,16 @@ if [[ -f ../packages/out/index.json ]]; then
   # the brokers read the index at start (and again 5 s after a failure)
   for _ in 1 2 3 4 5 6 7 8 9 10; do nc -z 127.0.0.1 18070 2>/dev/null && break; sleep 0.3; done
 fi
+if $sims_only; then
+  cat <<MSG
+Simulators running (logs in examples/demo/data/*-sim.log). Ctrl+C stops them.
+  modbus :5020, http :18090, snmp udp :1161, prometheus :19101, s7 :10102,
+  bacnet udp :47809, knx udp :13671, opcua :4840
+MSG
+  wait
+  exit 0
+fi
+
 RUST_LOG=info,zenoh=warn $BIN/wyrmd -c central.json5 >data/central.log 2>&1 & pids+=($!)
 sleep 1
 RUST_LOG=info,zenoh=warn $BIN/wyrmd -c edge.json5 >data/edge.log 2>&1 & pids+=($!)

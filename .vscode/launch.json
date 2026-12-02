@@ -1,0 +1,116 @@
+{
+  // Rust debugging: extension "LLDB DAP" (llvm-vs-code-extensions.lldb-dap).
+  // Studio: extensions "Dart" + "Flutter". Tasks: .vscode/tasks.json.
+  // The brokers are the demo sites of examples/demo (data in
+  // examples/demo/data). Gateways: central http://127.0.0.1:8445,
+  // edge :8444, plant :8446; login admin / wyrm-demo-1 (set on a site's
+  // first start only).
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Broker (debug)",
+      "type": "lldb-dap",
+      "request": "launch",
+      "program": "${workspaceFolder}/target/debug/wyrmd",
+      "args": ["-c", "central.json5"],
+      "cwd": "${workspaceFolder}/examples/demo",
+      "env": { "RUST_LOG": "debug,zenoh=warn", "WYRM_GATEWAY_ADMIN_PASSWORD": "wyrm-demo-1" },
+      "preLaunchTask": "broker: prepare (debug)",
+      "presentation": { "group": "1-broker", "order": 1 }
+    },
+    {
+      "name": "Broker (release)",
+      "type": "lldb-dap",
+      "request": "launch",
+      "program": "${workspaceFolder}/target/release/wyrmd",
+      "args": ["-c", "central.json5"],
+      "cwd": "${workspaceFolder}/examples/demo",
+      "env": { "RUST_LOG": "info,zenoh=warn", "WYRM_GATEWAY_ADMIN_PASSWORD": "wyrm-demo-1" },
+      "preLaunchTask": "broker: prepare (release)",
+      "presentation": { "group": "1-broker", "order": 2 }
+    },
+    {
+      "name": "Stack: central (debug)",
+      "type": "lldb-dap",
+      "request": "launch",
+      "program": "${workspaceFolder}/target/debug/wyrmd",
+      "args": ["-c", "central.json5"],
+      "cwd": "${workspaceFolder}/examples/demo",
+      "env": { "RUST_LOG": "info,zenoh=warn", "WYRM_GATEWAY_ADMIN_PASSWORD": "wyrm-demo-1" },
+      "presentation": { "group": "2-stack", "order": 1 }
+    },
+    {
+      "name": "Stack: edge (debug)",
+      "type": "lldb-dap",
+      "request": "launch",
+      "program": "${workspaceFolder}/target/debug/wyrmd",
+      "args": ["-c", "edge.json5"],
+      "cwd": "${workspaceFolder}/examples/demo",
+      "env": { "RUST_LOG": "info,zenoh=warn", "WYRM_GATEWAY_ADMIN_PASSWORD": "wyrm-demo-1" },
+      "presentation": { "group": "2-stack", "order": 2 }
+    },
+    {
+      "name": "Stack: plant (debug)",
+      "type": "lldb-dap",
+      "request": "launch",
+      "program": "${workspaceFolder}/target/debug/wyrmd",
+      "args": ["-c", "plant.json5"],
+      "cwd": "${workspaceFolder}/examples/demo",
+      "env": { "RUST_LOG": "info,zenoh=warn", "WYRM_GATEWAY_ADMIN_PASSWORD": "wyrm-demo-1" },
+      "presentation": { "group": "2-stack", "order": 3 }
+    },
+    {
+      "name": "Studio (debug)",
+      "type": "dart",
+      "request": "launch",
+      "cwd": "${workspaceFolder}/studio/app",
+      "program": "lib/main.dart",
+      "deviceId": "macos",
+      "flutterMode": "debug",
+      "presentation": { "group": "3-studio", "order": 1 }
+    },
+    {
+      "name": "Studio (profile)",
+      "type": "dart",
+      "request": "launch",
+      "cwd": "${workspaceFolder}/studio/app",
+      "program": "lib/main.dart",
+      "deviceId": "macos",
+      "flutterMode": "profile",
+      "presentation": { "group": "3-studio", "order": 2 }
+    },
+    {
+      "name": "Studio (release)",
+      "type": "dart",
+      "request": "launch",
+      "cwd": "${workspaceFolder}/studio/app",
+      "program": "lib/main.dart",
+      "deviceId": "macos",
+      "flutterMode": "release",
+      "presentation": { "group": "3-studio", "order": 3 }
+    }
+  ],
+  "compounds": [
+    {
+      // Three brokers under the debugger, the simulators as a task
+      // ("demo: simulators" keeps running after Stop; terminate it there).
+      "name": "Broker stack (debug)",
+      "configurations": ["Stack: central (debug)", "Stack: edge (debug)", "Stack: plant (debug)"],
+      "preLaunchTask": "broker stack: prepare (debug)",
+      "stopAll": true,
+      "presentation": { "group": "2-stack", "order": 0 }
+    },
+    {
+      "name": "Broker stack + Studio (debug)",
+      "configurations": [
+        "Stack: central (debug)",
+        "Stack: edge (debug)",
+        "Stack: plant (debug)",
+        "Studio (debug)"
+      ],
+      "preLaunchTask": "broker stack: prepare (debug)",
+      "stopAll": true,
+      "presentation": { "group": "2-stack", "order": 4 }
+    }
+  ]
+}

@@ -1,0 +1,101 @@
+{
+  // Tasks behind .vscode/launch.json, and "Stack: full production".
+  // The stack is the demo chain plant → edge → central (examples/demo).
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "wyrmd: build (debug)",
+      "type": "shell",
+      "command": "cargo build -p wyrmd",
+      "options": { "cwd": "${workspaceFolder}" },
+      "group": "build",
+      "problemMatcher": ["$rustc"]
+    },
+    {
+      "label": "wyrmd: build (release)",
+      "type": "shell",
+      "command": "cargo build --release -p wyrmd",
+      "options": { "cwd": "${workspaceFolder}" },
+      "group": "build",
+      "problemMatcher": ["$rustc"]
+    },
+    {
+      // The site CA of central (and the certificates it issues for edge).
+      "label": "broker: prepare (debug)",
+      "type": "shell",
+      "command": "mkdir -p data && ../../target/debug/wyrmd -c central.json5 ca",
+      "options": { "cwd": "${workspaceFolder}/examples/demo" },
+      "dependsOn": ["wyrmd: build (debug)"],
+      "problemMatcher": []
+    },
+    {
+      "label": "broker: prepare (release)",
+      "type": "shell",
+      "command": "mkdir -p data && ../../target/release/wyrmd -c central.json5 ca",
+      "options": { "cwd": "${workspaceFolder}/examples/demo" },
+      "dependsOn": ["wyrmd: build (release)"],
+      "problemMatcher": []
+    },
+    {
+      // Device simulators and the link repository; makes the CAs of the
+      // three sites. Runs until it is terminated (Tasks: Terminate Task).
+      "label": "demo: simulators",
+      "type": "shell",
+      "command": "./run.sh --sims",
+      "options": {
+        "cwd": "${workspaceFolder}/examples/demo",
+        "env": { "WYRMD": "${workspaceFolder}/target/debug/wyrmd" }
+      },
+      "isBackground": true,
+      "problemMatcher": {
+        "owner": "wyrm-demo",
+        "pattern": { "regexp": "^__wyrm_no_match__(.)(\\d)(.)$", "file": 1, "line": 2, "message": 3 },
+        "background": {
+          "activeBegins": true,
+          "beginsPattern": "^__wyrm_no_match__$",
+          "endsPattern": "^Simulators running"
+        }
+      }
+    },
+    {
+      "label": "broker stack: prepare (debug)",
+      "dependsOrder": "sequence",
+      "dependsOn": ["wyrmd: build (debug)", "demo: simulators"],
+      "problemMatcher": []
+    },
+    {
+      // Release build of wyrmd and the simulators, then the three brokers.
+      // Runs until it is terminated; logs in examples/demo/data/*.log.
+      "label": "stack: brokers (release)",
+      "type": "shell",
+      "command": "./run.sh",
+      "options": { "cwd": "${workspaceFolder}/examples/demo" },
+      "isBackground": true,
+      "problemMatcher": {
+        "owner": "wyrm-demo",
+        "pattern": { "regexp": "^__wyrm_no_match__(.)(\\d)(.)$", "file": 1, "line": 2, "message": 3 },
+        "background": {
+          "activeBegins": true,
+          "beginsPattern": "^__wyrm_no_match__$",
+          "endsPattern": "^Demo running"
+        }
+      }
+    },
+    {
+      "label": "studio: run (release)",
+      "type": "shell",
+      "command": "flutter run --release -d macos",
+      "options": { "cwd": "${workspaceFolder}/studio/app" },
+      "isBackground": true,
+      "problemMatcher": []
+    },
+    {
+      // The whole stack in production builds: the brokers first, Studio when
+      // they are up. Terminate both tasks to stop it.
+      "label": "Stack: full production",
+      "dependsOrder": "sequence",
+      "dependsOn": ["stack: brokers (release)", "studio: run (release)"],
+      "problemMatcher": []
+    }
+  ]
+}
