@@ -98,32 +98,84 @@ fn counts_in(port: &str) -> bool {
     }
 }
 
+/// What one inbox holds at most, in bytes of its samples' values
+/// ([`crate::payload::weight`]), beside `policy.queue` samples (spec 06, #254): a queue of
+/// large tables is bounded by their size, not only by their count. One sample always fits
+/// into an empty queue, whatever its size.
+pub const QUEUE_BYTES: usize = 16 << 20;
+
 /// Bounded queue of `(port, msg)` with the flow's overflow policy.
 pub struct Inbox {
-    q: Mutex<VecDeque<(Arc<str>, Msg)>>,
+    q: Mutex<Queue>,
     data: Notify,
     space: Notify,
     cap: usize,
+    cap_bytes: usize,
     overflow: Overflow,
     pub dropped: AtomicU64,
     stats: Arc<FlowStats>,
 }
 
+#[derive(Default)]
+struct Queue {
+    items: VecDeque<(Arc<str>, Msg, usize)>,
+    bytes: usize,
+}
+
+impl Queue {
+    /// No room for one more sample of `w` bytes.
+    fn full(&self, cap: usize, cap_bytes: usize, w: usize) -> bool {
+        self.items.len() >= cap
+            || (!self.items.is_empty() && self.bytes.saturating_add(w) > cap_bytes)
+    }
+
+    fn push_back(&mut self, port: Arc<str>, m: Msg, w: usize) {
+        self.bytes = self.bytes.saturating_add(w);
+        self.items.push_back((port, m, w));
+    }
+
+    fn pop_front(&mut self) -> Option<(Arc<str>, Msg)> {
+        let (port, m, w) = self.items.pop_front()?;
+        self.bytes = self.bytes.saturating_sub(w);
+        Some((port, m))
+    }
+}
+
 impl Inbox {
     fn new(cap: usize, overflow: Overflow, stats: Arc<FlowStats>) -> Arc<Self> {
+        Self::with_bytes(cap, QUEUE_BYTES, overflow, stats)
+    }
+
+    fn with_bytes(
+        cap: usize,
+        cap_bytes: usize,
+        overflow: Overflow,
+        stats: Arc<FlowStats>,
+    ) -> Arc<Self> {
         Arc::new(Self {
-            q: Mutex::new(VecDeque::new()),
+            q: Mutex::new(Queue::default()),
             data: Notify::new(),
             space: Notify::new(),
             cap,
+            cap_bytes,
             overflow,
             dropped: AtomicU64::new(0),
             stats,
         })
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, VecDeque<(Arc<str>, Msg)>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Queue> {
         self.q.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// A sample's bytes as this inbox counts them (the walk stops past the bound).
+    fn weight(&self, m: &Msg) -> usize {
+        crate::payload::weight(m.v.get(), self.cap_bytes.saturating_add(1))
+    }
+
+    fn drop_one(&self) {
+        self.dropped.fetch_add(1, Ordering::Relaxed);
+        self.stats.dropped.fetch_add(1, Ordering::Relaxed);
     }
 
     /// Non-blocking push (sources): `block` degrades to `drop_newest`.
@@ -133,10 +185,10 @@ impl Inbox {
 
     /// [`Inbox::push_now`] with the port's name as an edge holds it: no copy of the name.
     fn push_shared(&self, port: Arc<str>, m: Msg) {
+        let w = self.weight(&m);
         let mut q = self.lock();
-        if q.len() >= self.cap {
-            self.dropped.fetch_add(1, Ordering::Relaxed);
-            self.stats.dropped.fetch_add(1, Ordering::Relaxed);
+        while q.full(self.cap, self.cap_bytes, w) {
+            self.drop_one();
             match self.overflow {
                 Overflow::DropOldest => {
                     q.pop_front();
@@ -144,7 +196,7 @@ impl Inbox {
                 Overflow::DropNewest | Overflow::Block => return,
             }
         }
-        q.push_back((port, m));
+        q.push_back(port, m, w);
         drop(q);
         self.data.notify_one();
     }
@@ -154,12 +206,13 @@ impl Inbox {
         if self.overflow != Overflow::Block {
             return self.push_shared(port.clone(), m);
         }
+        let w = self.weight(&m);
         loop {
             let wait = self.space.notified();
             {
                 let mut q = self.lock();
-                if q.len() < self.cap {
-                    q.push_back((port.clone(), m));
+                if !q.full(self.cap, self.cap_bytes, w) {
+                    q.push_back(port.clone(), m, w);
                     drop(q);
                     self.data.notify_one();
                     return;
@@ -171,7 +224,7 @@ impl Inbox {
 
     /// Nothing waits in the queue.
     fn is_empty(&self) -> bool {
-        self.lock().is_empty()
+        self.lock().items.is_empty()
     }
 
     async fn pop(&self) -> (Arc<str>, Msg) {
@@ -586,6 +639,86 @@ mod tests {
         Msg::new(Value::Float(x), Quality::Good, 1)
     }
 
+    fn big(tag: f64, cells: usize) -> Msg {
+        Msg::new(
+            Value::Array((0..cells).map(|_| Value::Float(tag)).collect()),
+            Quality::Good,
+            1,
+        )
+    }
+
+    fn tags(i: &Inbox) -> Vec<f64> {
+        i.lock()
+            .items
+            .iter()
+            .map(|(_, m, _)| match m.v.get() {
+                Value::Array(a) => a.first().and_then(Value::as_f64).unwrap_or(-1.0),
+                v => v.as_f64().unwrap_or(-1.0),
+            })
+            .collect()
+    }
+
+    /// A queue of large samples is bounded by their bytes (#254): past the bound the
+    /// policy drops as for a full queue (here three of four tables of ~1/3 of the bound
+    /// each fit), one sample fits into an empty queue whatever its size, and the bytes
+    /// come back as samples leave.
+    #[tokio::test]
+    async fn an_inbox_is_bounded_by_bytes_too() {
+        let cells = 1000;
+        let one = crate::payload::weight(big(0.0, cells).v.get(), usize::MAX);
+        let cap_bytes = one * 3 + one / 2;
+        let stats = Arc::new(FlowStats::default());
+        let old = Inbox::with_bytes(64, cap_bytes, Overflow::DropOldest, stats.clone());
+        let new = Inbox::with_bytes(64, cap_bytes, Overflow::DropNewest, stats.clone());
+        for x in 0..4 {
+            old.push_now("in", big(f64::from(x), cells));
+            new.push_now("in", big(f64::from(x), cells));
+        }
+        assert_eq!(tags(&old), [1.0, 2.0, 3.0]);
+        assert_eq!(tags(&new), [0.0, 1.0, 2.0]);
+        assert_eq!(stats.dropped.load(Ordering::Relaxed), 2);
+        // small samples still go by count
+        old.pop().await;
+        old.push_now("in", msg(7.0));
+        assert_eq!(tags(&old), [2.0, 3.0, 7.0]);
+        // one sample larger than the bound fits into an empty queue
+        let tiny = Inbox::with_bytes(64, 10, Overflow::DropOldest, stats.clone());
+        tiny.push_now("in", big(5.0, cells));
+        assert_eq!(tags(&tiny), [5.0]);
+        tiny.push_now("in", big(6.0, cells));
+        assert_eq!(tags(&tiny), [6.0]);
+        tiny.pop().await;
+        assert_eq!(tiny.lock().bytes, 0);
+        // `block` waits for the bytes, not only for a free place
+        let blk = Inbox::with_bytes(64, cap_bytes, Overflow::Block, stats.clone());
+        let port: Arc<str> = Arc::from("in");
+        for x in 0..3 {
+            blk.push(&port, big(f64::from(x), cells)).await;
+        }
+        let waiting = blk.push(&port, big(3.0, cells));
+        tokio::pin!(waiting);
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(50), &mut waiting)
+                .await
+                .is_err()
+        );
+        blk.pop().await;
+        waiting.await;
+        assert_eq!(tags(&blk), [1.0, 2.0, 3.0]);
+    }
+
+    /// The weight of a value: what it holds, and the walk stops at its bound.
+    #[test]
+    fn weight_counts_what_a_value_holds() {
+        use crate::payload::weight;
+        let node = std::mem::size_of::<Value>();
+        assert_eq!(weight(&Value::Float(1.0), usize::MAX), node);
+        assert_eq!(weight(&Value::Str("abcd".into()), usize::MAX), node + 4);
+        let a = Value::Array(vec![Value::Null; 10]);
+        assert_eq!(weight(&a, usize::MAX), 11 * node);
+        assert!(weight(&Value::Array(vec![Value::Null; 100_000]), 1000) < 1000 + node);
+    }
+
     /// Every edge of an output takes every sample, in the order of the edges and of the
     /// samples; the buffer is empty after it; a sample on an output with no edge goes nowhere
     /// and does not count.
@@ -613,8 +746,9 @@ mod tests {
             assert_eq!(stats.samples_out.load(Ordering::Relaxed), 3);
             let all = |i: &Inbox| -> Vec<(String, Msg)> {
                 i.lock()
+                    .items
                     .iter()
-                    .map(|(p, m)| (p.to_string(), m.clone()))
+                    .map(|(p, m, _)| (p.to_string(), m.clone()))
                     .collect()
             };
             let at = |p: &str, x: f64| (p.to_owned(), msg(x));

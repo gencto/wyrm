@@ -400,7 +400,11 @@ fn table(rows: u64, shift: u64) -> Value {
                 "rows".to_owned(),
                 Value::Array(
                     (0..rows)
-                        .map(|i| Value::Array(vec![Value::UInt((i * 7919) % rows + shift)]))
+                        // an even shift: the even cells of each table add up to a sum of
+                        // its own (with an odd one, tables 2k-1 and 2k had the same sum
+                        // under `filter_sum`, and a sum equal to the one before is no new
+                        // output, so half the tables looked lost)
+                        .map(|i| Value::Array(vec![Value::UInt((i * 7919) % rows + 2 * shift)]))
                         .collect(),
                 ),
             ),
@@ -528,12 +532,23 @@ async fn throughput() {
     // a failed script (its 100 ms CPU budget per table, spec 06) leaves by `error`
     let def = with_error_out(chain("tf", "downstream/src/t", &filter), "f.error");
     let errors = Arc::new(AtomicU64::new(0));
-    let e2 = errors.clone();
+    let first_error = Arc::new(Mutex::new(None::<String>));
+    let (e2, f2) = (errors.clone(), first_error.clone());
     let err_sub = env
         .session
         .declare_subscriber(format!("wy/{SITE}/dataflows/tf/nodes/err/~val"))
-        .callback(move |_| {
+        .callback(move |smp| {
+            // `error` carries `null` after a table that passed: only a text is an error
+            let Ok(x) = wyrm_core::codec::from_slice::<Sample>(&smp.payload().to_bytes()) else {
+                return;
+            };
+            if x.v == Value::Null {
+                return;
+            }
             e2.fetch_add(1, Ordering::Relaxed);
+            f2.lock()
+                .unwrap()
+                .get_or_insert_with(|| format!("{:?}", x.v));
         })
         .await
         .unwrap();
@@ -557,6 +572,15 @@ async fn throughput() {
         "{}",
         Perf::new("flow/table/filter_errors")
             .n(errors.load(Ordering::Relaxed))
+            .field(
+                "first",
+                first_error
+                    .lock()
+                    .unwrap()
+                    .clone()
+                    .unwrap_or_default()
+                    .replace(' ', "_")
+            )
             .note("table_filter error outputs over the whole ladder (script budget or failure)")
     );
     env.stop().await;

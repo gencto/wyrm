@@ -24,6 +24,58 @@ enum Repr {
     Shared(Arc<Value>),
 }
 
+/// About what `v` holds in memory, in bytes, counted up to `stop` (the walk ends there):
+/// each value's own place, a text's and bytes' content, a map key and a map entry's
+/// overhead. An estimate for bounds (an inbox's bytes, #254), not an exact figure. A value
+/// with no list or map in it costs no allocation.
+pub fn weight(v: &Value, stop: usize) -> usize {
+    const NODE: usize = std::mem::size_of::<Value>();
+    // a BTreeMap entry: the key's place and the tree's share per entry, roughly
+    const ENTRY: usize = std::mem::size_of::<String>() + 16;
+    /// A value's own place and its text or bytes; a list or a map adds its items later.
+    fn here(x: &Value) -> usize {
+        NODE + match x {
+            Value::Str(s) => s.len(),
+            Value::Bytes(b) => b.len(),
+            _ => 0,
+        }
+    }
+    let mut total = here(v);
+    if !matches!(v, Value::Array(_) | Value::Map(_)) {
+        return total;
+    }
+    // only lists and maps wait here: a scalar item is counted where it is met
+    let mut todo: Vec<&Value> = vec![v];
+    while let Some(x) = todo.pop() {
+        match x {
+            Value::Array(a) => {
+                for e in a {
+                    total = total.saturating_add(here(e));
+                    if total >= stop {
+                        return total;
+                    }
+                    if matches!(e, Value::Array(_) | Value::Map(_)) {
+                        todo.push(e);
+                    }
+                }
+            }
+            Value::Map(m) => {
+                for (k, e) in m {
+                    total = total.saturating_add(ENTRY + k.len() + here(e));
+                    if total >= stop {
+                        return total;
+                    }
+                    if matches!(e, Value::Array(_) | Value::Map(_)) {
+                        todo.push(e);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    total
+}
+
 impl Payload {
     /// `v` as a payload: shared when it is a list or a map.
     pub fn new(v: Value) -> Self {
