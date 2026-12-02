@@ -429,7 +429,8 @@ that was tested, all are hardening.
 
 Work that is known and not done. The decisions around it are in ADR 0029.
 
-- Evidence: `wyr bench` on the reference board (4-core ARM64, 2 GB, LAN);
+- Evidence: `wyr bench` on the reference board (4-core ARM64, 2 GB, LAN;
+  a first run on a Raspberry Pi 4 on 2026-12-02, §14 "Reference board run");
   each protocol link against a real device or a third-party simulator
   (`diagslave` for Modbus); the pentest checklist T1–T12 of
   `docs/security/threats.md`.
@@ -463,6 +464,7 @@ before 1.0. Estimates in person-days, tests included.
   | Host | start → ready | kill → ready | `wyrmd` without links, RSS |
   |---|---|---|---|
   | reference board (4-core ARM64, 2 GB) | not measured yet | | |
+  | Raspberry Pi 4 Model B (Cortex-A72 4 × 1.5 GHz, 4 GB, SD), release, 2026-12-02 | 0.20–0.36 s (port listens; no links) | not measured | 49.7 MiB glibc, 32.8 MiB musl (§14, "Reference board run") |
   | x86_64 cloud container, debug build, 2026-11-05 | 1.6 s | 1.6 s | 97 MiB |
 - Option 2, endpoint lists: done 2026-11-05 (`WYRM_ENDPOINT` list with
   `WYRM_BROKER_WAIT_S`, `wyr --connect` and FFI lists, Dart
@@ -1770,6 +1772,88 @@ broker today.
    MiB at 1 Hz, 1.7 MiB at 10 Hz, 11.2 MiB at 100 Hz, 102 MiB at 1 kHz
    (`tests/seal_peak.rs` `perf_seal_peak_per_span`). Documented maximum 100
    Hz per point; no limit in code.
+
+### Reference board run (Raspberry Pi 4 Model B, 2026-12-02)
+
+The first run of the measurements on ARM64 hardware (issue #235). Board:
+Raspberry Pi 4 Model B Rev 1.1, Cortex-A72 4 × 1.5 GHz, **4 GB** (the
+reference board has 2 GB), SD card (`mmcblk0`, ext4) for `data_dir` and the
+WAL, Ubuntu 26.10, kernel 7.3.0-1004-raspi, glibc 2.44. Build: `main`
+`d4b46e7e`, release profile, `aarch64-unknown-linux-gnu` in `rust:1.100-trixie`
+(Docker, native arm64 on the build host), test binaries run on the board at
+the target path they were built for. One test at a time, 20 s apart; load
+average 0.3–1.3 before each, SoC 44–51 °C, no throttling. The musl figures
+come from `deploy/docker/Dockerfile --target wyrmd` for `linux/arm64`.
+
+`wyrmd` alone (no links of its own; the embedded scheduler, alarm, dql and
+uplink as by default; loopback `tcp`, 60 s after the start):
+
+| Build | File | Start → port listens | RSS at 60 s | CPU idle |
+|---|---|---|---|---|
+| glibc, dynamic | 70 458 560 B (67.2 MiB) | 0.20–0.36 s | 49.7 MiB | 0.3 % |
+| musl, static (container image) | 67 902 120 B (64.8 MiB) | 0.34 s | 32.8 MiB | 0.4 % |
+
+The broker (`crates/wyrmd/tests/perf.rs`; CPU = the whole process in % of one
+core, 400 % = the four cores):
+
+| Figure | Value |
+|---|---|
+| `perf_a_base` 1000 × 20 Hz | 20k/s, 18 lost of 200k; p50 / p95 / p99 2.14 / 3.38 / 4.62 ms; 115 % CPU; RSS 58.9 MiB |
+| `perf_a_base` 1000 × 50 Hz | 50k/s, 0 lost; p50 / p95 / p99 2.00 / 3.19 / 4.15 ms; **271 % CPU** (68 % of the board; the target is < 50 %); RSS 70.8 MiB |
+| `perf_b_wildcard` | `downstream/**` to its first event p50 / p99 0.62 / 3.46 ms; until every point came once p50 / p99 26.4 / 35.9 ms (366 subscribes); `wy/<site>/**` to its first event 4.6 ms |
+| `perf_c_trace` 1000 × 20 Hz, mock at `trace` | p50 / p99 3.90 / 10.4 ms; 233 % CPU |
+| `perf_d_historian` 10 000 × 2 Hz, All Data | mock start 17.5 s; `add_watch_path` p50 10.8 ms (watches 1–50), 16.8 ms (251–300, p99 160 ms); group start: first row 3.7 s, a row of every point 56.7 s; then **75 367 of 200 068 samples lost (38 %)**, 10 138 rows/s, 0 rows dropped, 226 % CPU, RSS 178 MiB |
+| `perf_e_audit`, one caller | 502 records/s, 3.0 records per `fsync` (334 batches); 1 ms timer late p50 / p99 1.14 / 2.14 ms |
+| `perf_e_audit`, 50 subjects | invoke p50 / p99 19.7 / 45.5 ms; 2 241 invokes/s; 2 196 records/s, 20 per `fsync`; 375 % CPU; timer late p50 / p99 4.6 / 34.5 ms |
+| `perf_f_gateway` 10 WebSockets × 1000 × 10 Hz | 96.3k frames/s, 36 719 of 1M lost (3.7 %); p50 / p95 / p99 3.7 / 20.1 / 61.0 ms; 379 % CPU; RSS 131 MiB |
+| `perf_g_fan_in` 1000 × 50 Hz + a raw callback session | 43.7k/s, **12.5 % lost**; p99 20.0 ms; 354 % CPU |
+| `perf_g_fan_in` the same + `WyrmClient::subscribe` | 42.1k/s, **15.7 % lost**; p50 / p99 13.2 / 87.1 ms; 381 % CPU |
+
+Parts without a session:
+
+| Figure | Value |
+|---|---|
+| `perf_frame_path` rights check | 719 ns, 0 allocations |
+| `perf_frame_path` the client's stream alone | 1 784 ns, 1 allocation |
+| `perf_frame_path` whole path, one thread | 3 970 ns, 2 allocations (167 B), 0.008 flushes per frame |
+| `perf_frame_path` 10 × 1000 × 10 Hz, 2 workers | 100k frames/s, 142 % CPU (118 % without the producer), 9 allocations (409 B) per sample, RSS 124 MiB, 0.386 flushes per frame |
+| `perf_stored_read` one thread / task | 2 248 ns per reply; 300 reads of 1000 replies p50 / p99 2.90 / 3.70 ms, 2.99 ms CPU per read |
+| `perf_stored_read` chunk under the lock | p50 / p99 76 / 113 µs; at overflow 891 / 981 µs |
+| `perf_fan_in_stream` 50k/s | p50 / p99 9 / 34 µs, 0 dropped, stream 29.3 % CPU |
+| `flow/copies` chain10 / fanout16 / rhai | 47.8k / 73.7k / 96.8k samples/s; 31.8 / 52.9 / 11.2 µs CPU per sample; 1 allocation |
+| `flow/copies` table3 / hub3 / table_fanout4 (1000 rows) | 93.8 / 1 094 / 200 tables/s; copies 3.0 / 0.004 / 1.0 |
+| `flow/script` expression3 / state / filter | 9.0 / 9.6 / 4.4 µs per call, 0 allocations |
+| `flow/script` table_filter / table_map / table_sort (10 000 rows) | 97.5 / 124 / 58.9 ms per table |
+| `flow/script/stage` eval alone | 1.38 µs |
+| flow chain 3 hops, 1000 keys | lossless at 50k/s (q64), 100k/s offered with q65536: 47k/s out, 0 lost; 9 hops lossless at 20k/s |
+| flow table sort, 10 000 rows | lossless at 20 tables/s; at 50/s 136 of 200 lost and RSS up to **739 MiB** |
+| flow `table_filter` + `table_aggregate`, 10 000 rows | **no lossless rate**: 4 of 8 lost at 2/s, 2 error outputs (the script budget: one table takes 97 ms of rhai on this core) |
+
+`wyr bench` (`main` `d4b46e7e`; broker `site: pi`, mock 1000 points flat at 10
+Hz = 10k samples/s):
+
+| Where the client runs | `list` of 1000 children p50 / p95 / p99 | `subscribe` all 1000 points p50 / p99 | `subscribe` one point p50 / p95 / p99 |
+|---|---|---|---|
+| on the board (loopback `tcp`) | 7.8 / 9.2 / 9.5 ms | 3.5 / 6.8 ms | 0.64 / 0.73 / 2.6 ms |
+| Mac over the home LAN (Wi-Fi on the Mac side, ping avg 10 ms, max 76 ms; Mac load 120–188 from other work; clocks NTP only) — rough | 16.2 / 21.5 / 103 ms | 10.7 / 99.5 ms | 9.8 / 115 / 117 ms |
+
+What this run shows against the iteration 1 targets: `list` of 1000 < 50 ms
+holds on the board and over the LAN at p95; 50k samples/s needs 68 % of the
+four cores (target < 50 %); a one-point `subscribe` has p99 2.6 ms on the
+board itself with the broker at 10k/s (target < 2 ms over a LAN). The LAN
+figures above are not a fair test of the target: repeat with a wired client
+on a quiet host.
+
+Found by this run, not fixed (open questions for the performance work):
+
+- The historian with All Data on 10 000 points at 2 Hz loses 38 % of the
+  samples on this board.
+- A second fan-in session at 50k/s loses 12–16 %.
+- A 10 000-row `table_filter` runs 97 ms of rhai per table on a Cortex-A72,
+  past the script budget, so the flow gives error outputs at 2 tables/s;
+  issue #227 (Cortex-A7) will be slower still.
+- A table backlog grows the flow's RSS to 739 MiB at 50 tables/s: too much
+  for a 2 GB board.
 
 ## 15. redb 5 with a one-way history SCHEMA step (2026-12-01)
 
