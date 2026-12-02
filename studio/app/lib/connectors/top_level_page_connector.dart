@@ -4,6 +4,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:ui/overlays/barrier_overlay.dart';
 import 'package:ui/overlays/no_internet_overlay.dart';
 
+import '../common/blocking_actions.dart';
+
 enum _Overlay { barrier, noInternetConnection }
 
 class TopLevelPageConnector extends StatelessWidget {
@@ -30,19 +32,11 @@ class _Factory extends VmFactory<AppState, TopLevelPageConnector, _Vm>
   _Factory(super._connector);
 
   @override
-  _Vm fromStore() {
-    _Overlay? overlay;
-
-    if (!connectivity.isConnected) {
-      overlay = .noInternetConnection;
-    }
-
-    if (isBusy) {
-      overlay = .barrier;
-    }
-
-    return _Vm(overlay: overlay);
-  }
+  _Vm fromStore() => _Vm(
+    overlay: waiting.any(blockingActions)
+        ? .barrier
+        : (connectivity.isConnected ? null : .noInternetConnection),
+  );
 }
 
 class _Vm extends Vm {

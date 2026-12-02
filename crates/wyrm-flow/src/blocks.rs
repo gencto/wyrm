@@ -18,7 +18,10 @@
 
 use crate::commands::{MAX_INTERVAL_MS, MIN_INTERVAL_MS};
 use crate::def::Map;
-use crate::nodes::{names, Io, Msg, Node, Out, PortType, Ports};
+use crate::nodes::PortType::{Any, Bool, Number};
+use crate::nodes::{
+    names, put, ConfigError, Io, Msg, Node, Out, Payload, PortName, PortType, Ports,
+};
 use std::collections::BTreeMap;
 use std::time::Duration;
 use tracing::trace;
@@ -30,6 +33,8 @@ mod math;
 pub(crate) mod table;
 pub(crate) mod tables;
 mod text;
+
+pub use tables::TableConfigError;
 
 /// The block types of this module.
 pub const TYPES: &[&str] = &[
@@ -286,9 +291,7 @@ fn push_text(out: &mut String, v: &Value) -> bool {
             if out.len() + b.len() * 2 > MAX_TEXT {
                 return false;
             }
-            for x in b {
-                out.push_str(&format!("{x:02x}"));
-            }
+            out.push_str(&wyrm_core::hex::encode(b));
         }
         v => out.push_str(&text(v)),
     }
@@ -335,16 +338,14 @@ fn same(a: &Value, b: &Value) -> bool {
 pub(crate) struct View<'a> {
     inv: &'a Value,
     params: &'a BTreeMap<String, Value>,
-    #[allow(dead_code)] // the statistics read the inputs themselves
-    items: Vec<Value>,
     now_us: u64,
     /// Every input's last sample (`table_join`'s `right`).
-    ins: &'a BTreeMap<String, Value>,
+    ins: &'a BTreeMap<String, Payload>,
 }
 
 /// No inputs, for a view in a test.
 #[cfg(test)]
-pub(crate) static NO_INPUTS: BTreeMap<String, Value> = BTreeMap::new();
+pub(crate) static NO_INPUTS: BTreeMap<String, Payload> = BTreeMap::new();
 
 impl View<'_> {
     fn p(&self, name: &str) -> &Value {
@@ -497,83 +498,43 @@ fn kind(ty: &str) -> Option<Kind> {
     })
 }
 
-fn shape(k: Kind) -> Shape {
-    use PortType::*;
-    let s = |v: &str| Value::Str(v.to_owned());
-    let var = |default: Value, t: PortType| -> (Vec<Param>, PortType) {
-        (vec![param("value", default, false)], t)
-    };
-    match k {
-        Kind::Number | Kind::Text | Kind::Bool => {
-            let (params, t) = match k {
-                Kind::Number => var(Value::Int(0), Number),
-                Kind::Bool => var(Value::Bool(false), Bool),
-                _ => var(s(""), Any),
-            };
-            Shape {
-                inputs: &["in"],
-                params,
-                items: false,
-                outputs: match t {
-                    Number => &[("out", Number)],
-                    Bool => &[("out", Bool)],
-                    _ => &[("out", Any)],
-                },
-            }
+impl Shape {
+    /// The shape of a block on `in` alone.
+    fn one_in(params: Vec<Param>, outputs: &'static [(&'static str, PortType)]) -> Self {
+        Self {
+            inputs: &["in"],
+            params,
+            items: false,
+            outputs,
         }
-        Kind::Add | Kind::Subtract | Kind::Multiply | Kind::Divide | Kind::Max | Kind::Min => {
-            Shape {
-                inputs: &[],
-                params: vec![],
-                items: true,
-                outputs: &[("out", Number)],
-            }
+    }
+
+    /// The shape of a block on its variable inputs alone.
+    fn on_items(params: Vec<Param>, outputs: &'static [(&'static str, PortType)]) -> Self {
+        Self {
+            inputs: &[],
+            params,
+            items: true,
+            outputs,
         }
-        Kind::Abs => Shape {
-            inputs: &["in"],
-            params: vec![],
-            items: false,
-            outputs: &[("out", Number)],
-        },
-        Kind::Round => Shape {
-            inputs: &["in"],
-            params: vec![
-                param("precision", Value::Int(0), true),
-                // fewest places in `text`: trailing zeros beyond it go (default: precision)
-                param("min_precision", Value::Null, true),
-            ],
-            items: false,
-            outputs: &[("out", Number), ("text", Any)],
-        },
-        Kind::Modulo => Shape {
-            inputs: &["in"],
-            params: vec![param("modulo", Value::Null, true)],
-            items: false,
-            outputs: &[("quotient", Number), ("remainder", Number)],
-        },
-        Kind::Not => Shape {
-            inputs: &["in"],
-            params: vec![],
-            items: false,
-            outputs: &[("out", Bool)],
-        },
-        Kind::If => Shape {
-            inputs: &[],
-            params: vec![
-                param("op", s("="), true),
-                param("then", Value::Bool(true), true),
-                param("else", Value::Bool(false), true),
-            ],
-            items: true,
-            outputs: &[("out", Any)],
-        },
-        Kind::Hub => Shape {
-            inputs: &[],
-            params: vec![param("ignore_null", Value::Bool(true), true)],
-            items: true,
-            outputs: &[("out", Any), ("index", Number), ("on_change", Map)],
-        },
-        Kind::Stopwatch => Shape {
+    }
+
+    /// The shape of a variable (`number`, `string`, `bool`): `value` and its type on `out`.
+    fn variable(default: Value, outputs: &'static [(&'static str, PortType)]) -> Self {
+        Self::one_in(vec![param("value", default, false)], outputs)
+    }
+}
+
+/// A text as a value: a parameter's default in a block's shape.
+pub(super) fn s(v: &str) -> Value {
+    Value::Str(v.to_owned())
+}
+
+/// The blocks with inputs of their own beside `in` and the variable inputs, or both.
+impl Shape {
+    /// `stopwatch`: counts on its clock; `reset` starts it again.
+    fn stopwatch() -> Self {
+        Shape {
             inputs: &["reset"],
             params: vec![
                 param("enabled", Value::Bool(false), true),
@@ -584,107 +545,23 @@ fn shape(k: Kind) -> Shape {
                 param("reset_value", Value::Int(0), true),
             ],
             items: false,
-            outputs: &[("out", Number), ("on_loop", Map)],
-        },
-        Kind::Trace => Shape {
-            inputs: &[],
-            params: vec![
-                param("tracing", Value::Bool(true), true),
-                param("msg", s("trace"), true),
-            ],
-            items: true,
-            outputs: &[],
-        },
-        Kind::Concat => Shape {
-            inputs: &[],
-            params: vec![param("strict", Value::Bool(false), true)],
-            items: true,
-            outputs: &[("out", Any)],
-        },
-        Kind::Length => Shape {
-            inputs: &["in"],
-            params: vec![],
-            items: false,
-            outputs: &[("out", Number)],
-        },
-        // the variable inputs are pairs: in.<1st> a case value, in.<2nd> what it gives, …
-        Kind::Case => Shape {
+            outputs: &[("out", Number), ("on_loop", PortType::Map)],
+        }
+    }
+
+    /// `case`: `in` against the case values of its variable inputs.
+    fn case() -> Self {
+        Shape {
             inputs: &["in"],
             params: vec![param("op", s("="), true), param("else", Value::Null, true)],
             items: true,
             outputs: &[("out", Any)],
-        },
-        Kind::Substring => Shape {
-            inputs: &["in"],
-            params: vec![
-                param("start", Value::Int(0), true),
-                param("length", Value::Null, true),
-                // ADR 0044: where it ends (exclusive); below 0 counts from the end
-                param("end", Value::Null, true),
-            ],
-            items: false,
-            outputs: &[("out", Any)],
-        },
-        Kind::Replace => Shape {
-            inputs: &["in"],
-            params: vec![
-                param("from", s(""), true),
-                param("to", s(""), true),
-                // ADR 0044 §6: `from` is a bounded pattern
-                param("regexp", Value::Bool(false), true),
-            ],
-            items: false,
-            outputs: &[("out", Any)],
-        },
-        Kind::Split | Kind::Join => Shape {
-            inputs: &["in"],
-            params: vec![param("separator", s(","), true)],
-            items: false,
-            outputs: &[("out", Any)],
-        },
-        Kind::MakeObject => Shape {
-            inputs: &[],
-            params: vec![],
-            items: true,
-            outputs: &[("out", Map)],
-        },
-        Kind::MakeArray => Shape {
-            inputs: &[],
-            params: vec![],
-            items: true,
-            outputs: &[("out", Any)],
-        },
-        Kind::Get => Shape {
-            inputs: &["in"],
-            params: vec![param("path", s(""), true)],
-            items: false,
-            outputs: &[("out", Any)],
-        },
-        Kind::Stats => Shape {
-            inputs: &["in"],
-            params: vec![],
-            items: false,
-            outputs: &[
-                ("min", Number),
-                ("max", Number),
-                ("avg", Number),
-                ("sum", Number),
-                ("count", Number),
-            ],
-        },
-        Kind::Changed => Shape {
-            inputs: &["in"],
-            params: vec![],
-            items: false,
-            outputs: &[("on_change", Map)],
-        },
-        Kind::RisingEdge | Kind::FallingEdge => Shape {
-            inputs: &["in"],
-            params: vec![],
-            items: false,
-            outputs: &[("on_edge", Map)],
-        },
-        Kind::Counter => Shape {
+        }
+    }
+
+    /// `counter`: counts the samples on `in`; `reset` sets it back.
+    fn counter() -> Self {
+        Shape {
             inputs: &["in", "reset"],
             params: vec![
                 param("step", Value::Int(1), true),
@@ -692,38 +569,32 @@ fn shape(k: Kind) -> Shape {
             ],
             items: false,
             outputs: &[("out", Number)],
-        },
-        Kind::Toggle => Shape {
+        }
+    }
+
+    /// `toggle`: flips on each sample on `in`; `reset` sets it back.
+    fn toggle() -> Self {
+        Shape {
             inputs: &["in", "reset"],
             params: vec![param("initial", Value::Bool(false), true)],
             items: false,
             outputs: &[("out", Bool)],
-        },
-        Kind::SampleAndHold => Shape {
+        }
+    }
+
+    /// `sample_and_hold`: sends `in` on each sample on `trigger`.
+    fn sample_and_hold() -> Self {
+        Shape {
             inputs: &["in", "trigger"],
             params: vec![],
             items: false,
             outputs: &[("out", Any)],
-        },
-        Kind::Select => Shape {
-            inputs: &[],
-            params: vec![param("index", Value::Int(0), true)],
-            items: true,
-            outputs: &[("out", Any)],
-        },
-        Kind::Debounce | Kind::Throttle => Shape {
-            inputs: &["in"],
-            params: vec![param("ms", Value::Int(500), true)],
-            items: false,
-            outputs: &[("out", Any)],
-        },
-        Kind::Constant => math::constant_shape(),
-        Kind::Math(op) => math::shape(op),
-        Kind::Stat(_) => math::stat_shape(),
-        Kind::Str(op) => text::shape(op),
-        Kind::Date(op) => date::shape(op),
-        // the case values are the variable inputs; each has the output `out.<name>`
-        Kind::Router => Shape {
+        }
+    }
+
+    /// `router`: sends `in` to the output of the case value `condition` matches.
+    fn router() -> Self {
+        Shape {
             inputs: &["in", "condition"],
             params: vec![
                 param("op", s("="), true),
@@ -731,20 +602,22 @@ fn shape(k: Kind) -> Shape {
             ],
             items: true,
             outputs: &[("else", Any)],
-        },
-        Kind::EventGate => Shape {
+        }
+    }
+
+    /// `event_gate`: fires once every variable input changed; `reset` opens it again.
+    fn event_gate() -> Self {
+        Shape {
             inputs: &["reset"],
             params: vec![param("log_order", s("none"), true)],
             items: true,
-            outputs: &[("on_finish", Map), ("order", Any)],
-        },
-        Kind::TableVar => Shape {
-            inputs: &["in"],
-            params: vec![param("value", Value::Null, false)],
-            items: false,
-            outputs: &[("out", Any)],
-        },
-        Kind::Recorder => Shape {
+            outputs: &[("on_finish", PortType::Map), ("order", Any)],
+        }
+    }
+
+    /// `table_recorder`: records its variable inputs as rows; `reset` replaces them.
+    fn recorder() -> Self {
+        Shape {
             inputs: &["reset"],
             params: vec![
                 param("enabled", Value::Bool(true), true),
@@ -754,19 +627,128 @@ fn shape(k: Kind) -> Shape {
             ],
             items: true,
             outputs: &[("out", Any)],
-        },
+        }
+    }
+}
+
+fn shape(k: Kind) -> Shape {
+    match k {
+        Kind::Number => Shape::variable(Value::Int(0), &[("out", Number)]),
+        Kind::Bool => Shape::variable(Value::Bool(false), &[("out", Bool)]),
+        Kind::Text => Shape::variable(s(""), &[("out", Any)]),
+        Kind::Add | Kind::Subtract | Kind::Multiply | Kind::Divide | Kind::Max | Kind::Min => {
+            Shape::on_items(vec![], &[("out", Number)])
+        }
+        Kind::Abs => Shape::one_in(vec![], &[("out", Number)]),
+        Kind::Round => Shape::one_in(
+            vec![
+                param("precision", Value::Int(0), true),
+                // fewest places in `text`: trailing zeros beyond it go (default: precision)
+                param("min_precision", Value::Null, true),
+            ],
+            &[("out", Number), ("text", Any)],
+        ),
+        Kind::Modulo => Shape::one_in(
+            vec![param("modulo", Value::Null, true)],
+            &[("quotient", Number), ("remainder", Number)],
+        ),
+        Kind::Not => Shape::one_in(vec![], &[("out", Bool)]),
+        Kind::If => Shape::on_items(
+            vec![
+                param("op", s("="), true),
+                param("then", Value::Bool(true), true),
+                param("else", Value::Bool(false), true),
+            ],
+            &[("out", Any)],
+        ),
+        Kind::Hub => Shape::on_items(
+            vec![param("ignore_null", Value::Bool(true), true)],
+            &[
+                ("out", Any),
+                ("index", Number),
+                ("on_change", PortType::Map),
+            ],
+        ),
+        Kind::Stopwatch => Shape::stopwatch(),
+        Kind::Trace => Shape::on_items(
+            vec![
+                param("tracing", Value::Bool(true), true),
+                param("msg", s("trace"), true),
+            ],
+            &[],
+        ),
+        Kind::Concat => Shape::on_items(
+            vec![param("strict", Value::Bool(false), true)],
+            &[("out", Any)],
+        ),
+        Kind::Length => Shape::one_in(vec![], &[("out", Number)]),
+        // the variable inputs are pairs: in.<1st> a case value, in.<2nd> what it gives, …
+        Kind::Case => Shape::case(),
+        Kind::Substring => Shape::one_in(
+            vec![
+                param("start", Value::Int(0), true),
+                param("length", Value::Null, true),
+                // ADR 0044: where it ends (exclusive); below 0 counts from the end
+                param("end", Value::Null, true),
+            ],
+            &[("out", Any)],
+        ),
+        Kind::Replace => Shape::one_in(
+            vec![
+                param("from", s(""), true),
+                param("to", s(""), true),
+                // ADR 0044 §6: `from` is a bounded pattern
+                param("regexp", Value::Bool(false), true),
+            ],
+            &[("out", Any)],
+        ),
+        Kind::Split | Kind::Join => {
+            Shape::one_in(vec![param("separator", s(","), true)], &[("out", Any)])
+        }
+        Kind::MakeObject => Shape::on_items(vec![], &[("out", PortType::Map)]),
+        Kind::MakeArray => Shape::on_items(vec![], &[("out", Any)]),
+        Kind::Get => Shape::one_in(vec![param("path", s(""), true)], &[("out", Any)]),
+        Kind::Stats => Shape::one_in(
+            vec![],
+            &[
+                ("min", Number),
+                ("max", Number),
+                ("avg", Number),
+                ("sum", Number),
+                ("count", Number),
+            ],
+        ),
+        Kind::Changed => Shape::one_in(vec![], &[("on_change", PortType::Map)]),
+        Kind::RisingEdge | Kind::FallingEdge => {
+            Shape::one_in(vec![], &[("on_edge", PortType::Map)])
+        }
+        Kind::Counter => Shape::counter(),
+        Kind::Toggle => Shape::toggle(),
+        Kind::SampleAndHold => Shape::sample_and_hold(),
+        Kind::Select => Shape::on_items(vec![param("index", Value::Int(0), true)], &[("out", Any)]),
+        Kind::Debounce | Kind::Throttle => {
+            Shape::one_in(vec![param("ms", Value::Int(500), true)], &[("out", Any)])
+        }
+        Kind::Constant => math::constant_shape(),
+        Kind::Math(op) => math::shape(op),
+        Kind::Stat(_) => math::stat_shape(),
+        Kind::Str(op) => text::shape(op),
+        Kind::Date(op) => date::shape(op),
+        // the case values are the variable inputs; each has the output `out.<name>`
+        Kind::Router => Shape::router(),
+        Kind::EventGate => Shape::event_gate(),
+        Kind::TableVar => Shape::one_in(vec![param("value", Value::Null, false)], &[("out", Any)]),
+        Kind::Recorder => Shape::recorder(),
         Kind::Table(op) => tables::shape(op),
-        Kind::CatchError => Shape {
-            inputs: &[],
-            params: vec![],
-            items: true,
-            outputs: &[
+        Kind::CatchError => Shape::on_items(
+            vec![],
+            &[
                 ("out", Any),
                 ("code", Number),
                 ("source", Any),
-                ("on_error", Map),
+                ("on_error", PortType::Map),
             ],
-        },
+        ),
     }
 }
 
@@ -784,37 +766,39 @@ pub fn params_of(ty: &str) -> Option<Vec<(&'static str, Value, bool)>> {
 
 /// The variable inputs of a block: `inputs` (default `0`, `1`), each `[A-Za-z0-9_]+`, at most
 /// [`MAX_ITEMS`], none named like one of its parameters.
-fn items(cfg: &Map, sh: &Shape) -> Result<Vec<String>, String> {
+fn items(cfg: &Map, sh: &Shape) -> Result<Vec<String>, ConfigError> {
     let list = if cfg.contains_key("inputs") {
         names(cfg)?
     } else {
         vec!["0".into(), "1".into()]
     };
     if list.len() > MAX_ITEMS {
-        return Err(format!("inputs: at most {MAX_ITEMS}"));
+        return Err(ConfigError::ManyInputs);
     }
     for (i, n) in list.iter().enumerate() {
         if list[..i].contains(n) {
-            return Err(format!("inputs: {n} twice"));
+            return Err(ConfigError::InputTwice(n.clone()));
         }
         if sh.params.iter().any(|p| p.name == n) {
-            return Err(format!("inputs: {n} is the name of a parameter"));
+            return Err(ConfigError::InputIsParam(n.clone()));
         }
     }
     Ok(list)
 }
 
 /// Ports and config check of a block type; `None` for a type this module does not have.
-pub fn ports(ty: &str, cfg: &Map) -> Option<Result<Ports, String>> {
+pub fn ports(ty: &str, cfg: &Map) -> Option<Result<Ports, ConfigError>> {
     let k = kind(ty)?;
     Some(check(k, cfg))
 }
 
 /// The compile check of a table block's per-row scripts (`expr`, `mapping`) and its
 /// `aggregates`; other types have none.
-pub fn check_scripts(ty: &str, cfg: &Map) -> Result<(), String> {
+pub fn check_scripts(ty: &str, cfg: &Map) -> Result<(), ConfigError> {
     match kind(ty) {
-        Some(Kind::Table(op)) => tables::scripts(op, cfg).map(|_| ()),
+        Some(Kind::Table(op)) => tables::scripts(op, cfg)
+            .map(|_| ())
+            .map_err(ConfigError::Table),
         _ => Ok(()),
     }
 }
@@ -909,12 +893,12 @@ fn now_interval_ok(v: &Value) -> bool {
 
 /// The operand constants of config `values`: `{<port>: <value>}`, each port an operand input
 /// of the block (`in`, `in.<name>` of `inputs`); keyed by the input's name (`in`, `<name>`).
-fn constants(k: Kind, sh: &Shape, cfg: &Map) -> Result<BTreeMap<String, Value>, String> {
+fn constants(k: Kind, sh: &Shape, cfg: &Map) -> Result<BTreeMap<String, Value>, ConfigError> {
     let Some(v) = cfg.get("values") else {
         return Ok(BTreeMap::new());
     };
     let Value::Map(m) = v else {
-        return Err("values: expected a map {<input>: <value>}".into());
+        return Err(ConfigError::ValuesNotMap);
     };
     let items = if sh.items {
         items(cfg, sh)?
@@ -928,10 +912,10 @@ fn constants(k: Kind, sh: &Shape, cfg: &Map) -> Result<BTreeMap<String, Value>, 
             p => match p.strip_prefix("in.") {
                 Some(n) if items.iter().any(|i| i == n) => n,
                 _ => {
-                    return Err(format!(
-                        "values.{port}: not an operand input of {} (in, in.<inputs>)",
-                        kind_name(k)
-                    ))
+                    return Err(ConfigError::NotOperand {
+                        port: port.clone(),
+                        block: kind_name(k),
+                    })
                 }
             },
         };
@@ -948,7 +932,7 @@ fn kind_name(k: Kind) -> &'static str {
         .unwrap_or("block")
 }
 
-fn check(k: Kind, cfg: &Map) -> Result<Ports, String> {
+fn check(k: Kind, cfg: &Map) -> Result<Ports, ConfigError> {
     let sh = shape(k);
     let known: Vec<&str> = sh
         .params
@@ -959,29 +943,18 @@ fn check(k: Kind, cfg: &Map) -> Result<Ports, String> {
         .chain((has_operands(k, &sh) || k == Kind::Date(date::Op::Now)).then_some("values"))
         .collect();
     if let Some(x) = cfg.keys().find(|x| !known.contains(&x.as_str())) {
-        return Err(format!("{x}: unknown field"));
+        return Err(ConfigError::UnknownField(x.clone()));
     }
     if k == Kind::Date(date::Op::Now) {
         if let Some(v) = cfg.get("interval_ms") {
             if !now_interval_ok(v) {
-                return Err(format!(
-                    "interval_ms: 0 (only on in) or {MIN_INTERVAL_MS}..={MAX_INTERVAL_MS}"
-                ));
+                return Err(ConfigError::NowInterval);
             }
         }
     } else {
         constants(k, &sh, cfg)?;
     }
-    if let Some(ops) = ops_of(k) {
-        let op = match cfg.get("op") {
-            None => "=",
-            Some(Value::Str(o)) => o.as_str(),
-            Some(_) => return Err("op: expected a string".into()),
-        };
-        if !ops.contains(&op) {
-            return Err(format!("op: one of {ops:?}"));
-        }
-    }
+    Ops::of_config(k, cfg)?;
     let mut inputs: Vec<(String, PortType)> = sh
         .inputs
         .iter()
@@ -1016,69 +989,140 @@ fn check(k: Kind, cfg: &Map) -> Result<Ports, String> {
     })
 }
 
-/// `if`'s operators (spec 06 0.2.21 adds `!=`, `contains`, `starts_with`, `ends_with`).
-pub const IF_OPS: &[&str] = &[
-    "=",
-    "!=",
-    "and",
-    "or",
-    ">",
-    "<",
-    ">=",
-    "<=",
-    "contains",
-    "starts_with",
-    "ends_with",
-];
-
-/// `case`'s operators: each compares `in` with a pair's case value.
-pub const CASE_OPS: &[&str] = &[
-    "=",
-    "!=",
-    ">",
-    "<",
-    ">=",
-    "<=",
-    "contains",
-    "starts_with",
-    "ends_with",
-    // ADR 0044 §6: `in` as text contains a match of the case as a bounded pattern
-    "regexp",
-];
-
-/// The operators of a block with `op`.
-fn ops_of(k: Kind) -> Option<&'static [&'static str]> {
-    match k {
-        Kind::If => Some(IF_OPS),
-        Kind::Case | Kind::Router => Some(CASE_OPS),
-        _ => None,
+wyrm_core::name_enum! {
+    /// `if`'s operators (spec 06 0.2.21 adds `!=`, `contains`, `starts_with`, `ends_with`).
+    /// The config's `op` and a sample on `in.op` become one of these where they are read;
+    /// a config is checked at compile, so the name is in `~def` as written.
+    #[derive(Default)]
+    pub enum IfOp as "if operator" without codec {
+        #[default]
+        Eq => "=",
+        Ne => "!=",
+        And => "and",
+        Or => "or",
+        Gt => ">",
+        Lt => "<",
+        Ge => ">=",
+        Le => "<=",
+        Contains => "contains",
+        StartsWith => "starts_with",
+        EndsWith => "ends_with",
     }
 }
 
+wyrm_core::name_enum! {
+    /// `case`'s and `router`'s operators: each compares `in` with a pair's case value.
+    #[derive(Default)]
+    pub enum CaseOp as "case operator" without codec {
+        #[default]
+        Eq => "=",
+        Ne => "!=",
+        Gt => ">",
+        Lt => "<",
+        Ge => ">=",
+        Le => "<=",
+        Contains => "contains",
+        StartsWith => "starts_with",
+        EndsWith => "ends_with",
+        /// ADR 0044 §6: `in` as text contains a match of the case as a bounded pattern.
+        Regexp => "regexp",
+    }
+}
+
+/// A comparison of two numbers.
+#[derive(Clone, Copy)]
+enum NumCmp {
+    Gt,
+    Lt,
+    Ge,
+    Le,
+}
+
+/// A test of one text against another.
+#[derive(Clone, Copy)]
+enum TextCmp {
+    Contains,
+    StartsWith,
+    EndsWith,
+}
+
+/// The operator a block runs with, decoded where it comes in: from the config when the
+/// block is built, from a sample on `in.op` when it arrives. `if` reads `if_op`, `case`
+/// and `router` read `case_op`; a block of another kind has no `op` and reads neither.
+/// A block whose config has no `op` runs with the spec's default, `=`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Ops {
+    if_op: IfOp,
+    case_op: CaseOp,
+}
+
+impl Ops {
+    /// The operators of the config of a block of kind `k`. A name that is not an operator
+    /// of the kind is an error that lists them: the flow does not compile.
+    fn of_config(k: Kind, cfg: &Map) -> Result<Self, ConfigError> {
+        let mut ops = Self::default();
+        match cfg.get("op") {
+            None => Ok(ops),
+            Some(Value::Str(name)) => {
+                ops.set(k, name)?;
+                Ok(ops)
+            }
+            Some(_) if Self::has(k) => Err(ConfigError::OpNotText),
+            Some(_) => Ok(ops),
+        }
+    }
+
+    /// A block of kind `k` has the parameter `op`.
+    fn has(k: Kind) -> bool {
+        matches!(k, Kind::If | Kind::Case | Kind::Router)
+    }
+
+    /// Take the operator `name` for a block of kind `k`. `Err` (the operators of the
+    /// kind) when it is not one; the operator in use stays. A kind without `op` takes
+    /// nothing and refuses nothing.
+    fn set(&mut self, k: Kind, name: &str) -> Result<(), NotAnOp> {
+        match k {
+            Kind::If => {
+                self.if_op = IfOp::from_name(name).ok_or(NotAnOp(IfOp::NAMES))?;
+            }
+            Kind::Case | Kind::Router => {
+                self.case_op = CaseOp::from_name(name).ok_or(NotAnOp(CaseOp::NAMES))?;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
+/// `op` is not an operator of the block's kind; holds the operators of the kind.
+#[derive(Debug, thiserror::Error)]
+#[error("op: one of {0:?}")]
+pub struct NotAnOp(&'static [&'static str]);
+
 /// `x op p` for the text operators, both as text; a `null` never matches. (`case` skips an
 /// empty case text first: it matches nothing; in `if` an empty text is contained in every text.)
-fn text_op(op: &str, x: &Value, p: &Value) -> bool {
+fn text_op(op: TextCmp, x: &Value, p: &Value) -> bool {
     if *x == Value::Null || *p == Value::Null {
         return false;
     }
     let (x, p) = (text(x), text(p));
     match op {
-        "contains" => x.contains(&p),
-        "starts_with" => x.starts_with(&p),
-        _ => x.ends_with(&p),
+        TextCmp::Contains => x.contains(&p),
+        TextCmp::StartsWith => x.starts_with(&p),
+        TextCmp::EndsWith => x.ends_with(&p),
     }
 }
 
 /// `x op p` for the comparisons: as numbers (one that is not a number never matches).
-fn num_op(op: &str, x: &Value, p: &Value) -> bool {
+fn num_op(op: NumCmp, x: &Value, p: &Value) -> bool {
     match (num(x), num(p)) {
         (Some(a), Some(b)) => {
             let (a, b) = (a.f(), b.f());
             match op {
-                ">" => a > b,
-                "<" => a < b,
-                ">=" => a >= b,
-                _ => a <= b,
+                NumCmp::Gt => a > b,
+                NumCmp::Lt => a < b,
+                NumCmp::Ge => a >= b,
+                NumCmp::Le => a <= b,
             }
         }
         _ => false,
@@ -1087,22 +1131,28 @@ fn num_op(op: &str, x: &Value, p: &Value) -> bool {
 
 /// Whether `x` matches the case value `p` by `op` (`case`, `router`).
 fn case_match(
-    op: &str,
+    op: CaseOp,
     x: &Value,
     p: &Value,
     cache: &mut Option<(String, Option<regex::Regex>)>,
 ) -> bool {
+    // an empty case text matches nothing
+    let as_text = |t: TextCmp| !text(p).is_empty() && text_op(t, x, p);
     match op {
-        "regexp" => {
+        CaseOp::Regexp => {
             *x != Value::Null
                 && !text(p).is_empty()
                 && cached(cache, &text(p)).is_some_and(|re| re.is_match(&text(x)))
         }
-        "=" => same(x, p),
-        "!=" => !same(x, p),
-        ">" | "<" | ">=" | "<=" => num_op(op, x, p),
-        // an empty case text matches nothing
-        _ => !text(p).is_empty() && text_op(op, x, p),
+        CaseOp::Eq => same(x, p),
+        CaseOp::Ne => !same(x, p),
+        CaseOp::Gt => num_op(NumCmp::Gt, x, p),
+        CaseOp::Lt => num_op(NumCmp::Lt, x, p),
+        CaseOp::Ge => num_op(NumCmp::Ge, x, p),
+        CaseOp::Le => num_op(NumCmp::Le, x, p),
+        CaseOp::Contains => as_text(TextCmp::Contains),
+        CaseOp::StartsWith => as_text(TextCmp::StartsWith),
+        CaseOp::EndsWith => as_text(TextCmp::EndsWith),
     }
 }
 
@@ -1133,7 +1183,12 @@ fn cached<'a>(
 }
 
 /// A block of `ty` from `cfg`; `None` for a type this module does not have.
-pub fn build(ty: &str, flow: &str, id: &str, cfg: &Map) -> Option<Result<Box<dyn Node>, String>> {
+pub fn build(
+    ty: &str,
+    flow: &str,
+    id: &str,
+    cfg: &Map,
+) -> Option<Result<Box<dyn Node>, ConfigError>> {
     let k = kind(ty)?;
     Some(check(k, cfg).and_then(|_| {
         let sh = shape(k);
@@ -1162,8 +1217,12 @@ pub fn build(ty: &str, flow: &str, id: &str, cfg: &Map) -> Option<Result<Box<dyn
             constants(k, &sh, cfg)?
         };
         Ok(Box::new(Block {
-            consts: consts.clone(),
-            values: consts,
+            ops: Ops::of_config(k, cfg)?,
+            values: consts
+                .iter()
+                .map(|(k, v)| (k.clone(), Payload::new(v.clone())))
+                .collect(),
+            consts,
             kind: k,
             name: format!("{flow}/{id}"),
             param_ports: sh
@@ -1202,6 +1261,8 @@ pub fn build(ty: &str, flow: &str, id: &str, cfg: &Map) -> Option<Result<Box<dyn
 }
 
 struct Block {
+    /// The operator in use (`if`, `case`, `router`), typed.
+    ops: Ops,
     kind: Kind,
     /// `<flow>/<node>`, for `trace`.
     name: String,
@@ -1214,14 +1275,15 @@ struct Block {
     /// The variable inputs' names, in order.
     items: Vec<String>,
     /// The last sample of each input port (without `in.`; `in` and `reset` as they are),
-    /// seeded with the operands' constants.
-    values: BTreeMap<String, Value>,
+    /// seeded with the operands' constants. Held as it came: a table is shared with the edge
+    /// and the probe, not copied.
+    values: BTreeMap<String, Payload>,
     /// The operands' constants from config `values`, for `watch` (`Node::seeds`).
     consts: BTreeMap<String, Value>,
     /// Quality and time of each input that has a sample.
     seen: BTreeMap<String, (Quality, u64)>,
-    /// The last value and quality sent on each output.
-    sent: BTreeMap<String, (Value, Quality)>,
+    /// The last value and quality sent on each output (shared with the sample sent).
+    sent: BTreeMap<String, (Payload, Quality)>,
     events: u64,
     /// The stopwatch's count; `None` until it was set.
     count: Option<N>,
@@ -1233,9 +1295,9 @@ struct Block {
     /// No edge leads into the block: a pure one calculates at start (spec 06 0.2.30).
     unwired: bool,
     /// `changed` and the edge blocks: the sample before.
-    prev: Option<Value>,
+    prev: Option<Payload>,
     /// `debounce` and `throttle`: the value that waits, and when it goes out.
-    held: Option<Value>,
+    held: Option<Payload>,
     due: Option<tokio::time::Instant>,
     /// `throttle`: when a value last went out.
     passed: Option<tokio::time::Instant>,
@@ -1260,16 +1322,29 @@ impl Block {
         self.params.get(name).unwrap_or(&Value::Null)
     }
 
+    /// The values of the variable inputs, copied: for a block that sends them on as one value
+    /// (`make_array`, `make_object`). An input with no value yet is `null`.
     fn item_values(&self) -> Vec<Value> {
+        self.item_refs().into_iter().cloned().collect()
+    }
+
+    /// The values of the variable inputs, read in place (a table is not copied). An input
+    /// with no value yet is `null`.
+    fn item_refs(&self) -> Vec<&Value> {
         self.items
             .iter()
-            .map(|n| self.values.get(n).cloned().unwrap_or(Value::Null))
+            .map(|n| self.values.get(n).map_or(&Value::Null, Payload::get))
             .collect()
     }
 
     /// The last sample on `in`.
     fn in_value(&self) -> &Value {
-        self.values.get("in").unwrap_or(&Value::Null)
+        self.in_sample().map_or(&Value::Null, Payload::get)
+    }
+
+    /// The last sample on `in` as it came: a table stays shared.
+    fn in_sample(&self) -> Option<&Payload> {
+        self.values.get("in")
     }
 
     fn quality(&self) -> (Quality, u64) {
@@ -1289,17 +1364,32 @@ impl Block {
     }
 
     /// Send `v` on `port` when it differs from what was sent there last.
-    fn send(&mut self, port: &str, v: Value, q: Quality, t: u64, out: &mut Out) {
-        let next = (v, q);
-        if self.sent.get(port) == Some(&next) {
-            return;
+    fn send(
+        &mut self,
+        port: impl Into<PortName>,
+        v: impl Into<Payload>,
+        q: Quality,
+        t: u64,
+        out: &mut Out,
+    ) {
+        let port = port.into();
+        let v = v.into();
+        // the slot is found once and its key is made only for a port's first value
+        match self.sent.get_mut(port.as_ref()) {
+            Some(last) if last.0 == v && last.1 == q => return,
+            Some(last) => {
+                last.0.clone_from(&v);
+                last.1 = q;
+            }
+            None => {
+                self.sent.insert(port.to_string(), (v.clone(), q));
+            }
         }
-        out.emit(port, Msg::new(next.0.clone(), next.1, t));
-        self.sent.insert(port.to_owned(), next);
+        out.emit(port, Msg::new(v, q, t));
     }
 
     /// An event on `port`: always sent.
-    fn fire(&mut self, port: &str, t: u64, out: &mut Out) {
+    fn fire(&mut self, port: &'static str, t: u64, out: &mut Out) {
         self.events += 1;
         let v = Value::Map(BTreeMap::from([
             ("event".to_owned(), Value::Str(port.to_owned())),
@@ -1308,497 +1398,59 @@ impl Block {
         out.emit(port, Msg::new(v, Quality::Good, t));
     }
 
-    fn calculate(&mut self, changed: &str, out: &mut Out) {
+    /// The numbers of the variable inputs. An input with no value yet is `null`, which is no
+    /// number: the same as leaving it out.
+    fn nums(&self) -> impl Iterator<Item = N> + '_ {
+        self.items
+            .iter()
+            .filter_map(|n| self.values.get(n).and_then(|v| num(v)))
+    }
+
+    fn calculate(&mut self, port: &str, out: &mut Out) {
         let (q, t) = self.quality();
-        let nums = || -> Vec<N> { self.item_values().iter().filter_map(num).collect() };
         match self.kind {
-            Kind::Number | Kind::Text | Kind::Bool => {
-                let v = self.var_value(self.values.get("in").unwrap_or(self.param("value")));
-                self.send("out", v, q, t, out);
-            }
-            Kind::TableVar => {
-                let v = self.values.get("in").unwrap_or(self.param("value"));
-                let (v, q) = match v {
-                    Value::Null => (table::Table::default().to_value().unwrap_or(Value::Null), q),
-                    v => match table::Table::from_value(v).and_then(|t| t.to_value()) {
-                        Some(t) => (t, q),
-                        None => (Value::Null, Quality::Bad),
-                    },
-                };
-                self.send("out", v, q, t, out);
-            }
-            Kind::Recorder => self.record(changed, q, t, out),
-            Kind::Table(tables::Op::Page) => self.page(changed, q, t, out),
-            Kind::Table(op) => {
-                let outs = tables::calc(op, &self.view(), self.scripts.as_ref());
-                self.send_all(outs, q, t, out);
-            }
+            Kind::Number | Kind::Text | Kind::Bool => self.variable(q, t, out),
+            Kind::TableVar => self.table_var(q, t, out),
+            Kind::Recorder => self.record(port, q, t, out),
+            Kind::Table(tables::Op::Page) => self.page(port, q, t, out),
+            Kind::Table(op) => self.table_op(op, q, t, out),
             Kind::Add => {
-                let v = nums()
-                    .into_iter()
+                let v = self
+                    .nums()
                     .fold(N::I(0), |a, b| a.op(b, i64::checked_add, |x, y| x + y));
                 self.send("out", v.value(), q, t, out);
             }
-            Kind::Subtract | Kind::Multiply | Kind::Divide => {
-                let xs = nums();
-                let v = xs.split_first().map(|(first, rest)| {
-                    rest.iter().fold(*first, |a, b| match self.kind {
-                        Kind::Subtract => a.op(*b, i64::checked_sub, |x, y| x - y),
-                        Kind::Multiply => a.op(*b, i64::checked_mul, |x, y| x * y),
-                        _ => N::F(a.f() / b.f()),
-                    })
-                });
-                // one input alone divides nothing: still a float, as every quotient
-                let v = match (self.kind, v) {
-                    (Kind::Divide, Some(n)) => N::F(n.f()).value(),
-                    (_, v) => v.map_or(Value::Null, N::value),
-                };
-                self.send("out", v, q, t, out);
-            }
-            Kind::Max | Kind::Min => {
-                let max = self.kind == Kind::Max;
-                let v = nums().into_iter().reduce(|a, b| {
-                    let better = if max { b.f() > a.f() } else { b.f() < a.f() };
-                    if better {
-                        b
-                    } else {
-                        a
-                    }
-                });
-                self.send("out", v.map_or(Value::Null, N::value), q, t, out);
-            }
-            Kind::Abs => {
-                let v = num(self.in_value()).map(|n| match n {
-                    N::I(i) => i.checked_abs().map_or(N::F((i as f64).abs()), N::I),
-                    N::F(x) => N::F(x.abs()),
-                });
-                self.send("out", v.map_or(Value::Null, N::value), q, t, out);
-            }
-            Kind::Round => {
-                let places =
-                    num(self.param("precision")).map_or(0, |n| n.f().clamp(0.0, 20.0) as i32);
-                let v = num(self.in_value()).map(|n| {
-                    if places == 0 {
-                        let r = n.f().round();
-                        if r.abs() < 9.0e15 {
-                            N::I(r as i64)
-                        } else {
-                            N::F(r)
-                        }
-                    } else {
-                        let f = 10f64.powi(places);
-                        N::F((n.f() * f).round() / f)
-                    }
-                });
-                let text = v.map_or(Value::Null, |n| {
-                    // `places` places, trailing zeros trimmed down to `min_precision`
-                    let min = num(self.param("min_precision"))
-                        .map_or(places, |m| m.f().clamp(0.0, f64::from(places)) as i32);
-                    Value::Str(fixed(n.f(), places, min))
-                });
-                self.send("out", v.map_or(Value::Null, N::value), q, t, out);
-                self.send("text", text, q, t, out);
-            }
-            Kind::Modulo => {
-                let (quot, rem) = match (num(self.in_value()), num(self.param("modulo"))) {
-                    (Some(_), Some(m)) if m.f() == 0.0 => (Value::Null, Value::Null),
-                    (Some(N::I(a)), Some(N::I(b))) => (
-                        a.checked_div(b).map_or(Value::Null, Value::Int),
-                        a.checked_rem_euclid(b).map_or(Value::Null, Value::Int),
-                    ),
-                    (Some(a), Some(b)) => {
-                        let qf = (a.f() / b.f()).trunc();
-                        let quot = if qf.abs() < 9.0e15 {
-                            Value::Int(qf as i64)
-                        } else {
-                            N::F(qf).value()
-                        };
-                        (quot, N::F(a.f().rem_euclid(b.f())).value())
-                    }
-                    _ => (Value::Null, Value::Null),
-                };
-                self.send("quotient", quot, q, t, out);
-                self.send("remainder", rem, q, t, out);
-            }
+            Kind::Subtract | Kind::Multiply | Kind::Divide => self.arithmetic(q, t, out),
+            Kind::Max | Kind::Min => self.max_min(q, t, out),
+            Kind::Abs => self.abs(q, t, out),
+            Kind::Round => self.round(q, t, out),
+            Kind::Modulo => self.modulo(q, t, out),
             Kind::Not => {
                 let v = !truth(self.in_value(), false);
                 self.send("out", Value::Bool(v), q, t, out);
             }
-            Kind::If => {
-                let vs = self.item_values();
-                let op = match self.param("op") {
-                    Value::Str(o) => o.clone(),
-                    _ => "=".into(),
-                };
-                let yes = match op.as_str() {
-                    "and" => vs.iter().all(|v| truth(v, false)),
-                    "or" => vs.iter().any(|v| truth(v, false)),
-                    ">" | "<" | ">=" | "<=" => {
-                        vs.len() > 1
-                            && vs.windows(2).all(|w| match (num(&w[0]), num(&w[1])) {
-                                (Some(a), Some(b)) => {
-                                    let (a, b) = (a.f(), b.f());
-                                    match op.as_str() {
-                                        ">" => a > b,
-                                        "<" => a < b,
-                                        ">=" => a >= b,
-                                        _ => a <= b,
-                                    }
-                                }
-                                _ => false,
-                            })
-                    }
-                    // the first input against the others: none equal, or any as text
-                    "!=" => vs
-                        .split_first()
-                        .is_none_or(|(x, rest)| !rest.iter().any(|v| same(x, v))),
-                    "contains" | "starts_with" | "ends_with" => {
-                        vs.split_first().is_some_and(|(x, rest)| {
-                            let x = if *x == Value::Null {
-                                Value::Str(String::new())
-                            } else {
-                                x.clone()
-                            };
-                            rest.iter().any(|p| text_op(&op, &x, p))
-                        })
-                    }
-                    _ => vs
-                        .first()
-                        .is_none_or(|first| vs.iter().all(|v| same(v, first))),
-                };
-                let v = self.param(if yes { "then" } else { "else" }).clone();
-                self.send("out", v, q, t, out);
-            }
-            Kind::Case => {
-                let x = self.in_value().clone();
-                let op = match self.param("op") {
-                    Value::Str(o) => o.clone(),
-                    _ => "=".into(),
-                };
-                let vs = self.item_values();
-                let mut cache = self.re.take();
-                let hit = vs
-                    .as_chunks::<2>()
-                    .0
-                    .iter()
-                    .find(|[p, _]| case_match(&op, &x, p, &mut cache));
-                let v = match hit {
-                    Some(pair) => pair[1].clone(),
-                    None => self.param("else").clone(),
-                };
-                self.re = cache;
-                self.send("out", v, q, t, out);
-            }
-            Kind::Hub => {
-                let Some(index) = self.items.iter().position(|n| n == changed) else {
-                    return;
-                };
-                let v = self.values.get(changed).cloned().unwrap_or(Value::Null);
-                if v == Value::Null && truth(self.param("ignore_null"), true) {
-                    return;
-                }
-                self.send("index", Value::UInt(index as u64), q, t, out);
-                // the input that changed last, even when it holds the same value as before
-                out.emit("out", Msg::new(v.clone(), q, t));
-                self.sent.insert("out".into(), (v, q));
-                self.fire("on_change", t, out);
-            }
-            Kind::Stopwatch => {
-                if changed == "reset" || self.count.is_none() {
-                    self.count = Some(num(self.param("reset_value")).unwrap_or(N::I(0)));
-                    self.elapsed_us = 0;
-                    if changed == "reset" {
-                        let v = self.count.map_or(Value::Null, N::value);
-                        self.send("out", v, q, t, out);
-                    }
-                }
-            }
-            Kind::Trace => {
-                if truth(self.param("tracing"), true) {
-                    // values: `trace` only, as every log line that holds them
-                    trace!(
-                        block = %self.name,
-                        msg = %text(self.param("msg")),
-                        values = ?self.item_values(),
-                        "trace"
-                    );
-                }
-            }
-            Kind::Concat => {
-                let vs = self.item_values();
-                let (v, q) = if truth(self.param("strict"), false) && vs.contains(&Value::Null) {
-                    (Value::Null, q)
-                } else {
-                    let mut s = String::new();
-                    if vs.iter().all(|v| push_text(&mut s, v)) {
-                        (Value::Str(s), q)
-                    } else {
-                        (Value::Null, Quality::Bad)
-                    }
-                };
-                self.send("out", v, q, t, out);
-            }
-            Kind::Substring => {
-                let v = match self.in_value() {
-                    Value::Null => Value::Null,
-                    v => {
-                        // a start below 0 or not a number is 0; a length never passes 4 KiB
-                        let start = whole(self.param("start"), usize::MAX).unwrap_or(0);
-                        let src = text(v);
-                        // `length` wins over `end`
-                        let len = match (
-                            whole(self.param("length"), MAX_TEXT),
-                            num(self.param("end")),
-                        ) {
-                            (Some(l), _) => l,
-                            (None, Some(e)) => {
-                                let n = src.chars().count() as f64;
-                                let e = e.f();
-                                let end = if e < 0.0 { (n + e).max(0.0) } else { e.min(n) };
-                                (end as usize).saturating_sub(start)
-                            }
-                            (None, None) => MAX_TEXT,
-                        };
-                        let part: String = src.chars().skip(start).take(len).collect();
-                        if part.len() > MAX_TEXT {
-                            Value::Null
-                        } else {
-                            Value::Str(part)
-                        }
-                    }
-                };
-                let q = if v == Value::Null && *self.in_value() != Value::Null {
-                    Quality::Bad
-                } else {
-                    q
-                };
-                self.send("out", v, q, t, out);
-            }
-            Kind::Replace => {
-                let (v, q) = match self.in_value() {
-                    Value::Null => (Value::Null, q),
-                    v => {
-                        let (from, to) = (text(self.param("from")), text(self.param("to")));
-                        let src = text(v);
-                        if truth(self.param("regexp"), false) {
-                            let r = self.pattern(&from).map(|re| {
-                                let hits = re.find_iter(&src).count();
-                                if src.len().saturating_add(hits.saturating_mul(to.len()))
-                                    > MAX_TEXT
-                                {
-                                    None
-                                } else {
-                                    Some(re.replace_all(&src, regex::NoExpand(&to)).into_owned())
-                                }
-                            });
-                            let (v, q) = match r {
-                                Some(Some(s)) => (Value::Str(s), q),
-                                Some(None) => (Value::Null, Quality::Bad),
-                                // a pattern that does not compile replaces nothing
-                                None => (Value::Str(src), q),
-                            };
-                            self.send("out", v, q, t, out);
-                            return;
-                        }
-                        // the result is bounded before it is built
-                        let grows = to.len().saturating_sub(from.len());
-                        let hits = if from.is_empty() {
-                            0
-                        } else {
-                            src.matches(&from).count()
-                        };
-                        if src.len().saturating_add(hits.saturating_mul(grows)) > MAX_TEXT {
-                            (Value::Null, Quality::Bad)
-                        } else if hits == 0 {
-                            (Value::Str(src), q)
-                        } else {
-                            (Value::Str(src.replace(&from, &to)), q)
-                        }
-                    }
-                };
-                self.send("out", v, q, t, out);
-            }
-            Kind::Split => {
-                let (v, q) = match self.in_value() {
-                    Value::Null => (Value::Null, q),
-                    v => {
-                        let (src, sep) = (text(v), text(self.param("separator")));
-                        if sep.is_empty() {
-                            (Value::Array(vec![Value::Str(src)]), q)
-                        } else if src.matches(&sep).count() >= MAX_LIST {
-                            (Value::Null, Quality::Bad)
-                        } else {
-                            let parts = src.split(&sep).map(|p| Value::Str(p.to_owned()));
-                            (Value::Array(parts.collect()), q)
-                        }
-                    }
-                };
-                self.send("out", v, q, t, out);
-            }
-            Kind::Join => {
-                let (v, q) = match self.in_value() {
-                    Value::Null => (Value::Null, q),
-                    Value::Array(a) => {
-                        let sep = text(self.param("separator"));
-                        let mut s = String::new();
-                        let ok = a.iter().enumerate().all(|(i, x)| {
-                            if i > 0 {
-                                s.push_str(&sep);
-                            }
-                            push_text(&mut s, x)
-                        });
-                        if ok {
-                            (Value::Str(s), q)
-                        } else {
-                            (Value::Null, Quality::Bad)
-                        }
-                    }
-                    v => (bounded_text(v).map_or(Value::Null, Value::Str), q),
-                };
-                self.send("out", v, q, t, out);
-            }
-            Kind::MakeObject => {
-                let m = self
-                    .items
-                    .iter()
-                    .cloned()
-                    .zip(self.item_values())
-                    .collect::<BTreeMap<_, _>>();
-                self.send("out", Value::Map(m), q, t, out);
-            }
+            Kind::If => self.if_then(q, t, out),
+            Kind::Case => self.case(q, t, out),
+            Kind::Hub => self.hub(port, q, t, out),
+            Kind::Stopwatch => self.stopwatch(port, q, t, out),
+            Kind::Trace => self.trace(),
+            Kind::Concat => self.concat(q, t, out),
+            Kind::Substring => self.substring(q, t, out),
+            Kind::Replace => self.replace(q, t, out),
+            Kind::Split => self.split(q, t, out),
+            Kind::Join => self.join(q, t, out),
+            Kind::MakeObject => self.make_object(q, t, out),
             Kind::MakeArray => {
                 let v = Value::Array(self.item_values());
                 self.send("out", v, q, t, out);
             }
-            Kind::Get => {
-                // a path longer than a text a block makes names nothing
-                let path = Some(text(self.param("path")))
-                    .filter(|p| p.len() <= MAX_TEXT)
-                    .unwrap_or_else(|| "\u{0}".to_owned());
-                let mut v = self.in_value();
-                for seg in path.split('.').filter(|s| !s.is_empty()) {
-                    v = match v {
-                        Value::Map(m) => m.get(seg).unwrap_or(&Value::Null),
-                        Value::Array(a) => seg
-                            .parse::<usize>()
-                            .ok()
-                            .and_then(|i| a.get(i))
-                            .unwrap_or(&Value::Null),
-                        _ => &Value::Null,
-                    };
-                }
-                let v = v.clone();
-                self.send("out", v, q, t, out);
-            }
-            Kind::Stats => {
-                let xs: Vec<f64> = match self.in_value() {
-                    Value::Array(a) => a.iter().filter_map(num).map(N::f).collect(),
-                    _ => Vec::new(),
-                };
-                let n = xs.len();
-                let sum: f64 = xs.iter().sum();
-                let of = |x: Option<f64>| x.map_or(Value::Null, |x| N::F(x).value());
-                let min = xs.iter().copied().reduce(f64::min);
-                let max = xs.iter().copied().reduce(f64::max);
-                self.send("min", of(min), q, t, out);
-                self.send("max", of(max), q, t, out);
-                self.send("avg", of((n > 0).then(|| sum / n as f64)), q, t, out);
-                self.send("sum", of((n > 0).then_some(sum)), q, t, out);
-                self.send("count", Value::UInt(n as u64), q, t, out);
-            }
-            Kind::Changed | Kind::RisingEdge | Kind::FallingEdge => {
-                if changed != "in" {
-                    return;
-                }
-                let v = self.in_value().clone();
-                let prev = self.prev.replace(v.clone());
-                // a value born at the start is where the block starts from, not an event
-                if self.born {
-                    return;
-                }
-                let was = prev.as_ref().is_some_and(|p| truth(p, false));
-                let is = truth(&v, false);
-                let (port, hit) = match self.kind {
-                    Kind::Changed => ("on_change", prev.is_some_and(|p| p != v)),
-                    // nothing before counts as false: the first true is an edge
-                    Kind::RisingEdge => ("on_edge", is && !was),
-                    _ => ("on_edge", !is && was),
-                };
-                if hit {
-                    self.fire(port, t, out);
-                }
-            }
-            Kind::Counter | Kind::Toggle => {
-                let initial = match self.kind {
-                    Kind::Counter => num(self.param("initial")).unwrap_or(N::I(0)),
-                    _ => N::I(i64::from(truth(self.param("initial"), false))),
-                };
-                let fresh = self.count.is_none();
-                let mut n = self.count.unwrap_or(initial);
-                let hit = changed == "in" && !self.born && *self.in_value() != Value::Null;
-                if changed == "reset"
-                    && !self.born
-                    && truth(self.values.get("reset").unwrap_or(&Value::Null), false)
-                {
-                    n = initial;
-                } else if hit && self.kind == Kind::Counter {
-                    let step = num(self.param("step")).unwrap_or(N::I(1));
-                    let next = n.op(step, i64::checked_add, |x, y| x + y);
-                    // a count that would leave the finite numbers stays where it is
-                    if next.f().is_finite() {
-                        n = next;
-                    }
-                } else if hit {
-                    n = N::I(i64::from(n.f() == 0.0));
-                } else if !fresh {
-                    return;
-                }
-                self.count = Some(n);
-                let v = match self.kind {
-                    Kind::Counter => n.value(),
-                    _ => Value::Bool(n.f() != 0.0),
-                };
-                self.send("out", v, q, t, out);
-            }
-            Kind::SampleAndHold => {
-                let fired = self
-                    .values
-                    .get("trigger")
-                    .is_some_and(|v| *v != Value::Null);
-                if changed == "trigger" && !self.born && fired {
-                    let v = self.in_value().clone();
-                    self.send("out", v, q, t, out);
-                }
-            }
-            Kind::Select => {
-                let v = whole(self.param("index"), MAX_ITEMS)
-                    .and_then(|i| self.items.get(i))
-                    .and_then(|name| self.values.get(name))
-                    .cloned()
-                    .unwrap_or(Value::Null);
-                self.send("out", v, q, t, out);
-            }
-            Kind::Debounce | Kind::Throttle => {
-                if changed != "in" {
-                    return;
-                }
-                let v = self.in_value().clone();
-                let now = tokio::time::Instant::now();
-                let ms = self.hold();
-                if self.kind == Kind::Debounce {
-                    // the value goes out once `ms` passed without another
-                    self.held = Some(v);
-                    self.due = Some(now + ms);
-                } else if self.passed.is_none_or(|p| now >= p + ms) {
-                    self.passed = Some(now);
-                    self.held = None;
-                    self.send("out", v, q, t, out);
-                } else {
-                    // the latest value waits for the end of the period
-                    self.held = Some(v);
-                    self.due = self.passed.map(|p| p + ms);
-                }
-            }
+            Kind::Get => self.get_path(q, t, out),
+            Kind::Stats => self.stats(q, t, out),
+            Kind::Changed | Kind::RisingEdge | Kind::FallingEdge => self.edge(port, t, out),
+            Kind::Counter | Kind::Toggle => self.counter_toggle(port, q, t, out),
+            Kind::SampleAndHold => self.sample_and_hold(port, q, t, out),
+            Kind::Select => self.select(q, t, out),
+            Kind::Debounce | Kind::Throttle => self.debounce_throttle(port, q, t, out),
             Kind::Constant => {
                 let v = math::constant(self.param("name"));
                 self.send("out", v, q, t, out);
@@ -1808,125 +1460,660 @@ impl Block {
                 self.send_all(outs, q, t, out);
             }
             Kind::Stat(st) => {
-                let v = math::stat(st, &self.item_values());
+                let v = math::stat(st, &self.item_refs());
                 self.send("out", v, q, t, out);
             }
             Kind::Str(op) => {
                 let outs = text::calc(op, &self.view());
                 self.send_all(outs, q, t, out);
             }
-            Kind::Date(date::Op::Range) => self.date_range(changed, q, t, out),
+            Kind::Date(date::Op::Range) => self.date_range(port, q, t, out),
             // the time at start, on its clock and on each sample of `in`; never on a change of
             // `interval_ms`
             Kind::Date(date::Op::Now) => {
-                if matches!(changed, "" | "in" | "__tick") {
+                if matches!(port, "" | "in" | "__tick") {
                     let now = now_us();
                     self.send("out", Value::Int(now as i64), q, now, out);
                 }
             }
-            Kind::Router => {
-                let x = self.values.get("condition").cloned().unwrap_or(Value::Null);
-                let op = match self.param("op") {
-                    Value::Str(o) => o.clone(),
-                    _ => "=".into(),
-                };
-                let mut cache = self.re.take();
-                let names = self.items.clone();
-                let hit = names.iter().find(|name| {
-                    let p = self.values.get(*name).cloned().unwrap_or(Value::Null);
-                    case_match(&op, &x, &p, &mut cache)
-                });
-                self.re = cache;
-                let port = hit.map_or_else(|| "else".to_owned(), |n| format!("out.{n}"));
-                let v = self.in_value().clone();
-                if truth(self.param("single_output"), false) {
-                    if let Some(last) = self.route.take().filter(|l| *l != port) {
-                        self.send(&last, Value::Null, q, t, out);
-                    }
-                }
-                self.route = Some(port.clone());
-                self.send(&port, v, q, t, out);
-            }
-            Kind::EventGate => {
-                if changed == "reset" {
-                    let v = self.values.get("reset").unwrap_or(&Value::Null);
-                    if !self.born && *v != Value::Null {
-                        self.gate.clear();
-                        self.order.clear();
-                        self.finished = false;
-                    }
-                    return;
-                }
-                if self.born || self.finished || !self.items.iter().any(|n| n == changed) {
-                    return;
-                }
-                let first = !self.gate.iter().any(|n| n == changed);
-                if first {
-                    self.gate.push(changed.to_owned());
-                }
-                match self.param("log_order") {
-                    Value::Str(m) if m == "first_occurrence" && first => {
-                        self.order.push(changed.to_owned())
-                    }
-                    Value::Str(m) if m == "last_occurrence" => {
-                        self.order.retain(|n| n != changed);
-                        self.order.push(changed.to_owned());
-                    }
-                    Value::Str(m) if m == "all" => {
-                        if self.order.len() >= MAX_LIST {
-                            self.order.remove(0);
-                        }
-                        self.order.push(changed.to_owned());
-                    }
-                    _ => {}
-                }
-                if self.gate.len() == self.items.len() {
-                    self.finished = true;
-                    let order = bounded_text(&Value::Str(self.order.join(",")))
-                        .map_or(Value::Null, Value::Str);
-                    self.send("order", order, q, t, out);
-                    self.fire("on_finish", t, out);
-                }
-            }
-            Kind::CatchError => {
-                if self.born || !self.items.iter().any(|n| n == changed) {
-                    return;
-                }
-                let v = self.values.get(changed).cloned().unwrap_or(Value::Null);
-                if v == Value::Null {
-                    return;
-                }
-                let (message, code) = match &v {
-                    Value::Map(m) => (
-                        m.get("message").map_or_else(|| text(&v), text),
-                        m.get("code").and_then(num).map_or(Value::Null, N::value),
-                    ),
-                    v => (text(v), Value::Null),
-                };
-                let message = Some(message)
-                    .filter(|m| m.len() <= MAX_TEXT)
-                    .map_or(Value::Null, Value::Str);
-                // the same text twice is two errors: `on_error` fires every time
-                self.send("out", message, q, t, out);
-                self.send("code", code, q, t, out);
-                self.send("source", Value::Str(changed.to_owned()), q, t, out);
-                self.fire("on_error", t, out);
-            }
+            Kind::Router => self.router(q, t, out),
+            Kind::EventGate => self.event_gate(port, q, t, out),
+            Kind::CatchError => self.catch_error(port, q, t, out),
             Kind::Date(op) => {
                 let outs = date::calc(op, &self.view());
                 self.send_all(outs, q, t, out);
             }
-            Kind::Length => {
-                let v = match self.in_value() {
-                    Value::Str(s) => Value::UInt(s.chars().count() as u64),
-                    Value::Array(a) => Value::UInt(a.len() as u64),
-                    Value::Map(m) => Value::UInt(m.len() as u64),
-                    Value::Bytes(b) => Value::UInt(b.len() as u64),
-                    _ => Value::Null,
+            Kind::Length => self.length(q, t, out),
+        }
+    }
+
+    /// A variable: `in`, else its `value`, as its type.
+    fn variable(&mut self, q: Quality, t: u64, out: &mut Out) {
+        let v = self.var_value(
+            self.values
+                .get("in")
+                .map_or(self.param("value"), Payload::get),
+        );
+        self.send("out", v, q, t, out);
+    }
+
+    /// `table`: `in`, else its `value`, as a table; an empty one for `null`.
+    fn table_var(&mut self, q: Quality, t: u64, out: &mut Out) {
+        let v = self
+            .values
+            .get("in")
+            .map_or(self.param("value"), Payload::get);
+        let (v, q) = match v {
+            Value::Null => (table::Table::default().to_value().unwrap_or(Value::Null), q),
+            v => match table::Table::from_value(v).and_then(table::Table::into_value) {
+                Some(t) => (t, q),
+                None => (Value::Null, Quality::Bad),
+            },
+        };
+        self.send("out", v, q, t, out);
+    }
+
+    /// A table block other than `table_page`, with its per-row scripts.
+    fn table_op(&mut self, op: tables::Op, q: Quality, t: u64, out: &mut Out) {
+        // the scripts keep their variables between calls: out of the block for the
+        // call, which reads the rest of it
+        let mut scripts = self.scripts.take();
+        let outs = tables::calc(op, &self.view(), scripts.as_mut());
+        self.scripts = scripts;
+        self.send_all(outs, q, t, out);
+    }
+
+    /// `subtract`, `multiply`, `divide`: the first number by each of the others in turn.
+    fn arithmetic(&mut self, q: Quality, t: u64, out: &mut Out) {
+        let mut xs = self.nums();
+        let v = xs.next().map(|first| {
+            xs.fold(first, |a, b| match self.kind {
+                Kind::Subtract => a.op(b, i64::checked_sub, |x, y| x - y),
+                Kind::Multiply => a.op(b, i64::checked_mul, |x, y| x * y),
+                _ => N::F(a.f() / b.f()),
+            })
+        });
+        // one input alone divides nothing: still a float, as every quotient
+        let v = match (self.kind, v) {
+            (Kind::Divide, Some(n)) => N::F(n.f()).value(),
+            (_, v) => v.map_or(Value::Null, N::value),
+        };
+        self.send("out", v, q, t, out);
+    }
+
+    /// `max`, `min`: the largest or the smallest number.
+    fn max_min(&mut self, q: Quality, t: u64, out: &mut Out) {
+        let max = self.kind == Kind::Max;
+        let v = self.nums().reduce(|a, b| {
+            let better = if max { b.f() > a.f() } else { b.f() < a.f() };
+            if better {
+                b
+            } else {
+                a
+            }
+        });
+        self.send("out", v.map_or(Value::Null, N::value), q, t, out);
+    }
+
+    /// `abs`: the absolute value of `in`.
+    fn abs(&mut self, q: Quality, t: u64, out: &mut Out) {
+        let v = num(self.in_value()).map(|n| match n {
+            N::I(i) => i.checked_abs().map_or(N::F((i as f64).abs()), N::I),
+            N::F(x) => N::F(x.abs()),
+        });
+        self.send("out", v.map_or(Value::Null, N::value), q, t, out);
+    }
+
+    /// `round`: `in` to `precision` places, as a number and as text.
+    fn round(&mut self, q: Quality, t: u64, out: &mut Out) {
+        let places = num(self.param("precision")).map_or(0, |n| n.f().clamp(0.0, 20.0) as i32);
+        let v = num(self.in_value()).map(|n| {
+            if places == 0 {
+                let r = n.f().round();
+                if r.abs() < 9.0e15 {
+                    N::I(r as i64)
+                } else {
+                    N::F(r)
+                }
+            } else {
+                let f = 10f64.powi(places);
+                N::F((n.f() * f).round() / f)
+            }
+        });
+        let text = v.map_or(Value::Null, |n| {
+            // `places` places, trailing zeros trimmed down to `min_precision`
+            let min = num(self.param("min_precision"))
+                .map_or(places, |m| m.f().clamp(0.0, f64::from(places)) as i32);
+            Value::Str(fixed(n.f(), places, min))
+        });
+        self.send("out", v.map_or(Value::Null, N::value), q, t, out);
+        self.send("text", text, q, t, out);
+    }
+
+    /// `modulo`: the quotient and the remainder of `in` by `modulo`.
+    fn modulo(&mut self, q: Quality, t: u64, out: &mut Out) {
+        let (quot, rem) = match (num(self.in_value()), num(self.param("modulo"))) {
+            (Some(_), Some(m)) if m.f() == 0.0 => (Value::Null, Value::Null),
+            (Some(N::I(a)), Some(N::I(b))) => (
+                a.checked_div(b).map_or(Value::Null, Value::Int),
+                a.checked_rem_euclid(b).map_or(Value::Null, Value::Int),
+            ),
+            (Some(a), Some(b)) => {
+                let qf = (a.f() / b.f()).trunc();
+                let quot = if qf.abs() < 9.0e15 {
+                    Value::Int(qf as i64)
+                } else {
+                    N::F(qf).value()
                 };
+                (quot, N::F(a.f().rem_euclid(b.f())).value())
+            }
+            _ => (Value::Null, Value::Null),
+        };
+        self.send("quotient", quot, q, t, out);
+        self.send("remainder", rem, q, t, out);
+    }
+
+    /// `if`: `then` when the inputs pass `op`, else `else`.
+    fn if_then(&mut self, q: Quality, t: u64, out: &mut Out) {
+        let vs = self.item_refs();
+        let op = self.ops.if_op;
+        // each input against the next, as numbers
+        let chain = |c: NumCmp| {
+            vs.len() > 1
+                && vs.windows(2).all(|w| match w {
+                    [a, b] => num_op(c, a, b),
+                    _ => false,
+                })
+        };
+        // the first input as text against any of the others
+        let any_text = |c: TextCmp| {
+            vs.split_first().is_some_and(|(x, rest)| {
+                let empty = Value::Str(String::new());
+                let x = if **x == Value::Null { &empty } else { *x };
+                rest.iter().any(|p| text_op(c, x, p))
+            })
+        };
+        let yes = match op {
+            IfOp::And => vs.iter().all(|v| truth(v, false)),
+            IfOp::Or => vs.iter().any(|v| truth(v, false)),
+            IfOp::Gt => chain(NumCmp::Gt),
+            IfOp::Lt => chain(NumCmp::Lt),
+            IfOp::Ge => chain(NumCmp::Ge),
+            IfOp::Le => chain(NumCmp::Le),
+            // the first input against the others: none equal
+            IfOp::Ne => vs
+                .split_first()
+                .is_none_or(|(x, rest)| !rest.iter().any(|v| same(x, v))),
+            IfOp::Contains => any_text(TextCmp::Contains),
+            IfOp::StartsWith => any_text(TextCmp::StartsWith),
+            IfOp::EndsWith => any_text(TextCmp::EndsWith),
+            IfOp::Eq => vs
+                .first()
+                .is_none_or(|first| vs.iter().all(|v| same(v, first))),
+        };
+        let v = self.param(if yes { "then" } else { "else" }).clone();
+        self.send("out", v, q, t, out);
+    }
+
+    /// `case`: what the first case value that `in` matches gives, else `else`.
+    fn case(&mut self, q: Quality, t: u64, out: &mut Out) {
+        let op = self.ops.case_op;
+        let mut cache = self.re.take();
+        let x = self.in_value();
+        let vs = self.item_refs();
+        let hit = vs
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .find(|[p, _]| case_match(op, x, p, &mut cache));
+        let v = match hit {
+            Some([_, v]) => (*v).clone(),
+            None => self.param("else").clone(),
+        };
+        self.re = cache;
+        self.send("out", v, q, t, out);
+    }
+
+    /// `hub`: the input that changed, its index and an event.
+    fn hub(&mut self, port: &str, q: Quality, t: u64, out: &mut Out) {
+        let Some(index) = self.items.iter().position(|n| n == port) else {
+            return;
+        };
+        let v = self.values.get(port).cloned().unwrap_or_default();
+        if v == Value::Null && truth(self.param("ignore_null"), true) {
+            return;
+        }
+        self.send("index", Value::UInt(index as u64), q, t, out);
+        // the input that changed last, even when it holds the same value as before
+        out.emit("out", Msg::new(v.clone(), q, t));
+        self.sent.insert("out".into(), (v, q));
+        self.fire("on_change", t, out);
+    }
+
+    /// `stopwatch`: `reset`, or a sample before the first count, sets the count to
+    /// `reset_value` (its clock steps it, in `step`).
+    fn stopwatch(&mut self, port: &str, q: Quality, t: u64, out: &mut Out) {
+        if port == "reset" || self.count.is_none() {
+            self.count = Some(num(self.param("reset_value")).unwrap_or(N::I(0)));
+            self.elapsed_us = 0;
+            if port == "reset" {
+                let v = self.count.map_or(Value::Null, N::value);
                 self.send("out", v, q, t, out);
             }
         }
+    }
+
+    /// `trace`: the inputs in the log.
+    fn trace(&self) {
+        if truth(self.param("tracing"), true) {
+            // values: `trace` only, as every log line that holds them
+            trace!(
+                block = %self.name,
+                msg = %text(self.param("msg")),
+                values = ?self.item_refs(),
+                "trace"
+            );
+        }
+    }
+
+    /// `concat`: the inputs as one text.
+    fn concat(&mut self, q: Quality, t: u64, out: &mut Out) {
+        let vs = self.item_refs();
+        let (v, q) = if truth(self.param("strict"), false) && vs.contains(&&Value::Null) {
+            (Value::Null, q)
+        } else {
+            let mut s = String::new();
+            if vs.iter().all(|v| push_text(&mut s, v)) {
+                (Value::Str(s), q)
+            } else {
+                (Value::Null, Quality::Bad)
+            }
+        };
+        self.send("out", v, q, t, out);
+    }
+
+    /// `substring`: a part of `in` as text.
+    fn substring(&mut self, q: Quality, t: u64, out: &mut Out) {
+        let v = match self.in_value() {
+            Value::Null => Value::Null,
+            v => {
+                // a start below 0 or not a number is 0; a length never passes 4 KiB
+                let start = whole(self.param("start"), usize::MAX).unwrap_or(0);
+                let src = text(v);
+                // `length` wins over `end`
+                let len = match (
+                    whole(self.param("length"), MAX_TEXT),
+                    num(self.param("end")),
+                ) {
+                    (Some(l), _) => l,
+                    (None, Some(e)) => {
+                        let n = src.chars().count() as f64;
+                        let e = e.f();
+                        let end = if e < 0.0 { (n + e).max(0.0) } else { e.min(n) };
+                        (end as usize).saturating_sub(start)
+                    }
+                    (None, None) => MAX_TEXT,
+                };
+                let part: String = src.chars().skip(start).take(len).collect();
+                if part.len() > MAX_TEXT {
+                    Value::Null
+                } else {
+                    Value::Str(part)
+                }
+            }
+        };
+        let q = if v == Value::Null && *self.in_value() != Value::Null {
+            Quality::Bad
+        } else {
+            q
+        };
+        self.send("out", v, q, t, out);
+    }
+
+    /// `replace`: `in` as text with `from` replaced by `to`.
+    fn replace(&mut self, q: Quality, t: u64, out: &mut Out) {
+        let (v, q) = match self.in_value() {
+            Value::Null => (Value::Null, q),
+            v => {
+                let (from, to) = (text(self.param("from")), text(self.param("to")));
+                let src = text(v);
+                if truth(self.param("regexp"), false) {
+                    let r = self.pattern(&from).map(|re| {
+                        let hits = re.find_iter(&src).count();
+                        if src.len().saturating_add(hits.saturating_mul(to.len())) > MAX_TEXT {
+                            None
+                        } else {
+                            Some(re.replace_all(&src, regex::NoExpand(&to)).into_owned())
+                        }
+                    });
+                    let (v, q) = match r {
+                        Some(Some(s)) => (Value::Str(s), q),
+                        Some(None) => (Value::Null, Quality::Bad),
+                        // a pattern that does not compile replaces nothing
+                        None => (Value::Str(src), q),
+                    };
+                    self.send("out", v, q, t, out);
+                    return;
+                }
+                // the result is bounded before it is built
+                let grows = to.len().saturating_sub(from.len());
+                let hits = if from.is_empty() {
+                    0
+                } else {
+                    src.matches(&from).count()
+                };
+                if src.len().saturating_add(hits.saturating_mul(grows)) > MAX_TEXT {
+                    (Value::Null, Quality::Bad)
+                } else if hits == 0 {
+                    (Value::Str(src), q)
+                } else {
+                    (Value::Str(src.replace(&from, &to)), q)
+                }
+            }
+        };
+        self.send("out", v, q, t, out);
+    }
+
+    /// `split`: `in` as text split at `separator`.
+    fn split(&mut self, q: Quality, t: u64, out: &mut Out) {
+        let (v, q) = match self.in_value() {
+            Value::Null => (Value::Null, q),
+            v => {
+                let (src, sep) = (text(v), text(self.param("separator")));
+                if sep.is_empty() {
+                    (Value::Array(vec![Value::Str(src)]), q)
+                } else if src.matches(&sep).count() >= MAX_LIST {
+                    (Value::Null, Quality::Bad)
+                } else {
+                    let parts = src.split(&sep).map(|p| Value::Str(p.to_owned()));
+                    (Value::Array(parts.collect()), q)
+                }
+            }
+        };
+        self.send("out", v, q, t, out);
+    }
+
+    /// `join`: the items of `in` as one text with `separator` between them.
+    fn join(&mut self, q: Quality, t: u64, out: &mut Out) {
+        let (v, q) = match self.in_value() {
+            Value::Null => (Value::Null, q),
+            Value::Array(a) => {
+                let sep = text(self.param("separator"));
+                let mut s = String::new();
+                let ok = a.iter().enumerate().all(|(i, x)| {
+                    if i > 0 {
+                        s.push_str(&sep);
+                    }
+                    push_text(&mut s, x)
+                });
+                if ok {
+                    (Value::Str(s), q)
+                } else {
+                    (Value::Null, Quality::Bad)
+                }
+            }
+            v => (bounded_text(v).map_or(Value::Null, Value::Str), q),
+        };
+        self.send("out", v, q, t, out);
+    }
+
+    /// `make_object`: the inputs as a map by their names.
+    fn make_object(&mut self, q: Quality, t: u64, out: &mut Out) {
+        let m = self
+            .items
+            .iter()
+            .cloned()
+            .zip(self.item_values())
+            .collect::<BTreeMap<_, _>>();
+        self.send("out", Value::Map(m), q, t, out);
+    }
+
+    /// `get`: the value at `path` in `in`.
+    fn get_path(&mut self, q: Quality, t: u64, out: &mut Out) {
+        // a path longer than a text a block makes names nothing
+        let path = Some(text(self.param("path")))
+            .filter(|p| p.len() <= MAX_TEXT)
+            .unwrap_or_else(|| "\u{0}".to_owned());
+        let mut v = self.in_value();
+        for seg in path.split('.').filter(|s| !s.is_empty()) {
+            v = match v {
+                Value::Map(m) => m.get(seg).unwrap_or(&Value::Null),
+                Value::Array(a) => seg
+                    .parse::<usize>()
+                    .ok()
+                    .and_then(|i| a.get(i))
+                    .unwrap_or(&Value::Null),
+                _ => &Value::Null,
+            };
+        }
+        let v = v.clone();
+        self.send("out", v, q, t, out);
+    }
+
+    /// `stats`: the minimum, maximum, average, sum and count of the numbers of `in`.
+    fn stats(&mut self, q: Quality, t: u64, out: &mut Out) {
+        let xs: Vec<f64> = match self.in_value() {
+            Value::Array(a) => a.iter().filter_map(num).map(N::f).collect(),
+            _ => Vec::new(),
+        };
+        let n = xs.len();
+        let sum: f64 = xs.iter().sum();
+        let of = |x: Option<f64>| x.map_or(Value::Null, |x| N::F(x).value());
+        let min = xs.iter().copied().reduce(f64::min);
+        let max = xs.iter().copied().reduce(f64::max);
+        self.send("min", of(min), q, t, out);
+        self.send("max", of(max), q, t, out);
+        self.send("avg", of((n > 0).then(|| sum / n as f64)), q, t, out);
+        self.send("sum", of((n > 0).then_some(sum)), q, t, out);
+        self.send("count", Value::UInt(n as u64), q, t, out);
+    }
+
+    /// The edge blocks (`rising_edge` and `falling_edge`) and the block `changed`: an event
+    /// when `in` turned or changed.
+    fn edge(&mut self, port: &str, t: u64, out: &mut Out) {
+        if port != "in" {
+            return;
+        }
+        let v = self.in_sample().cloned().unwrap_or_default();
+        let prev = self.prev.replace(v.clone());
+        // a value born at the start is where the block starts from, not an event
+        if self.born {
+            return;
+        }
+        let was = prev.as_ref().is_some_and(|p| truth(p, false));
+        let is = truth(&v, false);
+        let (event, hit) = match self.kind {
+            Kind::Changed => ("on_change", prev.is_some_and(|p| p != v)),
+            // nothing before counts as false: the first true is an edge
+            Kind::RisingEdge => ("on_edge", is && !was),
+            _ => ("on_edge", !is && was),
+        };
+        if hit {
+            self.fire(event, t, out);
+        }
+    }
+
+    /// `counter`, `toggle`: a step on each sample on `in`, back to `initial` on `reset`.
+    fn counter_toggle(&mut self, port: &str, q: Quality, t: u64, out: &mut Out) {
+        let initial = match self.kind {
+            Kind::Counter => num(self.param("initial")).unwrap_or(N::I(0)),
+            _ => N::I(i64::from(truth(self.param("initial"), false))),
+        };
+        let fresh = self.count.is_none();
+        let mut n = self.count.unwrap_or(initial);
+        let hit = port == "in" && !self.born && *self.in_value() != Value::Null;
+        if port == "reset"
+            && !self.born
+            && truth(
+                self.values.get("reset").map_or(&Value::Null, Payload::get),
+                false,
+            )
+        {
+            n = initial;
+        } else if hit && self.kind == Kind::Counter {
+            let step = num(self.param("step")).unwrap_or(N::I(1));
+            let next = n.op(step, i64::checked_add, |x, y| x + y);
+            // a count that would leave the finite numbers stays where it is
+            if next.f().is_finite() {
+                n = next;
+            }
+        } else if hit {
+            n = N::I(i64::from(n.f() == 0.0));
+        } else if !fresh {
+            return;
+        }
+        self.count = Some(n);
+        let v = match self.kind {
+            Kind::Counter => n.value(),
+            _ => Value::Bool(n.f() != 0.0),
+        };
+        self.send("out", v, q, t, out);
+    }
+
+    /// `sample_and_hold`: `in` on each sample on `trigger`.
+    fn sample_and_hold(&mut self, port: &str, q: Quality, t: u64, out: &mut Out) {
+        let fired = self
+            .values
+            .get("trigger")
+            .is_some_and(|v| *v != Value::Null);
+        if port == "trigger" && !self.born && fired {
+            let v = self.in_sample().cloned().unwrap_or_default();
+            self.send("out", v, q, t, out);
+        }
+    }
+
+    /// `select`: the input at `index`.
+    fn select(&mut self, q: Quality, t: u64, out: &mut Out) {
+        let v = whole(self.param("index"), MAX_ITEMS)
+            .and_then(|i| self.items.get(i))
+            .and_then(|name| self.values.get(name))
+            .cloned()
+            .unwrap_or_default();
+        self.send("out", v, q, t, out);
+    }
+
+    /// `debounce`, `throttle`: `in` held back for `ms`.
+    fn debounce_throttle(&mut self, port: &str, q: Quality, t: u64, out: &mut Out) {
+        if port != "in" {
+            return;
+        }
+        let v = self.in_sample().cloned().unwrap_or_default();
+        let now = tokio::time::Instant::now();
+        let ms = self.hold();
+        if self.kind == Kind::Debounce {
+            // the value goes out once `ms` passed without another
+            self.held = Some(v);
+            self.due = Some(now + ms);
+        } else if self.passed.is_none_or(|p| now >= p + ms) {
+            self.passed = Some(now);
+            self.held = None;
+            self.send("out", v, q, t, out);
+        } else {
+            // the latest value waits for the end of the period
+            self.held = Some(v);
+            self.due = self.passed.map(|p| p + ms);
+        }
+    }
+
+    /// `router`: `in` to the output of the first case value `condition` matches.
+    fn router(&mut self, q: Quality, t: u64, out: &mut Out) {
+        let x = self.values.get("condition").cloned().unwrap_or_default();
+        let op = self.ops.case_op;
+        let mut cache = self.re.take();
+        let names = self.items.clone();
+        let hit = names.iter().find(|name| {
+            let p = self.values.get(*name).cloned().unwrap_or_default();
+            case_match(op, &x, &p, &mut cache)
+        });
+        self.re = cache;
+        let port = hit.map_or_else(|| "else".to_owned(), |n| format!("out.{n}"));
+        let v = self.in_sample().cloned().unwrap_or_default();
+        if truth(self.param("single_output"), false) {
+            if let Some(last) = self.route.take().filter(|l| *l != port) {
+                self.send(last, Value::Null, q, t, out);
+            }
+        }
+        self.route = Some(port.clone());
+        self.send(port, v, q, t, out);
+    }
+
+    /// `event_gate`: an event once every input changed since the reset, and their order.
+    fn event_gate(&mut self, port: &str, q: Quality, t: u64, out: &mut Out) {
+        if port == "reset" {
+            let v = self.values.get("reset").map_or(&Value::Null, Payload::get);
+            if !self.born && *v != Value::Null {
+                self.gate.clear();
+                self.order.clear();
+                self.finished = false;
+            }
+            return;
+        }
+        if self.born || self.finished || !self.items.iter().any(|n| n == port) {
+            return;
+        }
+        let first = !self.gate.iter().any(|n| n == port);
+        if first {
+            self.gate.push(port.to_owned());
+        }
+        match self.param("log_order") {
+            Value::Str(m) if m == "first_occurrence" && first => self.order.push(port.to_owned()),
+            Value::Str(m) if m == "last_occurrence" => {
+                self.order.retain(|n| n != port);
+                self.order.push(port.to_owned());
+            }
+            Value::Str(m) if m == "all" => {
+                if self.order.len() >= MAX_LIST {
+                    self.order.remove(0);
+                }
+                self.order.push(port.to_owned());
+            }
+            _ => {}
+        }
+        if self.gate.len() == self.items.len() {
+            self.finished = true;
+            let order =
+                bounded_text(&Value::Str(self.order.join(","))).map_or(Value::Null, Value::Str);
+            self.send("order", order, q, t, out);
+            self.fire("on_finish", t, out);
+        }
+    }
+
+    /// `catch_error`: the message, code and source of an error on an input, and an event.
+    fn catch_error(&mut self, port: &str, q: Quality, t: u64, out: &mut Out) {
+        if self.born || !self.items.iter().any(|n| n == port) {
+            return;
+        }
+        let v = self.values.get(port).cloned().unwrap_or_default();
+        if v == Value::Null {
+            return;
+        }
+        let (message, code) = match &*v {
+            Value::Map(m) => (
+                m.get("message").map_or_else(|| text(&v), text),
+                m.get("code").and_then(num).map_or(Value::Null, N::value),
+            ),
+            v => (text(v), Value::Null),
+        };
+        let message = Some(message)
+            .filter(|m| m.len() <= MAX_TEXT)
+            .map_or(Value::Null, Value::Str);
+        // the same text twice is two errors: `on_error` fires every time
+        self.send("out", message, q, t, out);
+        self.send("code", code, q, t, out);
+        self.send("source", Value::Str(port.to_owned()), q, t, out);
+        self.fire("on_error", t, out);
+    }
+
+    /// `length`: the length of `in`.
+    fn length(&mut self, q: Quality, t: u64, out: &mut Out) {
+        let v = match self.in_value() {
+            Value::Str(s) => Value::UInt(s.chars().count() as u64),
+            Value::Array(a) => Value::UInt(a.len() as u64),
+            Value::Map(m) => Value::UInt(m.len() as u64),
+            Value::Bytes(b) => Value::UInt(b.len() as u64),
+            _ => Value::Null,
+        };
+        self.send("out", v, q, t, out);
     }
 
     /// `pattern` compiled, from the cache when it was the last one.
@@ -1938,28 +2125,24 @@ impl Block {
     }
 
     /// `date_range`: the text in use is `in`, or the neighbour a `next` or `previous` moved to.
-    fn date_range(&mut self, changed: &str, q: Quality, t: u64, out: &mut Out) {
+    fn date_range(&mut self, port: &str, q: Quality, t: u64, out: &mut Out) {
         let now = now_us();
         let tz = date::zone(self.param("time_zone")).unwrap_or(jiff::tz::TimeZone::UTC);
         let ws = match self.param("week_start") {
             Value::Str(w) => date::WEEK_STARTS.iter().position(|x| x == w).unwrap_or(0),
             _ => 0,
         };
-        if changed == "in" {
+        if port == "in" {
             self.range = None;
         }
-        let fired = |s: &Self, port: &str| {
-            changed == port && !s.born && s.values.get(port).is_some_and(|v| *v != Value::Null)
+        let fired = |s: &Self, name: &str| {
+            port == name && !s.born && s.values.get(name).is_some_and(|v| *v != Value::Null)
         };
         if fired(self, "next") || fired(self, "previous") {
             if let Some(r) = date::range(&self.range_text(), now as i64, &tz, ws) {
-                self.range = Some(if changed == "next" {
-                    r.next
-                } else {
-                    r.previous
-                });
+                self.range = Some(if port == "next" { r.next } else { r.previous });
             }
-        } else if changed == "next" || changed == "previous" {
+        } else if port == "next" || port == "previous" {
             return;
         }
         let text = Value::Str(self.range_text());
@@ -1968,7 +2151,6 @@ impl Block {
             &View {
                 inv: &text,
                 params: &self.params,
-                items: Vec::new(),
                 now_us: now,
                 ins: &self.values,
             },
@@ -1979,9 +2161,9 @@ impl Block {
     /// `table_recorder`: a row `{t, <input>…}` for each sample on an input (one born at the
     /// start too: it records, it runs nothing); `buffer_size` rows at most (1 … 10 000), and with
     /// `time_window_s` only the rows that recent.
-    fn record(&mut self, changed: &str, q: Quality, t: u64, out: &mut Out) {
-        if changed == "reset" {
-            let v = self.values.get("reset").cloned().unwrap_or(Value::Null);
+    fn record(&mut self, port: &str, q: Quality, t: u64, out: &mut Out) {
+        if port == "reset" {
+            let v = self.values.get("reset").cloned().unwrap_or_default();
             if self.born || v == Value::Null {
                 return;
             }
@@ -1989,8 +2171,8 @@ impl Block {
             self.rows = table::Table::from_value(&v)
                 .map(|tb| tb.rows.into_iter().collect())
                 .unwrap_or_default();
-        } else if self.items.iter().any(|n| n == changed) {
-            let v = self.values.get(changed).cloned().unwrap_or(Value::Null);
+        } else if self.items.iter().any(|n| n == port) {
+            let v = self.values.get(port).cloned().unwrap_or_default();
             if !truth(self.param("enabled"), true)
                 || (v == Value::Null && truth(self.param("ignore_null"), false))
             {
@@ -2002,14 +2184,14 @@ impl Block {
                 .map(|n| {
                     (
                         n.clone(),
-                        self.values.get(n).cloned().unwrap_or(Value::Null),
+                        self.values.get(n).map_or(Value::Null, |v| v.get().clone()),
                     )
                 })
                 .collect();
             row.insert("t".into(), Value::UInt(t));
             self.rows.push_back(row);
         } else if !matches!(
-            changed,
+            port,
             "enabled" | "buffer_size" | "time_window_s" | "ignore_null"
         ) {
             return;
@@ -2059,7 +2241,7 @@ impl Block {
 
     /// `table_page`: the page in `count`; `next`, `previous`, `first`, `last` move it (not a
     /// sample born at the start), `page` sets it.
-    fn page(&mut self, changed: &str, q: Quality, t: u64, out: &mut Out) {
+    fn page(&mut self, port: &str, q: Quality, t: u64, out: &mut Out) {
         let tb = table::Table::from_value(self.in_value());
         let n = tb.as_ref().map_or(0, |tb| tb.rows.len());
         let size = num(self.param("page_size")).map(N::f);
@@ -2074,11 +2256,11 @@ impl Block {
             n.div_ceil(size).max(1)
         };
         let mut page = match self.count {
-            Some(p) if changed != "page" => p.f() as i64,
+            Some(p) if port != "page" => p.f() as i64,
             _ => num(self.param("page")).map_or(0, |p| p.f().clamp(0.0, 1e9) as i64),
         };
         let fired = |s: &Self, p: &str| {
-            changed == p && !s.born && s.values.get(p).is_some_and(|v| *v != Value::Null)
+            port == p && !s.born && s.values.get(p).is_some_and(|v| *v != Value::Null)
         };
         if fired(self, "next") {
             page += 1;
@@ -2088,7 +2270,7 @@ impl Block {
             page = 0;
         } else if fired(self, "last") {
             page = pages as i64 - 1;
-        } else if matches!(changed, "next" | "previous" | "first" | "last") {
+        } else if matches!(port, "next" | "previous" | "first" | "last") {
             return;
         }
         let page = page.clamp(0, pages as i64 - 1);
@@ -2137,7 +2319,6 @@ impl Block {
         View {
             inv: self.in_value(),
             params: &self.params,
-            items: self.item_values(),
             now_us: now_us(),
             ins: &self.values,
         }
@@ -2251,31 +2432,32 @@ impl Node for Block {
                 None => return,
             },
         };
-        let name = name.to_owned();
         // `op` takes only an operator the block knows: another text is ignored (spec 06 0.2.20)
-        if let Some(ops) = ops_of(self.kind).filter(|_| name == "op") {
-            if !matches!(&m.v, Value::Str(o) if ops.contains(&o.as_str())) {
-                return;
+        if name == "op" && Ops::has(self.kind) {
+            match &*m.v {
+                Value::Str(o) if self.ops.set(self.kind, o).is_ok() => {}
+                _ => return,
             }
         }
         // a number that is not finite never becomes a parameter: the last good value stays
-        let is_param = port.starts_with("in.") && self.param_ports.contains(&name.as_str());
-        if is_param && matches!(&m.v, Value::Float(x) if !x.is_finite()) {
+        let is_param = port.starts_with("in.") && self.param_ports.contains(&name);
+        if is_param && matches!(&*m.v, Value::Float(x) if !x.is_finite()) {
             return;
         }
         // `now` takes only an `interval_ms` it can keep: another value is ignored
         if is_param && self.kind == Kind::Date(date::Op::Now) && !now_interval_ok(&m.v) {
             return;
         }
-        self.seen.insert(name.clone(), (m.q, m.t));
+        put(&mut self.seen, name, (m.q, m.t));
         self.born = m.start;
-        if port.starts_with("in.") && self.param_ports.contains(&name.as_str()) {
-            self.params.insert(name.clone(), m.v);
+        if is_param {
+            // a parameter keeps a value of its own: a list the probe shares is copied once
+            put(&mut self.params, name, m.v.into_value());
             self.params_rev += 1;
         } else {
-            self.values.insert(name.clone(), m.v);
+            put(&mut self.values, name, m.v);
         }
-        self.calculate(&name, out);
+        self.calculate(name, out);
     }
 
     fn tick_every(&self) -> Option<Duration> {
@@ -2364,5 +2546,49 @@ impl Node for Block {
                 (port, v.clone())
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod ops_tests {
+    use super::*;
+
+    #[test]
+    fn an_operator_is_decoded_once_and_an_unknown_one_is_refused() {
+        let cfg = |op: Value| Map::from([("op".to_owned(), op)]);
+        // no `op`: the spec's default
+        let ops = Ops::of_config(Kind::If, &Map::new()).unwrap();
+        assert_eq!((ops.if_op, ops.case_op), (IfOp::Eq, CaseOp::Eq));
+        assert_eq!(
+            Ops::of_config(Kind::If, &cfg("and".into())).unwrap().if_op,
+            IfOp::And
+        );
+        assert_eq!(
+            Ops::of_config(Kind::Router, &cfg("regexp".into()))
+                .unwrap()
+                .case_op,
+            CaseOp::Regexp
+        );
+        // an operator of the other block, a wrong case and a wrong type do not compile
+        for (k, bad) in [
+            (Kind::If, Value::from("regexp")),
+            (Kind::Case, "and".into()),
+            (Kind::Case, "Contains".into()),
+            (Kind::If, "".into()),
+            (Kind::If, Value::UInt(1)),
+        ] {
+            let e = Ops::of_config(k, &cfg(bad.clone())).unwrap_err();
+            assert!(
+                matches!(e, ConfigError::Op(_) | ConfigError::OpNotText),
+                "{bad:?}: {e:?}"
+            );
+            assert!(e.to_string().starts_with("op: "), "{bad:?}: {e}");
+        }
+        // a sample with an unknown operator changes nothing; a known one is taken
+        let mut ops = Ops::of_config(Kind::Case, &cfg(">".into())).unwrap();
+        assert!(ops.set(Kind::Case, "and").is_err());
+        assert_eq!(ops.case_op, CaseOp::Gt);
+        ops.set(Kind::Case, "<=").unwrap();
+        assert_eq!(ops.case_op, CaseOp::Le);
     }
 }

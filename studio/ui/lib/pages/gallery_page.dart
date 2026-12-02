@@ -7,10 +7,11 @@ import '../buttons/segmented_tabs.dart';
 import '../containers/fact_grid.dart';
 import '../containers/section_label.dart';
 import '../forms/param_form.dart';
-import '../generated/assets.gen.dart';
 import '../indicators/access_meter.dart';
 import '../indicators/app_icon.dart';
+import '../indicators/app_icon_view.dart';
 import '../indicators/check_list.dart';
+import '../indicators/level_badge.dart';
 import '../indicators/progress_list.dart';
 import '../indicators/quality_mark.dart';
 import '../indicators/status_pill.dart';
@@ -20,6 +21,7 @@ import '../inputs/switch_row.dart';
 import '../models/value_changed.dart';
 import '../theme/extensions/colors.dart';
 import '../theme/radii.dart';
+import '../theme/sizes.dart';
 import '../theme/typography.dart';
 import '../trees/tree_row.dart';
 
@@ -95,7 +97,10 @@ class GallerySection extends StatelessWidget {
       Text(number, style: mono(color: context.colors.text4)),
       Text(
         title,
-        style: const TextStyle(fontSize: 28, fontWeight: .w600),
+        style: const TextStyle(
+          fontSize: FontSizes.headline,
+          fontWeight: .w600,
+        ),
       ),
       const SizedBox(height: 14),
       child,
@@ -125,7 +130,7 @@ class _Panel extends StatelessWidget {
         Text(
           title,
           style: TextStyle(
-            fontSize: 14,
+            fontSize: FontSizes.lg,
             fontWeight: .w600,
             color: context.colors.text2,
           ),
@@ -225,9 +230,18 @@ class _Swatch extends StatelessWidget {
               crossAxisAlignment: .start,
               spacing: 2,
               children: [
-                Text(name, style: TextStyle(fontSize: 12, color: c.text1)),
-                Text(hex, style: mono(size: 12, color: c.text4)),
-                Text(use, style: TextStyle(fontSize: 12, color: c.text3)),
+                Text(
+                  name,
+                  style: TextStyle(fontSize: FontSizes.sm, color: c.text1),
+                ),
+                Text(
+                  hex,
+                  style: mono(size: FontSizes.sm, color: c.text4),
+                ),
+                Text(
+                  use,
+                  style: TextStyle(fontSize: FontSizes.sm, color: c.text3),
+                ),
               ],
             ),
           ),
@@ -248,7 +262,7 @@ class TypeScale extends StatelessWidget {
     final rows = <(String, Widget, String)>[
       (
         'display',
-        Text('WYRM Studio', style: wordmark(size: 32)),
+        Text('WYRM Studio', style: wordmark(size: FontSizes.display)),
         'Unbounded 700 · 32',
       ),
       (
@@ -281,7 +295,7 @@ class TypeScale extends StatelessWidget {
       ),
       (
         'mono/value',
-        Text('64.1 °C', style: mono(size: 22)),
+        Text('64.1 °C', style: mono(size: FontSizes.figure)),
         'Plex Mono 400 · 22 · inspector value',
       ),
     ];
@@ -295,7 +309,10 @@ class TypeScale extends StatelessWidget {
         children: [
           for (final (name, sample, spec) in rows)
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+              padding: const EdgeInsets.symmetric(
+                horizontal: 20,
+                vertical: 14,
+              ),
               decoration: BoxDecoration(
                 border: Border(bottom: BorderSide(color: c.line1)),
               ),
@@ -305,11 +322,17 @@ class TypeScale extends StatelessWidget {
                     width: 160,
                     child: Text(
                       name,
-                      style: TextStyle(fontSize: 12, color: c.text4),
+                      style: TextStyle(
+                        fontSize: FontSizes.sm,
+                        color: c.text4,
+                      ),
                     ),
                   ),
                   Expanded(child: sample),
-                  Text(spec, style: TextStyle(fontSize: 12, color: c.text3)),
+                  Text(
+                    spec,
+                    style: TextStyle(fontSize: FontSizes.sm, color: c.text3),
+                  ),
                 ],
               ),
             ),
@@ -329,7 +352,7 @@ class StatusLanguage extends StatelessWidget {
     runSpacing: 16,
     children: [
       SizedBox(
-        width: 380,
+        width: AppSizes.galleryTile,
         child: _Panel(
           title: 'Value quality',
           child: Column(
@@ -390,7 +413,7 @@ class StatusLanguage extends StatelessWidget {
         ),
       ),
       SizedBox(
-        width: 380,
+        width: AppSizes.galleryTile,
         child: _Panel(
           title: 'Connection, device and point state',
           child: Column(
@@ -448,10 +471,10 @@ class StatusLanguage extends StatelessWidget {
         ),
       ),
       SizedBox(
-        width: 380,
+        width: AppSizes.galleryTile,
         child: _Panel(
           title: 'Access level',
-          child: AccessMeter(level: 'write'),
+          child: AccessMeter(level: AccessLevel.write),
         ),
       ),
     ],
@@ -470,7 +493,7 @@ class ComponentKit extends StatelessWidget {
       runSpacing: 16,
       children: [
         SizedBox(
-          width: 380,
+          width: AppSizes.galleryTile,
           child: _Panel(
             title: 'Buttons',
             child: Wrap(
@@ -481,7 +504,11 @@ class ComponentKit extends StatelessWidget {
                 Button.secondary(label: 'Secondary', onPressed: () {}),
                 Button.quiet(label: 'Quiet', onPressed: () {}),
                 Button.danger(label: 'Remove', onPressed: () {}),
-                Button.secondary(label: '', icon: 'ui_add', onPressed: () {}),
+                Button.secondary(
+                  label: '',
+                  icon: AppIcon.uiAdd,
+                  onPressed: () {},
+                ),
                 const Button.secondary(
                   label: 'Stop',
                   onPressed: null,
@@ -492,7 +519,7 @@ class ComponentKit extends StatelessWidget {
           ),
         ),
         SizedBox(
-          width: 380,
+          width: AppSizes.galleryTile,
           child: _Panel(
             title: 'Fields',
             child: ParamForm(
@@ -502,14 +529,14 @@ class ComponentKit extends StatelessWidget {
                   id: 'text',
                   label: 'Text',
                   kind: .text,
-                  value: 'Return temp',
+                  value: const TextValue('Return temp'),
                   onChanged: none,
                 ),
                 ParamFieldVm(
                   id: 'num',
                   label: 'Number with unit',
                   kind: .number,
-                  value: 1500,
+                  value: const NumberValue(1500),
                   unit: 'ms',
                   onChanged: none,
                 ),
@@ -517,7 +544,7 @@ class ComponentKit extends StatelessWidget {
                   id: 'choice',
                   label: 'Choice',
                   kind: .choice,
-                  value: 'float32',
+                  value: const TextValue('float32'),
                   choices: const ['float32', 'uint16', 'bool'],
                   onChanged: none,
                 ),
@@ -547,7 +574,7 @@ class ComponentKit extends StatelessWidget {
           ),
         ),
         SizedBox(
-          width: 380,
+          width: AppSizes.galleryTile,
           child: _Panel(
             title: 'Toggles and choices',
             child: Column(
@@ -567,11 +594,11 @@ class ComponentKit extends StatelessWidget {
                 ),
                 SegmentedTabs(
                   tabs: const [
-                    TabItemVm(id: 'points', label: 'Points', count: '9'),
-                    TabItemVm(id: 'params', label: 'Parameters'),
-                    TabItemVm(id: 'history', label: 'History'),
+                    TabItemVm(id: _DemoTab.points, label: 'Points', count: '9'),
+                    TabItemVm(id: _DemoTab.params, label: 'Parameters'),
+                    TabItemVm(id: _DemoTab.history, label: 'History'),
                   ],
-                  selected: 'points',
+                  selected: _DemoTab.points,
                   onSelect: none,
                 ),
               ],
@@ -579,7 +606,7 @@ class ComponentKit extends StatelessWidget {
           ),
         ),
         SizedBox(
-          width: 380,
+          width: AppSizes.galleryTile,
           child: _Panel(
             title: 'Tree rows',
             child: Column(
@@ -590,11 +617,11 @@ class ComponentKit extends StatelessWidget {
                     id: 'a',
                     name: 'modbus',
                     depth: 0,
-                    icon: 'node_link',
+                    icon: AppIcon.nodeLink,
                     hasChildren: true,
                     expanded: true,
-                    chip: 'Process',
-                    dot: .good,
+                    mode: .process,
+                    state: .connected,
                   ),
                 ),
                 const TreeRow(
@@ -602,10 +629,10 @@ class ComponentKit extends StatelessWidget {
                     id: 'b',
                     name: 'plc1',
                     depth: 1,
-                    icon: 'node_device',
+                    icon: AppIcon.nodeDevice,
                     hasChildren: true,
                     selected: true,
-                    meta: '9',
+                    count: 9,
                   ),
                 ),
                 const TreeRow(
@@ -613,10 +640,10 @@ class ComponentKit extends StatelessWidget {
                     id: 'c',
                     name: 'plc2',
                     depth: 1,
-                    icon: 'node_device',
+                    icon: AppIcon.nodeDevice,
                     hasChildren: true,
                     staged: true,
-                    meta: '14',
+                    count: 14,
                   ),
                 ),
                 TreeRow(
@@ -624,8 +651,8 @@ class ComponentKit extends StatelessWidget {
                     id: 'd',
                     name: 'boiler-guard',
                     depth: 0,
-                    icon: 'node_flow',
-                    meta: 'draft',
+                    icon: AppIcon.nodeFlow,
+                    draft: true,
                   ),
                   onTap: none,
                 ),
@@ -634,7 +661,7 @@ class ComponentKit extends StatelessWidget {
           ),
         ),
         SizedBox(
-          width: 380,
+          width: AppSizes.galleryTile,
           child: _Panel(
             title: 'Actions and facts',
             child: Column(
@@ -650,9 +677,9 @@ class ComponentKit extends StatelessWidget {
                 ),
                 ActionRow(
                   vm: const ActionRowVm(
-                    id: 'start',
+                    id: _DemoAct.start,
                     title: 'Start',
-                    icon: 'action_play',
+                    icon: AppIcon.actionPlay,
                     description: 'Run the link again',
                     code: 'start',
                   ),
@@ -660,20 +687,20 @@ class ComponentKit extends StatelessWidget {
                 ),
                 ActionRow(
                   vm: const ActionRowVm(
-                    id: 'remove',
+                    id: _DemoAct.remove,
                     title: 'Remove',
-                    icon: 'action_trash',
+                    icon: AppIcon.actionTrash,
                     description: 'Its id is retired',
                     code: 'remove',
                     tone: .bad,
                   ),
                   onTap: none,
                 ),
-                const ActionRow(
-                  vm: ActionRowVm(
-                    id: 'upgrade',
+                ActionRow(
+                  vm: const ActionRowVm(
+                    id: _DemoAct.upgrade,
                     title: 'Upgrade',
-                    icon: 'action_up',
+                    icon: AppIcon.actionUp,
                     code: 'install_repo',
                     disabledReason: 'needs config on sys',
                   ),
@@ -683,7 +710,7 @@ class ComponentKit extends StatelessWidget {
           ),
         ),
         const SizedBox(
-          width: 380,
+          width: AppSizes.galleryTile,
           child: _Panel(
             title: 'Change card and notices',
             child: Column(
@@ -710,7 +737,7 @@ class ComponentKit extends StatelessWidget {
           ),
         ),
         const SizedBox(
-          width: 380,
+          width: AppSizes.galleryTile,
           child: _Panel(
             title: 'Steps, progress and checks',
             child: Column(
@@ -763,15 +790,11 @@ class IconGrid extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    final names = [
-      for (final i in Assets.svg.icons.values)
-        i.path.split('/').last.replaceAll('.svg', ''),
-    ];
     return Wrap(
       spacing: 10,
       runSpacing: 10,
       children: [
-        for (final n in names)
+        for (final n in AppIcon.canvas)
           Container(
             width: 132,
             height: 84,
@@ -784,8 +807,11 @@ class IconGrid extends StatelessWidget {
               mainAxisAlignment: .center,
               spacing: 10,
               children: [
-                AppIcon(n, size: 24, color: c.text1),
-                Text(n, style: mono(size: 11, color: c.text3)),
+                AppIconView(n, size: IconSizes.xxl, color: c.text1),
+                Text(
+                  n.asset ?? '',
+                  style: mono(size: FontSizes.xs, color: c.text3),
+                ),
               ],
             ),
           ),
@@ -793,3 +819,9 @@ class IconGrid extends StatelessWidget {
     );
   }
 }
+
+/// The tabs of the gallery's tab bar.
+enum _DemoTab { points, params, history }
+
+/// The actions of the gallery's action rows.
+enum _DemoAct { start, remove, upgrade }

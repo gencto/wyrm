@@ -1,128 +1,222 @@
 import 'package:equatable/equatable.dart';
+import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../assistant/assistant_composer.dart';
+import '../assistant/blocked.dart';
+import '../assistant/choices_card.dart';
 import '../assistant/conversation.dart';
+import '../assistant/more_rows_card.dart';
+import '../assistant/plan_card.dart';
+import '../assistant/result_card.dart';
+import '../assistant/rights_panel.dart';
+import '../assistant/run_card.dart';
+import '../assistant/stopped_card.dart';
+import '../assistant/task_badge.dart';
+import '../assistant/task_card.dart';
 import '../assistant/task_list.dart';
 import '../buttons/button.dart';
 import '../buttons/segmented_tabs.dart';
 import '../containers/fact_grid.dart';
 import '../containers/section_label.dart';
+import '../indicators/app_icon.dart';
 import '../indicators/status_pill.dart';
+import '../models/value_changed.dart';
 import '../theme/extensions/colors.dart';
-import '../theme/radii.dart';
+import '../theme/spacing.dart';
 import '../theme/typography.dart';
 
-/// A button under the selected task (Approve, Reject, Cancel).
-final class TaskButtonVm extends Equatable {
-  const TaskButtonVm({
-    required this.id,
-    required this.label,
-    this.primary = false,
-    this.danger = false,
-    this.disabledReason,
-  });
+export '../assistant/task_card.dart' show TaskButton, TaskButtonVm, TaskCardVm;
 
-  final String id;
-  final String label;
-  final bool primary;
-  final bool danger;
-  final String? disabledReason;
+/// One tool of WHAT IT READ and how many times the model called it.
+final class ReadRow extends Equatable {
+  const ReadRow(this.tool, this.times);
+
+  final String tool;
+  final int times;
 
   @override
-  List<Object?> get props => [id, label, primary, danger, disabledReason];
+  List<Object?> get props => [tool, times];
 }
 
-/// The card that closes the conversation: what the task waits for, a
-/// note (why the plan is not shown yet), and its buttons.
-final class TaskCardVm extends Equatable {
-  const TaskCardVm({
-    required this.title,
-    required this.note,
-    this.buttons = const [],
-  });
+/// A row of *Same for more units?*: the suggestion it belongs to and the
+/// node's key.
+final class MoreRowRef extends Equatable {
+  const MoreRowRef(this.suggestion, this.key);
 
-  final String title;
-  final String note;
-  final List<TaskButtonVm> buttons;
+  final String suggestion;
+  final String key;
 
   @override
-  List<Object?> get props => [title, note, buttons];
+  List<Object?> get props => [suggestion, key];
 }
 
-/// One `kind  key` row of WHAT IT READ.
-typedef ReadRow = (String kind, String key);
+/// The panels on the right of the Assistant.
+enum AssistantTab {
+  task,
+  rights;
+
+  String get label => switch (this) {
+    task => S.current.panelThisTask,
+    rights => S.current.panelMayDo,
+  };
+}
+
+/// *This task*: the selected task's facts.
+final class TaskFactsVm extends Equatable {
+  const TaskFactsVm({
+    required this.taskId,
+    required this.badge,
+    this.owner = '',
+    this.events = 0,
+  });
+
+  final String taskId;
+  final TaskBadge badge;
+
+  /// Who asked (`user:olena`); empty when not known.
+  final String owner;
+
+  /// How many lines its conversation holds in this session.
+  final int events;
+
+  List<FactVm> get facts => [
+    FactVm(label: S.current.factTask, value: 'tasks/$taskId', mono: true),
+    FactVm(label: S.current.factTaskState, value: badge.label),
+    if (owner.isNotEmpty) FactVm(label: S.current.factAskedBy, value: owner),
+    if (events > 0) FactVm(label: S.current.factEvents, value: '$events'),
+  ];
+
+  @override
+  List<Object?> get props => [taskId, badge, owner, events];
+}
 
 /// Board *Assistant*: tasks on the left, the selected task's conversation
 /// with its card and the ask box in the middle, *This task* and *What it
-/// may do* on the right. With [empty] set (no agent link on the site) the
-/// middle shows it and [emptyAction] instead.
+/// may do* on the right. With [noAgent] (no agent link on the site) the
+/// middle says so and offers to add one.
 class AssistantPage extends StatelessWidget {
   const AssistantPage({
-    required this.newLabel,
-    required this.listNote,
     required this.sections,
     required this.onNew,
     required this.onTask,
     required this.events,
-    required this.draft,
-    required this.askHint,
-    required this.askLabel,
+    required this.composer,
     required this.onDraft,
     required this.onAsk,
-    required this.panels,
     required this.panel,
     required this.onPanel,
-    required this.facts,
-    required this.readsLabel,
     required this.reads,
-    required this.panelNote,
     required this.onButton,
+    this.agent,
+    this.noAgent = false,
     this.title,
-    this.status,
-    this.taskKey,
+    this.badge,
+    this.taskId,
+    this.plan,
+    this.onTick,
+    this.onFix,
+    this.onReveal,
+    this.run,
+    this.result,
+    this.more = const [],
+    this.onRow,
+    this.onMore,
+    this.stopped,
+    this.onWay,
+    this.choices,
+    this.onPick,
+    this.onAnswer,
     this.card,
-    this.askReason,
-    this.empty,
-    this.emptyAction,
-    this.onEmptyAction,
+    this.onChipRemove,
+    this.onAddChip,
+    this.facts,
+    this.rights,
+    this.onMode,
+    this.onRemovePrefix,
+    this.onAddPrefix,
+    this.onAddAgent,
     super.key,
   });
 
-  final String newLabel;
-  final String listNote;
   final List<TaskSectionVm> sections;
   final VoidCallback onNew;
   final ValueChanged<String> onTask;
 
+  /// The agent link's key; null when the site has none.
+  final String? agent;
+
+  /// The site has no agent link.
+  final bool noAgent;
+
+  /// The selected task's ask.
   final String? title;
-  final StatusPillVm? status;
+  final TaskBadge? badge;
 
-  /// `tasks/t-0142`.
-  final String? taskKey;
+  /// The selected task (`t-0142`).
+  final String? taskId;
   final List<ConversationEventVm> events;
+
+  /// The task's plan, above its card; null while it is not known.
+  final PlanCardVm? plan;
+
+  /// A step of [plan] was ticked; null: the plan is only shown.
+  final Toggled<int>? onTick;
+
+  /// A fix of a step (a suggestion id) was picked.
+  final ValueChanged<String>? onFix;
+
+  /// The masked arguments of a step (by number) are shown or masked again.
+  final ValueChanged<int>? onReveal;
+
+  /// The run of the plan, under it; null before a run.
+  final RunCardVm? run;
+
+  /// What a finished plan left behind.
+  final ResultCardVm? result;
+
+  /// *Same for more units?*: the suggestions with rows, under [result].
+  final List<MoreRowsCardVm> more;
+  final Toggled<MoreRowRef>? onRow;
+  final ValueChanged<String>? onMore;
+
+  /// Where a run stopped and the ways out.
+  final StoppedCardVm? stopped;
+  final ValueChanged<String>? onWay;
+
+  /// What the assistant asked the person, answered or not.
+  final ChoicesCardVm? choices;
+  final OptionPicked? onPick;
+
+  /// The picks of [choices] are sent (`Write the plan`).
+  final VoidCallback? onAnswer;
   final TaskCardVm? card;
-  final ValueChanged<String> onButton;
+  final ValueChanged<TaskButtonVm> onButton;
 
-  final String draft;
-  final String askHint;
-  final String askLabel;
-
-  /// Why asking is not possible (no write on the agent, no agent).
-  final String? askReason;
+  /// The ask box.
+  final ComposerVm composer;
+  final ValueChanged<String>? onChipRemove;
+  final VoidCallback? onAddChip;
   final ValueChanged<String> onDraft;
   final VoidCallback onAsk;
 
-  final List<TabItemVm> panels;
-  final String panel;
-  final ValueChanged<String> onPanel;
-  final List<FactVm> facts;
-  final String readsLabel;
-  final List<ReadRow> reads;
-  final String panelNote;
+  final AssistantTab panel;
+  final ValueChanged<AssistantTab> onPanel;
 
-  final String? empty;
-  final String? emptyAction;
-  final VoidCallback? onEmptyAction;
+  /// *This task*; null when no task is selected.
+  final TaskFactsVm? facts;
+
+  /// WHAT IT READ in this session; empty under *What it may do*.
+  final List<ReadRow> reads;
+
+  /// *What it may do*: shown in place of [facts] and [reads].
+  final RightsPanelVm? rights;
+  final ValueChanged<AgentModeVm>? onMode;
+  final ValueChanged<String>? onRemovePrefix;
+  final VoidCallback? onAddPrefix;
+
+  /// *Add the agent link*, when the site has none.
+  final VoidCallback? onAddAgent;
 
   @override
   Widget build(BuildContext context) {
@@ -134,16 +228,15 @@ class AssistantPage extends StatelessWidget {
         border: Border(right: BorderSide(color: c.line1)),
       ),
       child: TaskList(
-        newLabel: newLabel,
-        note: listNote,
         sections: sections,
         onNew: onNew,
         onTask: onTask,
-        newReason: empty,
+        agent: agent,
+        noAgent: noAgent,
       ),
     );
     final Widget middle;
-    if (empty case final e?) {
+    if (noAgent) {
       middle = Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 420),
@@ -152,16 +245,19 @@ class AssistantPage extends StatelessWidget {
             spacing: 16,
             children: [
               Text(
-                e,
+                const BlockedNoAgent().text,
                 textAlign: .center,
-                style: TextStyle(fontSize: 14, height: 1.5, color: c.text2),
-              ),
-              if (emptyAction case final a?)
-                Button.primary(
-                  label: a,
-                  icon: 'ui_add',
-                  onPressed: onEmptyAction,
+                style: TextStyle(
+                  fontSize: FontSizes.lg,
+                  height: LineHeights.body,
+                  color: c.text2,
                 ),
+              ),
+              Button.primary(
+                label: S.current.addAgent,
+                icon: AppIcon.uiAdd,
+                onPressed: onAddAgent,
+              ),
             ],
           ),
         ),
@@ -172,7 +268,7 @@ class AssistantPage extends StatelessWidget {
         children: [
           Container(
             height: 52,
-            padding: const EdgeInsets.symmetric(horizontal: 24),
+            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
             decoration: BoxDecoration(
               border: Border(bottom: BorderSide(color: c.line1)),
             ),
@@ -184,33 +280,75 @@ class AssistantPage extends StatelessWidget {
                     title ?? '',
                     overflow: .ellipsis,
                     style: TextStyle(
-                      fontSize: 17,
+                      fontSize: FontSizes.conversationTitle,
                       fontWeight: .w600,
                       color: c.text1,
                     ),
                   ),
                 ),
-                if (status case final s?) StatusPill(vm: s, dense: true),
-                if (taskKey case final k?)
-                  Text(k, style: mono(size: 12, color: c.text3)),
+                if (badge case final b?)
+                  StatusPill(
+                    vm: StatusPillVm(label: b.label, tone: b.tone),
+                    dense: true,
+                  ),
+                if (taskId case final id?)
+                  Text(
+                    'tasks/$id',
+                    style: mono(size: FontSizes.sm, color: c.text3),
+                  ),
               ],
             ),
           ),
           Expanded(
             child: Conversation(
               events: events,
-              trailing: card == null
+              trailing:
+                  plan == null &&
+                      card == null &&
+                      choices == null &&
+                      stopped == null
                   ? null
-                  : _Card(vm: card!, onButton: onButton),
+                  : Column(
+                      crossAxisAlignment: .stretch,
+                      children: [
+                        if (choices case final q?)
+                          ChoicesCard(
+                            vm: q,
+                            onPick: onPick ?? (_, _) {},
+                            onConfirm: onAnswer ?? () {},
+                          ),
+                        if (plan case final p?)
+                          PlanCard(
+                            vm: p,
+                            onTick: onTick,
+                            onFix: onFix,
+                            onReveal: onReveal,
+                          ),
+                        if (run case final r?) RunCard(vm: r),
+                        if (result case final r?) ResultCard(vm: r),
+                        for (final m in more)
+                          MoreRowsCard(
+                            vm: m,
+                            onRow: (key, {required on}) => onRow?.call(
+                              MoreRowRef(m.id, key),
+                              on: on,
+                            ),
+                            onAsk: () => onMore?.call(m.id),
+                          ),
+                        if (stopped case final st?)
+                          StoppedCard(vm: st, onPick: onWay),
+                        if (card case final k?)
+                          TaskCard(vm: k, onButton: onButton),
+                      ],
+                    ),
             ),
           ),
-          _Composer(
-            draft: draft,
-            hint: askHint,
-            label: askLabel,
-            reason: askReason,
+          AssistantComposer(
+            vm: composer,
             onDraft: onDraft,
             onAsk: onAsk,
+            onChipRemove: onChipRemove,
+            onAddChip: onAddChip,
           ),
         ],
       );
@@ -224,39 +362,61 @@ class AssistantPage extends StatelessWidget {
       child: Column(
         crossAxisAlignment: .stretch,
         children: [
-          SegmentedTabs(tabs: panels, selected: panel, onSelect: onPanel),
+          SegmentedTabs(
+            tabs: [
+              for (final t in AssistantTab.values)
+                TabItemVm(id: t.name, label: t.label),
+            ],
+            selected: panel.name,
+            onSelect: (id) => onPanel(AssistantTab.values.byName(id)),
+          ),
           Expanded(
             child: ListView(
-              padding: const EdgeInsets.all(18),
+              padding: Insets.sectionCard,
               children: [
-                FactGrid(facts: facts, labelWidth: 96),
+                if (rights case final r?)
+                  RightsPanel(
+                    vm: r,
+                    onMode: onMode,
+                    onRemovePrefix: onRemovePrefix,
+                    onAddPrefix: onAddPrefix,
+                  )
+                else
+                  FactGrid(facts: facts?.facts ?? const [], labelWidth: 96),
                 if (reads.isNotEmpty) ...[
                   const SizedBox(height: 20),
-                  SectionLabel(readsLabel),
-                  const SizedBox(height: 8),
-                  for (final (kind, key) in reads)
+                  SectionLabel(S.current.whatItRead),
+                  Gaps.sm,
+                  for (final ReadRow(:tool, :times) in reads)
                     Padding(
                       padding: const EdgeInsets.only(bottom: 6),
                       child: Row(
                         crossAxisAlignment: .start,
                         spacing: 8,
                         children: [
-                          Text(kind, style: mono(size: 12, color: c.good)),
+                          Text(
+                            tool,
+                            style: mono(size: FontSizes.sm, color: c.good),
+                          ),
                           Expanded(
                             child: Text(
-                              key,
-                              style: mono(size: 12, color: c.text2),
+                              times > 1 ? '× $times' : '',
+                              style: mono(size: FontSizes.sm, color: c.text2),
                             ),
                           ),
                         ],
                       ),
                     ),
                 ],
-                if (panelNote.isNotEmpty) ...[
+                if (reads.isNotEmpty) ...[
                   const SizedBox(height: 14),
                   Text(
-                    panelNote,
-                    style: TextStyle(fontSize: 12, height: 1.5, color: c.text3),
+                    S.current.readsNote,
+                    style: TextStyle(
+                      fontSize: FontSizes.sm,
+                      height: LineHeights.body,
+                      color: c.text3,
+                    ),
                   ),
                 ],
               ],
@@ -273,166 +433,6 @@ class AssistantPage extends StatelessWidget {
           left,
           Expanded(child: middle),
           right,
-        ],
-      ),
-    );
-  }
-}
-
-class _Card extends StatelessWidget {
-  const _Card({required this.vm, required this.onButton});
-
-  final TaskCardVm vm;
-  final ValueChanged<String> onButton;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    return Container(
-      margin: const EdgeInsets.only(left: 42),
-      decoration: BoxDecoration(
-        color: c.ground1,
-        border: Border.all(color: c.line2),
-        borderRadius: Radii.card,
-      ),
-      child: Column(
-        crossAxisAlignment: .stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
-            child: SectionLabel(vm.title),
-          ),
-          Container(
-            color: c.warnTint,
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-            child: Text(
-              vm.note,
-              style: TextStyle(fontSize: 13, height: 1.45, color: c.warn),
-            ),
-          ),
-          if (vm.buttons.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.all(12),
-              child: Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                alignment: .end,
-                children: [
-                  for (final b in vm.buttons)
-                    if (b.primary)
-                      Button.primary(
-                        label: b.label,
-                        disabledReason: b.disabledReason,
-                        onPressed: b.disabledReason == null
-                            ? () => onButton(b.id)
-                            : null,
-                      )
-                    else if (b.danger)
-                      Button.danger(
-                        label: b.label,
-                        disabledReason: b.disabledReason,
-                        onPressed: b.disabledReason == null
-                            ? () => onButton(b.id)
-                            : null,
-                      )
-                    else
-                      Button.secondary(
-                        label: b.label,
-                        disabledReason: b.disabledReason,
-                        onPressed: b.disabledReason == null
-                            ? () => onButton(b.id)
-                            : null,
-                      ),
-                ],
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-/// The ask box: a field that keeps the draft, and Ask (Cmd+Enter).
-class _Composer extends StatefulWidget {
-  const _Composer({
-    required this.draft,
-    required this.hint,
-    required this.label,
-    required this.onDraft,
-    required this.onAsk,
-    this.reason,
-  });
-
-  final String draft;
-  final String hint;
-  final String label;
-  final String? reason;
-  final ValueChanged<String> onDraft;
-  final VoidCallback onAsk;
-
-  @override
-  State<_Composer> createState() => _ComposerState();
-}
-
-class _ComposerState extends State<_Composer> {
-  late final _text = TextEditingController(text: widget.draft);
-
-  @override
-  void didUpdateWidget(_Composer old) {
-    super.didUpdateWidget(old);
-    if (widget.draft != _text.text) {
-      _text.text = widget.draft;
-    }
-  }
-
-  @override
-  void dispose() {
-    _text.dispose();
-    super.dispose();
-  }
-
-  bool get _can => widget.reason == null && widget.draft.trim().isNotEmpty;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    return Container(
-      padding: const EdgeInsets.fromLTRB(24, 12, 24, 16),
-      decoration: BoxDecoration(
-        border: Border(top: BorderSide(color: c.line1)),
-      ),
-      child: Row(
-        crossAxisAlignment: .end,
-        spacing: 10,
-        children: [
-          Expanded(
-            child: CallbackShortcuts(
-              bindings: {
-                const SingleActivator(.enter, meta: true): () {
-                  if (_can) {
-                    widget.onAsk();
-                  }
-                },
-              },
-              child: TextField(
-                controller: _text,
-                enabled: widget.reason == null,
-                minLines: 1,
-                maxLines: 6,
-                onChanged: widget.onDraft,
-                style: TextStyle(fontSize: 14, color: c.text1),
-                decoration: InputDecoration(
-                  hintText: widget.reason ?? widget.hint,
-                  isDense: true,
-                ),
-              ),
-            ),
-          ),
-          Button.primary(
-            label: widget.label,
-            disabledReason: widget.reason,
-            onPressed: _can ? widget.onAsk : null,
-          ),
         ],
       ),
     );

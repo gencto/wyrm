@@ -1,6 +1,7 @@
-import 'package:async_redux/async_redux.dart';
 import 'package:auto_route/auto_route.dart';
 import 'package:business/redux/app_state.dart';
+import 'package:business/redux/common/action.dart';
+import 'package:models/workspace.dart';
 
 import 'app_router.dart';
 
@@ -10,7 +11,7 @@ import 'app_router.dart';
 ///
 /// With auto_route the destination is a type-safe generated route
 /// (`RegistrationRoute`, `HomeRoute`, …) rather than a string name.
-class GoAction extends ReduxAction<AppState> {
+class GoAction extends Action {
   GoAction._(this._navigate);
 
   factory GoAction.push(PageRouteInfo route) =>
@@ -25,6 +26,13 @@ class GoAction extends ReduxAction<AppState> {
       GoAction._(() => appRouter.navigate(route));
 
   factory GoAction.pop() => GoAction._(() => appRouter.maybePop());
+
+  /// Shows the workspace [ws] of the rail (the tabs of the Studio page).
+  factory GoAction.workspace(Workspace ws) => GoAction._(
+    () => appRouter
+        .innerRouterOf<TabsRouter>(StudioRoute.name)
+        ?.setActiveIndex(ws.index),
+  );
 
   /// Pops every route back to the root of the stack.
   factory GoAction.popUntilRoot() => GoAction._(() => appRouter.popUntilRoot());

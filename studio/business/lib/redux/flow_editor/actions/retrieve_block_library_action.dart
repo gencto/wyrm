@@ -1,7 +1,10 @@
+import 'package:async_redux/async_redux.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
+import 'package:models/block_info.dart';
+import 'package:models/library_off.dart';
 import 'package:wyrm_client/wyrm_client.dart';
 
-import '../../../wyrm/mappers/flow_blocks.dart';
+import '../../../wyrm/decode/block_library.dart';
 import '../../app_state.dart';
 import '../../common/action.dart';
 
@@ -10,30 +13,47 @@ import '../../common/action.dart';
 /// has no custom blocks: `flowEditor.libraryOff` keeps why, and the editor
 /// shows them off with that reason. Never a dialog: the editor asks by
 /// itself.
-class RetrieveBlockLibraryAction extends Action {
+///
+/// Started again by every save, update and removal, none of which waits
+/// for it: the reads run one at a time in the order they were started, so
+/// the last answer kept is the newest library; an answer for a site no
+/// longer viewed is dropped.
+class RetrieveBlockLibraryAction extends Action with Sequential<AppState> {
+  @override
+  Object? sequentialKeyParams() => runtimeType;
+
   @override
   Future<AppState?> reduce() async {
     final root = site.root;
     if (root == null) {
       return null;
     }
-    try {
-      final rows = await deps.wyrm
-          .invoke('$root/dataflows', 'list_blocks')
-          .toList();
-      final list = switch (rows) {
-        [VArray(:final v)] => v,
-        _ => rows,
-      };
-      final blocks = [for (final r in list) blockInfoOf(r)]
-        ..removeWhere((b) => b.name.isEmpty)
-        ..sort((a, b) => a.name.compareTo(b.name));
-      return state.copyWith.flowEditor(library: blocks.lock, libraryOff: null);
-    } on WyrmException catch (e) {
-      return state.copyWith.flowEditor(
-        library: const IListConst([]),
-        libraryOff: e.status.name,
-      );
+    final read = await readLibrary(deps.wyrm, root);
+    if (site.root != root) {
+      return null;
     }
+    return state.copyWith.flowEditor(
+      library: read.library,
+      libraryOff: read.off,
+    );
+  }
+}
+
+/// The library of the site at [root] (`list_blocks`), or why it is off.
+Future<({IList<BlockInfo> library, LibraryOff? off})> readLibrary(
+  WyrmApi api,
+  String root,
+) async {
+  try {
+    final rows = await api.invoke('$root/dataflows', 'list_blocks').toList();
+    return (
+      library: blockListOf(rows, where: 'list_blocks of $root').lock,
+      off: null,
+    );
+  } on WyrmException catch (e) {
+    return (
+      library: const IListConst<BlockInfo>([]),
+      off: LibraryOff.refused(e.status),
+    );
   }
 }

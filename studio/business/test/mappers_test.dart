@@ -1,19 +1,29 @@
-import 'package:business/wyrm/mappers/agent_task_mapper.dart';
-import 'package:business/wyrm/mappers/link_info_mapper.dart';
-import 'package:business/wyrm/mappers/live_value_mapper.dart';
+import 'package:business/wyrm/decode/agent_task.dart';
+import 'package:business/wyrm/decode/decoded.dart';
+import 'package:business/wyrm/decode/link_info.dart';
+import 'package:business/wyrm/decode/live_values.dart';
+import 'package:business/wyrm/decode/package_info.dart';
+import 'package:business/wyrm/decode/param_spec.dart';
+import 'package:business/wyrm/decode/peers.dart';
+import 'package:business/wyrm/decode/plain_value.dart';
 import 'package:business/wyrm/mappers/node_info_mapper.dart';
-import 'package:business/wyrm/mappers/package_info_mapper.dart';
-import 'package:business/wyrm/mappers/param_spec_mapper.dart';
-import 'package:business/wyrm/mappers/peer_mapper.dart';
-import 'package:business/wyrm/mappers/quarantine_entry_mapper.dart';
 import 'package:business/wyrm/mappers/value_text.dart';
 import 'package:business/wyrm/mappers/values.dart';
+import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:logging/logging.dart';
+import 'package:models/agent_task.dart';
 import 'package:models/link_mode.dart';
+import 'package:models/link_origin.dart';
+import 'package:models/link_state.dart';
+import 'package:models/package_kind.dart';
+import 'package:models/peer.dart';
 import 'package:models/peer_kind.dart';
-import 'package:models/quality.dart' as m;
+import 'package:models/quarantine_entry.dart';
 import 'package:models/task_state.dart';
 import 'package:wyrm_client/wyrm_client.dart';
+
+import 'support/agent_records.dart';
 
 /// Every meta goes through CBOR once, as it arrives from a gateway.
 NodeMeta wire(NodeMeta meta) {
@@ -85,8 +95,8 @@ void main() {
         ),
       );
 
-      expect(n.type, 'enum');
-      expect(n.writable, 'config');
+      expect(n.type, TypeCode.enum_);
+      expect(n.writable, Perm.config);
       expect(n.choices, ['info', 'debug']);
       expect(n.unit, '°C');
       expect(n.hasChildren, isFalse, reason: 'no has_nodes: no triangle');
@@ -109,34 +119,64 @@ void main() {
             },
           ),
         ),
-        state: linkStateOf(2),
+        where: 'test',
+        state: linkStateSampleOf(plainValueOf(2)).orWarn('test'),
       );
 
       expect(l.id, 'modbus');
       expect(l.driver, 'modbus');
       expect(l.mode, LinkMode.process);
-      expect(l.state, 'connected');
+      expect(l.state, LinkState.connected);
+      expect(l.origin, LinkOrigin.config);
     });
 
     test('state codes follow wyrm-admin STATES', () {
       expect(
-        [for (var i = 0; i < 6; i++) linkStateOf(i)],
         [
-          'installed',
-          'starting',
-          'connected',
-          'stopping',
-          'stopped',
-          'failed',
+          for (var i = 0; i < 6; i++)
+            linkStateSampleOf(plainValueOf(i)).orWarn('test'),
         ],
+        LinkState.values,
       );
-      expect(linkStateOf(99), 'installed');
-      expect(linkStateOf('failed'), 'failed');
+      expect(linkStateSampleOf(plainValueOf(99)), isA<Invalid<LinkState>>());
+      expect(
+        linkStateSampleOf(plainValueOf('failed')),
+        const Valid(LinkState.failed),
+      );
+    });
+
+    test('an attribute it cannot read is left at its default and logged, '
+        'the others stay', () {
+      final warnings = <String>[];
+      final sub = decodeLog.onRecord.listen((r) => warnings.add(r.message));
+      addTearDown(sub.cancel);
+      Logger.root.level = Level.ALL;
+      final l = linkInfoOf(
+        'x',
+        NodeMeta(
+          attr: {
+            'mode': const VStr('teleport'),
+            'origin': const VStr('moon'),
+            'driver': const VInt(3),
+            'package': const VStr('acme'),
+          },
+        ),
+        where: 'sys/links/x',
+      );
+      expect(l.mode, LinkMode.embedded);
+      expect(l.origin, LinkOrigin.config);
+      expect(l.driver, '');
+      expect(l.package, 'acme');
+      expect(warnings, [
+        'sys/links/x: link.driver: not a text',
+        'sys/links/x: link.mode: not a known name',
+        'sys/links/x: link.origin: not a known name',
+      ]);
     });
   });
 
   test('quarantineEntryOf: a broker that waits, its relays and key', () {
-    final q = quarantineEntryOf(
+    final read = quarantineEntryOf(
       'broker_plant',
       wire(
         NodeMeta(
@@ -152,12 +192,18 @@ void main() {
       ),
     );
 
-    expect(q.cn, 'broker:plant');
-    expect(q.node, 'broker_plant');
-    expect(q.kind, 'broker');
-    expect(q.via, ['site_a', 'site_b']);
-    expect(q.key, 'ab12');
-    expect(q.firstSeen, DateTime.utc(2026, 11, 8, 3, 32, 40));
+    expect(
+      read,
+      Valid<QuarantineEntry>(
+        QuarantineEntry.broker(
+          cn: 'broker:plant',
+          node: 'broker_plant',
+          firstSeen: DateTime.utc(2026, 11, 8, 3, 32, 40),
+          via: const ['site_a', 'site_b'].lock,
+          key: 'ab12',
+        ),
+      ),
+    );
   });
 
   test('packageInfoOf', () {
@@ -173,10 +219,11 @@ void main() {
           },
         ),
       ),
+      where: 'test',
     );
 
     expect(p.version, '0.1.0');
-    expect(p.kind, 'process');
+    expect(p.kind, PackageKind.process);
     expect(p.source, 'repository');
   });
 
@@ -195,7 +242,7 @@ void main() {
     );
     final link = Child('modbus', wire(NodeMeta(is_: const TText('wy:link'))));
 
-    final p = downstreamPeerOf('edge', broker)!;
+    final p = (downstreamPeerOf('edge', broker)! as Valid<Peer>).value;
     expect(p.site, 'plant');
     expect(p.kind, PeerKind.downstream);
     expect(p.parent, 'edge');
@@ -224,35 +271,24 @@ void main() {
       ['name', 'package', 'zip', 'token'],
     );
     expect(specs[0].required, isTrue);
-    expect(specs[1].type, 'enum');
+    expect(specs[1].type, TypeCode.enum_);
     expect(specs[1].choices, ['modbus', 'mqtt']);
-    expect(specs[2].editor, 'file');
+    expect(specs[2].editor, ParamEditor.file);
     expect(specs[3].secret, isTrue);
     expect(specs[3].editor, isNull);
     expect(specs[3].description, 'one-time');
   });
 
-  test('liveValueOf', () {
-    final v = liveValueOf(
-      const Sample(VFloat(21.5), q: Quality.uncertain, t: 1794108760204785),
-    );
-
-    expect(v.value, 21.5);
-    expect(v.quality, m.Quality.uncertain);
-    expect(v.time.microsecondsSinceEpoch, 1794108760204785);
-  });
-
   test('agentTaskOf: a plan waiting for approval', () {
-    final t = agentTaskOf(
-      't1',
-      Value.from({
+    final t = taskOf(
+      taskRecord({
         'state': 'awaiting_approval',
         'ask': 'add a modbus device',
         'owner': 'user:admin',
         'plan': [
           {
-            'op': 'invoke',
-            'key': 'wy/edge/downstream/modbus',
+            'n': 1,
+            'invoke': 'wy/edge/downstream/modbus',
             'action': 'add_ip_connection',
             'args': {'host': '127.0.0.1', 'port': 502},
             'level': 'config',
@@ -263,6 +299,7 @@ void main() {
         'log': ['read wy/edge/downstream'],
         'tokens': 1200,
       }),
+      't1',
     );
 
     expect(t.state, TaskState.awaitingApproval);
@@ -271,6 +308,41 @@ void main() {
     expect(t.plan.single.approval, isTrue);
     expect(t.log.single, 'read wy/edge/downstream');
     expect(t.tokens, 1200);
+  });
+
+  // A step of an agent link older than ADR 0049 (`{op, key, args}`) is no
+  // step of the record Studio reads: such a link has no `doc` to read it
+  // through (ADR 0049 §1), and a record that holds one names the field.
+  test('agentTaskOf: a record that is not one names its field', () {
+    expect(
+      agentTaskOf(
+        't1',
+        taskRecord({
+          'state': 'awaiting_approval',
+          'plan': [
+            {'op': 'invoke', 'key': 'wy/edge/downstream/modbus', 'n': 1},
+          ],
+        }),
+      ),
+      isA<Invalid<AgentTask>>().having(
+        (i) => i.field,
+        'field',
+        'AgentTaskRecord.plan[0]',
+      ),
+    );
+    expect(
+      agentTaskOf('t1', Value.from({'state': 'done'})),
+      isA<Invalid<AgentTask>>(),
+      reason: 'the owner, the ask and the plan are required',
+    );
+    expect(
+      agentTaskOf('t1', taskRecord({'state': 'thinking'})),
+      isA<Invalid<AgentTask>>().having(
+        (i) => i.field,
+        'field',
+        'AgentTaskRecord.state',
+      ),
+    );
   });
 
   group('values', () {
@@ -312,33 +384,33 @@ void main() {
     ];
 
     test('an enum index is its name', () {
-      expect(valueText(2, choices: levels), 'info');
-      expect(valueText(2, choices: status), 'Connected');
-      expect(valueText(0, choices: status), 'Unknown');
-      expect(valueText(2.0, choices: levels), 'info');
+      expect(valueText(plainValueOf(2), choices: levels), 'info');
+      expect(valueText(plainValueOf(2), choices: status), 'Connected');
+      expect(valueText(plainValueOf(0), choices: status), 'Unknown');
+      expect(valueText(plainValueOf(2.0), choices: levels), 'info');
     });
 
     test('an index out of range is the number', () {
-      expect(valueText(9, choices: levels), '9');
-      expect(valueText(-1, choices: levels), '-1');
+      expect(valueText(plainValueOf(9), choices: levels), '9');
+      expect(valueText(plainValueOf(-1), choices: levels), '-1');
     });
 
     test('a unit follows a number only, never an enum', () {
-      expect(valueText(2, choices: levels, unit: 'ms'), 'info');
-      expect(valueText(9, choices: levels, unit: 'ms'), '9');
-      expect(valueText(21.5, unit: '°C'), '21.5 °C');
-      expect(valueText(true, unit: '°C'), 'true');
-      expect(valueText('high', unit: '°C'), 'high');
+      expect(valueText(plainValueOf(2), choices: levels, unit: 'ms'), 'info');
+      expect(valueText(plainValueOf(9), choices: levels, unit: 'ms'), '9');
+      expect(valueText(plainValueOf(21.5), unit: '°C'), '21.5 °C');
+      expect(valueText(plainValueOf(true), unit: '°C'), 'true');
+      expect(valueText(plainValueOf('high'), unit: '°C'), 'high');
     });
 
     test('numbers are rounded for reading; structures are JSON', () {
-      expect(valueText(1.0 / 3), '0.333');
-      expect(valueText(1234.56), '1234.6');
-      expect(valueText(20.0), '20');
-      expect(valueText(7), '7');
-      expect(valueText(null), 'null');
-      expect(valueText({'a': 1}), '{"a":1}');
-      expect(valueText([1, 2]), '[1,2]');
+      expect(valueText(plainValueOf(1.0 / 3)), '0.333');
+      expect(valueText(plainValueOf(1234.56)), '1234.6');
+      expect(valueText(plainValueOf(20.0)), '20');
+      expect(valueText(plainValueOf(7)), '7');
+      expect(valueText(plainValueOf(null)), 'null');
+      expect(valueText(plainValueOf({'a': 1})), '{"a":1}');
+      expect(valueText(plainValueOf([1, 2])), '[1,2]');
     });
   });
 }

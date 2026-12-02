@@ -64,12 +64,20 @@ class ViewSymbol extends StatelessWidget {
             children: [
               Text(
                 vm.word,
-                style: boardText(size: d.label, weight: .w500, color: color),
+                style: boardText(
+                  size: viewFontSize(d.label),
+                  weight: .w500,
+                  color: color,
+                ),
               ),
               if (vm.value.isNotEmpty)
                 Text(
                   vm.unit.isEmpty ? vm.value : '${vm.value} ${vm.unit}',
-                  style: boardText(size: d.label, color: c.text3, code: true),
+                  style: boardText(
+                    size: viewFontSize(d.label),
+                    color: c.text3,
+                    code: true,
+                  ),
                 ),
             ],
           ),

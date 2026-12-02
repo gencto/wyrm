@@ -1,32 +1,52 @@
-import 'dart:async';
-
 import 'package:async_redux/async_redux.dart';
 import 'package:auto_route/auto_route.dart';
 import 'package:business/redux/app_state.dart';
-import 'package:business/redux/login/actions/log_in_action.dart';
-import 'package:business/redux/login/actions/open_tree_action.dart';
+import 'package:business/redux/clock/actions/tick_clock_action.dart';
+import 'package:business/redux/device/actions/accept_offer_action.dart';
+import 'package:business/redux/device/actions/decline_offer_action.dart';
+import 'package:business/redux/device/actions/forget_account_action.dart';
+import 'package:business/redux/device/actions/set_re_enable_action.dart';
+import 'package:business/redux/device/actions/unlock_with_device_action.dart';
+import 'package:business/redux/device/actions/use_password_action.dart';
+import 'package:business/redux/discovery/actions/choose_found_gateway_action.dart';
+import 'package:business/redux/discovery/actions/confirm_trust_action.dart';
+import 'package:business/redux/discovery/actions/find_gateways_action.dart';
+import 'package:business/redux/discovery/actions/probe_typed_range_action.dart';
+import 'package:business/redux/discovery/actions/set_range_action.dart';
+import 'package:business/redux/discovery/actions/set_range_port_action.dart';
+import 'package:business/redux/discovery/actions/set_trust_pending_action.dart';
+import 'package:business/redux/discovery/actions/toggle_discovery_action.dart';
+import 'package:business/redux/login/actions/open_log_in_action.dart';
+import 'package:business/redux/login/actions/pick_recent_gateway_action.dart';
 import 'package:business/redux/login/actions/probe_gateway_action.dart';
-import 'package:business/redux/login/actions/set_gateway_action.dart';
+import 'package:business/redux/login/actions/set_main_gateway_action.dart';
 import 'package:business/redux/login/actions/set_password_action.dart';
 import 'package:business/redux/login/actions/set_remember_action.dart';
+import 'package:business/redux/login/actions/set_standby_gateway_action.dart';
 import 'package:business/redux/login/actions/set_user_action.dart';
-import 'package:business/wyrm/session.dart';
-import 'package:localization/localization.dart';
+import 'package:business/redux/login/actions/sign_in_action.dart';
+import 'package:business/redux/login/actions/use_standby_action.dart';
+import 'package:business/wyrm/device_keys.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:models/login_failure.dart';
-import 'package:ui/alerts/unreachable_alert.dart';
-import 'package:ui/buttons/recent_chip.dart';
-import 'package:ui/containers/welcome_panel.dart';
-import 'package:ui/models/tone.dart';
+import 'package:models/host_platform.dart';
 import 'package:ui/models/value_changed.dart';
-import 'package:ui/pages/log_in_page.dart';
-import 'package:ui/shell/window_bar.dart';
+import 'package:ui/pages/log_in_data.dart';
+import 'package:ui/pages/log_in_screen.dart';
 
+import '../common/every.dart';
+import '../common/studio_version.dart';
 import '../common/validators.dart';
 import '../common/window.dart';
-import '../navigation/app_router.dart';
-import '../navigation/go_action.dart';
+import '../mappers/device_mappers.dart';
+import '../mappers/log_in_mappers.dart';
+import '../navigation/enter_studio_action.dart';
+import '../navigation/open_network_settings_action.dart';
 
+/// The log-in page (docs/design/specs/login.md, unlock-discover.md): it
+/// reads selectors, maps the domain through `app/lib/mappers/`, passes
+/// typed values (`LogInScreen` words them) and starts one action per
+/// intent. A log-in, an unlock and an answer to the offer leave for
+/// Studio through `EnterStudioAction`.
 @RoutePage()
 class LogInPageConnector extends StatelessWidget {
   const LogInPageConnector({super.key});
@@ -35,64 +55,39 @@ class LogInPageConnector extends StatelessWidget {
   Widget build(BuildContext context) => StoreConnector<AppState, _Vm>(
     debug: this,
     vm: () => _Factory(this),
-    // §6: the gateway in the field is probed as the page opens.
-    onInit: (store) => unawaited(store.dispatchAndWait(ProbeGatewayAction())),
-    builder: (context, vm) => LogInPage(
-      window: vm.window,
-      gateway: vm.gateway,
-      user: vm.user,
-      password: vm.password,
-      isWaiting: vm.isWaiting,
-      onPressedLogIn: vm.onPressedLogIn,
-      version: vm.version,
-      standby: vm.standby,
-      gatewayTone: vm.gatewayTone,
-      gatewayNote: vm.gatewayNote,
-      checking: vm.checking,
-      onGatewayLeave: vm.onGatewayLeave,
-      recent: vm.recent,
-      onRecent: vm.onRecent,
-      remember: vm.remember,
-      steps: vm.steps,
-      step: vm.step,
-      wrong: vm.wrong,
-      unreachable: vm.unreachable,
-      onRetry: vm.onPressedLogIn,
-      onUseStandby: vm.onUseStandby,
-      tls: vm.tls,
-      standbyLabel: vm.standbyLabel,
-      welcome: vm.welcome,
+    // §6: the gateway in the field is probed as the page opens, and the
+    // device unlock of its user is read (unlock-discover.md §2).
+    onInit: (store) => store.dispatch(OpenLogInAction()),
+    // A found gateway's `seen 3 s ago` moves on once a second while the
+    // search is open (`clock.now`).
+    builder: (context, vm) => Every(
+      period: const Duration(seconds: 1),
+      enabled: vm.screen.discover != null,
+      onTick: vm.onTick,
+      child: LogInScreen(
+        vm: vm.screen,
+        onLogIn: vm.onLogIn,
+        onGatewayLeave: vm.onGatewayLeave,
+        onRecent: vm.onRecent,
+        onUseStandby: vm.onUseStandby,
+        onFind: vm.onFind,
+        onLookAgain: vm.onLookAgain,
+        onPick: vm.onPick,
+        onProbe: vm.onProbe,
+        onOpenSettings: vm.onOpenSettings,
+        onTrust: vm.onTrust,
+        onCancelTrust: vm.onCancelTrust,
+        onOfferUse: vm.onOfferUse,
+        onOfferNotNow: vm.onOfferNotNow,
+        onOfferDontAsk: vm.onOfferDontAsk,
+        onUnlock: vm.onUnlock,
+        onAutoUnlock: vm.onAutoUnlock,
+        onUsePassword: vm.onUsePassword,
+        onAnotherAccount: vm.onAnotherAccount,
+      ),
     ),
   );
 }
-
-/// The gateway of the demo's central site (examples/demo/run.sh).
-const defaultGateway = 'http://127.0.0.1:8445';
-
-/// The version in the log-in footer (`app/pubspec.yaml`).
-const studioVersion = '1.0';
-
-/// A gateway's short name, as the board writes it: the first label of a host
-/// name (`plant.local` → `plant`), an address whole (`127.0.0.1`).
-String shortHost(Uri uri) {
-  final host = uri.host;
-  final address = RegExp(r'^[\d.]+$').hasMatch(host) || host.contains(':');
-  return address ? host : host.split('.').first;
-}
-
-/// `user:olena@plant` → `olena`.
-String _userName(String subject) {
-  final name = subject.startsWith('user:') ? subject.substring(5) : subject;
-  final at = name.indexOf('@');
-  return at < 0 ? name : name.substring(0, at);
-}
-
-/// `a`, `a and b`, `a, b and c`.
-String _list(List<String> items) => switch (items) {
-  [] => '',
-  [final one] => one,
-  [...final head, final last] => S.current.listAnd(head.join(', '), last),
-};
 
 /// Factory that creates a view-model for the StoreConnector.
 class _Factory extends VmFactory<AppState, LogInPageConnector, _Vm>
@@ -101,269 +96,215 @@ class _Factory extends VmFactory<AppState, LogInPageConnector, _Vm>
 
   @override
   _Vm fromStore() {
-    // The field holds one URL, or a main and a standby separated by a comma
-    // (ADR 0036): the page shows them as two fields.
-    final text = login.gateway ?? defaultGateway;
-    final parts = text.split(',').map((p) => p.trim()).toList();
-    final main = parts.first;
-    final standby = parts.length > 1 && parts[1].isNotEmpty ? parts[1] : null;
-    String join(String? a, String? b) => [
-      if (a != null && a.isNotEmpty) a,
-      if (b != null && b.isNotEmpty) b,
-    ].join(', ');
-
-    final uri = parseGateways(main).firstOrNull;
-    final short = uri == null ? main : shortHost(uri);
-    final failure = login.failure;
-    final ms = uri == null ? null : login.probes[gatewayKey(uri)];
-    final down = failure == LoginFailure.unreachable || ms == -1;
-    final standbyUri = standby == null
-        ? null
-        : parseGateways(standby).firstOrNull;
-    final busy = login.isWaiting;
-
-    Future<void> logIn() async {
-      // The default shown in the field is only a hint until it is written.
-      if (login.gateway == null) {
-        dispatchSync(SetGatewayAction(defaultGateway));
-      }
-      final status = await dispatchAndWait(LogInAction());
-      if (!status.isCompletedOk) {
-        return;
-      }
-      // The welcome stays until the first list of the tree has arrived.
-      await dispatchAndWait(OpenTreeAction());
-      // The auth guard is re-run by the token's listenable, but auto_route
-      // 11 does not redirect away from a resolved route on it: go there.
-      dispatchSync(GoAction.replace(const StudioRoute()));
-    }
-
+    final busy = waiting.logIn;
+    final field = login.field;
+    final standby = field.standbyUri;
+    final platform = hostPlatform();
     return _Vm(
-      window: windowBar(fullScreen: window.fullScreen),
-      gateway: FieldVm(
-        value: main,
-        validator: gatewayValidator,
-        onChanged: (v) => dispatchSync(SetGatewayAction(join(v, standby))),
-        enabled: !busy,
+      screen: LogInScreenVm(
+        window: windowBar(fullScreen: window.fullScreen),
+        gateway: FieldVm(
+          value: field.main,
+          validator: gatewayValidator,
+          onChanged: (v) => dispatchSync(SetMainGatewayAction(v)),
+          enabled: !busy,
+        ),
+        standby: FieldVm(
+          value: field.standby,
+          validator: standbyGatewayValidator,
+          onChanged: (v) => dispatchSync(SetStandbyGatewayAction(v)),
+          enabled: !busy,
+        ),
+        user: FieldVm(
+          value: login.user,
+          validator: requiredValidator.call,
+          onChanged: (v) => dispatchSync(SetUserAction(v)),
+          enabled: !busy,
+        ),
+        // A gateway password has no shape rules here: the administrator who
+        // made the user chose it, and the gateway is the one that checks it.
+        password: FieldVm(
+          value: login.password,
+          validator: requiredValidator.call,
+          onChanged: (v) => dispatchSync(SetPasswordAction(v)),
+          enabled: !busy,
+        ),
+        remember: FieldVm(
+          value: login.remember,
+          onChanged: (v) => dispatchSync(SetRememberAction(v)),
+          enabled: !busy,
+        ),
+        reEnable: FieldVm(
+          value: device.reEnable,
+          onChanged: (v) => dispatchSync(SetReEnableAction(v)),
+          enabled: !busy,
+        ),
+        version: studioVersion,
+        busy: busy,
+        reach: login.fieldState.tone,
+        note: login.fieldNote?.note,
+        checking: waiting.probeGateway,
+        recent: [for (final r in login.recentGateways) r.chip],
+        fieldLabel: login.fieldLabel,
+        step: login.step,
+        wrong: login.failure == .wrong,
+        unreachable: state.login.unreachable,
+        tls: login.tlsLine?.note,
+        standbyHost: field.standbyHost,
+        welcome: session.isAvailable && device.stage != .offer
+            ? WelcomeData(
+                user: site.userName,
+                site: site.name ?? '',
+                otherSites: site.otherSites,
+                role: site.role,
+                links: nodes.linkCount,
+                step: login.preload,
+                late: login.preloadLate.toSet(),
+              )
+            : null,
+        offer: session.isAvailable && device.stage == .offer
+            ? OfferData(
+                method: device.kind.method,
+                os: platform.os,
+                biometric: device.available,
+                site: device.offerSite,
+                user: site.userName,
+                role: site.role ?? '',
+                maxPerUser: device.maxPerUser,
+                passwordEveryDays: device.passwordEveryDays,
+                standbyHost: standby?.host,
+                busy: waiting.enableDevice,
+              )
+            : null,
+        unlock: switch (device.stage.form) {
+          final f? when !session.isAvailable => unlockDataOf(this, f, platform),
+          _ => null,
+        },
+        discover: discovery.open && discovery.pendingRow == null
+            ? _discover(platform)
+            : null,
+        trust: switch (discovery.pendingRow) {
+          final row? => TrustData(
+            site: row.site,
+            code: discovery.pendingCode,
+            host: discovery.pendingHost,
+            refused: discovery.trustRefused?.refused,
+            busy: waiting.trustGateway,
+          ),
+          null => null,
+        },
       ),
-      standby: FieldVm(
-        value: standby,
-        onChanged: (v) => dispatchSync(SetGatewayAction(join(main, v))),
-        enabled: !busy,
-      ),
-      user: FieldVm(
-        value: login.user,
-        validator: (v) => requiredValidator(v),
-        onChanged: (v) => dispatchSync(SetUserAction(v)),
-        enabled: !busy,
-      ),
-      // A gateway password has no shape rules here: the administrator who made
-      // the user chose it, and the gateway is the one that checks it.
-      password: FieldVm(
-        value: login.password,
-        validator: (v) => requiredValidator(v),
-        onChanged: (v) => dispatchSync(SetPasswordAction(v)),
-        error: failure == LoginFailure.wrong ? S.current.wrongPassword : null,
-        enabled: !busy,
-      ),
-      isWaiting: busy,
-      onPressedLogIn: () => unawaited(logIn()),
-      // The board shows the language in use, not a switcher (owner decision
-      // 2026-11-08, docs/design/specs/login.md §3.8).
-      version: S.current.studioVersion(studioVersion, S.current.languageName),
-      gatewayTone: down
-          ? Tone.bad
-          : ms == null
-          ? Tone.neutral
-          : Tone.good,
-      gatewayNote: down
-          ? S.current.gatewayNoAnswer(short)
-          : ms == null
-          ? null
-          : S.current.gatewayAnswered(short, ms),
-      checking: login.isProbing,
-      onGatewayLeave: () => unawaited(dispatchAndWait(ProbeGatewayAction())),
-      recent: [
-        for (final r in login.recent)
-          if (parseGateways(r).firstOrNull case final u?)
-            RecentChipVm(
-              id: r,
-              label: shortHost(u),
-              tone: switch (login.probes[gatewayKey(u)]) {
-                null => Tone.neutral,
-                -1 => Tone.bad,
-                _ => Tone.good,
-              },
-              current: r == text.trim(),
-            ),
-      ],
-      onRecent: (r) {
-        dispatchSync(SetGatewayAction(r));
-        unawaited(dispatchAndWait(ProbeGatewayAction(r)));
-      },
-      remember: FieldVm(
-        value: login.remember,
-        onChanged: (v) => dispatchSync(SetRememberAction(v)),
-        enabled: !busy,
-      ),
-      steps: [
-        S.current.stepReaching(short),
-        S.current.stepChecking,
-        S.current.stepReading,
-      ],
-      step: login.step,
-      wrong: failure == LoginFailure.wrong,
-      unreachable: failure == LoginFailure.unreachable
-          ? UnreachableAlertVm(
-              detail: [main, ?login.reason].join(' · '),
-              advice: S.current.unreachableAdvice,
-              standby: standbyUri == null
-                  ? null
-                  : '${standbyUri.host}:${standbyUri.port}',
-            )
-          : null,
+      onLogIn: () => dispatch(EnterStudioAction(SignInAction())),
+      onGatewayLeave: () => dispatch(ProbeGatewayAction()),
+      onRecent: (r) => dispatch(PickRecentGatewayAction(r)),
       onUseStandby: standby == null
           ? null
-          : () {
-              dispatchSync(SetGatewayAction(join(standby, main)));
-              unawaited(logIn());
-            },
-      tls: uri?.scheme == 'https'
-          ? S.current.tlsCertificateOf(
-              site.gateway != null &&
-                      parseGateways(site.gateway!).firstOrNull?.origin ==
-                          uri!.origin &&
-                      site.name != null
-                  ? site.name!
-                  : short,
-            )
-          : null,
-      standbyLabel: standbyUri == null
+          : () => dispatch(EnterStudioAction(UseStandbyAction())),
+      onFind: busy ? null : () => dispatch(ToggleDiscoveryAction()),
+      onLookAgain: () => dispatch(FindGatewaysAction()),
+      onPick: (site) => dispatch(ChooseFoundGatewayAction(site)),
+      onProbe: () => dispatch(ProbeTypedRangeAction()),
+      onOpenSettings: OpenNetworkSettingsAction.pageOf(platform) == null
           ? null
-          : S.current.standbyIs('${standbyUri.host}:${standbyUri.port}'),
-      welcome: session.isAvailable ? _welcome() : null,
+          : () => dispatch(OpenNetworkSettingsAction()),
+      onTrust: discovery.trustPending == null
+          ? null
+          : () => dispatch(ConfirmTrustAction()),
+      onCancelTrust: () => dispatchSync(SetTrustPendingAction(null)),
+      onOfferUse: () => dispatch(EnterStudioAction(AcceptOfferAction())),
+      onOfferNotNow: () => dispatch(EnterStudioAction(DeclineOfferAction())),
+      onOfferDontAsk: () =>
+          dispatch(EnterStudioAction(DeclineOfferAction(dontAsk: true))),
+      onUnlock: login.keyReady
+          ? () => dispatch(EnterStudioAction(UnlockWithDeviceAction()))
+          : null,
+      onAutoUnlock: login.keyReady
+          ? () =>
+                dispatch(EnterStudioAction(UnlockWithDeviceAction(auto: true)))
+          : null,
+      onUsePassword: () => dispatchSync(UsePasswordAction()),
+      onAnotherAccount: () => dispatchSync(ForgetAccountAction()),
+      onTick: () => dispatchSync(TickClockAction()),
     );
   }
 
-  /// What is known while the tree opens: who and where from `me()`, the
-  /// sites from the switcher's list, the links from the first list, and the
-  /// steps of the preload (docs/design/specs/login.md §5).
-  WelcomePanelVm _welcome() {
-    final name = site.name ?? '';
-    final others = [
-      for (final c in site.choices)
-        if (c.site != name) c.site,
-    ];
-    final role = site.role;
-    final prefix = '${site.root}/downstream/';
-    final links = nodes.table.keys
-        .where((k) => k.startsWith(prefix))
-        .where((k) => !k.substring(prefix.length).contains('/'))
-        .length;
-    final late = login.preloadLate.toSet();
-    return WelcomePanelVm(
-      title: S.current.welcomeUser(_userName(site.user ?? login.user ?? '')),
-      site: name,
-      // The preload of OpenTreeAction, one line a step; a late one says it
-      // goes on after Studio opens.
-      steps: [
-        for (final (i, label) in [
-          S.current.preloadTree(name),
-          S.current.preloadFlows,
-          S.current.preloadBlocks,
-          S.current.preloadLinks,
-          S.current.preloadSites,
-        ].indexed)
-          if (late.contains(i)) S.current.preloadLater(label) else label,
-      ],
-      step: login.preload,
-      late: late,
-      facts: [
-        if (role != null && role.isNotEmpty)
-          [
-            S.current.roleOnSite(role, name),
-            if (others.isNotEmpty) S.current.reachesSites(_list(others)),
-          ].join(' · '),
-        if (links > 0) S.current.linksCount(links),
-      ],
-    );
-  }
+  /// *Find on this network* (unlock-discover.md §4).
+  DiscoverData _discover(HostPlatform platform) => DiscoverData(
+    rows: [for (final r in discovery.rowsAt(clock.now)) r.line],
+    scanning: discovery.scanning,
+    probing: discovery.probing,
+    ended: discovery.ended,
+    network: discovery.network,
+    subnet: discovery.subnet,
+    range: FieldVm(
+      value: discovery.rangeText,
+      onChanged: (v) => dispatchSync(SetRangeAction(v)),
+    ),
+    port: FieldVm(
+      value: discovery.portText,
+      onChanged: (v) => dispatchSync(SetRangePortAction(v)),
+    ),
+    rangeProblem: discovery.rangeFault?.problem,
+    portBad: discovery.probePort == null,
+    permission: platform.permission,
+    settings: OpenNetworkSettingsAction.pageOf(platform) != null,
+  );
 }
 
-/// The view-model holds the part of the Store state the dumb-widget needs.
+/// What the page draws ([screen], compared), whether its optional controls
+/// react (compared), and what it starts (not).
 class _Vm extends Vm {
   _Vm({
-    required this.window,
-    required this.gateway,
-    required this.standby,
-    required this.user,
-    required this.password,
-    required this.isWaiting,
-    required this.onPressedLogIn,
-    required this.version,
-    required this.gatewayTone,
-    required this.gatewayNote,
-    required this.checking,
+    required this.screen,
+    required this.onLogIn,
     required this.onGatewayLeave,
-    required this.recent,
     required this.onRecent,
-    required this.remember,
-    required this.steps,
-    required this.step,
-    required this.wrong,
-    required this.unreachable,
     required this.onUseStandby,
-    required this.tls,
-    required this.standbyLabel,
-    required this.welcome,
+    required this.onFind,
+    required this.onLookAgain,
+    required this.onPick,
+    required this.onProbe,
+    required this.onOpenSettings,
+    required this.onTrust,
+    required this.onCancelTrust,
+    required this.onOfferUse,
+    required this.onOfferNotNow,
+    required this.onOfferDontAsk,
+    required this.onUnlock,
+    required this.onAutoUnlock,
+    required this.onUsePassword,
+    required this.onAnotherAccount,
+    required this.onTick,
   }) : super(
          equals: [
-           window,
-           gateway,
-           standby,
-           user,
-           password,
-           isWaiting,
-           version,
-           gatewayTone,
-           gatewayNote,
-           checking,
-           recent,
-           remember,
-           steps,
-           step,
-           wrong,
-           unreachable,
+           screen,
            onUseStandby != null,
-           tls,
-           standbyLabel,
-           welcome,
+           onFind != null,
+           onOpenSettings != null,
+           onTrust != null,
+           onUnlock != null,
+           onAutoUnlock != null,
          ],
        );
 
-  /// The frameless window's side of the top bar.
-  final WindowBarVm window;
-
-  final FieldVm<String?> gateway;
-  final FieldVm<String?> standby;
-  final FieldVm<String?> user;
-  final FieldVm<String?> password;
-  final bool isWaiting;
-  final VoidCallback onPressedLogIn;
-  final String version;
-  final Tone gatewayTone;
-  final String? gatewayNote;
-  final bool checking;
+  final LogInScreenVm screen;
+  final VoidCallback onLogIn;
   final VoidCallback onGatewayLeave;
-  final List<RecentChipVm> recent;
   final ValueChanged<String> onRecent;
-  final FieldVm<bool> remember;
-  final List<String> steps;
-  final int step;
-  final bool wrong;
-  final UnreachableAlertVm? unreachable;
   final VoidCallback? onUseStandby;
-  final String? tls;
-  final String? standbyLabel;
-  final WelcomePanelVm? welcome;
+  final VoidCallback? onFind;
+  final VoidCallback onLookAgain;
+  final ValueChanged<String> onPick;
+  final VoidCallback onProbe;
+  final VoidCallback? onOpenSettings;
+  final VoidCallback? onTrust;
+  final VoidCallback onCancelTrust;
+  final VoidCallback onOfferUse;
+  final VoidCallback onOfferNotNow;
+  final VoidCallback onOfferDontAsk;
+  final VoidCallback? onUnlock;
+  final VoidCallback? onAutoUnlock;
+  final VoidCallback onUsePassword;
+  final VoidCallback onAnotherAccount;
+  final VoidCallback onTick;
 }

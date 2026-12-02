@@ -4,9 +4,12 @@ import 'package:material_ui/material_ui.dart';
 import '../indicators/quality_mark.dart';
 import '../models/tone.dart';
 import '../theme/extensions/colors.dart';
+import '../theme/radii.dart';
+import '../theme/spacing.dart';
+import '../theme/typography.dart';
 
 /// One tab: a label and an optional count.
-final class TabItemVm extends Equatable {
+final class TabItemVm<T> extends Equatable {
   const TabItemVm({
     required this.id,
     required this.label,
@@ -15,7 +18,7 @@ final class TabItemVm extends Equatable {
     this.disabledReason,
   });
 
-  final String id;
+  final T id;
   final String label;
   final String? count;
 
@@ -31,20 +34,24 @@ final class TabItemVm extends Equatable {
 
 /// The underlined tab bar of the workspaces and inspectors: 40 high, the
 /// current tab in text/1 with a 2 px ember line, the others in text/3.
-class SegmentedTabs extends StatelessWidget {
-  const SegmentedTabs({
+class SegmentedTabs<T> extends StatelessWidget {
+  /// [onSelect] gets the id of the tab tapped.
+  SegmentedTabs({
     required this.tabs,
     required this.selected,
-    required this.onSelect,
+    required ValueChanged<T> onSelect,
     this.plainCounts = false,
     this.height = 40,
     this.equal = false,
     super.key,
-  });
+  }) : _onSelect = [for (final t in tabs) () => onSelect(t.id)];
 
-  final List<TabItemVm> tabs;
-  final String selected;
-  final ValueChanged<String> onSelect;
+  final List<TabItemVm<T>> tabs;
+  final T selected;
+
+  // The callback is applied to each id here, in the constructor: a field
+  // of type `ValueChanged<T>` would hold `T` against its variance.
+  final List<VoidCallback> _onSelect;
 
   /// Counts as plain 12 text after the label, not pills (Explorer's device
   /// tabs, docs/design/specs/explorer.md §3.3).
@@ -77,14 +84,14 @@ class SegmentedTabs extends StatelessWidget {
     );
   }
 
-  Widget _tab(BuildContext context, TabItemVm t) {
+  Widget _tab(BuildContext context, TabItemVm<T> t) {
     final c = context.colors;
     final tab = InkWell(
-      onTap: t.disabledReason == null ? () => onSelect(t.id) : null,
+      onTap: t.disabledReason == null ? _onSelect[tabs.indexOf(t)] : null,
       child: Container(
         height: height,
         padding: EdgeInsets.symmetric(
-          horizontal: equal ? 4 : (plainCounts ? 14 : 12),
+          horizontal: equal ? AppSpacing.xs : (plainCounts ? 14 : 12),
         ),
         alignment: equal ? Alignment.center : null,
         decoration: BoxDecoration(
@@ -105,7 +112,7 @@ class SegmentedTabs extends StatelessWidget {
                 maxLines: 1,
                 overflow: .ellipsis,
                 style: TextStyle(
-                  fontSize: equal ? 13 : 14,
+                  fontSize: equal ? FontSizes.md : FontSizes.lg,
                   fontWeight: t.id == selected ? .w500 : .w400,
                   color: t.disabledReason != null
                       ? c.muted
@@ -114,24 +121,27 @@ class SegmentedTabs extends StatelessWidget {
               ),
             ),
             if (t.count case final n? when plainCounts)
-              Text(n, style: TextStyle(fontSize: 12, color: c.text3))
+              Text(
+                n,
+                style: TextStyle(fontSize: FontSizes.sm, color: c.text3),
+              )
             else if (t.count case final n?)
               Container(
                 constraints: const BoxConstraints(minWidth: 22),
                 height: 22,
-                padding: const EdgeInsets.symmetric(horizontal: 6),
+                padding: Insets.badge,
                 decoration: BoxDecoration(
                   color: t.countTone == .neutral
                       ? c.ground4
                       : toneTint(c, t.countTone),
-                  borderRadius: BorderRadius.circular(11),
+                  borderRadius: BorderRadius.circular(AppRadii.toggle),
                 ),
                 child: Center(
                   widthFactor: 1,
                   child: Text(
                     n,
                     style: TextStyle(
-                      fontSize: 12,
+                      fontSize: FontSizes.sm,
                       color: t.countTone == .neutral
                           ? c.text3
                           : toneColor(c, t.countTone),

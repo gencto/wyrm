@@ -4,8 +4,10 @@ import 'package:material_ui/material_ui.dart';
 
 import '../buttons/button.dart';
 import '../indicators/app_icon.dart';
+import '../indicators/app_icon_view.dart';
 import '../theme/extensions/colors.dart';
 import '../theme/radii.dart';
+import '../theme/sizes.dart';
 import '../theme/typography.dart';
 import 'view_style.dart';
 
@@ -178,7 +180,7 @@ class _Header extends StatelessWidget {
               maxLines: 1,
               overflow: .ellipsis,
               style: boardText(
-                size: density.label + 5,
+                size: viewFontSize(density.label + 5),
                 weight: .w600,
                 color: c.text1,
               ),
@@ -187,7 +189,7 @@ class _Header extends StatelessWidget {
           Text(
             vm.clock,
             style: boardText(
-              size: density.label + 1,
+              size: viewFontSize(density.label + 1),
               color: c.text3,
               code: true,
             ),
@@ -220,7 +222,7 @@ class _Banner extends StatelessWidget {
           Text(
             S.current.viewsAlarmsActive(vm.alarms),
             style: boardText(
-              size: density.label,
+              size: viewFontSize(density.label),
               weight: .w600,
               color: c.badText,
             ),
@@ -230,7 +232,10 @@ class _Banner extends StatelessWidget {
               vm.alarmText,
               maxLines: 1,
               overflow: .ellipsis,
-              style: boardText(size: density.label, color: c.badText),
+              style: boardText(
+                size: viewFontSize(density.label),
+                color: c.badText,
+              ),
             ),
           ),
           SizedBox(
@@ -238,7 +243,7 @@ class _Banner extends StatelessWidget {
             child: Button.danger(
               label: S.current.viewsAcknowledge,
               onPressed: onAcknowledge,
-              fontSize: density.label,
+              fontSize: viewFontSize(density.label),
             ),
           ),
         ],
@@ -263,7 +268,7 @@ class _Crumbs extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    final style = boardText(size: density.label, color: c.text3);
+    final style = boardText(size: viewFontSize(density.label), color: c.text3);
     return Padding(
       padding: EdgeInsets.fromLTRB(density.pad, 8, density.pad, 0),
       child: Row(
@@ -274,7 +279,7 @@ class _Crumbs extends StatelessWidget {
             child: Button.quiet(
               label: S.current.viewsBack,
               onPressed: onBack,
-              fontSize: density.label,
+              fontSize: viewFontSize(density.label),
               inset: 12,
             ),
           ),
@@ -328,7 +333,7 @@ class _Badge extends StatelessWidget {
       child: Text(
         '${item.badge}',
         style: boardText(
-          size: 12,
+          size: FontSizes.sm,
           weight: .w600,
           color: item.badgeState == .warn ? c.warn : c.badText,
         ),
@@ -364,7 +369,7 @@ class _Sidebar extends StatelessWidget {
                   maxLines: 1,
                   overflow: .ellipsis,
                   style: boardText(
-                    size: 13,
+                    size: FontSizes.md,
                     weight: i.selected ? .w600 : .w400,
                     color: i.selected ? c.emberSoft : c.text2,
                   ),
@@ -394,10 +399,10 @@ class _Sidebar extends StatelessWidget {
                 child: Text(
                   i.label.toUpperCase(),
                   style: boardText(
-                    size: 11,
+                    size: FontSizes.xs,
                     weight: .w600,
                     color: c.text4,
-                    tracking: 0.66,
+                    tracking: Trackings.smallLabel,
                   ),
                 ),
               ),
@@ -446,7 +451,7 @@ class _Tabs extends StatelessWidget {
                     Text(
                       i.label,
                       style: boardText(
-                        size: 16,
+                        size: FontSizes.sectionTitle,
                         weight: i.selected ? .w600 : .w400,
                         color: i.selected ? c.text1 : c.text3,
                       ),
@@ -508,7 +513,7 @@ class _BottomBar extends StatelessWidget {
                 maxLines: 1,
                 overflow: .ellipsis,
                 style: boardText(
-                  size: 12,
+                  size: FontSizes.sm,
                   weight: selected ? .w600 : .w400,
                   color: selected ? c.text1 : c.text3,
                 ),
@@ -556,12 +561,19 @@ class _BottomBar extends StatelessWidget {
                                 Expanded(
                                   child: Text(
                                     i.label,
-                                    style: boardText(size: 15, color: c.text1),
+                                    style: boardText(
+                                      size: FontSizes.xl,
+                                      color: c.text1,
+                                    ),
                                   ),
                                 ),
                                 if (i.badge > 0) _Badge(i),
                                 if (i.selected)
-                                  AppIcon('ui_check', size: 16, color: c.ember),
+                                  AppIconView(
+                                    AppIcon.uiCheck,
+                                    size: IconSizes.md,
+                                    color: c.ember,
+                                  ),
                               ],
                             ),
                           ),

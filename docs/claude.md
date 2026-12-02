@@ -37,6 +37,7 @@ wyrmd -c wyrmd.json5 user add claude --roles operator
 ## 3. What to expect
 - Before a change, Claude reads the node's `~meta`, runs a dry run and shows what it would send. A link built with spec 0.2.33 or later also checks the call itself without running it (`checked_by_link`: `ok` or the refusal the action would give, ADR 0047); an older link is checked against its `~meta` only. Claude Desktop asks you before each tool call. Allow only what you have read.
 - Several dependent steps (add a device, wait for it, set a value, expect a reading) go in one `plan_run`. Claude checks the plan first and applies it after you agree.
+- Claude does not approve a plan of the agent link (`tasks/<id>` ▸ `approve`): the connector refuses it and so does the gateway for the remote connector. Approve it in Studio (ADR 0049).
 - Keys: `downstream/modbus/plc1/temp` means a key on the gateway's own site. `wy/<site>/…` reaches a site below it.
 - When the session expires (8 h by default), the connector logs in again by itself.
 
@@ -46,10 +47,11 @@ wyrmd -c wyrmd.json5 user add claude --roles operator
 |---|---|
 | `wrong user or password, or the user is disabled` | Fix the settings under Settings → Extensions → WYRM. |
 | `TLS: invalid peer certificate: UnknownIssuer` | Set **Gateway CA certificate** to the PEM of the broker CA or of the self-signed certificate. |
-| `plain HTTP only on loopback` | Use `https://` for a gateway on another host. The gateway serves TLS when `tls_cert`/`tls_key` are set in `wyrmd.json5`. |
+| `plain HTTP only on loopback` | Use `https://` for a gateway on another host. The gateway serves TLS when `tls_cert`/`tls_key` or `tls: "site_ca"` are set in `wyrmd.json5`; for `site_ca`, set **Gateway CA certificate** to the broker's `data_dir/pki/ca.pem`. |
 | `Connection refused` | The gateway is not running, or the port is wrong (`gateway.listen` in `wyrmd.json5`). |
 | `refused_by_connector: … allow_config` | A config-level change. Turn on **Allow config-level changes** if the user's role should be used for it, or do it in Studio. After the switch, quit Claude Desktop (⌘Q) and open it again: a chat keeps talking to the connector process it started with, and that process read the old setting. `whoami` shows `connector.allow_config` as it is in force. |
 | `permission_denied` | The user's role does not allow it. |
+| `… takes no file: invoke it over the WebSocket, with arguments under 60 KiB` | A text or map argument is too large. Send less at a time (one branch of an import). Only a parameter with `editor: file` takes more (up to 64 MiB). |
 
 Logs: in Claude Desktop, open **Settings → Developer**, or open the extension's log file (`mcp-server-WYRM.log`).
 

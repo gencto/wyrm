@@ -4,18 +4,33 @@ import 'package:models/task_state.dart';
 import 'package:wyrm_client/wyrm_client.dart';
 
 import '../../../common/services/interface.dart';
-import '../../../wyrm/mappers/agent_task_mapper.dart';
-import '../../../wyrm/mappers/values.dart';
+import '../../../wyrm/decode/agent_task.dart';
 
 /// What [AgentTasksService] tells its listener.
 abstract class AgentTasksServiceListener {
-  /// Task [id] of the agent link is now in [state].
-  void onTaskState(String id, TaskState state);
+  /// Task [id] of the agent link is now in [state]; its run is at step
+  /// [step] and the latest step that ended is [finished] (both 0 before a
+  /// run). [suggestions] is how many the model offers (their texts are in
+  /// the record), [reviewing] says the model reads why the run stopped,
+  /// [replacedBy] names the task that took this one's place.
+  void onTaskState(
+    String id,
+    TaskState state, {
+    int step = 0,
+    int finished = 0,
+    int suggestions = 0,
+    int findings = 0,
+    bool reviewing = false,
+    String? replacedBy,
+  });
 }
 
 /// Follows the public `~val` of every task of one agent link
-/// (`<agent>/tasks/*`: `{state}` only, ADR 0005). The full record is the
-/// task's `~state` document, read on demand by the Assistant screen.
+/// (`<agent>/tasks/*`: `{state, step, of, last: {n, ok, result},
+/// suggestions?, reviewing?, replaced_by?}`, numbers, fixed words and task
+/// ids only, ADR 0049 §7 and its amendment). The full record, with the text of
+/// each step's result, is the task's `~state` document, read by the
+/// Assistant screen on each change.
 class AgentTasksService extends DisposableServiceInterface {
   AgentTasksService({required this._listener});
 
@@ -55,7 +70,20 @@ class AgentTasksService extends DisposableServiceInterface {
             )
             when key.startsWith(prefix)) {
           final id = key.substring(prefix.length);
-          _listener.onTaskState(id, taskStateOf(str(sample.v['state'])));
+          // a value that does not decode is logged with its field, and
+          // the task keeps what was known of it
+          if (agentTaskValueOf(sample.v).orWarn('task $id') case final v?) {
+            _listener.onTaskState(
+              id,
+              taskStateOf(v.state),
+              step: v.step,
+              finished: v.last?.n ?? 0,
+              suggestions: v.suggestions,
+              findings: v.findings,
+              reviewing: v.reviewing,
+              replacedBy: v.replacedBy,
+            );
+          }
         }
       },
       onError: (Object e) => logger.fine('tasks of $agent: $e'),

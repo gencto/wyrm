@@ -46,3 +46,14 @@ description = "Alarms: watches on points that raise, keep and export alarm recor
 kind = "wasm"
 features = ["process"]
 capabilities = { store_mb = 16 }
+
+[dev-dependencies]
+# tests/wire.rs: the alarm behind the SDK, as a caller on the wire meets it
+wyrm-link-sdk = { workspace = true, features = ["harness"] }
+wyrm-link-portable.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
+# src/tree.rs: the actions' snapshot in CBOR diagnostic notation
+minicbor.workspace = true
+
+[lints]
+workspace = true

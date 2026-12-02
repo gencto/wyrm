@@ -2,6 +2,15 @@
 //! preview's capture mode: the node decides as a deployed one does and reports what it would
 //! send, so every rule is checked without a device.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable,
+    clippy::print_stdout,
+    reason = "test code: a failed step fails the test"
+)]
+
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -99,7 +108,7 @@ fn event(id: u64) -> Msg {
 fn feed(n: &mut dyn Node, io: &Io, port: &str, msg: Msg) -> Vec<String> {
     let mut out = Out::default();
     n.input(port, msg, io, &mut out);
-    out.0.into_iter().map(|(p, _)| p).collect()
+    out.0.into_iter().map(|(p, _)| p.into_owned()).collect()
 }
 
 fn ran(sent: &[String]) -> bool {
@@ -343,7 +352,7 @@ fn the_action_block_names_its_ports() {
     let bad = |args: Value| {
         let mut c = cfg.clone();
         c.insert("args".into(), args);
-        nodes::ports("invoke", &c).unwrap_err()
+        nodes::ports("invoke", &c).unwrap_err().to_string()
     };
     assert!(bad(Value::UInt(1)).contains("args"));
     assert!(bad(map(&[("__x", Value::Null)])).contains("args.__x"));
@@ -360,7 +369,10 @@ async fn run_on_start_is_off_by_default_and_runs_exactly_once() {
     let tick = |n: &mut dyn Node| {
         let mut out = Out::default();
         n.tick(1, &mut out);
-        out.0.into_iter().map(|(p, _)| p).collect::<Vec<_>>()
+        out.0
+            .into_iter()
+            .map(|(p, _)| p.into_owned())
+            .collect::<Vec<_>>()
     };
     // off: no clock at the start, nothing runs
     let (mut n, probe) = capture("invoke", &[("args", map(&[("n", Value::UInt(3))]))]);

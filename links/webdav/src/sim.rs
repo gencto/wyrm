@@ -9,9 +9,10 @@ use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use tokio::task::JoinHandle;
+use wyrm_core::clock::now_us;
 use wyrm_filestore::backend::{parent_of, under};
 use wyrm_filestore::sim::{serve, SimRequest, SimResponse};
-use wyrm_filestore::util::{http_date, now_us, pct_decode, pct_encode};
+use wyrm_filestore::util::{http_date, pct_decode, pct_encode};
 use wyrm_filestore::xml::escape;
 
 /// The served collection: `http://<addr>/dav/files/alice`.

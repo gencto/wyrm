@@ -2,11 +2,13 @@
 //! 0003). Passwords are argon2id PHC strings; hashing happens before the
 //! operation is logged, so the WAL never sees a plaintext password.
 
-use argon2::password_hash::{rand_core::OsRng, PasswordHash, PasswordHasher, SaltString};
+use crate::devices::{KeyAlg, Platform};
+use argon2::password_hash::{PasswordHash, PasswordHasher, SaltString};
 use argon2::{Argon2, PasswordVerifier};
-use minicbor::{Decode, Encode};
-use serde::{Deserialize, Serialize};
+use minicbor::{decode, encode, Decode, Decoder, Encode, Encoder};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::BTreeMap;
+use wyrm_core::Perm;
 
 /// Longest accepted password: argon2 input is bounded to keep logins cheap.
 pub const MAX_PASSWORD: usize = 1024;
@@ -64,10 +66,149 @@ pub enum Op {
     SetRole {
         #[n(0)]
         role: String,
-        /// `(key expression, Perm code)` in match order.
+        /// In match order.
         #[n(1)]
-        grants: Vec<(String, u8)>,
+        grants: Vec<RoleGrant>,
     },
+    /// A device key of `user` (ADR 0050): only its public key.
+    #[n(6)]
+    AddDevice {
+        #[n(0)]
+        id: String,
+        #[n(1)]
+        user: String,
+        #[n(2)]
+        name: String,
+        /// By name, as the `String` it was.
+        #[n(3)]
+        platform: Platform,
+        /// By name (`es256`, `rs256`), as the `String` it was.
+        #[n(4)]
+        alg: KeyAlg,
+        #[n(5)]
+        public_key: Vec<u8>,
+        #[n(6)]
+        attestation: Option<Vec<u8>>,
+        /// Also the time the password was last used with this device.
+        #[n(7)]
+        at: u64,
+    },
+    /// A device login.
+    #[n(7)]
+    DeviceUsed {
+        #[n(0)]
+        id: String,
+        #[n(1)]
+        at: u64,
+    },
+    /// The password was used on the device (a password login that named it).
+    #[n(8)]
+    DevicePassword {
+        #[n(0)]
+        id: String,
+        #[n(1)]
+        at: u64,
+    },
+    /// An admin removed another user's device: the record stays as a tombstone, so the
+    /// device hears why and its owner sees who.
+    #[n(9)]
+    RemoveDevice {
+        #[n(0)]
+        id: String,
+        #[n(1)]
+        by: String,
+        #[n(2)]
+        at: u64,
+    },
+    /// The record goes (its owner turned it off, or forgot a tombstone).
+    #[n(10)]
+    ForgetDevice(#[n(0)] String),
+    /// Sign out everywhere: a new generation ends every session and signs every device
+    /// out, as a password change does.
+    #[n(11)]
+    EndSessions(#[n(0)] String),
+}
+
+/// Device records one user may have, tombstones and signed-out ones included; past it the
+/// oldest that cannot log in go first.
+pub const MAX_DEVICE_RECORDS: usize = 32;
+
+/// A device key (ADR 0050 §1.1). The gateway keeps the public key only.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Device {
+    pub user: String,
+    /// The user's generation at registration: a later one signs the device out.
+    pub user_gen: u64,
+    pub name: String,
+    pub platform: Platform,
+    pub alg: KeyAlg,
+    pub public_key: Vec<u8>,
+    pub attestation: Option<Vec<u8>>,
+    pub added: u64,
+    pub last_used: u64,
+    /// When the password was last used on this device.
+    pub password_at: u64,
+    /// `(by, at)` when an admin removed it.
+    pub removed: Option<(String, u64)>,
+}
+
+/// One grant of a role as the store keeps it. The level is a [`Perm`] in
+/// memory and its wire code on disk, in the layout SCHEMA 5 wrote for
+/// `(String, u8)`: CBOR `[key, code]` in the WAL, the same tuple in the
+/// snapshot. A code this build does not know refuses the record, so the
+/// store does not open (ADR 0029 item 12): a grant is never dropped on
+/// read, and a role never widens because a restricting grant before a broad
+/// one went missing (typing audit 2026-11-15, T4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RoleGrant {
+    /// Key expression; `{site}` stands for the gateway's site.
+    pub key: String,
+    pub perm: Perm,
+}
+
+fn unknown_code(key: &str, code: u8) -> String {
+    format!("role grant on {key}: unknown level code {code} (written by a newer WYRM?)")
+}
+
+impl<C> Encode<C> for RoleGrant {
+    fn encode<W: encode::Write>(
+        &self,
+        e: &mut Encoder<W>,
+        _ctx: &mut C,
+    ) -> Result<(), encode::Error<W::Error>> {
+        e.array(2)?.str(&self.key)?.u8(self.perm.code())?;
+        Ok(())
+    }
+}
+
+impl<'b, C> Decode<'b, C> for RoleGrant {
+    fn decode(d: &mut Decoder<'b>, _ctx: &mut C) -> Result<Self, decode::Error> {
+        if d.array()? != Some(2) {
+            return Err(decode::Error::message(
+                "role grant: [key, level code] expected",
+            ));
+        }
+        let key = d.str()?.to_owned();
+        let code = d.u8()?;
+        let perm =
+            Perm::try_from(code).map_err(|c| decode::Error::message(unknown_code(&key, c)))?;
+        Ok(Self { key, perm })
+    }
+}
+
+impl Serialize for RoleGrant {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        (&self.key, self.perm.code()).serialize(s)
+    }
+}
+
+impl<'de> Deserialize<'de> for RoleGrant {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let (key, code) = <(String, u8)>::deserialize(d)?;
+        let perm =
+            Perm::try_from(code).map_err(|c| serde::de::Error::custom(unknown_code(&key, c)))?;
+        Ok(Self { key, perm })
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -75,9 +216,12 @@ pub struct UserDb {
     pub users: BTreeMap<String, User>,
     /// Next generation; survives `RemoveUser`.
     pub next_gen: u64,
-    /// Roles changed at runtime: role → `(key expression, Perm code)`.
+    /// Roles changed at runtime: role → grants in match order.
     #[serde(default)]
-    pub roles: BTreeMap<String, Vec<(String, u8)>>,
+    pub roles: BTreeMap<String, Vec<RoleGrant>>,
+    /// Device keys by id (ADR 0050).
+    #[serde(default)]
+    pub devices: BTreeMap<String, Device>,
 }
 
 impl UserDb {
@@ -91,11 +235,46 @@ impl UserDb {
             .get_mut(name)
             .ok_or_else(|| format!("no user {name}"))
     }
+
+    fn device_mut(&mut self, id: &str) -> Result<&mut Device, String> {
+        self.devices
+            .get_mut(id)
+            .ok_or_else(|| format!("no device {id}"))
+    }
+
+    /// Can `d` log in now: not removed, and its owner's generation has not moved.
+    pub fn device_active(&self, d: &Device) -> bool {
+        d.removed.is_none() && self.users.get(&d.user).is_some_and(|u| u.gen == d.user_gen)
+    }
+
+    /// Keep `user` within [`MAX_DEVICE_RECORDS`]: drop the oldest records that cannot log in.
+    fn prune_devices(&mut self, user: &str) {
+        loop {
+            let mine: Vec<(&String, &Device)> = self
+                .devices
+                .iter()
+                .filter(|(_, d)| d.user == user)
+                .collect();
+            if mine.len() <= MAX_DEVICE_RECORDS {
+                return;
+            }
+            let Some(oldest) = mine
+                .iter()
+                .filter(|(_, d)| !self.device_active(d))
+                .min_by_key(|(id, d)| (d.removed.as_ref().map_or(d.added, |r| r.1), *id))
+                .map(|(id, _)| (*id).clone())
+            else {
+                return;
+            };
+            self.devices.remove(&oldest);
+        }
+    }
 }
 
 impl wyrm_state::State for UserDb {
     // 4: grant keys renamed by spec 0.2.0 (`SetRole` replays them renamed)
-    const SCHEMA: u32 = 4;
+    // 5: device keys (ADR 0050)
+    const SCHEMA: u32 = 5;
     type Op = Op;
 
     fn apply(&mut self, op: &Op) -> Result<(), String> {
@@ -137,21 +316,70 @@ impl wyrm_state::State for UserDb {
                 self.users
                     .remove(name)
                     .ok_or_else(|| format!("no user {name}"))?;
+                self.devices.retain(|_, d| &d.user != name);
+            }
+            Op::AddDevice {
+                id,
+                user,
+                name,
+                platform,
+                alg,
+                public_key,
+                attestation,
+                at,
+            } => {
+                if self.devices.contains_key(id) {
+                    return Err(format!("device {id} exists"));
+                }
+                let user_gen = self.get_mut(user)?.gen;
+                self.devices.insert(
+                    id.clone(),
+                    Device {
+                        user: user.clone(),
+                        user_gen,
+                        name: name.clone(),
+                        platform: *platform,
+                        alg: *alg,
+                        public_key: public_key.clone(),
+                        attestation: attestation.clone(),
+                        added: *at,
+                        last_used: *at,
+                        password_at: *at,
+                        removed: None,
+                    },
+                );
+                self.prune_devices(user);
+            }
+            Op::DeviceUsed { id, at } => self.device_mut(id)?.last_used = *at,
+            Op::DevicePassword { id, at } => self.device_mut(id)?.password_at = *at,
+            Op::RemoveDevice { id, by, at } => {
+                let d = self.device_mut(id)?;
+                if d.removed.is_none() {
+                    d.removed = Some((by.clone(), *at));
+                }
+                let user = d.user.clone();
+                self.prune_devices(&user);
+            }
+            Op::ForgetDevice(id) => {
+                self.devices
+                    .remove(id)
+                    .ok_or_else(|| format!("no device {id}"))?;
+            }
+            Op::EndSessions(name) => {
+                let gen = self.bump();
+                self.get_mut(name)?.gen = gen;
             }
             Op::SetRole { role, grants } => {
                 if !valid_name(role) {
                     return Err(format!("bad role name {role:?}"));
                 }
-                if let Some((_, c)) = grants
-                    .iter()
-                    .find(|(_, c)| wyrm_core::Perm::try_from(*c).is_err())
-                {
-                    return Err(format!("bad level code {c}"));
-                }
                 // keys stored before spec 0.2.0 under their new names
                 let grants = grants
                     .iter()
-                    .map(|(k, c)| (wyrm_core::keyspace::renamed(k).into_owned(), *c))
+                    .map(|g| RoleGrant {
+                        key: wyrm_core::keyspace::renamed(&g.key).into_owned(),
+                        perm: g.perm,
+                    })
                     .collect();
                 self.roles.insert(role.clone(), grants);
             }
@@ -182,7 +410,9 @@ pub fn check_password(pw: &str) -> Result<(), String> {
 
 /// argon2id with a fresh salt. CPU-heavy: call from a blocking thread.
 pub fn hash_password(pw: &str) -> Result<String, String> {
-    let salt = SaltString::generate(&mut OsRng);
+    // 16 bytes (the recommended salt length) from the one source; no panic when it fails
+    let salt = SaltString::encode_b64(&wyrm_core::rand::bytes::<16>().map_err(|e| e.to_string())?)
+        .map_err(|e| format!("argon2: {e}"))?;
     Argon2::default()
         .hash_password(pw.as_bytes(), &salt)
         .map(|h| h.to_string())
@@ -209,21 +439,341 @@ mod tests {
     use super::*;
     use wyrm_state::State;
 
+    fn grant(key: &str, perm: Perm) -> RoleGrant {
+        RoleGrant {
+            key: key.into(),
+            perm,
+        }
+    }
+
     #[test]
     fn grant_keys_before_spec_0_2_replay_renamed() {
         let mut db = UserDb::default();
         db.apply(&Op::SetRole {
             role: "ops".into(),
-            grants: vec![("wy/{site}/down/**".into(), 3), ("wy/**".into(), 1)],
+            grants: vec![
+                grant("wy/{site}/down/**", Perm::Write),
+                grant("wy/**", Perm::List),
+            ],
         })
         .unwrap();
         assert_eq!(
             db.roles["ops"],
             [
-                ("wy/{site}/downstream/**".to_string(), 3),
-                ("wy/**".to_string(), 1)
+                grant("wy/{site}/downstream/**", Perm::Write),
+                grant("wy/**", Perm::List)
             ]
         );
+    }
+
+    /// The users store as SCHEMA 5 wrote it: the same snapshot layout and the same `SetRole`
+    /// record, the level a bare code that nothing checks.
+    mod old {
+        use super::super::User;
+        use minicbor::{Decode, Encode};
+        use serde::{Deserialize, Serialize};
+        use std::collections::BTreeMap;
+
+        #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+        pub struct Db {
+            pub users: BTreeMap<String, User>,
+            pub next_gen: u64,
+            pub roles: BTreeMap<String, Vec<(String, u8)>>,
+            pub devices: BTreeMap<String, Device>,
+        }
+
+        /// A device record before its platform and algorithm were typed.
+        #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+        pub struct Device {
+            pub user: String,
+            pub user_gen: u64,
+            pub name: String,
+            pub platform: String,
+            pub alg: String,
+            pub public_key: Vec<u8>,
+            pub attestation: Option<Vec<u8>>,
+            pub added: u64,
+            pub last_used: u64,
+            pub password_at: u64,
+            pub removed: Option<(String, u64)>,
+        }
+
+        #[derive(Debug, Encode, Decode)]
+        pub enum Op {
+            #[n(0)]
+            AddUser {
+                #[n(0)]
+                name: String,
+                #[n(1)]
+                hash: String,
+                #[n(2)]
+                roles: Vec<String>,
+            },
+            #[n(5)]
+            SetRole {
+                #[n(0)]
+                role: String,
+                #[n(1)]
+                grants: Vec<(String, u8)>,
+            },
+            #[n(6)]
+            AddDevice {
+                #[n(0)]
+                id: String,
+                #[n(1)]
+                user: String,
+                #[n(2)]
+                name: String,
+                #[n(3)]
+                platform: String,
+                #[n(4)]
+                alg: String,
+                #[n(5)]
+                public_key: Vec<u8>,
+                #[n(6)]
+                attestation: Option<Vec<u8>>,
+                #[n(7)]
+                at: u64,
+            },
+        }
+
+        impl wyrm_state::State for Db {
+            const SCHEMA: u32 = 5;
+            type Op = Op;
+            fn apply(&mut self, op: &Op) -> Result<(), String> {
+                match op {
+                    Op::AddUser { name, hash, roles } => {
+                        self.next_gen += 1;
+                        let user = User {
+                            hash: hash.clone(),
+                            roles: roles.clone(),
+                            disabled: false,
+                            gen: self.next_gen,
+                        };
+                        self.users.insert(name.clone(), user);
+                    }
+                    Op::SetRole { role, grants } => {
+                        self.roles.insert(role.clone(), grants.clone());
+                    }
+                    Op::AddDevice {
+                        id,
+                        user,
+                        name,
+                        platform,
+                        alg,
+                        public_key,
+                        attestation,
+                        at,
+                    } => {
+                        let user_gen = self.users.get(user).map_or(0, |u| u.gen);
+                        self.devices.insert(
+                            id.clone(),
+                            Device {
+                                user: user.clone(),
+                                user_gen,
+                                name: name.clone(),
+                                platform: platform.clone(),
+                                alg: alg.clone(),
+                                public_key: public_key.clone(),
+                                attestation: attestation.clone(),
+                                added: *at,
+                                last_used: *at,
+                                password_at: *at,
+                                removed: None,
+                            },
+                        );
+                    }
+                }
+                Ok(())
+            }
+        }
+    }
+
+    fn old_device_op(platform: &str, alg: &str) -> old::Op {
+        old::Op::AddDevice {
+            id: "d1".into(),
+            user: "olena".into(),
+            name: "Mac".into(),
+            platform: platform.into(),
+            alg: alg.into(),
+            public_key: vec![4; 65],
+            attestation: Some(vec![1, 2]),
+            at: 7,
+        }
+    }
+
+    fn old_device_store(name: &str, platform: &str, snapshot: bool) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("wyrm-users-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut s = wyrm_state::Store::<old::Db>::open(&dir, b"users-key").unwrap();
+        s.apply(old::Op::AddUser {
+            name: "olena".into(),
+            hash: "$argon2id$x".into(),
+            roles: vec!["operator".into()],
+        })
+        .unwrap();
+        s.apply(old_device_op(platform, "es256")).unwrap();
+        if snapshot {
+            s.snapshot().unwrap();
+        }
+        dir
+    }
+
+    /// Review T5: a device's platform and key algorithm were `String`s, the algorithm parsed
+    /// again at every login. A store written then opens with them typed, from its WAL and
+    /// from its snapshot, and each record is the same bytes in both forms.
+    #[test]
+    fn devices_of_an_older_store_load_typed() {
+        for platform in Platform::NAMES {
+            for snapshot in [false, true] {
+                let dir = old_device_store("dev", platform, snapshot);
+                let s = wyrm_state::Store::<UserDb>::open(&dir, b"users-key").unwrap();
+                let d = s.state().devices["d1"].clone();
+                drop(s);
+                let _ = std::fs::remove_dir_all(&dir);
+                assert_eq!(
+                    (d.platform.name(), d.alg),
+                    (*platform, KeyAlg::Es256),
+                    "snapshot {snapshot}"
+                );
+            }
+        }
+        for (platform, alg) in [("macos", "es256"), ("windows", "rs256"), ("ios", "es256")] {
+            // WAL record
+            let bytes = minicbor::to_vec(old_device_op(platform, alg)).unwrap();
+            let op: Op = minicbor::decode(&bytes).unwrap();
+            assert!(matches!(&op, Op::AddDevice { platform: p, alg: a, .. }
+                if p.name() == platform && a.name() == alg));
+            assert_eq!(minicbor::to_vec(&op).unwrap(), bytes);
+            // snapshot body (postcard)
+            let old = old::Device {
+                user: "olena".into(),
+                user_gen: 3,
+                name: "Mac".into(),
+                platform: platform.into(),
+                alg: alg.into(),
+                public_key: vec![4; 65],
+                attestation: None,
+                added: 1,
+                last_used: 2,
+                password_at: 3,
+                removed: Some(("root".into(), 4)),
+            };
+            let bytes = postcard::to_stdvec(&old).unwrap();
+            let new: Device = postcard::from_bytes(&bytes).unwrap();
+            assert_eq!((new.platform.name(), new.alg.name()), (platform, alg));
+            assert_eq!(postcard::to_stdvec(&new).unwrap(), bytes);
+        }
+    }
+
+    /// A platform or algorithm this build does not know refuses the record and the store:
+    /// never read as some other platform, never a device that cannot be checked.
+    #[test]
+    fn unknown_device_names_refuse_the_store() {
+        for snapshot in [false, true] {
+            let dir = old_device_store("devbad", "web", snapshot);
+            let r = wyrm_state::Store::<UserDb>::open(&dir, b"users-key");
+            let _ = std::fs::remove_dir_all(&dir);
+            match r {
+                Ok(s) => panic!("snapshot {snapshot}: opened {:?}", s.state().devices),
+                Err(e) => assert!(e.to_string().contains("device platform"), "{e}"),
+            }
+        }
+        let bytes = minicbor::to_vec(old_device_op("macos", "ed25519")).unwrap();
+        assert!(minicbor::decode::<Op>(&bytes).is_err());
+    }
+
+    fn old_store(name: &str, grants: Vec<(String, u8)>, snapshot: bool) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("wyrm-users-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut s = wyrm_state::Store::<old::Db>::open(&dir, b"users-key").unwrap();
+        s.apply(old::Op::SetRole {
+            role: "ops".into(),
+            grants,
+        })
+        .unwrap();
+        if snapshot {
+            s.snapshot().unwrap();
+        }
+        dir
+    }
+
+    /// Review T4: grants were read with `filter_map(Perm::try_from(c).ok())`, so a restricting
+    /// grant with an unknown code was dropped and the broad one after it decided. A SCHEMA 5
+    /// snapshot with such a code opened, its grants kept as bare codes; now no form of that
+    /// store opens.
+    #[test]
+    fn unknown_level_code_refuses_the_store() {
+        let grants = vec![
+            ("wy/s/downstream/plc/secret".to_string(), 9),
+            ("wy/s/**".to_string(), Perm::Config.code()),
+        ];
+        for snapshot in [false, true] {
+            let dir = old_store("unknown", grants.clone(), snapshot);
+            let r = wyrm_state::Store::<UserDb>::open(&dir, b"users-key");
+            let _ = std::fs::remove_dir_all(&dir);
+            match r {
+                Ok(s) => panic!("snapshot {snapshot}: opened {:?}", s.state().roles),
+                Err(e) => assert!(e.to_string().contains("unknown level code 9"), "{e}"),
+            }
+        }
+        // the API cannot make one: a record with the code does not decode
+        let bytes = minicbor::to_vec(old::Op::SetRole {
+            role: "ops".into(),
+            grants,
+        })
+        .unwrap();
+        assert!(minicbor::decode::<Op>(&bytes).is_err());
+    }
+
+    /// A store written before the grants were typed opens as it was, from its WAL and from
+    /// its snapshot, and its restricting grant still decides first.
+    #[test]
+    fn grants_of_an_older_store_load_typed() {
+        let grants = vec![
+            ("wy/s/downstream/plc/secret".to_string(), Perm::None.code()),
+            ("wy/s/**".to_string(), Perm::Config.code()),
+        ];
+        for snapshot in [false, true] {
+            let dir = old_store("typed", grants.clone(), snapshot);
+            let s = wyrm_state::Store::<UserDb>::open(&dir, b"users-key").unwrap();
+            let ops = s.state().roles["ops"].clone();
+            drop(s);
+            let _ = std::fs::remove_dir_all(&dir);
+            assert_eq!(
+                ops,
+                [
+                    grant("wy/s/downstream/plc/secret", Perm::None),
+                    grant("wy/s/**", Perm::Config)
+                ],
+                "snapshot {snapshot}"
+            );
+            let level =
+                |k| wyrm_core::ptok::level_on(ops.iter().map(|g| (g.key.as_str(), g.perm)), k);
+            assert_eq!(level("wy/s/downstream/plc/secret"), Perm::None);
+            assert_eq!(level("wy/s/downstream/plc/t"), Perm::Config);
+        }
+        // the WAL record of a grant is the tuple's, byte for byte
+        let g = grant("wy/s/**", Perm::Read);
+        let tuple = ("wy/s/**".to_string(), Perm::Read.code());
+        assert_eq!(
+            minicbor::to_vec(&g).unwrap(),
+            minicbor::to_vec(&tuple).unwrap()
+        );
+        // and a SCHEMA 5 snapshot body decodes as today's state (else the store would
+        // rebuild from the WAL without a word), unless a code is unknown
+        let snapshot = |grants: &[(String, u8)]| {
+            let mut db = old::Db::default();
+            db.roles.insert("ops".into(), grants.to_vec());
+            postcard::to_stdvec(&db).unwrap()
+        };
+        let db: UserDb = postcard::from_bytes(&snapshot(&grants)).unwrap();
+        assert_eq!(
+            db.roles["ops"][0],
+            grant("wy/s/downstream/plc/secret", Perm::None)
+        );
+        let unknown = [("wy/s/**".to_string(), 9)];
+        assert!(postcard::from_bytes::<UserDb>(&snapshot(&unknown)).is_err());
     }
 
     #[test]

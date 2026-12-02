@@ -15,8 +15,16 @@ import 'package:business/redux/nodes/actions/select_node_action.dart';
 import 'package:business/redux/problems/actions/retry_problem_action.dart';
 import 'package:business/redux/system/actions/set_around_action.dart';
 import 'package:business/wyrm/mappers/log_line_mapper.dart';
+import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:models/catalog_item.dart';
+import 'package:models/install_field.dart';
+import 'package:models/install_path.dart';
+import 'package:models/install_phase.dart';
 import 'package:models/install_source.dart';
+import 'package:models/install_step.dart';
+import 'package:models/known_call.dart';
+import 'package:models/log_level.dart';
 import 'package:models/log_line.dart';
 import 'package:wyrm_client/wyrm_client.dart';
 
@@ -55,13 +63,15 @@ void main() {
     test('a list that fails marks the node and is a quiet problem with '
         'Try again; the list answering clears the mark', () async {
       api.metas[dev] = NodeMeta();
-      s.dispatchSync(SelectNodeAction(dev));
+      await s.dispatchAndWait(SelectNodeAction(dev));
       await Future<void>.delayed(Duration.zero);
       api.lists[dev]!.addError(WyrmException.of(Status.timeout, 'slow'));
       await Future<void>.delayed(Duration.zero);
 
       expect(s.state.nodes.listFailed[dev], 'timeout');
-      final e = s.state.problems.items.firstWhere((p) => p.call == 'list');
+      final e = s.state.problems.items.firstWhere(
+        (p) => p.call?.known == KnownCall.list,
+      );
       expect(e.key, dev);
       expect(e.quiet, isTrue);
       expect(e.retry, isNotNull);
@@ -79,7 +89,7 @@ void main() {
 
     test('a node the user may not list is empty, without a mark', () async {
       api.metas[dev] = NodeMeta();
-      s.dispatchSync(SelectNodeAction(dev));
+      await s.dispatchAndWait(SelectNodeAction(dev));
       await Future<void>.delayed(Duration.zero);
       api.lists[dev]!.addError(WyrmException.of(Status.permissionDenied, ''));
       await Future<void>.delayed(Duration.zero);
@@ -90,19 +100,21 @@ void main() {
     test('the meta of the selected node: no dialog, the mark, a toast; '
         'Read again reads it and clears the mark', () async {
       api.errors[dev] = WyrmException.of(Status.notAvailable, 'link is down');
-      s.dispatchSync(SelectNodeAction(dev));
+      await s.dispatchAndWait(SelectNodeAction(dev));
       await Future<void>.delayed(Duration.zero);
       await Future<void>.delayed(Duration.zero);
 
       expect(s.state.nodes.metaFailed[dev], 'not_available');
-      final e = s.state.problems.items.firstWhere((p) => p.call == 'meta');
+      final e = s.state.problems.items.firstWhere(
+        (p) => p.call?.known == KnownCall.meta,
+      );
       expect(e.quiet, isTrue, reason: 'nobody asked for this read');
       expect(s.state.problems.toasts, contains(e.id));
       expect(s.getAndRemoveFirstError(), isNull, reason: 'no dialog');
 
       api.errors.remove(dev);
       api.metas[dev] = NodeMeta();
-      s.dispatchSync(RetryReadAction(dev));
+      await s.dispatchAndWait(RetryReadAction(dev));
       await Future<void>.delayed(Duration.zero);
       await Future<void>.delayed(Duration.zero);
 
@@ -133,7 +145,7 @@ void main() {
       );
 
       final before = _count(api, 'subscribe', key);
-      s.dispatchSync(RetryReadAction(key));
+      await s.dispatchAndWait(RetryReadAction(key));
       expect(_count(api, 'subscribe', key), before + 1);
 
       api.subs[key]!.add(
@@ -143,9 +155,9 @@ void main() {
       expect(s.state.live.failed, isEmpty);
     });
 
-    test('Read again on a node with no failed read does nothing', () {
+    test('Read again on a node with no failed read does nothing', () async {
       final before = api.calls.length;
-      s.dispatchSync(RetryReadAction(dev));
+      await s.dispatchAndWait(RetryReadAction(dev));
       expect(api.calls.length, before);
     });
   });
@@ -153,23 +165,30 @@ void main() {
   group('Add a link: the refused answer (errors.md §3)', () {
     const links = 'wy/central/sys/links';
 
-    void answers({required String path, InstallSource? source}) =>
+    void answers({required InstallPath path, InstallSource? source}) =>
         s.dispatchSync(
           _Set(
             (st) => st.copyWith.linkInstall(
               path: path,
               item: 'driver:modbus',
+              catalog: const IListConst([
+                CatalogItem(
+                  id: 'driver:modbus',
+                  code: 'modbus',
+                  name: 'Modbus',
+                ),
+              ]),
               name: 'Bad Name',
               broker: 'central',
               source: source,
-              step: 2,
+              step: InstallStep.run,
             ),
           ),
         );
 
     test('the name the broker refused is kept with its words; a new name '
         'takes them away', () async {
-      answers(path: 'official');
+      answers(path: InstallPath.official);
       api.errors['$links ▸ install'] = WyrmException.of(
         Status.invalidParameter,
         'id: only lowercase letters, digits and `-`',
@@ -177,9 +196,9 @@ void main() {
       await s.dispatchAndWait(InstallLinkAction());
 
       final li = s.state.linkInstall;
-      expect(li.phase, 'failed');
+      expect(li.phase, InstallPhase.failed);
       expect(li.name, 'Bad Name', reason: 'the answers stay');
-      expect(li.refusedField, 'name');
+      expect(li.refusedField, InstallField.name);
       expect(li.refusedSaid, 'only lowercase letters, digits and `-`');
 
       s.dispatchSync(SetNameAction('good-name'));
@@ -189,7 +208,7 @@ void main() {
 
     test('a refused URL is the field of the source in use', () async {
       answers(
-        path: 'custom',
+        path: InstallPath.custom,
         source: const InstallSource.git(url: 'ftp://x', ref: 'main'),
       );
       api.errors['$links ▸ install_git'] = WyrmException.of(
@@ -197,12 +216,12 @@ void main() {
         'url: only https',
       );
       await s.dispatchAndWait(InstallLinkAction());
-      expect(s.state.linkInstall.refusedField, 'git');
+      expect(s.state.linkInstall.refusedField, InstallField.git);
       expect(s.state.linkInstall.refusedSaid, 'only https');
 
       // The name changing does not clear what was said of the URL.
       s.dispatchSync(SetNameAction('other'));
-      expect(s.state.linkInstall.refusedField, 'git');
+      expect(s.state.linkInstall.refusedField, InstallField.git);
       s.dispatchSync(
         SetSourceAction(const InstallSource.git(url: 'https://x')),
       );
@@ -211,14 +230,17 @@ void main() {
 
     test('a refusal that names no field of the wizard marks none; a new '
         'run clears the last', () async {
-      answers(path: 'official');
+      answers(path: InstallPath.official);
       api.errors['$links ▸ install'] = WyrmException.of(
         Status.invalidParameter,
         'driver: unknown',
       );
       await s.dispatchAndWait(InstallLinkAction());
       expect(s.state.linkInstall.refusedField, isNull);
-      expect(s.state.linkInstall.message, 'invalid_parameter: driver: unknown');
+      expect(
+        (s.state.linkInstall.refusedStatus, s.state.linkInstall.message),
+        ('invalid_parameter', 'driver: unknown'),
+      );
 
       api.errors['$links ▸ install'] = WyrmException.of(
         Status.internalError,
@@ -234,7 +256,9 @@ void main() {
   });
 
   group('the Log toolbar time (errors.md §3, Open the log)', () {
-    LogLine at(String time) => LogLine(time: time, level: 'info');
+    // as the decoder of `get_log` gives it: the time as written and read
+    LogLine at(String time) =>
+        LogLine(time: time, at: DateTime.tryParse(time), level: LogLevel.info);
     final lines = [
       at('2026-11-10T11:58:00Z'),
       at('2026-11-10T11:54:04Z'),

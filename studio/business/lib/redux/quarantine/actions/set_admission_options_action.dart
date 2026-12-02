@@ -1,5 +1,9 @@
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
+import 'package:models/change_op.dart';
+import 'package:models/change_side.dart';
 import 'package:models/staged_change.dart';
+import 'package:models/staged_change_kind.dart';
+import 'package:wyrm_client/wyrm_client.dart' show Perm;
 
 import '../../app_state.dart';
 import '../../changes/actions/add_changes_action.dart';
@@ -7,42 +11,41 @@ import '../../common/action.dart';
 
 /// Stages `sys/enable_quarantine` ([holdUnknown]) or `sys/allow_all_links`
 /// ([allowAll]) (config), applied with the other changes.
-class SetAdmissionOptionsAction extends Action with WaitingAction {
+class SetAdmissionOptionsAction extends Action {
   SetAdmissionOptionsAction({this.holdUnknown, this.allowAll});
 
   final bool? holdUnknown;
   final bool? allowAll;
 
   @override
-  Future<AppState?> reduce() async {
+  AppState? reduce() {
     final root = site.root;
     if (root == null) {
       return null;
     }
-    String word(bool v) => v ? 'on' : 'off';
     dispatchSync(
       AddChangesAction(
         [
           if (holdUnknown case final v?)
             StagedChange(
-              id: 'set:$root/sys/enable_quarantine',
-              op: 'Edit',
+              id: StagedChangeKind.set.idOf('$root/sys/enable_quarantine'),
+              op: ChangeOp.edit,
               key: '$root/sys/enable_quarantine',
               field: 'value',
-              from: word(!v),
-              to: word(v),
-              level: 'config',
+              from: ChangeSide.flag(on: !v),
+              to: ChangeSide.flag(on: v),
+              level: Perm.config,
               value: v,
             ),
           if (allowAll case final v?)
             StagedChange(
-              id: 'set:$root/sys/allow_all_links',
-              op: 'Edit',
+              id: StagedChangeKind.set.idOf('$root/sys/allow_all_links'),
+              op: ChangeOp.edit,
               key: '$root/sys/allow_all_links',
               field: 'value',
-              from: word(!v),
-              to: word(v),
-              level: 'config',
+              from: ChangeSide.flag(on: !v),
+              to: ChangeSide.flag(on: v),
+              level: Perm.config,
               value: v,
             ),
         ].lock,

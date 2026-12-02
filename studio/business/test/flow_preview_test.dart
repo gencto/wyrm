@@ -9,19 +9,24 @@ import 'package:business/redux/login/actions/set_gateway_action.dart';
 import 'package:business/redux/login/actions/set_password_action.dart';
 import 'package:business/redux/login/actions/set_user_action.dart';
 import 'package:business/redux/services/flow_preview/flow_preview.dart';
+import 'package:business/wyrm/decode/flow_def.dart';
+import 'package:business/wyrm/decode/node_type.dart';
+import 'package:business/wyrm/decode/plain_value.dart';
 import 'package:business/wyrm/mappers/flow_fields.dart';
-import 'package:business/wyrm/mappers/flow_mapper.dart';
 import 'package:business/wyrm/mappers/values.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:models/flow_block.dart';
 import 'package:models/flow_draft.dart';
 import 'package:models/flow_edge.dart';
+import 'package:models/json_value.dart';
 import 'package:models/live_value.dart';
 import 'package:models/node_type.dart';
 import 'package:wyrm_client/wyrm_client.dart';
 
+import 'support/block_types.dart';
 import 'support/fake_wyrm.dart';
+import 'support/field_tags.dart';
 
 // The catalog as the demo's broker answers `dataflows` ▸ `node_types`
 // (2026-11-08, ADR 0038 §2), the entries these tests read.
@@ -149,14 +154,15 @@ final List<Map<String, Object>> live = [
 ];
 
 Map<String, NodeType> catalog(List<Map<String, Object>> raw) => {
-  for (final t in raw) t['type']! as String: nodeTypeOf(Value.from(t)),
+  for (final t in raw)
+    t['type']! as String: nodeTypeOf(Value.from(t)).orWarn('test')!,
 };
 
 FlowBlock block(
   String id,
   String type, [
   Map<String, Object?> cfg = const {},
-]) => FlowBlock(id: id, type: type, cfg: cfg.lock);
+]) => FlowBlock(id: id, type: bt(type), cfg: cfg.lock);
 
 void main() {
   final types = catalog(live);
@@ -168,7 +174,7 @@ void main() {
         expect(f, hasLength(1), reason: type);
         final v = f.single;
         expect(
-          (v.label, v.name, v.kind, v.inPort, v.outPort, v.variable),
+          (v.label.tag, v.name, v.kind, v.inPort, v.outPort, v.variable),
           ('Value', 'value', FieldKind.param, 'in', 'out', true),
           reason: type,
         );
@@ -180,14 +186,14 @@ void main() {
 
     test('const is one field Value with no input', () {
       final v = fieldsOf(types['const'], block('c', 'const')).single;
-      expect((v.label, v.inPort, v.outPort), ('Value', null, 'out'));
+      expect((v.label.tag, v.inPort, v.outPort), ('Value', null, 'out'));
     });
 
     test('concat: Input 1, Input 2, then Strict, then Output', () {
       final rows = rowsOf(types['concat'], block('c', 'concat'));
       expect(
-        [for (final r in rows) r.label],
-        ['Input 1', 'Input 2', 'Strict', 'Output'],
+        [for (final r in rows) r.label.tag],
+        ['#input 1', '#input 2', 'Strict', '#output'],
       );
       final in0 = rows.first;
       expect((in0.inPort, in0.outPort), ('in.0', 'in.0'));
@@ -211,9 +217,9 @@ void main() {
       final free = FlowDraft(id: 'x', blocks: {'limit': b}.lock);
       expect(fieldValue(b, f, free, (_) => null).text, '25');
       final out = {
-        portKey('out', 'limit', 'out'): LiveValue(
+        portKey(PortSide.output, 'limit', 'out'): LiveValue(
           time: DateTime(2026),
-          value: 30,
+          value: plainValueOf(30),
         ),
       };
       expect(fieldValue(b, f, free, out.get).text, '30');
@@ -225,9 +231,9 @@ void main() {
       final none = fieldValue(b, f, bound, (_) => null);
       expect((none.text, none.bound), ('', true), reason: 'not the typed 25');
       final inSample = {
-        portKey('in', 'limit', 'in'): LiveValue(
+        portKey(PortSide.input, 'limit', 'in'): LiveValue(
           time: DateTime(2026),
-          value: 21.5,
+          value: plainValueOf(21.5),
         ),
       };
       final v = fieldValue(b, f, bound, inSample.get);
@@ -352,8 +358,8 @@ void main() {
       await settle();
       final (ports, sinks, reset) = heard.values.single;
       expect(reset, isTrue);
-      expect(ports['out:limit.out']!.value, 70);
-      expect(sinks['knob']!.value, 70.7);
+      expect(ports['out:limit.out']!.value.raw, 70);
+      expect(sinks['knob']!.value.raw, 70.7);
 
       // A row of sinks alone: a change row with `nodes: {}`.
       heard.values.clear();
@@ -376,7 +382,7 @@ void main() {
       final (p2, s2, r2) = heard.values.single;
       expect(p2, isEmpty);
       expect(r2, isFalse, reason: 'the ports stay');
-      expect(s2['knob']!.value, 71);
+      expect(s2['knob']!.value.raw, 71);
     });
 
     test('an end at its ttl opens again soon', () async {
@@ -549,7 +555,9 @@ void main() {
         expect(previews(), isEmpty, reason: 'the layout runs nothing');
 
         s
-          ..dispatchSync(SetBlockParamAction('limit', 'value', 30))
+          ..dispatchSync(
+            SetBlockParamAction('limit', 'value', const JsonNumber(30)),
+          )
           ..dispatchSync(PreviewFlowAction());
         await debounce();
         expect(previews(), hasLength(1));
@@ -566,7 +574,9 @@ void main() {
       'back to the deployed version: the preview ends, its values go',
       () async {
         s
-          ..dispatchSync(SetBlockParamAction('limit', 'value', 30))
+          ..dispatchSync(
+            SetBlockParamAction('limit', 'value', const JsonNumber(30)),
+          )
           ..dispatchSync(PreviewFlowAction());
         await debounce();
         api.opened['wy/central/dataflows ▸ preview']!.single.add(
@@ -585,10 +595,12 @@ void main() {
           }),
         );
         await Future<void>.delayed(const Duration(milliseconds: 100));
-        expect(s.state.flowEditor.previewPorts['out:limit.out']?.value, 30);
+        expect(s.state.flowEditor.previewPorts['out:limit.out']?.value.raw, 30);
 
         s
-          ..dispatchSync(SetBlockParamAction('limit', 'value', 25))
+          ..dispatchSync(
+            SetBlockParamAction('limit', 'value', const JsonNumber(25)),
+          )
           ..dispatchSync(PreviewFlowAction());
         await Future<void>.delayed(const Duration(milliseconds: 100));
         expect(s.state.flowEditor.previewPorts, isEmpty);
@@ -609,13 +621,17 @@ void main() {
             'action preview',
           );
         s
-          ..dispatchSync(SetBlockParamAction('limit', 'value', 30))
+          ..dispatchSync(
+            SetBlockParamAction('limit', 'value', const JsonNumber(30)),
+          )
           ..dispatchSync(PreviewFlowAction());
         await debounce();
-        expect(s.state.flowEditor.previewOff, 'not_found');
+        expect(s.state.flowEditor.previewOff, Status.notFound);
         expect(s.state.flowEditor.previewError, isNull);
         s
-          ..dispatchSync(SetBlockParamAction('limit', 'value', 31))
+          ..dispatchSync(
+            SetBlockParamAction('limit', 'value', const JsonNumber(31)),
+          )
           ..dispatchSync(PreviewFlowAction());
         await debounce();
         expect(previews(), hasLength(1), reason: 'not asked again');

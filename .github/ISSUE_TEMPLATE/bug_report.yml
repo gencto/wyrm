@@ -1,0 +1,98 @@
+name: Bug report
+description: Something in WYRM does not work as the documentation says.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for the report. Two rules before you start:
+
+        - A vulnerability does not go here. Report it privately: <https://github.com/gencto/wyrm/security/advisories/new> ([SECURITY.md](https://github.com/gencto/wyrm/blob/main/SECURITY.md)).
+        - Remove secrets from everything you paste: passwords, tokens, keys, `ptok` values, setup codes, certificates' private keys.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did and what WYRM did. Name the node key, action or command when there is one.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+      description: What should have happened, and where the documentation says so if you know.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The shortest steps that show the problem. The demo (`examples/demo`) or a link simulator (`wyr sim`, `wyrm-modbus-sim`, …) is best.
+      placeholder: |
+        1. Start the demo with ...
+        2. Run `wyr invoke ...`
+        3. See ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: wyrmd version
+      description: The output of `wyrmd --version`, or the commit you built.
+      placeholder: "wyrmd 0.2.0"
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Platform or board
+      description: Operating system and CPU, container image, or board image.
+      placeholder: "Debian 13 arm64 / Docker genctouk/wyrmd:0.2.0 / board image rpi4"
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Broker (wyrmd)
+        - A link (device or service)
+        - Gateway, login or WYRM Studio
+        - Dataflows
+        - History, storage, alarms, scheduler or DQL
+        - Peer brokers or standby
+        - CLI (wyr, wyrm-agent, wyrm-mcp)
+        - SDK (Rust, Dart, C)
+        - Specification
+        - Board image or install page
+        - Documentation
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: link
+    attributes:
+      label: Link and its version
+      description: When a link is involved, its id, version and form (built-in, WASM package, process package, container). Leave empty otherwise.
+      placeholder: "modbus 0.2.0, built-in"
+  - type: textarea
+    id: config
+    attributes:
+      label: wyrmd.json5 excerpt
+      description: The part of the broker's configuration that matters, without secrets.
+      render: json5
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: The log around the problem, with `RUST_LOG=debug` at start (or `sys/log_level` while it runs) when you can, without secrets. `sys/~act/get_log` returns the broker's last lines, `sys/links/<id>/~act/get_log` those of one link.
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send it
+      options:
+        - label: I searched the open and closed issues for the same problem.
+          required: true
+        - label: I removed every secret from what I pasted.
+          required: true

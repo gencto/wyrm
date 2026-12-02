@@ -1,5 +1,6 @@
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:freezed_annotation/freezed_annotation.dart';
+import 'package:wyrm_core/wyrm_core.dart' show Perm, TypeCode;
 
 import 'action_info.dart';
 
@@ -13,10 +14,15 @@ abstract class NodeDetail with _$NodeDetail {
     required String key,
     String? display,
     String? profile,
-    String? type,
+    TypeCode? type,
     String? unit,
-    String? writable,
-    String? invokable,
+
+    /// The level a set needs; null when the value cannot be set.
+    Perm? writable,
+
+    /// The level an action of the node needs when it names none
+    /// (`~meta.invokable`); null when it names none either.
+    Perm? invokable,
     @Default(IListConst([])) IList<String> choices,
     @Default(IListConst([])) IList<ActionInfo> actions,
 

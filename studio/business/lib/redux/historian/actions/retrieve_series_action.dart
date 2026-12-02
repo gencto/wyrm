@@ -1,15 +1,13 @@
-import 'dart:async';
-
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:models/hist_point.dart';
 import 'package:models/node_detail.dart';
 import 'package:wyrm_client/wyrm_client.dart';
 
+import '../../../wyrm/decode/hist_point.dart';
+import '../../../wyrm/decode/node_detail.dart';
 import '../../../wyrm/history_steps.dart';
-import '../../../wyrm/mappers/node_detail_mapper.dart';
 import '../../app_state.dart';
 import '../../common/action.dart';
-import '../../nodes/actions/retrieve_history_action.dart';
 import 'load_trend_extremes_action.dart';
 
 /// Reads the recorded values of the points the user picked
@@ -33,7 +31,7 @@ class RetrieveSeriesAction extends Action with WaitingAction {
         detail: null,
       );
     }
-    final span = RetrieveHistoryAction.span(historian.range);
+    final span = historian.range.span;
     final from = DateTime.now().toUtc().subtract(span).toIso8601String();
     Future<IList<HistPoint>> read(String key, String? step) async {
       try {
@@ -44,7 +42,7 @@ class RetrieveSeriesAction extends Action with WaitingAction {
           window: step,
           limit: step == null ? rawLimit : 1000,
         );
-        return [for (final r in rows) histPoint(r)].lock;
+        return [for (final r in rows) histPointOf(r)].lock;
       } on WyrmException {
         return const IListConst([]);
       }
@@ -82,13 +80,5 @@ class RetrieveSeriesAction extends Action with WaitingAction {
           if (now.contains(e.key) && !keys.contains(e.key)) e.key: e.value,
       }.lock,
     );
-  }
-
-  @override
-  void after() {
-    super.after();
-    if (status.hasFinishedMethodReduce && historian.points.isNotEmpty) {
-      unawaited(dispatchAndWait(LoadTrendExtremesAction(detail: false)));
-    }
   }
 }

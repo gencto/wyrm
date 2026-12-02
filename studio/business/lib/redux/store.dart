@@ -8,28 +8,27 @@ import 'package:storage/storage.dart';
 import '../dependencies.dart';
 import '../environment.dart';
 import '../persistor.dart';
+import '../wyrm/device_keys.dart';
 import '../wyrm/failures.dart';
 import 'app_state.dart';
-import 'problems/actions/add_problem_action.dart';
 
 late Store<AppState>? _store;
 
 Store<AppState> newStore({
+  required DevicePrompts prompts,
   required Environment environment,
   required AppState initialState,
   required BaseKeyValueStorage settings,
   Persistor<AppState>? persistor,
-  ErrorWording? wording,
+  List<ActionObserver<AppState>> actionObservers = const [],
 }) {
-  WaitAction.reducer = _waitReducer;
-
   _store = Store<AppState>(
     initialState: initialState,
     environment: environment,
-    dependencies: (store) => AppDependencies(store, settings, wording: wording),
+    dependencies: (store) => AppDependencies(store, settings, prompts: prompts),
     persistor: persistor,
-    globalErrorObserver: (store) => _MyErrorObserver(wording ?? plainWording),
-    actionObservers: [_ReduxActionLogger()],
+    globalErrorObserver: (store) => _MyErrorObserver(),
+    actionObservers: [_ReduxActionLogger(), ...actionObservers],
     stateObservers: [_StateChangeObserver()],
     modelObserver: _DefaultModelObserver<dynamic>(),
   );
@@ -86,17 +85,18 @@ Future<String> setAsideSettings(String path) async {
 /// restores the last persisted state, and builds the store. Keeps the storage
 /// backend inside `business` — the app never touches it.
 ///
-/// [wording] gives an error its title and, for a fault in Studio, its
-/// sentence. It is the app's to supply, because words are the app's job:
-/// `business` never names `S`, so the arrow between the two packages keeps
-/// pointing one way.
+/// [prompts] are the words of the device key's OS prompts. They are the
+/// app's (`ui`'s) to supply: `business` never names `S`, so the arrow
+/// between the two packages keeps pointing one way. An error holds no
+/// words of Studio's at all: `ui` says them when it draws one.
 ///
 /// Throws a [StorageFault] when the settings do not open or do not read;
 /// `run_env.dart` then shows the start screen instead of the app.
 Future<Store<AppState>> createStore(
   Environment environment, {
-  ErrorWording? wording,
+  required DevicePrompts prompts,
   String? directory,
+  List<ActionObserver<AppState>> actionObservers = const [],
 }) async {
   final settings = await openSettings(directory: directory);
 
@@ -113,36 +113,19 @@ Future<Store<AppState>> createStore(
     initialState: initialState,
     settings: settings,
     persistor: persistor,
-    wording: wording,
+    prompts: prompts,
+    actionObservers: actionObservers,
   );
 }
 
-void _waitReducer(
-  dynamic state,
-  WaitOperation operation,
-  Object? flag,
-  Object? ref,
-) =>
-    //
-    // ignore: avoid_dynamic_calls
-    state.copyWith(
-      //
-      // ignore: avoid_dynamic_calls
-      wait: state.wait.process(operation, flag: flag, ref: ref),
-    );
-
 /// Logs every failure and makes sure it leaves as a [StudioException].
 ///
-/// An action of this app wraps its own failure in `Action.wrapError` (and
-/// adds it to Problems in `after`), so what arrives here is finished. An
-/// action that is not one of ours (async_redux's own) is wrapped here, and
-/// its problem added in a microtask: an observer must not dispatch while it
-/// observes.
+/// Every action of Studio, in `business` and in `app`, extends `Action`: it
+/// wraps its own failure in `Action.wrapError` and adds it to Problems in
+/// its own `after`, so what arrives here is finished and only logged. The
+/// observer dispatches nothing.
 class _MyErrorObserver extends GlobalErrorObserver<AppState> {
-  _MyErrorObserver(this.wording);
-
   final _logger = Logger('Redux');
-  final ErrorWording wording;
 
   @override
   Object? observe() {
@@ -151,23 +134,23 @@ class _MyErrorObserver extends GlobalErrorObserver<AppState> {
       _logger.shout('${action.runtimeType} failed: $e');
       return e;
     }
+    // Every action of Studio extends `Action`
+    // (`redux/common/action.dart`): it wraps its own failure into a
+    // [StudioException] and adds it to Problems in its `after()`. What
+    // reaches here unwrapped is not one of them; it is logged and wrapped
+    // for whoever awaits it, and nothing is dispatched from an observer.
     final thrown = studioExceptionOf(
       e,
       stackTrace,
       step: '${action.runtimeType}',
     );
-    final filled = wording(
-      thrown.error.copyWith(id: nextErrorId(), at: DateTime.now()),
-    );
-    _logger.shout('${action.runtimeType} failed: ${thrown.withError(filled)}');
-    final s = store;
-    scheduleMicrotask(() => s.dispatchSync(AddProblemAction(filled)));
-    return thrown.withError(filled);
+    _logger.shout('${action.runtimeType} failed: $thrown');
+    return thrown;
   }
 }
 
 /// One in-flight dispatch, keyed by the action instance — stable across nested
-/// WaitActions that would otherwise bump the global dispatchCount mid-action.
+/// dispatches that would otherwise bump the global dispatchCount mid-action.
 /// Lets the action logger print duration + the state diff on the action's line.
 final _pending = <ReduxAction<AppState>, _PendingAction>{};
 
@@ -190,17 +173,6 @@ class _ReduxActionLogger extends ActionObserver<AppState> {
     int dispatchCount, {
     bool ini = false,
   }) {
-    if (action is WaitAction<AppState>) {
-      // WaitActions log once, on end. The flag is usually the awaited action
-      // (WaitingAction does `WaitAction.add(this)`) — show its type.
-      if (!ini) {
-        final flag = action.flag;
-        final target = flag is ReduxAction ? flag.runtimeType : flag;
-        _logger.info('⏳ WaitAction  ${action.operation.name}  $target');
-      }
-      return;
-    }
-
     if (ini) {
       _pending[action] = _PendingAction(action);
       return;
@@ -219,8 +191,7 @@ class _ReduxActionLogger extends ActionObserver<AppState> {
 }
 
 /// Records which top-level [AppState] substates an action changed into
-/// [_pending], for the action logger to print. (`wait` is omitted — WaitActions
-/// log themselves.)
+/// [_pending], for the action logger to print.
 class _StateChangeObserver implements StateObserver<AppState> {
   @override
   void observe(
@@ -261,6 +232,12 @@ class _StateChangeObserver implements StateObserver<AppState> {
       if (prev.window != next.window) 'window',
       if (prev.problems != next.problems) 'problems',
       if (prev.views != next.views) 'views',
+      if (prev.updates != next.updates) 'updates',
+      if (prev.backups != next.backups) 'backups',
+      if (prev.brokerUpdate != next.brokerUpdate) 'brokerUpdate',
+      if (prev.device != next.device) 'device',
+      if (prev.discovery != next.discovery) 'discovery',
+      if (prev.clock != next.clock) 'clock',
     ];
   }
 }

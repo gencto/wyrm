@@ -5,77 +5,33 @@
 //! The historian outlives router rebuilds: [`Historian::attach`] binds it to
 //! each new session, [`Historian::detach`] flushes and lets go of the old one.
 
-use crate::store::{encode_row, NewRow, Row, Store};
+use crate::store::{encode_row, NewRow, Row, SealReport, Store};
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 use tokio::sync::{mpsc, watch};
 use tokio::task::{JoinHandle, JoinSet};
 use tracing::{debug, warn};
 use wyrm_client::{ValEvent, WyrmClient};
+use wyrm_core::clock::now_us;
 use wyrm_core::{Quality, Sample};
 use zenoh::Session;
 
-/// What a group records (DSA `Logging Type`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Logging {
-    /// Nothing (the group is paused).
-    None,
-    /// The last value of each point every `interval`, changed or not.
-    Interval,
-    /// Every update.
-    AllData,
-    /// Updates whose value or quality differ from the last one recorded.
-    PointChange,
-}
-
-impl Logging {
-    pub const ALL: [Logging; 4] = [
-        Logging::None,
-        Logging::Interval,
-        Logging::AllData,
-        Logging::PointChange,
-    ];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Logging::None => "none",
-            Logging::Interval => "interval",
-            Logging::AllData => "all_data",
-            Logging::PointChange => "point_change",
-        }
-    }
-
-    /// The DSA names, shown to people.
-    pub fn display(self) -> &'static str {
-        match self {
-            Logging::None => "None",
-            Logging::Interval => "Interval",
-            Logging::AllData => "All Data",
-            Logging::PointChange => "Point Change",
-        }
-    }
-
-    pub fn code(self) -> u8 {
-        match self {
-            Logging::None => 0,
-            Logging::Interval => 1,
-            Logging::AllData => 2,
-            Logging::PointChange => 3,
-        }
-    }
-
-    pub fn from_code(c: u8) -> Option<Self> {
-        Self::ALL.into_iter().find(|l| l.code() == c)
-    }
-
-    /// By name or display name.
-    pub fn parse(s: &str) -> Option<Self> {
-        Self::ALL
-            .into_iter()
-            .find(|l| l.name() == s || l.display() == s)
+wyrm_core::wire_enum! {
+    /// What a group records (DSA `Logging Type`). The code is what the
+    /// registry stores (`PutWatchGroup.logging`); the name is the DSA name,
+    /// the one form the `logging_type` parameter lists, shows and takes.
+    pub enum Logging {
+        /// Nothing (the group is paused).
+        None = 0 => "None",
+        /// The last value of each point every `interval`, changed or not.
+        Interval = 1 => "Interval",
+        /// Every update.
+        AllData = 2 => "All Data",
+        /// Updates whose value or quality differ from the last one recorded.
+        PointChange = 3 => "Point Change",
     }
 }
 
@@ -100,6 +56,47 @@ pub struct WatchCfg {
     pub enabled: bool,
 }
 
+/// Stored-value reads of the follows of all groups in flight at once.
+pub const FOLLOW_READS: usize = 64;
+/// Of those, the reads of one owner's points (a link, or a site section
+/// that is no link's): a link that holds its reads to their timeout holds
+/// this many turns and leaves the rest to the others.
+pub const FOLLOW_READS_PER_OWNER: usize = 16;
+
+/// The turns of the follows' stored reads: one window for all, one per
+/// owner. Only the stored read of a point waits here, never its subscriber.
+pub(crate) struct FollowReads {
+    all: Arc<tokio::sync::Semaphore>,
+    /// One entry per owner ever followed (links and sections: few).
+    owners: Mutex<HashMap<String, Arc<tokio::sync::Semaphore>>>,
+}
+
+impl FollowReads {
+    fn new() -> Self {
+        Self {
+            all: Arc::new(tokio::sync::Semaphore::new(FOLLOW_READS)),
+            owners: Mutex::default(),
+        }
+    }
+
+    /// `wy/<site>/downstream/<link>` of a link's point, else
+    /// `wy/<site>/<section>`.
+    fn owner(key: &str) -> String {
+        wyrm_client::owner_key(key)
+            .unwrap_or_else(|| key.splitn(4, '/').take(3).collect::<Vec<_>>().join("/"))
+    }
+
+    /// The window of `key`'s owner.
+    fn of(&self, key: &str) -> Arc<tokio::sync::Semaphore> {
+        self.owners
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .entry(Self::owner(key))
+            .or_insert_with(|| Arc::new(tokio::sync::Semaphore::new(FOLLOW_READS_PER_OWNER)))
+            .clone()
+    }
+}
+
 /// Shortest flush and logging intervals.
 pub const MIN_FLUSH_MS: u64 = 100;
 pub const MIN_INTERVAL_MS: u64 = 100;
@@ -113,6 +110,66 @@ pub const MAX_AHEAD_US: u64 = 5 * 60 * 1_000_000;
 /// Late samples (a device that buffered while offline) are kept up to 31
 /// days back.
 pub const MAX_BEHIND_US: u64 = 31 * 86_400 * 1_000_000;
+
+/// Tail rows sealed plus journal entries packed by one [`Store::seal`] of
+/// the historian (ADR 0053): a flush that leaves more seals again at the
+/// next flush.
+pub const SEAL_BUDGET: usize = 200_000;
+/// The historian also seals this often, whether groups flush or not
+/// (rows a restore or a standby wrote, a broker with no group).
+pub const SEAL_EVERY: Duration = Duration::from_secs(60);
+
+/// The seals of one historian: one at a time, and whether the last one
+/// left work.
+#[derive(Default)]
+struct Sealing {
+    /// Held by the seal that runs; another caller leaves it to that one.
+    busy: Mutex<()>,
+    /// The last seal stopped at its budget, or met a seal that ran: the
+    /// next flush seals even with no rows to write.
+    more: AtomicBool,
+}
+
+impl Sealing {
+    /// Seal what is due at `now` (blocking). Failures are logged only: the
+    /// rows stay in the tail, where every read finds them, and the next
+    /// seal tries again. A panic of the seal is caught and logged too: it
+    /// never reaches the write it follows.
+    fn run(&self, store: &Store, counters: &Counters, now: impl FnOnce() -> u64) {
+        let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.seal(store, now)));
+        if ran.is_err() {
+            self.more.store(false, Ordering::Relaxed);
+            warn!("history seal: it panicked; the rows stay in the tail");
+        }
+        counters.seals.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn seal(&self, store: &Store, now: impl FnOnce() -> u64) -> Option<SealReport> {
+        let _held = match self.busy.try_lock() {
+            Ok(g) => g,
+            Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => {
+                self.more.store(true, Ordering::Relaxed);
+                return None;
+            }
+        };
+        match store.seal(now(), SEAL_BUDGET) {
+            Ok(r) => {
+                self.more.store(r.more, Ordering::Relaxed);
+                Some(r)
+            }
+            Err(e) => {
+                self.more.store(false, Ordering::Relaxed);
+                warn!("history seal: {e}");
+                None
+            }
+        }
+    }
+}
+
+/// The clock of one historian: µs since the Unix epoch. The broker's is
+/// [`now_us`]; a test gives its own to place a run on the days it wants.
+pub type Clock = Arc<dyn Fn() -> u64 + Send + Sync>;
 
 /// `t` is close enough to `now` to be stored.
 pub fn plausible(t: u64, now: u64) -> bool {
@@ -131,6 +188,9 @@ pub struct Counters {
     /// Duration of the last flush (µs).
     pub last_flush_us: AtomicU64,
     pub write_errors: AtomicU64,
+    /// Seals run to their end since start (after flushes and on the
+    /// minute; ADR 0053), failed ones included.
+    pub seals: AtomicU64,
     last_error: Mutex<Option<String>>,
 }
 
@@ -166,6 +226,8 @@ struct Run {
     groups: HashMap<String, Running>,
     /// The `~val?history=` queryables of this session.
     serve: Option<JoinHandle<()>>,
+    /// The seal of every [`SEAL_EVERY`].
+    sealer: Option<JoinHandle<()>>,
 }
 
 pub struct Historian {
@@ -176,26 +238,54 @@ pub struct Historian {
     run: Mutex<Run>,
     /// Reads at the same time ([`crate::query::MAX_QUERIES`]).
     pub(crate) reads: tokio::sync::Semaphore,
+    /// Stored-value reads of every group's follows ([`FOLLOW_READS`]).
+    follow_reads: Arc<FollowReads>,
     sinks: Mutex<HashMap<String, SinkStats>>,
-}
-
-pub fn now_us() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_micros() as u64)
-        .unwrap_or(0)
+    /// Every "now" of this historian: the plausibility of a sample's time,
+    /// the time of an `Interval` row, the open end of a history range, the
+    /// `now` of a seal.
+    clock: Clock,
+    sealing: Arc<Sealing>,
 }
 
 impl Historian {
     pub fn open(dir: &Path) -> crate::store::Result<Arc<Self>> {
+        Self::open_on(dir, Arc::new(now_us))
+    }
+
+    /// [`Historian::open`] on `clock` instead of the wall clock: time is an
+    /// input, so a test runs on fixed days (a run across UTC midnight
+    /// included) whatever the hour it is run at (feature `testkit`).
+    #[cfg(feature = "testkit")]
+    pub fn open_with_clock(dir: &Path, clock: Clock) -> crate::store::Result<Arc<Self>> {
+        Self::open_on(dir, clock)
+    }
+
+    fn open_on(dir: &Path, clock: Clock) -> crate::store::Result<Arc<Self>> {
         Ok(Arc::new(Self {
             store: Arc::new(Store::open(dir)?),
             counters: Arc::default(),
             last: Arc::default(),
             run: Mutex::default(),
             reads: tokio::sync::Semaphore::new(crate::query::MAX_QUERIES),
+            follow_reads: Arc::new(FollowReads::new()),
             sinks: Mutex::default(),
+            clock,
+            sealing: Arc::default(),
         }))
+    }
+
+    /// Seal what is due now into blocks (blocking), as after a flush: for
+    /// rows written past the groups (a restore). A failure is logged; when
+    /// another seal runs, that one goes on at the next flush.
+    pub fn seal(&self) {
+        self.sealing
+            .run(&self.store, &self.counters, || self.now_us());
+    }
+
+    /// This historian's time (µs since the Unix epoch).
+    pub fn now_us(&self) -> u64 {
+        (self.clock)()
     }
 
     /// Change the counters of sink `name` (created at zero).
@@ -262,6 +352,15 @@ impl Historian {
                     watches,
                 )));
             }
+            if let Some(old) = run.sealer.take() {
+                old.abort();
+            }
+            run.sealer = Some(tokio::spawn(seal_every(
+                self.store.clone(),
+                self.sealing.clone(),
+                self.counters.clone(),
+                self.clock.clone(),
+            )));
         }
         self.configure(groups);
     }
@@ -273,6 +372,9 @@ impl Historian {
             run.session = None;
             if let Some(serve) = run.serve.take() {
                 serve.abort();
+            }
+            if let Some(sealer) = run.sealer.take() {
+                sealer.abort();
             }
             run.groups.drain().map(|(_, r)| r).collect()
         };
@@ -318,7 +420,8 @@ impl Historian {
             }
             let (tx, rx) = watch::channel(false);
             let task = tokio::spawn(run_group(
-                self.store.clone(),
+                self.follow_reads.clone(),
+                (self.store.clone(), self.clock.clone(), self.sealing.clone()),
                 self.counters.clone(),
                 self.last.clone(),
                 session.clone(),
@@ -353,15 +456,42 @@ async fn stop(r: Running) {
 struct Point {
     key: String,
     series: u32,
-    /// Last row in the store (or written since): duplicates and unchanged
-    /// values are skipped against it.
+    /// Last row on disk: in the store at the start, or written by a flush.
     stored: Option<Row>,
+    /// Last row put in the buffer since the last flush. A write that fails
+    /// drops it, and `stored` stays what is on disk. Duplicates and
+    /// unchanged values are skipped against this one, else `stored`.
+    pushed: Option<Row>,
     /// Last sample seen (`Interval` logging).
     seen: Option<Sample>,
 }
 
-async fn run_group(
+/// Seal every [`SEAL_EVERY`] while the historian is attached.
+async fn seal_every(
     store: Arc<Store>,
+    sealing: Arc<Sealing>,
+    counters: Arc<Counters>,
+    clock: Clock,
+) {
+    let mut tick = tokio::time::interval(SEAL_EVERY);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tick.tick().await;
+        let (st, s, n, c) = (
+            store.clone(),
+            sealing.clone(),
+            counters.clone(),
+            clock.clone(),
+        );
+        if let Err(e) = tokio::task::spawn_blocking(move || s.run(&st, &n, || c())).await {
+            warn!("history seal: the task ended without an answer: {e}");
+        }
+    }
+}
+
+async fn run_group(
+    follow_reads: Arc<FollowReads>,
+    (store, clock, sealing): (Arc<Store>, Clock, Arc<Sealing>),
     counters: Arc<Counters>,
     last: Arc<Mutex<HashMap<String, Row>>>,
     session: Session,
@@ -379,14 +509,16 @@ async fn run_group(
         .collect();
     let st = store.clone();
     let points = tokio::task::spawn_blocking(move || {
+        let ids = st.series_ids(&keys)?;
         keys.into_iter()
-            .map(|key| {
-                let series = st.series_id(&key, true)?.unwrap_or_default();
+            .zip(ids)
+            .map(|(key, series)| {
                 let stored = st.edge(series, true)?;
                 Ok(Point {
                     key,
                     series,
                     stored,
+                    pushed: None,
                     seen: None,
                 })
             })
@@ -403,9 +535,26 @@ async fn run_group(
     };
     let (tx, mut rx) = mpsc::channel::<(usize, Sample)>(4096);
     let mut subs = JoinSet::new();
+    // A group of 10 000 new watches is 10 000 `subscribe`s, each a stored
+    // read of the `~val` storage, whose queue holds 256: one window for all
+    // groups, well below that, keeps the historian from ever filling it
+    // (docs/backlog.md §14). Every subscriber is declared at once; only the
+    // stored read waits for its turn, first among its owner's points, so a
+    // link that answers no read delays the stored values of its own points
+    // alone.
     let client = WyrmClient::new(session);
+    let mut clients: HashMap<String, WyrmClient> = HashMap::new();
     for (i, p) in points.iter().enumerate() {
-        let (client, key, tx) = (client.clone(), p.key.clone(), tx.clone());
+        let client = clients
+            .entry(FollowReads::owner(&p.key))
+            .or_insert_with(|| {
+                client
+                    .clone()
+                    .with_stored_reads(follow_reads.of(&p.key))
+                    .with_stored_reads(follow_reads.all.clone())
+            })
+            .clone();
+        let (key, tx) = (p.key.clone(), tx.clone());
         subs.spawn(follow(client, key, i, tx));
     }
     drop(tx);
@@ -420,47 +569,42 @@ async fn run_group(
         tokio::select! {
             m = rx.recv() => {
                 let Some((i, s)) = m else { break };
-                if !plausible(s.t, now_us()) {
+                if !plausible(s.t, clock()) {
                     counters.dropped.fetch_add(1, Ordering::Relaxed);
                     continue;
                 }
                 let p = &mut points[i];
-                let record = match cfg.logging {
-                    Logging::Interval => {
-                        p.seen = Some(s);
-                        None
-                    }
-                    Logging::AllData => {
-                        let new = p.stored.as_ref().is_none_or(|r| s.t > r.t);
-                        new.then_some(s)
-                    }
-                    Logging::PointChange => {
-                        let changed = p
-                            .stored
-                            .as_ref()
-                            .is_none_or(|r| s.t > r.t && (r.v != s.v || r.q != s.q));
-                        changed.then_some(s)
-                    }
-                    Logging::None => None,
-                };
-                if let Some(s) = record {
+                if cfg.logging == Logging::Interval {
+                    p.seen = Some(s);
+                } else if wanted(cfg.logging, p, &s) {
                     push(&mut buffer, &counters, p, s.t, s.v, s.q);
                 }
             }
             _ = sample_tick.tick(), if interval => {
-                let t = now_us();
+                let t = clock();
                 for p in points.iter_mut() {
                     if let Some(s) = p.seen.clone() {
                         push(&mut buffer, &counters, p, t, s.v, s.q);
                     }
                 }
             }
-            _ = flush.tick() => write(&store, &counters, &last, &points, &mut buffer).await,
+            _ = flush.tick() => {
+                let to = Flush { store: &store, sealing: &sealing, clock: &clock, seal: true };
+                write(to, &counters, &last, &mut points, &mut buffer).await;
+            }
             _ = stop.changed() => break,
         }
     }
     subs.shutdown().await;
-    write(&store, &counters, &last, &points, &mut buffer).await;
+    // no seal here: a group stops at every router rebuild, and the minute's
+    // seal and the next flush do it
+    let to = Flush {
+        store: &store,
+        sealing: &sealing,
+        clock: &clock,
+        seal: false,
+    };
+    write(to, &counters, &last, &mut points, &mut buffer).await;
     debug!(group = %cfg.name, "history group stopped");
 }
 
@@ -487,6 +631,18 @@ async fn follow(client: WyrmClient, key: String, i: usize, tx: mpsc::Sender<(usi
     }
 }
 
+/// Is sample `s` a row to record under `logging` (`All Data`, `Point
+/// Change`)? Against the newest row of `p`: the one in the buffer, else the
+/// one on disk.
+fn wanted(logging: Logging, p: &Point, s: &Sample) -> bool {
+    let newest = p.pushed.as_ref().or(p.stored.as_ref());
+    match logging {
+        Logging::AllData => newest.is_none_or(|r| s.t > r.t),
+        Logging::PointChange => newest.is_none_or(|r| s.t > r.t && (r.v != s.v || r.q != s.q)),
+        Logging::Interval | Logging::None => false,
+    }
+}
+
 fn push(
     buffer: &mut Vec<NewRow>,
     counters: &Counters,
@@ -501,37 +657,79 @@ fn push(
     }
     buffer.push((p.series, t, encode_row(&v, q)));
     counters.pending.fetch_add(1, Ordering::Relaxed);
-    p.stored = Some(Row { t, v, q });
+    p.pushed = Some(Row { t, v, q });
 }
 
+/// Where a flush writes: the store, and the seal that follows each write.
+#[derive(Clone, Copy)]
+struct Flush<'a> {
+    store: &'a Arc<Store>,
+    sealing: &'a Arc<Sealing>,
+    clock: &'a Clock,
+    /// Seal after the write (not on the last flush of a group that stops).
+    seal: bool,
+}
+
+/// Write the buffer, then seal what is due, in one blocking task. The
+/// write is counted (`pending`, `rows_written`) as soon as it is on disk,
+/// before the seal: a long seal does not hold the room of new samples, and
+/// the seal's outcome never changes the write's. With nothing to write,
+/// seal only when the last seal left work. A point's buffered row becomes
+/// its stored row only once the write is on disk; a failed write drops it.
 async fn write(
-    store: &Arc<Store>,
+    to: Flush<'_>,
     counters: &Arc<Counters>,
     last: &Arc<Mutex<HashMap<String, Row>>>,
-    points: &[Point],
+    points: &mut [Point],
     buffer: &mut Vec<NewRow>,
 ) {
+    let (st, sealing, clock) = (to.store.clone(), to.sealing.clone(), to.clock.clone());
+    let n_counters = counters.clone();
     if buffer.is_empty() {
+        if to.seal && sealing.more.load(Ordering::Relaxed) {
+            let sealed =
+                tokio::task::spawn_blocking(move || sealing.run(&st, &n_counters, || clock()));
+            if let Err(e) = sealed.await {
+                warn!("history seal: the task ended without an answer: {e}");
+            }
+        }
         return;
     }
     let rows = std::mem::take(buffer);
     let n = rows.len() as u64;
-    let st = store.clone();
-    let started = std::time::Instant::now();
-    let r = tokio::task::spawn_blocking(move || st.write(&rows)).await;
-    counters.pending.fetch_sub(n, Ordering::Relaxed);
-    counters
-        .last_flush_us
-        .store(started.elapsed().as_micros() as u64, Ordering::Relaxed);
+    let seal = to.seal;
+    let r = tokio::task::spawn_blocking(move || {
+        let started = std::time::Instant::now();
+        let r = st.write(&rows);
+        let took = started.elapsed();
+        n_counters.pending.fetch_sub(n, Ordering::Relaxed);
+        if r.is_ok() {
+            n_counters.rows_written.fetch_add(n, Ordering::Relaxed);
+            if seal {
+                sealing.run(&st, &n_counters, || clock());
+            }
+        }
+        (r, took)
+    })
+    .await;
+    let r = r.map(|(r, took)| {
+        counters
+            .last_flush_us
+            .store(took.as_micros() as u64, Ordering::Relaxed);
+        r
+    });
     match r {
         Ok(Ok(_)) => {
-            counters.rows_written.fetch_add(n, Ordering::Relaxed);
             let mut last = last.lock().unwrap_or_else(|p| p.into_inner());
-            for p in points {
+            for p in points.iter_mut() {
+                if let Some(r) = p.pushed.take() {
+                    p.stored = Some(r);
+                }
                 if let Some(r) = &p.stored {
                     last.insert(p.key.clone(), r.clone());
                 }
             }
+            return;
         }
         Ok(Err(e)) => {
             counters.write_errors.fetch_add(1, Ordering::Relaxed);
@@ -542,8 +740,170 @@ async fn write(
                 .lock()
                 .unwrap_or_else(|p| p.into_inner()) = Some(e.to_string());
         }
-        Err(_) => {
+        Err(e) => {
+            // the write panicked before it was counted
+            counters.pending.fetch_sub(n, Ordering::Relaxed);
             counters.dropped.fetch_add(n, Ordering::Relaxed);
+            warn!("history write: the task ended without an answer: {e}");
         }
+    }
+    // not on disk: the next sample is judged against what is
+    for p in points.iter_mut() {
+        p.pushed = None;
+    }
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "test code: a failed step fails the test"
+)]
+mod tests {
+    use super::{push, wanted, write, Counters, Flush, Logging, Point, Sealing};
+    use crate::store::{encode_row, Store};
+    use crate::time::US_PER_DAY;
+    use std::collections::HashMap;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::{Arc, Mutex};
+    use wyrm_core::{Quality, Sample, Value};
+
+    /// Task 9 fixes (c), (d): a flush counts its write as soon as it is on
+    /// disk, before the seal (`pending` is back to 0 when the seal starts),
+    /// and a seal that fails, here one that panics, never turns the written
+    /// rows into dropped ones nor skips the last-written values.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_seal_that_panics_leaves_the_write_as_it_was() {
+        let dir = std::env::temp_dir().join(format!("wyrm-hist-flush-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Arc::new(Store::open(&dir).unwrap());
+        let counters = Arc::new(Counters::default());
+        let sealing = Arc::new(Sealing::default());
+        let seen = Arc::new(AtomicU64::new(u64::MAX));
+        let (c, s) = (counters.clone(), seen.clone());
+        // the seal's clock: what `pending` is when the seal starts, then a panic
+        let clock: super::Clock = Arc::new(move || {
+            s.store(c.pending.load(Ordering::Relaxed), Ordering::Relaxed);
+            panic!("the seal fails");
+        });
+        let series = store
+            .series_id("wy/s/downstream/a/p", true)
+            .unwrap()
+            .unwrap();
+        let row = crate::store::Row {
+            t: 1_000_000,
+            v: Value::Float(1.0),
+            q: Quality::Good,
+        };
+        let mut points = [Point {
+            key: "wy/s/downstream/a/p".into(),
+            series,
+            stored: None,
+            pushed: Some(row.clone()),
+            seen: None,
+        }];
+        let mut buffer = vec![(series, row.t, encode_row(&row.v, row.q))];
+        counters.pending.store(1, Ordering::Relaxed);
+        let last = Arc::new(Mutex::new(HashMap::new()));
+        let to = Flush {
+            store: &store,
+            sealing: &sealing,
+            clock: &clock,
+            seal: true,
+        };
+        write(to, &counters, &last, &mut points, &mut buffer).await;
+        assert_eq!(seen.load(Ordering::Relaxed), 0, "counted before the seal");
+        let n = |a: &AtomicU64| a.load(Ordering::Relaxed);
+        assert_eq!(n(&counters.rows_written), 1);
+        assert_eq!(n(&counters.dropped), 0);
+        assert_eq!(n(&counters.pending), 0);
+        assert_eq!(n(&counters.seals), 1, "the seal ran and failed");
+        assert_eq!(
+            last.lock().unwrap().get("wy/s/downstream/a/p"),
+            Some(&row),
+            "the last written value"
+        );
+        assert_eq!(store.read(series, 0, u64::MAX, 10).unwrap().len(), 1);
+        assert_eq!(points[0].stored, Some(row), "on disk: stored");
+        assert_eq!(points[0].pushed, None);
+        drop(store);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// #179: a write that fails leaves the point's stored row as it is on
+    /// disk. Before, `push` moved it at once, so after a failed write Point
+    /// Change logging skipped the next sample equal to the lost one, and that
+    /// value never reached the store.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_failed_write_keeps_the_stored_row_of_the_disk() {
+        let dir = std::env::temp_dir().join(format!("wyrm-hist-lost-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Arc::new(Store::open(&dir).unwrap());
+        let counters = Arc::new(Counters::default());
+        let sealing = Arc::new(Sealing::default());
+        let clock: super::Clock = Arc::new(|| 0);
+        let key = "wy/s/downstream/a/p";
+        let series = store.series_id(key, true).unwrap().unwrap();
+        let mut points = [Point {
+            key: key.into(),
+            series,
+            stored: None,
+            pushed: None,
+            seen: None,
+        }];
+        let last = Arc::new(Mutex::new(HashMap::new()));
+        let to = Flush {
+            store: &store,
+            sealing: &sealing,
+            clock: &clock,
+            seal: false,
+        };
+        let sample = |t: u64, v: f64| Sample {
+            v: Value::Float(v),
+            q: Quality::Good,
+            t,
+        };
+        let mut buffer = Vec::new();
+        // a change that each step records once, the way the group loop does
+        let offer = |points: &mut [Point], buffer: &mut Vec<_>, s: Sample| {
+            let p = &mut points[0];
+            let w = wanted(Logging::PointChange, p, &s);
+            if w {
+                push(buffer, &counters, p, s.t, s.v, s.q);
+            }
+            w
+        };
+        // day 1: 1.0 is written
+        let day = 20_000 * US_PER_DAY;
+        assert!(offer(&mut points, &mut buffer, sample(day + 1, 1.0)));
+        assert!(
+            !offer(&mut points, &mut buffer, sample(day + 2, 1.0)),
+            "the same value in one flush"
+        );
+        write(to, &counters, &last, &mut points, &mut buffer).await;
+        assert_eq!(counters.rows_written.load(Ordering::Relaxed), 1);
+        // day 2: 2.0, and its day file cannot be made
+        let next = day + US_PER_DAY;
+        assert!(offer(&mut points, &mut buffer, sample(next + 1, 2.0)));
+        let (days, away) = (store.dir().join("days"), store.dir().join("days.away"));
+        std::fs::rename(&days, &away).unwrap();
+        write(to, &counters, &last, &mut points, &mut buffer).await;
+        assert_eq!(counters.write_errors.load(Ordering::Relaxed), 1);
+        assert_eq!(points[0].stored.as_ref().map(|r| r.t), Some(day + 1));
+        // 2.0 again: not on disk, so recorded
+        assert!(
+            offer(&mut points, &mut buffer, sample(next + 2, 2.0)),
+            "the lost value is recorded again"
+        );
+        std::fs::rename(&away, &days).unwrap();
+        write(to, &counters, &last, &mut points, &mut buffer).await;
+        let rows = store.read(series, 0, u64::MAX, 10).unwrap();
+        let got: Vec<(u64, Value)> = rows.into_iter().map(|r| (r.t, r.v)).collect();
+        assert_eq!(
+            got,
+            [(day + 1, Value::Float(1.0)), (next + 2, Value::Float(2.0))]
+        );
+        drop(store);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

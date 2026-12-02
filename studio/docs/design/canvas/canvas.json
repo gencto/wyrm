@@ -768,6 +768,251 @@
    "w": 1100,
    "h": 460,
    "title": "Trend · tooltip over a gap: no data, comm_fail"
+  },
+  "LinkUpdate.dc.html": {
+   "x": 0,
+   "y": 17700,
+   "w": 1440,
+   "h": 900,
+   "title": "Update a link · review: what changes, restore point, rollback by itself (official package)",
+   "expand": "fill"
+  },
+  "LinkUpdateProgress.dc.html": {
+   "x": 1520,
+   "y": 17700,
+   "w": 1440,
+   "h": 900,
+   "title": "Update a link · progress: restore point, package, restart, nodes declared again",
+   "expand": "fill"
+  },
+  "LinkUpdateDone.dc.html": {
+   "x": 3040,
+   "y": 17700,
+   "w": 1440,
+   "h": 900,
+   "title": "Update a link · done: nodes before and after, restore points",
+   "expand": "fill"
+  },
+  "LinkUpdateRolledBack.dc.html": {
+   "x": 4560,
+   "y": 17700,
+   "w": 1440,
+   "h": 900,
+   "title": "Update a link · rolled back by itself: a link did not bring back its nodes",
+   "expand": "fill"
+  },
+  "LinkBackup.dc.html": {
+   "x": 6080,
+   "y": 17700,
+   "w": 1440,
+   "h": 900,
+   "title": "Back up one link: settings, private data, package, history",
+   "expand": "fill"
+  },
+  "BrokerUpdate.dc.html": {
+   "x": 0,
+   "y": 18720,
+   "w": 1440,
+   "h": 900,
+   "title": "Update the broker · review: signed release, config check, schema, standby, plan",
+   "expand": "fill"
+  },
+  "BrokerUpdateRestart.dc.html": {
+   "x": 1520,
+   "y": 18720,
+   "w": 1440,
+   "h": 900,
+   "title": "Update the broker · restarting: Studio reconnects by itself",
+   "expand": "fill"
+  },
+  "BrokerUpdateDone.dc.html": {
+   "x": 3040,
+   "y": 18720,
+   "w": 1440,
+   "h": 900,
+   "title": "Update the broker · confirmed after its trial start",
+   "expand": "fill"
+  },
+  "BrokerUpdateRolledBack.dc.html": {
+   "x": 4560,
+   "y": 18720,
+   "w": 1440,
+   "h": 900,
+   "title": "Update the broker · rolled back: the trial start failed",
+   "expand": "fill"
+  },
+  "BrokerUpdateExternal.dc.html": {
+   "x": 6080,
+   "y": 18720,
+   "w": 1440,
+   "h": 900,
+   "title": "Update the broker · in a container: update the image",
+   "expand": "fill"
+  },
+  "Backup.dc.html": {
+   "x": 0,
+   "y": 19740,
+   "w": 1440,
+   "h": 900,
+   "title": "Back up the broker · sections with checkboxes (clickable)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "BackupProgress.dc.html": {
+   "x": 1520,
+   "y": 19740,
+   "w": 1440,
+   "h": 900,
+   "title": "Back up · progress, one consistent moment",
+   "expand": "fill"
+  },
+  "BackupDone.dc.html": {
+   "x": 3040,
+   "y": 19740,
+   "w": 1440,
+   "h": 900,
+   "title": "Back up · ready: file, SHA-256, kept on the broker",
+   "expand": "fill"
+  },
+  "BackupRestore.dc.html": {
+   "x": 4560,
+   "y": 19740,
+   "w": 1440,
+   "h": 900,
+   "title": "Restore from a backup · checks, sections, replace or add",
+   "expand": "fill"
+  },
+  "UnlockOffer.dc.html": {
+   "x": 0,
+   "y": 21020,
+   "w": 1440,
+   "h": 1000,
+   "title": "Unlock · 1 · After the first password: offer Touch ID",
+   "expand": "fill"
+  },
+  "Unlock.dc.html": {
+   "x": 1520,
+   "y": 21020,
+   "w": 1440,
+   "h": 1000,
+   "title": "Unlock · 2 · Welcome back (clickable: unlock → prompt → in)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "UnlockPrompt.dc.html": {
+   "x": 3040,
+   "y": 21020,
+   "w": 1440,
+   "h": 1000,
+   "title": "Unlock · 3 · The system prompt (macOS)",
+   "expand": "fill"
+  },
+  "UnlockWindows.dc.html": {
+   "x": 4560,
+   "y": 21020,
+   "w": 1440,
+   "h": 1000,
+   "title": "Unlock · 3 · The system prompt (Windows Hello)",
+   "expand": "fill"
+  },
+  "UnlockFallback.dc.html": {
+   "x": 6080,
+   "y": 21020,
+   "w": 1440,
+   "h": 1000,
+   "title": "Unlock · 4 · 3 misses or cancel → password",
+   "expand": "fill"
+  },
+  "UnlockChanged.dc.html": {
+   "x": 7600,
+   "y": 21020,
+   "w": 1440,
+   "h": 1000,
+   "title": "Unlock · 5 · Fingerprints changed → key gone",
+   "expand": "fill"
+  },
+  "UnlockSignedOut.dc.html": {
+   "x": 9120,
+   "y": 21020,
+   "w": 1440,
+   "h": 1000,
+   "title": "Unlock · 6 · Signed out by the gateway (4 reasons, clickable)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "UnlockLinux.dc.html": {
+   "x": 10640,
+   "y": 21020,
+   "w": 1440,
+   "h": 1000,
+   "title": "Unlock · Linux: never offered",
+   "expand": "fill"
+  },
+  "UnlockLock.dc.html": {
+   "x": 0,
+   "y": 22120,
+   "w": 1440,
+   "h": 1000,
+   "title": "Inside Studio · locked after idle",
+   "expand": "fill"
+  },
+  "UnlockStepUp.dc.html": {
+   "x": 1520,
+   "y": 22120,
+   "w": 1440,
+   "h": 1000,
+   "title": "Inside Studio · confirm a config change (step-up)",
+   "expand": "fill"
+  },
+  "UnlockApp.dc.html": {
+   "x": 3040,
+   "y": 22120,
+   "w": 1440,
+   "h": 1000,
+   "title": "Inside Studio · Account › Security, your devices (clickable)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "UnlockPlatforms.dc.html": {
+   "x": 4560,
+   "y": 22120,
+   "w": 1440,
+   "h": 1300,
+   "title": "Biometrics on every platform: names, keys, fallbacks, rules",
+   "expand": "fill"
+  },
+  "Discover.dc.html": {
+   "x": 0,
+   "y": 23620,
+   "w": 1440,
+   "h": 1000,
+   "title": "Find · gateways on this network (clickable: pick, Look again)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "DiscoverScan.dc.html": {
+   "x": 1520,
+   "y": 23620,
+   "w": 1440,
+   "h": 1000,
+   "title": "Find · looking",
+   "expand": "fill"
+  },
+  "DiscoverTrust.dc.html": {
+   "x": 3040,
+   "y": 23620,
+   "w": 1440,
+   "h": 1000,
+   "title": "Find · first time: compare the certificate code",
+   "expand": "fill"
+  },
+  "DiscoverNone.dc.html": {
+   "x": 4560,
+   "y": 23620,
+   "w": 1440,
+   "h": 1000,
+   "title": "Find · nothing found: why, and probe a range",
+   "expand": "fill"
   }
  },
  "order": [
@@ -857,7 +1102,37 @@
   "GenStyle.dc.html",
   "GenStyleLight.dc.html",
   "GenStylePanelLight.dc.html",
-  "GenStylePhoneLight.dc.html"
+  "GenStylePhoneLight.dc.html",
+  "LinkUpdate.dc.html",
+  "LinkUpdateProgress.dc.html",
+  "LinkUpdateDone.dc.html",
+  "LinkUpdateRolledBack.dc.html",
+  "LinkBackup.dc.html",
+  "BrokerUpdate.dc.html",
+  "BrokerUpdateRestart.dc.html",
+  "BrokerUpdateDone.dc.html",
+  "BrokerUpdateRolledBack.dc.html",
+  "BrokerUpdateExternal.dc.html",
+  "Backup.dc.html",
+  "BackupProgress.dc.html",
+  "BackupDone.dc.html",
+  "BackupRestore.dc.html",
+  "UnlockOffer.dc.html",
+  "Unlock.dc.html",
+  "UnlockPrompt.dc.html",
+  "UnlockWindows.dc.html",
+  "UnlockFallback.dc.html",
+  "UnlockChanged.dc.html",
+  "UnlockSignedOut.dc.html",
+  "UnlockLinux.dc.html",
+  "UnlockLock.dc.html",
+  "UnlockStepUp.dc.html",
+  "UnlockApp.dc.html",
+  "UnlockPlatforms.dc.html",
+  "Discover.dc.html",
+  "DiscoverScan.dc.html",
+  "DiscoverTrust.dc.html",
+  "DiscoverNone.dc.html"
  ],
  "notes": {
   "t-screens": {
@@ -1171,6 +1446,27 @@
    "kind": "title1",
    "maxW": 4790,
    "page": "genui"
+  },
+  "t-upd": {
+   "x": 0,
+   "y": 17440,
+   "text": "Updates, restore points, backups",
+   "kind": "title1",
+   "maxW": 7520
+  },
+  "t-access": {
+   "x": 0,
+   "y": 20760,
+   "text": "Log in, part 2: biometric unlock on every platform, and finding a gateway on this network",
+   "kind": "title1",
+   "maxW": 12000
+  },
+  "n-access": {
+   "x": 12160,
+   "y": 21020,
+   "w": 560,
+   "fill": "orange",
+   "text": "What this decides\n\n• Biometrics never replace the gateway's check: a key made in secure hardware (Secure Enclave, TPM, Android Keystore) signs a gateway challenge; the gateway keeps only its public half per user and device.\n• The gateway's policy (gateway.devices) says if it is allowed, how many devices, password every N days, idle lock, step-up for config.\n• Every way it can end has its own message and a way back to the password.\n• Linux and the kiosk never offer it.\n\nFind on this network: wyrmd announces its gateway by DNS-SD (_wyrm._tcp); Studio lists sites, pairs active + standby, pins a new CA only after the person compares its code."
   }
  },
  "designSystems": []

@@ -1,12 +1,17 @@
 import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../alerts/trust_card.dart';
 import '../alerts/unreachable_alert.dart';
+import '../buttons/find_network_button.dart';
 import '../buttons/log_in_button.dart';
 import '../buttons/recent_chip.dart';
+import '../containers/discover_panel.dart';
 import '../containers/login_hero.dart';
 import '../containers/rise.dart';
 import '../containers/shake.dart';
+import '../containers/unlock_offer.dart';
+import '../containers/unlock_panel.dart';
 import '../containers/welcome_panel.dart';
 import '../forms/base_form.dart';
 import '../indicators/arc_spinner.dart';
@@ -14,11 +19,15 @@ import '../indicators/login_steps.dart';
 import '../indicators/status_dot.dart';
 import '../inputs/boxed_form_field.dart';
 import '../inputs/check_row.dart';
+import '../models/gateway_note.dart';
 import '../models/tone.dart';
 import '../models/value_changed.dart';
 import '../shell/window_bar.dart';
 import '../theme/extensions/colors.dart';
 import '../theme/motion.dart';
+import '../theme/radii.dart';
+import '../theme/sizes.dart';
+import '../theme/spacing.dart';
 import '../theme/typography.dart';
 
 /// Log in to a WYRM user gateway: its URL, the user and the password
@@ -54,6 +63,27 @@ class LogInPage extends StatefulWidget {
     this.standbyLabel,
     this.welcome,
     this.window = const WindowBarVm(),
+    this.gatewayHint,
+    this.onFind,
+    this.discover,
+    this.onLookAgain,
+    this.onPick,
+    this.onProbe,
+    this.onOpenSettings,
+    this.trust,
+    this.onTrust,
+    this.onCancelTrust,
+    this.offer,
+    this.onOfferUse,
+    this.onOfferNotNow,
+    this.onOfferDontAsk,
+    this.unlock,
+    this.reEnable,
+    this.onUnlock,
+    this.onAutoUnlock,
+    this.onUsePassword,
+    this.onAnotherAccount,
+    this.tlsTone = Tone.good,
     super.key,
   });
 
@@ -78,8 +108,9 @@ class LogInPage extends StatefulWidget {
   /// The gateway's last probe: good (answered), bad (no answer), neutral.
   final Tone gatewayTone;
 
-  /// `<host> · answered in <n> ms` or `No answer from <host>`, resolved.
-  final String? gatewayNote;
+  /// The status line: `<label> · answered in <n> ms`, `No answer from
+  /// <label>`, a picked row or the hint; its text is said here.
+  final GatewayNote? gatewayNote;
 
   /// The gateway is being probed: the spinner in the field.
   final bool checking;
@@ -125,6 +156,55 @@ class LogInPage extends StatefulWidget {
   /// top padding) are the window's drag area (docs/studio.md §7.1).
   final WindowBarVm window;
 
+  /// The gateway field's placeholder.
+  final String? gatewayHint;
+
+  /// `Find on this network` beside the gateway field toggles the panel
+  /// (docs/design/specs/unlock-discover.md §4); null hides the button.
+  final VoidCallback? onFind;
+
+  /// The panel of found gateways, in place of the recent chips; null while
+  /// it is closed.
+  final DiscoverPanelVm? discover;
+  final VoidCallback? onLookAgain;
+
+  /// A found row was picked: its site.
+  final ValueChanged<String>? onPick;
+  final VoidCallback? onProbe;
+  final VoidCallback? onOpenSettings;
+
+  /// The certificate check of a found gateway, in place of the panel; the
+  /// form below is dimmed until it is answered.
+  final TrustCardVm? trust;
+  final VoidCallback? onTrust;
+  final VoidCallback? onCancelTrust;
+
+  /// The lock of the footer's TLS line: good, or warn while the CA is not
+  /// trusted yet.
+  final Tone tlsTone;
+
+  /// After a password login: `Unlock with <name> next time?` (board
+  /// `UnlockOffer`) in place of the form, before the welcome.
+  final UnlockOfferVm? offer;
+  final VoidCallback? onOfferUse;
+  final VoidCallback? onOfferNotNow;
+  final VoidCallback? onOfferDontAsk;
+
+  /// A device key is in play (boards `Unlock`, `UnlockFallback`,
+  /// `UnlockChanged`, `UnlockSignedOut`, `UnlockLinux`): the account form
+  /// in place of the fields. Its password is [password].
+  final UnlockPanelVm? unlock;
+  final FieldVm<bool>? reEnable;
+
+  /// The round button and Enter; null while the key cannot be tried.
+  final VoidCallback? onUnlock;
+
+  /// The page's own prompt, once, when the window has or gets the focus
+  /// (unlock-discover.md §2); the business side makes it once.
+  final VoidCallback? onAutoUnlock;
+  final VoidCallback? onUsePassword;
+  final VoidCallback? onAnotherAccount;
+
   @override
   State<LogInPage> createState() => _LogInPageState();
 }
@@ -132,10 +212,41 @@ class LogInPage extends StatefulWidget {
 class _LogInPageState extends State<LogInPage> {
   final _passwordFocus = FocusNode();
   var _standbyOpen = false;
+  AppLifecycleListener? _lifecycle;
+
+  @override
+  void initState() {
+    super.initState();
+    // The window gets the focus: the one prompt the page opens by itself.
+    _lifecycle = AppLifecycleListener(onResume: _auto);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final state = WidgetsBinding.instance.lifecycleState;
+      if (state == null || state == AppLifecycleState.resumed) {
+        _auto();
+      }
+    });
+  }
+
+  void _auto() {
+    final u = widget.unlock;
+    if (mounted && u != null && !u.password && widget.onUnlock != null) {
+      widget.onAutoUnlock?.call();
+    }
+  }
 
   @override
   void didUpdateWidget(LogInPage old) {
     super.didUpdateWidget(old);
+    // The unlock form came after the page opened (the device record is
+    // read after the first frame).
+    if (widget.unlock != null && old.unlock == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final state = WidgetsBinding.instance.lifecycleState;
+        if (state == null || state == AppLifecycleState.resumed) {
+          _auto();
+        }
+      });
+    }
     // Focus back in the password once the refused log-in is over: while it
     // runs the field is disabled and cannot take the focus.
     final settled = widget.wrong && !widget.isWaiting;
@@ -150,6 +261,7 @@ class _LogInPageState extends State<LogInPage> {
 
   @override
   void dispose() {
+    _lifecycle?.dispose();
     _passwordFocus.dispose();
     super.dispose();
   }
@@ -164,7 +276,7 @@ class _LogInPageState extends State<LogInPage> {
       body: DefaultTextStyle(
         style: TextStyle(
           fontFamily: AppFonts.sans,
-          fontSize: 14,
+          fontSize: FontSizes.lg,
           color: c.text1,
         ),
         child: Stack(
@@ -174,7 +286,7 @@ class _LogInPageState extends State<LogInPage> {
               top: 0,
               left: 0,
               right: 0,
-              height: 40,
+              height: AppSizes.windowDrag,
               child: WindowBar(
                 vm: widget.window,
                 child: const SizedBox.expand(),
@@ -196,7 +308,14 @@ class _LogInPageState extends State<LogInPage> {
             Expanded(
               child: LoginHero(underButtons: widget.window.leading > 0),
             ),
-            SizedBox(width: 520, child: _panel(context)),
+            // The boards *Discover…* give the form 40 more while the panel
+            // or the trust card is open (560, content 460).
+            SizedBox(
+              width: _finding
+                  ? AppSizes.logInPanelFinding
+                  : AppSizes.logInPanel,
+              child: _panel(context),
+            ),
           ],
         );
       }
@@ -209,10 +328,10 @@ class _LogInPageState extends State<LogInPage> {
               // Under the window buttons the logo starts lower: the hero
               // grows by as much, so its text keeps its room.
               height: small
-                  ? 220
+                  ? AppSizes.heroSmall
                   : widget.window.leading > 0
-                  ? 420 + LoginHero.buttonsClearance
-                  : 420,
+                  ? AppSizes.heroStacked + LoginHero.buttonsClearance
+                  : AppSizes.heroStacked,
               child: LoginHero(
                 size: small ? LoginHeroSize.small : LoginHeroSize.stacked,
                 underButtons: widget.window.leading > 0,
@@ -236,18 +355,46 @@ class _LogInPageState extends State<LogInPage> {
   );
 
   Widget _form(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 40),
+    padding: Insets.logInForm,
     child: Center(
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 420),
+        constraints: BoxConstraints(
+          maxWidth: _finding ? AppSizes.logInFormFinding : AppSizes.logInForm,
+        ),
         child: AnimatedSwitcher(
           duration: reduceMotion(context) ? .zero : Motion.fadeOut,
-          child: switch (widget.welcome) {
-            final vm? => Rise(
+          child: switch ((widget.welcome, widget.offer, widget.unlock)) {
+            (final vm?, _, _) => Rise(
               key: const ValueKey('welcome'),
               child: WelcomePanel(vm: vm),
             ),
-            null => KeyedSubtree(
+            (null, final offer?, _) => KeyedSubtree(
+              key: const ValueKey('offer'),
+              child: UnlockOffer(
+                vm: offer,
+                onUse: widget.onOfferUse ?? () {},
+                onNotNow: widget.onOfferNotNow ?? () {},
+                onDontAsk: widget.onOfferDontAsk ?? () {},
+              ),
+            ),
+            (null, null, final unlock?) => KeyedSubtree(
+              key: const ValueKey('unlock'),
+              child: UnlockPanel(
+                vm: unlock,
+                passwordField: widget.password,
+                reEnableField: widget.reEnable,
+                onUnlock: widget.onUnlock,
+                onLogIn: widget.onPressedLogIn,
+                onAnother: widget.onAnotherAccount ?? () {},
+                onUsePassword: widget.onUsePassword,
+                busy: widget.isWaiting,
+                wrong: widget.wrong,
+                unreachable: widget.unreachable,
+                onRetry: widget.onRetry,
+                onUseStandby: widget.onUseStandby,
+              ),
+            ),
+            _ => KeyedSubtree(
               key: const ValueKey('form'),
               child: _fields(context),
             ),
@@ -280,15 +427,15 @@ class _LogInPageState extends State<LogInPage> {
                   Text(
                     S.current.logIn,
                     style: TextStyle(
-                      fontSize: 26,
+                      fontSize: FontSizes.pageTitle,
                       fontWeight: .w600,
-                      letterSpacing: -.26,
+                      letterSpacing: Trackings.pageTitle,
                       color: c.text1,
                     ),
                   ),
                   Text(
                     S.current.logInLead,
-                    style: TextStyle(fontSize: 14, color: c.text3),
+                    style: TextStyle(fontSize: FontSizes.lg, color: c.text3),
                   ),
                 ],
               ),
@@ -306,46 +453,54 @@ class _LogInPageState extends State<LogInPage> {
               spacing: 16,
               children: [
                 Rise(order: 1, child: _gateway(context)),
-                Rise(
-                  order: 2,
-                  child: BoxedFormField(
-                    vm: widget.user,
-                    label: S.current.user,
-                    autofillHints: const [AutofillHints.username],
-                    textInputAction: .next,
-                  ),
-                ),
-                Rise(
-                  order: 3,
-                  child: Shake(
-                    trigger: widget.wrong ? true : null,
-                    child: BoxedFormField(
-                      vm: widget.password,
-                      label: S.current.password,
-                      obscure: true,
-                      alert: widget.wrong,
-                      focusNode: _passwordFocus,
-                      keyboardType: .visiblePassword,
-                      autofillHints: const [AutofillHints.password],
-                      textInputAction: .done,
-                      onSubmitted: (_) => submit(),
+                if (_finding)
+                  Rise(
+                    order: 2,
+                    child: Opacity(
+                      opacity: widget.trust == null ? 1 : .4,
+                      child: Column(
+                        crossAxisAlignment: .stretch,
+                        spacing: 16,
+                        children: [
+                          // While the panel is open the form is the
+                          // board's compact one: user and password side by
+                          // side, Remember out of the way.
+                          Row(
+                            crossAxisAlignment: .start,
+                            spacing: 12,
+                            children: [
+                              Expanded(child: _user()),
+                              Expanded(child: _password(submit)),
+                            ],
+                          ),
+                          LogInButton(onPressed: submit, busy: busy),
+                          if (busy && widget.steps.isNotEmpty)
+                            LoginSteps(
+                              steps: widget.steps,
+                              current: widget.step,
+                            ),
+                        ],
+                      ),
                     ),
-                  ),
-                ),
-                if (widget.remember case final remember?)
+                  )
+                else ...[
+                  Rise(order: 2, child: _user()),
+                  Rise(order: 3, child: _password(submit)),
+                  if (widget.remember case final remember?)
+                    Rise(
+                      order: 4,
+                      child: CheckRow(
+                        vm: remember,
+                        label: S.current.rememberGatewayAndUser,
+                      ),
+                    ),
                   Rise(
                     order: 4,
-                    child: CheckRow(
-                      vm: remember,
-                      label: S.current.rememberGatewayAndUser,
-                    ),
+                    child: LogInButton(onPressed: submit, busy: busy),
                   ),
-                Rise(
-                  order: 4,
-                  child: LogInButton(onPressed: submit, busy: busy),
-                ),
-                if (busy && widget.steps.isNotEmpty)
-                  LoginSteps(steps: widget.steps, current: widget.step),
+                  if (busy && widget.steps.isNotEmpty)
+                    LoginSteps(steps: widget.steps, current: widget.step),
+                ],
               ],
             ),
             Rise(order: 4, child: _footer(context)),
@@ -355,14 +510,41 @@ class _LogInPageState extends State<LogInPage> {
     );
   }
 
+  /// The panel or the trust card is open.
+  bool get _finding => widget.discover != null || widget.trust != null;
+
+  Widget _user() => BoxedFormField(
+    vm: widget.user,
+    label: S.current.user,
+    autofillHints: const [AutofillHints.username],
+    textInputAction: .next,
+  );
+
+  Widget _password(VoidCallback submit) => Shake(
+    trigger: widget.wrong ? true : null,
+    child: BoxedFormField(
+      vm: widget.password,
+      label: S.current.password,
+      obscure: true,
+      alert: widget.wrong,
+      focusNode: _passwordFocus,
+      keyboardType: .visiblePassword,
+      autofillHints: const [AutofillHints.password],
+      textInputAction: .done,
+      onSubmitted: (_) => submit(),
+    ),
+  );
+
   Widget _gateway(BuildContext context) {
     final c = context.colors;
     final dot = switch (widget.gatewayTone) {
       .good => c.good,
       .bad => c.bad,
+      .warn => c.warn,
       _ => c.muted,
     };
     final bad = widget.gatewayTone == .bad;
+    final warn = widget.gatewayTone == .warn;
     return Column(
       crossAxisAlignment: .stretch,
       spacing: 8,
@@ -376,7 +558,18 @@ class _LogInPageState extends State<LogInPage> {
           autofillHints: const [AutofillHints.url],
           textInputAction: .next,
           onLeave: widget.onGatewayLeave,
-          leading: StatusDot(color: dot, halo: 4),
+          hint: widget.gatewayHint,
+          border: warn ? c.noticeLine : null,
+          leading: StatusDot(
+            color: dot,
+            halo: widget.gatewayTone == .neutral ? 0 : 4,
+          ),
+          beside: widget.onFind == null
+              ? null
+              : FindNetworkButton(
+                  onPressed: widget.onFind,
+                  open: widget.discover != null,
+                ),
           trailing: widget.checking
               ? ArcSpinner(
                   color: c.text4,
@@ -386,10 +579,33 @@ class _LogInPageState extends State<LogInPage> {
         ),
         if (widget.gatewayNote case final note?)
           Text(
-            note,
-            style: TextStyle(fontSize: 12, color: bad ? c.badText : c.text4),
+            note.text,
+            style: TextStyle(
+              fontSize: FontSizes.sm,
+              color: bad ? c.badText : c.text4,
+            ),
           ),
-        if (widget.recent.isNotEmpty)
+        if (widget.trust case final t?)
+          Padding(
+            padding: Insets.underGateway,
+            child: TrustCard(
+              vm: t,
+              onTrust: widget.onTrust ?? () {},
+              onCancel: widget.onCancelTrust ?? () {},
+            ),
+          )
+        else if (widget.discover case final d?)
+          Padding(
+            padding: Insets.underGateway,
+            child: DiscoverPanel(
+              vm: d,
+              onLookAgain: widget.onLookAgain ?? () {},
+              onPick: widget.onPick ?? (_) {},
+              onProbe: widget.onProbe ?? () {},
+              onOpenSettings: widget.onOpenSettings,
+            ),
+          )
+        else if (widget.recent.isNotEmpty)
           Wrap(
             spacing: 6,
             runSpacing: 6,
@@ -418,9 +634,9 @@ class _LogInPageState extends State<LogInPage> {
 
   Widget _footer(BuildContext context) {
     final c = context.colors;
-    final note = TextStyle(fontSize: 12, color: c.text4);
+    final note = TextStyle(fontSize: FontSizes.sm, color: c.text4);
     return Container(
-      padding: const EdgeInsets.only(top: 14),
+      padding: Insets.footer,
       decoration: BoxDecoration(
         border: Border(top: BorderSide(color: c.ground3)),
       ),
@@ -440,7 +656,9 @@ class _LogInPageState extends State<LogInPage> {
                   children: [
                     CustomPaint(
                       size: const Size.square(13),
-                      painter: _Lock(c.good),
+                      painter: _Lock(
+                        widget.tlsTone == .warn ? c.warn : c.good,
+                      ),
                     ),
                     Text(tls, style: note),
                   ],
@@ -486,7 +704,10 @@ class _Lock extends CustomPainter {
           ..addRect(const Rect.fromLTWH(6, 11, 12, 9))
           ..moveTo(8, 11)
           ..lineTo(8, 7)
-          ..arcToPoint(const Offset(16, 7), radius: const Radius.circular(4))
+          ..arcToPoint(
+            const Offset(16, 7),
+            radius: const Radius.circular(AppRadii.chip),
+          )
           ..lineTo(16, 11),
         Paint()
           ..color = color

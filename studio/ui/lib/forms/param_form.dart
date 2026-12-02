@@ -1,11 +1,20 @@
+import 'dart:typed_data';
+
 import 'package:equatable/equatable.dart';
+import 'package:fast_immutable_collections/fast_immutable_collections.dart';
+import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../buttons/button.dart';
 import '../indicators/app_icon.dart';
+import '../indicators/app_icon_view.dart';
 import '../inputs/switch_row.dart';
 import '../theme/extensions/colors.dart';
 import '../theme/radii.dart';
+import '../theme/sizes.dart';
+import '../theme/spacing.dart';
 import '../theme/typography.dart';
+import 'value_rows_editor.dart';
 
 /// How one parameter is edited (docs/studio.md §6.6).
 enum ParamKind {
@@ -29,6 +38,138 @@ enum ParamKind {
 
   /// A secret: obscured, never prefilled.
   secret,
+
+  /// A list (spec 02 `array`): rows of typed items ([ValueRowsEditor]).
+  list,
+
+  /// A map (spec 02 `map`): rows of keys and typed values
+  /// ([ValueRowsEditor]).
+  map,
+}
+
+/// What a field of a [ParamForm] holds. The code that builds the field
+/// decides the case once, from the parameter's declared type and editor; an
+/// editor reads its own case and shows nothing for another.
+sealed class ParamValue extends Equatable {
+  const ParamValue();
+
+  /// [s] as a text; none for null.
+  factory ParamValue.text(String? s) =>
+      s == null ? const NoValue() : TextValue(s);
+
+  /// What a typed field shows for it; null for none.
+  String? get shown => switch (this) {
+    NoValue() || ClearedValue() => null,
+    TextValue(:final text) => text,
+    NumberValue(:final value) => '$value',
+    FlagValue(:final on) => '$on',
+    FileValue(:final name) => name,
+    ListValue() || MapValue() => null,
+  };
+
+  /// It can be sent as it is: every map in it names each field by a key of
+  /// its own (none empty, none twice). A form holds its submit while a
+  /// value is not (`ActionForm`); nothing of it is sent in part.
+  bool get sendable => switch (this) {
+    ListValue(:final items) => items.every((v) => v.sendable),
+    MapValue(:final fields) =>
+      fields.every((f) => f.key.isNotEmpty && f.value.sendable) &&
+          {for (final f in fields) f.key}.length == fields.length,
+    _ => true,
+  };
+}
+
+/// Nothing: an empty field.
+final class NoValue extends ParamValue {
+  const NoValue();
+
+  @override
+  List<Object?> get props => const [];
+}
+
+/// Cleared: a field whose meta says `clears` (spec 02 0.2.38) is sent as
+/// `null`, which takes the stored value away. [was] is what the field held
+/// before, given back by *Undo*.
+final class ClearedValue extends ParamValue {
+  const ClearedValue(this.was);
+
+  final ParamValue was;
+
+  @override
+  List<Object?> get props => [was];
+}
+
+/// A text (the text kinds, a choice, a number typed so far that is none).
+final class TextValue extends ParamValue {
+  const TextValue(this.text);
+
+  final String text;
+
+  @override
+  List<Object?> get props => [text];
+}
+
+/// A number.
+final class NumberValue extends ParamValue {
+  const NumberValue(this.value);
+
+  final num value;
+
+  @override
+  List<Object?> get props => [value];
+}
+
+/// A switch.
+final class FlagValue extends ParamValue {
+  const FlagValue({required this.on});
+
+  final bool on;
+
+  @override
+  List<Object?> get props => [on];
+}
+
+/// A file, by its name; with its [bytes] once it is picked (a default
+/// names a file and holds none).
+final class FileValue extends ParamValue {
+  const FileValue(this.name, {this.bytes});
+
+  final String name;
+  final Uint8List? bytes;
+
+  @override
+  List<Object?> get props => [name, bytes];
+}
+
+/// A list, its items in order (a `list` field, or an item of one).
+final class ListValue extends ParamValue {
+  const ListValue(this.items);
+
+  final IList<ParamValue> items;
+
+  @override
+  List<Object?> get props => [items];
+}
+
+/// A map, its fields in order (a `map` field, or an item of one).
+final class MapValue extends ParamValue {
+  const MapValue(this.fields);
+
+  final IList<MapField> fields;
+
+  @override
+  List<Object?> get props => [fields];
+}
+
+/// One field of a [MapValue]: its [key] and its [value].
+final class MapField extends Equatable {
+  const MapField(this.key, this.value);
+
+  final String key;
+  final ParamValue value;
+
+  @override
+  List<Object?> get props => [key, value];
 }
 
 /// One parameter of an action, a link's `cfg` or a plan step, ready to draw.
@@ -38,13 +179,14 @@ final class ParamFieldVm extends Equatable {
     required this.label,
     required this.kind,
     required this.onChanged,
-    this.value,
+    this.value = const NoValue(),
     this.hint,
     this.unit,
     this.choices = const [],
     this.choiceLabels = const {},
     this.code,
     this.required = false,
+    this.clearable = false,
     this.error,
     this.enabled = true,
     this.description,
@@ -57,9 +199,10 @@ final class ParamFieldVm extends Equatable {
   final String label;
   final ParamKind kind;
 
-  /// String for text kinds, num for number, bool for toggle, the file name
+  /// What the field holds: a [TextValue] for the text kinds and a choice,
+  /// a [NumberValue] for number, a [FlagValue] for toggle, a [FileValue]
   /// for file.
-  final Object? value;
+  final ParamValue value;
 
   /// The placeholder (`0…255`, `https://…`).
   final String? hint;
@@ -76,6 +219,11 @@ final class ParamFieldVm extends Equatable {
   /// it in other words; [id] when null.
   final String? code;
   final bool required;
+
+  /// The field can be cleared: its meta says `clears` (spec 02 0.2.38), so
+  /// a `null` takes the stored value away ([ClearedValue]). It shows
+  /// *Clear*, and *Undo* once cleared.
+  final bool clearable;
   final String? error;
   final bool enabled;
 
@@ -83,7 +231,7 @@ final class ParamFieldVm extends Equatable {
   final String? description;
 
   /// Behaviour: out of [props].
-  final ValueChanged<Object?> onChanged;
+  final ValueChanged<ParamValue> onChanged;
 
   /// Opens the file picker (kind file).
   final VoidCallback? onPickFile;
@@ -105,6 +253,7 @@ final class ParamFieldVm extends Equatable {
     choiceLabels,
     code,
     required,
+    clearable,
     error,
     enabled,
     description,
@@ -142,7 +291,11 @@ class ParamForm extends StatelessWidget {
           children: [
             for (final f in fields)
               SizedBox(
-                width: f.kind == .textarea || f.kind == .file
+                width:
+                    f.kind == .textarea ||
+                        f.kind == .file ||
+                        f.kind == .list ||
+                        f.kind == .map
                     ? box.maxWidth
                     : w,
                 child: ParamField(vm: f),
@@ -168,8 +321,10 @@ class ParamField extends StatelessWidget {
         children: [
           Expanded(child: _label(c)),
           AppSwitch(
-            value: vm.value == true,
-            onChanged: vm.enabled ? vm.onChanged : null,
+            value: vm.value == const FlagValue(on: true),
+            onChanged: vm.enabled
+                ? (on) => vm.onChanged(FlagValue(on: on))
+                : null,
           ),
         ],
       );
@@ -178,12 +333,18 @@ class ParamField extends StatelessWidget {
       crossAxisAlignment: .stretch,
       spacing: 6,
       children: [
-        _label(c),
-        _field(context, c),
+        if (vm.clearable) _clearRow(c) else _label(c),
+        if (vm.value is ClearedValue) _cleared(c) else _field(context, c),
         if (vm.error case final e?)
-          Text(e, style: TextStyle(fontSize: 12, color: c.bad))
+          Text(
+            e,
+            style: TextStyle(fontSize: FontSizes.sm, color: c.bad),
+          )
         else if (vm.description case final d?)
-          Text(d, style: TextStyle(fontSize: 12, color: c.text4)),
+          Text(
+            d,
+            style: TextStyle(fontSize: FontSizes.sm, color: c.text4),
+          ),
       ],
     );
   }
@@ -202,6 +363,41 @@ class ParamField extends StatelessWidget {
           );
   }
 
+  /// The label with *Clear* beside it, or *Undo* once the field is cleared.
+  Widget _clearRow(AppColors c) {
+    final value = vm.value;
+    return Row(
+      spacing: AppSpacing.sm,
+      children: [
+        Expanded(child: _label(c)),
+        Button.quiet(
+          key: ValueKey('${vm.id}/clear'),
+          label: value is ClearedValue
+              ? S.current.paramUndoClear
+              : S.current.paramClear,
+          size: ButtonSize.small,
+          fontSize: FontSizes.sm,
+          onPressed: !vm.enabled
+              ? null
+              : () => vm.onChanged(switch (value) {
+                  ClearedValue(:final was) => was,
+                  _ => ClearedValue(value),
+                }),
+        ),
+      ],
+    );
+  }
+
+  /// A cleared field: nothing to type, it says what is sent.
+  Widget _cleared(AppColors c) => InputDecorator(
+    key: ValueKey('${vm.id}/cleared'),
+    isEmpty: true,
+    decoration: _decoration(
+      c,
+    ).copyWith(hintText: S.current.paramCleared, enabled: false),
+    child: const SizedBox.shrink(),
+  );
+
   Widget _labelText(AppColors c) => Text.rich(
     TextSpan(
       text: vm.label,
@@ -214,7 +410,7 @@ class ParamField extends StatelessWidget {
       ],
     ),
     style: TextStyle(
-      fontSize: 12,
+      fontSize: FontSizes.sm,
       color: vm.error != null ? c.bad : c.text3,
     ),
   );
@@ -224,10 +420,13 @@ class ParamField extends StatelessWidget {
     isDense: true,
     filled: true,
     fillColor: c.ground3,
-    contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+    contentPadding: const EdgeInsets.symmetric(
+      horizontal: 10,
+      vertical: 10,
+    ),
     suffixText: vm.unit,
-    suffixStyle: TextStyle(fontSize: 12, color: c.text4),
-    hintStyle: TextStyle(fontSize: 13, color: c.text4),
+    suffixStyle: TextStyle(fontSize: FontSizes.sm, color: c.text4),
+    hintStyle: TextStyle(fontSize: FontSizes.md, color: c.text4),
     border: _border(c.line2),
     enabledBorder: _border(vm.error != null ? c.bad : c.line2),
     disabledBorder: _border(c.line1),
@@ -240,17 +439,24 @@ class ParamField extends StatelessWidget {
   );
 
   Widget _field(BuildContext context, AppColors c) {
-    final style = TextStyle(fontSize: 13, color: c.text1);
+    final style = TextStyle(fontSize: FontSizes.md, color: c.text1);
     switch (vm.kind) {
       case .choice:
-        final value = vm.value as String?;
         return DropdownButtonFormField<String>(
           key: ValueKey('${vm.id}/choice'),
-          initialValue: vm.choices.contains(value) ? value : null,
+          // the choice the value names; none for any other value
+          initialValue: switch (vm.value) {
+            TextValue(:final text) when vm.choices.contains(text) => text,
+            _ => null,
+          },
           focusNode: vm.focusNode,
           isExpanded: true,
           dropdownColor: c.ground3,
-          icon: AppIcon('ui_chevron_down', size: 16, color: c.text3),
+          icon: AppIconView(
+            AppIcon.uiChevronDown,
+            size: IconSizes.md,
+            color: c.text3,
+          ),
           decoration: _decoration(c),
           style: mono(color: c.text1),
           items: [
@@ -260,16 +466,21 @@ class ParamField extends StatelessWidget {
                 child: Text(vm.choiceLabels[ch] ?? ch),
               ),
           ],
-          onChanged: vm.enabled ? vm.onChanged : null,
+          onChanged: vm.enabled
+              ? (ch) => vm.onChanged(ParamValue.text(ch))
+              : null,
         );
       case .file:
-        final name = vm.value as String?;
+        final name = switch (vm.value) {
+          FileValue(:final name) => name,
+          _ => null,
+        };
         return InkWell(
           onTap: vm.enabled ? vm.onPickFile : null,
           borderRadius: Radii.segment,
           child: Container(
             height: 36,
-            padding: const EdgeInsets.symmetric(horizontal: 10),
+            padding: Insets.control,
             decoration: BoxDecoration(
               color: c.ground3,
               borderRadius: Radii.segment,
@@ -278,13 +489,13 @@ class ParamField extends StatelessWidget {
             child: Row(
               spacing: 8,
               children: [
-                AppIcon('ui_file', size: 16, color: c.text3),
+                AppIconView(AppIcon.uiFile, size: IconSizes.md, color: c.text3),
                 Expanded(
                   child: Text(
                     name ?? vm.hint ?? '',
                     overflow: .ellipsis,
                     style: name == null
-                        ? TextStyle(fontSize: 13, color: c.text4)
+                        ? TextStyle(fontSize: FontSizes.md, color: c.text4)
                         : mono(color: c.text1),
                   ),
                 ),
@@ -298,10 +509,10 @@ class ParamField extends StatelessWidget {
         // next key.
         final multi =
             vm.kind == .textarea ||
-            vm.kind == .text && '${vm.value ?? ''}'.contains('\n');
+            vm.kind == .text && (vm.value.shown ?? '').contains('\n');
         return TextFormField(
           key: ValueKey('${vm.id}/${vm.kind.name}'),
-          initialValue: vm.kind == .secret ? null : vm.value?.toString(),
+          initialValue: vm.kind == .secret ? null : vm.value.shown,
           focusNode: vm.focusNode,
           enabled: vm.enabled,
           obscureText: vm.kind == .secret,
@@ -316,12 +527,26 @@ class ParamField extends StatelessWidget {
           style: vm.kind == .number || multi ? mono(color: c.text1) : style,
           decoration: _decoration(c),
           onChanged: (s) {
-            if (vm.kind == .number) {
-              vm.onChanged(s.isEmpty ? null : (num.tryParse(s) ?? s));
+            if (s.isEmpty) {
+              vm.onChanged(const NoValue());
+            } else if (vm.kind == .number) {
+              // what is typed so far and is no number yet stays as typed
+              vm.onChanged(switch (num.tryParse(s)) {
+                final n? => NumberValue(n),
+                null => TextValue(s),
+              });
             } else {
-              vm.onChanged(s.isEmpty ? null : s);
+              vm.onChanged(TextValue(s));
             }
           },
+        );
+      case .list || .map:
+        return ValueRowsEditor(
+          key: ValueKey('${vm.id}/${vm.kind.name}'),
+          value: vm.value,
+          map: vm.kind == .map,
+          enabled: vm.enabled,
+          onChanged: vm.onChanged,
         );
       case .toggle:
         return const SizedBox.shrink();

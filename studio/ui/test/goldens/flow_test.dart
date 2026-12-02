@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ui/flows/flow_canvas.dart';
+import 'package:ui/models/disabled.dart';
 import 'package:ui/theme/common.dart';
 
 import '../frames/flow.dart';
@@ -96,6 +97,10 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
   }
 
+  testWidgets(
+    'a large flow, laid out by its data flow and fitted when it opens',
+    (t) => shoot(t, 'flow_large', flowLarge()),
+  );
   testWidgets(
     'block selected',
     (t) => shoot(t, 'flow_block_selected', flowBlockSelected()),
@@ -296,9 +301,7 @@ void main() {
       'flow_action_run',
       flowActionBlock(
         button: true,
-        runReason:
-            'Deploy first: Run acts on the deployed version, and the draft '
-            'differs from it',
+        runOff: const FlowOff(.runDraft),
         preview: true,
       ),
     ),

@@ -4,7 +4,7 @@
 
 `app/lib/connectors/studio_page_connector.dart`
 
-## onProblems
+## onTab
 
 ```mermaid
 sequenceDiagram
@@ -12,50 +12,11 @@ sequenceDiagram
     actor User
     participant UI as StudioPage
     participant VM as StudioPageConnector
-    participant A1 as OpenProblemsAction
-    participant ST as AppState
+    participant NAV as Router
 
-    User->>UI: onProblems
-    UI->>VM: onProblems()
-    VM->>A1: dispatchSync
-    A1->>ST: copyWith(problems.open, problems.unread)
-```
-
-## onClearProblems
-
-```mermaid
-sequenceDiagram
-    autonumber
-    actor User
-    participant UI as StudioPage
-    participant VM as StudioPageConnector
-    participant A1 as ClearProblemsAction
-    participant ST as AppState
-
-    User->>UI: onClearProblems
-    UI->>VM: onClearProblems()
-    VM->>A1: dispatchSync
-    A1->>ST: copyWith(problems.items, problems.toasts, problems.unread)
-```
-
-## onRetryProblem
-
-```mermaid
-sequenceDiagram
-    autonumber
-    actor User
-    participant UI as StudioPage
-    participant VM as StudioPageConnector
-    participant A1 as RetryProblemAction
-    participant ST as AppState
-
-    User->>UI: onRetryProblem
-    UI->>VM: onRetryProblem()
-    VM->>+A1: dispatchAndWait
-    Note over A1: async
-    A1->>ST: dispatchSync(DismissToastAction)
-    A1->>ST: dispatchAndWait(action)
-    A1-->>-VM: ActionStatus
+    User->>UI: onTab
+    UI->>VM: onTab()
+    VM->>NAV: GoAction.workspace
 ```
 
 ## onSite
@@ -66,19 +27,18 @@ sequenceDiagram
     actor User
     participant UI as StudioPage
     participant VM as StudioPageConnector
-    participant A1 as ViewSiteAction
+    participant A1 as SwitchSiteAction
     participant ST as AppState
 
     User->>UI: onSite
     UI->>VM: onSite()
     VM->>A1: dispatch
-    A1->>ST: copyWith(site, nodes, links, quarantine, packages, flows, historian)
-    A1->>ST: dispatchSync(FollowHistoryAction)
-    A1->>ST: dispatchSync(FollowFlowsAction)
+    Note over A1: async
+    A1->>ST: dispatchSync(ViewSiteAction)
     A1->>ST: dispatchAndWait(RetrieveLinksAction)
 ```
 
-## onGoToKey
+## onSearch
 
 ```mermaid
 sequenceDiagram
@@ -86,17 +46,14 @@ sequenceDiagram
     actor User
     participant UI as StudioPage
     participant VM as StudioPageConnector
-    participant A1 as SelectNodeAction
+    participant A1 as SearchGoAction
     participant ST as AppState
 
-    User->>UI: onGoToKey
-    UI->>VM: onGoToKey()
+    User->>UI: onSearch
+    UI->>VM: onSearch()
     VM->>A1: dispatch
-    A1->>ST: copyWith(nodes.selectedNode, nodes.action, nodes.point, nodes.anchor, nodes.checked, nodes.pointFilter)
-    A1->>ST: dispatchSync(ToggleNodeAction)
-    A1->>ST: dispatchAndWait(RetrieveNodeDetailAction)
-    A1->>ST: dispatchAndWait(RetrieveDetailsAction)
-    A1->>ST: dispatchAndWait(RetrieveHistoryAction)
+    Note over A1: async
+    A1->>ST: dispatchAndWait(switch (pick) {PickWorkspace(: final tab) => GoAction.workspace(tab.workspace), PickSite(: final site) => SwitchSiteAction(site), PickKey(: final key) => ExploreAction(key)})
 ```
 
 ## onReview
@@ -146,11 +103,10 @@ sequenceDiagram
 
     User->>UI: onApply
     UI->>VM: onApply()
-    VM->>+A1: dispatchAndWait
+    VM->>A1: dispatch
     Note over A1: WaitingAction · async
-    A1->>ST: copyWith(changes.table, changes.view, changes.message, changes.open)
+    A1->>ST: dispatchSync(_Applied)
     A1->>ST: dispatchAndWait(RetrieveDetailsAction)
-    A1-->>-VM: ActionStatus
 ```
 
 ## onDiscard
@@ -195,17 +151,68 @@ sequenceDiagram
     actor User
     participant UI as StudioPage
     participant VM as StudioPageConnector
-    participant A1 as LogOutAction
+    participant A1 as LeaveOnLogOutAction
     participant ST as AppState
-    participant NAV as Router
 
     User->>UI: onLogOut
     UI->>VM: onLogOut()
-    VM->>+A1: dispatchAndWait
-    Note over A1: WaitingAction · async
-    A1->>ST: copyWith(login.password)
-    A1-->>-VM: ActionStatus
-    VM->>NAV: GoAction.replace LogInRoute
+    VM->>A1: dispatch
+    Note over A1: async
+    A1->>ST: dispatchAndWait(inner)
+    A1->>ST: dispatchSync(leave)
+```
+
+## onProblems
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as StudioPage
+    participant VM as StudioPageConnector
+    participant A1 as OpenProblemsAction
+    participant ST as AppState
+
+    User->>UI: onProblems
+    UI->>VM: onProblems()
+    VM->>A1: dispatchSync
+    A1->>ST: copyWith(problems.open, problems.unread)
+```
+
+## onClearProblems
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as StudioPage
+    participant VM as StudioPageConnector
+    participant A1 as ClearProblemsAction
+    participant ST as AppState
+
+    User->>UI: onClearProblems
+    UI->>VM: onClearProblems()
+    VM->>A1: dispatchSync
+    A1->>ST: copyWith(problems.items, problems.toasts, problems.unread)
+```
+
+## onRetryProblem
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as StudioPage
+    participant VM as StudioPageConnector
+    participant A1 as RetryProblemAction
+    participant ST as AppState
+
+    User->>UI: onRetryProblem
+    UI->>VM: onRetryProblem()
+    VM->>A1: dispatch
+    Note over A1: async
+    A1->>ST: dispatchSync(DismissToastAction)
+    A1->>ST: dispatchAndWait(action)
 ```
 
 ## onLanguage
@@ -242,25 +249,101 @@ sequenceDiagram
     A1->>ST: copyWith(theme.mode)
 ```
 
+## LockOverlay ▸ onUnlock
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as StudioPage
+    participant R1 as LockOverlayConnector
+    participant A1 as LeaveOnLogOutAction
+    participant ST as AppState
+
+    User->>UI: LockOverlay ▸ onUnlock
+    UI->>R1: onUnlock()
+    R1->>A1: dispatch
+    Note over A1: async
+    A1->>ST: dispatchAndWait(inner)
+    A1->>ST: dispatchSync(leave)
+```
+
+## LockOverlay ▸ onPassword
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as StudioPage
+    participant R1 as LockOverlayConnector
+    participant A1 as UnlockWithPasswordAction
+    participant ST as AppState
+
+    User->>UI: LockOverlay ▸ onPassword
+    UI->>R1: onPassword()
+    R1->>A1: dispatch
+    Note over A1: NonReentrant · WaitingAction · async
+    A1->>ST: copyWith(device.lockError)
+```
+
+## LockOverlay ▸ onLogOut
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as StudioPage
+    participant R1 as LockOverlayConnector
+    participant A1 as LeaveOnLogOutAction
+    participant ST as AppState
+
+    User->>UI: LockOverlay ▸ onLogOut
+    UI->>R1: onLogOut()
+    R1->>A1: dispatch
+    Note over A1: async
+    A1->>ST: dispatchAndWait(inner)
+    A1->>ST: dispatchSync(leave)
+```
+
+## LockOverlay ▸ onActivity
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as StudioPage
+    participant R1 as LockOverlayConnector
+    participant A1 as NoteActivityAction
+
+    User->>UI: LockOverlay ▸ onActivity
+    UI->>R1: onActivity()
+    R1->>A1: dispatchSync
+```
+
 _Not drawn — these files dispatch outside any interaction:_
 
 - `StudioPageConnector` — 1 dispatch
 
 | Interaction | Dispatches | Writes |
 | --- | --- | --- |
+| `onTab` | `GoAction.workspace` | — |
+| `onSite` | `SwitchSiteAction` | — |
+| `onSearch` | `SearchGoAction` | — |
+| `onReview` | `SetOpenAction` | `changes.open` |
+| `onCloseReview` | `SetOpenAction` | `changes.open` |
+| `onApply` | `ApplyChangesAction` | — |
+| `onDiscard` | `DiscardChangesAction` | `changes.table, changes.view, changes.message, changes.open` |
+| `onRemoveChange` | `RemoveChangeAction` | `changes.table, changes.view, changes.open` |
+| `onLogOut` | `LeaveOnLogOutAction` | — |
 | `onProblems` | `OpenProblemsAction` | `problems.open, problems.unread` |
 | `onClearProblems` | `ClearProblemsAction` | `problems.items, problems.toasts, problems.unread` |
 | `onRetryProblem` | `RetryProblemAction` | — |
-| `onSite` | `ViewSiteAction` | `site, nodes, links, quarantine, packages, flows, historian` |
-| `onGoToKey` | `SelectNodeAction` | `nodes.selectedNode, nodes.action, nodes.point, nodes.anchor, nodes.checked, nodes.pointFilter` |
-| `onReview` | `SetOpenAction` | `changes.open` |
-| `onCloseReview` | `SetOpenAction` | `changes.open` |
-| `onApply` | `ApplyChangesAction` | `changes.table, changes.view, changes.message, changes.open` |
-| `onDiscard` | `DiscardChangesAction` | `changes.table, changes.view, changes.message, changes.open` |
-| `onRemoveChange` | `RemoveChangeAction` | `changes.table, changes.view, changes.open` |
-| `onLogOut` | `LogOutAction`, `GoAction.replace` | `login.password` |
 | `onLanguage` | `SetLanguageAction` | `language.locale` |
 | `onTheme` | `SetThemeModeAction` | `theme.mode` |
+| `LockOverlay ▸ onUnlock` | `LeaveOnLogOutAction` | — |
+| `LockOverlay ▸ onPassword` | `UnlockWithPasswordAction` | `device.lockError` |
+| `LockOverlay ▸ onLogOut` | `LeaveOnLogOutAction` | — |
+| `LockOverlay ▸ onActivity` | `NoteActivityAction` | — |
 
 `?` marks a dispatch that only runs under a condition.
 

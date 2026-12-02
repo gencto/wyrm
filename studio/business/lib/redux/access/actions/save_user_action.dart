@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:wyrm_client/wyrm_client.dart';
 
 import '../../../wyrm/failures.dart';
@@ -9,7 +7,7 @@ import 'retrieve_access_action.dart';
 
 /// Adds a user ([password] required) or changes one: roles, a new password,
 /// disabled. The gateway's own message is shown when it refuses.
-class SaveUserAction extends Action with WaitingAction {
+class SaveUserAction extends Action {
   SaveUserAction(
     this.name, {
     this.roles,
@@ -26,9 +24,20 @@ class SaveUserAction extends Action with WaitingAction {
 
   @override
   Future<AppState?> reduce() async {
+    // The table is read again, also after a refusal: it shows what is.
+    // It changes no state itself: what it did shows in the table read.
+    try {
+      await _run();
+    } finally {
+      await dispatchAndWait(RetrieveAccessAction());
+    }
+    return null;
+  }
+
+  Future<void> _run() async {
     final s = deps.session;
     if (s == null) {
-      return null;
+      return;
     }
     try {
       if (isNew) {
@@ -47,17 +56,11 @@ class SaveUserAction extends Action with WaitingAction {
     } on WyrmException catch (e) {
       throw StudioException.refused(
         e,
-        call: 'save_user',
+        call: const .known(.saveUser),
         thing: name,
         write: true,
       );
     }
-    return null;
-  }
-
-  @override
-  void after() {
-    super.after();
-    unawaited(dispatchAndWait(RetrieveAccessAction()));
+    return;
   }
 }

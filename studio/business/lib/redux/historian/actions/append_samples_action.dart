@@ -1,11 +1,12 @@
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:models/hist_point.dart';
 import 'package:models/live_value.dart';
+import 'package:models/plain_value.dart';
 
 import '../../../wyrm/history_steps.dart';
+import '../../../wyrm/mappers/value_text.dart';
 import '../../app_state.dart';
 import '../../common/action.dart';
-import '../../nodes/actions/retrieve_history_action.dart';
 
 /// New samples of subscribed keys ([changed], one batch of
 /// `LiveValuesService`) extend the trend of the points picked in History:
@@ -31,7 +32,7 @@ class AppendSamplesAction extends Action {
     if (historian.follow == null) {
       return null;
     }
-    final span = RetrieveHistoryAction.span(historian.range);
+    final span = historian.range.span;
     final bucket = stepDuration(stepFor(span))?.inMicroseconds;
     final series = _grow(historian.series, span, bucket);
     final d = historian.detail;
@@ -67,12 +68,12 @@ class AppendSamplesAction extends Action {
       final point = HistPoint(
         time: v.time.toUtc(),
         value: switch (v.value) {
-          final num n => n,
-          final bool b => b ? 1 : 0,
+          PlainValueNumber(:final value) => value,
+          PlainValueFlag(:final value) => value ? 1 : 0,
           _ => null,
         },
-        text: '${v.value ?? ''}',
-        quality: bucket == null ? v.quality.name : null,
+        text: plainText(v.value),
+        quality: bucket == null ? v.quality : null,
       );
       final last = s.lastOrNull;
       if (last != null && !point.time.isAfter(last.time)) {

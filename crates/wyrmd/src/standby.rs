@@ -36,6 +36,7 @@ use std::time::Duration;
 use tokio::time::Instant;
 use wyrm_admin::control::replication::{self, STORES};
 use wyrm_admin::secret::{self, CertFiles, Pki};
+use wyrm_core::clock::now_ms;
 use wyrm_core::Value;
 use wyrm_state::replicate::Follower;
 use zenoh::Session;
@@ -165,6 +166,9 @@ impl StandbySection {
 /// Why [`follow`] returned.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {
+    /// A newer `wyrmd` was made current on the active's order (ADR 0048
+    /// §2.8): the process stops and its supervisor starts that version.
+    Update,
     /// The active was away for long enough: open the daemon.
     Takeover,
     /// `shutdown` resolved.
@@ -208,6 +212,7 @@ async fn open_session(cfg: &Config, peer: &str, files: &CertFiles) -> Result<Ses
             .map_err(|e| format!("zenoh config {k}: {e}"))
     };
     set(&mut zc, "mode", r#""client""#)?;
+    let peer = crate::single_stream(peer);
     set(&mut zc, "connect/endpoints", &format!("[{peer:?}]"))?;
     set(&mut zc, "connect/timeout_ms", "3000")?;
     set(&mut zc, "scouting/multicast/enabled", "false")?;
@@ -226,22 +231,69 @@ async fn open_session(cfg: &Config, peer: &str, files: &CertFiles) -> Result<Ses
     zenoh::open(zc).await
 }
 
-/// One `get` on the active's replication queryable; `None` without an answer.
-async fn ask(session: &Session, key: &str) -> Option<Value> {
+/// A session to `peer` being opened by a task of its own, which ends with
+/// this value.
+struct Opening(tokio::task::JoinHandle<Result<Session, Error>>);
+
+impl Drop for Opening {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+/// [`open_session`] after `wait`, with the standby certificate of that
+/// moment (issued again when it is due: a long follow outlives one).
+fn open_later(cfg: &Config, peer: &str, wait: Duration) -> Opening {
+    let (cfg, peer) = (cfg.clone(), peer.to_owned());
+    Opening(tokio::spawn(async move {
+        tokio::time::sleep(wait).await;
+        let files = standby_cert(&cfg)?;
+        open_session(&cfg, &peer, &files).await
+    }))
+}
+
+/// Why [`ask`] brought no value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum AskError {
+    /// No reply within [`ASK_TIMEOUT`], or none that reads.
+    #[error("no answer")]
+    NoAnswer,
+    /// The active answered that its queue of replication queries is full:
+    /// it is there, this poll only came at a busy moment.
+    #[error("busy")]
+    Busy,
+}
+
+/// One `get` on the active's replication queryable.
+pub(crate) async fn ask(session: &Session, key: &str) -> Result<Value, AskError> {
     let replies = session
         .get(key)
         .target(zenoh::query::QueryTarget::AllComplete)
         .timeout(ASK_TIMEOUT)
         .await
-        .ok()?;
+        .map_err(|e| {
+            tracing::debug!(%key, "standby: ask: {e}");
+            AskError::NoAnswer
+        })?;
+    let mut busy = false;
     while let Ok(reply) = replies.recv_async().await {
         if let Ok(s) = reply.result() {
+            if s.attachment()
+                .is_some_and(|a| replication::is_busy(&a.to_bytes()))
+            {
+                busy = true;
+                continue;
+            }
             if let Ok(v) = wyrm_core::codec::from_slice::<Value>(&s.payload().to_bytes()) {
-                return Some(v);
+                return Ok(v);
             }
         }
     }
-    None
+    Err(if busy {
+        AskError::Busy
+    } else {
+        AskError::NoAnswer
+    })
 }
 
 /// `true` when the liveliness token `key` answers on this session.
@@ -293,10 +345,7 @@ fn hold_of(v: &Value) -> Option<Instant> {
     let Some(Value::UInt(until)) = m.get(replication::HOLD_UNTIL) else {
         return None;
     };
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
+    let now = wyrm_core::clock::now_ms();
     let left = Duration::from_millis(until.checked_sub(now)?).min(MAX_HOLD);
     Some(Instant::now() + left)
 }
@@ -329,6 +378,96 @@ async fn may_take_over(
     }
 }
 
+/// Why one poll of the active did not bring this host in line with it
+/// (`standby: the active does not answer: …`).
+#[derive(Debug, thiserror::Error)]
+enum SyncError {
+    #[error("no answer")]
+    NoAnswer,
+    /// The active answered `busy` ([`AskError::Busy`]).
+    #[error("busy")]
+    Busy,
+    #[error("bad page")]
+    BadPage,
+    /// A followed store was not moved aside after a fork.
+    #[error(transparent)]
+    Reset(wyrm_state::StateError),
+    /// A record of the active was not taken by the followed store.
+    #[error("{store}: {source}")]
+    Append {
+        store: &'static str,
+        #[source]
+        source: wyrm_state::StateError,
+    },
+    #[error("bad changes")]
+    BadChanges,
+    #[error(transparent)]
+    Storage(#[from] wyrm_storage::Error),
+    #[error("bad history page")]
+    BadHistoryPage,
+    #[error(transparent)]
+    History(#[from] wyrm_history::store::Error),
+    #[error("no history cursor")]
+    NoHistoryCursor,
+    #[error("no file list")]
+    NoFileList,
+    #[error("bad file list")]
+    BadFileList,
+    /// One replicated file was not copied.
+    #[error("{name}: {source}")]
+    File {
+        name: String,
+        #[source]
+        source: FetchError,
+    },
+}
+
+impl From<AskError> for SyncError {
+    fn from(e: AskError) -> Self {
+        match e {
+            AskError::NoAnswer => Self::NoAnswer,
+            AskError::Busy => Self::Busy,
+        }
+    }
+}
+
+impl SyncError {
+    /// The poll ended on a `busy` answer of the active: it answered, so
+    /// this is no sign that it is away.
+    fn busy(&self) -> bool {
+        matches!(
+            self,
+            Self::Busy
+                | Self::File {
+                    source: FetchError::Busy,
+                    ..
+                }
+        )
+    }
+}
+
+/// Why one replicated file was not copied from the active.
+#[derive(Debug, thiserror::Error)]
+enum FetchError {
+    #[error("no answer")]
+    NoAnswer,
+    /// The active answered `busy` ([`AskError::Busy`]).
+    #[error("busy")]
+    Busy,
+    #[error("bad part")]
+    BadPart,
+    #[error("changed while copied")]
+    Changed,
+    #[error("cannot open (another secrets.key?)")]
+    Sealed,
+    #[error("digest differs")]
+    Digest,
+    #[error("{0}: not a file name")]
+    NotFileName(String),
+    #[error(transparent)]
+    Write(#[from] std::io::Error),
+}
+
 /// Copy what the active has beyond us, store by store. `Err` when the
 /// active did not answer (it is away or this session is dead). `hold` gets
 /// the active's hold from its registry page.
@@ -338,7 +477,7 @@ async fn sync_wals(
     stores: &mut [Followed],
     hold: &mut Option<Instant>,
     forks: &mut Forks,
-) -> Result<(), String> {
+) -> Result<(), SyncError> {
     for s in stores.iter_mut() {
         for _ in 0..PAGES_PER_POLL {
             let key = format!(
@@ -347,16 +486,16 @@ async fn sync_wals(
                 s.follower.lsn(),
                 replication::MAX_RECORDS
             );
-            let answer = ask(session, &key).await.ok_or("no answer")?;
+            let answer = ask(session, &key).await?;
             if s.name == "state" {
                 *hold = hold_of(&answer);
             }
-            let page = replication::parse_page(answer).ok_or("bad page")?;
+            let page = replication::parse_page(answer).ok_or(SyncError::BadPage)?;
             if page.chain != s.follower.chain() {
                 // the active's history is not ours (ours has records of a
                 // former active that never reached it): start again
                 let had = s.follower.lsn();
-                let stale = s.follower.reset().map_err(|e| e.to_string())?;
+                let stale = s.follower.reset().map_err(SyncError::Reset)?;
                 tracing::warn!(store = s.name, records = had, moved = %stale.display(), "history forked: following from the start");
                 let n = stale
                     .extension()
@@ -373,9 +512,10 @@ async fn sync_wals(
             }
             let full = page.records.len() >= replication::MAX_RECORDS;
             for r in &page.records {
-                s.follower
-                    .append(r)
-                    .map_err(|e| format!("{}: {e}", s.name))?;
+                s.follower.append(r).map_err(|source| SyncError::Append {
+                    store: s.name,
+                    source,
+                })?;
             }
             if !full {
                 break;
@@ -394,13 +534,6 @@ struct Files {
     too_large: std::collections::BTreeSet<String>,
 }
 
-fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
-}
-
 /// One set of records moved aside after a healed split, to report to the
 /// active (`sys/replication/forked/<t_ms>/<what>/<count>/<n>`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -409,6 +542,15 @@ struct Fork {
     what: String,
     count: u64,
     n: u32,
+}
+
+/// Why `standby/forks` was not written.
+#[derive(Debug, thiserror::Error)]
+enum ForksError {
+    #[error("{0}")]
+    Encode(#[from] wyrm_core::codec::CodecError),
+    #[error("{0}")]
+    Io(#[from] std::io::Error),
 }
 
 /// The reports not yet answered, kept in `standby/forks` (CBOR) so that a
@@ -462,26 +604,23 @@ impl Forks {
                 })
                 .collect(),
         );
-        let r = if self.list.is_empty() {
-            match std::fs::remove_file(&self.path) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
-                _ => Ok(()),
-            }
-        } else {
-            wyrm_core::codec::to_vec(&v)
-                .map_err(|e| e.to_string())
-                .and_then(|b| {
-                    if let Some(d) = self.path.parent() {
-                        std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
-                    }
-                    let tmp = self.path.with_extension("tmp");
-                    secret::write_private(&tmp, &b).map_err(|e| e.to_string())?;
-                    std::fs::rename(&tmp, &self.path).map_err(|e| e.to_string())
-                })
-        };
-        if let Err(e) = r {
+        if let Err(e) = self.write(&v) {
             tracing::warn!("standby: {}: {e}", self.path.display());
         }
+    }
+
+    /// `v` in the file, or no file for an empty list.
+    fn write(&self, v: &Value) -> Result<(), ForksError> {
+        if self.list.is_empty() {
+            return Ok(std::fs::remove_file(&self.path).or_else(wyrm_core::files::gone_ok)?);
+        }
+        let b = wyrm_core::codec::to_vec(v)?;
+        if let Some(d) = self.path.parent() {
+            std::fs::create_dir_all(d)?;
+        }
+        let tmp = self.path.with_extension("tmp");
+        secret::write_private(&tmp, &b)?;
+        Ok(std::fs::rename(&tmp, &self.path)?)
     }
 
     fn push(&mut self, f: Fork) {
@@ -501,7 +640,7 @@ async fn report_forks(session: &Session, prefix: &str, forks: &mut Forks) {
     let mut left = Vec::new();
     for f in std::mem::take(&mut forks.list) {
         let key = format!("{prefix}/forked/{}/{}/{}/{}", f.t_ms, f.what, f.count, f.n);
-        if ask(session, &key).await.is_none() {
+        if ask(session, &key).await.is_err() {
             left.push(f);
         }
     }
@@ -612,7 +751,8 @@ fn own_sinks(
                 .map(|(k, s)| (k.clone(), Value::UInt(*s)))
                 .collect(),
         );
-        let bytes = wyrm_core::codec::to_vec(&v).map_err(|e| Error::from(e.to_string()))?;
+        // as text in quotes, should `main` print it
+        let bytes = wyrm_core::codec::to_vec(&v).map_err(crate::OpenError::named)?;
         std::fs::create_dir_all(standby_dir(data_dir))?;
         secret::write_private(&path, &bytes)?;
     }
@@ -627,15 +767,14 @@ const ACTIVE_MARK: &str = "active";
 /// send from their own cursors again.
 pub fn mark_active(data_dir: &Path) {
     let dir = standby_dir(data_dir);
-    let _ = std::fs::remove_file(dir.join("own_sinks"));
+    let own = dir.join("own_sinks");
+    if let Err(e) = std::fs::remove_file(&own).or_else(wyrm_core::files::gone_ok) {
+        tracing::error!("standby: {} stays: {e}", own.display());
+    }
     let r = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(dir.join(ACTIVE_MARK), b""));
     if let Err(e) = r {
         tracing::warn!("standby: {}: {e}", dir.join(ACTIVE_MARK).display());
     }
-}
-
-fn sha256(bytes: &[u8]) -> Vec<u8> {
-    replication::sha256(bytes)
 }
 
 /// Copy `entry` from the active in parts into `data_dir`: skipped when the
@@ -647,7 +786,7 @@ async fn fetch_file(
     file_key: &[u8; 32],
     entry: &replication::FileEntry,
     aside: Option<&mut Aside>,
-) -> Result<(), String> {
+) -> Result<(), FetchError> {
     let path = data_dir.join(&entry.name);
     let mut buf: Vec<u8> = Vec::with_capacity(entry.len as usize);
     let mut digest: Option<Vec<u8>> = None;
@@ -658,54 +797,46 @@ async fn fetch_file(
             replication::PART_LEN,
             entry.name
         );
-        let part = replication::parse_part(ask(session, &key).await.ok_or("no answer")?)
-            .ok_or("bad part")?;
+        let answer = ask(session, &key).await.map_err(|e| match e {
+            AskError::NoAnswer => FetchError::NoAnswer,
+            AskError::Busy => FetchError::Busy,
+        })?;
+        let part = replication::parse_part(answer).ok_or(FetchError::BadPart)?;
         if part.total != entry.len || part.name != entry.name {
-            return Err("changed while copied".into());
+            return Err(FetchError::Changed);
         }
         if offset == 0 {
             digest = part.sha256;
             if let (Some(d), Ok(local)) = (&digest, std::fs::read(&path)) {
-                if local.len() as u64 == part.total && &sha256(&local) == d {
+                if local.len() as u64 == part.total && wyrm_core::hex::sha256(&local)[..] == d[..] {
                     return Ok(()); // the same file already
                 }
             }
         }
-        let bytes = wyrm_link_sdk::seal::open(file_key, &part.sealed)
-            .ok_or("cannot open (another secrets.key?)")?;
+        let bytes = wyrm_link_sdk::seal::open(file_key, &part.sealed).ok_or(FetchError::Sealed)?;
         offset += bytes.len() as u64;
         buf.extend(bytes);
         if offset >= part.total {
             break;
         }
     }
-    if digest.as_deref() != Some(&sha256(&buf)[..]) {
-        return Err("digest differs".into());
+    if digest.as_deref() != Some(&wyrm_core::hex::sha256(&buf)[..]) {
+        return Err(FetchError::Digest);
     }
     if let Some(a) = aside {
         // the local file differs (an equal one returned above): written here
         // while the other side was active too
         a.keep_file(data_dir, &entry.name);
     }
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
-        }
-    }
-    // a scratch name the listings leave out, then one rename
-    let tmp = path.with_extension("tmp");
-    secret::write_private(&tmp, &buf).map_err(|e| e.to_string())?;
-    #[cfg(unix)]
-    if entry.exec {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o700))
-            .map_err(|e| e.to_string())?;
-    }
-    std::fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
-    Ok(())
+    // under `links/<id>/data/**` a process link may have planted symlinks: the
+    // directory is reached below `data_dir` without following one, and the file is
+    // written through its handle (a `*.tmp` scratch name the listings leave out,
+    // then one rename)
+    let rel = Path::new(&entry.name);
+    let (Some(dir), Some(file)) = (rel.parent(), rel.file_name().and_then(|f| f.to_str())) else {
+        return Err(FetchError::NotFileName(entry.name.clone()));
+    };
+    Ok(secret::private_dir(data_dir, dir).and_then(|d| d.write_file(file, &buf, entry.exec))?)
 }
 
 /// Bring the replicated files in line with the active's list: fetch what
@@ -717,13 +848,14 @@ async fn sync_files(
     file_key: &[u8; 32],
     files: &mut Files,
     mut aside: Option<&mut Aside>,
-) -> Result<(), String> {
-    let list = replication::parse_files(
-        ask(session, &format!("{prefix}/files"))
-            .await
-            .ok_or("no file list")?,
-    )
-    .ok_or("bad file list")?;
+) -> Result<(), SyncError> {
+    let list = replication::parse_files(ask(session, &format!("{prefix}/files")).await.map_err(
+        |e| match e {
+            AskError::NoAnswer => SyncError::NoFileList,
+            AskError::Busy => SyncError::Busy,
+        },
+    )?)
+    .ok_or(SyncError::BadFileList)?;
     let listed: std::collections::BTreeSet<&str> = list.iter().map(|f| f.name.as_str()).collect();
     for entry in &list {
         if entry.len > replication::MAX_FILE_LEN {
@@ -746,7 +878,10 @@ async fn sync_files(
             aside.as_deref_mut().filter(|_| first),
         )
         .await
-        .map_err(|e| format!("{}: {e}", entry.name))?;
+        .map_err(|source| SyncError::File {
+            name: entry.name.clone(),
+            source,
+        })?;
         tracing::debug!(file = %entry.name, "standby: replicated");
         files
             .have
@@ -765,7 +900,13 @@ async fn sync_files(
             match aside.as_deref_mut() {
                 Some(a) if local_at_start.contains(&name) => a.keep_file(data_dir, &name),
                 _ => {
-                    let _ = std::fs::remove_file(data_dir.join(&name));
+                    // a sealed secret or a link's data the active no longer has
+                    match std::fs::remove_file(data_dir.join(&name))
+                        .or_else(wyrm_core::files::gone_ok)
+                    {
+                        Ok(()) => {}
+                        Err(e) => tracing::error!(file = %name, "standby: it stays: {e}"),
+                    }
                     tracing::info!(file = %name, "standby: removed (gone on the active)");
                 }
             }
@@ -783,7 +924,7 @@ async fn sync_storage(
     storage: &wyrm_storage::Store,
     at: &mut (u64, u64),
     aside: Option<&mut Aside>,
-) -> Result<(), String> {
+) -> Result<(), SyncError> {
     let mut aside = aside;
     for _ in 0..PAGES_PER_POLL {
         let key = format!(
@@ -792,8 +933,8 @@ async fn sync_storage(
             at.1,
             replication::MAX_STORAGE_PATHS
         );
-        let c = replication::parse_changes(ask(session, &key).await.ok_or("no answer")?)
-            .ok_or("bad changes")?;
+        let c =
+            replication::parse_changes(ask(session, &key).await?).ok_or(SyncError::BadChanges)?;
         let paths = c.put.len() + c.delete.len();
         if let (true, Some(a)) = (c.full, aside.take()) {
             keep_storage(storage, &c.put, a);
@@ -835,8 +976,16 @@ fn keep_storage(storage: &wyrm_storage::Store, put: &[(String, wyrm_storage::Rec
         return;
     }
     let nodes: Vec<(String, wyrm_storage::Rec)> = ours.into_iter().collect();
-    let Some(text) = wyrm_storage::json::export("", &nodes, usize::MAX) else {
-        return;
+    let text = match wyrm_storage::json::export("", &nodes, usize::MAX) {
+        Ok(text) => text,
+        Err(e) => {
+            // the active's tree replaces it all the same: said, never in silence
+            tracing::error!(
+                paths = differs,
+                "standby: the storage tree differs from the active's and is not kept: {e}"
+            );
+            return;
+        }
     };
     let path = a.dir.join("storage.json");
     let r = std::fs::create_dir_all(&a.dir).and_then(|()| std::fs::write(&path, text));
@@ -871,25 +1020,25 @@ const HISTORY_MARKS: usize = 4096;
 /// same series and time replaces the stored one). The active's sink
 /// cursors are carried over in local numbers ([`carry_sinks`]); `own`
 /// holds the sinks a former active must not move (rows of its own that
-/// they have not confirmed).
+/// they have not confirmed). Then what is due is sealed ([`seal_history`]).
 async fn sync_history(
     session: &Session,
     prefix: &str,
     store: &wyrm_history::Store,
     at: &mut Option<HistoryAt>,
     own: &BTreeMap<String, u64>,
-) -> Result<(), String> {
+) -> Result<(), SyncError> {
     for _ in 0..PAGES_PER_POLL {
         let after = at.as_ref().map_or(0, |c| c.after);
         let key = format!("{prefix}/history/{after}/{}", replication::MAX_HISTORY_ROWS);
-        let page = replication::parse_history(ask(session, &key).await.ok_or("no answer")?)
-            .ok_or("bad history page")?;
+        let page = replication::parse_history(ask(session, &key).await?)
+            .ok_or(SyncError::BadHistoryPage)?;
         let sink = format!("{}{:016x}", replication::STANDBY_SINK, page.id);
         if at.as_ref().map(|c| c.id) != Some(page.id) {
             // another active store: its own cursor, from what we confirmed
             // of it before (0 for a new one); every local row so far holds
             // its rows up to there
-            let after = store.sink_seq(&sink).map_err(|e| e.to_string())?;
+            let after = store.sink_seq(&sink)?;
             *at = Some(HistoryAt {
                 id: page.id,
                 after,
@@ -901,20 +1050,20 @@ async fn sync_history(
         }
         let mut rows: Vec<wyrm_history::store::NewRow> = Vec::with_capacity(page.rows.len());
         for (_, key, t, v, q) in &page.rows {
-            let Some(series) = store.series_id(key, true).map_err(|e| e.to_string())? else {
+            let Some(series) = store.series_id(key, true)? else {
                 continue;
             };
             rows.push((series, *t, wyrm_history::encode_row(v, *q)));
         }
         if !rows.is_empty() {
-            store.write(&rows).map_err(|e| e.to_string())?;
+            store.write(&rows)?;
         }
         let full = page.rows.len() >= replication::MAX_HISTORY_ROWS;
-        let c = at.as_mut().expect("set above");
+        let Some(c) = at.as_mut() else {
+            return Err(SyncError::NoHistoryCursor);
+        };
         if page.next != after {
-            store
-                .set_sink_seq(&sink, Some(page.next))
-                .map_err(|e| e.to_string())?;
+            store.set_sink_seq(&sink, Some(page.next))?;
             c.after = page.next;
             c.marks.insert(page.next, store.last_seq());
             while c.marks.len() > HISTORY_MARKS {
@@ -922,13 +1071,37 @@ async fn sync_history(
             }
         }
         if let Some(sinks) = &page.sinks {
-            carry_sinks(store, &c.marks, sinks, own).map_err(|e| e.to_string())?;
+            carry_sinks(store, &c.marks, sinks, own)?;
         }
         if !full {
             break;
         }
     }
+    seal_history(store);
     Ok(())
+}
+
+/// Seal what the copied rows made due into blocks (ADR 0053), as the
+/// active's historian does after its flushes: up to its budget per poll,
+/// the next poll goes on. Blocking; off the worker where the runtime has
+/// others. A failure is logged only: the rows stay in the tail, where
+/// every read finds them.
+fn seal_history(store: &wyrm_history::Store) {
+    let seal = || {
+        store.seal(
+            wyrm_core::clock::now_us(),
+            wyrm_history::engine::SEAL_BUDGET,
+        )
+    };
+    let sealed = match tokio::runtime::Handle::try_current() {
+        Ok(h) if h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
+            tokio::task::block_in_place(seal)
+        }
+        _ => seal(),
+    };
+    if let Err(e) = sealed {
+        tracing::warn!("standby: history seal: {e}");
+    }
 }
 
 /// Set the local cursor of every sink of the active to the local number of
@@ -966,17 +1139,13 @@ fn carry_sinks(
 
 /// `open` again while it fails because the store is still held (a daemon
 /// in this process that is closing), for at most [`OPEN_WAIT`].
-async fn retry_open<T>(mut open: impl FnMut() -> Result<T, Error>) -> Result<T, Error> {
+pub(crate) async fn retry_open<T>(mut open: impl FnMut() -> Result<T, Error>) -> Result<T, Error> {
     let deadline = Instant::now() + OPEN_WAIT;
     loop {
         match open() {
             Ok(v) => return Ok(v),
             Err(e) => {
-                let held = {
-                    let m = e.to_string();
-                    m.contains("in use") || m.contains("already open")
-                };
-                if !held || Instant::now() >= deadline {
+                if !crate::store_held(&*e) || Instant::now() >= deadline {
                     return Err(e);
                 }
                 tokio::time::sleep(Duration::from_millis(200)).await;
@@ -987,6 +1156,236 @@ async fn retry_open<T>(mut open: impl FnMut() -> Result<T, Error>) -> Result<T, 
 
 /// Longest wait for a store held by a closing daemon.
 const OPEN_WAIT: Duration = Duration::from_secs(30);
+
+/// What a standby copies of the active, and how far each copy is: the WAL stores, the
+/// files, the broker storage and the history, with what a former active keeps aside.
+/// The fields are in the reverse order of their opening: they are dropped last opened
+/// first.
+struct Replicas {
+    forks: Forks,
+    own: BTreeMap<String, u64>,
+    aside: Option<Aside>,
+    history_at: Option<HistoryAt>,
+    history: wyrm_history::Store,
+    storage_at: (u64, u64),
+    storage: wyrm_storage::Store,
+    files: Files,
+    stores: Vec<Followed>,
+    /// The key the active's files come sealed with.
+    file_key: [u8; 32],
+}
+
+impl Replicas {
+    /// This host's copies, opened while a daemon that just stepped down lets them go.
+    async fn open(cfg: &Config, file_key: [u8; 32]) -> Result<Self, Error> {
+        // A broker that just stepped down may still close its stores for a
+        // moment (tasks that outlive its daemon): wait for them.
+        let stores = retry_open(|| open_followers(cfg)).await?;
+        let files = Files {
+            have: BTreeMap::new(),
+            local_at_start: Some(
+                replication::files_of(&cfg.data_dir)
+                    .into_iter()
+                    .map(|f| f.name)
+                    .collect(),
+            ),
+            too_large: Default::default(),
+        };
+        let storage = retry_open(|| {
+            wyrm_storage::Store::open(&cfg.data_dir.join("storage"))
+                .map_err(|e| Error::from(crate::OpenError::named(e)))
+        })
+        .await?;
+        let storage_at = (0u64, 0u64);
+        let history = retry_open(|| {
+            wyrm_history::Store::open(&cfg.data_dir.join("history"))
+                .map_err(|e| Error::from(crate::OpenError::new("history", e)))
+        })
+        .await?;
+        let history_at: Option<HistoryAt> = None;
+        // A former active (its mark is there) keeps aside what the active does
+        // not hold, and its sinks that have not confirmed its own rows keep
+        // their cursors.
+        let was_active = standby_dir(&cfg.data_dir).join(ACTIVE_MARK).exists();
+        let aside = was_active.then(|| Aside::new(&cfg.data_dir));
+        let own = own_sinks(&cfg.data_dir, was_active.then_some(&history))?;
+        let forks = Forks::load(&cfg.data_dir);
+        Ok(Self {
+            forks,
+            own,
+            aside,
+            history_at,
+            history,
+            storage_at,
+            storage,
+            files,
+            stores,
+            file_key,
+        })
+    }
+
+    /// One poll of the active: the WAL stores, the storage, the history and, on a
+    /// `complete` poll, the files. The first that fails ends it.
+    async fn sync(
+        &mut self,
+        session: &Session,
+        prefix: &str,
+        cfg: &Config,
+        hold: &mut Option<Instant>,
+        complete: bool,
+    ) -> Result<(), SyncError> {
+        sync_wals(session, prefix, &mut self.stores, hold, &mut self.forks).await?;
+        sync_storage(
+            session,
+            prefix,
+            &self.storage,
+            &mut self.storage_at,
+            self.aside.as_mut(),
+        )
+        .await?;
+        sync_history(
+            session,
+            prefix,
+            &self.history,
+            &mut self.history_at,
+            &self.own,
+        )
+        .await?;
+        if complete {
+            sync_files(
+                session,
+                prefix,
+                &cfg.data_dir,
+                &self.file_key,
+                &mut self.files,
+                self.aside.as_mut(),
+            )
+            .await
+        } else {
+            Ok(())
+        }
+    }
+
+    /// One poll of the active, and what it tells of the active: it answers, it is busy
+    /// (it answered: no sign that it is away), or it does not answer (three times in a
+    /// row and without its broker token: the session is opened again). A `complete`
+    /// poll that synced also ends what a former active kept aside and asks the active
+    /// whether this standby updates first (ADR 0048 §2.8).
+    async fn poll(
+        &mut self,
+        session: &Session,
+        prefix: &str,
+        broker: &str,
+        cfg: &Config,
+        away: &mut Away,
+        complete: bool,
+    ) -> Polled {
+        match self
+            .sync(session, prefix, cfg, &mut away.hold, complete)
+            .await
+        {
+            Ok(()) => {
+                if complete {
+                    self.no_longer_aside(&cfg.data_dir);
+                    // the broker's own update: a standby goes first, on the
+                    // active's order
+                    crate::update::standby_synced();
+                    match crate::update::standby_poll(session, prefix, cfg).await {
+                        Ok(true) => return Polled::Update,
+                        Ok(false) => {}
+                        Err(e) => tracing::debug!("standby: update: {e}"),
+                    }
+                }
+                report_forks(session, prefix, &mut self.forks).await;
+                away.no_witness_said = false;
+                away.answers();
+            }
+            // the active answered, at a busy moment: the next poll goes on
+            // from here
+            Err(e) if e.busy() => {
+                tracing::debug!("standby: the active is busy: {e}");
+                away.answers();
+            }
+            Err(e) => {
+                away.failures += 1;
+                if away.since.is_none() {
+                    tracing::warn!("standby: the active does not answer: {e}");
+                    away.since = Some(Instant::now());
+                }
+                // a dead session is opened again; Zenoh's own reconnect
+                // keeps a live one
+                if away.failures >= 3 && !token_present(session, broker).await {
+                    return Polled::Reopen;
+                }
+            }
+        }
+        Polled::Go
+    }
+
+    /// After a complete sync, files included: the former active's own sets are reported,
+    /// and it is a standby like any other.
+    fn no_longer_aside(&mut self, data_dir: &Path) {
+        if let Some(a) = self.aside.take() {
+            for f in a.forks() {
+                self.forks.push(f);
+            }
+            let mark = standby_dir(data_dir).join(ACTIVE_MARK);
+            if let Err(e) = std::fs::remove_file(&mark).or_else(wyrm_core::files::gone_ok) {
+                // tried again at the next complete sync
+                tracing::error!("standby: {} stays: {e}", mark.display());
+            }
+        }
+    }
+}
+
+/// What the follow loop knows of the active between two polls.
+struct Away {
+    /// Since when the active counts as away; `None` while it answers.
+    since: Option<Instant>,
+    /// The active's hold (it is rebuilding its router).
+    hold: Option<Instant>,
+    /// The next witness check after one found none.
+    retry_at: Option<Instant>,
+    no_witness_said: bool,
+    /// Polls of this session in a row that got no answer.
+    failures: u32,
+}
+
+impl Away {
+    /// When a takeover is looked at: `takeover` after the active went away,
+    /// not before its hold or the next witness check.
+    fn due(&self, takeover: Duration) -> Option<Instant> {
+        self.since.map(|t| {
+            let mut d = t + takeover;
+            if let Some(h) = self.hold {
+                d = d.max(h);
+            }
+            if let Some(r) = self.retry_at {
+                d = d.max(r);
+            }
+            d
+        })
+    }
+
+    /// The active answered a poll.
+    fn answers(&mut self) {
+        self.failures = 0;
+        self.retry_at = None;
+        if self.since.take().is_some() {
+            tracing::info!("standby: the active answers again");
+        }
+    }
+}
+
+/// What the follow loop does after a poll ([`Replicas::poll`]).
+enum Polled {
+    /// Poll again at the next tick.
+    Go,
+    /// The active ordered this standby's update: the new version is current.
+    Update,
+    /// The session is dead: open it again.
+    Reopen,
+}
 
 /// Follow the active broker until it has been away for this host's
 /// takeover time ([`Outcome::Takeover`]) or `shutdown` resolves.
@@ -1011,85 +1410,56 @@ pub async fn follow_with(
     };
     let secrets_key = read_key(&cfg.data_dir.join("secrets.key"))
         .ok_or("secrets.key: not found; import the site's key bundle first")?;
-    let file_key = replication::file_key(&secrets_key);
-    // A broker that just stepped down may still close its stores for a
-    // moment (tasks that outlive its daemon): wait for them.
-    let mut stores = retry_open(|| open_followers(cfg)).await?;
-    let mut files = Files {
-        have: BTreeMap::new(),
-        local_at_start: Some(
-            replication::files_of(&cfg.data_dir)
-                .into_iter()
-                .map(|f| f.name)
-                .collect(),
-        ),
-        too_large: Default::default(),
-    };
-    let storage = retry_open(|| {
-        wyrm_storage::Store::open(&cfg.data_dir.join("storage")).map_err(Error::from)
-    })
-    .await?;
-    let mut storage_at = (0u64, 0u64);
-    let history = retry_open(|| {
-        wyrm_history::Store::open(&cfg.data_dir.join("history"))
-            .map_err(|e| Error::from(format!("history: {e}")))
-    })
-    .await?;
-    let mut history_at: Option<HistoryAt> = None;
-    // A former active (its mark is there) keeps aside what the active does
-    // not hold, and its sinks that have not confirmed its own rows keep
-    // their cursors.
-    let was_active = standby_dir(&cfg.data_dir).join(ACTIVE_MARK).exists();
-    let mut aside = was_active.then(|| Aside::new(&cfg.data_dir));
-    let own = own_sinks(&cfg.data_dir, was_active.then_some(&history))?;
-    let mut forks = Forks::load(&cfg.data_dir);
+    let mut rep = Replicas::open(cfg, replication::file_key(&secrets_key)).await?;
     let prefix = replication::replication_key(&cfg.site);
     let broker = format!("wy/{}/sys/broker", cfg.site);
     tokio::pin!(shutdown);
     // Until the active answers it counts as away: a lone start takes over
     // after the takeover time (with a witness).
-    let mut gone_since: Option<Instant> = Some(Instant::now());
-    // The active's hold (it is rebuilding its router), and the next witness
-    // check after one found none.
-    let mut hold: Option<Instant> = None;
-    let mut retry_at: Option<Instant> = None;
-    let mut no_witness_said = false;
-    let due = |gone: Option<Instant>, hold: Option<Instant>, retry: Option<Instant>| {
-        gone.map(|t| {
-            let mut d = t + takeover;
-            if let Some(h) = hold {
-                d = d.max(h);
-            }
-            if let Some(r) = retry {
-                d = d.max(r);
-            }
-            d
-        })
+    let mut away = Away {
+        since: Some(Instant::now()),
+        hold: None,
+        retry_at: None,
+        no_witness_said: false,
+        failures: 0,
     };
     tracing::info!(peer = %sb.peer, primary = sb.primary, takeover_s = takeover.as_secs(), "standby: following");
+    // The session to the active is opened by a task of its own. `zenoh::open`
+    // keeps the task that polls it until the peer answers or the connect
+    // timeout ends (3 s for a host that is down): opened in this loop, the
+    // takeover time and `shutdown` waited for it, and a takeover that was due
+    // was looked at only between two attempts, or not at all when the next
+    // attempt was polled first.
+    let mut opening: Option<Opening> = None;
+    let mut wait = Duration::ZERO;
     loop {
-        let deadline = due(gone_since, hold, retry_at);
+        let deadline = away.due(takeover);
+        let task = opening.get_or_insert_with(|| open_later(cfg, &sb.peer, wait));
         let session = tokio::select! {
             _ = &mut shutdown => return Ok(Outcome::Stopped),
             _ = async { match deadline { Some(d) => tokio::time::sleep_until(d).await, None => std::future::pending().await } } => {
-                if may_take_over(sb, arbiters.as_ref(), &mut no_witness_said).await {
+                if may_take_over(sb, arbiters.as_ref(), &mut away.no_witness_said).await {
                     tracing::warn!("standby: the active has been away for {takeover:?}: taking over");
                     return Ok(Outcome::Takeover);
                 }
-                retry_at = Some(Instant::now() + POLL);
+                away.retry_at = Some(Instant::now() + POLL);
                 continue;
             }
-            // issued again when it is due (a long follow outlives a certificate)
-            r = async { open_session(cfg, &sb.peer, &standby_cert(cfg)?).await } => match r {
-                Ok(s) => s,
-                Err(e) => {
-                    tracing::debug!("standby: cannot reach {}: {e}", sb.peer);
-                    tokio::select! {
-                        _ = &mut shutdown => return Ok(Outcome::Stopped),
-                        _ = tokio::time::sleep(POLL) => continue,
+            r = &mut task.0 => {
+                opening = None;
+                match r.unwrap_or_else(|e| Err(e.into())) {
+                    Ok(s) => {
+                        // a session that ends is opened again at once
+                        wait = Duration::ZERO;
+                        s
+                    }
+                    Err(e) => {
+                        tracing::debug!("standby: cannot reach {}: {e}", sb.peer);
+                        wait = POLL;
+                        continue;
                     }
                 }
-            },
+            }
         };
         let watch = match session.liveliness().declare_subscriber(&broker).await {
             Ok(w) => w,
@@ -1102,27 +1472,27 @@ pub async fn follow_with(
         let mut tick = tokio::time::interval(POLL);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut polls = 0u32;
-        let mut failures = 0u32;
+        away.failures = 0;
         loop {
-            let deadline = due(gone_since, hold, retry_at);
+            let deadline = away.due(takeover);
             tokio::select! {
                 _ = &mut shutdown => {
                     let _ = session.close().await;
                     return Ok(Outcome::Stopped);
                 }
                 _ = async { match deadline { Some(d) => tokio::time::sleep_until(d).await, None => std::future::pending().await } } => {
-                    if may_take_over(sb, arbiters.as_ref(), &mut no_witness_said).await {
+                    if may_take_over(sb, arbiters.as_ref(), &mut away.no_witness_said).await {
                         let _ = session.close().await;
                         tracing::warn!("standby: the active has been away for {takeover:?}: taking over");
                         return Ok(Outcome::Takeover);
                     }
-                    retry_at = Some(Instant::now() + POLL);
+                    away.retry_at = Some(Instant::now() + POLL);
                 }
                 s = watch.recv_async() => match s {
                     Ok(sample) if sample.kind() == zenoh::sample::SampleKind::Delete => {
-                        if gone_since.is_none() {
+                        if away.since.is_none() {
                             tracing::warn!("standby: the active's broker token is gone");
-                            gone_since = Some(Instant::now());
+                            away.since = Some(Instant::now());
                         }
                     }
                     Ok(_) => {}
@@ -1130,49 +1500,15 @@ pub async fn follow_with(
                 },
                 _ = tick.tick() => {
                     polls += 1;
-                    let r = match sync_wals(&session, &prefix, &mut stores, &mut hold, &mut forks).await {
-                        Ok(()) => match sync_storage(&session, &prefix, &storage, &mut storage_at, aside.as_mut()).await {
-                            Ok(()) => match sync_history(&session, &prefix, &history, &mut history_at, &own).await {
-                                Ok(()) if polls % FILES_EVERY == 1 => sync_files(&session, &prefix, &cfg.data_dir, &file_key, &mut files, aside.as_mut()).await,
-                                r => r,
-                            },
-                            r => r,
-                        },
-                        r => r,
-                    };
-                    match r {
-                        Ok(()) => {
-                            if polls % FILES_EVERY == 1 {
-                                // a complete sync, files included: the
-                                // former active's own sets are reported,
-                                // and it is a standby like any other
-                                if let Some(a) = aside.take() {
-                                    for f in a.forks() {
-                                        forks.push(f);
-                                    }
-                                    let _ = std::fs::remove_file(standby_dir(&cfg.data_dir).join(ACTIVE_MARK));
-                                }
-                            }
-                            report_forks(&session, &prefix, &mut forks).await;
-                            failures = 0;
-                            retry_at = None;
-                            no_witness_said = false;
-                            if gone_since.take().is_some() {
-                                tracing::info!("standby: the active answers again");
-                            }
+                    // every FILES_EVERY-th poll is a complete sync, files included
+                    let complete = polls % FILES_EVERY == 1;
+                    match rep.poll(&session, &prefix, &broker, cfg, &mut away, complete).await {
+                        Polled::Go => {}
+                        Polled::Update => {
+                            let _ = session.close().await;
+                            return Ok(Outcome::Update);
                         }
-                        Err(e) => {
-                            failures += 1;
-                            if gone_since.is_none() {
-                                tracing::warn!("standby: the active does not answer: {e}");
-                                gone_since = Some(Instant::now());
-                            }
-                            // a dead session is opened again; Zenoh's own
-                            // reconnect keeps a live one
-                            if failures >= 3 && !token_present(&session, &broker).await {
-                                break;
-                            }
-                        }
+                        Polled::Reopen => break,
                     }
                 }
             }
@@ -1473,10 +1809,7 @@ mod tests {
 
     #[test]
     fn a_hold_is_read_and_capped() {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_millis() as u64;
+        let now = now_ms();
         let page = |until: u64| {
             Value::Map(BTreeMap::from([(
                 replication::HOLD_UNTIL.to_owned(),
@@ -1489,5 +1822,165 @@ mod tests {
         assert!(h > Instant::now() + Duration::from_secs(25));
         let far = hold_of(&page(now + 3_600_000)).unwrap();
         assert!(far <= Instant::now() + MAX_HOLD, "capped");
+    }
+
+    /// #148: a query that finds the active's replication queue full is
+    /// answered `busy`, which `ask` tells apart from no answer, and a poll
+    /// that ends on it is no sign that the active is away.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_busy_answer_is_not_an_absence() {
+        let mut c = zenoh::Config::default();
+        for (k, v) in [
+            ("mode", r#""peer""#),
+            ("listen/endpoints", "[]"),
+            ("connect/endpoints", "[]"),
+            ("scouting/multicast/enabled", "false"),
+            ("scouting/gossip/enabled", "false"),
+        ] {
+            c.insert_json5(k, v).unwrap();
+        }
+        let s = zenoh::open(c).await.unwrap();
+        let _busy = s
+            .declare_queryable("wy/s/sys/replication/busy/**")
+            .complete(true)
+            .callback(|q| {
+                let _ = zenoh::Wait::wait(
+                    q.reply(q.key_expr(), Vec::<u8>::new())
+                        .attachment(replication::busy_attachment()),
+                );
+            })
+            .await
+            .unwrap();
+        let page = wyrm_core::codec::to_vec(&Value::UInt(7)).unwrap();
+        let _ok = s
+            .declare_queryable("wy/s/sys/replication/ok/**")
+            .complete(true)
+            .callback(move |q| {
+                let _ = zenoh::Wait::wait(q.reply(q.key_expr(), page.clone()));
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            ask(&s, "wy/s/sys/replication/busy/files").await,
+            Err(AskError::Busy)
+        );
+        assert_eq!(
+            ask(&s, "wy/s/sys/replication/ok/files").await,
+            Ok(Value::UInt(7))
+        );
+        assert_eq!(
+            ask(&s, "wy/s/sys/replication/none/files").await,
+            Err(AskError::NoAnswer)
+        );
+        assert!(SyncError::from(AskError::Busy).busy());
+        assert!(!SyncError::from(AskError::NoAnswer).busy());
+        let file = SyncError::File {
+            name: "secrets.bin".into(),
+            source: FetchError::Busy,
+        };
+        assert!(file.busy());
+        assert!(!replication::is_busy(&[]));
+        let _ = s.close().await;
+    }
+
+    /// A full queue whose serve loop stands still answers nothing, so the
+    /// standby counts the active as away as it would without the queue; a
+    /// `busy` answer comes only while the loop takes queries.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_queue_that_does_not_move_is_no_answer() {
+        let mut c = zenoh::Config::default();
+        for (k, v) in [
+            ("mode", r#""peer""#),
+            ("listen/endpoints", "[]"),
+            ("connect/endpoints", "[]"),
+            ("scouting/multicast/enabled", "false"),
+            ("scouting/gossip/enabled", "false"),
+        ] {
+            c.insert_json5(k, v).unwrap();
+        }
+        let s = zenoh::open(c).await.unwrap();
+        let serving = std::sync::Arc::new(replication::Serving::new(Duration::from_secs(1)));
+        // a serve loop that never takes a query: a queue of one, held
+        let (_q, _held) =
+            replication::declare_serving(&s, "wy/s/sys/replication/**".into(), 1, serving.clone())
+                .await
+                .unwrap();
+        let key = "wy/s/sys/replication/files";
+        let first = tokio::spawn({
+            let s = s.clone();
+            async move { ask(&s, key).await }
+        });
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        // the loop counts as moving for a while: full, so busy
+        assert_eq!(ask(&s, key).await, Err(AskError::Busy));
+        tokio::time::sleep(Duration::from_millis(1200)).await;
+        // it took nothing since: no answer, which counts towards "away"
+        assert_eq!(ask(&s, key).await, Err(AskError::NoAnswer));
+        assert!(!SyncError::from(AskError::NoAnswer).busy());
+        // it takes queries again: busy again
+        serving.took();
+        assert_eq!(ask(&s, key).await, Err(AskError::Busy));
+        assert_eq!(first.await.unwrap(), Err(AskError::NoAnswer));
+        let _ = s.close().await;
+    }
+
+    /// Every refusal reads as it did when these errors were strings.
+    #[test]
+    fn errors_read_as_before() {
+        let state = || wyrm_state::StateError::Rejected("record 5 does not follow 0".into());
+        let io = || std::io::Error::other("cause");
+        for (e, want) in [
+            (SyncError::NoAnswer.to_string(), "no answer"),
+            (SyncError::Busy.to_string(), "busy"),
+            (SyncError::BadPage.to_string(), "bad page"),
+            (
+                SyncError::Reset(state()).to_string(),
+                "operation rejected: record 5 does not follow 0",
+            ),
+            (
+                SyncError::Append {
+                    store: "state",
+                    source: state(),
+                }
+                .to_string(),
+                "state: operation rejected: record 5 does not follow 0",
+            ),
+            (SyncError::BadChanges.to_string(), "bad changes"),
+            (
+                SyncError::Storage(wyrm_storage::Error::Io(io())).to_string(),
+                "storage: cause",
+            ),
+            (SyncError::BadHistoryPage.to_string(), "bad history page"),
+            (
+                SyncError::History(wyrm_history::store::Error::Db("cause".into())).to_string(),
+                "history store: cause",
+            ),
+            (SyncError::NoHistoryCursor.to_string(), "no history cursor"),
+            (SyncError::NoFileList.to_string(), "no file list"),
+            (SyncError::BadFileList.to_string(), "bad file list"),
+            (
+                SyncError::File {
+                    name: "links/a/token".into(),
+                    source: FetchError::Digest,
+                }
+                .to_string(),
+                "links/a/token: digest differs",
+            ),
+            (FetchError::NoAnswer.to_string(), "no answer"),
+            (FetchError::BadPart.to_string(), "bad part"),
+            (FetchError::Changed.to_string(), "changed while copied"),
+            (
+                FetchError::Sealed.to_string(),
+                "cannot open (another secrets.key?)",
+            ),
+            (FetchError::Digest.to_string(), "digest differs"),
+            (
+                FetchError::NotFileName("..".into()).to_string(),
+                "..: not a file name",
+            ),
+            (FetchError::Write(io()).to_string(), "cause"),
+        ] {
+            assert_eq!(e, want);
+        }
     }
 }

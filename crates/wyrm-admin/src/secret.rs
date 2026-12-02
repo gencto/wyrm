@@ -1,27 +1,30 @@
 //! Link tokens, key files and the internal CA.
 
-use argon2::password_hash::{
-    rand_core::OsRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString,
-};
+use crate::eckey::EcKey;
+use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
 use argon2::Argon2;
 use rcgen::{
     BasicConstraints, CertificateParams, CertificateSigningRequestParams, DnType,
-    ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair, KeyUsagePurpose, PublicKeyData,
+    ExtendedKeyUsagePurpose, IsCa, Issuer, KeyUsagePurpose, PublicKeyData,
 };
-use sha2::{Digest, Sha256};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use wyrm_core::clock::now_s_signed;
 use zeroize::Zeroizing;
 
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 
-/// Write a file readable by the owner only (created fresh, 0600 on unix).
+/// Write a file readable by the owner only (created fresh, 0600 on unix). A
+/// directory of `path` that is missing is made 0700; one that exists is left
+/// as it is (an operator's output directory). The file is created new (a
+/// symlink in its place is not followed) and renamed into place. For a
+/// directory that must itself be private, use [`private_dir`].
 pub fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
+        create_missing_private(dir)?;
     }
     let tmp = path.with_extension("tmp");
-    let _ = std::fs::remove_file(&tmp);
+    wyrm_core::files::discard(&tmp);
     {
         let mut opts = std::fs::OpenOptions::new();
         opts.write(true).create_new(true);
@@ -37,16 +40,176 @@ pub fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
     std::fs::rename(&tmp, path)
 }
 
+/// The directories of `dir` that are missing, made 0700 (each of them);
+/// existing ones are not changed.
+pub fn create_missing_private(dir: &Path) -> std::io::Result<()> {
+    let mut b = std::fs::DirBuilder::new();
+    b.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+    b.create(dir)
+}
+
+/// A directory only its owner enters, held open: what is written into it
+/// through [`PrivateDir::write_file`] lands in this very directory, whatever
+/// is swapped on its path afterwards.
+#[derive(Debug)]
+pub struct PrivateDir {
+    path: PathBuf,
+    #[cfg(unix)]
+    fd: std::os::fd::OwnedFd,
+}
+
+fn refused(path: &Path, why: impl std::fmt::Display) -> std::io::Error {
+    std::io::Error::new(
+        std::io::ErrorKind::PermissionDenied,
+        format!("{}: not a private directory: {why}", path.display()),
+    )
+}
+
+/// `root/rel` as a private directory. `root` is the broker's own directory
+/// (`data_dir`; it may be a symlink the operator set up) and must exist.
+/// Each component of `rel` is made (0700) or opened below the held handle of
+/// the one before, never through a symlink: a symlink or a non-directory on
+/// the way is refused, not followed (a link's own data, `links/<id>/data/**`,
+/// may hold symlinks it planted). The last directory must be owned by the
+/// user this process runs as, and is set to 0700 through its open handle.
+/// `rel` is plain segments only.
+pub fn private_dir(root: &Path, rel: &Path) -> std::io::Result<PrivateDir> {
+    let path = root.join(rel);
+    for c in rel.components() {
+        if !matches!(c, std::path::Component::Normal(_)) {
+            return Err(refused(
+                &path,
+                "the path has a part that is not a plain name",
+            ));
+        }
+    }
+    #[cfg(unix)]
+    {
+        use rustix::fs::{fchmod, fstat, mkdirat, open, openat, Mode, OFlags};
+        let dir_flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
+        let mut fd = open(root, dir_flags, Mode::empty())
+            .map_err(|e| std::io::Error::new(e.kind(), format!("{}: {e}", root.display())))?;
+        for c in rel.components() {
+            let name = c.as_os_str();
+            match mkdirat(&fd, name, Mode::RWXU) {
+                Ok(()) => {}
+                Err(e) if e == rustix::io::Errno::EXIST => {}
+                Err(e) => return Err(refused(&path, e)),
+            }
+            fd = openat(&fd, name, dir_flags | OFlags::NOFOLLOW, Mode::empty()).map_err(|e| {
+                refused(
+                    &path,
+                    format!(
+                        "{} is a symlink or not a directory ({e})",
+                        name.to_string_lossy()
+                    ),
+                )
+            })?;
+        }
+        let st = fstat(&fd).map_err(|e| refused(&path, e))?;
+        let me = rustix::process::geteuid().as_raw();
+        if st.st_uid != me {
+            return Err(refused(
+                &path,
+                format!("owned by uid {}, not by this process's uid {me}", st.st_uid),
+            ));
+        }
+        fchmod(&fd, Mode::RWXU).map_err(|e| refused(&path, e))?;
+        Ok(PrivateDir { path, fd })
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::create_dir_all(&path)?;
+        Ok(PrivateDir { path })
+    }
+}
+
+/// Write `rel` (plain segments, a file name last) below `root` as
+/// [`private_dir`] reaches its directory: never through a symlink, the
+/// directory 0700 and this user's, the file 0600 through its handle.
+pub fn write_private_under(root: &Path, rel: &Path, data: &[u8]) -> std::io::Result<()> {
+    let (Some(dir), Some(name)) = (rel.parent(), rel.file_name().and_then(|n| n.to_str())) else {
+        return Err(refused(&root.join(rel), "not a file name"));
+    };
+    private_dir(root, dir)?.write_file(name, data, false)
+}
+
+/// [`private_dir`] for a directory of the broker's own (backups, restore
+/// points, staging): its parent is made if missing (0700) and trusted, the
+/// directory itself is checked as [`private_dir`] does.
+pub fn private_dir_of(dir: &Path) -> std::io::Result<PrivateDir> {
+    let (Some(parent), Some(name)) = (dir.parent(), dir.file_name()) else {
+        return Err(refused(dir, "no parent directory"));
+    };
+    create_missing_private(parent)?;
+    private_dir(parent, Path::new(name))
+}
+
+impl PrivateDir {
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Write the file `name` (one plain name) in this directory: created new,
+    /// 0600 or 0700 with `exec` (a symlink in its place is not followed),
+    /// synced, and renamed into place, all through the held handle.
+    pub fn write_file(&self, name: &str, data: &[u8], exec: bool) -> std::io::Result<()> {
+        let mut parts = Path::new(name).components();
+        let plain = matches!(
+            (parts.next(), parts.next()),
+            (Some(std::path::Component::Normal(n)), None) if n == std::ffi::OsStr::new(name)
+        );
+        if !plain {
+            return Err(refused(
+                &self.path,
+                format!("{name:?} is not a plain file name"),
+            ));
+        }
+        let tmp = format!("{name}.tmp");
+        #[cfg(unix)]
+        {
+            use rustix::fs::{openat, renameat, unlinkat, AtFlags, Mode, OFlags};
+            match unlinkat(&self.fd, tmp.as_str(), AtFlags::empty()) {
+                Ok(()) => {}
+                Err(e) if e == rustix::io::Errno::NOENT => {}
+                Err(e) => return Err(e.into()),
+            }
+            let flags =
+                OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+            let mode = if exec {
+                Mode::RWXU
+            } else {
+                Mode::RUSR | Mode::WUSR
+            };
+            let fd = openat(&self.fd, tmp.as_str(), flags, mode)?;
+            let mut f = std::fs::File::from(fd);
+            f.write_all(data)?;
+            f.sync_all()?;
+            renameat(&self.fd, tmp.as_str(), &self.fd, name)?;
+            Ok(())
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = exec;
+            write_private(&self.path.join(name), data)
+        }
+    }
+}
+
 /// 32 random bytes, hex encoded: the plaintext link token.
 pub fn new_token() -> Result<Zeroizing<String>, Error> {
     let mut raw = Zeroizing::new([0u8; 32]);
-    getrandom::fill(raw.as_mut()).map_err(|e| format!("no randomness: {e}"))?;
+    wyrm_core::rand::fill(raw.as_mut()).map_err(|e| e.to_string())?;
     Ok(Zeroizing::new(hex::encode(raw.as_ref())))
 }
 
 /// argon2id PHC string; the registry stores only this.
 pub fn hash_token(token: &str) -> Result<String, Error> {
-    let salt = SaltString::generate(&mut OsRng);
+    // 16 bytes (the recommended salt length) from the one source; no panic when it fails
+    let salt = SaltString::encode_b64(&wyrm_core::rand::bytes::<16>().map_err(|e| e.to_string())?)
+        .map_err(|e| e.to_string())?;
     Ok(Argon2::default()
         .hash_password(token.as_bytes(), &salt)
         .map_err(|e| e.to_string())?
@@ -69,7 +232,7 @@ pub fn load_or_create_key(path: &Path) -> Result<Zeroizing<Vec<u8>>, Error> {
         return Ok(k);
     }
     let mut k = Zeroizing::new(vec![0u8; 32]);
-    getrandom::fill(&mut k).map_err(|e| format!("no randomness: {e}"))?;
+    wyrm_core::rand::fill(&mut k).map_err(|e| e.to_string())?;
     write_private(path, hex::encode(&*k).as_bytes())?;
     Ok(k)
 }
@@ -84,37 +247,45 @@ pub struct CertFiles {
 /// Internal CA (wiki "Транспорт"): `ca.pem` public, `ca.key` 0600.
 pub struct Pki {
     dir: PathBuf,
-    issuer: Issuer<'static, KeyPair>,
+    issuer: Issuer<'static, EcKey>,
+    /// The DER of `ca.pem`: a kept certificate must verify under it.
+    ca_der: Vec<u8>,
 }
 
 impl Pki {
+    /// `dir` (`data_dir/pki`) is reached as [`private_dir_of`] does: its parent is
+    /// the broker's own, `dir` itself is never a symlink, belongs to this user and
+    /// is 0700; a new CA's files are written through its handle.
     pub fn open_or_create(dir: &Path) -> Result<Self, Error> {
-        std::fs::create_dir_all(dir)?;
+        let pd = private_dir_of(dir)?;
         let (cert_p, key_p) = (dir.join("ca.pem"), dir.join("ca.key"));
-        let issuer = match (
+        let (issuer, ca_der) = match (
             std::fs::read_to_string(&cert_p),
             std::fs::read_to_string(&key_p),
         ) {
             (Ok(cert), Ok(key)) => {
-                let key = KeyPair::from_pem(&key)?;
-                Issuer::from_ca_cert_pem(&cert, key)?
+                let key = EcKey::from_pem(&key)?;
+                let (_, block) = x509_parser::pem::parse_x509_pem(cert.trim().as_bytes())
+                    .map_err(|e| format!("{}: {e}", cert_p.display()))?;
+                (Issuer::from_ca_cert_pem(&cert, key)?, block.contents)
             }
             _ => {
-                let key = KeyPair::generate()?;
+                let key = EcKey::generate()?;
                 let mut p = CertificateParams::new(Vec::<String>::new())?;
                 p.distinguished_name.push(DnType::CommonName, "wyrm-ca");
                 p.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
                 p.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
                 p.not_after = rcgen::date_time_ymd(2046, 1, 1);
                 let cert = p.self_signed(&key)?;
-                write_private(&key_p, key.serialize_pem().as_bytes())?;
-                std::fs::write(&cert_p, cert.pem())?;
-                Issuer::new(p, key)
+                pd.write_file("ca.key", key.pem().as_bytes(), false)?;
+                pd.write_file("ca.pem", cert.pem().as_bytes(), false)?;
+                (Issuer::new(p, key), cert.der().to_vec())
             }
         };
         Ok(Self {
             dir: dir.to_path_buf(),
             issuer,
+            ca_der,
         })
     }
 
@@ -123,8 +294,10 @@ impl Pki {
     }
 
     /// Issue a certificate for `cn` into `out/<name>.{pem,key}`, or keep the one there while it
-    /// is for `cn` and `sans` and has more than [`RENEW_BEFORE_S`] left (security review D-1: a
-    /// certificate issued once and never renewed takes the site down after a year).
+    /// is for `cn` and `sans`, has more than [`RENEW_BEFORE_S`] left (security review D-1: a
+    /// certificate issued once and never renewed takes the site down after a year), the key
+    /// beside it is its own and this CA signed it (a CA replaced by a restore has the same
+    /// name). Issues in one process never interleave.
     /// `server`: TLS server auth with `sans` (IPs and DNS names).
     pub fn issue(
         &self,
@@ -134,7 +307,28 @@ impl Pki {
         out: &Path,
         name: &str,
     ) -> Result<CertFiles, Error> {
-        self.issue_lasting(cn, sans, server, out, name, LEAF_DAYS)
+        let terms = Terms {
+            days: LEAF_DAYS,
+            matching: SanMatch::Covers,
+        };
+        self.issue_matching(cn, sans, server, out, name, terms)
+    }
+
+    /// As [`Pki::issue`], but the one there is kept only while it names exactly `sans`: a
+    /// name no longer asked for (an address the host lost) makes a new certificate.
+    pub fn issue_exact(
+        &self,
+        cn: &str,
+        sans: &[String],
+        server: bool,
+        out: &Path,
+        name: &str,
+    ) -> Result<CertFiles, Error> {
+        let terms = Terms {
+            days: LEAF_DAYS,
+            matching: SanMatch::Exact,
+        };
+        self.issue_matching(cn, sans, server, out, name, terms)
     }
 
     pub fn issue_lasting(
@@ -146,23 +340,49 @@ impl Pki {
         name: &str,
         days: i64,
     ) -> Result<CertFiles, Error> {
+        let terms = Terms {
+            days,
+            matching: SanMatch::Covers,
+        };
+        self.issue_matching(cn, sans, server, out, name, terms)
+    }
+
+    fn issue_matching(
+        &self,
+        cn: &str,
+        sans: &[String],
+        server: bool,
+        out: &Path,
+        name: &str,
+        terms: Terms,
+    ) -> Result<CertFiles, Error> {
         let files = CertFiles {
             cert: out.join(format!("{name}.pem")),
             key: out.join(format!("{name}.key")),
         };
-        if files.key.exists() {
-            if let Ok(pem) = std::fs::read_to_string(&files.cert) {
-                if still_good(&pem, cn, sans) {
-                    return Ok(files);
-                }
+        // one issue at a time in this process: two into the same directory (a rebuild's
+        // new watch while the old one still writes) would leave the key of one beside the
+        // certificate of the other
+        let _one = ISSUING.lock().unwrap_or_else(|p| p.into_inner());
+        if let (Ok(pem), Ok(key_pem)) = (
+            std::fs::read_to_string(&files.cert),
+            std::fs::read_to_string(&files.key).map(Zeroizing::new),
+        ) {
+            if still_good(&pem, cn, sans, terms.matching)
+                && key_matches(&pem, &key_pem)
+                && signed_by(&pem, &self.ca_der)
+            {
+                return Ok(files);
             }
         }
-        let key = KeyPair::generate()?;
-        let p = leaf_params(cn, sans, server, days)?;
+        let key = EcKey::generate()?;
+        let p = leaf_params(cn, sans, server, terms.days)?;
         let cert = p.signed_by(&key, &self.issuer)?;
-        write_private(&files.key, key.serialize_pem().as_bytes())?;
-        std::fs::create_dir_all(out)?;
-        std::fs::write(&files.cert, cert.pem())?;
+        // `out` (`pki`, `links/<id>`, `operators`) as a private directory: never
+        // through a symlink, the key written through its handle
+        let pd = private_dir_of(out)?;
+        pd.write_file(&format!("{name}.key"), key.pem().as_bytes(), false)?;
+        pd.write_file(&format!("{name}.pem"), cert.pem().as_bytes(), false)?;
         Ok(files)
     }
 
@@ -174,25 +394,12 @@ impl Pki {
         let p = leaf_params(&format!("broker:{site}"), &[], false, LEAF_DAYS)?;
         Ok(p.signed_by(&csr.public_key, &self.issuer)?.pem())
     }
-
-    /// Remove the files of an identity (link removed).
-    pub fn forget(out: &Path, name: &str) {
-        let _ = std::fs::remove_file(out.join(format!("{name}.pem")));
-        let _ = std::fs::remove_file(out.join(format!("{name}.key")));
-    }
 }
 
 /// Days a leaf certificate lasts.
 const LEAF_DAYS: i64 = 365;
 /// A certificate with less than this left is issued again (and an enrolled broker asks again).
 pub const RENEW_BEFORE_S: i64 = 30 * 86_400;
-
-fn now_unix() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
-}
 
 /// `not_after` (Unix seconds) of a PEM certificate; `None` if it does not parse.
 pub fn cert_not_after(pem: &str) -> Option<i64> {
@@ -203,11 +410,64 @@ pub fn cert_not_after(pem: &str) -> Option<i64> {
 
 /// It has less than [`RENEW_BEFORE_S`] left, or cannot be read: time to issue it again.
 pub fn cert_due(pem: &str) -> bool {
-    cert_not_after(pem).is_none_or(|t| t - now_unix() < RENEW_BEFORE_S)
+    cert_not_after(pem).is_none_or(|t| t - now_s_signed() < RENEW_BEFORE_S)
 }
 
-/// A kept certificate is for `cn`, names every one of `sans` and is not due.
-fn still_good(pem: &str, cn: &str, sans: &[String]) -> bool {
+/// Held while a certificate is issued or kept (see [`Pki::issue`]).
+static ISSUING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// The key in `key_pem` is the one of the certificate in `cert_pem`. Two files written one
+/// after the other can be torn apart by a power cut: such a pair is issued again.
+fn key_matches(cert_pem: &str, key_pem: &str) -> bool {
+    use rcgen::PublicKeyData;
+    let Ok(key) = EcKey::from_pem(key_pem) else {
+        return false;
+    };
+    let Ok((_, block)) = x509_parser::pem::parse_x509_pem(cert_pem.trim().as_bytes()) else {
+        return false;
+    };
+    let Ok(cert) = block.parse_x509() else {
+        return false;
+    };
+    cert.public_key().raw == key.subject_public_key_info().as_slice()
+}
+
+/// The certificate in `cert_pem` was signed by the CA whose certificate is `ca_der`: its
+/// issuer is that CA's subject and its signature verifies under that CA's key. Every site
+/// CA is `CN=wyrm-ca`, so after a restore of another site's keys only the signature tells
+/// a certificate of the old CA from one of the new.
+pub fn signed_by(cert_pem: &str, ca_der: &[u8]) -> bool {
+    let Ok((_, block)) = x509_parser::pem::parse_x509_pem(cert_pem.trim().as_bytes()) else {
+        return false;
+    };
+    let Ok(cert) = block.parse_x509() else {
+        return false;
+    };
+    let Ok((_, ca)) = x509_parser::parse_x509_certificate(ca_der) else {
+        return false;
+    };
+    cert.issuer().as_raw() == ca.subject().as_raw()
+        && cert.verify_signature(Some(ca.public_key())).is_ok()
+}
+
+/// How long a new certificate lasts and how a kept one's names must match.
+#[derive(Debug, Clone, Copy)]
+struct Terms {
+    days: i64,
+    matching: SanMatch,
+}
+
+/// How the names of a kept certificate must match the names asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SanMatch {
+    /// It names every one asked for, and may name more.
+    Covers,
+    /// It names the ones asked for and no other.
+    Exact,
+}
+
+/// A kept certificate is for `cn`, names `sans` as `matching` says and is not due.
+fn still_good(pem: &str, cn: &str, sans: &[String], matching: SanMatch) -> bool {
     use x509_parser::extensions::GeneralName;
     let Ok((_, block)) = x509_parser::pem::parse_x509_pem(pem.trim().as_bytes()) else {
         return false;
@@ -247,12 +507,17 @@ fn still_good(pem: &str, cn: &str, sans: &[String]) -> bool {
                 .collect()
         })
         .unwrap_or_default();
-    sans.iter().all(|s| {
-        let s = s
-            .parse::<std::net::IpAddr>()
-            .map_or(s.clone(), |ip| ip.to_string());
-        have.contains(&s)
-    })
+    let want: std::collections::BTreeSet<String> = sans
+        .iter()
+        .map(|s| {
+            s.parse::<std::net::IpAddr>()
+                .map_or(s.clone(), |ip| ip.to_string())
+        })
+        .collect();
+    match matching {
+        SanMatch::Covers => want.iter().all(|s| have.contains(s)),
+        SanMatch::Exact => want == have.into_iter().collect(),
+    }
 }
 
 /// Parameters of a leaf certificate for `cn`: `days` from today.
@@ -271,7 +536,7 @@ fn leaf_params(
     }];
     p.key_usages = vec![KeyUsagePurpose::DigitalSignature];
     p.not_before = rcgen::date_time_ymd(1975, 1, 1);
-    let (y, m, d) = civil_from_days(now_unix().div_euclid(86_400) + days);
+    let (y, m, d) = civil_from_days(now_s_signed().div_euclid(86_400) + days);
     p.not_after = rcgen::date_time_ymd(y as i32, m as u8, d as u8);
     Ok(p)
 }
@@ -312,22 +577,22 @@ fn dn_text(v: &rcgen::DnValue) -> String {
 /// both administrators compare before Authorize.
 pub fn broker_csr_key(site: &str, csr_pem: &str) -> Result<String, Error> {
     let csr = broker_csr_params(site, csr_pem)?;
-    Ok(hex::encode(Sha256::digest(
+    Ok(wyrm_core::hex::sha256_hex(
         csr.public_key.subject_public_key_info(),
-    )))
+    ))
 }
 
 /// A new key for this broker towards an upstream site: `(key PEM, SHA-256
 /// of its public key)`. The key stays on this site (ADR 0015).
 pub fn new_broker_key() -> Result<(Zeroizing<String>, String), Error> {
-    let key = KeyPair::generate()?;
-    let sha = hex::encode(Sha256::digest(key.subject_public_key_info()));
-    Ok((Zeroizing::new(key.serialize_pem()), sha))
+    let key = EcKey::generate()?;
+    let sha = wyrm_core::hex::sha256_hex(key.subject_public_key_info());
+    Ok((key.pem(), sha))
 }
 
 /// The certificate request of `broker:<site>` for the key `key_pem`.
 pub fn broker_csr(site: &str, key_pem: &str) -> Result<String, Error> {
-    let key = KeyPair::from_pem(key_pem)?;
+    let key = EcKey::from_pem(key_pem)?;
     let mut p = CertificateParams::new(Vec::<String>::new())?;
     p.distinguished_name
         .push(DnType::CommonName, format!("broker:{site}"));
@@ -352,6 +617,176 @@ pub(crate) fn civil_from_days(z: i64) -> (i64, u32, u32) {
 mod tests {
     use super::*;
 
+    /// #139: a whole chain signed by `EcKey` (the CA's own certificate and the
+    /// leaves it issues) verifies through rustls/webpki, as a TLS server's and
+    /// as a client's; a leaf of another CA, or for another name, does not.
+    #[test]
+    fn leaves_of_the_ca_verify_through_webpki() {
+        use rustls::client::danger::ServerCertVerifier;
+        use rustls_pki_types::pem::PemObject;
+        use rustls_pki_types::{CertificateDer, ServerName, UnixTime};
+        use std::sync::Arc;
+        let base = std::env::temp_dir().join(format!("wyrm-webpki-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (dir_a, dir_b) = (base.join("a/pki"), base.join("b/pki"));
+        let (pki, other) = (
+            Pki::open_or_create(&dir_a).unwrap(),
+            Pki::open_or_create(&dir_b).unwrap(),
+        );
+        let mut roots = rustls::RootCertStore::empty();
+        roots
+            .add(CertificateDer::from_pem_file(dir_a.join("ca.pem")).unwrap())
+            .unwrap();
+        let roots = Arc::new(roots);
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let servers = rustls::client::WebPkiServerVerifier::builder_with_provider(
+            roots.clone(),
+            provider.clone(),
+        )
+        .build()
+        .unwrap();
+        let clients = rustls::server::WebPkiClientVerifier::builder_with_provider(roots, provider)
+            .build()
+            .unwrap();
+        let out = base.join("out");
+        let leaf = |pki: &Pki, server: bool, name: &str| {
+            let files = pki
+                .issue("broker:s", &["localhost".into()], server, &out, name)
+                .unwrap();
+            CertificateDer::from_pem_file(files.cert).unwrap()
+        };
+        let now = UnixTime::now();
+        let host = ServerName::try_from("localhost").unwrap();
+        servers
+            .verify_server_cert(&leaf(&pki, true, "server"), &[], &host, &[], now)
+            .unwrap();
+        clients
+            .verify_client_cert(&leaf(&pki, false, "client"), &[], now)
+            .unwrap();
+        let elsewhere = ServerName::try_from("other.example").unwrap();
+        assert!(servers
+            .verify_server_cert(&leaf(&pki, true, "server"), &[], &elsewhere, &[], now)
+            .is_err());
+        assert!(servers
+            .verify_server_cert(&leaf(&other, true, "server-b"), &[], &host, &[], now)
+            .is_err());
+        assert!(clients
+            .verify_client_cert(&leaf(&other, false, "client-b"), &[], now)
+            .is_err());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A directory that others could read is made the owner's only.
+    #[cfg(unix)]
+    #[test]
+    fn a_private_dir_is_the_owners_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("wyrm-private-dir-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::create_dir_all(dir.join("links/l1")).unwrap();
+        std::fs::set_permissions(dir.join("links/l1"), std::fs::Permissions::from_mode(0o755))
+            .unwrap();
+        let pki = private_dir(&dir, Path::new("pki")).unwrap();
+        private_dir(&dir, Path::new("")).unwrap();
+        let deep = private_dir(&dir, Path::new("links/l1/data/a")).unwrap();
+        for d in [dir.clone(), dir.join("pki"), dir.join("links/l1/data/a")] {
+            let mode = std::fs::metadata(&d).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o700, "{}", d.display());
+        }
+        // a file written through the handle is the owner's only and lands there
+        pki.write_file("ca.key", b"key", false).unwrap();
+        deep.write_file("run", b"#!", true).unwrap();
+        let m = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(m(&dir.join("pki/ca.key")), 0o600);
+        assert_eq!(m(&dir.join("links/l1/data/a/run")), 0o700);
+        assert_eq!(std::fs::read(dir.join("pki/ca.key")).unwrap(), b"key");
+        assert!(pki.write_file("../x", b"", false).is_err());
+        assert!(private_dir(&dir, Path::new("../x")).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Audit of #125: `pki` (or a directory a link planted under its data) as a
+    /// symlink to a directory the broker's own user owns was followed: the target
+    /// was made 0700 and the keys landed outside `data_dir`. A symlink anywhere
+    /// below the root is refused now, and nothing outside is touched.
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_to_an_own_directory_is_not_a_private_dir() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let base = std::env::temp_dir().join(format!("wyrm-private-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (data, outside) = (base.join("data"), base.join("outside"));
+        std::fs::create_dir_all(data.join("links/l1/data")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::set_permissions(&outside, std::fs::Permissions::from_mode(0o755)).unwrap();
+        symlink(&outside, data.join("pki")).unwrap();
+        symlink(&outside, data.join("links/l1/data/sub")).unwrap();
+        // as the last part and as a part on the way
+        for rel in ["pki", "links/l1/data/sub", "links/l1/data/sub/deeper"] {
+            let e = private_dir(&data, Path::new(rel)).unwrap_err();
+            assert!(e.to_string().contains("symlink"), "{rel}: {e}");
+        }
+        // a file in the way is refused too
+        std::fs::write(data.join("plain"), b"").unwrap();
+        assert!(private_dir(&data, Path::new("plain")).is_err());
+        let mode = std::fs::metadata(&outside).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o755, "the target is not touched");
+        assert!(!outside.join("deeper").exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Re-audit of #125: a broker start made its CA through a symlinked `pki` (that `keys
+    /// import` refuses), and certificates and peer keys too. The CA's directory, an issued
+    /// identity's directory and the peer files are reached without following a symlink.
+    #[cfg(unix)]
+    #[test]
+    fn the_ca_and_issued_keys_follow_no_symlink() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let base = std::env::temp_dir().join(format!("wyrm-pki-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (data, outside) = (base.join("data"), base.join("outside"));
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::set_permissions(&outside, std::fs::Permissions::from_mode(0o755)).unwrap();
+        symlink(&outside, data.join("pki")).unwrap();
+        let e = Pki::open_or_create(&data.join("pki"))
+            .err()
+            .map(|e| e.to_string());
+        assert!(
+            e.is_some_and(|e| e.contains("symlink")),
+            "the CA is not made there"
+        );
+        assert!(!outside.join("ca.key").exists());
+        // a real `pki`: the CA is made, 0700; an identity's directory as a symlink is refused
+        std::fs::remove_file(data.join("pki")).unwrap();
+        let pki = Pki::open_or_create(&data.join("pki")).unwrap();
+        let mode = std::fs::metadata(data.join("pki"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o700);
+        std::fs::create_dir_all(data.join("links")).unwrap();
+        symlink(&outside, data.join("links/l1")).unwrap();
+        assert!(pki
+            .issue("l1", &[], false, &data.join("links/l1"), "link")
+            .is_err());
+        assert!(!outside.join("link.key").exists());
+        // the peer files below `data_dir` the same way
+        symlink(&outside, data.join("pki/peers")).unwrap();
+        let rel = Path::new("pki/peers/up.key");
+        assert!(write_private_under(&data, rel, b"k").is_err());
+        assert!(!outside.join("up.key").exists());
+        assert_eq!(
+            std::fs::metadata(&outside).unwrap().permissions().mode() & 0o777,
+            0o755,
+            "the target is not touched"
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     /// ADR 0015: the downstream's request carries its key; the upstream
     /// signs `broker:<site>` for that key and nothing else.
     #[test]
@@ -371,7 +806,7 @@ mod tests {
         let cert = block.parse_x509().unwrap();
         let cn = cert.subject().iter_common_name().next().unwrap();
         assert_eq!(cn.as_str().unwrap(), "broker:edge");
-        assert_eq!(hex::encode(Sha256::digest(cert.public_key().raw)), sha);
+        assert_eq!(wyrm_core::hex::sha256_hex(cert.public_key().raw), sha);
         // a request whose signature does not match is refused
         let mut bad = csr.clone();
         let mid = bad.len() / 2;
@@ -398,7 +833,7 @@ mod tests {
         let renewed = read();
         assert_ne!(renewed, short, "renewed");
         assert!(!cert_due(&renewed));
-        assert!(cert_not_after(&renewed).unwrap() - now_unix() > 300 * 86_400);
+        assert!(cert_not_after(&renewed).unwrap() - now_s_signed() > 300 * 86_400);
         pki.issue("broker:s", &sans, true, &out, "srv").unwrap();
         assert_eq!(read(), renewed, "kept while fresh");
         // a new name in the SANs, or another CN: issued again
@@ -408,6 +843,105 @@ mod tests {
         let again = read();
         pki.issue("broker:t", &more, true, &out, "srv").unwrap();
         assert_ne!(read(), again);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `issue` keeps a certificate that names more than asked; `issue_exact` issues one
+    /// for exactly the names asked (an address the host lost leaves the certificate), and
+    /// keeps it while they stay.
+    #[test]
+    fn exact_issue_drops_names_no_longer_asked_for() {
+        let dir = std::env::temp_dir().join(format!("wyrm-pki-exact-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let pki = Pki::open_or_create(&dir).unwrap();
+        let out = dir.join("out");
+        let read = || std::fs::read_to_string(out.join("srv.pem")).unwrap();
+        let both = vec!["10.0.0.7".to_owned(), "host.local".to_owned()];
+        let one = vec!["host.local".to_owned()];
+        pki.issue("gateway:s", &both, true, &out, "srv").unwrap();
+        let wide = read();
+        pki.issue("gateway:s", &one, true, &out, "srv").unwrap();
+        assert_eq!(read(), wide, "issue: a superset is kept");
+        let files = pki
+            .issue_exact("gateway:s", &one, true, &out, "srv")
+            .unwrap();
+        assert_eq!(files.cert, out.join("srv.pem"));
+        let narrow = read();
+        assert_ne!(narrow, wide, "issue_exact: a superset is issued again");
+        pki.issue_exact("gateway:s", &one, true, &out, "srv")
+            .unwrap();
+        assert_eq!(read(), narrow, "issue_exact: the same names are kept");
+        pki.issue_exact("gateway:s", &both, true, &out, "srv")
+            .unwrap();
+        assert_ne!(read(), narrow, "issue_exact: a new name is issued again");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A certificate another CA of the same name signed (a restore of another site's keys)
+    /// is issued again by this one; one of this CA is kept, byte for byte.
+    #[test]
+    fn a_certificate_of_another_ca_is_issued_again() {
+        let dir = std::env::temp_dir().join(format!("wyrm-pki-other-ca-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let old = Pki::open_or_create(&dir.join("old")).unwrap();
+        let new = Pki::open_or_create(&dir.join("new")).unwrap();
+        let out = dir.join("out");
+        let read = || std::fs::read_to_string(out.join("srv.pem")).unwrap();
+        let names = vec!["host.local".to_owned()];
+        old.issue_exact("gateway:s", &names, true, &out, "srv")
+            .unwrap();
+        let of_old = read();
+        assert!(signed_by(&of_old, &old.ca_der));
+        assert!(!signed_by(&of_old, &new.ca_der), "same name, other key");
+        new.issue_exact("gateway:s", &names, true, &out, "srv")
+            .unwrap();
+        let of_new = read();
+        assert_ne!(of_new, of_old, "issued again by the new CA");
+        assert!(signed_by(&of_new, &new.ca_der));
+        new.issue_exact("gateway:s", &names, true, &out, "srv")
+            .unwrap();
+        assert_eq!(read(), of_new, "kept while the CA is the same");
+        // a CA read back from its files is the same CA
+        let again = Pki::open_or_create(&dir.join("new")).unwrap();
+        assert_eq!(again.ca_der, new.ca_der);
+        again
+            .issue_exact("gateway:s", &names, true, &out, "srv")
+            .unwrap();
+        assert_eq!(read(), of_new, "kept after a restart");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A key that is not the certificate's (a power cut between the two writes) makes a
+    /// new pair, even for the same names.
+    #[test]
+    fn a_torn_pair_is_issued_again() {
+        use rcgen::PublicKeyData;
+        let dir = std::env::temp_dir().join(format!("wyrm-pki-torn-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let pki = Pki::open_or_create(&dir).unwrap();
+        let out = dir.join("out");
+        let names = vec!["host.local".to_owned()];
+        pki.issue_exact("gateway:s", &names, true, &out, "srv")
+            .unwrap();
+        let first = std::fs::read_to_string(out.join("srv.pem")).unwrap();
+        pki.issue_exact("gateway:s", &names, true, &out, "srv")
+            .unwrap();
+        assert_eq!(std::fs::read_to_string(out.join("srv.pem")).unwrap(), first);
+        // the key of another pair beside the certificate
+        let other = EcKey::generate().unwrap();
+        std::fs::write(out.join("srv.key"), other.pem().as_bytes()).unwrap();
+        assert!(!key_matches(&first, &other.pem()));
+        pki.issue_exact("gateway:s", &names, true, &out, "srv")
+            .unwrap();
+        let cert = std::fs::read_to_string(out.join("srv.pem")).unwrap();
+        let key = std::fs::read_to_string(out.join("srv.key")).unwrap();
+        assert_ne!(cert, first, "issued again");
+        assert!(key_matches(&cert, &key), "a matching pair");
+        let key = EcKey::from_pem(&key).unwrap();
+        assert_ne!(
+            key.subject_public_key_info(),
+            other.subject_public_key_info()
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

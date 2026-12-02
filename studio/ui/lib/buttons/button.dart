@@ -1,8 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../indicators/app_icon.dart';
+import '../indicators/app_icon_view.dart';
 import '../theme/extensions/colors.dart';
 import '../theme/radii.dart';
+import '../theme/sizes.dart';
+import '../theme/spacing.dart';
 import '../theme/typography.dart';
 
 /// The app's button, in the four roles of board *Design system* §06.
@@ -22,7 +25,7 @@ class Button extends StatelessWidget {
     this.expand = false,
     this.disabledReason,
     this.size = ButtonSize.toolbar,
-    this.fontSize = 14,
+    this.fontSize = FontSizes.lg,
     this.fontWeight,
     this.autofocus = false,
     this.inset = 16,
@@ -37,7 +40,7 @@ class Button extends StatelessWidget {
     this.expand = false,
     this.disabledReason,
     this.size = ButtonSize.toolbar,
-    this.fontSize = 14,
+    this.fontSize = FontSizes.lg,
     this.fontWeight,
     this.autofocus = false,
     this.inset = 16,
@@ -52,7 +55,7 @@ class Button extends StatelessWidget {
     this.expand = false,
     this.disabledReason,
     this.size = ButtonSize.toolbar,
-    this.fontSize = 14,
+    this.fontSize = FontSizes.lg,
     this.fontWeight,
     this.autofocus = false,
     this.inset = 16,
@@ -67,7 +70,7 @@ class Button extends StatelessWidget {
     this.expand = false,
     this.disabledReason,
     this.size = ButtonSize.toolbar,
-    this.fontSize = 14,
+    this.fontSize = FontSizes.lg,
     this.fontWeight,
     this.autofocus = false,
     this.inset = 16,
@@ -80,8 +83,8 @@ class Button extends StatelessWidget {
   /// Null disables the button.
   final VoidCallback? onPressed;
 
-  /// An icon of `ui/assets/svg/icons` (`ui_add`, `action_play`, …).
-  final String? icon;
+  /// The icon before the label (`AppIcon.uiAdd`, `AppIcon.actionPlay`, …).
+  final AppIcon? icon;
 
   /// Stretch to the available width instead of hugging.
   final bool expand;
@@ -92,7 +95,7 @@ class Button extends StatelessWidget {
   final ButtonSize size;
 
   /// The label's size; 14 everywhere but in a dense toolbar.
-  final double fontSize;
+  final FontSize fontSize;
 
   /// The label's weight; the variant's own when null (600 primary, 500
   /// the others).
@@ -126,7 +129,8 @@ class Button extends StatelessWidget {
       mainAxisAlignment: .center,
       spacing: 8,
       children: [
-        if (icon case final name?) AppIcon(name, size: 16, color: fg),
+        if (icon case final name?)
+          AppIconView(name, size: IconSizes.md, color: fg),
         if (label.isNotEmpty)
           Text(
             label,
@@ -158,7 +162,9 @@ class Button extends StatelessWidget {
             minWidth: iconOnly ? height : 0,
           ),
           child: Padding(
-            padding: EdgeInsets.symmetric(horizontal: iconOnly ? 0 : inset),
+            padding: EdgeInsets.symmetric(
+              horizontal: iconOnly ? AppSpacing.none : inset,
+            ),
             child: Center(widthFactor: expand ? null : 1, child: child),
           ),
         ),

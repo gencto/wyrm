@@ -2,8 +2,11 @@ import 'package:equatable/equatable.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../indicators/app_icon.dart';
+import '../indicators/app_icon_view.dart';
 import '../theme/extensions/colors.dart';
 import '../theme/radii.dart';
+import '../theme/sizes.dart';
+import '../theme/spacing.dart';
 import '../theme/typography.dart';
 
 /// What [CommandCard] draws: shell commands the user runs on a host.
@@ -48,7 +51,7 @@ class CommandCard extends StatelessWidget {
     final c = context.colors;
     final dark = Theme.of(context).brightness == .dark;
     return Container(
-      padding: const EdgeInsets.all(14),
+      padding: Insets.cardBody,
       decoration: BoxDecoration(
         color: c.ground0,
         border: .all(color: c.line1),
@@ -61,13 +64,13 @@ class CommandCard extends StatelessWidget {
           Text(
             vm.title,
             style: TextStyle(
-              fontSize: 13,
+              fontSize: FontSizes.md,
               fontWeight: .w600,
               color: c.text1,
             ),
           ),
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            padding: Insets.innerBox,
             decoration: BoxDecoration(
               color: Color.alphaBlend(
                 Colors.black.withValues(alpha: dark ? 0.2 : 0.03),
@@ -88,8 +91,8 @@ class CommandCard extends StatelessWidget {
                     vm.code.split('').join('\u200B'),
                     style: TextStyle(
                       fontFamily: AppFonts.mono,
-                      fontSize: 12,
-                      height: 1.7,
+                      fontSize: FontSizes.sm,
+                      height: LineHeights.listing,
                       color: c.text2,
                     ),
                   ),
@@ -114,7 +117,11 @@ class CommandCard extends StatelessWidget {
                           width: 30,
                           height: 30,
                           child: Center(
-                            child: AppIcon('ui_copy', size: 14, color: c.text3),
+                            child: AppIconView(
+                              AppIcon.uiCopy,
+                              size: IconSizes.sm,
+                              color: c.text3,
+                            ),
                           ),
                         ),
                       ),
@@ -126,7 +133,11 @@ class CommandCard extends StatelessWidget {
           ),
           Text(
             vm.note,
-            style: TextStyle(fontSize: 12, height: 1.5, color: c.text4),
+            style: TextStyle(
+              fontSize: FontSizes.sm,
+              height: LineHeights.body,
+              color: c.text4,
+            ),
           ),
         ],
       ),

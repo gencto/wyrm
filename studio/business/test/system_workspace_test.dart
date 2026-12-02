@@ -10,6 +10,7 @@ import 'package:business/redux/login/actions/set_gateway_action.dart';
 import 'package:business/redux/login/actions/set_password_action.dart';
 import 'package:business/redux/login/actions/set_user_action.dart';
 import 'package:business/redux/system/actions/clear_conns_action.dart';
+import 'package:business/redux/system/actions/follow_traffic_action.dart';
 import 'package:business/redux/system/actions/poll_system_log_action.dart';
 import 'package:business/redux/system/actions/put_profile_action.dart';
 import 'package:business/redux/system/actions/remove_profile_action.dart';
@@ -25,28 +26,51 @@ import 'package:business/redux/system/actions/set_log_level_action.dart';
 import 'package:business/redux/system/actions/set_shown_action.dart';
 import 'package:business/redux/system/actions/set_source_action.dart';
 import 'package:business/redux/system/actions/set_tab_action.dart';
+import 'package:business/redux/system/actions/zoom_traffic_action.dart';
+import 'package:business/wyrm/decode/plain_value.dart';
+import 'package:business/wyrm/decode/profile_draft.dart';
+import 'package:business/wyrm/failures.dart';
 import 'package:business/wyrm/mappers/log_line_mapper.dart';
 import 'package:business/wyrm/mappers/profile_mapper.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:models/attention_kind.dart';
+import 'package:models/attention_item.dart';
+import 'package:models/error_call.dart';
+import 'package:models/error_hint.dart';
+import 'package:models/error_kind.dart';
+import 'package:models/hist_window.dart';
+import 'package:models/json_value.dart';
+import 'package:models/known_call.dart';
 import 'package:models/link_info.dart';
 import 'package:models/link_mode.dart';
+import 'package:models/link_origin.dart';
+import 'package:models/link_state.dart';
 import 'package:models/live_value.dart';
+import 'package:models/log_level.dart';
 import 'package:models/log_line.dart';
+import 'package:models/log_read_error.dart';
+import 'package:models/manifest_fault.dart';
+import 'package:models/manifest_problem.dart';
+import 'package:models/profile_draft.dart';
+import 'package:models/profile_read.dart';
 import 'package:models/quarantine_entry.dart';
 import 'package:models/standby_state.dart';
+import 'package:models/studio_error.dart';
+import 'package:models/system_tab.dart';
 import 'package:models/workspace.dart';
 import 'package:wyrm_client/wyrm_client.dart';
 
 import 'support/fake_wyrm.dart';
 
 /// The facade over one state, as an action or a connector reads it.
-class _Read with Selectors {
-  _Read(this.state);
+class _Read with Selectors, WaitingGiven {
+  _Read(this.state, [this.given = const Waiting.none()]);
 
   @override
   final AppState state;
+
+  @override
+  final Waiting given;
 }
 
 const _sys = 'wy/central/sys';
@@ -72,7 +96,7 @@ void main() {
       for (final e in values.entries)
         '$_sys/${e.key}': LiveValue(
           time: at ?? DateTime.utc(2026, 11, 10, 1),
-          value: e.value,
+          value: plainValueOf(e.value),
         ),
     }),
   );
@@ -108,7 +132,7 @@ void main() {
       ];
       s
         ..dispatchSync(SetSourceAction('scheduler'))
-        ..dispatchSync(SetLogLevelAction('warn'))
+        ..dispatchSync(SetLogLevelAction(LogLevel.warn))
         ..dispatchSync(SetFilterAction('edge'))
         ..dispatchSync(SetLinesAction(50));
 
@@ -122,7 +146,7 @@ void main() {
       });
       // Newest first, with the four columns kept apart.
       expect(s.state.system.log.first.message, 'upstream edge connected');
-      expect(s.state.system.log.last.level, 'warn');
+      expect(s.state.system.log.last.level, LogLevel.warn);
       expect(s.state.system.log.last.target, 'admin::peers');
       expect(s.state.system.logError, isNull);
     });
@@ -150,7 +174,10 @@ void main() {
       final status = await s.dispatchAndWait(RetrieveSystemLogAction());
 
       expect(status.isCompletedOk, isTrue);
-      expect(s.state.system.logError, contains('config needed'));
+      expect(
+        s.state.system.logError,
+        const LogReadError.refused('permission_denied', 'config needed'),
+      );
       expect(s.state.system.log.single.message, 'up');
 
       api.errors.clear();
@@ -168,11 +195,11 @@ void main() {
 
       s
         ..dispatchSync(SetShownAction(true))
-        ..dispatchSync(SetTabAction('overview'));
+        ..dispatchSync(SetTabAction(SystemTab.overview));
       await s.dispatchAndWait(PollSystemLogAction());
       expect(reads(), 0, reason: 'another tab');
 
-      s.dispatchSync(SetTabAction('log'));
+      s.dispatchSync(SetTabAction(SystemTab.log));
       await s.dispatchAndWait(PollSystemLogAction());
       expect(reads(), 1);
 
@@ -190,16 +217,22 @@ void main() {
       await s.dispatchAndWait(RetrieveSystemLogAction());
       s
         ..dispatchSync(SetShownAction(true))
-        ..dispatchSync(SetTabAction('log'));
+        ..dispatchSync(SetTabAction(SystemTab.log));
 
       final poll = s.dispatchAndWait(PollSystemLogAction());
       await Future<void>.delayed(const Duration(milliseconds: 5));
-      expect(_Read(s.state).refreshing(Workspace.system), isFalse);
+      expect(
+        _Read(s.state, Waiting(s.isWaiting)).refreshing(Workspace.system),
+        isFalse,
+      );
       await poll;
 
       final read = s.dispatchAndWait(RetrieveSystemLogAction());
       await Future<void>.delayed(const Duration(milliseconds: 5));
-      expect(_Read(s.state).refreshing(Workspace.system), isTrue);
+      expect(
+        _Read(s.state, Waiting(s.isWaiting)).refreshing(Workspace.system),
+        isTrue,
+      );
       await read;
     });
 
@@ -208,13 +241,13 @@ void main() {
       const lines = [
         LogLine(
           time: '2026-11-10T02:01:44Z',
-          level: 'info',
+          level: LogLevel.info,
           target: 'gateway',
           message: 'olena: set ok',
         ),
         LogLine(
           time: '2026-11-10T01:56:31Z',
-          level: 'error',
+          level: LogLevel.error,
           target: 'link{id=bacnet}',
           message: 'wasm component stopped',
         ),
@@ -236,8 +269,8 @@ void main() {
     LinkInfo link(
       String id, {
       LinkMode mode = LinkMode.external,
-      String origin = 'runtime',
-      String state = 'installed',
+      LinkOrigin origin = LinkOrigin.runtime,
+      LinkState state = LinkState.installed,
     }) => LinkInfo(id: id, mode: mode, origin: origin, state: state);
 
     void hold(List<LinkInfo> links) => s.dispatchSync(
@@ -253,11 +286,11 @@ void main() {
         'runtime, not connected now', () {
       hold([
         link('meter-07'),
-        link('field-gw', state: 'connected'),
-        link('from-config', origin: 'config'),
+        link('field-gw', state: LinkState.connected),
+        link('from-config', origin: LinkOrigin.config),
         link('modbus', mode: LinkMode.embedded),
-        link('pg', mode: LinkMode.process, state: 'failed'),
-        link('field-gw-old', state: 'stopped'),
+        link('pg', mode: LinkMode.process, state: LinkState.failed),
+        link('field-gw-old', state: LinkState.stopped),
       ]);
 
       expect(
@@ -267,7 +300,7 @@ void main() {
     });
 
     test('a live state wins over the one read with the list', () {
-      hold([link('meter-07'), link('field-gw', state: 'connected')]);
+      hold([link('meter-07'), link('field-gw', state: LinkState.connected)]);
       // wyrm-admin STATES: 2 = connected, 4 = stopped.
       sys({'links/meter-07/state': 2, 'links/field-gw/state': 4});
 
@@ -289,7 +322,7 @@ void main() {
 
       await s.dispatchAndWait(RetrieveLinksAction());
 
-      expect(s.state.links.table['meter-07']!.origin, 'runtime');
+      expect(s.state.links.table['meter-07']!.origin, LinkOrigin.runtime);
       expect(_Read(s.state).clearableLinks.single.id, 'meter-07');
     });
 
@@ -346,7 +379,7 @@ void main() {
 
       expect(status.isCompletedOk, isTrue);
       expect(s.state.system.profiles, isEmpty);
-      expect(s.state.system.profilesNote, contains('not_found'));
+      expect(s.state.system.profilesNote?.status.known, Status.notFound);
     });
 
     test('put sends a .cbor file as it is', () async {
@@ -392,19 +425,139 @@ void main() {
       expect(utf8.decode(sent, allowMalformed: true), contains('wy:number'));
     });
 
-    test('a JSON file that is not a profile is refused before the call', () {
+    test('a JSON file that is not a profile is refused before the call, '
+        'with its cause', () {
+      StudioError refused(String json) {
+        try {
+          profileBytes('x.json', Uint8List.fromList(utf8.encode(json)));
+        } on StudioException catch (e) {
+          return e.error;
+        }
+        fail('$json must not pass');
+      }
+
+      for (final (json, problem) in [
+        ('[1]', const ManifestProblem(fault: ManifestFault.notObject)),
+        // which key, which type: the cause main named is still named
+        (
+          '{"points": 3}',
+          const ManifestProblem(
+            fault: ManifestFault.unknownField,
+            field: 'points',
+          ),
+        ),
+        (
+          '{"type": "colour"}',
+          const ManifestProblem(
+            fault: ManifestFault.unknownName,
+            field: 'type',
+            found: 'colour',
+          ),
+        ),
+        // a field of another form is not dropped, it refuses the file
+        (
+          '{"unit": 5}',
+          const ManifestProblem(fault: ManifestFault.wrongForm, field: 'unit'),
+        ),
+        (
+          '{"enum": "a,b"}',
+          const ManifestProblem(fault: ManifestFault.wrongForm, field: 'enum'),
+        ),
+        (
+          '{"enum": [1, 2]}',
+          const ManifestProblem(fault: ManifestFault.wrongForm, field: 'enum'),
+        ),
+        (
+          '{"cfg": []}',
+          const ManifestProblem(fault: ManifestFault.wrongForm, field: 'cfg'),
+        ),
+        (
+          '{"extends": 7}',
+          const ManifestProblem(
+            fault: ManifestFault.wrongForm,
+            field: 'extends',
+          ),
+        ),
+      ]) {
+        final e = refused(json);
+        expect(
+          (e.kind, e.hint, e.thing, e.call),
+          (
+            ErrorKind.input,
+            ErrorHint.fileNotRead(problem),
+            'x.json',
+            const ErrorCall.known(KnownCall.read),
+          ),
+          reason: json,
+        );
+        // said by the app, not here
+        expect(e.message, isEmpty, reason: json);
+      }
+      final notJson = (refused('{').hint! as ErrorHintFileNotRead).problem;
+      expect((notJson.fault, notJson.offset), (ManifestFault.notJson, 1));
       expect(
-        () => profileBytes('x.json', Uint8List.fromList(utf8.encode('[1]'))),
-        throwsA(isA<UserException>()),
+        refused('${'[' * 5000}${']' * 5000}').hint,
+        const ErrorHint.fileNotRead(
+          ManifestProblem(fault: ManifestFault.tooDeep),
+        ),
+      );
+    });
+
+    test('the profile decoder: each field typed', () {
+      expect(
+        profileDraftOfJson({
+          'extends': 'wy:number',
+          'type': 'number',
+          'unit': '°C',
+          'enum': ['a', 'b'],
+          'display': 'Temp',
+          'children': ['x'],
+          'cfg': {'min': -40},
+          'attr': {'k': 'v'},
+        }),
+        ProfileRead.read(
+          ProfileDraft(
+            parent: 'wy:number',
+            type: TypeCode.number,
+            unit: '°C',
+            enumValues: const ['a', 'b'].lock,
+            display: 'Temp',
+            children: const ['x'].lock,
+            cfg: {'min': JsonValue.of(-40)}.lock,
+            attr: {'k': JsonValue.of('v')}.lock,
+          ),
+        ),
       );
       expect(
-        () => encodeProfile({'points': 3}),
-        throwsA(isA<UserException>()),
+        profileDraftOfJson(const <String, Object?>{}),
+        const ProfileRead.read(ProfileDraft()),
       );
-      expect(
-        () => encodeProfile({'type': 'colour'}),
-        throwsA(isA<UserException>()),
-      );
+      for (final (json, problem) in <(Object?, ManifestProblem)>[
+        ('profile', const ManifestProblem(fault: ManifestFault.notObject)),
+        (
+          {'type': 3},
+          const ManifestProblem(fault: ManifestFault.wrongForm, field: 'type'),
+        ),
+        (
+          {
+            'children': {'a': 1},
+          },
+          const ManifestProblem(
+            fault: ManifestFault.wrongForm,
+            field: 'children',
+          ),
+        ),
+        (
+          {'attr': 'x'},
+          const ManifestProblem(fault: ManifestFault.wrongForm, field: 'attr'),
+        ),
+      ]) {
+        expect(
+          profileDraftOfJson(json),
+          ProfileRead.unreadable(problem),
+          reason: '$json',
+        );
+      }
     });
 
     test('remove names the profile', () async {
@@ -451,26 +604,28 @@ void main() {
             (st) => st.copyWith
                 .links(
                   table: const IMapConst({
-                    'modbus': LinkInfo(id: 'modbus', state: 'connected'),
-                    'bacnet': LinkInfo(id: 'bacnet', state: 'failed'),
+                    'modbus': LinkInfo(
+                      id: 'modbus',
+                      state: LinkState.connected,
+                    ),
+                    'bacnet': LinkInfo(id: 'bacnet', state: LinkState.failed),
                   }),
                   view: const IListConst(['modbus', 'bacnet']),
                 )
                 .copyWith
                 .quarantine(
                   table: IMapConst({
-                    'line2': const QuarantineEntry(
+                    'line2': const QuarantineEntry.broker(
                       cn: 'broker:line2',
                       node: 'line2',
-                      kind: 'broker',
                       via: IListConst(['cell-a']),
                     ),
-                    'field-gw': QuarantineEntry(
+                    'field-gw': QuarantineEntry.link(
                       cn: 'link:field-gw',
                       node: 'field-gw',
                       firstSeen: DateTime.utc(2026, 11, 10, 1, 20),
                     ),
-                    'old': const QuarantineEntry(
+                    'old': const QuarantineEntry.link(
                       cn: 'link:old',
                       node: 'old',
                       deauthorized: true,
@@ -490,22 +645,19 @@ void main() {
 
       final a = _Read(s.state).attention;
 
-      expect(
-        [for (final x in a) x.kind],
-        [
-          AttentionKind.standbyBehind,
-          AttentionKind.linkFailed,
-          AttentionKind.quarantine,
-          AttentionKind.brokerWaiting,
-          AttentionKind.aclGrown,
-        ],
-      );
-      expect((a[0].count, a[0].more), (1240, 1));
-      expect(a[1].subject, 'bacnet');
-      expect((a[2].subject, a[2].name), ('field-gw', 'link:field-gw'));
-      expect(a[2].since, DateTime.utc(2026, 11, 10, 1, 20));
-      expect((a[3].subject, a[3].count), ('line2', 1));
-      expect((a[4].count, a[4].more), (2, 3));
+      expect(a, [
+        const AttentionItem.standbyBehind(lag: 1240, forks: 1),
+        const AttentionItem.linkFailed(link: 'bacnet'),
+        AttentionItem.quarantine(
+          node: 'field-gw',
+          cn: 'link:field-gw',
+          since: DateTime.utc(2026, 11, 10, 1, 20),
+        ),
+        isA<AttentionBrokerWaiting>()
+            .having((b) => b.node, 'node', 'line2')
+            .having((b) => b.relays, 'relays', 1),
+        const AttentionItem.aclGrown(grown: 2, seen: 3),
+      ]);
     });
 
     test('no standby is the last card, and only once the value is known', () {
@@ -515,7 +667,7 @@ void main() {
         _Set(
           (st) => st.copyWith.links(
             table: const IMapConst({
-              'bacnet': LinkInfo(id: 'bacnet', state: 'failed'),
+              'bacnet': LinkInfo(id: 'bacnet', state: LinkState.failed),
             }),
             view: const IListConst(['bacnet']),
           ),
@@ -523,13 +675,10 @@ void main() {
       );
       sys({'standby_connected': 0});
 
-      expect(
-        [for (final x in _Read(s.state).attention) x.kind],
-        [
-          AttentionKind.linkFailed,
-          AttentionKind.noStandby,
-        ],
-      );
+      expect(_Read(s.state).attention, const [
+        AttentionItem.linkFailed(link: 'bacnet'),
+        AttentionItem.noStandby(),
+      ]);
     });
 
     test('ACL denials count only when grown since the screen was left', () {
@@ -540,7 +689,7 @@ void main() {
       expect(_Read(s.state).attention, isEmpty, reason: 'not grown');
 
       sys({'acl_denied': 6});
-      expect(_Read(s.state).attention.single.kind, AttentionKind.aclGrown);
+      expect(_Read(s.state).attention.single, isA<AttentionAclGrown>());
     });
   });
 
@@ -610,11 +759,77 @@ void main() {
       s
         ..dispatchSync(SampleTrafficAction())
         ..dispatchSync(SetShownAction(false))
-        ..dispatchSync(SetTabAction('log'));
+        ..dispatchSync(SetTabAction(SystemTab.log));
       sys(rates(2), at: DateTime.utc(2026, 11, 10, 1, 0, 5));
       s.dispatchSync(SampleTrafficAction());
 
       expect(s.state.system.samples, hasLength(2));
+    });
+  });
+
+  group('traffic window', () {
+    // a ring of ten samples a minute apart, 01:00 to 01:09
+    void ring() {
+      s.dispatchSync(SampleTrafficAction());
+      for (var m = 0; m < 10; m++) {
+        sys({
+          for (final k in SampleTrafficAction.keys) k: 1.0 + m,
+        }, at: DateTime.utc(2026, 11, 10, 1, m));
+        s.dispatchSync(SampleTrafficAction());
+      }
+    }
+
+    int us(int minute) =>
+        DateTime.utc(2026, 11, 10, 1, minute).microsecondsSinceEpoch;
+
+    test('nothing before two samples', () {
+      s.dispatchSync(ZoomTrafficAction(us(2), us(4)));
+      expect(s.state.system.trafficWindow, isNull);
+    });
+
+    test('a window inside the ring is kept with its end; the whole ring '
+        'is none; one to the newest sample follows now', () {
+      ring();
+      s.dispatchSync(ZoomTrafficAction(us(2), us(4)));
+      expect(
+        s.state.system.trafficWindow,
+        HistWindow(
+          span: const Duration(minutes: 2),
+          end: DateTime.utc(2026, 11, 10, 1, 4),
+        ),
+      );
+      s.dispatchSync(ZoomTrafficAction(us(0), us(9)));
+      expect(s.state.system.trafficWindow, isNull);
+      s.dispatchSync(ZoomTrafficAction(us(6), us(9)));
+      expect(
+        s.state.system.trafficWindow,
+        const HistWindow(span: Duration(minutes: 3)),
+      );
+    });
+
+    test('Follow now keeps the width and lets the end follow', () {
+      ring();
+      s
+        ..dispatchSync(ZoomTrafficAction(us(2), us(4)))
+        ..dispatchSync(FollowTrafficAction());
+      expect(
+        s.state.system.trafficWindow,
+        const HistWindow(span: Duration(minutes: 2)),
+      );
+      // following already: nothing to do
+      final before = s.state;
+      s.dispatchSync(FollowTrafficAction());
+      expect(identical(s.state, before), isTrue);
+    });
+
+    test('the trend view clamps the window to the ring', () {
+      ring();
+      s.dispatchSync(ZoomTrafficAction(us(2), us(4)));
+      final v = _Sel(s.state).trafficTrend!;
+      expect((v.rangeStart, v.rangeEnd), (us(0), us(9)));
+      expect((v.windowStart, v.windowEnd), (us(2), us(4)));
+      expect(v.minWindow, us(10) - us(0), reason: 'ten samples');
+      expect(v.following, isFalse);
     });
   });
 
@@ -669,4 +884,11 @@ class _Set extends ReduxAction<AppState> {
 
   @override
   AppState reduce() => change(state);
+}
+
+class _Sel with Selectors, NothingInFlight {
+  _Sel(this.state);
+
+  @override
+  final AppState state;
 }

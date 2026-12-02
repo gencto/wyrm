@@ -6,8 +6,14 @@ import 'package:flutter/services.dart';
 import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../indicators/app_icon.dart';
+import '../indicators/app_icon_view.dart';
+import '../models/value_changed.dart';
 import '../theme/extensions/colors.dart';
 import '../theme/radii.dart';
+import '../theme/shades.dart';
+import '../theme/sizes.dart';
+import '../theme/spacing.dart';
 import '../theme/typography.dart';
 import 'trend_scale.dart';
 
@@ -53,6 +59,19 @@ final class TrendSample extends Equatable {
 
   @override
   List<Object?> get props => [t, v, q, lo, hi];
+}
+
+/// A moment drawn across the plot of a [Trend]: a change the audit
+/// recorded (spec `assistant.md` §5, the drawer's mini timeline). [t] is µs
+/// since the epoch; [label] says what it was, for the reader of the chart.
+final class TrendMark extends Equatable {
+  const TrendMark(this.t, this.label);
+
+  final int t;
+  final String label;
+
+  @override
+  List<Object?> get props => [t, label];
 }
 
 /// One line of a [Trend]. [samples] are the finest rows read for the window
@@ -155,8 +174,8 @@ final class TrendVm extends Equatable {
     required this.rangeEnd,
     required this.windowStart,
     required this.windowEnd,
-    required this.rollup,
     required this.format,
+    this.rollup,
     this.title = '',
     this.step,
     this.minWindow = 0,
@@ -169,6 +188,8 @@ final class TrendVm extends Equatable {
     this.legend = true,
     this.hint = true,
     this.plotHeight = 240,
+    this.brush = true,
+    this.marks = const [],
     this.empty,
   });
 
@@ -178,8 +199,12 @@ final class TrendVm extends Equatable {
   final int windowStart;
   final int windowEnd;
 
-  /// What the plot's rows are, in the header and the tooltip.
-  final String rollup;
+  /// What the plot's rows are, in the header and the tooltip: words of
+  /// the caller's (`15 min avg`, `trendRollup`); null says `raw`.
+  final String? rollup;
+
+  /// [rollup], or `raw` in the language on screen.
+  String get rollupWords => rollup ?? S.current.trendRaw;
 
   /// The bucket of the plot's rows; null for raw rows or live samples.
   final int? step;
@@ -214,6 +239,13 @@ final class TrendVm extends Equatable {
   final bool hint;
   final double plotHeight;
 
+  /// The brush over the whole range under the plot; off where the chart is
+  /// a compact glance (the Assistant drawer's timeline).
+  final bool brush;
+
+  /// Moments drawn across the plot (audit records), oldest first.
+  final List<TrendMark> marks;
+
   /// What the plot says when nothing was recorded; *No values recorded in
   /// this range.* when null.
   final String? empty;
@@ -243,6 +275,8 @@ final class TrendVm extends Equatable {
     legend,
     hint,
     plotHeight,
+    brush,
+    marks,
     empty,
     format,
   ];
@@ -262,14 +296,19 @@ class Trend extends StatefulWidget {
     this.onFollow,
     this.initialHover,
     this.initialMarker,
+    this.empty,
     super.key,
   });
 
   final TrendVm vm;
 
+  /// What the plot says with no rows, over the model's own words (the
+  /// screen that shows the trend words it).
+  final String? empty;
+
   /// The window the user chose (µs), already clamped to the range and to
   /// [TrendVm.minWindow].
-  final void Function(int start, int end) onWindow;
+  final RangeChanged<int> onWindow;
   final ValueChanged<String>? onSeriesToggle;
 
   /// `Reset zoom` and a double-click: the whole range.
@@ -413,60 +452,77 @@ class _TrendState extends State<Trend> {
           ],
         ),
         Padding(
-          padding: EdgeInsets.only(left: side, right: hasRight ? side : 0),
+          padding: EdgeInsets.only(
+            left: side,
+            right: hasRight ? side : AppSpacing.none,
+          ),
           child: SizedBox(
             height: 14,
-            child: _ticks(_plotTicks(), mono(size: 11, color: c.text4)),
+            child: _ticks(
+              _plotTicks(),
+              mono(size: FontSizes.xs, color: c.text4),
+            ),
           ),
         ),
-        Padding(
-          padding: EdgeInsets.only(right: hasRight ? side : 0, top: 4),
-          child: Row(
-            crossAxisAlignment: .start,
-            spacing: 8,
-            children: [
-              SizedBox(
-                width: yW,
-                child: Padding(
-                  padding: const EdgeInsets.only(top: 4),
-                  child: Text(
-                    s.trendAll,
-                    textAlign: .right,
-                    style: TextStyle(fontSize: 11, color: c.muted),
+        if (vm.brush) ...[
+          Padding(
+            padding: EdgeInsets.only(
+              right: hasRight ? side : AppSpacing.none,
+              top: AppSpacing.xs,
+            ),
+            child: Row(
+              crossAxisAlignment: .start,
+              spacing: 8,
+              children: [
+                SizedBox(
+                  width: yW,
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: AppSpacing.xs),
+                    child: Text(
+                      s.trendAll,
+                      textAlign: .right,
+                      style: TextStyle(fontSize: FontSizes.xs, color: c.muted),
+                    ),
                   ),
                 ),
+                Expanded(child: _brush(c, s)),
+              ],
+            ),
+          ),
+          Padding(
+            padding: EdgeInsets.only(
+              left: side,
+              right: hasRight ? side : AppSpacing.none,
+            ),
+            child: SizedBox(
+              height: 14,
+              child: _ticks(
+                _brushTicks(s),
+                mono(size: FontSizes.xxs, color: c.muted),
               ),
-              Expanded(child: _brush(c, s)),
-            ],
+            ),
           ),
-        ),
-        Padding(
-          padding: EdgeInsets.only(left: side, right: hasRight ? side : 0),
-          child: SizedBox(
-            height: 14,
-            child: _ticks(_brushTicks(s), mono(size: 10, color: c.muted)),
-          ),
-        ),
+        ],
         if (vm.hint)
           LayoutBuilder(
             builder: (context, box) => box.maxWidth < 600
                 ? const SizedBox.shrink()
                 : Text(
                     s.trendHint,
-                    style: TextStyle(fontSize: 11, color: c.muted),
+                    style: TextStyle(fontSize: FontSizes.xs, color: c.muted),
                   ),
           ),
       ],
     );
     final content = DefaultTextStyle.merge(
-      style: TextStyle(fontSize: 13, color: c.text1),
+      style: TextStyle(fontSize: FontSizes.md, color: c.text1),
       child: body,
     );
     if (!vm.card) {
       return content;
     }
     return Container(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(AppSpacing.md),
       decoration: BoxDecoration(
         color: c.ground1,
         border: .all(color: c.line1),
@@ -486,7 +542,7 @@ class _TrendState extends State<Trend> {
           text: i == ticks.length - 1 && unit.isNotEmpty
               ? '${axis.label(v)} $unit'
               : axis.label(v),
-          style: mono(size: 11),
+          style: mono(size: FontSizes.xs),
         ),
         textDirection: .ltr,
       )..layout();
@@ -507,11 +563,11 @@ class _TrendState extends State<Trend> {
         customBorder: const StadiumBorder(),
         child: Container(
           height: 26,
-          padding: const EdgeInsets.symmetric(horizontal: 10),
+          padding: Insets.control,
           alignment: .center,
           child: Text(
             label,
-            style: TextStyle(fontSize: 12, color: c.emberSoft),
+            style: TextStyle(fontSize: FontSizes.sm, color: c.emberSoft),
           ),
         ),
       ),
@@ -523,13 +579,13 @@ class _TrendState extends State<Trend> {
         Text.rich(
           TextSpan(
             text: rangeText,
-            style: mono(size: 12, color: c.text2),
+            style: mono(size: FontSizes.sm, color: c.text2),
             children: [
               TextSpan(
-                text: '  · ${vm.rollup}',
+                text: '  · ${vm.rollupWords}',
                 style: TextStyle(
                   fontFamily: AppFonts.sans,
-                  fontSize: 12,
+                  fontSize: FontSizes.sm,
                   color: c.muted,
                 ),
               ),
@@ -571,7 +627,7 @@ class _TrendState extends State<Trend> {
                   ),
                   Text(
                     s.trendNoData,
-                    style: TextStyle(fontSize: 12, color: c.bad),
+                    style: TextStyle(fontSize: FontSizes.sm, color: c.bad),
                   ),
                 ],
               ),
@@ -600,18 +656,28 @@ class _TrendState extends State<Trend> {
           borderRadius: Radii.segment,
           child: Container(
             height: 28,
-            padding: const EdgeInsets.symmetric(horizontal: 8),
+            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
             child: Row(
               mainAxisSize: .min,
               spacing: 8,
               children: [
                 if (x.locked)
-                  Icon(Icons.lock_outline, size: 12, color: c.text4)
+                  AppIconView(
+                    AppIcon.materialLock,
+                    size: IconSizes.xs,
+                    color: c.text4,
+                  )
                 else
                   Container(width: 16, height: 2, color: x.color.of(c)),
-                Text(x.name, style: mono(size: 13, color: c.text1)),
+                Text(
+                  x.name,
+                  style: mono(color: c.text1),
+                ),
                 if (x.label.isNotEmpty)
-                  Text(x.label, style: TextStyle(fontSize: 13, color: c.text4)),
+                  Text(
+                    x.label,
+                    style: TextStyle(fontSize: FontSizes.md, color: c.text4),
+                  ),
               ],
             ),
           ),
@@ -654,7 +720,7 @@ class _TrendState extends State<Trend> {
                 i == ticks.length - 1 && unit.isNotEmpty
                     ? '${axis.label(v)} $unit'
                     : axis.label(v),
-                style: mono(size: 11, color: c.text4),
+                style: mono(size: FontSizes.xs, color: c.text4),
               ),
             ),
           ),
@@ -677,7 +743,9 @@ class _TrendState extends State<Trend> {
           final hm = f.clock(d);
           return (
             k / 4,
-            k == 0 || hm == '00:00' ? '${f.weekday(d)} $hm' : hm,
+            // a compact chart (no brush) is too narrow for the day at
+            // its start: the header names it
+            (k == 0 && vm.brush) || hm == '00:00' ? '${f.weekday(d)} $hm' : hm,
           );
         }(),
     ];
@@ -732,7 +800,7 @@ class _TrendState extends State<Trend> {
       return SizedBox(height: h, child: _skeleton(c, bars: 3));
     }
     final message = _geo.empty
-        ? vm.empty ?? s.trendNothing
+        ? widget.empty ?? vm.empty ?? s.trendNothing
         : _geo.shown.isEmpty
         ? s.trendAllHidden
         : null;
@@ -762,7 +830,7 @@ class _TrendState extends State<Trend> {
                 Center(
                   child: Text(
                     message,
-                    style: TextStyle(fontSize: 13, color: c.text4),
+                    style: TextStyle(fontSize: FontSizes.md, color: c.text4),
                   ),
                 ),
               if (vm.refining)
@@ -966,6 +1034,20 @@ class _TrendState extends State<Trend> {
               child: Stack(
                 clipBehavior: .none,
                 children: [
+                  // keyed by place: two records may share a time
+                  for (final (i, k) in vm.marks.indexed)
+                    if (k.t >= vm.windowStart && k.t <= vm.windowEnd)
+                      Positioned(
+                        key: ValueKey('mark-$i'),
+                        left: _xAt(k.t, w),
+                        top: 0,
+                        bottom: 0,
+                        width: 1,
+                        child: Semantics(
+                          label: k.label,
+                          child: ColoredBox(color: c.emberLine),
+                        ),
+                      ),
                   if (band != null)
                     Positioned(
                       left: band.$1 * w,
@@ -996,7 +1078,7 @@ class _TrendState extends State<Trend> {
                         translation: const Offset(-0.5, 0),
                         child: Container(
                           height: 20,
-                          padding: const EdgeInsets.symmetric(horizontal: 6),
+                          padding: Insets.badge,
                           alignment: .center,
                           decoration: BoxDecoration(
                             color: c.line2,
@@ -1004,7 +1086,7 @@ class _TrendState extends State<Trend> {
                           ),
                           child: Text(
                             s.trendMarker(vm.format.clock(_dt(m!))),
-                            style: mono(size: 11, color: c.text1),
+                            style: mono(size: FontSizes.xs, color: c.text1),
                           ),
                         ),
                       ),
@@ -1100,21 +1182,21 @@ class _TrendState extends State<Trend> {
     final f = vm.format;
     final d = _dt(t);
     final bucket = vm.step != null
-        ? s.trendBucket(vm.rollup, f.clock(d), f.clock(_dt(t + vm.step!)))
+        ? s.trendBucket(vm.rollupWords, f.clock(d), f.clock(_dt(t + vm.step!)))
         : vm.live
-        ? '${vm.rollup} · ${f.clockSeconds(d)}'
+        ? '${vm.rollupWords} · ${f.clockSeconds(d)}'
         : s.trendRawAt(f.clockSeconds(d));
     final right = x > w * 0.6;
     final tip = Container(
       width: 232,
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      padding: Insets.innerBox,
       decoration: BoxDecoration(
         color: c.ground2.withValues(alpha: 0.97),
         border: .all(color: c.line2),
         borderRadius: Radii.card,
         boxShadow: const [
           BoxShadow(
-            color: Color(0x80000000),
+            color: Shades.tooltipShadow,
             blurRadius: 32,
             offset: Offset(0, 12),
           ),
@@ -1130,15 +1212,21 @@ class _TrendState extends State<Trend> {
             textBaseline: .alphabetic,
             spacing: 8,
             children: [
-              Text(f.clock(d), style: mono(size: 13, color: c.text1)),
-              Text(f.day(d), style: TextStyle(fontSize: 11, color: c.text4)),
+              Text(
+                f.clock(d),
+                style: mono(color: c.text1),
+              ),
+              Text(
+                f.day(d),
+                style: TextStyle(fontSize: FontSizes.xs, color: c.text4),
+              ),
               Expanded(
                 child: Text(
                   bucket,
                   textAlign: .right,
                   maxLines: 2,
                   overflow: .ellipsis,
-                  style: TextStyle(fontSize: 11, color: c.muted),
+                  style: TextStyle(fontSize: FontSizes.xs, color: c.muted),
                 ),
               ),
             ],
@@ -1152,12 +1240,12 @@ class _TrendState extends State<Trend> {
               ),
               child: Text(
                 line,
-                style: TextStyle(fontSize: 11, color: c.text3),
+                style: TextStyle(fontSize: FontSizes.xs, color: c.text3),
               ),
             ),
           Text(
             _marker == null ? s.trendSetMarker : s.trendClearMarker,
-            style: TextStyle(fontSize: 11, color: c.muted),
+            style: TextStyle(fontSize: FontSizes.xs, color: c.muted),
           ),
         ],
       ),
@@ -1211,20 +1299,29 @@ class _TrendState extends State<Trend> {
               label,
               maxLines: 1,
               overflow: .ellipsis,
-              style: TextStyle(fontSize: 13, color: c.text3),
+              style: TextStyle(fontSize: FontSizes.md, color: c.text3),
             ),
           ),
-          Text(value, style: mono(size: 14, color: valueColor)),
+          Text(
+            value,
+            style: mono(size: FontSizes.lg, color: valueColor),
+          ),
           ConstrainedBox(
             constraints: const BoxConstraints(minWidth: 18),
-            child: Text(unit, style: TextStyle(fontSize: 11, color: c.text4)),
+            child: Text(
+              unit,
+              style: TextStyle(fontSize: FontSizes.xs, color: c.text4),
+            ),
           ),
         ],
       ),
       if (sub != null)
         Padding(
           padding: const EdgeInsets.only(left: 18),
-          child: Text(sub, style: TextStyle(fontSize: 11, color: subColor)),
+          child: Text(
+            sub,
+            style: TextStyle(fontSize: FontSizes.xs, color: subColor),
+          ),
         ),
     ],
   );
@@ -1298,7 +1395,7 @@ class _TrendState extends State<Trend> {
                       decoration: BoxDecoration(
                         color: c.ember,
                         borderRadius: const BorderRadius.all(
-                          Radius.circular(3),
+                          Radius.circular(AppRadii.mark),
                         ),
                         border: node.hasFocus
                             ? .all(color: c.text1, width: 1.5)
@@ -1342,7 +1439,9 @@ class _TrendState extends State<Trend> {
               clipBehavior: .antiAlias,
               child: vm.loading
                   ? Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.sm,
+                      ),
                       child: _skeleton(c, bars: 1),
                     )
                   : Stack(

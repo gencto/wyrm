@@ -2,6 +2,15 @@
 //! recipients, pairing and chat commands within three bounds, rate limits and markup fallbacks,
 //! restarts.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable,
+    clippy::print_stdout,
+    reason = "test code: a failed step fails the test"
+)]
+
 use wyrm_link_telegram::TelegramLink;
 use wyrm_messenger::testkit::{engineer, map, narrow, s, Api, TG_TOKEN};
 
@@ -609,6 +618,50 @@ fn updates_that_fail_do_not_stop_sending() {
     h.until("updates read again", |h| h.text("ops/error").is_empty());
 }
 
+/// The read position is kept before a command runs: while the store takes no write, a chat
+/// command does not run (it would run again after a restart, the offset being the old one);
+/// once the store works, it runs once, and a restart does not run it again (review
+/// 2026-11-16: `put_offset` dropped its error after the commands had run).
+#[test]
+fn a_command_runs_once_when_the_read_position_is_kept() {
+    let api = Api::start();
+    let mut h = telegram(&api);
+    let code = code_of(
+        &h.invoke(
+            "ops",
+            "invite_user",
+            map(&[
+                ("name", s("bob")),
+                ("level", s("write")),
+                ("select", s("wy/s/downstream/mock")),
+            ]),
+        )
+        .unwrap(),
+    );
+    api.private(77, &format!("/start {code}"));
+    h.until("paired", |h| h.text("ops/users/bob/status") == "active");
+    h.store_down(true);
+    api.private(77, "/set downstream/mock/d1/temp 1");
+    h.until("not kept", |h| {
+        h.text("ops/error").contains("read position is not kept")
+    });
+    for _ in 0..5 {
+        h.advance_ms(5_000);
+        h.settle();
+    }
+    assert!(h.requests.is_empty(), "nothing runs: {:?}", h.requests);
+    h.store_down(false);
+    h.until("ran", |h| !h.requests.is_empty());
+    assert_eq!(h.requests.len(), 1);
+    h.restart();
+    h.until("ready again", |h| h.text("ops/status") == "ready");
+    for _ in 0..5 {
+        h.advance_ms(5_000);
+        h.settle();
+    }
+    assert_eq!(h.requests.len(), 1, "not run again after the restart");
+}
+
 /// `send {update}`: the first send posts the message, later ones edit it in place at each
 /// recipient; an edit that changes nothing is done; a message that is gone is posted again; the
 /// recipient shows the id of its last message (DVPSM demo, 2026-11-13: progress needed
@@ -786,4 +839,45 @@ fn a_check_refuses_what_the_action_would_and_does_nothing() {
             map(&[("name", s("ann")), ("level", Value::UInt(7))])
         )
         .is_err());
+}
+
+/// Spec 05 0.2.38: a `null` of an optional argument is not given. An ad hoc `send` with
+/// `format: null` uses the bot's format, as one without it; an `edit` with `null` keeps the
+/// field (no parameter of the messenger says `clears`).
+#[test]
+fn a_null_argument_is_not_given() {
+    let api = Api::start();
+    let mut h = telegram(&api);
+    // the bot sends plain text (index 2 of html, markdown, plain)
+    h.invoke("ops", "edit", map(&[("format", Value::UInt(2))]))
+        .expect("plain");
+    for (i, args) in [
+        map(&[("text", s("a < b & c")), ("to", s("team"))]),
+        map(&[
+            ("text", s("a < b & c")),
+            ("to", s("team")),
+            ("format", Value::Null),
+        ]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        h.check("ops", "send", args.clone()).expect("checks");
+        h.invoke("ops", "send", args).expect("send");
+        h.until("sent", |_| api.calls("sendMessage").len() == i + 1);
+        let m = &api.calls("sendMessage")[i].body;
+        assert!(m.get("parse_mode").is_none(), "plain, as the bot: {m:?}");
+        assert_eq!(m["text"], "a < b & c");
+    }
+    // an edit with `null` keeps the recipient's thread
+    h.invoke(
+        "ops/recipients/team",
+        "edit",
+        map(&[("thread", Value::Null)]),
+    )
+    .expect("edit");
+    h.invoke("ops", "send", map(&[("text", s("t")), ("to", s("team"))]))
+        .expect("send");
+    h.until("sent", |_| api.calls("sendMessage").len() == 3);
+    assert_eq!(api.calls("sendMessage")[2].body["message_thread_id"], 7);
 }

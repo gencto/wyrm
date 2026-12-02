@@ -13,21 +13,32 @@ import 'package:business/redux/login/actions/set_gateway_action.dart';
 import 'package:business/redux/login/actions/set_password_action.dart';
 import 'package:business/redux/login/actions/set_user_action.dart';
 import 'package:business/redux/services/flow_watch/flow_watch.dart';
+import 'package:business/wyrm/decode/flow_def.dart';
+import 'package:business/wyrm/decode/node_type.dart';
+import 'package:business/wyrm/decode/plain_value.dart';
 import 'package:business/wyrm/mappers/flow_fields.dart';
-import 'package:business/wyrm/mappers/flow_mapper.dart';
 import 'package:business/wyrm/mappers/values.dart';
+import 'package:fake_async/fake_async.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:models/field_id.dart';
+import 'package:models/field_label.dart';
+import 'package:models/field_word.dart';
 import 'package:models/flow_block.dart';
 import 'package:models/flow_draft.dart';
 import 'package:models/flow_edge.dart';
+import 'package:models/json_value.dart';
 import 'package:models/live_value.dart';
 import 'package:models/node_type.dart';
 import 'package:models/param_spec.dart';
+import 'package:models/port_end.dart';
+import 'package:models/port_type.dart';
 import 'package:models/quality.dart' as m;
 import 'package:wyrm_client/wyrm_client.dart';
 
+import 'support/block_types.dart';
 import 'support/fake_wyrm.dart';
+import 'support/field_tags.dart';
 
 // The catalog as `dataflows` ▸ `node_types` answers today
 // (crates/wyrm-flow/src/catalog.rs), trimmed to what the tests read.
@@ -148,16 +159,17 @@ final List<Map<String, Object>> today = [
 ];
 
 Map<String, NodeType> catalog(List<Map<String, Object>> raw) => {
-  for (final t in raw) t['type']! as String: nodeTypeOf(Value.from(t)),
+  for (final t in raw)
+    t['type']! as String: nodeTypeOf(Value.from(t)).orWarn('test')!,
 };
 
 FlowBlock block(
   String id,
   String type, [
   Map<String, Object?> cfg = const {},
-]) => FlowBlock(id: id, type: type, cfg: cfg.lock);
+]) => FlowBlock(id: id, type: bt(type), cfg: cfg.lock);
 
-List<String> labels(List<FlowField> f) => [for (final x in f) x.label];
+List<String> labels(List<FlowField> f) => [for (final x in f) x.label.tag];
 
 List<String> names(List<FlowField> f) => [for (final x in f) x.name];
 
@@ -169,7 +181,7 @@ void main() {
       final b = block('scale1', 'scale');
       final rows = rowsOf(types['scale'], b);
       expect(names(rows), ['in', 'k', 'b', 'out']);
-      expect(labels(rows), ['Input', 'Factor', 'Offset', 'Output']);
+      expect(labels(rows), ['#input', '#factor', '#offset', '#output']);
       final all = fieldsOf(types['scale'], b);
       expect(names(all), isNot(contains('input_min')));
       expect(names(all), isNot(contains('input_out_of_range')));
@@ -195,17 +207,17 @@ void main() {
         'input_out_of_range',
       ]);
       expect(labels(rows), [
-        'Input',
+        '#input',
         'Input min',
         'Input max',
         'Output min',
         'Output max',
-        'Output',
-        'Input out of range',
+        '#output',
+        '#inputOutOfRange',
       ]);
       final min = rows.firstWhere((f) => f.name == 'input_min');
       expect((min.inPort, min.outPort), ('in.input_min', 'input_min'));
-      expect(formOf(b, const [])!.id, 'range');
+      expect(formOf(b, const [])!.id, BlockFormId.range);
 
       final wired = block('scale2', 'scale');
       const e = FlowEdge(
@@ -214,8 +226,8 @@ void main() {
         to: 'scale2',
         toPort: 'in.output_max',
       );
-      expect(formOf(wired, const [e])!.id, 'range');
-      expect(formOf(wired, const [])!.id, 'linear');
+      expect(formOf(wired, const [e])!.id, BlockFormId.range);
+      expect(formOf(wired, const [])!.id, BlockFormId.linear);
     });
 
     test('scale with both forms in its config shows both', () {
@@ -227,7 +239,7 @@ void main() {
     test('modulo reads Input · Modulo · Quotient · Remainder', () {
       final rows = rowsOf(types['modulo'], block('m', 'modulo'));
       expect(names(rows), ['in', 'modulo', 'quotient', 'remainder']);
-      expect(labels(rows), ['Input', 'Modulo', 'Quotient', 'Remainder']);
+      expect(labels(rows), ['#input', 'Modulo', 'Quotient', 'Remainder']);
     });
 
     test('latch: the input reset echoes, the parameter reset does not', () {
@@ -237,7 +249,7 @@ void main() {
       expect(param.outPort, isNull, reason: 'the input took the name');
       expect(input.outPort, 'reset', reason: 'catalog.rs echoes: inputs first');
       expect(param.inPort, isNull, reason: 'no in.reset');
-      expect((input.label, param.label), ('Reset', 'Reset mode'));
+      expect((input.label.tag, param.label.tag), ('Reset', '#resetMode'));
     });
 
     test('if: op, the variable inputs by number, then, else, out', () {
@@ -246,12 +258,12 @@ void main() {
       final rows = rowsOf(types['if'], b);
       expect(names(rows), ['op', 'in.0', 'in.1', 'then', 'else', 'out']);
       expect(labels(rows), [
-        'Operation',
-        'Input 1',
-        'Input 2',
+        '#operation',
+        '#input 1',
+        '#input 2',
         'Then',
         'Else',
-        'Output',
+        '#output',
       ]);
       final zero = rows.firstWhere((f) => f.name == 'in.0');
       expect((zero.inPort, zero.outPort), ('in.0', 'in.0'));
@@ -272,7 +284,7 @@ void main() {
         types['publish'],
         block('p', 'publish', {'node': 'x'}),
       );
-      expect(labels(pub), ['Value name', 'Value']);
+      expect(labels(pub), ['#valueName', '#value']);
       expect(pub.every((f) => f.outPort == null), isTrue);
       expect(pub.first.inPort, isNull, reason: 'the engine has no in.node');
 
@@ -307,36 +319,73 @@ void main() {
     });
 
     test('overrides, per type first; numbered inputs from 1', () {
-      expect(fieldLabel('scale', 'k'), 'Factor');
       expect(
-        fieldLabel('subscribe', 'key', spec: const ParamSpec(name: 'key')),
-        'Point',
+        fieldLabel(
+          bt('scale'),
+          'k',
+          spec: const ParamSpec(name: 'k', key: BlockCfgKey.k),
+        ).tag,
+        '#factor',
       );
       expect(
-        fieldLabel('liveliness', 'key', spec: const ParamSpec(name: 'key')),
-        'Node',
-      );
-      expect(fieldLabel('scale', 'b'), 'Offset');
-      expect(fieldLabel('scale', 'in'), 'Input');
-      expect(fieldLabel('scale', 'out'), 'Output');
-      expect(
-        fieldLabel('latch', 'reset', spec: const ParamSpec(name: 'reset')),
-        'Reset mode',
-      );
-      expect(fieldLabel('stopwatch', 'reset'), 'Reset');
-      expect(
-        fieldLabel('set', 'on', spec: const ParamSpec(name: 'on')),
-        'Write on',
+        fieldLabel(
+          bt('subscribe'),
+          'key',
+          spec: const ParamSpec(name: 'key', key: BlockCfgKey.key),
+        ).tag,
+        '#point',
       );
       expect(
-        fieldLabel('invoke', 'on', spec: const ParamSpec(name: 'on')),
-        'Run on',
+        fieldLabel(
+          bt('liveliness'),
+          'key',
+          spec: const ParamSpec(name: 'key', key: BlockCfgKey.key),
+        ).tag,
+        '#node',
       );
-      expect(fieldLabel('round', 'in.precision'), 'Precision');
-      expect(fieldLabel('add', 'in.0', variable: true), 'Input 1');
-      expect(fieldLabel('add', 'in.1', variable: true), 'Input 2');
       expect(
-        fieldLabel('expression', 'in.temp', variable: true),
+        fieldLabel(
+          bt('scale'),
+          'b',
+          spec: const ParamSpec(name: 'b', key: BlockCfgKey.b),
+        ).tag,
+        '#offset',
+      );
+      expect(fieldLabel(bt('scale'), 'in', port: EnginePort.in_).tag, '#input');
+      expect(
+        fieldLabel(bt('scale'), 'out', port: EnginePort.out).tag,
+        '#output',
+      );
+      expect(
+        fieldLabel(
+          bt('latch'),
+          'reset',
+          spec: const ParamSpec(name: 'reset', key: BlockCfgKey.reset),
+        ).tag,
+        '#resetMode',
+      );
+      expect(fieldLabel(bt('stopwatch'), 'reset').tag, 'Reset');
+      expect(
+        fieldLabel(
+          bt('set'),
+          'on',
+          spec: const ParamSpec(name: 'on', key: BlockCfgKey.on),
+        ).tag,
+        '#writeOn',
+      );
+      expect(
+        fieldLabel(
+          bt('invoke'),
+          'on',
+          spec: const ParamSpec(name: 'on', key: BlockCfgKey.on),
+        ).tag,
+        '#runOn',
+      );
+      expect(fieldLabel(bt('round'), 'in.precision').tag, 'Precision');
+      expect(fieldLabel(bt('add'), 'in.0', variable: true).tag, '#input 1');
+      expect(fieldLabel(bt('add'), 'in.1', variable: true).tag, '#input 2');
+      expect(
+        fieldLabel(bt('expression'), 'in.temp', variable: true).tag,
         'temp',
         reason: 'a variable keeps the name the user gave it',
       );
@@ -345,10 +394,10 @@ void main() {
     test("the catalog's own display wins", () {
       expect(
         fieldLabel(
-          'window',
+          bt('window'),
           'size_s',
           spec: const ParamSpec(name: 'size_s', display: 'Window'),
-        ),
+        ).tag,
         'Window',
       );
     });
@@ -370,13 +419,13 @@ void main() {
       ].lock,
     );
     FlowField field(String b, String name) => fieldsOf(
-      types[d.blocks[b]!.type],
+      types[d.blocks[b]!.type.wire],
       d.blocks[b]!,
       edges: d.edges,
     ).firstWhere((f) => f.name == name);
     Refused? refuse(String from, String port, String to, String name) =>
         bindRefusal(
-          types,
+          byType(types),
           d,
           fromBlock: from,
           fromPort: port,
@@ -422,25 +471,33 @@ void main() {
       ).firstWhere((f) => f.name == 'in');
       expect(
         bindRefusal(
-          typed,
+          byType(typed),
           d,
           fromBlock: 'm',
           fromPort: 'quotient',
           toBlock: 'l',
           to: to,
         ),
-        const Refused(BindRefusal.type, from: 'number', to: 'bool'),
+        const Refused(
+          BindRefusal.type,
+          from: PortType.number,
+          to: PortType.boolean,
+        ),
       );
       expect(
         bindRefusal(
-          typed,
+          byType(typed),
           d,
           fromBlock: 'm',
           fromPort: 'modulo',
           toBlock: 'l',
           to: to,
         ),
-        const Refused(BindRefusal.type, from: 'number', to: 'bool'),
+        const Refused(
+          BindRefusal.type,
+          from: PortType.number,
+          to: PortType.boolean,
+        ),
         reason: "a parameter's echo has the parameter's type",
       );
     });
@@ -455,15 +512,15 @@ void main() {
         blocks: d.blocks.add('dl', block('dl', 'delay', {'ms': 10})),
       );
       const dl = FlowField(
-        id: 'in:in',
+        id: FieldId.input('in'),
         name: 'in',
-        label: 'Input',
+        label: FieldLabel.word(FieldWord.input),
         kind: FieldKind.input,
         inPort: 'in',
       );
       expect(
         bindRefusal(
-          types,
+          byType(types),
           withDelay,
           fromBlock: 'add',
           fromPort: 'out',
@@ -479,13 +536,13 @@ void main() {
       // only if the edge stayed.
       expect(
         bindRefusal(
-          types,
+          byType(types),
           d,
           fromBlock: 'add',
           fromPort: 'out',
           toBlock: 'm',
           to: field('m', 'modulo'),
-          replacing: ('add', 'in.0'),
+          replacing: PortEnd('add', 'in.0'),
         ),
         isNull,
       );
@@ -510,7 +567,7 @@ void main() {
     test('port, echo, typed default and echo_inputs are read', () {
       final t = adr['scale']!;
       expect(t.echoInputs, isFalse);
-      expect(t.portTypes['in'], 'number');
+      expect(t.portTypes['in'], PortType.number);
       final f = fieldsOf(t, block('s', 'scale'));
       final lo = f.firstWhere((x) => x.name == 'lo');
       final k = f.firstWhere((x) => x.name == 'k');
@@ -534,18 +591,18 @@ void main() {
     final t = types['scale'];
     FlowField f(String l) => fieldsOf(t, b).firstWhere((x) => x.name == l);
     final live = <String, LiveValue>{
-      portKey('in', 'scale1', 'in'): LiveValue(
+      portKey(PortSide.input, 'scale1', 'in'): LiveValue(
         time: DateTime(2026),
-        value: 3790,
+        value: plainValueOf(3790),
         quality: m.Quality.bad,
       ),
-      portKey('out', 'scale1', 'out'): LiveValue(
+      portKey(PortSide.output, 'scale1', 'out'): LiveValue(
         time: DateTime(2026),
-        value: 92.554,
+        value: plainValueOf(92.554),
       ),
-      portKey('in', 'scale1', 'in.input_max'): LiveValue(
+      portKey(PortSide.input, 'scale1', 'in.input_max'): LiveValue(
         time: DateTime(2026),
-        value: 4000,
+        value: plainValueOf(4000),
       ),
     };
     final unbound = FlowDraft(id: 'x', blocks: {'scale1': b}.lock);
@@ -634,7 +691,7 @@ void main() {
             'gate',
             'in.input_max',
             param: 'input_max',
-            keep: 42,
+            keep: JsonValue.of(42),
           ),
         );
       expect(edges(), isEmpty);
@@ -668,7 +725,7 @@ void main() {
             'gate',
             'in',
             param: 'input_max',
-            keep: 7,
+            keep: JsonValue.of(7),
           ),
         );
       expect(edges(), [
@@ -697,28 +754,31 @@ void main() {
           ConnectPortsAction('c', 'input_out_of_range', 'gate', 'in'),
         )
         ..dispatchSync(ConnectPortsAction('c', 'out', 'sum', 'in.0'))
-        ..dispatchSync(SetBlockFormAction('c', 'linear'));
+        ..dispatchSync(SetBlockFormAction('c', BlockFormId.linear));
       final c = s.state.flowEditor.draft!.blocks['c']!;
       expect(c.cfg.containsKey('input_max'), isFalse);
       expect(edges(), [
         ['c.out', 'sum.in.0'],
       ]);
-      expect(formOf(c, s.state.flowEditor.draft!.edges)!.id, 'linear');
+      expect(
+        formOf(c, s.state.flowEditor.draft!.edges)!.id,
+        BlockFormId.linear,
+      );
     });
 
     test('a scale switched to range writes the range and drops k and b', () {
       s
-        ..dispatchSync(SetBlockParamAction('gate', 'k', 2))
-        ..dispatchSync(SetBlockFormAction('gate', 'linear'))
+        ..dispatchSync(SetBlockParamAction('gate', 'k', const JsonNumber(2)))
+        ..dispatchSync(SetBlockFormAction('gate', BlockFormId.linear))
         ..dispatchSync(ConnectPortsAction('gate', 'k', 'sum', 'in.0'));
       expect(s.state.flowEditor.draft!.blocks['gate']!.cfg['k'], 2);
-      s.dispatchSync(SetBlockFormAction('gate', 'range'));
+      s.dispatchSync(SetBlockFormAction('gate', BlockFormId.range));
       final g = s.state.flowEditor.draft!.blocks['gate']!;
       expect(g.cfg.containsKey('k'), isFalse);
       expect(edges(), isEmpty, reason: "k's echo goes with it");
       expect(
         formOf(g, const [])!.id,
-        'range',
+        BlockFormId.range,
         reason: 'the definition says it, with no wire',
       );
     });
@@ -838,10 +898,10 @@ void main() {
       expect(heard.batches, hasLength(1), reason: 'one flush for both rows');
       final (changed, reset) = heard.batches.single;
       expect(reset, isTrue);
-      expect(changed['in:scale1.in']!.value, 3800);
+      expect(changed['in:scale1.in']!.value.raw, 3800);
       expect(changed['in:scale1.in']!.quality, m.Quality.bad);
-      expect(changed['out:scale1.out']!.value, 92.6);
-      expect(changed['param:scale1.input_max']!.value, 4095);
+      expect(changed['out:scale1.out']!.value.raw, 92.6);
+      expect(changed['param:scale1.input_max']!.value.raw, 4095);
     });
 
     test('an end opens it again; a heartbeat changes nothing', () async {
@@ -902,13 +962,33 @@ void main() {
       expect(heard.refused, isEmpty);
     });
 
-    test('a stream that fails at once backs off', () async {
-      api.streamed.remove(id);
-      api.errors[id] = WyrmException.of(Status.timeout, 'slow');
-      svc.follow('wy/central/dataflows/tank');
-      await settle(60);
-      final n = api.calls.where((c) => c.action == 'watch').length;
-      expect(n, inInclusiveRange(2, 5), reason: '10, 20, 20 ms apart');
+    test('a stream that fails at once backs off', () {
+      // On a clock the test owns: counted against the real one, the
+      // number of calls in 60 ms depended on how busy the machine was
+      // (a late timer gave fewer than two, a late end of the wait more
+      // than five).
+      fakeAsync((time) {
+        int asked() => api.calls.where((c) => c.action == 'watch').length;
+        api.streamed.remove(id);
+        api.errors[id] = WyrmException.of(Status.timeout, 'slow');
+        svc.follow('wy/central/dataflows/tank');
+        time.flushMicrotasks();
+        expect(asked(), 1, reason: 'asked at once');
+        // 10 ms, then 20, then never more than `retryMax` apart
+        time.elapse(const Duration(milliseconds: 9));
+        expect(asked(), 1);
+        time.elapse(const Duration(milliseconds: 1));
+        expect(asked(), 2, reason: 'again 10 ms after the first');
+        time.elapse(const Duration(milliseconds: 19));
+        expect(asked(), 2);
+        time.elapse(const Duration(milliseconds: 1));
+        expect(asked(), 3, reason: 'again 20 ms after the second');
+        time.elapse(const Duration(milliseconds: 100));
+        expect(asked(), 8, reason: 'every 20 ms from then on, never faster');
+        svc.follow(null);
+        time.elapse(const Duration(milliseconds: 100));
+        expect(asked(), 8, reason: 'not asked once nothing is followed');
+      });
     });
   });
 }

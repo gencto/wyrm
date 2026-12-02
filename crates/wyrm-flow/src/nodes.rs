@@ -12,6 +12,8 @@
 
 use crate::artifacts::Artifacts;
 use crate::def::Map;
+use crate::modes::{OnBad, QualityMode, Reset, Trigger, WindowFn, WindowKind};
+pub use crate::payload::Payload;
 use crate::script;
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
@@ -24,7 +26,8 @@ use wyrm_link_sdk::{now_us, LinkCtx};
 /// What flows on an edge (spec 06: the `~val` sample plus its source key).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Msg {
-    pub v: Value,
+    /// Shared when it is a list or a map: a copy of a `Msg` copies no table ([`Payload`]).
+    pub v: Payload,
     pub q: Quality,
     pub t: u64,
     pub key: Option<Arc<str>>,
@@ -44,9 +47,9 @@ pub struct Msg {
 }
 
 impl Msg {
-    pub fn new(v: Value, q: Quality, t: u64) -> Self {
+    pub fn new(v: impl Into<Payload>, q: Quality, t: u64) -> Self {
         Self {
-            v,
+            v: v.into(),
             q,
             t,
             key: None,
@@ -156,61 +159,197 @@ impl Ports {
     }
 }
 
+// ---------- config errors ----------
+
+/// Why the config of a node was refused, or why the node was not built. The compiler puts the
+/// node before it (`nodes.<id>: …`, `nodes.<id>.…`); every text is the one the refusal had as
+/// a `String` (audit T7, `tests/refusal_texts.rs`).
+#[derive(Debug, thiserror::Error)]
+pub enum ConfigError {
+    // ----- a field of any type; each holds the field -----
+    #[error("{0}: expected a finite number")]
+    Number(String),
+    #[error("{0}: expected a string")]
+    Text(String),
+    #[error("{0}: required")]
+    Required(String),
+    #[error("{0}: expected true or false")]
+    Bool(String),
+    #[error("{0}: unknown field")]
+    UnknownField(String),
+    /// The value is not a name of the field's set.
+    #[error("{field}: one of {names:?}")]
+    OneOf {
+        field: String,
+        names: &'static [&'static str],
+    },
+    /// The whole number is outside `lo..=hi`.
+    #[error("{field}: integer {lo}..={hi}")]
+    Integer { field: String, lo: u64, hi: u64 },
+    // ----- the node types of this module -----
+    #[error("inputs: names must be [A-Za-z0-9_]+")]
+    InputNames,
+    #[error("inputs: required non-empty array")]
+    NoInputs,
+    #[error("max_samples: integer 1..=100000")]
+    MaxSamples,
+    /// A read field (`key`, `path`) and its scope are both left out.
+    #[error("{field}: required (or {scope}, with in.{field} wired)")]
+    NoReadField { field: String, scope: String },
+    #[error("period_ms: at least 10")]
+    ShortPeriod,
+    #[error("abs or pct: required")]
+    NoAbsOrPct,
+    #[error("size_s: must be > 0")]
+    NoSize,
+    #[error("high or low: required")]
+    NoHighOrLow,
+    /// `publish.node` is no key segment.
+    #[error("node: {0}")]
+    PublishNode(#[source] wyrm_core::keyspace::KeyError),
+    #[error("meta: expected a map")]
+    MetaNotMap,
+    /// Holds the type.
+    #[error("type: unknown node type {0}")]
+    UnknownType(String),
+    /// At build: no type `ty` for the node `id`.
+    #[error("{id}: unknown node type {ty}")]
+    UnknownNodeType { id: String, ty: String },
+    /// `expr` does not compile (the compiler's script step).
+    #[error("expr: {0}")]
+    Expr(#[source] script::CompileError),
+    /// A script does not compile, at build: the script's own text, no field before it.
+    #[error(transparent)]
+    Script(#[from] script::CompileError),
+    // ----- wasm -----
+    #[error("wasm: no artifact store")]
+    NoArtifactStore,
+    /// Holds the field (`inputs`, `outputs`).
+    #[error("{0}: unique names [A-Za-z0-9_]+")]
+    PortNames(String),
+    /// Holds the field (`inputs`, `outputs`).
+    #[error("{0}: 1..=16 port names")]
+    PortCount(String),
+    #[error("artifact: 64 lowercase hex characters (SHA-256)")]
+    ArtifactName,
+    /// The artifact store did not give the component.
+    #[error(transparent)]
+    Artifact(#[from] crate::artifacts::ArtifactError),
+    /// `config` does not encode for the guest.
+    #[error("config: {0}")]
+    WasmConfig(#[source] wyrm_core::codec::CodecError),
+    /// The component did not start, or its `init` failed.
+    #[error("artifact: {0}")]
+    WasmStart(#[source] wyrm_wasm_host::Error),
+    // ----- logic blocks (`crate::blocks`) -----
+    #[error("inputs: at most {}", crate::blocks::MAX_ITEMS)]
+    ManyInputs,
+    /// Holds the name.
+    #[error("inputs: {0} twice")]
+    InputTwice(String),
+    /// Holds the name.
+    #[error("inputs: {0} is the name of a parameter")]
+    InputIsParam(String),
+    #[error("values: expected a map {{<input>: <value>}}")]
+    ValuesNotMap,
+    /// A constant for a port that is no operand of the block type.
+    #[error("values.{port}: not an operand input of {block} (in, in.<inputs>)")]
+    NotOperand { port: String, block: &'static str },
+    #[error(
+        "interval_ms: 0 (only on in) or {}..={}",
+        crate::commands::MIN_INTERVAL_MS,
+        crate::commands::MAX_INTERVAL_MS
+    )]
+    NowInterval,
+    #[error("op: expected a string")]
+    OpNotText,
+    #[error(transparent)]
+    Op(#[from] crate::blocks::NotAnOp),
+    #[error(transparent)]
+    Table(#[from] crate::blocks::TableConfigError),
+    // ----- commands and readers -----
+    #[error("args: at most {}", crate::commands::MAX_ARGS)]
+    ManyArgs,
+    /// Holds the name.
+    #[error("args.{0}: a name of 1..=128 bytes, not __…")]
+    ArgName(String),
+    #[error("args: expected a map {{<argument>: <value>}}")]
+    ArgsNotMap,
+    #[error(
+        "interval_ms: 0 (off) or {}..={}",
+        crate::commands::MIN_INTERVAL_MS,
+        crate::commands::MAX_INTERVAL_MS
+    )]
+    Interval,
+    #[error("limit: 1..={}", crate::readers::MAX_HISTORY_ROWS)]
+    Limit,
+    #[error(transparent)]
+    Query(#[from] crate::readers::QueryError),
+}
+
+impl ConfigError {
+    pub(crate) fn required(field: &str) -> Self {
+        Self::Required(field.to_owned())
+    }
+}
+
 // ---------- config helpers ----------
 
-pub(crate) fn f(cfg: &Map, k: &str) -> Result<Option<f64>, String> {
+pub(crate) fn f(cfg: &Map, k: &str) -> Result<Option<f64>, ConfigError> {
     match cfg.get(k) {
         None => Ok(None),
         Some(v) => v
             .as_f64()
             .filter(|x| x.is_finite())
             .map(Some)
-            .ok_or_else(|| format!("{k}: expected a finite number")),
+            .ok_or_else(|| ConfigError::Number(k.to_owned())),
     }
 }
 
-pub(crate) fn s<'a>(cfg: &'a Map, k: &str) -> Result<Option<&'a str>, String> {
+pub(crate) fn s<'a>(cfg: &'a Map, k: &str) -> Result<Option<&'a str>, ConfigError> {
     match cfg.get(k) {
         None => Ok(None),
         Some(Value::Str(x)) => Ok(Some(x)),
-        Some(_) => Err(format!("{k}: expected a string")),
+        Some(_) => Err(ConfigError::Text(k.to_owned())),
     }
 }
 
-pub(crate) fn req_s<'a>(cfg: &'a Map, k: &str) -> Result<&'a str, String> {
-    s(cfg, k)?.ok_or_else(|| format!("{k}: required"))
+pub(crate) fn req_s<'a>(cfg: &'a Map, k: &str) -> Result<&'a str, ConfigError> {
+    s(cfg, k)?.ok_or_else(|| ConfigError::required(k))
 }
 
-pub(crate) fn b(cfg: &Map, k: &str, default: bool) -> Result<bool, String> {
+pub(crate) fn b(cfg: &Map, k: &str, default: bool) -> Result<bool, ConfigError> {
     match cfg.get(k) {
         None => Ok(default),
         Some(Value::Bool(x)) => Ok(*x),
-        Some(_) => Err(format!("{k}: expected true or false")),
+        Some(_) => Err(ConfigError::Bool(k.to_owned())),
     }
 }
 
-pub(crate) fn only(cfg: &Map, known: &[&str]) -> Result<(), String> {
+pub(crate) fn only(cfg: &Map, known: &[&str]) -> Result<(), ConfigError> {
     match cfg.keys().find(|k| !known.contains(&k.as_str())) {
-        Some(k) => Err(format!("{k}: unknown field")),
+        Some(k) => Err(ConfigError::UnknownField(k.clone())),
         None => Ok(()),
     }
 }
 
-pub(crate) fn one_of<'a>(
-    cfg: &'a Map,
+/// The parameter `k` as a value of the set `T` (`default` when it is left out). Another
+/// name, or a value that is not text, is refused; the error lists the names of `T`.
+pub(crate) fn pick_of<T: wyrm_core::named::Named>(
+    cfg: &Map,
     k: &str,
-    allowed: &[&'a str],
-    default: &'a str,
-) -> Result<&'a str, String> {
-    let v = s(cfg, k)?.unwrap_or(default);
-    allowed
-        .iter()
-        .copied()
-        .find(|a| *a == v)
-        .ok_or_else(|| format!("{k}: one of {allowed:?}"))
+    default: T,
+) -> Result<T, ConfigError> {
+    match s(cfg, k)? {
+        None => Ok(default),
+        Some(v) => T::from_name(v).ok_or_else(|| ConfigError::OneOf {
+            field: k.to_owned(),
+            names: T::NAMES,
+        }),
+    }
 }
 
-pub(crate) fn names(cfg: &Map) -> Result<Vec<String>, String> {
+pub(crate) fn names(cfg: &Map) -> Result<Vec<String>, ConfigError> {
     match cfg.get("inputs") {
         Some(Value::Array(a)) if !a.is_empty() => a
             .iter()
@@ -221,21 +360,23 @@ pub(crate) fn names(cfg: &Map) -> Result<Vec<String>, String> {
                 {
                     Ok(n.clone())
                 }
-                _ => Err("inputs: names must be [A-Za-z0-9_]+".to_owned()),
+                _ => Err(ConfigError::InputNames),
             })
             .collect(),
-        _ => Err("inputs: required non-empty array".into()),
+        _ => Err(ConfigError::NoInputs),
     }
 }
 
 /// `window.max_samples`: an integer 1..=100 000, default 10 000. One parser
 /// for the node and for the compiler's memory check.
-pub fn max_samples(cfg: &Map) -> Result<u64, String> {
+pub fn max_samples(cfg: &Map) -> Result<u64, ConfigError> {
     match cfg.get("max_samples") {
         None => Ok(10_000),
-        Some(Value::UInt(u)) if (1..=100_000).contains(u) => Ok(*u),
-        Some(Value::Float(x)) if x.fract() == 0.0 && (1.0..=100_000.0).contains(x) => Ok(*x as u64),
-        Some(_) => Err("max_samples: integer 1..=100000".into()),
+        Some(v) => v
+            .to_int::<u64>()
+            .ok()
+            .filter(|u| (1..=100_000).contains(u))
+            .ok_or(ConfigError::MaxSamples),
     }
 }
 
@@ -268,12 +409,13 @@ pub fn read_fields(ty: &str) -> &'static [(&'static str, &'static str)] {
 
 /// Config check of a read field: the key is a text, the scope is a text, and one of them is
 /// given (a node with a scope alone reads nothing until its port brings a key).
-pub(crate) fn read_field(cfg: &Map, field: &str, scope: &str) -> Result<(), String> {
+pub(crate) fn read_field(cfg: &Map, field: &str, scope: &str) -> Result<(), ConfigError> {
     let key = s(cfg, field)?;
     if s(cfg, scope)?.is_none() && key.is_none() {
-        return Err(format!(
-            "{field}: required (or {scope}, with in.{field} wired)"
-        ));
+        return Err(ConfigError::NoReadField {
+            field: field.to_owned(),
+            scope: scope.to_owned(),
+        });
     }
     Ok(())
 }
@@ -319,13 +461,13 @@ impl Live {
 
 /// Ports and config validation of a node type (compiler step 3), with the echo outputs of its
 /// fields (ADR 0038 §1).
-pub fn ports(ty: &str, cfg: &Map) -> Result<Ports, String> {
+pub fn ports(ty: &str, cfg: &Map) -> Result<Ports, ConfigError> {
     let mut p = declared_ports(ty, cfg)?;
     p.echoes = crate::catalog::echoes(ty, &p);
     Ok(p)
 }
 
-fn declared_ports(ty: &str, cfg: &Map) -> Result<Ports, String> {
+fn declared_ports(ty: &str, cfg: &Map) -> Result<Ports, ConfigError> {
     use PortType::*;
     if let Some(r) = crate::blocks::ports(ty, cfg) {
         return r;
@@ -339,22 +481,23 @@ fn declared_ports(ty: &str, cfg: &Map) -> Result<Ports, String> {
         }
         "timer" => {
             only(cfg, &["period_ms"])?;
-            let p = f(cfg, "period_ms")?.ok_or("period_ms: required")?;
+            let p = f(cfg, "period_ms")?.ok_or_else(|| ConfigError::required("period_ms"))?;
             if p < 10.0 {
-                return Err("period_ms: at least 10".into());
+                return Err(ConfigError::ShortPeriod);
             }
             Ports::new(&[("in.period_ms", Number)], &[("out", Number)])
         }
         "const" => {
             only(cfg, &["value"])?;
-            cfg.get("value").ok_or("value: required")?;
+            cfg.get("value")
+                .ok_or_else(|| ConfigError::required("value"))?;
             Ports::new(&[], &[("out", Any)])
         }
         "expression" => {
             only(cfg, &["inputs", "expr", "trigger", "quality"])?;
             req_s(cfg, "expr")?;
-            one_of(cfg, "trigger", &["any", "all"], "any")?;
-            one_of(cfg, "quality", &["worst", "ignore", "custom"], "worst")?;
+            pick_of(cfg, "trigger", Trigger::Any)?;
+            pick_of(cfg, "quality", QualityMode::Worst)?;
             let ins: Vec<String> = names(cfg)?.into_iter().map(|n| format!("in.{n}")).collect();
             Ports {
                 inputs: ins.into_iter().map(|n| (n, Any)).collect(),
@@ -390,7 +533,7 @@ fn declared_ports(ty: &str, cfg: &Map) -> Result<Ports, String> {
         "deadband" => {
             only(cfg, &["abs", "pct"])?;
             if f(cfg, "abs")?.is_none() && f(cfg, "pct")?.is_none() {
-                return Err("abs or pct: required".into());
+                return Err(ConfigError::NoAbsOrPct);
             }
             Ports::new(
                 &[("in", Number), ("in.abs", Number), ("in.pct", Number)],
@@ -399,17 +542,12 @@ fn declared_ports(ty: &str, cfg: &Map) -> Result<Ports, String> {
         }
         "window" => {
             only(cfg, &["kind", "size_s", "fn", "max_samples"])?;
-            one_of(cfg, "kind", &["tumbling", "sliding"], "tumbling")?;
-            one_of(
-                cfg,
-                "fn",
-                &["avg", "min", "max", "sum", "count", "rate"],
-                "avg",
-            )?;
+            pick_of(cfg, "kind", WindowKind::Tumbling)?;
+            pick_of(cfg, "fn", WindowFn::Avg)?;
             max_samples(cfg)?;
-            let size = f(cfg, "size_s")?.ok_or("size_s: required")?;
+            let size = f(cfg, "size_s")?.ok_or_else(|| ConfigError::required("size_s"))?;
             if size <= 0.0 {
-                return Err("size_s: must be > 0".into());
+                return Err(ConfigError::NoSize);
             }
             Ports::new(&[("in", Number), ("in.size_s", Number)], &[("out", Number)])
         }
@@ -426,12 +564,12 @@ fn declared_ports(ty: &str, cfg: &Map) -> Result<Ports, String> {
                 ],
             )?;
             if f(cfg, "high")?.is_none() && f(cfg, "low")?.is_none() {
-                return Err("high or low: required".into());
+                return Err(ConfigError::NoHighOrLow);
             }
             f(cfg, "hysteresis")?;
             f(cfg, "delay_s")?;
             f(cfg, "return_delay_s")?;
-            one_of(cfg, "on_bad", &["hold", "clear", "raise"], "hold")?;
+            pick_of(cfg, "on_bad", OnBad::Hold)?;
             let mut ins = vec![("in".to_owned(), Number)];
             ins.extend(ALARM_PORTS.iter().map(|p| (format!("in.{p}"), Number)));
             Ports {
@@ -442,12 +580,12 @@ fn declared_ports(ty: &str, cfg: &Map) -> Result<Ports, String> {
         }
         "latch" => {
             only(cfg, &["reset"])?;
-            one_of(cfg, "reset", &["manual", "auto"], "manual")?;
+            pick_of(cfg, "reset", Reset::Manual)?;
             Ports::new(&[("in", Bool), ("reset", Bool)], &[("out", Bool)])
         }
         "delay" => {
             only(cfg, &["ms"])?;
-            f(cfg, "ms")?.ok_or("ms: required")?;
+            f(cfg, "ms")?.ok_or_else(|| ConfigError::required("ms"))?;
             Ports::new(&[("in", Any), ("in.ms", Number)], &[("out", Any)])
         }
         "filter" => {
@@ -458,10 +596,10 @@ fn declared_ports(ty: &str, cfg: &Map) -> Result<Ports, String> {
         "publish" => {
             only(cfg, &["node", "meta"])?;
             let n = req_s(cfg, "node")?;
-            wyrm_core::keyspace::validate_segment(n).map_err(|e| format!("node: {e}"))?;
+            wyrm_core::keyspace::validate_segment(n).map_err(ConfigError::PublishNode)?;
             if let Some(m) = cfg.get("meta") {
                 if !matches!(m, Value::Map(_)) {
-                    return Err("meta: expected a map".into());
+                    return Err(ConfigError::MetaNotMap);
                 }
             }
             Ports::new(&[("in", Any)], &[])
@@ -478,12 +616,12 @@ fn declared_ports(ty: &str, cfg: &Map) -> Result<Ports, String> {
                 echoes: Vec::new(),
             }
         }
-        other => return Err(format!("type: unknown node type {other}")),
+        other => return Err(ConfigError::UnknownType(other.to_owned())),
     })
 }
 
 /// Compiler step 6: rhai compiles with only the declared names.
-pub fn check_script(ty: &str, cfg: &Map) -> Result<(), String> {
+pub fn check_script(ty: &str, cfg: &Map) -> Result<(), ConfigError> {
     // an engine only for the types that have a script: one per node of a 1000-node
     // definition was most of its compile time (ADR 0040 §3)
     if !matches!(ty, "expression" | "filter") {
@@ -497,11 +635,11 @@ pub fn check_script(ty: &str, cfg: &Map) -> Result<(), String> {
             let refs: Vec<&str> = n.iter().map(String::as_str).collect();
             script::compile(&e, req_s(cfg, "expr")?, &refs)
                 .map(|_| ())
-                .map_err(|m| format!("expr: {m}"))
+                .map_err(ConfigError::Expr)
         }
-        "filter" => script::compile(&e, req_s(cfg, "expr")?, &["v", "q", "t"])
+        "filter" => filter_script(&e, req_s(cfg, "expr")?)
             .map(|_| ())
-            .map_err(|m| format!("expr: {m}")),
+            .map_err(ConfigError::Expr),
         _ => Ok(()),
     }
 }
@@ -530,13 +668,17 @@ pub fn needs_perm(ty: &str) -> Option<Perm> {
 
 // ---------- runtime interface ----------
 
+/// The name of an output a sample goes out on. A node names its outputs in its code, so a
+/// name is borrowed as it stands there; only a name made while the flow runs is owned.
+pub type PortName = std::borrow::Cow<'static, str>;
+
 /// Emitted samples of one call.
 #[derive(Default)]
-pub struct Out(pub Vec<(String, Msg)>);
+pub struct Out(pub Vec<(PortName, Msg)>);
 
 impl Out {
-    pub fn emit(&mut self, port: &str, m: Msg) {
-        self.0.push((port.to_owned(), m));
+    pub fn emit(&mut self, port: impl Into<PortName>, m: Msg) {
+        self.0.push((port.into(), m));
     }
 }
 
@@ -599,6 +741,16 @@ pub trait Node: Send {
     /// Called before [`Node::start`] when no edge leads into the node: a pure block then
     /// calculates once at the start from its constants (spec 06 0.2.30).
     fn unwired(&mut self) {}
+}
+
+/// `map[key] = v`; the key is copied only when the map does not have it yet.
+pub(crate) fn put<V>(map: &mut BTreeMap<String, V>, key: &str, v: V) {
+    match map.get_mut(key) {
+        Some(slot) => *slot = v,
+        None => {
+            map.insert(key.to_owned(), v);
+        }
+    }
 }
 
 pub(crate) fn truthy(v: &Value) -> bool {
@@ -675,8 +827,9 @@ struct Expression {
     last: BTreeMap<String, Msg>,
     fresh: BTreeMap<String, bool>,
     all: bool,
-    quality: String,
-    state: rhai::Map,
+    quality: QualityMode,
+    /// The script's variables, one per input in the order of `inputs`, and its `state`.
+    vars: script::Vars,
     errors: u64,
 }
 
@@ -685,7 +838,7 @@ impl Expression {
         self.last
             .values()
             .map(|m| m.q)
-            .max_by_key(|q| *q as u8)
+            .max_by_key(|q| q.code())
             .unwrap_or(Quality::Good)
     }
 }
@@ -695,8 +848,8 @@ impl Node for Expression {
         let Some(name) = port.strip_prefix("in.") else {
             return;
         };
-        self.last.insert(name.to_owned(), m);
-        self.fresh.insert(name.to_owned(), true);
+        put(&mut self.last, name, m);
+        put(&mut self.fresh, name, true);
         // Every input must have been seen; `all` also needs a fresh one each.
         if self.inputs.iter().any(|n| !self.last.contains_key(n)) {
             return;
@@ -713,24 +866,23 @@ impl Node for Expression {
             *v = false;
         }
         let now = now_us();
-        let vars = self
-            .inputs
-            .iter()
-            .map(|n| {
-                let m = &self.last[n];
-                let mut map = rhai::Map::new();
-                map.insert("v".into(), script::to_dynamic(&m.v));
-                map.insert("q".into(), rhai::Dynamic::from_int(m.q as i64));
-                map.insert("t".into(), rhai::Dynamic::from_int(m.t as i64));
-                map.insert(
-                    "age_ms".into(),
-                    rhai::Dynamic::from_int((now.saturating_sub(m.t) / 1000) as i64),
-                );
-                (n.clone(), rhai::Dynamic::from_map(map))
-            })
-            .collect();
+        // every input's variable anew, in the map the call before left there; what a script
+        // sees of one input, in the order of a map's keys
+        let keys = ["age_ms", "q", "t", "v"];
+        for (i, n) in self.inputs.iter().enumerate() {
+            let (Some(m), Some(var)) = (self.last.get(n), self.vars.var(i)) else {
+                continue;
+            };
+            let values = [
+                rhai::Dynamic::from_int((now.saturating_sub(m.t) / 1000) as i64),
+                rhai::Dynamic::from_int(i64::from(m.q.code())),
+                rhai::Dynamic::from_int(m.t as i64),
+                script::to_dynamic(&m.v),
+            ];
+            script::set_map(var, keys.into_iter(), values.into_iter());
+        }
         let t = self.last.values().map(|m| m.t).max().unwrap_or(now);
-        let r = match script::eval(&self.engine, &self.ast, vars, &mut self.state) {
+        let r = match script::eval(&self.engine, &self.ast, &mut self.vars) {
             Ok(r) => r,
             Err(e) => {
                 self.errors += 1;
@@ -741,33 +893,30 @@ impl Node for Expression {
         if r.is_unit() {
             return;
         }
-        let q = match self.quality.as_str() {
-            "ignore" => Quality::Good,
-            "custom" => Quality::Good,
-            _ => self.worst(),
-        };
         let v = script::from_dynamic(&r);
-        let (v, q) = match (&v, self.quality.as_str()) {
-            (Value::Map(m), "custom") if m.contains_key("v") => {
-                let q = match m.get("q").and_then(Value::as_f64) {
-                    Some(x) => Quality::try_from(x as u8).unwrap_or(Quality::Bad),
-                    None => q,
-                };
-                (m["v"].clone(), q)
-            }
-            _ => (v, q),
+        let (v, q) = match self.quality {
+            QualityMode::Ignore => (v, Quality::Good),
+            // the script sets the quality: `{v, q}` with `q` a code or a name; a result
+            // without a valid one is `bad`, never `good` (docs/flow-blocks.md)
+            QualityMode::Custom => match v {
+                Value::Map(mut m) if m.contains_key("v") => {
+                    let q = crate::codes::quality_of(m.get("q"));
+                    (m.remove("v").unwrap_or(Value::Null), q)
+                }
+                v => (v, Quality::Bad),
+            },
+            QualityMode::Worst => (v, self.worst()),
         };
         out.emit("out", Msg::new(v, q, t));
     }
 
     fn state(&self) -> Option<Value> {
-        (!self.state.is_empty())
-            .then(|| script::from_dynamic(&rhai::Dynamic::from_map(self.state.clone())))
+        self.vars.state()
     }
 
     fn restore(&mut self, st: &Value) {
         if let Some(m) = script::to_dynamic(st).try_cast::<rhai::Map>() {
-            self.state = m;
+            self.vars.set_state(m);
         }
     }
 }
@@ -886,15 +1035,12 @@ impl Node for Deadband {
     }
     fn state(&self) -> Option<Value> {
         self.last
-            .map(|(x, q)| Value::Array(vec![Value::Float(x), Value::UInt(q as u64)]))
+            .map(|(x, q)| Value::Array(vec![Value::Float(x), Value::UInt(u64::from(q.code()))]))
     }
     fn restore(&mut self, st: &Value) {
         if let Value::Array(a) = st {
-            if let (Some(x), Some(q)) = (
-                a.first().and_then(Value::as_f64),
-                a.get(1).and_then(Value::as_f64),
-            ) {
-                self.last = Some((x, Quality::try_from(q as u8).unwrap_or(Quality::Bad)));
+            if let (Some(x), Some(q)) = (a.first().and_then(Value::as_f64), a.get(1)) {
+                self.last = Some((x, crate::codes::quality_of(Some(q))));
             }
         }
     }
@@ -906,7 +1052,7 @@ impl Node for Deadband {
 struct Window {
     tumbling: bool,
     size_us: u64,
-    func: String,
+    func: WindowFn,
     max: usize,
     buf: VecDeque<(u64, f64, Quality)>,
     start: Option<u64>,
@@ -919,12 +1065,12 @@ impl Window {
             return None;
         }
         let xs: Vec<f64> = self.buf.iter().map(|(_, x, _)| *x).collect();
-        let v = match self.func.as_str() {
-            "min" => xs.iter().copied().fold(f64::INFINITY, f64::min),
-            "max" => xs.iter().copied().fold(f64::NEG_INFINITY, f64::max),
-            "sum" => xs.iter().sum(),
-            "count" => xs.len() as f64,
-            "rate" => {
+        let v = match self.func {
+            WindowFn::Min => xs.iter().copied().fold(f64::INFINITY, f64::min),
+            WindowFn::Max => xs.iter().copied().fold(f64::NEG_INFINITY, f64::max),
+            WindowFn::Sum => xs.iter().sum(),
+            WindowFn::Count => xs.len() as f64,
+            WindowFn::Rate => {
                 let (t0, x0, _) = self.buf.front()?;
                 let (t1, x1, _) = self.buf.back()?;
                 if t1 <= t0 {
@@ -932,7 +1078,7 @@ impl Window {
                 }
                 (x1 - x0) / ((t1 - t0) as f64 / 1e6)
             }
-            _ => xs.iter().sum::<f64>() / xs.len() as f64,
+            WindowFn::Avg => xs.iter().sum::<f64>() / xs.len() as f64,
         };
         let good = self
             .buf
@@ -999,7 +1145,7 @@ impl Node for Window {
                 Value::Array(vec![
                     Value::UInt(*t),
                     Value::Float(*x),
-                    Value::UInt(*q as u64),
+                    Value::UInt(u64::from(q.code())),
                 ])
             })
             .collect();
@@ -1019,16 +1165,11 @@ impl Node for Window {
         if let Some(Value::Array(items)) = m.get("buf") {
             for it in items {
                 if let Value::Array(a) = it {
-                    if let (Some(Value::UInt(t)), Some(x), Some(q)) = (
-                        a.first(),
-                        a.get(1).and_then(Value::as_f64),
-                        a.get(2).and_then(Value::as_f64),
-                    ) {
-                        self.buf.push_back((
-                            *t,
-                            x,
-                            Quality::try_from(q as u8).unwrap_or(Quality::Bad),
-                        ));
+                    if let (Some(Value::UInt(t)), Some(x), Some(q)) =
+                        (a.first(), a.get(1).and_then(Value::as_f64), a.get(2))
+                    {
+                        self.buf
+                            .push_back((*t, x, crate::codes::quality_of(Some(q))));
                     }
                 }
             }
@@ -1045,7 +1186,7 @@ struct Alarm {
     hyst: f64,
     delay_us: u64,
     ret_us: u64,
-    on_bad: String,
+    on_bad: OnBad,
     active: bool,
     pending: Option<(bool, u64, f64)>,
     live: Live,
@@ -1090,10 +1231,10 @@ impl Node for Alarm {
         }
         if m.q == Quality::Bad {
             // Lost data must not raise false alarms or clear real ones.
-            match self.on_bad.as_str() {
-                "clear" => self.set(false, f64::NAN, m.t, out),
-                "raise" => self.set(true, f64::NAN, m.t, out),
-                _ => {}
+            match self.on_bad {
+                OnBad::Clear => self.set(false, f64::NAN, m.t, out),
+                OnBad::Raise => self.set(true, f64::NAN, m.t, out),
+                OnBad::Hold => {}
             }
             self.pending = None;
             return;
@@ -1211,17 +1352,36 @@ impl Node for Delay {
 struct Filter {
     engine: rhai::Engine,
     ast: rhai::AST,
+    /// The script's variables: `v`, `q`, `t`.
+    vars: script::Vars,
+}
+
+/// A `filter` script compiled over its variables `v`, `q`, `t`, and those variables in
+/// that order.
+fn filter_script(
+    engine: &rhai::Engine,
+    expr: &str,
+) -> Result<(rhai::AST, script::Vars), script::CompileError> {
+    let names = ["v", "q", "t"];
+    let ast = script::compile(engine, expr, &names)?;
+    Ok((ast, script::Vars::new(&names)))
 }
 
 impl Node for Filter {
     fn input(&mut self, _p: &str, m: Msg, _io: &Io, out: &mut Out) {
-        let vars = vec![
-            ("v".to_owned(), script::to_dynamic(&m.v)),
-            ("q".to_owned(), rhai::Dynamic::from_int(m.q as i64)),
-            ("t".to_owned(), rhai::Dynamic::from_int(m.t as i64)),
+        let values = [
+            script::to_dynamic(&m.v),
+            rhai::Dynamic::from_int(i64::from(m.q.code())),
+            rhai::Dynamic::from_int(m.t as i64),
         ];
-        let mut st = rhai::Map::new();
-        if let Ok(r) = script::eval(&self.engine, &self.ast, vars, &mut st) {
+        for (i, v) in values.into_iter().enumerate() {
+            if let Some(var) = self.vars.var(i) {
+                *var = v;
+            }
+        }
+        // a filter keeps nothing from one sample to the next
+        self.vars.clear_state();
+        if let Ok(r) = script::eval(&self.engine, &self.ast, &mut self.vars) {
             if r.as_bool().unwrap_or(false) {
                 out.emit("out", m);
             }
@@ -1325,12 +1485,18 @@ impl Node for Capture {
         if port.starts_with("__") {
             return;
         }
-        self.probe.sink(&self.node, SinkOp::Publish, &self.key, m.v);
+        self.probe
+            .sink(&self.node, SinkOp::Publish, &self.key, m.v.into_value());
     }
 }
 
 /// The capture node of a `publish` in a preview; `None` for every other type.
-fn capture(ty: &str, id: &str, cfg: &Map, sb: &Sandbox) -> Result<Option<Box<dyn Node>>, String> {
+fn capture(
+    ty: &str,
+    id: &str,
+    cfg: &Map,
+    sb: &Sandbox,
+) -> Result<Option<Box<dyn Node>>, ConfigError> {
     if ty != "publish" {
         return Ok(None);
     }
@@ -1347,7 +1513,7 @@ fn capture(ty: &str, id: &str, cfg: &Map, sb: &Sandbox) -> Result<Option<Box<dyn
 }
 
 /// Build a node of a deployed flow (config already checked by [`ports`]).
-pub fn build(ty: &str, flow: &str, id: &str, cfg: &Map) -> Result<Box<dyn Node>, String> {
+pub fn build(ty: &str, flow: &str, id: &str, cfg: &Map) -> Result<Box<dyn Node>, ConfigError> {
     build_with(ty, flow, id, cfg, None, &Mode::Live)
 }
 
@@ -1360,7 +1526,7 @@ pub fn build_with(
     cfg: &Map,
     artifacts: Option<&Artifacts>,
     mode: &Mode,
-) -> Result<Box<dyn Node>, String> {
+) -> Result<Box<dyn Node>, ConfigError> {
     if let Mode::Preview(sb) = mode {
         if let Some(c) = capture(ty, id, cfg, sb)? {
             return Ok(c);
@@ -1383,16 +1549,16 @@ pub fn build_with(
             let engine = script::engine();
             let refs: Vec<&str> = inputs.iter().map(String::as_str).collect();
             let ast = script::compile(&engine, req_s(cfg, "expr")?, &refs)?;
+            let vars = script::Vars::new(&refs);
             Box::new(Expression {
                 engine,
                 ast,
                 inputs,
                 last: BTreeMap::new(),
                 fresh: BTreeMap::new(),
-                all: one_of(cfg, "trigger", &["any", "all"], "any")? == "all",
-                quality: one_of(cfg, "quality", &["worst", "ignore", "custom"], "worst")?
-                    .to_owned(),
-                state: rhai::Map::new(),
+                all: pick_of(cfg, "trigger", Trigger::Any)? == Trigger::All,
+                quality: pick_of(cfg, "quality", QualityMode::Worst)?,
+                vars,
                 errors: 0,
             })
         }
@@ -1410,15 +1576,9 @@ pub fn build_with(
             live: Live::new("deadband", cfg),
         }),
         "window" => Box::new(Window {
-            tumbling: one_of(cfg, "kind", &["tumbling", "sliding"], "tumbling")? == "tumbling",
+            tumbling: pick_of(cfg, "kind", WindowKind::Tumbling)? == WindowKind::Tumbling,
             size_us: (num("size_s", 60.0)? * 1e6) as u64,
-            func: one_of(
-                cfg,
-                "fn",
-                &["avg", "min", "max", "sum", "count", "rate"],
-                "avg",
-            )?
-            .to_owned(),
+            func: pick_of(cfg, "fn", WindowFn::Avg)?,
             max: max_samples(cfg)? as usize,
             buf: VecDeque::new(),
             start: None,
@@ -1430,13 +1590,13 @@ pub fn build_with(
             hyst: num("hysteresis", 0.0)?,
             delay_us: (num("delay_s", 0.0)? * 1e6) as u64,
             ret_us: (num("return_delay_s", 0.0)? * 1e6) as u64,
-            on_bad: one_of(cfg, "on_bad", &["hold", "clear", "raise"], "hold")?.to_owned(),
+            on_bad: pick_of(cfg, "on_bad", OnBad::Hold)?,
             active: false,
             pending: None,
             live: Live::new("alarm", cfg),
         }),
         "latch" => Box::new(Latch {
-            auto: one_of(cfg, "reset", &["manual", "auto"], "manual")? == "auto",
+            auto: pick_of(cfg, "reset", Reset::Manual)? == Reset::Auto,
             on: false,
         }),
         "delay" => Box::new(Delay {
@@ -1446,8 +1606,8 @@ pub fn build_with(
         }),
         "filter" => {
             let engine = script::engine();
-            let ast = script::compile(&engine, req_s(cfg, "expr")?, &["v", "q", "t"])?;
-            Box::new(Filter { engine, ast })
+            let (ast, vars) = filter_script(&engine, req_s(cfg, "expr")?)?;
+            Box::new(Filter { engine, ast, vars })
         }
         "publish" => Box::new(Publish {
             path: format!("{flow}/nodes/{}", req_s(cfg, "node")?),
@@ -1458,10 +1618,15 @@ pub fn build_with(
             crate::readers::build(ty, cfg)?
         }
         "wasm" => {
-            let store = artifacts.ok_or("wasm: no artifact store")?;
+            let store = artifacts.ok_or(ConfigError::NoArtifactStore)?;
             Box::new(Wasm::new(WasmCfg::parse(cfg)?, store)?)
         }
-        other => return Err(format!("{id}: unknown node type {other}")),
+        other => {
+            return Err(ConfigError::UnknownNodeType {
+                id: id.to_owned(),
+                ty: other.to_owned(),
+            })
+        }
     })
 }
 
@@ -1480,7 +1645,7 @@ pub struct WasmCfg {
     pub limits: wyrm_wasm_host::Limits,
 }
 
-fn port_names(cfg: &Map, k: &str, default: &str) -> Result<Vec<String>, String> {
+fn port_names(cfg: &Map, k: &str, default: &str) -> Result<Vec<String>, ConfigError> {
     let ok = |n: &str| {
         !n.is_empty()
             && !n.starts_with("__")
@@ -1493,28 +1658,32 @@ fn port_names(cfg: &Map, k: &str, default: &str) -> Result<Vec<String>, String> 
             for v in a {
                 match v {
                     Value::Str(n) if ok(n) && !out.contains(n) => out.push(n.clone()),
-                    _ => return Err(format!("{k}: unique names [A-Za-z0-9_]+")),
+                    _ => return Err(ConfigError::PortNames(k.to_owned())),
                 }
             }
             Ok(out)
         }
-        Some(_) => Err(format!("{k}: 1..=16 port names")),
+        Some(_) => Err(ConfigError::PortCount(k.to_owned())),
     }
 }
 
-fn uint_in(cfg: &Map, k: &str, lo: u64, hi: u64, default: u64) -> Result<u64, String> {
+fn uint_in(cfg: &Map, k: &str, lo: u64, hi: u64, default: u64) -> Result<u64, ConfigError> {
     match cfg.get(k) {
         None => Ok(default),
-        Some(Value::UInt(u)) if (lo..=hi).contains(u) => Ok(*u),
-        Some(Value::Float(x)) if x.fract() == 0.0 && (lo as f64..=hi as f64).contains(x) => {
-            Ok(*x as u64)
-        }
-        Some(_) => Err(format!("{k}: integer {lo}..={hi}")),
+        Some(v) => v
+            .to_int::<u64>()
+            .ok()
+            .filter(|u| (lo..=hi).contains(u))
+            .ok_or_else(|| ConfigError::Integer {
+                field: k.to_owned(),
+                lo,
+                hi,
+            }),
     }
 }
 
 impl WasmCfg {
-    pub fn parse(cfg: &Map) -> Result<Self, String> {
+    pub fn parse(cfg: &Map) -> Result<Self, ConfigError> {
         use wyrm_wasm_host::Limits;
         only(
             cfg,
@@ -1528,8 +1697,8 @@ impl WasmCfg {
             ],
         )?;
         let artifact = req_s(cfg, "artifact")?;
-        if !wyrm_wasm_host::is_sha256_hex(artifact) {
-            return Err("artifact: 64 lowercase hex characters (SHA-256)".into());
+        if !wyrm_core::hex::is_lower_hex(artifact, 32) {
+            return Err(ConfigError::ArtifactName);
         }
         let d = Limits::default();
         let fuel = uint_in(cfg, "fuel", 1_000, Limits::MAX.fuel, d.fuel)?;
@@ -1555,7 +1724,7 @@ impl WasmCfg {
 
     /// Load the artifact, instantiate and run the guest's `init` (deploy
     /// check).
-    pub fn check(&self, artifacts: &Artifacts) -> Result<(), String> {
+    pub fn check(&self, artifacts: &Artifacts) -> Result<(), ConfigError> {
         Wasm::new(self.clone(), artifacts).map(|_| ())
     }
 }
@@ -1571,12 +1740,12 @@ struct Wasm {
 }
 
 impl Wasm {
-    fn new(cfg: WasmCfg, artifacts: &Artifacts) -> Result<Self, String> {
+    fn new(cfg: WasmCfg, artifacts: &Artifacts) -> Result<Self, ConfigError> {
         let art = artifacts.get(&cfg.artifact)?;
-        let config = wyrm_core::codec::to_vec(&cfg.config).map_err(|e| format!("config: {e}"))?;
+        let config = wyrm_core::codec::to_vec(&cfg.config).map_err(ConfigError::WasmConfig)?;
         let mut node =
             wyrm_wasm_host::FlowNode::new(wyrm_wasm_host::Slot::new(art), config, cfg.limits);
-        node.start().map_err(|e| format!("artifact: {e}"))?;
+        node.start().map_err(ConfigError::WasmStart)?;
         Ok(Self {
             node,
             outputs: cfg.outputs,
@@ -1586,27 +1755,48 @@ impl Wasm {
     }
 }
 
+/// Why the emits of a guest's call were not taken.
+#[derive(Debug, thiserror::Error)]
+enum EmitsError {
+    #[error("emits: indefinite array")]
+    Indefinite,
+    #[error("emits: more than {}", WASM_MAX_EMITS)]
+    Many,
+    #[error("emits: expected [port, sample]")]
+    NotPair,
+    #[error("emits: trailing bytes")]
+    Trailing,
+    #[error(transparent)]
+    Decode(#[from] minicbor::decode::Error),
+}
+
+/// Why a call of a `wasm` node gave no samples.
+#[derive(Debug, thiserror::Error)]
+enum WasmCallError {
+    #[error(transparent)]
+    Host(#[from] wyrm_wasm_host::Error),
+    #[error(transparent)]
+    Emits(#[from] EmitsError),
+}
+
 /// `[[port, sample], …]` from the guest.
-fn decode_emits(b: &[u8]) -> Result<Vec<(String, wyrm_core::Sample)>, String> {
+fn decode_emits(b: &[u8]) -> Result<Vec<(String, wyrm_core::Sample)>, EmitsError> {
     let mut d = minicbor::Decoder::new(b);
-    let n = d
-        .array()
-        .map_err(|e| e.to_string())?
-        .ok_or("emits: indefinite array")?;
+    let n = d.array()?.ok_or(EmitsError::Indefinite)?;
     if n > WASM_MAX_EMITS {
-        return Err(format!("emits: more than {WASM_MAX_EMITS}"));
+        return Err(EmitsError::Many);
     }
     let mut out = Vec::new();
     for _ in 0..n {
-        if d.array().map_err(|e| e.to_string())? != Some(2) {
-            return Err("emits: expected [port, sample]".into());
+        if d.array()? != Some(2) {
+            return Err(EmitsError::NotPair);
         }
-        let port = d.str().map_err(|e| e.to_string())?.to_owned();
-        let s: wyrm_core::Sample = d.decode().map_err(|e| e.to_string())?;
+        let port = d.str()?.to_owned();
+        let s: wyrm_core::Sample = d.decode()?;
         out.push((port, s));
     }
     if d.position() != b.len() {
-        return Err("emits: trailing bytes".into());
+        return Err(EmitsError::Trailing);
     }
     Ok(out)
 }
@@ -1617,7 +1807,7 @@ impl Node for Wasm {
             return;
         }
         let sample = wyrm_core::Sample {
-            v: m.v,
+            v: m.v.into_value(),
             q: m.q,
             t: m.t,
         };
@@ -1628,14 +1818,14 @@ impl Node for Wasm {
         let r = self
             .node
             .process(port, &bytes, &self.state)
-            .map_err(|e| e.to_string())
+            .map_err(WasmCallError::Host)
             .and_then(|(emits, state)| Ok((decode_emits(&emits)?, state)));
         match r {
             Ok((emits, state)) => {
                 self.state = state;
                 for (p, s) in emits {
                     if self.outputs.contains(&p) {
-                        out.emit(&p, Msg::new(s.v, s.q, s.t));
+                        out.emit(p, Msg::new(s.v, s.q, s.t));
                     } else {
                         self.errors += 1;
                         debug!("wasm: emit on undeclared port {p}");
@@ -1658,5 +1848,47 @@ impl Node for Wasm {
         if let Value::Bytes(b) = state {
             self.state = b.clone();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What a `wasm` node's log says of the emits it does not take (audit T7: the texts these
+    /// errors had as a `String`).
+    #[test]
+    fn refused_emits_keep_their_texts() {
+        let said = |b: &[u8]| match decode_emits(b) {
+            Ok(_) => panic!("{b:02x?}: taken"),
+            Err(e) => e.to_string(),
+        };
+        // an array with no length
+        assert_eq!(said(&[0x9f, 0xff]), "emits: indefinite array");
+        // 257 items
+        assert_eq!(said(&[0x99, 0x01, 0x01]), "emits: more than 256");
+        // an item that is no pair
+        assert_eq!(
+            said(&[0x81, 0x01]),
+            "unexpected type u8 at position 1: expected array"
+        );
+        assert_eq!(said(&[0x81, 0x81, 0x01]), "emits: expected [port, sample]");
+        // a port that is no text, a sample that is none
+        assert_eq!(
+            said(&[0x81, 0x82, 0x01, 0x01]),
+            "unexpected type u8 at position 2: expected text (definite length)"
+        );
+        assert_eq!(
+            said(&[0x81, 0x82, 0x61, 0x61, 0x01]),
+            "unexpected type u8 at position 4: expected map"
+        );
+        // no array at all, and nothing
+        assert_eq!(
+            said(&[0x01]),
+            "unexpected type u8 at position 0: expected array"
+        );
+        assert_eq!(said(&[]), "end of input bytes");
+        // bytes after the array
+        assert_eq!(said(&[0x80, 0x00]), "emits: trailing bytes");
     }
 }

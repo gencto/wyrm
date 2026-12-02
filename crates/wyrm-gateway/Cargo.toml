@@ -12,9 +12,12 @@ authors.workspace = true
 default = ["mcp"]
 # The remote MCP endpoint `/mcp` (ADR 0041 stage B); the OAuth server is always built.
 mcp = ["dep:rmcp", "dep:wyrm-mcp", "dep:wyrm-gateway-client", "dep:tokio-tungstenite"]
+# `ws::testkit`: the value path of one `subscribe` with no socket and no session, for its
+# own tests and measurements (tests/frame_path.rs). Dev only: no product crate turns it on.
+testkit = ["wyrm-client/testkit"]
 
 [dependencies]
-wyrm-core.workspace = true
+wyrm-core = { workspace = true, features = ["ring"] }
 wyrm-client.workspace = true
 wyrm-state.workspace = true
 wyrm-flow.workspace = true
@@ -24,6 +27,9 @@ axum = { workspace = true, features = ["http1", "tokio", "ws", "query", "form"] 
 axum-server = { workspace = true, features = ["tls-rustls-no-provider"] }
 rustls = { workspace = true, features = ["ring", "std", "tls12"] }
 rustls-pki-types = { workspace = true, features = ["std"] }
+# device keys (ADR 0050): ECDSA P-256 and RSA signature checks, key and certificate parsing
+ring.workspace = true
+x509-parser.workspace = true
 futures-util = { workspace = true, features = ["sink", "std"] }
 minicbor.workspace = true
 serde.workspace = true
@@ -34,7 +40,7 @@ hmac.workspace = true
 sha2.workspace = true
 argon2.workspace = true
 base64.workspace = true
-getrandom.workspace = true
+subtle.workspace = true
 zeroize.workspace = true
 serde_json.workspace = true
 serde_urlencoded.workspace = true
@@ -44,11 +50,23 @@ wyrm-gateway-client = { workspace = true, optional = true }
 tokio-tungstenite = { workspace = true, optional = true }
 
 [dev-dependencies]
+wyrm-gateway = { path = ".", features = ["testkit"] }
+# the value stream fed by hand, the counting allocator and the PERF line of tests/frame_path.rs
+wyrm-client = { workspace = true, features = ["testkit"] }
+wyrm-bench.workspace = true
+# the users store snapshot of SCHEMA 5 decodes as today's (`users.rs` tests)
+postcard.workspace = true
+wyrm-gateway-client.workspace = true
 wyrm-link-sdk = { workspace = true, features = ["harness"] }
 wyrm-history.workspace = true
 wyrm-link-mock.workspace = true
+# approvals of an agent task end to end, with a scripted model
+wyrm-link-agent.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "io-util"] }
 tokio-tungstenite.workspace = true
 futures-util = { workspace = true, features = ["sink", "std"] }
 rcgen.workspace = true
 tokio-rustls = { workspace = true, features = ["ring"] }
+
+[lints]
+workspace = true

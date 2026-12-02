@@ -1,12 +1,9 @@
-import 'dart:async';
-
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 
 import '../../../wyrm/mappers/flow_blocks.dart';
 import '../../../wyrm/mappers/flow_canvas.dart';
 import '../../app_state.dart';
 import '../../common/action.dart';
-import 'validate_flow_action.dart';
 
 /// Removes the blocks [ids] and every edge to or from them.
 class RemoveBlocksAction extends Action {
@@ -25,7 +22,6 @@ class RemoveBlocksAction extends Action {
     if (d == null || gone.isEmpty) {
       return null;
     }
-    unawaited(dispatchAndWait(ValidateFlowAction()));
     final selection = flowEditor.selection.removeAll(gone);
     return state.copyWith.flowEditor(
       draft: withoutBlocks(d, gone),

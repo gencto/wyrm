@@ -6,6 +6,7 @@ import '../indicators/tag_chip.dart';
 import '../models/tone.dart';
 import '../theme/extensions/colors.dart';
 import '../theme/radii.dart';
+import '../theme/spacing.dart';
 import '../theme/typography.dart';
 
 /// One cell: a title, a grey line under it, or a chip, or a state mark.
@@ -47,10 +48,13 @@ final class CellVm extends Equatable {
 }
 
 /// One row of a [RowTable].
-final class RowVm extends Equatable {
-  const RowVm({required this.id, required this.cells, this.selected = false});
+final class RowVm<T> extends Equatable {
+  const RowVm({required this.cells, this.id, this.selected = false});
 
-  final String id;
+  /// What a tap on the row reports (an enum of a closed set, a thing's own
+  /// name); null: the row is not one a tap reports (a history row, an
+  /// audit record).
+  final T? id;
   final List<CellVm> cells;
   final bool selected;
 
@@ -72,22 +76,34 @@ final class ColumnVm extends Equatable {
 /// Board *Studio · Links* table: a card (radius 10) with a header row and
 /// 58 px rows; the selected row has an ember bar on the left on the ember
 /// fill.
-class RowTable extends StatelessWidget {
-  const RowTable({
+class RowTable<T> extends StatelessWidget {
+  /// [onTap] gets the id of the row tapped; null leaves the rows inert.
+  RowTable({
     required this.columns,
     required this.rows,
-    this.onTap,
+    ValueChanged<T>? onTap,
     this.empty,
     this.rowHeight = 58,
     super.key,
-  });
+  }) : _onTap = onTap == null
+           ? null
+           : [
+               for (final r in rows)
+                 switch (r.id) {
+                   final id? => () => onTap(id),
+                   null => null,
+                 },
+             ];
 
   /// 58 for two-line rows, 40 for one line (points, history).
   final double rowHeight;
 
   final List<ColumnVm> columns;
-  final List<RowVm> rows;
-  final ValueChanged<String>? onTap;
+  final List<RowVm<T>> rows;
+
+  // The callback is applied to each id here, in the constructor: a field
+  // of type `ValueChanged<T>` would hold `T` against its variance.
+  final List<VoidCallback?>? _onTap;
 
   /// Shown as the only row when there are none.
   final String? empty;
@@ -107,7 +123,7 @@ class RowTable extends StatelessWidget {
         children: [
           Container(
             height: 38,
-            padding: const EdgeInsets.symmetric(horizontal: 16),
+            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
             child: Row(
               children: [
                 for (final col in columns)
@@ -117,7 +133,10 @@ class RowTable extends StatelessWidget {
                       col.label,
                       maxLines: 1,
                       overflow: .ellipsis,
-                      style: TextStyle(fontSize: 12, color: c.text3),
+                      style: TextStyle(
+                        fontSize: FontSizes.sm,
+                        color: c.text3,
+                      ),
                     ),
                   ),
               ],
@@ -125,18 +144,18 @@ class RowTable extends StatelessWidget {
           ),
           if (rows.isEmpty && empty != null)
             Container(
-              padding: const EdgeInsets.all(20),
+              padding: Insets.emptyNote,
               decoration: BoxDecoration(
                 border: Border(top: BorderSide(color: c.line1)),
               ),
               child: Text(
                 empty!,
-                style: TextStyle(fontSize: 13, color: c.text4),
+                style: TextStyle(fontSize: FontSizes.md, color: c.text4),
               ),
             ),
-          for (final r in rows)
+          for (final (i, r) in rows.indexed)
             InkWell(
-              onTap: onTap == null ? null : () => onTap!(r.id),
+              onTap: _onTap?[i],
               hoverColor: c.ground3,
               child: Container(
                 constraints: BoxConstraints(minHeight: rowHeight),
@@ -161,7 +180,9 @@ class RowTable extends StatelessWidget {
                         flex: columns[i].flex,
                         child: i < r.cells.length
                             ? Padding(
-                                padding: const EdgeInsets.only(right: 8),
+                                padding: const EdgeInsets.only(
+                                  right: AppSpacing.sm,
+                                ),
                                 child: _Cell(vm: r.cells[i]),
                               )
                             : const SizedBox.shrink(),
@@ -196,7 +217,7 @@ class _Cell extends StatelessWidget {
       );
     } else {
       final base = TextStyle(
-        fontSize: vm.strong ? 14 : 13,
+        fontSize: vm.strong ? FontSizes.lg : FontSizes.md,
         fontWeight: vm.strong ? .w600 : .w400,
         color: vm.strong ? c.text1 : c.text2,
       );
@@ -218,7 +239,7 @@ class _Cell extends StatelessWidget {
             s,
             maxLines: 1,
             overflow: .ellipsis,
-            style: TextStyle(fontSize: 12, color: c.text4),
+            style: TextStyle(fontSize: FontSizes.sm, color: c.text4),
           ),
       ],
     );

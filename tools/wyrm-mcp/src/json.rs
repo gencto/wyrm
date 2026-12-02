@@ -116,6 +116,10 @@ fn param_json(p: &ParamMeta) -> Json {
     if let Some(r) = p.required {
         o.insert("required".into(), r.into());
     }
+    // spec 02 0.2.38: an explicit `null` clears this field of an `edit`
+    if p.clears {
+        o.insert("clears".into(), true.into());
+    }
     Json::Object(o)
 }
 

@@ -2,10 +2,18 @@
 //! the sign-in page, the code with PKCE, MCP calls with the bearer, refresh, revocation.
 //! Raw HTTP/1.1 over TCP, as Claude's servers would send it (minus TLS).
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable,
+    clippy::print_stdout,
+    reason = "test code: a failed step fails the test"
+)]
+
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use serde_json::{json, Value as Json};
-use sha2::{Digest, Sha256};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -201,7 +209,7 @@ impl Env {
         .await;
         assert_eq!(r.status, 201, "{}", r.body);
         let client_id = r.json()["client_id"].as_str().unwrap().to_owned();
-        let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(VERIFIER.as_bytes()));
+        let challenge = URL_SAFE_NO_PAD.encode(wyrm_core::hex::sha256(VERIFIER.as_bytes()));
         let params = [
             ("response_type", "code"),
             ("client_id", client_id.as_str()),
@@ -450,6 +458,21 @@ async fn claude_signs_in_and_works_through_the_mcp_endpoint() {
         who["connector"],
         json!({ "read_only": false, "allow_config": false })
     );
+
+    // approving an agent's plan is for a person (ADR 0049): refused before anything is
+    // read or sent, a dry run too
+    for dry_run in [true, false] {
+        let (e, r) = env
+            .call(
+                &access,
+                &sid,
+                "action_invoke",
+                json!({ "path": "downstream/agent/tasks/1", "action": "approve",
+                        "args": { "steps": [1], "plan": "h" }, "dry_run": dry_run }),
+            )
+            .await;
+        assert!(e && r.as_str().unwrap().contains("for a person"), "{r}");
+    }
 
     let (e, w) = env
         .call(

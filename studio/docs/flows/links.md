@@ -4,7 +4,7 @@
 
 `app/lib/connectors/links_page_connector.dart`
 
-## settings.onChanged
+## approve.onSubmit
 
 ```mermaid
 sequenceDiagram
@@ -12,17 +12,15 @@ sequenceDiagram
     actor User
     participant UI as LinksPage
     participant VM as LinksPageConnector
-    participant A1 as SetAdmissionOptionsAction
+    participant A1 as ApproveQuarantineAction
     participant ST as AppState
 
-    User->>UI: settings.onChanged
-    UI->>VM: settings()
-    VM->>A1: dispatch
-    Note over A1: WaitingAction · async
-    A1->>ST: dispatchSync(AddChangesAction)
-    VM->>A1: dispatch
-    Note over A1: WaitingAction · async
-    A1->>ST: dispatchSync(AddChangesAction)
+    User->>UI: approve.onSubmit
+    UI->>VM: approve()
+    VM->>+A1: dispatchAndWait
+    Note over A1: NonReentrant · async
+    A1->>ST: copyWith(quarantine.table, quarantine.view, quarantine.selectedEntry)
+    A1-->>-VM: ActionStatus
 ```
 
 ## onShow
@@ -33,29 +31,15 @@ sequenceDiagram
     actor User
     participant UI as LinksPage
     participant VM as LinksPageConnector
-    participant A1 as WatchKeysAction
-    participant A2 as RetrieveLinksAction
-    participant A3 as RetrieveQuarantineAction
-    participant A4 as RetrievePackagesAction
+    participant A1 as ShowLinksAction
     participant ST as AppState
 
     User->>UI: onShow
     UI->>VM: onShow()
-    VM->>+A1: dispatchAndWait
-    A1->>ST: copyWith(live.watched)
-    A1-->>-VM: ActionStatus
-    VM->>+A2: dispatchAndWait
-    Note over A2: WaitingAction · async
-    A2->>ST: copyWith(links.version, links.table, links.view)
-    A2-->>-VM: ActionStatus
-    VM->>+A3: dispatchAndWait
-    Note over A3: WaitingAction · async
-    A3->>ST: copyWith(quarantine.table, quarantine.view, quarantine.forms)
-    A3-->>-VM: ActionStatus
-    VM->>+A4: dispatchAndWait
-    Note over A4: WaitingAction · async
-    A4->>ST: copyWith(packages.table, packages.view)
-    A4-->>-VM: ActionStatus
+    VM->>A1: dispatch
+    Note over A1: async
+    A1->>ST: dispatchSync(_Shown)
+    A1->>ST: dispatchSync(WatchKeysAction)
 ```
 
 ## onHide
@@ -66,16 +50,17 @@ sequenceDiagram
     actor User
     participant UI as LinksPage
     participant VM as LinksPageConnector
-    participant A1 as UnwatchKeysAction
+    participant A1 as HideLinksAction
     participant ST as AppState
 
     User->>UI: onHide
     UI->>VM: onHide()
     VM->>A1: dispatch
-    A1->>ST: copyWith(live.watched)
+    A1->>ST: copyWith(links.shown)
+    A1->>ST: dispatchSync(UnwatchKeysAction)
 ```
 
-## onTapLinkInstall
+## onAdd
 
 ```mermaid
 sequenceDiagram
@@ -85,8 +70,8 @@ sequenceDiagram
     participant VM as LinksPageConnector
     participant NAV as Router
 
-    User->>UI: onTapLinkInstall
-    UI->>VM: onTapLinkInstall()
+    User->>UI: onAdd
+    UI->>VM: onAdd()
     VM->>NAV: GoAction.push LinkInstallRoute
 ```
 
@@ -115,19 +100,18 @@ sequenceDiagram
     actor User
     participant UI as LinksPage
     participant VM as LinksPageConnector
-    participant A1 as SetSelectedEntryAction
-    participant A2 as SetSelectedLinkAction
+    participant A1 as OpenLinksRowAction
     participant ST as AppState
 
     User->>UI: onRow
     UI->>VM: onRow()
     VM->>A1: dispatch
-    A1->>ST: copyWith(quarantine.selectedEntry)
-    VM->>A2: dispatch
-    A2->>ST: copyWith(links.selectedLink)
+    A1->>ST: dispatchSync(SetSelectedEntryAction)
+    A1->>ST: dispatchSync(OpenUpdateAction)
+    A1->>ST: dispatchSync(SetSelectedLinkAction)
 ```
 
-## onAction
+## onAct
 
 ```mermaid
 sequenceDiagram
@@ -135,43 +119,14 @@ sequenceDiagram
     actor User
     participant UI as LinksPage
     participant VM as LinksPageConnector
-    participant A1 as StartLinkAction
-    participant A2 as StopLinkAction
-    participant A3 as RemoveLinkAction
-    participant A4 as DeauthorizeLinkAction
-    participant A5 as RejectQuarantineAction
-    participant ST as AppState
-    participant NAV as Router
+    participant A1 as action
 
-    User->>UI: onAction
-    UI->>VM: onAction()
-    VM->>+A1: dispatchAndWait
-    Note over A1: NonReentrant · WaitingAction · async
-    A1-->>-VM: ActionStatus
-    VM->>+A2: dispatchAndWait
-    Note over A2: NonReentrant · WaitingAction · async
-    A2-->>-VM: ActionStatus
-    VM->>NAV: GoAction.push LinkInstallRoute
-    alt await ConfirmDialog.ask(context, title: S.current.removeLinkTitle(id), message: external || links.table[id]?.mode == LinkMode.process ? S.current.removeRetiresId : S.current.removeDeletesTree, confirm: S.current.remove, cancel: S.current.cancel)
-        VM->>+A3: dispatchAndWait
-        Note over A3: NonReentrant · WaitingAction · async
-        A3->>ST: copyWith(links.table, links.view, links.selectedLink)
-        A3-->>-VM: ActionStatus
-    end
-    alt await ConfirmDialog.ask(context, title: S.current.deauthorizeTitle(id), message: S.current.actDeauthorizeNote, confirm: S.current.actDeauthorize, cancel: S.current.cancel)
-        VM->>+A4: dispatchAndWait
-        Note over A4: WaitingAction · async
-        A4-->>-VM: ActionStatus
-    end
-    alt await ConfirmDialog.ask(context, title: S.current.rejectTitle(quarantine.table[node]?.cn ?? node), message: S.current.rejectNote, confirm: S.current.reject, cancel: S.current.cancel)
-        VM->>+A5: dispatchAndWait
-        Note over A5: WaitingAction · async
-        A5->>ST: copyWith(quarantine.table, quarantine.view, quarantine.selectedEntry)
-        A5-->>-VM: ActionStatus
-    end
+    User->>UI: onAct
+    UI->>VM: onAct()
+    VM->>A1: dispatch
 ```
 
-## onSubmit
+## onRemove
 
 ```mermaid
 sequenceDiagram
@@ -179,27 +134,267 @@ sequenceDiagram
     actor User
     participant UI as LinksPage
     participant VM as LinksPageConnector
-    participant A1 as ApproveQuarantineAction
+    participant A1 as RemoveLinkAction
     participant ST as AppState
 
-    User->>UI: onSubmit
-    UI->>VM: onSubmit()
-    VM->>+A1: dispatchAndWait
+    User->>UI: onRemove
+    UI->>VM: onRemove()
+    VM->>A1: dispatch
     Note over A1: NonReentrant · WaitingAction · async
+    A1->>ST: copyWith(links.table, links.view, links.selectedLink)
+```
+
+## onDeauthorize
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as LinksPage
+    participant VM as LinksPageConnector
+    participant A1 as DeauthorizeLinkAction
+
+    User->>UI: onDeauthorize
+    UI->>VM: onDeauthorize()
+    VM->>A1: dispatch
+    Note over A1: WaitingAction · async
+```
+
+## onReject
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as LinksPage
+    participant VM as LinksPageConnector
+    participant A1 as RejectQuarantineAction
+    participant ST as AppState
+
+    User->>UI: onReject
+    UI->>VM: onReject()
+    VM->>A1: dispatch
+    Note over A1: async
     A1->>ST: copyWith(quarantine.table, quarantine.view, quarantine.selectedEntry)
-    A1-->>-VM: ActionStatus
+```
+
+## onHoldUnknown
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as LinksPage
+    participant VM as LinksPageConnector
+    participant A1 as SetAdmissionOptionsAction
+    participant ST as AppState
+
+    User->>UI: onHoldUnknown
+    UI->>VM: onHoldUnknown()
+    VM->>A1: dispatch
+    A1->>ST: dispatchSync(AddChangesAction)
+```
+
+## onAllowAll
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as LinksPage
+    participant VM as LinksPageConnector
+    participant A1 as SetAdmissionOptionsAction
+    participant ST as AppState
+
+    User->>UI: onAllowAll
+    UI->>VM: onAllowAll()
+    VM->>A1: dispatch
+    A1->>ST: dispatchSync(AddChangesAction)
+```
+
+## onUpdateAll
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as LinksPage
+    participant VM as LinksPageConnector
+    participant A1 as UpdateAllOfficialAction
+    participant ST as AppState
+
+    User->>UI: onUpdateAll
+    UI->>VM: onUpdateAll()
+    VM->>A1: dispatch
+    A1->>ST: dispatchSync(OpenUpdateAction)
+```
+
+## onTakePoint
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as LinksPage
+    participant VM as LinksPageConnector
+    participant A1 as SetTakePointAction
+    participant ST as AppState
+
+    User->>UI: onTakePoint
+    UI->>VM: onTakePoint()
+    VM->>A1: dispatch
+    A1->>ST: copyWith(updates.takePoint)
+```
+
+## onAutoRollback
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as LinksPage
+    participant VM as LinksPageConnector
+    participant A1 as SetAutoRollbackAction
+    participant ST as AppState
+
+    User->>UI: onAutoRollback
+    UI->>VM: onAutoRollback()
+    VM->>A1: dispatch
+    A1->>ST: copyWith(updates.autoRollback)
+```
+
+## onAcceptNew
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as LinksPage
+    participant VM as LinksPageConnector
+    participant A1 as SetAcceptNewAction
+    participant ST as AppState
+
+    User->>UI: onAcceptNew
+    UI->>VM: onAcceptNew()
+    VM->>A1: dispatch
+    A1->>ST: copyWith(updates.acceptNew)
+```
+
+## onUpdate
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as LinksPage
+    participant VM as LinksPageConnector
+    participant A1 as UpdatePackageAction
+    participant ST as AppState
+
+    User->>UI: onUpdate
+    UI->>VM: onUpdate()
+    VM->>A1: dispatch
+    Note over A1: NonReentrant · WaitingAction · async
+    A1->>ST: copyWith(updates.view, updates.asks)
+    A1->>ST: dispatchSync(_Show)
+    A1->>ST: dispatchSync(_Review)
+    A1->>ST: dispatchAndWait(RetrievePackagesAction)
+```
+
+## onUpdateFromFile
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as LinksPage
+    participant VM as LinksPageConnector
+    participant A1 as UpdateFromFileAction
+    participant ST as AppState
+
+    User->>UI: onUpdateFromFile
+    UI->>VM: onUpdateFromFile()
+    VM->>A1: dispatch
+    Note over A1: async
+    A1->>ST: dispatchAndWait(UpdatePackageAction)
+```
+
+## onRollBack
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as LinksPage
+    participant VM as LinksPageConnector
+    participant A1 as RollbackPackageAction
+    participant ST as AppState
+
+    User->>UI: onRollBack
+    UI->>VM: onRollBack()
+    VM->>A1: dispatch
+    Note over A1: NonReentrant · WaitingAction · async
+    A1->>ST: copyWith(updates.view, updates.seenAt, updates.message)
+    A1->>ST: dispatchAndWait(RetrievePackagesAction)
+```
+
+## onShowLink
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as LinksPage
+    participant VM as LinksPageConnector
+    participant A1 as ShowLinkHereAction
+    participant ST as AppState
+
+    User->>UI: onShowLink
+    UI->>VM: onShowLink()
+    VM->>A1: dispatch
+    A1->>ST: copyWith(updates, links)
+```
+
+## onCloseSheet
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as LinksPage
+    participant VM as LinksPageConnector
+    participant A1 as CloseUpdateAction
+    participant ST as AppState
+
+    User->>UI: onCloseSheet
+    UI->>VM: onCloseSheet()
+    VM->>A1: dispatch
+    A1->>ST: copyWith(updates)
 ```
 
 | Interaction | Dispatches | Writes |
 | --- | --- | --- |
-| `settings.onChanged` | `SetAdmissionOptionsAction`, `SetAdmissionOptionsAction` | — |
-| `onShow` | `WatchKeysAction`, `RetrieveLinksAction`, `RetrieveQuarantineAction`, `RetrievePackagesAction` | `live.watched`, `links.version, links.table, links.view`, `quarantine.table, quarantine.view, quarantine.forms`, `packages.table, packages.view` |
-| `onHide` | `UnwatchKeysAction` | `live.watched` |
-| `onTapLinkInstall` | `GoAction.push` | — |
+| `approve.onSubmit` | `ApproveQuarantineAction` | `quarantine.table, quarantine.view, quarantine.selectedEntry` |
+| `onShow` | `ShowLinksAction` | — |
+| `onHide` | `HideLinksAction` | `links.shown` |
+| `onAdd` | `GoAction.push` | — |
 | `onTab` | `SetTabAction` | `links.tab` |
-| `onRow` | `SetSelectedEntryAction`, `SetSelectedLinkAction` | `quarantine.selectedEntry`, `links.selectedLink` |
-| `onAction` | `StartLinkAction`, `StopLinkAction`, `GoAction.push`, `RemoveLinkAction` ?, `DeauthorizeLinkAction` ?, `RejectQuarantineAction` ? | `links.table, links.view, links.selectedLink`, `quarantine.table, quarantine.view, quarantine.selectedEntry` |
-| `onSubmit` | `ApproveQuarantineAction` | `quarantine.table, quarantine.view, quarantine.selectedEntry` |
+| `onRow` | `OpenLinksRowAction` | — |
+| `onAct` | `action` | — |
+| `onRemove` | `RemoveLinkAction` | `links.table, links.view, links.selectedLink` |
+| `onDeauthorize` | `DeauthorizeLinkAction` | — |
+| `onReject` | `RejectQuarantineAction` | `quarantine.table, quarantine.view, quarantine.selectedEntry` |
+| `onHoldUnknown` | `SetAdmissionOptionsAction` | — |
+| `onAllowAll` | `SetAdmissionOptionsAction` | — |
+| `onUpdateAll` | `UpdateAllOfficialAction` | — |
+| `onTakePoint` | `SetTakePointAction` | `updates.takePoint` |
+| `onAutoRollback` | `SetAutoRollbackAction` | `updates.autoRollback` |
+| `onAcceptNew` | `SetAcceptNewAction` | `updates.acceptNew` |
+| `onUpdate` | `UpdatePackageAction` | `updates.view, updates.asks` |
+| `onUpdateFromFile` | `UpdateFromFileAction` | — |
+| `onRollBack` | `RollbackPackageAction` | `updates.view, updates.seenAt, updates.message` |
+| `onShowLink` | `ShowLinkHereAction` | `updates, links` |
+| `onCloseSheet` | `CloseUpdateAction` | `updates` |
 
 `?` marks a dispatch that only runs under a condition.
 

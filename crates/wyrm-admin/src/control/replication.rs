@@ -12,7 +12,8 @@
 //!
 //! Stage B, files and the broker storage:
 //! * `files`: `[{name, len, mtime}]` of every replicated file (see
-//!   [`files_of`]): `secrets.bin`, `links/<id>/token`, the links' private
+//!   [`files_of`]): `secrets.bin`, the seed's `seed.done` and
+//!   `seed.progress.json`, `links/<id>/token`, the links' private
 //!   data (`links/<id>/data/**`: portable stores, framework trees, the
 //!   agent's store) and the installed packages (`packages/**`). The list is
 //!   complete: a file not in it is gone.
@@ -45,8 +46,8 @@
 //! Each `wal/state` query tells how far the standby is: `sys/standby_connected`
 //! and `sys/standby_lag` show it.
 
+use super::seed::{SEED_DONE, SEED_PROGRESS};
 use super::*;
-use sha2::Digest;
 use wyrm_state::replicate::records_after;
 
 /// The control-plane WALs a standby follows: name on the wire, directory
@@ -103,10 +104,7 @@ pub fn replication_key(site: &str) -> String {
 /// The key the files travel under: derived from `secrets.key`, which both
 /// brokers hold from the key bundle.
 pub fn file_key(secrets_key: &[u8]) -> [u8; 32] {
-    let mut h = sha2::Sha256::new();
-    h.update(b"wyrm-replication-files");
-    h.update(secrets_key);
-    h.finalize().into()
+    wyrm_core::hex::sha256_parts(&[b"wyrm-replication-files", secrets_key])
 }
 
 /// One replicated file as listed: its name relative to `data_dir`, length
@@ -134,15 +132,16 @@ fn is_exec(m: &std::fs::Metadata) -> bool {
 }
 
 fn mtime_ns(m: &std::fs::Metadata) -> u64 {
+    // nanoseconds until 2554 fit; a time before 1970 or past that reads as 0 (no mtime)
     m.modified()
         .ok()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|d| d.as_nanos() as u64)
+        .and_then(wyrm_core::clock::unix)
+        .and_then(|d| u64::try_from(d.as_nanos()).ok())
         .unwrap_or(0)
 }
 
 /// A directory entry name that is being written or is scratch: left out.
-fn skipped(name: &str) -> bool {
+pub(super) fn skipped(name: &str) -> bool {
     name.ends_with(".tmp")
         || name.starts_with(".tmp")
         || name == "tmp"
@@ -151,7 +150,7 @@ fn skipped(name: &str) -> bool {
         || name == "LOCK"
 }
 
-fn walk(root: &Path, rel: &str, out: &mut Vec<FileEntry>) {
+pub(super) fn walk(root: &Path, rel: &str, out: &mut Vec<FileEntry>) {
     let Ok(dir) = std::fs::read_dir(root.join(rel)) else {
         return;
     };
@@ -184,21 +183,31 @@ fn walk(root: &Path, rel: &str, out: &mut Vec<FileEntry>) {
     }
 }
 
-/// The replicated files under `data_dir`, by name relative to it, sorted:
-/// `secrets.bin`, every `links/<id>/token` and `links/<id>/data/**`, and
-/// `packages/**`. Scratch names ([`skipped`]) are left out.
-pub fn files_of(data_dir: &Path) -> Vec<FileEntry> {
-    let mut out = Vec::new();
-    if let Ok(meta) = std::fs::metadata(data_dir.join("secrets.bin")) {
+/// The file `name` of `data_dir` itself into `out`, when it is there.
+fn top_file(data_dir: &Path, name: &str, out: &mut Vec<FileEntry>) {
+    if let Ok(meta) = std::fs::metadata(data_dir.join(name)) {
         if meta.is_file() {
             out.push(FileEntry {
-                name: "secrets.bin".to_owned(),
+                name: name.to_owned(),
                 len: meta.len(),
                 mtime: mtime_ns(&meta),
                 exec: false,
             });
         }
     }
+}
+
+/// The replicated files under `data_dir`, by name relative to it, sorted:
+/// `secrets.bin`, the seed's `seed.done` and `seed.progress.json` (ADR 0051
+/// §1: a promoted standby goes on with the seed where the active was, and
+/// never runs a finished one again), every `links/<id>/token` and
+/// `links/<id>/data/**`, and `packages/**`. Scratch names ([`skipped`])
+/// are left out.
+pub fn files_of(data_dir: &Path) -> Vec<FileEntry> {
+    let mut out = Vec::new();
+    top_file(data_dir, "secrets.bin", &mut out);
+    top_file(data_dir, SEED_DONE, &mut out);
+    top_file(data_dir, SEED_PROGRESS, &mut out);
     if let Ok(links) = std::fs::read_dir(data_dir.join("links")) {
         let mut ids: Vec<String> = links
             .flatten()
@@ -237,17 +246,12 @@ pub fn is_file_name(name: &str) -> bool {
         return false;
     }
     match segs.as_slice() {
-        ["secrets.bin"] => true,
+        ["secrets.bin" | SEED_DONE | SEED_PROGRESS] => true,
         ["links", id, "token"] => wyrm_core::keyspace::validate_segment(id).is_ok(),
         ["links", id, "data", _, ..] => wyrm_core::keyspace::validate_segment(id).is_ok(),
         ["packages", _, ..] => true,
         _ => false,
     }
-}
-
-/// SHA-256 of `bytes`.
-pub fn sha256(bytes: &[u8]) -> Vec<u8> {
-    sha2::Sha256::digest(bytes).to_vec()
 }
 
 /// A page of one WAL as a value: `{chain, last, records: [[lsn, mac, op], …]}`.
@@ -585,24 +589,22 @@ pub fn parse_history(v: Value) -> Option<HistoryPage> {
 /// bytes, and the whole file's SHA-256 with the first part.
 type Part = (u64, Vec<u8>, Option<Vec<u8>>);
 
-fn read_part(path: &Path, offset: u64, len: u64) -> Result<Part, String> {
+/// A part of the replicated file `name` under `data_dir`. A link owns its
+/// `links/<id>/data` and may run: the file is opened through no symlink
+/// (`nofollow::open_under`), so a name swapped for a link to another file
+/// since the listing is refused, never sent to the standby as link data.
+fn read_part(data_dir: &Path, name: &str, offset: u64, len: u64) -> Result<Part, String> {
     use std::io::{Read, Seek, SeekFrom};
-    let mut f = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut f = crate::nofollow::open_under(data_dir, name)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("{name}: not found"))?;
     let total = f.metadata().map_err(|e| e.to_string())?.len();
     if total > MAX_FILE_LEN {
         return Err("file too large to replicate".into());
     }
     let digest = if offset == 0 {
-        let mut h = sha2::Sha256::new();
-        let mut block = vec![0u8; 64 << 10];
-        loop {
-            let n = f.read(&mut block).map_err(|e| e.to_string())?;
-            if n == 0 {
-                break;
-            }
-            h.update(&block[..n]);
-        }
-        Some(h.finalize().to_vec())
+        let (sum, _) = wyrm_core::hex::sha256_reader(&mut f).map_err(|e| e.to_string())?;
+        Some(sum.to_vec())
     } else {
         None
     };
@@ -699,15 +701,13 @@ impl Control {
             f.0 += 1;
         }
         warn!(set = what, "{detail}");
-        self.record("system", "standby_forked", what, Status::Ok, detail);
+        self.record("system", AuditOp::StandbyForked, what, Status::Ok, detail);
     }
 
     /// Ask the standby to wait for `d` (the router is about to be rebuilt).
     pub fn hold_standby(&self, d: Duration) {
-        let until = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|n| (n + d).as_millis() as u64)
-            .unwrap_or(0);
+        let until =
+            u64::try_from((wyrm_core::clock::since_epoch() + d).as_millis()).unwrap_or(u64::MAX);
         self.standby_hold
             .store(until, std::sync::atomic::Ordering::SeqCst);
     }
@@ -728,7 +728,7 @@ impl Control {
         *self.storage.lock().unwrap_or_else(|p| p.into_inner()) = Arc::downgrade(storage);
     }
 
-    fn storage(&self) -> Option<Arc<wyrm_storage::Store>> {
+    pub(super) fn storage(&self) -> Option<Arc<wyrm_storage::Store>> {
         self.storage
             .lock()
             .unwrap_or_else(|p| p.into_inner())
@@ -774,6 +774,21 @@ impl Control {
                 self.note_fork(t, what, &detail);
                 Value::Map(BTreeMap::from([("ok".to_owned(), Value::Bool(true))]))
             }
+            // the broker's own update (ADR 0048 §2.8): the standby says what
+            // it runs and gets the release staged for it
+            ["update", version, state, to] => self.standby_update_report(version, state, to),
+            ["update_part", offset, len] => {
+                let (Ok(offset), Ok(len)) = (offset.parse::<u64>(), len.parse::<u64>()) else {
+                    return error_value("offset and len: numbers");
+                };
+                match self.standby_update_part(offset, len) {
+                    Ok(part) => Value::Map(BTreeMap::from([
+                        ("offset".to_owned(), Value::UInt(offset)),
+                        ("data".to_owned(), Value::Bytes(part)),
+                    ])),
+                    Err(e) => error_value(&e.to_string()),
+                }
+            }
             ["files"] => files_value(&files_of(d)),
             ["file", offset, len, rest @ ..] => {
                 let name = rest.join("/");
@@ -784,16 +799,17 @@ impl Control {
                     return error_value("offset and len: numbers");
                 };
                 let len = len.clamp(1, PART_LEN);
-                match read_part(&d.join(&name), offset, len) {
+                match read_part(d, &name, offset, len) {
                     Ok((total, part, digest)) => {
+                        let sealed = match wyrm_link_sdk::seal::seal(file_key, &part) {
+                            Ok(s) => s,
+                            Err(e) => return error_value(&e.to_string()),
+                        };
                         let mut m = BTreeMap::from([
                             ("name".to_owned(), Value::from(name)),
                             ("offset".to_owned(), Value::UInt(offset)),
                             ("total".to_owned(), Value::UInt(total)),
-                            (
-                                "sealed".to_owned(),
-                                Value::Bytes(wyrm_link_sdk::seal::seal(file_key, &part)),
-                            ),
+                            ("sealed".to_owned(), Value::Bytes(sealed)),
                         ]);
                         if let Some(d) = digest {
                             m.insert("sha256".to_owned(), Value::Bytes(d));
@@ -859,9 +875,118 @@ impl Control {
     }
 }
 
+/// Replication queries waiting for their `busy` answer once the queue is
+/// full; one more is dropped (no answer).
+pub const BUSY_QUEUE: usize = 64;
+
+/// The attachment of the answer to a query that found the queue full: no
+/// payload, status `busy`. The standby does not count it as an absence of
+/// the active (it answered).
+pub fn busy_attachment() -> Vec<u8> {
+    wyrm_core::codec::encode_to_vec(&wyrm_core::Attachment::with_status(Status::Busy))
+}
+
+/// Is this the attachment of a `busy` answer ([`busy_attachment`])?
+pub fn is_busy(attachment: &[u8]) -> bool {
+    wyrm_core::codec::from_slice::<wyrm_core::Attachment>(attachment)
+        .is_ok_and(|a| a.status == Some(Status::Busy.into()))
+}
+
+/// A full queue is answered `busy` only while the serve loop took a query
+/// within this time: twice the standby's wait for one answer (3 s).
+pub const BUSY_WHILE_SERVED_WITHIN: Duration = Duration::from_secs(6);
+
+/// When the serve loop last took a query from its queue. A `busy` answer
+/// says "the active serves, it is only full"; a loop that stands still
+/// does not serve, and its queries get no answer at all, so the standby
+/// counts the active as away as it would without the queue.
+pub struct Serving {
+    since: std::time::Instant,
+    /// Milliseconds after `since`.
+    last_ms: std::sync::atomic::AtomicU64,
+    within: Duration,
+}
+
+impl Serving {
+    /// Served now; `busy` is answered while the loop took a query within
+    /// `within`.
+    pub fn new(within: Duration) -> Self {
+        Self {
+            since: std::time::Instant::now(),
+            last_ms: std::sync::atomic::AtomicU64::new(0),
+            within,
+        }
+    }
+
+    fn now_ms(&self) -> u64 {
+        u64::try_from(self.since.elapsed().as_millis()).unwrap_or(u64::MAX)
+    }
+
+    /// The loop took a query.
+    pub fn took(&self) {
+        self.last_ms
+            .store(self.now_ms(), std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// The loop took a query within `within`.
+    pub fn moving(&self) -> bool {
+        let last = self.last_ms.load(std::sync::atomic::Ordering::Relaxed);
+        let within = u64::try_from(self.within.as_millis()).unwrap_or(u64::MAX);
+        self.now_ms().saturating_sub(last) <= within
+    }
+}
+
+/// The replication queryable on `key` with a queue of `depth` queries: a
+/// query that finds it full is answered `busy` by a task of its own
+/// ([`BUSY_QUEUE`], never on the querier's thread) while `serving` says the
+/// loop moves, and dropped (no answer) otherwise. The caller takes the
+/// queries from the receiver and calls [`Serving::took`] for each.
+pub async fn declare_serving(
+    session: &Session,
+    key: String,
+    depth: usize,
+    serving: Arc<Serving>,
+) -> zenoh::Result<(
+    zenoh::query::Queryable<()>,
+    tokio::sync::mpsc::Receiver<zenoh::query::Query>,
+)> {
+    let (busy_tx, mut busy_rx) = tokio::sync::mpsc::channel::<zenoh::query::Query>(BUSY_QUEUE);
+    let answering = serving.clone();
+    // ends with the queryable: its handler holds the only sender
+    tokio::spawn(async move {
+        while let Some(q) = busy_rx.recv().await {
+            // the loop may have stopped while this one waited
+            if !answering.moving() {
+                continue;
+            }
+            if let Err(e) = q
+                .reply(q.key_expr(), Vec::<u8>::new())
+                .attachment(busy_attachment())
+                .await
+            {
+                debug!("replication busy reply: {e}");
+            }
+        }
+    });
+    wyrm_client::queryable::bounded(key, depth)
+        .complete(true)
+        .on_full(move |q| {
+            if !serving.moving() {
+                debug!(key = %q.key_expr(), "replication: the queue is full and does not move: query dropped");
+                return;
+            }
+            if let Err(e) = busy_tx.try_send(q) {
+                let q = e.into_inner();
+                debug!(key = %q.key_expr(), "replication: too many queries: one dropped");
+            }
+        })
+        .declare(session)
+        .await
+}
+
 /// Serve `wy/<site>/sys/replication/**` for the standby (one complete
 /// queryable; the admin's own `sys/**` queryable is not complete, so the
-/// standby asks this one alone).
+/// standby asks this one alone), through [`declare_serving`].
 pub(super) async fn serve_replication(ctl: Arc<Control>, session: Session) {
     let prefix = replication_key(&ctl.cfg.site);
     let file_key = match secret::load_or_create_key(&ctl.cfg.data_dir.join("secrets.key")) {
@@ -871,18 +996,23 @@ pub(super) async fn serve_replication(ctl: Arc<Control>, session: Session) {
             return;
         }
     };
-    let q = match session
-        .declare_queryable(format!("{prefix}/**"))
-        .complete(true)
-        .await
-    {
-        Ok(q) => q,
+    let serving = Arc::new(Serving::new(BUSY_WHILE_SERVED_WITHIN));
+    let declared = declare_serving(
+        &session,
+        format!("{prefix}/**"),
+        super::ADMIN_QUERY_QUEUE,
+        serving.clone(),
+    )
+    .await;
+    let (_q, mut rx) = match declared {
+        Ok(d) => d,
         Err(e) => {
             warn!("replication queryable: {e}");
             return;
         }
     };
-    while let Ok(query) = q.recv_async().await {
+    while let Some(query) = rx.recv().await {
+        serving.took();
         let key = query.key_expr().to_string();
         let Some(suffix) = key.strip_prefix(&prefix).and_then(|s| s.strip_prefix('/')) else {
             continue;
@@ -925,6 +1055,10 @@ mod tests {
         assert_eq!(back, page);
         assert!(parse_page(error_value("x")).is_none());
         assert!(is_file_name("secrets.bin"));
+        assert!(is_file_name("seed.done"));
+        assert!(is_file_name("seed.progress.json"));
+        assert!(!is_file_name("seed.tmp"));
+        assert!(!is_file_name("seed.json"));
         assert!(is_file_name("links/plc1/token"));
         assert!(is_file_name("links/plc1/data/framework.tree"));
         assert!(is_file_name("links/alarm/data/store/0a1b"));
@@ -946,6 +1080,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         for p in [
             "secrets.bin",
+            "seed.done",
+            "seed.progress.json",
+            "seed.tmp",
             "state.key",
             "links/a/token",
             "links/a/cert.pem",
@@ -969,6 +1106,8 @@ mod tests {
             names,
             [
                 "secrets.bin",
+                "seed.done",
+                "seed.progress.json",
                 "links/a/token",
                 "links/a/data/framework.tree",
                 "links/a/data/store/00ff",
@@ -980,7 +1119,7 @@ mod tests {
         assert!(names.iter().all(|n| is_file_name(n)));
         let v = files_value(&files_of(&d));
         let back = parse_files(v).unwrap();
-        assert_eq!(back.len(), 7);
+        assert_eq!(back.len(), 9);
         assert_eq!(back[0].len, "secrets.bin".len() as u64);
         #[cfg(unix)]
         {

@@ -1,15 +1,19 @@
 import 'dart:async';
 
 import 'package:async_redux/async_redux.dart';
+import 'package:device_key/device_key.dart';
+import 'package:models/error_hint.dart';
 import 'package:models/error_kind.dart';
+import 'package:models/step_up_deed.dart';
+import 'package:models/step_up_line.dart';
 import 'package:models/studio_error.dart';
 import 'package:storage/storage.dart';
 import 'package:wyrm_client/wyrm_client.dart';
 
+import 'common/latest.dart';
+import 'common/text_clipboard.dart';
 import 'redux/app_state.dart';
-import 'redux/links/actions/retrieve_links_action.dart';
-import 'redux/packages/actions/retrieve_packages_action.dart';
-import 'redux/quarantine/actions/retrieve_quarantine_action.dart';
+import 'redux/device/actions/show_step_up_action.dart';
 import 'redux/services/agent_tasks/agent_tasks.dart';
 import 'redux/services/agent_tasks/agent_tasks_dispatcher.dart';
 import 'redux/services/connectivity/connectivity.dart';
@@ -18,6 +22,10 @@ import 'redux/services/flow_preview/flow_preview.dart';
 import 'redux/services/flow_preview/flow_preview_dispatcher.dart';
 import 'redux/services/flow_watch/flow_watch.dart';
 import 'redux/services/flow_watch/flow_watch_dispatcher.dart';
+import 'redux/services/gateway_browser/gateway_browser.dart';
+import 'redux/services/gateway_browser/gateway_browser_dispatcher.dart';
+import 'redux/services/idle_lock/idle_lock.dart';
+import 'redux/services/idle_lock/idle_lock_dispatcher.dart';
 import 'redux/services/live_lists/live_lists.dart';
 import 'redux/services/live_lists/live_lists_dispatcher.dart';
 import 'redux/services/live_values/live_values.dart';
@@ -30,8 +38,15 @@ import 'redux/services/view_bridge/view_bridge.dart';
 import 'redux/services/view_bridge/view_bridge_dispatcher.dart';
 import 'redux/services/wyrm_connection/wyrm_connection.dart';
 import 'redux/services/wyrm_connection/wyrm_connection_dispatcher.dart';
+import 'redux/site/actions/reload_shown_action.dart';
+import 'wyrm/device_keys.dart';
+import 'wyrm/discovery.dart';
 import 'wyrm/failures.dart';
 import 'wyrm/session.dart';
+import 'wyrm/step_up.dart';
+
+/// The time now, as [AppDependencies.clock] gives it.
+typedef Clock = DateTime Function();
 
 /// Container for the app's injected services, one instance per [Store].
 ///
@@ -45,14 +60,43 @@ class AppDependencies {
   AppDependencies(
     this._store,
     this.settings, {
+    required this.prompts,
     WyrmLogin? login,
-    ErrorWording? wording,
-  }) : login = login ?? const GatewayLogin(),
-       wording = wording ?? plainWording;
+    this._deviceKey,
+    GatewayInfoReader? gatewayInfo,
+    this._browser,
+    this.browseDuration = browseFor,
+    this.clock = DateTime.now,
+    this.clipboard = const SystemClipboard(),
+  }) : login =
+           login ??
+           GatewayLogin(trust: () => GatewayTrust(_store.state.discovery.pins)),
+       gatewayInfo = gatewayInfo ?? const HttpInfoReader();
 
-  /// The words of an error: its title and, for a fault in Studio, its
-  /// sentence. The app's, in the user's language; plain English in tests.
-  final ErrorWording wording;
+  /// The DNS-SD side of the browse; bonsoir when null.
+  final GatewayBrowserBackend? _browser;
+
+  /// How long one browse lasts.
+  final Duration browseDuration;
+
+  /// The words of the OS prompts of the device key: `ui`'s, from `app`.
+  final DevicePrompts prompts;
+
+  /// How a found gateway's `/api/info` is read (ADR 0050). Tests pass a
+  /// fake.
+  final GatewayInfoReader gatewayInfo;
+
+  /// The system clipboard (the flow editor's copy and paste); tests pass
+  /// a fake.
+  final TextClipboard clipboard;
+
+  /// The time now: when a history is read and from when (a test sets its
+  /// own, so a range drawn from it is the same on every machine).
+  final Clock clock;
+
+  /// The order of the reads that may be started again before they answered
+  /// (the links of a site, a flow's load): the newest one's answer stays.
+  final latest = Latest();
 
   final Store<AppState> _store;
 
@@ -66,20 +110,35 @@ class AppDependencies {
   /// How a session is opened. Tests pass a fake.
   final WyrmLogin login;
 
-  WyrmSession? _session;
+  final DeviceKey? _deviceKey;
 
-  /// The logged-in gateway session, or null before a login.
-  WyrmSession? get session => _session;
+  /// The key the OS keeps behind its biometric prompt (ADR 0050): the
+  /// platform's own, or `NoDeviceKey` where there is none. Tests pass a
+  /// `FakeDeviceKey`. Nothing else in Studio calls the OS for it.
+  late final DeviceKey deviceKey = _deviceKey ?? DeviceKey();
+
+  /// Which device key is whose on this computer, and their choices.
+  late final deviceRecords = DeviceRecords(settings);
+
+  WyrmSession? _session;
+  StepUpSession? _guarded;
+
+  /// The logged-in gateway session, or null before a login. Its writes and
+  /// user changes meet the step-up (ADR 0050 §1.3).
+  WyrmSession? get session => _guarded;
+
+  /// The session as the gateway gave it, without the step-up.
+  WyrmSession? get rawSession => _session;
 
   /// The broker API of the session (docs/studio.md §5.3). Throws a `reach`
   /// error when nobody is logged in, so an action dispatched after a log out
   /// fails visibly instead of with a null error.
   WyrmApi get wyrm =>
-      _session?.api ??
+      _guarded?.api ??
       (throw StudioException(
         const StudioError(
           kind: ErrorKind.reach,
-          message: 'Studio is not connected to a gateway.',
+          hint: ErrorHint.notConnected(),
         ),
       ));
 
@@ -88,6 +147,7 @@ class AppDependencies {
   Future<void> attach(WyrmSession session) async {
     final old = _session;
     _session = session;
+    _guarded = StepUpSession(session, _stepUpGate);
     connection.attach(session.connection);
     liveValues.attach(session.api, _store.state.live.watched.keys);
     treeWatch.attach(session.api, _store.state.nodes.expanded);
@@ -105,6 +165,9 @@ class AppDependencies {
   Future<void> detach() async {
     final old = _session;
     _session = null;
+    _guarded = null;
+    idleLock.stop();
+    endStepUp(confirmed: false);
     await connection.detach();
     liveValues.detach();
     treeWatch.detach();
@@ -116,20 +179,74 @@ class AppDependencies {
     await old?.close();
   }
 
+  Completer<bool>? _stepUp;
+  WyrmException? _refusal;
+
+  /// The `confirm_required` refusal the open step-up signs, or null.
+  WyrmException? get stepUpRefusal => _refusal;
+
+  /// One dialog at a time: a refusal that comes while one is open waits for
+  /// it, then sends its request again (a confirm holds for 5 minutes).
+  Future<bool> _stepUpGate(
+    WyrmException refusal,
+    List<StepUpLine> lines,
+  ) async {
+    final open = _stepUp;
+    if (open != null) {
+      return open.future;
+    }
+    final c = _stepUp = Completer<bool>();
+    _refusal = refusal;
+    _store.dispatchSync(ShowStepUpAction(_applying() ?? lines));
+    try {
+      return await c.future;
+    } finally {
+      if (identical(_stepUp, c)) {
+        _stepUp = null;
+        _refusal = null;
+      }
+    }
+  }
+
+  /// What *Review and apply* is applying, when it is: the staged changes
+  /// the user may apply, each with its level (board `UnlockStepUp`).
+  List<StepUpLine>? _applying() {
+    final s = _store.state;
+    if (!Waiting(_store.isWaiting).applyChanges) {
+      return null;
+    }
+    final site = SelectSite(s);
+    return [
+      for (final id in s.changes.view)
+        if (s.changes.table[id] case final c?)
+          if (site.can(c.level, c.key))
+            StepUpLine(
+              level: c.level,
+              deed: switch (c.action) {
+                final a? => StepUpDeed.action(a),
+                null => StepUpDeed.change(
+                  op: c.op,
+                  field: c.field,
+                  to: c.to,
+                ),
+              },
+              key: c.key,
+            ),
+    ];
+  }
+
+  /// Ends the open step-up: its request goes again when [confirmed].
+  void endStepUp({required bool confirmed}) {
+    final c = _stepUp;
+    if (c != null && !c.isCompleted) {
+      c.complete(confirmed);
+    }
+  }
+
   /// Reads that run again after the gateway socket is back (each screen adds
   /// its Retrieve action here, docs/studio.md §5.2).
   final reloads = <void Function(Store<AppState> store)>[
-    (store) {
-      if (store.state.links.view.isNotEmpty) {
-        unawaited(store.dispatchAndWait(RetrieveLinksAction()));
-      }
-      if (store.state.quarantine.view.isNotEmpty) {
-        unawaited(store.dispatchAndWait(RetrieveQuarantineAction()));
-      }
-      if (store.state.packages.view.isNotEmpty) {
-        unawaited(store.dispatchAndWait(RetrievePackagesAction()));
-      }
-    },
+    (store) => store.dispatch(ReloadShownAction()),
   ];
 
   /// `site.connected` from the client's socket.
@@ -175,10 +292,17 @@ class AppDependencies {
     listener: FlowPreviewDispatcher(store: _store),
   );
 
+  /// *Find on this network*: the `_wyrm._tcp` browse (ADR 0050 §2.3).
   /// The values, lists and meta of the view on screen in the views lab
   /// (docs/design/specs/genui-views.md).
   late final viewBridge = ViewBridgeService(
     listener: ViewBridgeDispatcher(store: _store),
+  );
+
+  late final gatewayBrowser = GatewayBrowserService(
+    listener: GatewayBrowserDispatcher(store: _store),
+    backend: _browser,
+    duration: browseDuration,
   );
 
   late final traffic = TrafficService(
@@ -187,6 +311,11 @@ class AppDependencies {
 
   late final connectivity = ConnectivityService(
     listener: ConnectivityDispatcher(store: _store),
+  );
+
+  /// The idle lock's clock (ADR 0050 §1.4).
+  late final idleLock = IdleLockService(
+    listener: IdleLockDispatcher(store: _store),
   );
 
   /// Runs the async service initialization. Call once, right after the store
@@ -202,5 +331,7 @@ class AppDependencies {
     await flowPreview.start();
     await traffic.start();
     await viewBridge.start();
+    await idleLock.start();
+    await gatewayBrowser.start();
   }
 }

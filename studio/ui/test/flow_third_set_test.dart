@@ -8,8 +8,8 @@ import 'package:ui/flows/flow_block_view.dart';
 import 'package:ui/flows/rows_editor.dart';
 import 'package:ui/flows/suggest_field.dart';
 import 'package:ui/overlays/value_viewer.dart';
-import 'package:ui/tables/table_edits.dart';
 
+import 'frames/cells.dart';
 import 'frames/harness.dart';
 
 /// The editors of the third set of blocks (ADR 0044, flow-editor.md §6): a
@@ -36,11 +36,11 @@ void main() {
       SizedBox(
         width: 340,
         child: FieldInspector(
-          footer: const [],
           rows: rows,
-          onChanged: (id, v) => changed.add('$id=$v'),
+          // The row's index back to its id, as the harness names it.
+          onChanged: (t) => changed.add('${rows[t.row].id}=${t.text}'),
           onUnbind: (_) {},
-          onBind: (_, _) {},
+          onBind: (_) {},
           onProblem: (_) {},
         ),
       ),
@@ -144,14 +144,13 @@ void main() {
   ) async {
     await show(
       tester,
-      Center(
+      const Center(
         child: FlowBlockView(
-          vm: const FlowBlockVm(
+          vm: FlowBlockVm(
             id: 'page',
-            title: 'page',
             x: 0,
             y: 0,
-            type: 'table_page',
+            caption: ['table_page'],
             rows: [
               FieldRowVm(
                 id: 'in:next',
@@ -171,14 +170,6 @@ void main() {
                 outMark: PortMark.free,
               ),
             ],
-          ),
-          actions: FlowBlockActions(
-            onSelect: (_) {},
-            onBind: (_, _, _) {},
-            onRebind: (_, _, _, _) {},
-            onUnbind: (_, _) {},
-            onDropEntry: (_, _, _) {},
-            onResize: (_, {required add}) {},
           ),
         ),
       ),
@@ -202,7 +193,7 @@ void main() {
                 type: 'table',
                 size: '2 rows · 2 columns',
                 content: TableContentVm(
-                  TableDataVm(
+                  rawTable(
                     ['t', 'v'],
                     [
                       ['2026-11-11 12:00:00', 20.5],

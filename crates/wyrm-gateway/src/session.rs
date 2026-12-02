@@ -7,11 +7,15 @@ use base64::Engine;
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
 use std::collections::BTreeMap;
-use std::time::{SystemTime, UNIX_EPOCH};
 use wyrm_core::Value;
 use zeroize::Zeroizing;
 
 type HmacSha256 = Hmac<Sha256>;
+
+/// HMAC-SHA256 under `key`.
+fn hmac(key: &[u8]) -> HmacSha256 {
+    wyrm_core::mac::hmac_sha256(key)
+}
 
 pub const SESSION_VERSION: u8 = 0x01;
 const TAG_LEN: usize = 32;
@@ -29,13 +33,43 @@ pub struct SessionClaims {
     pub jti: [u8; 16],
     /// User generation at login (see `users::User::gen`).
     pub gen: u64,
+    /// How the session was made (ADR 0050).
+    pub amr: Amr,
+    /// When the person last proved who they are for this session: the password or the
+    /// device key at login (seconds since the epoch).
+    pub auth_at: u64,
+    /// The device key a device login used: the session ends when that device is removed.
+    pub dev: Option<String>,
 }
 
-pub fn now_s() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
+wyrm_core::name_enum! {
+    /// How a session was made. Tokens from before ADR 0050 carry none and are password logins.
+    pub enum Amr as "amr" {
+        /// `POST /api/login` with the password.
+        Password => "pwd",
+        /// `POST /api/device/login` with a device key.
+        Device => "dev",
+        /// An access token of the MCP endpoint (ADR 0041): never registers a device or passes a
+        /// step-up.
+        OAuth => "oauth",
+    }
+}
+
+impl Amr {
+    /// The person proved who they are for this session (password or device key). Only such
+    /// a session opens a WebSocket, gets an agent's plan approved or passes a step-up
+    /// (ADR 0049): the decision is by how the session was made, not by the transport it
+    /// came over. No wildcard arm: a new method is not a person until it is written here.
+    #[allow(
+        clippy::match_like_matches_macro,
+        reason = "exhaustive on purpose: no `_` arm, so a new variant must be decided here"
+    )]
+    pub fn is_person(self) -> bool {
+        match self {
+            Amr::Password | Amr::Device => true,
+            Amr::OAuth => false,
+        }
+    }
 }
 
 pub struct SessionKey(Zeroizing<Vec<u8>>);
@@ -43,18 +77,18 @@ pub struct SessionKey(Zeroizing<Vec<u8>>);
 impl SessionKey {
     /// `HMAC(state_key, "wyrm-gateway/session/v1")`.
     pub fn derive(state_key: &[u8]) -> Self {
-        let mut m = HmacSha256::new_from_slice(state_key).expect("hmac takes any key length");
+        let mut m = hmac(state_key);
         m.update(b"wyrm-gateway/session/v1");
         Self(Zeroizing::new(m.finalize().into_bytes().to_vec()))
     }
 
     fn mac(&self) -> HmacSha256 {
-        HmacSha256::new_from_slice(&self.0).expect("hmac takes any key length")
+        hmac(&self.0)
     }
 
     pub fn mint(&self, c: &SessionClaims) -> String {
         let mut tok = vec![SESSION_VERSION];
-        tok.extend(wyrm_core::codec::to_vec(&encode(c)).expect("claims always encode"));
+        tok.extend(wyrm_core::codec::value_to_vec(&encode(c)));
         let mut m = self.mac();
         m.update(&tok);
         tok.extend(m.finalize().into_bytes());
@@ -80,7 +114,7 @@ impl SessionKey {
 }
 
 fn encode(c: &SessionClaims) -> Value {
-    Value::Map(BTreeMap::from([
+    let mut m = BTreeMap::from([
         ("sub".to_owned(), Value::from(c.sub.as_str())),
         (
             "roles".to_owned(),
@@ -90,7 +124,13 @@ fn encode(c: &SessionClaims) -> Value {
         ("iat".to_owned(), Value::UInt(c.iat)),
         ("jti".to_owned(), Value::Bytes(c.jti.to_vec())),
         ("gen".to_owned(), Value::UInt(c.gen)),
-    ]))
+        ("amr".to_owned(), Value::from(c.amr.name())),
+        ("auth_at".to_owned(), Value::UInt(c.auth_at)),
+    ]);
+    if let Some(d) = &c.dev {
+        m.insert("dev".to_owned(), Value::from(d.as_str()));
+    }
+    Value::Map(m)
 }
 
 fn decode(v: &Value) -> Option<SessionClaims> {
@@ -108,6 +148,17 @@ fn decode(v: &Value) -> Option<SessionClaims> {
     let Some(Value::Bytes(jti)) = m.get("jti") else {
         return None;
     };
+    // absent in tokens from before ADR 0050: a password login at `iat`
+    let amr = match m.get("amr") {
+        None => Amr::Password,
+        Some(Value::Str(s)) => Amr::from_name(s)?,
+        Some(_) => return None,
+    };
+    let dev = match m.get("dev") {
+        None => None,
+        Some(Value::Str(s)) => Some(s.clone()),
+        Some(_) => return None,
+    };
     Some(SessionClaims {
         sub: sub.clone(),
         roles: roles
@@ -121,15 +172,20 @@ fn decode(v: &Value) -> Option<SessionClaims> {
         iat: uint("iat")?,
         jti: jti.as_slice().try_into().ok()?,
         gen: uint("gen")?,
+        auth_at: match m.get("auth_at") {
+            None => uint("iat")?,
+            Some(_) => uint("auth_at")?,
+        },
+        amr,
+        dev,
     })
 }
 
-pub fn new_jti() -> [u8; 16] {
-    let mut j = [0u8; 16];
-    // A failing OS RNG leaves zeros; the MAC still binds the token, so this
-    // only weakens uniqueness, which nothing relies on for security.
-    let _ = getrandom::fill(&mut j);
-    j
+/// A new session id. Without randomness there is none: the login is refused
+/// (every session of a user would share a zero id, and the device
+/// registration purpose binds it).
+pub fn new_jti() -> Result<[u8; 16], crate::rng::NoRandomness> {
+    crate::rng::bytes()
 }
 
 /// Other signed tokens of the gateway (the OAuth tokens of the MCP endpoint, ADR 0041):
@@ -140,18 +196,18 @@ pub struct Sealer(Zeroizing<Vec<u8>>);
 
 impl Sealer {
     pub fn derive(state_key: &[u8], label: &str) -> Self {
-        let mut m = HmacSha256::new_from_slice(state_key).expect("hmac takes any key length");
+        let mut m = hmac(state_key);
         m.update(label.as_bytes());
         Self(Zeroizing::new(m.finalize().into_bytes().to_vec()))
     }
 
     fn mac(&self) -> HmacSha256 {
-        HmacSha256::new_from_slice(&self.0).expect("hmac takes any key length")
+        hmac(&self.0)
     }
 
     pub fn seal(&self, kind: u8, v: &Value) -> String {
         let mut tok = vec![kind];
-        tok.extend(wyrm_core::codec::to_vec(v).expect("values always encode"));
+        tok.extend(wyrm_core::codec::value_to_vec(v));
         let mut m = self.mac();
         m.update(&tok);
         tok.extend(m.finalize().into_bytes());
@@ -187,7 +243,40 @@ mod tests {
             iat: 100,
             jti: [3; 16],
             gen: 1,
+            amr: Amr::Device,
+            auth_at: 120,
+            dev: Some("d1".into()),
         }
+    }
+
+    /// A person's methods are the password and the device key; an MCP access token is not.
+    #[test]
+    fn only_a_password_or_a_device_is_a_person() {
+        for (amr, person) in [
+            (Amr::Password, true),
+            (Amr::Device, true),
+            (Amr::OAuth, false),
+        ] {
+            assert_eq!(amr.is_person(), person, "{}", amr.name());
+        }
+    }
+
+    #[test]
+    fn tokens_before_adr_0050_are_password_logins() {
+        let k = SessionKey::derive(b"state key");
+        let mut v = encode(&claims(200));
+        if let Value::Map(m) = &mut v {
+            for f in ["amr", "auth_at", "dev"] {
+                m.remove(f);
+            }
+        }
+        let mut tok = vec![SESSION_VERSION];
+        tok.extend(wyrm_core::codec::to_vec(&v).unwrap());
+        let mut mac = k.mac();
+        mac.update(&tok);
+        tok.extend(mac.finalize().into_bytes());
+        let c = k.verify(&URL_SAFE_NO_PAD.encode(tok), 150).unwrap();
+        assert_eq!((c.amr, c.auth_at, c.dev), (Amr::Password, 100, None));
     }
 
     #[test]

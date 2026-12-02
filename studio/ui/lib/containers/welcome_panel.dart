@@ -3,10 +3,13 @@ import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../indicators/app_icon.dart';
+import '../indicators/app_icon_view.dart';
 import '../indicators/login_steps.dart';
 import '../indicators/sweep_bar.dart';
 import '../indicators/wyrm_loader.dart';
 import '../theme/extensions/colors.dart';
+import '../theme/sizes.dart';
+import '../theme/spacing.dart';
 import '../theme/typography.dart';
 
 /// What the welcome says while the tree opens (docs/design/specs/login.md
@@ -61,7 +64,7 @@ class WelcomePanel extends StatelessWidget {
     final opening = S.current.openingTreeOf(vm.site);
     final at = opening.indexOf(vm.site);
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 40),
+      padding: Insets.welcome,
       child: Column(
         mainAxisSize: .min,
         spacing: 26,
@@ -77,7 +80,7 @@ class WelcomePanel extends StatelessWidget {
                 vm.title,
                 textAlign: .center,
                 style: TextStyle(
-                  fontSize: 26,
+                  fontSize: FontSizes.pageTitle,
                   fontWeight: .w600,
                   color: c.text1,
                 ),
@@ -101,7 +104,7 @@ class WelcomePanel extends StatelessWidget {
                         ],
                 ),
                 textAlign: .center,
-                style: TextStyle(fontSize: 14, color: c.text3),
+                style: TextStyle(fontSize: FontSizes.lg, color: c.text3),
               ),
             ],
           ),
@@ -124,12 +127,19 @@ class WelcomePanel extends StatelessWidget {
                     mainAxisSize: .min,
                     spacing: 4,
                     children: [
-                      AppIcon('ui_check', size: 16, color: c.good),
+                      AppIconView(
+                        AppIcon.uiCheck,
+                        size: IconSizes.md,
+                        color: c.good,
+                      ),
                       Flexible(
                         child: Text(
                           f,
                           textAlign: .center,
-                          style: TextStyle(fontSize: 13, color: c.text4),
+                          style: TextStyle(
+                            fontSize: FontSizes.md,
+                            color: c.text4,
+                          ),
                         ),
                       ),
                     ],

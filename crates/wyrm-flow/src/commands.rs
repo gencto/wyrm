@@ -27,15 +27,17 @@
 //! would send to the probe, fires `sent` and `last_run`, and never `ok`, `error` or `result`.
 
 use crate::def::Map;
+use crate::modes::{InvokeOn, SetOn};
 use crate::nodes::{
-    b, command_target, f, one_of, only, req_s, truthy, Io, Mode, Msg, Node, Out, PortType, Ports,
-    SinkOp,
+    b, command_target, f, only, pick_of, req_s, truthy, ConfigError, Io, Mode, Msg, Node, Out,
+    Payload, PortType, Ports, SinkOp,
 };
 use crate::watch::Probe;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 use tracing::debug;
+use wyrm_core::status::StatusCode;
 use wyrm_core::{Quality, Status, Value};
 use wyrm_link_sdk::now_us;
 
@@ -56,26 +58,26 @@ fn interval_ok(x: f64) -> bool {
 }
 
 /// The argument names of an `invoke`: the keys of `args`.
-fn arg_names(cfg: &Map) -> Result<Vec<String>, String> {
+fn arg_names(cfg: &Map) -> Result<Vec<String>, ConfigError> {
     match cfg.get("args") {
         None => Ok(Vec::new()),
         Some(Value::Map(m)) => {
             if m.len() > MAX_ARGS {
-                return Err(format!("args: at most {MAX_ARGS}"));
+                return Err(ConfigError::ManyArgs);
             }
             for k in m.keys() {
                 if k.is_empty() || k.len() > 128 || k.starts_with("__") {
-                    return Err(format!("args.{k}: a name of 1..=128 bytes, not __…"));
+                    return Err(ConfigError::ArgName(k.clone()));
                 }
             }
             Ok(m.keys().cloned().collect())
         }
-        Some(_) => Err("args: expected a map {<argument>: <value>}".into()),
+        Some(_) => Err(ConfigError::ArgsNotMap),
     }
 }
 
 /// Ports and config check of `invoke` and `set`.
-pub(crate) fn ports(ty: &str, cfg: &Map) -> Result<Ports, String> {
+pub(crate) fn ports(ty: &str, cfg: &Map) -> Result<Ports, ConfigError> {
     use PortType::*;
     req_s(cfg, "path")?;
     b(cfg, "allow_bad", false)?;
@@ -83,9 +85,7 @@ pub(crate) fn ports(ty: &str, cfg: &Map) -> Result<Ports, String> {
     b(cfg, "enabled", true)?;
     b(cfg, "run_on_start", false)?;
     if !interval_ok(f(cfg, "interval_ms")?.unwrap_or(0.0)) {
-        return Err(format!(
-            "interval_ms: 0 (off) or {MIN_INTERVAL_MS}..={MAX_INTERVAL_MS}"
-        ));
+        return Err(ConfigError::Interval);
     }
     let mut inputs: Vec<(String, PortType)> = vec![
         ("in".into(), Any),
@@ -113,7 +113,7 @@ pub(crate) fn ports(ty: &str, cfg: &Map) -> Result<Ports, String> {
             ],
         )?;
         req_s(cfg, "action")?;
-        one_of(cfg, "on", &["any", "rising", "falling", "change"], "any")?;
+        pick_of(cfg, "on", InvokeOn::Any)?;
         inputs.extend(
             arg_names(cfg)?
                 .into_iter()
@@ -134,7 +134,7 @@ pub(crate) fn ports(ty: &str, cfg: &Map) -> Result<Ports, String> {
                 "run_on_start",
             ],
         )?;
-        one_of(cfg, "on", &["any", "change"], "change")?;
+        pick_of(cfg, "on", SetOn::Change)?;
         f(cfg, "deadband")?;
     }
     outputs.extend(
@@ -150,14 +150,14 @@ pub(crate) fn ports(ty: &str, cfg: &Map) -> Result<Ports, String> {
     })
 }
 
-/// Edge detection of `invoke.on`.
-fn should_fire(on: &str, last: &mut Option<Value>, v: &Value) -> bool {
+/// Edge detection of `invoke.on`. The last sample is kept as it came: a table stays shared.
+fn should_fire(on: InvokeOn, last: &mut Option<Payload>, v: &Payload) -> bool {
     let prev = last.replace(v.clone());
     match on {
-        "rising" => truthy(v) && !prev.as_ref().is_some_and(truthy),
-        "falling" => !truthy(v) && prev.as_ref().is_some_and(truthy),
-        "change" => prev.as_ref() != Some(v),
-        _ => true,
+        InvokeOn::Rising => truthy(v) && !prev.as_deref().is_some_and(truthy),
+        InvokeOn::Falling => !truthy(v) && prev.as_deref().is_some_and(truthy),
+        InvokeOn::Change => prev.as_ref() != Some(v),
+        InvokeOn::Any => true,
     }
 }
 
@@ -171,18 +171,18 @@ enum What {
         action: String,
         /// Each argument's value: its constant, then the last sample on `arg.<name>`.
         args: Map,
-        on: String,
-        last_in: Option<Value>,
-        /// The last sample on `in`: what `"$in"` in `args` stands for.
-        input: Value,
+        on: InvokeOn,
+        last_in: Option<Payload>,
+        /// The last sample on `in`: what `"$in"` in `args` stands for (shared, as it came).
+        input: Payload,
     },
     Set {
         change: bool,
         deadband: f64,
         /// The last value written (what `on: change` compares with).
-        written: Option<Value>,
-        /// The last value on `in`: what a trigger or the interval writes.
-        value: Option<Value>,
+        written: Option<Payload>,
+        /// The last value on `in`: what a trigger or the interval writes (shared, as it came).
+        value: Option<Payload>,
     },
 }
 
@@ -217,7 +217,7 @@ pub(crate) struct Command {
     enabled: bool,
     allow_bad: bool,
     /// The last sample on `trigger`.
-    trigger: Option<Value>,
+    trigger: Option<Payload>,
     /// The number of the last run sent to the writer.
     seq: u64,
     running: bool,
@@ -232,7 +232,12 @@ pub(crate) struct Command {
 }
 
 /// An `invoke` or `set` node (config checked by [`ports`]), for a deployed flow or a preview.
-pub(crate) fn build(ty: &str, id: &str, cfg: &Map, mode: &Mode) -> Result<Box<dyn Node>, String> {
+pub(crate) fn build(
+    ty: &str,
+    id: &str,
+    cfg: &Map,
+    mode: &Mode,
+) -> Result<Box<dyn Node>, ConfigError> {
     ports(ty, cfg)?;
     let what = if ty == "invoke" {
         What::Invoke {
@@ -241,13 +246,13 @@ pub(crate) fn build(ty: &str, id: &str, cfg: &Map, mode: &Mode) -> Result<Box<dy
                 Some(Value::Map(m)) => m.clone(),
                 _ => Map::new(),
             },
-            on: one_of(cfg, "on", &["any", "rising", "falling", "change"], "any")?.to_owned(),
+            on: pick_of(cfg, "on", InvokeOn::Any)?,
             last_in: None,
-            input: Value::Null,
+            input: Payload::default(),
         }
     } else {
         What::Set {
-            change: one_of(cfg, "on", &["any", "change"], "change")? == "change",
+            change: pick_of(cfg, "on", SetOn::Change)? == SetOn::Change,
             deadband: f(cfg, "deadband")?.unwrap_or(0.0),
             written: None,
             value: None,
@@ -261,7 +266,8 @@ pub(crate) fn build(ty: &str, id: &str, cfg: &Map, mode: &Mode) -> Result<Box<dy
         Mode::Preview(sb) => Sink::Capture {
             probe: sb.probe.clone(),
             node: id.to_owned(),
-            key: sb.full_key(&command_target(ty, cfg).ok_or("path: required")?),
+            key: sb
+                .full_key(&command_target(ty, cfg).ok_or_else(|| ConfigError::required("path"))?),
         },
     };
     Ok(Box::new(Command {
@@ -285,7 +291,7 @@ pub(crate) fn build(ty: &str, id: &str, cfg: &Map, mode: &Mode) -> Result<Box<dy
 
 impl Command {
     /// An event on `port`: always sent, as `{event, id}` plus `more`.
-    fn event(&mut self, port: &str, more: &[(&str, Value)], start: bool, out: &mut Out) {
+    fn event(&mut self, port: &'static str, more: &[(&str, Value)], start: bool, out: &mut Out) {
         self.events += 1;
         let mut m = BTreeMap::from([
             ("event".to_owned(), Value::Str(port.to_owned())),
@@ -320,7 +326,7 @@ impl Command {
                 args.iter()
                     .map(|(k, v)| {
                         let v = match v {
-                            Value::Str(s) if s == "$in" => input.clone(),
+                            Value::Str(s) if s == "$in" => input.get().clone(),
                             v => v.clone(),
                         };
                         (k.clone(), v)
@@ -329,8 +335,9 @@ impl Command {
             )),
             What::Set { value, written, .. } => {
                 let v = value.clone()?;
-                *written = Some(v.clone());
-                Some(Job::Set(v))
+                let job = Job::Set(v.get().clone());
+                *written = Some(v);
+                Some(job)
             }
         }
     }
@@ -385,7 +392,7 @@ impl Command {
                         self.set_running(true, out);
                     } else {
                         debug!(path = %self.path, "invoke: calls queued to the limit, call refused");
-                        self.failed(Status::Busy.code(), "calls queued to the limit", out);
+                        self.failed(Status::Busy.into(), "calls queued to the limit", out);
                     }
                 }
                 Job::Set(v) => {
@@ -418,11 +425,11 @@ impl Command {
     }
 
     /// The `error` event, and for `invoke` the older `out` (the message, quality `bad`).
-    fn failed(&mut self, code: u8, message: &str, out: &mut Out) {
+    fn failed(&mut self, code: StatusCode, message: &str, out: &mut Out) {
         self.event(
             "error",
             &[
-                ("code", Value::UInt(u64::from(code))),
+                ("code", Value::UInt(u64::from(code.code()))),
                 ("message", Value::Str(message.to_owned())),
             ],
             false,
@@ -483,14 +490,12 @@ impl Node for Command {
                 out.emit("last_run", Msg::new(Value::UInt(m.t), Quality::Good, m.t));
             }
             "__result" => {
-                let Value::Map(r) = &m.v else { return };
+                let Value::Map(r) = &*m.v else { return };
                 if m.q == Quality::Bad {
-                    let code = r.get("code").and_then(Value::as_f64).unwrap_or(0.0) as u8;
-                    let message = match r.get("message") {
-                        Some(Value::Str(s)) => s.clone(),
-                        _ => String::new(),
-                    };
-                    self.failed(code, &message, out);
+                    // a failure never reads as a success: no valid error code is
+                    // `internal_error`; a user-defined code travels as it is
+                    let f = crate::decode::Failure::of(r);
+                    self.failed(f.code, &f.message, out);
                 } else {
                     if matches!(self.what, What::Invoke { .. }) {
                         let v = r.get("v").cloned().unwrap_or(Value::Null);
@@ -500,7 +505,7 @@ impl Node for Command {
                     self.event("ok", &[], m.start, out);
                 }
                 // the writer is idle once the last run it was given has answered
-                if r.get("seq").and_then(Value::as_f64) == Some(self.seq as f64) {
+                if crate::decode::seq_of(r) == Some(self.seq) {
                     self.set_running(false, out);
                 }
             }
@@ -534,7 +539,7 @@ impl Node for Command {
                         // never act on bad data
                         !bad && {
                             *input = m.v.clone();
-                            should_fire(on, last_in, &m.v)
+                            should_fire(*on, last_in, &m.v)
                         }
                     }
                     What::Set {
@@ -546,7 +551,8 @@ impl Node for Command {
                         !bad && {
                             *value = Some(m.v.clone());
                             let within = *change
-                                && match (written.as_ref().and_then(Value::as_f64), m.v.as_f64()) {
+                                && match (written.as_deref().and_then(Value::as_f64), m.v.as_f64())
+                                {
                                     (Some(a), Some(b)) => (a - b).abs() <= *deadband,
                                     _ => written.as_ref() == Some(&m.v),
                                 };
@@ -570,8 +576,8 @@ impl Node for Command {
                 let Some(slot) = args.get_mut(name) else {
                     return;
                 };
-                let changed = *slot != m.v;
-                *slot = m.v.clone();
+                let changed = m.v != *slot;
+                *slot = m.v.get().clone();
                 let live = Value::Map(args.clone());
                 self.set_param("args", live);
                 // a value born at the start gives the argument its value and runs nothing

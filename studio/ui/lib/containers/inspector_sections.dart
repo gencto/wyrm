@@ -5,6 +5,7 @@ import '../forms/param_form.dart';
 import '../inputs/switch_row.dart';
 import '../theme/extensions/colors.dart';
 import '../theme/radii.dart';
+import '../theme/spacing.dart';
 import '../theme/typography.dart';
 import 'fact_grid.dart';
 
@@ -105,9 +106,9 @@ class InspectorSections extends StatelessWidget {
               child: Text(
                 s.label.toUpperCase(),
                 style: TextStyle(
-                  fontSize: 12,
+                  fontSize: FontSizes.sm,
                   fontWeight: .w600,
-                  letterSpacing: 0.72,
+                  letterSpacing: Trackings.label,
                   color: c.text4,
                 ),
               ),
@@ -122,7 +123,13 @@ class InspectorSections extends StatelessWidget {
                     height: 6,
                     decoration: BoxDecoration(shape: .circle, color: c.ember),
                   ),
-                  Text(n, style: TextStyle(fontSize: 12, color: c.emberSoft)),
+                  Text(
+                    n,
+                    style: TextStyle(
+                      fontSize: FontSizes.sm,
+                      color: c.emberSoft,
+                    ),
+                  ),
                 ],
               ),
           ],
@@ -133,7 +140,10 @@ class InspectorSections extends StatelessWidget {
         if (s.facts.isNotEmpty) FactGrid(facts: s.facts),
         if (s.code.isNotEmpty) _code(c, s.code),
         if (s.text case final t?)
-          Text(t, style: TextStyle(fontSize: 12, color: c.text4)),
+          Text(
+            t,
+            style: TextStyle(fontSize: FontSizes.sm, color: c.text4),
+          ),
       ],
     );
   }
@@ -146,22 +156,28 @@ class InspectorSections extends StatelessWidget {
           crossAxisAlignment: .start,
           spacing: 2,
           children: [
-            Text(f.label, style: TextStyle(fontSize: 14, color: c.text1)),
+            Text(
+              f.label,
+              style: TextStyle(fontSize: FontSizes.lg, color: c.text1),
+            ),
             if (f.description case final d?)
-              Text(d, style: TextStyle(fontSize: 12, color: c.text4)),
+              Text(
+                d,
+                style: TextStyle(fontSize: FontSizes.sm, color: c.text4),
+              ),
           ],
         ),
       ),
       AppSwitch(
-        value: f.value == true,
-        onChanged: f.enabled ? f.onChanged : null,
+        value: f.value == const FlagValue(on: true),
+        onChanged: f.enabled ? (on) => f.onChanged(FlagValue(on: on)) : null,
       ),
     ],
   );
 
   Widget _segments(AppColors c, InspectorSectionVm s) {
     final bar = Container(
-      padding: const EdgeInsets.all(3),
+      padding: Insets.segmentTrack,
       decoration: BoxDecoration(
         color: c.ground3,
         border: .all(color: c.line1),
@@ -185,7 +201,7 @@ class InspectorSections extends StatelessWidget {
                   child: Text(
                     label,
                     style: TextStyle(
-                      fontSize: 13,
+                      fontSize: FontSizes.md,
                       fontWeight: i == s.segment ? .w600 : .w400,
                       color: s.onSegment == null
                           ? c.muted
@@ -204,7 +220,7 @@ class InspectorSections extends StatelessWidget {
   }
 
   Widget _code(AppColors c, List<(String, String)> lines) => Container(
-    padding: const EdgeInsets.all(12),
+    padding: Insets.box,
     decoration: BoxDecoration(
       color: c.ground0,
       border: .all(color: c.line1),
@@ -223,7 +239,10 @@ class InspectorSections extends StatelessWidget {
           ],
         ],
       ),
-      style: mono(size: 12, color: c.text2).copyWith(height: 1.7),
+      style: mono(
+        size: FontSizes.sm,
+        color: c.text2,
+      ).copyWith(height: LineHeights.listing),
     ),
   );
 }

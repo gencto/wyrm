@@ -6,11 +6,14 @@
 //! (mock link), `record`/`replay` (flows on recorded samples), `tree`,
 //! `watch` (= `sub`). See `tools/wyr/README.md`.
 
+#![allow(clippy::print_stdout, reason = "a CLI: what it prints is its result")]
+
 /// `println!` that exits quietly when stdout is closed (`wyr … | head`).
 macro_rules! out {
     ($($t:tt)*) => {{
         use std::io::Write as _;
         if writeln!(std::io::stdout(), $($t)*).is_err() {
+            #[allow(clippy::exit, reason = "a closed stdout (`wyr … | head`) ends the CLI quietly")]
             std::process::exit(0);
         }
     }};
@@ -20,10 +23,14 @@ mod admin;
 mod bench;
 mod dev;
 mod flow;
+mod image;
+mod image_base;
+mod image_part;
 mod pack;
 mod query;
 mod replay;
 mod scaffold;
+mod setup;
 mod sim;
 
 use clap::{Parser, Subcommand};
@@ -166,6 +173,18 @@ enum Cmd {
         #[command(subcommand)]
         cmd: pack::LinkCmd,
     },
+    /// Board images (ADR 0051 §4): `wyr image build` writes a configuration into a base
+    /// image, `wyr image inspect` shows what an image's config region holds, `wyr image
+    /// base` makes a board's base image with OpenWrt's ImageBuilder in a container.
+    Image {
+        #[command(subcommand)]
+        cmd: image::ImageCmd,
+    },
+    /// The first admin of a new board from the setup code of its image (ADR 0051 §3):
+    /// `wyr setup --gateway https://<device address>:8445`. The code and the password are
+    /// asked for (echo off), or read as the first and second line of stdin; the device's
+    /// CA is proven by the code, pinned, and its code printed.
+    Setup(setup::SetupArgs),
     /// Package repositories (ADR 0021): `wyr repo add`; the official links
     /// (ADR 0043): `wyr repo check`, `build`, `index`.
     Repo {
@@ -259,25 +278,31 @@ enum Cmd {
 }
 
 #[tokio::main]
-async fn main() {
+async fn main() -> std::process::ExitCode {
     let cli = Cli::parse();
     if let Err(e) = run(cli).await {
         eprintln!("error: {e}");
-        std::process::exit(1);
+        // Ctrl-C at a prompt of `wyr setup`: the exit code of a shell's Ctrl-C
+        if e.downcast_ref::<setup::Cancelled>().is_some() {
+            return std::process::ExitCode::from(130);
+        }
+        return std::process::ExitCode::FAILURE;
     }
+    std::process::ExitCode::SUCCESS
 }
 
 async fn run(cli: Cli) -> Result<(), Error> {
-    // Commands that need no broker connection.
+    // The broker connection, opened by the commands that need one.
+    let broker = || connect(&cli.connect, &cli.ca, &cli.cert, &cli.tls_key, cli.timeout);
     match cli.cmd {
-        Cmd::Keygen { out } => return keygen(&out),
+        Cmd::Keygen { out } => keygen(&out),
         Cmd::Probe {
             names,
             file,
             gateway,
             user,
             site,
-        } => return probe(names, file, &gateway, &user, &site).await,
+        } => probe(names, file, &gateway, &user, &site).await,
         Cmd::Token {
             key_expr,
             subject,
@@ -297,11 +322,13 @@ async fn run(cli: Cli) -> Result<(), Error> {
                     args_sha256.as_deref()
                 )?
             );
-            return Ok(());
+            Ok(())
         }
-        Cmd::New { what } => return scaffold::run(what),
-        Cmd::Link { cmd } => return pack::run_link(cmd),
-        Cmd::Repo { cmd } => return pack::run_repo(cmd),
+        Cmd::New { what } => scaffold::run(what),
+        Cmd::Link { cmd } => pack::run_link(cmd),
+        Cmd::Repo { cmd } => pack::run_repo(cmd),
+        Cmd::Image { cmd } => Ok(image::run(cmd)?),
+        Cmd::Setup(args) => setup::run(args).await,
         Cmd::Replay {
             file,
             flow,
@@ -322,25 +349,32 @@ async fn run(cli: Cli) -> Result<(), Error> {
                 settle: Duration::from_millis(settle_ms),
             })
             .await?;
-            return Ok(());
+            Ok(())
         }
         Cmd::Sim { what } => {
             let (ep, ca, cert, tls_key) = (&cli.connect, &cli.ca, &cli.cert, &cli.tls_key);
-            let broker = || client_config(ep, ca, cert, tls_key);
-            return sim::run(what, broker, &cli.key).await;
+            let config = || client_config(ep, ca, cert, tls_key);
+            sim::run(what, config, &cli.key).await
         }
-        _ => {}
-    }
-    let client = connect(&cli).await?;
-    match cli.cmd {
-        Cmd::Tree { node, depth } => tree(&client, &node, depth).await,
+        Cmd::Tree { node, depth } => {
+            let client = broker().await?;
+            tree(&client, &node, depth).await
+        }
         Cmd::Dev { flows, site } => {
+            let client = broker().await?;
             let c = client.with_site(&flow::root(&site), &cli.key)?;
             dev::run(&c, &site, &flows).await
         }
-        Cmd::Record { pattern, out, secs } => replay::record(&client, &pattern, &out, secs).await,
-        Cmd::List { node, watch } => list(&client, &node, watch).await,
+        Cmd::Record { pattern, out, secs } => {
+            let client = broker().await?;
+            replay::record(&client, &pattern, &out, secs).await
+        }
+        Cmd::List { node, watch } => {
+            let client = broker().await?;
+            list(&client, &node, watch).await
+        }
         Cmd::Meta { node } => {
+            let client = broker().await?;
             out!("{}", fmt_meta(&client.meta(&node).await?));
             Ok(())
         }
@@ -349,19 +383,26 @@ async fn run(cli: Cli) -> Result<(), Error> {
             matcher,
             depth,
         } => {
+            let client = broker().await?;
             for k in client.resolve(&node, matcher.as_deref(), depth).await? {
                 out!("{k}");
             }
             Ok(())
         }
-        Cmd::Sub { pattern, reliable } => sub(&client, &pattern, reliable).await,
+        Cmd::Sub { pattern, reliable } => {
+            let client = broker().await?;
+            sub(&client, &pattern, reliable).await
+        }
         Cmd::Query {
             text,
             once,
             every_ms,
             json,
             sinks,
-        } => query::run(&client, &text, once, every_ms, json, sinks).await,
+        } => {
+            let client = broker().await?;
+            query::run(&client, &text, once, every_ms, json, sinks).await
+        }
         Cmd::Values {
             node,
             from,
@@ -370,13 +411,14 @@ async fn run(cli: Cli) -> Result<(), Error> {
             window,
             limit,
         } => {
-            let q = wyrm_client::HistoryQuery {
-                from,
-                to,
-                agg,
-                window,
+            let client = broker().await?;
+            let q = wyrm_client::HistoryQuery::from_text(
+                &from,
+                &to,
+                agg.as_deref(),
+                window.as_deref(),
                 limit,
-            };
+            )?;
             for r in client.history(&node, &q).await? {
                 let q = r.q.map_or("", |q| q.name());
                 out!(
@@ -388,6 +430,7 @@ async fn run(cli: Cli) -> Result<(), Error> {
             Ok(())
         }
         Cmd::Set { node, value } => {
+            let client = broker().await?;
             client
                 .with_site(&node, &cli.key)?
                 .set(&node, parse_value(&value))
@@ -396,6 +439,7 @@ async fn run(cli: Cli) -> Result<(), Error> {
             Ok(())
         }
         Cmd::Invoke { node, action, args } => {
+            let client = broker().await?;
             let mut map = BTreeMap::new();
             for a in &args {
                 let (k, v) = parse_param(a)?;
@@ -416,24 +460,19 @@ async fn run(cli: Cli) -> Result<(), Error> {
             }
             Ok(())
         }
-        Cmd::Bench { what } => bench::run(&client.inner, what).await,
+        Cmd::Bench { what } => {
+            let client = broker().await?;
+            bench::run(&client.inner, what).await
+        }
         Cmd::Flow { cmd } => {
+            let client = broker().await?;
             let c = client.with_site(&flow::root(cmd.site()), &cli.key)?;
             flow::run(&c, cmd).await
         }
         Cmd::Admin(cmd) => {
+            let client = broker().await?;
             let c = client.with_site(&format!("wy/{}/sys", cmd.site()), &cli.key)?;
             admin::run(&c, cmd).await
-        }
-        Cmd::Keygen { .. }
-        | Cmd::Probe { .. }
-        | Cmd::Token { .. }
-        | Cmd::New { .. }
-        | Cmd::Link { .. }
-        | Cmd::Repo { .. }
-        | Cmd::Replay { .. }
-        | Cmd::Sim { .. } => {
-            unreachable!("handled above")
         }
     }
 }
@@ -525,11 +564,17 @@ fn client_config(
     Ok(wyrm_client::endpoint::client_config(connect, tls.as_ref())?)
 }
 
-async fn connect(cli: &Cli) -> Result<Ctx, Error> {
-    let zc = client_config(&cli.connect, &cli.ca, &cli.cert, &cli.tls_key)?;
+async fn connect(
+    endpoint: &str,
+    ca: &Option<PathBuf>,
+    cert: &Option<PathBuf>,
+    tls_key: &Option<PathBuf>,
+    timeout_s: u64,
+) -> Result<Ctx, Error> {
+    let zc = client_config(endpoint, ca, cert, tls_key)?;
     let session = zenoh::open(zc).await?;
     Ok(Ctx {
-        inner: WyrmClient::new(session).with_timeout(Duration::from_secs(cli.timeout)),
+        inner: WyrmClient::new(session).with_timeout(Duration::from_secs(timeout_s)),
     })
 }
 
@@ -566,7 +611,7 @@ fn keygen(out: &Path) -> Result<(), Error> {
         return Err(format!("{} exists; not overwriting", out.display()).into());
     }
     let mut seed = [0u8; 32];
-    getrandom::fill(&mut seed).map_err(|e| format!("no randomness: {e}"))?;
+    wyrm_core::rand::fill(&mut seed).map_err(|e| e.to_string())?;
     let key = ed25519_dalek::SigningKey::from_bytes(&seed);
     write_private(out, &hex::encode(seed))?;
     out!("{}", hex::encode(key.verifying_key().to_bytes()));
@@ -619,11 +664,7 @@ fn approval_token(
     if ttl_s == 0 || ttl_s > 900 {
         return Err("ttl-s: 1..=900".into());
     }
-    let perm = wyrm_core::Perm::ALL
-        .iter()
-        .copied()
-        .find(|p| p.name() == perm)
-        .ok_or("perm: none|list|read|write|config")?;
+    let perm = wyrm_core::Perm::from_name(perm).ok_or("perm: none|list|read|write|config")?;
     let mut src = SigningTokens::new(key, site)
         .subject(subject)
         .max(perm)

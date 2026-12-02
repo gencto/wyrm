@@ -10,6 +10,10 @@ import 'package:business/redux/login/actions/log_in_action.dart';
 import 'package:business/redux/login/actions/set_gateway_action.dart';
 import 'package:business/redux/login/actions/set_password_action.dart';
 import 'package:business/redux/login/actions/set_user_action.dart';
+import 'package:business/wyrm/decode/flow_def.dart';
+import 'package:business/wyrm/decode/node_type.dart';
+import 'package:business/wyrm/decode/plain_value.dart';
+import 'package:business/wyrm/mappers/block_cfg.dart';
 import 'package:business/wyrm/mappers/flow_fields.dart';
 import 'package:business/wyrm/mappers/flow_mapper.dart';
 import 'package:business/wyrm/mappers/values.dart';
@@ -22,8 +26,10 @@ import 'package:models/live_value.dart';
 import 'package:models/node_type.dart';
 import 'package:wyrm_client/wyrm_client.dart';
 
+import 'support/block_types.dart';
 import 'support/catalog_0221.dart';
 import 'support/fake_wyrm.dart';
+import 'support/field_tags.dart';
 
 // Operand constants (ADR 0038 §7, spec 06 0.2.19), the `case` block and the
 // new parameter ports (§5b, §8, spec 06 0.2.21) against the broker's own
@@ -31,22 +37,22 @@ import 'support/fake_wyrm.dart';
 
 final Map<String, NodeType> types = {
   for (final t in catalog0221())
-    t['type']! as String: nodeTypeOf(Value.from(t)),
+    t['type']! as String: nodeTypeOf(Value.from(t)).orWarn('test')!,
 };
 
 FlowBlock block(
   String id,
   String type, [
   Map<String, Object?> cfg = const {},
-]) => FlowBlock(id: id, type: type, cfg: cfg.lock);
+]) => FlowBlock(id: id, type: bt(type), cfg: cfg.lock);
 
-List<String> labels(List<FlowField> f) => [for (final x in f) x.label];
+List<String> labels(List<FlowField> f) => [for (final x in f) x.label.tag];
 
 List<String> names(List<FlowField> f) => [for (final x in f) x.name];
 
 FlowField field(FlowBlock b, String name, [List<FlowEdge> edges = const []]) =>
     fieldsOf(
-      types[b.type],
+      types[b.type.wire],
       b,
       edges: edges,
     ).firstWhere((f) => f.name == name);
@@ -100,14 +106,19 @@ void main() {
     test('typed: written under the engine port, read back', () {
       final t = types['concat'];
       final c = block('c', 'concat');
-      final cfg = cfgWithOperandValue(t, c, 'in.0', 'AHU-')!;
+      final cfg = cfgWithOperandValue(t, c, 'in.0', const JsonText('AHU-'))!;
       expect(cfg['values'], {'in.0': 'AHU-'});
       final c2 = c.copyWith(cfg: cfg);
-      expect(operandValueOf(c2, 'in.0'), 'AHU-');
-      final cfg2 = cfgWithOperandValue(t, c2, 'in.1', 2)!;
+      expect(operandValueOf(c2, 'in.0').raw, 'AHU-');
+      final cfg2 = cfgWithOperandValue(t, c2, 'in.1', const JsonNumber(2))!;
       expect(cfg2['values'], {'in.0': 'AHU-', 'in.1': 2});
       expect(
-        cfgWithOperandValue(t, c2, 'in.0', '')!.containsKey('values'),
+        cfgWithOperandValue(
+          t,
+          c2,
+          'in.0',
+          const JsonText(''),
+        )!.containsKey('values'),
         isFalse,
         reason: 'the last constant gone: no values key',
       );
@@ -115,7 +126,12 @@ void main() {
 
     test('refused for parameter ports, events and variables', () {
       expect(
-        cfgWithOperandValue(types['if'], block('i', 'if'), 'in.op', '>'),
+        cfgWithOperandValue(
+          types['if'],
+          block('i', 'if'),
+          'in.op',
+          const JsonText('>'),
+        ),
         isNull,
       );
       expect(
@@ -123,7 +139,7 @@ void main() {
           types['round'],
           block('r', 'round'),
           'in.precision',
-          2,
+          const JsonNumber(2),
         ),
         isNull,
       );
@@ -132,16 +148,26 @@ void main() {
           types['stopwatch'],
           block('s', 'stopwatch'),
           'reset',
-          1,
+          const JsonNumber(1),
         ),
         isNull,
       );
       expect(
-        cfgWithOperandValue(types['number'], block('n', 'number'), 'in', 1),
+        cfgWithOperandValue(
+          types['number'],
+          block('n', 'number'),
+          'in',
+          const JsonNumber(1),
+        ),
         isNull,
       );
       expect(
-        cfgWithOperandValue(types['concat'], block('c', 'concat'), 'in.9', 1),
+        cfgWithOperandValue(
+          types['concat'],
+          block('c', 'concat'),
+          'in.9',
+          const JsonNumber(1),
+        ),
         isNull,
         reason: 'no such variable input',
       );
@@ -179,7 +205,10 @@ void main() {
         'edges': <Object>[],
       });
       final d = flowDraftOf('f', def);
-      expect(operandValuesOf(d.blocks['c']!), {'in.0': 'AHU-', 'in.1': 2});
+      expect(rawFields(operandValuesOf(d.blocks['c']!)), {
+        'in.0': 'AHU-',
+        'in.1': 2,
+      });
       final back = toDart(defOf(d, 4))! as Map;
       expect((back['nodes'] as Map)['c'], {
         'type': 'concat',
@@ -200,7 +229,7 @@ void main() {
       final unbound = FlowDraft(id: 'f', blocks: {'c': c}.lock);
       final bound = unbound.copyWith(edges: const [wire].lock);
       LiveValue? live(String k) => k == 'in:c.in.1'
-          ? LiveValue(time: DateTime.utc(2026), value: 7)
+          ? LiveValue(time: DateTime.utc(2026), value: plainValueOf(7))
           : null;
 
       final typed = fieldValue(c, field(c, 'in.1'), unbound, live);
@@ -218,12 +247,12 @@ void main() {
       final k = block('k', 'case');
       final rows = rowsOf(types['case'], k);
       expect(labels(rows), [
-        'Input',
-        'Operation',
-        'Case 1',
-        'Then 1',
+        '#input',
+        '#operation',
+        '#caseOf 1',
+        '#then 1',
         'Else',
-        'Output',
+        '#output',
       ]);
       expect(names(rows), ['in', 'op', 'in.0', 'in.1', 'else', 'out']);
       final v = variadicOf(types['case'], k)!;
@@ -234,14 +263,14 @@ void main() {
         'inputs': ['0', '1', '2', '3'],
       });
       expect(labels(rowsOf(types['case'], more)), [
-        'Input',
-        'Operation',
-        'Case 1',
-        'Then 1',
-        'Case 2',
-        'Then 2',
+        '#input',
+        '#operation',
+        '#caseOf 1',
+        '#then 1',
+        '#caseOf 2',
+        '#then 2',
         'Else',
-        'Output',
+        '#output',
       ]);
       expect(variadicOf(types['case'], more)!.removes, ['2', '3']);
     });
@@ -257,10 +286,10 @@ void main() {
     test('round: Min precision bindable, a Text output', () {
       final rows = rowsOf(types['round'], block('r', 'round'));
       expect(labels(rows), [
-        'Input',
+        '#input',
         'Precision',
         'Min precision',
-        'Output',
+        '#output',
         'Text',
       ]);
       final min = rows.firstWhere((f) => f.name == 'min_precision');
@@ -279,7 +308,7 @@ void main() {
       );
       expect(
         bindRefusal(
-          types,
+          byType(types),
           d,
           fromBlock: 'n',
           fromPort: 'out',
@@ -330,26 +359,28 @@ void main() {
     FlowBlock b(String id) => s.state.flowEditor.draft!.blocks[id]!;
 
     test('typing a value stores it under the engine port', () {
-      s.dispatchSync(SetOperandValueAction('c', 'in.1', 2));
-      expect(operandValuesOf(b('c')), {'in.0': 'AHU-', 'in.1': 2});
+      s.dispatchSync(SetOperandValueAction('c', 'in.1', const JsonNumber(2)));
+      expect(rawFields(operandValuesOf(b('c'))), {'in.0': 'AHU-', 'in.1': 2});
       expect(s.state.flowEditor.dirty, isTrue);
-      s.dispatchSync(SetOperandValueAction('c', 'in.0', null));
-      expect(operandValuesOf(b('c')), {'in.1': 2});
+      s.dispatchSync(SetOperandValueAction('c', 'in.0', const JsonNull()));
+      expect(rawFields(operandValuesOf(b('c'))), {'in.1': 2});
     });
 
     test('refused for a parameter port and for a type without values', () {
       final before = s.state.flowEditor.draft;
       s
-        ..dispatchSync(SetOperandValueAction('c', 'in.strict', true))
-        ..dispatchSync(SetOperandValueAction('k', 'in.op', '>'))
-        ..dispatchSync(SetOperandValueAction('w', 'reset', 1))
-        ..dispatchSync(SetOperandValueAction('n', 'in', 3));
+        ..dispatchSync(
+          SetOperandValueAction('c', 'in.strict', const JsonBool(true)),
+        )
+        ..dispatchSync(SetOperandValueAction('k', 'in.op', const JsonText('>')))
+        ..dispatchSync(SetOperandValueAction('w', 'reset', const JsonNumber(1)))
+        ..dispatchSync(SetOperandValueAction('n', 'in', const JsonNumber(3)));
       expect(s.state.flowEditor.draft, before);
     });
 
     test('binding keeps the value; unbinding brings it back', () {
       s.dispatchSync(ConnectPortsAction('n', 'out', 'c', 'in.0'));
-      expect(operandValueOf(b('c'), 'in.0'), 'AHU-', reason: 'kept in cfg');
+      expect(operandValueOf(b('c'), 'in.0').raw, 'AHU-', reason: 'kept in cfg');
       final d = s.state.flowEditor.draft!;
       final f = field(b('c'), 'in.0', d.edges.toList());
       expect(fieldValue(b('c'), f, d, (_) => null).bound, isTrue);
@@ -370,7 +401,7 @@ void main() {
       s
         ..dispatchSync(ConnectPortsAction('n', 'out', 'c', 'in.0'))
         ..dispatchSync(RebindEdgeAction('c', 'in.0', 'c', 'in.1'));
-      expect(operandValueOf(b('c'), 'in.0'), 'AHU-');
+      expect(operandValueOf(b('c'), 'in.0').raw, 'AHU-');
       expect(s.state.flowEditor.draft!.edges.single.toPort, 'in.1');
     });
 
@@ -379,13 +410,15 @@ void main() {
       s.dispatchSync(ResizeInputsAction('k', add: true));
       expect(b('k').cfg['inputs'], ['0', '1', '2', '3']);
       s
-        ..dispatchSync(SetOperandValueAction('k', 'in.2', 10))
-        ..dispatchSync(SetOperandValueAction('k', 'in.3', 'normal'))
-        ..dispatchSync(SetOperandValueAction('k', 'in.0', 90))
+        ..dispatchSync(SetOperandValueAction('k', 'in.2', const JsonNumber(10)))
+        ..dispatchSync(
+          SetOperandValueAction('k', 'in.3', const JsonText('normal')),
+        )
+        ..dispatchSync(SetOperandValueAction('k', 'in.0', const JsonNumber(90)))
         ..dispatchSync(ConnectPortsAction('n', 'out', 'k', 'in.3'))
         ..dispatchSync(ResizeInputsAction('k', add: false));
       expect(b('k').cfg['inputs'], ['0', '1']);
-      expect(operandValuesOf(b('k')), {'in.0': 90});
+      expect(rawFields(operandValuesOf(b('k'))), {'in.0': 90});
       expect(s.state.flowEditor.draft!.edges, isEmpty);
       s.dispatchSync(ResizeInputsAction('k', add: false));
       expect(b('k').cfg['inputs'], ['0', '1'], reason: 'one pair at least');

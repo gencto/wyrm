@@ -200,6 +200,16 @@ class S {
     return Intl.message('User', name: 'user', desc: '', args: []);
   }
 
+  /// `Enter the user and the password in their own fields, not in the address.`
+  String get gatewayHasCredentials {
+    return Intl.message(
+      'Enter the user and the password in their own fields, not in the address.',
+      name: 'gatewayHasCredentials',
+      desc: '',
+      args: [],
+    );
+  }
+
   /// `Not a gateway URL (http:// or https:// and a host)`
   String get invalidGatewayUrl {
     return Intl.message(
@@ -768,11 +778,6 @@ class S {
     );
   }
 
-  /// `From`
-  String get colFrom {
-    return Intl.message('From', name: 'colFrom', desc: '', args: []);
-  }
-
   /// `Link`
   String get colLink {
     return Intl.message('Link', name: 'colLink', desc: '', args: []);
@@ -960,16 +965,6 @@ class S {
       name: 'firstSeen',
       desc: '',
       args: [when],
-    );
-  }
-
-  /// `from {address}`
-  String fromAddress(Object address) {
-    return Intl.message(
-      'from $address',
-      name: 'fromAddress',
-      desc: '',
-      args: [address],
     );
   }
 
@@ -2095,6 +2090,46 @@ class S {
     );
   }
 
+  /// `network`
+  String get rightNetwork {
+    return Intl.message('network', name: 'rightNetwork', desc: '', args: []);
+  }
+
+  /// `store`
+  String get rightStore {
+    return Intl.message('store', name: 'rightStore', desc: '', args: []);
+  }
+
+  /// `memory`
+  String get rightMemory {
+    return Intl.message('memory', name: 'rightMemory', desc: '', args: []);
+  }
+
+  /// `call`
+  String get rightCall {
+    return Intl.message('call', name: 'rightCall', desc: '', args: []);
+  }
+
+  /// `{n} MiB`
+  String rightMib(int n) {
+    return Intl.message('$n MiB', name: 'rightMib', desc: '', args: [n]);
+  }
+
+  /// `{n} ms`
+  String rightMs(int n) {
+    return Intl.message('$n ms', name: 'rightMs', desc: '', args: [n]);
+  }
+
+  /// `on {path}`
+  String rightOn(String path) {
+    return Intl.message('on $path', name: 'rightOn', desc: '', args: [path]);
+  }
+
+  /// `none`
+  String get rightsNone {
+    return Intl.message('none', name: 'rightsNone', desc: '', args: []);
+  }
+
   /// `The package asks for these rights`
   String get rightsTitle {
     return Intl.message(
@@ -2258,6 +2293,11 @@ class S {
   /// `Zip file`
   String get zipFile {
     return Intl.message('Zip file', name: 'zipFile', desc: '', args: []);
+  }
+
+  /// `All`
+  String get catalogAll {
+    return Intl.message('All', name: 'catalogAll', desc: '', args: []);
   }
 
   /// `Search the list`
@@ -4161,10 +4201,10 @@ class S {
     );
   }
 
-  /// `Approving needs the gateway to sign the steps for you (docs/studio.md §10 item 1). Approve with wyrm-agent for now.`
+  /// `Approving in Studio comes with its next step. Approve with wyrm-agent for now.`
   String get approveReasonNote {
     return Intl.message(
-      'Approving needs the gateway to sign the steps for you (docs/studio.md §10 item 1). Approve with wyrm-agent for now.',
+      'Approving in Studio comes with its next step. Approve with wyrm-agent for now.',
       name: 'approveReasonNote',
       desc: '',
       args: [],
@@ -6278,6 +6318,11 @@ class S {
     );
   }
 
+  /// `Tidy up`
+  String get fmTidy {
+    return Intl.message('Tidy up', name: 'fmTidy', desc: '', args: []);
+  }
+
   /// `bound`
   String get fmBound {
     return Intl.message('bound', name: 'fmBound', desc: '', args: []);
@@ -7383,6 +7428,16 @@ class S {
     );
   }
 
+  /// `The answer is not a log ({detail}).`
+  String sysLogInvalid(String detail) {
+    return Intl.message(
+      'The answer is not a log ($detail).',
+      name: 'sysLogInvalid',
+      desc: '',
+      args: [detail],
+    );
+  }
+
   /// `Around (UTC)`
   String get sysAround {
     return Intl.message('Around (UTC)', name: 'sysAround', desc: '', args: []);
@@ -7468,6 +7523,36 @@ class S {
     return Intl.message(
       'Cannot save the log',
       name: 'sysLogNotSaved',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The disk is full.`
+  String get sysWriteNoRoom {
+    return Intl.message(
+      'The disk is full.',
+      name: 'sysWriteNoRoom',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The system does not let Studio write there.`
+  String get sysWriteNoAccess {
+    return Intl.message(
+      'The system does not let Studio write there.',
+      name: 'sysWriteNoAccess',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The system did not write the file. The log of Studio says why.`
+  String get sysWriteFailed {
+    return Intl.message(
+      'The system did not write the file. The log of Studio says why.',
+      name: 'sysWriteFailed',
       desc: '',
       args: [],
     );
@@ -8355,6 +8440,16 @@ class S {
     );
   }
 
+  /// `Waiting for the library to answer`
+  String get mbLibraryBusy {
+    return Intl.message(
+      'Waiting for the library to answer',
+      name: 'mbLibraryBusy',
+      desc: '',
+      args: [],
+    );
+  }
+
   /// `The library has no block of this name`
   String get mbNotInLibrary {
     return Intl.message(
@@ -8767,14 +8862,9 @@ class S {
     return Intl.message('Add a row', name: 'rowsAdd', desc: '', args: []);
   }
 
-  /// `Remove this row`
+  /// `Remove`
   String get rowsRemove {
-    return Intl.message(
-      'Remove this row',
-      name: 'rowsRemove',
-      desc: '',
-      args: [],
-    );
+    return Intl.message('Remove', name: 'rowsRemove', desc: '', args: []);
   }
 
   /// `No rows yet`
@@ -10169,6 +10259,41 @@ class S {
     );
   }
 
+  /// `rights`
+  String get errKindRights {
+    return Intl.message('rights', name: 'errKindRights', desc: '', args: []);
+  }
+
+  /// `reach`
+  String get errKindReach {
+    return Intl.message('reach', name: 'errKindReach', desc: '', args: []);
+  }
+
+  /// `input`
+  String get errKindInput {
+    return Intl.message('input', name: 'errKindInput', desc: '', args: []);
+  }
+
+  /// `busy`
+  String get errKindBusy {
+    return Intl.message('busy', name: 'errKindBusy', desc: '', args: []);
+  }
+
+  /// `gone`
+  String get errKindGone {
+    return Intl.message('gone', name: 'errKindGone', desc: '', args: []);
+  }
+
+  /// `broker`
+  String get errKindBroker {
+    return Intl.message('broker', name: 'errKindBroker', desc: '', args: []);
+  }
+
+  /// `studio`
+  String get errKindStudio {
+    return Intl.message('studio', name: 'errKindStudio', desc: '', args: []);
+  }
+
   /// `studio · {type}`
   String errChipStudio(String type) {
     return Intl.message(
@@ -10758,6 +10883,9116 @@ class S {
       name: 'trendMonths',
       desc: '',
       args: [],
+    );
+  }
+
+  /// `Updates`
+  String get updTab {
+    return Intl.message('Updates', name: 'updTab', desc: '', args: []);
+  }
+
+  /// `Links whose package has a newer version. Every link of a package is updated together, and the broker keeps what it needs to go back.`
+  String get updTabNote {
+    return Intl.message(
+      'Links whose package has a newer version. Every link of a package is updated together, and the broker keeps what it needs to go back.',
+      name: 'updTabNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Update all official…`
+  String get updAllOfficial {
+    return Intl.message(
+      'Update all official…',
+      name: 'updAllOfficial',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Package`
+  String get updColPackage {
+    return Intl.message('Package', name: 'updColPackage', desc: '', args: []);
+  }
+
+  /// `Version`
+  String get updColVersion {
+    return Intl.message('Version', name: 'updColVersion', desc: '', args: []);
+  }
+
+  /// `Update from file…`
+  String get updFromFileRow {
+    return Intl.message(
+      'Update from file…',
+      name: 'updFromFileRow',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `updated together`
+  String get updTogether {
+    return Intl.message(
+      'updated together',
+      name: 'updTogether',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Every package is up to date.`
+  String get updNothing {
+    return Intl.message(
+      'Every package is up to date.',
+      name: 'updNothing',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `being checked`
+  String get updRowChecking {
+    return Intl.message(
+      'being checked',
+      name: 'updRowChecking',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Update {package} {from} → {to}`
+  String updTitle(Object package, Object from, Object to) {
+    return Intl.message(
+      'Update $package $from → $to',
+      name: 'updTitle',
+      desc: '',
+      args: [package, from, to],
+    );
+  }
+
+  /// `Update {package} {from} from a file`
+  String updTitleCustom(Object package, Object from) {
+    return Intl.message(
+      'Update $package $from from a file',
+      name: 'updTitleCustom',
+      desc: '',
+      args: [package, from],
+    );
+  }
+
+  /// `official`
+  String get updOfficial {
+    return Intl.message('official', name: 'updOfficial', desc: '', args: []);
+  }
+
+  /// `custom`
+  String get updCustom {
+    return Intl.message('custom', name: 'updCustom', desc: '', args: []);
+  }
+
+  /// `Package of the repository · links that run it: {n}`
+  String updSubOfficial(Object n) {
+    return Intl.message(
+      'Package of the repository · links that run it: $n',
+      name: 'updSubOfficial',
+      desc: '',
+      args: [n],
+    );
+  }
+
+  /// `Custom package · links that run it: {n}`
+  String updSubCustom(Object n) {
+    return Intl.message(
+      'Custom package · links that run it: $n',
+      name: 'updSubCustom',
+      desc: '',
+      args: [n],
+    );
+  }
+
+  /// `What is new in {version}`
+  String updWhatIsNew(Object version) {
+    return Intl.message(
+      'What is new in $version',
+      name: 'updWhatIsNew',
+      desc: '',
+      args: [version],
+    );
+  }
+
+  /// `The repository gives no notes for this version.`
+  String get updNoNotes {
+    return Intl.message(
+      'The repository gives no notes for this version.',
+      name: 'updNoNotes',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `A newer archive`
+  String get updFromFile {
+    return Intl.message(
+      'A newer archive',
+      name: 'updFromFile',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Bring a zip of the package {package} with a higher version. The broker checks it as any install and updates every link of the package.`
+  String updFromFileNote(Object package) {
+    return Intl.message(
+      'Bring a zip of the package $package with a higher version. The broker checks it as any install and updates every link of the package.',
+      name: 'updFromFileNote',
+      desc: '',
+      args: [package],
+    );
+  }
+
+  /// `What changes for the broker`
+  String get updWhatChanges {
+    return Intl.message(
+      'What changes for the broker',
+      name: 'updWhatChanges',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Links that restart ({n}): {links}`
+  String updLinksRestart(Object n, Object links) {
+    return Intl.message(
+      'Links that restart ($n): $links',
+      name: 'updLinksRestart',
+      desc: '',
+      args: [n, links],
+    );
+  }
+
+  /// `Their values pause while each restarts; their nodes are declared again from the settings they keep.`
+  String get updLinksRestartNote {
+    return Intl.message(
+      'Their values pause while each restarts; their nodes are declared again from the settings they keep.',
+      name: 'updLinksRestartNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Hot start, no restart: {links}`
+  String updHotStart(Object links) {
+    return Intl.message(
+      'Hot start, no restart: $links',
+      name: 'updHotStart',
+      desc: '',
+      args: [links],
+    );
+  }
+
+  /// `The running app gets the new code in place.`
+  String get updHotStartNote {
+    return Intl.message(
+      'The running app gets the new code in place.',
+      name: 'updHotStartNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Settings and nodes are kept`
+  String get updKept {
+    return Intl.message(
+      'Settings and nodes are kept',
+      name: 'updKept',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Each link keeps its private data; the new version reads it.`
+  String get updKeptNote {
+    return Intl.message(
+      'Each link keeps its private data; the new version reads it.',
+      name: 'updKeptNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `It asks for more rights`
+  String get updAsksMore {
+    return Intl.message(
+      'It asks for more rights',
+      name: 'updAsksMore',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Rights and network`
+  String get updRights {
+    return Intl.message(
+      'Rights and network',
+      name: 'updRights',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `If the new version asks for more than the links have, the broker installs nothing and lists them here for you to accept.`
+  String get updRightsNote {
+    return Intl.message(
+      'If the new version asks for more than the links have, the broker installs nothing and lists them here for you to accept.',
+      name: 'updRightsNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Store format: same (state {state})`
+  String updStateSame(Object state) {
+    return Intl.message(
+      'Store format: same (state $state)',
+      name: 'updStateSame',
+      desc: '',
+      args: [state],
+    );
+  }
+
+  /// `The new version reads the store of the installed one.`
+  String get updStateSameNote {
+    return Intl.message(
+      'The new version reads the store of the installed one.',
+      name: 'updStateSameNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `It changes the store format (from state {state})`
+  String updStateChanges(Object state) {
+    return Intl.message(
+      'It changes the store format (from state $state)',
+      name: 'updStateChanges',
+      desc: '',
+      args: [state],
+    );
+  }
+
+  /// `The old version cannot read the new store: a rollback restores the store of the restore point.`
+  String get updStateChangesNote {
+    return Intl.message(
+      'The old version cannot read the new store: a rollback restores the store of the restore point.',
+      name: 'updStateChangesNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Store format: the archive says`
+  String get updStateCustom {
+    return Intl.message(
+      'Store format: the archive says',
+      name: 'updStateCustom',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `If the archive does not read the installed store format, the broker refuses an update without a restore point.`
+  String get updStateCustomNote {
+    return Intl.message(
+      'If the archive does not read the installed store format, the broker refuses an update without a restore point.',
+      name: 'updStateCustomNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Before it starts`
+  String get updBefore {
+    return Intl.message(
+      'Before it starts',
+      name: 'updBefore',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Save a restore point of each link (settings, secrets, private data)`
+  String get updOptPoint {
+    return Intl.message(
+      'Save a restore point of each link (settings, secrets, private data)',
+      name: 'updOptPoint',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The store format changes: a rollback needs the restore point`
+  String get updOptPointLocked {
+    return Intl.message(
+      'The store format changes: a rollback needs the restore point',
+      name: 'updOptPointLocked',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Roll back by itself if a link does not come back with all its nodes in 2 min`
+  String get updOptAuto {
+    return Intl.message(
+      'Roll back by itself if a link does not come back with all its nodes in 2 min',
+      name: 'updOptAuto',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Accept the new rights it asks for`
+  String get updOptAccept {
+    return Intl.message(
+      'Accept the new rights it asks for',
+      name: 'updOptAccept',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Then`
+  String get updThen {
+    return Intl.message('Then', name: 'updThen', desc: '', args: []);
+  }
+
+  /// `Needs config on sys/links`
+  String get updNeedsConfig {
+    return Intl.message(
+      'Needs config on sys/links',
+      name: 'updNeedsConfig',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Update links: {n}`
+  String updDo(Object n) {
+    return Intl.message('Update links: $n', name: 'updDo', desc: '', args: [n]);
+  }
+
+  /// `Choose the archive…`
+  String get updChooseArchive {
+    return Intl.message(
+      'Choose the archive…',
+      name: 'updChooseArchive',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Updating {package}`
+  String updUpdating(Object package) {
+    return Intl.message(
+      'Updating $package',
+      name: 'updUpdating',
+      desc: '',
+      args: [package],
+    );
+  }
+
+  /// `Values of its links pause while each restarts.`
+  String get updUpdatingSub {
+    return Intl.message(
+      'Values of its links pause while each restarts.',
+      name: 'updUpdatingSub',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `health check`
+  String get updChecking {
+    return Intl.message(
+      'health check',
+      name: 'updChecking',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `installing`
+  String get updWorking {
+    return Intl.message('installing', name: 'updWorking', desc: '', args: []);
+  }
+
+  /// `Restore points saved`
+  String get updStepPoint {
+    return Intl.message(
+      'Restore points saved',
+      name: 'updStepPoint',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `one for each link`
+  String get updStepPointSaved {
+    return Intl.message(
+      'one for each link',
+      name: 'updStepPointSaved',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Package fetched, checked and unpacked beside the old version`
+  String get updStepPackage {
+    return Intl.message(
+      'Package fetched, checked and unpacked beside the old version',
+      name: 'updStepPackage',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Links restarted`
+  String get updStepRestart {
+    return Intl.message(
+      'Links restarted',
+      name: 'updStepRestart',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Health: every link back with its nodes`
+  String get updStepNodes {
+    return Intl.message(
+      'Health: every link back with its nodes',
+      name: 'updStepNodes',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `declared again: {back} · not back yet or gone: {gone}`
+  String updStepNodesCount(Object back, Object gone) {
+    return Intl.message(
+      'declared again: $back · not back yet or gone: $gone',
+      name: 'updStepNodesCount',
+      desc: '',
+      args: [back, gone],
+    );
+  }
+
+  /// `You can leave this screen; it goes on.`
+  String get updLeave {
+    return Intl.message(
+      'You can leave this screen; it goes on.',
+      name: 'updLeave',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Stop and roll back`
+  String get updStopAndRollBack {
+    return Intl.message(
+      'Stop and roll back',
+      name: 'updStopAndRollBack',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Updating…`
+  String get updUpdatingButton {
+    return Intl.message(
+      'Updating…',
+      name: 'updUpdatingButton',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Rolled back to {version}`
+  String updRolledBackTo(Object version) {
+    return Intl.message(
+      'Rolled back to $version',
+      name: 'updRolledBackTo',
+      desc: '',
+      args: [version],
+    );
+  }
+
+  /// `The links run the kept version again.`
+  String get updRolledBackNote {
+    return Intl.message(
+      'The links run the kept version again.',
+      name: 'updRolledBackNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{version} stays, a link did not answer`
+  String updFailed(Object version) {
+    return Intl.message(
+      '$version stays, a link did not answer',
+      name: 'updFailed',
+      desc: '',
+      args: [version],
+    );
+  }
+
+  /// `The health check ended without an answer from every link.`
+  String get updFailedNote {
+    return Intl.message(
+      'The health check ended without an answer from every link.',
+      name: 'updFailedNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The links run {version}`
+  String updRuns(Object version) {
+    return Intl.message(
+      'The links run $version',
+      name: 'updRuns',
+      desc: '',
+      args: [version],
+    );
+  }
+
+  /// `{links}: back with all their nodes.`
+  String updRunsNote(Object links) {
+    return Intl.message(
+      '$links: back with all their nodes.',
+      name: 'updRunsNote',
+      desc: '',
+      args: [links],
+    );
+  }
+
+  /// `{package} update rolled back`
+  String updTitleRolledBack(Object package) {
+    return Intl.message(
+      '$package update rolled back',
+      name: 'updTitleRolledBack',
+      desc: '',
+      args: [package],
+    );
+  }
+
+  /// `{package} updated`
+  String updTitleDone(Object package) {
+    return Intl.message(
+      '$package updated',
+      name: 'updTitleDone',
+      desc: '',
+      args: [package],
+    );
+  }
+
+  /// `links: {n}`
+  String updLinksCount(Object n) {
+    return Intl.message(
+      'links: $n',
+      name: 'updLinksCount',
+      desc: '',
+      args: [n],
+    );
+  }
+
+  /// `rolled back`
+  String get updPillRolledBack {
+    return Intl.message(
+      'rolled back',
+      name: 'updPillRolledBack',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `unknown`
+  String get updPillUnknown {
+    return Intl.message('unknown', name: 'updPillUnknown', desc: '', args: []);
+  }
+
+  /// `The broker ended it as “{result}”`
+  String updUnknownResult(String result) {
+    return Intl.message(
+      'The broker ended it as “$result”',
+      name: 'updUnknownResult',
+      desc: '',
+      args: [result],
+    );
+  }
+
+  /// `Studio does not know this result. The broker's log says more.`
+  String get updUnknownResultNote {
+    return Intl.message(
+      'Studio does not know this result. The broker\'s log says more.',
+      name: 'updUnknownResultNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The broker gave no reason.`
+  String get installNoWords {
+    return Intl.message(
+      'The broker gave no reason.',
+      name: 'installNoWords',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `failed`
+  String get updPillFailed {
+    return Intl.message('failed', name: 'updPillFailed', desc: '', args: []);
+  }
+
+  /// `done`
+  String get updPillDone {
+    return Intl.message('done', name: 'updPillDone', desc: '', args: []);
+  }
+
+  /// `Nodes before and after`
+  String get updNodes {
+    return Intl.message(
+      'Nodes before and after',
+      name: 'updNodes',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `kept`
+  String get updKeptTile {
+    return Intl.message('kept', name: 'updKeptTile', desc: '', args: []);
+  }
+
+  /// `new`
+  String get updNewTile {
+    return Intl.message('new', name: 'updNewTile', desc: '', args: []);
+  }
+
+  /// `gone`
+  String get updGoneTile {
+    return Intl.message('gone', name: 'updGoneTile', desc: '', args: []);
+  }
+
+  /// `Restore points`
+  String get updPoints {
+    return Intl.message(
+      'Restore points',
+      name: 'updPoints',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `No restore point is kept for its links.`
+  String get updNoPoints {
+    return Intl.message(
+      'No restore point is kept for its links.',
+      name: 'updNoPoints',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{link} · {version} · before update`
+  String updPointBeforeUpdate(Object link, Object version) {
+    return Intl.message(
+      '$link · $version · before update',
+      name: 'updPointBeforeUpdate',
+      desc: '',
+      args: [link, version],
+    );
+  }
+
+  /// `{link} · before a restore from a backup`
+  String updPointBeforeRestore(Object link) {
+    return Intl.message(
+      '$link · before a restore from a backup',
+      name: 'updPointBeforeRestore',
+      desc: '',
+      args: [link],
+    );
+  }
+
+  /// `Roll back to {version}…`
+  String updRollBackTo(Object version) {
+    return Intl.message(
+      'Roll back to $version…',
+      name: 'updRollBackTo',
+      desc: '',
+      args: [version],
+    );
+  }
+
+  /// `{version} stays installed until {when}. A restore point is sealed for this broker and stays on it.`
+  String updKeptUntil(Object version, Object when) {
+    return Intl.message(
+      '$version stays installed until $when. A restore point is sealed for this broker and stays on it.',
+      name: 'updKeptUntil',
+      desc: '',
+      args: [version, when],
+    );
+  }
+
+  /// `Audit: update_rollback`
+  String get updAuditRollback {
+    return Intl.message(
+      'Audit: update_rollback',
+      name: 'updAuditRollback',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Audit: package_update, restore_point`
+  String get updAuditUpdate {
+    return Intl.message(
+      'Audit: package_update, restore_point',
+      name: 'updAuditUpdate',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Close`
+  String get updClose {
+    return Intl.message('Close', name: 'updClose', desc: '', args: []);
+  }
+
+  /// `Open the log`
+  String get updOpenLog {
+    return Intl.message('Open the log', name: 'updOpenLog', desc: '', args: []);
+  }
+
+  /// `Open {link}`
+  String updOpenLink(Object link) {
+    return Intl.message(
+      'Open $link',
+      name: 'updOpenLink',
+      desc: '',
+      args: [link],
+    );
+  }
+
+  /// `Roll back {package} to {version}?`
+  String updRollBackTitle(Object package, Object version) {
+    return Intl.message(
+      'Roll back $package to $version?',
+      name: 'updRollBackTitle',
+      desc: '',
+      args: [package, version],
+    );
+  }
+
+  /// `These links stop and start on {version}: {links}. The broker puts their private data back to the restore point of the update when the update changed the store format or did not end well; after an update that ended well they keep the data they have. After it no version is kept: there is no second rollback.`
+  String updRollBackNote(Object version, Object links) {
+    return Intl.message(
+      'These links stop and start on $version: $links. The broker puts their private data back to the restore point of the update when the update changed the store format or did not end well; after an update that ended well they keep the data they have. After it no version is kept: there is no second rollback.',
+      name: 'updRollBackNote',
+      desc: '',
+      args: [version, links],
+    );
+  }
+
+  /// `Roll back`
+  String get updRollBack {
+    return Intl.message('Roll back', name: 'updRollBack', desc: '', args: []);
+  }
+
+  /// `Update to {version}`
+  String actUpdateTo(Object version) {
+    return Intl.message(
+      'Update to $version',
+      name: 'actUpdateTo',
+      desc: '',
+      args: [version],
+    );
+  }
+
+  /// `A newer version of its package is in the repository. Review what changes first.`
+  String get actUpdateToNote {
+    return Intl.message(
+      'A newer version of its package is in the repository. Review what changes first.',
+      name: 'actUpdateToNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Versions and restore points`
+  String get actVersions {
+    return Intl.message(
+      'Versions and restore points',
+      name: 'actVersions',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The last update, the restore points of this link, roll back to the kept version.`
+  String get actVersionsNote {
+    return Intl.message(
+      'The last update, the restore points of this link, roll back to the kept version.',
+      name: 'actVersionsNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Update from file…`
+  String get actUpdateFromFile {
+    return Intl.message(
+      'Update from file…',
+      name: 'actUpdateFromFile',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `A custom package: bring a newer archive of it.`
+  String get actUpdateFromFileNote {
+    return Intl.message(
+      'A custom package: bring a newer archive of it.',
+      name: 'actUpdateFromFileNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Restore points`
+  String get factRestorePoints {
+    return Intl.message(
+      'Restore points',
+      name: 'factRestorePoints',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `This session reaches the site through an upstream broker: its keys and a passphrase-sealed file never travel up. Sign in at the site's own gateway.`
+  String get bakSecretsUpstream {
+    return Intl.message(
+      'This session reaches the site through an upstream broker: its keys and a passphrase-sealed file never travel up. Sign in at the site\'s own gateway.',
+      name: 'bakSecretsUpstream',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The host does not let secrets leave this broker (backups.export_secrets is false in wyrmd.json5). Secrets are sealed for this site.`
+  String get bakSecretsHost {
+    return Intl.message(
+      'The host does not let secrets leave this broker (backups.export_secrets is false in wyrmd.json5). Secrets are sealed for this site.',
+      name: 'bakSecretsHost',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Control plane`
+  String get bakSecControl {
+    return Intl.message(
+      'Control plane',
+      name: 'bakSecControl',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Keys and secrets`
+  String get bakSecKeys {
+    return Intl.message(
+      'Keys and secrets',
+      name: 'bakSecKeys',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Dataflows`
+  String get bakSecDataflows {
+    return Intl.message(
+      'Dataflows',
+      name: 'bakSecDataflows',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Broker storage`
+  String get bakSecStorage {
+    return Intl.message(
+      'Broker storage',
+      name: 'bakSecStorage',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `History`
+  String get bakSecHistory {
+    return Intl.message('History', name: 'bakSecHistory', desc: '', args: []);
+  }
+
+  /// `Links`
+  String get bakSecLinks {
+    return Intl.message('Links', name: 'bakSecLinks', desc: '', args: []);
+  }
+
+  /// `Installed packages`
+  String get bakSecPackages {
+    return Intl.message(
+      'Installed packages',
+      name: 'bakSecPackages',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `wyrmd.json5 (read only)`
+  String get bakSecConfig {
+    return Intl.message(
+      'wyrmd.json5 (read only)',
+      name: 'bakSecConfig',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Settings`
+  String get bakSecSettings {
+    return Intl.message('Settings', name: 'bakSecSettings', desc: '', args: []);
+  }
+
+  /// `Private data`
+  String get bakSecData {
+    return Intl.message('Private data', name: 'bakSecData', desc: '', args: []);
+  }
+
+  /// `Package`
+  String get bakSecPackage {
+    return Intl.message('Package', name: 'bakSecPackage', desc: '', args: []);
+  }
+
+  /// `Registry (links, grants, peers, tokens), users and roles, flow store, audit. Needed to restore anything else.`
+  String get bakSecControlNote {
+    return Intl.message(
+      'Registry (links, grants, peers, tokens), users and roles, flow store, audit. Needed to restore anything else.',
+      name: 'bakSecControlNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Site CA, state and secrets keys, gateway keys, link tokens and sealed secrets. Sealed with the passphrase below.`
+  String get bakSecKeysNote {
+    return Intl.message(
+      'Site CA, state and secrets keys, gateway keys, link tokens and sealed secrets. Sealed with the passphrase below.',
+      name: 'bakSecKeysNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The artifacts of the flow engine; the flows themselves are in the control plane.`
+  String get bakSecDataflowsNote {
+    return Intl.message(
+      'The artifacts of the flow engine; the flows themselves are in the control plane.',
+      name: 'bakSecDataflowsNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The storage tree and its values, with a JSON export for people.`
+  String get bakSecStorageNote {
+    return Intl.message(
+      'The storage tree and its values, with a JSON export for people.',
+      name: 'bakSecStorageNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The recorded days of the historian and its index.`
+  String get bakSecHistoryNote {
+    return Intl.message(
+      'The recorded days of the historian and its index.',
+      name: 'bakSecHistoryNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The recorded rows of its points.`
+  String get bakSecLinkHistoryNote {
+    return Intl.message(
+      'The recorded rows of its points.',
+      name: 'bakSecLinkHistoryNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Per link: its definition, its secrets and its private data, sealed. Their packages go in too.`
+  String get bakSecLinksNote {
+    return Intl.message(
+      'Per link: its definition, its secrets and its private data, sealed. Their packages go in too.',
+      name: 'bakSecLinksNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Every installed package as its files, so a restore needs no repository.`
+  String get bakSecPackagesNote {
+    return Intl.message(
+      'Every installed package as its files, so a restore needs no repository.',
+      name: 'bakSecPackagesNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The configuration with secrets masked, for reference; a restore never writes it.`
+  String get bakSecConfigNote {
+    return Intl.message(
+      'The configuration with secrets masked, for reference; a restore never writes it.',
+      name: 'bakSecConfigNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The link's definition: driver, mode, params, grants.`
+  String get bakSecSettingsNote {
+    return Intl.message(
+      'The link\'s definition: driver, mode, params, grants.',
+      name: 'bakSecSettingsNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Its secrets and its private directory: the runtime edits of a driver (connections, devices, points), a portable app's store.`
+  String get bakSecDataNote {
+    return Intl.message(
+      'Its secrets and its private directory: the runtime edits of a driver (connections, devices, points), a portable app\'s store.',
+      name: 'bakSecDataNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The package it runs, as its files, so it restores where the repository cannot be reached.`
+  String get bakSecPackageNote {
+    return Intl.message(
+      'The package it runs, as its files, so it restores where the repository cannot be reached.',
+      name: 'bakSecPackageNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Last 7 days`
+  String get bakLast7 {
+    return Intl.message('Last 7 days', name: 'bakLast7', desc: '', args: []);
+  }
+
+  /// `Last 30 days`
+  String get bakLast30 {
+    return Intl.message('Last 30 days', name: 'bakLast30', desc: '', args: []);
+  }
+
+  /// `Last 90 days`
+  String get bakLast90 {
+    return Intl.message('Last 90 days', name: 'bakLast90', desc: '', args: []);
+  }
+
+  /// `All`
+  String get bakAll {
+    return Intl.message('All', name: 'bakAll', desc: '', args: []);
+  }
+
+  /// `Give a passphrase of at least 12 characters below: the keys are sealed with it.`
+  String get bakKeysNeedPassphrase {
+    return Intl.message(
+      'Give a passphrase of at least 12 characters below: the keys are sealed with it.',
+      name: 'bakKeysNeedPassphrase',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The host lists no file-store link for backups (backups.send_links in wyrmd.json5).`
+  String get bakNoSendLinks {
+    return Intl.message(
+      'The host lists no file-store link for backups (backups.send_links in wyrmd.json5).',
+      name: 'bakNoSendLinks',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `A backup with Keys and secrets is never sent: download it at the site's own gateway.`
+  String get bakKeysNeverSent {
+    return Intl.message(
+      'A backup with Keys and secrets is never sent: download it at the site\'s own gateway.',
+      name: 'bakKeysNeverSent',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Back up {site}`
+  String bakTitle(Object site) {
+    return Intl.message(
+      'Back up $site',
+      name: 'bakTitle',
+      desc: '',
+      args: [site],
+    );
+  }
+
+  /// `Back up the link {link}`
+  String bakTitleLink(Object link) {
+    return Intl.message(
+      'Back up the link $link',
+      name: 'bakTitleLink',
+      desc: '',
+      args: [link],
+    );
+  }
+
+  /// `Pick what goes in. One .wyrm-backup file (a zip with a manifest); the broker keeps running while it is made.`
+  String get bakSub {
+    return Intl.message(
+      'Pick what goes in. One .wyrm-backup file (a zip with a manifest); the broker keeps running while it is made.',
+      name: 'bakSub',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `One .wyrm-link file with what {link} needs to come back, here or on another broker.`
+  String bakSubLink(Object link) {
+    return Intl.message(
+      'One .wyrm-link file with what $link needs to come back, here or on another broker.',
+      name: 'bakSubLink',
+      desc: '',
+      args: [link],
+    );
+  }
+
+  /// `What goes in`
+  String get bakWhatGoesIn {
+    return Intl.message(
+      'What goes in',
+      name: 'bakWhatGoesIn',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `always`
+  String get bakTagAlways {
+    return Intl.message('always', name: 'bakTagAlways', desc: '', args: []);
+  }
+
+  /// `passphrase`
+  String get bakTagPassphrase {
+    return Intl.message(
+      'passphrase',
+      name: 'bakTagPassphrase',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `sealed for this site`
+  String get bakTagSite {
+    return Intl.message(
+      'sealed for this site',
+      name: 'bakTagSite',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Link`
+  String get bakFactLink {
+    return Intl.message('Link', name: 'bakFactLink', desc: '', args: []);
+  }
+
+  /// `Restore it with Links › Add a link › From backup: on this broker (it replaces the link, after a restore point) or on another one as a new link.`
+  String get bakLinkRestoreNote {
+    return Intl.message(
+      'Restore it with Links › Add a link › From backup: on this broker (it replaces the link, after a restore point) or on another one as a new link.',
+      name: 'bakLinkRestoreNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Passphrase for the keys and secrets`
+  String get bakPassphrase {
+    return Intl.message(
+      'Passphrase for the keys and secrets',
+      name: 'bakPassphrase',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Passphrase for its private data`
+  String get bakPassphraseLink {
+    return Intl.message(
+      'Passphrase for its private data',
+      name: 'bakPassphraseLink',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `At least {n} characters`
+  String bakPassphraseShort(Object n) {
+    return Intl.message(
+      'At least $n characters',
+      name: 'bakPassphraseShort',
+      desc: '',
+      args: [n],
+    );
+  }
+
+  /// `Seals Keys and secrets and the links' secrets (Argon2id). Without it the keys stay out and link secrets are sealed for this site. Studio never stores it.`
+  String get bakPassphraseNote {
+    return Intl.message(
+      'Seals Keys and secrets and the links\' secrets (Argon2id). Without it the keys stay out and link secrets are sealed for this site. Studio never stores it.',
+      name: 'bakPassphraseNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `With it the file opens on any broker. Without it Private data is sealed for this site and opens only on a broker with its keys. Studio never stores it.`
+  String get bakPassphraseLinkNote {
+    return Intl.message(
+      'With it the file opens on any broker. Without it Private data is sealed for this site and opens only on a broker with its keys. Studio never stores it.',
+      name: 'bakPassphraseLinkNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Where`
+  String get bakWhere {
+    return Intl.message('Where', name: 'bakWhere', desc: '', args: []);
+  }
+
+  /// `This computer`
+  String get bakWhereComputer {
+    return Intl.message(
+      'This computer',
+      name: 'bakWhereComputer',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `File store link…`
+  String get bakWhereStore {
+    return Intl.message(
+      'File store link…',
+      name: 'bakWhereStore',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Keep on the broker`
+  String get bakWhereBroker {
+    return Intl.message(
+      'Keep on the broker',
+      name: 'bakWhereBroker',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Downloaded in parts when it is ready; also kept on the broker for {days} days.`
+  String bakWhereComputerNote(Object days) {
+    return Intl.message(
+      'Downloaded in parts when it is ready; also kept on the broker for $days days.',
+      name: 'bakWhereComputerNote',
+      desc: '',
+      args: [days],
+    );
+  }
+
+  /// `A file-store link (S3, WebDAV, a disk) takes it from the broker without passing through this computer.`
+  String get bakWhereStoreNote {
+    return Intl.message(
+      'A file-store link (S3, WebDAV, a disk) takes it from the broker without passing through this computer.',
+      name: 'bakWhereStoreNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Kept in Backups for {days} days.`
+  String bakWhereBrokerNote(Object days) {
+    return Intl.message(
+      'Kept in Backups for $days days.',
+      name: 'bakWhereBrokerNote',
+      desc: '',
+      args: [days],
+    );
+  }
+
+  /// `File-store link`
+  String get bakSendLink {
+    return Intl.message(
+      'File-store link',
+      name: 'bakSendLink',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Connection`
+  String get bakSendConnection {
+    return Intl.message(
+      'Connection',
+      name: 'bakSendConnection',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `This link has no connection.`
+  String get bakNoConnections {
+    return Intl.message(
+      'This link has no connection.',
+      name: 'bakNoConnections',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Folder (set on the host)`
+  String get bakSendFolder {
+    return Intl.message(
+      'Folder (set on the host)',
+      name: 'bakSendFolder',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `File name or sub-path`
+  String get bakSendPath {
+    return Intl.message(
+      'File name or sub-path',
+      name: 'bakSendPath',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Empty: the backup's own file name. A sub-folder must exist; a name that exists is refused, never replaced.`
+  String get bakSendPathNote {
+    return Intl.message(
+      'Empty: the backup\'s own file name. A sub-folder must exist; a name that exists is refused, never replaced.',
+      name: 'bakSendPathNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `config on sys`
+  String get bakNeedsConfig {
+    return Intl.message(
+      'config on sys',
+      name: 'bakNeedsConfig',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `config on sys/links`
+  String get bakNeedsConfigLinks {
+    return Intl.message(
+      'config on sys/links',
+      name: 'bakNeedsConfigLinks',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `About {size} · {rights}`
+  String bakAbout(Object size, Object rights) {
+    return Intl.message(
+      'About $size · $rights',
+      name: 'bakAbout',
+      desc: '',
+      args: [size, rights],
+    );
+  }
+
+  /// `Back up`
+  String get bakDo {
+    return Intl.message('Back up', name: 'bakDo', desc: '', args: []);
+  }
+
+  /// `Back up {link}`
+  String bakDoLink(Object link) {
+    return Intl.message(
+      'Back up $link',
+      name: 'bakDoLink',
+      desc: '',
+      args: [link],
+    );
+  }
+
+  /// `Choose a link and a connection`
+  String get bakChooseConnection {
+    return Intl.message(
+      'Choose a link and a connection',
+      name: 'bakChooseConnection',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Backup of {what} failed`
+  String bakFailedTitle(Object what) {
+    return Intl.message(
+      'Backup of $what failed',
+      name: 'bakFailedTitle',
+      desc: '',
+      args: [what],
+    );
+  }
+
+  /// `The broker did not make the backup`
+  String get bakFailed {
+    return Intl.message(
+      'The broker did not make the backup',
+      name: 'bakFailed',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Backing up {what}`
+  String bakProgressTitle(Object what) {
+    return Intl.message(
+      'Backing up $what',
+      name: 'bakProgressTitle',
+      desc: '',
+      args: [what],
+    );
+  }
+
+  /// `You can close this; the broker finishes it and keeps it under Backups.`
+  String get bakProgressSub {
+    return Intl.message(
+      'You can close this; the broker finishes it and keeps it under Backups.',
+      name: 'bakProgressSub',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Each store is read at one consistent moment, inside its own read transaction; the broker keeps running and writing.`
+  String get bakConsistent {
+    return Intl.message(
+      'Each store is read at one consistent moment, inside its own read transaction; the broker keeps running and writing.',
+      name: 'bakConsistent',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Backing up…`
+  String get bakWorking {
+    return Intl.message('Backing up…', name: 'bakWorking', desc: '', args: []);
+  }
+
+  /// `Backup ready`
+  String get bakDoneTitle {
+    return Intl.message(
+      'Backup ready',
+      name: 'bakDoneTitle',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Kept on the broker until {when} (Backups).`
+  String bakDoneSub(Object when) {
+    return Intl.message(
+      'Kept on the broker until $when (Backups).',
+      name: 'bakDoneSub',
+      desc: '',
+      args: [when],
+    );
+  }
+
+  /// `Saved {name}`
+  String bakSaved(Object name) {
+    return Intl.message(
+      'Saved $name',
+      name: 'bakSaved',
+      desc: '',
+      args: [name],
+    );
+  }
+
+  /// `{size} · sections: {n}`
+  String bakSavedNote(Object size, Object n) {
+    return Intl.message(
+      '$size · sections: $n',
+      name: 'bakSavedNote',
+      desc: '',
+      args: [size, n],
+    );
+  }
+
+  /// `Contents`
+  String get bakFactContents {
+    return Intl.message(
+      'Contents',
+      name: 'bakFactContents',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Secrets`
+  String get bakFactSealed {
+    return Intl.message('Secrets', name: 'bakFactSealed', desc: '', args: []);
+  }
+
+  /// `Made by`
+  String get bakFactBy {
+    return Intl.message('Made by', name: 'bakFactBy', desc: '', args: []);
+  }
+
+  /// `Sent to`
+  String get bakFactSent {
+    return Intl.message('Sent to', name: 'bakFactSent', desc: '', args: []);
+  }
+
+  /// `sealed with the passphrase`
+  String get bakSealedPassphrase {
+    return Intl.message(
+      'sealed with the passphrase',
+      name: 'bakSealedPassphrase',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `sealed for {site}: opens only on a broker with its keys`
+  String bakSealedBroker(Object site) {
+    return Intl.message(
+      'sealed for $site: opens only on a broker with its keys',
+      name: 'bakSealedBroker',
+      desc: '',
+      args: [site],
+    );
+  }
+
+  /// `none in it`
+  String get bakSealedNone {
+    return Intl.message(
+      'none in it',
+      name: 'bakSealedNone',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `It holds the site's keys: whoever has the file and the passphrase is an administrator of {site}.`
+  String bakKeysWarning(Object site) {
+    return Intl.message(
+      'It holds the site\'s keys: whoever has the file and the passphrase is an administrator of $site.',
+      name: 'bakKeysWarning',
+      desc: '',
+      args: [site],
+    );
+  }
+
+  /// `A backup is as sensitive as the broker's data directory: keep it where only administrators reach it.`
+  String get bakSensitive {
+    return Intl.message(
+      'A backup is as sensitive as the broker\'s data directory: keep it where only administrators reach it.',
+      name: 'bakSensitive',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Downloading: {done} of {size}`
+  String bakDownloading(Object done, Object size) {
+    return Intl.message(
+      'Downloading: $done of $size',
+      name: 'bakDownloading',
+      desc: '',
+      args: [done, size],
+    );
+  }
+
+  /// `Saved to {path}; SHA-256 checked.`
+  String bakSavedTo(Object path) {
+    return Intl.message(
+      'Saved to $path; SHA-256 checked.',
+      name: 'bakSavedTo',
+      desc: '',
+      args: [path],
+    );
+  }
+
+  /// `Sending to {to}`
+  String bakSending(Object to) {
+    return Intl.message(
+      'Sending to $to',
+      name: 'bakSending',
+      desc: '',
+      args: [to],
+    );
+  }
+
+  /// `Not sent: {error}`
+  String bakSendFailed(Object error) {
+    return Intl.message(
+      'Not sent: $error',
+      name: 'bakSendFailed',
+      desc: '',
+      args: [error],
+    );
+  }
+
+  /// `Download…`
+  String get bakDownload {
+    return Intl.message('Download…', name: 'bakDownload', desc: '', args: []);
+  }
+
+  /// `Cancel the download`
+  String get bakCancelDownload {
+    return Intl.message(
+      'Cancel the download',
+      name: 'bakCancelDownload',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Send`
+  String get bakSend {
+    return Intl.message('Send', name: 'bakSend', desc: '', args: []);
+  }
+
+  /// `Show in Backups`
+  String get bakShow {
+    return Intl.message('Show in Backups', name: 'bakShow', desc: '', args: []);
+  }
+
+  /// `Choose the folder for {name}`
+  String bakChooseFolder(Object name) {
+    return Intl.message(
+      'Choose the folder for $name',
+      name: 'bakChooseFolder',
+      desc: '',
+      args: [name],
+    );
+  }
+
+  /// `Give the passphrase of the backup: the keys are restored only with it.`
+  String get rstKeysNeedPassphrase {
+    return Intl.message(
+      'Give the passphrase of the backup: the keys are restored only with it.',
+      name: 'rstKeysNeedPassphrase',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `This session reaches the site through an upstream broker: the broker refuses a replace from above. Add is open.`
+  String get rstReplaceUpstream {
+    return Intl.message(
+      'This session reaches the site through an upstream broker: the broker refuses a replace from above. Add is open.',
+      name: 'rstReplaceUpstream',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The check found problems that block a replace.`
+  String get rstReplaceProblems {
+    return Intl.message(
+      'The check found problems that block a replace.',
+      name: 'rstReplaceProblems',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Restore {site} from a backup`
+  String rstTitle(Object site) {
+    return Intl.message(
+      'Restore $site from a backup',
+      name: 'rstTitle',
+      desc: '',
+      args: [site],
+    );
+  }
+
+  /// `{site} restarts and applies the backup`
+  String rstRestarting(Object site) {
+    return Intl.message(
+      '$site restarts and applies the backup',
+      name: 'rstRestarting',
+      desc: '',
+      args: [site],
+    );
+  }
+
+  /// `Studio reconnects by itself.`
+  String get rstRestartingNote {
+    return Intl.message(
+      'Studio reconnects by itself.',
+      name: 'rstRestartingNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `A backup of what is replaced was made first (pre-restore, in Backups). The broker stops, and its next start applies the staged sections before any store opens.`
+  String get rstRestartingMore {
+    return Intl.message(
+      'A backup of what is replaced was made first (pre-restore, in Backups). The broker stops, and its next start applies the staged sections before any store opens.',
+      name: 'rstRestartingMore',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Added; nothing was replaced, no restart`
+  String get rstAdded {
+    return Intl.message(
+      'Added; nothing was replaced, no restart',
+      name: 'rstAdded',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Sections`
+  String get rstFactSections {
+    return Intl.message(
+      'Sections',
+      name: 'rstFactSections',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Pick a .wyrm-backup file.`
+  String get rstPick {
+    return Intl.message(
+      'Pick a .wyrm-backup file.',
+      name: 'rstPick',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The file goes to the broker in parts. Nothing changes until you have seen what the broker found in it.`
+  String get rstPickNote {
+    return Intl.message(
+      'The file goes to the broker in parts. Nothing changes until you have seen what the broker found in it.',
+      name: 'rstPickNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Uploading: {done} of {size}`
+  String rstUploading(Object done, Object size) {
+    return Intl.message(
+      'Uploading: $done of $size',
+      name: 'rstUploading',
+      desc: '',
+      args: [done, size],
+    );
+  }
+
+  /// `The file is on the broker`
+  String get rstUploaded {
+    return Intl.message(
+      'The file is on the broker',
+      name: 'rstUploaded',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Nothing was changed yet. The check reads its manifest and compares it with this broker.`
+  String get rstUploadedNote {
+    return Intl.message(
+      'Nothing was changed yet. The check reads its manifest and compares it with this broker.',
+      name: 'rstUploadedNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Passphrase of the backup`
+  String get rstPassphrase {
+    return Intl.message(
+      'Passphrase of the backup',
+      name: 'rstPassphrase',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Only for a backup sealed with one. Studio never stores it.`
+  String get rstPassphraseNote {
+    return Intl.message(
+      'Only for a backup sealed with one. Studio never stores it.',
+      name: 'rstPassphraseNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Sent again with the restore. Studio never stores it.`
+  String get rstPassphraseKept {
+    return Intl.message(
+      'Sent again with the restore. Studio never stores it.',
+      name: 'rstPassphraseKept',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Choose the file…`
+  String get rstChoose {
+    return Intl.message(
+      'Choose the file…',
+      name: 'rstChoose',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Check the file`
+  String get rstCheck {
+    return Intl.message('Check the file', name: 'rstCheck', desc: '', args: []);
+  }
+
+  /// `Uploading…`
+  String get rstUploadingButton {
+    return Intl.message(
+      'Uploading…',
+      name: 'rstUploadingButton',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `tick what to bring back`
+  String get rstTick {
+    return Intl.message(
+      'tick what to bring back',
+      name: 'rstTick',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Checked`
+  String get rstChecked {
+    return Intl.message('Checked', name: 'rstChecked', desc: '', args: []);
+  }
+
+  /// `From {site} · wyrmd {broker}`
+  String rstFile(Object site, Object broker) {
+    return Intl.message(
+      'From $site · wyrmd $broker',
+      name: 'rstFile',
+      desc: '',
+      args: [site, broker],
+    );
+  }
+
+  /// `Made {when} · sections: {n} · secrets: {sealed}`
+  String rstFileNote(Object when, Object n, Object sealed) {
+    return Intl.message(
+      'Made $when · sections: $n · secrets: $sealed',
+      name: 'rstFileNote',
+      desc: '',
+      args: [when, n, sealed],
+    );
+  }
+
+  /// `A backup of another site: {site}`
+  String rstOtherSite(Object site) {
+    return Intl.message(
+      'A backup of another site: $site',
+      name: 'rstOtherSite',
+      desc: '',
+      args: [site],
+    );
+  }
+
+  /// `The broker refuses a backup of another site name. Set site in wyrmd.json5 to the backup's first.`
+  String get rstOtherSiteNote {
+    return Intl.message(
+      'The broker refuses a backup of another site name. Set site in wyrmd.json5 to the backup\'s first.',
+      name: 'rstOtherSiteNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The same keys`
+  String get rstKeysSame {
+    return Intl.message(
+      'The same keys',
+      name: 'rstKeysSame',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Every key file of the backup is this broker's; tokens and certificates stay valid.`
+  String get rstKeysSameNote {
+    return Intl.message(
+      'Every key file of the backup is this broker\'s; tokens and certificates stay valid.',
+      name: 'rstKeysSameNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `This site's CA, other key files`
+  String get rstKeysDiffer {
+    return Intl.message(
+      'This site\'s CA, other key files',
+      name: 'rstKeysDiffer',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Another CA`
+  String get rstKeysOther {
+    return Intl.message('Another CA', name: 'rstKeysOther', desc: '', args: []);
+  }
+
+  /// `Restoring the keys changes the site's identity: links, operators and peer brokers enrol again.`
+  String get rstKeysOtherNote {
+    return Intl.message(
+      'Restoring the keys changes the site\'s identity: links, operators and peer brokers enrol again.',
+      name: 'rstKeysOtherNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `No keys in the file`
+  String get rstKeysNone {
+    return Intl.message(
+      'No keys in the file',
+      name: 'rstKeysNone',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `This broker keeps its own keys.`
+  String get rstKeysNoneNote {
+    return Intl.message(
+      'This broker keeps its own keys.',
+      name: 'rstKeysNoneNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The control plane does not open with this broker's keys`
+  String get rstControlOther {
+    return Intl.message(
+      'The control plane does not open with this broker\'s keys',
+      name: 'rstControlOther',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `It is restored only together with Keys and secrets.`
+  String get rstControlOtherNote {
+    return Intl.message(
+      'It is restored only together with Keys and secrets.',
+      name: 'rstControlOtherNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Store formats differ (backup → here)`
+  String get rstSchemas {
+    return Intl.message(
+      'Store formats differ (backup → here)',
+      name: 'rstSchemas',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Links: {fresh} new, {exists} exist here`
+  String rstLinks(Object fresh, Object exists) {
+    return Intl.message(
+      'Links: $fresh new, $exists exist here',
+      name: 'rstLinks',
+      desc: '',
+      args: [fresh, exists],
+    );
+  }
+
+  /// `In the file`
+  String get rstInTheFile {
+    return Intl.message(
+      'In the file',
+      name: 'rstInTheFile',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `A copy for reference; a restore never writes it.`
+  String get rstConfigNever {
+    return Intl.message(
+      'A copy for reference; a restore never writes it.',
+      name: 'rstConfigNever',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Add takes links and storage only.`
+  String get rstNotInAdd {
+    return Intl.message(
+      'Add takes links and storage only.',
+      name: 'rstNotInAdd',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `How`
+  String get rstHow {
+    return Intl.message('How', name: 'rstHow', desc: '', args: []);
+  }
+
+  /// `Replace what is ticked and restart the broker once (a backup of what it replaces is made first)`
+  String get rstReplace {
+    return Intl.message(
+      'Replace what is ticked and restart the broker once (a backup of what it replaces is made first)',
+      name: 'rstReplace',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Add only: links and storage nodes that do not exist yet; nothing replaced, no restart`
+  String get rstAdd {
+    return Intl.message(
+      'Add only: links and storage nodes that do not exist yet; nothing replaced, no restart',
+      name: 'rstAdd',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Replace the site's keys: {files}`
+  String rstReplaceKeys(Object files) {
+    return Intl.message(
+      'Replace the site\'s keys: $files',
+      name: 'rstReplaceKeys',
+      desc: '',
+      args: [files],
+    );
+  }
+
+  /// `Replace the site's keys with another CA: links, operators and peer brokers enrol again`
+  String get rstReplaceKeysOther {
+    return Intl.message(
+      'Replace the site\'s keys with another CA: links, operators and peer brokers enrol again',
+      name: 'rstReplaceKeysOther',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Accept the rights and network the packages of the file ask for`
+  String get rstAcceptPackages {
+    return Intl.message(
+      'Accept the rights and network the packages of the file ask for',
+      name: 'rstAcceptPackages',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Accept the rights and network the links of the file ask for`
+  String get rstAcceptLinks {
+    return Intl.message(
+      'Accept the rights and network the links of the file ask for',
+      name: 'rstAcceptLinks',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `A backup of what it replaces is made first`
+  String get rstReplaceNote {
+    return Intl.message(
+      'A backup of what it replaces is made first',
+      name: 'rstReplaceNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Nothing is replaced`
+  String get rstAddNote {
+    return Intl.message(
+      'Nothing is replaced',
+      name: 'rstAddNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Restore and restart`
+  String get rstDoReplace {
+    return Intl.message(
+      'Restore and restart',
+      name: 'rstDoReplace',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Add`
+  String get rstDoAdd {
+    return Intl.message('Add', name: 'rstDoAdd', desc: '', args: []);
+  }
+
+  /// `Tick a section this mode takes`
+  String get rstNothingTicked {
+    return Intl.message(
+      'Tick a section this mode takes',
+      name: 'rstNothingTicked',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Tick Replace the site's keys first`
+  String get rstConfirmKeys {
+    return Intl.message(
+      'Tick Replace the site\'s keys first',
+      name: 'rstConfirmKeys',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Backups`
+  String get bakCard {
+    return Intl.message('Backups', name: 'bakCard', desc: '', args: []);
+  }
+
+  /// `Made while the broker runs, kept on it for {days} days. Download one or send it to a file store.`
+  String bakCardNote(Object days) {
+    return Intl.message(
+      'Made while the broker runs, kept on it for $days days. Download one or send it to a file store.',
+      name: 'bakCardNote',
+      desc: '',
+      args: [days],
+    );
+  }
+
+  /// `This broker has no backups from Studio (it runs a wyrmd before ADR 0048). Use the commands below.`
+  String get bakCardOld {
+    return Intl.message(
+      'This broker has no backups from Studio (it runs a wyrmd before ADR 0048). Use the commands below.',
+      name: 'bakCardOld',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `No backup is kept on the broker.`
+  String get bakCardEmpty {
+    return Intl.message(
+      'No backup is kept on the broker.',
+      name: 'bakCardEmpty',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Restore…`
+  String get bakRestore {
+    return Intl.message('Restore…', name: 'bakRestore', desc: '', args: []);
+  }
+
+  /// `Back up…`
+  String get bakBackUp {
+    return Intl.message('Back up…', name: 'bakBackUp', desc: '', args: []);
+  }
+
+  /// `being made · {percent} %`
+  String bakRowRunning(Object percent) {
+    return Intl.message(
+      'being made · $percent %',
+      name: 'bakRowRunning',
+      desc: '',
+      args: [percent],
+    );
+  }
+
+  /// `failed`
+  String get bakRowFailed {
+    return Intl.message('failed', name: 'bakRowFailed', desc: '', args: []);
+  }
+
+  /// `sending · {percent} %`
+  String bakRowSending(Object percent) {
+    return Intl.message(
+      'sending · $percent %',
+      name: 'bakRowSending',
+      desc: '',
+      args: [percent],
+    );
+  }
+
+  /// `broker`
+  String get bakKindFull {
+    return Intl.message('broker', name: 'bakKindFull', desc: '', args: []);
+  }
+
+  /// `link {link}`
+  String bakKindLink(Object link) {
+    return Intl.message(
+      'link $link',
+      name: 'bakKindLink',
+      desc: '',
+      args: [link],
+    );
+  }
+
+  /// `before an update`
+  String get bakKindPreUpdate {
+    return Intl.message(
+      'before an update',
+      name: 'bakKindPreUpdate',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `before a restore`
+  String get bakKindPreRestore {
+    return Intl.message(
+      'before a restore',
+      name: 'bakKindPreRestore',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Open`
+  String get bakOpen {
+    return Intl.message('Open', name: 'bakOpen', desc: '', args: []);
+  }
+
+  /// `Remove {name}?`
+  String bakRemoveTitle(Object name) {
+    return Intl.message(
+      'Remove $name?',
+      name: 'bakRemoveTitle',
+      desc: '',
+      args: [name],
+    );
+  }
+
+  /// `The file is deleted from the broker. A copy you downloaded or sent stays.`
+  String get bakRemoveNote {
+    return Intl.message(
+      'The file is deleted from the broker. A copy you downloaded or sent stays.',
+      name: 'bakRemoveNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `When the broker does not start`
+  String get bakOffline {
+    return Intl.message(
+      'When the broker does not start',
+      name: 'bakOffline',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Back up…`
+  String get actBackUp {
+    return Intl.message('Back up…', name: 'actBackUp', desc: '', args: []);
+  }
+
+  /// `One file with its settings, private data and package; restore it here or on another broker.`
+  String get actBackUpNote {
+    return Intl.message(
+      'One file with its settings, private data and package; restore it here or on another broker.',
+      name: 'actBackUpNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Backup`
+  String get groupBackup {
+    return Intl.message('Backup', name: 'groupBackup', desc: '', args: []);
+  }
+
+  /// `Remove it from the broker`
+  String get bakRemoveRow {
+    return Intl.message(
+      'Remove it from the broker',
+      name: 'bakRemoveRow',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `From a backup`
+  String get fromBackup {
+    return Intl.message(
+      'From a backup',
+      name: 'fromBackup',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `A link backup (.wyrm-link) made by Back up… on a link: its settings, private data and package. It comes back under its own id or a new one.`
+  String get fromBackupNote {
+    return Intl.message(
+      'A link backup (.wyrm-link) made by Back up… on a link: its settings, private data and package. It comes back under its own id or a new one.',
+      name: 'fromBackupNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Choose a .wyrm-link file`
+  String get chooseBackupFile {
+    return Intl.message(
+      'Choose a .wyrm-link file',
+      name: 'chooseBackupFile',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `A link {id} exists on this broker: it is replaced in place (same driver and mode), and a restore point of it is taken first.`
+  String backupReplaces(Object id) {
+    return Intl.message(
+      'A link $id exists on this broker: it is replaced in place (same driver and mode), and a restore point of it is taken first.',
+      name: 'backupReplaces',
+      desc: '',
+      args: [id],
+    );
+  }
+
+  /// `Passphrase of the backup`
+  String get backupPassphrase {
+    return Intl.message(
+      'Passphrase of the backup',
+      name: 'backupPassphrase',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Only for a backup sealed with one. One sealed for its site needs none and opens only on a broker with that site's keys. Studio never stores it.`
+  String get backupPassphraseNote {
+    return Intl.message(
+      'Only for a backup sealed with one. One sealed for its site needs none and opens only on a broker with that site\'s keys. Studio never stores it.',
+      name: 'backupPassphraseNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Needed when the link has grants or a network allowlist: without it the broker lists them and installs nothing. Its token, certificate and requester key are new.`
+  String get backupRightsNote {
+    return Intl.message(
+      'Needed when the link has grants or a network allowlist: without it the broker lists them and installs nothing. Its token, certificate and requester key are new.',
+      name: 'backupRightsNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `the broker asks if needed`
+  String get backupRightsAsk {
+    return Intl.message(
+      'the broker asks if needed',
+      name: 'backupRightsAsk',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `A link backup is one file with what a link needs to come back. Studio reads its manifest here; the broker checks all of it as a new link.`
+  String get whyBringBackup {
+    return Intl.message(
+      'A link backup is one file with what a link needs to come back. Studio reads its manifest here; the broker checks all of it as a new link.',
+      name: 'whyBringBackup',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Keep its id to restore it, or give a new one to make a second link. The mode is the one it ran in.`
+  String get whyRunBackup {
+    return Intl.message(
+      'Keep its id to restore it, or give a new one to make a second link. The mode is the one it ran in.',
+      name: 'whyRunBackup',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Update {site} to wyrmd {version}`
+  String bupTitle(Object site, Object version) {
+    return Intl.message(
+      'Update $site to wyrmd $version',
+      name: 'bupTitle',
+      desc: '',
+      args: [site, version],
+    );
+  }
+
+  /// `From the release channel of this broker · the broker restarts once`
+  String get bupSub {
+    return Intl.message(
+      'From the release channel of this broker · the broker restarts once',
+      name: 'bupSub',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Checked before anything changes`
+  String get bupChecked {
+    return Intl.message(
+      'Checked before anything changes',
+      name: 'bupChecked',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The release is signed`
+  String get bupCheckSigned {
+    return Intl.message(
+      'The release is signed',
+      name: 'bupCheckSigned',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The Ed25519 signature of the release key and the SHA-256 of the archive.`
+  String get bupCheckSignedNote {
+    return Intl.message(
+      'The Ed25519 signature of the release key and the SHA-256 of the archive.',
+      name: 'bupCheckSignedNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The new binary accepts this configuration`
+  String get bupCheckConfig {
+    return Intl.message(
+      'The new binary accepts this configuration',
+      name: 'bupCheckConfig',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The new wyrmd runs its check on the configuration of this broker.`
+  String get bupCheckConfigNote {
+    return Intl.message(
+      'The new wyrmd runs its check on the configuration of this broker.',
+      name: 'bupCheckConfigNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Room for it`
+  String get bupCheckRoom {
+    return Intl.message(
+      'Room for it',
+      name: 'bupCheckRoom',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The binary and the pre-update backup fit the disk.`
+  String get bupCheckRoomNote {
+    return Intl.message(
+      'The binary and the pre-update backup fit the disk.',
+      name: 'bupCheckRoomNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `A store format may move`
+  String get bupCheckSchema {
+    return Intl.message(
+      'A store format may move',
+      name: 'bupCheckSchema',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `If the new version writes a newer SCHEMA, {version} cannot read it afterwards: a rollback restores the pre-update backup of the control plane, so changes made after the update are lost on rollback.`
+  String bupCheckSchemaNote(Object version) {
+    return Intl.message(
+      'If the new version writes a newer SCHEMA, $version cannot read it afterwards: a rollback restores the pre-update backup of the control plane, so changes made after the update are lost on rollback.',
+      name: 'bupCheckSchemaNote',
+      desc: '',
+      args: [version],
+    );
+  }
+
+  /// `A standby is updated first`
+  String get bupCheckStandby {
+    return Intl.message(
+      'A standby is updated first',
+      name: 'bupCheckStandby',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `When a standby follows this broker and the release changes the replication protocol, the broker refuses until the standby runs the new version.`
+  String get bupCheckStandbyNote {
+    return Intl.message(
+      'When a standby follows this broker and the release changes the replication protocol, the broker refuses until the standby runs the new version.',
+      name: 'bupCheckStandbyNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `How it goes`
+  String get bupHow {
+    return Intl.message('How it goes', name: 'bupHow', desc: '', args: []);
+  }
+
+  /// `Pre-update backup of the control plane, secrets sealed (kept until the update is confirmed).`
+  String get bupStep1 {
+    return Intl.message(
+      'Pre-update backup of the control plane, secrets sealed (kept until the update is confirmed).',
+      name: 'bupStep1',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The new binary is staged beside the current one; {version} stays on disk.`
+  String bupStep2(Object version) {
+    return Intl.message(
+      'The new binary is staged beside the current one; $version stays on disk.',
+      name: 'bupStep2',
+      desc: '',
+      args: [version],
+    );
+  }
+
+  /// `The broker stops cleanly and the service manager starts {version} (about 5–15 s without the broker).`
+  String bupStep3(Object version) {
+    return Intl.message(
+      'The broker stops cleanly and the service manager starts $version (about 5–15 s without the broker).',
+      name: 'bupStep3',
+      desc: '',
+      args: [version],
+    );
+  }
+
+  /// `{version} runs on trial: it must have the router, the gateway and its links back within 3 min.`
+  String bupStep4(Object version) {
+    return Intl.message(
+      '$version runs on trial: it must have the router, the gateway and its links back within 3 min.',
+      name: 'bupStep4',
+      desc: '',
+      args: [version],
+    );
+  }
+
+  /// `Then it confirms itself. If it does not, the next start goes back to {version} with the backup of step 1.`
+  String bupStep5(Object version) {
+    return Intl.message(
+      'Then it confirms itself. If it does not, the next start goes back to $version with the backup of step 1.',
+      name: 'bupStep5',
+      desc: '',
+      args: [version],
+    );
+  }
+
+  /// `Type {site} to confirm`
+  String bupType(Object site) {
+    return Intl.message(
+      'Type $site to confirm',
+      name: 'bupType',
+      desc: '',
+      args: [site],
+    );
+  }
+
+  /// `Needs config on sys · audited`
+  String get bupNeedsConfig {
+    return Intl.message(
+      'Needs config on sys · audited',
+      name: 'bupNeedsConfig',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Back up and update`
+  String get bupDo {
+    return Intl.message(
+      'Back up and update',
+      name: 'bupDo',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Updating {site}`
+  String bupUpdating(Object site) {
+    return Intl.message(
+      'Updating $site',
+      name: 'bupUpdating',
+      desc: '',
+      args: [site],
+    );
+  }
+
+  /// `restarting`
+  String get bupPillRestarting {
+    return Intl.message(
+      'restarting',
+      name: 'bupPillRestarting',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `This screen reconnects by itself.`
+  String get bupUpdatingSub {
+    return Intl.message(
+      'This screen reconnects by itself.',
+      name: 'bupUpdatingSub',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{site} is restarting on {version}`
+  String bupRestarting(Object site, Object version) {
+    return Intl.message(
+      '$site is restarting on $version',
+      name: 'bupRestarting',
+      desc: '',
+      args: [site, version],
+    );
+  }
+
+  /// `The gateway is back; the new version is on trial.`
+  String get bupOnTrial {
+    return Intl.message(
+      'The gateway is back; the new version is on trial.',
+      name: 'bupOnTrial',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Studio lost the gateway and tries again by itself · {time}`
+  String bupLost(Object time) {
+    return Intl.message(
+      'Studio lost the gateway and tries again by itself · $time',
+      name: 'bupLost',
+      desc: '',
+      args: [time],
+    );
+  }
+
+  /// `Pre-update backup`
+  String get bupDonePreBackup {
+    return Intl.message(
+      'Pre-update backup',
+      name: 'bupDonePreBackup',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{version} staged`
+  String bupDoneStaged(Object version) {
+    return Intl.message(
+      '$version staged',
+      name: 'bupDoneStaged',
+      desc: '',
+      args: [version],
+    );
+  }
+
+  /// `Stopped on {from}, started on {to}`
+  String bupDoneRestart(Object from, Object to) {
+    return Intl.message(
+      'Stopped on $from, started on $to',
+      name: 'bupDoneRestart',
+      desc: '',
+      args: [from, to],
+    );
+  }
+
+  /// `Router, gateway, links back`
+  String get bupDoneBack {
+    return Intl.message(
+      'Router, gateway, links back',
+      name: 'bupDoneBack',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Confirmed`
+  String get bupDoneConfirmed {
+    return Intl.message(
+      'Confirmed',
+      name: 'bupDoneConfirmed',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Links on other machines walk to their next endpoint or wait; devices keep their last outputs. Values recorded by links during the restart are not lost if the link buffers them.`
+  String get bupMeanwhile {
+    return Intl.message(
+      'Links on other machines walk to their next endpoint or wait; devices keep their last outputs. Values recorded by links during the restart are not lost if the link buffers them.',
+      name: 'bupMeanwhile',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Closing Studio does not stop it.`
+  String get bupClosing {
+    return Intl.message(
+      'Closing Studio does not stop it.',
+      name: 'bupClosing',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Hide`
+  String get bupHide {
+    return Intl.message('Hide', name: 'bupHide', desc: '', args: []);
+  }
+
+  /// `Reconnecting…`
+  String get bupReconnecting {
+    return Intl.message(
+      'Reconnecting…',
+      name: 'bupReconnecting',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{site} updated`
+  String bupUpdated(Object site) {
+    return Intl.message(
+      '$site updated',
+      name: 'bupUpdated',
+      desc: '',
+      args: [site],
+    );
+  }
+
+  /// `{site} runs {version}`
+  String bupRuns(Object site, Object version) {
+    return Intl.message(
+      '$site runs $version',
+      name: 'bupRuns',
+      desc: '',
+      args: [site, version],
+    );
+  }
+
+  /// `The update is confirmed; {version} and the pre-update backup are kept for a rollback.`
+  String bupRunsNote(Object version) {
+    return Intl.message(
+      'The update is confirmed; $version and the pre-update backup are kept for a rollback.',
+      name: 'bupRunsNote',
+      desc: '',
+      args: [version],
+    );
+  }
+
+  /// `Version`
+  String get bupFactVersion {
+    return Intl.message('Version', name: 'bupFactVersion', desc: '', args: []);
+  }
+
+  /// `Without the broker`
+  String get bupFactDown {
+    return Intl.message(
+      'Without the broker',
+      name: 'bupFactDown',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{n} s`
+  String bupSeconds(Object n) {
+    return Intl.message('$n s', name: 'bupSeconds', desc: '', args: [n]);
+  }
+
+  /// `Links back`
+  String get bupFactLinks {
+    return Intl.message('Links back', name: 'bupFactLinks', desc: '', args: []);
+  }
+
+  /// `{back} of {all} in {seconds} s`
+  String bupLinksBack(Object back, Object all, Object seconds) {
+    return Intl.message(
+      '$back of $all in $seconds s',
+      name: 'bupLinksBack',
+      desc: '',
+      args: [back, all, seconds],
+    );
+  }
+
+  /// `Roll back`
+  String get bupFactRollBack {
+    return Intl.message(
+      'Roll back',
+      name: 'bupFactRollBack',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `possible until {when}`
+  String bupRollBackUntil(Object when) {
+    return Intl.message(
+      'possible until $when',
+      name: 'bupRollBackUntil',
+      desc: '',
+      args: [when],
+    );
+  }
+
+  /// `Audit`
+  String get bupFactAudit {
+    return Intl.message('Audit', name: 'bupFactAudit', desc: '', args: []);
+  }
+
+  /// `Update rolled back`
+  String get bupRolledBack {
+    return Intl.message(
+      'Update rolled back',
+      name: 'bupRolledBack',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Back on {version}`
+  String bupBackOn(Object version) {
+    return Intl.message(
+      'Back on $version',
+      name: 'bupBackOn',
+      desc: '',
+      args: [version],
+    );
+  }
+
+  /// `{tried} did not pass its trial start. The next start went back to {version} and restored the control plane from the pre-update backup.`
+  String bupBackOnNote(Object tried, Object version) {
+    return Intl.message(
+      '$tried did not pass its trial start. The next start went back to $version and restored the control plane from the pre-update backup.',
+      name: 'bupBackOnNote',
+      desc: '',
+      args: [tried, version],
+    );
+  }
+
+  /// `Tried`
+  String get bupFactTried {
+    return Intl.message('Tried', name: 'bupFactTried', desc: '', args: []);
+  }
+
+  /// `Reason`
+  String get bupFactReason {
+    return Intl.message('Reason', name: 'bupFactReason', desc: '', args: []);
+  }
+
+  /// `Now`
+  String get bupFactNow {
+    return Intl.message('Now', name: 'bupFactNow', desc: '', args: []);
+  }
+
+  /// `Open the log of {version}`
+  String bupOpenLog(Object version) {
+    return Intl.message(
+      'Open the log of $version',
+      name: 'bupOpenLog',
+      desc: '',
+      args: [version],
+    );
+  }
+
+  /// `container`
+  String get bupPillContainer {
+    return Intl.message(
+      'container',
+      name: 'bupPillContainer',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `This broker does not replace itself (updates.mode: "external": a container or a distribution package). The image is changed where the container is defined, and the data volume carries the state across.`
+  String get bupExternal {
+    return Intl.message(
+      'This broker does not replace itself (updates.mode: "external": a container or a distribution package). The image is changed where the container is defined, and the data volume carries the state across.',
+      name: 'bupExternal',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Studio still makes the backup for you before you do it.`
+  String get bupExternalBackup {
+    return Intl.message(
+      'Studio still makes the backup for you before you do it.',
+      name: 'bupExternalBackup',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Make the backup`
+  String get bupMakeBackup {
+    return Intl.message(
+      'Make the backup',
+      name: 'bupMakeBackup',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Roll back {site} to {version}?`
+  String bupRollBackTitle(Object site, Object version) {
+    return Intl.message(
+      'Roll back $site to $version?',
+      name: 'bupRollBackTitle',
+      desc: '',
+      args: [site, version],
+    );
+  }
+
+  /// `The broker restarts on the version before and restores the pre-update backup of its control plane. Changes made after the update are lost.`
+  String get bupRollBackNote {
+    return Intl.message(
+      'The broker restarts on the version before and restores the pre-update backup of its control plane. Changes made after the update are lost.',
+      name: 'bupRollBackNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Broker version`
+  String get bupCard {
+    return Intl.message('Broker version', name: 'bupCard', desc: '', args: []);
+  }
+
+  /// `{version} · {latest} is available`
+  String bupCardAvailable(Object version, Object latest) {
+    return Intl.message(
+      '$version · $latest is available',
+      name: 'bupCardAvailable',
+      desc: '',
+      args: [version, latest],
+    );
+  }
+
+  /// `{version} · up to date`
+  String bupCardCurrent(Object version) {
+    return Intl.message(
+      '$version · up to date',
+      name: 'bupCardCurrent',
+      desc: '',
+      args: [version],
+    );
+  }
+
+  /// `{version} is on trial`
+  String bupCardTrial(Object version) {
+    return Intl.message(
+      '$version is on trial',
+      name: 'bupCardTrial',
+      desc: '',
+      args: [version],
+    );
+  }
+
+  /// `{version} · the update was rolled back`
+  String bupCardRolledBack(Object version) {
+    return Intl.message(
+      '$version · the update was rolled back',
+      name: 'bupCardRolledBack',
+      desc: '',
+      args: [version],
+    );
+  }
+
+  /// `Update…`
+  String get bupUpdate {
+    return Intl.message('Update…', name: 'bupUpdate', desc: '', args: []);
+  }
+
+  /// `Show…`
+  String get bupShow {
+    return Intl.message('Show…', name: 'bupShow', desc: '', args: []);
+  }
+
+  /// `The offline way, for a broker that does not start or a host without Studio: a copy of data_dir made on the host. The steps, ready to copy:`
+  String get bakOfflineNote {
+    return Intl.message(
+      'The offline way, for a broker that does not start or a host without Studio: a copy of data_dir made on the host. The steps, ready to copy:',
+      name: 'bakOfflineNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The backup was applied; the broker runs on it`
+  String get rstApplied {
+    return Intl.message(
+      'The backup was applied; the broker runs on it',
+      name: 'rstApplied',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The restore was not applied`
+  String get rstNotApplied {
+    return Intl.message(
+      'The restore was not applied',
+      name: 'rstNotApplied',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The broker put everything back and runs on the state it had. The plan and the reason are kept on the host in data_dir/restore.failed.`
+  String get rstNotAppliedNote {
+    return Intl.message(
+      'The broker put everything back and runs on the state it had. The plan and the reason are kept on the host in data_dir/restore.failed.',
+      name: 'rstNotAppliedNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The broker is back`
+  String get rstUnknown {
+    return Intl.message(
+      'The broker is back',
+      name: 'rstUnknown',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Its audit shows neither restore_applied nor restore_failed yet. Look at System › Log before you rely on the restore.`
+  String get rstUnknownNote {
+    return Intl.message(
+      'Its audit shows neither restore_applied nor restore_failed yet. Look at System › Log before you rely on the restore.',
+      name: 'rstUnknownNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The broker did not come back for this session`
+  String get rstLost {
+    return Intl.message(
+      'The broker did not come back for this session',
+      name: 'rstLost',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `It may still be starting, or it runs with other keys: after a restore of Keys and secrets this session is no longer the site's. Log in again; if the gateway does not answer, look at the broker on its host.`
+  String get rstLostNote {
+    return Intl.message(
+      'It may still be starting, or it runs with other keys: after a restore of Keys and secrets this session is no longer the site\'s. Log in again; if the gateway does not answer, look at the broker on its host.',
+      name: 'rstLostNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Log in again`
+  String get rstLogIn {
+    return Intl.message('Log in again', name: 'rstLogIn', desc: '', args: []);
+  }
+
+  /// `Versions of {package}`
+  String updVersionsOf(Object package) {
+    return Intl.message(
+      'Versions of $package',
+      name: 'updVersionsOf',
+      desc: '',
+      args: [package],
+    );
+  }
+
+  /// `This package was not updated on this broker yet.`
+  String get updNeverUpdated {
+    return Intl.message(
+      'This package was not updated on this broker yet.',
+      name: 'updNeverUpdated',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `This broker makes no backups for Studio (a wyrmd before ADR 0048).`
+  String get bakNoBackups {
+    return Intl.message(
+      'This broker makes no backups for Studio (a wyrmd before ADR 0048).',
+      name: 'bakNoBackups',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{n, plural, =1{Plan · 1 step} other{Plan · {n} steps}}`
+  String planSteps(num n) {
+    return Intl.plural(
+      n,
+      one: 'Plan · 1 step',
+      other: 'Plan · $n steps',
+      name: 'planSteps',
+      desc: '',
+      args: [n],
+    );
+  }
+
+  /// `awaiting approval · checked`
+  String get planChecked {
+    return Intl.message(
+      'awaiting approval · checked',
+      name: 'planChecked',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The lines after “why” and under “the assistant says” come from the model; a warning on the yellow band is the link's own check. Read the key and the arguments of each step: they are what runs.`
+  String get planWhyNote {
+    return Intl.message(
+      'The lines after “why” and under “the assistant says” come from the model; a warning on the yellow band is the link\'s own check. Read the key and the arguments of each step: they are what runs.',
+      name: 'planWhyNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `checked against the live tree`
+  String get checkNow {
+    return Intl.message(
+      'checked against the live tree',
+      name: 'checkNow',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `checked when it runs: an earlier step makes this node`
+  String get checkAtRun {
+    return Intl.message(
+      'checked when it runs: an earlier step makes this node',
+      name: 'checkAtRun',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `needs step {n}`
+  String planNeedsStep(Object n) {
+    return Intl.message(
+      'needs step $n',
+      name: 'planNeedsStep',
+      desc: '',
+      args: [n],
+    );
+  }
+
+  /// `{s} s`
+  String planSleep(Object s) {
+    return Intl.message('$s s', name: 'planSleep', desc: '', args: [s]);
+  }
+
+  /// `timeout {s} s`
+  String planTimeout(Object s) {
+    return Intl.message(
+      'timeout $s s',
+      name: 'planTimeout',
+      desc: '',
+      args: [s],
+    );
+  }
+
+  /// `awaiting your answer`
+  String get taskAwaitingAnswer {
+    return Intl.message(
+      'awaiting your answer',
+      name: 'taskAwaitingAnswer',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The plan waits for approval. Nothing runs before it.`
+  String get planWaiting {
+    return Intl.message(
+      'The plan waits for approval. Nothing runs before it.',
+      name: 'planWaiting',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `by {who}`
+  String taskBy(Object who) {
+    return Intl.message('by $who', name: 'taskBy', desc: '', args: [who]);
+  }
+
+  /// `failed at step {n}`
+  String taskFailedAt(Object n) {
+    return Intl.message(
+      'failed at step $n',
+      name: 'taskFailedAt',
+      desc: '',
+      args: [n],
+    );
+  }
+
+  /// `nothing changed`
+  String get taskNoChanges {
+    return Intl.message(
+      'nothing changed',
+      name: 'taskNoChanges',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{n, plural, =1{Approve 1 change and run} other{Approve {n} changes and run}}`
+  String approveCount(num n) {
+    return Intl.plural(
+      n,
+      one: 'Approve 1 change and run',
+      other: 'Approve $n changes and run',
+      name: 'approveCount',
+      desc: '',
+      args: [n],
+    );
+  }
+
+  /// `Signs one token per ticked step with your rights ({role}). Unticked steps are left out.`
+  String approveSigns(Object role) {
+    return Intl.message(
+      'Signs one token per ticked step with your rights ($role). Unticked steps are left out.',
+      name: 'approveSigns',
+      desc: '',
+      args: [role],
+    );
+  }
+
+  /// `Tick at least one step.`
+  String get approveNone {
+    return Intl.message(
+      'Tick at least one step.',
+      name: 'approveNone',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `This task is on site {site}. This gateway signs approvals only for tasks of its own site. Approve it through the gateway of {site}.`
+  String approveOtherSite(Object site) {
+    return Intl.message(
+      'This task is on site $site. This gateway signs approvals only for tasks of its own site. Approve it through the gateway of $site.',
+      name: 'approveOtherSite',
+      desc: '',
+      args: [site],
+    );
+  }
+
+  /// `The approval was refused; the task still waits. {why}`
+  String approveRefused(Object why) {
+    return Intl.message(
+      'The approval was refused; the task still waits. $why',
+      name: 'approveRefused',
+      desc: '',
+      args: [why],
+    );
+  }
+
+  /// `the plan or its ticks changed after they were shown. Read the plan again and approve what it says now.`
+  String get approveRefusedChanged {
+    return Intl.message(
+      'the plan or its ticks changed after they were shown. Read the plan again and approve what it says now.',
+      name: 'approveRefusedChanged',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `the arguments of step {step} are masked: its schema is not known. Show them, then approve.`
+  String approveRefusedUnseen(int step) {
+    return Intl.message(
+      'the arguments of step $step are masked: its schema is not known. Show them, then approve.',
+      name: 'approveRefusedUnseen',
+      desc: '',
+      args: [step],
+    );
+  }
+
+  /// `Untick the step it names and approve the rest. When the plan is done, ask for the steps left out as a follow-up: they are approved then.`
+  String get approveRefusedHint {
+    return Intl.message(
+      'Untick the step it names and approve the rest. When the plan is done, ask for the steps left out as a follow-up: they are approved then.',
+      name: 'approveRefusedHint',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `skipped: needs step {n}`
+  String stepSkippedNeeds(Object n) {
+    return Intl.message(
+      'skipped: needs step $n',
+      name: 'stepSkippedNeeds',
+      desc: '',
+      args: [n],
+    );
+  }
+
+  /// `left out: it will not run`
+  String get stepLeftOut {
+    return Intl.message(
+      'left out: it will not run',
+      name: 'stepLeftOut',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Reject the plan?`
+  String get rejectPlanTitle {
+    return Intl.message(
+      'Reject the plan?',
+      name: 'rejectPlanTitle',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The plan is not run. The reason is kept in the task's record.`
+  String get rejectPlanNote {
+    return Intl.message(
+      'The plan is not run. The reason is kept in the task\'s record.',
+      name: 'rejectPlanNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Reason`
+  String get rejectPlanHint {
+    return Intl.message('Reason', name: 'rejectPlanHint', desc: '', args: []);
+  }
+
+  /// `Ask for the steps left out`
+  String get followUpLeftOut {
+    return Intl.message(
+      'Ask for the steps left out',
+      name: 'followUpLeftOut',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Do the steps that were left out of the plan of task {task}: {steps}.`
+  String followUpAsk(Object task, Object steps) {
+    return Intl.message(
+      'Do the steps that were left out of the plan of task $task: $steps.',
+      name: 'followUpAsk',
+      desc: '',
+      args: [task, steps],
+    );
+  }
+
+  /// `The task is done. Steps left out: {steps}. Ask for them as a follow-up; its plan is approved on its own.`
+  String doneLeftOutNote(Object steps) {
+    return Intl.message(
+      'The task is done. Steps left out: $steps. Ask for them as a follow-up; its plan is approved on its own.',
+      name: 'doneLeftOutNote',
+      desc: '',
+      args: [steps],
+    );
+  }
+
+  /// `Run · step {n} of {of}`
+  String runTitle(Object n, Object of) {
+    return Intl.message(
+      'Run · step $n of $of',
+      name: 'runTitle',
+      desc: '',
+      args: [n, of],
+    );
+  }
+
+  /// `Run · {of} steps`
+  String runTitleEnded(Object of) {
+    return Intl.message(
+      'Run · $of steps',
+      name: 'runTitleEnded',
+      desc: '',
+      args: [of],
+    );
+  }
+
+  /// `running…`
+  String get runRunning {
+    return Intl.message('running…', name: 'runRunning', desc: '', args: []);
+  }
+
+  /// `waiting`
+  String get runWaiting {
+    return Intl.message('waiting', name: 'runWaiting', desc: '', args: []);
+  }
+
+  /// `not run`
+  String get runNotRun {
+    return Intl.message('not run', name: 'runNotRun', desc: '', args: []);
+  }
+
+  /// `stops at the first step that fails`
+  String get runStopsNote {
+    return Intl.message(
+      'stops at the first step that fails',
+      name: 'runStopsNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `all steps passed`
+  String get runPassed {
+    return Intl.message(
+      'all steps passed',
+      name: 'runPassed',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `all steps passed · {s} s`
+  String runPassedIn(Object s) {
+    return Intl.message(
+      'all steps passed · $s s',
+      name: 'runPassedIn',
+      desc: '',
+      args: [s],
+    );
+  }
+
+  /// `done · steps left out: {steps}`
+  String runPassedLeftOut(Object steps) {
+    return Intl.message(
+      'done · steps left out: $steps',
+      name: 'runPassedLeftOut',
+      desc: '',
+      args: [steps],
+    );
+  }
+
+  /// `stopped · steps {steps} changed something and stay done`
+  String runStopped(Object steps) {
+    return Intl.message(
+      'stopped · steps $steps changed something and stay done',
+      name: 'runStopped',
+      desc: '',
+      args: [steps],
+    );
+  }
+
+  /// `stopped · nothing was changed`
+  String get runStoppedFirst {
+    return Intl.message(
+      'stopped · nothing was changed',
+      name: 'runStoppedFirst',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Stopped at step {n}`
+  String stoppedAt(Object n) {
+    return Intl.message(
+      'Stopped at step $n',
+      name: 'stoppedAt',
+      desc: '',
+      args: [n],
+    );
+  }
+
+  /// `{why}\nWhat was done before it stays done; nothing is reversed by itself.`
+  String stoppedNote(Object why) {
+    return Intl.message(
+      '$why\nWhat was done before it stays done; nothing is reversed by itself.',
+      name: 'stoppedNote',
+      desc: '',
+      args: [why],
+    );
+  }
+
+  /// `Result`
+  String get resultTitle {
+    return Intl.message('Result', name: 'resultTitle', desc: '', args: []);
+  }
+
+  /// `The keys the plan touched, with their values now.`
+  String get resultNote {
+    return Intl.message(
+      'The keys the plan touched, with their values now.',
+      name: 'resultNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `—`
+  String get resultNoValue {
+    return Intl.message('—', name: 'resultNoValue', desc: '', args: []);
+  }
+
+  /// `Open {node} in Explorer`
+  String openNodeInExplorer(Object node) {
+    return Intl.message(
+      'Open $node in Explorer',
+      name: 'openNodeInExplorer',
+      desc: '',
+      args: [node],
+    );
+  }
+
+  /// `Save as a plan`
+  String get saveAsPlan {
+    return Intl.message(
+      'Save as a plan',
+      name: 'saveAsPlan',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Save the plan of {task}`
+  String savePlanTitle(Object task) {
+    return Intl.message(
+      'Save the plan of $task',
+      name: 'savePlanTitle',
+      desc: '',
+      args: [task],
+    );
+  }
+
+  /// `Saved {path}. Run it with wyrm-agent run.`
+  String planSaved(Object path) {
+    return Intl.message(
+      'Saved $path. Run it with wyrm-agent run.',
+      name: 'planSaved',
+      desc: '',
+      args: [path],
+    );
+  }
+
+  /// `Show steps`
+  String get showSteps {
+    return Intl.message('Show steps', name: 'showSteps', desc: '', args: []);
+  }
+
+  /// `Hide steps`
+  String get hideSteps {
+    return Intl.message('Hide steps', name: 'hideSteps', desc: '', args: []);
+  }
+
+  /// `The assistant asks`
+  String get choicesTitle {
+    return Intl.message(
+      'The assistant asks',
+      name: 'choicesTitle',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Write the plan`
+  String get choicesConfirm {
+    return Intl.message(
+      'Write the plan',
+      name: 'choicesConfirm',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Or answer in your own words below.`
+  String get choicesNote {
+    return Intl.message(
+      'Or answer in your own words below.',
+      name: 'choicesNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Pick an option, or answer in your own words below.`
+  String get choicesPickOne {
+    return Intl.message(
+      'Pick an option, or answer in your own words below.',
+      name: 'choicesPickOne',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `from the card: {answer}`
+  String choicesFromCard(Object answer) {
+    return Intl.message(
+      'from the card: $answer',
+      name: 'choicesFromCard',
+      desc: '',
+      args: [answer],
+    );
+  }
+
+  /// `in your own words: {answer}`
+  String choicesOwnWords(Object answer) {
+    return Intl.message(
+      'in your own words: $answer',
+      name: 'choicesOwnWords',
+      desc: '',
+      args: [answer],
+    );
+  }
+
+  /// `no answer`
+  String get choicesNoAnswer {
+    return Intl.message(
+      'no answer',
+      name: 'choicesNoAnswer',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Answer in your own words (Cmd+Enter)`
+  String get answerHint {
+    return Intl.message(
+      'Answer in your own words (Cmd+Enter)',
+      name: 'answerHint',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Answer`
+  String get answerButton {
+    return Intl.message('Answer', name: 'answerButton', desc: '', args: []);
+  }
+
+  /// `The assistant waits for your answer. Nothing is planned before it. A restart of the broker ends a task that waits.`
+  String get answerWaitingNote {
+    return Intl.message(
+      'The assistant waits for your answer. Nothing is planned before it. A restart of the broker ends a task that waits.',
+      name: 'answerWaitingNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `awaiting approval · {now} checked now, {atRun} when it runs`
+  String planCheckedPartly(Object now, Object atRun) {
+    return Intl.message(
+      'awaiting approval · $now checked now, $atRun when it runs',
+      name: 'planCheckedPartly',
+      desc: '',
+      args: [now, atRun],
+    );
+  }
+
+  /// `A secret argument is not shown. The approval is still for the value the plan holds.`
+  String get planSecretNote {
+    return Intl.message(
+      'A secret argument is not shown. The approval is still for the value the plan holds.',
+      name: 'planSecretNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `runs with the agent's key: this mode needs no person for it, and it cannot be left out`
+  String get stepByAgent {
+    return Intl.message(
+      'runs with the agent\'s key: this mode needs no person for it, and it cannot be left out',
+      name: 'stepByAgent',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{n, plural, =1{1 step without a tick changes something and runs with the agent's own key; it cannot be left out. Reject the plan to stop it.} other{{n} steps without a tick change something and run with the agent's own key; they cannot be left out. Reject the plan to stop them.}}`
+  String approveByAgent(num n) {
+    return Intl.plural(
+      n,
+      one: '1 step without a tick changes something and runs with the agent\'s own key; it cannot be left out. Reject the plan to stop it.',
+      other:
+          '$n steps without a tick change something and run with the agent\'s own key; they cannot be left out. Reject the plan to stop them.',
+      name: 'approveByAgent',
+      desc: '',
+      args: [n],
+    );
+  }
+
+  /// `stopped · step {n} changed something and stays done`
+  String runStoppedOne(Object n) {
+    return Intl.message(
+      'stopped · step $n changed something and stays done',
+      name: 'runStoppedOne',
+      desc: '',
+      args: [n],
+    );
+  }
+
+  /// `Secret arguments are not in the file: {steps}. Add them before you run it.`
+  String planSavedSecrets(Object steps) {
+    return Intl.message(
+      'Secret arguments are not in the file: $steps. Add them before you run it.',
+      name: 'planSavedSecrets',
+      desc: '',
+      args: [steps],
+    );
+  }
+
+  /// `Find on this network`
+  String get findOnNetwork {
+    return Intl.message(
+      'Find on this network',
+      name: 'findOnNetwork',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Gateways on this network`
+  String get discoverPanel {
+    return Intl.message(
+      'Gateways on this network',
+      name: 'discoverPanel',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Looking on {where}…`
+  String discoverLooking(Object where) {
+    return Intl.message(
+      'Looking on $where…',
+      name: 'discoverLooking',
+      desc: '',
+      args: [where],
+    );
+  }
+
+  /// `{n, plural, =1{1 gateway on {where} · announced by DNS-SD} other{{n} gateways on {where} · announced by DNS-SD}}`
+  String discoverFound(int n, String where) {
+    return Intl.plural(
+      n,
+      one: '1 gateway on $where · announced by DNS-SD',
+      other: '$n gateways on $where · announced by DNS-SD',
+      name: 'discoverFound',
+      desc: '',
+      args: [n, where],
+    );
+  }
+
+  /// `{n, plural, =1{1 gateway on {range} · found by a range probe} other{{n} gateways on {range} · found by a range probe}}`
+  String discoverProbed(int n, String range) {
+    return Intl.plural(
+      n,
+      one: '1 gateway on $range · found by a range probe',
+      other: '$n gateways on $range · found by a range probe',
+      name: 'discoverProbed',
+      desc: '',
+      args: [n, range],
+    );
+  }
+
+  /// `Probing {range} on port {port}…`
+  String discoverProbing(Object range, Object port) {
+    return Intl.message(
+      'Probing $range on port $port…',
+      name: 'discoverProbing',
+      desc: '',
+      args: [range, port],
+    );
+  }
+
+  /// `this network`
+  String get thisNetwork {
+    return Intl.message(
+      'this network',
+      name: 'thisNetwork',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Look again`
+  String get lookAgain {
+    return Intl.message('Look again', name: 'lookAgain', desc: '', args: []);
+  }
+
+  /// `Nothing found`
+  String get discoverNothing {
+    return Intl.message(
+      'Nothing found',
+      name: 'discoverNothing',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `No gateway answered on {where} in 8 s`
+  String discoverNoneTitle(Object where) {
+    return Intl.message(
+      'No gateway answered on $where in 8 s',
+      name: 'discoverNoneTitle',
+      desc: '',
+      args: [where],
+    );
+  }
+
+  /// `Multicast does not cross this network: guest Wi-Fi, a VPN, or a VLAN without an mDNS reflector.`
+  String get whyMulticast {
+    return Intl.message(
+      'Multicast does not cross this network: guest Wi-Fi, a VPN, or a VLAN without an mDNS reflector.',
+      name: 'whyMulticast',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Studio may not be allowed to see the local network. macOS: System Settings › Privacy & Security › Local Network.`
+  String get whyPermissionMac {
+    return Intl.message(
+      'Studio may not be allowed to see the local network. macOS: System Settings › Privacy & Security › Local Network.',
+      name: 'whyPermissionMac',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Studio may not be allowed to see the local network. iOS: Settings › Privacy & Security › Local Network.`
+  String get whyPermissionIos {
+    return Intl.message(
+      'Studio may not be allowed to see the local network. iOS: Settings › Privacy & Security › Local Network.',
+      name: 'whyPermissionIos',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Studio may not be allowed to see the local network.`
+  String get whyPermission {
+    return Intl.message(
+      'Studio may not be allowed to see the local network.',
+      name: 'whyPermission',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Open settings`
+  String get openSettings {
+    return Intl.message(
+      'Open settings',
+      name: 'openSettings',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The broker may have gateway.announce off (hardened sites), or its gateway listens on loopback only.`
+  String get whyAnnounce {
+    return Intl.message(
+      'The broker may have gateway.announce off (hardened sites), or its gateway listens on loopback only.',
+      name: 'whyAnnounce',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `You can always type the address, or open a link or a code from the broker’s System page.`
+  String get whyType {
+    return Intl.message(
+      'You can always type the address, or open a link or a code from the broker’s System page.',
+      name: 'whyType',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Probe a range instead`
+  String get probeRangeTitle {
+    return Intl.message(
+      'Probe a range instead',
+      name: 'probeRangeTitle',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Range`
+  String get probeRangeField {
+    return Intl.message('Range', name: 'probeRangeField', desc: '', args: []);
+  }
+
+  /// `Port`
+  String get probePortField {
+    return Intl.message('Port', name: 'probePortField', desc: '', args: []);
+  }
+
+  /// `Probe`
+  String get probeButton {
+    return Intl.message('Probe', name: 'probeButton', desc: '', args: []);
+  }
+
+  /// `One HTTPS request per address to /api/info, 16 at a time, at most 1024 addresses. Ask before probing a network that is not yours.`
+  String get probeNote {
+    return Intl.message(
+      'One HTTPS request per address to /api/info, 16 at a time, at most 1024 addresses. Ask before probing a network that is not yours.',
+      name: 'probeNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Write an IPv4 range, as 10.0.7.0/24.`
+  String get rangeBadText {
+    return Intl.message(
+      'Write an IPv4 range, as 10.0.7.0/24.',
+      name: 'rangeBadText',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Each part of an address is 0 to 255.`
+  String get rangeBadPart {
+    return Intl.message(
+      'Each part of an address is 0 to 255.',
+      name: 'rangeBadPart',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The prefix is 0 to 32.`
+  String get rangeBadPrefix {
+    return Intl.message(
+      'The prefix is 0 to 32.',
+      name: 'rangeBadPrefix',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `At most 1024 addresses: a /22 or smaller.`
+  String get rangeTooBig {
+    return Intl.message(
+      'At most 1024 addresses: a /22 or smaller.',
+      name: 'rangeTooBig',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The port is 1 to 65535.`
+  String get portBad {
+    return Intl.message(
+      'The port is 1 to 65535.',
+      name: 'portBad',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `used before`
+  String get tagUsedBefore {
+    return Intl.message(
+      'used before',
+      name: 'tagUsedBefore',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `active + standby`
+  String get tagActiveStandby {
+    return Intl.message(
+      'active + standby',
+      name: 'tagActiveStandby',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `downstream of {up}`
+  String tagDownstreamOf(Object up) {
+    return Intl.message(
+      'downstream of $up',
+      name: 'tagDownstreamOf',
+      desc: '',
+      args: [up],
+    );
+  }
+
+  /// `new`
+  String get tagNew {
+    return Intl.message('new', name: 'tagNew', desc: '', args: []);
+  }
+
+  /// `plain http`
+  String get tagPlainHttp {
+    return Intl.message('plain http', name: 'tagPlainHttp', desc: '', args: []);
+  }
+
+  /// `{main} · standby {standby}`
+  String hostsWithStandby(Object main, Object standby) {
+    return Intl.message(
+      '$main · standby $standby',
+      name: 'hostsWithStandby',
+      desc: '',
+      args: [main, standby],
+    );
+  }
+
+  /// `wyrmd {version}`
+  String noteWyrmd(Object version) {
+    return Intl.message(
+      'wyrmd $version',
+      name: 'noteWyrmd',
+      desc: '',
+      args: [version],
+    );
+  }
+
+  /// `certificate of the {site} CA, pinned`
+  String notePinned(Object site) {
+    return Intl.message(
+      'certificate of the $site CA, pinned',
+      name: 'notePinned',
+      desc: '',
+      args: [site],
+    );
+  }
+
+  /// `certificate trusted by this computer`
+  String get noteTrusted {
+    return Intl.message(
+      'certificate trusted by this computer',
+      name: 'noteTrusted',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `signed by the {site} CA (known)`
+  String noteKnownAs(Object site) {
+    return Intl.message(
+      'signed by the $site CA (known)',
+      name: 'noteKnownAs',
+      desc: '',
+      args: [site],
+    );
+  }
+
+  /// `its own CA · check the code before you trust it`
+  String get noteNew {
+    return Intl.message(
+      'its own CA · check the code before you trust it',
+      name: 'noteNew',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `plain http on this computer`
+  String get notePlain {
+    return Intl.message(
+      'plain http on this computer',
+      name: 'notePlain',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Not offered: plain http off this computer is refused (insecure_plaintext).`
+  String get problemPlainHttp {
+    return Intl.message(
+      'Not offered: plain http off this computer is refused (insecure_plaintext).',
+      name: 'problemPlainHttp',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Not offered: this wyrmd is older than Studio needs (no /api/info).`
+  String get problemNoInfo {
+    return Intl.message(
+      'Not offered: this wyrmd is older than Studio needs (no /api/info).',
+      name: 'problemNoInfo',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Not offered: this gateway needs Studio {version} or newer.`
+  String problemStudioTooOld(Object version) {
+    return Intl.message(
+      'Not offered: this gateway needs Studio $version or newer.',
+      name: 'problemStudioTooOld',
+      desc: '',
+      args: [version],
+    );
+  }
+
+  /// `Not offered: the CA code it announced is not the code of its CA.`
+  String get problemCodeMismatch {
+    return Intl.message(
+      'Not offered: the CA code it announced is not the code of its CA.',
+      name: 'problemCodeMismatch',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Not offered: its certificate names neither this address nor a host name. Type its address.`
+  String get problemNoName {
+    return Intl.message(
+      'Not offered: its certificate names neither this address nor a host name. Type its address.',
+      name: 'problemNoName',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Not offered: /api/info did not answer ({reason}).`
+  String problemNoAnswer(Object reason) {
+    return Intl.message(
+      'Not offered: /api/info did not answer ($reason).',
+      name: 'problemNoAnswer',
+      desc: '',
+      args: [reason],
+    );
+  }
+
+  /// `Not offered: this computer does not trust its certificate, and it sends no CA to check.`
+  String get problemNoCa {
+    return Intl.message(
+      'Not offered: this computer does not trust its certificate, and it sends no CA to check.',
+      name: 'problemNoCa',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `now`
+  String get seenNow {
+    return Intl.message('now', name: 'seenNow', desc: '', args: []);
+  }
+
+  /// `{s} s`
+  String seenAgo(Object s) {
+    return Intl.message('$s s', name: 'seenAgo', desc: '', args: [s]);
+  }
+
+  /// `{site} · picked from this network`
+  String pickedFrom(Object site) {
+    return Intl.message(
+      '$site · picked from this network',
+      name: 'pickedFrom',
+      desc: '',
+      args: [site],
+    );
+  }
+
+  /// `{site} · picked from this network · standby filled in`
+  String pickedWithStandby(Object site) {
+    return Intl.message(
+      '$site · picked from this network · standby filled in',
+      name: 'pickedWithStandby',
+      desc: '',
+      args: [site],
+    );
+  }
+
+  /// `Type the address, or find one on this network.`
+  String get typeOrFind {
+    return Intl.message(
+      'Type the address, or find one on this network.',
+      name: 'typeOrFind',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `First time on {site} · check its certificate`
+  String trustTitle(Object site) {
+    return Intl.message(
+      'First time on $site · check its certificate',
+      name: 'trustTitle',
+      desc: '',
+      args: [site],
+    );
+  }
+
+  /// `{site}’s gateway uses its own CA, which this computer does not know. Compare the code with the one on the broker before you trust it; anyone on this network can announce a name.`
+  String trustWhy(Object site) {
+    return Intl.message(
+      '$site’s gateway uses its own CA, which this computer does not know. Compare the code with the one on the broker before you trust it; anyone on this network can announce a name.',
+      name: 'trustWhy',
+      desc: '',
+      args: [site],
+    );
+  }
+
+  /// `On the broker: System › Gateway › Certificate code, or {command} on its host.`
+  String trustWhere(Object command) {
+    return Intl.message(
+      'On the broker: System › Gateway › Certificate code, or $command on its host.',
+      name: 'trustWhere',
+      desc: '',
+      args: [command],
+    );
+  }
+
+  /// `It matches · trust {site}`
+  String trustMatches(Object site) {
+    return Intl.message(
+      'It matches · trust $site',
+      name: 'trustMatches',
+      desc: '',
+      args: [site],
+    );
+  }
+
+  /// `CA code`
+  String get trustCode {
+    return Intl.message('CA code', name: 'trustCode', desc: '', args: []);
+  }
+
+  /// `The gateway now sends another CA than the one shown. Nothing was trusted.`
+  String get trustRefusedChanged {
+    return Intl.message(
+      'The gateway now sends another CA than the one shown. Nothing was trusted.',
+      name: 'trustRefusedChanged',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The code the gateway claims is not the code of its CA. Nothing was trusted.`
+  String get trustRefusedMismatch {
+    return Intl.message(
+      'The code the gateway claims is not the code of its CA. Nothing was trusted.',
+      name: 'trustRefusedMismatch',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The gateway’s certificate is not signed by this CA, or does not name {host}. Nothing was trusted.`
+  String trustRefusedChain(Object host) {
+    return Intl.message(
+      'The gateway’s certificate is not signed by this CA, or does not name $host. Nothing was trusted.',
+      name: 'trustRefusedChain',
+      desc: '',
+      args: [host],
+    );
+  }
+
+  /// `The gateway did not answer again. Nothing was trusted.`
+  String get trustRefusedNoAnswer {
+    return Intl.message(
+      'The gateway did not answer again. Nothing was trusted.',
+      name: 'trustRefusedNoAnswer',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `TLS · {site} CA, not trusted yet`
+  String tlsNotTrusted(Object site) {
+    return Intl.message(
+      'TLS · $site CA, not trusted yet',
+      name: 'tlsNotTrusted',
+      desc: '',
+      args: [site],
+    );
+  }
+
+  /// `TLS · {site} CA, pinned on this computer`
+  String tlsPinned(Object site) {
+    return Intl.message(
+      'TLS · $site CA, pinned on this computer',
+      name: 'tlsPinned',
+      desc: '',
+      args: [site],
+    );
+  }
+
+  /// `Logged in to {site} as {user} · {role}`
+  String unlockOfferChecked(Object site, Object user, Object role) {
+    return Intl.message(
+      'Logged in to $site as $user · $role',
+      name: 'unlockOfferChecked',
+      desc: '',
+      args: [site, user, role],
+    );
+  }
+
+  /// `Unlock with {name} next time?`
+  String unlockOfferTitle(Object name) {
+    return Intl.message(
+      'Unlock with $name next time?',
+      name: 'unlockOfferTitle',
+      desc: '',
+      args: [name],
+    );
+  }
+
+  /// `Instead of the password, {name} opens a key that proves to {site} it is you on {device}.`
+  String unlockOfferText(Object name, Object site, Object device) {
+    return Intl.message(
+      'Instead of the password, $name opens a key that proves to $site it is you on $device.',
+      name: 'unlockOfferText',
+      desc: '',
+      args: [name, site, device],
+    );
+  }
+
+  /// `One key for {user} on {site}, made inside {store}. It never leaves it; Studio never keeps your password.`
+  String unlockFactStore(Object user, Object site, Object store) {
+    return Intl.message(
+      'One key for $user on $site, made inside $store. It never leaves it; Studio never keeps your password.',
+      name: 'unlockFactStore',
+      desc: '',
+      args: [user, site, store],
+    );
+  }
+
+  /// `Works with {site} and its standby {standby}. Other gateways ask for their own.`
+  String unlockFactStandby(Object site, Object standby) {
+    return Intl.message(
+      'Works with $site and its standby $standby. Other gateways ask for their own.',
+      name: 'unlockFactStandby',
+      desc: '',
+      args: [site, standby],
+    );
+  }
+
+  /// `Works with {site}. Other gateways ask for their own.`
+  String unlockFactSite(Object site) {
+    return Intl.message(
+      'Works with $site. Other gateways ask for their own.',
+      name: 'unlockFactSite',
+      desc: '',
+      args: [site],
+    );
+  }
+
+  /// `It ends when the fingerprints here change, when your password changes, or when an administrator removes this device.`
+  String get unlockFactEndsFingers {
+    return Intl.message(
+      'It ends when the fingerprints here change, when your password changes, or when an administrator removes this device.',
+      name: 'unlockFactEndsFingers',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `It ends when the faces here change, when your password changes, or when an administrator removes this device.`
+  String get unlockFactEndsFaces {
+    return Intl.message(
+      'It ends when the faces here change, when your password changes, or when an administrator removes this device.',
+      name: 'unlockFactEndsFaces',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{site} asks for the password once every {days} days.`
+  String unlockFactPassword(Object site, Object days) {
+    return Intl.message(
+      '$site asks for the password once every $days days.',
+      name: 'unlockFactPassword',
+      desc: '',
+      args: [site, days],
+    );
+  }
+
+  /// `Use {name}`
+  String unlockUse(Object name) {
+    return Intl.message('Use $name', name: 'unlockUse', desc: '', args: [name]);
+  }
+
+  /// `Not now`
+  String get unlockNotNow {
+    return Intl.message('Not now', name: 'unlockNotNow', desc: '', args: []);
+  }
+
+  /// `Don’t ask on this computer`
+  String get unlockDontAsk {
+    return Intl.message(
+      'Don’t ask on this computer',
+      name: 'unlockDontAsk',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{site} allows it: biometric devices on, up to {max} per user (gateway.devices). You can turn it off in the account menu › Security.`
+  String unlockPolicyLine(Object site, Object max) {
+    return Intl.message(
+      '$site allows it: biometric devices on, up to $max per user (gateway.devices). You can turn it off in the account menu › Security.',
+      name: 'unlockPolicyLine',
+      desc: '',
+      args: [site, max],
+    );
+  }
+
+  /// `This computer has no biometric unlock`
+  String get unlockNoBioTitle {
+    return Intl.message(
+      'This computer has no biometric unlock',
+      name: 'unlockNoBioTitle',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Studio can only bind a key to Touch ID, Face ID, Windows Hello or an Android fingerprint. Here it will ask for the password each time.`
+  String get unlockNoBioText {
+    return Intl.message(
+      'Studio can only bind a key to Touch ID, Face ID, Windows Hello or an Android fingerprint. Here it will ask for the password each time.',
+      name: 'unlockNoBioText',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Studio remembers the gateway and the user, never the password.`
+  String get unlockNoBioFactRemember {
+    return Intl.message(
+      'Studio remembers the gateway and the user, never the password.',
+      name: 'unlockNoBioFactRemember',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `On a computer with a fingerprint reader, use macOS or Windows to unlock with it.`
+  String get unlockNoBioFactOther {
+    return Intl.message(
+      'On a computer with a fingerprint reader, use macOS or Windows to unlock with it.',
+      name: 'unlockNoBioFactOther',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Open Studio`
+  String get unlockOpenStudio {
+    return Intl.message(
+      'Open Studio',
+      name: 'unlockOpenStudio',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Welcome back`
+  String get unlockWelcomeBack {
+    return Intl.message(
+      'Welcome back',
+      name: 'unlockWelcomeBack',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Unlock to open the tree of {site}.`
+  String unlockToOpen(Object site) {
+    return Intl.message(
+      'Unlock to open the tree of $site.',
+      name: 'unlockToOpen',
+      desc: '',
+      args: [site],
+    );
+  }
+
+  /// `to {site}’s gateway.`
+  String unlockLogInTo(Object site) {
+    return Intl.message(
+      'to $site’s gateway.',
+      name: 'unlockLogInTo',
+      desc: '',
+      args: [site],
+    );
+  }
+
+  /// `· {role} on {site}`
+  String unlockRoleOn(Object role, Object site) {
+    return Intl.message(
+      '· $role on $site',
+      name: 'unlockRoleOn',
+      desc: '',
+      args: [role, site],
+    );
+  }
+
+  /// `{host} + standby`
+  String unlockPlusStandby(Object host) {
+    return Intl.message(
+      '$host + standby',
+      name: 'unlockPlusStandby',
+      desc: '',
+      args: [host],
+    );
+  }
+
+  /// `{name} · {when}`
+  String unlockLastUsed(Object name, Object when) {
+    return Intl.message(
+      '$name · $when',
+      name: 'unlockLastUsed',
+      desc: '',
+      args: [name, when],
+    );
+  }
+
+  /// `password`
+  String get unlockLastPassword {
+    return Intl.message(
+      'password',
+      name: 'unlockLastPassword',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Unlock with {name}`
+  String unlockWith(Object name) {
+    return Intl.message(
+      'Unlock with $name',
+      name: 'unlockWith',
+      desc: '',
+      args: [name],
+    );
+  }
+
+  /// `Or press Enter`
+  String get unlockOrEnter {
+    return Intl.message(
+      'Or press Enter',
+      name: 'unlockOrEnter',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Checking the key with {site}…`
+  String unlockChecking(Object site) {
+    return Intl.message(
+      'Checking the key with $site…',
+      name: 'unlockChecking',
+      desc: '',
+      args: [site],
+    );
+  }
+
+  /// `Use the password`
+  String get unlockUsePassword {
+    return Intl.message(
+      'Use the password',
+      name: 'unlockUsePassword',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Another account or gateway`
+  String get unlockAnother {
+    return Intl.message(
+      'Another account or gateway',
+      name: 'unlockAnother',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Key in {store} · added {date}`
+  String unlockKeyIn(Object store, Object date) {
+    return Intl.message(
+      'Key in $store · added $date',
+      name: 'unlockKeyIn',
+      desc: '',
+      args: [store, date],
+    );
+  }
+
+  /// `Password for {user}`
+  String unlockPasswordFor(Object user) {
+    return Intl.message(
+      'Password for $user',
+      name: 'unlockPasswordFor',
+      desc: '',
+      args: [user],
+    );
+  }
+
+  /// `Turn {name} on again after I log in`
+  String unlockReEnable(Object name) {
+    return Intl.message(
+      'Turn $name on again after I log in',
+      name: 'unlockReEnable',
+      desc: '',
+      args: [name],
+    );
+  }
+
+  /// `{name} did not match 3 times`
+  String unlockLockoutTitle(Object name) {
+    return Intl.message(
+      '$name did not match 3 times',
+      name: 'unlockLockoutTitle',
+      desc: '',
+      args: [name],
+    );
+  }
+
+  /// `{name} did not open the key`
+  String unlockCancelTitle(Object name) {
+    return Intl.message(
+      '$name did not open the key',
+      name: 'unlockCancelTitle',
+      desc: '',
+      args: [name],
+    );
+  }
+
+  /// `Log in with the password. {name} stays on for the next time.`
+  String unlockFallbackText(Object name) {
+    return Intl.message(
+      'Log in with the password. $name stays on for the next time.',
+      name: 'unlockFallbackText',
+      desc: '',
+      args: [name],
+    );
+  }
+
+  /// `{name} was turned off for this account`
+  String unlockChangedTitle(Object name) {
+    return Intl.message(
+      '$name was turned off for this account',
+      name: 'unlockChangedTitle',
+      desc: '',
+      args: [name],
+    );
+  }
+
+  /// `The fingerprints on {device} changed, so the key Studio kept no longer opens. Someone with the new finger cannot sign in as you.`
+  String unlockChangedFingers(Object device) {
+    return Intl.message(
+      'The fingerprints on $device changed, so the key Studio kept no longer opens. Someone with the new finger cannot sign in as you.',
+      name: 'unlockChangedFingers',
+      desc: '',
+      args: [device],
+    );
+  }
+
+  /// `The faces on {device} changed, so the key Studio kept no longer opens. Someone with the new face cannot sign in as you.`
+  String unlockChangedFaces(Object device) {
+    return Intl.message(
+      'The faces on $device changed, so the key Studio kept no longer opens. Someone with the new face cannot sign in as you.',
+      name: 'unlockChangedFaces',
+      desc: '',
+      args: [device],
+    );
+  }
+
+  /// `Removed by an administrator`
+  String get unlockRemovedTitle {
+    return Intl.message(
+      'Removed by an administrator',
+      name: 'unlockRemovedTitle',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `An administrator removed {device} from your devices. Log in with the password; you can turn {name} on again after.`
+  String unlockRemovedText(Object device, Object name) {
+    return Intl.message(
+      'An administrator removed $device from your devices. Log in with the password; you can turn $name on again after.',
+      name: 'unlockRemovedText',
+      desc: '',
+      args: [device, name],
+    );
+  }
+
+  /// `{site} asks for the password every {days} days`
+  String unlockDueTitle(Object site, Object days) {
+    return Intl.message(
+      '$site asks for the password every $days days',
+      name: 'unlockDueTitle',
+      desc: '',
+      args: [site, days],
+    );
+  }
+
+  /// `It was {days} days since the last password here. {name} works again after this login.`
+  String unlockDueText(Object days, Object name) {
+    return Intl.message(
+      'It was $days days since the last password here. $name works again after this login.',
+      name: 'unlockDueText',
+      desc: '',
+      args: [days, name],
+    );
+  }
+
+  /// `Your password changed`
+  String get unlockPasswordChangedTitle {
+    return Intl.message(
+      'Your password changed',
+      name: 'unlockPasswordChangedTitle',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `A new password signs out every device. Log in with the new one.`
+  String get unlockPasswordChangedText {
+    return Intl.message(
+      'A new password signs out every device. Log in with the new one.',
+      name: 'unlockPasswordChangedText',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{site} no longer allows unlocking with biometrics`
+  String unlockOffTitle(Object site) {
+    return Intl.message(
+      '$site no longer allows unlocking with biometrics',
+      name: 'unlockOffTitle',
+      desc: '',
+      args: [site],
+    );
+  }
+
+  /// `An administrator turned devices off on this gateway. Studio removed its key; log in with the password.`
+  String get unlockOffText {
+    return Intl.message(
+      'An administrator turned devices off on this gateway. Studio removed its key; log in with the password.',
+      name: 'unlockOffText',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{site} does not know this key`
+  String unlockUnknownTitle(Object site) {
+    return Intl.message(
+      '$site does not know this key',
+      name: 'unlockUnknownTitle',
+      desc: '',
+      args: [site],
+    );
+  }
+
+  /// `The gateway has no record of {device} any more. Log in with the password; you can turn {name} on again after.`
+  String unlockUnknownText(Object device, Object name) {
+    return Intl.message(
+      'The gateway has no record of $device any more. Log in with the password; you can turn $name on again after.',
+      name: 'unlockUnknownText',
+      desc: '',
+      args: [device, name],
+    );
+  }
+
+  /// `No biometric unlock on this computer`
+  String get unlockNoneTitle {
+    return Intl.message(
+      'No biometric unlock on this computer',
+      name: 'unlockNoneTitle',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Linux has no system prompt Studio can bind a key to, so this computer always asks for the password.`
+  String get unlockNoneLinux {
+    return Intl.message(
+      'Linux has no system prompt Studio can bind a key to, so this computer always asks for the password.',
+      name: 'unlockNoneLinux',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Studio found no Touch ID or Windows Hello set up here, so this computer asks for the password.`
+  String get unlockNoneOther {
+    return Intl.message(
+      'Studio found no Touch ID or Windows Hello set up here, so this computer asks for the password.',
+      name: 'unlockNoneOther',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `sign in to {site} as {user}`
+  String unlockPrompt(Object site, Object user) {
+    return Intl.message(
+      'sign in to $site as $user',
+      name: 'unlockPrompt',
+      desc: '',
+      args: [site, user],
+    );
+  }
+
+  /// `turn on unlocking {site} as {user}`
+  String unlockEnablePrompt(Object site, Object user) {
+    return Intl.message(
+      'turn on unlocking $site as $user',
+      name: 'unlockEnablePrompt',
+      desc: '',
+      args: [site, user],
+    );
+  }
+
+  /// `confirm changes on {site}`
+  String unlockConfirmPrompt(Object site) {
+    return Intl.message(
+      'confirm changes on $site',
+      name: 'unlockConfirmPrompt',
+      desc: '',
+      args: [site],
+    );
+  }
+
+  /// `{name} could not be turned on`
+  String unlockOffToast(Object name) {
+    return Intl.message(
+      '$name could not be turned on',
+      name: 'unlockOffToast',
+      desc: '',
+      args: [name],
+    );
+  }
+
+  /// `this Mac’s Secure Enclave`
+  String get unlockStoreMac {
+    return Intl.message(
+      'this Mac’s Secure Enclave',
+      name: 'unlockStoreMac',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `this PC’s TPM`
+  String get unlockStoreWindows {
+    return Intl.message(
+      'this PC’s TPM',
+      name: 'unlockStoreWindows',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `this iPhone’s Secure Enclave`
+  String get unlockStoreIos {
+    return Intl.message(
+      'this iPhone’s Secure Enclave',
+      name: 'unlockStoreIos',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `this phone’s hardware keystore`
+  String get unlockStoreAndroid {
+    return Intl.message(
+      'this phone’s hardware keystore',
+      name: 'unlockStoreAndroid',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `this Mac`
+  String get unlockDeviceMac {
+    return Intl.message(
+      'this Mac',
+      name: 'unlockDeviceMac',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `this PC`
+  String get unlockDevicePc {
+    return Intl.message('this PC', name: 'unlockDevicePc', desc: '', args: []);
+  }
+
+  /// `this iPhone`
+  String get unlockDeviceIphone {
+    return Intl.message(
+      'this iPhone',
+      name: 'unlockDeviceIphone',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `this phone`
+  String get unlockDevicePhone {
+    return Intl.message(
+      'this phone',
+      name: 'unlockDevicePhone',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `this computer`
+  String get unlockDeviceComputer {
+    return Intl.message(
+      'this computer',
+      name: 'unlockDeviceComputer',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `fingerprint`
+  String get unlockNameFingerprint {
+    return Intl.message(
+      'fingerprint',
+      name: 'unlockNameFingerprint',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `face unlock`
+  String get unlockNameFace {
+    return Intl.message(
+      'face unlock',
+      name: 'unlockNameFace',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `iris`
+  String get unlockNameIris {
+    return Intl.message('iris', name: 'unlockNameIris', desc: '', args: []);
+  }
+
+  /// `biometrics`
+  String get unlockNameBiometric {
+    return Intl.message(
+      'biometrics',
+      name: 'unlockNameBiometric',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Studio is locked`
+  String get lockTitle {
+    return Intl.message(
+      'Studio is locked',
+      name: 'lockTitle',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{user} on {site} · locked after {min} min without use. Values and the tree stay hidden; links, flows and the session keep running.`
+  String lockText(Object user, Object site, Object min) {
+    return Intl.message(
+      '$user on $site · locked after $min min without use. Values and the tree stay hidden; links, flows and the session keep running.',
+      name: 'lockText',
+      desc: '',
+      args: [user, site, min],
+    );
+  }
+
+  /// `{n, plural, =1{1 change is waiting in Review and apply; it is kept.} other{{n} changes are waiting in Review and apply; they are kept.}}`
+  String lockKept(num n) {
+    return Intl.plural(
+      n,
+      one: '1 change is waiting in Review and apply; it is kept.',
+      other: '$n changes are waiting in Review and apply; they are kept.',
+      name: 'lockKept',
+      desc: '',
+      args: [n],
+    );
+  }
+
+  /// `Unlock`
+  String get lockUnlock {
+    return Intl.message('Unlock', name: 'lockUnlock', desc: '', args: []);
+  }
+
+  /// `The password is wrong.`
+  String get lockWrongPassword {
+    return Intl.message(
+      'The password is wrong.',
+      name: 'lockWrongPassword',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `rev {rev}`
+  String changeRev(int rev) {
+    return Intl.message('rev $rev', name: 'changeRev', desc: '', args: [rev]);
+  }
+
+  /// `rev {rev}: {detail}`
+  String changeRevOf(int rev, String detail) {
+    return Intl.message(
+      'rev $rev: $detail',
+      name: 'changeRevOf',
+      desc: '',
+      args: [rev, detail],
+    );
+  }
+
+  /// `{field} · {names}`
+  String changeFieldOf(String field, String names) {
+    return Intl.message(
+      '$field · $names',
+      name: 'changeFieldOf',
+      desc: '',
+      args: [field, names],
+    );
+  }
+
+  /// `on`
+  String get changeOn {
+    return Intl.message('on', name: 'changeOn', desc: '', args: []);
+  }
+
+  /// `off`
+  String get changeOff {
+    return Intl.message('off', name: 'changeOff', desc: '', args: []);
+  }
+
+  /// `{count} top-level keys`
+  String changeKeys(int count) {
+    return Intl.message(
+      '$count top-level keys',
+      name: 'changeKeys',
+      desc: '',
+      args: [count],
+    );
+  }
+
+  /// `set {name}`
+  String stepUpSet(String name) {
+    return Intl.message('set $name', name: 'stepUpSet', desc: '', args: [name]);
+  }
+
+  /// `{op} {field} = {to}`
+  String stepUpChange(String op, String field, String to) {
+    return Intl.message(
+      '$op $field = $to',
+      name: 'stepUpChange',
+      desc: '',
+      args: [op, field, to],
+    );
+  }
+
+  /// `add user {name}`
+  String stepUpAddUser(String name) {
+    return Intl.message(
+      'add user $name',
+      name: 'stepUpAddUser',
+      desc: '',
+      args: [name],
+    );
+  }
+
+  /// `remove user {name}`
+  String stepUpRemoveUser(String name) {
+    return Intl.message(
+      'remove user $name',
+      name: 'stepUpRemoveUser',
+      desc: '',
+      args: [name],
+    );
+  }
+
+  /// `set roles of {name}`
+  String stepUpSetRoles(String name) {
+    return Intl.message(
+      'set roles of $name',
+      name: 'stepUpSetRoles',
+      desc: '',
+      args: [name],
+    );
+  }
+
+  /// `set password of {name}`
+  String stepUpSetPassword(String name) {
+    return Intl.message(
+      'set password of $name',
+      name: 'stepUpSetPassword',
+      desc: '',
+      args: [name],
+    );
+  }
+
+  /// `disable user {name}`
+  String stepUpDisableUser(String name) {
+    return Intl.message(
+      'disable user $name',
+      name: 'stepUpDisableUser',
+      desc: '',
+      args: [name],
+    );
+  }
+
+  /// `enable user {name}`
+  String stepUpEnableUser(String name) {
+    return Intl.message(
+      'enable user $name',
+      name: 'stepUpEnableUser',
+      desc: '',
+      args: [name],
+    );
+  }
+
+  /// `remove device`
+  String get stepUpRemoveDevice {
+    return Intl.message(
+      'remove device',
+      name: 'stepUpRemoveDevice',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Confirm it is you`
+  String get stepUpTitle {
+    return Intl.message(
+      'Confirm it is you',
+      name: 'stepUpTitle',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{n, plural, =1{Apply 1 change on {site}.} other{Apply {n} changes on {site}.}} {site} asks for a fresh confirmation before config changes.`
+  String stepUpLead(num n, Object site) {
+    return Intl.message(
+      '${Intl.plural(n, one: 'Apply 1 change on $site.', other: 'Apply $n changes on $site.')} $site asks for a fresh confirmation before config changes.',
+      name: 'stepUpLead',
+      desc: '',
+      args: [n, site],
+    );
+  }
+
+  /// `{name} signs this one request: {site} gets a proof bound to these changes, and stays confirmed on {device} for 5 minutes.`
+  String stepUpDevice(Object name, Object site, Object device) {
+    return Intl.message(
+      '$name signs this one request: $site gets a proof bound to these changes, and stays confirmed on $device for 5 minutes.',
+      name: 'stepUpDevice',
+      desc: '',
+      args: [name, site, device],
+    );
+  }
+
+  /// `Enter your password: {site} stays confirmed for 5 minutes.`
+  String stepUpPasswordOnly(Object site) {
+    return Intl.message(
+      'Enter your password: $site stays confirmed for 5 minutes.',
+      name: 'stepUpPasswordOnly',
+      desc: '',
+      args: [site],
+    );
+  }
+
+  /// `Waiting for {name}…`
+  String stepUpWaiting(Object name) {
+    return Intl.message(
+      'Waiting for $name…',
+      name: 'stepUpWaiting',
+      desc: '',
+      args: [name],
+    );
+  }
+
+  /// `Confirm with {name}`
+  String stepUpConfirmWith(Object name) {
+    return Intl.message(
+      'Confirm with $name',
+      name: 'stepUpConfirmWith',
+      desc: '',
+      args: [name],
+    );
+  }
+
+  /// `Confirm`
+  String get stepUpConfirm {
+    return Intl.message('Confirm', name: 'stepUpConfirm', desc: '', args: []);
+  }
+
+  /// `{name} did not confirm. Try again or use the password.`
+  String stepUpStopped(Object name) {
+    return Intl.message(
+      '$name did not confirm. Try again or use the password.',
+      name: 'stepUpStopped',
+      desc: '',
+      args: [name],
+    );
+  }
+
+  /// `{site} did not take the confirmation: {reason}`
+  String stepUpRefused(Object site, Object reason) {
+    return Intl.message(
+      '$site did not take the confirmation: $reason',
+      name: 'stepUpRefused',
+      desc: '',
+      args: [site, reason],
+    );
+  }
+
+  /// `{site} did not take the confirmation: the key no longer opens`
+  String stepUpKeyGone(Object site) {
+    return Intl.message(
+      '$site did not take the confirmation: the key no longer opens',
+      name: 'stepUpKeyGone',
+      desc: '',
+      args: [site],
+    );
+  }
+
+  /// `this device was removed`
+  String get refusalDeviceRemoved {
+    return Intl.message(
+      'this device was removed',
+      name: 'refusalDeviceRemoved',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `the password changed`
+  String get refusalPasswordChanged {
+    return Intl.message(
+      'the password changed',
+      name: 'refusalPasswordChanged',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `the password is due again`
+  String get refusalPasswordDue {
+    return Intl.message(
+      'the password is due again',
+      name: 'refusalPasswordDue',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `unlocking with a device is off on this gateway`
+  String get refusalDevicesOff {
+    return Intl.message(
+      'unlocking with a device is off on this gateway',
+      name: 'refusalDevicesOff',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `it asks for a confirmation first`
+  String get refusalConfirmRequired {
+    return Intl.message(
+      'it asks for a confirmation first',
+      name: 'refusalConfirmRequired',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `it asks for the password first`
+  String get refusalPasswordRequired {
+    return Intl.message(
+      'it asks for the password first',
+      name: 'refusalPasswordRequired',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `this user has too many devices`
+  String get refusalTooManyDevices {
+    return Intl.message(
+      'this user has too many devices',
+      name: 'refusalTooManyDevices',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `the password is wrong`
+  String get refusalBadPassword {
+    return Intl.message(
+      'the password is wrong',
+      name: 'refusalBadPassword',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The gateway refused: {reason}.`
+  String lockRefused(Object reason) {
+    return Intl.message(
+      'The gateway refused: $reason.',
+      name: 'lockRefused',
+      desc: '',
+      args: [reason],
+    );
+  }
+
+  /// `Security`
+  String get securityMenu {
+    return Intl.message('Security', name: 'securityMenu', desc: '', args: []);
+  }
+
+  /// `Security`
+  String get securityTitle {
+    return Intl.message('Security', name: 'securityTitle', desc: '', args: []);
+  }
+
+  /// `On {device}`
+  String securityOn(Object device) {
+    return Intl.message(
+      'On $device',
+      name: 'securityOn',
+      desc: '',
+      args: [device],
+    );
+  }
+
+  /// `A key in {store}, added {date}. Off removes the key here and {device} from your devices.`
+  String securityUnlockDesc(Object store, Object date, Object device) {
+    return Intl.message(
+      'A key in $store, added $date. Off removes the key here and $device from your devices.',
+      name: 'securityUnlockDesc',
+      desc: '',
+      args: [store, date, device],
+    );
+  }
+
+  /// `Off: Studio asks for the password here. On makes a key in {store}.`
+  String securityUnlockOffDesc(Object store) {
+    return Intl.message(
+      'Off: Studio asks for the password here. On makes a key in $store.',
+      name: 'securityUnlockOffDesc',
+      desc: '',
+      args: [store],
+    );
+  }
+
+  /// `No biometric unlock on this computer: it asks for the password.`
+  String get securityNoBio {
+    return Intl.message(
+      'No biometric unlock on this computer: it asks for the password.',
+      name: 'securityNoBio',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Lock Studio after`
+  String get securityLockAfter {
+    return Intl.message(
+      'Lock Studio after',
+      name: 'securityLockAfter',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Hides the tree and values; the session and Review and apply are kept. {site} allows at most {max} min.`
+  String securityLockDesc(Object site, Object max) {
+    return Intl.message(
+      'Hides the tree and values; the session and Review and apply are kept. $site allows at most $max min.',
+      name: 'securityLockDesc',
+      desc: '',
+      args: [site, max],
+    );
+  }
+
+  /// `Off`
+  String get securityLockOff {
+    return Intl.message('Off', name: 'securityLockOff', desc: '', args: []);
+  }
+
+  /// `{n} min`
+  String securityMinutes(Object n) {
+    return Intl.message('$n min', name: 'securityMinutes', desc: '', args: [n]);
+  }
+
+  /// `Confirm before config changes`
+  String get securityConfirm {
+    return Intl.message(
+      'Confirm before config changes',
+      name: 'securityConfirm',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Set by {site} (gateway.devices.step_up: config); you cannot turn it off here.`
+  String securityConfirmForced(Object site) {
+    return Intl.message(
+      'Set by $site (gateway.devices.step_up: config); you cannot turn it off here.',
+      name: 'securityConfirmForced',
+      desc: '',
+      args: [site],
+    );
+  }
+
+  /// `{site} does not ask for it (gateway.devices.step_up: none); only the gateway can turn it on.`
+  String securityConfirmNone(Object site) {
+    return Intl.message(
+      '$site does not ask for it (gateway.devices.step_up: none); only the gateway can turn it on.',
+      name: 'securityConfirmNone',
+      desc: '',
+      args: [site],
+    );
+  }
+
+  /// `Your devices on {site}`
+  String securityDevicesOn(Object site) {
+    return Intl.message(
+      'Your devices on $site',
+      name: 'securityDevicesOn',
+      desc: '',
+      args: [site],
+    );
+  }
+
+  /// `this device`
+  String get securityThisDevice {
+    return Intl.message(
+      'this device',
+      name: 'securityThisDevice',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{n, plural, =0{password due today} =1{password due in 1 day} other{password due in {n} days}}`
+  String securityDue(num n) {
+    return Intl.plural(
+      n,
+      zero: 'password due today',
+      one: 'password due in 1 day',
+      other: 'password due in $n days',
+      name: 'securityDue',
+      desc: '',
+      args: [n],
+    );
+  }
+
+  /// `removed by {admin}`
+  String securityRemovedBy(Object admin) {
+    return Intl.message(
+      'removed by $admin',
+      name: 'securityRemovedBy',
+      desc: '',
+      args: [admin],
+    );
+  }
+
+  /// `signed out`
+  String get securitySignedOut {
+    return Intl.message(
+      'signed out',
+      name: 'securitySignedOut',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `used now`
+  String get securityUsedNow {
+    return Intl.message(
+      'used now',
+      name: 'securityUsedNow',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `added {date}`
+  String securityAdded(Object date) {
+    return Intl.message(
+      'added $date',
+      name: 'securityAdded',
+      desc: '',
+      args: [date],
+    );
+  }
+
+  /// `removed · signs in with the password only`
+  String get securityRemoved {
+    return Intl.message(
+      'removed · signs in with the password only',
+      name: 'securityRemoved',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Turn off`
+  String get securityTurnOff {
+    return Intl.message(
+      'Turn off',
+      name: 'securityTurnOff',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Remove`
+  String get securityRemove {
+    return Intl.message('Remove', name: 'securityRemove', desc: '', args: []);
+  }
+
+  /// `Forget`
+  String get securityForget {
+    return Intl.message('Forget', name: 'securityForget', desc: '', args: []);
+  }
+
+  /// `{site}’s policy: devices {state} · up to {max} · password every {days} days{confirm}. An administrator sees and removes devices in Access › Users.`
+  String securityPolicy(
+    Object site,
+    Object state,
+    Object max,
+    Object days,
+    Object confirm,
+  ) {
+    return Intl.message(
+      '$site’s policy: devices $state · up to $max · password every $days days$confirm. An administrator sees and removes devices in Access › Users.',
+      name: 'securityPolicy',
+      desc: '',
+      args: [site, state, max, days, confirm],
+    );
+  }
+
+  /// `on`
+  String get securityPolicyOn {
+    return Intl.message('on', name: 'securityPolicyOn', desc: '', args: []);
+  }
+
+  /// `off`
+  String get securityPolicyOff {
+    return Intl.message('off', name: 'securityPolicyOff', desc: '', args: []);
+  }
+
+  /// ` · confirm config changes`
+  String get securityPolicyConfirm {
+    return Intl.message(
+      ' · confirm config changes',
+      name: 'securityPolicyConfirm',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Sign out everywhere`
+  String get securitySignOutAll {
+    return Intl.message(
+      'Sign out everywhere',
+      name: 'securitySignOutAll',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Every session and every device of {user} ends, this one too.`
+  String securitySignOutAllNote(Object user) {
+    return Intl.message(
+      'Every session and every device of $user ends, this one too.',
+      name: 'securitySignOutAllNote',
+      desc: '',
+      args: [user],
+    );
+  }
+
+  /// `No devices yet.`
+  String get securityNoDevices {
+    return Intl.message(
+      'No devices yet.',
+      name: 'securityNoDevices',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{site} asks for your password before a new key.`
+  String securityPasswordNeeded(Object site) {
+    return Intl.message(
+      '$site asks for your password before a new key.',
+      name: 'securityPasswordNeeded',
+      desc: '',
+      args: [site],
+    );
+  }
+
+  /// `Turn on`
+  String get securityTurnOn {
+    return Intl.message('Turn on', name: 'securityTurnOn', desc: '', args: []);
+  }
+
+  /// `Devices`
+  String get colDevices {
+    return Intl.message('Devices', name: 'colDevices', desc: '', args: []);
+  }
+
+  /// `Devices`
+  String get groupDevices {
+    return Intl.message('Devices', name: 'groupDevices', desc: '', args: []);
+  }
+
+  /// `{method} · {when}`
+  String deviceLine(Object method, Object when) {
+    return Intl.message(
+      '$method · $when',
+      name: 'deviceLine',
+      desc: '',
+      args: [method, when],
+    );
+  }
+
+  /// `Remove {name}?`
+  String deviceRemoveTitle(Object name) {
+    return Intl.message(
+      'Remove $name?',
+      name: 'deviceRemoveTitle',
+      desc: '',
+      args: [name],
+    );
+  }
+
+  /// `{user} can no longer unlock with it; it signs in with the password only. The record stays as removed by you until it is forgotten.`
+  String deviceRemoveText(Object user) {
+    return Intl.message(
+      '$user can no longer unlock with it; it signs in with the password only. The record stays as removed by you until it is forgotten.',
+      name: 'deviceRemoveText',
+      desc: '',
+      args: [user],
+    );
+  }
+
+  /// `Forget {name}?`
+  String deviceForgetTitle(Object name) {
+    return Intl.message(
+      'Forget $name?',
+      name: 'deviceForgetTitle',
+      desc: '',
+      args: [name],
+    );
+  }
+
+  /// `The record goes from the gateway.`
+  String get deviceForgetText {
+    return Intl.message(
+      'The record goes from the gateway.',
+      name: 'deviceForgetText',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `No devices.`
+  String get devicesNone {
+    return Intl.message('No devices.', name: 'devicesNone', desc: '', args: []);
+  }
+
+  /// `Jan,Feb,Mar,Apr,May,Jun,Jul,Aug,Sep,Oct,Nov,Dec`
+  String get monthsShort {
+    return Intl.message(
+      'Jan,Feb,Mar,Apr,May,Jun,Jul,Aug,Sep,Oct,Nov,Dec',
+      name: 'monthsShort',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `now`
+  String get unlockAgoNow {
+    return Intl.message('now', name: 'unlockAgoNow', desc: '', args: []);
+  }
+
+  /// `Answer, or ask something else…`
+  String get hintPlanning {
+    return Intl.message(
+      'Answer, or ask something else…',
+      name: 'hintPlanning',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Ask to change the plan, e.g. “skip step 4”…`
+  String get hintAwaiting {
+    return Intl.message(
+      'Ask to change the plan, e.g. “skip step 4”…',
+      name: 'hintAwaiting',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `You can write while it runs…`
+  String get hintRunning {
+    return Intl.message(
+      'You can write while it runs…',
+      name: 'hintRunning',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `What next?`
+  String get hintDone {
+    return Intl.message('What next?', name: 'hintDone', desc: '', args: []);
+  }
+
+  /// `Tell it what you know about {node}…`
+  String hintFailed(Object node) {
+    return Intl.message(
+      'Tell it what you know about $node…',
+      name: 'hintFailed',
+      desc: '',
+      args: [node],
+    );
+  }
+
+  /// `+ from Explorer`
+  String get addFromExplorer {
+    return Intl.message(
+      '+ from Explorer',
+      name: 'addFromExplorer',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Open a site first; its nodes can then be added here as @ chips.`
+  String get addFromExplorerNone {
+    return Intl.message(
+      'Open a site first; its nodes can then be added here as @ chips.',
+      name: 'addFromExplorerNone',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `the assistant says`
+  String get modelSays {
+    return Intl.message(
+      'the assistant says',
+      name: 'modelSays',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `what the assistant read about it`
+  String get modelReviewed {
+    return Intl.message(
+      'what the assistant read about it',
+      name: 'modelReviewed',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `replaces this plan`
+  String get fixReplaces {
+    return Intl.message(
+      'replaces this plan',
+      name: 'fixReplaces',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{n, plural, =0{nothing · its guess} =1{1 change · its guess} other{{n} changes · its guess}}`
+  String changesGuess(num n) {
+    return Intl.plural(
+      n,
+      zero: 'nothing · its guess',
+      one: '1 change · its guess',
+      other: '$n changes · its guess',
+      name: 'changesGuess',
+      desc: '',
+      args: [n],
+    );
+  }
+
+  /// `Ways out`
+  String get waysOut {
+    return Intl.message('Ways out', name: 'waysOut', desc: '', args: []);
+  }
+
+  /// `The assistant reads why it stopped…`
+  String get reviewingNote {
+    return Intl.message(
+      'The assistant reads why it stopped…',
+      name: 'reviewingNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `A pick is a new ask. Its plan is checked and waits for your approval, step by step.`
+  String get waysNote {
+    return Intl.message(
+      'A pick is a new ask. Its plan is checked and waits for your approval, step by step.',
+      name: 'waysNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `With require_approval “{mode}”, the plan of a pick runs its write steps without a person. The tag is the assistant's guess, not a check. Read a tile before you pick it.`
+  String waysCaution(Object mode) {
+    return Intl.message(
+      'With require_approval “$mode”, the plan of a pick runs its write steps without a person. The tag is the assistant\'s guess, not a check. Read a tile before you pick it.',
+      name: 'waysCaution',
+      desc: '',
+      args: [mode],
+    );
+  }
+
+  /// `{n, plural, =0{Make a plan} =1{Make a plan for 1 unit} other{Make a plan for {n} units}}`
+  String moreButton(num n) {
+    return Intl.plural(
+      n,
+      zero: 'Make a plan',
+      one: 'Make a plan for 1 unit',
+      other: 'Make a plan for $n units',
+      name: 'moreButton',
+      desc: '',
+      args: [n],
+    );
+  }
+
+  /// `Tick the nodes the plan is for.`
+  String get moreNone {
+    return Intl.message(
+      'Tick the nodes the plan is for.',
+      name: 'moreNone',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The rows are the assistant's. Its plan for them waits for your approval.`
+  String get moreNote {
+    return Intl.message(
+      'The rows are the assistant\'s. Its plan for them waits for your approval.',
+      name: 'moreNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `replaced`
+  String get replacedTitle {
+    return Intl.message('replaced', name: 'replacedTitle', desc: '', args: []);
+  }
+
+  /// `This plan was replaced by tasks/{id} and cannot be approved. Approve the plan of that task instead.`
+  String replacedNote(Object id) {
+    return Intl.message(
+      'This plan was replaced by tasks/$id and cannot be approved. Approve the plan of that task instead.',
+      name: 'replacedNote',
+      desc: '',
+      args: [id],
+    );
+  }
+
+  /// `Open tasks/{id}`
+  String openReplacement(Object id) {
+    return Intl.message(
+      'Open tasks/$id',
+      name: 'openReplacement',
+      desc: '',
+      args: [id],
+    );
+  }
+
+  /// `replaced by {id}`
+  String taskReplaced(Object id) {
+    return Intl.message(
+      'replaced by $id',
+      name: 'taskReplaced',
+      desc: '',
+      args: [id],
+    );
+  }
+
+  /// `only the asker of this task, or config on the agent link, can follow it up`
+  String get followNeeds {
+    return Intl.message(
+      'only the asker of this task, or config on the agent link, can follow it up',
+      name: 'followNeeds',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The schema of this step is not known yet (an earlier step makes its node): its arguments are masked, and none goes into a saved plan.`
+  String get argsMasked {
+    return Intl.message(
+      'The schema of this step is not known yet (an earlier step makes its node): its arguments are masked, and none goes into a saved plan.',
+      name: 'argsMasked',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Show arguments`
+  String get showArgs {
+    return Intl.message('Show arguments', name: 'showArgs', desc: '', args: []);
+  }
+
+  /// `Hide arguments`
+  String get hideArgs {
+    return Intl.message('Hide arguments', name: 'hideArgs', desc: '', args: []);
+  }
+
+  /// `Stopped at step {n} · {code}`
+  String stoppedAtCode(Object n, Object code) {
+    return Intl.message(
+      'Stopped at step $n · $code',
+      name: 'stoppedAtCode',
+      desc: '',
+      args: [n, code],
+    );
+  }
+
+  /// `replaces this plan; with require_approval “{mode}” the new plan's write steps run without a person`
+  String fixReplacesNoPerson(Object mode) {
+    return Intl.message(
+      'replaces this plan; with require_approval “$mode” the new plan\'s write steps run without a person',
+      name: 'fixReplacesNoPerson',
+      desc: '',
+      args: [mode],
+    );
+  }
+
+  /// `Who approves`
+  String get mayDoModes {
+    return Intl.message('Who approves', name: 'mayDoModes', desc: '', args: []);
+  }
+
+  /// `Every step`
+  String get modeWrite {
+    return Intl.message('Every step', name: 'modeWrite', desc: '', args: []);
+  }
+
+  /// `A person approves each set and invoke. Recommended.`
+  String get modeWriteDetail {
+    return Intl.message(
+      'A person approves each set and invoke. Recommended.',
+      name: 'modeWriteDetail',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Only config steps`
+  String get modeConfig {
+    return Intl.message(
+      'Only config steps',
+      name: 'modeConfig',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Write steps run at once with the agent's own key; config steps wait for a person.`
+  String get modeConfigDetail {
+    return Intl.message(
+      'Write steps run at once with the agent\'s own key; config steps wait for a person.',
+      name: 'modeConfigDetail',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Never — write steps run at once; config steps still wait for a person`
+  String get modeNever {
+    return Intl.message(
+      'Never — write steps run at once; config steps still wait for a person',
+      name: 'modeNever',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The agent runs config steps only with a person's token, as in “Only config steps”. Text in the tree can steer the plan.`
+  String get modeNeverDetail {
+    return Intl.message(
+      'The agent runs config steps only with a person\'s token, as in “Only config steps”. Text in the tree can steer the plan.',
+      name: 'modeNeverDetail',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Where it may propose changes`
+  String get prefixesLabel {
+    return Intl.message(
+      'Where it may propose changes',
+      name: 'prefixesLabel',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `allowed_prefixes · outside them a step is refused at the check.`
+  String get prefixesNote {
+    return Intl.message(
+      'allowed_prefixes · outside them a step is refused at the check.',
+      name: 'prefixesNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `+ prefix`
+  String get addPrefix {
+    return Intl.message('+ prefix', name: 'addPrefix', desc: '', args: []);
+  }
+
+  /// `Today`
+  String get factToday {
+    return Intl.message('Today', name: 'factToday', desc: '', args: []);
+  }
+
+  /// `{used} of {budget} tokens`
+  String todayUsed(Object used, Object budget) {
+    return Intl.message(
+      '$used of $budget tokens',
+      name: 'todayUsed',
+      desc: '',
+      args: [used, budget],
+    );
+  }
+
+  /// `set · never shown`
+  String get apiKeySet {
+    return Intl.message(
+      'set · never shown',
+      name: 'apiKeySet',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `not set`
+  String get apiKeyNotSet {
+    return Intl.message('not set', name: 'apiKeyNotSet', desc: '', args: []);
+  }
+
+  /// `not known: needs config on sys/links/{id}`
+  String apiKeyUnknown(Object id) {
+    return Intl.message(
+      'not known: needs config on sys/links/$id',
+      name: 'apiKeyUnknown',
+      desc: '',
+      args: [id],
+    );
+  }
+
+  /// `Sent to`
+  String get factSentTo {
+    return Intl.message('Sent to', name: 'factSentTo', desc: '', args: []);
+  }
+
+  /// `These are params of the agent link (needs config). A pick is staged and runs when you apply it in Review. Changing where the key is sent deletes the key; enter it again after.`
+  String get mayDoEditNote {
+    return Intl.message(
+      'These are params of the agent link (needs config). A pick is staged and runs when you apply it in Review. Changing where the key is sent deletes the key; enter it again after.',
+      name: 'mayDoEditNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `A change of the agent's params is staged. It runs when you apply it in Review.`
+  String get paramsStaged {
+    return Intl.message(
+      'A change of the agent\'s params is staged. It runs when you apply it in Review.',
+      name: 'paramsStaged',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Add a prefix`
+  String get addPrefixTitle {
+    return Intl.message(
+      'Add a prefix',
+      name: 'addPrefixTitle',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `A key prefix the agent may propose changes under, written in full: {example}.`
+  String addPrefixNote(Object example) {
+    return Intl.message(
+      'A key prefix the agent may propose changes under, written in full: $example.',
+      name: 'addPrefixNote',
+      desc: '',
+      args: [example],
+    );
+  }
+
+  /// `wy/…`
+  String get addPrefixHint {
+    return Intl.message('wy/…', name: 'addPrefixHint', desc: '', args: []);
+  }
+
+  /// `Stage`
+  String get addPrefixButton {
+    return Intl.message('Stage', name: 'addPrefixButton', desc: '', args: []);
+  }
+
+  /// `Assistant`
+  String get drawerTitle {
+    return Intl.message('Assistant', name: 'drawerTitle', desc: '', args: []);
+  }
+
+  /// `Open full`
+  String get openFull {
+    return Intl.message('Open full', name: 'openFull', desc: '', args: []);
+  }
+
+  /// `Close (Cmd+J)`
+  String get closeDrawer {
+    return Intl.message(
+      'Close (Cmd+J)',
+      name: 'closeDrawer',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Trend {point}`
+  String trendPoint(Object point) {
+    return Intl.message(
+      'Trend $point',
+      name: 'trendPoint',
+      desc: '',
+      args: [point],
+    );
+  }
+
+  /// `A message to copy`
+  String get draftTitle {
+    return Intl.message(
+      'A message to copy',
+      name: 'draftTitle',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The plan still waits for your approval: nothing is sent to anyone. Copy the text and send it yourself.`
+  String get draftNote {
+    return Intl.message(
+      'The plan still waits for your approval: nothing is sent to anyone. Copy the text and send it yourself.',
+      name: 'draftNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Copy`
+  String get copyText {
+    return Intl.message('Copy', name: 'copyText', desc: '', args: []);
+  }
+
+  /// `Copied.`
+  String get draftCopied {
+    return Intl.message('Copied.', name: 'draftCopied', desc: '', args: []);
+  }
+
+  /// `Ask about what you see… (Cmd+Enter)`
+  String get drawerHint {
+    return Intl.message(
+      'Ask about what you see… (Cmd+Enter)',
+      name: 'drawerHint',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Sending asks for a new plan: this plan is replaced and can no longer be approved.`
+  String get composerReplaces {
+    return Intl.message(
+      'Sending asks for a new plan: this plan is replaced and can no longer be approved.',
+      name: 'composerReplaces',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Show the arguments of step {n} first: its schema is not known, so they are masked.`
+  String approveReveal(Object n) {
+    return Intl.message(
+      'Show the arguments of step $n first: its schema is not known, so they are masked.',
+      name: 'approveReveal',
+      desc: '',
+      args: [n],
+    );
+  }
+
+  /// `a draft to copy · sends nothing`
+  String get draftTileNote {
+    return Intl.message(
+      'a draft to copy · sends nothing',
+      name: 'draftTileNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The assistant suggests`
+  String get drawerSuggests {
+    return Intl.message(
+      'The assistant suggests',
+      name: 'drawerSuggests',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `a new ask that follows this task`
+  String get followUpTileNote {
+    return Intl.message(
+      'a new ask that follows this task',
+      name: 'followUpTileNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `What I found · read only`
+  String get foundTitle {
+    return Intl.message(
+      'What I found · read only',
+      name: 'foundTitle',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The words are the assistant's. Each mark is the node's live value now, read with your rights.`
+  String get foundNote {
+    return Intl.message(
+      'The words are the assistant\'s. Each mark is the node\'s live value now, read with your rights.',
+      name: 'foundNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `good now`
+  String get foundGood {
+    return Intl.message('good now', name: 'foundGood', desc: '', args: []);
+  }
+
+  /// `bad now`
+  String get foundBad {
+    return Intl.message('bad now', name: 'foundBad', desc: '', args: []);
+  }
+
+  /// `no value read`
+  String get foundNoValue {
+    return Intl.message(
+      'no value read',
+      name: 'foundNoValue',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{point} · last {range}`
+  String timelineLabel(String point, String range) {
+    return Intl.message(
+      '$point · last $range',
+      name: 'timelineLabel',
+      desc: '',
+      args: [point, range],
+    );
+  }
+
+  /// `From sys/audit`
+  String get timelineAudit {
+    return Intl.message(
+      'From sys/audit',
+      name: 'timelineAudit',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `No changes of this point in the last 500 records of sys/audit.`
+  String get timelineAuditNone {
+    return Intl.message(
+      'No changes of this point in the last 500 records of sys/audit.',
+      name: 'timelineAuditNone',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{who} · {op} {key}`
+  String timelineAuditLine(String who, String op, String key) {
+    return Intl.message(
+      '$who · $op $key',
+      name: 'timelineAuditLine',
+      desc: '',
+      args: [who, op, key],
+    );
+  }
+
+  /// `Add a node of {site} as @ chip: filter, or type its key`
+  String pickKeyHint(String site) {
+    return Intl.message(
+      'Add a node of $site as @ chip: filter, or type its key',
+      name: 'pickKeyHint',
+      desc: '',
+      args: [site],
+    );
+  }
+
+  /// `Attach {key}`
+  String pickKeyTyped(String key) {
+    return Intl.message(
+      'Attach $key',
+      name: 'pickKeyTyped',
+      desc: '',
+      args: [key],
+    );
+  }
+
+  /// `selected in Explorer`
+  String get pickKeySelected {
+    return Intl.message(
+      'selected in Explorer',
+      name: 'pickKeySelected',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{n} keys are attached, the most one ask takes. Remove one first.`
+  String pickKeyFull(String n) {
+    return Intl.message(
+      '$n keys are attached, the most one ask takes. Remove one first.',
+      name: 'pickKeyFull',
+      desc: '',
+      args: [n],
+    );
+  }
+
+  /// `uncertain now`
+  String get foundUncertain {
+    return Intl.message(
+      'uncertain now',
+      name: 'foundUncertain',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{n} not noted: your rights had expired. They last 5 min after your last call on this task; the turn after a run does not renew them.`
+  String foundRefusedExpired(String n) {
+    return Intl.message(
+      '$n not noted: your rights had expired. They last 5 min after your last call on this task; the turn after a run does not renew them.',
+      name: 'foundRefusedExpired',
+      desc: '',
+      args: [n],
+    );
+  }
+
+  /// `{n} not noted: your rights were not known (the agent restarted, or the ask carried none).`
+  String foundRefusedUnknown(String n) {
+    return Intl.message(
+      '$n not noted: your rights were not known (the agent restarted, or the ask carried none).',
+      name: 'foundRefusedUnknown',
+      desc: '',
+      args: [n],
+    );
+  }
+
+  /// `{n} not noted: outside what you or the agent may read.`
+  String foundRefusedOutside(String n) {
+    return Intl.message(
+      '$n not noted: outside what you or the agent may read.',
+      name: 'foundRefusedOutside',
+      desc: '',
+      args: [n],
+    );
+  }
+
+  /// `{n} not noted: a task holds at most 12.`
+  String foundRefusedLimit(String n) {
+    return Intl.message(
+      '$n not noted: a task holds at most 12.',
+      name: 'foundRefusedLimit',
+      desc: '',
+      args: [n],
+    );
+  }
+
+  /// `{n} not noted: not a node key.`
+  String foundRefusedInvalid(String n) {
+    return Intl.message(
+      '$n not noted: not a node key.',
+      name: 'foundRefusedInvalid',
+      desc: '',
+      args: [n],
+    );
+  }
+
+  /// `{key} is outside what the agent may read`
+  String pickKeyOutside(String key) {
+    return Intl.message(
+      '$key is outside what the agent may read',
+      name: 'pickKeyOutside',
+      desc: '',
+      args: [key],
+    );
+  }
+
+  /// `good`
+  String get qualityGood {
+    return Intl.message('good', name: 'qualityGood', desc: '', args: []);
+  }
+
+  /// `uncertain`
+  String get qualityUncertain {
+    return Intl.message(
+      'uncertain',
+      name: 'qualityUncertain',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `bad`
+  String get qualityBad {
+    return Intl.message('bad', name: 'qualityBad', desc: '', args: []);
+  }
+
+  /// `WASM`
+  String get modeWasm {
+    return Intl.message('WASM', name: 'modeWasm', desc: '', args: []);
+  }
+
+  /// `draft`
+  String get treeDraft {
+    return Intl.message('draft', name: 'treeDraft', desc: '', args: []);
+  }
+
+  /// `HR`
+  String get areaHolding {
+    return Intl.message('HR', name: 'areaHolding', desc: '', args: []);
+  }
+
+  /// `IR`
+  String get areaInput {
+    return Intl.message('IR', name: 'areaInput', desc: '', args: []);
+  }
+
+  /// `Coil`
+  String get areaCoil {
+    return Intl.message('Coil', name: 'areaCoil', desc: '', args: []);
+  }
+
+  /// `DI`
+  String get areaDiscrete {
+    return Intl.message('DI', name: 'areaDiscrete', desc: '', args: []);
+  }
+
+  /// `needs {level} on {path}`
+  String needsLevelOn(String level, String path) {
+    return Intl.message(
+      'needs $level on $path',
+      name: 'needsLevelOn',
+      desc: '',
+      args: [level, path],
+    );
+  }
+
+  /// `RW`
+  String get pointRw {
+    return Intl.message('RW', name: 'pointRw', desc: '', args: []);
+  }
+
+  /// `R`
+  String get pointR {
+    return Intl.message('R', name: 'pointR', desc: '', args: []);
+  }
+
+  /// `1 h`
+  String get historyRange1h {
+    return Intl.message('1 h', name: 'historyRange1h', desc: '', args: []);
+  }
+
+  /// `24 h`
+  String get historyRange24h {
+    return Intl.message('24 h', name: 'historyRange24h', desc: '', args: []);
+  }
+
+  /// `7 d`
+  String get historyRange7d {
+    return Intl.message('7 d', name: 'historyRange7d', desc: '', args: []);
+  }
+
+  /// `v{version}`
+  String factVersionOf(int version) {
+    return Intl.message(
+      'v$version',
+      name: 'factVersionOf',
+      desc: '',
+      args: [version],
+    );
+  }
+
+  /// `none`
+  String get levelNone {
+    return Intl.message('none', name: 'levelNone', desc: '', args: []);
+  }
+
+  /// `list`
+  String get levelList {
+    return Intl.message('list', name: 'levelList', desc: '', args: []);
+  }
+
+  /// `read`
+  String get levelRead {
+    return Intl.message('read', name: 'levelRead', desc: '', args: []);
+  }
+
+  /// `write`
+  String get levelWrite {
+    return Intl.message('write', name: 'levelWrite', desc: '', args: []);
+  }
+
+  /// `config`
+  String get levelConfig {
+    return Intl.message('config', name: 'levelConfig', desc: '', args: []);
+  }
+
+  /// `error`
+  String get flowProblemUnknown {
+    return Intl.message(
+      'error',
+      name: 'flowProblemUnknown',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Not known`
+  String get modeUnknown {
+    return Intl.message('Not known', name: 'modeUnknown', desc: '', args: []);
+  }
+
+  /// `The agent's settings could not be read, so who approves is not known.`
+  String get modeUnknownDetail {
+    return Intl.message(
+      'The agent\'s settings could not be read, so who approves is not known.',
+      name: 'modeUnknownDetail',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Who approves is not known (the agent's settings could not be read): the plan of a pick may run its write steps without a person. The tag is the assistant's guess, not a check. Read a tile before you pick it.`
+  String get modeUnknownCaution {
+    return Intl.message(
+      'Who approves is not known (the agent\'s settings could not be read): the plan of a pick may run its write steps without a person. The tag is the assistant\'s guess, not a check. Read a tile before you pick it.',
+      name: 'modeUnknownCaution',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `replaces this plan; who approves is not known, so the new plan's write steps may run without a person`
+  String get fixReplacesModeUnknown {
+    return Intl.message(
+      'replaces this plan; who approves is not known, so the new plan\'s write steps may run without a person',
+      name: 'fixReplacesModeUnknown',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `30 d`
+  String get historyRange30d {
+    return Intl.message('30 d', name: 'historyRange30d', desc: '', args: []);
+  }
+
+  /// `A password cannot be empty or only spaces.`
+  String get passwordBlank {
+    return Intl.message(
+      'A password cannot be empty or only spaces.',
+      name: 'passwordBlank',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `You may not run it: this needs write on the flow, and the rights of what the block and the blocks after it act on.`
+  String get errRunDenied {
+    return Intl.message(
+      'You may not run it: this needs write on the flow, and the rights of what the block and the blocks after it act on.',
+      name: 'errRunDenied',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The flow is not running.`
+  String get errRunNotRunning {
+    return Intl.message(
+      'The flow is not running.',
+      name: 'errRunNotRunning',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `This broker has no trigger action (it needs ADR 0040).`
+  String get errRunNoTrigger {
+    return Intl.message(
+      'This broker has no trigger action (it needs ADR 0040).',
+      name: 'errRunNoTrigger',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `This block cannot be run by hand.`
+  String get errRunNotByHand {
+    return Intl.message(
+      'This block cannot be run by hand.',
+      name: 'errRunNotByHand',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Its meta names no level it can be set at, so nothing was staged.`
+  String get errNotSettable {
+    return Intl.message(
+      'Its meta names no level it can be set at, so nothing was staged.',
+      name: 'errNotSettable',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Studio is not connected to a gateway.`
+  String get errNotConnected {
+    return Intl.message(
+      'Studio is not connected to a gateway.',
+      name: 'errNotConnected',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `There is no assistant link on this site.`
+  String get errNoAssistant {
+    return Intl.message(
+      'There is no assistant link on this site.',
+      name: 'errNoAssistant',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The assistant started no task. Check that its API key is set.`
+  String get errAssistantNoTask {
+    return Intl.message(
+      'The assistant started no task. Check that its API key is set.',
+      name: 'errAssistantNoTask',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The parameters of the agent link could not be read, so nothing was staged.`
+  String get errAgentParamsUnread {
+    return Intl.message(
+      'The parameters of the agent link could not be read, so nothing was staged.',
+      name: 'errAgentParamsUnread',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The record of task {task} is not one Studio reads.`
+  String errTaskRecordInvalid(String task) {
+    return Intl.message(
+      'The record of task $task is not one Studio reads.',
+      name: 'errTaskRecordInvalid',
+      desc: '',
+      args: [task],
+    );
+  }
+
+  /// `The library block {name} is not one Studio reads.`
+  String errLibraryBlockInvalid(String name) {
+    return Intl.message(
+      'The library block $name is not one Studio reads.',
+      name: 'errLibraryBlockInvalid',
+      desc: '',
+      args: [name],
+    );
+  }
+
+  /// `The definition of flow {flow} is not one Studio reads.`
+  String errFlowDefInvalid(String flow) {
+    return Intl.message(
+      'The definition of flow $flow is not one Studio reads.',
+      name: 'errFlowDefInvalid',
+      desc: '',
+      args: [flow],
+    );
+  }
+
+  /// `{what} The field {field} does not read.`
+  String errUnreadableField(String what, String field) {
+    return Intl.message(
+      '$what The field $field does not read.',
+      name: 'errUnreadableField',
+      desc: '',
+      args: [what, field],
+    );
+  }
+
+  /// `This node has no edit action.`
+  String get errNoEditAction {
+    return Intl.message(
+      'This node has no edit action.',
+      name: 'errNoEditAction',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The port is 1 to 65535.`
+  String get errPortOutOfRange {
+    return Intl.message(
+      'The port is 1 to 65535.',
+      name: 'errPortOutOfRange',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `No device key on {platform}.`
+  String errNoDeviceKey(String platform) {
+    return Intl.message(
+      'No device key on $platform.',
+      name: 'errNoDeviceKey',
+      desc: '',
+      args: [platform],
+    );
+  }
+
+  /// `The file ended at {offset} of {size} bytes.`
+  String errFileEndedEarly(int offset, int size) {
+    return Intl.message(
+      'The file ended at $offset of $size bytes.',
+      name: 'errFileEndedEarly',
+      desc: '',
+      args: [offset, size],
+    );
+  }
+
+  /// `The broker sent an empty part before the end.`
+  String get errEmptyPart {
+    return Intl.message(
+      'The broker sent an empty part before the end.',
+      name: 'errEmptyPart',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The prompt was cancelled.`
+  String get errSignCancelled {
+    return Intl.message(
+      'The prompt was cancelled.',
+      name: 'errSignCancelled',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The system locked the key after too many tries.`
+  String get errSignLockedOut {
+    return Intl.message(
+      'The system locked the key after too many tries.',
+      name: 'errSignLockedOut',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The key no longer opens.`
+  String get errSignKeyGone {
+    return Intl.message(
+      'The key no longer opens.',
+      name: 'errSignKeyGone',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Biometrics are not available on this computer.`
+  String get errSignUnavailable {
+    return Intl.message(
+      'Biometrics are not available on this computer.',
+      name: 'errSignUnavailable',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The system could not use the device key. The log of Studio says why.`
+  String get errSignFailed {
+    return Intl.message(
+      'The system could not use the device key. The log of Studio says why.',
+      name: 'errSignFailed',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `No link runs the package {name}.`
+  String errPackageHasNoLink(String name) {
+    return Intl.message(
+      'No link runs the package $name.',
+      name: 'errPackageHasNoLink',
+      desc: '',
+      args: [name],
+    );
+  }
+
+  /// `certificate is not trusted`
+  String get answerUntrusted {
+    return Intl.message(
+      'certificate is not trusted',
+      name: 'answerUntrusted',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `connection refused after {after}`
+  String answerRefusedAfter(String after) {
+    return Intl.message(
+      'connection refused after $after',
+      name: 'answerRefusedAfter',
+      desc: '',
+      args: [after],
+    );
+  }
+
+  /// `no network route`
+  String get answerNoRoute {
+    return Intl.message(
+      'no network route',
+      name: 'answerNoRoute',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{ms} ms`
+  String answerMs(int ms) {
+    return Intl.message('$ms ms', name: 'answerMs', desc: '', args: [ms]);
+  }
+
+  /// `{s} s`
+  String answerSeconds(int s) {
+    return Intl.message('$s s', name: 'answerSeconds', desc: '', args: [s]);
+  }
+
+  /// `failed ({type})`
+  String answerFailed(String type) {
+    return Intl.message(
+      'failed ($type)',
+      name: 'answerFailed',
+      desc: '',
+      args: [type],
+    );
+  }
+
+  /// `timed out`
+  String get answerTimedOut {
+    return Intl.message(
+      'timed out',
+      name: 'answerTimedOut',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `not a WYRM gateway`
+  String get answerNotGateway {
+    return Intl.message(
+      'not a WYRM gateway',
+      name: 'answerNotGateway',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `not a WYRM gateway: the field {path} does not read`
+  String answerWrongShape(String path) {
+    return Intl.message(
+      'not a WYRM gateway: the field $path does not read',
+      name: 'answerWrongShape',
+      desc: '',
+      args: [path],
+    );
+  }
+
+  /// `HTTP {code}`
+  String answerHttp(int code) {
+    return Intl.message(
+      'HTTP $code',
+      name: 'answerHttp',
+      desc: '',
+      args: [code],
+    );
+  }
+
+  /// `assistant`
+  String get errThingAssistant {
+    return Intl.message(
+      'assistant',
+      name: 'errThingAssistant',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `profile`
+  String get errThingProfile {
+    return Intl.message('profile', name: 'errThingProfile', desc: '', args: []);
+  }
+
+  /// `device {id}`
+  String errThingDevice(String id) {
+    return Intl.message(
+      'device $id',
+      name: 'errThingDevice',
+      desc: '',
+      args: [id],
+    );
+  }
+
+  /// `{label}: {value}`
+  String errCopyLine(String label, String value) {
+    return Intl.message(
+      '$label: $value',
+      name: 'errCopyLine',
+      desc: '',
+      args: [label, value],
+    );
+  }
+
+  /// `Message`
+  String get errRowMessage {
+    return Intl.message('Message', name: 'errRowMessage', desc: '', args: []);
+  }
+
+  /// `step {n}: {names}`
+  String planSavedStep(int n, String names) {
+    return Intl.message(
+      'step $n: $names',
+      name: 'planSavedStep',
+      desc: '',
+      args: [n, names],
+    );
+  }
+
+  /// `macOS`
+  String get osMac {
+    return Intl.message('macOS', name: 'osMac', desc: '', args: []);
+  }
+
+  /// `Windows`
+  String get osWindows {
+    return Intl.message('Windows', name: 'osWindows', desc: '', args: []);
+  }
+
+  /// `iOS`
+  String get osIos {
+    return Intl.message('iOS', name: 'osIos', desc: '', args: []);
+  }
+
+  /// `Android`
+  String get osAndroid {
+    return Intl.message('Android', name: 'osAndroid', desc: '', args: []);
+  }
+
+  /// `Linux`
+  String get osLinux {
+    return Intl.message('Linux', name: 'osLinux', desc: '', args: []);
+  }
+
+  /// `web`
+  String get osWeb {
+    return Intl.message('web', name: 'osWeb', desc: '', args: []);
+  }
+
+  /// `unknown`
+  String get osUnknown {
+    return Intl.message('unknown', name: 'osUnknown', desc: '', args: []);
+  }
+
+  /// `Modbus`
+  String get linkTitleModbus {
+    return Intl.message('Modbus', name: 'linkTitleModbus', desc: '', args: []);
+  }
+
+  /// `TCP, RTU over TCP, serial RTU · master and slave`
+  String get linkSummaryModbus {
+    return Intl.message(
+      'TCP, RTU over TCP, serial RTU · master and slave',
+      name: 'linkSummaryModbus',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `OPC UA client`
+  String get linkTitleOpcua {
+    return Intl.message(
+      'OPC UA client',
+      name: 'linkTitleOpcua',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Nodes of OPC UA servers as points`
+  String get linkSummaryOpcua {
+    return Intl.message(
+      'Nodes of OPC UA servers as points',
+      name: 'linkSummaryOpcua',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `BACnet/IP`
+  String get linkTitleBacnet {
+    return Intl.message(
+      'BACnet/IP',
+      name: 'linkTitleBacnet',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Who-Is/I-Am, RPM, BBMD, routed devices`
+  String get linkSummaryBacnet {
+    return Intl.message(
+      'Who-Is/I-Am, RPM, BBMD, routed devices',
+      name: 'linkSummaryBacnet',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Siemens S7`
+  String get linkTitleS7 {
+    return Intl.message('Siemens S7', name: 'linkTitleS7', desc: '', args: []);
+  }
+
+  /// `S7-300/400/1200/1500 over ISO-on-TCP`
+  String get linkSummaryS7 {
+    return Intl.message(
+      'S7-300/400/1200/1500 over ISO-on-TCP',
+      name: 'linkSummaryS7',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `SNMP`
+  String get linkTitleSnmp {
+    return Intl.message('SNMP', name: 'linkTitleSnmp', desc: '', args: []);
+  }
+
+  /// `v2c and v3 agents`
+  String get linkSummarySnmp {
+    return Intl.message(
+      'v2c and v3 agents',
+      name: 'linkSummarySnmp',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `MQTT`
+  String get linkTitleMqtt {
+    return Intl.message('MQTT', name: 'linkTitleMqtt', desc: '', args: []);
+  }
+
+  /// `Topics as points`
+  String get linkSummaryMqtt {
+    return Intl.message(
+      'Topics as points',
+      name: 'linkSummaryMqtt',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `HTTP / REST`
+  String get linkTitleHttp {
+    return Intl.message(
+      'HTTP / REST',
+      name: 'linkTitleHttp',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `JSON APIs polled on a schedule`
+  String get linkSummaryHttp {
+    return Intl.message(
+      'JSON APIs polled on a schedule',
+      name: 'linkSummaryHttp',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Prometheus`
+  String get linkTitlePrometheus {
+    return Intl.message(
+      'Prometheus',
+      name: 'linkTitlePrometheus',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Scrapes exporters into points`
+  String get linkSummaryPrometheus {
+    return Intl.message(
+      'Scrapes exporters into points',
+      name: 'linkSummaryPrometheus',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `DLMS/COSEM`
+  String get linkTitleDlms {
+    return Intl.message(
+      'DLMS/COSEM',
+      name: 'linkTitleDlms',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Electricity meters`
+  String get linkSummaryDlms {
+    return Intl.message(
+      'Electricity meters',
+      name: 'linkSummaryDlms',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Mock`
+  String get linkTitleMock {
+    return Intl.message('Mock', name: 'linkTitleMock', desc: '', args: []);
+  }
+
+  /// `Generated points for tests and benchmarks`
+  String get linkSummaryMock {
+    return Intl.message(
+      'Generated points for tests and benchmarks',
+      name: 'linkSummaryMock',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Mock device`
+  String get linkTitleMockdev {
+    return Intl.message(
+      'Mock device',
+      name: 'linkTitleMockdev',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `A simulated device on the driver framework`
+  String get linkSummaryMockdev {
+    return Intl.message(
+      'A simulated device on the driver framework',
+      name: 'linkSummaryMockdev',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `S3 and compatibles`
+  String get linkTitleS3 {
+    return Intl.message(
+      'S3 and compatibles',
+      name: 'linkTitleS3',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `A bucket as a tree of folders and files`
+  String get linkSummaryS3 {
+    return Intl.message(
+      'A bucket as a tree of folders and files',
+      name: 'linkSummaryS3',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Google Drive`
+  String get linkTitleGdrive {
+    return Intl.message(
+      'Google Drive',
+      name: 'linkTitleGdrive',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `A folder or a shared drive`
+  String get linkSummaryGdrive {
+    return Intl.message(
+      'A folder or a shared drive',
+      name: 'linkSummaryGdrive',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `WebDAV`
+  String get linkTitleWebdav {
+    return Intl.message('WebDAV', name: 'linkTitleWebdav', desc: '', args: []);
+  }
+
+  /// `Nextcloud, ownCloud and other WebDAV servers`
+  String get linkSummaryWebdav {
+    return Intl.message(
+      'Nextcloud, ownCloud and other WebDAV servers',
+      name: 'linkSummaryWebdav',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Local folder`
+  String get linkTitleLocalfs {
+    return Intl.message(
+      'Local folder',
+      name: 'linkTitleLocalfs',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `A directory of the host, USB/SD or a mount`
+  String get linkSummaryLocalfs {
+    return Intl.message(
+      'A directory of the host, USB/SD or a mount',
+      name: 'linkSummaryLocalfs',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Assistant agent`
+  String get linkTitleAgent {
+    return Intl.message(
+      'Assistant agent',
+      name: 'linkTitleAgent',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Plans changes for a person to approve`
+  String get linkSummaryAgent {
+    return Intl.message(
+      'Plans changes for a person to approve',
+      name: 'linkSummaryAgent',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `PostgreSQL / TimescaleDB`
+  String get linkTitlePostgres {
+    return Intl.message(
+      'PostgreSQL / TimescaleDB',
+      name: 'linkTitlePostgres',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Sends the historian’s journal to a database`
+  String get linkSummaryPostgres {
+    return Intl.message(
+      'Sends the historian’s journal to a database',
+      name: 'linkSummaryPostgres',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `InfluxDB 2.x / 3.x`
+  String get linkTitleInfluxdb {
+    return Intl.message(
+      'InfluxDB 2.x / 3.x',
+      name: 'linkTitleInfluxdb',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Line protocol, tags site and key`
+  String get linkSummaryInfluxdb {
+    return Intl.message(
+      'Line protocol, tags site and key',
+      name: 'linkSummaryInfluxdb',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `MongoDB`
+  String get linkTitleMongodb {
+    return Intl.message(
+      'MongoDB',
+      name: 'linkTitleMongodb',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `History rows as documents`
+  String get linkSummaryMongodb {
+    return Intl.message(
+      'History rows as documents',
+      name: 'linkSummaryMongodb',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `MySQL / MariaDB`
+  String get linkTitleMysql {
+    return Intl.message(
+      'MySQL / MariaDB',
+      name: 'linkTitleMysql',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `History rows as an upsert per batch`
+  String get linkSummaryMysql {
+    return Intl.message(
+      'History rows as an upsert per batch',
+      name: 'linkSummaryMysql',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `DynamoDB`
+  String get linkTitleDynamodb {
+    return Intl.message(
+      'DynamoDB',
+      name: 'linkTitleDynamodb',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `History rows with a TTL`
+  String get linkSummaryDynamodb {
+    return Intl.message(
+      'History rows with a TTL',
+      name: 'linkSummaryDynamodb',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Scheduler`
+  String get linkTitleScheduler {
+    return Intl.message(
+      'Scheduler',
+      name: 'linkTitleScheduler',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Weekly schedules and special days`
+  String get linkSummaryScheduler {
+    return Intl.message(
+      'Weekly schedules and special days',
+      name: 'linkSummaryScheduler',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Alarms`
+  String get linkTitleAlarm {
+    return Intl.message('Alarms', name: 'linkTitleAlarm', desc: '', args: []);
+  }
+
+  /// `Alarm classes, records and acknowledgement`
+  String get linkSummaryAlarm {
+    return Intl.message(
+      'Alarm classes, records and acknowledgement',
+      name: 'linkSummaryAlarm',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `DQL queries`
+  String get linkTitleDql {
+    return Intl.message(
+      'DQL queries',
+      name: 'linkTitleDql',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Tables from the tree, as DSA queries`
+  String get linkSummaryDql {
+    return Intl.message(
+      'Tables from the tree, as DSA queries',
+      name: 'linkSummaryDql',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Platform upstreams`
+  String get linkTitleUplink {
+    return Intl.message(
+      'Platform upstreams',
+      name: 'linkTitleUplink',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `MQTT, Sparkplug, ThingsBoard, Azure, AWS`
+  String get linkSummaryUplink {
+    return Intl.message(
+      'MQTT, Sparkplug, ThingsBoard, Azure, AWS',
+      name: 'linkSummaryUplink',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Equipment`
+  String get linkCategoryEquipment {
+    return Intl.message(
+      'Equipment',
+      name: 'linkCategoryEquipment',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Apps`
+  String get linkCategoryApps {
+    return Intl.message('Apps', name: 'linkCategoryApps', desc: '', args: []);
+  }
+
+  /// `File stores`
+  String get linkCategoryFileStores {
+    return Intl.message(
+      'File stores',
+      name: 'linkCategoryFileStores',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `History sync`
+  String get linkCategoryHistorySync {
+    return Intl.message(
+      'History sync',
+      name: 'linkCategoryHistorySync',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Messaging`
+  String get linkCategoryMessaging {
+    return Intl.message(
+      'Messaging',
+      name: 'linkCategoryMessaging',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Test`
+  String get linkCategoryTest {
+    return Intl.message('Test', name: 'linkCategoryTest', desc: '', args: []);
+  }
+
+  /// `Packages`
+  String get linkCategoryPackages {
+    return Intl.message(
+      'Packages',
+      name: 'linkCategoryPackages',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{title} (process)`
+  String catalogProcessForm(String title) {
+    return Intl.message(
+      '$title (process)',
+      name: 'catalogProcessForm',
+      desc: '',
+      args: [title],
+    );
+  }
+
+  /// `Edit`
+  String get changeOpEdit {
+    return Intl.message('Edit', name: 'changeOpEdit', desc: '', args: []);
+  }
+
+  /// `Add`
+  String get changeOpAdd {
+    return Intl.message('Add', name: 'changeOpAdd', desc: '', args: []);
+  }
+
+  /// `Remove`
+  String get changeOpRemove {
+    return Intl.message('Remove', name: 'changeOpRemove', desc: '', args: []);
+  }
+
+  /// `Input`
+  String get fieldWordInput {
+    return Intl.message('Input', name: 'fieldWordInput', desc: '', args: []);
+  }
+
+  /// `Output`
+  String get fieldWordOutput {
+    return Intl.message('Output', name: 'fieldWordOutput', desc: '', args: []);
+  }
+
+  /// `Trigger`
+  String get fieldWordTrigger {
+    return Intl.message(
+      'Trigger',
+      name: 'fieldWordTrigger',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Input out of range`
+  String get fieldWordInputOutOfRange {
+    return Intl.message(
+      'Input out of range',
+      name: 'fieldWordInputOutOfRange',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Factor`
+  String get fieldWordFactor {
+    return Intl.message('Factor', name: 'fieldWordFactor', desc: '', args: []);
+  }
+
+  /// `Offset`
+  String get fieldWordOffset {
+    return Intl.message('Offset', name: 'fieldWordOffset', desc: '', args: []);
+  }
+
+  /// `Absolute change`
+  String get fieldWordAbsoluteChange {
+    return Intl.message(
+      'Absolute change',
+      name: 'fieldWordAbsoluteChange',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Percent change`
+  String get fieldWordPercentChange {
+    return Intl.message(
+      'Percent change',
+      name: 'fieldWordPercentChange',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Function`
+  String get fieldWordFunction {
+    return Intl.message(
+      'Function',
+      name: 'fieldWordFunction',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Operation`
+  String get fieldWordOperation {
+    return Intl.message(
+      'Operation',
+      name: 'fieldWordOperation',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Expression`
+  String get fieldWordExpression {
+    return Intl.message(
+      'Expression',
+      name: 'fieldWordExpression',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Message`
+  String get fieldWordMessage {
+    return Intl.message(
+      'Message',
+      name: 'fieldWordMessage',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Delay (ms)`
+  String get fieldWordDelayMs {
+    return Intl.message(
+      'Delay (ms)',
+      name: 'fieldWordDelayMs',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Point`
+  String get fieldWordPoint {
+    return Intl.message('Point', name: 'fieldWordPoint', desc: '', args: []);
+  }
+
+  /// `Value name`
+  String get fieldWordValueName {
+    return Intl.message(
+      'Value name',
+      name: 'fieldWordValueName',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Meta`
+  String get fieldWordMeta {
+    return Intl.message('Meta', name: 'fieldWordMeta', desc: '', args: []);
+  }
+
+  /// `Allow bad quality`
+  String get fieldWordAllowBadQuality {
+    return Intl.message(
+      'Allow bad quality',
+      name: 'fieldWordAllowBadQuality',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `On bad quality`
+  String get fieldWordOnBadQuality {
+    return Intl.message(
+      'On bad quality',
+      name: 'fieldWordOnBadQuality',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Max samples`
+  String get fieldWordMaxSamples {
+    return Intl.message(
+      'Max samples',
+      name: 'fieldWordMaxSamples',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Memory (MB)`
+  String get fieldWordMemoryMb {
+    return Intl.message(
+      'Memory (MB)',
+      name: 'fieldWordMemoryMb',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Every`
+  String get fieldWordEvery {
+    return Intl.message('Every', name: 'fieldWordEvery', desc: '', args: []);
+  }
+
+  /// `Auto run`
+  String get fieldWordAutoRun {
+    return Intl.message(
+      'Auto run',
+      name: 'fieldWordAutoRun',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Run on start`
+  String get fieldWordRunOnStart {
+    return Intl.message(
+      'Run on start',
+      name: 'fieldWordRunOnStart',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Scope`
+  String get fieldWordScope {
+    return Intl.message('Scope', name: 'fieldWordScope', desc: '', args: []);
+  }
+
+  /// `Reset mode`
+  String get fieldWordResetMode {
+    return Intl.message(
+      'Reset mode',
+      name: 'fieldWordResetMode',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Node`
+  String get fieldWordNode {
+    return Intl.message('Node', name: 'fieldWordNode', desc: '', args: []);
+  }
+
+  /// `Write on`
+  String get fieldWordWriteOn {
+    return Intl.message(
+      'Write on',
+      name: 'fieldWordWriteOn',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Run on`
+  String get fieldWordRunOn {
+    return Intl.message('Run on', name: 'fieldWordRunOn', desc: '', args: []);
+  }
+
+  /// `Interval (s)`
+  String get fieldWordIntervalS {
+    return Intl.message(
+      'Interval (s)',
+      name: 'fieldWordIntervalS',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Period (ms)`
+  String get fieldWordPeriodMs {
+    return Intl.message(
+      'Period (ms)',
+      name: 'fieldWordPeriodMs',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Quiet time (ms)`
+  String get fieldWordQuietTimeMs {
+    return Intl.message(
+      'Quiet time (ms)',
+      name: 'fieldWordQuietTimeMs',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Delimiter`
+  String get fieldWordDelimiter {
+    return Intl.message(
+      'Delimiter',
+      name: 'fieldWordDelimiter',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Alive`
+  String get fieldWordAlive {
+    return Intl.message('Alive', name: 'fieldWordAlive', desc: '', args: []);
+  }
+
+  /// `Result`
+  String get fieldWordResult {
+    return Intl.message('Result', name: 'fieldWordResult', desc: '', args: []);
+  }
+
+  /// `Average`
+  String get fieldWordAverage {
+    return Intl.message(
+      'Average',
+      name: 'fieldWordAverage',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Active`
+  String get fieldWordActive {
+    return Intl.message('Active', name: 'fieldWordActive', desc: '', args: []);
+  }
+
+  /// `Count`
+  String get fieldWordCount {
+    return Intl.message('Count', name: 'fieldWordCount', desc: '', args: []);
+  }
+
+  /// `Value`
+  String get fieldWordValue {
+    return Intl.message('Value', name: 'fieldWordValue', desc: '', args: []);
+  }
+
+  /// `Run when`
+  String get fieldWordRunWhen {
+    return Intl.message(
+      'Run when',
+      name: 'fieldWordRunWhen',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Case`
+  String get fieldWordCaseOf {
+    return Intl.message('Case', name: 'fieldWordCaseOf', desc: '', args: []);
+  }
+
+  /// `Then`
+  String get fieldWordThen {
+    return Intl.message('Then', name: 'fieldWordThen', desc: '', args: []);
+  }
+
+  /// `{word} {n}`
+  String fieldNumbered(String word, int n) {
+    return Intl.message(
+      '$word $n',
+      name: 'fieldNumbered',
+      desc: '',
+      args: [word, n],
+    );
+  }
+
+  /// `k × in + b`
+  String get formLinear {
+    return Intl.message('k × in + b', name: 'formLinear', desc: '', args: []);
+  }
+
+  /// `Range`
+  String get formRange {
+    return Intl.message('Range', name: 'formRange', desc: '', args: []);
+  }
+
+  /// `name the flow`
+  String get problemUnnamed {
+    return Intl.message(
+      'name the flow',
+      name: 'problemUnnamed',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `invalid`
+  String get problemInvalid {
+    return Intl.message('invalid', name: 'problemInvalid', desc: '', args: []);
+  }
+
+  /// `The broker answered in a form this Studio does not read, so nothing was changed here. The field is in the log.`
+  String get errUnreadableAnswer {
+    return Intl.message(
+      'The broker answered in a form this Studio does not read, so nothing was changed here. The field is in the log.',
+      name: 'errUnreadableAnswer',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Writing the file`
+  String get bakStepWriting {
+    return Intl.message(
+      'Writing the file',
+      name: 'bakStepWriting',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `new`
+  String get rstLinkNew {
+    return Intl.message('new', name: 'rstLinkNew', desc: '', args: []);
+  }
+
+  /// `exists here`
+  String get rstLinkExists {
+    return Intl.message(
+      'exists here',
+      name: 'rstLinkExists',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `state not read`
+  String get flowStateUnread {
+    return Intl.message(
+      'state not read',
+      name: 'flowStateUnread',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The broker answered these entries in a form this Studio does not read, so they are not shown. The rest is. The fields are in the log.`
+  String get errUnreadableRows {
+    return Intl.message(
+      'The broker answered these entries in a form this Studio does not read, so they are not shown. The rest is. The fields are in the log.',
+      name: 'errUnreadableRows',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `None`
+  String get logTypeNone {
+    return Intl.message('None', name: 'logTypeNone', desc: '', args: []);
+  }
+
+  /// `Interval`
+  String get logTypeInterval {
+    return Intl.message(
+      'Interval',
+      name: 'logTypeInterval',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `All Data`
+  String get logTypeAllData {
+    return Intl.message('All Data', name: 'logTypeAllData', desc: '', args: []);
+  }
+
+  /// `Point Change`
+  String get logTypePointChange {
+    return Intl.message(
+      'Point Change',
+      name: 'logTypePointChange',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{file} is not JSON`
+  String chkNotJson(String file) {
+    return Intl.message(
+      '$file is not JSON',
+      name: 'chkNotJson',
+      desc: '',
+      args: [file],
+    );
+  }
+
+  /// `{file} is not a JSON object`
+  String chkNotObject(String file) {
+    return Intl.message(
+      '$file is not a JSON object',
+      name: 'chkNotObject',
+      desc: '',
+      args: [file],
+    );
+  }
+
+  /// `{field} is missing`
+  String chkMissing(String field) {
+    return Intl.message(
+      '$field is missing',
+      name: 'chkMissing',
+      desc: '',
+      args: [field],
+    );
+  }
+
+  /// `{field} is not of the form it has in a manifest`
+  String chkWrongForm(String field) {
+    return Intl.message(
+      '$field is not of the form it has in a manifest',
+      name: 'chkWrongForm',
+      desc: '',
+      args: [field],
+    );
+  }
+
+  /// `{field}: {found} is a name this Studio does not know`
+  String chkUnknownName(String field, String found) {
+    return Intl.message(
+      '$field: $found is a name this Studio does not know',
+      name: 'chkUnknownName',
+      desc: '',
+      args: [field, found],
+    );
+  }
+
+  /// `{id} · {mode} · {driver} · from {site} (wyrmd {broker}, {created})`
+  String chkLinkFrom(
+    String id,
+    String mode,
+    String driver,
+    String site,
+    String broker,
+    String created,
+  ) {
+    return Intl.message(
+      '$id · $mode · $driver · from $site (wyrmd $broker, $created)',
+      name: 'chkLinkFrom',
+      desc: '',
+      args: [id, mode, driver, site, broker, created],
+    );
+  }
+
+  /// `{name} (a way this Studio does not know)`
+  String logTypeOther(String name) {
+    return Intl.message(
+      '$name (a way this Studio does not know)',
+      name: 'logTypeOther',
+      desc: '',
+      args: [name],
+    );
+  }
+
+  /// `The broker described its backups in a form this Studio does not read, so none is offered here. The field is in the log; see Problems.`
+  String get bakNotRead {
+    return Intl.message(
+      'The broker described its backups in a form this Studio does not read, so none is offered here. The field is in the log; see Problems.',
+      name: 'bakNotRead',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `not read: in a form this Studio does not know`
+  String get bakRowNotRead {
+    return Intl.message(
+      'not read: in a form this Studio does not know',
+      name: 'bakRowNotRead',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `not read by this Studio`
+  String get waitNotRead {
+    return Intl.message(
+      'not read by this Studio',
+      name: 'waitNotRead',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `not read`
+  String get whyNotRead {
+    return Intl.message('not read', name: 'whyNotRead', desc: '', args: []);
+  }
+
+  /// `Answered in a form this Studio does not read; decide on the broker. See Problems.`
+  String get waitNotReadNote {
+    return Intl.message(
+      'Answered in a form this Studio does not read; decide on the broker. See Problems.',
+      name: 'waitNotReadNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `This file is not in a form Studio reads, so nothing was sent. The field at fault is in the log.`
+  String get errFileNotRead {
+    return Intl.message(
+      'This file is not in a form Studio reads, so nothing was sent. The field at fault is in the log.',
+      name: 'errFileNotRead',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Size`
+  String get chkSize {
+    return Intl.message('Size', name: 'chkSize', desc: '', args: []);
+  }
+
+  /// `Archive`
+  String get chkArchive {
+    return Intl.message('Archive', name: 'chkArchive', desc: '', args: []);
+  }
+
+  /// `Size and files`
+  String get chkSizeAndFiles {
+    return Intl.message(
+      'Size and files',
+      name: 'chkSizeAndFiles',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Paths`
+  String get chkPaths {
+    return Intl.message('Paths', name: 'chkPaths', desc: '', args: []);
+  }
+
+  /// `Manifest`
+  String get chkManifest {
+    return Intl.message('Manifest', name: 'chkManifest', desc: '', args: []);
+  }
+
+  /// `Protocol`
+  String get chkProtocol {
+    return Intl.message('Protocol', name: 'chkProtocol', desc: '', args: []);
+  }
+
+  /// `Name and version`
+  String get chkNameVersion {
+    return Intl.message(
+      'Name and version',
+      name: 'chkNameVersion',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Binaries`
+  String get chkBinaries {
+    return Intl.message('Binaries', name: 'chkBinaries', desc: '', args: []);
+  }
+
+  /// `This host`
+  String get chkThisHost {
+    return Intl.message('This host', name: 'chkThisHost', desc: '', args: []);
+  }
+
+  /// `Component`
+  String get chkComponent {
+    return Intl.message('Component', name: 'chkComponent', desc: '', args: []);
+  }
+
+  /// `World`
+  String get chkWorld {
+    return Intl.message('World', name: 'chkWorld', desc: '', args: []);
+  }
+
+  /// `Rights asked`
+  String get chkRightsAsked {
+    return Intl.message(
+      'Rights asked',
+      name: 'chkRightsAsked',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Kind`
+  String get chkKind {
+    return Intl.message('Kind', name: 'chkKind', desc: '', args: []);
+  }
+
+  /// `Link`
+  String get chkLink {
+    return Intl.message('Link', name: 'chkLink', desc: '', args: []);
+  }
+
+  /// `Package`
+  String get chkPackage {
+    return Intl.message('Package', name: 'chkPackage', desc: '', args: []);
+  }
+
+  /// `Secrets`
+  String get chkSecrets {
+    return Intl.message('Secrets', name: 'chkSecrets', desc: '', args: []);
+  }
+
+  /// `Sections`
+  String get chkSections {
+    return Intl.message('Sections', name: 'chkSections', desc: '', args: []);
+  }
+
+  /// `Definition, grants, package files`
+  String get chkLinkParts {
+    return Intl.message(
+      'Definition, grants, package files',
+      name: 'chkLinkParts',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Archive, manifest, link`
+  String get chkBackupParts {
+    return Intl.message(
+      'Archive, manifest, link',
+      name: 'chkBackupParts',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Download`
+  String get chkDownload {
+    return Intl.message('Download', name: 'chkDownload', desc: '', args: []);
+  }
+
+  /// `Archive, manifest, binaries`
+  String get chkRemoteParts {
+    return Intl.message(
+      'Archive, manifest, binaries',
+      name: 'chkRemoteParts',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `(none)`
+  String get chkNone {
+    return Intl.message('(none)', name: 'chkNone', desc: '', args: []);
+  }
+
+  /// `{mib} MiB zipped; at most {limit} MiB`
+  String chkTooLargeZipped(int mib, int limit) {
+    return Intl.message(
+      '$mib MiB zipped; at most $limit MiB',
+      name: 'chkTooLargeZipped',
+      desc: '',
+      args: [mib, limit],
+    );
+  }
+
+  /// `{mib} MiB; at most {limit} MiB`
+  String chkTooLarge(int mib, int limit) {
+    return Intl.message(
+      '$mib MiB; at most $limit MiB',
+      name: 'chkTooLarge',
+      desc: '',
+      args: [mib, limit],
+    );
+  }
+
+  /// `not a zip`
+  String get chkNotZip {
+    return Intl.message('not a zip', name: 'chkNotZip', desc: '', args: []);
+  }
+
+  /// `{files} files, {mib} MiB unpacked; at most {maxFiles} and {maxMib} MiB`
+  String chkTooManyFiles(int files, int mib, int maxFiles, int maxMib) {
+    return Intl.message(
+      '$files files, $mib MiB unpacked; at most $maxFiles and $maxMib MiB',
+      name: 'chkTooManyFiles',
+      desc: '',
+      args: [files, mib, maxFiles, maxMib],
+    );
+  }
+
+  /// `{kib} KiB, {files} files`
+  String chkKibAndFiles(int kib, int files) {
+    return Intl.message(
+      '$kib KiB, $files files',
+      name: 'chkKibAndFiles',
+      desc: '',
+      args: [kib, files],
+    );
+  }
+
+  /// `{kib} KiB`
+  String chkKib(int kib) {
+    return Intl.message('$kib KiB', name: 'chkKib', desc: '', args: [kib]);
+  }
+
+  /// `{n} entries`
+  String chkEntries(int n) {
+    return Intl.message('$n entries', name: 'chkEntries', desc: '', args: [n]);
+  }
+
+  /// `not relative: {path}`
+  String chkPathNotRelative(String path) {
+    return Intl.message(
+      'not relative: $path',
+      name: 'chkPathNotRelative',
+      desc: '',
+      args: [path],
+    );
+  }
+
+  /// `symbolic link: {name}`
+  String chkSymbolicLink(String name) {
+    return Intl.message(
+      'symbolic link: $name',
+      name: 'chkSymbolicLink',
+      desc: '',
+      args: [name],
+    );
+  }
+
+  /// `relative, no links`
+  String get chkPathsOk {
+    return Intl.message(
+      'relative, no links',
+      name: 'chkPathsOk',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `no {file} at the root of the archive`
+  String chkNoManifest(String file) {
+    return Intl.message(
+      'no $file at the root of the archive',
+      name: 'chkNoManifest',
+      desc: '',
+      args: [file],
+    );
+  }
+
+  /// `unknown fields: {fields}`
+  String chkUnknownFields(String fields) {
+    return Intl.message(
+      'unknown fields: $fields',
+      name: 'chkUnknownFields',
+      desc: '',
+      args: [fields],
+    );
+  }
+
+  /// `missing or wrong: {fields}`
+  String chkMissingFields(String fields) {
+    return Intl.message(
+      'missing or wrong: $fields',
+      name: 'chkMissingFields',
+      desc: '',
+      args: [fields],
+    );
+  }
+
+  /// `wyrm_link {n}`
+  String chkProtocolOk(int n) {
+    return Intl.message(
+      'wyrm_link $n',
+      name: 'chkProtocolOk',
+      desc: '',
+      args: [n],
+    );
+  }
+
+  /// `wyrm_link {found}; the brokers speak {speak}`
+  String chkProtocolOther(String found, int speak) {
+    return Intl.message(
+      'wyrm_link $found; the brokers speak $speak',
+      name: 'chkProtocolOther',
+      desc: '',
+      args: [found, speak],
+    );
+  }
+
+  /// `{name} {version}: name a key segment, version 1–32 of A–Z a–z 0–9 . _ - +`
+  String chkNameVersionBad(String name, String version) {
+    return Intl.message(
+      '$name $version: name a key segment, version 1–32 of A–Z a–z 0–9 . _ - +',
+      name: 'chkNameVersionBad',
+      desc: '',
+      args: [name, version],
+    );
+  }
+
+  /// `entry file missing for {hosts}`
+  String chkEntryMissing(String hosts) {
+    return Intl.message(
+      'entry file missing for $hosts',
+      name: 'chkEntryMissing',
+      desc: '',
+      args: [hosts],
+    );
+  }
+
+  /// `a process package needs entries per host`
+  String get chkNeedsEntries {
+    return Intl.message(
+      'a process package needs entries per host',
+      name: 'chkNeedsEntries',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `no entry for {host}`
+  String chkNoEntryFor(String host) {
+    return Intl.message(
+      'no entry for $host',
+      name: 'chkNoEntryFor',
+      desc: '',
+      args: [host],
+    );
+  }
+
+  /// `entry {entry} not in the zip`
+  String chkComponentMissing(String entry) {
+    return Intl.message(
+      'entry $entry not in the zip',
+      name: 'chkComponentMissing',
+      desc: '',
+      args: [entry],
+    );
+  }
+
+  /// `WebAssembly`
+  String get chkWasm {
+    return Intl.message('WebAssembly', name: 'chkWasm', desc: '', args: []);
+  }
+
+  /// `not WebAssembly`
+  String get chkNotWasm {
+    return Intl.message(
+      'not WebAssembly',
+      name: 'chkNotWasm',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{entry} is not WebAssembly`
+  String chkNotWasmFile(String entry) {
+    return Intl.message(
+      '$entry is not WebAssembly',
+      name: 'chkNotWasmFile',
+      desc: '',
+      args: [entry],
+    );
+  }
+
+  /// `read from the component by the broker`
+  String get chkWorldByBroker {
+    return Intl.message(
+      'read from the component by the broker',
+      name: 'chkWorldByBroker',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `a backup of kind {kind}: Add a link takes a link backup (.wyrm-link); a broker backup is restored in System`
+  String chkOtherKind(String kind) {
+    return Intl.message(
+      'a backup of kind $kind: Add a link takes a link backup (.wyrm-link); a broker backup is restored in System',
+      name: 'chkOtherKind',
+      desc: '',
+      args: [kind],
+    );
+  }
+
+  /// `{name} {version}, in the file`
+  String chkPackageInFile(String name, String version) {
+    return Intl.message(
+      '$name $version, in the file',
+      name: 'chkPackageInFile',
+      desc: '',
+      args: [name, version],
+    );
+  }
+
+  /// `{name} {version} is not in the file: the broker must have it installed`
+  String chkPackageNotInFile(String name, String version) {
+    return Intl.message(
+      '$name $version is not in the file: the broker must have it installed',
+      name: 'chkPackageNotInFile',
+      desc: '',
+      args: [name, version],
+    );
+  }
+
+  /// `sealed with a passphrase`
+  String get chkSealedPassphrase {
+    return Intl.message(
+      'sealed with a passphrase',
+      name: 'chkSealedPassphrase',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `sealed for {site}: the file opens only on a broker with the keys of that site`
+  String chkSealedForSite(String site) {
+    return Intl.message(
+      'sealed for $site: the file opens only on a broker with the keys of that site',
+      name: 'chkSealedForSite',
+      desc: '',
+      args: [site],
+    );
+  }
+
+  /// `none in the file`
+  String get chkNoSecrets {
+    return Intl.message(
+      'none in the file',
+      name: 'chkNoSecrets',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `checked by the broker as a new link`
+  String get chkAsNewLink {
+    return Intl.message(
+      'checked by the broker as a new link',
+      name: 'chkAsNewLink',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{mib} MiB: not read by Studio; checked by the broker after the upload. Give the link its name on the next step`
+  String chkNotReadHere(int mib) {
+    return Intl.message(
+      '$mib MiB: not read by Studio; checked by the broker after the upload. Give the link its name on the next step',
+      name: 'chkNotReadHere',
+      desc: '',
+      args: [mib],
+    );
+  }
+
+  /// `{what} is fetched by the broker`
+  String chkFetched(String what) {
+    return Intl.message(
+      '$what is fetched by the broker',
+      name: 'chkFetched',
+      desc: '',
+      args: [what],
+    );
+  }
+
+  /// `it is fetched by the broker`
+  String get chkFetchedIt {
+    return Intl.message(
+      'it is fetched by the broker',
+      name: 'chkFetchedIt',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `checked by the broker after the download`
+  String get chkAfterDownload {
+    return Intl.message(
+      'checked by the broker after the download',
+      name: 'chkAfterDownload',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The broker shows no SHA-256 of this backup, so what arrives cannot be checked. Nothing was saved.`
+  String get errBackupNoDigest {
+    return Intl.message(
+      'The broker shows no SHA-256 of this backup, so what arrives cannot be checked. Nothing was saved.',
+      name: 'errBackupNoDigest',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The file that arrived is not the backup: its SHA-256 is not the one the broker shows. Nothing was saved. Both are in the log.`
+  String get errBackupDigestMismatch {
+    return Intl.message(
+      'The file that arrived is not the backup: its SHA-256 is not the one the broker shows. Nothing was saved. Both are in the log.',
+      name: 'errBackupDigestMismatch',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{name} waits in quarantine, not read by this Studio`
+  String sysAttnNotRead(String name) {
+    return Intl.message(
+      '$name waits in quarantine, not read by this Studio',
+      name: 'sysAttnNotRead',
+      desc: '',
+      args: [name],
+    );
+  }
+
+  /// `{file} nests deeper than a manifest may`
+  String chkTooDeep(String file) {
+    return Intl.message(
+      '$file nests deeper than a manifest may',
+      name: 'chkTooDeep',
+      desc: '',
+      args: [file],
+    );
+  }
+
+  /// `{file} nests deeper than a profile may`
+  String chkTooDeepProfile(String file) {
+    return Intl.message(
+      '$file nests deeper than a profile may',
+      name: 'chkTooDeepProfile',
+      desc: '',
+      args: [file],
+    );
+  }
+
+  /// `{field} is not of the form it has in a profile`
+  String chkWrongFormProfile(String field) {
+    return Intl.message(
+      '$field is not of the form it has in a profile',
+      name: 'chkWrongFormProfile',
+      desc: '',
+      args: [field],
+    );
+  }
+
+  /// `The file could not be checked, so the install does not go on. Bring another file.`
+  String get errCheckNotRun {
+    return Intl.message(
+      'The file could not be checked, so the install does not go on. Bring another file.',
+      name: 'errCheckNotRun',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{file} is not JSON (at character {at})`
+  String chkNotJsonAt(String file, int at) {
+    return Intl.message(
+      '$file is not JSON (at character $at)',
+      name: 'chkNotJsonAt',
+      desc: '',
+      args: [file, at],
+    );
+  }
+
+  /// `{field} is not a field this file has`
+  String chkUnknownField(String field) {
+    return Intl.message(
+      '$field is not a field this file has',
+      name: 'chkUnknownField',
+      desc: '',
+      args: [field],
+    );
+  }
+
+  /// `{why}. Nothing was sent.`
+  String errFileNotReadBecause(String why) {
+    return Intl.message(
+      '$why. Nothing was sent.',
+      name: 'errFileNotReadBecause',
+      desc: '',
+      args: [why],
+    );
+  }
+
+  /// `This step may not start yet, so nothing was sent. The dialog says what is missing.`
+  String get errStepBlocked {
+    return Intl.message(
+      'This step may not start yet, so nothing was sent. The dialog says what is missing.',
+      name: 'errStepBlocked',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Upload and check the file first`
+  String get rstNotChecked {
+    return Intl.message(
+      'Upload and check the file first',
+      name: 'rstNotChecked',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The backups of this broker could not be read, so none is offered here. The error is in Problems.`
+  String get bakReadFailed {
+    return Intl.message(
+      'The backups of this broker could not be read, so none is offered here. The error is in Problems.',
+      name: 'bakReadFailed',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The backups of this broker are not read yet.`
+  String get bakNotReadYet {
+    return Intl.message(
+      'The backups of this broker are not read yet.',
+      name: 'bakNotReadYet',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Read again`
+  String get bakReadAgain {
+    return Intl.message('Read again', name: 'bakReadAgain', desc: '', args: []);
+  }
+
+  /// `The file is still going to the broker`
+  String get rstStillUploading {
+    return Intl.message(
+      'The file is still going to the broker',
+      name: 'rstStillUploading',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Clear`
+  String get paramClear {
+    return Intl.message('Clear', name: 'paramClear', desc: '', args: []);
+  }
+
+  /// `Undo`
+  String get paramUndoClear {
+    return Intl.message('Undo', name: 'paramUndoClear', desc: '', args: []);
+  }
+
+  /// `Cleared: the stored value is taken away`
+  String get paramCleared {
+    return Intl.message(
+      'Cleared: the stored value is taken away',
+      name: 'paramCleared',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Add item`
+  String get rowsAddItem {
+    return Intl.message('Add item', name: 'rowsAddItem', desc: '', args: []);
+  }
+
+  /// `Add field`
+  String get rowsAddField {
+    return Intl.message('Add field', name: 'rowsAddField', desc: '', args: []);
+  }
+
+  /// `Key`
+  String get rowsKey {
+    return Intl.message('Key', name: 'rowsKey', desc: '', args: []);
+  }
+
+  /// `text`
+  String get rowsKindText {
+    return Intl.message('text', name: 'rowsKindText', desc: '', args: []);
+  }
+
+  /// `number`
+  String get rowsKindNumber {
+    return Intl.message('number', name: 'rowsKindNumber', desc: '', args: []);
+  }
+
+  /// `true/false`
+  String get rowsKindFlag {
+    return Intl.message('true/false', name: 'rowsKindFlag', desc: '', args: []);
+  }
+
+  /// `list`
+  String get rowsKindList {
+    return Intl.message('list', name: 'rowsKindList', desc: '', args: []);
+  }
+
+  /// `map`
+  String get rowsKindMap {
+    return Intl.message('map', name: 'rowsKindMap', desc: '', args: []);
+  }
+
+  /// `null`
+  String get rowsKindNone {
+    return Intl.message('null', name: 'rowsKindNone', desc: '', args: []);
+  }
+
+  /// `No items`
+  String get rowsEmptyList {
+    return Intl.message('No items', name: 'rowsEmptyList', desc: '', args: []);
+  }
+
+  /// `No fields`
+  String get rowsEmptyMap {
+    return Intl.message('No fields', name: 'rowsEmptyMap', desc: '', args: []);
+  }
+
+  /// `Nested too deep to edit here; kept as it is`
+  String get rowsTooDeep {
+    return Intl.message(
+      'Nested too deep to edit here; kept as it is',
+      name: 'rowsTooDeep',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `log in`
+  String get errDeedLogIn {
+    return Intl.message('log in', name: 'errDeedLogIn', desc: '', args: []);
+  }
+
+  /// `read your account`
+  String get errDeedReadMe {
+    return Intl.message(
+      'read your account',
+      name: 'errDeedReadMe',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `read the devices`
+  String get errDeedReadDevices {
+    return Intl.message(
+      'read the devices',
+      name: 'errDeedReadDevices',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `sign out everywhere`
+  String get errDeedSignOut {
+    return Intl.message(
+      'sign out everywhere',
+      name: 'errDeedSignOut',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `turn on unlock with this device`
+  String get errDeedEnableDevice {
+    return Intl.message(
+      'turn on unlock with this device',
+      name: 'errDeedEnableDevice',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `probe the address range`
+  String get errDeedProbeRange {
+    return Intl.message(
+      'probe the address range',
+      name: 'errDeedProbeRange',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Name this field: a field needs a key`
+  String get rowsKeyMissing {
+    return Intl.message(
+      'Name this field: a field needs a key',
+      name: 'rowsKeyMissing',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The key “{key}” is used by another field`
+  String rowsKeyTwice(String key) {
+    return Intl.message(
+      'The key “$key” is used by another field',
+      name: 'rowsKeyTwice',
+      desc: '',
+      args: [key],
     );
   }
 

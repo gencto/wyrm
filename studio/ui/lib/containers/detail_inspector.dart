@@ -7,15 +7,18 @@ import '../forms/param_form.dart';
 import '../indicators/key_text.dart';
 import '../indicators/status_pill.dart';
 import '../theme/extensions/colors.dart';
+import '../theme/radii.dart';
+import '../theme/spacing.dart';
+import '../theme/typography.dart';
 import 'fact_grid.dart';
 import 'section_label.dart';
 
 /// A labelled group of actions.
-final class ActionGroupVm extends Equatable {
+final class ActionGroupVm<T> extends Equatable {
   const ActionGroupVm({required this.label, required this.actions});
 
   final String label;
-  final List<ActionRowVm> actions;
+  final List<ActionRowVm<T>> actions;
 
   @override
   List<Object?> get props => [label, actions];
@@ -57,7 +60,7 @@ final class InspectorFormVm extends Equatable {
 }
 
 /// What the right panel shows for one selection.
-final class DetailInspectorVm extends Equatable {
+final class DetailInspectorVm<T> extends Equatable {
   const DetailInspectorVm({
     required this.title,
     this.eyebrow,
@@ -78,7 +81,7 @@ final class DetailInspectorVm extends Equatable {
   final List<FactVm> facts;
 
   /// Groups of actions, in order.
-  final List<ActionGroupVm> groups;
+  final List<ActionGroupVm<T>> groups;
   final InspectorFormVm? form;
 
   /// A boxed note at the bottom.
@@ -99,19 +102,26 @@ final class DetailInspectorVm extends Equatable {
 
 /// The inspector of the canvas boards (Links, Sites): header with a status
 /// pill, facts, groups of action cards, an optional form.
-class DetailInspector extends StatelessWidget {
-  const DetailInspector({
+class DetailInspector<T> extends StatelessWidget {
+  /// [onAction] gets the id of the action row tapped.
+  DetailInspector({
     required this.vm,
-    required this.onAction,
+    required ValueChanged<T> onAction,
     this.onSubmit,
     this.onSecondary,
     this.busy = false,
     this.width = 340,
     super.key,
-  });
+  }) : _rows = [
+         for (final g in vm.groups)
+           [for (final a in g.actions) ActionRow<T>(vm: a, onTap: onAction)],
+       ];
 
-  final DetailInspectorVm vm;
-  final ValueChanged<String> onAction;
+  final DetailInspectorVm<T> vm;
+
+  // The rows of each group, with [onAction] applied to their ids here: a
+  // field of type `ValueChanged<T>` would hold `T` against its variance.
+  final List<List<ActionRow<T>>> _rows;
   final FormSubmit? onSubmit;
   final VoidCallback? onSecondary;
   final bool busy;
@@ -129,7 +139,7 @@ class DetailInspector extends StatelessWidget {
       child: ListView(
         children: [
           Container(
-            padding: const EdgeInsets.fromLTRB(20, 22, 20, 16),
+            padding: Insets.inspectorHead,
             decoration: BoxDecoration(
               border: Border(bottom: BorderSide(color: c.line1)),
             ),
@@ -153,34 +163,34 @@ class DetailInspector extends StatelessWidget {
                   ],
                 ),
                 if (vm.keyName case final k?)
-                  KeyText(k, size: 12, color: c.text3),
+                  KeyText(k, size: FontSizes.sm, color: c.text3),
               ],
             ),
           ),
           if (vm.facts.isNotEmpty)
             Container(
-              padding: const EdgeInsets.all(20),
+              padding: Insets.inspectorFacts,
               decoration: BoxDecoration(
                 border: Border(bottom: BorderSide(color: c.line1)),
               ),
               child: FactGrid(facts: vm.facts, labelWidth: 74),
             ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(20, 18, 20, 20),
+            padding: Insets.inspectorBody,
             child: Column(
               crossAxisAlignment: .stretch,
               spacing: 8,
               children: [
-                for (final g in vm.groups) ...[
+                for (final (i, g) in vm.groups.indexed) ...[
                   Padding(
-                    padding: const EdgeInsets.only(top: 6),
+                    padding: Insets.inspectorGroup,
                     child: SectionLabel(g.label),
                   ),
-                  for (final a in g.actions) ActionRow(vm: a, onTap: onAction),
+                  ..._rows[i],
                 ],
                 if (vm.form case final f?) ...[
                   Padding(
-                    padding: const EdgeInsets.only(top: 6, bottom: 6),
+                    padding: Insets.inspectorForm,
                     child: SectionLabel(f.label),
                   ),
                   ActionForm(
@@ -195,12 +205,12 @@ class DetailInspector extends StatelessWidget {
                   ),
                   if (f.note case final n?)
                     Padding(
-                      padding: const EdgeInsets.only(top: 8),
+                      padding: const EdgeInsets.only(top: AppSpacing.sm),
                       child: Text(
                         n,
                         style: TextStyle(
-                          fontSize: 13,
-                          height: 1.5,
+                          fontSize: FontSizes.md,
+                          height: LineHeights.body,
                           color: c.text3,
                         ),
                       ),
@@ -208,18 +218,18 @@ class DetailInspector extends StatelessWidget {
                 ],
                 if (vm.footer case final n?)
                   Container(
-                    margin: const EdgeInsets.only(top: 16),
-                    padding: const EdgeInsets.all(14),
+                    margin: const EdgeInsets.only(top: AppSpacing.md),
+                    padding: Insets.inspectorFooter,
                     decoration: BoxDecoration(
                       color: c.ground2,
                       border: .all(color: c.line1),
-                      borderRadius: BorderRadius.circular(8),
+                      borderRadius: BorderRadius.circular(AppRadii.control),
                     ),
                     child: Text(
                       n,
                       style: TextStyle(
-                        fontSize: 13,
-                        height: 1.5,
+                        fontSize: FontSizes.md,
+                        height: LineHeights.body,
                         color: c.text2,
                       ),
                     ),

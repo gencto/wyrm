@@ -2,12 +2,12 @@
 //! the bounded read behind it and behind `sys/history` Get History, and the
 //! queryable that answers it beside the memory storage.
 
-use crate::engine::{now_us, Historian};
-use crate::rollup::{Folder, Out, Rollup};
-use crate::time::{parse_interval, parse_iso, parse_range};
+use crate::engine::Historian;
+use crate::rollup::{Out, Rollup};
 use std::sync::Arc;
 use std::time::Duration;
 use tracing::debug;
+use wyrm_core::history::{HistoryParamError, HistoryQuery};
 use wyrm_core::{codec, Attachment, HistRow, Status};
 use zenoh::query::Query;
 use zenoh::Session;
@@ -15,18 +15,29 @@ use zenoh::Session;
 /// Rows of one answer: by default and at most (spec 01 `limit`).
 pub const DEFAULT_LIMIT: usize = 10_000;
 pub const MAX_LIMIT: usize = 100_000;
-/// Rows one query may read from disk; a longer range is refused, not cut
-/// (a rollup over part of a range would be wrong).
+/// What one query may read from disk: samples decoded or block headers
+/// read, each counting 1 (ADR 0053); a longer range is refused, not cut (a
+/// rollup over part of a range would be wrong).
 pub const MAX_SCAN: u64 = 5_000_000;
 /// Queries reading at the same time; others wait up to [`QUEUE_WAIT`].
 pub const MAX_QUERIES: usize = 4;
 pub const QUEUE_WAIT: Duration = Duration::from_secs(5);
 /// Rows per reply of `~val?history=`: several replies, each an array.
 pub const CHUNK: usize = 5_000;
+/// History queries waiting for their task, per queryable; one more is
+/// answered `busy`.
+pub const QUERY_QUEUE: usize = 256;
+/// History queries with a task at once, over all queryables: the tasks that
+/// wait for a read ([`QUEUE_WAIT`]) and the [`MAX_QUERIES`] that read.
+pub const MAX_ANSWERS: usize = 256;
+/// Queries waiting for their `busy` answer; one more is dropped (no answer).
+pub const BUSY_QUEUE: usize = 256;
 
-/// One history read.
+/// One history read with its range resolved: what a `~val?history=`
+/// selector ([`HistoryQuery`]) asks at the time it came, or a Get History of
+/// `sys/history`.
 #[derive(Debug, Clone, PartialEq)]
-pub struct HistoryQuery {
+pub struct HistoryRead {
     pub from: u64,
     pub to: u64,
     pub interval: Option<u64>,
@@ -34,7 +45,20 @@ pub struct HistoryQuery {
     pub limit: usize,
 }
 
-impl HistoryQuery {
+impl HistoryRead {
+    /// The read of `q` at `now`: an open end is now, no limit is
+    /// [`DEFAULT_LIMIT`], and no limit is above [`MAX_LIMIT`].
+    pub fn of(q: &HistoryQuery, now: u64) -> Result<Self, HistoryParamError> {
+        let (from, to) = q.range(now)?;
+        Ok(Self {
+            from,
+            to,
+            interval: q.window.map(|w| w.us()),
+            rollup: q.rollup,
+            limit: q.limit.map_or(DEFAULT_LIMIT, |l| l.get().min(MAX_LIMIT)),
+        })
+    }
+
     /// Raw rows `[t, v, q]` (no interval, no rollup).
     pub fn raw(&self) -> bool {
         self.interval.is_none() && self.rollup == Rollup::None
@@ -45,7 +69,7 @@ impl HistoryQuery {
 pub enum QueryError {
     #[error("history: too many reads at once; try again")]
     Busy,
-    #[error("history: the range has more than {MAX_SCAN} rows; ask for a shorter one")]
+    #[error("history: the range reads more than {MAX_SCAN} samples or block headers; ask for a shorter one")]
     TooLarge,
     #[error(transparent)]
     Store(#[from] crate::store::Error),
@@ -61,56 +85,19 @@ impl QueryError {
     }
 }
 
-/// The parameters of a `~val` selector (spec 01, `&`-separated). `None`
-/// when it asks for no history: `history=<from>..<to>` (an empty end is
-/// now) or `since=<from>`; then `agg`, `window`, `limit`.
-pub fn parse_selector(params: &str, now: u64) -> Result<Option<HistoryQuery>, String> {
-    let get = |name: &str| {
-        params
-            .split(['&', ';'])
-            .find_map(|kv| match kv.split_once('=') {
-                Some((k, v)) if k == name => Some(v),
-                _ => None,
-            })
-    };
-    let (from, to) = match (get("history"), get("since")) {
-        (Some(h), _) => parse_range(h, now)
-            .ok_or_else(|| format!("history={h}: <from>..<to> in RFC 3339, from before to"))?,
-        (None, Some(s)) => {
-            let from = parse_iso(s).ok_or_else(|| format!("since={s}: RFC 3339"))?;
-            if from > now {
-                return Err(format!("since={s}: in the future"));
-            }
-            (from, now)
-        }
-        (None, None) => return Ok(None),
-    };
-    let rollup = match get("agg") {
-        None => Rollup::None,
-        Some(a) => Rollup::parse(a).ok_or_else(|| format!("agg={a}?"))?,
-    };
-    let interval = parse_interval(get("window").unwrap_or(""))?;
-    let limit = match get("limit") {
-        None => DEFAULT_LIMIT,
-        Some(l) => l
-            .parse::<usize>()
-            .ok()
-            .filter(|n| *n >= 1)
-            .ok_or_else(|| format!("limit={l}: a number from 1"))?
-            .min(MAX_LIMIT),
-    };
-    Ok(Some(HistoryQuery {
-        from,
-        to,
-        interval,
-        rollup,
-        limit,
-    }))
+/// The read a `~val` selector asks for (spec 01), at `now`; `None` when it
+/// asks for no history (the storage answers it). Each parameter at most
+/// once, and no other: a duplicate or unknown one is `invalid_parameter`
+/// (spec 01 0.2.35, review S2).
+pub fn parse_selector(params: &str, now: u64) -> Result<Option<HistoryRead>, HistoryParamError> {
+    HistoryQuery::parse(params)?
+        .map(|q| HistoryRead::of(&q, now))
+        .transpose()
 }
 
 impl Historian {
     /// Rows of `key` for `q`; `None` if the point was never recorded.
-    pub async fn query(&self, key: &str, q: &HistoryQuery) -> Result<Option<Vec<Out>>, QueryError> {
+    pub async fn query(&self, key: &str, q: &HistoryRead) -> Result<Option<Vec<Out>>, QueryError> {
         let _permit = tokio::time::timeout(QUEUE_WAIT, self.reads.acquire())
             .await
             .map_err(|_| QueryError::Busy)?
@@ -121,20 +108,17 @@ impl Historian {
             let Some(series) = st.series_id(&k, false)? else {
                 return Ok(None);
             };
-            let mut f = Folder::new(q.from, q.interval, q.rollup, q.limit.min(MAX_LIMIT));
-            let (mut scanned, mut over) = (0u64, false);
-            st.scan(series, q.from, q.to, |r| {
-                scanned += 1;
-                if scanned > MAX_SCAN {
-                    over = true;
-                    return false;
-                }
-                f.push(r)
-            })?;
-            if over {
-                return Err(QueryError::TooLarge);
-            }
-            Ok(Some(f.finish()))
+            let limit = q.limit.min(MAX_LIMIT);
+            st.fold(
+                series,
+                (q.from, q.to),
+                q.interval,
+                q.rollup,
+                limit,
+                MAX_SCAN,
+            )?
+            .ok_or(QueryError::TooLarge)
+            .map(Some)
         })
         .await
         .map_err(|_| QueryError::Busy)?
@@ -144,7 +128,7 @@ impl Historian {
 fn status_att(status: Status, err: Option<String>) -> Vec<u8> {
     let mut a = Attachment::with_status(status);
     a.err = err;
-    codec::to_vec(&a).unwrap_or_default()
+    codec::encode_to_vec(&a)
 }
 
 /// Answer `get <point>/~val?history=…` on `key_exprs` until the session
@@ -164,9 +148,41 @@ pub(crate) async fn serve(
         format!("{w}/")
     });
     let mut set = tokio::task::JoinSet::new();
+    // Nothing here grows with the load: a query is in a queue of
+    // `QUERY_QUEUE`, in one of `MAX_ANSWERS` tasks, in the queue of
+    // `BUSY_QUEUE` refusals, or dropped.
+    let answers = Arc::new(tokio::sync::Semaphore::new(MAX_ANSWERS));
+    let (busy_tx, mut busy_rx) = tokio::sync::mpsc::channel::<Query>(BUSY_QUEUE);
+    set.spawn(async move {
+        while let Some(q) = busy_rx.recv().await {
+            let err = status_att(Status::Busy, Some(QueryError::Busy.to_string()));
+            if let Err(e) = q
+                .reply(q.key_expr(), Vec::<u8>::new())
+                .attachment(err)
+                .await
+            {
+                debug!("history busy reply: {e}");
+            }
+        }
+    });
     for ke in key_exprs {
-        let qa = match session.declare_queryable(&ke).await {
-            Ok(qa) => qa,
+        // The key expressions match every plain `~val` read too (each
+        // `subscribe` reads the storage): those are dropped in the handler
+        // and never take room in the queue. The handler runs on the
+        // querier's thread and never blocks it (docs/backlog.md §14).
+        let busy_tx = busy_tx.clone();
+        let declared = wyrm_client::queryable::bounded(&ke, QUERY_QUEUE)
+            .keep(|q| !matches!(HistoryQuery::parse(q.parameters().as_str()), Ok(None)))
+            .on_full(move |q| {
+                if let Err(e) = busy_tx.try_send(q) {
+                    let q = e.into_inner();
+                    debug!(key = %q.key_expr(), "history: too many queries: one dropped");
+                }
+            })
+            .declare(&session)
+            .await;
+        let (qa, mut rx) = match declared {
+            Ok(d) => d,
             Err(e) => {
                 tracing::warn!(%ke, "history queryable: {e}");
                 continue;
@@ -174,17 +190,29 @@ pub(crate) async fn serve(
         };
         let h = h.clone();
         let watches = watches.clone();
+        let answers = answers.clone();
         set.spawn(async move {
-            while let Ok(q) = qa.recv_async().await {
-                tokio::spawn(answer(h.clone(), q, watches.clone()));
+            let _qa = qa;
+            while let Some(q) = rx.recv().await {
+                // waits while `MAX_ANSWERS` tasks run: the queue then fills
+                // and the handler refuses, this loop blocks no Zenoh thread
+                let Ok(turn) = answers.clone().acquire_owned().await else {
+                    return;
+                };
+                let (h, watches) = (h.clone(), watches.clone());
+                tokio::spawn(async move {
+                    answer(h, q, watches).await;
+                    drop(turn);
+                });
             }
         });
     }
+    drop(busy_tx);
     while set.join_next().await.is_some() {}
 }
 
 async fn answer(h: Arc<Historian>, q: Query, watches: Option<String>) {
-    let parsed = parse_selector(q.parameters().as_str(), now_us());
+    let parsed = parse_selector(q.parameters().as_str(), h.now_us());
     if matches!(parsed, Ok(None)) {
         return; // a plain `~val` read: the storage answers it
     }
@@ -218,8 +246,8 @@ async fn answer(h: Arc<Historian>, q: Query, watches: Option<String>) {
     let rows = match parsed {
         Ok(Some(hq)) => h.query(&point, &hq).await.map(|r| (r, hq.raw())),
         Ok(None) => return,
-        Err(msg) => {
-            let err = status_att(Status::InvalidParameter, Some(msg));
+        Err(e) => {
+            let err = status_att(e.status(), Some(e.to_string()));
             let _ = q.reply(&ke, Vec::<u8>::new()).attachment(err).await;
             return;
         }
@@ -262,7 +290,7 @@ async fn answer(h: Arc<Historian>, q: Query, watches: Option<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::time::US_PER_S;
+    use crate::time::{parse_iso, US_PER_S};
 
     #[test]
     fn selectors() {
@@ -288,6 +316,11 @@ mod tests {
             "history=2026-10-22..&window=1M",
             "history=2026-10-22..&limit=0",
             "since=2027-01-01",
+            "history=2027-01-01..",
+            // review S2: the selector the gateway sent for an injected `from`
+            "history=2026-01-01T00:00:00Z..&limit=100000&x=..&limit=10000",
+            "history=2026-01-01T00:00:00Z..&limit=100000&limit=10000",
+            "history=2026-01-01T00:00:00Z..&agg=avg&agg=sum",
         ] {
             assert!(parse_selector(bad, now).is_err(), "{bad}");
         }

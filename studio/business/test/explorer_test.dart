@@ -15,8 +15,12 @@ import 'package:business/redux/nodes/actions/toggle_node_action.dart';
 import 'package:business/wyrm/calls.dart';
 import 'package:business/wyrm/failures.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:models/change_op.dart';
+import 'package:models/change_side.dart';
 import 'package:models/error_kind.dart';
+import 'package:models/json_value.dart';
 import 'package:models/param_spec.dart';
+import 'package:models/quality.dart' as studio;
 import 'package:wyrm_client/wyrm_client.dart';
 
 import 'support/fake_wyrm.dart';
@@ -43,7 +47,7 @@ void main() {
       cfg: {'unit': const VInt(1)},
     );
 
-    s.dispatchSync(SelectNodeAction(dev));
+    await s.dispatchAndWait(SelectNodeAction(dev));
     await Future<void>.delayed(Duration.zero);
 
     expect(s.state.nodes.selectedNode, dev);
@@ -61,7 +65,7 @@ void main() {
     );
     await Future<void>.delayed(const Duration(milliseconds: 10));
     final d = s.state.nodes.detail[dev]!;
-    expect(d.actions.single.level, 'read');
+    expect(d.actions.single.level, Perm.read);
     expect(d.cfg['unit'], '1');
   });
 
@@ -163,7 +167,10 @@ void main() {
     s.dispatchSync(StageValueAction(key, 1, from: 'auto'));
 
     final c = s.state.changes.table.values.single;
-    expect((c.value, c.from, c.to), (1, 'auto', 'manual'));
+    expect(
+      (c.value, c.from, c.to),
+      (1, const ChangeSide.text('auto'), const ChangeSide.text('manual')),
+    );
   });
 
   test('closing a node closes the lists under it', () {
@@ -179,6 +186,9 @@ void main() {
   test(
     'a value edit is staged at the level the point asks, then set',
     () async {
+      const key = 'wy/central/downstream/m/sp';
+      api.metas[key] = NodeMeta(ty: TypeCode.number, writable: Writable.write);
+      await s.dispatchAndWait(RetrieveNodeDetailAction(key));
       s.dispatchSync(
         StageValueAction('wy/central/downstream/m/sp', 21.5, from: '20'),
       );
@@ -186,7 +196,13 @@ void main() {
       final c = s.state.changes.table.values.single;
       expect(
         (c.key, c.value, c.from, c.to, c.level),
-        ('wy/central/downstream/m/sp', 21.5, '20', '21.5', 'write'),
+        (
+          'wy/central/downstream/m/sp',
+          21.5,
+          const ChangeSide.text('20'),
+          const ChangeSide.text('21.5'),
+          Perm.write,
+        ),
       );
 
       await s.dispatchAndWait(ApplyChangesAction());
@@ -208,7 +224,7 @@ void main() {
       );
 
       final c = s.state.changes.table.values.single;
-      expect(c.op, 'Add');
+      expect(c.op, ChangeOp.add);
       expect(c.action, 'add_point');
       expect(c.args.unlock, {'name': 't3', 'addr': 7});
     },
@@ -222,9 +238,9 @@ void main() {
         StageInvokeAction(dev, 'edit', {'display': 'Boiler room'}),
       );
       final c = s.state.changes.table.values.single;
-      expect(c.op, 'Edit');
+      expect(c.op, ChangeOp.edit);
       expect(c.args.unlock, {'display': 'Boiler room'});
-      expect(c.to, 'display: Boiler room');
+      expect(c.to, const ChangeSide.text('display: Boiler room'));
 
       await s.dispatchAndWait(ApplyChangesAction());
       final sent = api.calls.lastWhere((x) => x.op == 'invoke');
@@ -236,8 +252,8 @@ void main() {
     test('a cleared name is sent as "", other empty fields are not', () {
       // `edit` prefilled the name: clearing it clears it.
       final keep = clearedNames(const [
-        ParamSpec(name: 'display', defaultValue: 'Boiler room'),
-        ParamSpec(name: 'host', defaultValue: '10.0.0.5'),
+        ParamSpec(name: 'display', defaultValue: JsonText('Boiler room')),
+        ParamSpec(name: 'host', defaultValue: JsonText('10.0.0.5')),
       ]);
       expect(keep, {'display'});
       s.dispatchSync(
@@ -249,14 +265,16 @@ void main() {
       );
       final c = s.state.changes.table.values.single;
       expect(c.args.unlock, {'display': '', 'port': 502});
-      expect(c.to, 'display: "", port: 502');
+      expect(c.to, const ChangeSide.text('display: "", port: 502'));
     });
 
     test('an empty name that was never there stays out (an Add form, an '
         'app that does not prefill it)', () {
       expect(clearedNames(const [ParamSpec(name: 'display')]), isEmpty);
       expect(
-        clearedNames(const [ParamSpec(name: 'display', defaultValue: ' ')]),
+        clearedNames(const [
+          ParamSpec(name: 'display', defaultValue: JsonText(' ')),
+        ]),
         isEmpty,
       );
       s.dispatchSync(
@@ -279,12 +297,12 @@ void main() {
       s
           .state
           .nodes
-          .results[InvokeNodeAction.resultId(
+          .answers[InvokeNodeAction.resultId(
             'wy/central/downstream/m',
             'read_device_id',
           )]!
-          .single,
-      contains('"vendor": "acme"'),
+          .lines,
+      contains('  "vendor": "acme",'),
     );
   });
 
@@ -314,7 +332,7 @@ void main() {
     );
 
     expect(s.state.nodes.history.map((h) => h.value), [1, 0]);
-    expect(s.state.nodes.history.last.quality, 'bad');
+    expect(s.state.nodes.history.last.quality, studio.Quality.bad);
     expect(s.state.nodes.historyKey, 'wy/central/downstream/m/fan');
   });
 }

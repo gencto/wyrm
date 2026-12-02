@@ -1,0 +1,59 @@
+name: Feature request
+description: Ask for something WYRM does not do yet, or for an answer the documentation lacks.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For a new device or protocol, use the form "New link" instead. A question that the documentation (<https://wyrm.gencto.uk/docs/>, the [wiki](https://github.com/gencto/wyrm/wiki)) does not answer is a gap in the documentation: ask it here with the area "Documentation".
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What you want to do, and what stops you today. Describe the task, not only the solution.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you propose
+      description: How it could work, for example a new action, a parameter, a block, a CLI command or a page of the docs.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What you tried instead
+      description: Workarounds and other ways you considered.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Broker (wyrmd)
+        - A link (device or service)
+        - Gateway, login or WYRM Studio
+        - Dataflows
+        - History, storage, alarms, scheduler or DQL
+        - Peer brokers or standby
+        - CLI (wyr, wyrm-agent, wyrm-mcp)
+        - SDK (Rust, Dart, C)
+        - Specification
+        - Board image or install page
+        - Documentation
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: wyrmd version
+      description: The version you use today, if any.
+      placeholder: "wyrmd 0.2.0"
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send it
+      options:
+        - label: I searched the open and closed issues and the decisions (`docs/adr/`) for the same request.
+          required: true

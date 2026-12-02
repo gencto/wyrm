@@ -1,12 +1,10 @@
-import 'dart:async';
-
 import '../../app_state.dart';
 import '../../common/action.dart';
-import 'validate_flow_action.dart';
 
-/// Names the flow being made ([id] is its key segment, `[A-Za-z0-9_]+`).
+/// Names the flow being made ([id] is its key segment, `[A-Za-z0-9_]+`;
+/// what is typed around it is dropped).
 class NewFlowAction extends Action {
-  NewFlowAction(this.id);
+  NewFlowAction(String typed) : id = typed.trim();
 
   final String id;
 
@@ -16,7 +14,6 @@ class NewFlowAction extends Action {
     if (d == null) {
       return null;
     }
-    unawaited(dispatchAndWait(ValidateFlowAction()));
     return state.copyWith.flowEditor(
       flowId: id,
       draft: d.copyWith(id: id),

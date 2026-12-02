@@ -4,8 +4,11 @@ import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../indicators/app_icon.dart';
+import '../indicators/app_icon_view.dart';
 import '../theme/extensions/colors.dart';
 import '../theme/radii.dart';
+import '../theme/sizes.dart';
+import '../theme/spacing.dart';
 import '../theme/typography.dart';
 
 /// What the flow canvas can be told to do, by a key, by the pointer or
@@ -44,6 +47,9 @@ enum FlowCommand {
   unpin,
   createCustomBlock,
   editCustomBlock,
+
+  /// The whole flow laid out again by its data flow (spec §25).
+  tidy,
 }
 
 /// What the pointer does in a [FlowGesture].
@@ -498,6 +504,7 @@ String flowCommandLabel(FlowCommand command) {
     .unpin => s.fmUnpin,
     .createCustomBlock => s.fmCreateCustom,
     .editCustomBlock => s.fmEditCustom,
+    .tidy => s.fmTidy,
   };
 }
 
@@ -505,22 +512,26 @@ String flowCommandLabel(FlowCommand command) {
 /// `Enter`), or the icon of a glyph the bundled fonts do not hold (⌘ ⌥ ⇧
 /// and the arrows: `key_*` of the icon set).
 class KeyGlyph extends StatelessWidget {
-  const KeyGlyph(this.token, {required this.color, this.size = 11, super.key});
+  const KeyGlyph(
+    this.token, {
+    required this.color,
+    this.size = KeyGlyphSize.small,
+    super.key,
+  });
 
   final String token;
   final Color color;
 
-  /// The text size; an icon is drawn two points larger.
-  final double size;
+  final KeyGlyphSize size;
 
-  static const _icons = {
-    '⌘': 'key_cmd',
-    '⌥': 'key_alt',
-    '⇧': 'key_shift',
-    '←': 'key_left',
-    '→': 'key_right',
-    '↑': 'key_up',
-    '↓': 'key_down',
+  static const _icons = <String, AppIcon>{
+    '⌘': AppIcon.keyCmd,
+    '⌥': AppIcon.keyAlt,
+    '⇧': AppIcon.keyShift,
+    '←': AppIcon.keyLeft,
+    '→': AppIcon.keyRight,
+    '↑': AppIcon.keyUp,
+    '↓': AppIcon.keyDown,
   };
 
   /// [text] (`⌘⇧Z`, `Ctrl+C`) cut into what [KeyGlyph] draws: each glyph
@@ -548,10 +559,17 @@ class KeyGlyph extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => switch (_icons[token]) {
-    final icon? => AppIcon(icon, size: size + 2, color: color),
+    final icon? => AppIconView(
+      icon,
+      size: size.icon,
+      color: color,
+    ),
     null => Text(
       token,
-      style: mono(size: size, color: color).copyWith(height: 1.1),
+      style: mono(
+        size: size.text,
+        color: color,
+      ).copyWith(height: LineHeights.glyph),
     ),
   };
 }
@@ -581,9 +599,9 @@ class ShortcutCard extends StatelessWidget {
     final m = mac ?? flowOnMac;
 
     Widget chip(String t) => Container(
-      constraints: const BoxConstraints(minWidth: 22),
-      height: 22,
-      padding: const EdgeInsets.symmetric(horizontal: 6),
+      constraints: const BoxConstraints(minWidth: AppSizes.flowKeyChip),
+      height: AppSizes.flowKeyChip,
+      padding: Insets.flowKeyChip,
       decoration: BoxDecoration(
         color: c.ground4,
         border: .all(color: c.line2),
@@ -596,8 +614,8 @@ class ShortcutCard extends StatelessWidget {
     );
 
     Widget combo(List<String> chips) => Wrap(
-      spacing: 3,
-      runSpacing: 3,
+      spacing: AppSpacing.flowKeyChips,
+      runSpacing: AppSpacing.flowKeyChips,
       alignment: .end,
       children: chips.map(chip).toList(),
     );
@@ -615,33 +633,38 @@ class ShortcutCard extends StatelessWidget {
               for (final g in sc.gestures) flowGestureChips(g, mac: m),
             ];
       return Padding(
-        padding: const EdgeInsets.symmetric(vertical: 4),
+        padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
         child: Row(
           crossAxisAlignment: .start,
-          spacing: 12,
+          spacing: AppSpacing.flowShortcutRow,
           children: [
             Expanded(
               child: Padding(
-                padding: const EdgeInsets.only(top: 3),
+                padding: Insets.flowShortcutLabel,
                 child: Text(
                   flowCommandLabel(sc.command),
-                  style: TextStyle(fontSize: 13, color: c.text2),
+                  style: TextStyle(fontSize: FontSizes.md, color: c.text2),
                 ),
               ),
             ),
             ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 216),
+              constraints: const BoxConstraints(
+                maxWidth: AppSizes.flowShortcutKeys,
+              ),
               child: Wrap(
                 alignment: .end,
-                spacing: 6,
-                runSpacing: 4,
+                spacing: AppSpacing.flowChips,
+                runSpacing: AppSpacing.xs,
                 crossAxisAlignment: .center,
                 children: [
                   for (final (i, x) in combos.indexed) ...[
                     if (i > 0)
                       Text(
                         nudge ? '·' : s.scOr,
-                        style: TextStyle(fontSize: 11, color: c.text4),
+                        style: TextStyle(
+                          fontSize: FontSizes.xs,
+                          color: c.text4,
+                        ),
                       ),
                     combo(x),
                   ],
@@ -658,7 +681,7 @@ class ShortcutCard extends StatelessWidget {
       mainAxisSize: .min,
       children: [
         Padding(
-          padding: const EdgeInsets.only(bottom: 6),
+          padding: Insets.flowShortcutGroupTitle,
           child: Text(
             switch (g) {
               .select => s.scGroupSelect,
@@ -666,9 +689,9 @@ class ShortcutCard extends StatelessWidget {
               .view => s.scGroupView,
             }.toUpperCase(),
             style: TextStyle(
-              fontSize: 11,
+              fontSize: FontSizes.xs,
               fontWeight: .w600,
-              letterSpacing: 0.66,
+              letterSpacing: Trackings.smallLabel,
               color: c.text4,
             ),
           ),
@@ -688,13 +711,15 @@ class ShortcutCard extends StatelessWidget {
       ),
       clipBehavior: .antiAlias,
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 760),
+        constraints: const BoxConstraints(
+          maxWidth: AppSizes.flowShortcutCard,
+        ),
         child: Column(
           mainAxisSize: .min,
           crossAxisAlignment: .stretch,
           children: [
             Container(
-              padding: const EdgeInsets.fromLTRB(18, 10, 8, 10),
+              padding: Insets.flowShortcutHead,
               decoration: BoxDecoration(
                 color: c.ground3,
                 border: Border(bottom: BorderSide(color: c.line1)),
@@ -705,7 +730,7 @@ class ShortcutCard extends StatelessWidget {
                     child: Text(
                       s.scTitle,
                       style: TextStyle(
-                        fontSize: 14,
+                        fontSize: FontSizes.lg,
                         fontWeight: .w600,
                         color: c.text1,
                       ),
@@ -715,23 +740,27 @@ class ShortcutCard extends StatelessWidget {
                     tooltip: s.closeLabel,
                     visualDensity: .compact,
                     onPressed: onClose,
-                    icon: AppIcon('ui_close', size: 16, color: c.text3),
+                    icon: AppIconView(
+                      AppIcon.uiClose,
+                      size: AppSizes.flowCardClose,
+                      color: c.text3,
+                    ),
                   ),
                 ],
               ),
             ),
             Flexible(
               child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(18, 14, 18, 16),
+                padding: Insets.flowShortcutBody,
                 child: Row(
                   crossAxisAlignment: .start,
-                  spacing: 28,
+                  spacing: AppSpacing.flowShortcutColumns,
                   children: [
                     Expanded(
                       child: Column(
                         mainAxisSize: .min,
                         crossAxisAlignment: .stretch,
-                        spacing: 16,
+                        spacing: AppSpacing.md,
                         children: [group(.select), group(.edit)],
                       ),
                     ),
@@ -741,13 +770,13 @@ class ShortcutCard extends StatelessWidget {
               ),
             ),
             Container(
-              padding: const EdgeInsets.fromLTRB(18, 10, 18, 12),
+              padding: Insets.flowShortcutFoot,
               decoration: BoxDecoration(
                 border: Border(top: BorderSide(color: c.line1)),
               ),
               child: Text(
                 s.scNote,
-                style: TextStyle(fontSize: 12, color: c.text4),
+                style: TextStyle(fontSize: FontSizes.sm, color: c.text4),
               ),
             ),
           ],

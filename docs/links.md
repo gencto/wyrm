@@ -5,6 +5,14 @@ subtree `wy/<site>/downstream/<link>/**`: nodes, values, `set` and actions. This
 page tells you how to install a link while the broker runs, what the broker
 does with it, what goes in a package, and what the limits are.
 
+![The key wy/plant/downstream/modbus/boiler/t1/~val by segment, and a request that the router hands to the link](img/key-anatomy.svg)
+
+*One key is one address. Every segment has a meaning, and the last one says what you want: meta, the value, a write or an action. The router matches the key and hands the request to the link that declared the branch: the selector parameters (`?view=list`) take no part in routing (spec 01), and the link's SDK, not the router, checks the permission token of a write or an action (ADR 0001).*
+
+![The node boiler/t1 with its suffixes ~meta, ~val, ~set, ~act/<name> and ~state](img/node-faces.svg)
+
+*A node is a key path, and the suffix says which face of it you address. Meta describes the node, the value is published, a write is a query answered with a status, an action is a query answered with one reply or a stream (spec 05), and `~state` is a document of the node that a reader gets whole, such as the record of an agent task (spec 01).*
+
 Decisions behind this page: ADR 0004 (driver framework), ADR 0006 (ACL and
 quarantine), ADR 0010 (WASM host), ADR 0011 (installing links at runtime),
 ADR 0012 (network for WASM links), ADR 0013 (links as requesters), ADR 0021
@@ -43,6 +51,81 @@ warning in the log. The built-in drivers use these codes:
 | The link cannot do it as configured (the agent without an LLM API key) | `not_supported` |
 | The device does not answer | `timeout` |
 | The connection is broken | `disconnected` |
+
+### A file or a part of one is `editor: file`
+
+A gateway's WebSocket frame is at most 64 KiB. Larger arguments go by the
+gateway's `POST /api/invoke`, and the gateway takes there only an action
+that has a parameter with `editor: "file"` (ADR 0011, ADR 0028 amended
+2026-11-15). So every `binary` parameter that can be larger than a frame
+carries `editor: file`: a whole file (`install_zip`, `upload`, `import`)
+and also a part of one (`restore_part`, a file store's `upload_part`), a
+component (`put_artifact`), a profile (`profiles ▸ put`). In a generic
+action form it is a file picker. A `string` or `map` argument cannot take
+this route: keep it under 60 KiB, or take it as a file. The gateway refuses
+it with "takes no file: … arguments under 60 KiB"; when an action needs more,
+give it a `binary` `editor: file` parameter beside the text one (as storage
+`import {data | file}`). Studio and the Rust client (`wyrm-agent`, the MCP
+connector) take the route on their own (ADR 0028 amendment 2).
+
+### An action's arguments are one struct
+
+An action declares its parameters and reads its arguments from one struct
+with `#[derive(Args)]` (`wyrm_link_sdk::Args`, `wyrm_link_api::Args` for a
+portable link; `docs/rust-rules.md` §7): `X::action()` is what `~meta`
+publishes, `X::decode(args)?` is what the handler gets. A wrong type, a
+fraction for a whole number, a number out of its bounds, a name that is not
+in the set and an unknown argument are refused with `invalid_parameter` and
+the argument's name.
+
+**`null` in the arguments (spec 05 0.2.38, ADR 0029).** The SDK checks the
+arguments against `~meta` before the link sees them, and lets a `null` of an
+optional parameter through without a type check. A required parameter's
+`null` is checked as its type (a `dynamic` one takes it as a value). What the
+`null` means is the field's own, by its type in the struct:
+
+- `Option<T>`: "not given", the same as an absent name.
+- `Patch<T>` (`wyrm_link_sdk::Patch`, `wyrm_link_api::Patch`), for an `edit`
+  that can take a value away: absent is `Patch::Keep` (the stored value
+  stays), `null` is `Patch::Clear` (it is taken away), a value is
+  `Patch::Set` (`#[param(nonempty)]`: `""` is `Keep`). `Patch::over(stored)`
+  gives the value after the edit. Its param-meta is an `Option<T>`'s (not
+  required) plus `"clears": true` (spec 02 0.2.38), which says so on the
+  wire; `min`/`max` are checked on a value only; `absent`, `default` and
+  `secret` do not compile on it. It may stand in an `add_*` too, where a
+  `null` means none (the alarm `add_watch` limits share their struct with
+  the watch's `edit`).
+- The driver framework's `#[derive(Params)]`: "not given", the default (its
+  `edit` replaces the whole config); `display` keeps its own rule below
+  (`null` or `""` clears the name).
+- A hand-written reader (the messenger, uplink and scheduler links): "not
+  given", as absent. In their `edit`s an empty text `""` still takes a field
+  away where it did before; a `null` keeps it.
+
+So only a parameter with `clears` is cleared by `null`; every other one
+keeps its value. Studio shows *Clear* beside a field only when its meta has
+`clears` (not on a switch, a secret or a required field) and sends `null` for a
+cleared field; a requester that is no form (a plan, the MCP tools, which show
+`clears` in an action's JSON) sends `null` itself. The alarm link's
+`out_of_range` limits are the first `Patch` fields (`docs/alarm.md`).
+
+**SDK API change (2026-11-17, typing audit T3).** A link built on the Rust
+SDK changes three things when it moves to this version; nothing changes on
+the wire:
+
+- `wyrm_core::meta::EDITOR_PASSWORD`, `EDITOR_TEXTAREA`, `EDITOR_FILE`,
+  `EDITOR_DATERANGE`, `EDITOR_DATE` and `EDITOR_DURATION` are gone. Use
+  `wyrm_core::meta::Editor::{Password, Textarea, File, Daterange, Date,
+  Duration}`.
+- `ParamMeta::editor` takes an `Editor` (it took text), and the field
+  `ParamMeta.editor` is an `Option<OrUnknown<Editor>>`; ask with
+  `ParamMeta::has_editor(Editor::File)`.
+- `Link::on_check` takes its arguments by value (`args: Value`, it was
+  `&Value`), like `on_invoke`. `App::on_check` of a portable link is as it
+  was.
+- `ParamSpec.editor` is an `Option<Editor>` and `ParamSpec::editor` takes an
+  `Editor`. `#[param(editor = "textarea")]` of the driver derive is as it
+  was; a name that is no editor does not compile any more.
 
 ### Names people read
 
@@ -127,6 +210,7 @@ messenger and history sync apps check the same.
 - **HTTP** (`links/http`, driver `http`): JSON REST APIs polled on the
   driver framework. Guide: [`docs/http.md`](http.md).
 - **BACnet** (`links/bacnet`): BACnet/IP devices (driver `bacnet`, package `bacnet`). Guide: [`docs/bacnet.md`](bacnet.md).
+- **KNX** (`links/knx`, driver and package `knx`): group addresses of a KNX installation over KNXnet/IP tunnelling or routing, with datapoint types and an ETS import. Guide: [`docs/knx.md`](knx.md).
 - **OPC UA client** (`links/opcua`, driver `opcua`, package `opcua`): nodes of OPC UA servers as points, with security and certificates. Guide: [`docs/opcua.md`](opcua.md).
 - **Prometheus** (`links/prometheus`, driver and package `prometheus`): scrapes Prometheus / OpenMetrics endpoints and turns series selectors into points. Guide: [`docs/prometheus.md`](prometheus.md).
 - **File stores** (`links/s3`, `links/gdrive`, `links/webdav`, `links/localfs`; drivers and packages `s3`, `gdrive`, `webdav`, `localfs`): a bucket, a Google Drive folder, a WebDAV collection or a directory of the host (disk, USB/SD, NFS/SMB mount) as a tree of folders and files, with Create Folder, Upload File, Download and Delete. Guide: [`docs/filestores.md`](filestores.md).
@@ -150,6 +234,11 @@ and **message** (what happened, or why it failed).
 A downstream broker is not installed here: as in DSA, it adds this broker
 itself and comes in through a token, `allow_all_links` or quarantine
 (README, Two brokers; ADR 0015).
+
+A board image can install packages without this menu: the broker installs
+the packages of its seed directory (`packages.seed_dir`) once, on its first
+start, through the same path and checks as *from Zip*, as the subject
+`broker:seed` ([operations.md](operations.md), Seed packages; ADR 0051 §1).
 
 *Name* is the new link's id: `wy/<site>/downstream/<Name>`. It is a key segment
 (letters, digits, `.`, `_`, `-`; not starting with `.`), and must not be the
@@ -178,8 +267,9 @@ operator certificate.
    **Accept Requested Rights** (`accept: true`) such an install answers
    `success: false` with the list (`… asks for: network 10.0.5.0/24:502; read
    on wy/plant/downstream/mock`) and installs nothing. Read the list, then
-   install again with it on (security review WASM-1, ADR 0031). An upgrade of
-   a package keeps the rights its links already have.
+   install again with it on (security review WASM-1, ADR 0031). An update of
+   a package keeps the rights its links already have; rights the new version
+   asks for beyond them need **Accept Requested Rights** again (section 5a).
 4. **Move into place** with one rename:
    `<data_dir>/packages/<name>/<version>/`. A failed install leaves nothing.
 5. **Record.** The registry (`<data_dir>/state`, a write-ahead log) stores
@@ -217,12 +307,156 @@ written.
 |---|---|
 | Install the same package (same version, same bytes) under another *Name* | A second link of the same package. The files are reused. |
 | Install the same version with other bytes | Refused: `… is installed with other content`. Raise the version. |
-| Install a new version (any *Name* that runs the package, or a new one) | The new version replaces the old one. Every link of the package restarts on it; a running link of an app component gets the new code in place instead (hot start, section 9). The old files are deleted. Links keep their devices and points. A link that does not start is named in the result (`not restarted: <id> (<error>)`); the others run the new version. |
+| Install a new version (any *Name* that runs the package, or a new one) | An **update** (section 5a). Every link of the package restarts on the new version; a running link of an app component gets the new code in place instead (hot start, section 9). The old files are kept for a rollback. Links keep their devices and points. A link that does not start is named in the result (`not restarted: <id> (<error>)`); the health check then decides. |
 | `sys/links/<id>` ▸ Remove | The link stops and goes away. A process or external link's id is **retired**: its certificate stays valid until it expires, so the id cannot be used again (ADR 0006). |
 | `sys/packages/<name>` ▸ Remove | Refused while a link runs the package. Otherwise the package files and its WASM component are deleted. |
 
 `sys/packages/<name>` shows the version, kind, source and SHA-256 of each
-installed package.
+installed package, and what section 5a adds.
+
+## 5a. Update a package, roll back, restore points (ADR 0048)
+
+One version of a package is installed, and every link that runs the package
+is updated together. An update is safe to try: the broker keeps what it
+needs to go back.
+
+### What `sys/packages/<name>` shows
+
+| Value | Meaning |
+|---|---|
+| `version` | The installed version. |
+| `latest` | The version in the repository index (section 12). Empty for a **custom** package: one the index does not list. |
+| `update_available` | `latest` is newer than `version`. Dotted numbers compare as numbers (`1.10.0` over `1.9.2`); a release is newer than its pre-release (`1.0.0` over `1.0.0-rc1`); build metadata (`+…`) does not count. |
+| `changes_state` | The update to `latest` changes the store format (below). |
+| `state` | The store format the installed version writes. |
+| `previous` | The version kept for a rollback: `{version, keep_until, changes_state}`; an empty map when none is kept. `keep_until` is unix seconds. |
+| `last_update` | The last update or rollback: `{from, to, at, result, kept, new, gone, new_keys, gone_keys, reason, links, changes_state, restore_point}`; an empty map before the first one. |
+
+`sys/links` has the attribute `updates_available` beside `catalog`: the
+number of links whose package has `update_available`.
+`sys/links/<id>/restore_points` lists the link's restore points, newest
+first: `[{at, version, size}]` (`at` in unix seconds, `size` in bytes).
+
+### Update
+
+| Package | Action |
+|---|---|
+| In the repository | `sys/packages/<name>` ▸ **Update** `{version, accept, restore_point, auto_rollback_s}`. `version` defaults to `latest`; an index names one version of a package, so no other can be asked for. Same download and SHA-256 check as *from Repository*. |
+| Custom | **Install Link ▸** *from Zip*, *from Url* or *from Git* with a package of the same name (any *Name* that runs it). They take `accept`, `restore_point` and `auto_rollback_s` too. |
+
+`restore_point` (default true) and `auto_rollback_s` (default 120, 0 to
+600) mean nothing for a package that is not installed yet. The action
+answers **success** and **message** like an install; a wrong argument
+(`auto_rollback_s: 900`) and an unknown package are errors.
+
+What the broker does, in this order:
+
+1. **Unpack and check** the new version beside the old one (section 4,
+   steps 1–2). Nothing runs it yet.
+2. **Rights.** Grants and network entries the new version asks for and a
+   link does not have are listed, and nothing is installed, unless
+   `accept: true`. With it, each link gets them: grants as *Grant access*
+   does, network entries added to the link's `net` param (a link then
+   starts again instead of a hot start). They stay with the link after a
+   rollback: remove them by hand if you do not want them.
+3. **Store format.** If the new version does not read the installed
+   `state` (section 6), the update changes the store format: with
+   `restore_point: false` it is refused.
+4. **Restore points**, before anything stops. For every link of the
+   package: its key list (`~meta?view=keys` of its root, as a reader without
+   a token sees it) and, with `restore_point`, a link backup without
+   history and without the package ([backups.md](backups.md) §3): the
+   link's definition, its secrets and its private data
+   (`<data_dir>/links/<id>/data`: runtime edits of a driver, a portable
+   app's store) as `<data_dir>/restore/<id>/<UTC>.wyrm-link`, with
+   `<UTC>.meta` (the key list) beside it. The file is sealed for this
+   broker with a key from `secrets.key`: it needs no passphrase and no
+   `backups.export_secrets`, and opens only on this broker (or one with its
+   key bundle). Scratch (`uploads/`, `tmp`, `*.tmp`) is left out. The link
+   still runs and owns that directory, so the broker follows no symlink in
+   it: every entry is opened once without following links and sealed from
+   that handle; symlinks, sockets and FIFOs are skipped and counted in the
+   audit record, and an entry swapped for a symlink while it is copied ends
+   the update with nothing changed. A rollback builds a new directory and
+   swaps it in, never through a symlink. A failure here ends the update
+   with nothing changed.
+5. **Install.** The new version goes to
+   `<data_dir>/packages/<name>/<version>/`; the old directory **stays**, and
+   the registry keeps it as `previous` until `keep_until`
+   (`packages.keep_previous_days`, default 7, 1 to 365). One previous
+   version is kept: the one before it is deleted.
+6. **Restart** every link of the package (hot start for an app component),
+   and answer. The message ends with `the links are being checked …`.
+7. **Health check**, in the background; `last_update.result` is `checking`
+   and its counts move while it runs. Every link must answer and have every
+   key it had. `kept`, `new` and `gone` count the keys (as `<link>/<path>`;
+   `new_keys` and `gone_keys` hold the first 200 of each). It ends when:
+   - every link is back with every key and that has not changed for 3 s
+     (12 s after a hot start, whose old nodes are swept after 10 s):
+     `result: ok`;
+   - `auto_rollback_s` is over and a key is `gone` or a link did not come
+     back: the broker **rolls back by itself** (`result: rolled_back`,
+     `reason` says which link and how many nodes; audit `update_rollback`);
+   - `auto_rollback_s: 0`: nothing is rolled back. The report is made when
+     every link answers and its keys have not changed for 3 s: `ok`, with
+     `gone` and a `reason` when keys are missing. A link that does not
+     answer in 120 s makes it `failed`; the new version stays.
+
+While the check runs, the package and its links are the check's: another
+install of the package, `sys/packages/<name>` ▸ Remove and a link's Start,
+Stop and Remove answer `busy`. A rebuild of the router (another link was
+installed, a grant changed) does not wait for the check and is not held up
+by it: the check steps aside and goes on with the new router, with the time
+it had left (at least 30 s). The rebuild does wait for steps 1–6 and for a
+rollback. If the broker process ends during the check, the next start closes
+the report as `failed` and the new version stays; roll back by hand if needed.
+
+A link that was stopped before the update, or has more keys than one read
+returns (10 000), has no key list: the check only waits for it to answer.
+Nodes a reader without a token cannot see (restricted subtrees) are not
+counted. The rule is strict: a node that goes away by itself during the
+check (an ad hoc query whose time is up) counts as `gone`. For a link with
+such nodes, update with `auto_rollback_s: 0` and read the report.
+
+### Roll back
+
+`sys/packages/<name>` ▸ **Roll back** `{to}` brings `previous` back, until
+`keep_until`. `to` defaults to the kept version; no other can be named.
+
+1. Every link of the package stops.
+2. The registry names the kept version again (from its kept directory).
+3. Each link's private data is replaced, as a whole, by its newest restore
+   point taken at or before that update, and the link's secrets are set as
+   they were then (the ones the broker makes for a link stay). A link without one keeps its data
+   and the message says so; when the update changed the store format, a
+   link without one refuses the rollback (the old version could not read
+   the data).
+4. The links start; the directory of the version that was rolled back is
+   deleted.
+5. `last_update` becomes `{from, to}` of the update that was undone, with
+   `result: rolled_back`, `reason` (`rolled back by <who>`) and its counts.
+   Nothing is kept after a rollback: `previous` is empty.
+
+During the health check, Roll back stops the check, which then rolls back
+(`reason: stopped by <who>`).
+
+Audit records: `package_update` (start, and the end with the counts),
+`restore_point` (per link), `update_rollback` (with the reason and the links
+whose data was restored), beside `package_install`.
+
+### What is not kept
+
+- Restore points are pruned after `packages.keep_previous_days`, with the
+  previous version. A removed link loses its restore points.
+- A rollback takes the link's private data and secrets from a restore
+  point, not its params or grants (`sys/links/<id>` ▸ History and Rollback
+  keep the params). The file holds the link's definition too: **Install
+  Link ▸** *from Backup* on this broker takes a restore point as any link
+  backup ([backups.md](backups.md) §3).
+- A warm standby (docs/operations.md) does not copy `<data_dir>/restore`:
+  after a takeover a rollback has the kept version and no data to restore.
+- A link replaced by *from Backup* gets a restore point first, listed and
+  pruned with the ones of updates.
 
 ## 6. Package format
 
@@ -261,12 +495,22 @@ A package is a zip with `wyrm-link.json` at its root.
 | `description` | no | Shown under `sys/packages/<name>`. |
 | `wyrm_link` | yes | The link protocol version the package was built for (`LINK_PROTOCOL` in `wyrm-link-sdk`; now `1`). Another value is refused. |
 | `kind` | yes | `process` or `wasm`. |
-| `entries` | `process` | Executable per host, as `<os>-<arch>`: `linux-x86_64`, `linux-aarch64`, `macos-aarch64`, `macos-x86_64`. One zip can carry several hosts. |
+| `entries` | `process` | Executable per host, as `<os>-<arch>`: `linux-x86_64`, `linux-aarch64`, `linux-armv7`, `linux-armv6`, `macos-aarch64`, `macos-x86_64`. 32-bit ARM names its level: `armv7-unknown-linux-musleabihf` is `linux-armv7`, `arm-unknown-linux-musleabihf` (ARMv6) is `linux-armv6`. A broker takes the entry of the target it was built for. One zip can carry several hosts. A package packed on 32-bit ARM before 2026-11-27 without `--target` names its entry `linux-arm`, which no broker takes now (`no entry for this host (linux-armv7)`): pack it again with `wyr link pack --target armv7-unknown-linux-musleabihf` (or `arm-unknown-linux-musleabihf` for ARMv6). |
 | `args` | no | Arguments for the executable. |
 | `requester` | no | Grants the package asks for: `[{"path": "wy/{site}/downstream/mock", "level": "read"}]` (section 10). Name a link or flow: a whole `wy/{site}/downstream` or `wy/{site}/dataflows` is refused. |
 | `entry` | `wasm` | The component file. |
 | `world` | no | `wasm`: `app`, `driver` or `point`, or an app world with its version: `wyrm:app@0.1.0`, `wyrm:app@0.2.0` or `wyrm:app@0.3.0` (`wyr link pack` writes the version). Informational: the broker reads the world (and an app's version) from the component and refuses a package whose `world` says otherwise; plain `app` takes any version. |
 | `capabilities` | no | A portable app (`wasm` app component or `process`): `{"net": ["10.0.5.0/24:502"], "store_mb": 4, "memory_mb": 64, "call_ms": 2000}` (section 9). |
+| `state` | no | The format of the link's private data (its store, its saved tree) that this version writes: an integer from 1, default 1. Raise it when an older version could not read what this one writes. |
+| `reads_state` | no | The formats this version reads (and moves to `state`): 1 to 32 integers, default `[state]`. It must hold the package's own `state`. |
+
+`state` and `reads_state` tell the broker whether an update changes the
+store format (section 5a): it does when the new version's `reads_state`
+does not hold the installed version's `state`. A version that writes format
+3 and migrates from 2 says `"state": 3, "reads_state": [2, 3]`; updating
+from a version of state 1 to it changes the format, from state 2 it does
+not. A package that names neither is state 1 and reads 1. The broker never
+reads a link's data: the numbers are the package author's word.
 
 Unknown fields are refused, so a typo does not pass silently.
 
@@ -319,12 +563,16 @@ features = ["bin"]                # Cargo features to build with
 bin = "wyrm-example-recorder"     # default: the crate's only binary
 args = []
 requester = [{ path = "wy/{site}/downstream/mock", level = "read" }]
+state = 2                         # default 1 (section 6)
+reads_state = [1, 2]              # default [state]
 ```
 
 ```sh
 wyr link pack --manifest-path links/acme/Cargo.toml                  # this host
 wyr link pack --manifest-path links/acme/Cargo.toml \
   --target x86_64-unknown-linux-musl --target aarch64-unknown-linux-musl
+wyr link pack --manifest-path links/acme/Cargo.toml --zig \
+  --target armv7-unknown-linux-musleabihf                            # cargo-zigbuild and zig on PATH
 wyr link pack --component register.wasm --name register --version 1.0.0
 ```
 
@@ -653,6 +901,67 @@ A stream holds its buffer only while it lives: dropping it undeclares its
 subscribers, cancels the query of an `invoke`, and frees the buffer at
 once; Zenoh's later replies to that query are dropped on arrival.
 
+**Name the site.** A key or pattern whose root or site segment is a
+wildcard (`wy/**`, `wy/*/downstream/**`, `wy/$*x/…`, `**`) is refused at
+once with `invalid_parameter` by `subscribe`, `subscribe_reliable`,
+`list` and every read, `set` and `invoke` (issue #219). The router's ACL
+lets a requester declare and query inside `wy/<site>/**` of the sites it
+may reach, and Zenoh allows a declaration or a query only when one rule
+includes the whole expression. Such a pattern reaches outside every rule,
+so the router drops it and tells nobody: the stream would never give an
+event or an error, and a read would answer as if nothing were stored. To
+follow several sites, subscribe once per site (`wy/<site>/downstream/**`).
+
+A stream made by a client with `with_stored_reads` takes its turn for the
+first stored read in a task of its own, ended with the stream: a stream
+that is not polled holds no turn. `subscribe_filtered`'s `keep` runs
+outside the stream's lock, on Zenoh's threads (the live subscriber's and
+the stored read's at the same time), and also after the stream ended with
+an error, until it is dropped. A `list` whose children are declared faster
+than its snapshot is read reads it again, with a wait that grows from 1 ms
+to 50 ms, until the parent's `rev` is quiet or the client's timeout is
+over (`busy`, "children kept changing").
+
+### A link that has just appeared
+
+A link's liveliness token can arrive before queries to the link do. When a
+router connects (a downstream broker, also after its rebuild), the router
+above routes the new router's tokens about one routing-tree computation
+before it routes queries to it (Zenoh 1.10.1 debounces that computation by
+100 ms). In that gap every query toward it ends at once with no reply
+(`docs/backlog.md` §6). `wyrm-client` follows these rules:
+
+- A read under a link (`meta`, `children`, `resolve` of
+  `wy/<site>/downstream/<link>/…`) that has no reply while the link's token
+  is there is sent again after 25 ms, then 50, 100 and 200 ms, until it has
+  an answer, the token is gone (`disconnected`), or the timeout is spent
+  (`timeout`, 10 s by default, spec 05). This full timeout is only for a
+  read that the caller asked for. A key without a link token gets two
+  tries, so a key that no queryable serves still fails at once.
+- A list of the links root (`wy/<site>/downstream`) lists a link only with
+  the meta the link answered, in `Refreshed` and in `Added`. It never lists
+  a link with an empty default meta because of a missing reply.
+- A list never waits long for one link. It reads the root `~meta` of each
+  link on a task of its own, all at once, and gives each read at most
+  `LIST_READ_WINDOW` (1.5 s). The route gap is one tree computation, which
+  Zenoh runs 100 ms after the last change, so a read in the gap answers well
+  inside that window. The first `Refreshed` comes after at most one window,
+  however many links are silent. An `Added` of one link never waits for
+  another link.
+- A link whose token is there but which gives no reply in its window is
+  not listed yet. The list reads it again after 1 s, doubled up to 30 s,
+  each read again in a window of 1.5 s, and sends `Added` when it answers.
+  If its token goes first, the list sends nothing for it. `children` of the
+  links root leaves such a link out.
+- A link that answers the read with a refusal (`permission_denied`, a meta
+  that does not decode) is listed with an empty meta: the link is there, and
+  its name is all the reader may see.
+
+A requester that reads a peer's own sections (`wy/<d>/sys`, `storage`,
+`dataflows`) right after the peer connects has no link token to wait on.
+Wait for `downstream/<d>/connected` (`docs/operations.md`, "Several sites")
+before the first read.
+
 ## 11. Logs
 
 - `sys/links/<id>` ▸ **Get Log** `{lines, level, filter}` shows the link's
@@ -707,7 +1016,10 @@ after a success keeps the index read last. Without
 `packages.repository` the item is still in the menu and says how to set it.
 
 An index may carry more fields than these (the official index does, §12a);
-the broker ignores fields it does not know.
+the broker ignores fields it does not know. `wyr repo add` and the official
+index copy `state` and `reads_state` from a manifest that names them, so
+`sys/packages/<name>/changes_state` is known before the zip is fetched (the
+manifest in the zip decides at the update).
 
 ## 12a. Official links
 
@@ -716,7 +1028,9 @@ the broker ignores fields it does not know.
 `version` (the crate's), `wyrm_link` (link protocol), `min_broker` and
 `forms`: `builtin` (a driver of `wyrmd`), `wasm` (one package for every
 host), `process` (one package per host of `hosts`: `linux-aarch64`,
-`linux-x86_64`, `macos-aarch64`). It holds no URLs and no hashes: CI adds
+`linux-armv6`, `linux-armv7`, `linux-x86_64`, `macos-aarch64`,
+`macos-x86_64`; the Linux targets of another architecture than the runner's are
+built with `wyr repo build --zig`, which runs `cargo zigbuild`). It holds no URLs and no hashes: CI adds
 them when it publishes.
 
 **Use it on a broker.** It is off by default: a broker fetches nothing
@@ -826,6 +1140,9 @@ link root with `attr.check`, and clients ask only links that have it. A WASM com
 | Download (*from Url*, *from Repository*) | 64 MiB, 90 s, 3 redirects, HTTPS (HTTP to loopback only) |
 | Repository index | 4 MiB, 1000 packages |
 | Install action | 120 s |
+| Update: health check (`auto_rollback_s`) | default 120 s, 0 (report only) to 600 s |
+| Restore point | 8 GiB of private data, 50 000 files; kept `packages.keep_previous_days` (7, 1 to 365) |
+| `last_update` | 200 keys of `new` and of `gone` |
 | `git clone` | 120 s, depth 1, HTTPS only, needs `git` on the broker host |
 | WASM component | 16 MiB |
 | WASM call, `driver`/`point` component (section 8) | `call_ms` (2 s, at most 10 s), 100 M fuel, 16 MiB memory |
@@ -849,6 +1166,10 @@ link root with `attr.check`, and clients ask only links that have it. A WASM com
 | `… plain http only to a loopback address` | Use HTTPS. |
 | `repository unreachable: …` | The index could not be fetched; check `packages.repository`. |
 | `the broker is restarting; try again` | Another install rebuilt the router; repeat the action. |
+| `the update of … is being checked` | The health check of an update of this package runs (section 5a): wait for `last_update`, or stop it with Roll back. |
+| `… changes the store format …` | The new version does not read the installed `state`: update with `restore_point: true`. |
+| `… asks for more than its links have: …` | The new version needs new grants or network entries: read them, then update with Accept Requested Rights. |
+| `… is on disk with other content` | The version is the kept previous one with other bytes: raise the version. |
 | `… is not in the link's net list` (point error) | Add the device address and port to the connection's Network. |
 
 ## 16. Try it in the demo

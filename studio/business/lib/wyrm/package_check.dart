@@ -1,97 +1,93 @@
-// The check messages read better as one string each.
-// ignore_for_file: lines_longer_than_80_chars, cascade_invocations
-
-import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
+import 'package:fast_immutable_collections/fast_immutable_collections.dart';
+import 'package:models/backup_manifest.dart';
+import 'package:models/backup_section.dart';
+import 'package:models/link_mode.dart';
 import 'package:models/package_check.dart';
+import 'package:models/package_check_result.dart';
+import 'package:models/package_finding.dart';
+import 'package:models/package_kind.dart';
+import 'package:models/package_manifest.dart';
+import 'package:models/package_manifest_read.dart';
+import 'package:models/package_report.dart';
+
+import 'decode/decoded.dart';
+import 'decode/package_manifest.dart';
+
+// The checks of docs/links.md §4, run here before the broker runs them
+// again. Each check is a typed finding ([PackageFinding]) with its
+// result: nothing in this file is worded for a person; `ui` names the
+// check and says what it found.
 
 /// The link protocol of this Studio's brokers (`LINK_PROTOCOL`).
 const linkProtocol = 1;
 
-/// What a package check found: the checks, the manifest as indented JSON,
-/// and the package name from it.
-typedef PackageReport = ({
-  List<PackageCheck> checks,
-  String? manifest,
-  String? name,
-  String? kind,
-  String? rights,
-});
+/// The limits of a package (docs/links.md §4).
+const _maxZipMib = 64;
+const _maxFiles = 1000;
+const _maxUnpackedMib = 256;
 
-const _fields = {
-  'name',
-  'version',
-  'description',
-  'wyrm_link',
-  'kind',
-  'entries',
-  'args',
-  'requester',
-  'entry',
-  'world',
-  'capabilities',
-};
+/// The manifests by their names in the archive.
+const _packageManifest = 'wyrm-link.json';
+const _backupManifest = 'manifest.json';
 
-PackageCheck _ok(String t, [String d = '']) =>
-    PackageCheck(title: t, detail: d);
-PackageCheck _bad(String t, String d) =>
-    PackageCheck(title: t, detail: d, result: 'failed');
-PackageCheck _skip(String t, String d) =>
-    PackageCheck(title: t, detail: d, result: 'skipped');
+PackageCheck _ok(PackageFinding f) => PackageCheck(f);
+PackageCheck _bad(PackageFinding f) =>
+    PackageCheck(f, result: PackageCheckResult.failed);
+PackageCheck _skip(PackageFinding f) =>
+    PackageCheck(f, result: PackageCheckResult.skipped);
 
-/// The checks of docs/links.md §4 on a package zip, run here before the
-/// broker runs them again. [host] is the target broker's `os-arch`, when
-/// known.
+bool _isZip(Uint8List bytes) =>
+    bytes.length >= 4 && bytes[0] == 0x50 && bytes[1] == 0x4b;
+
+/// The checks on a package zip. [host] is the target broker's `os-arch`,
+/// when known.
 PackageReport checkZip(Uint8List bytes, {String? host}) {
   final checks = <PackageCheck>[];
-  if (bytes.length > 64 << 20) {
+  PackageReport stop() => PackageReport(checks: checks.lock);
+  if (bytes.length > _maxZipMib << 20) {
     checks.add(
-      _bad('Size', '${bytes.length >> 20} MiB zipped; at most 64 MiB'),
+      _bad(
+        PackageFinding.tooLarge(
+          mib: bytes.length >> 20,
+          limitMib: _maxZipMib,
+          zipped: true,
+        ),
+      ),
     );
-    return (
-      checks: checks,
-      manifest: null,
-      name: null,
-      kind: null,
-      rights: null,
-    );
+    return stop();
   }
-  if (bytes.length < 4 || bytes[0] != 0x50 || bytes[1] != 0x4b) {
-    checks.add(_bad('Archive', 'not a zip'));
-    return (
-      checks: checks,
-      manifest: null,
-      name: null,
-      kind: null,
-      rights: null,
-    );
+  if (!_isZip(bytes)) {
+    checks.add(_bad(const PackageFinding.notZip()));
+    return stop();
   }
   final Archive zip;
   try {
     zip = ZipDecoder().decodeBytes(bytes);
   } on Object catch (e) {
-    checks.add(_bad('Archive', 'not a zip: $e'));
-    return (
-      checks: checks,
-      manifest: null,
-      name: null,
-      kind: null,
-      rights: null,
-    );
+    decodeLog.fine('package: not a zip: $e');
+    checks.add(_bad(const PackageFinding.notZip()));
+    return stop();
   }
   final files = zip.files.where((f) => f.isFile).toList();
   final unpacked = files.fold<int>(0, (n, f) => n + f.size);
   checks.add(
-    files.length > 1000 || unpacked > 256 << 20
+    files.length > _maxFiles || unpacked > _maxUnpackedMib << 20
         ? _bad(
-            'Size and files',
-            '${files.length} files, ${unpacked >> 20} MiB unpacked; at most 1000 and 256 MiB',
+            PackageFinding.tooManyFiles(
+              files: files.length,
+              mib: unpacked >> 20,
+              maxFiles: _maxFiles,
+              maxMib: _maxUnpackedMib,
+            ),
           )
         : _ok(
-            'Size and files',
-            '${(bytes.length / 1024).ceil()} KiB, ${files.length} files',
+            PackageFinding.sizeAndFiles(
+              kib: (bytes.length / 1024).ceil(),
+              files: files.length,
+            ),
           ),
   );
   final badPath = zip.files
@@ -106,178 +102,257 @@ PackageReport checkZip(Uint8List bytes, {String? host}) {
   final link = zip.files.where((f) => f.isSymbolicLink).firstOrNull;
   checks.add(
     badPath != null
-        ? _bad('Paths', 'not relative: $badPath')
+        ? _bad(PackageFinding.pathNotRelative(badPath))
         : (link != null
-              ? _bad('Paths', 'symbolic link: ${link.name}')
-              : _ok('Paths', 'relative, no links')),
+              ? _bad(PackageFinding.symbolicLink(link.name))
+              : _ok(const PackageFinding.pathsOk())),
   );
-  final mf = zip.findFile('wyrm-link.json');
+  final mf = zip.findFile(_packageManifest);
   if (mf == null) {
-    checks.add(_bad('Manifest', 'no wyrm-link.json at the zip root'));
-    return (
-      checks: checks,
-      manifest: null,
-      name: null,
-      kind: null,
-      rights: null,
-    );
+    checks.add(_bad(const PackageFinding.noManifest(_packageManifest)));
+    return stop();
   }
-  final Object? json;
-  try {
-    json = jsonDecode(utf8.decode(mf.content));
-  } on Object catch (e) {
-    checks.add(_bad('Manifest', 'wyrm-link.json is not JSON: $e'));
-    return (
-      checks: checks,
-      manifest: null,
-      name: null,
-      kind: null,
-      rights: null,
-    );
-  }
-  if (json is! Map<String, Object?>) {
-    checks.add(_bad('Manifest', 'wyrm-link.json is not an object'));
-    return (
-      checks: checks,
-      manifest: null,
-      name: null,
-      kind: null,
-      rights: null,
-    );
-  }
-  final pretty = const JsonEncoder.withIndent('  ').convert(json);
-  final unknown = json.keys.where((k) => !_fields.contains(k)).toList();
-  final name = json['name'];
-  final version = json['version'];
-  final kind = json['kind'];
-  final missing = [
-    if (name is! String) 'name',
-    if (version is! String) 'version',
-    if (json['wyrm_link'] is! int) 'wyrm_link',
-    if (kind != 'process' && kind != 'wasm') 'kind',
-  ];
-  checks.add(
-    unknown.isNotEmpty
-        ? _bad('Manifest', 'unknown fields: ${unknown.join(', ')}')
-        : (missing.isNotEmpty
-              ? _bad('Manifest', 'missing or wrong: ${missing.join(', ')}')
-              : _ok('Manifest', 'wyrm-link.json')),
-  );
-  checks.add(
-    json['wyrm_link'] == linkProtocol
-        ? _ok('Protocol', 'wyrm_link $linkProtocol')
-        : _bad(
-            'Protocol',
-            'wyrm_link ${json['wyrm_link']}; the brokers speak $linkProtocol',
-          ),
-  );
-  if (name is String) {
-    checks.add(
-      RegExp(r'^[A-Za-z0-9._-]{1,64}$').hasMatch(name) &&
-              version is String &&
-              RegExp(r'^[A-Za-z0-9_+-][A-Za-z0-9._+-]{0,31}$').hasMatch(version)
-          ? _ok('Name and version', '$name $version')
-          : _bad(
-              'Name and version',
-              '$name $version: name a key segment, version 1–32 of A–Z a–z 0–9 . _ - +',
-            ),
-    );
-  }
-  if (kind == 'process') {
-    final entries = json['entries'];
-    if (entries is Map<String, Object?> && entries.isNotEmpty) {
-      final absent = entries.entries
-          .where(
-            (e) =>
-                e.value is! String || zip.findFile(e.value! as String) == null,
-          )
-          .map((e) => e.key)
-          .toList();
+  final PackageManifest m;
+  switch (packageManifestOf(mf.content)) {
+    case PackageManifestWasRead(:final manifest):
+      m = manifest;
+    case PackageManifestUnreadable(:final problem):
       checks.add(
-        absent.isNotEmpty
-            ? _bad('Binaries', 'entry file missing for ${absent.join(', ')}')
-            : _ok('Binaries', entries.keys.join(', ')),
+        _bad(PackageFinding.manifestProblem(problem, _packageManifest)),
       );
-      if (host != null) {
-        checks.add(
-          entries.containsKey(host)
-              ? _ok('This host', host)
-              : _bad('This host', 'no entry for $host'),
-        );
-      }
-    } else {
-      checks.add(_bad('Binaries', 'a process package needs entries per host'));
-    }
-  } else if (kind == 'wasm') {
-    final entry = json['entry'];
-    final f = entry is String ? zip.findFile(entry) : null;
-    checks.add(
-      f == null
-          ? _bad('Component', 'entry ${entry ?? '(none)'} not in the zip')
-          : (_isWasm(f.content)
-                ? _ok('Component', entry! as String)
-                : _bad('Component', '$entry is not WebAssembly')),
-    );
-    checks.add(_skip('World', 'read from the component by the broker'));
+      return stop();
   }
-  final rights = <String>[
-    if (json['capabilities'] case final Map<String, Object?> c) ...[
-      if (c['net'] case final List<Object?> n when n.isNotEmpty)
-        'network ${n.join(', ')}',
-      if (c['store_mb'] case final s?) 'store $s MiB',
-      if (c['memory_mb'] case final m?) 'memory $m MiB',
-      if (c['call_ms'] case final t?) 'call $t ms',
-    ],
-    if (json['requester'] case final List<Object?> r)
-      for (final g in r)
-        if (g case {'path': final p, 'level': final l}) '$l on $p',
+  final name = m.name.orNull;
+  final version = m.version.orNull;
+  final kind = m.kind.orNull;
+  // the fields by their names in the file
+  final missing = [
+    if (name == null) 'name',
+    if (version == null) 'version',
+    if (m.protocol.orNull == null) 'wyrm_link',
+    if (kind == null) 'kind',
   ];
+  checks
+    ..add(
+      m.unknown.isNotEmpty
+          ? _bad(PackageFinding.unknownFields(m.unknown))
+          : (missing.isNotEmpty
+                ? _bad(PackageFinding.missingFields(missing.lock))
+                : _ok(const PackageFinding.manifestOk(_packageManifest))),
+    )
+    ..add(
+      PackageCheck(
+        PackageFinding.protocol(
+          found: m.protocol.written,
+          speak: linkProtocol,
+          matches: m.protocol.orNull == linkProtocol,
+        ),
+        result: m.protocol.orNull == linkProtocol
+            ? PackageCheckResult.ok
+            : PackageCheckResult.failed,
+      ),
+    );
+  if (name != null) {
+    final ok =
+        RegExp(r'^[A-Za-z0-9._-]{1,64}$').hasMatch(name) &&
+        version != null &&
+        RegExp(r'^[A-Za-z0-9_+-][A-Za-z0-9._+-]{0,31}$').hasMatch(version);
+    checks.add(
+      PackageCheck(
+        PackageFinding.nameVersion(
+          name: name,
+          version: m.version.written,
+          ok: ok,
+        ),
+        result: ok ? PackageCheckResult.ok : PackageCheckResult.failed,
+      ),
+    );
+  }
+  switch (kind) {
+    case PackageKind.process:
+      final entries = m.entries;
+      if (entries != null && entries.isNotEmpty) {
+        final absent = [
+          for (final MapEntry(:key, :value) in entries.entries)
+            if (value == null || zip.findFile(value) == null) key,
+        ];
+        checks.add(
+          absent.isNotEmpty
+              ? _bad(PackageFinding.entryMissing(absent.lock))
+              : _ok(PackageFinding.hosts(entries.keys.toIList())),
+        );
+        if (host != null) {
+          final present = entries.containsKey(host);
+          checks.add(
+            PackageCheck(
+              PackageFinding.host(host, present: present),
+              result: present
+                  ? PackageCheckResult.ok
+                  : PackageCheckResult.failed,
+            ),
+          );
+        }
+      } else {
+        checks.add(_bad(const PackageFinding.needsEntries()));
+      }
+    case PackageKind.wasm:
+      final entry = m.entry.orNull;
+      final f = entry == null ? null : zip.findFile(entry);
+      final wasm = f != null && _isWasm(f.content);
+      checks
+        ..add(
+          PackageCheck(
+            PackageFinding.component(
+              entry: f == null ? m.entry.written : entry,
+              found: f != null,
+              wasm: wasm,
+            ),
+            result: wasm ? PackageCheckResult.ok : PackageCheckResult.failed,
+          ),
+        )
+        ..add(_skip(const PackageFinding.worldByBroker()));
+    case null:
+      break;
+  }
+  final rights = m.rights;
   checks.add(
-    rights.isEmpty
-        ? _ok('Rights asked', 'none')
-        : _ok('Rights asked', rights.join('; ')),
+    switch (m.rightsProblem) {
+      null => _ok(PackageFinding.rights(rights)),
+      final problem => _bad(
+        PackageFinding.rightsProblem(problem, _packageManifest),
+      ),
+    },
   );
-  return (
-    checks: checks,
-    manifest: pretty,
-    name: name is String ? name : null,
-    kind: kind is String ? kind : null,
-    rights: rights.isEmpty ? null : rights.join('; '),
+  return PackageReport(
+    checks: checks.lock,
+    manifest: m.pretty,
+    name: name,
+    kind: switch (kind) {
+      PackageKind.process => LinkMode.process,
+      PackageKind.wasm => LinkMode.wasm,
+      null => null,
+    },
+    rights: rights.isEmpty ? null : rights,
   );
 }
 
 /// The checks of one component file.
-PackageReport checkWasm(Uint8List bytes) => (
-  checks: [
-    if (bytes.length > 64 << 20)
-      _bad('Size', '${bytes.length >> 20} MiB; at most 64 MiB')
-    else
-      _ok('Size', '${(bytes.length / 1024).ceil()} KiB'),
-    if (_isWasm(bytes))
-      _ok('Component', 'WebAssembly')
-    else
-      _bad('Component', 'not WebAssembly'),
-    _skip('World', 'read from the component by the broker'),
-  ],
-  manifest: null,
-  name: null,
-  kind: 'wasm',
-  rights: null,
+PackageReport checkWasm(Uint8List bytes) {
+  final wasm = _isWasm(bytes);
+  return PackageReport(
+    checks: [
+      if (bytes.length > _maxZipMib << 20)
+        _bad(
+          PackageFinding.tooLarge(
+            mib: bytes.length >> 20,
+            limitMib: _maxZipMib,
+            zipped: false,
+          ),
+        )
+      else
+        _ok(PackageFinding.size(kib: (bytes.length / 1024).ceil())),
+      PackageCheck(
+        PackageFinding.component(entry: null, found: true, wasm: wasm),
+        result: wasm ? PackageCheckResult.ok : PackageCheckResult.failed,
+      ),
+      _skip(const PackageFinding.worldByBroker()),
+    ].lock,
+    kind: LinkMode.wasm,
+  );
+}
+
+/// What Studio reads of a link backup (`.wyrm-link`, ADR 0048 §3.1)
+/// before the broker checks all of it: the zip, its `manifest.json`, that
+/// it is a link backup, its link (id, driver, mode, package), how its
+/// secrets are sealed, and its sections. The grants and the network of the
+/// link are in a sealed part: the broker lists them when the install needs
+/// `accept`. `name` is the link's id, `kind` its mode.
+PackageReport checkBackup(Uint8List bytes) {
+  PackageReport stop(List<PackageCheck> checks) =>
+      PackageReport(checks: checks.lock);
+  if (!_isZip(bytes)) {
+    return stop([_bad(const PackageFinding.notZip())]);
+  }
+  final Archive archive;
+  try {
+    archive = ZipDecoder().decodeBytes(bytes);
+  } on Object catch (e) {
+    decodeLog.fine('backup: not a zip: $e');
+    return stop([_bad(const PackageFinding.notZip())]);
+  }
+  final checks = <PackageCheck>[
+    _ok(PackageFinding.archiveEntries(archive.files.length)),
+  ];
+  final entry = archive.findFile(_backupManifest);
+  if (entry == null) {
+    return stop([
+      ...checks,
+      _bad(const PackageFinding.noManifest(_backupManifest)),
+    ]);
+  }
+  final LinkBackupManifest m;
+  switch (backupManifestOf(entry.content)) {
+    case final LinkBackupManifest link:
+      m = link;
+    case OtherBackupManifest(:final kind):
+      return stop([...checks, _bad(PackageFinding.otherKind(kind))]);
+    // a manifest Studio cannot read fails the check with a typed problem:
+    // a seal, a mode or a section it does not know is never taken as one
+    // it knows
+    case UnreadableBackupManifest(:final problem):
+      return stop([
+        ...checks,
+        _bad(PackageFinding.manifestProblem(problem, _backupManifest)),
+      ]);
+  }
+  checks.add(_ok(PackageFinding.link(m.link)));
+  if (m.package.isNotEmpty) {
+    final inFile = m.sections.contains(BackupSection.package);
+    checks.add(
+      PackageCheck(
+        PackageFinding.packageOfLink(
+          name: m.package,
+          version: m.version,
+          inFile: inFile,
+        ),
+        // not in the file: the broker must have it installed
+        result: inFile ? PackageCheckResult.ok : PackageCheckResult.skipped,
+      ),
+    );
+  }
+  checks
+    ..add(
+      PackageCheck(
+        PackageFinding.secrets(m.sealed, m.link.site),
+        // sealed for its site: whether it opens is known on the broker
+        result: switch (m.sealed) {
+          .broker => PackageCheckResult.skipped,
+          .passphrase || .none => PackageCheckResult.ok,
+        },
+      ),
+    )
+    ..add(_ok(PackageFinding.sections(m.sections)))
+    ..add(_skip(const PackageFinding.checkedAsNewLink()));
+  return PackageReport(
+    checks: checks.lock,
+    manifest: m.pretty,
+    name: m.link.id,
+    kind: m.link.mode,
+  );
+}
+
+/// A link backup too large to read here: the broker alone checks it.
+PackageReport checkLargeBackup(int size) => PackageReport(
+  checks: [_skip(PackageFinding.notReadHere(mib: size >> 20))].lock,
 );
 
-/// A URL or a Git repository: fetched and checked by the broker only.
-PackageReport checkRemote(String what) => (
+/// A URL or a Git repository ([what]: its address, null when the source
+/// names none): fetched and checked by the broker only.
+PackageReport checkRemote(String? what) => PackageReport(
   checks: [
-    _skip('Download', '$what is fetched by the broker'),
-    _skip(
-      'Archive, manifest, binaries',
-      'checked by the broker after the download',
-    ),
-  ],
-  manifest: null,
-  name: null,
-  kind: null,
-  rights: null,
+    _skip(PackageFinding.fetchedByBroker(what)),
+    _skip(const PackageFinding.checkedAfterDownload()),
+  ].lock,
 );
 
 bool _isWasm(List<int> b) =>

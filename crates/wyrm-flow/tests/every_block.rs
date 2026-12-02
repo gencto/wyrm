@@ -13,6 +13,15 @@
 //! [`EXEMPT`] with the test that covers them; the meta test checks both lists against the
 //! catalog.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable,
+    clippy::print_stdout,
+    reason = "test code: a failed step fails the test"
+)]
+
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::sync::{Arc, Mutex};
@@ -409,7 +418,7 @@ impl Case {
     /// Marks a row that asserts the document where the code differs (none today: the two
     /// found were settled on 2026-11-12 by fixing the documents). Its id needs an
     /// `#[ignore]` test that calls `run_mismatch`.
-    #[allow(dead_code)]
+    #[allow(dead_code, reason = "used only while a document and the code differ")]
     fn mismatch(mut self, id: &'static str) -> Self {
         self.mismatch = Some(id);
         self
@@ -494,6 +503,9 @@ async fn run(case: &Case, base: &Io) -> Result<(), String> {
                 _ => {}
             }
             out.0
+                .into_iter()
+                .map(|(p, m)| (p.into_owned(), m))
+                .collect()
         };
         match step {
             Advance(ms) => tokio::time::advance(Duration::from_millis(*ms)).await,
@@ -606,7 +618,7 @@ fn every_documented_case_holds() {
 }
 
 /// The rows of one mismatch: they assert the document, so they fail while the code differs.
-#[allow(dead_code)]
+#[allow(dead_code, reason = "used only while a document and the code differ")]
 fn run_mismatch(id: &str) {
     let failures = run_cases(|c| c.mismatch == Some(id));
     assert!(failures.is_empty(), "{}", failures.join("\n"));
@@ -1135,21 +1147,22 @@ fn math() -> Vec<Case> {
     ]
 }
 
-/// Trigonometry in degrees, with the factors the document writes out.
+/// Trigonometry in degrees, with the factors the document writes out. The results are
+/// literals: the blocks compute with `libm`, so every target gives these to the last digit.
 fn trigonometry() -> Vec<Case> {
     #[track_caller]
     fn one(ty: &'static str, x: f64, want: Want) -> Case {
         c(ty, vec![], vec![("in", fl(x))], "out", want)
     }
     vec![
-        one("sin", 30.0, float((RAD * 30.0).sin())),
-        one("cos", 60.0, float((RAD * 60.0).cos())),
-        one("tan", 45.0, float((RAD * 45.0).tan())),
+        one("sin", 30.0, float(0.49999999999999994)),
+        one("cos", 60.0, float(0.5000000000000001)),
+        one("tan", 45.0, float(0.9999999999999999)),
         one("cot", 45.0, num(1.0)),
         one("cot", 0.0, null()),
-        one("asin", 0.5, float(DEG * 0.5f64.asin())),
+        one("asin", 0.5, float(30.000000000000004)),
         one("asin", 2.0, null()),
-        one("acos", 0.5, float(DEG * 0.5f64.acos())),
+        one("acos", 0.5, float(60.00000000000001)),
         one("acos", -1.5, null()),
         one("atan", 1.0, num(45.0)),
         // the angle of the point (x, in)
@@ -4064,13 +4077,7 @@ fn edges() -> Vec<Case> {
             "out",
             null(),
         ),
-        c(
-            "asin",
-            vec![],
-            vec![("in", n(1))],
-            "out",
-            float(DEG * 1f64.asin()),
-        ),
+        c("asin", vec![], vec![("in", n(1))], "out", float(90.0)),
         // substring: a length is at most 4 KiB
         c(
             "substring",
@@ -4225,7 +4232,7 @@ async fn pump(
         for (p, m) in msgs {
             let mut out = Out::default();
             node.input(&p, m, io, &mut out);
-            sent.extend(out.0);
+            sent.extend(out.0.into_iter().map(|(p, m)| (p.into_owned(), m)));
         }
         if done(sent) {
             return;
@@ -4255,14 +4262,20 @@ async fn liveliness_is_true_while_a_token_is_there() {
         last_on(s, "out").is_some()
     })
     .await;
-    assert_eq!(last_on(&sent, "out").map(|m| m.v.clone()), Some(b(true)));
+    assert_eq!(
+        last_on(&sent, "out").map(|m| m.v.get().clone()),
+        Some(b(true))
+    );
     // the token goes: false
     token.undeclare().await.unwrap();
     pump(&mut *node, &io, &inbox, &mut sent, |s| {
         last_on(s, "out").is_some_and(|m| m.v == b(false))
     })
     .await;
-    assert_eq!(last_on(&sent, "out").map(|m| m.v.clone()), Some(b(false)));
+    assert_eq!(
+        last_on(&sent, "out").map(|m| m.v.get().clone()),
+        Some(b(false))
+    );
 }
 
 /// A stand-in for the broker's storage and historian on `wy/test/downstream/probe/**`: `~val`
@@ -4325,7 +4338,7 @@ async fn load_value_reads_a_stored_value() {
     // `out` carries the stored value with its quality and time
     let out = last_on(&sent, "out").unwrap_or_else(|| panic!("no out: {sent:?}"));
     assert_eq!(
-        (out.v.clone(), out.q, out.t),
+        (out.v.get().clone(), out.q, out.t),
         (fl(21.5), Quality::Uncertain, 123)
     );
     assert!(Want::Event

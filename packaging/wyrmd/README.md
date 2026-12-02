@@ -1,0 +1,138 @@
+# wyrmd releases (ADR 0048 §2.3)
+
+`release-workflow.yml` builds, packs and signs a `wyrmd` release. It is not
+enabled: copy it to `.github/workflows/wyrmd-release.yml` when the project
+has a release key. Until then a broker updates from a signed archive that
+is brought to it (`docs/operations.md` §2, "A broker that updates itself").
+
+## What a release is
+
+| File | What |
+|---|---|
+| `wyrmd-<version>-<target>.tar.gz` | the binary `wyrmd`, nothing else; `<target>` is the Rust target triple the binary was built for, as it says (`wyrmd release-info`) |
+| `wyrmd-<version>.release.json` | the release document: version, date, notes URL, `min_from`, the SCHEMA of each control-plane store, the replication protocol, and per target the archive's name, size, SHA-256 and URL, and the SHA-256 of the binary in it (`bin_sha256`: what a host checks before every start) |
+| `wyrmd-<version>.release.json.sig` | Ed25519 signature (hex) over `wyrmd-release-v1\n` + the document's bytes |
+| `releases.json` | the channel file (`updates.channel` is its URL): `{wyrmd_channel, index, signature}`. `index` is the text of the index: `wyrmd_releases`, `sequence` (one higher with every index published), `created`, and the entries `{release, signature}`, each a release document as text with its own signature. `signature` signs that text (over `wyrmd-releases-v1\n` + the bytes). One file: a reader never has the index without its signature |
+
+## Targets
+
+| Target | Hosts | Built on |
+|---|---|---|
+| `x86_64-unknown-linux-musl` | Linux x86-64 | `ubuntu-latest`, cargo |
+| `aarch64-unknown-linux-musl` | Linux ARM64 (Raspberry Pi 3/4/5 with a 64-bit OS, most boards) | `ubuntu-24.04-arm`, cargo |
+| `armv7-unknown-linux-musleabihf` | Linux 32-bit ARMv7 with VFP (Cortex-A7/A9/A15: Allwinner A40i, i.MX6, Pi 2, a Pi with a 32-bit OS) | `ubuntu-24.04`, cargo-zigbuild |
+| `arm-unknown-linux-musleabihf` | Linux ARMv6 with VFP (Raspberry Pi Zero/Zero W/1) | `ubuntu-24.04`, cargo-zigbuild |
+| `aarch64-apple-darwin` | macOS on Apple silicon | `macos-latest`, cargo |
+| `x86_64-apple-darwin` | macOS on Intel | `macos-latest`, cargo (cross; the checks run under Rosetta 2) |
+
+Every Linux build is static (musl). The job runs `wyrmd --version` and
+`wyrmd release-info` of each binary before it packs it; a binary for
+another architecture runs under `qemu-user` with a CPU of its level
+(`-cpu arm1176` for ARMv6, `cortex-a7` for ARMv7), so an instruction above
+that level fails the build. ARMv7 is built for generic ARMv7, not for one
+core (`-C target-cpu=cortex-a7` is not set): `ring` finds NEON at run time.
+On 32-bit ARM, WASM links and the `wasm` flow node run on wasmtime's
+interpreter (Pulley), about 10 times slower than the native compiler of the
+other targets; everything else is native.
+
+Not built:
+
+- RISC-V 64 (`riscv64gc-unknown-linux-musl`): wasmtime does not compile
+  for it. Its trap handler reads the registers through `libc::REG_PC`,
+  `REG_SP`, `REG_S0` and `REG_A0`, and the `libc` crate defines them for
+  riscv64 glibc only, not for musl (measured 2026-11-27: wasmtime 50.0.3,
+  libc 0.2.191, the newest 0.2; cargo-zigbuild 0.24.1, zig 0.17.1, Rust
+  1.100.1; wasmtime 51 was not tried). `linux-riscv64` stays a host name a package
+  can carry (`wyrm_link_sdk::package::host_of_triple`).
+- Windows: `wyrmd` compiles for it (`cargo zigbuild check -p wyrmd
+  --target x86_64-pc-windows-gnu` passes, 2026-11-27), but its tests have
+  never run there, and parts are Unix only behind `cfg(unix)`: the update
+  layout and guard (ADR 0048 §2), file modes of keys and data, the
+  `O_NOFOLLOW` copy of a link's data, stop on SIGTERM. It becomes a target
+  when a Windows CI job runs `cargo test -p wyrmd`; it is not ported here.
+
+The target key was `<arch>-<os>[-musl]` until 2026-11-27 (ADR 0048,
+"Decided 2026-11-27"): `arm` was ARMv6 and ARMv7 alike. No release was
+published under that key. A broker built before that day with
+`updates.mode: "self"` and keys of its own in `updates.keys` still asks
+for the old key: it refuses every new release (`no build for
+x86_64-linux-musl`, for example) before it stages anything, and a new
+guard cannot verify a release document of the old form that is kept
+beside a version. Such a host crosses the change by hand, once. As root,
+with the broker stopped and not during a trial:
+
+1. Run `<new binary> install-layout <prefix>`. It puts the new version in
+   `versions/`, makes it current and the guard, and names its binary in
+   `bin/trusted.json`.
+2. Set the owners of the layout again (`docs/operations.md` §2, "A broker
+   that updates itself", step 2) and start the broker.
+
+An older version kept in `versions/` that came from a signed release is
+not verified any more, so the guard does not start it. To keep it as a way
+back, run `<prefix>/versions/<v>/wyrmd install-layout <prefix>` for it
+before step 1: the version that must be current runs last.
+
+## Checks
+
+A broker checks the signature against the keys pinned in its binary
+(`wyrm_admin::release::RELEASE_KEYS`) and in `updates.keys`, then the
+archive's SHA-256 against the signed document, before it unpacks anything.
+No key comes from a release file. An index entry is trusted only by its
+own signature, which covers the version, the SCHEMA numbers and each
+archive's size and SHA-256: a signed list does not make an unsigned entry
+good, and one bad entry refuses the whole index.
+
+`wyrmd release index --from <channel file>` writes the next index only
+when the release, the published channel file and every entry of it verify
+(`--key` adds keys to the built-in ones) and when the published index
+holds every version given with `--have` (the release tags that exist): an
+older index that was put back is refused. The sequence goes up by one.
+`--new` starts an index and refuses to replace one. `release doc` checks
+each archive against its description and the binary in it against the
+hash that will be signed. `release bundle` makes the channel file from an
+index and its signature, after checking both. The workflow therefore
+never signs an index it did not check, and a broker refuses an index with
+a lower sequence than it has read.
+
+The workflow signs in a job of its own (`sign`): it builds the tool from
+the tagged source without a build cache, has no write access to the
+repository and is the only job with the key (environment
+`wyrmd-release`: require a reviewer). The job that publishes has no key.
+
+## The release key
+
+1. Make it once, on a computer that is not a build host:
+   ```bash
+   wyrmd release keygen
+   ```
+   It prints the secret seed and the public key.
+2. Keep the seed in the repository's environment `wyrmd-release` as the
+   secret `WYRMD_RELEASE_KEY` (require a reviewer for that environment), and
+   a copy offline. Whoever holds it can make every broker in
+   `updates.mode: "self"` run their binary.
+3. Pin the public key: add it to `RELEASE_KEYS` in
+   `crates/wyrm-admin/src/release.rs` (it is empty today, so a broker trusts
+   only its `updates.keys`). Until a release with the built-in key is out,
+   sites put the public key into `updates.keys`.
+4. To replace a key, ship one release that pins both keys, signed by the
+   old one; sign the releases after it with the new one. A signature file
+   may hold several signatures, one a line: one good one is enough.
+
+## By hand (no workflow)
+
+```bash
+cargo build --release -p wyrmd
+target/release/wyrmd release pack dist            # the archive and what it is
+target/release/wyrmd release doc dist --date 2026-11-13
+WYRMD_RELEASE_KEY=<seed> target/release/wyrmd release sign dist/wyrmd-0.2.0.release.json
+target/release/wyrmd release verify dist/wyrmd-0.2.0.release.json --key <public key>
+# a channel file for a mirror: --new the first time, then --from releases.json
+target/release/wyrmd release index --new dist/wyrmd-0.2.0.release.json index.json --key <public key>
+WYRMD_RELEASE_KEY=<seed> target/release/wyrmd release sign --index index.json
+target/release/wyrmd release bundle index.json releases.json --key <public key>
+```
+
+Bring the archive, the release document and its signature to the broker:
+upload the archive in parts (`sys/backups/~act/restore_begin`,
+`restore_part`), then `sys/~act/update {upload, release, signature,
+confirm_site}`.

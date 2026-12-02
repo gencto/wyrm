@@ -2,6 +2,15 @@
 //! must decode to the documented JSON and re-encode to the exact canonical bytes.
 //! The same file drives the Dart and C bindings.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable,
+    clippy::print_stdout,
+    reason = "test code: a failed step fails the test"
+)]
+
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use wyrm_core::codec::{from_slice, to_vec};
@@ -189,10 +198,10 @@ fn action_ui_fields() {
     assert_eq!(a.params["unit"].display.as_deref(), Some("Slave ID"));
     assert_eq!(a.params["unit"].description.as_deref(), Some("1..247"));
     assert_eq!(a.params["host"].placeholder.as_deref(), Some("10.0.1.199"));
-    assert_eq!(
-        a.params["password"].editor.as_deref(),
-        Some(wyrm_core::meta::EDITOR_PASSWORD)
-    );
+    assert!(a.params["password"].has_editor(wyrm_core::meta::Editor::Password));
+    assert!(!a.params["host"].clears);
+    // spec 02 0.2.38: a `null` clears this field of the edit
+    assert!(m.actions.as_ref().unwrap()["edit"].params["max"].clears);
     assert_eq!(m.actions.as_ref().unwrap()["restart"].group, None);
 }
 
@@ -258,7 +267,10 @@ fn wire_enums_match_spec_tables() {
             );
             for v in <$ty>::ALL {
                 assert_eq!(<$ty>::try_from(v.code()), Ok(*v));
+                assert_eq!(<$ty>::from_name(v.name()), Some(*v));
+                assert_eq!(v.name().parse::<$ty>(), Ok(*v));
             }
+            assert_eq!(<$ty>::from_name(""), None);
         }};
     }
 

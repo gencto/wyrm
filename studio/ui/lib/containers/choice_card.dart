@@ -5,11 +5,12 @@ import '../indicators/quality_mark.dart';
 import '../models/tone.dart';
 import '../theme/extensions/colors.dart';
 import '../theme/radii.dart';
+import '../theme/spacing.dart';
 import '../theme/typography.dart';
 
 /// One option of a choice drawn as a card (the source, the broker, the run
-/// mode).
-final class ChoiceCardVm extends Equatable {
+/// mode): [id] is what the composer gets back on a tap.
+final class ChoiceCardVm<T> extends Equatable {
   const ChoiceCardVm({
     required this.id,
     required this.title,
@@ -24,7 +25,7 @@ final class ChoiceCardVm extends Equatable {
     this.radio = false,
   });
 
-  final String id;
+  final T id;
   final String title;
 
   /// Grey text beside the title (`this broker`).
@@ -65,11 +66,13 @@ final class ChoiceCardVm extends Equatable {
 }
 
 /// Selected: a 1.5 px ember border on the ember fill.
-class ChoiceCard extends StatelessWidget {
+class ChoiceCard<T> extends StatelessWidget {
   const ChoiceCard({required this.vm, this.onTap, super.key});
 
-  final ChoiceCardVm vm;
-  final ValueChanged<String>? onTap;
+  final ChoiceCardVm<T> vm;
+
+  /// A tap on the card; null when no card of its choice can be picked.
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -87,10 +90,10 @@ class ChoiceCard extends StatelessWidget {
           ),
         ),
         child: InkWell(
-          onTap: off || onTap == null ? null : () => onTap!(vm.id),
+          onTap: off ? null : onTap,
           borderRadius: Radii.card,
           child: Padding(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.all(AppSpacing.md),
             child: Column(
               crossAxisAlignment: .start,
               spacing: 4,
@@ -102,7 +105,7 @@ class ChoiceCard extends StatelessWidget {
                       StateMark(
                         mark: vm.selected ? Mark.dot : Mark.ring,
                         color: vm.selected ? c.ember : c.text4,
-                        size: 12,
+                        size: .large,
                       ),
                     if (vm.dot)
                       StateMark(mark: Mark.dot, color: off ? c.muted : c.good),
@@ -110,30 +113,44 @@ class ChoiceCard extends StatelessWidget {
                       child: Text(
                         vm.title,
                         style: vm.monoTitle
-                            ? mono(size: 15, weight: .w600, color: c.text1)
+                            ? mono(
+                                size: FontSizes.lead,
+                                weight: .w600,
+                                color: c.text1,
+                              )
                             : TextStyle(
-                                fontSize: 16,
+                                fontSize: FontSizes.sectionTitle,
                                 fontWeight: .w600,
                                 color: c.text1,
                               ),
                       ),
                     ),
                     if (vm.badge case final b?)
-                      Text(b, style: TextStyle(fontSize: 12, color: c.text4)),
+                      Text(
+                        b,
+                        style: TextStyle(
+                          fontSize: FontSizes.sm,
+                          color: c.text4,
+                        ),
+                      ),
                   ],
                 ),
                 if (vm.detail case final d?)
                   Text(
                     d,
                     style: vm.monoTitle
-                        ? mono(size: 12, color: c.text4)
-                        : TextStyle(fontSize: 13, height: 1.45, color: c.text3),
+                        ? mono(size: FontSizes.sm, color: c.text4)
+                        : TextStyle(
+                            fontSize: FontSizes.md,
+                            height: LineHeights.row,
+                            color: c.text3,
+                          ),
                   ),
                 if (vm.refused ?? vm.note case final n?)
                   Text(
                     n,
                     style: TextStyle(
-                      fontSize: 12,
+                      fontSize: FontSizes.sm,
                       color: off ? c.text3 : toneColor(c, vm.noteTone),
                     ),
                   ),

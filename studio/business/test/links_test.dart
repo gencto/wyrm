@@ -13,8 +13,15 @@ import 'package:business/redux/login/actions/set_user_action.dart';
 import 'package:business/redux/quarantine/actions/approve_quarantine_action.dart';
 import 'package:business/redux/quarantine/actions/retrieve_quarantine_action.dart';
 import 'package:business/redux/quarantine/actions/set_admission_options_action.dart';
+import 'package:business/wyrm/failures.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:models/call_refusal.dart';
+import 'package:models/change_side.dart';
+import 'package:models/error_call.dart';
+import 'package:models/error_hint.dart';
 import 'package:models/link_mode.dart';
+import 'package:models/quarantine_entry.dart';
+import 'package:models/quarantine_kind.dart';
 import 'package:wyrm_client/wyrm_client.dart';
 
 import 'support/fake_wyrm.dart';
@@ -90,11 +97,14 @@ void main() {
 
   test('Edit params stages an update, Apply runs it', () async {
     await s.dispatchAndWait(
-      UpdateLinkParamsAction('modbus', '{"connections": {}}', from: 'rev 1'),
+      UpdateLinkParamsAction('modbus', '{"connections": {}}', rev: 1),
     );
     expect(s.state.changes.view, hasLength(1));
     final c = s.state.changes.table.values.single;
-    expect((c.action, c.level, c.from), ('update', 'config', 'rev 1'));
+    expect(
+      (c.action, c.level, c.from),
+      ('update', Perm.config, const ChangeSide.rev(1)),
+    );
 
     api.invokes['wy/central/sys/links/modbus ▸ update'] = [const VInt(2)];
     await s.dispatchAndWait(ApplyChangesAction());
@@ -115,7 +125,13 @@ void main() {
     await s.dispatchAndWait(ApplyChangesAction());
 
     expect(s.state.changes.view, hasLength(2), reason: 'nothing after it ran');
-    expect(s.state.changes.message, contains('permission_denied: no'));
+    expect(
+      s.state.changes.message,
+      isA<CallRefusal>()
+          .having((r) => r.status.known, 'status', Status.permissionDenied)
+          .having((r) => r.message, 'message', contains('no'))
+          .having((r) => r.key, 'key', isNotNull),
+    );
     expect(api.calls.where((c) => c.op == 'set'), hasLength(1));
   });
 
@@ -150,4 +166,79 @@ void main() {
       expect(s.state.quarantine.view, isEmpty);
     },
   );
+
+  test('a quarantine entry of a kind Studio does not know is not shown as a '
+      'link', () async {
+    api.children_['wy/central/sys/quarantine'] = [
+      Child('plc-gw-7', NodeMeta()),
+      Child('gw-9', NodeMeta()),
+      Child('old', NodeMeta()),
+    ];
+    api.metas['wy/central/sys/quarantine/plc-gw-7'] = NodeMeta(
+      attr: {'kind': const VStr('link')},
+    );
+    api.metas['wy/central/sys/quarantine/gw-9'] = NodeMeta(
+      attr: {'kind': const VStr('gateway')},
+      actions: {'approve': ActionMeta()},
+    );
+    // no `kind` at all: not a link by default
+    api.metas['wy/central/sys/quarantine/old'] = NodeMeta();
+
+    await s.dispatchAndWait(RetrieveQuarantineAction());
+
+    // it does not vanish: it waits in the table as one that was not read
+    expect(s.state.quarantine.view, ['plc-gw-7', 'gw-9', 'old']);
+    final table = s.state.quarantine.table;
+    expect(table['plc-gw-7'], isA<QuarantineLink>());
+    expect(table['gw-9'], isA<QuarantineNotRead>());
+    expect(table['old'], isA<QuarantineNotRead>());
+    // and no Authorize form is offered for what was not read
+    expect(s.state.quarantine.forms.keys, isEmpty);
+    // it is neither a link that waits nor a broker that asks to join
+    expect(_Sel(s.state).oldestWaitingLink?.node, 'plc-gw-7');
+    // the wire never names this kind
+    expect(QuarantineKind.fromWire(''), isNull);
+
+    // Approve of an entry that was not read, or that is not in the table,
+    // is refused by the action itself: nothing is sent (#140)
+    for (final node in ['gw-9', 'nobody']) {
+      final status = await s.dispatchAndWait(
+        ApproveQuarantineAction(node, {'name': 'x'}),
+      );
+      expect(status.isCompletedFailed, isTrue, reason: node);
+      final e = (status.originalError! as StudioException).error;
+      expect(
+        (e.hint, e.call),
+        (const ErrorHint.stepBlocked(), const ErrorCall.named('approve')),
+        reason: node,
+      );
+    }
+    expect(api.calls.where((c) => c.op == 'invoke'), isEmpty);
+    expect(s.state.quarantine.view, ['plc-gw-7', 'gw-9', 'old']);
+  });
+
+  test('the held flag and the first time of a quarantine entry are read; no '
+      'source address (#165)', () async {
+    api.children_['wy/central/sys/quarantine'] = [Child('dev-7', NodeMeta())];
+    api.metas['wy/central/sys/quarantine/dev-7'] = NodeMeta(
+      attr: {
+        'kind': const VStr('link'),
+        'first_seen': const VInt(1764547200),
+        'last_seen': const VInt(1764547200),
+        'attempts': const VInt(0),
+        'held': const VBool(true),
+      },
+    );
+    await s.dispatchAndWait(RetrieveQuarantineAction());
+    final e = s.state.quarantine.table['dev-7']!;
+    expect(e, isA<QuarantineLink>());
+    expect(e.held, isTrue);
+  });
+}
+
+class _Sel with Selectors, NothingInFlight {
+  _Sel(this.state);
+
+  @override
+  final AppState state;
 }

@@ -9,11 +9,15 @@ import 'package:material_ui/material_ui.dart';
 import '../buttons/button.dart';
 import '../buttons/segmented_tabs.dart';
 import '../indicators/app_icon.dart';
+import '../indicators/app_icon_view.dart';
 import '../indicators/quality_mark.dart';
+import '../models/value_changed.dart';
 import '../tables/table_edits.dart';
 import '../tables/table_grid.dart';
 import '../theme/extensions/colors.dart';
 import '../theme/radii.dart';
+import '../theme/sizes.dart';
+import '../theme/spacing.dart';
 import '../theme/typography.dart';
 import '../trees/json_tree.dart';
 import 'floating_window.dart';
@@ -141,31 +145,70 @@ final class ViewerEditVm extends Equatable {
 }
 
 /// How a CSV text is read as `table_from_csv` reads it: the block's
-/// [delimiter] and [header] (`with_header`), and a [note] when a wire feeds
-/// either (`The delimiter comes in on a wire: read with ","`).
+/// [delimiter] and [header] (`with_header`); [wired]: a wire feeds either,
+/// and the viewer says the table uses what they hold now.
 final class ViewerCsvVm extends Equatable {
-  const ViewerCsvVm({this.delimiter = ',', this.header = true, this.note = ''});
+  const ViewerCsvVm({
+    this.delimiter = ',',
+    this.header = true,
+    this.wired = false,
+  });
 
   final String delimiter;
   final bool header;
-  final String note;
+  final bool wired;
 
   @override
-  List<Object?> get props => [delimiter, header, note];
+  List<Object?> get props => [delimiter, header, wired];
+}
+
+/// Why a field's value cannot be typed in the viewer.
+enum ViewerLockVm {
+  /// A wire feeds the field.
+  bound,
+
+  /// The block computes this output.
+  output,
+
+  /// An input with no typed value.
+  input;
+
+  String get label => switch (this) {
+    bound => S.current.viewerLockedBound,
+    output => S.current.viewerLockedOutput,
+    input => S.current.viewerLockedInput,
+  };
+}
+
+/// What is wrong with a text typed in the viewer's editor.
+enum ViewerTextProblemVm {
+  number,
+  json,
+  toggle;
+
+  String get label => switch (this) {
+    number => S.current.viewerBadNumber,
+    json => S.current.viewerBadJson,
+    toggle => S.current.viewerBadBool,
+  };
 }
 
 /// How the viewer reads and writes tables, given by the app: a cell's own
-/// text (a date), Copy as CSV, and the engine's own CSV rules for the "As
-/// table" tab of a CSV text.
+/// text (a date), a JSON text typed into a cell, Copy as CSV, and the
+/// engine's own CSV rules for the "As table" tab of a CSV text.
 final class ViewerTables {
   const ViewerTables({
     this.cellText,
+    this.readJson,
     this.copyCsv,
     this.readCsv,
     this.writeCsv,
   });
 
   final CellTextOf? cellText;
+
+  /// A JSON text typed into a map or a list cell, as the cell it is.
+  final CellJsonOf? readJson;
 
   /// The table as CSV with a comma and a header; null: no Copy CSV.
   final String Function(TableDataVm table)? copyCsv;
@@ -194,6 +237,21 @@ final class ValueViewerVm extends Equatable {
     this.csv,
   });
 
+  /// A text shown as it is, read only: the name of a block's form.
+  factory ValueViewerVm.text({required String title, required String text}) {
+    final lines = text.split('\n');
+    return ValueViewerVm(
+      title: title,
+      type: 'string',
+      size: [
+        S.current.sizeChars(text.length),
+        if (lines.length > 1) S.current.sizeLines(lines.length),
+      ].join(' · '),
+      content: TextContentVm(lines),
+      copy: text,
+    );
+  }
+
   /// A CSV text that the viewer also shows "As table" by these rules;
   /// null: none (only a typed text of `table_from_csv` has them).
   final ViewerCsvVm? csv;
@@ -201,14 +259,14 @@ final class ValueViewerVm extends Equatable {
   /// How the value is typed; null: the viewer only shows it.
   final ViewerEditVm? edit;
 
-  /// Why the value cannot be typed (`a wire feeds this field`), shown
-  /// under it; null: it can, or nothing is to be said (a point).
-  final String? locked;
+  /// Why the value cannot be typed (a wire feeds the field), said under
+  /// it; null: it can, or nothing is to be said (a point).
+  final ViewerLockVm? locked;
 
   /// The same value with how it is typed ([edit]) or why not ([locked]).
   ValueViewerVm typed({
     ViewerEditVm? edit,
-    String? locked,
+    ViewerLockVm? locked,
     ViewerCsvVm? csv,
   }) => ValueViewerVm(
     title: title,
@@ -289,7 +347,7 @@ class ValueViewer extends StatefulWidget {
   final ValueChanged<String>? onSave;
 
   /// What is wrong with a typed text (`Not a number`); null: it saves.
-  final String? Function(String text)? validate;
+  final Validate<String>? validate;
 
   /// How tables are read and written; null: by the grid alone (no Copy
   /// CSV, no "As table" tab).
@@ -479,9 +537,9 @@ class _ValueViewerState extends State<ValueViewer> {
   }) => Button.quiet(
     key: ValueKey('viewer-copy-$id'),
     label: _copied == id ? widget.copiedLabel : label,
-    icon: _copied == id ? 'ui_check' : 'ui_copy',
+    icon: _copied == id ? AppIcon.uiCheck : AppIcon.uiCopy,
     size: ButtonSize.small,
-    fontSize: dense ? 12 : 14,
+    fontSize: dense ? FontSizes.sm : FontSizes.lg,
     inset: dense ? 10 : 16,
     onPressed: () => _copy(id, text()),
   );
@@ -532,10 +590,7 @@ class _ValueViewerState extends State<ValueViewer> {
                   ),
                 ),
                 Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 7,
-                    vertical: 2,
-                  ),
+                  padding: Insets.viewerKey,
                   decoration: BoxDecoration(
                     color: c.ground4,
                     borderRadius: Radii.chip,
@@ -547,7 +602,7 @@ class _ValueViewerState extends State<ValueViewer> {
                       if (vm.size.isNotEmpty && table == null) vm.size,
                     ].join(' · '),
                     maxLines: 1,
-                    style: mono(size: 11, color: c.text3),
+                    style: mono(size: FontSizes.xs, color: c.text3),
                   ),
                 ),
               ],
@@ -559,9 +614,9 @@ class _ValueViewerState extends State<ValueViewer> {
               label: vm.edit?.kind == .table
                   ? s.viewerEditJson
                   : widget.editLabel,
-              icon: 'action_edit',
+              icon: AppIcon.actionEdit,
               size: ButtonSize.small,
-              fontSize: table != null ? 12 : 14,
+              fontSize: table != null ? FontSizes.sm : FontSizes.lg,
               inset: table != null ? 10 : 16,
               onPressed: _draft != null ? null : () => setState(_begin),
             ),
@@ -596,7 +651,7 @@ class _ValueViewerState extends State<ValueViewer> {
           children: [
             if (csv != null && !_editing)
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 6),
+                padding: Insets.viewerTabs,
                 child: SegmentedTabs(
                   key: const ValueKey('viewer-tabs'),
                   height: 34,
@@ -626,28 +681,28 @@ class _ValueViewerState extends State<ValueViewer> {
               ),
             if (csv != null && _asTable && !_editing)
               Padding(
-                padding: const EdgeInsets.fromLTRB(14, 8, 14, 0),
+                padding: Insets.viewerTableNotes,
                 child: Text(
                   [
                     s.viewerCsvRules(
                       csv.delimiter,
                       csv.header ? s.viewerCsvHeaderOn : s.viewerCsvHeaderOff,
                     ),
-                    if (csv.note.isNotEmpty) csv.note,
+                    if (csv.wired) s.viewerCsvWired,
                   ].join(' · '),
-                  style: TextStyle(fontSize: 12, color: c.text4),
+                  style: TextStyle(fontSize: FontSizes.sm, color: c.text4),
                 ),
               ),
             Expanded(
               child: _editing
                   ? Padding(
-                      padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
+                      padding: Insets.viewerEditor,
                       child: _editor(context, vm.edit!),
                     )
                   : grid
                   ? (table == null
                         ? Padding(
-                            padding: const EdgeInsets.all(14),
+                            padding: Insets.tableNote,
                             child: Text(
                               s.viewerCsvRefused,
                               key: const ValueKey('viewer-csv-refused'),
@@ -658,6 +713,7 @@ class _ValueViewerState extends State<ValueViewer> {
                             key: _grid,
                             table: table,
                             cellText: widget.tables?.cellText,
+                            readJson: widget.tables?.readJson,
                             textCells: _asTable,
                             renamable: !_asTable || (csv?.header ?? true),
                             onSubmit: _saveTable,
@@ -667,7 +723,7 @@ class _ValueViewerState extends State<ValueViewer> {
                           ))
                   : Scrollbar(
                       child: SingleChildScrollView(
-                        padding: const EdgeInsets.fromLTRB(14, 12, 14, 16),
+                        padding: Insets.viewerValue,
                         child: _body(context, vm.content),
                       ),
                     ),
@@ -690,9 +746,9 @@ class _ValueViewerState extends State<ValueViewer> {
                 cancelLabel: s.viewerDiscard,
                 onSave: _saveTable,
               )
-            else if (vm.locked case final why?)
+            else if (vm.locked?.label case final why?)
               Container(
-                padding: const EdgeInsets.fromLTRB(14, 8, 14, 10),
+                padding: Insets.viewerBand,
                 decoration: BoxDecoration(
                   border: Border(top: BorderSide(color: c.line1)),
                 ),
@@ -701,13 +757,20 @@ class _ValueViewerState extends State<ValueViewer> {
                   spacing: 8,
                   children: [
                     Padding(
-                      padding: const EdgeInsets.only(top: 1),
-                      child: AppIcon('action_lock', size: 14, color: c.text4),
+                      padding: Insets.iconInRow,
+                      child: AppIconView(
+                        AppIcon.actionLock,
+                        size: IconSizes.sm,
+                        color: c.text4,
+                      ),
                     ),
                     Expanded(
                       child: Text(
                         why,
-                        style: TextStyle(fontSize: 12, color: c.text4),
+                        style: TextStyle(
+                          fontSize: FontSizes.sm,
+                          color: c.text4,
+                        ),
                       ),
                     ),
                   ],
@@ -715,11 +778,11 @@ class _ValueViewerState extends State<ValueViewer> {
               ),
             if (vm.quality case final q?)
               Container(
-                padding: const EdgeInsets.fromLTRB(14, 8, 14, 10),
+                padding: Insets.viewerBand,
                 decoration: BoxDecoration(
                   border: Border(top: BorderSide(color: c.line1)),
                 ),
-                child: QualityMark(vm: q, size: 12),
+                child: QualityMark(vm: q, size: FontSizes.sm),
               ),
           ],
         ),
@@ -743,7 +806,7 @@ class _ValueViewerState extends State<ValueViewer> {
   }) {
     final c = context.colors;
     return Container(
-      padding: const EdgeInsets.fromLTRB(14, 8, 10, 8),
+      padding: Insets.viewerFoot,
       decoration: BoxDecoration(
         border: Border(top: BorderSide(color: c.line1)),
       ),
@@ -755,7 +818,10 @@ class _ValueViewerState extends State<ValueViewer> {
               text,
               maxLines: 2,
               overflow: .ellipsis,
-              style: TextStyle(fontSize: 12, color: bad ? c.badText : c.text4),
+              style: TextStyle(
+                fontSize: FontSizes.sm,
+                color: bad ? c.badText : c.text4,
+              ),
             ),
           ),
           Button.quiet(
@@ -793,7 +859,7 @@ class _ValueViewerState extends State<ValueViewer> {
       case .text || .json || .table:
         return Container(
           decoration: box,
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          padding: Insets.viewerTextBox,
           child: TextField(
             key: const ValueKey('viewer-editor'),
             controller: _text,
@@ -805,7 +871,10 @@ class _ValueViewerState extends State<ValueViewer> {
             autocorrect: false,
             enableSuggestions: false,
             onChanged: (_) => setState(() {}),
-            style: mono(size: 12, color: c.text1).copyWith(height: 1.5),
+            style: mono(
+              size: FontSizes.sm,
+              color: c.text1,
+            ).copyWith(height: LineHeights.body),
             decoration: plain(),
           ),
         );
@@ -815,7 +884,7 @@ class _ValueViewerState extends State<ValueViewer> {
           child: Container(
             height: 44,
             decoration: box,
-            padding: const EdgeInsets.symmetric(horizontal: 12),
+            padding: Insets.field,
             alignment: .centerLeft,
             child: TextField(
               key: const ValueKey('viewer-editor'),
@@ -825,7 +894,7 @@ class _ValueViewerState extends State<ValueViewer> {
               enableSuggestions: false,
               onChanged: (_) => setState(() {}),
               onSubmitted: (_) => _save(),
-              style: mono(size: 20, color: c.text1),
+              style: mono(size: FontSizes.value, color: c.text1),
               decoration: plain(),
             ),
           ),
@@ -846,7 +915,10 @@ class _ValueViewerState extends State<ValueViewer> {
               ),
               Text(
                 '$on',
-                style: mono(size: 20, color: on ? c.good : c.text2),
+                style: mono(
+                  size: FontSizes.value,
+                  color: on ? c.good : c.text2,
+                ),
               ),
             ],
           ),
@@ -857,7 +929,7 @@ class _ValueViewerState extends State<ValueViewer> {
           child: Container(
             height: 40,
             decoration: box,
-            padding: const EdgeInsets.symmetric(horizontal: 12),
+            padding: Insets.field,
             child: DropdownButtonHideUnderline(
               child: DropdownButton<String>(
                 key: const ValueKey('viewer-editor'),
@@ -865,8 +937,12 @@ class _ValueViewerState extends State<ValueViewer> {
                 value: edit.choices.contains(_text.text) ? _text.text : null,
                 isExpanded: true,
                 dropdownColor: c.ground3,
-                icon: AppIcon('ui_chevron_down', size: 16, color: c.text4),
-                style: mono(size: 14, color: c.text1),
+                icon: AppIconView(
+                  AppIcon.uiChevronDown,
+                  size: IconSizes.md,
+                  color: c.text4,
+                ),
+                style: mono(size: FontSizes.lg, color: c.text1),
                 items: [
                   for (final ch in edit.choices)
                     DropdownMenuItem(
@@ -893,12 +969,12 @@ class _ValueViewerState extends State<ValueViewer> {
             children: [
               TextSpan(
                 text: number,
-                style: mono(size: 28, color: c.text1),
+                style: mono(size: FontSizes.soleValue, color: c.text1),
               ),
               if (unit.isNotEmpty)
                 TextSpan(
                   text: '  $unit',
-                  style: mono(size: 16, color: c.text3),
+                  style: mono(size: FontSizes.soleValueUnit, color: c.text3),
                 ),
             ],
           ),
@@ -918,7 +994,7 @@ class _ValueViewerState extends State<ValueViewer> {
           ),
           Text(
             word,
-            style: mono(size: 20, color: value ? c.good : c.text2),
+            style: mono(size: FontSizes.value, color: value ? c.good : c.text2),
           ),
         ],
       ),
@@ -927,13 +1003,16 @@ class _ValueViewerState extends State<ValueViewer> {
           crossAxisAlignment: .start,
           children: [
             for (final r in rows)
-              Text(r, style: mono(size: 12, color: c.text2)),
+              Text(
+                r,
+                style: mono(size: FontSizes.sm, color: c.text2),
+              ),
           ],
         ),
       ),
       EmptyContentVm(:final text) => Text(
         text,
-        style: mono(size: 14, color: c.text4),
+        style: mono(size: FontSizes.lg, color: c.text4),
       ),
       // Drawn by the grid, not in the scrolled body.
       TableContentVm() => const SizedBox.shrink(),
@@ -994,7 +1073,7 @@ class _Lines extends StatelessWidget {
                     child: Text(
                       '${i + 1}',
                       textAlign: .right,
-                      style: mono(size: 12, color: c.text4),
+                      style: mono(size: FontSizes.sm, color: c.text4),
                     ),
                   ),
                 ),
@@ -1002,7 +1081,7 @@ class _Lines extends StatelessWidget {
                   child: Text(
                     l,
                     softWrap: true,
-                    style: mono(size: 12, color: c.text1),
+                    style: mono(size: FontSizes.sm, color: c.text1),
                   ),
                 ),
               ],

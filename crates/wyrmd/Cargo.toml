@@ -8,8 +8,20 @@ license.workspace = true
 repository.workspace = true
 authors.workspace = true
 
+[features]
+# Builds `wyrmd_next`, a second broker binary that says it is a later
+# version: only for the tests of the broker's own update (ADR 0048 §2).
+# The dev-dependency on this crate below turns it on for `cargo test`; a
+# build of `wyrmd` itself never has it.
+test-next = []
+
+[[bin]]
+name = "wyrmd_next"
+path = "src/bin/wyrmd_next.rs"
+required-features = ["test-next"]
+
 [dependencies]
-wyrm-core.workspace = true
+wyrm-core = { workspace = true, features = ["rand"] }
 wyrm-link-sdk = { workspace = true, features = ["advanced", "process"] }
 wyrm-admin.workspace = true
 wyrm-state.workspace = true
@@ -27,6 +39,7 @@ wyrm-link-mqtt.workspace = true
 wyrm-link-http.workspace = true
 wyrm-link-snmp.workspace = true
 wyrm-link-bacnet.workspace = true
+wyrm-link-knx.workspace = true
 wyrm-link-opcua.workspace = true
 wyrm-link-prometheus.workspace = true
 wyrm-filestore.workspace = true
@@ -57,18 +70,31 @@ tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal", "
 rustls = { workspace = true, features = ["ring", "std", "tls12"] }
 rustls-pki-types = { workspace = true, features = ["std"] }
 tokio-rustls = { workspace = true, features = ["ring", "tls12"] }
-x509-parser.workspace = true
-getrandom.workspace = true
+x509-parser = { workspace = true, features = ["verify"] }
+# the gateway's DNS-SD announce (ADR 0050 §2.1)
+mdns-sd.workspace = true
+# the host's addresses for the gateway's certificate from the site CA (ADR 0051 §3)
+if-addrs.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 wyrm-client.workspace = true
 json5.workspace = true
 clap.workspace = true
 hex.workspace = true
+# release tooling and the update of the broker itself (ADR 0048 §2)
+flate2.workspace = true
+ed25519-dalek.workspace = true
+thiserror.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 
+# the host name for the gateway's certificate (`uname`, no `unsafe`)
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true, features = ["system"] }
+
 [dev-dependencies]
+# the feature for the tests' second binary (see `[features]`)
+wyrmd = { path = ".", features = ["test-next"] }
 wyrm-link-modbus = { workspace = true, features = ["sim"] }
 wyrm-link-probe.workspace = true
 wyrm-gateway-client.workspace = true
@@ -76,6 +102,7 @@ wyrm-client.workspace = true
 ed25519-dalek.workspace = true
 zip = { workspace = true, features = ["deflate-flate2"] }
 sha2.workspace = true
+minicbor.workspace = true
 wat.workspace = true
 wit-component.workspace = true
 wyrm-link-sdk = { workspace = true, features = ["package"] }
@@ -84,3 +111,12 @@ rustls = { workspace = true, features = ["ring", "std", "tls12"] }
 rustls-pki-types = { workspace = true, features = ["std"] }
 rcgen.workspace = true
 wyrm-wasm-host.workspace = true
+# `release::testkit` for tests/update.rs; `Control::audit_lsn`/`historian` for tests/perf.rs
+wyrm-admin = { workspace = true, features = ["testkit"] }
+# tests/perf.rs: PERF lines, process CPU and memory
+wyrm-bench.workspace = true
+# tests/image_choices.rs: the config of an image builder's choices loads
+wyrm-image.workspace = true
+
+[lints]
+workspace = true

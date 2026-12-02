@@ -43,6 +43,35 @@ final class TText extends TextOrCode {
   String toString() => text;
 }
 
+/// `editor` of a parameter (spec 02): how a UI edits it. The set grows and
+/// a UI ignores an editor it does not know, so [ParamMeta.editorKind] is
+/// null for one this client does not know.
+enum ParamEditor implements WireName {
+  /// Hidden, never shown or filled in (a secret).
+  password('password'),
+
+  /// Multi-line text.
+  textarea('textarea'),
+
+  /// A `binary` parameter read from a local file.
+  file('file'),
+
+  /// `<from>/<to>` in RFC 3339, with preset ranges.
+  daterange('daterange'),
+
+  /// One instant in RFC 3339.
+  date('date'),
+
+  /// Seconds, typed in a chosen unit.
+  duration('duration');
+
+  @override
+  final String wire;
+  const ParamEditor(this.wire);
+
+  static ParamEditor? fromWire(String s) => wireByName(values, s);
+}
+
 /// Parameter metadata inside `actions.*.params`.
 class ParamMeta {
   TypeCode? ty;
@@ -62,6 +91,10 @@ class ParamMeta {
   /// parameter from a local file); others are ignored.
   String? editor;
 
+  /// An explicit `null` clears the field (spec 02/05 0.2.38): a form offers
+  /// *Clear* here only. On the wire only when true.
+  bool clears;
+
   ParamMeta(
       {this.ty,
       this.unit,
@@ -71,16 +104,23 @@ class ParamMeta {
       this.display,
       this.description,
       this.placeholder,
-      this.editor});
+      this.editor,
+      this.clears = false});
 
-  bool get isPassword => editor == 'password';
+  /// [editor] as a [ParamEditor]; null when absent or unknown.
+  ParamEditor? get editorKind {
+    final e = editor;
+    return e == null ? null : ParamEditor.fromWire(e);
+  }
 
-  bool get isFile => editor == 'file';
+  bool get isPassword => editorKind == ParamEditor.password;
+
+  bool get isFile => editorKind == ParamEditor.file;
 
   void encode(CborWriter w) {
     final n = [ty, unit, enumValues, defaultValue, required, display, description, placeholder, editor]
         .where((x) => x != null)
-        .length;
+        .length + (clears ? 1 : 0);
     w.mapHeader(n);
     if (ty != null) {
       w.uint(1);
@@ -94,8 +134,12 @@ class ParamMeta {
       w.uint(3);
       _encStrings(w, enumValues!);
     }
-    // text keys after int keys, by length then bytes: "editor"(6)
+    // text keys after int keys, by length then bytes: "clears" "editor"(6)
     // "default" "display"(7) "required"(8) "description" "placeholder"(11)
+    if (clears) {
+      w.text('clears');
+      w.boolean(true);
+    }
     if (editor != null) {
       w.text('editor');
       w.text(editor!);
@@ -140,6 +184,8 @@ class ParamMeta {
             p.placeholder = r.readText();
           case 'editor':
             p.editor = r.readText();
+          case 'clears':
+            p.clears = r.readBool();
           default:
             r.skip();
         }

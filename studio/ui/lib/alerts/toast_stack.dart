@@ -1,14 +1,21 @@
 import 'dart:async';
 
 import 'package:equatable/equatable.dart';
+import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../dialogs/error_dialog.dart' show errorTone;
+import '../dialogs/error_said.dart';
 import '../indicators/app_icon.dart';
+import '../indicators/app_icon_view.dart';
 import '../models/tone.dart';
 import '../theme/extensions/colors.dart';
 import '../theme/radii.dart';
+import '../theme/shades.dart';
+import '../theme/sizes.dart';
+import '../theme/spacing.dart';
 import '../theme/typography.dart';
+import 'system_toast.dart';
 
 /// One toast: a quiet failure, or something that went well (`good`).
 ///
@@ -17,24 +24,103 @@ import '../theme/typography.dart';
 final class ToastVm extends Equatable {
   const ToastVm({
     required this.id,
-    required this.title,
+    required this._title,
     this.tone = Tone.warn,
-    this.line = '',
+    this._line = '',
     this.details = false,
     this.retry = false,
     this.seconds = 8,
-    this.stays,
-  });
+    this._stays,
+  }) : words = null,
+       failure = null;
+
+  /// A failure nobody was waiting for ([failure]), worded here when it is
+  /// drawn: 8 s; one of a stream that is down stays until the stream is
+  /// back.
+  ToastVm.failure(ErrorSaid this.failure)
+    : id = failure.id,
+      tone = failure.kind.tone,
+      details = true,
+      retry = failure.offersRetry,
+      seconds = 8,
+      _title = '',
+      _line = '',
+      _stays = null,
+      words = null;
+
+  /// A toast of System, worded here from [words], in `good`, gone after
+  /// 3 s.
+  const ToastVm.system({
+    required this.id,
+    required SysToastVm this.words,
+  }) : _title = '',
+       _line = '',
+       tone = Tone.good,
+       details = false,
+       retry = false,
+       seconds = 3,
+       _stays = null,
+       failure = null;
+
+  /// Something was copied (`Key copied`, `3 keys copied`): a toast in
+  /// `good` for 3 s.
+  factory ToastVm.copied(int id, Copied what, {int count = 1}) => ToastVm(
+    id: id,
+    tone: Tone.good,
+    seconds: 3,
+    title: switch (what) {
+      Copied.key => S.current.keyCopied,
+      Copied.keys => S.current.keysCopied(count),
+      Copied.value => S.current.valueCopied,
+      Copied.details || Copied.report => S.current.errCopied,
+      Copied.draft => S.current.draftCopied,
+    },
+    line: switch (what) {
+      Copied.details => S.current.errDetailsCopied,
+      Copied.report => S.current.errReportCopied,
+      Copied.key || Copied.keys || Copied.value || Copied.draft => '',
+    },
+  );
+
+  /// A task's plan was saved as the file [path], without the arguments in
+  /// [leftOut] (secret ones are never written): a toast in `good` for 3 s.
+  factory ToastVm.planSaved(
+    int id, {
+    required String path,
+    List<LeftOutVm> leftOut = const [],
+  }) => ToastVm(
+    id: id,
+    tone: Tone.good,
+    seconds: 3,
+    title: S.current.planSaved(path),
+    line: leftOut.isEmpty
+        ? ''
+        : S.current.planSavedSecrets(
+            [
+              for (final l in leftOut)
+                S.current.planSavedStep(l.step, l.names.join(', ')),
+            ].join('; '),
+          ),
+  );
 
   final int id;
-  final String title;
+  final String _title;
+  final String _line;
+
+  /// What a toast of System says, typed (worded by [title] and [line]).
+  final SysToastVm? words;
+
+  /// A failure, typed (worded by [title], [line] and [stays]).
+  final ErrorSaid? failure;
+
+  String get title => words?.title ?? failure?.title ?? _title;
 
   /// The tone of the mark: `warn`, `bad`, `neutral`, or `good` for a
   /// success.
   final Tone tone;
 
   /// One line under the title: `timeout: the device did not answer.`
-  final String line;
+  String get line => words?.line ?? failure?.toastLine ?? _line;
 
   /// It has a *Details* link (a failure does, a success does not).
   final bool details;
@@ -47,42 +133,40 @@ final class ToastVm extends Equatable {
 
   /// A toast that does not hide by itself says why (`stays until edge is
   /// back`): a stream that is down. Its border is the tone's line.
-  final String? stays;
+  String? get stays => switch (failure?.stream) {
+    final site? => S.current.toastStays(site),
+    null => _stays,
+  };
+  final String? _stays;
 
   @override
   List<Object?> get props => [
     id,
-    title,
+    _title,
     tone,
-    line,
+    _line,
+    words,
     details,
     retry,
     seconds,
-    stays,
+    _stays,
+    failure,
   ];
 }
 
-/// The words of the toasts, localized by the connector.
-final class ToastLabels {
-  const ToastLabels({
-    this.details = 'Details',
-    this.retry = 'Try again',
-    this.dismiss = 'Dismiss',
-    this.region = 'Notifications',
-    this.hidesIn = _hidesIn,
-  });
+/// What a copy toast says was copied: a key, keys, a value, an error's
+/// details or report, the assistant's draft.
+enum Copied { key, keys, value, details, report, draft }
 
-  final String details;
-  final String retry;
-  final String dismiss;
+/// The arguments of plan step [step] a saved plan left out, by name.
+final class LeftOutVm extends Equatable {
+  const LeftOutVm({required this.step, required this.names});
 
-  /// The name of the region for a screen reader.
-  final String region;
+  final int step;
+  final List<String> names;
 
-  /// `hides in 8 s`.
-  final String Function(int seconds) hidesIn;
-
-  static String _hidesIn(int seconds) => 'hides in $seconds s';
+  @override
+  List<Object?> get props => [step, names];
 }
 
 /// The toasts of quiet failures and of successes (boards `ErrorQuiet`,
@@ -99,7 +183,6 @@ class ToastStack extends StatelessWidget {
     this.onExpire,
     this.onDetails,
     this.onRetry,
-    this.labels = const ToastLabels(),
     super.key,
   });
 
@@ -111,7 +194,6 @@ class ToastStack extends StatelessWidget {
   final ValueChanged<int>? onExpire;
   final ValueChanged<int>? onDetails;
   final ValueChanged<int>? onRetry;
-  final ToastLabels labels;
 
   /// How many are drawn at once.
   static const max = 3;
@@ -130,7 +212,7 @@ class ToastStack extends StatelessWidget {
     return Semantics(
       container: true,
       liveRegion: true,
-      label: labels.region,
+      label: S.current.toastNotifications,
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: width),
         child: Column(
@@ -142,7 +224,6 @@ class ToastStack extends StatelessWidget {
               _Toast(
                 key: ValueKey(t.id),
                 vm: t,
-                labels: labels,
                 onDismiss: () => onDismiss(t.id),
                 onExpire: () => (onExpire ?? onDismiss)(t.id),
                 onDetails: onDetails == null ? null : () => onDetails!(t.id),
@@ -159,7 +240,6 @@ class ToastStack extends StatelessWidget {
 class _Toast extends StatefulWidget {
   const _Toast({
     required this.vm,
-    required this.labels,
     required this.onDismiss,
     required this.onExpire,
     required this.onDetails,
@@ -168,7 +248,6 @@ class _Toast extends StatefulWidget {
   });
 
   final ToastVm vm;
-  final ToastLabels labels;
   final VoidCallback onDismiss;
   final VoidCallback onExpire;
   final VoidCallback? onDetails;
@@ -237,7 +316,7 @@ class _ToastState extends State<_Toast> {
       onTap: onTap,
       child: Text(
         label,
-        style: boardText(size: 12, color: c.emberSoft).copyWith(
+        style: boardText(size: FontSizes.sm, color: c.emberSoft).copyWith(
           decoration: .underline,
           decorationColor: c.emberSoft,
         ),
@@ -248,14 +327,14 @@ class _ToastState extends State<_Toast> {
       child: Material(
         type: .transparency,
         child: Container(
-          padding: const EdgeInsets.all(14),
+          padding: Insets.cardBody,
           decoration: BoxDecoration(
             color: c.ground3,
             border: .all(color: vm.stays == null ? c.line2 : line),
             borderRadius: Radii.card,
             boxShadow: const [
               BoxShadow(
-                color: Color(0x73000000),
+                color: Shades.popupShadow,
                 offset: Offset(0, 12),
                 blurRadius: 32,
               ),
@@ -272,13 +351,13 @@ class _ToastState extends State<_Toast> {
                   borderRadius: Radii.button,
                 ),
                 alignment: .center,
-                child: AppIcon(
-                  vm.tone == .good ? 'err_ok' : 'err_mark',
-                  size: 14,
+                child: AppIconView(
+                  vm.tone == .good ? AppIcon.errOk : AppIcon.errMark,
+                  size: IconSizes.sm,
                   color: fg,
                 ),
               ),
-              const SizedBox(width: 12),
+              Gaps.hToastParts,
               Expanded(
                 child: Column(
                   crossAxisAlignment: .start,
@@ -287,7 +366,7 @@ class _ToastState extends State<_Toast> {
                     Text(
                       vm.title,
                       style: boardText(
-                        size: 13,
+                        size: FontSizes.md,
                         weight: .w600,
                         color: c.text1,
                       ),
@@ -298,35 +377,38 @@ class _ToastState extends State<_Toast> {
                         maxLines: 3,
                         overflow: .ellipsis,
                         style: boardText(
-                          size: 12,
-                          height: 1.45,
+                          size: FontSizes.sm,
+                          height: LineHeights.row,
                           color: c.text3,
                         ),
                       ),
                     Padding(
-                      padding: const EdgeInsets.only(top: 2),
+                      padding: Insets.messageLinks,
                       child: Row(
                         spacing: 14,
                         children: [
                           if (widget.onDetails case final f? when vm.details)
                             link(
-                              widget.labels.details,
+                              S.current.errDetails,
                               f,
                               ValueKey('toast-details-${vm.id}'),
                             ),
                           if (widget.onRetry case final f? when vm.retry)
                             link(
-                              widget.labels.retry,
+                              S.current.errTryAgain,
                               f,
                               ValueKey('toast-retry-${vm.id}'),
                             ),
                           Expanded(
                             child: Text(
-                              vm.stays ?? widget.labels.hidesIn(_left),
+                              vm.stays ?? S.current.toastHidesIn(_left),
                               textAlign: .end,
                               maxLines: 1,
                               overflow: .ellipsis,
-                              style: boardText(size: 12, color: c.muted),
+                              style: boardText(
+                                size: FontSizes.sm,
+                                color: c.muted,
+                              ),
                             ),
                           ),
                         ],
@@ -335,20 +417,24 @@ class _ToastState extends State<_Toast> {
                   ],
                 ),
               ),
-              const SizedBox(width: 12),
+              Gaps.hToastParts,
               Transform.translate(
                 offset: const Offset(4, -4),
                 child: Semantics(
                   button: true,
-                  label: widget.labels.dismiss,
+                  label: S.current.toastDismiss,
                   child: InkWell(
                     key: ValueKey('toast-dismiss-${vm.id}'),
                     onTap: widget.onDismiss,
                     borderRadius: Radii.segment,
                     child: SizedBox.square(
-                      dimension: 26,
+                      dimension: AppSizes.toastClose,
                       child: Center(
-                        child: AppIcon('err_close', size: 12, color: c.text4),
+                        child: AppIconView(
+                          AppIcon.errClose,
+                          size: IconSizes.xs,
+                          color: c.text4,
+                        ),
                       ),
                     ),
                   ),

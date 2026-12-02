@@ -1,7 +1,13 @@
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
+import 'package:models/change_op.dart';
+import 'package:models/change_side.dart';
+import 'package:models/plain_value.dart';
 import 'package:models/staged_change.dart';
+import 'package:wyrm_client/wyrm_client.dart' show Perm;
 
 import '../../../wyrm/calls.dart';
+import '../../../wyrm/decode/plain_value.dart';
+import '../../../wyrm/mappers/value_text.dart';
 import '../../app_state.dart';
 import '../../changes/actions/add_changes_action.dart';
 import '../../common/action.dart';
@@ -39,12 +45,12 @@ class StageInvokeAction extends Action {
           StagedChange(
             id: 'invoke:$key ▸ $action:$at',
             op: action.startsWith('remove')
-                ? 'Remove'
-                : (action.startsWith('add') ? 'Add' : 'Edit'),
+                ? ChangeOp.remove
+                : (action.startsWith('add') ? ChangeOp.add : ChangeOp.edit),
             key: key,
             field: display ?? action,
-            to: shown.isEmpty ? action : shown,
-            level: 'config',
+            to: ChangeSide.text(shown.isEmpty ? action : shown),
+            level: Perm.config,
             action: action,
             args: sent.lock,
           ),
@@ -55,11 +61,15 @@ class StageInvokeAction extends Action {
   }
 
   static String _short(Object? v) {
-    final s = switch (v) {
-      final List<int> b => '${b.length} bytes',
+    // A field cleared in an `edit`: sent as `null` (spec 05 0.2.38).
+    if (v == clearedArg) {
+      return 'null';
+    }
+    final s = switch (plainValueOf(v)) {
+      PlainValueBytes(:final bytes) => '${bytes.length} bytes',
       // A name cleared (`display`, ADR 0042 §4).
-      '' => '""',
-      _ => '$v',
+      PlainValueText(text: '') => '""',
+      final p => plainText(p),
     };
     return s.length > 40 ? '${s.substring(0, 39)}…' : s;
   }

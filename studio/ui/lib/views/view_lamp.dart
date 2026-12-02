@@ -55,13 +55,17 @@ class ViewLamp extends StatelessWidget {
             vm.label,
             maxLines: 1,
             overflow: .ellipsis,
-            style: boardText(size: d.label, color: c.text2),
+            style: boardText(size: viewFontSize(d.label), color: c.text2),
           ),
         ),
         if (vm.text.isNotEmpty)
           Text(
             vm.text,
-            style: boardText(size: d.label, weight: .w500, color: color),
+            style: boardText(
+              size: viewFontSize(d.label),
+              weight: .w500,
+              color: color,
+            ),
           ),
       ],
     );

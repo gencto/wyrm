@@ -10,40 +10,50 @@
 //! * `POST /api/ws-ticket` (bearer session) → `{ticket, exp}`: single use,
 //!   30 s, so the long-lived session never appears in a URL
 //! * `GET /api/ws?ticket=…` (or `Authorization: Bearer`) — binary CBOR
-//!   frames (64 KiB each), see [`ws`]
+//!   frames (64 KiB each), see [`ws`]; both only for a person's own login
+//!   (password or device, [`Amr::is_person`]), else 403 `person_required`
 //! * `POST /api/invoke?key=…&action=…` (bearer session), body = CBOR `args`
 //!   → `{result}`: one invoke of an action with an `editor: file` parameter
 //!   whose arguments do not fit a frame (64 MiB, ADR 0011); key, grant and
 //!   the file parameter are checked before the body is read
 //! * user management (`config` on `wy/<site>/sys/**`): `GET|POST /api/users`,
 //!   `POST /api/users/{name}/password|roles|disabled`, `DELETE /api/users/{name}`
+//! * `GET /api/info` (public): what a log-in page needs before a login (ADR 0050 §2.2)
+//! * device keys and the step-up (ADR 0050 §1): see [`devices`]
 
 #![forbid(unsafe_code)]
 
+pub mod approve;
+pub mod devices;
 mod http;
 mod limit;
 #[cfg(feature = "mcp")]
 mod mcp;
 pub mod oauth;
 mod overlay;
+pub mod rng;
 pub mod roles;
 pub mod session;
+pub mod setup;
 pub mod users;
 pub mod ws;
 
+pub use devices::{DevicePolicy, StepUp};
 pub use oauth::McpConfig;
 pub use roles::{with_grant, Grants, RoleTable};
-pub use session::SessionClaims;
+pub use session::{Amr, SessionClaims};
+pub use setup::SetupError;
 
 use ed25519_dalek::{SigningKey, VerifyingKey};
 use session::SessionKey;
 use std::future::Future;
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 use tokio::sync::{watch, Semaphore};
-use tracing::info;
+use tracing::{info, warn};
 use users::{Op, User, UserDb};
 use wyrm_core::Perm;
 use wyrm_state::Store;
@@ -56,6 +66,12 @@ pub const SESSION_TTL: Duration = Duration::from_secs(8 * 3600);
 /// Failed logins per user and address in [`LOGIN_WINDOW`].
 pub const LOGIN_FAILURES: usize = 5;
 pub const LOGIN_WINDOW: Duration = Duration::from_secs(60);
+/// `GET /api/info` requests per address and minute.
+pub const INFO_PER_MIN: u32 = 60;
+/// `POST /api/device/challenge` requests per address and minute.
+pub const CHALLENGES_PER_MIN: u32 = 30;
+/// The oldest Studio this gateway serves (`min_studio` of `/api/info`).
+pub const MIN_STUDIO: &str = "1.0.0";
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -95,6 +111,22 @@ pub struct GatewayConfig {
     /// The remote MCP endpoint `/mcp` with its OAuth 2.1 server (ADR 0041
     /// stage B); `None` = off.
     pub mcp: Option<McpConfig>,
+    /// Device keys and the step-up (ADR 0050 §1.6).
+    pub devices: DevicePolicy,
+    /// What `GET /api/info` tells beyond the site (ADR 0050 §2.2).
+    pub info: InfoConfig,
+}
+
+/// The parts of `GET /api/info` the broker knows (ADR 0050 §2).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct InfoConfig {
+    /// DER of the CA the gateway's certificate chains to: `ca` and `ca_fp` (for a client
+    /// that pins it after a person compared the code).
+    pub ca: Option<Vec<u8>>,
+    /// The other broker of a standby pair, `host:port` of its gateway.
+    pub pair: Option<String>,
+    /// The upstream sites of this broker.
+    pub up: Vec<String>,
 }
 
 impl GatewayConfig {
@@ -111,9 +143,15 @@ impl GatewayConfig {
             anchor_init: false,
             downstream_sites: Vec::new(),
             mcp: None,
+            devices: DevicePolicy::default(),
+            info: InfoConfig::default(),
         }
     }
 }
+
+/// Room a user's token keeps for the key of its request (its one grant) when the gateway
+/// bounds the user's grants ([`Gateway::token_fits`]).
+const REQUEST_KEY_ROOM: usize = 4096;
 
 /// Per-request tokens of one user: for the own site, and for a downstream
 /// site with the own-site grants rewritten to it (`wy/<site>/…` →
@@ -150,12 +188,69 @@ impl UserTokens {
     }
 }
 
+impl UserTokens {
+    /// A human approval of one step of an agent's plan (ADR 0049): a token for exactly the
+    /// request `key`, capped at the `level` the step needs, good only for the request body
+    /// that hashes to `body` (claim `args`, spec 04) and for [`approve::APPROVAL_TTL`].
+    /// `None`: the site is out of reach or no grant of the user covers the key. The caller
+    /// has checked that the user's level on `key` reaches `level`; a grant below it makes a
+    /// token the responder refuses, never one that gives more.
+    pub fn approval(&self, key: &str, level: Perm, body: [u8; 32]) -> Option<Vec<u8>> {
+        use wyrm_client::TokenSource as _;
+        let site = key.strip_prefix("wy/")?.split('/').next()?;
+        if site != self.site && !self.downstream.iter().any(|d| d == site) {
+            return None;
+        }
+        self.for_site(site)
+            .max(level.min(self.max))
+            .ttl(approve::APPROVAL_TTL)
+            .bound_to(body)
+            .token(key)
+    }
+}
+
+/// A request the gateway refuses itself: a spec-04 status (≥ `0x20`) and a message.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Refusal {
+    pub status: wyrm_core::Status,
+    pub message: String,
+}
+
+impl Refusal {
+    pub(crate) fn new(status: wyrm_core::Status, message: impl Into<String>) -> Self {
+        Self {
+            status,
+            message: message.into(),
+        }
+    }
+}
+
 impl wyrm_client::TokenSource for UserTokens {
     fn token(&self, key: &str) -> Option<Vec<u8>> {
         let site = key.strip_prefix("wy/")?.split('/').next()?;
         (site == self.site || self.downstream.iter().any(|d| d == site))
             .then(|| self.for_site(site).token(key))
             .flatten()
+    }
+}
+
+wyrm_core::name_enum! {
+    /// What a request the gateway refused (`AuditEvent::Denied`) was: a WebSocket op
+    /// (`ws::op::OpName`, the same names), the approval of an agent's plan, or a
+    /// config-level change without its step-up. Its name is the audit record's `op`.
+    pub enum DeniedFor as "refused gateway request" without codec {
+        Meta => "meta",
+        Children => "children",
+        List => "list",
+        Subscribe => "subscribe",
+        Unsubscribe => "unsubscribe",
+        Set => "set",
+        Invoke => "invoke",
+        Check => "check",
+        History => "history",
+        Doc => "doc",
+        Approve => "approve",
+        ConfirmRequired => "confirm_required",
     }
 }
 
@@ -167,13 +262,15 @@ pub enum AuditEvent {
         user: String,
         ip: IpAddr,
     },
-    /// `reason`: `bad_credentials`, `disabled` or `rate_limited`.
+    /// `reason`: `bad_credentials`, `disabled`, `rate_limited` or `setup_code_wrong` (a
+    /// wrong code on `/api/setup`, ADR 0051 §3).
     LoginFailed {
         user: String,
         ip: IpAddr,
         reason: &'static str,
     },
-    /// `change`: `add`, `password`, `roles`, `disabled`, `enabled`, `remove`.
+    /// `change`: `add`, `password`, `roles`, `disabled`, `enabled`, `remove`. `by` is
+    /// `user:<name>`, or `setup` for the first admin of a setup code (ADR 0051 §3).
     UserChanged {
         by: String,
         user: String,
@@ -182,7 +279,7 @@ pub enum AuditEvent {
     /// Refused by the gateway's own grant check (before Zenoh).
     Denied {
         user: String,
-        op: String,
+        op: DeniedFor,
         key: String,
     },
     /// The user signed an MCP client in (ADR 0041): its name as it registered
@@ -192,6 +289,48 @@ pub enum AuditEvent {
         client: String,
         write: bool,
         config: bool,
+    },
+    /// The gateway signed approvals of an agent's plan for the user (ADR 0049): the task
+    /// and the request keys of the steps, `skipped` those left out.
+    Approved {
+        user: String,
+        task: String,
+        steps: Vec<String>,
+        skipped: usize,
+    },
+    /// A device key was registered (ADR 0050): its id, name and platform, never the key.
+    DeviceAdded {
+        user: String,
+        device: String,
+        name: String,
+        platform: devices::Platform,
+        ip: IpAddr,
+    },
+    DeviceLogin {
+        user: String,
+        device: String,
+        ip: IpAddr,
+    },
+    /// A device request refused: `code` is the refusal code, or for a bare refusal what was
+    /// wrong (`unknown_device`, `bad_signature`, `bad_nonce`, `bad_registration`,
+    /// `rate_limited`). `user` when the device is known.
+    DeviceRefused {
+        user: Option<String>,
+        device: String,
+        ip: IpAddr,
+        code: &'static str,
+    },
+    /// A session confirmed with `method` `device` or `password`; `request` the hex hash the
+    /// device signed (empty for the password).
+    StepUp {
+        user: String,
+        method: &'static str,
+        request: String,
+    },
+    DeviceRemoved {
+        user: String,
+        device: String,
+        by: String,
     },
 }
 
@@ -206,6 +345,13 @@ pub struct Principal {
     pub claims: SessionClaims,
 }
 
+impl Principal {
+    /// The session is a person's own login ([`Amr::is_person`]).
+    pub fn is_person(&self) -> bool {
+        self.claims.amr.is_person()
+    }
+}
+
 pub struct Gateway {
     cfg: GatewayConfig,
     users: Mutex<Store<UserDb>>,
@@ -217,6 +363,9 @@ pub struct Gateway {
     pub(crate) hashing: Semaphore,
     /// Bounds concurrent `POST /api/invoke` bodies (up to 64 MiB each).
     bulk: Semaphore,
+    /// Bounds refused `POST /api/invoke` bodies read to their end (see
+    /// `http::refuse`).
+    drains: Semaphore,
     /// Users with a `POST /api/invoke` in progress: one each (see
     /// [`Gateway::upload_slot`]).
     uploading: Mutex<std::collections::HashSet<String>>,
@@ -227,11 +376,66 @@ pub struct Gateway {
     /// Downstream sites reached through this gateway (starts as
     /// `cfg.downstream_sites`; peers added at runtime change it).
     downstream_sites: RwLock<Vec<String>>,
+    /// Counts the changes of `downstream_sites` (bumped under its write lock): a value
+    /// let through before a change is checked again before it goes out (`ws`).
+    sites_gen: AtomicU64,
     /// Other sites' points this site records (ADR 0020), followed while
     /// the gateway serves.
     sites: Arc<watch::Sender<Arc<overlay::Sites>>>,
+    /// The ids of this site's agent links (driver `agent`), told by the broker
+    /// ([`Gateway::set_agent_links`]): the only links whose tasks the gateway signs
+    /// approvals for.
+    agent_links: RwLock<Vec<String>>,
     /// Open WebSockets and the request bucket of each user (review GW-2).
     per_user: Mutex<std::collections::HashMap<String, UserUse>>,
+    /// Device challenges and step-up hashes (ADR 0050).
+    pub(crate) nonces: devices::Nonces,
+    /// Step-ups and password checks of sessions after their login.
+    pub(crate) fresh: devices::Fresh,
+    pub(crate) challenge_limit: limit::RequestLimiter,
+    pub(crate) info_limit: limit::RequestLimiter,
+    /// The TLS settings every serve takes (`None`: plain HTTP on loopback); a reload
+    /// ([`Gateway::reload_tls`]) swaps them for the next connection.
+    tls: Option<axum_server::tls_rustls::RustlsConfig>,
+    /// What the gateway reads from its certificate: its names (default device origins,
+    /// `/api/info` `names`) and its end; swapped with `tls`.
+    served: RwLock<Served>,
+    /// Upstream sites for `/api/info` (starts as `cfg.info.up`).
+    up_sites: RwLock<Vec<String>>,
+    /// Held through each setup step ([`Gateway::import_setup`],
+    /// [`Gateway::complete_setup`], [`Gateway::settle_setup`]): two right codes at once
+    /// make one admin. See [`Gateway::complete_setup`] for why the users store's own lock
+    /// is not needed beside it.
+    setup: Mutex<()>,
+    /// The setup file could not be read at the last look: told once, not at every
+    /// `/api/info`, until it is read again.
+    setup_unreadable: AtomicBool,
+}
+
+/// What the gateway reads from the certificate it serves.
+#[derive(Debug, Clone, Default)]
+struct Served {
+    /// DNS and IP subject alternative names, lower case.
+    names: Vec<String>,
+    /// `not_after`, Unix seconds; `None` when it does not parse.
+    not_after: Option<i64>,
+}
+
+impl Served {
+    fn of(pem: &[u8]) -> Self {
+        let not_after = x509_parser::pem::parse_x509_pem(pem)
+            .ok()
+            .and_then(|(_, block)| {
+                block
+                    .parse_x509()
+                    .ok()
+                    .map(|c| c.validity().not_after.timestamp())
+            });
+        Self {
+            names: devices::cert_names(pem),
+            not_after,
+        }
+    }
 }
 
 /// What one user holds over all their sockets.
@@ -247,8 +451,16 @@ pub const SOCKETS_PER_USER: usize = 8;
 /// burst.
 pub const REQUESTS_PER_S: f64 = 100.0;
 pub const REQUEST_BURST: f64 = 200.0;
-/// Rows one `history` request through the gateway may ask for.
-pub const HISTORY_LIMIT: usize = 10_000;
+/// Rows one `history` request through the gateway may ask for (review GW-2).
+pub const HISTORY_LIMIT: std::num::NonZeroUsize = std::num::NonZeroUsize::MIN.saturating_add(9_999);
+
+/// `q` with its `limit` at most [`HISTORY_LIMIT`] (none asked: the cap). The
+/// cap is set on the typed value that alone makes the selector, so no text of
+/// the request can raise it (review S2).
+pub fn capped_history(mut q: wyrm_client::HistoryQuery) -> wyrm_client::HistoryQuery {
+    q.limit = Some(q.limit.map_or(HISTORY_LIMIT, |l| l.min(HISTORY_LIMIT)));
+    q
+}
 
 /// One of a user's open WebSockets; dropping it frees the place.
 pub(crate) struct SocketSlot {
@@ -323,6 +535,23 @@ impl Gateway {
             ));
         }
         let signing = load_or_create_key(&cfg.dir.join("gateway.key"))?;
+        let (tls, served) = match &cfg.tls {
+            Some((cert, key)) => {
+                let read = |p: &Path| {
+                    std::fs::read(p).map_err(|e| Error::Config(format!("tls {}: {e}", p.display())))
+                };
+                let pem = read(cert)?;
+                let key = Zeroizing::new(read(key)?);
+                let c = http::tls_config(&pem, &key)?;
+                (
+                    Some(axum_server::tls_rustls::RustlsConfig::from_config(
+                        Arc::new(c),
+                    )),
+                    Served::of(&pem),
+                )
+            }
+            None => (None, Served::default()),
+        };
         Ok(Arc::new(Self {
             session_key: SessionKey::derive(hmac_key),
             oauth: match &cfg.mcp {
@@ -334,13 +563,25 @@ impl Gateway {
             limiter: limit::LoginLimiter::new(LOGIN_FAILURES, LOGIN_WINDOW),
             hashing: Semaphore::new(4),
             bulk: Semaphore::new(2),
+            drains: Semaphore::new(http::MAX_DRAINS),
             uploading: Mutex::new(Default::default()),
             audit: RwLock::new(None),
             addr: watch::channel(None).0,
             tickets: Mutex::new(Default::default()),
             downstream_sites: RwLock::new(cfg.downstream_sites.clone()),
+            sites_gen: AtomicU64::new(0),
             sites: Arc::new(watch::channel(Arc::default()).0),
+            agent_links: RwLock::new(Vec::new()),
             per_user: Mutex::new(Default::default()),
+            nonces: devices::Nonces::new().map_err(|e| Error::Config(e.to_string()))?,
+            fresh: Default::default(),
+            challenge_limit: limit::RequestLimiter::new(CHALLENGES_PER_MIN, LOGIN_WINDOW),
+            info_limit: limit::RequestLimiter::new(INFO_PER_MIN, LOGIN_WINDOW),
+            tls,
+            served: RwLock::new(served),
+            up_sites: RwLock::new(cfg.info.up.clone()),
+            setup: Mutex::new(()),
+            setup_unreadable: AtomicBool::new(false),
             cfg,
         }))
     }
@@ -386,13 +627,21 @@ impl Gateway {
         true
     }
 
-    /// A single-use WebSocket ticket for a valid `session` token.
+    /// A single-use WebSocket ticket for a valid `session` token of a person's own login
+    /// ([`Principal::is_person`]); `None` for any other.
     pub fn ws_ticket(&self, session: &str) -> Option<(String, u64)> {
         let p = self.authenticate(session)?;
-        let now = session::now_s();
-        let mut raw = [0u8; 16];
-        getrandom::fill(&mut raw).ok()?;
-        let ticket: String = raw.iter().map(|b| format!("{b:02x}")).collect();
+        self.ticket_for(p, session)
+    }
+
+    /// A ticket for `p`, the principal of `session`; `None` unless `p` is a person.
+    pub(crate) fn ticket_for(&self, p: Principal, session: &str) -> Option<(String, u64)> {
+        if !p.is_person() {
+            return None;
+        }
+        let now = wyrm_core::clock::now_s();
+        let raw: [u8; 16] = crate::rng::bytes().ok()?;
+        let ticket = wyrm_core::hex::encode(raw);
         let exp = now + TICKET_TTL_S;
         let mut t = self.tickets.lock().unwrap_or_else(|p| p.into_inner());
         // Live tickets are bounded by users × TICKETS_PER_USER: one user
@@ -427,10 +676,10 @@ impl Gateway {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .remove(ticket)?;
-        if session::now_s() >= k.exp {
+        if wyrm_core::clock::now_s() >= k.exp {
             return None;
         }
-        self.authenticate(&k.session)
+        self.authenticate(&k.session).filter(Principal::is_person)
     }
 
     pub fn site(&self) -> &str {
@@ -459,21 +708,193 @@ impl Gateway {
         })
     }
 
+    /// The upstream sites `/api/info` names (the broker's peers above).
+    pub fn set_upstream_sites(&self, sites: Vec<String>) {
+        *self.up_sites.write().unwrap_or_else(|p| p.into_inner()) = sites;
+    }
+
+    /// `GET /api/info` (ADR 0050 §2.2): no user, no key, nothing a session would tell.
+    pub fn info(&self) -> wyrm_core::Value {
+        use wyrm_core::Value;
+        let mut m = std::collections::BTreeMap::from([
+            ("site".to_owned(), Value::from(self.cfg.site.as_str())),
+            ("version".to_owned(), Value::from(env!("CARGO_PKG_VERSION"))),
+            ("tls".to_owned(), Value::Bool(self.cfg.tls.is_some())),
+            ("role".to_owned(), Value::from("active")),
+            ("devices".to_owned(), self.cfg.devices.to_value()),
+            ("min_studio".to_owned(), Value::from(MIN_STUDIO)),
+            (
+                "up".to_owned(),
+                Value::Array(
+                    self.up_sites
+                        .read()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .iter()
+                        .map(|s| Value::from(s.as_str()))
+                        .collect(),
+                ),
+            ),
+        ]);
+        let ca = self.presented_ca();
+        if let Some(ca) = ca {
+            m.insert("ca_fp".into(), Value::Str(devices::ca_fingerprint(ca)));
+            m.insert("ca".into(), Value::Bytes(ca.to_vec()));
+        }
+        if let Some(p) = &self.cfg.info.pair {
+            m.insert("pair".into(), Value::from(p.as_str()));
+        }
+        // the names of the certificate (public in it anyway): a client that found the
+        // gateway by its address checks the certificate against one of them
+        if self.cfg.tls.is_some() {
+            m.insert(
+                "names".into(),
+                Value::Array(
+                    self.tls_names()
+                        .iter()
+                        .map(|n| Value::from(n.as_str()))
+                        .collect(),
+                ),
+            );
+        }
+        self.insert_setup(&mut m, ca);
+        Value::Map(m)
+    }
+
+    /// A new broker waits for its first admin (ADR 0051 §3): `setup: true`, and with the CA
+    /// it presents as `ca` the proof that the server holds the setup hash
+    /// ([`setup::setup_proof`] over the same bytes): a client checks it before it sends
+    /// the code.
+    fn insert_setup(
+        &self,
+        m: &mut std::collections::BTreeMap<String, wyrm_core::Value>,
+        ca: Option<&[u8]>,
+    ) {
+        use wyrm_core::Value;
+        let Some(hash) = self.pending_now() else {
+            return;
+        };
+        m.insert("setup".into(), Value::Bool(true));
+        if let Some(ca) = ca {
+            let proof = setup::setup_proof(&hash, ca);
+            m.insert("setup_proof".into(), Value::Bytes(proof.to_vec()));
+        }
+    }
+
+    /// The DER of the CA `/api/info` presents as `ca`: the broker's, while TLS is on.
+    fn presented_ca(&self) -> Option<&[u8]> {
+        self.cfg
+            .info
+            .ca
+            .as_deref()
+            .filter(|_| self.cfg.tls.is_some())
+    }
+
+    /// The DNS and IP names of the certificate the gateway serves now (lower case); empty
+    /// for plain HTTP.
+    pub fn tls_names(&self) -> Vec<String> {
+        self.served
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .names
+            .clone()
+    }
+
+    /// The end (`not_after`, Unix seconds) of the certificate the gateway serves now;
+    /// `None` for plain HTTP or a certificate whose end does not parse.
+    pub fn tls_not_after(&self) -> Option<i64> {
+        self.served
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .not_after
+    }
+
+    /// Serve `cert_pem` (chain) with `key_pem` from the next TLS connection on, without a
+    /// restart, and read the names of the device origins and `/api/info` from it. A pair
+    /// that does not make TLS settings changes nothing. `Error::Config` when the gateway
+    /// serves plain HTTP.
+    pub fn reload_tls(&self, cert_pem: Vec<u8>, key_pem: Vec<u8>) -> Result<()> {
+        let key_pem = Zeroizing::new(key_pem);
+        let Some(tls) = &self.tls else {
+            return Err(Error::Config(
+                "the gateway serves plain HTTP: no certificate to reload".into(),
+            ));
+        };
+        let c = http::tls_config(&cert_pem, &key_pem)?;
+        let served = Served::of(&cert_pem);
+        // under the lock of what is read from it: a reader sees the certificate served
+        let mut held = self.served.write().unwrap_or_else(|p| p.into_inner());
+        tls.reload_from_config(Arc::new(c));
+        *held = served;
+        Ok(())
+    }
+
     /// Downstream sites reached through the gateway (the broker's peers).
     pub fn set_downstream_sites(&self, sites: Vec<String>) {
-        *self
+        let mut cur = self
             .downstream_sites
             .write()
-            .unwrap_or_else(|p| p.into_inner()) = sites;
+            .unwrap_or_else(|p| p.into_inner());
+        if *cur != sites {
+            *cur = sites;
+            self.sites_gen.fetch_add(1, Ordering::AcqRel);
+        }
+    }
+
+    /// How many times the downstream sites have changed: [`Gateway::as_own`] of a key
+    /// can differ only across a change of this number.
+    pub(crate) fn sites_gen(&self) -> u64 {
+        self.sites_gen.load(Ordering::Acquire)
+    }
+
+    /// The agent links of this site (their link ids), from the broker's registry. The
+    /// gateway signs approvals only for tasks of these links (ADR 0049): a link cannot make
+    /// itself one, whatever it serves under its own subtree.
+    pub fn set_agent_links(&self, links: Vec<String>) {
+        *self.agent_links.write().unwrap_or_else(|p| p.into_inner()) = links;
+    }
+
+    /// The task id when `key` is `wy/<this site>/downstream/<agent link>/tasks/<id>`.
+    pub(crate) fn agent_task(&self, key: &str) -> Option<String> {
+        let rest = key.strip_prefix(&format!("wy/{}/downstream/", self.cfg.site))?;
+        let mut parts = rest.split('/');
+        let (link, tasks, id) = (parts.next()?, parts.next()?, parts.next()?);
+        let known = self
+            .agent_links
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .iter()
+            .any(|l| l == link);
+        (known && tasks == "tasks" && parts.next().is_none()).then(|| id.to_owned())
     }
 
     /// `key` with a downstream site's prefix replaced by the own site's (roles
     /// are written for the own site); other keys unchanged.
     pub fn as_own(&self, key: &str) -> String {
-        match self.downstream_site_of(key) {
-            Some(d) => format!("wy/{}{}", self.cfg.site, &key[3 + d.len()..]),
-            None => key.to_owned(),
+        let mut own = String::with_capacity(key.len() + self.cfg.site.len());
+        self.as_own_into(key, &mut own);
+        own
+    }
+
+    /// [`Gateway::as_own`] of `key` added to the end of `out`, with no allocation but the
+    /// growth of `out` (the value path checks every sample with it).
+    pub fn as_own_into(&self, key: &str, out: &mut String) {
+        if let Some(rest) = key.strip_prefix("wy/") {
+            let site = rest.split('/').next().unwrap_or(rest);
+            let below = rest.strip_prefix(site).unwrap_or_default();
+            let downstream = self
+                .downstream_sites
+                .read()
+                .unwrap_or_else(|p| p.into_inner())
+                .iter()
+                .any(|s| s == site);
+            if downstream {
+                out.push_str("wy/");
+                out.push_str(&self.cfg.site);
+                out.push_str(below);
+                return;
+            }
         }
+        out.push_str(key);
     }
 
     /// Key that links must trust (`LinkConfig::admin_keys`) for gateway ptoks.
@@ -510,7 +931,7 @@ impl Gateway {
         }
     }
 
-    fn store(&self) -> std::sync::MutexGuard<'_, Store<UserDb>> {
+    pub(crate) fn store(&self) -> std::sync::MutexGuard<'_, Store<UserDb>> {
         self.users.lock().unwrap_or_else(|p| p.into_inner())
     }
 
@@ -550,6 +971,245 @@ impl Gateway {
         }
     }
 
+    /// The longest token a user `name` with `grants` gets fits the length every responder
+    /// reads (spec 04 0.2.36, [`wyrm_core::ptok::MAX_PTOK_LEN`]). A token of an action
+    /// carries all the user's grants (claim `auth`), for this site or rewritten for the
+    /// downstream site of the longest name, and keeps [`REQUEST_KEY_ROOM`] bytes for the
+    /// key of its request. An edit that would make it longer is refused where it is made,
+    /// not at the user's first action (issue #151).
+    fn token_fits(&self, who: &str, name: &str, grants: &Grants) -> Result<()> {
+        let own = self.cfg.site.as_str();
+        let longest = self
+            .downstream_sites
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .iter()
+            .max_by_key(|s| s.len())
+            .filter(|s| s.len() > own.len())
+            .cloned();
+        let site = longest.as_deref().unwrap_or(own);
+        let auth = grants
+            .list
+            .iter()
+            .map(|g| wyrm_core::ptok::Grant {
+                k: wyrm_core::ptok::grant_for_site(&g.k, own, site),
+                p: g.p,
+            })
+            .collect();
+        let claims = wyrm_core::PtokClaims {
+            sub: format!("user:{name}@{own}"),
+            grants: vec![wyrm_core::ptok::Grant {
+                k: String::new(),
+                p: Perm::Config,
+            }],
+            max: Perm::Config,
+            iat: u64::MAX,
+            exp: u64::MAX,
+            site: site.to_owned(),
+            auth: Some(auth),
+            args: Some([0; 32]),
+            ..Default::default()
+        };
+        let len = 1
+            + wyrm_core::codec::encode_to_vec(&claims).len()
+            + wyrm_core::ptok::SIG_LEN
+            + REQUEST_KEY_ROOM;
+        if len > wyrm_core::ptok::MAX_PTOK_LEN {
+            return Err(Error::Rejected(format!(
+                "{who}: {} grants make a token of {len} bytes with room for its \
+                 request key, more than the {} a responder reads; use fewer, wider grants",
+                grants.list.len(),
+                wyrm_core::ptok::MAX_PTOK_LEN
+            )));
+        }
+        Ok(())
+    }
+
+    /// Store the hash of a setup code (64 hex digits) as the pending setup
+    /// (ADR 0051 §3), in place of one pending before: `false`, and nothing
+    /// written, when a user exists.
+    pub fn import_setup(&self, hash_hex: &str) -> Result<bool, SetupError> {
+        let Some(hash) = setup::read_hash(hash_hex) else {
+            return Err(SetupError::Rejected(
+                "setup hash: expected 64 hex digits".into(),
+            ));
+        };
+        let _held = self.setup.lock().unwrap_or_else(|p| p.into_inner());
+        if self.any_user() {
+            return Ok(false);
+        }
+        write_private(&self.setup_file(), wyrm_core::hex::encode(hash).as_bytes())
+            .map_err(Error::Io)?;
+        info!("gateway: setup code imported");
+        Ok(true)
+    }
+
+    /// A setup is pending: its file holds a hash and no user exists. A file that cannot be
+    /// read is logged with its path (never its content), once until it is read again, and
+    /// is no setup; a damaged one is [`Gateway::settle_setup`]'s to report, once at start.
+    pub fn setup_pending(&self) -> bool {
+        self.pending_now().is_some()
+    }
+
+    /// The pending hash as [`Gateway::setup_pending`] sees it.
+    fn pending_now(&self) -> Option<Zeroizing<[u8; 32]>> {
+        if self.any_user() {
+            return None;
+        }
+        match self.pending_setup() {
+            Ok(p) => {
+                self.setup_unreadable.store(false, Ordering::Relaxed);
+                p.map(Zeroizing::new)
+            }
+            Err(SetupError::Store(Error::Io(e))) => {
+                if !self.setup_unreadable.swap(true, Ordering::Relaxed) {
+                    warn!(
+                        path = %self.setup_file().display(),
+                        error = %e,
+                        "gateway: the setup file cannot be read (told once until it is read again)"
+                    );
+                }
+                None
+            }
+            // the file was read: a damaged one is `settle_setup`'s to report, and the next
+            // read error is told again
+            Err(_) => {
+                self.setup_unreadable.store(false, Ordering::Relaxed);
+                None
+            }
+        }
+    }
+
+    /// At start, before the gateway serves (ADR 0051 §3): `true` when a setup is pending.
+    /// A setup file beside a user (a restored backup, a crash between the admin and the
+    /// removal of the file) is void and removed, whatever it holds. With no user, a file
+    /// that is not a setup hash, or cannot be read, is the error, naming the file and
+    /// never its content: the broker logs it, and the file stays for the operator.
+    pub fn settle_setup(&self) -> Result<bool, SetupError> {
+        let _held = self.setup.lock().unwrap_or_else(|p| p.into_inner());
+        if self.any_user() {
+            self.drop_setup("a user exists");
+            return Ok(false);
+        }
+        Ok(self.pending_setup()?.is_some())
+    }
+
+    /// `POST /api/setup` from `ip`: [`Gateway::complete_setup`] within the budget of
+    /// `/api/login` for `user` and `ip` (one limiter: a wrong code is a failed login, and
+    /// failed logins lock the setup). Audited: a wrong code as a failed login
+    /// (`setup_code_wrong`), the first admin as a user added by `setup`. Blocking (argon2).
+    pub(crate) fn setup_from(
+        &self,
+        code: &str,
+        user: &str,
+        password: &str,
+        ip: IpAddr,
+    ) -> Result<(), SetupRefused> {
+        // again on this thread: requests in flight at once all passed the handler's check
+        self.check_limit(user, ip).map_err(SetupRefused::Login)?;
+        match self.complete_setup(code, user, password) {
+            Ok(()) => {
+                self.limiter.succeeded(user, ip);
+                self.audit(AuditEvent::UserChanged {
+                    by: "setup".into(),
+                    user: user.into(),
+                    change: "add",
+                });
+                Ok(())
+            }
+            Err(SetupError::WrongCode) => {
+                self.limiter.failed(user, ip);
+                self.audit(AuditEvent::LoginFailed {
+                    user: user.into(),
+                    ip,
+                    reason: "setup_code_wrong",
+                });
+                Err(SetupRefused::Setup(SetupError::WrongCode))
+            }
+            Err(e) => Err(SetupRefused::Setup(e)),
+        }
+    }
+
+    /// Make the first admin `user` with `password` when `code` is the pending
+    /// setup code, and use the code up (ADR 0051 §3). A refused user name or
+    /// password leaves the setup pending. Blocking (argon2).
+    ///
+    /// The check "no user yet" and the new admin are under the `setup` lock only, not
+    /// under the users store's lock. That is safe because no other path makes a user
+    /// without an admin while the gateway serves: the HTTP `add_user` needs an admin's
+    /// session (so a user exists, and this answers `NoSetup`), `ensure_admin` runs at
+    /// bootstrap before the gateway serves, `wyrmd user add` runs in another process that
+    /// cannot open the store this gateway holds, and a broker restore replaces the users
+    /// store only at the next start, before any store opens. A new path that makes a user
+    /// with no admin before it must take the `setup` lock.
+    pub fn complete_setup(&self, code: &str, user: &str, password: &str) -> Result<(), SetupError> {
+        let _held = self.setup.lock().unwrap_or_else(|p| p.into_inner());
+        if self.any_user() {
+            // a restored backup, or a crash between the admin and the removal: void,
+            // whatever the file holds
+            self.drop_setup("a user exists");
+            return Err(SetupError::NoSetup);
+        }
+        let Some(pending) = self.pending_setup()? else {
+            return Err(SetupError::NoSetup);
+        };
+        let Some(given) = setup::code_hash(code) else {
+            return Err(SetupError::WrongCode);
+        };
+        if !setup::same(&given, &pending) {
+            return Err(SetupError::WrongCode);
+        }
+        self.add_user(user, password, vec!["admin".into()])
+            .map_err(|e| match e {
+                Error::Rejected(m) | Error::State(wyrm_state::StateError::Rejected(m)) => {
+                    SetupError::Rejected(m)
+                }
+                e => SetupError::Store(e),
+            })?;
+        info!(user, "gateway: first admin made with the setup code");
+        self.drop_setup("the code is used");
+        Ok(())
+    }
+
+    fn any_user(&self) -> bool {
+        !self.store().state().users.is_empty()
+    }
+
+    fn setup_file(&self) -> PathBuf {
+        self.cfg.dir.join(setup::FILE)
+    }
+
+    /// The hash of the setup file; `None` without one.
+    fn pending_setup(&self) -> Result<Option<[u8; 32]>, SetupError> {
+        let path = self.setup_file();
+        match std::fs::read_to_string(&path) {
+            Ok(text) => setup::read_hash(&text).map(Some).ok_or_else(|| {
+                SetupError::Store(Error::Config(format!(
+                    "{}: not a setup hash",
+                    path.display()
+                )))
+            }),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(SetupError::Store(Error::Io(e))),
+        }
+    }
+
+    /// Remove the setup file. A file left is logged: it is void while a user
+    /// exists, and the next setup step removes it again.
+    fn drop_setup(&self, why: &str) {
+        let path = self.setup_file();
+        match std::fs::remove_file(&path) {
+            Ok(()) => info!(why, "gateway: setup removed"),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => tracing::error!(
+                path = %path.display(),
+                error = %e,
+                why,
+                "gateway: the setup file stays (void while a user exists)"
+            ),
+        }
+    }
+
     /// Blocking (argon2).
     pub fn add_user(&self, name: &str, password: &str, roles: Vec<String>) -> Result<()> {
         if !users::valid_name(name) {
@@ -557,6 +1217,7 @@ impl Gateway {
         }
         users::check_password(password).map_err(Error::Rejected)?;
         self.check_roles(&roles)?;
+        self.token_fits(&format!("user {name}"), name, &self.grants_of(&roles))?;
         let hash = users::hash_password(password).map_err(Error::Rejected)?;
         self.store().apply(Op::AddUser {
             name: name.into(),
@@ -579,6 +1240,7 @@ impl Gateway {
 
     pub fn set_roles(&self, name: &str, roles: Vec<String>) -> Result<()> {
         self.check_roles(&roles)?;
+        self.token_fits(&format!("user {name}"), name, &self.grants_of(&roles))?;
         self.store().apply(Op::SetRoles {
             name: name.into(),
             roles,
@@ -612,10 +1274,8 @@ impl Gateway {
     fn table_of(&self, db: &UserDb) -> RoleTable {
         let mut t = self.cfg.roles.clone();
         for (role, grants) in &db.roles {
-            let grants = grants
-                .iter()
-                .filter_map(|(k, c)| Some((k.clone(), Perm::try_from(*c).ok()?)))
-                .collect();
+            // typed in the store: an unknown code never loads (review T4)
+            let grants = grants.iter().map(|g| (g.key.clone(), g.perm)).collect();
             t.insert(role.clone(), grants);
         }
         t
@@ -651,8 +1311,9 @@ impl Gateway {
 
     /// Add, change or (at `none`) remove the grant on `key` of `role`; a new
     /// role starts empty. Refused when no enabled user would keep `config`
-    /// on `wy/<site>/sys/**` (user management needs one). Sessions see the
-    /// change on their next request.
+    /// on `wy/<site>/sys/**` (user management needs one), and when a user of
+    /// the role would get a token longer than a responder reads (spec 04 0.2.36).
+    /// Sessions see the change on their next request.
     pub fn set_grant(&self, role: &str, key: &str, level: Perm) -> Result<()> {
         if !users::valid_name(role) {
             return Err(Error::Rejected(format!("invalid role name {role:?}")));
@@ -668,6 +1329,18 @@ impl Gateway {
         let grants = roles::with_grant(table.get(role).unwrap_or_default(), key, level)
             .map_err(Error::Rejected)?;
         table.insert(role, grants.clone());
+        if level != Perm::None {
+            // the role alone (a user given it later), and every user who holds it now
+            let site = self.cfg.site.as_str();
+            let alone = table.grants(site, &[role.to_owned()]);
+            self.token_fits(&format!("role {role}"), "", &alone)?;
+            for (name, u) in &store.state().users {
+                if u.roles.iter().any(|r| r == role) {
+                    let all = table.grants(site, &u.roles);
+                    self.token_fits(&format!("user {name}"), name, &all)?;
+                }
+            }
+        }
         let sys = format!("wy/{}/sys/**", self.cfg.site);
         let admin_left = store.state().users.values().any(|u| {
             !u.disabled
@@ -682,7 +1355,13 @@ impl Gateway {
         }
         store.apply(Op::SetRole {
             role: role.into(),
-            grants: grants.iter().map(|(k, p)| (k.clone(), p.code())).collect(),
+            grants: grants
+                .iter()
+                .map(|(k, p)| users::RoleGrant {
+                    key: k.clone(),
+                    perm: *p,
+                })
+                .collect(),
         })?;
         Ok(())
     }
@@ -691,14 +1370,23 @@ impl Gateway {
     /// must exist, be enabled and have the same generation as at login.
     /// Grants come from the roles in the store now, not from the token.
     pub fn authenticate(&self, token: &str) -> Option<Principal> {
-        let claims = self.session_key.verify(token, session::now_s())?;
+        let claims = self.session_key.verify(token, wyrm_core::clock::now_s())?;
         self.resolve(claims)
     }
 
     pub(crate) fn resolve(&self, claims: SessionClaims) -> Option<Principal> {
         let u = self.user(&claims.sub)?;
-        if u.disabled || u.gen != claims.gen || session::now_s() >= claims.exp {
+        if u.disabled || u.gen != claims.gen || wyrm_core::clock::now_s() >= claims.exp {
             return None;
+        }
+        // a device login ends with its device (removed, forgotten, signed out)
+        if let Some(id) = &claims.dev {
+            let store = self.store();
+            let db = store.state();
+            let d = db.devices.get(id)?;
+            if d.user != claims.sub || !db.device_active(d) {
+                return None;
+            }
         }
         Some(Principal {
             name: claims.sub.clone(),
@@ -731,18 +1419,33 @@ impl Gateway {
         &self,
         user: &str,
         password: Zeroizing<String>,
+        device: Option<&str>,
         ip: IpAddr,
     ) -> Result<(String, u64), LoginError> {
         let (roles, gen) = self.verify_login(user, password, ip)?;
-        let iat = session::now_s();
+        // the device saw the password: its `password_due` starts again (ADR 0050)
+        if let Some(d) = device {
+            self.password_seen(user, d).map_err(|e| {
+                tracing::error!(
+                    user,
+                    device = d,
+                    "login: the device's password time not saved: {e}"
+                );
+                LoginError::Unavailable
+            })?;
+        }
+        let iat = wyrm_core::clock::now_s();
         let exp = iat + self.cfg.session_ttl.as_secs().max(1);
         let claims = SessionClaims {
             sub: user.into(),
             roles,
             exp,
             iat,
-            jti: session::new_jti(),
+            jti: session::new_jti()?,
             gen,
+            amr: session::Amr::Password,
+            auth_at: iat,
+            dev: None,
         };
         Ok((self.session_key.mint(&claims), exp))
     }
@@ -784,13 +1487,22 @@ impl Gateway {
 
     /// A ptok source for `p`: subject `user:<name>`, the user's grants and
     /// max, 5 min lifetime, one token per request scoped to its key.
+    ///
+    /// With `step_up: "config"`, a session that is not confirmed gets tokens capped at
+    /// `write` (security review of PR 86, M1): a responder that does more for a `config`
+    /// token (a sink query of an action at `write`, say) gets none from it.
     pub fn tokens_for(&self, p: &Principal) -> UserTokens {
+        let max = if self.step_up_on() && !self.confirmed(p) {
+            p.grants.max.min(Perm::Write)
+        } else {
+            p.grants.max
+        };
         UserTokens {
             site: self.cfg.site.clone(),
             signing: self.signing.clone(),
             sub: format!("user:{}", p.name),
             grants: p.grants.list.clone(),
-            max: p.grants.max,
+            max,
             downstream: self
                 .downstream_sites
                 .read()
@@ -816,10 +1528,27 @@ impl Gateway {
     }
 }
 
+/// Why `POST /api/setup` was refused: the login limiter, or the setup step itself.
+#[derive(Debug)]
+pub(crate) enum SetupRefused {
+    /// The limiter of `/api/login` (`RateLimited`).
+    Login(LoginError),
+    Setup(SetupError),
+}
+
 #[derive(Debug)]
 enum LoginError {
     Invalid,
     RateLimited,
+    /// No randomness for the session id, or the user store refused a write.
+    Unavailable,
+}
+
+impl From<rng::NoRandomness> for LoginError {
+    fn from(_: rng::NoRandomness) -> Self {
+        // logged where it happened (`rng::fill`)
+        LoginError::Unavailable
+    }
 }
 
 /// Read the 32-byte Ed25519 seed, or create it (0600) if the file is absent.
@@ -837,8 +1566,7 @@ fn load_or_create_key(path: &Path) -> Result<SigningKey> {
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             let mut seed = Zeroizing::new([0u8; 32]);
-            getrandom::fill(seed.as_mut())
-                .map_err(|e| Error::Config(format!("no randomness: {e}")))?;
+            crate::rng::fill(seed.as_mut()).map_err(|e| Error::Config(e.to_string()))?;
             write_private(path, seed.as_ref())?;
             info!(path = %path.display(), "gateway: new signing key");
             Ok(SigningKey::from_bytes(&seed))
@@ -854,7 +1582,7 @@ fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
         std::fs::create_dir_all(dir)?;
     }
     let tmp = path.with_extension("tmp");
-    let _ = std::fs::remove_file(&tmp);
+    wyrm_core::files::discard(&tmp);
     {
         let mut opts = std::fs::OpenOptions::new();
         opts.write(true).create_new(true);

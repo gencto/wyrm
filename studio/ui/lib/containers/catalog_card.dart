@@ -1,60 +1,88 @@
 import 'package:equatable/equatable.dart';
+import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../indicators/app_icon.dart';
+import '../indicators/app_icon_view.dart';
+import '../models/link_run_mode.dart';
 import '../theme/extensions/colors.dart';
 import '../theme/radii.dart';
+import '../theme/sizes.dart';
+import '../theme/spacing.dart';
 import '../theme/typography.dart';
+import 'catalog_words.dart';
 
-/// One entry of the official list.
+/// One entry of the official list, as typed values: [CatalogCard] words
+/// them.
 final class CatalogCardVm extends Equatable {
   const CatalogCardVm({
     required this.id,
     required this.tag,
-    required this.name,
-    required this.description,
-    required this.source,
+    required this.title,
     required this.builtIn,
     required this.modes,
-    this.note,
+    this.code = '',
+    this.description = '',
+    this.described,
+    this.existing = 0,
     this.version,
-    this.official,
+    this.official = false,
     this.selected = false,
   });
 
   final String id;
   final String tag;
-  final String name;
+
+  /// The driver or package name the broker knows.
+  final String code;
+
+  /// Its title: the broker's, or Studio's words for a driver it knows.
+  final CatalogTitleVm title;
+
+  /// The broker's one line; empty when it gave none.
   final String description;
 
-  /// `built in` or `package`.
-  final String source;
+  /// The driver whose one line Studio words: the broker gave none.
+  final LinkWords? described;
+
+  /// The title as the card reads.
+  String get name => title.text;
+
+  /// The one line as the card reads.
+  String get summary =>
+      description.isNotEmpty ? description : (described?.summary ?? '');
+
+  /// Built into wyrmd; else a package of the repository.
   final bool builtIn;
 
-  /// `embedded · process · external`.
-  final String modes;
+  /// How it can run.
+  final List<LinkRunMode> modes;
 
-  /// `1 link already`.
-  final String? note;
+  /// Links of it the broker already has.
+  final int existing;
 
   /// `wyrmd 0.1.0`, `1.2.0`; none when the broker does not say.
   final String? version;
 
-  /// The mark of an official link (`official`); null: none. Only the
-  /// broker says a link is official (ADR 0043 §5).
-  final String? official;
+  /// The broker says it is an official link (ADR 0043 §5); only then the
+  /// card has the mark.
+  final bool official;
   final bool selected;
+
+  /// The run modes as the card says them: `embedded · process · external`.
+  String get modeCodes => [for (final m in modes) m.code].join(' · ');
 
   @override
   List<Object?> get props => [
     id,
     tag,
-    name,
+    code,
+    title,
     description,
-    source,
+    described,
     builtIn,
     modes,
-    note,
+    existing,
     version,
     official,
     selected,
@@ -93,7 +121,7 @@ class CatalogCard extends StatelessWidget {
         onTap: onTap == null ? null : () => onTap!(vm.id),
         borderRadius: Radii.card,
         child: Padding(
-          padding: const EdgeInsets.all(14),
+          padding: Insets.cardBody,
           child: Column(
             crossAxisAlignment: .start,
             spacing: 8,
@@ -102,17 +130,18 @@ class CatalogCard extends StatelessWidget {
                 spacing: 8,
                 children: [
                   Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 5,
-                      vertical: 2,
-                    ),
+                    padding: Insets.catalogTag,
                     decoration: BoxDecoration(
                       color: c.ground4,
                       borderRadius: Radii.chip,
                     ),
                     child: Text(
                       vm.tag,
-                      style: mono(size: 10, weight: .w600, color: c.text2),
+                      style: mono(
+                        size: FontSizes.xxs,
+                        weight: .w600,
+                        color: c.text2,
+                      ),
                     ),
                   ),
                   Expanded(
@@ -121,55 +150,56 @@ class CatalogCard extends StatelessWidget {
                       maxLines: 1,
                       overflow: .ellipsis,
                       style: TextStyle(
-                        fontSize: 14,
+                        fontSize: FontSizes.lg,
                         fontWeight: .w600,
                         color: c.text1,
                       ),
                     ),
                   ),
-                  if (vm.note case final n?)
-                    Text(n, style: TextStyle(fontSize: 11, color: c.good)),
+                  if (vm.existing > 0)
+                    Text(
+                      S.current.linksAlready(vm.existing),
+                      style: TextStyle(fontSize: FontSizes.xs, color: c.good),
+                    ),
                 ],
               ),
               SizedBox(
-                // Two lines of 12 × 1.4 at the reader's text scale.
+                // Two lines of meta text at the reader's text scale.
                 height:
-                    MediaQuery.textScalerOf(context).scale(12) *
-                    1.4 *
+                    MediaQuery.textScalerOf(context).scale(FontSizes.sm) *
+                    LineHeights.meta *
                     descriptionLines,
                 child: Text(
-                  vm.description,
+                  vm.summary,
                   maxLines: descriptionLines,
                   overflow: .ellipsis,
-                  style: TextStyle(fontSize: 12, height: 1.4, color: c.text3),
+                  style: TextStyle(
+                    fontSize: FontSizes.sm,
+                    height: LineHeights.meta,
+                    color: c.text3,
+                  ),
                 ),
               ),
               Row(
                 spacing: 8,
                 children: [
                   Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 6,
-                      vertical: 2,
-                    ),
+                    padding: Insets.catalogChip,
                     decoration: BoxDecoration(
                       color: vm.builtIn ? c.ground4 : c.goodTint,
                       borderRadius: Radii.chip,
                     ),
                     child: Text(
-                      vm.source,
+                      vm.builtIn ? S.current.builtIn : S.current.package,
                       style: TextStyle(
-                        fontSize: 11,
+                        fontSize: FontSizes.xs,
                         color: vm.builtIn ? c.text2 : c.good,
                       ),
                     ),
                   ),
-                  if (vm.official case final o?)
+                  if (vm.official)
                     Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 6,
-                        vertical: 2,
-                      ),
+                      padding: Insets.catalogChip,
                       decoration: BoxDecoration(
                         color: c.emberFill,
                         borderRadius: Radii.chip,
@@ -178,27 +208,34 @@ class CatalogCard extends StatelessWidget {
                         mainAxisSize: .min,
                         spacing: 3,
                         children: [
-                          AppIcon('ui_check', size: 12, color: c.ember),
+                          AppIconView(
+                            AppIcon.uiCheck,
+                            size: IconSizes.xs,
+                            color: c.ember,
+                          ),
                           Text(
-                            o,
-                            style: TextStyle(fontSize: 11, color: c.ember),
+                            S.current.officialMark,
+                            style: TextStyle(
+                              fontSize: FontSizes.xs,
+                              color: c.ember,
+                            ),
                           ),
                         ],
                       ),
                     ),
                   Expanded(
                     child: Text(
-                      vm.modes,
+                      vm.modeCodes,
                       maxLines: 1,
                       overflow: .ellipsis,
-                      style: mono(size: 11, color: c.text4),
+                      style: mono(size: FontSizes.xs, color: c.text4),
                     ),
                   ),
                   if (vm.version case final v?)
                     Text(
                       v,
                       maxLines: 1,
-                      style: mono(size: 11, color: c.text3),
+                      style: mono(size: FontSizes.xs, color: c.text3),
                     ),
                 ],
               ),

@@ -1,5 +1,14 @@
 //! `#[derive(Params)]` / `#[derive(ParamEnum)]` against the `Params` contract.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable,
+    clippy::print_stdout,
+    reason = "test code: a failed step fails the test"
+)]
+
 use std::collections::BTreeMap;
 use wyrm_core::{TypeCode, Value};
 use wyrm_link_sdk::driver::params::{ParamEnum, Params};
@@ -64,6 +73,16 @@ fn defaults_fill_in() {
         }
     );
     assert!(Conn::from_value(&map(&[])).is_err(), "host has no default");
+    // a `null` is not given (spec 05 0.2.38): the default, or `required`
+    let c = Conn::from_value(&map(&[
+        ("host", "10.0.0.2".into()),
+        ("port", Value::Null),
+        ("write_mode", Value::Null),
+    ]))
+    .unwrap();
+    assert_eq!((c.port, c.write_mode), (502, WriteMode::Auto));
+    let e = Conn::from_value(&map(&[("host", Value::Null)])).unwrap_err();
+    assert_eq!(e.message, "host: required");
 }
 
 #[test]
@@ -203,9 +222,8 @@ fn ui_fields_in_the_form() {
     assert_eq!(port.display.as_deref(), Some("Serial port"));
     assert_eq!(port.placeholder.as_deref(), Some("/dev/ttyUSB0"));
     let pin = s[2].param_meta(Some(&"x".into()));
-    assert_eq!(
-        pin.editor.as_deref(),
-        Some("password"),
+    assert!(
+        pin.has_editor(wyrm_core::meta::Editor::Password),
         "a secret is a password field"
     );
     assert_eq!(pin.default, None, "a secret is never pre-filled");

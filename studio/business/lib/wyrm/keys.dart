@@ -27,12 +27,6 @@ bool keyMatches(String pattern, String key) {
   return at(0, 0);
 }
 
-/// The access levels, lowest first.
-const levels = ['none', 'list', 'read', 'write', 'config'];
-
-/// The rank of [level] in [levels]; -1 for an unknown one.
-int levelRank(String? level) => level == null ? -1 : levels.indexOf(level);
-
 /// The parents of [key] a path line links to: its section
 /// (`wy/<site>/<section>`, only when [sections], the sections the tree
 /// lists, has it) and every node under it down to the parent. `wy` and
@@ -47,3 +41,17 @@ Set<String> parentLinksOf(String? key, {required Iterable<String> sections}) {
     for (var i = 3; i < parts.length; i++) parts.sublist(0, i).join('/'),
   };
 }
+
+/// The last segment of [key] when it names a node: null for no key, an
+/// empty segment, or the `**` of a pattern (a stream of a whole site).
+String? lastNameOf(String? key) {
+  final last = key?.split('/').last;
+  return last == null || last.isEmpty || last == '**' ? null : last;
+}
+
+/// The link a key of a site's `downstream` is under (spec 01:
+/// `wy/<site>/downstream/<link>/…`); null for any other key.
+String? linkOf(String key) => switch (key.split('/')) {
+  ['wy', _, 'downstream', final link, ...] => link,
+  _ => null,
+};

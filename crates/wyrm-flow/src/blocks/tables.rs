@@ -4,12 +4,12 @@
 //! larger result is `null` with quality `bad`.
 
 use super::table::{Table, MAX_COLUMNS, MAX_NAME, MAX_ROWS};
-use super::{bounded_text, num, param, text, truth, Outs, Shape, View, MAX_TEXT, N};
+use super::{bounded_text, num, param, s, text, truth, Outs, Shape, View, MAX_TEXT, N};
 use crate::nodes::PortType::{self, *};
 use crate::script;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use wyrm_core::Value;
 
 /// The longest CSV or JSON text a table block reads or writes, bytes.
@@ -17,7 +17,8 @@ pub const MAX_TEXT_TABLE: usize = 512 * 1024;
 /// The longest field of a CSV text, bytes: a longer one refuses the text.
 pub const MAX_FIELD: usize = 64 * 1024;
 
-/// The longest time the per-row scripts of one table may take together.
+/// The longest time the per-row scripts of one table may take together (spec 06): CPU time
+/// of the thread that runs them, so a thread the host keeps off its core loses no table.
 const SCRIPT_BUDGET: Duration = Duration::from_millis(100);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,10 +88,6 @@ pub const METHODS: &[&str] = &[
 ];
 
 pub const JOINS: &[&str] = &["left", "inner", "right", "full", "exclude", "union"];
-
-fn s(v: &str) -> Value {
-    Value::Str(v.to_owned())
-}
 
 fn shape_of(
     inputs: &'static [&'static str],
@@ -237,6 +234,9 @@ pub(super) struct Scripts {
     engine: rhai::Engine,
     expr: Option<rhai::AST>,
     columns: Vec<(String, From)>,
+    /// The variables of every script of the block (`row`, `index`), used again for each row
+    /// and each table.
+    vars: script::Vars,
 }
 
 /// Where a mapped column comes from.
@@ -249,17 +249,68 @@ enum From {
 /// The variables a per-row script sees: the row as a map, its index.
 const ROW_VARS: &[&str] = &["row", "index"];
 
+/// Why the config of a table block was refused (`mapping`, `aggregates`, `expr`).
+#[derive(Debug, thiserror::Error)]
+pub enum TableConfigError {
+    #[error("mapping: a list of {{name, from}}")]
+    MappingList,
+    #[error("mapping: at most {}", MAX_COLUMNS)]
+    MappingMany,
+    #[error("mapping: each item is {{name, from}} with texts")]
+    MappingTexts,
+    #[error("mapping: each item is {{name, from}}")]
+    MappingItem,
+    /// The script of a computed column does not compile; holds the column.
+    #[error("mapping.{name}: {source}")]
+    Mapping {
+        name: String,
+        #[source]
+        source: script::CompileError,
+    },
+    #[error("aggregates: a list of {{column, method, as}}")]
+    AggregatesList,
+    #[error("aggregates: at most {}", MAX_COLUMNS)]
+    AggregatesMany,
+    #[error("aggregates: each item is {{column, method, as}}")]
+    AggregatesItem,
+    #[error("aggregates: column required")]
+    NoColumn,
+    #[error("aggregates: method one of {:?}", METHODS)]
+    Method,
+    #[error("expr: a rhai expression over row and index")]
+    ExprNotText,
+    #[error("expr: {0}")]
+    Expr(#[source] script::CompileError),
+}
+
+/// Why the per-row scripts of a table gave no result: what the block sends on `error`.
+#[derive(Debug, thiserror::Error)]
+enum RowError {
+    #[error(
+        "the scripts took longer than {} ms for the table",
+        SCRIPT_BUDGET.as_millis()
+    )]
+    Budget,
+    /// The script failed at this row.
+    #[error("row {row}: {source}")]
+    Script {
+        row: usize,
+        #[source]
+        source: script::EvalError,
+    },
+}
+
 /// `mapping` of `table_map_columns`: `[{name, from}, …]`; `from` is a column, or `= expr`
 /// (any value), `+ expr` (a number), `& expr` (a bool).
-fn mapping(v: Option<&Value>) -> Result<Vec<(String, String)>, String> {
+fn mapping(v: Option<&Value>) -> Result<Vec<(String, String)>, TableConfigError> {
     let Some(v) = v.filter(|v| **v != Value::Null) else {
         return Ok(Vec::new());
     };
     let Value::Array(a) = v else {
-        return Err("mapping: a list of {name, from}".into());
+        return Err(TableConfigError::MappingList);
     };
     if a.len() > MAX_COLUMNS {
-        return Err(format!("mapping: at most {MAX_COLUMNS}"));
+        return Err(TableConfigError::MappingMany);
     }
     a.iter()
         .map(|m| match m {
@@ -269,28 +320,28 @@ fn mapping(v: Option<&Value>) -> Result<Vec<(String, String)>, String> {
                 {
                     Ok((n.clone(), f.clone()))
                 }
-                _ => Err("mapping: each item is {name, from} with texts".into()),
+                _ => Err(TableConfigError::MappingTexts),
             },
-            _ => Err("mapping: each item is {name, from}".into()),
+            _ => Err(TableConfigError::MappingItem),
         })
         .collect()
 }
 
 /// `aggregates` of `table_group_by` and `table_rollup`: `[{column, method, as}, …]`.
-fn aggregates(v: Option<&Value>) -> Result<Vec<(String, String, String)>, String> {
+fn aggregates(v: Option<&Value>) -> Result<Vec<(String, String, String)>, TableConfigError> {
     let Some(v) = v.filter(|v| **v != Value::Null) else {
         return Ok(Vec::new());
     };
     let Value::Array(a) = v else {
-        return Err("aggregates: a list of {column, method, as}".into());
+        return Err(TableConfigError::AggregatesList);
     };
     if a.len() > MAX_COLUMNS {
-        return Err(format!("aggregates: at most {MAX_COLUMNS}"));
+        return Err(TableConfigError::AggregatesMany);
     }
     a.iter()
         .map(|m| {
             let Value::Map(m) = m else {
-                return Err("aggregates: each item is {column, method, as}".to_owned());
+                return Err(TableConfigError::AggregatesItem);
             };
             let t = |k: &str| match m.get(k) {
                 Some(Value::Str(x)) => Some(x.clone()),
@@ -298,10 +349,10 @@ fn aggregates(v: Option<&Value>) -> Result<Vec<(String, String, String)>, String
             };
             let column = t("column")
                 .filter(|c| !c.is_empty())
-                .ok_or("aggregates: column required")?;
+                .ok_or(TableConfigError::NoColumn)?;
             let method = t("method").unwrap_or_else(|| "first".into());
             if !METHODS.contains(&method.as_str()) {
-                return Err(format!("aggregates: method one of {METHODS:?}"));
+                return Err(TableConfigError::Method);
             }
             let name = t("as")
                 .filter(|a| !a.is_empty())
@@ -312,7 +363,7 @@ fn aggregates(v: Option<&Value>) -> Result<Vec<(String, String, String)>, String
 }
 
 /// The config check and the scripts of a table block.
-pub(super) fn scripts(op: Op, cfg: &crate::def::Map) -> Result<Option<Scripts>, String> {
+pub(super) fn scripts(op: Op, cfg: &crate::def::Map) -> Result<Option<Scripts>, TableConfigError> {
     match op {
         Op::GroupBy | Op::Rollup => {
             aggregates(cfg.get("aggregates"))?;
@@ -322,14 +373,15 @@ pub(super) fn scripts(op: Op, cfg: &crate::def::Map) -> Result<Option<Scripts>, 
             let src = match cfg.get("expr") {
                 None => "true",
                 Some(Value::Str(x)) => x.as_str(),
-                Some(_) => return Err("expr: a rhai expression over row and index".into()),
+                Some(_) => return Err(TableConfigError::ExprNotText),
             };
             let engine = script::engine();
-            let ast = script::compile(&engine, src, ROW_VARS).map_err(|e| format!("expr: {e}"))?;
+            let ast = script::compile(&engine, src, ROW_VARS).map_err(TableConfigError::Expr)?;
             Ok(Some(Scripts {
                 engine,
                 expr: Some(ast),
                 columns: Vec::new(),
+                vars: script::Vars::new(ROW_VARS),
             }))
         }
         Op::MapColumns => {
@@ -342,11 +394,10 @@ pub(super) fn scripts(op: Op, cfg: &crate::def::Map) -> Result<Option<Scripts>, 
                     _ => None,
                 };
                 let how = match src {
-                    Some((c, e)) => From::Expr(
-                        script::compile(&engine, &e, ROW_VARS)
-                            .map_err(|e| format!("mapping.{name}: {e}"))?,
-                        c,
-                    ),
+                    Some((c, e)) => match script::compile(&engine, &e, ROW_VARS) {
+                        Ok(ast) => From::Expr(ast, c),
+                        Err(source) => return Err(TableConfigError::Mapping { name, source }),
+                    },
                     None if f.is_empty() => From::Nothing,
                     None => From::Column(from.clone()),
                 };
@@ -356,6 +407,7 @@ pub(super) fn scripts(op: Op, cfg: &crate::def::Map) -> Result<Option<Scripts>, 
                 engine,
                 expr: None,
                 columns,
+                vars: script::Vars::new(ROW_VARS),
             }))
         }
         _ => Ok(None),
@@ -363,8 +415,8 @@ pub(super) fn scripts(op: Op, cfg: &crate::def::Map) -> Result<Option<Scripts>, 
 }
 
 /// A table result as outputs: `null` and `bad` past a bound.
-fn table_out(t: &Table) -> (Value, bool) {
-    match t.to_value() {
+fn table_out(t: Table) -> (Value, bool) {
+    match t.into_value() {
         Some(v) => (v, false),
         None => (Value::Null, true),
     }
@@ -406,98 +458,109 @@ fn clean(v: Value) -> Value {
 }
 
 /// Run `ast` on each row; `None` and the reason when a script fails or the table's budget ends.
+/// The rows of one table share `state`; it starts empty and nothing of it stays after.
 fn per_row<T>(
-    sc: &Scripts,
+    engine: &rhai::Engine,
+    vars: &mut script::Vars,
+    ast: &rhai::AST,
+    t: &Table,
+    each: impl FnMut(usize, Value) -> T,
+) -> Result<Vec<T>, RowError> {
+    vars.clear_state();
+    let out = rows(engine, vars, ast, t, each);
+    vars.clear_state();
+    out
+}
+
+fn rows<T>(
+    engine: &rhai::Engine,
+    vars: &mut script::Vars,
     ast: &rhai::AST,
     t: &Table,
     mut each: impl FnMut(usize, Value) -> T,
-) -> Result<Vec<T>, String> {
-    let start = Instant::now();
-    let mut state = rhai::Map::new();
+) -> Result<Vec<T>, RowError> {
+    // one thread runs every row: the budget is read on the thread that started it
+    let budget = crate::cpu_clock::Budget::start(SCRIPT_BUDGET);
     let mut out = Vec::with_capacity(t.rows.len());
     for (i, r) in t.rows.iter().enumerate() {
-        if start.elapsed() > SCRIPT_BUDGET {
-            return Err(format!(
-                "the scripts took longer than {} ms for the table",
-                SCRIPT_BUDGET.as_millis()
-            ));
+        if budget.spent() {
+            return Err(RowError::Budget);
         }
-        let row = Value::Map(r.clone());
-        let vars = vec![
-            ("row".to_owned(), script::to_dynamic(&row)),
-            ("index".to_owned(), rhai::Dynamic::from_int(i as i64)),
-        ];
-        let d =
-            script::eval(&sc.engine, ast, vars, &mut state).map_err(|e| format!("row {i}: {e}"))?;
+        // the row straight into the map the row before left there: no copy of the row, and
+        // for rows of the same columns no new map
+        if let Some(row) = vars.var(0) {
+            script::set_map(
+                row,
+                r.keys().map(String::as_str),
+                r.values().map(script::to_dynamic),
+            );
+        }
+        if let Some(index) = vars.var(1) {
+            *index = rhai::Dynamic::from_int(i as i64);
+        }
+        let d = script::eval(engine, ast, vars)
+            .map_err(|source| RowError::Script { row: i, source })?;
         out.push(each(i, clean(script::from_dynamic(&d))));
     }
     Ok(out)
 }
 
-pub(super) fn calc(op: Op, v: &View, sc: Option<&Scripts>) -> Outs {
-    let one = |(val, bad): (Value, bool)| vec![("out", val, bad)];
-    let nul = || vec![("out", Value::Null, false)];
+/// A table block's one output `out`.
+fn one((val, bad): (Value, bool)) -> Outs {
+    vec![("out", val, bad)]
+}
+
+/// `out` is `null`.
+fn nul() -> Outs {
+    vec![("out", Value::Null, false)]
+}
+
+pub(super) fn calc(op: Op, v: &View, sc: Option<&mut Scripts>) -> Outs {
     match op {
-        Op::FromCsv => {
-            let delim = ptext(v, "delimiter").chars().next().unwrap_or(',');
-            match v.inv {
-                Value::Str(s) if s.len() <= MAX_TEXT_TABLE => {
-                    match parse_csv(s, delim, truth(v.p("with_header"), true)) {
-                        Some(t) => {
-                            let (val, bad) = table_out(&t);
-                            vec![
-                                ("out", val, bad),
-                                ("parse_error", Value::Bool(false), false),
-                            ]
-                        }
-                        None => vec![
-                            ("out", Value::Null, false),
-                            ("parse_error", Value::Bool(true), false),
-                        ],
-                    }
-                }
-                _ => vec![
-                    ("out", Value::Null, false),
-                    ("parse_error", Value::Bool(true), false),
-                ],
+        Op::FromCsv => from_csv(v),
+        Op::ToCsv => to_csv(v),
+        Op::FromJson => from_json(v),
+        Op::ToJson => to_json(v),
+        Op::MapColumns => map_columns(v, sc),
+        Op::Sort => sort_rows(v),
+        Op::Filter | Op::RemoveRows => filter_rows(op, v, sc),
+        Op::EditRows => edit_rows(v, sc),
+        Op::GroupBy => group_by(v),
+        Op::Join => join_tables(v),
+        Op::Page => nul(), // `blocks.rs` pages: it keeps the page
+        Op::Rollup => {
+            let Some(t) = input_table(v) else {
+                return nul();
+            };
+            match rollup(&t, v) {
+                Some(t) => one(table_out(t)),
+                None => nul(),
             }
         }
-        Op::ToCsv => match input_table(v) {
-            None => nul(),
-            Some(t) => {
-                let delim = ptext(v, "delimiter").chars().next().unwrap_or(',');
-                let csv = write_csv(&t, delim, truth(v.p("with_header"), true));
-                one(if csv.len() > MAX_TEXT_TABLE {
-                    (Value::Null, true)
-                } else {
-                    (Value::Str(csv), false)
-                })
-            }
-        },
-        Op::FromJson => {
-            let parsed = match v.inv {
-                Value::Str(s) => super::text::parse_json(s).ok(),
-                Value::Null => None,
-                x => Some(x.clone()),
+        Op::Aggregate => aggregate_column(v),
+        Op::SelectRows => select_rows(v),
+        Op::SelectColumns => select_columns(v),
+        Op::Columns => column_list(v),
+        Op::RowCells => row_cells(v),
+        Op::AddRow => add_row(v),
+        Op::Transpose => {
+            let Some(t) = input_table(v) else {
+                return nul();
             };
-            let Some(j) = parsed else {
-                return vec![
-                    ("out", Value::Null, false),
-                    ("parse_error", Value::Bool(true), false),
-                ];
-            };
-            let at = select(&j, &ptext(v, "selector"));
-            let t = match at {
-                Some(Value::Map(m)) if m.contains_key("rows") => {
-                    Table::from_value(at.unwrap_or(&Value::Null))
-                }
-                Some(Value::Array(a)) => Some(flatten(a)),
-                Some(m @ Value::Map(_)) => Some(flatten(std::slice::from_ref(m))),
-                _ => None,
-            };
-            match t {
+            one(table_out(transpose(&t, v)))
+        }
+        Op::FromMap => from_map(v),
+    }
+}
+
+/// `table_from_csv`: the table a CSV text holds, and whether it did not parse.
+fn from_csv(v: &View) -> Outs {
+    let delim = ptext(v, "delimiter").chars().next().unwrap_or(',');
+    match v.inv {
+        Value::Str(s) if s.len() <= MAX_TEXT_TABLE => {
+            match parse_csv(s, delim, truth(v.p("with_header"), true)) {
                 Some(t) => {
-                    let (val, bad) = table_out(&t);
+                    let (val, bad) = table_out(t);
                     vec![
                         ("out", val, bad),
                         ("parse_error", Value::Bool(false), false),
@@ -505,347 +568,439 @@ pub(super) fn calc(op: Op, v: &View, sc: Option<&Scripts>) -> Outs {
                 }
                 None => vec![
                     ("out", Value::Null, false),
-                    ("parse_error", Value::Bool(at.is_none()), false),
+                    ("parse_error", Value::Bool(true), false),
                 ],
             }
         }
-        Op::ToJson => match input_table(v) {
-            None => nul(),
-            Some(t) => {
-                let rows = Value::Array(t.rows.iter().map(|r| Value::Map(r.clone())).collect());
-                let s = super::text::stringify(&rows, truth(v.p("pretty"), false));
-                one(s
-                    .filter(|s| s.len() <= MAX_TEXT_TABLE)
-                    .map_or((Value::Null, true), |s| (Value::Str(s), false)))
-            }
-        },
-        Op::MapColumns => {
-            let (Some(t), Some(sc)) = (input_table(v), sc) else {
-                return vec![("out", Value::Null, false), ("error", Value::Null, false)];
-            };
-            let mut cols: Vec<String> = if truth(v.p("retain_columns"), false) {
-                t.columns.clone()
+        _ => vec![
+            ("out", Value::Null, false),
+            ("parse_error", Value::Bool(true), false),
+        ],
+    }
+}
+
+/// `table_to_csv`: the table as CSV text.
+fn to_csv(v: &View) -> Outs {
+    match input_table(v) {
+        None => nul(),
+        Some(t) => {
+            let delim = ptext(v, "delimiter").chars().next().unwrap_or(',');
+            let csv = write_csv(&t, delim, truth(v.p("with_header"), true));
+            one(if csv.len() > MAX_TEXT_TABLE {
+                (Value::Null, true)
             } else {
-                Vec::new()
-            };
-            let mut out = Table::new(Vec::new());
-            out.rows = if truth(v.p("retain_columns"), false) {
-                t.rows.clone()
-            } else {
-                vec![BTreeMap::new(); t.rows.len()]
-            };
-            for (name, how) in &sc.columns {
-                let cells: Result<Vec<Value>, String> = match how {
-                    From::Column(c) => Ok(t
-                        .rows
-                        .iter()
-                        .map(|r| r.get(c).cloned().unwrap_or(Value::Null))
-                        .collect()),
-                    From::Nothing => Ok(vec![Value::Null; t.rows.len()]),
-                    From::Expr(ast, kind) => per_row(sc, ast, &t, |_, x| match kind {
-                        '+' => num(&x).map_or(Value::Null, N::value),
-                        '&' => Value::Bool(truth(&x, false)),
-                        _ => x,
-                    }),
-                };
-                match cells {
-                    Ok(cells) => {
-                        for (r, c) in out.rows.iter_mut().zip(cells) {
-                            r.insert(name.clone(), c);
-                        }
-                    }
-                    Err(e) => {
-                        return vec![("out", Value::Null, false), ("error", Value::Str(e), false)]
-                    }
-                }
-                if !cols.contains(name) {
-                    cols.push(name.clone());
-                }
-            }
-            out.columns = cols;
-            let (val, bad) = table_out(&out);
-            vec![("out", val, bad), ("error", Value::Null, false)]
+                (Value::Str(csv), false)
+            })
         }
-        Op::Sort => {
-            let Some(mut t) = input_table(v) else {
-                return nul();
-            };
-            let col = ptext(v, "column");
-            if t.columns.contains(&col) {
-                let method = ptext(v, "method");
-                let desc = ptext(v, "order") == "descending";
-                t.rows.sort_by(|a, b| {
-                    order(
-                        a.get(&col).unwrap_or(&Value::Null),
-                        b.get(&col).unwrap_or(&Value::Null),
-                        &method,
-                        desc,
-                    )
-                });
-            }
-            one(table_out(&t))
+    }
+}
+
+/// `table_from_json`: the table at `selector` in a JSON text or value, and whether it did not parse.
+fn from_json(v: &View) -> Outs {
+    let parsed = match v.inv {
+        Value::Str(s) => super::text::parse_json(s).ok(),
+        Value::Null => None,
+        x => Some(x.clone()),
+    };
+    let Some(j) = parsed else {
+        return vec![
+            ("out", Value::Null, false),
+            ("parse_error", Value::Bool(true), false),
+        ];
+    };
+    let at = select(&j, &ptext(v, "selector"));
+    let t = match at {
+        Some(Value::Map(m)) if m.contains_key("rows") => {
+            Table::from_value(at.unwrap_or(&Value::Null))
         }
-        Op::Filter | Op::RemoveRows => {
-            let (Some(t), Some(sc)) = (input_table(v), sc) else {
-                return vec![("out", Value::Null, false), ("error", Value::Null, false)];
-            };
-            let Some(ast) = sc.expr.as_ref() else {
-                return nul();
-            };
-            match per_row(sc, ast, &t, |_, x| truth(&x, false)) {
-                Ok(keep) => {
-                    let remove = op == Op::RemoveRows;
-                    let rows = t
-                        .rows
-                        .iter()
-                        .zip(keep)
-                        .filter(|(_, k)| *k != remove)
-                        .map(|(r, _)| r.clone())
-                        .collect();
-                    let (val, bad) = table_out(&Table {
-                        columns: t.columns.clone(),
-                        rows,
-                    });
-                    vec![("out", val, bad), ("error", Value::Null, false)]
-                }
-                Err(e) => vec![("out", Value::Null, false), ("error", Value::Str(e), false)],
-            }
-        }
-        Op::EditRows => {
-            let (Some(mut t), Some(sc)) = (input_table(v), sc) else {
-                return vec![("out", Value::Null, false), ("error", Value::Null, false)];
-            };
-            let Some(ast) = sc.expr.as_ref() else {
-                return nul();
-            };
-            let Value::Map(cells) = v.p("cells") else {
-                return vec![
-                    ("out", table_out(&t).0, false),
-                    ("error", Value::Null, false),
-                ];
-            };
-            match per_row(sc, ast, &t, |_, x| truth(&x, false)) {
-                Ok(hit) => {
-                    for (r, h) in t.rows.iter_mut().zip(hit) {
-                        if h {
-                            r.extend(cells.iter().map(|(k, x)| (k.clone(), x.clone())));
-                        }
-                    }
-                    for k in cells.keys() {
-                        if !t.columns.contains(k) {
-                            t.columns.push(k.clone());
-                        }
-                    }
-                    let (val, bad) = table_out(&t);
-                    vec![("out", val, bad), ("error", Value::Null, false)]
-                }
-                Err(e) => vec![("out", Value::Null, false), ("error", Value::Str(e), false)],
-            }
-        }
-        Op::GroupBy => {
-            let Some(t) = input_table(v) else {
-                return nul();
-            };
-            let base = ptext(v, "column");
-            if !t.columns.contains(&base) {
-                return nul();
-            }
-            let Ok(aggs) = aggregates(match v.p("aggregates") {
-                Value::Null => None,
-                x => Some(x),
-            }) else {
-                return nul();
-            };
-            let blank = truth(v.p("include_blank"), false);
-            let mut keys: Vec<String> = Vec::new();
-            let mut groups: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-            for (i, r) in t.rows.iter().enumerate() {
-                let k = match r.get(&base) {
-                    None | Some(Value::Null) => String::new(),
-                    Some(x) => bounded_text(x).unwrap_or_default(),
-                };
-                if k.is_empty() && !blank {
-                    continue;
-                }
-                if !groups.contains_key(&k) {
-                    keys.push(k.clone());
-                }
-                groups.entry(k).or_default().push(i);
-            }
-            let mut cols = vec![base.clone()];
-            cols.extend(aggs.iter().map(|(_, _, a)| a.clone()));
-            let nested = truth(v.p("nested"), false);
-            if nested {
-                cols.push("rows".into());
-            }
-            let mut out = Table::new(cols);
-            for k in keys {
-                let idx = &groups[&k];
-                let mut row = BTreeMap::from([(base.clone(), Value::Str(k))]);
-                for (c, m, a) in &aggs {
-                    let cells: Vec<&Value> = idx.iter().map(|i| t.cell(*i, c)).collect();
-                    row.insert(a.clone(), aggregate(m, &cells));
-                }
-                if nested {
-                    let sub = Table {
-                        columns: t.columns.clone(),
-                        rows: idx.iter().map(|i| t.rows[*i].clone()).collect(),
-                    };
-                    row.insert("rows".into(), sub.to_value().unwrap_or(Value::Null));
-                }
-                out.rows.push(row);
-            }
-            one(table_out(&out))
-        }
-        Op::Join => {
-            let (l, r) = (
-                input_table(v),
-                v.ins.get("right").and_then(Table::from_value),
-            );
-            let col = ptext(v, "column");
-            let rcol = match v.p("right_column") {
-                Value::Str(c) if !c.is_empty() => c.clone(),
-                _ => col.clone(),
-            };
-            let kind = ptext(v, "join");
-            match join(l, r, &col, &rcol, &kind) {
-                Some(t) => one(table_out(&t)),
-                None => nul(),
-            }
-        }
-        Op::Page => nul(), // `blocks.rs` pages: it keeps the page
-        Op::Rollup => {
-            let Some(t) = input_table(v) else {
-                return nul();
-            };
-            match rollup(&t, v) {
-                Some(t) => one(table_out(&t)),
-                None => nul(),
-            }
-        }
-        Op::Aggregate => {
-            let Some(t) = input_table(v) else {
-                return nul();
-            };
-            let col = ptext(v, "column");
-            let m = ptext(v, "method");
-            if !t.columns.contains(&col) || !METHODS.contains(&m.as_str()) {
-                return nul();
-            }
-            let cells: Vec<&Value> = (0..t.rows.len()).map(|i| t.cell(i, &col)).collect();
-            one((aggregate(&m, &cells), false))
-        }
-        Op::SelectRows => {
-            let Some(t) = input_table(v) else {
-                return nul();
-            };
-            let idx: Vec<usize> = match v.p("indexes") {
-                Value::Array(a) => a.iter().filter_map(|x| super::whole(x, MAX_ROWS)).collect(),
-                Value::Str(s) => s
-                    .split(',')
-                    .filter_map(|x| x.trim().parse::<usize>().ok())
-                    .collect(),
-                x => super::whole(x, MAX_ROWS).into_iter().collect(),
-            };
-            let rows = idx
-                .into_iter()
-                .take(MAX_ROWS)
-                .filter_map(|i| t.rows.get(i).cloned())
-                .collect();
-            one(table_out(&Table {
-                columns: t.columns.clone(),
-                rows,
-            }))
-        }
-        Op::SelectColumns => {
-            let Some(t) = input_table(v) else {
-                return nul();
-            };
-            let mut cols: Vec<String> = Vec::new();
-            for c in name_list(v.p("columns")) {
-                if t.columns.contains(&c) && !cols.contains(&c) {
-                    cols.push(c);
-                }
-            }
-            let rows = t
-                .rows
-                .iter()
-                .map(|r| {
-                    cols.iter()
-                        .map(|c| (c.clone(), r.get(c).cloned().unwrap_or(Value::Null)))
-                        .collect()
-                })
-                .collect();
-            one(table_out(&Table {
-                columns: cols,
-                rows,
-            }))
-        }
-        Op::Columns => {
-            let Some(t) = input_table(v) else {
-                return nul();
-            };
-            let mut out = Table::new(vec!["name".into(), "type".into()]);
-            for c in &t.columns {
-                out.rows.push(BTreeMap::from([
-                    ("name".to_owned(), Value::Str(c.clone())),
-                    ("type".to_owned(), Value::from(column_type(&t, c))),
-                ]));
-            }
-            one(table_out(&out))
-        }
-        Op::RowCells => {
-            let Some(t) = input_table(v) else {
-                return vec![("out", Value::Null, false), ("count", Value::Null, false)];
-            };
-            let row = super::whole(v.p("row"), MAX_ROWS)
-                .and_then(|i| t.rows.get(i))
-                .map(|r| {
-                    Value::Map(
-                        t.columns
-                            .iter()
-                            .map(|c| (c.clone(), r.get(c).cloned().unwrap_or(Value::Null)))
-                            .collect(),
-                    )
-                })
-                .unwrap_or(Value::Null);
+        Some(Value::Array(a)) => Some(flatten(a)),
+        Some(m @ Value::Map(_)) => Some(flatten(std::slice::from_ref(m))),
+        _ => None,
+    };
+    match t {
+        Some(t) => {
+            let (val, bad) = table_out(t);
             vec![
-                ("out", row, false),
-                ("count", Value::UInt(t.rows.len() as u64), false),
+                ("out", val, bad),
+                ("parse_error", Value::Bool(false), false),
             ]
         }
-        Op::AddRow => {
-            let Some(mut t) = input_table(v) else {
-                return nul();
-            };
-            if let Value::Map(r) = v.p("row") {
-                for k in r.keys() {
-                    if !t.columns.contains(k) {
-                        t.columns.push(k.clone());
-                    }
+        None => vec![
+            ("out", Value::Null, false),
+            ("parse_error", Value::Bool(at.is_none()), false),
+        ],
+    }
+}
+
+/// `table_to_json`: the rows as a JSON text.
+fn to_json(v: &View) -> Outs {
+    match input_table(v) {
+        None => nul(),
+        Some(t) => {
+            let rows = Value::Array(t.rows.iter().map(|r| Value::Map(r.clone())).collect());
+            let s = super::text::stringify(&rows, truth(v.p("pretty"), false));
+            one(s
+                .filter(|s| s.len() <= MAX_TEXT_TABLE)
+                .map_or((Value::Null, true), |s| (Value::Str(s), false)))
+        }
+    }
+}
+
+/// `table_map_columns`: each column of `mapping` from a column, a per-row script or nothing.
+fn map_columns(v: &View, sc: Option<&mut Scripts>) -> Outs {
+    let (Some(t), Some(sc)) = (input_table(v), sc) else {
+        return vec![("out", Value::Null, false), ("error", Value::Null, false)];
+    };
+    let mut cols: Vec<String> = if truth(v.p("retain_columns"), false) {
+        t.columns.clone()
+    } else {
+        Vec::new()
+    };
+    let mut out = Table::new(Vec::new());
+    out.rows = if truth(v.p("retain_columns"), false) {
+        t.rows.clone()
+    } else {
+        vec![BTreeMap::new(); t.rows.len()]
+    };
+    let Scripts {
+        engine,
+        columns,
+        vars,
+        ..
+    } = sc;
+    for (name, how) in columns.iter() {
+        let cells: Result<Vec<Value>, RowError> = match how {
+            From::Column(c) => Ok(t
+                .rows
+                .iter()
+                .map(|r| r.get(c).cloned().unwrap_or(Value::Null))
+                .collect()),
+            From::Nothing => Ok(vec![Value::Null; t.rows.len()]),
+            From::Expr(ast, kind) => per_row(engine, vars, ast, &t, |_, x| match kind {
+                '+' => num(&x).map_or(Value::Null, N::value),
+                '&' => Value::Bool(truth(&x, false)),
+                _ => x,
+            }),
+        };
+        match cells {
+            Ok(cells) => {
+                for (r, c) in out.rows.iter_mut().zip(cells) {
+                    r.insert(name.clone(), c);
                 }
-                t.rows.push(r.clone());
             }
-            one(table_out(&t))
+            Err(e) => {
+                return vec![
+                    ("out", Value::Null, false),
+                    ("error", Value::Str(e.to_string()), false),
+                ]
+            }
         }
-        Op::Transpose => {
-            let Some(t) = input_table(v) else {
-                return nul();
+        if !cols.contains(name) {
+            cols.push(name.clone());
+        }
+    }
+    out.columns = cols;
+    let (val, bad) = table_out(out);
+    vec![("out", val, bad), ("error", Value::Null, false)]
+}
+
+/// `table_sort`: the rows in the order of `column`.
+fn sort_rows(v: &View) -> Outs {
+    let Some(mut t) = input_table(v) else {
+        return nul();
+    };
+    let col = ptext(v, "column");
+    if t.columns.contains(&col) {
+        let method = ptext(v, "method");
+        let desc = ptext(v, "order") == "descending";
+        t.rows.sort_by(|a, b| {
+            order(
+                a.get(&col).unwrap_or(&Value::Null),
+                b.get(&col).unwrap_or(&Value::Null),
+                &method,
+                desc,
+            )
+        });
+    }
+    one(table_out(t))
+}
+
+/// `table_filter`, `table_remove_rows`: the rows the per-row script keeps, or the others.
+fn filter_rows(op: Op, v: &View, sc: Option<&mut Scripts>) -> Outs {
+    let (Some(t), Some(sc)) = (input_table(v), sc) else {
+        return vec![("out", Value::Null, false), ("error", Value::Null, false)];
+    };
+    let Scripts {
+        engine, expr, vars, ..
+    } = sc;
+    let Some(ast) = expr.as_ref() else {
+        return nul();
+    };
+    match per_row(engine, vars, ast, &t, |_, x| truth(&x, false)) {
+        Ok(keep) => {
+            let remove = op == Op::RemoveRows;
+            // the rows that stay are moved out of the parsed table, not copied
+            let Table { columns, rows } = t;
+            let rows = rows
+                .into_iter()
+                .zip(keep)
+                .filter(|(_, k)| *k != remove)
+                .map(|(r, _)| r)
+                .collect();
+            let (val, bad) = table_out(Table { columns, rows });
+            vec![("out", val, bad), ("error", Value::Null, false)]
+        }
+        Err(e) => vec![
+            ("out", Value::Null, false),
+            ("error", Value::Str(e.to_string()), false),
+        ],
+    }
+}
+
+/// `table_edit_rows`: `cells` set in the rows the per-row script picks.
+fn edit_rows(v: &View, sc: Option<&mut Scripts>) -> Outs {
+    let (Some(mut t), Some(sc)) = (input_table(v), sc) else {
+        return vec![("out", Value::Null, false), ("error", Value::Null, false)];
+    };
+    let Scripts {
+        engine, expr, vars, ..
+    } = sc;
+    let Some(ast) = expr.as_ref() else {
+        return nul();
+    };
+    let Value::Map(cells) = v.p("cells") else {
+        return vec![
+            ("out", table_out(t).0, false),
+            ("error", Value::Null, false),
+        ];
+    };
+    match per_row(engine, vars, ast, &t, |_, x| truth(&x, false)) {
+        Ok(hit) => {
+            for (r, h) in t.rows.iter_mut().zip(hit) {
+                if h {
+                    r.extend(cells.iter().map(|(k, x)| (k.clone(), x.clone())));
+                }
+            }
+            for k in cells.keys() {
+                if !t.columns.contains(k) {
+                    t.columns.push(k.clone());
+                }
+            }
+            let (val, bad) = table_out(t);
+            vec![("out", val, bad), ("error", Value::Null, false)]
+        }
+        Err(e) => vec![
+            ("out", Value::Null, false),
+            ("error", Value::Str(e.to_string()), false),
+        ],
+    }
+}
+
+/// `table_group_by`: one row per value of `column`, with its aggregates and its rows.
+fn group_by(v: &View) -> Outs {
+    let Some(t) = input_table(v) else {
+        return nul();
+    };
+    let base = ptext(v, "column");
+    if !t.columns.contains(&base) {
+        return nul();
+    }
+    let Ok(aggs) = aggregates(match v.p("aggregates") {
+        Value::Null => None,
+        x => Some(x),
+    }) else {
+        return nul();
+    };
+    let blank = truth(v.p("include_blank"), false);
+    let mut keys: Vec<String> = Vec::new();
+    let mut groups: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    for (i, r) in t.rows.iter().enumerate() {
+        let k = match r.get(&base) {
+            None | Some(Value::Null) => String::new(),
+            Some(x) => bounded_text(x).unwrap_or_default(),
+        };
+        if k.is_empty() && !blank {
+            continue;
+        }
+        if !groups.contains_key(&k) {
+            keys.push(k.clone());
+        }
+        groups.entry(k).or_default().push(i);
+    }
+    let mut cols = vec![base.clone()];
+    cols.extend(aggs.iter().map(|(_, _, a)| a.clone()));
+    let nested = truth(v.p("nested"), false);
+    if nested {
+        cols.push("rows".into());
+    }
+    let mut out = Table::new(cols);
+    for k in keys {
+        let idx = &groups[&k];
+        let mut row = BTreeMap::from([(base.clone(), Value::Str(k))]);
+        for (c, m, a) in &aggs {
+            let cells: Vec<&Value> = idx.iter().map(|i| t.cell(*i, c)).collect();
+            row.insert(a.clone(), aggregate(m, &cells));
+        }
+        if nested {
+            let sub = Table {
+                columns: t.columns.clone(),
+                rows: idx.iter().map(|i| t.rows[*i].clone()).collect(),
             };
-            one(table_out(&transpose(&t, v)))
+            row.insert("rows".into(), sub.to_value().unwrap_or(Value::Null));
         }
-        Op::FromMap => match v.inv {
-            Value::Map(m) if !m.contains_key("rows") => {
-                let t = Table {
-                    columns: m.keys().cloned().collect(),
-                    rows: vec![m.clone()],
-                };
-                one(table_out(&t))
+        out.rows.push(row);
+    }
+    one(table_out(out))
+}
+
+/// `table_join`: `in` joined with `right`.
+fn join_tables(v: &View) -> Outs {
+    let (l, r) = (
+        input_table(v),
+        v.ins.get("right").and_then(|r| Table::from_value(r)),
+    );
+    let col = ptext(v, "column");
+    let rcol = match v.p("right_column") {
+        Value::Str(c) if !c.is_empty() => c.clone(),
+        _ => col.clone(),
+    };
+    let kind = ptext(v, "join");
+    match join(l, r, &col, &rcol, &kind) {
+        Some(t) => one(table_out(t)),
+        None => nul(),
+    }
+}
+
+/// `table_aggregate`: one aggregate of a column.
+fn aggregate_column(v: &View) -> Outs {
+    let Some(t) = input_table(v) else {
+        return nul();
+    };
+    let col = ptext(v, "column");
+    let m = ptext(v, "method");
+    if !t.columns.contains(&col) || !METHODS.contains(&m.as_str()) {
+        return nul();
+    }
+    let cells: Vec<&Value> = (0..t.rows.len()).map(|i| t.cell(i, &col)).collect();
+    one((aggregate(&m, &cells), false))
+}
+
+/// `table_select_rows`: the rows at `indexes`.
+fn select_rows(v: &View) -> Outs {
+    let Some(t) = input_table(v) else {
+        return nul();
+    };
+    let idx: Vec<usize> = match v.p("indexes") {
+        Value::Array(a) => a.iter().filter_map(|x| super::whole(x, MAX_ROWS)).collect(),
+        Value::Str(s) => s
+            .split(',')
+            .filter_map(|x| x.trim().parse::<usize>().ok())
+            .collect(),
+        x => super::whole(x, MAX_ROWS).into_iter().collect(),
+    };
+    let rows = idx
+        .into_iter()
+        .take(MAX_ROWS)
+        .filter_map(|i| t.rows.get(i).cloned())
+        .collect();
+    one(table_out(Table {
+        columns: t.columns.clone(),
+        rows,
+    }))
+}
+
+/// `table_select_columns`: the columns `columns` names, in its order.
+fn select_columns(v: &View) -> Outs {
+    let Some(t) = input_table(v) else {
+        return nul();
+    };
+    let mut cols: Vec<String> = Vec::new();
+    for c in name_list(v.p("columns")) {
+        if t.columns.contains(&c) && !cols.contains(&c) {
+            cols.push(c);
+        }
+    }
+    let rows = t
+        .rows
+        .iter()
+        .map(|r| {
+            cols.iter()
+                .map(|c| (c.clone(), r.get(c).cloned().unwrap_or(Value::Null)))
+                .collect()
+        })
+        .collect();
+    one(table_out(Table {
+        columns: cols,
+        rows,
+    }))
+}
+
+/// `table_columns`: the name and the type of each column.
+fn column_list(v: &View) -> Outs {
+    let Some(t) = input_table(v) else {
+        return nul();
+    };
+    let mut out = Table::new(vec!["name".into(), "type".into()]);
+    for c in &t.columns {
+        out.rows.push(BTreeMap::from([
+            ("name".to_owned(), Value::Str(c.clone())),
+            ("type".to_owned(), Value::from(column_type(&t, c))),
+        ]));
+    }
+    one(table_out(out))
+}
+
+/// `table_row_cells`: the cells of the row at `row`, and the count of rows.
+fn row_cells(v: &View) -> Outs {
+    let Some(t) = input_table(v) else {
+        return vec![("out", Value::Null, false), ("count", Value::Null, false)];
+    };
+    let row = super::whole(v.p("row"), MAX_ROWS)
+        .and_then(|i| t.rows.get(i))
+        .map(|r| {
+            Value::Map(
+                t.columns
+                    .iter()
+                    .map(|c| (c.clone(), r.get(c).cloned().unwrap_or(Value::Null)))
+                    .collect(),
+            )
+        })
+        .unwrap_or(Value::Null);
+    vec![
+        ("out", row, false),
+        ("count", Value::UInt(t.rows.len() as u64), false),
+    ]
+}
+
+/// `table_add_row`: the table with `row` added, and its new columns.
+fn add_row(v: &View) -> Outs {
+    let Some(mut t) = input_table(v) else {
+        return nul();
+    };
+    if let Value::Map(r) = v.p("row") {
+        for k in r.keys() {
+            if !t.columns.contains(k) {
+                t.columns.push(k.clone());
             }
-            x => match Table::from_value(x) {
-                Some(t) => one(table_out(&t)),
-                None => nul(),
-            },
+        }
+        t.rows.push(r.clone());
+    }
+    one(table_out(t))
+}
+
+/// `table_from_map`: a map as a table of one row, or a table value as it is.
+fn from_map(v: &View) -> Outs {
+    match v.inv {
+        Value::Map(m) if !m.contains_key("rows") => {
+            let t = Table {
+                columns: m.keys().cloned().collect(),
+                rows: vec![m.clone()],
+            };
+            one(table_out(t))
+        }
+        x => match Table::from_value(x) {
+            Some(t) => one(table_out(t)),
+            None => nul(),
         },
     }
 }
@@ -1186,8 +1341,7 @@ pub(super) fn aggregate(method: &str, cells: &[&Value]) -> Value {
                 "std_deviation" => super::math::Stat::StdDeviation,
                 _ => super::math::Stat::Mode,
             };
-            let items: Vec<Value> = cells.iter().map(|v| (*v).clone()).collect();
-            super::math::stat(st, &items)
+            super::math::stat(st, cells)
         }
         _ => Value::Null,
     }
@@ -1590,6 +1744,61 @@ mod tests {
         }
     }
 
+    /// Per-row scripts of `expr` with two more functions: `off_core(ms)` stands for a
+    /// preemption (wall time goes by, the thread uses no CPU), `burn(ms)` uses CPU time.
+    fn timed_scripts(expr: &str) -> Scripts {
+        let mut engine = script::engine();
+        engine.register_fn("off_core", |ms: i64| {
+            std::thread::sleep(Duration::from_millis(ms.unsigned_abs()))
+        });
+        engine.register_fn("burn", |ms: i64| {
+            let b = crate::cpu_clock::Budget::start(Duration::from_millis(ms.unsigned_abs()));
+            while !b.spent() {}
+        });
+        let ast = script::compile(&engine, expr, ROW_VARS).unwrap();
+        Scripts {
+            engine,
+            expr: Some(ast),
+            columns: Vec::new(),
+            vars: script::Vars::new(ROW_VARS),
+        }
+    }
+
+    /// The 100 ms of a table's scripts are CPU time of the thread (spec 06): a thread the host
+    /// keeps off its core for longer still gives its table. (With the wall clock five rows of
+    /// 30 ms off the core ended the table at row 4.)
+    #[test]
+    fn time_off_the_core_is_not_the_tables() {
+        if crate::cpu_clock::thread_cpu().is_none() {
+            return; // no thread CPU clock here: the wall clock decides
+        }
+        let rows = |n: usize| Table {
+            columns: vec!["i".into()],
+            rows: (0..n)
+                .map(|i| map(&[("i", Value::from(i as i64))]))
+                .collect(),
+        };
+        let mut sc = timed_scripts("off_core(30); true");
+        let ast = sc.expr.clone().unwrap();
+        let started = std::time::Instant::now();
+        let kept = per_row(&sc.engine, &mut sc.vars, &ast, &rows(5), |_, x| {
+            truth(&x, false)
+        })
+        .expect("not a timeout");
+        assert!(started.elapsed() > SCRIPT_BUDGET, "{:?}", started.elapsed());
+        assert_eq!(kept, [true; 5]);
+        // scripts that do use their 100 ms still end the table (8 ms a row, under the 10 ms
+        // of one call)
+        let mut sc = timed_scripts("burn(8); true");
+        let ast = sc.expr.clone().unwrap();
+        let e = per_row(&sc.engine, &mut sc.vars, &ast, &rows(40), |_, x| {
+            truth(&x, false)
+        })
+        .unwrap_err();
+        assert!(matches!(e, RowError::Budget), "{e:?}");
+        assert!(e.to_string().contains("longer than 100 ms"), "{e}");
+    }
+
     fn t2() -> Table {
         Table {
             columns: vec!["zone".into(), "label".into()],
@@ -1612,18 +1821,20 @@ mod tests {
             .map(|p| (p.name.to_owned(), p.default))
             .collect();
         cfg.extend(kv.iter().map(|(k, v)| ((*k).to_owned(), v.clone())));
-        let sc = scripts(op, &cfg).unwrap();
-        let insm = map(ins);
+        let mut sc = scripts(op, &cfg).unwrap();
+        let insm: BTreeMap<String, crate::nodes::Payload> = ins
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), v.clone().into()))
+            .collect();
         calc(
             op,
             &View {
                 inv: &inv,
                 params: &cfg,
-                items: Vec::new(),
                 now_us: 0,
                 ins: &insm,
             },
-            sc.as_ref(),
+            sc.as_mut(),
         )
     }
 

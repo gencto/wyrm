@@ -32,7 +32,7 @@ use wyrm_history_sync::http::Client as HttpClient;
 use wyrm_history_sync::{sigv4, TargetError};
 use wyrm_link_api::{App, AppError, ConnId, Host, Level, ReqId, Rights, SubId, TimerId, Who};
 
-use platform::{azure_sas, device_and_metric, json_sample, json_value, url_encode, Map, Payload};
+use platform::{azure_sas, device_and_metric, json_sample, json_value, Map, Payload};
 pub use platform::{Def, Kind};
 use sparkplug::{DataType, Metric};
 
@@ -433,7 +433,9 @@ impl Up {
     ) -> Result<(Vec<u8>, Option<u64>), String> {
         let d = &self.def;
         let client_id = d.client_id(site);
-        let keep = d.uint("keep_alive_s", u64::from(platform::DEFAULT_KEEP_ALIVE_S)) as u16;
+        let keep = u16::try_from(d.uint("keep_alive_s", u64::from(platform::DEFAULT_KEEP_ALIVE_S)))
+            .ok()
+            .ok_or("keep_alive_s: above 65535")?;
         let (username, password, sas_until, will);
         match d.kind {
             Kind::Mqtt | Kind::Sparkplug => {
@@ -528,7 +530,11 @@ impl Up {
             return;
         }
         if self.def.kind == Kind::Sparkplug {
-            self.sp.bd_seq = store::next_bdseq(host, &self.def.name);
+            match store::next_bdseq(host, &self.def.name) {
+                Ok(b) => self.sp.bd_seq = b,
+                // no session with a bdSeq that is not kept; tried again after the backoff
+                Err(e) => return self.lost(host, Lost::Reconnect(format!("bdSeq not kept: {e}"))),
+            }
             self.sp.seq = 0;
         }
         let (packet, sas_until) = match self.connect_packet(now, site, secret.as_deref()) {
@@ -761,7 +767,8 @@ impl Up {
 
     fn flush_mqtt(&mut self, host: &mut dyn Host, now: u64) -> Result<(), Lost> {
         let prefix = self.def.str("topic_prefix").to_owned();
-        let qos = self.def.uint("qos", 0) as u8;
+        // checked to 0 or 1 when the upstream was added; anything else is no QoS 1
+        let qos = u8::from(self.def.uint("qos", 0) == 1);
         let retain = self.def.flag("retain", true);
         let mode = self.def.payload();
         let mut sends = 0;
@@ -1069,8 +1076,11 @@ impl Up {
         };
         let date = sigv4::amz_date(now);
         let host_header = http.host_header();
-        let path = format!("/topics/{}", url_encode(self.def.str("topic")));
-        let payload_hash = sigv4::sha256_hex(body);
+        let path = format!(
+            "/topics/{}",
+            wyrm_core::weburl::percent_encode(self.def.str("topic"))
+        );
+        let payload_hash = wyrm_core::hex::sha256_hex(body);
         let signed = [
             ("host", host_header.as_str()),
             ("x-amz-content-sha256", payload_hash.as_str()),
@@ -1297,6 +1307,9 @@ pub struct Uplink {
     total_published: u64,
     total_dropped: u64,
     stats_shown: BTreeMap<&'static str, u64>,
+    /// Stored upstreams this build could not load (a URL it refuses, a newer form): kept
+    /// in the index, so a later Add or Remove does not drop them from the store.
+    unloaded: Vec<String>,
 }
 
 /// `(site, own, net, upstreams)` of the params.
@@ -1472,7 +1485,8 @@ impl Uplink {
                 .map(|u| u.def.name.clone())
                 .chain([def.name.clone()])
                 .collect();
-            store::put_index(host, &names)?;
+            self.unloaded.retain(|n| *n != def.name);
+            store::put_index(host, &self.with_unloaded(names))?;
         }
         let name = def.name.clone();
         let up = Up::new(def, rights);
@@ -1514,8 +1528,18 @@ impl Uplink {
             .filter(|u| !u.def.from_config)
             .map(|u| u.def.name.clone())
             .collect();
-        store::put_index(host, &names)?;
+        store::put_index(host, &self.with_unloaded(names))?;
         Ok(())
+    }
+
+    /// `names` and the stored upstreams that did not load: the index to write.
+    fn with_unloaded(&self, mut names: Vec<String>) -> Vec<String> {
+        for n in &self.unloaded {
+            if !names.contains(n) {
+                names.push(n.clone());
+            }
+        }
+        names
     }
 
     /// The form of an Edit: the stored fields with the given ones over them.
@@ -1524,17 +1548,14 @@ impl Uplink {
             .ups
             .get(name)
             .ok_or_else(|| AppError::new(Status::NotFound, name))?;
-        let Value::Map(mut m) = up.def.to_value() else {
-            unreachable!()
-        };
+        let mut m = up.def.to_map();
         for k in ["name", "kind", "from_config"] {
             m.remove(k);
         }
         for (k, v) in args {
             match v {
-                Value::Null => {
-                    m.remove(k);
-                }
+                // not given (spec 05 0.2.38: no parameter here says `clears`): kept
+                Value::Null => {}
                 Value::Str(s) if s.is_empty() && k != "select" => {
                     m.remove(k);
                 }
@@ -1567,7 +1588,7 @@ impl App for Uplink {
             upstreams: configured,
         } = params_of(config)?;
         // the link root belongs to the host; the actions go on it
-        for kind in Kind::ALL {
+        for &kind in Kind::ALL {
             let (name, a) = tree::add_action(kind);
             host.declare_action("", &name, a);
         }
@@ -1589,6 +1610,7 @@ impl App for Uplink {
             total_published: 0,
             total_dropped: 0,
             stats_shown: BTreeMap::new(),
+            unloaded: Vec::new(),
         };
         // from wyrmd.json5 first: a name there wins over a stored one
         for v in configured {
@@ -1641,7 +1663,35 @@ impl App for Uplink {
                         }
                     }
                 }
-                Err(e) => host.log(Level::Error, &format!("uplink {name}: {e}")),
+                Err(e) => {
+                    host.log(
+                        Level::Error,
+                        &format!("uplink {name}: {e}; kept in the store"),
+                    );
+                    // shown with why, and removable
+                    host.declare_node(&name, wyrm_core::NodeMeta::folder());
+                    let error = tree::leaf(&name, "error");
+                    host.declare_node(
+                        &error,
+                        wyrm_core::NodeMeta::leaf(wyrm_core::TypeCode::String)
+                            .attr("description", "Why this build does not load it."),
+                    );
+                    let t = host.now_us();
+                    host.update(
+                        &error,
+                        Sample {
+                            v: Value::Str(e),
+                            q: Quality::Good,
+                            t,
+                        },
+                    );
+                    for (a, meta) in tree::upstream_actions(Kind::Mqtt, false) {
+                        if a == "remove" {
+                            host.declare_action(&name, a, meta);
+                        }
+                    }
+                    app.unloaded.push(name);
+                }
             }
         }
         let now = host.now_us();
@@ -1718,6 +1768,20 @@ impl App for Uplink {
             return Ok(Value::Null);
         }
         let name = path.to_owned();
+        if action == "remove" && self.unloaded.contains(&name) {
+            // a stored upstream this build does not load: only its removal
+            host.remove_node(&name);
+            store::delete(host, &name);
+            self.unloaded.retain(|n| *n != name);
+            let names: Vec<String> = self
+                .ups
+                .values()
+                .filter(|u| !u.def.from_config)
+                .map(|u| u.def.name.clone())
+                .collect();
+            store::put_index(host, &self.with_unloaded(names))?;
+            return Ok(Value::Null);
+        }
         if !self.ups.contains_key(&name) {
             return Err(AppError::new(Status::NotFound, path));
         }
@@ -1733,7 +1797,9 @@ impl App for Uplink {
                 } else {
                     host.store_put(&store::secret_key(&name), pw.as_bytes())?;
                 }
-                let up = self.ups.get_mut(&name).unwrap_or_else(|| unreachable!());
+                let Some(up) = self.ups.get_mut(&name) else {
+                    return Err(AppError::new(Status::NotFound, name));
+                };
                 up.restart(host);
                 up.show(host, now);
                 self.arm(host, &name);
@@ -1741,7 +1807,9 @@ impl App for Uplink {
             }
             "test_connection" => {
                 let site = self.site.clone();
-                let up = self.ups.get_mut(&name).unwrap_or_else(|| unreachable!());
+                let Some(up) = self.ups.get_mut(&name) else {
+                    return Err(AppError::new(Status::NotFound, name));
+                };
                 let (ok, message) = match up.test(host, now, site.as_deref()) {
                     Ok(m) => (true, m),
                     Err(m) => (false, m),
@@ -1773,7 +1841,9 @@ impl App for Uplink {
                 if moved {
                     host.store_delete(&store::secret_key(&name));
                 }
-                let up = self.ups.get_mut(&name).unwrap_or_else(|| unreachable!());
+                let Some(up) = self.ups.get_mut(&name) else {
+                    return Err(AppError::new(Status::NotFound, name));
+                };
                 up.def = def;
                 up.rights = Some(rights);
                 up.readable.clear();
@@ -1796,7 +1866,9 @@ impl App for Uplink {
                 // the new subscriptions, and the edit cleared what the upstream had sent
                 self.unsubscribe_all(host, &name, &old_select);
                 self.subscribe_all(host, &name);
-                let up = self.ups.get_mut(&name).unwrap_or_else(|| unreachable!());
+                let Some(up) = self.ups.get_mut(&name) else {
+                    return Err(AppError::new(Status::NotFound, name));
+                };
                 up.show(host, now);
                 self.arm(host, &name);
                 Ok(Value::Null)

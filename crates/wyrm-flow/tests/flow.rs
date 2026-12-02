@@ -1,6 +1,15 @@
 //! Flow engine end to end on an in-memory session: a mock link as the
 //! data source and command target, the engine on `wy/test/dataflows`.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable,
+    clippy::print_stdout,
+    reason = "test code: a failed step fails the test"
+)]
+
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -249,20 +258,20 @@ fn num(s: &Sample) -> f64 {
 fn compiler_checks() {
     assert!(def::compile(&peak(1, "a.v + b.v")).is_ok());
     let e = def::compile(&peak(1, "a.v + c.v")).unwrap_err();
-    assert!(e.0.starts_with("nodes.sum.expr:"), "{e}");
+    assert!(e.to_string().starts_with("nodes.sum.expr:"), "{e}");
     // maxperm below what invoke needs
     let mut d = peak(1, "a.v + b.v");
     if let Value::Map(m) = &mut d {
         m.insert("permissions".into(), map(&[("maxperm", s("read"))]));
     }
     let e = def::compile(&d).unwrap_err();
-    assert!(e.0.starts_with("permissions.maxperm"), "{e}");
+    assert!(e.to_string().starts_with("permissions.maxperm"), "{e}");
     // flows never get config (spec 06 step 7)
     if let Value::Map(m) = &mut d {
         m.insert("permissions".into(), map(&[("maxperm", s("config"))]));
     }
     let e = def::compile(&d).unwrap_err();
-    assert!(e.0.contains("at most write"), "{e}");
+    assert!(e.to_string().contains("at most write"), "{e}");
     // cycle without delay, then through delay
     let cyc = |via_delay: bool| {
         map(&[
@@ -287,7 +296,10 @@ fn compiler_checks() {
             ),
         ])
     };
-    assert!(def::compile(&cyc(false)).unwrap_err().0.contains("cycle"));
+    assert!(def::compile(&cyc(false))
+        .unwrap_err()
+        .to_string()
+        .contains("cycle"));
     assert!(def::compile(&cyc(true)).is_ok());
     // bad port and unknown type
     let bad = map(&[
@@ -295,14 +307,17 @@ fn compiler_checks() {
         ("nodes", map(&[("x", map(&[("type", s("scale"))]))])),
         ("edges", arr(&[edge("x.nope", "x.in")])),
     ]);
-    assert!(def::compile(&bad).unwrap_err().0.contains("no output nope"));
+    assert!(def::compile(&bad)
+        .unwrap_err()
+        .to_string()
+        .contains("no output nope"));
     let unk = map(&[
         ("id", s("u")),
         ("nodes", map(&[("x", map(&[("type", s("teleport"))]))])),
     ]);
     assert!(def::compile(&unk)
         .unwrap_err()
-        .0
+        .to_string()
         .contains("unknown node type"));
     // an editor's layout (spec 06 0.2.5): checked, and not part of a node
     let with = |xy: Value| {
@@ -319,7 +334,7 @@ fn compiler_checks() {
         "moving keeps the state"
     );
     let e = def::compile(&with(s("left"))).unwrap_err();
-    assert!(e.0.starts_with("layout.sum"), "{e}");
+    assert!(e.to_string().starts_with("layout.sum"), "{e}");
     // at most MAX_NODES nodes (step 8): each is a task and an inbox
     let many = |n: usize| {
         let nodes = (0..n)
@@ -329,7 +344,7 @@ fn compiler_checks() {
     };
     assert!(def::compile(&many(def::MAX_NODES)).is_ok());
     let e = def::compile(&many(def::MAX_NODES + 1)).unwrap_err();
-    assert!(e.0.starts_with("nodes: 1001 nodes > 1000"), "{e}");
+    assert!(e.to_string().starts_with("nodes: 1001 nodes > 1000"), "{e}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -646,7 +661,7 @@ async fn put_artifact(env: &Env, bytes: Vec<u8>) -> Result<String, wyrm_client::
 async fn wasm_node_hot_load() {
     let mut env = Env::start("wasm").await;
     let a = put_artifact(&env, guests::add(1)).await.unwrap();
-    assert_eq!(a, wyrm_wasm_host::sha256_hex(&guests::add(1)));
+    assert_eq!(a, wyrm_core::hex::sha256_hex(guests::add(1)));
     let spin = put_artifact(&env, guests::spin()).await.unwrap();
     // flow `~val` states (no storage here: watch the publications)
     let states = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -704,7 +719,7 @@ async fn wasm_node_hot_load() {
 
 #[test]
 fn wasm_config_checks() {
-    let ok = |cfg: Value| def::compile(&cfg).map(|_| ()).map_err(|e| e.0);
+    let ok = |cfg: Value| def::compile(&cfg).map(|_| ()).map_err(|e| e.to_string());
     let a = "ab".repeat(32);
     assert!(ok(wasm_flow(1, &a, None)).is_ok());
     let e = ok(wasm_flow(1, "sha256:abc", None)).unwrap_err();

@@ -4,6 +4,8 @@ import 'package:material_ui/material_ui.dart';
 import '../indicators/sweep_bar.dart';
 import '../indicators/wyrm_loader.dart';
 import '../theme/extensions/colors.dart';
+import '../theme/radii.dart';
+import '../theme/sizes.dart';
 import '../theme/typography.dart';
 
 /// The log-in's button (docs/design/specs/login.md §3.6): 50 high, radius 10,
@@ -20,21 +22,20 @@ class LogInButton extends StatelessWidget {
   final bool busy;
 
   /// The ember of a pressed, busy button (the board's `#C9772F`).
-  static const busyFill = Color(0xFFC9772F);
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
     return Material(
-      color: busy ? busyFill : c.ember,
+      color: busy ? c.emberBusy : c.ember,
       clipBehavior: .antiAlias,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.all(Radius.circular(10)),
+        borderRadius: BorderRadius.all(Radius.circular(AppRadii.card)),
       ),
       child: InkWell(
         onTap: busy ? null : onPressed,
         child: SizedBox(
-          height: 50,
+          height: AppSizes.tallButton,
           child: Stack(
             children: [
               Center(
@@ -47,7 +48,7 @@ class LogInButton extends StatelessWidget {
                       busy ? S.current.signingIn : S.current.logIn,
                       style: TextStyle(
                         fontFamily: AppFonts.sans,
-                        fontSize: 16,
+                        fontSize: FontSizes.tallButton,
                         fontWeight: .w600,
                         color: c.onEmber,
                       ),

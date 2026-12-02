@@ -132,7 +132,11 @@ class _ViewTrendState extends State<ViewTrend> {
         if (vm.title.isNotEmpty)
           Text(
             vm.title,
-            style: boardText(size: d.label + 1, weight: .w600, color: c.text1),
+            style: boardText(
+              size: viewFontSize(d.label + 1),
+              weight: .w600,
+              color: c.text1,
+            ),
           ),
         Trend(
           vm: TrendVm(

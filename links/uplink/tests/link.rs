@@ -1,6 +1,15 @@
 //! The uplink against a fake MQTT broker and HTTP server on loopback: every kind's wire form,
 //! credentials, the rate and the queue, births and rebirths, restarts and config entries.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable,
+    clippy::print_stdout,
+    reason = "test code: a failed step fails the test"
+)]
+
 mod common;
 
 use common::{map, s, Broker, HttpServer, SimHost};
@@ -191,6 +200,50 @@ fn rate_and_queue_bounds() {
     *broker.connack.lock().unwrap() = 0;
     h.until("the 5 kept go", |h| h.published("slow") == base + 5);
     assert_eq!(h.leaf("slow", "queued"), Value::UInt(0));
+    // spec 05 0.2.38: a `null` is not given, so the edit keeps the field (`url` is required:
+    // were it taken away, the edit would be refused)
+    h.invoke("slow", "edit", map(&[("url", Value::Null)]))
+        .expect("a null keeps the url");
+}
+
+/// A session opens only with a `bdSeq` that is kept: while the store takes no write, no
+/// CONNECT goes out (a restart would send the same `bdSeq` again); once it works, the session
+/// opens (review 2026-11-16: `next_bdseq` dropped the error). The upstream is one of
+/// `wyrmd.json5`, which loads without a store write.
+#[test]
+fn sparkplug_opens_no_session_with_a_bdseq_that_is_not_kept() {
+    let broker = Broker::start();
+    let mut h = SimHost::new(broker.port).with_mock(1);
+    h.params = map(&[
+        ("site", s("s")),
+        ("own", s("wy/s/downstream/uplink")),
+        ("net", s(&h.net)),
+        (
+            "upstreams",
+            Value::Array(vec![map(&[
+                ("name", s("ign")),
+                ("kind", s("sparkplug")),
+                ("url", s(&format!("mqtt://127.0.0.1:{}", broker.port))),
+                ("group_id", s("Plant")),
+                ("select", s("wy/s/downstream/mock")),
+            ])]),
+        ),
+    ]);
+    h.store_down(true);
+    h.start();
+    for _ in 0..10 {
+        h.advance_ms(1_000);
+        h.settle();
+    }
+    assert_ne!(h.status("ign"), "connected");
+    assert!(
+        broker.seen().connects.is_empty(),
+        "no CONNECT without a kept bdSeq"
+    );
+    assert!(format!("{:?}", h.leaf("ign", "error")).contains("bdSeq not kept"));
+    h.store_down(false);
+    h.until("connected", |h| h.status("ign") == "connected");
+    assert_eq!(broker.seen().connects.len(), 1);
 }
 
 #[test]
@@ -531,6 +584,44 @@ fn definitions_survive_restarts_and_config_entries_are_fixed() {
         !h.nodes.contains_key("rt/status") && !h.store_has("u/rt") && !h.store_has("secret/rt")
     );
     assert_eq!(h.leaf("stats", "upstreams"), Value::UInt(1));
+}
+
+/// Review S4: a stored upstream whose URL this build refuses (the old parser took an empty
+/// port) is not started, and stays in the store through later Adds and Removes; before, the
+/// next index write dropped it.
+#[test]
+fn a_stored_upstream_that_does_not_load_stays_in_the_store() {
+    let broker = Broker::start();
+    let mut h = SimHost::new(broker.port).with_mock(1);
+    let url = format!("mqtt://127.0.0.1:{}", broker.port);
+    h.start();
+    h.invoke("", "add_mqtt", map(&[("name", s("old")), ("url", s(&url))]))
+        .expect("add");
+    // as an older broker kept it: `mqtt://host:` was taken then (the default port)
+    let Some(Value::Map(mut def)) = h.store_value("u/old") else {
+        panic!("no stored def")
+    };
+    def.insert("url".into(), s("mqtt://127.0.0.1:"));
+    h.store_put_value("u/old", &Value::Map(def));
+    h.restart();
+    assert!(!h.nodes.contains_key("old/status"), "not started");
+    h.invoke("", "add_mqtt", map(&[("name", s("new")), ("url", s(&url))]))
+        .expect("add");
+    h.invoke("new", "remove", Value::Null).expect("remove");
+    assert!(h.store_has("u/old"));
+    let Some(Value::Array(index)) = h.store_value("index") else {
+        panic!("no index")
+    };
+    assert_eq!(index, vec![s("old")], "kept in the index");
+    // shown with why, and Remove reaches it
+    assert!(h.nodes.contains_key("old/error"));
+    h.invoke("old", "remove", Value::Null)
+        .expect("remove the kept one");
+    assert!(!h.store_has("u/old") && !h.nodes.contains_key("old/error"));
+    let Some(Value::Array(index)) = h.store_value("index") else {
+        panic!("no index")
+    };
+    assert!(index.is_empty());
 }
 
 /// A second upstream that selects what another one already does gets the current values too,

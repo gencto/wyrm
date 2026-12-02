@@ -1,0 +1,692 @@
+//! Runtime links: `hello`, params, secrets, start and stop, removal,
+//! grants, log levels, and the watch of their states.
+
+use super::*;
+
+/// Token changes of links queued for [`watch_states`]; past them it reads the tokens again.
+const LINK_STATE_FEED: usize = 1024;
+
+/// `links/<id>/state` from liveliness (`downstream/<id>`), the supervisor and the
+/// embedded table.
+pub(super) async fn watch_states(ctl: Arc<Control>, ctx: LinkCtx, embedded: Running) {
+    let down = format!("wy/{}/downstream/*", ctl.cfg.site);
+    // an embedded link declares its token in this process: the handler runs on that
+    // thread and never waits (`wyrm_link_sdk::feed`); what it dropped is read again
+    let (handler, mut live) = wyrm_link_sdk::feed::bounded(LINK_STATE_FEED);
+    let _live = match ctx
+        .client()
+        .liveliness()
+        .declare_subscriber(&down)
+        .history(true)
+        .callback(handler)
+        .await
+    {
+        Ok(s) => s,
+        Err(e) => {
+            warn!("cannot watch {down}: {e}");
+            return;
+        }
+    };
+    let id_of = |k: &str| k.rsplit('/').next().map(str::to_owned);
+    let mut connected: HashSet<String> = HashSet::new();
+    let mut shown: HashMap<String, usize> = HashMap::new();
+    let mut tick = tokio::time::interval(Duration::from_millis(250));
+    // samples were dropped and the tokens are not read again yet: tried on
+    // every tick until a read answers
+    let mut reread = false;
+    loop {
+        tokio::select! {
+            s = live.next() => match s {
+                None => return,
+                Some(Ok(s)) => {
+                    if let Some(id) = id_of(s.key_expr().as_str()) {
+                        match s.kind() {
+                            zenoh::sample::SampleKind::Put => { connected.insert(id); }
+                            zenoh::sample::SampleKind::Delete => { connected.remove(&id); }
+                        }
+                    }
+                }
+                Some(Err(wyrm_link_sdk::feed::Lost)) => reread = true,
+            },
+            _ = tick.tick() => {}
+        }
+        if reread {
+            // the tokens there now are the state
+            if let Ok(replies) = ctx.client().liveliness().get(&down).await {
+                let mut now = HashSet::new();
+                while let Ok(r) = replies.recv_async().await {
+                    if let Some(id) = r.result().ok().and_then(|s| id_of(s.key_expr().as_str())) {
+                        now.insert(id);
+                    }
+                }
+                connected = now;
+                reread = false;
+            }
+        }
+        let running: HashSet<String> = embedded.lock().await.keys().cloned().collect();
+        for def in ctl.registry().links.values() {
+            let up = connected.contains(&def.id);
+            let state = match def.mode {
+                Mode::Embedded if up => "connected",
+                Mode::Embedded if running.contains(&def.id) => "starting",
+                Mode::Embedded => "stopped",
+                Mode::External if up => "connected",
+                Mode::External => "stopped",
+                Mode::Process => match ctl.supervisor.state(&def.id) {
+                    None => "installed",
+                    Some(ProcState::Running(_)) if up => "connected",
+                    Some(ProcState::Running(_) | ProcState::Starting | ProcState::Backoff) => {
+                        "starting"
+                    }
+                    Some(ProcState::Stopping) => "stopping",
+                    Some(ProcState::Stopped) => "stopped",
+                    Some(ProcState::Failed) => "failed",
+                },
+            };
+            let idx = STATES.iter().position(|s| *s == state).unwrap_or(0);
+            if shown.get(&def.id) != Some(&idx) {
+                let path = format!("links/{}/state", def.id);
+                if ctx
+                    .update(&path, Value::UInt(idx as u64), Quality::Good, now_us())
+                    .await
+                    .is_ok()
+                {
+                    shown.insert(def.id.clone(), idx);
+                }
+            }
+        }
+        if ctx.is_closed() {
+            return;
+        }
+    }
+}
+
+/// May the version before this one be the next to open the files? What
+/// `update.json` says ([`crate::release::UpdateFile::previous_may_start`]):
+/// in a trial, from the moment a rollback is asked, and after a rollback
+/// until the version it left current came up.
+pub(super) fn previous_version_may_start(data_dir: &Path) -> bool {
+    crate::release::UpdateFile::load(data_dir).is_some_and(|u| u.previous_may_start())
+}
+
+impl Admin {
+    /// `sys ▸ get_permissions`: the gateway roles' grants, the links' grants
+    /// and the rules of the router ACL, as rows.
+    pub(super) fn permission_rows(&self) -> Value {
+        let mut rows: Vec<Value> = self
+            .ctl
+            .role_grants()
+            .map(|r| r.grants())
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(role, key, p)| perm_row("gateway", &role, &key, p.name()))
+            .collect();
+        for d in self.ctl.registry().links.values() {
+            for g in &d.grants {
+                rows.push(perm_row("link", &d.id, &g.path, g.perm.name()));
+            }
+        }
+        rows.extend(acl_rows(&self.ctl.acl()));
+        Value::Array(rows)
+    }
+
+    /// `links/<id> ▸ get_log`: the last lines a link logged, as rows; an
+    /// external link logs on its own host.
+    pub(super) fn link_log(&self, id: &str, a: GetLog) -> wyrm_link_sdk::Result<Option<Value>> {
+        let (n, level, filter) = (a.lines(), a.level(), a.filter);
+        let def = self.def(id)?;
+        let lines = match def.mode {
+            Mode::Process => self.ctl.supervisor.log_tail(id, n, level, &filter),
+            Mode::Embedded => crate::logs::global()
+                .map(|lc| lc.tail(n, level, &filter, Some(id)))
+                .unwrap_or_default(),
+            Mode::External => {
+                return Err(LinkError::not_supported(
+                    "an external link logs on its own host",
+                ))
+            }
+        };
+        Ok(Some(log_rows(lines)))
+    }
+
+    pub(super) async fn hello(&self, id: &str, a: Hello) -> wyrm_link_sdk::Result<Option<Value>> {
+        let token = a.token.0.expose();
+        let Some(def) = self.ctl.link_of_token(id, token).await else {
+            self.ctl.record(
+                &format!("link:{id}"),
+                AuditOp::Hello,
+                id,
+                Status::PermissionDenied,
+                "",
+            );
+            return Err(LinkError::new(Status::PermissionDenied, ""));
+        };
+        self.ctl
+            .record(&format!("link:{id}"), AuditOp::Hello, id, Status::Ok, "");
+        let mut reply = BTreeMap::new();
+        reply.insert("params".into(), decode_params(&def.params));
+        // Over the link's own mTLS session only (ACL: CN `<id>` alone may
+        // query this key); never logged.
+        reply.insert(
+            "secrets".into(),
+            Value::Map(
+                self.ctl
+                    .secrets
+                    .for_link(id)
+                    .into_iter()
+                    .map(|(k, v)| (k, Value::Bytes(v.to_vec())))
+                    .collect(),
+            ),
+        );
+        let (admin_keys, mut limited_keys) = self.ctl.link_trust();
+        // a file-store link the host named takes the broker's `send`
+        limited_keys.extend(self.ctl.backup_sender_key(id));
+        reply.insert(
+            "admin_keys".into(),
+            Value::Array(
+                admin_keys
+                    .iter()
+                    .map(|k| Value::Bytes(k.to_bytes().to_vec()))
+                    .collect(),
+            ),
+        );
+        // `[key, cap, scopes]`; a key bound to one subject goes in
+        // `bound_keys` as `[key, cap, scopes, subject]`: a link built
+        // before subjects ignores that field and so never trusts it.
+        let entry = |l: &wyrm_link_sdk::LimitedKey| {
+            let mut e = vec![
+                Value::Bytes(l.key.to_bytes().to_vec()),
+                Value::UInt(l.cap.code().into()),
+                Value::Array(l.scopes.iter().cloned().map(Value::Str).collect()),
+            ];
+            e.extend(l.subject.clone().map(Value::Str));
+            Value::Array(e)
+        };
+        let (bound, free): (Vec<_>, Vec<_>) =
+            limited_keys.iter().partition(|l| l.subject.is_some());
+        reply.insert(
+            "limited_keys".into(),
+            Value::Array(free.into_iter().map(entry).collect()),
+        );
+        reply.insert(
+            "bound_keys".into(),
+            Value::Array(bound.into_iter().map(entry).collect()),
+        );
+        reply.insert(
+            "grants".into(),
+            Value::Array(
+                self.ctl
+                    .link_grants(&def)
+                    .into_iter()
+                    .map(|(path, perm)| {
+                        Value::Array(vec![Value::Str(path), Value::UInt(perm.code().into())])
+                    })
+                    .collect(),
+            ),
+        );
+        Ok(Some(Value::Map(reply)))
+    }
+
+    /// New params for a runtime-installed link (validated, linted, kept in
+    /// the history), then a restart so the link runs them. Replies the new
+    /// `rev`. Links from `wyrmd.json5` are edited there.
+    pub(super) async fn update_params(
+        &self,
+        id: &str,
+        params: Value,
+        sub: &str,
+        op: AuditOp,
+    ) -> wyrm_link_sdk::Result<Option<Value>> {
+        let def = self.def(id)?;
+        if def.origin == Origin::Config {
+            return Err(LinkError::not_supported(
+                "defined in wyrmd.json5; change it there",
+            ));
+        }
+        crate::secrets::lint_params(&params, "params").map_err(LinkError::invalid_parameter)?;
+        if def.driver == AGENT_DRIVER {
+            check_agent_refs(&params)?;
+        }
+        // A process package's params are its binary's to parse (at `hello`):
+        // the broker cannot know their type, so they are not checked here, as
+        // at install. Every other link is checked by the driver it runs on (a
+        // `wasm` package by its component's world).
+        let process_package = def
+            .driver
+            .strip_prefix(packages::DRIVER_PREFIX)
+            .and_then(|n| self.ctl.registry().packages.get(n).map(|p| p.kind))
+            == Some(PackageKind::Process);
+        if def.mode != Mode::External && !process_package {
+            self.ctl.host.validate(&def.driver, &params)?;
+        }
+        let old_params = decode_params(&def.params);
+        let drops_key =
+            def.driver == AGENT_DRIVER && !agent_keys_to_drop(&old_params, &params).is_empty();
+        if drops_key {
+            // before the new base is stored: a key that cannot be dropped refuses the edit
+            self.ctl
+                .drop_agent_key_on_new_base(id, &old_params, &params, sub)
+                .map_err(|e| {
+                    LinkError::internal(format!(
+                        "the agent's API key for the old api_base cannot be dropped ({e}); \
+                         nothing changed"
+                    ))
+                })?;
+        }
+        let applied = self.ctl.apply(Op::Update {
+            id: id.to_owned(),
+            mode: def.mode,
+            params: encode_params(&params)?,
+        });
+        if let Err(e) = applied {
+            if drops_key {
+                // the base did not change, but the key is gone: the audit says both
+                self.ctl.record(
+                    sub,
+                    op,
+                    id,
+                    Status::InvalidParameter,
+                    &format!(
+                        "refused ({e}); the params stay, the API key dropped for this edit \
+                         stays dropped: enter it again"
+                    ),
+                );
+            }
+            return Err(rejected(e));
+        }
+        let rev = self.def(id)?.rev;
+        self.ctl
+            .record(sub, op, id, Status::Ok, &format!("rev {rev}"));
+        if def.driver == AGENT_DRIVER {
+            // allowed_prefixes scope its key in every link's trust list
+            self.ctl.schedule_reload();
+        } else if def.mode != Mode::External {
+            self.stop_link(id, sub).await?;
+            self.start_link(id, sub).await?;
+        }
+        Ok(Some(Value::UInt(rev.into())))
+    }
+
+    /// Previous params (oldest first) and the current one: `[{rev, params}]`.
+    pub(super) fn params_history(&self, id: &str) -> wyrm_link_sdk::Result<Option<Value>> {
+        let def = self.def(id)?;
+        let reg = self.ctl.registry();
+        let entry = |rev: u32, params: &[u8]| {
+            let mut m = BTreeMap::new();
+            m.insert("rev".to_owned(), Value::UInt(rev.into()));
+            m.insert("params".to_owned(), decode_params(params));
+            Value::Map(m)
+        };
+        let mut out: Vec<Value> = reg
+            .history
+            .get(id)
+            .into_iter()
+            .flatten()
+            .map(|(r, p)| entry(*r, p))
+            .collect();
+        out.push(entry(def.rev, &def.params));
+        Ok(Some(Value::Array(out)))
+    }
+
+    /// Stores one secret; the link sees it on its next start (`hello`).
+    /// Replies with the secret names, never the values.
+    pub(super) fn set_secret(
+        &self,
+        id: &str,
+        a: SetSecret,
+        sub: &str,
+    ) -> wyrm_link_sdk::Result<Option<Value>> {
+        self.def(id)?;
+        let name = secret_name(&a.name)?;
+        self.ctl
+            .secrets
+            .set(id, name, a.value.0.expose())
+            .map_err(|e| LinkError::internal(e.to_string()))?;
+        self.ctl
+            .record(sub, AuditOp::SetSecret, id, Status::Ok, name);
+        self.reload_if_agent(id);
+        Ok(Some(self.secret_names(id)))
+    }
+
+    pub(super) fn delete_secret(
+        &self,
+        id: &str,
+        a: DeleteSecret,
+        sub: &str,
+    ) -> wyrm_link_sdk::Result<Option<Value>> {
+        self.def(id)?;
+        let name = secret_name(&a.name)?;
+        let had = self
+            .ctl
+            .secrets
+            .remove(id, name)
+            .map_err(|e| LinkError::internal(e.to_string()))?;
+        if !had {
+            return Err(LinkError::not_found(name.to_owned()));
+        }
+        self.ctl
+            .record(sub, AuditOp::DeleteSecret, id, Status::Ok, name);
+        self.reload_if_agent(id);
+        Ok(Some(self.secret_names(id)))
+    }
+
+    pub(super) fn secret_names(&self, id: &str) -> Value {
+        Value::Array(
+            self.ctl
+                .secrets
+                .names(id)
+                .into_iter()
+                .map(Value::Str)
+                .collect(),
+        )
+    }
+
+    pub(super) fn def(&self, id: &str) -> wyrm_link_sdk::Result<LinkDef> {
+        self.ctl
+            .registry()
+            .links
+            .get(id)
+            .cloned()
+            .ok_or_else(|| LinkError::not_found(id.to_owned()))
+    }
+
+    pub(super) async fn start_link(&self, id: &str, sub: &str) -> wyrm_link_sdk::Result<()> {
+        let def = self.def(id)?;
+        if let Some(why) = self.ctl.link_hold(id) {
+            return Err(LinkError::invalid_parameter(why));
+        }
+        match def.mode {
+            Mode::Embedded => start_embedded(&self.ctl, &self.ctx, &self.embedded, &def).await?,
+            Mode::Process => {
+                let spec = self
+                    .ctl
+                    .proc_spec_off(&def)
+                    .await
+                    .ok_or_else(|| LinkError::not_supported("no tls listener"))?;
+                self.ctl.supervisor.start(spec);
+            }
+            Mode::External => return Err(LinkError::not_supported("external links run elsewhere")),
+        }
+        self.ctl.record(sub, AuditOp::Start, id, Status::Ok, "");
+        Ok(())
+    }
+
+    pub(super) async fn stop_link(&self, id: &str, sub: &str) -> wyrm_link_sdk::Result<()> {
+        let def = self.def(id)?;
+        match def.mode {
+            Mode::Embedded => {
+                let link = self.embedded.lock().await.remove(id);
+                if let Some(l) = link {
+                    l.stop().await;
+                }
+            }
+            Mode::Process => self.ctl.supervisor.stop(id).await,
+            Mode::External => return Err(LinkError::not_supported("external links run elsewhere")),
+        }
+        self.ctl.record(sub, AuditOp::Stop, id, Status::Ok, "");
+        Ok(())
+    }
+
+    pub(super) async fn remove(&self, id: &str, sub: &str) -> wyrm_link_sdk::Result<()> {
+        if self.unlink(id, sub).await? {
+            self.ctl.schedule_reload();
+        }
+        Ok(())
+    }
+
+    /// DSA `clearConns`: forget the runtime-installed external links that
+    /// are not connected now. Their ids are retired like any removed remote
+    /// link (ADR 0006): a device needs a new id to come back. Replies the
+    /// removed ids, nothing when there were none.
+    pub(super) async fn clear_conns(&self, sub: &str) -> wyrm_link_sdk::Result<Option<Value>> {
+        let key = format!("wy/{}/downstream/*", self.ctl.cfg.site);
+        let replies = self
+            .ctx
+            .client()
+            .liveliness()
+            .get(&key)
+            .timeout(Duration::from_secs(2))
+            .await
+            .map_err(|e| LinkError::internal(format!("link presence: {e}")))?;
+        let mut up = HashSet::new();
+        while let Ok(r) = replies.recv_async().await {
+            if let Ok(s) = r.result() {
+                if let Some(id) = s.key_expr().as_str().rsplit('/').next() {
+                    up.insert(id.to_owned());
+                }
+            }
+        }
+        let gone: Vec<String> = self
+            .ctl
+            .registry()
+            .links
+            .values()
+            .filter(|d| {
+                d.mode == Mode::External && d.origin == Origin::Runtime && !up.contains(&d.id)
+            })
+            .map(|d| d.id.clone())
+            .collect();
+        let mut reload = false;
+        for id in &gone {
+            reload |= self.unlink(id, sub).await?;
+        }
+        if reload {
+            self.ctl.schedule_reload();
+        }
+        Ok((!gone.is_empty()).then(|| Value::Array(gone.into_iter().map(Value::Str).collect())))
+    }
+
+    /// Remove a runtime-installed link; `true` if the ACL must be rebuilt.
+    async fn unlink(&self, id: &str, sub: &str) -> wyrm_link_sdk::Result<bool> {
+        let def = self.def(id)?;
+        if def.origin == Origin::Config {
+            return Err(LinkError::not_supported(
+                "defined in wyrmd.json5; remove it there",
+            ));
+        }
+        if def.mode != Mode::External {
+            self.stop_link(id, sub).await?;
+        }
+        self.ctl
+            .secrets
+            .drop_link(id)
+            .map_err(|e| LinkError::internal(e.to_string()))?;
+        self.ctl
+            .apply(Op::Remove(id.to_owned()))
+            .map_err(rejected)?;
+        if let Ok(dir) = self.ctl.link_dir(id) {
+            self.ctl.remove_left(sub, AuditOp::Remove, id, &dir);
+        }
+        if let Some(dir) = crate::restore_point::dir_of_link(&self.ctl.restore_root(), id) {
+            self.ctl.remove_left(sub, AuditOp::Remove, id, &dir);
+        }
+        self.ctx.remove_node(&format!("links/{id}")).await?;
+        updates::publish_count(&self.ctx, &self.ctl).await;
+        self.ctl.supervisor.forget_log(id);
+        if let Some(lc) = crate::logs::global() {
+            let _ = lc.set_link_level(id, None);
+        }
+        self.ctl.record(sub, AuditOp::Remove, id, Status::Ok, "");
+        self.revoke_link_grants(id, sub);
+        Ok(
+            def.mode.is_remote()
+                || def.driver == AGENT_DRIVER
+                || self.ctl.cfg.per_link_router_rules,
+        )
+    }
+
+    /// When a link goes (Deauthorize, Remove): revoke every gateway grant
+    /// on exactly its branch that gives a role more than its other grants
+    /// would (the Authorize `group` grant, or a widening one made by hand),
+    /// so a CN authorized again starts without them. Restrictive overrides
+    /// stay.
+    pub(super) fn revoke_link_grants(&self, id: &str, sub: &str) {
+        let Some(roles) = self.ctl.role_grants() else {
+            return;
+        };
+        let site = &self.ctl.cfg.site;
+        let keys = [
+            format!("wy/{{site}}/downstream/{id}/**"),
+            format!("wy/{site}/downstream/{id}/**"),
+        ];
+        match roles.revoke_widening(&keys, &format!("wy/{site}/downstream/{id}/~val")) {
+            Ok(gone) => {
+                for (role, key, p) in gone {
+                    self.ctl.record(
+                        sub,
+                        AuditOp::UpdatePermissions,
+                        &role,
+                        Status::Ok,
+                        &format!("{key} none (was {}; link {id} gone)", p.name()),
+                    );
+                }
+            }
+            Err(e) => warn!(link = %id, "grants not revoked: {e}"),
+        }
+    }
+
+    /// `links/<id>/~act/grant`: one requester grant of a link. The router
+    /// ACL (process and external links) and every link's trust list follow
+    /// on the rebuild, which also starts embedded links again with the new
+    /// grants. A running process link takes its grants and requester key
+    /// only in its first `hello` (a rebuild leaves it running), so it is
+    /// restarted here when its grants changed (a repeated grant does not).
+    pub(super) async fn grant(
+        &self,
+        id: &str,
+        path: &str,
+        level: Perm,
+        sub: &str,
+    ) -> wyrm_link_sdk::Result<()> {
+        let changed = self.set_grant(id, path, level, sub)?;
+        if changed {
+            self.restart_for_grants(id, sub).await?;
+        }
+        self.ctl.schedule_reload();
+        Ok(())
+    }
+
+    /// Applies one grant of link `id` and audits it; `true` when its grants changed.
+    pub(super) fn set_grant(
+        &self,
+        id: &str,
+        path: &str,
+        level: Perm,
+        sub: &str,
+    ) -> wyrm_link_sdk::Result<bool> {
+        let sorted = |mut g: Vec<crate::registry::LinkGrant>| {
+            g.sort();
+            g
+        };
+        let before = sorted(self.def(id)?.grants);
+        if level != Perm::None {
+            crate::registry::check_grant(path, level).map_err(LinkError::from)?;
+        }
+        self.ctl
+            .apply(Op::SetLinkGrant {
+                id: id.to_owned(),
+                path: path.to_owned(),
+                level: level.code(),
+            })
+            .map_err(rejected)?;
+        let def = self.def(id)?;
+        self.ctl
+            .ensure_requester_key(&def)
+            .map_err(|e| LinkError::internal(e.to_string()))?;
+        self.ctl.record(
+            sub,
+            AuditOp::LinkGrant,
+            id,
+            Status::Ok,
+            &format!("{path} {}", level.name()),
+        );
+        Ok(sorted(def.grants) != before)
+    }
+
+    /// A sink was added, edited or removed (ADR 0026): its link needs a
+    /// requester key and the grant on its sink's node. A process link takes
+    /// both only in its first `hello`, so the links of every sink start
+    /// again (sinks change rarely); embedded links, the trust lists and the
+    /// ACL follow with a rebuild.
+    pub(super) async fn sinks_changed(&self, sub: &str) -> wyrm_link_sdk::Result<()> {
+        let links: BTreeSet<String> = self
+            .ctl
+            .registry()
+            .historian
+            .sinks
+            .values()
+            .map(|s| s.link.clone())
+            .collect();
+        for id in links {
+            self.ctl
+                .ensure_requester_seed(&id)
+                .map_err(|e| LinkError::internal(e.to_string()))?;
+            self.restart_for_grants(&id, sub).await?;
+        }
+        self.ctl.schedule_reload();
+        Ok(())
+    }
+
+    /// New grants of a running process link: it takes them (and its requester key) only in its
+    /// first `hello`, and a rebuild leaves it running, so it starts again. Embedded links start
+    /// again with the rebuild. A start that fails still leaves the rebuild scheduled.
+    pub(super) async fn restart_for_grants(
+        &self,
+        id: &str,
+        sub: &str,
+    ) -> wyrm_link_sdk::Result<()> {
+        let def = self.def(id)?;
+        if def.mode != Mode::Process || self.ctl.supervisor.state(id).is_none() {
+            return Ok(());
+        }
+        self.stop_link(id, sub).await?;
+        if let Err(e) = self.start_link(id, sub).await {
+            self.ctl.schedule_reload();
+            return Err(e);
+        }
+        Ok(())
+    }
+
+    /// `links/<id>/log_level`: an embedded link's span directive in the
+    /// broker filter; a process link's `RUST_LOG`, applied by a restart.
+    pub(super) async fn set_link_log_level(
+        &self,
+        id: &str,
+        level: Option<LogLevel>,
+        sub: &str,
+    ) -> wyrm_link_sdk::Result<()> {
+        let def = self.def(id)?;
+        self.ctl
+            .apply(Op::SetLogLevel {
+                link: Some(id.to_owned()),
+                level,
+            })
+            .map_err(rejected)?;
+        match def.mode {
+            Mode::Embedded => {
+                if let Some(lc) = crate::logs::global() {
+                    lc.set_link_level(id, level).map_err(LinkError::from)?;
+                }
+            }
+            Mode::Process => {
+                if self.ctl.supervisor.state(id).is_some() {
+                    self.stop_link(id, sub).await?;
+                    self.start_link(id, sub).await?;
+                }
+            }
+            Mode::External => {}
+        }
+        let shown = level.map_or("default", LogLevel::name);
+        self.ctl
+            .record(sub, AuditOp::LogLevel, id, Status::Ok, shown);
+        let idx = link_levels().iter().position(|l| l == shown).unwrap_or(0);
+        self.ctx
+            .update(
+                &format!("links/{id}/log_level"),
+                Value::UInt(idx as u64),
+                Quality::Good,
+                now_us(),
+            )
+            .await
+    }
+}

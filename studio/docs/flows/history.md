@@ -4,7 +4,7 @@
 
 `app/lib/connectors/history_page_connector.dart`
 
-## onPanelWidth
+## screen.onToggle
 
 ```mermaid
 sequenceDiagram
@@ -12,13 +12,16 @@ sequenceDiagram
     actor User
     participant UI as HistoryPage
     participant VM as HistoryPageConnector
-    participant A1 as SetPanelWidthAction
+    participant A1 as PickTrendPointAction
     participant ST as AppState
 
-    User->>UI: onPanelWidth
-    UI->>VM: onPanelWidth()
-    VM->>A1: dispatchSync
-    A1->>ST: copyWith(panels.widths)
+    User->>UI: screen.onToggle
+    UI->>VM: screen()
+    VM->>A1: dispatch
+    Note over A1: async
+    A1->>ST: dispatchSync(PickPointAction)
+    A1->>ST: dispatchAndWait(ReadTrendSeriesAction)
+    A1->>ST: dispatchAndWait(ReadTrendWindowAction)
 ```
 
 ## onShow
@@ -29,30 +32,14 @@ sequenceDiagram
     actor User
     participant UI as HistoryPage
     participant VM as HistoryPageConnector
-    participant A1 as FollowHistoryAction
-    participant A2 as RetrieveSeriesAction
-    participant A3 as LoadTrendWindowAction
+    participant A1 as ShowHistoryAction
     participant ST as AppState
 
     User->>UI: onShow
     UI->>VM: onShow()
-    VM->>A1: dispatchSync
-    A1->>ST: copyWith(historian.follow)
-    A1->>ST: dispatchSync(FollowAction)
-    alt historian.points.isNotEmpty
-        VM->>+A2: dispatchAndWait
-        Note over A2: WaitingAction · async
-        A2->>ST: copyWith(historian.series, historian.low, historian.high, historian.detail)
-        A2->>ST: dispatchAndWait(LoadTrendExtremesAction)
-        A2-->>-VM: ActionStatus
-    end
-    alt historian.window != null
-        VM->>+A3: dispatchAndWait
-        Note over A3: Debounce · WaitingAction · async
-        A3->>ST: copyWith(historian.detail)
-        A3->>ST: dispatchAndWait(LoadTrendExtremesAction)
-        A3-->>-VM: ActionStatus
-    end
+    VM->>A1: dispatch
+    Note over A1: async
+    A1->>ST: dispatchSync(FollowHistoryAction)
 ```
 
 ## onHide
@@ -91,7 +78,7 @@ sequenceDiagram
     A1->>ST: dispatchSync(FollowHistoryAction)
 ```
 
-## onPoint
+## onSpan
 
 ```mermaid
 sequenceDiagram
@@ -99,28 +86,35 @@ sequenceDiagram
     actor User
     participant UI as HistoryPage
     participant VM as HistoryPageConnector
-    participant A1 as PickPointAction
-    participant A2 as RetrieveSeriesAction
-    participant A3 as LoadTrendWindowAction
+    participant A1 as PickRangeAction
     participant ST as AppState
 
-    User->>UI: onPoint
-    UI->>VM: onPoint()
-    VM->>A1: dispatchSync
-    A1->>ST: copyWith(historian.points, historian.series, historian.low, historian.high, historian.detail, historian.hidden, historian.trendGen)
-    A1->>ST: dispatchSync(FollowHistoryAction)
-    VM->>+A2: dispatchAndWait
-    Note over A2: WaitingAction · async
-    A2->>ST: copyWith(historian.series, historian.low, historian.high, historian.detail)
-    A2->>ST: dispatchAndWait(LoadTrendExtremesAction)
-    A2-->>-VM: ActionStatus
-    alt historian.window != null
-        VM->>+A3: dispatchAndWait
-        Note over A3: Debounce · WaitingAction · async
-        A3->>ST: copyWith(historian.detail)
-        A3->>ST: dispatchAndWait(LoadTrendExtremesAction)
-        A3-->>-VM: ActionStatus
-    end
+    User->>UI: onSpan
+    UI->>VM: onSpan()
+    VM->>A1: dispatch
+    Note over A1: async
+    A1->>ST: dispatchSync(SetRangeAction)
+    A1->>ST: dispatchAndWait(ReadTrendSeriesAction)
+```
+
+## onPick
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as HistoryPage
+    participant VM as HistoryPageConnector
+    participant A1 as PickTrendPointAction
+    participant ST as AppState
+
+    User->>UI: onPick
+    UI->>VM: onPick()
+    VM->>A1: dispatch
+    Note over A1: async
+    A1->>ST: dispatchSync(PickPointAction)
+    A1->>ST: dispatchAndWait(ReadTrendSeriesAction)
+    A1->>ST: dispatchAndWait(ReadTrendWindowAction)
 ```
 
 ## onTrendWindow
@@ -131,14 +125,15 @@ sequenceDiagram
     actor User
     participant UI as HistoryPage
     participant VM as HistoryPageConnector
-    participant A1 as SetTrendWindowAction
+    participant A1 as ZoomHistoryAction
     participant ST as AppState
 
     User->>UI: onTrendWindow
     UI->>VM: onTrendWindow()
-    VM->>A1: dispatchSync
-    A1->>ST: copyWith(historian.window, historian.trendGen, historian.detail)
-    A1->>ST: dispatchAndWait(LoadTrendWindowAction)
+    VM->>A1: dispatch
+    Note over A1: async
+    A1->>ST: dispatchSync(SetTrendWindowAction)
+    A1->>ST: dispatchAndWait(ReadTrendWindowAction)
 ```
 
 ## onTrendToggle
@@ -166,17 +161,18 @@ sequenceDiagram
     actor User
     participant UI as HistoryPage
     participant VM as HistoryPageConnector
-    participant A1 as SetTrendWindowAction
+    participant A1 as ZoomHistoryAction.reset
     participant ST as AppState
 
     User->>UI: onTrendReset
     UI->>VM: onTrendReset()
-    VM->>A1: dispatchSync
-    A1->>ST: copyWith(historian.window, historian.trendGen, historian.detail)
-    A1->>ST: dispatchAndWait(LoadTrendWindowAction)
+    VM->>A1: dispatch
+    Note over A1: async
+    A1->>ST: dispatchSync(SetTrendWindowAction)
+    A1->>ST: dispatchAndWait(ReadTrendWindowAction)
 ```
 
-## onRange
+## onPanelWidth
 
 ```mermaid
 sequenceDiagram
@@ -184,55 +180,27 @@ sequenceDiagram
     actor User
     participant UI as HistoryPage
     participant VM as HistoryPageConnector
-    participant A1 as SetRangeAction
-    participant A2 as RetrieveSeriesAction
+    participant A1 as SetPanelWidthAction
     participant ST as AppState
 
-    User->>UI: onRange
-    UI->>VM: onRange()
+    User->>UI: onPanelWidth
+    UI->>VM: onPanelWidth()
     VM->>A1: dispatchSync
-    A1->>ST: copyWith(historian.range, historian.window, historian.detail, historian.low, historian.high, historian.trendGen)
-    VM->>+A2: dispatchAndWait
-    Note over A2: WaitingAction · async
-    A2->>ST: copyWith(historian.series, historian.low, historian.high, historian.detail)
-    A2->>ST: dispatchAndWait(LoadTrendExtremesAction)
-    A2-->>-VM: ActionStatus
-```
-
-## onAction
-
-```mermaid
-sequenceDiagram
-    autonumber
-    actor User
-    participant UI as HistoryPage
-    participant VM as HistoryPageConnector
-    participant A1 as RetrieveSeriesAction
-    participant ST as AppState
-
-    User->>UI: onAction
-    UI->>VM: onAction()
-    alt await _run(context, a, '$_base/${g?.name}') && historian.points.isNotEmpty
-        VM->>+A1: dispatchAndWait
-        Note over A1: WaitingAction · async
-        A1->>ST: copyWith(historian.series, historian.low, historian.high, historian.detail)
-        A1->>ST: dispatchAndWait(LoadTrendExtremesAction)
-        A1-->>-VM: ActionStatus
-    end
+    A1->>ST: copyWith(panels.widths)
 ```
 
 | Interaction | Dispatches | Writes |
 | --- | --- | --- |
-| `onPanelWidth` | `SetPanelWidthAction` | `panels.widths` |
-| `onShow` | `FollowHistoryAction`, `RetrieveSeriesAction` ?, `LoadTrendWindowAction` ? | `historian.follow`, `historian.series, historian.low, historian.high, historian.detail`, `historian.detail` |
+| `screen.onToggle` | `PickTrendPointAction` | — |
+| `onShow` | `ShowHistoryAction` | — |
 | `onHide` | `FollowHistoryAction` | `historian.follow` |
 | `onGroup` | `SetSelectedAction` | `historian.selected, historian.points, historian.series` |
-| `onPoint` | `PickPointAction`, `RetrieveSeriesAction`, `LoadTrendWindowAction` ? | `historian.points, historian.series, historian.low, historian.high, historian.detail, historian.hidden, historian.trendGen`, `historian.series, historian.low, historian.high, historian.detail`, `historian.detail` |
-| `onTrendWindow` | `SetTrendWindowAction` | `historian.window, historian.trendGen, historian.detail` |
+| `onSpan` | `PickRangeAction` | — |
+| `onPick` | `PickTrendPointAction` | — |
+| `onTrendWindow` | `ZoomHistoryAction` | — |
 | `onTrendToggle` | `ToggleTrendSeriesAction` | `historian.hidden` |
-| `onTrendReset` | `SetTrendWindowAction` | `historian.window, historian.trendGen, historian.detail` |
-| `onRange` | `SetRangeAction`, `RetrieveSeriesAction` | `historian.range, historian.window, historian.detail, historian.low, historian.high, historian.trendGen`, `historian.series, historian.low, historian.high, historian.detail` |
-| `onAction` | `RetrieveSeriesAction` ? | `historian.series, historian.low, historian.high, historian.detail` |
+| `onTrendReset` | `ZoomHistoryAction.reset` | — |
+| `onPanelWidth` | `SetPanelWidthAction` | `panels.widths` |
 
 `?` marks a dispatch that only runs under a condition.
 

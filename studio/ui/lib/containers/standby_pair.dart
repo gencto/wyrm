@@ -4,6 +4,8 @@ import 'package:material_ui/material_ui.dart';
 import '../indicators/code_text.dart';
 import '../theme/extensions/colors.dart';
 import '../theme/radii.dart';
+import '../theme/shades.dart';
+import '../theme/spacing.dart';
 import '../theme/typography.dart';
 
 /// What [StandbyPair] draws: the active broker, its warm standby and what
@@ -60,12 +62,12 @@ class StandbyPair extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.colors;
     final dark = Theme.of(context).brightness == .dark;
-    final okLine = dark ? const Color(0xFF2E5A50) : c.goodLine;
-    final okFill = dark ? const Color(0xFF10201C) : c.goodTint;
-    final lagFill = dark ? const Color(0xFF211D10) : c.warnTint;
+    final okLine = dark ? FixedGrounds.standbyOkLine : c.goodLine;
+    final okFill = dark ? FixedGrounds.standbyOkFill : c.goodTint;
+    final lagFill = dark ? FixedGrounds.standbyBehindFill : c.warnTint;
     final tone = vm.behind ? c.warn : c.good;
     return Container(
-      padding: const EdgeInsets.all(20),
+      padding: Insets.standbyCard,
       decoration: BoxDecoration(
         color: c.ground1,
         border: .all(color: c.line1),
@@ -103,12 +105,18 @@ class StandbyPair extends StatelessWidget {
                     Text(
                       vm.flow,
                       textAlign: .center,
-                      style: TextStyle(fontSize: 12, color: c.text3),
+                      style: TextStyle(
+                        fontSize: FontSizes.sm,
+                        color: c.text3,
+                      ),
                     ),
                     Text(
                       vm.every,
                       textAlign: .center,
-                      style: TextStyle(fontSize: 12, color: c.text4),
+                      style: TextStyle(
+                        fontSize: FontSizes.sm,
+                        color: c.text4,
+                      ),
                     ),
                   ],
                 ),
@@ -140,7 +148,7 @@ class StandbyPair extends StatelessWidget {
     required String name,
     required String note,
   }) => Container(
-    padding: const EdgeInsets.all(16),
+    padding: const EdgeInsets.all(AppSpacing.md),
     decoration: BoxDecoration(
       color: fill,
       border: .all(color: line),
@@ -153,9 +161,9 @@ class StandbyPair extends StatelessWidget {
         Text(
           label.toUpperCase(),
           style: TextStyle(
-            fontSize: 12,
+            fontSize: FontSizes.sm,
             fontWeight: .w600,
-            letterSpacing: 0.72,
+            letterSpacing: Trackings.label,
             color: tone,
           ),
         ),
@@ -165,13 +173,17 @@ class StandbyPair extends StatelessWidget {
           overflow: .ellipsis,
           style: TextStyle(
             fontFamily: AppFonts.mono,
-            fontSize: 16,
+            fontSize: FontSizes.sectionTitle,
             color: c.text1,
           ),
         ),
         CodeText(
           note,
-          style: TextStyle(fontSize: 13, height: 1.5, color: c.text3),
+          style: TextStyle(
+            fontSize: FontSizes.md,
+            height: LineHeights.body,
+            color: c.text3,
+          ),
         ),
       ],
     ),

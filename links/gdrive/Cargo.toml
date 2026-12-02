@@ -24,7 +24,7 @@ name = "wyrm-link-gdrive"
 required-features = ["process"]
 
 [dependencies]
-wyrm-core.workspace = true
+wyrm-core = { workspace = true, features = ["ring"] }
 wyrm-link-sdk.workspace = true
 wyrm-filestore.workspace = true
 tokio = { workspace = true, features = ["rt", "time", "macros", "sync"] }
@@ -55,3 +55,6 @@ name = "gdrive"
 description = "Google Drive: a folder or shared drive as a tree, folders, uploads, downloads"
 bin = "wyrm-link-gdrive"
 features = ["process"]
+
+[lints]
+workspace = true

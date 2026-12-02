@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/extensions/colors.dart';
+import '../theme/sizes.dart';
+import '../theme/typography.dart';
 import 'arc_spinner.dart';
 
 /// The live steps under the busy Log in button
@@ -38,7 +40,7 @@ class LoginSteps extends StatelessWidget {
             spacing: 10,
             children: [
               SizedBox.square(
-                dimension: 16,
+                dimension: AppSizes.loginStepMark,
                 child: Center(
                   child: i < current && late.contains(i)
                       ? Container(
@@ -70,7 +72,7 @@ class LoginSteps extends StatelessWidget {
               Text(
                 label,
                 style: TextStyle(
-                  fontSize: 13,
+                  fontSize: FontSizes.md,
                   color: i < current
                       ? c.text3
                       : i == current

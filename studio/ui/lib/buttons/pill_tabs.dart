@@ -5,6 +5,7 @@ import '../indicators/quality_mark.dart';
 import '../models/tone.dart';
 import '../theme/extensions/colors.dart';
 import '../theme/radii.dart';
+import '../theme/spacing.dart';
 import '../theme/typography.dart';
 
 /// One segment of [PillTabs].
@@ -35,7 +36,7 @@ class PillTabs extends StatelessWidget {
     required this.onSelect,
     this.label,
     this.height = 34,
-    this.fontSize = 13,
+    this.fontSize = FontSizes.md,
     this.inset = false,
     this.equal = false,
     this.mono = false,
@@ -50,7 +51,7 @@ class PillTabs extends StatelessWidget {
   /// What the group is, for assistive technology.
   final String? label;
   final double height;
-  final double fontSize;
+  final FontSize fontSize;
   final bool inset;
   final bool equal;
   final bool mono;
@@ -61,7 +62,7 @@ class PillTabs extends StatelessWidget {
     final c = context.colors;
     final gap = inset ? 3.0 : 4.0;
     final track = Container(
-      padding: const EdgeInsets.all(3),
+      padding: Insets.segmentTrack,
       decoration: BoxDecoration(
         color: inset ? c.ground3 : c.ground2,
         border: .all(color: c.line1),
@@ -101,7 +102,7 @@ class PillTabs extends StatelessWidget {
             height: height,
             alignment: Alignment.center,
             padding: EdgeInsets.symmetric(
-              horizontal: equal ? 4 : (inset ? 10 : 12),
+              horizontal: equal ? AppSpacing.xs : (inset ? 10 : 12),
             ),
             child: Row(
               mainAxisSize: .min,

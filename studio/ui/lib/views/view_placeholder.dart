@@ -36,10 +36,13 @@ class ViewPlaceholder extends StatelessWidget {
         children: [
           Text(
             S.current.viewsUnknownPart(part),
-            style: boardText(size: d.label, color: c.text3),
+            style: boardText(size: viewFontSize(d.label), color: c.text3),
           ),
           if (id.isNotEmpty)
-            Text(id, style: boardText(size: 12, color: c.text4, code: true)),
+            Text(
+              id,
+              style: boardText(size: FontSizes.sm, color: c.text4, code: true),
+            ),
         ],
       ),
     );

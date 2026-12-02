@@ -1,3 +1,4 @@
+import 'package:models/error_kind.dart';
 import 'package:wyrm_client/wyrm_client.dart';
 
 import '../../../wyrm/calls.dart';
@@ -28,14 +29,15 @@ class RunViewAction extends Action with WaitingAction {
         final key = context['key'];
         final value = context['value'];
         if (key is! String || key.isEmpty || value == null) {
-          throw StudioException.studio(
-            'The value was not written',
-            message: 'The view names no key or no value to write.',
-            call: 'set',
+          throw StudioException.said(
+            ErrorKind.studio,
+            'The view names no key or no value to write.',
+            call: const .known(.set),
+            write: true,
           );
         }
         await call(
-          'set',
+          const .known(.set),
           key,
           () => deps.wyrm.set(key, Value.from(value)),
           write: true,
@@ -45,10 +47,10 @@ class RunViewAction extends Action with WaitingAction {
         final key = context['key'];
         final action = context['action'];
         if (key is! String || action is! String) {
-          throw StudioException.studio(
-            'The action was not run',
-            message: 'The view names no key or no action to run.',
-            call: 'invoke',
+          throw StudioException.said(
+            ErrorKind.studio,
+            'The view names no key or no action to run.',
+            call: const .named('invoke'),
           );
         }
         final args = context['args'];
@@ -82,9 +84,9 @@ class RunViewAction extends Action with WaitingAction {
         );
         return null;
       default:
-        throw StudioException.studio(
-          'The action was not run',
-          message: 'Studio runs no action named `$name`.',
+        throw StudioException.said(
+          ErrorKind.studio,
+          'Studio runs no action named `$name`.',
         );
     }
   }

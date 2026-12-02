@@ -1,4 +1,9 @@
+import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:freezed_annotation/freezed_annotation.dart';
+
+import 'notice_kind.dart';
+import 'system_notice.dart';
+import 'withheld_args.dart';
 
 part 'studio_notice.freezed.dart';
 
@@ -10,9 +15,20 @@ abstract class StudioNotice with _$StudioNotice {
     /// From the same counter as `StudioError.id`, so the toasts keep the
     /// order they came in.
     required int id,
-    required String title,
 
-    /// One line under the title.
-    String? detail,
+    /// What it says, when it is not a [system] notice; `ui` words it.
+    NoticeKind? kind,
+
+    /// How many keys were copied ([NoticeKind.keysCopied]).
+    @Default(0) int count,
+
+    /// Where a file went ([NoticeKind.planSaved]).
+    String? path,
+
+    /// The arguments a saved plan left out ([NoticeKind.planSaved]).
+    @Default(IListConst([])) IList<WithheldArgs> leftOut,
+
+    /// A notice of System, worded by `ui`.
+    SystemNotice? system,
   }) = _StudioNotice;
 }

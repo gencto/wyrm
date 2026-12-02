@@ -1,5 +1,6 @@
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:flutter/services.dart';
+import 'package:wyrm_client/wyrm_client.dart' show Grant;
 
 import '../../../wyrm/views/view_now.dart';
 import '../../app_state.dart';
@@ -25,10 +26,11 @@ class OpenViewsLabAction extends Action with WaitingAction {
     for (final f in viewSampleFiles) {
       docs[f] = await from.loadString('assets/views/$f');
     }
-    final me = await deps.session?.me();
-    dispatchSync(
-      _Opened(docs.lock, catalog.lock, (me?.grants ?? const []).lock),
-    );
+    final me = await deps.session?.identity();
+    final grants = [
+      for (final g in me?.grants ?? const <Grant>[]) (g.k, g.p.wire),
+    ];
+    dispatchSync(_Opened(docs.lock, catalog.lock, grants.lock));
     dispatchSync(PickViewSampleAction(views.sample));
     return null;
   }

@@ -1,20 +1,12 @@
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../buttons/button.dart';
 import '../theme/extensions/colors.dart';
+import '../theme/typography.dart';
 import 'param_form.dart';
-
-/// A picked file: its name and bytes (an `editor: file` parameter).
-final class PickedFile {
-  const PickedFile(this.name, this.bytes);
-
-  final String name;
-  final Uint8List bytes;
-}
 
 /// What the broker said when it refused a submit as wrong input
 /// (docs/design/specs/errors.md §3, *Back to the form*): its words, and
@@ -29,19 +21,20 @@ final class FieldRefusal {
   final String message;
 }
 
-/// What a form's submit does with the values, by field id. It answers a
-/// [FieldRefusal] when the broker refused them as wrong input, so the form
-/// can mark the field; null in every other case.
+/// What a form's submit does with the values, by field id, each of the
+/// case its editor holds ([ParamValue]). It answers a [FieldRefusal] when
+/// the broker refused them as wrong input, so the form can mark the field;
+/// null in every other case.
 typedef FormSubmit = FutureOr<FieldRefusal?> Function(
-  Map<String, Object?> values,
+  Map<String, ParamValue> values,
 );
 
 /// A [ParamForm] that keeps what is typed and hands it over on submit: the
 /// arguments of an action (Approve, Grant, an Explorer action, an install).
 ///
 /// The fields' own `onChanged` are not called; [onSubmit] gets the values by
-/// field id (a file field gives a [PickedFile]). Required fields left empty
-/// keep the button disabled.
+/// field id (a picked file is a [FileValue] with its bytes). Required fields
+/// left empty keep the button disabled.
 ///
 /// It is the one place where *Back to the form* lands: when [onSubmit]
 /// answers a [FieldRefusal], the values stay as typed, the broker's words go
@@ -82,7 +75,7 @@ class ActionForm extends StatefulWidget {
 }
 
 class _ActionFormState extends State<ActionForm> {
-  late final Map<String, Object?> _values = {
+  late final Map<String, ParamValue> _values = {
     for (final f in widget.fields) f.id: f.value,
   };
 
@@ -137,9 +130,17 @@ class _ActionFormState extends State<ActionForm> {
     super.dispose();
   }
 
-  bool get _complete => widget.fields.every(
-    (f) => !f.required || (_values[f.id] != null && _values[f.id] != ''),
-  );
+  bool get _complete =>
+      widget.fields.every(
+        (f) =>
+            !f.required ||
+            switch (_values[f.id]) {
+              null || NoValue() || TextValue(text: '') => false,
+              _ => true,
+            },
+      ) &&
+      // a map row with no key, or a key twice, holds the submit
+      _values.values.every((v) => v.sendable);
 
   Future<void> _pick(ParamFieldVm f) async {
     final file = await FilePicker.pickFile();
@@ -148,7 +149,9 @@ class _ActionFormState extends State<ActionForm> {
     }
     final bytes = await file.readAsBytes();
     if (mounted) {
-      setState(() => _values[f.id] = PickedFile(file.name, bytes));
+      setState(() {
+        _values[f.id] = FileValue(file.name, bytes: bytes);
+      });
     }
   }
 
@@ -160,16 +163,14 @@ class _ActionFormState extends State<ActionForm> {
           id: f.id,
           label: f.label,
           kind: f.kind,
-          value: switch (_values[f.id]) {
-            final PickedFile p => p.name,
-            final v => v,
-          },
+          value: _values[f.id] ?? const NoValue(),
           hint: f.hint,
           unit: f.unit,
           choices: f.choices,
           choiceLabels: f.choiceLabels,
           code: f.code,
           required: f.required,
+          clearable: f.clearable,
           error: _refused?.field == f.id && !_edited
               ? _refused?.message
               : f.error,
@@ -204,7 +205,11 @@ class _ActionFormState extends State<ActionForm> {
             child: Text(
               r.message,
               key: const ValueKey('form-refusal'),
-              style: TextStyle(fontSize: 12, height: 1.4, color: c.bad),
+              style: TextStyle(
+                fontSize: FontSizes.sm,
+                height: LineHeights.meta,
+                color: c.bad,
+              ),
             ),
           ),
         Row(

@@ -1,7 +1,8 @@
 //! HTTP(S) server: routes, CBOR bodies, bearer auth, TLS (rustls + ring).
 
+use crate::devices::{Purpose, Refused};
 use crate::users::MAX_PASSWORD;
-use crate::{AuditEvent, Error, Gateway, LoginError, Principal};
+use crate::{AuditEvent, Error, Gateway, LoginError, Principal, SetupError, SetupRefused};
 use axum::body::Bytes;
 use axum::extract::{ConnectInfo, DefaultBodyLimit, FromRequestParts, Path, Query, State};
 use axum::http::header::{AUTHORIZATION, CONTENT_TYPE};
@@ -23,13 +24,22 @@ use zeroize::Zeroizing;
 /// Largest HTTP body.
 const MAX_BODY: usize = 64 * 1024;
 /// Largest `POST /api/invoke` body: a link package zip or a WASM component
-/// (ADR 0011). WebSocket frames stay at 64 KiB.
+/// (ADR 0011). WebSocket frames stay at 64 KiB. The same value as the Rust
+/// client's, which refuses a larger one before it sends it (tested).
 const MAX_INVOKE_BODY: usize = (64 << 20) + (64 << 10);
+/// Longest setup code a person may type (26 characters with spaces or `-` between the
+/// groups); `setup::code_hash` refuses anything longer too.
+const MAX_SETUP_CODE: usize = 128;
+/// Largest invoke arguments the clients send in a frame (the Rust client's
+/// `MAX_FRAME_ARGS`, Dart's `maxFrameArgs`).
+const MAX_FRAME_ARGS: usize = 60 * 1024;
 /// Longest wait for an invoke over HTTP: install actions fetch and unpack.
 const INVOKE_TIMEOUT: Duration = Duration::from_secs(180);
 /// Longest upload of a `POST /api/invoke` body: a slow sender cannot hold
 /// one of the two slots for long.
 const BODY_TIMEOUT: Duration = Duration::from_secs(120);
+/// Most refused `POST /api/invoke` bodies read to their end at once.
+pub(crate) const MAX_DRAINS: usize = 4;
 
 #[derive(Clone)]
 pub(crate) struct AppState {
@@ -44,10 +54,30 @@ pub(crate) async fn serve(
     session: zenoh::Session,
     shutdown: impl Future + Send,
 ) -> crate::Result<()> {
-    let tls = match &gw.cfg.tls {
-        Some((cert, key)) => Some(tls_config(cert, key)?),
-        None => None,
-    };
+    // the files again (a router rebuild serves again): a renewed pair is served from now
+    // on; one that cannot be read or is torn leaves the certificate in force. Read off the
+    // runtime's threads: a slow card must not hold them (issue #215)
+    if let Some((cert, key)) = gw.cfg.tls.clone() {
+        let g = gw.clone();
+        let job = tokio::task::spawn_blocking(move || {
+            let read = |p: &std::path::Path| {
+                std::fs::read(p).map_err(|e| Error::Config(format!("tls {}: {e}", p.display())))
+            };
+            let pair = read(&cert).and_then(|c| Ok((c, read(&key)?)));
+            pair.and_then(|(c, k)| g.reload_tls(c, k))
+        });
+        match job.await {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => {
+                warn!(error = %e, "gateway: the TLS files are not served; the certificate in force stays");
+            }
+            Err(e) => {
+                warn!(error = %e, "gateway: the TLS files task ended; the certificate in force stays");
+            }
+        }
+    }
+    // the gateway's own: a reload (`Gateway::reload_tls`) reaches every serve after it
+    let tls = gw.tls.clone();
     let listener = std::net::TcpListener::bind(gw.cfg.listen)?;
     listener.set_nonblocking(true)?;
     let addr = listener.local_addr()?;
@@ -70,7 +100,6 @@ pub(crate) async fn serve(
         async move {
             match tls {
                 Some(cfg) => {
-                    let cfg = axum_server::tls_rustls::RustlsConfig::from_config(Arc::new(cfg));
                     axum_server::from_tcp_rustls(listener, cfg)?
                         .handle(handle)
                         .serve(app)
@@ -105,18 +134,19 @@ impl Drop for AbortOnDrop {
     }
 }
 
-fn tls_config(
-    cert: &std::path::Path,
-    key: &std::path::Path,
-) -> crate::Result<rustls::ServerConfig> {
+/// The server's TLS settings for a certificate chain and its key (PEM): rustls with the
+/// ring provider, HTTP/1.1. The one builder of the gateway's TLS, at open and at a reload.
+pub(crate) fn tls_config(cert: &[u8], key: &[u8]) -> crate::Result<rustls::ServerConfig> {
     use rustls_pki_types::pem::PemObject;
     use rustls_pki_types::{CertificateDer, PrivateKeyDer};
     let bad = |what: &str, e: &dyn std::fmt::Display| Error::Config(format!("tls {what}: {e}"));
-    let certs = CertificateDer::pem_file_iter(cert)
-        .map_err(|e| bad("certificate", &e))?
+    let certs = CertificateDer::pem_slice_iter(cert)
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| bad("certificate", &e))?;
-    let key = PrivateKeyDer::from_pem_file(key).map_err(|e| bad("key", &e))?;
+    if certs.is_empty() {
+        return Err(bad("certificate", &"no certificate in the PEM"));
+    }
+    let key = PrivateKeyDer::from_pem_slice(key).map_err(|e| bad("key", &e))?;
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let mut c = rustls::ServerConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
@@ -131,9 +161,19 @@ fn tls_config(
 fn router(st: AppState) -> Router {
     let r: Router<AppState> = Router::new()
         .route("/api/login", post(login))
+        .route("/api/info", get(info))
+        .route("/api/setup", post(setup))
         .route("/api/me", get(me))
+        .route("/api/me/sign-out", post(sign_out))
+        .route("/api/confirm", post(confirm_password))
+        .route("/api/device/challenge", post(device_challenge))
+        .route("/api/device/login", post(device_login))
+        .route("/api/device/confirm", post(device_confirm))
+        .route("/api/devices", get(my_devices).post(add_device))
+        .route("/api/devices/{id}", delete(remove_device))
         .route("/api/users", get(list_users).post(add_user))
         .route("/api/users/{name}", delete(remove_user))
+        .route("/api/users/{name}/devices", get(user_devices))
         .route("/api/users/{name}/password", post(set_password))
         .route("/api/users/{name}/roles", post(set_roles))
         .route("/api/users/{name}/disabled", post(set_disabled))
@@ -169,12 +209,14 @@ fn router(st: AppState) -> Router {
     r.with_state(st)
 }
 
-/// Error body: `{status: <spec-04 code>, message}`.
+/// Error body: `{status: <spec-04 code>, message, code?, …}`; `code` names a refusal a
+/// client acts on (ADR 0050: `device_removed`, `confirm_required`, …).
 #[derive(Debug)]
 pub(crate) struct ApiError {
     http: StatusCode,
     status: Status,
     message: String,
+    extra: Vec<(&'static str, Value)>,
 }
 
 impl ApiError {
@@ -183,6 +225,7 @@ impl ApiError {
             http,
             status,
             message: message.into(),
+            extra: Vec::new(),
         }
     }
 
@@ -192,6 +235,18 @@ impl ApiError {
             Status::PermissionDenied,
             "not authenticated",
         )
+    }
+
+    /// A valid session that is not a person's own login ([`Principal::is_person`]): no
+    /// WebSocket for it (ADR 0049).
+    pub(crate) fn not_a_person() -> Self {
+        let mut e = Self::new(
+            StatusCode::FORBIDDEN,
+            Status::PermissionDenied,
+            "this session is not a person's login: log in with the password or a device",
+        );
+        e.extra.push(("code", Value::from("person_required")));
+        e
     }
 
     fn forbidden() -> Self {
@@ -227,15 +282,141 @@ impl From<Error> for ApiError {
     }
 }
 
+impl From<Refused> for ApiError {
+    fn from(r: Refused) -> Self {
+        let coded = |code: &'static str, message: &str| {
+            let mut e = Self::new(StatusCode::FORBIDDEN, Status::PermissionDenied, message);
+            e.extra.push(("code", Value::from(code)));
+            e
+        };
+        match r {
+            Refused::Bare => Self::new(
+                StatusCode::UNAUTHORIZED,
+                Status::PermissionDenied,
+                "device not accepted",
+            ),
+            Refused::Code(c) => coded(
+                c,
+                match c {
+                    "device_removed" => "this device was removed",
+                    "password_changed" => "the password changed: log in with it",
+                    "password_due" => "log in with the password: it is due on this device",
+                    "devices_off" => "device keys are off on this gateway",
+                    "password_required" => "log in with the password first",
+                    "too_many_devices" => "this user has as many devices as the gateway allows",
+                    "bad_password" => "wrong password",
+                    _ => "refused",
+                },
+            ),
+            Refused::ConfirmRequired { nonce, request } => {
+                let mut e = coded("confirm_required", "confirm this request");
+                if let Some(n) = nonce {
+                    e.extra.push(("nonce", Value::Bytes(n)));
+                }
+                e.extra.push(("request", Value::Bytes(request.to_vec())));
+                e
+            }
+            Refused::RateLimited => Self::new(
+                StatusCode::TOO_MANY_REQUESTS,
+                Status::RateLimited,
+                "too many requests",
+            ),
+            Refused::Busy => Self::new(StatusCode::SERVICE_UNAVAILABLE, Status::Busy, "busy"),
+            Refused::Bad(m) => Self::bad(m),
+            Refused::NotFound => {
+                Self::new(StatusCode::NOT_FOUND, Status::NotFound, "no such device")
+            }
+        }
+    }
+}
+
+impl From<LoginError> for ApiError {
+    fn from(e: LoginError) -> Self {
+        match e {
+            LoginError::Invalid => Self::new(
+                StatusCode::UNAUTHORIZED,
+                Status::PermissionDenied,
+                "invalid credentials",
+            ),
+            LoginError::RateLimited => Self::new(
+                StatusCode::TOO_MANY_REQUESTS,
+                Status::RateLimited,
+                "too many failed logins",
+            ),
+            LoginError::Unavailable => Self::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                Status::Busy,
+                "the gateway cannot start a session now: try again",
+            ),
+        }
+    }
+}
+
+/// The hashing permits are closed: the gateway stops.
+impl From<tokio::sync::AcquireError> for ApiError {
+    fn from(_closed: tokio::sync::AcquireError) -> Self {
+        Self::new(StatusCode::SERVICE_UNAVAILABLE, Status::Busy, "stopping")
+    }
+}
+
+/// A blocking task that panicked or was cancelled: `500` in every handler (issue #215),
+/// never a `400` that would blame the request.
+impl From<tokio::task::JoinError> for ApiError {
+    fn from(e: tokio::task::JoinError) -> Self {
+        warn!(error = %e, "gateway: request task failed");
+        Self::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Status::InternalError,
+            "internal error",
+        )
+    }
+}
+
+impl From<SetupRefused> for ApiError {
+    fn from(r: SetupRefused) -> Self {
+        match r {
+            SetupRefused::Login(e) => e.into(),
+            SetupRefused::Setup(e) => e.into(),
+        }
+    }
+}
+
+impl From<SetupError> for ApiError {
+    fn from(e: SetupError) -> Self {
+        let coded = |http, status, code: &'static str, message: &str| {
+            let mut e = Self::new(http, status, message);
+            e.extra.push(("code", Value::from(code)));
+            e
+        };
+        match e {
+            SetupError::NoSetup => coded(
+                StatusCode::CONFLICT,
+                Status::NotFound,
+                "no_setup",
+                "no setup is pending",
+            ),
+            SetupError::WrongCode => coded(
+                StatusCode::FORBIDDEN,
+                Status::PermissionDenied,
+                "setup_code_wrong",
+                "wrong setup code",
+            ),
+            SetupError::Rejected(m) => Self::bad(m),
+            SetupError::Store(e) => e.into(),
+        }
+    }
+}
+
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        cbor(
-            self.http,
-            &map([
-                ("status", Value::UInt(self.status.code().into())),
-                ("message", Value::Str(self.message)),
-            ]),
-        )
+        let mut m = BTreeMap::from([
+            ("status".to_owned(), Value::UInt(self.status.code().into())),
+            ("message".to_owned(), Value::Str(self.message)),
+        ]);
+        for (k, v) in self.extra {
+            m.insert(k.to_owned(), v);
+        }
+        cbor(self.http, &Value::Map(m))
     }
 }
 
@@ -273,6 +454,54 @@ fn text(m: &mut BTreeMap<String, Value>, k: &str) -> Result<String, ApiError> {
         Some(Value::Str(s)) => Ok(s),
         _ => Err(ApiError::bad(format!("{k}: text required"))),
     }
+}
+
+fn opt_text(m: &mut BTreeMap<String, Value>, k: &str) -> Result<Option<String>, ApiError> {
+    match m.remove(k) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Str(s)) => Ok(Some(s)),
+        _ => Err(ApiError::bad(format!("{k}: text required"))),
+    }
+}
+
+/// `device`: a device id (32 lower-case hex digits), refused with `400` before any limiter
+/// or audit record (security review of PR 86, H1).
+fn device_id(m: &mut BTreeMap<String, Value>) -> Result<String, ApiError> {
+    let d = text(m, "device")?;
+    if !crate::devices::valid_device_id(&d) {
+        return Err(ApiError::bad("device: a device id (32 hex digits)"));
+    }
+    Ok(d)
+}
+
+fn bytes(m: &mut BTreeMap<String, Value>, k: &str) -> Result<Vec<u8>, ApiError> {
+    match m.remove(k) {
+        Some(Value::Bytes(b)) => Ok(b),
+        _ => Err(ApiError::bad(format!("{k}: bytes required"))),
+    }
+}
+
+/// The request a step-up names, for HTTP: `{method, path, body}` with the body as its
+/// CBOR value, so the hash leaves its secret fields out (a new password).
+fn http_request(method: &str, path: &str, body: &[u8]) -> Value {
+    let body = wyrm_core::codec::from_slice::<Value>(body).unwrap_or(Value::Null);
+    map([
+        ("method", Value::from(method)),
+        ("path", Value::from(path)),
+        ("body", body),
+    ])
+}
+
+/// Refuse a `config`-level change of a session that is not confirmed (`step_up: config`).
+fn step_up(gw: &Gateway, p: &Principal, request: Value) -> Result<(), ApiError> {
+    gw.step_up(p, &request).map_err(|r| {
+        gw.audit(AuditEvent::Denied {
+            user: p.name.clone(),
+            op: crate::DeniedFor::ConfirmRequired,
+            key: String::new(),
+        });
+        ApiError::from(r)
+    })
 }
 
 fn roles(m: &mut BTreeMap<String, Value>) -> Result<Vec<String>, ApiError> {
@@ -331,45 +560,76 @@ async fn login(
     let mut m = body_map(&body)?;
     let user = text(&mut m, "user")?;
     let password = Zeroizing::new(text(&mut m, "password")?);
-    if user.len() > 64 || password.len() > MAX_PASSWORD {
+    // the device this login is on (ADR 0050): its `password_due` starts again
+    let device = opt_text(&mut m, "device")?;
+    if user.len() > 64
+        || password.len() > MAX_PASSWORD
+        || device.as_ref().is_some_and(|d| d.len() > 64)
+    {
         return Err(ApiError::bad("user or password too long"));
     }
     // A locked caller never waits for (or holds) a hashing permit.
     let r = match st.gw.check_limit(&user, peer.ip()) {
         Err(e) => Err(e),
         Ok(()) => {
-            let _permit = st.gw.hashing.acquire().await.map_err(|_| {
-                ApiError::new(StatusCode::SERVICE_UNAVAILABLE, Status::Busy, "stopping")
-            })?;
+            let _permit = st.gw.hashing.acquire().await?;
             let gw = st.gw.clone();
-            tokio::task::spawn_blocking(move || gw.login(&user, password, peer.ip()))
-                .await
-                .map_err(|_| Error::Rejected("login task failed".into()))?
+            tokio::task::spawn_blocking(move || {
+                gw.login(&user, password, device.as_deref(), peer.ip())
+            })
+            .await?
         }
     };
-    match r {
-        Ok((session, exp)) => Ok(cbor(
-            StatusCode::OK,
-            &map([("session", Value::Str(session)), ("exp", Value::UInt(exp))]),
-        )),
-        Err(LoginError::Invalid) => Err(ApiError::new(
-            StatusCode::UNAUTHORIZED,
-            Status::PermissionDenied,
-            "invalid credentials",
-        )),
-        Err(LoginError::RateLimited) => Err(ApiError::new(
-            StatusCode::TOO_MANY_REQUESTS,
-            Status::RateLimited,
-            "too many failed logins",
-        )),
+    let (session, exp) = r?;
+    Ok(cbor(
+        StatusCode::OK,
+        &map([("session", Value::Str(session)), ("exp", Value::UInt(exp))]),
+    ))
+}
+
+/// `POST /api/setup {code, user, password}` (ADR 0051 §3), no session: the first admin of
+/// a new broker from its one-time setup code → `204`. Refused: `409 no_setup`, `403
+/// setup_code_wrong`, `400` for a user name or password `add_user` refuses, `429` from the
+/// limiter of `/api/login` (the same budget per user and address).
+async fn setup(
+    State(st): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    body: Bytes,
+) -> ApiResult {
+    let mut m = body_map(&body)?;
+    let code = Zeroizing::new(text(&mut m, "code")?);
+    let user = text(&mut m, "user")?;
+    let password = Zeroizing::new(text(&mut m, "password")?);
+    if code.len() > MAX_SETUP_CODE || user.len() > 64 || password.len() > MAX_PASSWORD {
+        return Err(ApiError::bad("code, user or password too long"));
     }
+    // No setup (a broker with users, as most are): answered at once, without a hashing
+    // permit, a blocking thread or a file removal. `complete_setup` checks again under
+    // its lock for the calls that go on.
+    if !st.gw.setup_pending() {
+        return Err(SetupError::NoSetup.into());
+    }
+    // A locked caller never waits for (or holds) a hashing permit.
+    st.gw.check_limit(&user, peer.ip())?;
+    let _permit = st.gw.hashing.acquire().await?;
+    let gw = st.gw.clone();
+    tokio::task::spawn_blocking(move || gw.setup_from(&code, &user, &password, peer.ip()))
+        .await??;
+    Ok(StatusCode::NO_CONTENT.into_response())
 }
 
 async fn ws_ticket(State(st): State<AppState>, headers: HeaderMap) -> ApiResult {
     let session = bearer(&headers).ok_or_else(ApiError::unauthenticated)?;
+    let p = st
+        .gw
+        .authenticate(&session)
+        .ok_or_else(ApiError::unauthenticated)?;
+    if !p.is_person() {
+        return Err(ApiError::not_a_person());
+    }
     let (ticket, exp) = st
         .gw
-        .ws_ticket(&session)
+        .ticket_for(p, &session)
         .ok_or_else(ApiError::unauthenticated)?;
     Ok(cbor(
         StatusCode::OK,
@@ -417,36 +677,50 @@ fn client_failure(e: wyrm_client::ClientError) -> ApiError {
 }
 
 /// `POST /api/invoke?key=<node>&action=<a>`, body = the CBOR `args` map: one
-/// invoke of an action with an `editor: file` parameter whose arguments are
-/// too large for a WebSocket frame (ADR 0011). Before the body is read: the
-/// key, the file parameter (from the node's `~meta`) and the user's grant at
-/// the action's level ([`check_invoke`]). Then at most [`MAX_ARG_ITEMS`]
-/// items are decoded; two such calls run at a time. Replies `{result}` with
-/// the last value.
+/// invoke of an action with an `editor: file` parameter (a file or a part of
+/// one) whose arguments are too large for a WebSocket frame (ADR 0011, ADR
+/// 0028). Before the body is read: its declared length, the key, the file
+/// parameter (from the node's `~meta`) and the user's grant at the action's
+/// level ([`check_invoke`]); a refusal reaches the client ([`refuse`]). Then
+/// at most [`MAX_ARG_ITEMS`] items are decoded; two such calls run at a time.
+/// Replies `{result}` with the last value.
 async fn invoke(
     State(st): State<AppState>,
     Auth(p): Auth,
     Query(q): Query<InvokeQuery>,
+    headers: HeaderMap,
     body: axum::body::Body,
 ) -> ApiResult {
+    let too_large = || {
+        ApiError::new(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            Status::InvalidParameter,
+            format!("body over {} MiB", MAX_INVOKE_BODY >> 20),
+        )
+    };
+    let len = headers
+        .get(axum::http::header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok()?.parse::<u64>().ok());
+    if len.is_some_and(|n| n > MAX_INVOKE_BODY as u64) {
+        // not read: the client learns it only if it waits before sending
+        return Err(too_large());
+    }
+    let waits = headers
+        .get(axum::http::header::EXPECT)
+        .is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"100-continue"));
     let c = match check_invoke(&st, &p, &q).await {
         Ok(c) => c,
-        Err(e) => {
-            // Read a small body anyway, so the client gets the answer and not
-            // a reset; a big one is cut off.
-            let _ = axum::body::to_bytes(body, MAX_BODY).await;
-            return Err(e);
-        }
+        Err(e) => return refuse(&st, body, waits, e).await,
     };
     let busy = |why: &str| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, Status::Busy, why);
     // One upload per user, two in all.
-    let Some(_slot) = st.gw.upload_slot(&p.name) else {
-        let _ = axum::body::to_bytes(body, MAX_BODY).await;
-        return Err(busy("an upload of this user is in progress"));
+    let Some(slot) = st.gw.upload_slot(&p.name) else {
+        let e = busy("an upload of this user is in progress");
+        return refuse(&st, body, waits, e).await;
     };
     let Ok(_permit) = st.gw.bulk.try_acquire() else {
-        let _ = axum::body::to_bytes(body, MAX_BODY).await;
-        return Err(busy("too many uploads at once"));
+        drop(slot); // a refused body holds no slot
+        return refuse(&st, body, waits, busy("too many uploads at once")).await;
     };
     let bytes = tokio::time::timeout(BODY_TIMEOUT, axum::body::to_bytes(body, MAX_INVOKE_BODY))
         .await
@@ -457,13 +731,7 @@ async fn invoke(
                 format!("body not received in {} s", BODY_TIMEOUT.as_secs()),
             )
         })?
-        .map_err(|_| {
-            ApiError::new(
-                StatusCode::PAYLOAD_TOO_LARGE,
-                Status::InvalidParameter,
-                format!("body over {} MiB", MAX_INVOKE_BODY >> 20),
-            )
-        })?;
+        .map_err(|_| too_large())?;
     cbor_items(&bytes, MAX_ARG_ITEMS)?;
     let args = match wyrm_core::codec::from_slice::<Value>(&bytes) {
         Ok(v @ Value::Map(_)) => v,
@@ -494,6 +762,36 @@ async fn invoke(
     ))
 }
 
+/// Answer a refused `POST /api/invoke` with `e` after its body is read and
+/// dropped: a client that writes the whole body before it reads the answer
+/// (Dart's `HttpClient`) would otherwise get a reset (a broken pipe), not the
+/// refusal. Up to [`MAX_INVOKE_BODY`] within [`BODY_TIMEOUT`], one chunk in
+/// memory at a time, at most [`MAX_DRAINS`] at once; the caller holds neither
+/// the user's upload slot nor a bulk permit while it runs. Not read when the
+/// client waits for `100 Continue` (it reads the answer first) or when all
+/// drains are in use (cut off, as before).
+async fn refuse(st: &AppState, body: axum::body::Body, waits: bool, e: ApiError) -> ApiResult {
+    use futures_util::StreamExt;
+    if waits {
+        return Err(e);
+    }
+    let Ok(_drain) = st.gw.drains.try_acquire() else {
+        return Err(e);
+    };
+    let mut s = body.into_data_stream();
+    let mut n = 0usize;
+    let _ = tokio::time::timeout(BODY_TIMEOUT, async {
+        while let Some(Ok(chunk)) = s.next().await {
+            n += chunk.len();
+            if n > MAX_INVOKE_BODY {
+                break;
+            }
+        }
+    })
+    .await;
+    Err(e)
+}
+
 /// The checks of [`invoke`] before its body is read; returns the client
 /// with the user's tokens.
 async fn check_invoke(
@@ -511,7 +809,7 @@ async fn check_invoke(
     let deny = || {
         gw.audit(AuditEvent::Denied {
             user: p.name.clone(),
-            op: "invoke".into(),
+            op: crate::DeniedFor::Invoke,
             key: key.clone(),
         });
         ApiError::forbidden()
@@ -530,15 +828,28 @@ async fn check_invoke(
     if !am
         .params
         .values()
-        .any(|p| p.editor.as_deref() == Some(wyrm_core::meta::EDITOR_FILE))
+        .any(|p| p.has_editor(wyrm_core::meta::Editor::File))
     {
+        // a `string` or `map` argument stays within a frame (ADR 0028 amendment)
         return Err(ApiError::bad(format!(
-            "{action} takes no file: invoke it over the WebSocket"
+            "{action} takes no file: invoke it over the WebSocket, with arguments under {} KiB; \
+             only a parameter with `editor: file` takes more",
+            MAX_FRAME_ARGS >> 10
         )));
     }
     // The action's own level, before 64 MiB arrive (the link checks again).
-    if p.grants.perm(&act_key) < am.level.unwrap_or(Perm::Read).max(Perm::Read) {
+    let level = am.level.unwrap_or(Perm::Read).max(Perm::Read);
+    if p.grants.perm(&act_key) < level {
         return Err(deny());
+    }
+    // a config action of a session not confirmed (ADR 0050 §1.3)
+    if level >= Perm::Config {
+        let req = map([
+            ("op", Value::from("invoke")),
+            ("key", Value::from(key.as_str())),
+            ("action", Value::from(action.as_str())),
+        ]);
+        step_up(gw, p, req)?;
     }
     Ok(c)
 }
@@ -579,7 +890,9 @@ async fn list_users(State(st): State<AppState>, _: Admin) -> ApiResult {
         .list_users()
         .into_iter()
         .map(|(name, roles, disabled)| {
+            let devices = st.gw.active_devices(&name) as u64;
             map([
+                ("devices", Value::UInt(devices)),
                 ("name", Value::Str(name)),
                 (
                     "roles",
@@ -605,18 +918,15 @@ async fn hashing<T: Send + 'static>(
     gw: &Arc<Gateway>,
     f: impl FnOnce(&Gateway) -> crate::Result<T> + Send + 'static,
 ) -> Result<T, ApiError> {
-    let _permit =
-        gw.hashing.acquire().await.map_err(|_| {
-            ApiError::new(StatusCode::SERVICE_UNAVAILABLE, Status::Busy, "stopping")
-        })?;
+    let _permit = gw.hashing.acquire().await?;
     let gw = gw.clone();
     tokio::task::spawn_blocking(move || f(&gw))
-        .await
-        .map_err(|_| ApiError::from(Error::Rejected("task failed".into())))?
+        .await?
         .map_err(Into::into)
 }
 
 async fn add_user(State(st): State<AppState>, Admin(by): Admin, body: Bytes) -> ApiResult {
+    step_up(&st.gw, &by, http_request("POST", "/api/users", &body))?;
     let mut m = body_map(&body)?;
     let name = text(&mut m, "name")?;
     let password = Zeroizing::new(text(&mut m, "password")?);
@@ -633,6 +943,11 @@ async fn set_password(
     Path(name): Path<String>,
     body: Bytes,
 ) -> ApiResult {
+    step_up(
+        &st.gw,
+        &by,
+        http_request("POST", &format!("/api/users/{name}/password"), &body),
+    )?;
     let mut m = body_map(&body)?;
     let password = Zeroizing::new(text(&mut m, "password")?);
     let n = name.clone();
@@ -647,6 +962,11 @@ async fn set_roles(
     Path(name): Path<String>,
     body: Bytes,
 ) -> ApiResult {
+    step_up(
+        &st.gw,
+        &by,
+        http_request("POST", &format!("/api/users/{name}/roles"), &body),
+    )?;
     let roles = roles(&mut body_map(&body)?)?;
     st.gw.set_roles(&name, roles)?;
     changed(&st.gw, &by, &name, "roles");
@@ -659,6 +979,11 @@ async fn set_disabled(
     Path(name): Path<String>,
     body: Bytes,
 ) -> ApiResult {
+    step_up(
+        &st.gw,
+        &by,
+        http_request("POST", &format!("/api/users/{name}/disabled"), &body),
+    )?;
     let Some(Value::Bool(disabled)) = body_map(&body)?.remove("disabled") else {
         return Err(ApiError::bad("disabled: bool required"));
     };
@@ -677,7 +1002,217 @@ async fn remove_user(
     Admin(by): Admin,
     Path(name): Path<String>,
 ) -> ApiResult {
+    step_up(
+        &st.gw,
+        &by,
+        http_request("DELETE", &format!("/api/users/{name}"), &[]),
+    )?;
     st.gw.remove_user(&name)?;
     changed(&st.gw, &by, &name, "remove");
     Ok(ok())
+}
+
+async fn info(State(st): State<AppState>, ConnectInfo(peer): ConnectInfo<SocketAddr>) -> ApiResult {
+    if !st.gw.info_limit.allowed(peer.ip()) {
+        return Err(Refused::RateLimited.into());
+    }
+    Ok(cbor(StatusCode::OK, &st.gw.info()))
+}
+
+/// `POST /api/me/sign-out`: sign out everywhere (every session, every device key).
+async fn sign_out(State(st): State<AppState>, Auth(p): Auth) -> ApiResult {
+    st.gw.end_sessions(&p.name)?;
+    changed(&st.gw, &p, &p.name, "sign_out");
+    Ok(ok())
+}
+
+/// `POST /api/device/challenge {device}` → `{nonce, exp}`; with a bearer session
+/// `{purpose: "register" | "confirm"}` instead.
+async fn device_challenge(
+    State(st): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult {
+    let mut m = body_map(&body)?;
+    let purpose = match opt_text(&mut m, "purpose")?.as_deref() {
+        None | Some("login") => Purpose::Login {
+            device: device_id(&mut m)?,
+        },
+        // a confirm nonce comes with its `confirm_required` refusal, bound to the request
+        Some("register") => {
+            let p = bearer(&headers)
+                .and_then(|t| st.gw.authenticate(&t))
+                .ok_or_else(ApiError::unauthenticated)?;
+            Purpose::Register {
+                user: p.name,
+                jti: p.claims.jti,
+            }
+        }
+        Some(_) => return Err(ApiError::bad("purpose: login or register")),
+    };
+    let (nonce, exp) = st.gw.device_challenge(purpose, peer.ip())?;
+    Ok(cbor(
+        StatusCode::OK,
+        &map([
+            ("nonce", Value::Bytes(nonce.to_vec())),
+            ("exp", Value::UInt(exp)),
+        ]),
+    ))
+}
+
+/// `POST /api/devices {name, platform, alg, public_key, attestation?, origin, nonce,
+/// signature}` → `{device}`.
+async fn add_device(
+    State(st): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    Auth(p): Auth,
+    body: Bytes,
+) -> ApiResult {
+    let mut m = body_map(&body)?;
+    let name = text(&mut m, "name")?;
+    let platform = text(&mut m, "platform")?;
+    let alg = text(&mut m, "alg")?;
+    let public_key = bytes(&mut m, "public_key")?;
+    let attestation = match m.remove("attestation") {
+        None | Some(Value::Null) => None,
+        Some(Value::Bytes(b)) => Some(b),
+        _ => return Err(ApiError::bad("attestation: bytes")),
+    };
+    let origin = text(&mut m, "origin")?;
+    let nonce = bytes(&mut m, "nonce")?;
+    let signature = bytes(&mut m, "signature")?;
+    let id = st.gw.register_device(
+        &p,
+        &name,
+        &platform,
+        &alg,
+        &public_key,
+        attestation,
+        &origin,
+        &nonce,
+        &signature,
+        peer.ip(),
+    )?;
+    Ok(cbor(StatusCode::OK, &map([("device", Value::Str(id))])))
+}
+
+/// `POST /api/device/login {device, origin, nonce, signature, session?}` → `{session, exp}`.
+async fn device_login(
+    State(st): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    body: Bytes,
+) -> ApiResult {
+    let mut m = body_map(&body)?;
+    let device = device_id(&mut m)?;
+    let origin = text(&mut m, "origin")?;
+    let nonce = bytes(&mut m, "nonce")?;
+    let signature = bytes(&mut m, "signature")?;
+    let keep = opt_text(&mut m, "session")?.map(Zeroizing::new);
+    let (session, exp) = st.gw.device_login(
+        &device,
+        &origin,
+        &nonce,
+        &signature,
+        keep.as_ref().map(|s| s.as_str()),
+        peer.ip(),
+    )?;
+    Ok(cbor(
+        StatusCode::OK,
+        &map([("session", Value::Str(session)), ("exp", Value::UInt(exp))]),
+    ))
+}
+
+/// `POST /api/device/confirm {device, origin, nonce, request, signature}`.
+async fn device_confirm(
+    State(st): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    Auth(p): Auth,
+    body: Bytes,
+) -> ApiResult {
+    let mut m = body_map(&body)?;
+    let device = device_id(&mut m)?;
+    let origin = text(&mut m, "origin")?;
+    let nonce = bytes(&mut m, "nonce")?;
+    let request = bytes(&mut m, "request")?;
+    let signature = bytes(&mut m, "signature")?;
+    st.gw.confirm_device(
+        &p,
+        &device,
+        &origin,
+        &nonce,
+        &request,
+        &signature,
+        peer.ip(),
+    )?;
+    Ok(ok())
+}
+
+/// `POST /api/confirm {password}`.
+async fn confirm_password(
+    State(st): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    Auth(p): Auth,
+    body: Bytes,
+) -> ApiResult {
+    let password = Zeroizing::new(text(&mut body_map(&body)?, "password")?);
+    if password.len() > MAX_PASSWORD {
+        return Err(ApiError::bad("password too long"));
+    }
+    let _permit = st.gw.hashing.acquire().await?;
+    let gw = st.gw.clone();
+    tokio::task::spawn_blocking(move || gw.confirm_password(&p, password, peer.ip())).await??;
+    Ok(ok())
+}
+
+async fn my_devices(State(st): State<AppState>, Auth(p): Auth) -> ApiResult {
+    let rows = st.gw.devices_of(&p.name, p.claims.dev.as_deref());
+    Ok(cbor(StatusCode::OK, &Value::Array(rows)))
+}
+
+async fn user_devices(State(st): State<AppState>, _: Admin, Path(name): Path<String>) -> ApiResult {
+    if st.gw.user(&name).is_none() {
+        return Err(ApiError::new(
+            StatusCode::NOT_FOUND,
+            Status::NotFound,
+            format!("no user {name}"),
+        ));
+    }
+    Ok(cbor(
+        StatusCode::OK,
+        &Value::Array(st.gw.devices_of(&name, None)),
+    ))
+}
+
+/// `DELETE /api/devices/{id}`: its owner turns it off; an admin removes another user's
+/// device (a `config` change: the step-up applies).
+async fn remove_device(
+    State(st): State<AppState>,
+    Auth(p): Auth,
+    Path(id): Path<String>,
+) -> ApiResult {
+    let theirs = st
+        .gw
+        .devices_owner(&id)
+        .is_some_and(|owner| owner != p.name);
+    if theirs && st.gw.is_admin(&p) {
+        step_up(
+            &st.gw,
+            &p,
+            http_request("DELETE", &format!("/api/devices/{id}"), &[]),
+        )?;
+    }
+    st.gw.remove_device(&p, &id)?;
+    Ok(ok())
+}
+
+#[cfg(all(test, feature = "mcp"))]
+mod limits {
+    /// The limits are the Rust client's, so it refuses what the gateway would.
+    #[test]
+    fn the_client_has_the_same_limits() {
+        assert_eq!(super::MAX_INVOKE_BODY, wyrm_gateway_client::MAX_INVOKE_BODY);
+        assert_eq!(super::MAX_FRAME_ARGS, wyrm_gateway_client::MAX_FRAME_ARGS);
+        assert_eq!(crate::ws::MAX_FRAME, wyrm_gateway_client::MAX_FRAME);
+    }
 }

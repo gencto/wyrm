@@ -148,11 +148,30 @@ final textItem = CatalogItem(
         return Text(
           v[0]?.toString() ?? '',
           style: switch (data['variant']) {
-            'h1' => boardText(size: 26 + up, weight: .w600, color: c.text1),
-            'h2' => boardText(size: 20 + up, weight: .w600, color: c.text1),
-            'h3' => boardText(size: 16 + up, weight: .w600, color: c.text1),
-            'caption' => boardText(size: 12 + up / 2, color: c.text4),
-            _ => boardText(size: d.label + 1, color: c.text2, height: 1.45),
+            'h1' => boardText(
+              size: viewFontSize(26 + up),
+              weight: .w600,
+              color: c.text1,
+            ),
+            'h2' => boardText(
+              size: viewFontSize(20 + up),
+              weight: .w600,
+              color: c.text1,
+            ),
+            'h3' => boardText(
+              size: viewFontSize(16 + up),
+              weight: .w600,
+              color: c.text1,
+            ),
+            'caption' => boardText(
+              size: viewFontSize(12 + up / 2),
+              color: c.text4,
+            ),
+            _ => boardText(
+              size: viewFontSize(d.label + 1),
+              color: c.text2,
+              height: LineHeights.row,
+            ),
           },
         );
       },

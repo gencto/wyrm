@@ -6,15 +6,18 @@ import 'package:material_ui/material_ui.dart';
 
 import '../buttons/button.dart';
 import '../indicators/app_icon.dart';
+import '../indicators/app_icon_view.dart';
 import '../indicators/lines_text.dart';
 import '../theme/extensions/colors.dart';
 import '../theme/radii.dart';
+import '../theme/sizes.dart';
+import '../theme/spacing.dart';
 import '../theme/typography.dart';
 import 'table_edits.dart';
 
 /// A cell's own text, given by the app (a date of the time column `t`);
 /// null: the grid writes the cell itself.
-typedef CellTextOf = String? Function(String column, Object? cell);
+typedef CellTextOf = String? Function(String column, CellVm cell);
 
 /// How a cell is drawn, by what it holds.
 enum _Kind { text, number, flag, nil, nested }
@@ -45,6 +48,7 @@ class TableGrid extends StatefulWidget {
     required this.table,
     this.onChanged,
     this.cellText,
+    this.readJson,
     this.textCells = false,
     this.renamable = true,
     this.onSubmit,
@@ -58,6 +62,10 @@ class TableGrid extends StatefulWidget {
 
   /// A cell's own text; null for the grid's.
   final CellTextOf? cellText;
+
+  /// A JSON text typed into a map or a list cell, read; null: it stays the
+  /// text.
+  final CellJsonOf? readJson;
 
   /// Every cell is a text (a CSV): a typed cell stays the text typed.
   final bool textCells;
@@ -152,18 +160,18 @@ class TableGridState extends State<TableGrid> {
 
   // ---------- reading ----------
 
-  _Shown _show(int c, Object? v) {
+  _Shown _show(int c, CellVm v) {
     if (widget.cellText?.call(_t.columns[c], v) case final own?) {
-      return (text: own, kind: .number, more: 0, tip: '$v');
+      return (text: own, kind: .number, more: 0, tip: '${v.raw}');
     }
     switch (v) {
-      case null:
+      case NullCell():
         return (text: 'null', kind: .nil, more: 0, tip: null);
-      case bool():
-        return (text: '$v', kind: .flag, more: 0, tip: null);
-      case num():
-        return (text: '$v', kind: .number, more: 0, tip: null);
-      case final String s:
+      case FlagCell(:final value):
+        return (text: '$value', kind: .flag, more: 0, tip: null);
+      case NumberCell(:final value):
+        return (text: '$value', kind: .number, more: 0, tip: null);
+      case TextCell(text: final s):
         final nl = s.indexOf('\n');
         if (nl < 0) {
           return (text: s, kind: .text, more: 0, tip: s.length > 40 ? s : null);
@@ -174,7 +182,7 @@ class TableGridState extends State<TableGrid> {
           more: '\n'.allMatches(s).length,
           tip: clipTip(s),
         );
-      case final Uint8List b:
+      case BytesCell(bytes: final b):
         final hex = [
           for (final x in b.take(16)) x.toRadixString(16).padLeft(2, '0'),
         ].join(' ');
@@ -184,20 +192,20 @@ class TableGridState extends State<TableGrid> {
           more: 0,
           tip: S.current.sizeBytes(b.length),
         );
-      case Map<Object?, Object?>() || List<Object?>():
+      case MapCell() || ListCell():
         return (
           text: cellEditText(v),
           kind: .nested,
           more: 0,
           tip: clipTip(_pretty(v)),
         );
-      default:
-        return (text: '$v', kind: .text, more: 0, tip: null);
+      case OtherCell(:final text):
+        return (text: text, kind: .text, more: 0, tip: null);
     }
   }
 
-  static String _pretty(Object v) =>
-      const JsonEncoder.withIndent('  ').convert(jsonSafe(v));
+  static String _pretty(CellVm v) =>
+      const JsonEncoder.withIndent('  ').convert(v.json);
 
   void _refilter() {
     final q = _filter.text.trim().toLowerCase();
@@ -233,7 +241,10 @@ class TableGridState extends State<TableGrid> {
     _measured = _t.columns;
     final base = DefaultTextStyle.of(context).style;
     final digits = TextPainter(
-      text: TextSpan(text: '0000000000', style: base.merge(mono(size: 12))),
+      text: TextSpan(
+        text: '0000000000',
+        style: base.merge(mono(size: FontSizes.sm)),
+      ),
       textDirection: .ltr,
     )..layout();
     _charW = digits.width / 10;
@@ -275,7 +286,7 @@ class TableGridState extends State<TableGrid> {
   double get _gutter => 18 + '${_t.rows.length}'.length * _charW;
 
   TextStyle _headStyle(Color? color) =>
-      TextStyle(fontSize: 12, fontWeight: .w600, color: color);
+      TextStyle(fontSize: FontSizes.sm, fontWeight: .w600, color: color);
 
   // ---------- editing ----------
 
@@ -373,9 +384,15 @@ class TableGridState extends State<TableGrid> {
     }
     final (r, c) = sel;
     final was = _t.cell(r, c);
-    final v = typedCell(_text.text, was, textOnly: widget.textCells);
+    final v = typedCell(
+      _text.text,
+      was,
+      textOnly: widget.textCells,
+      readJson: widget.readJson,
+    );
     _editing = false;
-    if (v.runtimeType != was.runtimeType ||
+    // a value of another Dart type is another value (3 is not 3.0)
+    if (v.raw.runtimeType != was.raw.runtimeType ||
         cellEditText(v) != cellEditText(was)) {
       _apply(setCell(_t, r, c, v));
     } else {
@@ -396,7 +413,14 @@ class TableGridState extends State<TableGrid> {
 
   void _clear() {
     if (_sel case (final r, final c) when _editable) {
-      _apply(setCell(_t, r, c, widget.textCells ? '' : null));
+      _apply(
+        setCell(
+          _t,
+          r,
+          c,
+          widget.textCells ? const TextCell('') : const NullCell(),
+        ),
+      );
     }
   }
 
@@ -572,33 +596,42 @@ class TableGridState extends State<TableGrid> {
       crossAxisAlignment: .stretch,
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+          padding: Insets.gridBar,
           child: Row(
             spacing: 8,
             children: [
-              SizedBox(
-                width: 200,
-                height: 30,
+              SizedBox.fromSize(
+                size: AppSizes.gridFilter,
                 child: TextField(
                   key: const ValueKey('table-filter'),
                   controller: _filter,
                   onChanged: (_) => setState(_refilter),
-                  style: mono(size: 12, color: c.text1),
+                  style: mono(size: FontSizes.sm, color: c.text1),
                   decoration: InputDecoration(
                     isDense: true,
                     hintText: s.tableFilter,
-                    hintStyle: TextStyle(fontSize: 12, color: c.text4),
+                    hintStyle: TextStyle(
+                      fontSize: FontSizes.sm,
+                      color: c.text4,
+                    ),
                     prefixIcon: Padding(
-                      padding: const EdgeInsets.only(left: 8, right: 4),
-                      child: AppIcon('ui_search', size: 14, color: c.text4),
+                      padding: const EdgeInsets.only(
+                        left: AppSpacing.sm,
+                        right: AppSpacing.xs,
+                      ),
+                      child: AppIconView(
+                        AppIcon.uiSearch,
+                        size: IconSizes.sm,
+                        color: c.text4,
+                      ),
                     ),
                     prefixIconConstraints: const BoxConstraints(
                       minWidth: 26,
                       minHeight: 14,
                     ),
                     contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 8,
+                      horizontal: AppSpacing.sm,
+                      vertical: AppSpacing.sm,
                     ),
                   ),
                 ),
@@ -613,25 +646,25 @@ class TableGridState extends State<TableGrid> {
                   key: const ValueKey('table-count'),
                   maxLines: 1,
                   overflow: .ellipsis,
-                  style: TextStyle(fontSize: 12, color: c.text3),
+                  style: TextStyle(fontSize: FontSizes.sm, color: c.text3),
                 ),
               ),
               if (_editable) ...[
                 Button.quiet(
                   key: const ValueKey('table-add-row'),
                   label: s.tableAddRow,
-                  icon: 'ui_add',
+                  icon: AppIcon.uiAdd,
                   size: ButtonSize.small,
-                  fontSize: 12,
+                  fontSize: FontSizes.sm,
                   inset: 8,
                   onPressed: _t.columns.isEmpty ? null : _addRow,
                 ),
                 Button.quiet(
                   key: const ValueKey('table-add-column'),
                   label: s.tableAddColumn,
-                  icon: 'ui_add',
+                  icon: AppIcon.uiAdd,
                   size: ButtonSize.small,
-                  fontSize: 12,
+                  fontSize: FontSizes.sm,
                   inset: 8,
                   onPressed: _addColumn,
                 ),
@@ -642,11 +675,11 @@ class TableGridState extends State<TableGrid> {
         ),
         if (_message case final m?)
           Padding(
-            padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+            padding: Insets.gridMessage,
             child: Text(
               m,
               key: const ValueKey('table-refused'),
-              style: TextStyle(fontSize: 12, color: c.badText),
+              style: TextStyle(fontSize: FontSizes.sm, color: c.badText),
             ),
           ),
         Expanded(
@@ -656,7 +689,7 @@ class TableGridState extends State<TableGrid> {
             ),
             child: _t.columns.isEmpty
                 ? Padding(
-                    padding: const EdgeInsets.all(14),
+                    padding: Insets.tableNote,
                     child: Text(
                       _editable ? s.tableNoColumnsEdit : s.tableNoColumns,
                       style: mono(color: c.text4),
@@ -684,11 +717,11 @@ class TableGridState extends State<TableGrid> {
                                   Expanded(
                                     child: _shown.isEmpty
                                         ? Padding(
-                                            padding: const EdgeInsets.all(12),
+                                            padding: Insets.listPanel,
                                             child: Text(
                                               s.tableNoRows,
                                               style: TextStyle(
-                                                fontSize: 12,
+                                                fontSize: FontSizes.sm,
                                                 color: c.text4,
                                               ),
                                             ),
@@ -734,14 +767,17 @@ class TableGridState extends State<TableGrid> {
             value: () => _beginName(sel!.$2),
             child: Text(
               s.tableRenameColumn,
-              style: const TextStyle(fontSize: 13),
+              style: const TextStyle(fontSize: FontSizes.md),
             ),
           ),
         PopupMenuItem(
           key: const ValueKey('table-remove-row'),
           enabled: sel != null,
           value: _removeRow,
-          child: Text(s.tableRemoveRow, style: const TextStyle(fontSize: 13)),
+          child: Text(
+            s.tableRemoveRow,
+            style: const TextStyle(fontSize: FontSizes.md),
+          ),
         ),
         PopupMenuItem(
           key: const ValueKey('table-remove-column'),
@@ -749,14 +785,19 @@ class TableGridState extends State<TableGrid> {
           value: _removeColumn,
           child: Text(
             s.tableRemoveColumn,
-            style: const TextStyle(fontSize: 13),
+            style: const TextStyle(fontSize: FontSizes.md),
           ),
         ),
       ],
-      child: SizedBox(
-        width: 32,
-        height: 32,
-        child: Center(child: AppIcon('ui_more', size: 16, color: c.text3)),
+      child: SizedBox.square(
+        dimension: AppSizes.gridMenuButton,
+        child: Center(
+          child: AppIconView(
+            AppIcon.uiMore,
+            size: IconSizes.md,
+            color: c.text3,
+          ),
+        ),
       ),
     );
   }
@@ -784,7 +825,9 @@ class TableGridState extends State<TableGrid> {
                       behavior: .opaque,
                       onDoubleTap: () => _beginName(i),
                       child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppSpacing.sm,
+                        ),
                         alignment: .centerLeft,
                         decoration: BoxDecoration(
                           border: Border(right: BorderSide(color: c.line1)),
@@ -850,11 +893,11 @@ class TableGridState extends State<TableGrid> {
           SizedBox(
             width: _gutter,
             child: Padding(
-              padding: const EdgeInsets.only(right: 8),
+              padding: const EdgeInsets.only(right: AppSpacing.sm),
               child: Text(
                 '${r + 1}',
                 textAlign: .right,
-                style: mono(size: 11, color: lit ? c.text2 : c.text4),
+                style: mono(size: FontSizes.xs, color: lit ? c.text2 : c.text4),
               ),
             ),
           ),
@@ -879,7 +922,7 @@ class TableGridState extends State<TableGrid> {
         overflow: .ellipsis,
         textAlign: shown.kind == .number ? .right : .left,
         style: mono(
-          size: 12,
+          size: FontSizes.sm,
           color: switch (shown.kind) {
             .text || .number => c.text1,
             .flag => c.warn,
@@ -896,7 +939,7 @@ class TableGridState extends State<TableGrid> {
                 Expanded(child: text),
                 Text(
                   '↲ +${shown.more}',
-                  style: mono(size: 10, color: c.text4),
+                  style: mono(size: FontSizes.xxs, color: c.text4),
                 ),
               ],
             );
@@ -919,7 +962,7 @@ class TableGridState extends State<TableGrid> {
         child: Container(
           width: _widths[i],
           height: _rowH,
-          padding: EdgeInsets.symmetric(horizontal: editing ? 6 : 8),
+          padding: editing ? Insets.gridCellEditing : Insets.gridCell,
           alignment: shown.kind == .number && !editing
               ? .centerRight
               : .centerLeft,
@@ -972,7 +1015,9 @@ class TableGridState extends State<TableGrid> {
         focusNode: _textFocus,
         autocorrect: false,
         enableSuggestions: false,
-        style: name ? _headStyle(c.text1) : mono(size: 12, color: c.text1),
+        style: name
+            ? _headStyle(c.text1)
+            : mono(size: FontSizes.sm, color: c.text1),
         cursorHeight: 14,
         decoration: const InputDecoration.collapsed(hintText: '').copyWith(
           enabledBorder: InputBorder.none,

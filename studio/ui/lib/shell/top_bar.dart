@@ -3,11 +3,14 @@ import 'package:material_ui/material_ui.dart';
 
 import '../buttons/problems_pill.dart';
 import '../indicators/app_icon.dart';
+import '../indicators/app_icon_view.dart';
 import '../indicators/quality_mark.dart';
 import '../models/tone.dart';
 import '../overlays/account_menu.dart';
 import '../theme/extensions/colors.dart';
 import '../theme/radii.dart';
+import '../theme/sizes.dart';
+import '../theme/spacing.dart';
 import '../theme/typography.dart';
 import 'window_bar.dart';
 import 'wyrm_logo.dart';
@@ -94,6 +97,7 @@ class TopBar extends StatelessWidget {
     this.onProblems,
     this.onLanguage,
     this.onTheme,
+    this.onSecurity,
     this.compact = false,
     this.labels = const TopBarLabels(),
     this.window = const WindowBarVm(),
@@ -112,6 +116,9 @@ class TopBar extends StatelessWidget {
   /// A language or a theme picked in the account menu.
   final ValueChanged<String>? onLanguage;
   final ValueChanged<ThemeMode>? onTheme;
+
+  /// `Security` in the account menu (ADR 0050, board `UnlockApp`).
+  final VoidCallback? onSecurity;
 
   /// Below 800 px: no search field (the icon opens it), no wordmark text.
   final bool compact;
@@ -154,7 +161,7 @@ class TopBar extends StatelessWidget {
             if (compact)
               IconButton(
                 onPressed: onSearch,
-                icon: AppIcon('ui_search', color: c.text3),
+                icon: AppIconView(AppIcon.uiSearch, color: c.text3),
               ),
             if (vm.problems case final p?)
               ProblemsPill(vm: p, onTap: onProblems ?? () {}),
@@ -169,6 +176,7 @@ class TopBar extends StatelessWidget {
               onLogOut: onLogOut,
               onLanguage: onLanguage ?? (_) {},
               onTheme: onTheme ?? (_) {},
+              onSecurity: onSecurity,
             ),
           ],
         ),
@@ -228,14 +236,17 @@ class _SiteSwitcher extends StatelessWidget {
                   ),
                 ),
                 if (s.detail case final d?)
-                  Text(d, style: TextStyle(fontSize: 12, color: c.text4)),
+                  Text(
+                    d,
+                    style: TextStyle(fontSize: FontSizes.sm, color: c.text4),
+                  ),
               ],
             ),
           ),
       ],
       child: Container(
         height: 40,
-        padding: const EdgeInsets.symmetric(horizontal: 12),
+        padding: Insets.field,
         decoration: BoxDecoration(
           color: c.ground2,
           border: .all(color: c.line2),
@@ -254,7 +265,7 @@ class _SiteSwitcher extends StatelessWidget {
                 vm.site,
                 maxLines: 1,
                 overflow: .ellipsis,
-                style: mono(size: 14, color: c.text1),
+                style: mono(size: FontSizes.lg, color: c.text1),
               ),
             ),
             if (!compact && vm.siteDetail != null)
@@ -263,10 +274,14 @@ class _SiteSwitcher extends StatelessWidget {
                   vm.siteDetail!,
                   maxLines: 1,
                   overflow: .ellipsis,
-                  style: TextStyle(fontSize: 12, color: c.text4),
+                  style: TextStyle(fontSize: FontSizes.sm, color: c.text4),
                 ),
               ),
-            AppIcon('ui_chevron_down', size: 16, color: c.text3),
+            AppIconView(
+              AppIcon.uiChevronDown,
+              size: IconSizes.md,
+              color: c.text3,
+            ),
           ],
         ),
       ),
@@ -288,7 +303,7 @@ class _SearchBox extends StatelessWidget {
       borderRadius: Radii.control,
       child: Container(
         height: 40,
-        padding: const EdgeInsets.symmetric(horizontal: 12),
+        padding: Insets.field,
         decoration: BoxDecoration(
           color: c.ground2,
           border: .all(color: c.line1),
@@ -299,27 +314,27 @@ class _SearchBox extends StatelessWidget {
           builder: (context, box) => Row(
             spacing: 10,
             children: [
-              AppIcon('ui_search', size: 16, color: c.text3),
+              AppIconView(AppIcon.uiSearch, size: IconSizes.md, color: c.text3),
               if (box.maxWidth >= 60)
                 Expanded(
                   child: Text(
                     hint,
                     maxLines: 1,
                     overflow: .ellipsis,
-                    style: TextStyle(fontSize: 14, color: c.text4),
+                    style: TextStyle(fontSize: FontSizes.lg, color: c.text4),
                   ),
                 ),
               if (box.maxWidth >= 140)
                 Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 6,
-                    vertical: 2,
-                  ),
+                  padding: Insets.tag,
                   decoration: BoxDecoration(
                     border: .all(color: c.line2),
                     borderRadius: Radii.chip,
                   ),
-                  child: Text('⌘K', style: mono(size: 12, color: c.text3)),
+                  child: Text(
+                    '⌘K',
+                    style: mono(size: FontSizes.sm, color: c.text3),
+                  ),
                 ),
             ],
           ),
@@ -357,14 +372,14 @@ class _ReviewButton extends StatelessWidget {
         borderRadius: Radii.button,
         child: Container(
           height: 40,
-          padding: const EdgeInsets.symmetric(horizontal: 16),
+          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
           child: Row(
             spacing: 10,
             children: [
               Text(
                 label,
                 style: TextStyle(
-                  fontSize: 14,
+                  fontSize: FontSizes.lg,
                   fontWeight: .w600,
                   color: enabled ? c.onEmber : c.muted,
                 ),
@@ -372,16 +387,16 @@ class _ReviewButton extends StatelessWidget {
               Container(
                 constraints: const BoxConstraints(minWidth: 22),
                 height: 22,
-                padding: const EdgeInsets.symmetric(horizontal: 6),
+                padding: Insets.badge,
                 alignment: .center,
                 decoration: BoxDecoration(
                   color: enabled ? c.ground0 : c.ground4,
-                  borderRadius: BorderRadius.circular(11),
+                  borderRadius: BorderRadius.circular(AppRadii.toggle),
                 ),
                 child: Text(
                   '$count',
                   style: TextStyle(
-                    fontSize: 12,
+                    fontSize: FontSizes.sm,
                     color: enabled ? c.emberSoft : c.muted,
                   ),
                 ),
@@ -405,12 +420,14 @@ class _Account extends StatelessWidget {
     required this.onLogOut,
     required this.onLanguage,
     required this.onTheme,
+    this.onSecurity,
   });
 
   final TopBarVm vm;
   final VoidCallback onLogOut;
   final ValueChanged<String> onLanguage;
   final ValueChanged<ThemeMode> onTheme;
+  final VoidCallback? onSecurity;
 
   @override
   Widget build(BuildContext context) {
@@ -441,6 +458,7 @@ class _Account extends StatelessWidget {
             onLanguage: onLanguage,
             onTheme: onTheme,
             onLogOut: onLogOut,
+            onSecurity: onSecurity,
           ).ignore();
         },
         child: Container(
@@ -455,7 +473,7 @@ class _Account extends StatelessWidget {
           child: Text(
             initials,
             style: TextStyle(
-              fontSize: 13,
+              fontSize: FontSizes.md,
               fontWeight: .w600,
               color: c.text1,
             ),

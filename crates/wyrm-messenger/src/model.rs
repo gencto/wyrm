@@ -28,39 +28,20 @@ pub const MAX_BLOCKS: usize = 16 << 10;
 /// The chat platform of a bot: the link's [`Platform`] (one per link).
 pub type Kind = &'static Platform;
 
-/// How a message's text is marked up.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Format {
-    Plain,
-    /// Telegram `parse_mode: HTML`.
-    Html,
-    /// Telegram `parse_mode: MarkdownV2`.
-    Markdown,
-    /// Slack mrkdwn.
-    Mrkdwn,
+wyrm_core::name_enum! {
+    /// How a message's text is marked up.
+    pub enum Format as "format" {
+        Plain => "plain",
+        /// Telegram `parse_mode: HTML`.
+        Html => "html",
+        /// Telegram `parse_mode: MarkdownV2`.
+        Markdown => "markdown",
+        /// Slack mrkdwn.
+        Mrkdwn => "mrkdwn",
+    }
 }
 
 impl Format {
-    pub fn name(self) -> &'static str {
-        match self {
-            Format::Plain => "plain",
-            Format::Html => "html",
-            Format::Markdown => "markdown",
-            Format::Mrkdwn => "mrkdwn",
-        }
-    }
-
-    pub fn from_name(s: &str) -> Option<Self> {
-        [
-            Format::Plain,
-            Format::Html,
-            Format::Markdown,
-            Format::Mrkdwn,
-        ]
-        .into_iter()
-        .find(|f| f.name() == s)
-    }
-
     pub fn escape(self) -> render::Escape {
         match self {
             Format::Plain => render::Escape::None,
@@ -71,34 +52,13 @@ impl Format {
     }
 }
 
-/// What a message carries.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MsgKind {
-    Text,
-    Photo,
-    Document,
-    Location,
-}
-
-impl MsgKind {
-    pub const ALL: [MsgKind; 4] = [
-        MsgKind::Text,
-        MsgKind::Photo,
-        MsgKind::Document,
-        MsgKind::Location,
-    ];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            MsgKind::Text => "text",
-            MsgKind::Photo => "photo",
-            MsgKind::Document => "document",
-            MsgKind::Location => "location",
-        }
-    }
-
-    pub fn from_name(s: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|k| k.name() == s)
+wyrm_core::name_enum! {
+    /// What a message carries.
+    pub enum MsgKind as "message kind" {
+        Text => "text",
+        Photo => "photo",
+        Document => "document",
+        Location => "location",
     }
 }
 
@@ -134,9 +94,9 @@ impl Form<'_> {
     pub fn uint(&self, k: &str, default: u64, lo: u64, hi: u64) -> Result<u64, String> {
         let v = match self.0.get(k) {
             None | Some(Value::Null) => return Ok(default),
-            Some(Value::UInt(u)) => *u,
-            Some(Value::Int(i)) if *i >= 0 => *i as u64,
-            Some(Value::Float(f)) if f.fract() == 0.0 && *f >= 0.0 && *f < 1e15 => *f as u64,
+            Some(v @ (Value::UInt(_) | Value::Int(_) | Value::Float(_))) => v
+                .to_int()
+                .map_err(|e| format!("{k}: a whole number ({e})"))?,
             Some(Value::Str(s)) if s.trim().is_empty() => return Ok(default),
             Some(Value::Str(s)) => s
                 .trim()
@@ -472,7 +432,7 @@ impl Recipient {
         })
     }
 
-    pub fn to_value(&self) -> Value {
+    pub fn to_map(&self) -> Map {
         let mut m = Map::new();
         m.insert("name".into(), Value::Str(self.name.clone()));
         m.insert("chat".into(), Value::Str(self.chat.clone()));
@@ -481,7 +441,11 @@ impl Recipient {
         }
         m.insert("commands".into(), Value::Bool(self.commands));
         m.insert("silent".into(), Value::Bool(self.silent));
-        Value::Map(m)
+        m
+    }
+
+    pub fn to_value(&self) -> Value {
+        Value::Map(self.to_map())
     }
 
     pub fn from_value(v: &Value, kind: Kind) -> Result<Self, String> {
@@ -524,7 +488,9 @@ pub struct Button {
 
 impl Button {
     pub fn is_url(&self) -> bool {
-        self.target.starts_with("https://") || self.target.starts_with("http://")
+        // only the scheme: a target may hold `{{var}}` until it is filled in
+        wyrm_core::weburl::split_scheme(&self.target)
+            .is_some_and(|(scheme, _)| wyrm_core::weburl::HttpScheme::from_name(scheme).is_some())
     }
 }
 
@@ -562,7 +528,8 @@ impl Template {
         check_name(name, "name")?;
         let f = Form(m);
         f.reject_unknown(&TEMPLATE_FIELDS)?;
-        let msg = match f.choice("kind", &MsgKind::ALL.map(MsgKind::name))? {
+        let kinds: Vec<&str> = MsgKind::ALL.iter().map(|k| k.name()).collect();
+        let msg = match f.choice("kind", &kinds)? {
             None => MsgKind::Text,
             Some(s) => MsgKind::from_name(&s).ok_or("kind: text, photo, document or location")?,
         };
@@ -730,7 +697,7 @@ impl Template {
         Ok(out)
     }
 
-    pub fn to_value(&self) -> Value {
+    pub fn to_map(&self) -> Map {
         let mut m = Map::new();
         let s = |v: &str| Value::Str(v.to_owned());
         m.insert("name".into(), s(&self.name));
@@ -774,7 +741,11 @@ impl Template {
         m.insert("silent".into(), Value::Bool(self.silent));
         m.insert("protect".into(), Value::Bool(self.protect));
         m.insert("preview".into(), Value::Bool(self.preview));
-        Value::Map(m)
+        m
+    }
+
+    pub fn to_value(&self) -> Value {
+        Value::Map(self.to_map())
     }
 
     pub fn from_value(v: &Value, kind: Kind) -> Result<Self, String> {
@@ -790,31 +761,12 @@ impl Template {
 
 // ---------- chat user ----------
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UserStatus {
-    /// Invited: waits for `/start <code>` from its account.
-    Pending,
-    Active,
-    Disabled,
-}
-
-impl UserStatus {
-    pub fn name(self) -> &'static str {
-        match self {
-            UserStatus::Pending => "pending",
-            UserStatus::Active => "active",
-            UserStatus::Disabled => "disabled",
-        }
-    }
-
-    pub fn from_name(s: &str) -> Option<Self> {
-        [
-            UserStatus::Pending,
-            UserStatus::Active,
-            UserStatus::Disabled,
-        ]
-        .into_iter()
-        .find(|x| x.name() == s)
+wyrm_core::name_enum! {
+    pub enum UserStatus as "user status" {
+        /// Invited: waits for `/start <code>` from its account.
+        Pending => "pending",
+        Active => "active",
+        Disabled => "disabled",
     }
 }
 
@@ -837,18 +789,36 @@ pub struct User {
 
 pub const USER_FIELDS: [&str; 2] = ["level", "select"];
 
-/// The levels a chat user may have, in the order the forms declare them.
-pub const LEVELS: [&str; 2] = ["read", "write"];
+wyrm_core::name_enum! {
+    /// The levels a chat user may have, in the order the forms declare them: the `read`
+    /// and `write` of [`Perm`].
+    pub enum UserLevel as "level" {
+        /// `/get`.
+        Read => "read",
+        /// Also `/set` and `/do`.
+        Write => "write",
+    }
+}
+
+impl UserLevel {
+    pub fn perm(self) -> Perm {
+        match self {
+            UserLevel::Read => Perm::Read,
+            UserLevel::Write => Perm::Write,
+        }
+    }
+}
 
 impl User {
     /// The level and selection of an Invite or Edit form.
     pub fn parse_rights(m: &Map, site: Option<&str>) -> Result<(Perm, Vec<String>), String> {
         let f = Form(m);
         f.reject_unknown(&USER_FIELDS)?;
-        let level = match f.choice("level", &LEVELS)?.as_deref() {
-            None | Some("read") => Perm::Read,
-            Some("write") => Perm::Write,
-            Some(_) => return Err("level: read or write".into()),
+        let level = match f.choice("level", UserLevel::NAMES)? {
+            None => Perm::Read,
+            Some(n) => UserLevel::from_name(&n)
+                .ok_or("level: read or write")?
+                .perm(),
         };
         let mut select = f.list("select")?;
         if select.is_empty() {
@@ -891,11 +861,9 @@ impl User {
         let f = Form(m);
         let name = f.required("name")?;
         check_name(&name, "name")?;
-        let level = match f.required("level")?.as_str() {
-            "read" => Perm::Read,
-            "write" => Perm::Write,
-            _ => return Err("user: bad level".into()),
-        };
+        let level = Perm::from_name(&f.required("level")?)
+            .filter(|p| matches!(p, Perm::Read | Perm::Write))
+            .ok_or("user: bad level")?;
         let select = f.list("select")?;
         let status = UserStatus::from_name(&f.required("status")?).ok_or("user: bad status")?;
         let chat_id = match m.get("chat_id") {

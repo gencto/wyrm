@@ -1,6 +1,15 @@
 //! Gateway end to end: mock link + gateway on one isolated Zenoh session,
 //! raw HTTP/1.1 over TCP and a WebSocket client, CBOR everywhere.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable,
+    clippy::print_stdout,
+    reason = "test code: a failed step fails the test"
+)]
+
 use futures_util::{SinkExt, StreamExt};
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
@@ -21,6 +30,13 @@ use wyrm_link_sdk::{LinkConfig, LinkHandle};
 const ROOT: &str = "wy/test/downstream/mock";
 const ADMIN_PW: &str = "admin password";
 
+/// Nanoseconds since the Unix epoch (passwords unique to a run).
+fn now_ns() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos())
+}
+
 fn temp_dir(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("wyrm-gateway-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
@@ -38,6 +54,25 @@ struct Env {
 
 impl Env {
     async fn start(name: &str, ttl: Duration) -> Self {
+        Self::start_with(name, ttl, wyrm_gateway::DevicePolicy::default()).await
+    }
+
+    async fn start_with(name: &str, ttl: Duration, devices: wyrm_gateway::DevicePolicy) -> Self {
+        Self::start_opts(name, ttl, devices, true).await
+    }
+
+    /// A gateway with no user yet (a new broker: ADR 0051 §3).
+    async fn start_empty(name: &str) -> Self {
+        let devices = wyrm_gateway::DevicePolicy::default();
+        Self::start_opts(name, wyrm_gateway::SESSION_TTL, devices, false).await
+    }
+
+    async fn start_opts(
+        name: &str,
+        ttl: Duration,
+        devices: wyrm_gateway::DevicePolicy,
+        admin: bool,
+    ) -> Self {
         let mut roles = RoleTable::default();
         roles.insert(
             "limited",
@@ -51,15 +86,28 @@ impl Env {
             "flows_only",
             vec![("wy/{site}/dataflows/**".into(), Perm::Config)],
         );
+        // writes on the agent (asks, approves), on one branch of the devices and on flows
+        roles.insert(
+            "approver",
+            vec![
+                ("wy/{site}/downstream/agent/**".into(), Perm::Write),
+                ("wy/{site}/downstream/mock/g1/**".into(), Perm::Read),
+                ("wy/{site}/downstream/mock/**".into(), Perm::Write),
+                ("wy/{site}/dataflows/**".into(), Perm::Write),
+            ],
+        );
         let mut cfg = GatewayConfig::new(SITE, temp_dir(name), "127.0.0.1:0".parse().unwrap());
         cfg.session_ttl = ttl;
         cfg.roles = roles;
+        cfg.devices = devices;
         let gw = Gateway::open(cfg, b"test state key").unwrap();
         let audit = Arc::new(Mutex::new(Vec::new()));
         let sink = audit.clone();
         gw.set_audit(move |e| sink.lock().unwrap().push(e));
-        assert!(gw.ensure_admin("root", ADMIN_PW).unwrap());
-        assert!(!gw.ensure_admin("root", "other password").unwrap());
+        if admin {
+            assert!(gw.ensure_admin("root", ADMIN_PW).unwrap());
+            assert!(!gw.ensure_admin("root", "other password").unwrap());
+        }
 
         let session = zenoh::open(isolated_config()).await.unwrap();
         let mut lc = LinkConfig::new(SITE, "mock");
@@ -102,6 +150,33 @@ impl Env {
     }
 
     /// Raw HTTP/1.1 request; returns `(status, CBOR body or Null)`.
+    /// A request that declares a body of `len` bytes and sends none; the
+    /// status of the answer.
+    async fn http_head_only(
+        &self,
+        method: &str,
+        path: &str,
+        token: Option<&str>,
+        len: usize,
+    ) -> u16 {
+        let mut req = format!(
+            "{method} {path} HTTP/1.1\r\nHost: gw\r\nConnection: close\r\nContent-Type: application/cbor\r\nContent-Length: {len}\r\n"
+        );
+        if let Some(t) = token {
+            req.push_str(&format!("Authorization: Bearer {t}\r\n"));
+        }
+        req.push_str("\r\n");
+        let mut s = TcpStream::connect(self.addr).await.unwrap();
+        s.write_all(req.as_bytes()).await.unwrap();
+        let mut resp = Vec::new();
+        tokio::time::timeout(Duration::from_secs(10), s.read_to_end(&mut resp))
+            .await
+            .expect("http response in time")
+            .unwrap();
+        let head = String::from_utf8_lossy(&resp);
+        head.split(' ').nth(1).unwrap().parse().unwrap()
+    }
+
     async fn http(
         &self,
         method: &str,
@@ -151,6 +226,21 @@ impl Env {
             "/api/login",
             None,
             Some(map([
+                ("user", Value::from(user)),
+                ("password", Value::from(password)),
+            ])),
+        )
+        .await
+    }
+
+    /// `POST /api/setup {code, user, password}` (ADR 0051 §3).
+    async fn setup(&self, code: &str, user: &str, password: &str) -> (u16, Value) {
+        self.http(
+            "POST",
+            "/api/setup",
+            None,
+            Some(map([
+                ("code", Value::from(code)),
                 ("user", Value::from(user)),
                 ("password", Value::from(password)),
             ])),
@@ -358,6 +448,151 @@ async fn login_bad_password_and_rate_limit() {
     env.stop().await;
 }
 
+const SETUP_PW: &str = "the first admin's password";
+
+/// The gateway directory of [`Env::start`]`(name)` (not emptied again).
+fn gateway_dir(name: &str) -> PathBuf {
+    std::env::temp_dir().join(format!("wyrm-gateway-{name}-{}", std::process::id()))
+}
+
+/// A new setup code imported into `gw`: the code as shown.
+fn pending_setup(gw: &Gateway) -> String {
+    let (code, hash) = wyrm_gateway::setup::new_code().unwrap();
+    assert!(gw.import_setup(&wyrm_core::hex::encode(hash)).unwrap());
+    code
+}
+
+/// ADR 0051 §3: a pending setup shows in `/api/info`; the right code, however typed, makes
+/// the first admin once; a wrong code and a refused password leave the setup pending.
+#[tokio::test(flavor = "multi_thread")]
+async fn setup_over_http() {
+    let env = Env::start_empty("setup-http").await;
+    let (st, info) = env.http("GET", "/api/info", None, None).await;
+    assert_eq!(st, 200);
+    assert!(!f_has(&info, "setup"), "{info:?}");
+    let code = pending_setup(&env.gw);
+    let (st, info) = env.http("GET", "/api/info", None, None).await;
+    assert_eq!(st, 200);
+    assert_eq!(get(&info, "setup"), &Value::Bool(true));
+
+    // a wrong code: 403 `setup_code_wrong`
+    let (other, _) = wyrm_gateway::setup::new_code().unwrap();
+    let (st, v) = env.setup(&other, "first", SETUP_PW).await;
+    assert_eq!(st, 403, "{v:?}");
+    assert_eq!(get(&v, "code"), &Value::from("setup_code_wrong"));
+    assert_eq!(err_status_body(&v), Some(Status::PermissionDenied));
+    // a password the gateway refuses: 400 with `add_user`'s text, the setup stays
+    let (st, v) = env.setup(&code, "first", "short").await;
+    assert_eq!(st, 400, "{v:?}");
+    assert_eq!(err_status_body(&v), Some(Status::InvalidParameter));
+    assert!(env.gw.setup_pending());
+
+    // the right code, as a person types it: 204, no body
+    let typed = code.to_lowercase().replace('-', " ");
+    let (st, v) = env.setup(&typed, "first", SETUP_PW).await;
+    assert_eq!((st, &v), (204, &Value::Null));
+    let tok = env.session("first", SETUP_PW).await;
+    let (st, me) = env.http("GET", "/api/me", Some(&tok), None).await;
+    assert_eq!(st, 200);
+    assert_eq!(get(&me, "roles"), &Value::Array(vec![Value::from("admin")]));
+    let (_, info) = env.http("GET", "/api/info", None, None).await;
+    assert!(!f_has(&info, "setup"), "{info:?}");
+
+    // used up
+    let (st, v) = env.setup(&code, "second", SETUP_PW).await;
+    assert_eq!(st, 409, "{v:?}");
+    assert_eq!(get(&v, "code"), &Value::from("no_setup"));
+    assert!(env.gw.user("second").is_none());
+
+    let audit = env.audit.lock().unwrap().clone();
+    assert!(audit.iter().any(|e| matches!(
+        e,
+        AuditEvent::UserChanged { by, user, change } if by == "setup" && user == "first" && *change == "add"
+    )));
+    assert!(audit.iter().any(|e| matches!(
+        e,
+        AuditEvent::LoginFailed { user, reason, .. } if user == "first" && *reason == "setup_code_wrong"
+    )));
+    let text = format!("{audit:?}");
+    assert!(
+        !text.contains(&code) && !text.contains(SETUP_PW),
+        "no secrets in audit"
+    );
+    env.stop().await;
+}
+
+/// Guessing a setup code spends the `/api/login` budget of the same user and address, and
+/// failed logins spend the setup's: one limiter, one `429`.
+#[tokio::test(flavor = "multi_thread")]
+async fn setup_is_rate_limited_like_login() {
+    let env = Env::start_empty("setup-limit").await;
+    let code = pending_setup(&env.gw);
+    let (other, _) = wyrm_gateway::setup::new_code().unwrap();
+    for _ in 0..wyrm_gateway::LOGIN_FAILURES {
+        assert_eq!(env.setup(&other, "first", SETUP_PW).await.0, 403);
+    }
+    // locked, even with the right code
+    let (st, v) = env.setup(&code, "first", SETUP_PW).await;
+    assert_eq!(st, 429, "{v:?}");
+    assert_eq!(err_status_body(&v), Some(Status::RateLimited));
+    // the same budget as a login of that user from this address
+    assert_eq!(env.login("first", SETUP_PW).await.0, 429);
+    // and the other way round: failed logins of a user lock that user's setup
+    for _ in 0..wyrm_gateway::LOGIN_FAILURES {
+        assert_eq!(env.login("second", "wrong password").await.0, 401);
+    }
+    assert_eq!(env.setup(&code, "second", SETUP_PW).await.0, 429);
+    assert!(env.gw.setup_pending());
+    assert!(env.gw.list_users().is_empty());
+    env.stop().await;
+}
+
+/// Issue #215.8b: wrong codes from one address over many user names spend the address's
+/// budget (4 × `LOGIN_FAILURES` = 20 per 60 s): past it, a new user name is refused too,
+/// with the right code and at `/api/login`.
+#[tokio::test(flavor = "multi_thread")]
+async fn setup_is_capped_per_address() {
+    let env = Env::start_empty("setup-addr-cap").await;
+    let code = pending_setup(&env.gw);
+    let (other, _) = wyrm_gateway::setup::new_code().unwrap();
+    for i in 0..4 * wyrm_gateway::LOGIN_FAILURES {
+        let (st, v) = env.setup(&other, &format!("user{i}"), SETUP_PW).await;
+        assert_eq!(st, 403, "attempt {i}: {v:?}");
+    }
+    let (st, v) = env.setup(&code, "fresh", SETUP_PW).await;
+    assert_eq!(st, 429, "{v:?}");
+    assert_eq!(err_status_body(&v), Some(Status::RateLimited));
+    assert_eq!(env.login("another", SETUP_PW).await.0, 429);
+    assert!(env.gw.setup_pending());
+    assert!(env.gw.list_users().is_empty());
+    env.stop().await;
+}
+
+/// A user made after the import (a restored backup, a crash between the admin and the
+/// removal of the file) voids the setup: `409 no_setup` at once (no hashing, no file
+/// touched), no second admin; the void file goes at the next start.
+#[tokio::test(flavor = "multi_thread")]
+async fn setup_is_void_once_a_user_exists() {
+    let env = Env::start_empty("setup-void").await;
+    let code = pending_setup(&env.gw);
+    let file = gateway_dir("setup-void").join(wyrm_gateway::setup::FILE);
+    assert!(file.exists());
+    env.gw
+        .add_user("op", SETUP_PW, vec!["admin".into()])
+        .unwrap();
+    let (_, info) = env.http("GET", "/api/info", None, None).await;
+    assert!(!f_has(&info, "setup"), "{info:?}");
+    let (st, v) = env.setup(&code, "first", SETUP_PW).await;
+    assert_eq!(st, 409, "{v:?}");
+    assert_eq!(get(&v, "code"), &Value::from("no_setup"));
+    assert!(file.exists(), "the refused request touches no file");
+    assert!(env.gw.user("first").is_none());
+    // what a start does: the void file is removed
+    assert!(!env.gw.settle_setup().unwrap());
+    assert!(!file.exists());
+    env.stop().await;
+}
+
 fn err_status_body(v: &Value) -> Option<Status> {
     match get(v, "status") {
         Value::UInt(c) => Status::try_from(*c as u8).ok(),
@@ -430,12 +665,9 @@ async fn viewer_lists_and_subscribes_but_cannot_set() {
     assert_eq!(err_status(&r), Some(Status::InvalidParameter));
     let r = ws.call("meta", &format!("{ROOT}/~set"), vec![]).await;
     assert_eq!(err_status(&r), Some(Status::InvalidParameter));
-    assert!(env
-        .audit
-        .lock()
-        .unwrap()
-        .iter()
-        .any(|e| matches!(e, AuditEvent::Denied { op, .. } if op == "set")));
+    assert!(env.audit.lock().unwrap().iter().any(
+        |e| matches!(e, AuditEvent::Denied { op, .. } if *op == wyrm_gateway::DeniedFor::Set)
+    ));
     env.stop().await;
 }
 
@@ -728,6 +960,93 @@ fn plain_http_only_on_loopback() {
     assert!(Gateway::open(cfg, b"k").is_err());
 }
 
+/// The grants of a user are bounded where they are edited (issue #151): a grant that would
+/// make a user's token longer than a responder reads (spec 04, 64 KiB) is refused with a
+/// clear message, so is a role given to a user whose grants it would push over; and the last
+/// grant accepted still gives the user a token for an action.
+#[test]
+fn grants_stay_within_a_token() {
+    use wyrm_client::TokenSource as _;
+    let dir = temp_dir("grant-bound");
+    let cfg = GatewayConfig::new(SITE, &dir, "127.0.0.1:0".parse().unwrap());
+    let gw = Gateway::open(cfg, b"k").unwrap();
+    gw.ensure_admin("root", ADMIN_PW).unwrap();
+    gw.set_downstream_sites(vec!["a-downstream-site-of-a-longer-name".into()]);
+    gw.add_user("many", "many grants pw", vec!["viewer".into()])
+        .unwrap();
+    // grants on keys of 100 bytes go to a role the user holds
+    let key = |i: usize| format!("wy/{{site}}/downstream/link/{i:0>70}/**");
+    gw.set_grant("viewer", &key(0), Perm::Read).unwrap();
+    let mut n = 1;
+    let refusal = loop {
+        match gw.set_grant("viewer", &key(n), Perm::Read) {
+            Ok(()) => n += 1,
+            Err(e) => break e.to_string(),
+        }
+        assert!(n < 2000, "no bound");
+    };
+    assert!(
+        refusal.contains("user many") || refusal.contains("role viewer"),
+        "{refusal}"
+    );
+    assert!(refusal.contains("65536"), "{refusal}");
+    assert!(n > 300, "only {n} grants of 100 bytes");
+    // what was accepted still makes a token for an action, also on the downstream site
+    let user = gw.user("many").unwrap();
+    let p = wyrm_gateway::Principal {
+        name: "many".into(),
+        roles: user.roles.clone(),
+        grants: gw.grants_of(&user.roles),
+        claims: wyrm_gateway::SessionClaims {
+            sub: "many".into(),
+            roles: user.roles.clone(),
+            exp: u64::MAX,
+            iat: 0,
+            jti: [0; 16],
+            gen: 0,
+            amr: wyrm_gateway::Amr::Password,
+            auth_at: 0,
+            dev: None,
+        },
+    };
+    let long = "x".repeat(200);
+    let tokens = gw.tokens_for(&p);
+    let own = format!("wy/{SITE}/downstream/link/{:0>70}/{long}/~act/run", 0);
+    let down = format!(
+        "wy/a-downstream-site-of-a-longer-name/downstream/link/{:0>70}/{long}/~act/run",
+        0
+    );
+    for k in [own, down] {
+        let tok = tokens.token(&k).expect("a token for an action");
+        assert!(
+            tok.len() <= wyrm_core::ptok::MAX_PTOK_LEN,
+            "{} bytes",
+            tok.len()
+        );
+    }
+    // a role that holds them cannot be given to a user who already has others
+    gw.set_grant("wide", &key(5000), Perm::Read).unwrap();
+    gw.set_grant("wide", "wy/{site}/storage/**", Perm::Read)
+        .unwrap();
+    gw.add_user("two", "two roles pw", vec!["wide".into()])
+        .unwrap();
+    let e = gw
+        .set_roles("two", vec!["wide".into(), "viewer".into()])
+        .unwrap_err();
+    assert!(e.to_string().contains("user two"), "{e}");
+    let e = gw
+        .add_user(
+            "three",
+            "three roles pw",
+            vec!["viewer".into(), "wide".into()],
+        )
+        .unwrap_err();
+    assert!(e.to_string().contains("user three"), "{e}");
+    // taking a grant away is never refused
+    gw.set_grant("viewer", &key(1), Perm::None).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// `sys` Update Permissions: grants of a role change at runtime, persist,
 /// apply to existing users, and never leave the gateway without an admin.
 #[test]
@@ -793,7 +1112,7 @@ impl wyrm_link_sdk::Link for Upload {
     type Config = ();
 
     async fn start(_: (), ctx: wyrm_link_sdk::LinkCtx) -> wyrm_link_sdk::Result<Self> {
-        use wyrm_core::meta::{ActionResult, ParamMeta, EDITOR_FILE};
+        use wyrm_core::meta::{ActionResult, Editor, ParamMeta};
         use wyrm_core::{ActionMeta, TypeCode};
         ctx.declare_action(
             "",
@@ -802,7 +1121,7 @@ impl wyrm_link_sdk::Link for Upload {
                 .param(
                     "data",
                     ParamMeta::of(TypeCode::Binary)
-                        .editor(EDITOR_FILE)
+                        .editor(Editor::File)
                         .required(true),
                 )
                 .result(ActionResult::Type(TypeCode::Number))
@@ -884,16 +1203,40 @@ async fn http_invoke_takes_large_arguments() {
     // read rights pass the first check, not the action's level (write)
     let (st, _) = env.http("POST", &put, Some(&viewer), Some(data(10))).await;
     assert_eq!(st, 403);
-    assert!(env
-        .audit
-        .lock()
-        .unwrap()
-        .iter()
-        .any(|e| matches!(e, AuditEvent::Denied { op, .. } if op == "invoke")));
+    assert!(env.audit.lock().unwrap().iter().any(
+        |e| matches!(e, AuditEvent::Denied { op, .. } if *op == wyrm_gateway::DeniedFor::Invoke)
+    ));
     // an action without a file parameter goes over the WebSocket
     let reset = format!("/api/invoke?key={ROOT}&action=reset");
     let (st, v) = env.http("POST", &reset, Some(&root), Some(map([]))).await;
     assert_eq!(st, 400, "{v:?}");
+    // a refusal before a big body is read still reaches a client that writes
+    // the whole body first (Dart's HttpClient): the gateway reads it to the
+    // end, so the client gets the answer, not a broken pipe
+    let blob = |n: usize| map([("blob", Value::Bytes(vec![3u8; n]))]);
+    let (st, v) = env
+        .http("POST", &reset, Some(&root), Some(blob(4 << 20)))
+        .await;
+    assert_eq!(st, 400, "{v:?}");
+    assert!(
+        matches!(get(&v, "message"), Value::Str(m) if m.contains("takes no file")),
+        "{v:?}"
+    );
+    let (st, _) = env
+        .http("POST", &put, Some(&viewer), Some(data(4 << 20)))
+        .await;
+    assert_eq!(st, 403, "the action's level, before 4 MiB are taken");
+    // a refused body holds no upload slot: the next upload runs
+    let (st, v) = env
+        .http("POST", &put, Some(&root), Some(data(4 << 20)))
+        .await;
+    assert_eq!(st, 200, "{v:?}");
+    assert_eq!(get(&v, "result"), &Value::UInt(4 << 20));
+    // a body over the limit is refused by its declared length
+    let st = env
+        .http_head_only("POST", &put, Some(&root), 65 << 20)
+        .await;
+    assert_eq!(st, 413);
     // a body that would decode to a big tree is refused before decoding
     let many = map([
         ("data", Value::Bytes(vec![1])),
@@ -943,6 +1286,131 @@ async fn http_invoke_takes_large_arguments() {
     .expect("an answer");
     assert_eq!(get(&f, "ok"), &Value::Bool(true), "{f:?}");
     assert_eq!(get(&f, "result"), &Value::from("done"), "{f:?}");
+    up.stop().await;
+    env.stop().await;
+}
+
+/// The Rust client (`wyrm-gateway-client`) sends arguments over a frame by
+/// `POST /api/invoke` with `Expect: 100-continue` (ADR 0028 amendment): a part
+/// reaches the link, the gateway's refusal comes back typed with its text
+/// before the body is sent, a size over the limit is refused before anything
+/// goes, and no frame over 64 KiB ever closes the socket.
+#[tokio::test(flavor = "multi_thread")]
+async fn rust_client_sends_large_arguments_by_http() {
+    use wyrm_gateway_client::{Error, MAX_FRAME_ARGS, MAX_INVOKE_BODY};
+    let env = Env::start("rustbulk", Duration::from_secs(600)).await;
+    let mut lc = LinkConfig::new(SITE, "upload");
+    lc.admin_keys = vec![env.gw.verifying_key()];
+    let up = wyrm_link_sdk::spawn::<Upload>(env.session.clone(), lc, ())
+        .await
+        .unwrap();
+    // passwords unique to the run
+    let pw = |u: &str| format!("{u}-{:x}-{:x}", std::process::id(), now_ns());
+    let (viewer_pw, op_pw) = (pw("viewer2"), pw("op2"));
+    env.gw
+        .add_user("viewer2", &viewer_pw, vec!["viewer".into()])
+        .unwrap();
+    env.gw
+        .add_user("op2", &op_pw, vec!["operator".into()])
+        .unwrap();
+    let url = format!("http://127.0.0.1:{}", env.addr.port());
+    let login = |u: &'static str, pw: String| {
+        let url = url.clone();
+        async move {
+            wyrm_gateway_client::Gateway::login(&url, u, &pw)
+                .await
+                .unwrap()
+                .connect()
+                .await
+                .unwrap()
+        }
+    };
+    let root = login("root", ADMIN_PW.to_owned()).await;
+    let node = format!("wy/{SITE}/downstream/upload");
+    let data = |n: usize| map([("data", Value::Bytes(vec![7u8; n]))]);
+
+    // small: a frame; large: POST /api/invoke, the same result
+    let r = root.invoke(&node, "put", data(10)).await.unwrap();
+    assert_eq!(r, Some(Value::UInt(10)));
+    for n in [MAX_FRAME_ARGS, 300 << 10, 4 << 20] {
+        let r = root.invoke(&node, "put", data(n)).await.unwrap();
+        assert_eq!(r, Some(Value::UInt(n as u64)), "{n} bytes");
+    }
+
+    // an action without a file parameter: the gateway's text, before 4 MiB go
+    let blob = map([("blob", Value::Bytes(vec![3u8; 4 << 20]))]);
+    let t0 = std::time::Instant::now();
+    let e = root.invoke(ROOT, "reset", blob).await.unwrap_err();
+    match &e {
+        Error::Refused {
+            status,
+            message,
+            http,
+        } => {
+            assert_eq!(*http, Some(400), "{e}");
+            assert_eq!(*status, Status::InvalidParameter.into(), "{e}");
+            assert!(message.contains("takes no file"), "{e}");
+            assert!(message.contains("editor: file"), "says what to do: {e}");
+        }
+        e => panic!("a typed refusal: {e:?}"),
+    }
+    assert!(t0.elapsed() < Duration::from_secs(5), "{:?}", t0.elapsed());
+    // the action's level: a viewer is refused before the body goes
+    let viewer = login("viewer2", viewer_pw).await;
+    let e = viewer
+        .invoke(&node, "put", data(1 << 20))
+        .await
+        .unwrap_err();
+    assert!(e.is(Status::PermissionDenied), "{e}");
+    assert!(
+        matches!(
+            e,
+            Error::Refused {
+                http: Some(403),
+                ..
+            }
+        ),
+        "{e:?}"
+    );
+
+    // over the gateway's limit: refused here, nothing sent
+    let e = root
+        .invoke(&node, "put", data(MAX_INVOKE_BODY + 1))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(e, Error::TooLarge { limit, .. } if limit == MAX_INVOKE_BODY),
+        "{e:?}"
+    );
+    // a `set` or a `check` over a frame: refused here; the socket stays open
+    let e = root
+        .set(&format!("{ROOT}/p0"), Value::Str("x".repeat(70 << 10)))
+        .await
+        .unwrap_err();
+    assert!(e.is_too_large(), "{e:?}");
+    let e = root.check(&node, "put", data(70 << 10)).await.unwrap_err();
+    assert!(e.is_too_large(), "{e:?}");
+    assert!(!root.is_closed(), "no frame over 64 KiB was sent");
+    assert_eq!(
+        root.invoke(&node, "put", data(5)).await.unwrap(),
+        Some(Value::UInt(5))
+    );
+
+    // a session that ended: 401 comes back, not a reset while the body goes
+    let op = login("op2", op_pw).await;
+    assert_eq!(
+        op.invoke(&node, "put", data(200 << 10)).await.unwrap(),
+        Some(Value::UInt(200 << 10))
+    );
+    env.gw.set_disabled("op2", true).unwrap();
+    let e = op.invoke(&node, "put", data(4 << 20)).await.unwrap_err();
+    match &e {
+        Error::Refused { http, message, .. } => {
+            assert_eq!(*http, Some(401), "{e}");
+            assert!(message.contains("log in again"), "{e}");
+        }
+        e => panic!("a typed refusal: {e:?}"),
+    }
     up.stop().await;
     env.stop().await;
 }
@@ -1017,6 +1485,62 @@ async fn tickets_are_capped_per_user() {
     // another user still gets a ticket
     let other = env.add_user(&admin, "olha", &["viewer"]).await;
     assert!(env.ticket(&other).await.is_some());
+    env.stop().await;
+}
+
+/// A WebSocket is for a person's own login (ADR 0049): a session token made by OAuth (as
+/// only `/mcp` makes its claims) gets no ticket and no socket, even signed with the session
+/// key; a password session of the same user gets both.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_socket_is_only_for_a_persons_login() {
+    use wyrm_core::clock::now_s;
+    use wyrm_gateway::session::{new_jti, SessionKey};
+    let env = Env::start("ws-person", wyrm_gateway::SESSION_TTL).await;
+    let now = now_s();
+    let oauth = SessionKey::derive(b"test state key").mint(&wyrm_gateway::SessionClaims {
+        sub: "root".into(),
+        roles: vec!["admin".into()],
+        exp: now + 600,
+        iat: now,
+        jti: new_jti().unwrap(),
+        gen: env.gw.user("root").unwrap().gen,
+        amr: wyrm_gateway::Amr::OAuth,
+        auth_at: now,
+        dev: None,
+    });
+    // the token is good: the session key verifies it and the user is as at login
+    assert!(env.gw.authenticate(&oauth).is_some());
+    // no ticket: 403 with the gateway's error shape, a refusal (≥ 0x20)
+    let (st, v) = env.http("POST", "/api/ws-ticket", Some(&oauth), None).await;
+    assert_eq!(st, 403, "{v:?}");
+    assert_eq!(err_status_body(&v), Some(Status::PermissionDenied));
+    assert_eq!(get(&v, "code"), &Value::from("person_required"));
+    assert!(
+        env.gw.ws_ticket(&oauth).is_none(),
+        "nor through the library"
+    );
+    // no socket with the token as a bearer
+    let mut req = tokio_tungstenite::tungstenite::client::IntoClientRequest::into_client_request(
+        format!("ws://{}/api/ws", env.addr),
+    )
+    .unwrap();
+    req.headers_mut()
+        .insert("authorization", format!("Bearer {oauth}").parse().unwrap());
+    match tokio_tungstenite::connect_async(req).await {
+        Err(tokio_tungstenite::tungstenite::Error::Http(r)) => assert_eq!(r.status(), 403),
+        other => panic!("refused with 403, got {:?}", other.map(|_| ())),
+    }
+    // a password session of the same user: a ticket, a socket, and with a bearer too
+    let pw = env.session("root", ADMIN_PW).await;
+    let mut ws = env.ws(&pw).await;
+    assert!(is_ok(&ws.call("meta", ROOT, vec![]).await));
+    let mut req = tokio_tungstenite::tungstenite::client::IntoClientRequest::into_client_request(
+        format!("ws://{}/api/ws", env.addr),
+    )
+    .unwrap();
+    req.headers_mut()
+        .insert("authorization", format!("Bearer {pw}").parse().unwrap());
+    assert!(tokio_tungstenite::connect_async(req).await.is_ok());
     env.stop().await;
 }
 
@@ -1147,6 +1671,9 @@ fn downstream_sites_map_to_own_roles() {
             iat: 0,
             jti: [0; 16],
             gen: 0,
+            amr: wyrm_gateway::Amr::Password,
+            auth_at: 0,
+            dev: None,
         },
     };
     let mut p = p;
@@ -1252,7 +1779,7 @@ async fn history_follows_point_grants() {
     // no read on g1: refused before the query leaves the gateway
     let r = ws.call("history", &format!("{ROOT}/g1/p1"), args()).await;
     assert_eq!(err_status(&r), Some(Status::PermissionDenied));
-    // bad arguments come back from the historian
+    // bad arguments are refused by the gateway before any selector is made (review S2)
     let r = ws
         .call(
             "history",
@@ -1273,7 +1800,7 @@ async fn history_follows_point_grants() {
             let payload = to_vec(&wyrm_core::Sample {
                 v,
                 q: wyrm_core::Quality::Good,
-                t: wyrm_history::engine::now_us(),
+                t: wyrm_core::clock::now_us(),
             })
             .unwrap();
             session
@@ -1376,4 +1903,622 @@ async fn sockets_per_user_are_bounded() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     assert!(again.is_some(), "a closed socket frees its place");
+}
+
+/// A model that answers from a script (no network).
+struct ScriptedLlm(Mutex<std::collections::VecDeque<serde_json::Value>>);
+
+impl wyrm_link_agent::llm::LlmClient for ScriptedLlm {
+    fn messages(&self, _body: serde_json::Value) -> wyrm_link_agent::llm::LlmFuture<'_> {
+        let r = self
+            .0
+            .lock()
+            .unwrap()
+            .pop_front()
+            .ok_or_else(|| "script exhausted".to_owned());
+        Box::pin(async move { r })
+    }
+}
+
+const AGENT: &str = "wy/test/downstream/agent";
+
+/// An agent link whose model proposes: `g0/p0 := 42` (write), `g1/p1 := 7` (write) and a
+/// flow deploy (config), then a proof of each point.
+async fn spawn_agent(env: &Env) -> LinkHandle<wyrm_link_agent::Agent> {
+    use serde_json::json;
+    let propose = |id: &str, input: serde_json::Value| json!({"type": "tool_use", "id": id, "name": "propose", "input": input});
+    let def = json!({"id": "shed", "nodes": {"a": {"type": "subscribe", "key": "downstream/mock/g0/p0"}}, "edges": []});
+    let script = vec![
+        json!({"content": [
+            propose("t1", json!({"op": "set", "path": "downstream/mock/g0/p0", "value": 42.5, "reason": "asked"})),
+            propose("t2", json!({"op": "set", "path": "downstream/mock/g1/p1", "value": 7, "reason": "asked"})),
+            propose("t3", json!({"op": "invoke", "path": "dataflows", "action": "deploy", "args": {"def": def}, "reason": "asked"})),
+            propose("t4", json!({"op": "expect", "path": "downstream/mock/g0/p0", "equals": 42.5, "timeout_s": 5})),
+            propose("t5", json!({"op": "expect", "path": "downstream/mock/g1/p1", "equals": 7, "timeout_s": 5})),
+        ], "stop_reason": "tool_use", "usage": {"input_tokens": 10, "output_tokens": 10}}),
+        json!({"content": [{"type": "text", "text": "Plan: three steps."}], "stop_reason": "end_turn", "usage": {"input_tokens": 10, "output_tokens": 10}}),
+    ];
+    spawn_agent_with(env, script).await
+}
+
+/// An agent link whose model answers from `script`.
+async fn spawn_agent_with(
+    env: &Env,
+    script: Vec<serde_json::Value>,
+) -> LinkHandle<wyrm_link_agent::Agent> {
+    env.gw.set_agent_links(vec!["agent".into()]);
+    let mut lc = LinkConfig::new(SITE, "agent");
+    lc.admin_keys = vec![env.gw.verifying_key()];
+    lc.answer_val = true;
+    let params = wyrm_link_agent::AgentParams {
+        allowed_prefixes: vec!["downstream/mock".into(), "dataflows".into()],
+        ..Default::default()
+    };
+    wyrm_link_sdk::spawn::<wyrm_link_agent::Agent>(
+        env.session.clone(),
+        lc,
+        wyrm_link_agent::AgentConfig {
+            params,
+            llm: Some(Arc::new(ScriptedLlm(Mutex::new(script.into())))),
+        },
+    )
+    .await
+    .unwrap()
+}
+
+fn text(v: &Value, k: &str) -> String {
+    match get(v, k) {
+        Value::Str(s) => s.clone(),
+        other => panic!("{k}: {other:?} in {v:?}"),
+    }
+}
+
+fn err_message(reply: &Value) -> String {
+    text(get(reply, "error"), "message")
+}
+
+fn approve_args(steps: &[u64], plan: &str) -> Vec<(&'static str, Value)> {
+    vec![
+        ("action", Value::from("approve")),
+        (
+            "args",
+            map([
+                (
+                    "steps",
+                    Value::Array(steps.iter().map(|s| Value::UInt(*s)).collect()),
+                ),
+                ("plan", Value::from(plan)),
+            ]),
+        ),
+    ]
+}
+
+/// ADR 0049 §1–4 (docs/studio.md §10 items 1, 6 and 11): a user reads a task's record with
+/// `doc` and approves the steps they tick; the gateway signs those steps only, within the
+/// user's grants, for the plan the link stores; `write` on the task is enough to approve.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_user_reads_a_plan_and_approves_the_ticked_steps() {
+    let env = Env::start("approve", wyrm_gateway::SESSION_TTL).await;
+    let dir = temp_dir("approve-flows");
+    let host = wyrm_flow::FlowHost::open(&dir, b"flow-test-hmac-key", SITE).unwrap();
+    let mut lc = LinkConfig::new(SITE, "dataflows");
+    lc.root = Some(format!("wy/{SITE}/dataflows"));
+    lc.admin_keys = vec![env.gw.verifying_key()];
+    let engine = wyrm_link_sdk::spawn::<wyrm_flow::Engine>(
+        env.session.clone(),
+        lc,
+        wyrm_flow::EngineStart {
+            host,
+            admin_keys: vec![env.gw.verifying_key()],
+            proof_keys: Vec::new(),
+        },
+    )
+    .await
+    .unwrap();
+    let agent = spawn_agent(&env).await;
+    let admin = env.session("root", ADMIN_PW).await;
+    let mut root = env.ws(&admin).await;
+
+    // Ask: the stream ends with the task and its state
+    let r = root
+        .call(
+            "invoke",
+            AGENT,
+            vec![
+                ("action", Value::from("ask")),
+                ("args", map([("task", Value::from("set two points"))])),
+            ],
+        )
+        .await;
+    assert!(is_ok(&r), "{r:?}");
+    let id = text(get(&r, "result"), "task");
+    assert_eq!(text(get(&r, "result"), "state"), "awaiting_approval");
+    let task = format!("{AGENT}/tasks/{id}");
+
+    // §1: the record through `doc`
+    let state = vec![("suffix", Value::from("~state"))];
+    let r = root.call("doc", &task, state.clone()).await;
+    assert!(is_ok(&r), "{r:?}");
+    let rec = get(&r, "result").clone();
+    assert_eq!(text(&rec, "state"), "awaiting_approval");
+    assert_eq!(text(&rec, "ask"), "set two points");
+    let Value::Array(plan) = get(&rec, "plan") else {
+        panic!("plan: {rec:?}")
+    };
+    assert_eq!(plan.len(), 5, "{plan:?}");
+    // the hash a client makes from the plan it shows is the link's
+    let hash = wyrm_gateway::approve::plan_hash(plan).unwrap();
+    assert_eq!(text(&rec, "plan_hash"), hash);
+    let (k0, k1) = (format!("{ROOT}/g0/p0/~set"), format!("{ROOT}/g1/p1/~set"));
+    let k2 = format!("wy/{SITE}/dataflows/~act/deploy");
+    assert_eq!(text(&plan[0], "set"), format!("{ROOT}/g0/p0"));
+    assert_eq!(get(&plan[0], "value"), &Value::Float(42.5));
+    assert_eq!(text(&plan[0], "level"), "write");
+    assert_eq!(get(&plan[0], "approval"), &Value::Bool(true));
+    assert_eq!(text(&plan[2], "invoke"), format!("wy/{SITE}/dataflows"));
+    assert_eq!(text(&plan[2], "action"), "deploy");
+    assert_eq!(text(&plan[2], "level"), "config");
+    assert_eq!(text(&plan[3], "expect"), format!("{ROOT}/g0/p0"));
+
+    // a closed set of documents; a node without one; a user without `list` on the node
+    for bad in [None, Some("~meta"), Some("~val"), Some("state")] {
+        let extra = bad.map(|s| vec![("suffix", Value::from(s))]);
+        let r = root.call("doc", &task, extra.unwrap_or_default()).await;
+        assert_eq!(err_status(&r), Some(Status::InvalidParameter), "{bad:?}");
+    }
+    let r = root
+        .call("doc", &format!("{ROOT}/g0/p0"), state.clone())
+        .await;
+    assert_eq!(err_status(&r), Some(Status::NotSupported), "{r:?}");
+    let fo = env.add_user(&admin, "fo", &["flows_only"]).await;
+    let mut fo = env.ws(&fo).await;
+    let r = fo.call("doc", &task, state.clone()).await;
+    assert_eq!(err_status(&r), Some(Status::PermissionDenied), "{r:?}");
+    let r = fo.call("invoke", &task, approve_args(&[1], &hash)).await;
+    assert_eq!(err_status(&r), Some(Status::PermissionDenied), "{r:?}");
+
+    // only a task of a link the broker calls an agent: while the gateway does not know
+    // this link as one, whatever it serves gets no token of the user
+    env.gw.set_agent_links(Vec::new());
+    let r = root.call("invoke", &task, approve_args(&[1], &hash)).await;
+    assert_eq!(err_status(&r), Some(Status::PermissionDenied), "{r:?}");
+    assert!(err_message(&r).contains("agent link"), "{r:?}");
+    env.gw.set_agent_links(vec!["mock".into()]);
+    let r = root.call("invoke", &task, approve_args(&[1], &hash)).await;
+    assert_eq!(err_status(&r), Some(Status::PermissionDenied), "{r:?}");
+    env.gw.set_agent_links(vec!["agent".into()]);
+    // a key that is not a task node of it
+    for key in [
+        AGENT.to_owned(),
+        format!("{task}/x"),
+        format!("{ROOT}/tasks/{id}"),
+    ] {
+        let r = root.call("invoke", &key, approve_args(&[1], &hash)).await;
+        assert_eq!(
+            err_status(&r),
+            Some(Status::PermissionDenied),
+            "{key}: {r:?}"
+        );
+    }
+
+    // the client names steps of the stored plan and nothing else
+    for (steps, plan_hash, want) in [
+        (vec![9], hash.as_str(), "no step 9"),
+        (vec![4], hash.as_str(), "sends nothing"),
+        (vec![1], "0000", "read it again"),
+        (vec![], hash.as_str(), "no step"),
+    ] {
+        let r = root
+            .call("invoke", &task, approve_args(&steps, plan_hash))
+            .await;
+        assert_eq!(err_status(&r), Some(Status::InvalidParameter), "{r:?}");
+        assert!(err_message(&r).contains(want), "{r:?}");
+    }
+    // a token of the client's own making goes to the link as it is, and the link refuses it
+    let forged = vec![
+        ("action", Value::from("approve")),
+        (
+            "args",
+            map([
+                ("steps", Value::Array(vec![Value::UInt(1)])),
+                ("plan", Value::from(hash.as_str())),
+                ("approvals", map([("1", Value::Bytes(vec![1; 80]))])),
+            ]),
+        ),
+    ];
+    let r = root.call("invoke", &task, forged).await;
+    assert!(!is_ok(&r), "{r:?}");
+
+    // §2: a step outside the user's grants, and a config step for a user with write:
+    // refused whole before anything is sent, the step and the missing right named
+    let ap = env.add_user(&admin, "ap", &["approver"]).await;
+    let mut ap = env.ws(&ap).await;
+    let r = ap.call("invoke", &task, approve_args(&[1, 2], &hash)).await;
+    assert_eq!(err_status(&r), Some(Status::PermissionDenied), "{r:?}");
+    assert_eq!(
+        err_message(&r),
+        format!("step 2 needs write on {k1}; you have read")
+    );
+    let r = ap.call("invoke", &task, approve_args(&[1, 3], &hash)).await;
+    assert_eq!(err_status(&r), Some(Status::PermissionDenied), "{r:?}");
+    assert_eq!(
+        err_message(&r),
+        format!("step 3 needs config on {k2}; you have write")
+    );
+    assert!(env.audit.lock().unwrap().iter().any(
+        |e| matches!(e, AuditEvent::Denied { op, user, .. } if *op == wyrm_gateway::DeniedFor::Approve && user == "ap")
+    ));
+    let r = ap.call("doc", &task, state.clone()).await;
+    assert_eq!(text(get(&r, "result"), "state"), "awaiting_approval");
+    let p0 = || {
+        let v = env.link.as_ref().unwrap().ctx().last("g0/p0").unwrap().v;
+        v.as_f64().unwrap()
+    };
+    assert_ne!(p0(), 42.5);
+
+    // §3 and §4: `write` on the task is enough; the one ticked step runs with the user's
+    // rights, the others are skipped, and so is the proof that needs one of them
+    let r = ap.call("invoke", &task, approve_args(&[1], &hash)).await;
+    assert!(is_ok(&r), "{r:?}");
+    assert_eq!(text(get(&r, "result"), "state"), "running");
+    let mut rec = Value::Null;
+    for _ in 0..400 {
+        let r = ap.call("doc", &task, state.clone()).await;
+        rec = get(&r, "result").clone();
+        if text(&rec, "state") != "running" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!(text(&rec, "state"), "done", "{rec:?}");
+    assert_eq!(p0(), 42.5);
+    let Value::Array(plan) = get(&rec, "plan") else {
+        panic!("plan: {rec:?}")
+    };
+    let result = |i: usize| {
+        let r = get(&plan[i], "result");
+        (text(r, "status"), text(r, "message"))
+    };
+    assert_eq!(result(0).0, "ok");
+    assert_eq!(result(1), ("skipped".into(), "skipped by user:ap".into()));
+    assert_eq!(result(2), ("skipped".into(), "skipped by user:ap".into()));
+    assert_eq!(result(3).0, "ok", "the proof of step 1: {:?}", result(3));
+    assert_eq!(
+        result(4),
+        ("skipped".into(), "skipped: needs step 2".into())
+    );
+    let Value::Array(log) = get(&rec, "log") else {
+        panic!("log: {rec:?}")
+    };
+    assert!(
+        log.iter()
+            .any(|l| matches!(l, Value::Str(s) if s.contains("approved by user:ap"))),
+        "{log:?}"
+    );
+    assert!(env.audit.lock().unwrap().iter().any(|e| matches!(
+        e,
+        AuditEvent::Approved { user, steps, skipped, .. }
+            if user == "ap" && steps == std::slice::from_ref(&k0) && *skipped == 2
+    )));
+    // a second approve finds a task that no longer waits
+    let r = ap.call("invoke", &task, approve_args(&[1], &hash)).await;
+    assert_eq!(err_status(&r), Some(Status::InvalidParameter), "{r:?}");
+
+    agent.stop().await;
+    engine.stop().await;
+    env.stop().await;
+}
+
+/// ADR 0049, amendment of 2026-11-14: a user reads what the model offers (a fix for a
+/// step's warning, rows for "the same for more") through `doc`; a follow-up ask replaces
+/// the plan that waits, and the gateway signs nothing of a replaced plan.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_replaced_plan_is_not_signed_and_suggestions_are_read_through_doc() {
+    use serde_json::json;
+    let env = Env::start("replaced", wyrm_gateway::SESSION_TTL).await;
+    let call = |id: &str, name: &str, input: serde_json::Value| json!({"type": "tool_use", "id": id, "name": name, "input": input});
+    let usage = json!({"input_tokens": 10, "output_tokens": 10});
+    let end = json!({"content": [{"type": "text", "text": "Plan."}], "stop_reason": "end_turn", "usage": usage});
+    let script = vec![
+        json!({"content": [
+            call("t1", "propose", json!({"op": "set", "path": "downstream/mock/g0/p0", "value": 42.5, "warn": "g0 is in use"})),
+            call("s1", "suggest", json!({"label": "Use g1 instead", "detail": "g1 is free", "changes": 1, "step": 1})),
+            call("s2", "suggest", json!({"label": "Same for more", "changes": 1, "rows": [
+                {"path": "downstream/mock/g1/p1", "label": "p1"},
+            ]})),
+        ], "stop_reason": "tool_use", "usage": usage}),
+        end.clone(),
+        json!({"content": [
+            call("t1", "propose", json!({"op": "set", "path": "downstream/mock/g1/p1", "value": 7})),
+        ], "stop_reason": "tool_use", "usage": usage}),
+        end,
+    ];
+    let agent = spawn_agent_with(&env, script).await;
+    let admin = env.session("root", ADMIN_PW).await;
+    let mut root = env.ws(&admin).await;
+    let ask = vec![
+        ("action", Value::from("ask")),
+        ("args", map([("task", Value::from("set a point"))])),
+    ];
+    let r = root.call("invoke", AGENT, ask).await;
+    assert!(is_ok(&r), "{r:?}");
+    let old = text(get(&r, "result"), "task");
+    let old_task = format!("{AGENT}/tasks/{old}");
+    let state = vec![("suffix", Value::from("~state"))];
+    let r = root.call("doc", &old_task, state.clone()).await;
+    let rec = get(&r, "result").clone();
+    let Value::Array(plan) = get(&rec, "plan") else {
+        panic!("plan: {rec:?}")
+    };
+    assert_eq!(text(&plan[0], "model_warn"), "g0 is in use");
+    let Value::Array(offered) = get(&rec, "suggestions") else {
+        panic!("suggestions: {rec:?}")
+    };
+    assert_eq!(offered.len(), 2, "{offered:?}");
+    assert_eq!(get(&offered[0], "step"), &Value::UInt(1));
+    assert_eq!(text(&offered[0], "label"), "Use g1 instead");
+    let Value::Array(rows) = get(&offered[1], "rows") else {
+        panic!("rows: {offered:?}")
+    };
+    assert_eq!(text(&rows[0], "key"), format!("{ROOT}/g1/p1"));
+    let hash = wyrm_gateway::approve::plan_hash(plan).unwrap();
+
+    // the person picks the fix: a follow-up ask with the fix as its text
+    let pick = format!(
+        "{}. {}",
+        text(&offered[0], "label"),
+        text(&offered[0], "detail")
+    );
+    let follow = vec![
+        ("action", Value::from("ask")),
+        (
+            "args",
+            map([
+                ("task", Value::from(pick.as_str())),
+                ("parent", Value::from(old.as_str())),
+            ]),
+        ),
+    ];
+    let r = root.call("invoke", AGENT, follow).await;
+    assert!(is_ok(&r), "{r:?}");
+    let new = text(get(&r, "result"), "task");
+    assert_eq!(text(get(&r, "result"), "state"), "awaiting_approval");
+    let new_task = format!("{AGENT}/tasks/{new}");
+
+    // the old plan: replaced in the record, and nothing of it is signed
+    let r = root.call("doc", &old_task, state.clone()).await;
+    let rec = get(&r, "result").clone();
+    assert_eq!(text(&rec, "state"), "failed");
+    assert_eq!(text(&rec, "replaced_by"), new);
+    let r = root
+        .call("invoke", &old_task, approve_args(&[1], &hash))
+        .await;
+    assert_eq!(err_status(&r), Some(Status::InvalidParameter), "{r:?}");
+    assert!(
+        err_message(&r).contains(&format!("replaced by {new}")),
+        "{r:?}"
+    );
+    assert!(
+        !env.audit
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|e| matches!(e, AuditEvent::Approved { .. })),
+        "no token was made for the replaced plan"
+    );
+    let p0 = env.link.as_ref().unwrap().ctx().last("g0/p0").unwrap().v;
+    assert_ne!(p0.as_f64(), Some(42.5));
+
+    // the new plan is approved as any plan
+    let r = root.call("doc", &new_task, state.clone()).await;
+    let rec = get(&r, "result").clone();
+    assert_eq!(text(&rec, "parent"), old);
+    let Value::Array(plan) = get(&rec, "plan") else {
+        panic!("plan: {rec:?}")
+    };
+    let hash = wyrm_gateway::approve::plan_hash(plan).unwrap();
+    let r = root
+        .call("invoke", &new_task, approve_args(&[1], &hash))
+        .await;
+    assert!(is_ok(&r), "{r:?}");
+    let mut rec = Value::Null;
+    for _ in 0..400 {
+        let r = root.call("doc", &new_task, state.clone()).await;
+        rec = get(&r, "result").clone();
+        if text(&rec, "state") != "running" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!(text(&rec, "state"), "done", "{rec:?}");
+    let p1 = env.link.as_ref().unwrap().ctx().last("g1/p1").unwrap().v;
+    assert_eq!(p1.as_f64(), Some(7.0));
+
+    agent.stop().await;
+    env.stop().await;
+}
+
+/// ADR 0049 rule 5: an approval is a token for exactly one request key, capped at the level
+/// the step needs, bound to its request body, short-lived, the user as its subject.
+#[test]
+fn an_approval_token_is_for_one_step_and_one_body() {
+    let mut cfg = GatewayConfig::new(
+        SITE,
+        temp_dir("approval-token"),
+        "127.0.0.1:0".parse().unwrap(),
+    );
+    cfg.downstream_sites = vec!["edge".into()];
+    let gw = Gateway::open(cfg, b"k").unwrap();
+    let p = wyrm_gateway::Principal {
+        name: "eng".into(),
+        roles: vec!["engineer".into()],
+        grants: RoleTable::default().grants(SITE, &["engineer".into()]),
+        claims: wyrm_gateway::SessionClaims {
+            sub: "eng".into(),
+            roles: vec!["engineer".into()],
+            exp: u64::MAX,
+            iat: 0,
+            jti: [0; 16],
+            gen: 0,
+            amr: wyrm_gateway::Amr::Password,
+            auth_at: 0,
+            dev: None,
+        },
+    };
+    let claims = |tok: Vec<u8>| -> wyrm_core::PtokClaims {
+        let parts = wyrm_core::ptok::split(&tok).unwrap();
+        from_slice(parts.claims).unwrap()
+    };
+    let t = gw.tokens_for(&p);
+    let key = format!("wy/{SITE}/downstream/m/p/~set");
+    let a = claims(t.approval(&key, Perm::Write, [7; 32]).unwrap());
+    assert_eq!(a.sub, "user:eng");
+    assert_eq!(a.site, SITE);
+    assert_eq!(a.grants.len(), 1);
+    assert_eq!(a.grants[0].k, key);
+    // an engineer has config there; the approval carries the step's level and no more
+    assert_eq!(a.max, Perm::Write);
+    assert_eq!(a.args, Some([7; 32]));
+    assert_eq!(a.auth, None, "a `~set` token names no further rights");
+    assert_eq!(a.exp - a.iat, wyrm_gateway::approve::APPROVAL_TTL.as_secs());
+    let b = claims(t.approval(&key, Perm::Write, [7; 32]).unwrap());
+    assert_ne!(a.jti, b.jti, "single use: a new jti each");
+    // a site below: its own name, the user with ours
+    let d = claims(
+        t.approval("wy/edge/downstream/m/p/~act/go", Perm::Config, [1; 32])
+            .unwrap(),
+    );
+    assert_eq!((d.site.as_str(), d.max), ("edge", Perm::Config));
+    assert_eq!(d.sub, format!("user:eng@{SITE}"));
+    assert_eq!(d.grants[0].k, "wy/edge/downstream/m/p/~act/go");
+    // out of the user's grants or out of reach: no token at all
+    assert!(t
+        .approval(&format!("wy/{SITE}/sys/~act/x"), Perm::Config, [0; 32])
+        .is_none());
+    assert!(t
+        .approval("wy/other/downstream/m/p/~set", Perm::Write, [0; 32])
+        .is_none());
+    // a viewer: the token cannot give more than the user's own level
+    let mut v = p.clone();
+    v.grants = RoleTable::default().grants(SITE, &["viewer".into()]);
+    let c = claims(
+        gw.tokens_for(&v)
+            .approval(&key, Perm::Config, [0; 32])
+            .unwrap(),
+    );
+    assert_eq!(c.grants[0].p.min(c.max), Perm::Read);
+}
+
+/// Security review of PR 86, item 1: with `step_up: config`, an approval that would sign a
+/// token for a `config` step (a flow deploy) asks for the step-up before anything is signed,
+/// as a direct `config` invoke does; a direct deploy is asked too. After the confirm it
+/// goes through.
+#[tokio::test(flavor = "multi_thread")]
+async fn approving_a_config_step_needs_the_step_up() {
+    let policy = wyrm_gateway::DevicePolicy {
+        step_up: wyrm_gateway::StepUp::Config,
+        fresh_s: 3,
+        ..Default::default()
+    };
+    let env = Env::start_with("approve-stepup", wyrm_gateway::SESSION_TTL, policy).await;
+    let dir = temp_dir("approve-stepup-flows");
+    let host = wyrm_flow::FlowHost::open(&dir, b"flow-test-hmac-key", SITE).unwrap();
+    let mut lc = LinkConfig::new(SITE, "dataflows");
+    lc.root = Some(format!("wy/{SITE}/dataflows"));
+    lc.admin_keys = vec![env.gw.verifying_key()];
+    let engine = wyrm_link_sdk::spawn::<wyrm_flow::Engine>(
+        env.session.clone(),
+        lc,
+        wyrm_flow::EngineStart {
+            host,
+            admin_keys: vec![env.gw.verifying_key()],
+            proof_keys: Vec::new(),
+        },
+    )
+    .await
+    .unwrap();
+    let agent = spawn_agent(&env).await;
+    let admin = env.session("root", ADMIN_PW).await;
+    let mut root = env.ws(&admin).await;
+    let r = root
+        .call(
+            "invoke",
+            AGENT,
+            vec![
+                ("action", Value::from("ask")),
+                ("args", map([("task", Value::from("set two points"))])),
+            ],
+        )
+        .await;
+    assert!(is_ok(&r), "{r:?}");
+    let task = format!("{AGENT}/tasks/{}", text(get(&r, "result"), "task"));
+    let r = root
+        .call("doc", &task, vec![("suffix", Value::from("~state"))])
+        .await;
+    let rec = get(&r, "result").clone();
+    let Value::Array(plan) = get(&rec, "plan") else {
+        panic!("plan: {rec:?}")
+    };
+    assert_eq!(text(&plan[2], "level"), "config");
+    let hash = wyrm_gateway::approve::plan_hash(plan).unwrap();
+    // the session's login is older than the step-up window
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    let r = root
+        .call("invoke", &task, approve_args(&[1, 3], &hash))
+        .await;
+    let err = get(&r, "error");
+    assert_eq!(get(err, "code"), &Value::from("confirm_required"), "{r:?}");
+    assert!(matches!(get(err, "nonce"), Value::Bytes(_)), "{r:?}");
+    // nothing was signed or sent: the task still waits
+    let r = root
+        .call("doc", &task, vec![("suffix", Value::from("~state"))])
+        .await;
+    assert_eq!(text(get(&r, "result"), "state"), "awaiting_approval");
+    // a deploy sent directly is asked too (its proofs are signed by the gateway)
+    let r = root
+        .call(
+            "invoke",
+            &format!("wy/{SITE}/dataflows"),
+            vec![("action", Value::from("deploy")), ("args", map([]))],
+        )
+        .await;
+    assert_eq!(
+        get(get(&r, "error"), "code"),
+        &Value::from("confirm_required"),
+        "{r:?}"
+    );
+    // confirmed with the password: the same approval goes through
+    let (st, _) = env
+        .http(
+            "POST",
+            "/api/confirm",
+            Some(&admin),
+            Some(map([("password", Value::from(ADMIN_PW))])),
+        )
+        .await;
+    assert_eq!(st, 200);
+    let r = root
+        .call("invoke", &task, approve_args(&[1, 3], &hash))
+        .await;
+    assert!(is_ok(&r), "{r:?}");
+    // a deploy by a user whose grant is below config is asked too: only the deploy rule
+    // catches it (the action's level alone would leave it to the engine)
+    let ap = env.add_user(&admin, "ap", &["approver"]).await;
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    let mut ap = env.ws(&ap).await;
+    let r = ap
+        .call(
+            "invoke",
+            &format!("wy/{SITE}/dataflows"),
+            vec![("action", Value::from("deploy")), ("args", map([]))],
+        )
+        .await;
+    assert_eq!(
+        get(get(&r, "error"), "code"),
+        &Value::from("confirm_required"),
+        "{r:?}"
+    );
+    agent.stop().await;
+    engine.stop().await;
+    env.stop().await;
 }

@@ -1,5 +1,4 @@
 import 'package:equatable/equatable.dart';
-import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../alerts/warn_banner.dart';
@@ -13,15 +12,22 @@ import '../containers/section_card.dart';
 import '../containers/standby_pair.dart';
 import '../containers/sys_tile.dart';
 import '../forms/log_toolbar.dart';
+import '../indicators/app_icon.dart';
+import '../indicators/app_icon_view.dart';
 import '../indicators/code_text.dart';
+import '../indicators/quality_mark.dart';
 import '../indicators/status_pill.dart';
 import '../models/tone.dart';
+import '../models/value_changed.dart';
 import '../tables/log_table.dart';
 import '../tables/row_list.dart';
 import '../tables/term_table.dart';
 import '../theme/extensions/colors.dart';
 import '../theme/radii.dart';
+import '../theme/sizes.dart';
+import '../theme/spacing.dart';
 import '../theme/typography.dart';
+import 'system_data.dart';
 
 /// A labelled group of tiles on the Overview.
 final class TileGroupVm extends Equatable {
@@ -139,8 +145,80 @@ final class ElsewhereVm extends Equatable {
   List<Object?> get props => [id, label];
 }
 
+/// The card *Broker version* of Maintenance (ADR 0048 §2, spec
+/// `updates-backups.md` §3): what runs, what the channel offers, and the
+/// one button that opens the update dialog.
+final class BrokerVersionCardVm extends Equatable {
+  const BrokerVersionCardVm({
+    required this.title,
+    required this.line,
+    required this.action,
+    this.tone = Tone.neutral,
+    this.reason,
+  });
+
+  final String title;
+
+  /// `0.1.0 · 0.2.0 is available`.
+  final String line;
+
+  /// `Update…`, or `Show…` while an update runs or just ended.
+  final String action;
+  final Tone tone;
+  final String? reason;
+
+  @override
+  List<Object?> get props => [title, line, action, tone, reason];
+}
+
+/// The card *Backups* of Maintenance (ADR 0048 §3, spec
+/// `updates-backups.md` §4): the backups kept on the broker, *Back up…* and
+/// *Restore…*.
+final class BackupsCardVm extends Equatable {
+  const BackupsCardVm({
+    required this.title,
+    required this.note,
+    required this.rows,
+    required this.empty,
+    required this.backUpLabel,
+    required this.restoreLabel,
+    this.reason,
+    this.readAgainLabel,
+  });
+
+  final String title;
+  final String note;
+
+  /// One row a backup; its action opens it (download, send, remove).
+  /// Null when the backups were not read: no list is drawn, so the card
+  /// does not say that none is kept.
+  final List<RowItemVm>? rows;
+  final String empty;
+
+  /// The label of the button that reads the backups again, when the read
+  /// failed; null otherwise.
+  final String? readAgainLabel;
+  final String backUpLabel;
+  final String restoreLabel;
+
+  /// Why the user may not back up or restore (`needs config on sys`).
+  final String? reason;
+
+  @override
+  List<Object?> get props => [
+    title,
+    note,
+    rows,
+    empty,
+    backUpLabel,
+    restoreLabel,
+    reason,
+    readAgainLabel,
+  ];
+}
+
 /// The Maintenance tab: the links `clear_conns` would remove, the device
-/// profiles, the backup commands.
+/// profiles, the backups, the backup commands.
 final class SystemMaintVm extends Equatable {
   const SystemMaintVm({
     required this.staleTitle,
@@ -164,6 +242,8 @@ final class SystemMaintVm extends Equatable {
     this.clearReason,
     this.putReason,
     this.profilesUnlisted = false,
+    this.backups,
+    this.version,
   });
 
   final String staleTitle;
@@ -189,6 +269,14 @@ final class SystemMaintVm extends Equatable {
   final String backupNote;
   final List<CommandCardVm> commands;
   final String backupWarning;
+
+  /// The backups of the broker; null when it has none to offer (a wyrmd
+  /// before ADR 0048).
+  final BackupsCardVm? backups;
+
+  /// The broker's own version and its update; null while the broker has no
+  /// self-update (every way into it is hidden then).
+  final BrokerVersionCardVm? version;
   final String elsewhereLabel;
   final List<ElsewhereVm> elsewhere;
 
@@ -213,6 +301,8 @@ final class SystemMaintVm extends Equatable {
     backupNote,
     commands,
     backupWarning,
+    backups,
+    version,
     elsewhereLabel,
     elsewhere,
   ];
@@ -256,11 +346,15 @@ class SystemPage extends StatelessWidget {
     required this.onRemoveProfile,
     required this.onCopyCommand,
     required this.onElsewhere,
-    required this.onTapViewsLab,
     this.pill,
     this.tabsLabel,
     this.stale = false,
     this.onBanner,
+    this.onBackUp,
+    this.onRestore,
+    this.onOpenBackup,
+    this.onReadBackups,
+    this.onBrokerUpdate,
     this.onGuide,
     this.onTrafficWindow,
     this.onTrafficFollow,
@@ -269,10 +363,6 @@ class SystemPage extends StatelessWidget {
   });
 
   /// The tab ids, in the order of the bar.
-  static const overviewTab = 'overview';
-  static const availabilityTab = 'availability';
-  static const logTab = 'log';
-  static const maintenanceTab = 'maintenance';
 
   final String title;
   final StatusPillVm? pill;
@@ -281,8 +371,8 @@ class SystemPage extends StatelessWidget {
   final String meta;
   final List<PillTabVm> tabs;
   final String? tabsLabel;
-  final String tab;
-  final ValueChanged<String> onTab;
+  final SysTab tab;
+  final ValueChanged<SysTab> onTab;
 
   /// The broker does not answer: the values are the last known, greyed.
   final bool stale;
@@ -300,7 +390,7 @@ class SystemPage extends StatelessWidget {
   final ValueChanged<String> onMeasure;
 
   /// The traffic trend's window (µs), `Follow now` and `Reset zoom`.
-  final void Function(int start, int end)? onTrafficWindow;
+  final RangeChanged<int>? onTrafficWindow;
   final VoidCallback? onTrafficFollow;
   final VoidCallback? onTrafficReset;
   final VoidCallback? onBanner;
@@ -323,24 +413,29 @@ class SystemPage extends StatelessWidget {
   final ValueChanged<String> onCopyCommand;
   final ValueChanged<String> onElsewhere;
 
-  static const _shield = '''
-<svg viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2"
-  stroke-linecap="round" stroke-linejoin="round">
-  <path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/>
-</svg>''';
+  /// The card *Backups*: *Back up…*, *Restore…*, a row's *Open*.
+  final VoidCallback? onBackUp;
+  final VoidCallback? onRestore;
+  final ValueChanged<String>? onOpenBackup;
+
+  /// Reads the broker's backups again (the read failed).
+  final VoidCallback? onReadBackups;
+
+  /// The button of the card *Broker version*.
+  final VoidCallback? onBrokerUpdate;
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, box) {
       final wide = box.maxWidth >= 1100;
       final body = switch (tab) {
-        availabilityTab => _availability(context),
-        logTab => _log(context),
-        maintenanceTab => _maintenance(context),
-        _ => _overview(context),
+        SysTab.overview => _overview(context),
+        SysTab.availability => _availability(context),
+        SysTab.log => _log(context),
+        SysTab.maintenance => _maintenance(context),
       };
       final main = Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 24),
+        padding: Insets.systemColumn,
         child: Column(
           crossAxisAlignment: .stretch,
           spacing: 24,
@@ -391,7 +486,7 @@ class SystemPage extends StatelessWidget {
         );
       }
       return DefaultTextStyle.merge(
-        style: const TextStyle(height: 1.3),
+        style: const TextStyle(height: LineHeights.title),
         child: page,
       );
     },
@@ -418,22 +513,29 @@ class SystemPage extends StatelessWidget {
                 Text(
                   title,
                   style: TextStyle(
-                    fontSize: 26,
+                    fontSize: FontSizes.pageTitle,
                     fontWeight: .w600,
-                    letterSpacing: -0.26,
+                    letterSpacing: Trackings.pageTitle,
                     color: c.text1,
                   ),
                 ),
                 if (pill case final p?) _pill(c, p),
               ],
             ),
-            Text(meta, style: TextStyle(fontSize: 14, color: c.text3)),
+            Text(
+              meta,
+              style: TextStyle(fontSize: FontSizes.lg, color: c.text3),
+            ),
           ],
         ),
         PillTabs(
           tabs: tabs,
-          selected: tab,
-          onSelect: onTab,
+          selected: tab.name,
+          onSelect: (id) {
+            if (SysTab.values.asNameMap()[id] case final t?) {
+              onTab(t);
+            }
+          },
           label: tabsLabel,
         ),
       ],
@@ -452,7 +554,7 @@ class SystemPage extends StatelessWidget {
     };
     return Container(
       height: 24,
-      padding: const EdgeInsets.symmetric(horizontal: 10),
+      padding: Insets.control,
       decoration: BoxDecoration(color: bg, borderRadius: Radii.pill),
       child: Row(
         mainAxisSize: .min,
@@ -465,7 +567,11 @@ class SystemPage extends StatelessWidget {
           ),
           Text(
             p.label,
-            style: TextStyle(fontSize: 12, fontWeight: .w500, color: fg),
+            style: TextStyle(
+              fontSize: FontSizes.sm,
+              fontWeight: .w500,
+              color: fg,
+            ),
           ),
         ],
       ),
@@ -475,9 +581,9 @@ class SystemPage extends StatelessWidget {
   Widget _groupLabel(AppColors c, String text) => Text(
     text.toUpperCase(),
     style: TextStyle(
-      fontSize: 12,
+      fontSize: FontSizes.sm,
       fontWeight: .w600,
-      letterSpacing: 0.72,
+      letterSpacing: Trackings.label,
       color: c.text4,
     ),
   );
@@ -561,28 +667,28 @@ class SystemPage extends StatelessWidget {
               child: CodeText(
                 l.summary,
                 maxLines: 2,
-                style: TextStyle(fontSize: 12, color: c.text4),
+                style: TextStyle(fontSize: FontSizes.sm, color: c.text4),
               ),
             ),
             Button.quiet(
               label: l.copyLabel,
               onPressed: export ? onCopyLog : null,
               size: ButtonSize.small,
-              fontSize: 12,
+              fontSize: FontSizes.sm,
               fontWeight: .w400,
             ),
             Button.quiet(
               label: l.saveLabel,
               onPressed: export ? onSaveLog : null,
               size: ButtonSize.small,
-              fontSize: 12,
+              fontSize: FontSizes.sm,
               fontWeight: .w400,
             ),
           ],
         ),
         LogTable(rows: l.rows, message: l.message, bad: l.bad),
         Container(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.all(AppSpacing.md),
           decoration: BoxDecoration(
             color: c.ground1,
             border: .all(color: c.line1),
@@ -604,7 +710,7 @@ class SystemPage extends StatelessWidget {
                         text: l.levelKey,
                         style: TextStyle(
                           fontFamily: AppFonts.mono,
-                          fontSize: 12,
+                          fontSize: FontSizes.sm,
                           fontWeight: .w400,
                           color: c.text4,
                         ),
@@ -612,7 +718,7 @@ class SystemPage extends StatelessWidget {
                     ],
                   ),
                   style: TextStyle(
-                    fontSize: 14,
+                    fontSize: FontSizes.lg,
                     fontWeight: .w600,
                     color: c.text1,
                   ),
@@ -620,8 +726,8 @@ class SystemPage extends StatelessWidget {
                 CodeText(
                   l.levelNote,
                   style: TextStyle(
-                    fontSize: 12,
-                    height: 1.5,
+                    fontSize: FontSizes.sm,
+                    height: LineHeights.body,
                     color: c.text4,
                   ),
                 ),
@@ -633,7 +739,7 @@ class SystemPage extends StatelessWidget {
               onSelect: onLogLevel,
               label: l.levelTitle,
               height: 32,
-              fontSize: 12,
+              fontSize: FontSizes.sm,
               inset: true,
               equal: true,
               mono: true,
@@ -701,7 +807,7 @@ class SystemPage extends StatelessWidget {
         onPressed: m.putReason == null ? onPutProfile : null,
         disabledReason: m.putReason,
         size: ButtonSize.compact,
-        fontSize: 13,
+        fontSize: FontSizes.md,
         fontWeight: .w400,
       ),
       child: RowList(
@@ -711,6 +817,71 @@ class SystemPage extends StatelessWidget {
         onAction: onRemoveProfile,
       ),
     );
+    final version = switch (m.version) {
+      null => null,
+      final v => SectionCard(
+        title: v.title,
+        trailing: Button.secondary(
+          label: v.action,
+          onPressed: v.reason == null ? onBrokerUpdate : null,
+          disabledReason: v.reason,
+          size: ButtonSize.compact,
+          fontSize: FontSizes.md,
+          fontWeight: .w400,
+        ),
+        child: Text(
+          v.line,
+          style: mono(
+            color: v.tone == .neutral ? c.text2 : toneColor(c, v.tone),
+          ),
+        ),
+      ),
+    };
+    final kept = switch (m.backups) {
+      null => null,
+      final b => SectionCard(
+        title: b.title,
+        description: b.note,
+        descriptionWidth: 860,
+        trailing: Row(
+          mainAxisSize: .min,
+          spacing: 8,
+          children: [
+            if (b.readAgainLabel case final label?)
+              Button.secondary(
+                label: label,
+                onPressed: onReadBackups,
+                size: ButtonSize.compact,
+                fontSize: FontSizes.md,
+                fontWeight: .w400,
+              ),
+            Button.secondary(
+              label: b.restoreLabel,
+              onPressed: b.reason == null ? onRestore : null,
+              disabledReason: b.reason,
+              size: ButtonSize.compact,
+              fontSize: FontSizes.md,
+              fontWeight: .w400,
+            ),
+            Button.primary(
+              label: b.backUpLabel,
+              onPressed: b.reason == null ? onBackUp : null,
+              disabledReason: b.reason,
+              size: ButtonSize.compact,
+              fontSize: FontSizes.md,
+            ),
+          ],
+        ),
+        child: switch (b.rows) {
+          final rows? => RowList(
+            rows: rows,
+            empty: b.empty,
+            onAction: onOpenBackup,
+          ),
+          null => null,
+        },
+      ),
+    };
     final backup = SectionCard(
       title: m.backupTitle,
       description: m.backupNote,
@@ -756,16 +927,19 @@ class SystemPage extends StatelessWidget {
             crossAxisAlignment: .start,
             spacing: 10,
             children: [
-              SvgPicture.string(
-                _shield,
-                width: 16,
-                height: 16,
-                colorFilter: ColorFilter.mode(c.warn, BlendMode.srcIn),
+              AppIconView(
+                AppIcon.uiShield,
+                size: IconSizes.md,
+                color: c.warn,
               ),
               Expanded(
                 child: Text(
                   m.backupWarning,
-                  style: TextStyle(fontSize: 12, height: 1.5, color: c.warn),
+                  style: TextStyle(
+                    fontSize: FontSizes.sm,
+                    height: LineHeights.body,
+                    color: c.warn,
+                  ),
                 ),
               ),
             ],
@@ -778,6 +952,7 @@ class SystemPage extends StatelessWidget {
         crossAxisAlignment: .stretch,
         spacing: 16,
         children: [
+          ?version,
           if (box.maxWidth >= 856)
             Row(
               crossAxisAlignment: .start,
@@ -791,6 +966,7 @@ class SystemPage extends StatelessWidget {
             stale,
             profiles,
           ],
+          ?kept,
           backup,
           Wrap(
             spacing: 20,
@@ -798,15 +974,14 @@ class SystemPage extends StatelessWidget {
             children: [
               Text(
                 m.elsewhereLabel,
-                style: TextStyle(fontSize: 13, color: c.text4),
+                style: TextStyle(fontSize: FontSizes.md, color: c.text4),
               ),
               for (final e in m.elsewhere)
                 InkWell(
-                  onTap: () =>
-                      e.id == viewsLabId ? onTapViewsLab() : onElsewhere(e.id),
+                  onTap: () => onElsewhere(e.id),
                   child: Text(
                     e.label,
-                    style: TextStyle(fontSize: 13, color: c.text2),
+                    style: TextStyle(fontSize: FontSizes.md, color: c.text2),
                   ),
                 ),
             ],
@@ -815,12 +990,6 @@ class SystemPage extends StatelessWidget {
       ),
     );
   }
-
-  /// The id of the *Elsewhere* entry that opens the views lab
-  /// (docs/design/specs/genui-views.md).
-  static const viewsLabId = 'views-lab';
-
-  final void Function() onTapViewsLab;
 }
 
 /// The dot of the Availability tab: amber while the standby is behind or a

@@ -4,7 +4,7 @@
 //! value, the root or a hidden path, more than `max_nodes`) by panicking, so a test fails where
 //! the real host would restart the instance.
 
-#![allow(dead_code)]
+#![allow(dead_code, reason = "shared by several test crates; each uses a part")]
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
@@ -232,6 +232,11 @@ impl SimHost {
         action: &str,
         args: Value,
     ) -> (Result<Value, AppError>, Vec<Command>) {
+        // as the SDK hands them over: a call without a payload has an empty map of arguments
+        let args = match args {
+            Value::Null => Value::Map(BTreeMap::new()),
+            given => given,
+        };
         self.event(|app, h| app.on_invoke(h, path, action, args, who))
     }
 

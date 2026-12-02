@@ -1,6 +1,15 @@
 //! The third set of blocks (ADR 0044, `docs/flow-blocks.md`): every block through
 //! `nodes::build` and `input`, and a no-panic run of hostile values on every input.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable,
+    clippy::print_stdout,
+    reason = "test code: a failed step fails the test"
+)]
+
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use wyrm_client::WyrmClient;
@@ -60,13 +69,16 @@ fn feed(n: &mut dyn Node, io: &Io, port: &str, msg: Msg) -> Vec<(String, Msg)> {
     let mut out = Out::default();
     n.input(port, msg, io, &mut out);
     out.0
+        .into_iter()
+        .map(|(p, m)| (p.into_owned(), m))
+        .collect()
 }
 
 fn on(sent: &[(String, Msg)], port: &str) -> Option<Value> {
     sent.iter()
         .rev()
         .find(|(p, _)| p == port)
-        .map(|(_, m)| m.v.clone())
+        .map(|(_, m)| m.v.get().clone())
 }
 
 /// The value a block sends on `port` for `v` on `input`.
@@ -128,7 +140,7 @@ fn sample(ty: &str) -> BTreeMap<String, Value> {
     let t = wyrm_flow::catalog::find(ty).unwrap();
     let mut c = BTreeMap::new();
     for x in t.params.iter().filter(|x| x.required) {
-        let v = match x.ty {
+        let v = match x.ty.name() {
             "number" => Value::UInt(1),
             "array" => Value::Array(vec!["a".into()]),
             "map" => Value::Map(BTreeMap::new()),
@@ -162,7 +174,7 @@ async fn no_input_makes_a_block_panic() {
                 let mut m = good(v);
                 m.q = Quality::Uncertain;
                 for (out, m) in feed(&mut *n, io, port, m) {
-                    let bytes = wyrm_core::codec::to_vec(&m.v)
+                    let bytes = wyrm_core::codec::to_vec(m.v.get())
                         .unwrap_or_else(|e| panic!("{ty}.{out} from {port}: {e}"));
                     assert!(
                         bytes.len() <= cap,
@@ -766,7 +778,12 @@ async fn now_has_a_clock() {
     std::thread::sleep(std::time::Duration::from_millis(2));
     let mut out = Out::default();
     n.tick(0, &mut out);
-    let t1 = on(&out.0, "out").unwrap();
+    let sent: Vec<(String, Msg)> = out
+        .0
+        .into_iter()
+        .map(|(p, m)| (p.into_owned(), m))
+        .collect();
+    let t1 = on(&sent, "out").unwrap();
     assert!(t1.as_f64().unwrap() > t0.as_f64().unwrap());
     // a new period from its port; one it cannot keep is ignored
     assert!(feed(&mut *n, io, "in.interval_ms", good(Value::Int(250))).is_empty());

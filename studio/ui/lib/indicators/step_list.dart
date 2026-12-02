@@ -1,7 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/extensions/colors.dart';
+import '../theme/radii.dart';
+import '../theme/sizes.dart';
+import '../theme/spacing.dart';
+import '../theme/typography.dart';
 import 'app_icon.dart';
+import 'app_icon_view.dart';
 
 /// The stepper of Add a link: numbered steps, the current one in ember,
 /// the done ones ticked.
@@ -32,9 +37,12 @@ class StepList extends StatelessWidget {
         for (var i = 1; i <= steps.length; i++) ...[
           InkWell(
             onTap: onStep != null && i < current ? () => onStep!(i) : null,
-            borderRadius: BorderRadius.circular(6),
+            borderRadius: BorderRadius.circular(AppRadii.segment),
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.xs,
+                vertical: AppSpacing.xs,
+              ),
               child: Row(
                 mainAxisSize: .min,
                 spacing: 8,
@@ -51,11 +59,15 @@ class StepList extends StatelessWidget {
                       border: i > current ? Border.all(color: c.line3) : null,
                     ),
                     child: i < current
-                        ? AppIcon('ui_check', size: 14, color: c.good)
+                        ? AppIconView(
+                            AppIcon.uiCheck,
+                            size: IconSizes.sm,
+                            color: c.good,
+                          )
                         : Text(
                             '$i',
                             style: TextStyle(
-                              fontSize: 12,
+                              fontSize: FontSizes.sm,
                               fontWeight: .w600,
                               color: i == current ? c.onEmber : c.text3,
                             ),
@@ -64,7 +76,7 @@ class StepList extends StatelessWidget {
                   Text(
                     steps[i - 1],
                     style: TextStyle(
-                      fontSize: 13,
+                      fontSize: FontSizes.md,
                       fontWeight: i == current ? .w600 : .w400,
                       color: i == current ? c.text1 : c.text3,
                     ),

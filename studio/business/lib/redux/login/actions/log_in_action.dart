@@ -1,4 +1,6 @@
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
+import 'package:models/answer_fault.dart';
+import 'package:models/error_hint.dart';
 import 'package:models/error_kind.dart';
 import 'package:models/grant.dart';
 import 'package:models/login_failure.dart';
@@ -42,8 +44,13 @@ class LogInAction extends Action with WaitingAction {
     // An empty or malformed field is the form's to say, under the field
     // (docs/design/specs/errors.md §2: validation is inline, never a
     // dialog). The page validates before it dispatches; a dispatch that
-    // comes without that changes nothing.
-    if (gateways.isEmpty || user.isEmpty || password.isEmpty) {
+    // comes without that changes nothing. A field with any part that is no
+    // address, or that holds `user:password@`, is not logged in with: its
+    // text would go to the recent gateways as it was typed.
+    if (gateways.isEmpty ||
+        gatewayProblemOf(login.gateway) != null ||
+        user.isEmpty ||
+        password.isEmpty) {
       return state;
     }
 
@@ -63,78 +70,62 @@ class LogInAction extends Action with WaitingAction {
       dispatchSync(
         SetLoginProgressAction(
           failure: LoginFailure.unreachable,
-          reason: last.reason,
+          reason: last.why,
           probes: probes,
         ),
       );
-      throw _unreachable(last.reason ?? '', gateways.first).withDialog(false);
+      throw StudioException.hinted(
+        ErrorKind.reach,
+        ErrorHint.noAnswer(last.why ?? const AnswerFault.timedOut()),
+        call: const .deed(.logIn),
+        thing: gateways.first.text,
+      ).withDialog(false);
     }
 
-    // 2. Checking the user and the password.
+    // 2. Checking the user and the password. A device key of this user here
+    // is named, so the gateway notes it saw the password (ADR 0050
+    // decision 6: `password_due` clears without a new key).
     dispatchSync(SetLoginProgressAction(step: 1, probes: probes));
+    final record = await deps.deviceRecords.read(gateways.first.origin, user);
     final WyrmSession session;
     try {
-      session = await deps.login.open(gateways, user: user, password: password);
+      session = await deps.login.open(
+        gateways,
+        user: user,
+        password: password,
+        device: record.usable ? record.deviceId : null,
+      );
     } on WyrmException catch (e) {
       final wrong = e.status == StatusCode.of(Status.permissionDenied);
       dispatchSync(
         SetLoginProgressAction(
           step: 1,
           failure: wrong ? LoginFailure.wrong : LoginFailure.unreachable,
-          reason: e.message,
+          reason: AnswerFault.said(e.message),
         ),
       );
       // The page shows both inline (spec §5), so no dialog.
       throw StudioException.refused(
         e,
-        call: 'log_in',
-        thing: '${gateways.first}',
+        call: const .deed(.logIn),
+        thing: gateways.first.text,
       ).withDialog(false);
     } on Object catch (e) {
       dispatchSync(
         SetLoginProgressAction(
           step: 1,
           failure: LoginFailure.unreachable,
-          reason: '$e',
+          reason: AnswerFault.failed('${e.runtimeType}'),
         ),
       );
-      throw _unreachable(faultLine(e), gateways.first).withDialog(false);
+      throw _unreachable(e, gateways.first).withDialog(false);
     }
 
     // 3. Reading the role and the sites.
     dispatchSync(SetLoginProgressAction(step: 2));
-    final WhoAmI me;
-    try {
-      me = await session.me();
-    } on Object catch (e) {
-      await session.close();
-      throw switch (e) {
-        final WyrmException w => StudioException.refused(
-          w,
-          call: 'me',
-          thing: '${gateways.first}',
-        ),
-        _ => StudioException.said(
-          ErrorKind.reach,
-          faultLine(e),
-          call: 'me',
-          thing: '${gateways.first}',
-        ),
-      };
-    }
-    await deps.attach(session);
-
-    return state.copyWith(
-      session: SessionState(token: me.subject.isEmpty ? user : me.subject),
-      site: SiteState(
-        gateway: session.base.toString(),
-        user: me.subject.isEmpty ? user : me.subject,
-        name: me.site,
-        role: me.roles.isEmpty ? me.max : me.roles.join(', '),
-        connected: true,
-        grants: [for (final (k, p) in me.grants) Grant(key: k, level: p)].lock,
-      ),
-      login: state.login.copyWith(
+    final opened = await openedSession(this, session, user, gateways.first);
+    return opened.copyWith(
+      login: opened.login.copyWith(
         password: null,
         step: 0,
         failure: null,
@@ -148,6 +139,54 @@ class LogInAction extends Action with WaitingAction {
   }
 }
 
+/// The rest of a log-in, by password or by device key: `/api/me` into
+/// `site`, the session as `deps.wyrm`, and the token written last (the auth
+/// guard reacts to it).
+Future<AppState> openedSession(
+  Action a,
+  WyrmSession session,
+  String user,
+  GatewayAddress gateway,
+) async {
+  final GatewayIdentity me;
+  try {
+    me = await session.identity();
+  } on Object catch (e) {
+    await session.close();
+    throw switch (e) {
+      final WyrmException w => StudioException.refused(
+        w,
+        call: const .deed(.readMe),
+        thing: gateway.text,
+      ),
+      _ => StudioException.hinted(
+        ErrorKind.reach,
+        ErrorHint.noAnswer(AnswerFault.failed('${e.runtimeType}')),
+        call: const .deed(.readMe),
+        thing: gateway.text,
+      ),
+    };
+  }
+  await a.deps.attach(session);
+  // The idle lock's clock starts with the session (ADR 0050 §1.4).
+  a.deps.idleLock.arm(Duration(minutes: a.state.device.lockAfter));
+  final subject = me.sub.isEmpty ? user : me.sub;
+  return a.state.copyWith(
+    session: SessionState(token: subject),
+    site: SiteState(
+      gateway: session.base,
+      user: subject,
+      name: me.site,
+      role: me.roles.isEmpty ? me.max.wire : me.roles.join(', '),
+      // `max` and the grants together, as `/api/me` decoded them: a level
+      // that is no `Perm` refused the whole answer above
+      max: me.max,
+      connected: true,
+      grants: [for (final g in me.grants) Grant(key: g.k, level: g.p)].lock,
+    ),
+  );
+}
+
 /// [gateway] in front of [recent], once, and at most five: the gateways that
 /// logged in, newest first (docs/design/specs/login.md §6).
 IList<String> remembered(IList<String> recent, String gateway) {
@@ -155,12 +194,14 @@ IList<String> remembered(IList<String> recent, String gateway) {
   return [g, ...recent.where((r) => r != g)].take(5).toIList();
 }
 
-/// No gateway answered: a `reach` error with what the probe said. The page
-/// shows it itself (login.md §5), so it opens no dialog.
-StudioException _unreachable(String reason, Object gateway) =>
-    StudioException.said(
+/// The log-in threw something that is no refusal of the gateway's
+/// ([thrown]): a `reach` error that names its type only (what it says of
+/// itself may hold the URL it was asked on). The page shows it itself
+/// (login.md §5), so it opens no dialog.
+StudioException _unreachable(Object thrown, GatewayAddress gateway) =>
+    StudioException.hinted(
       ErrorKind.reach,
-      reason,
-      call: 'log_in',
-      thing: '$gateway',
+      ErrorHint.noAnswer(AnswerFault.failed('${thrown.runtimeType}')),
+      call: const .deed(.logIn),
+      thing: gateway.text,
     );

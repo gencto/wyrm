@@ -4,6 +4,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models/value_changed.dart';
 import '../theme/extensions/colors.dart';
+import '../theme/radii.dart';
+import '../theme/sizes.dart';
 import '../theme/typography.dart';
 
 /// A labelled text field in a box, as the log-in board draws its fields
@@ -11,10 +13,13 @@ import '../theme/typography.dart';
 /// 46 high, radius 10, filled `ground2`, bordered `line2` — `badLine` while it
 /// is [alert] or holds an error — and the error (13, `badText`) 8 under it.
 ///
-/// Controlled: [FieldVm.value] is written back into the field whenever it
-/// changes from outside while the field is not focused (a recent-gateway chip
-/// fills the gateway field). [obscure] hides the text, spaced 0.2 em, with an
-/// eye button 36 × 36 inside on the right that shows it.
+/// Controlled: what the field shows is [FieldVm.value]. A value set from
+/// outside (a recent-gateway chip, a password the store cleared) is written
+/// into the field, also while it has the focus; while the user types, the
+/// value that comes back is the text itself and nothing is written. The
+/// error under the field is that of the text shown. [obscure] hides the
+/// text, spaced 0.2 em, with an eye button 36 × 36 inside on the right that
+/// shows it.
 class BoxedFormField extends StatefulWidget {
   const BoxedFormField({
     required this.vm,
@@ -30,6 +35,9 @@ class BoxedFormField extends StatefulWidget {
     this.textInputAction,
     this.onSubmitted,
     this.onLeave,
+    this.hint,
+    this.border,
+    this.beside,
     super.key,
   });
 
@@ -60,6 +68,16 @@ class BoxedFormField extends StatefulWidget {
   /// The field lost the focus (the gateway is probed then).
   final VoidCallback? onLeave;
 
+  /// Shown in `text4` while the field is empty (`https://host:port`).
+  final String? hint;
+
+  /// The border's colour instead of `line2` (amber while a found gateway's
+  /// CA waits for its check); [alert] and an error still win.
+  final Color? border;
+
+  /// Beside the box, 8 to its right and as high (`Find on this network`).
+  final Widget? beside;
+
   @override
   State<BoxedFormField> createState() => _BoxedFormFieldState();
 }
@@ -69,6 +87,13 @@ class _BoxedFormFieldState extends State<BoxedFormField> {
   final _field = GlobalKey<FormFieldState<String?>>();
   FocusNode? _ownFocus;
   var _hidden = true;
+
+  /// The validator ran on this field (the `Form` validates every field once
+  /// one was edited, and on a submit): a value from outside is judged again.
+  var _validated = false;
+
+  /// The text shown, as the view-model holds it (empty is none).
+  String? get _shown => _text.text.isEmpty ? null : _text.text;
 
   FocusNode get _focus => widget.focusNode ?? (_ownFocus ??= FocusNode());
 
@@ -86,10 +111,29 @@ class _BoxedFormFieldState extends State<BoxedFormField> {
       _focus.addListener(_onFocus);
     }
     final value = widget.vm.value ?? '';
-    if (!_focus.hasFocus && value != _text.text) {
-      _text.text = value;
-      // The form validates what it holds, not what the controller shows.
-      _field.currentState?.didChange(widget.vm.value);
+    // From outside: a value that is not the text. While the field has the
+    // focus, only a value that moved is: the text typed comes back as it is,
+    // or as the store keeps it (the gateway field trims it), and rewriting
+    // that under the cursor would take the user's spaces and commas.
+    final outside =
+        value != _text.text &&
+        (!_focus.hasFocus || (old.vm.value ?? '') != value);
+    if (outside) {
+      // The controller, not the form state: `didChange` would mark the
+      // enclosing `Form` dirty while the tree is being built ("setState()
+      // called during build": the frame was dropped and the log-in page kept
+      // the pixels of earlier ones).
+      // The cursor after the text: the field may have the focus.
+      _text.value = TextEditingValue(
+        text: value,
+        selection: TextSelection.collapsed(offset: value.length),
+      );
+      // The `Form` judged this field in its own build, before the new
+      // value reached it: an error shown is judged again, on this field
+      // only (a descendant of the one being built, so allowed).
+      if (_validated) {
+        _field.currentState?.validate();
+      }
     }
   }
 
@@ -107,6 +151,17 @@ class _BoxedFormFieldState extends State<BoxedFormField> {
     super.dispose();
   }
 
+  Widget _beside(Widget box) => switch (widget.beside) {
+    null => box,
+    final b => Row(
+      spacing: 8,
+      children: [
+        Expanded(child: box),
+        b,
+      ],
+    ),
+  };
+
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
@@ -114,115 +169,145 @@ class _BoxedFormFieldState extends State<BoxedFormField> {
     return FormField<String?>(
       key: _field,
       initialValue: widget.vm.value,
-      validator: widget.vm.validator,
+      // What is judged is the text the field shows. The `Form` validates in
+      // its own build, before this field takes its new view-model: typed or
+      // filled by AutoFill, the text is already new there, the view-model's
+      // value is still the one before (owner, 2026-11-19: a password shown
+      // with "Required field" under it). A value from outside reaches the
+      // text in `didUpdateWidget`, which judges it again.
+      validator: switch (widget.vm.validator) {
+        final v? => (_) {
+          _validated = true;
+          return v(_shown);
+        },
+        null => null,
+      },
       enabled: widget.vm.enabled,
       builder: (state) {
         final error = widget.vm.error ?? state.errorText;
         final style = widget.mono
             ? TextStyle(
                 fontFamily: AppFonts.mono,
-                fontSize: 13,
-                height: 1.3,
-                letterSpacing: 0,
+                fontSize: FontSizes.md,
+                height: LineHeights.title,
+                letterSpacing: Trackings.none,
                 color: c.text1,
               )
             : TextStyle(
                 fontFamily: AppFonts.sans,
-                fontSize: 15,
-                height: 1.3,
+                fontSize: FontSizes.xl,
+                height: LineHeights.title,
                 color: c.text1,
                 // 0.2 em while hidden; none of the theme's spacing otherwise.
-                letterSpacing: hidden ? 3 : 0,
+                letterSpacing: hidden ? Trackings.hiddenSecret : Trackings.none,
               );
         return Column(
           crossAxisAlignment: .stretch,
           spacing: 8,
           children: [
-            Text(widget.label, style: TextStyle(fontSize: 13, color: c.text2)),
-            Container(
-              height: 46,
-              padding: EdgeInsets.only(
-                left: widget.leading == null ? 14 : 12,
-                right: widget.obscure ? 6 : (widget.leading == null ? 14 : 12),
-              ),
-              decoration: BoxDecoration(
-                color: c.ground2,
-                borderRadius: const BorderRadius.all(Radius.circular(10)),
-                border: .all(
-                  color: widget.alert || error != null ? c.badLine : c.line2,
+            Text(
+              widget.label,
+              style: TextStyle(fontSize: FontSizes.md, color: c.text2),
+            ),
+            _beside(
+              Container(
+                height: 46,
+                padding: EdgeInsets.only(
+                  left: widget.leading == null ? 14 : 12,
+                  right: widget.obscure
+                      ? 6
+                      : (widget.leading == null ? 14 : 12),
                 ),
-              ),
-              child: Row(
-                spacing: 10,
-                children: [
-                  ?widget.leading,
-                  Expanded(
-                    child: TextField(
-                      controller: _text,
-                      focusNode: _focus,
-                      enabled: widget.vm.enabled,
-                      obscureText: hidden,
-                      keyboardType: widget.keyboardType,
-                      autofillHints: widget.autofillHints,
-                      textInputAction: widget.textInputAction,
-                      style: style,
-                      cursorColor: c.ember,
-                      cursorHeight: widget.mono ? 16 : 18,
-                      inputFormatters: widget.mono
-                          ? [FilteringTextInputFormatter.deny('\n')]
-                          : null,
-                      // The box is drawn above: nothing of the theme's
-                      // input decoration inside it.
-                      decoration: InputDecoration(
-                        isCollapsed: true,
-                        filled: false,
-                        // The board's inputs without their own padding keep
-                        // the browser's 2 px on each side.
-                        contentPadding: widget.leading != null || widget.obscure
-                            ? const EdgeInsets.symmetric(horizontal: 2)
-                            : .zero,
-                        border: .none,
-                        enabledBorder: .none,
-                        focusedBorder: .none,
-                        disabledBorder: .none,
-                        errorBorder: .none,
-                        focusedErrorBorder: .none,
-                      ),
-                      onChanged: (v) {
-                        state.didChange(v.isEmpty ? null : v);
-                        widget.vm.onChanged(v.isEmpty ? null : v);
-                      },
-                      onSubmitted: widget.onSubmitted,
-                    ),
+                decoration: BoxDecoration(
+                  color: c.ground2,
+                  borderRadius: const BorderRadius.all(
+                    Radius.circular(AppRadii.card),
                   ),
-                  ?widget.trailing,
-                  if (widget.obscure)
-                    SizedBox.square(
-                      dimension: 36,
-                      child: IconButton(
-                        padding: .zero,
-                        tooltip: _hidden
-                            ? S.current.showPassword
-                            : S.current.hidePassword,
-                        style: IconButton.styleFrom(
-                          shape: const RoundedRectangleBorder(
-                            borderRadius: BorderRadius.all(Radius.circular(8)),
+                  border: .all(
+                    color: widget.alert || error != null
+                        ? c.badLine
+                        : widget.border ?? c.line2,
+                  ),
+                ),
+                child: Row(
+                  spacing: 10,
+                  children: [
+                    ?widget.leading,
+                    Expanded(
+                      child: TextField(
+                        controller: _text,
+                        focusNode: _focus,
+                        enabled: widget.vm.enabled,
+                        obscureText: hidden,
+                        keyboardType: widget.keyboardType,
+                        autofillHints: widget.autofillHints,
+                        textInputAction: widget.textInputAction,
+                        style: style,
+                        cursorColor: c.ember,
+                        cursorHeight: widget.mono ? 16 : 18,
+                        inputFormatters: widget.mono
+                            ? [FilteringTextInputFormatter.deny('\n')]
+                            : null,
+                        // The box is drawn above: nothing of the theme's
+                        // input decoration inside it.
+                        decoration: InputDecoration(
+                          isCollapsed: true,
+                          hintText: widget.hint,
+                          hintStyle: style.copyWith(color: c.text4),
+                          filled: false,
+                          // The board's inputs without their own padding keep
+                          // the browser's 2 px on each side.
+                          contentPadding:
+                              widget.leading != null || widget.obscure
+                              ? const EdgeInsets.symmetric(
+                                  horizontal: 2,
+                                )
+                              : .zero,
+                          border: .none,
+                          enabledBorder: .none,
+                          focusedBorder: .none,
+                          disabledBorder: .none,
+                          errorBorder: .none,
+                          focusedErrorBorder: .none,
+                        ),
+                        onChanged: (v) {
+                          state.didChange(v.isEmpty ? null : v);
+                          widget.vm.onChanged(v.isEmpty ? null : v);
+                        },
+                        onSubmitted: widget.onSubmitted,
+                      ),
+                    ),
+                    ?widget.trailing,
+                    if (widget.obscure)
+                      SizedBox.square(
+                        dimension: AppSizes.fieldEye,
+                        child: IconButton(
+                          padding: .zero,
+                          tooltip: _hidden
+                              ? S.current.showPassword
+                              : S.current.hidePassword,
+                          style: IconButton.styleFrom(
+                            shape: const RoundedRectangleBorder(
+                              borderRadius: BorderRadius.all(
+                                Radius.circular(AppRadii.control),
+                              ),
+                            ),
+                          ),
+                          onPressed: () => setState(() => _hidden = !_hidden),
+                          icon: CustomPaint(
+                            size: const Size.square(18),
+                            painter: _Eye(c.text4, slashed: !_hidden),
                           ),
                         ),
-                        onPressed: () => setState(() => _hidden = !_hidden),
-                        icon: CustomPaint(
-                          size: const Size.square(18),
-                          painter: _Eye(c.text4, slashed: !_hidden),
-                        ),
                       ),
-                    ),
-                ],
+                  ],
+                ),
               ),
             ),
             if (error != null)
               Text(
                 error,
-                style: TextStyle(fontSize: 13, color: c.badText),
+                style: TextStyle(fontSize: FontSizes.md, color: c.badText),
               ),
           ],
         );

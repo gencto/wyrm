@@ -85,13 +85,13 @@ class _ViewSliderState extends State<ViewSlider> {
                 vm.label,
                 maxLines: 1,
                 overflow: .ellipsis,
-                style: boardText(size: d.label, color: c.text3),
+                style: boardText(size: viewFontSize(d.label), color: c.text3),
               ),
             ),
             Text(
               vm.unit.isEmpty ? figures : '$figures ${vm.unit}',
               style: boardText(
-                size: d.label,
+                size: viewFontSize(d.label),
                 weight: .w500,
                 color: _drag == null ? c.text1 : c.emberSoft,
                 code: true,

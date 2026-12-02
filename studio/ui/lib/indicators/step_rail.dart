@@ -3,7 +3,11 @@ import 'package:material_ui/material_ui.dart';
 
 import '../theme/extensions/colors.dart';
 import '../theme/radii.dart';
+import '../theme/sizes.dart';
+import '../theme/spacing.dart';
+import '../theme/typography.dart';
 import 'app_icon.dart';
+import 'app_icon_view.dart';
 
 /// One step of a wizard: its title and what was answered in it.
 final class StepVm extends Equatable {
@@ -50,10 +54,7 @@ class StepRail extends StatelessWidget {
               onTap: onStep != null && i < current ? () => onStep!(i) : null,
               borderRadius: Radii.control,
               child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 8,
-                  vertical: 12,
-                ),
+                padding: Insets.railStep,
                 decoration: BoxDecoration(
                   color: i == current ? c.emberTint : null,
                   borderRadius: Radii.control,
@@ -76,11 +77,15 @@ class StepRail extends StatelessWidget {
                         ),
                       ),
                       child: i < current
-                          ? AppIcon('ui_check', size: 14, color: c.good)
+                          ? AppIconView(
+                              AppIcon.uiCheck,
+                              size: IconSizes.sm,
+                              color: c.good,
+                            )
                           : Text(
                               '$i',
                               style: TextStyle(
-                                fontSize: 12,
+                                fontSize: FontSizes.sm,
                                 fontWeight: .w600,
                                 color: i < current
                                     ? c.good
@@ -95,7 +100,7 @@ class StepRail extends StatelessWidget {
                           Text(
                             steps[i - 1].title,
                             style: TextStyle(
-                              fontSize: 14,
+                              fontSize: FontSizes.lg,
                               fontWeight: i == current ? .w600 : .w400,
                               color: i <= current ? c.text1 : c.text3,
                             ),
@@ -104,7 +109,10 @@ class StepRail extends StatelessWidget {
                             Text(
                               steps[i - 1].sub,
                               overflow: .ellipsis,
-                              style: TextStyle(fontSize: 12, color: c.text4),
+                              style: TextStyle(
+                                fontSize: FontSizes.sm,
+                                color: c.text4,
+                              ),
                             ),
                         ],
                       ),

@@ -27,7 +27,7 @@ plant too (ADR 0007, 0018).
 | `get <key>…` | Current values. |
 | `watch <pattern> [--seconds N]` | Samples of a key or a pattern for a while. |
 | `set <key> <json>` | Writes a value. |
-| `invoke <key> <action> [<json args>]` | Runs an action. |
+| `invoke <key> <action> [<json args>] [--args-file <path>] [--file <param>=<path>]…` | Runs an action. `--args-file` reads the JSON arguments from a file; `--file` sets a binary parameter to the bytes of a file (a zip, a part). Arguments over 60 KiB go by the gateway's `POST /api/invoke`, which takes only an action with an `editor: file` parameter, up to 64 MiB. |
 | `history <key> <json args>` | Recorded values (`{"from": "…", "limit": 100}`). |
 | `run <plan.json> [--apply]` | Checks a plan; with `--apply`, runs it. |
 
@@ -83,18 +83,148 @@ after a human approves it (ADR 0005). It runs embedded in `wyrmd`
 
 ## How a task runs
 
+![Ask, plan, approve, run](img/agent-steps.svg)
+
+*A task in four steps: a person asks, the model reads the tree and proposes a plan that the link checks, a person approves with one token per step, and the link runs the stored plan with that person's rights.*
+
 1. A user with `write` on the link calls ▸ **Ask** `{task}`. The link creates `tasks/<id>`.
-2. The model reads the tree with read-only tools and proposes a plan: a list of `set` and
-   `invoke` steps.
-3. The link checks every step against `~meta`, `allowed_prefixes` and the level the step needs.
-4. With approval needed, the task waits in `awaiting_approval`. A user with `config` reads
-   `tasks/<id>/~val` (`plan` holds every step with its key and arguments) and calls
-   ▸ **Approve** with one human token per step, or ▸ **Reject**.
-5. The link runs the stored plan. A step with a human token runs with that human's rights; a
-   `write` step that needs no approval runs with the agent's own key (`ai:<link>`, at most
-   `write`, only under `allowed_prefixes`).
+   `{task, parent, context}` may name a task this one follows (a retry, an undo, another
+   plan) and node keys to read first. A parent that waits for a person is replaced (below).
+2. The model reads the tree with read-only tools. It may ask back (`ask_user`): the task waits
+   in `awaiting_answer` until ▸ **Answer** `{answers}`.
+3. The model proposes a plan. `set` and `invoke` steps change the site. `wait`, `expect` and
+   `sleep` steps only read: they prove the plan and need no approval.
+4. The link checks every step against `~meta`, `allowed_prefixes` and the level the step needs.
+5. With approval needed, the task waits in `awaiting_approval`. The record is the task's
+   `~state` document (restricted: the reader needs `list`): `plan[]` holds every step in the
+   `wyrm-agent run` format with its number `n`, level, `after`, `check`, `warn` and `reason`.
+   ▸ **Approve** `{approvals: {"<n>": <token>}, plan}` takes one human token per step, at the
+   level of that step. `write` on the task is enough to call it.
+6. The link runs the stored plan. A step with a human token runs with that human's rights. A
+   step without a token that needs one is `skipped`, and so is every step that needs it
+   (`after`). The run stops at the first step that fails.
 
 The agent never runs a `config` step without a human token.
+
+### What the model offers next
+
+The model may offer the person something to ask next (its tool `suggest`). The record holds
+it as `suggestions[]`: `{id, label, detail, changes, step?, rows?: [{key, label, detail}]}`.
+
+- `step`: the suggestion is a fix for the warning of that plan step (`warn` is the link's
+  finding, `model_warn` the model's words; show them apart).
+- `rows`: nodes the same change fits (*the same for more units*). The person ticks rows.
+- `changes`: how many changes the model expects it to take. 0: nothing changes.
+
+A suggestion runs nothing. To pick one, send a follow-up Ask: `{parent: <this task>, task:
+"<label>. <detail>", context: [<keys of the ticked rows>]}` (`askSuggestion` in `wyrm_client`).
+The model plans it as a new task, and you approve that plan step by step.
+
+After a run stops at a step, the model gets one more turn (param `review_turns`). It only
+reads, and it offers ways out as suggestions. While the turn runs, the task shows
+`reviewing: true`. What the model found is `review` in the record. The task stays `failed`.
+
+Limits: 8 suggestions in a task, 16 rows each, `label` 80 bytes, `detail` 300 bytes (a cut
+text keeps its `…` inside the bound). A row
+must be a node that the agent may read and that the asker of the task may read. A task that
+fails drops the suggestions of its planning. A row is checked against the asker's rights
+from their token's `auth` (spec 04), and only until that token's `exp`. The asker's own
+`answer` or `approve` renews them. Without them the row is refused: a token without `auth`,
+an expired token, a restart of the link (the rights are kept in memory only). `context` in
+Ask needs a token with `auth` too.
+
+You can stop the turn after a run: ▸ **Cancel** while `reviewing`. The task stays `failed`.
+
+### What the model found
+
+The model may note what it read about a node (its tool `found`, in planning and in the turn
+after a run). The record holds it as `findings[]`: `{key, label, detail}`, one per node, in
+the order the model noted them. Studio shows them as the rows of *What I found* in the
+Explorer drawer.
+
+- `label` and `detail` are the model's words. Show them as plain text, never as a check.
+- A finding has no mark good or bad. A client that marks a row takes the mark from the
+  node's live value, read with the viewer's own rights.
+- `key` is a plain node key of the task's site that the agent may read and that the asker of
+  the task may read. It is checked like a row of a suggestion: against the asker's rights
+  from their token's `auth`, only until its `exp`. Without them the finding is refused.
+- Limits: 12 findings in a task, `label` 80 bytes, `detail` 300 bytes. Longer text is cut,
+  and the `…` that marks the cut is inside the bound.
+- One row per node. A second finding on a node replaces the words of its row, in the same
+  place: the turn after a run corrects what planning noted.
+- A finding the link does not note is counted by why in `findings_refused`:
+  `{rights_unknown | rights_expired | outside_rights | limit | invalid: <count>}`. These are
+  fixed words, never the model's text. Studio says from them why rows are missing.
+
+The asker's rights last as long as the token of their last call on the task: Ask, or their
+own Answer or Approve. Through a gateway such a token lasts 5 min. Nothing else renews the
+rights, so findings are refused as `rights_expired` in two common cases:
+
+1. The turn after a stopped run starts when the run ends, not by a person. If another
+   person approved the plan, their approval does not renew the asker's rights.
+2. The asker approved, and the run took more than about 5 min after the approval.
+
+The same holds for the rows of a suggestion.
+- A finding runs nothing and is no part of the plan (not in its hash). A task that fails keeps
+  its findings: they say what was read.
+
+### A replaced plan
+
+A follow-up Ask (`parent`) of a task in `awaiting_approval` or `awaiting_answer` takes its
+place. The old task goes to `failed` with `error: "replaced by <id>"` and `replaced_by: <id>`
+in the record and in `~val`. ▸ **Approve** on it is refused (`invalid_parameter`, *task was
+replaced by \<id>*), through a gateway too. A follow-up of a task that plans, runs or has ended
+replaces nothing.
+
+Who approves decides what runs without a token:
+
+- The asker of the task, or a user with `config` on the link: a `write` step that needs no
+  approval runs with the agent's own key (`ai:<link>`, at most `write`, only under
+  `allowed_prefixes`).
+- Any other user: only the steps they sign run. Every other step that changes something is
+  `skipped`.
+
+### Through a gateway
+
+A gateway user holds no key. Send `approve {steps: [n…], plan: <hash>}`: the gateway reads the
+stored plan, checks your grants for each step and signs one token per step (ADR 0049). `plan`
+is the hash of the plan you read: SHA-256 (hex) of the canonical CBOR of `~state.plan`, each
+step without `approval`, `check`, `warn`, `model_warn`, `reason`, `result` (`planHash` in
+`wyrm_client`).
+A step outside your grants refuses the whole call and names the step and the right.
+
+The gateway signs only:
+
+- for a person's own session. A session of an MCP client (the Claude connector, `/mcp`) is
+  refused, and the connector itself never sends `approve` for a task: approve in Studio.
+- for a task of an agent link of the gateway's own site, as the broker's registry knows it
+  (driver `agent`). A task on a downstream site is refused for now: approve it through that
+  site's gateway, or with your own tokens.
+
+### An approval does not wait
+
+An approval token is made when you approve and is good for a few minutes (5 min from the
+gateway; never more than 15 min, spec 04). The run sends each step in its turn, after the
+waits of the proof steps before it. So:
+
+- The link takes no step that needs a person into a plan when the waits before it
+  (`wait`/`expect` timeouts, `sleep`) add up to more than 240 s. The model is told to shorten
+  the waits or to end the plan there.
+- ▸ **Approve** is refused, and the task keeps waiting, when a token cannot outlive the waits
+  before its step plus 30 s. Leave the step out; it is `skipped`.
+- Ask for the rest as a follow-up (`ask {parent}`) when the plan is done, and approve it then.
+  A token is never made for later.
+
+The gateway op `doc {key, suffix: "~state"}` reads the record.
+
+### What a task shows
+
+| Key | Who reads | What |
+|---|---|---|
+| `tasks/<id>/~val` | read on the link | `{state, step, of, last: {n, ok, result}, suggestions?, findings?, reviewing?, replaced_by?}`: numbers, fixed words and task ids only (`suggestions` and `findings` are counts) |
+| `tasks/<id>/~state` | `list` on the task | the ask, owner, plan with results, questions, suggestions, findings, `replaced_by`, `review`, log, error |
+| `budget_used_today` | read on the link | LLM tokens used this UTC day |
+| `sys/links/<id>` ▸ `secrets` | `config` | the names of the link's secrets, never a value |
 
 ## Params
 
@@ -107,6 +237,7 @@ The agent never runs a `config` step without a human token.
 | `api_key_ref` | `anthropic_api_key` | The link secret with the API key (▸ Set Secret). |
 | `api_base` | `https://api.anthropic.com` | Where the API key is sent. |
 | `max_turns`, `max_tokens`, `llm_timeout_s`, `fallbacks` | | Bounds of one planning run. |
+| `review_turns` | 4 | LLM calls of the turn after a run stopped at a step (ways out). 0: none. |
 
 ## Approval modes
 
@@ -120,13 +251,27 @@ profiles, flow definitions. Anyone who can write such text can try to steer the 
 (prompt injection). Use these modes only with narrow `allowed_prefixes`, and only where
 every write there is safe to make without review (security review AI-4, ADR 0031).
 
-ОБЕРЕЖНО: the `reason` of a step and the model's log lines come from the model too. Before
-you approve, read each step's key and arguments in `plan`, not only the reason.
+ОБЕРЕЖНО: the `reason` and `model_warn` of a step, a question's text, a suggestion, a finding, `review`
+and the model's log lines come from the model too. Before you approve, read each step's key
+and arguments in `plan`, not only the reason.
+
+УВАГА: with `config` or `never`, one click on a suggestion card (a way out, a fix, *Make a
+plan for n units*) sends the model's text as a new Ask. That text can carry text the model
+read from devices (prompt injection, AI-4), and the new plan's `write` steps then run without
+a human. The tag `changes` (*nothing* at 0) is only the model's guess, not a check: a
+suggestion tagged *nothing* can still lead to a plan that writes. Read a suggestion before you
+pick it, and keep the mode `write` where you use the suggestion cards.
 
 ## The API key and `api_base`
 
 The API key is entered once with ▸ **Set Secret** (`anthropic_api_key`) and is never shown.
 It goes only to `api_base`, over TLS with the system roots.
+
+The secret may also hold an OAuth access token of the `ant` CLI (it starts with `sk-ant-oat`;
+`ant auth print-credentials --access-token` prints it after `ant auth login`). The link then
+sends it as `Authorization: Bearer`. Such a token lasts some hours and the link does not
+refresh it: when Ask fails with `HTTP 401`, set the secret again. Use it to try the assistant;
+give a broker that runs for long an API key.
 
 A change of `api_base` (▸ Update with another host or path) deletes the API key secret. Enter
 the key again after the change; the audit shows `secret_dropped`. A user with `config` on the

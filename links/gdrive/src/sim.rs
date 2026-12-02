@@ -15,8 +15,9 @@ use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use tokio::task::JoinHandle;
+use wyrm_core::clock::now_us;
 use wyrm_filestore::sim::{serve, SimRequest, SimResponse};
-use wyrm_filestore::util::{now_us, rfc3339};
+use wyrm_filestore::util::rfc3339;
 
 pub const ROOT: &str = "root";
 

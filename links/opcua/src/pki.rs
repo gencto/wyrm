@@ -28,9 +28,16 @@
 //! (the library stores an unknown certificate there before it checks host
 //! name, validity and application URI, and an open can also be cut by its
 //! timeout), so a refused first answer never pins the store.
+//!
+//! A first use is kept or it does not happen: before it, `prepare` writes
+//! `tofu-pending` into the store (a store that takes no file refuses the
+//! connect, before anything goes to the server), and `opened` renames it to
+//! `tofu-ok`. When even that rename fails ([`NotKept`]), the connection does
+//! not open again until an operator edits or starts it (`Conn::tofu_block`):
+//! the next `prepare` would otherwise forget the certificate and trust any
+//! server, with a full session (and the user's credentials) each time.
 
 use opcua::crypto::{CertificateStore, PrivateKey, X509Data, X509};
-use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
@@ -67,8 +74,12 @@ impl Drop for KeyLease {
             used.insert(self.key.clone(), n - 1);
         } else {
             used.remove(&self.key);
-            let _ = fs::remove_file(&self.key);
-            let _ = fs::remove_file(&self.cert);
+            // a private key that stays is named; `sweep` removes it at the next start
+            for p in [&self.key, &self.cert] {
+                if let Err(e) = fs::remove_file(p).or_else(wyrm_core::files::gone_ok) {
+                    tracing::error!("{} stays: {e}", p.display());
+                }
+            }
         }
     }
 }
@@ -92,7 +103,9 @@ pub fn sweep(root: &Path) {
                 .join("private")
                 .join(key.file_name().unwrap_or_default());
             if user && !used.contains_key(&key) {
-                let _ = fs::remove_file(&path);
+                if let Err(e) = fs::remove_file(&path).or_else(wyrm_core::files::gone_ok) {
+                    tracing::error!("{} stays: {e}", path.display());
+                }
             }
         }
     }
@@ -115,8 +128,23 @@ pub struct Prepared {
     pub lease: Option<KeyLease>,
 }
 
+/// The first-use marker of a store was not written (why, as the file system said).
+#[derive(Debug)]
+pub struct NotKept(String);
+
+impl std::fmt::Display for NotKept {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "the first use is not kept: {}", self.0)
+    }
+}
+
+impl std::error::Error for NotKept {}
+
 /// The marker of a trust-on-first-use store whose first use made a session.
 const TOFU_OK: &str = "tofu-ok";
+/// Written by `prepare` before a first use: the proof the store keeps files,
+/// renamed to [`TOFU_OK`] when the session is active.
+const TOFU_PENDING: &str = "tofu-pending";
 
 impl Prepared {
     /// `cert` (a server certificate) is in this store's `trusted/` and not
@@ -141,10 +169,16 @@ impl Prepared {
     }
 
     /// A session was activated: a first-use store keeps what it trusts.
-    pub fn opened(&self) {
+    /// `Err` when the marker that says so is not written: the next `prepare`
+    /// would forget the certificate and trust any server again, so the
+    /// caller does not use the session (the first use did not happen).
+    pub fn opened(&self) -> Result<(), NotKept> {
         if self.trust_unknown {
-            let _ = write_file(&self.store.join(TOFU_OK), b"", false);
+            let ok = self.store.join(TOFU_OK);
+            fs::rename(self.store.join(TOFU_PENDING), &ok)
+                .map_err(|e| NotKept(format!("{}: {e}", ok.display())))?;
         }
+        Ok(())
     }
 }
 
@@ -165,12 +199,12 @@ pub struct Request<'a> {
 }
 
 fn hash16(parts: &[&str]) -> String {
-    let mut h = Sha256::new();
+    let mut h = wyrm_core::hex::Sha256Stream::new();
     for p in parts {
         h.update(p.as_bytes());
         h.update([0u8]);
     }
-    hex::encode(&h.finalize()[..8])
+    wyrm_core::hex::encode(&h.finish()[..8])
 }
 
 /// Prepare the files of one connection under `root`. Blocking (file I/O,
@@ -211,7 +245,10 @@ pub fn prepare(root: &Path, r: &Request<'_>) -> Result<Prepared, String> {
             // Only the pin is trusted; the rejected list is checked first,
             // so the pin leaves it.
             clear_dir(&trusted)?;
-            let _ = fs::remove_file(rejected.join(&name));
+            let was_rejected = rejected.join(&name);
+            fs::remove_file(&was_rejected)
+                .or_else(wyrm_core::files::gone_ok)
+                .map_err(|e| io("rejected certificate", e))?;
             let der = pin.to_der().map_err(|e| format!("server_cert_pem: {e}"))?;
             write_file(&trusted.join(&name), &der, false)?;
             false
@@ -225,7 +262,14 @@ pub fn prepare(root: &Path, r: &Request<'_>) -> Result<Prepared, String> {
             }
             let empty = dir_is_empty(&trusted)?;
             if empty {
-                let _ = fs::remove_file(&marker);
+                // a marker that stayed would trust whatever comes first, unrecorded
+                fs::remove_file(&marker)
+                    .or_else(wyrm_core::files::gone_ok)
+                    .map_err(|e| io("first-use marker", e))?;
+                // a first use is kept or it does not happen: the store must take a
+                // file now, before anything is sent to the server
+                write_file(&store.join(TOFU_PENDING), b"", false)
+                    .map_err(|e| format!("the trust store keeps no file, so no first use: {e}"))?;
             }
             empty
         }
@@ -265,10 +309,7 @@ pub fn plain_store() -> Result<PathBuf, String> {
 /// A new directory `<parent>/<prefix>-<pid>-<nanos>-<n>`, created (not
 /// found) by this process, mode 0700.
 fn new_private_dir(parent: &Path, prefix: &str) -> Result<PathBuf, String> {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.subsec_nanos())
-        .unwrap_or(0);
+    let nanos = wyrm_core::clock::since_epoch().subsec_nanos();
     for n in 0..100u32 {
         let d = parent.join(format!("{prefix}-{}-{nanos}-{n}", std::process::id()));
         let mut b = fs::DirBuilder::new();
@@ -289,7 +330,10 @@ fn new_private_dir(parent: &Path, prefix: &str) -> Result<PathBuf, String> {
 fn clear_dir(dir: &Path) -> Result<(), String> {
     for e in fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))? {
         let e = e.map_err(|e| format!("{}: {e}", dir.display()))?;
-        let _ = fs::remove_file(e.path());
+        // a certificate that stayed would still be trusted
+        fs::remove_file(e.path())
+            .or_else(wyrm_core::files::gone_ok)
+            .map_err(|err| format!("{}: {err}", e.path().display()))?;
     }
     Ok(())
 }
@@ -314,7 +358,7 @@ fn write_file(path: &Path, bytes: &[u8], private: bool) -> Result<(), String> {
     }
     // A new file each time: the mode applies only when the file is created.
     let tmp = path.with_extension("tmp");
-    let _ = fs::remove_file(&tmp);
+    wyrm_core::files::discard(&tmp);
     let mut opts = fs::OpenOptions::new();
     opts.write(true).create_new(true);
     #[cfg(unix)]
@@ -563,10 +607,96 @@ mod tests {
             server.to_der().unwrap(),
         )
         .unwrap();
-        p.opened();
+        p.opened().unwrap();
         let p = prepare(&root, &req).unwrap();
         assert!(!p.trust_unknown);
         assert!(p.trusts(&server));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// Audit of #125: the first-use marker was written with `let _ =`. When it was not
+    /// written, the session went on, and the next `prepare` cleared `trusted/` and trusted
+    /// any server again. `opened` says so now, and the session is not used.
+    #[cfg(unix)]
+    #[test]
+    fn a_first_use_that_is_not_kept_is_an_error() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let root = std::env::temp_dir().join(format!("wyrm-opcua-tofu-ro-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let (cert_pem, key_pem) = test_keypair();
+        let req = Request {
+            url: "opc.tcp://h:4840/",
+            application_uri: "urn:t",
+            own: Some((&cert_pem, &key_pem)),
+            trust: Trust::FirstUse,
+        };
+        let p = prepare(&root, &req).unwrap();
+        assert!(p.trust_unknown);
+        if fs::metadata(&p.store).unwrap().uid() == 0 {
+            return; // root writes into a read-only directory: nothing to show
+        }
+        fs::set_permissions(&p.store, fs::Permissions::from_mode(0o500)).unwrap();
+        let r = p.opened();
+        fs::set_permissions(&p.store, fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(r.is_err(), "a marker that is not written is an error");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// Re-audit of #125: with an unwritable store the marker failed only after a session,
+    /// and every reconnect made a full session with a server nobody had checked. `prepare`
+    /// now proves the store keeps files before a first use: no connect without it.
+    #[cfg(unix)]
+    #[test]
+    fn an_unwritable_store_is_refused_before_a_first_use() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let root = std::env::temp_dir().join(format!("wyrm-opcua-tofu-pre-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let (cert_pem, key_pem) = test_keypair();
+        let req = Request {
+            url: "opc.tcp://h:4840/",
+            application_uri: "urn:t",
+            own: Some((&cert_pem, &key_pem)),
+            trust: Trust::FirstUse,
+        };
+        let p = prepare(&root, &req).unwrap();
+        assert!(p.store.join(TOFU_PENDING).is_file());
+        if fs::metadata(&p.store).unwrap().uid() == 0 {
+            return; // root writes into a read-only directory: nothing to show
+        }
+        fs::remove_file(p.store.join(TOFU_PENDING)).unwrap();
+        fs::set_permissions(&p.store, fs::Permissions::from_mode(0o500)).unwrap();
+        let again = prepare(&root, &req);
+        fs::set_permissions(&p.store, fs::Permissions::from_mode(0o700)).unwrap();
+        let e = again.expect_err("no first use without a store that keeps files");
+        assert!(e.contains("keeps no file"), "{e}");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// Review 2026-11-16: the first-use marker and the cleared trust list were removed
+    /// with `let _ =`. A marker that stays trusts whatever server answers next without a
+    /// record of it; an entry of `trusted/` that stays is still trusted. Both are errors
+    /// now. A non-empty directory at the name makes `remove_file` fail for any user.
+    #[test]
+    fn what_cannot_be_removed_from_the_trust_store_is_an_error() {
+        let root = tmp("tofu-stuck");
+        let (cert_pem, key_pem) = test_keypair();
+        let req = Request {
+            url: "opc.tcp://h:4840/",
+            application_uri: "urn:t",
+            own: Some((&cert_pem, &key_pem)),
+            trust: Trust::FirstUse,
+        };
+        let p = prepare(&root, &req).unwrap();
+        // a marker that is not a file: no session counted, and it cannot go
+        fs::create_dir_all(p.store.join(TOFU_OK).join("x")).unwrap();
+        let e = prepare(&root, &req).expect_err("the marker stays");
+        assert!(e.contains("first-use marker"), "{e}");
+        fs::remove_dir_all(p.store.join(TOFU_OK)).unwrap();
+        // an entry of trusted/ that cannot go
+        fs::create_dir_all(p.store.join("trusted").join("stuck").join("x")).unwrap();
+        assert!(prepare(&root, &req).is_err(), "trusted/ is not cleared");
+        fs::remove_dir_all(p.store.join("trusted").join("stuck")).unwrap();
+        assert!(prepare(&root, &req).is_ok());
         let _ = fs::remove_dir_all(&root);
     }
 

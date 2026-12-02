@@ -46,7 +46,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tracing::debug;
-use wyrm_core::meta::{ActionResult, ParamMeta, Writable, EDITOR_TEXTAREA};
+use wyrm_core::meta::{ActionResult, Editor, ParamMeta, Writable};
 use wyrm_core::{ActionMeta, NodeMeta, Perm, Status, TypeCode, Value};
 use wyrm_link_sdk::driver::params::{field, ParamSpec};
 use wyrm_link_sdk::driver::{
@@ -144,12 +144,12 @@ impl Params for Conn {
             ParamSpec::new("ca_pem", TypeCode::String)
                 .default("")
                 .dest()
-                .editor(EDITOR_TEXTAREA)
+                .editor(Editor::Textarea)
                 .display("CA certificates (PEM)")
                 .desc("for https; empty = the system roots"),
             ParamSpec::new("cert_pem", TypeCode::String)
                 .default("")
-                .editor(EDITOR_TEXTAREA)
+                .editor(Editor::Textarea)
                 .display("Client certificate (PEM)")
                 .desc("for mutual TLS"),
             ParamSpec::new("key_pem", TypeCode::String)
@@ -164,7 +164,7 @@ impl Params for Conn {
                 .desc("accept any server certificate (testing only)"),
             ParamSpec::new("headers", TypeCode::String)
                 .default("")
-                .editor(EDITOR_TEXTAREA)
+                .editor(Editor::Textarea)
                 .display("Extra headers")
                 .placeholder("X-Scope-OrgID: plant")
                 .desc("one `Name: value` per line; not for credentials"),
@@ -1039,10 +1039,11 @@ async fn list_series(t: &mut Transport, args: &Value) -> Result<Value, LinkError
     };
     let limit = match args.get("limit") {
         None | Some(Value::Null) => 200,
-        Some(v) => match v.as_f64() {
-            Some(x) if x.fract() == 0.0 && (1.0..=10_000.0).contains(&x) => x as usize,
-            _ => return Err(bad("limit", "an integer 1…10000")),
-        },
+        Some(v) => v
+            .to_int::<usize>()
+            .ok()
+            .filter(|x| (1..=10_000).contains(x))
+            .ok_or_else(|| bad("limit", "an integer 1…10000"))?,
     };
     if let Err(e) = t.ensure(None).await {
         return Err(match e {
@@ -1097,7 +1098,8 @@ async fn list_series(t: &mut Transport, args: &Value) -> Result<Value, LinkError
     ])))
 }
 
-#[cfg(all(test, feature = "sim"))]
+#[cfg(test)]
+#[cfg(feature = "sim")]
 mod tests {
     use super::*;
     use wyrm_link_sdk::driver::params::normalize;

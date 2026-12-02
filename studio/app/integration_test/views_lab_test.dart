@@ -60,8 +60,9 @@ void main() {
   testWidgets('the views lab on the demo plant', (tester) async {
     await runEnv(await Environment.dev());
     await settle(tester, 1000);
-    await windowManager.setSize(const Size(1760, 1000));
-    await windowManager.center();
+    WindowManager.instance.getCurrent()
+      ?..setSize(const Size(1760, 1000).toNative(), false)
+      ..center();
     await settle(tester, 2500);
     final fields = find.byType(EditableText);
     await tester.enterText(fields.at(0), gateway);

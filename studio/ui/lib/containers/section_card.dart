@@ -3,6 +3,8 @@ import 'package:material_ui/material_ui.dart';
 import '../indicators/code_text.dart';
 import '../theme/extensions/colors.dart';
 import '../theme/radii.dart';
+import '../theme/spacing.dart';
+import '../theme/typography.dart';
 
 /// A titled card of a settings-like page: a heading, a sentence that says
 /// what the section is, the content, and a foot line that names the key or
@@ -26,7 +28,10 @@ class SectionCard extends StatelessWidget {
 
   /// A control at the right of the heading (`Put profile…`).
   final Widget? trailing;
-  final Widget child;
+
+  /// The content; null for a card that is its heading alone (what it
+  /// would list was not read).
+  final Widget? child;
 
   /// Code between backticks.
   final String footer;
@@ -44,7 +49,11 @@ class SectionCard extends StatelessWidget {
       children: [
         Text(
           title,
-          style: TextStyle(fontSize: 16, fontWeight: .w600, color: c.text1),
+          style: TextStyle(
+            fontSize: FontSizes.sectionTitle,
+            fontWeight: .w600,
+            color: c.text1,
+          ),
         ),
         if (description.isNotEmpty)
           ConstrainedBox(
@@ -53,7 +62,11 @@ class SectionCard extends StatelessWidget {
             ),
             child: CodeText(
               description,
-              style: TextStyle(fontSize: 13, height: 1.5, color: c.text3),
+              style: TextStyle(
+                fontSize: FontSizes.md,
+                height: LineHeights.body,
+                color: c.text3,
+              ),
             ),
           ),
       ],
@@ -62,7 +75,7 @@ class SectionCard extends StatelessWidget {
       container: true,
       label: title,
       child: Container(
-        padding: const EdgeInsets.all(18),
+        padding: Insets.sectionCard,
         decoration: BoxDecoration(
           color: c.ground1,
           border: .all(color: c.line1),
@@ -83,11 +96,11 @@ class SectionCard extends StatelessWidget {
               )
             else
               head,
-            child,
+            ?child,
             if (footer.isNotEmpty)
               CodeText(
                 footer,
-                style: TextStyle(fontSize: 12, color: c.text4),
+                style: TextStyle(fontSize: FontSizes.sm, color: c.text4),
               ),
           ],
         ),

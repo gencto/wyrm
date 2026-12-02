@@ -1,6 +1,6 @@
 [package]
 name = "wyr"
-description = "WYRM CLI: list, tree, sub, set, invoke, meta, resolve, flow, bench, keygen, admin and dev commands (new, dev, sim, record, replay)"
+description = "WYRM CLI: list, tree, sub, set, invoke, meta, resolve, flow, bench, keygen, admin, dev commands (new, dev, sim, record, replay), board images (image build, inspect, base) and the first admin of a board (setup)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,7 +10,7 @@ authors.workspace = true
 
 [dependencies]
 zeroize.workspace = true
-wyrm-core.workspace = true
+wyrm-core = { workspace = true, features = ["rand"] }
 wyrm-dql.workspace = true
 wyrm-link-api.workspace = true
 wyrm-flow.workspace = true
@@ -22,7 +22,6 @@ clap = { workspace = true, features = ["env"] }
 hex.workspace = true
 ed25519-dalek.workspace = true
 base64.workspace = true
-getrandom.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 json5.workspace = true
@@ -33,7 +32,19 @@ wyrm-link-probe.workspace = true
 wyrm-gateway-client.workspace = true
 wyrm-wasm-host.workspace = true
 wit-component.workspace = true
+# `wyr image` (ADR 0051 §4): the config region and the index; a base image is read as gzip too
+wyrm-image.workspace = true
+flate2.workspace = true
+thiserror.workspace = true
+
+# `wyr setup`: the code and the password are read with the terminal's echo off
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true, features = ["termios"] }
 
 [dev-dependencies]
 wyrm-link-sdk = { workspace = true, features = ["harness"] }
 zip.workspace = true
+rustls-pki-types.workspace = true
+
+[lints]
+workspace = true

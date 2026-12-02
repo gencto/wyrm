@@ -15,8 +15,7 @@ T _$identity<T>(T value) => value;
 /// @nodoc
 mixin _$PackageCheck {
 
- String get title; String get detail;/// `ok`, `failed` or `skipped`.
- String get result;
+ PackageFinding get finding; PackageCheckResult get result;
 /// Create a copy of PackageCheck
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -28,20 +27,20 @@ $PackageCheckCopyWith<PackageCheck> get copyWith => _$PackageCheckCopyWithImpl<P
 @override
 bool operator ==(Object other) {
   final _this = this as PackageCheck;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is PackageCheck&&(identical(other.title, _this.title) || other.title == _this.title)&&(identical(other.detail, _this.detail) || other.detail == _this.detail)&&(identical(other.result, _this.result) || other.result == _this.result));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is PackageCheck&&(identical(other.finding, _this.finding) || other.finding == _this.finding)&&(identical(other.result, _this.result) || other.result == _this.result));
 }
 
 
 @override
 int get hashCode {
   final _this = this as PackageCheck;
-  return Object.hash(runtimeType,_this.title,_this.detail,_this.result);
+  return Object.hash(runtimeType,_this.finding,_this.result);
 }
 
 @override
 String toString() {
   final _this = this as PackageCheck;
-  return 'PackageCheck(title: ${_this.title}, detail: ${_this.detail}, result: ${_this.result})';
+  return 'PackageCheck(finding: ${_this.finding}, result: ${_this.result})';
 }
 
 
@@ -52,11 +51,11 @@ abstract mixin class $PackageCheckCopyWith<$Res>  {
   factory $PackageCheckCopyWith(PackageCheck value, $Res Function(PackageCheck) _then) = _$PackageCheckCopyWithImpl;
 @useResult
 $Res call({
- String title, String detail, String result
+ PackageFinding finding, PackageCheckResult result
 });
 
 
-
+$PackageFindingCopyWith<$Res> get finding;
 
 }
 /// @nodoc
@@ -69,15 +68,23 @@ class _$PackageCheckCopyWithImpl<$Res>
 
 /// Create a copy of PackageCheck
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? title = null,Object? detail = null,Object? result = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? finding = null,Object? result = null,}) {
   return _then(PackageCheck(
-title: null == title ? _self.title : title // ignore: cast_nullable_to_non_nullable
-as String,detail: null == detail ? _self.detail : detail // ignore: cast_nullable_to_non_nullable
-as String,result: null == result ? _self.result : result // ignore: cast_nullable_to_non_nullable
-as String,
+null == finding ? _self.finding : finding // ignore: cast_nullable_to_non_nullable
+as PackageFinding,result: null == result ? _self.result : result // ignore: cast_nullable_to_non_nullable
+as PackageCheckResult,
   ));
 }
-
+/// Create a copy of PackageCheck
+/// with the given fields replaced by the non-null parameter values.
+@override
+@pragma('vm:prefer-inline')
+$PackageFindingCopyWith<$Res> get finding {
+  
+  return $PackageFindingCopyWith<$Res>(_self.finding, (value) {
+    return _then(_self.copyWith(finding: value));
+  });
+}
 }
 
 
@@ -86,13 +93,11 @@ as String,
 
 
 class _PackageCheck implements PackageCheck {
-  const _PackageCheck({required this.title, this.detail = '', this.result = 'ok'});
+  const _PackageCheck(this.finding, {this.result = PackageCheckResult.ok});
   
 
-@override final  String title;
-@override@JsonKey() final  String detail;
-/// `ok`, `failed` or `skipped`.
-@override@JsonKey() final  String result;
+@override final  PackageFinding finding;
+@override@JsonKey() final  PackageCheckResult result;
 
 /// Create a copy of PackageCheck
 /// with the given fields replaced by the non-null parameter values.
@@ -104,18 +109,18 @@ _$PackageCheckCopyWith<_PackageCheck> get copyWith => __$PackageCheckCopyWithImp
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _PackageCheck&&(identical(other.title, title) || other.title == title)&&(identical(other.detail, detail) || other.detail == detail)&&(identical(other.result, result) || other.result == result));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _PackageCheck&&(identical(other.finding, finding) || other.finding == finding)&&(identical(other.result, result) || other.result == result));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,title,detail,result);
+    return Object.hash(runtimeType,finding,result);
 }
 
 @override
 String toString() {
-    return 'PackageCheck(title: $title, detail: $detail, result: $result)';
+    return 'PackageCheck(finding: $finding, result: $result)';
 }
 
 
@@ -126,11 +131,11 @@ abstract mixin class _$PackageCheckCopyWith<$Res> implements $PackageCheckCopyWi
   factory _$PackageCheckCopyWith(_PackageCheck value, $Res Function(_PackageCheck) _then) = __$PackageCheckCopyWithImpl;
 @override @useResult
 $Res call({
- String title, String detail, String result
+ PackageFinding finding, PackageCheckResult result
 });
 
 
-
+@override $PackageFindingCopyWith<$Res> get finding;
 
 }
 /// @nodoc
@@ -143,16 +148,24 @@ class __$PackageCheckCopyWithImpl<$Res>
 
 /// Create a copy of PackageCheck
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? title = null,Object? detail = null,Object? result = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? finding = null,Object? result = null,}) {
   return _then(_PackageCheck(
-title: null == title ? _self.title : title // ignore: cast_nullable_to_non_nullable
-as String,detail: null == detail ? _self.detail : detail // ignore: cast_nullable_to_non_nullable
-as String,result: null == result ? _self.result : result // ignore: cast_nullable_to_non_nullable
-as String,
+null == finding ? _self.finding : finding // ignore: cast_nullable_to_non_nullable
+as PackageFinding,result: null == result ? _self.result : result // ignore: cast_nullable_to_non_nullable
+as PackageCheckResult,
   ));
 }
 
-
+/// Create a copy of PackageCheck
+/// with the given fields replaced by the non-null parameter values.
+@override
+@pragma('vm:prefer-inline')
+$PackageFindingCopyWith<$Res> get finding {
+  
+  return $PackageFindingCopyWith<$Res>(_self.finding, (value) {
+    return _then(_self.copyWith(finding: value));
+  });
+}
 }
 
 // dart format on

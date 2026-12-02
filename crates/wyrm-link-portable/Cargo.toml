@@ -9,13 +9,12 @@ repository.workspace = true
 authors.workspace = true
 
 [dependencies]
-wyrm-core.workspace = true
+wyrm-core = { workspace = true, features = ["rand"] }
 wyrm-link-api.workspace = true
 wyrm-link-sdk.workspace = true
 wyrm-client.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "time", "macros"] }
 tracing.workspace = true
-sha2.workspace = true
 hex.workspace = true
 zeroize.workspace = true
 # tls_connect (ADR 0026): ring only, never aws-lc; the host's CA certificates
@@ -23,7 +22,6 @@ rustls = { workspace = true, features = ["ring", "std", "tls12"] }
 rustls-pki-types = { workspace = true, features = ["std"] }
 rustls-native-certs.workspace = true
 # random_bytes (ADR 0030): the OS source
-getrandom.workspace = true
 
 [dev-dependencies]
 rcgen.workspace = true
@@ -38,3 +36,6 @@ wit-component.workspace = true
 [[bench]]
 name = "roundtrip"
 harness = false
+
+[lints]
+workspace = true

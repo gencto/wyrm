@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 
 import '../../../wyrm/mappers/flow_canvas.dart';
@@ -7,7 +5,6 @@ import '../../../wyrm/mappers/flow_fields.dart';
 import '../../../wyrm/mappers/flow_mapper.dart';
 import '../../app_state.dart';
 import '../../common/action.dart';
-import 'validate_flow_action.dart';
 
 /// The − and + of a block with variable inputs (`add`, `if`, `expression`):
 /// adds the next input, or removes the last one with every edge into it or
@@ -44,7 +41,6 @@ class ResizeInputsAction extends Action {
           if (v.outPrefix case final out?) '$out$n',
         },
     };
-    unawaited(dispatchAndWait(ValidateFlowAction()));
     // A removed input's constant goes with it: the engine refuses a
     // `values` key that is no operand (ADR 0038 §7).
     final cfg = cfgWithoutOperands(b.cfg.add(v.param, names), gone);

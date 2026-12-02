@@ -76,7 +76,7 @@ struct Cli {
 }
 
 #[tokio::main]
-async fn main() {
+async fn main() -> std::process::ExitCode {
     // stderr only. rmcp logs whole requests (with approval tokens) at debug,
     // so its events are dropped below warn whatever RUST_LOG says (a more
     // specific directive such as `rmcp::service=debug` cannot re-enable them).
@@ -94,8 +94,9 @@ async fn main() {
     let cli = Cli::parse();
     if let Err(e) = run(cli).await {
         eprintln!("wyrm-mcp: {e}");
-        std::process::exit(1);
+        return std::process::ExitCode::FAILURE;
     }
+    std::process::ExitCode::SUCCESS
 }
 
 async fn run(cli: Cli) -> Result<(), Error> {
@@ -153,7 +154,7 @@ async fn run_gateway(cli: Cli, url: String) -> Result<(), Error> {
             "gateway {url}: logged in as {} (site {}, max {})",
             me.sub,
             me.site,
-            me.max
+            me.max.name()
         ),
         Err(e) => tracing::warn!("{e}"),
     }
@@ -232,8 +233,8 @@ where
         Ok(_) => return Err(format!("{HTTP_TOKEN_ENV}: at least 32 characters").into()),
         Err(_) => {
             let mut raw = [0u8; 32];
-            getrandom::fill(&mut raw).map_err(|e| format!("no randomness: {e}"))?;
-            let t: String = raw.iter().map(|b| format!("{b:02x}")).collect();
+            wyrm_core::rand::fill(&mut raw).map_err(|e| e.to_string())?;
+            let t = wyrm_core::hex::encode(raw);
             eprintln!("wyrm-mcp: HTTP bearer token (send as Authorization: Bearer): {t}");
             t
         }

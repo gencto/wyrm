@@ -23,9 +23,46 @@ use tracing::{Event, Level, Subscriber};
 use tracing_subscriber::layer::Context;
 use tracing_subscriber::registry::LookupSpan;
 use tracing_subscriber::Layer;
+use wyrm_core::clock::now_ms;
 
-/// Level names, lowest first; the only values a level may take.
-pub const LEVELS: [&str; 5] = ["error", "warn", "info", "debug", "trace"];
+wyrm_core::name_enum! {
+    /// A level a log may be set to, lowest first (`sys/log_level`, a link's
+    /// `log_level`; kept by its name in the registry, as the `String` it was).
+    pub enum LogLevel as "log level" {
+        Error => "error",
+        Warn => "warn",
+        Info => "info",
+        Debug => "debug",
+        Trace => "trace",
+    }
+}
+
+impl LogLevel {
+    pub fn tracing(self) -> Level {
+        match self {
+            LogLevel::Error => Level::ERROR,
+            LogLevel::Warn => Level::WARN,
+            LogLevel::Info => Level::INFO,
+            LogLevel::Debug => Level::DEBUG,
+            LogLevel::Trace => Level::TRACE,
+        }
+    }
+
+    pub fn of(l: Level) -> Self {
+        match l {
+            Level::ERROR => LogLevel::Error,
+            Level::WARN => LogLevel::Warn,
+            Level::INFO => LogLevel::Info,
+            Level::DEBUG => LogLevel::Debug,
+            Level::TRACE => LogLevel::Trace,
+        }
+    }
+
+    /// Its place in [`LogLevel::NAMES`] (an `Enum` node's value).
+    pub fn index(self) -> usize {
+        LogLevel::ALL.iter().position(|l| *l == self).unwrap_or(0)
+    }
+}
 
 /// One line of a log.
 #[derive(Debug, Clone, PartialEq)]
@@ -84,25 +121,12 @@ pub fn strip_ansi(s: &str) -> String {
 
 /// The level name of a level.
 pub fn level_name(l: Level) -> &'static str {
-    match l {
-        Level::ERROR => "error",
-        Level::WARN => "warn",
-        Level::INFO => "info",
-        Level::DEBUG => "debug",
-        Level::TRACE => "trace",
-    }
+    LogLevel::of(l).name()
 }
 
-/// A level from its name (one of [`LEVELS`]).
+/// A level from its name (one of [`LogLevel::NAMES`]).
 pub fn parse_level(s: &str) -> Option<Level> {
-    Some(match s {
-        "error" => Level::ERROR,
-        "warn" => Level::WARN,
-        "info" => Level::INFO,
-        "debug" => Level::DEBUG,
-        "trace" => Level::TRACE,
-        _ => return None,
-    })
+    LogLevel::from_name(s).map(LogLevel::tracing)
 }
 
 impl Ring {
@@ -145,13 +169,6 @@ impl Ring {
         out.reverse();
         out
     }
-}
-
-pub fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
 }
 
 /// The `id` of a `link` span, kept in the span's extensions.
@@ -264,7 +281,27 @@ where
     }
 }
 
-type Reload = Box<dyn Fn(&str) -> Result<(), String> + Send + Sync>;
+/// Why a log level was not put into effect. The level is kept all the same
+/// (as before the error had a type): the next change applies it.
+#[derive(Debug, thiserror::Error)]
+pub enum LogError {
+    /// The filter directive made from the levels was refused by the filter.
+    #[error("{0}")]
+    Directive(#[source] tracing_subscriber::filter::ParseError),
+    /// The subscriber that holds the filter is gone.
+    #[error("{0}")]
+    Reload(#[source] tracing_subscriber::reload::Error),
+}
+
+/// `sys/log_level` or a link's `log_level` with a level the filter does not
+/// take: `InvalidParameter`.
+impl From<LogError> for wyrm_link_sdk::LinkError {
+    fn from(e: LogError) -> Self {
+        wyrm_link_sdk::LinkError::invalid_parameter(e.to_string())
+    }
+}
+
+type Reload = Box<dyn Fn(&str) -> Result<(), LogError> + Send + Sync>;
 
 /// The broker's log: its ring and its levels.
 pub struct LogControl {
@@ -329,8 +366,8 @@ fn build(stdout: bool) -> Arc<LogControl> {
     Arc::new(LogControl {
         ring,
         reload: Box::new(move |d| {
-            let f = EnvFilter::try_new(d).map_err(|e| e.to_string())?;
-            handle.reload(f).map_err(|e| e.to_string())
+            let f = EnvFilter::try_new(d).map_err(LogError::Directive)?;
+            handle.reload(f).map_err(LogError::Reload)
         }),
         levels,
     })
@@ -350,11 +387,11 @@ const QUIET: &[&str] = &[
 
 /// An `EnvFilter` for `level`: [`QUIET`] crates stay at `warn` unless it is `trace`.
 /// Also the `RUST_LOG` of a process link.
-pub fn env_directive(level: &str) -> String {
-    if level == "trace" {
-        level.to_owned()
+pub fn env_directive(level: LogLevel) -> String {
+    if level == LogLevel::Trace {
+        level.name().to_owned()
     } else {
-        let mut d = level.to_owned();
+        let mut d = level.name().to_owned();
         for c in QUIET {
             d.push_str(&format!(",{c}=warn"));
         }
@@ -363,30 +400,27 @@ pub fn env_directive(level: &str) -> String {
 }
 
 impl LogControl {
-    /// The broker's level (one of [`LEVELS`]).
-    pub fn level(&self) -> String {
-        level_name(self.levels.read().unwrap_or_else(|p| p.into_inner()).broker).to_owned()
+    /// The broker's level.
+    pub fn level(&self) -> LogLevel {
+        LogLevel::of(self.levels.read().unwrap_or_else(|p| p.into_inner()).broker)
     }
 
     /// Set the broker's level; replaces the directives `RUST_LOG` gave.
-    pub fn set_level(&self, level: &str) -> Result<(), String> {
-        let l = parse_level(level).ok_or_else(|| format!("level {level:?}: one of {LEVELS:?}"))?;
+    pub fn set_level(&self, level: LogLevel) -> Result<(), LogError> {
         self.levels
             .write()
             .unwrap_or_else(|p| p.into_inner())
-            .broker = l;
+            .broker = level.tracing();
         self.apply()
     }
 
     /// Set (or, with `None`, clear) the level of one embedded link.
-    pub fn set_link_level(&self, link: &str, level: Option<&str>) -> Result<(), String> {
+    pub fn set_link_level(&self, link: &str, level: Option<LogLevel>) -> Result<(), LogError> {
         {
             let mut levels = self.levels.write().unwrap_or_else(|p| p.into_inner());
             match level {
                 Some(l) => {
-                    let l =
-                        parse_level(l).ok_or_else(|| format!("level {l:?}: one of {LEVELS:?}"))?;
-                    levels.links.insert(link.to_owned(), l);
+                    levels.links.insert(link.to_owned(), l.tracing());
                 }
                 None => {
                     levels.links.remove(link);
@@ -398,12 +432,12 @@ impl LogControl {
 
     /// The `EnvFilter` opens the most verbose level wanted; [`LinkFilter`]
     /// narrows each event.
-    fn apply(&self) -> Result<(), String> {
+    fn apply(&self) -> Result<(), LogError> {
         let most = {
             let l = self.levels.read().unwrap_or_else(|p| p.into_inner());
             l.links.values().copied().fold(l.broker, std::cmp::max)
         };
-        (self.reload)(&env_directive(level_name(most)))
+        (self.reload)(&env_directive(LogLevel::of(most)))
     }
 
     pub fn tail(&self, n: usize, min: Level, contains: &str, link: Option<&str>) -> Vec<LogLine> {
@@ -417,6 +451,34 @@ impl LogControl {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A `LogError` reads as its cause did when it was `to_string()`ed at the
+    /// call site, and keeps the cause as `source`.
+    #[test]
+    fn log_errors_read_as_their_cause() {
+        use std::error::Error as _;
+        use tracing_subscriber::{reload, EnvFilter, Registry};
+        let parse = || EnvFilter::try_new("a=b=c").map(|_| ());
+        let text = parse().unwrap_err().to_string();
+        let e = parse().map_err(LogError::Directive).unwrap_err();
+        assert!(matches!(e, LogError::Directive(_)));
+        assert_eq!(e.to_string(), text);
+        assert!(e.source().is_some());
+
+        let (layer, handle) = reload::Layer::<EnvFilter, Registry>::new(EnvFilter::new("info"));
+        drop(layer);
+        let text = handle
+            .reload(EnvFilter::new("warn"))
+            .unwrap_err()
+            .to_string();
+        let e = handle
+            .reload(EnvFilter::new("warn"))
+            .map_err(LogError::Reload)
+            .unwrap_err();
+        assert!(matches!(e, LogError::Reload(_)));
+        assert_eq!(e.to_string(), text);
+        assert!(e.source().is_some());
+    }
 
     fn line(level: Level, msg: &str, link: Option<&str>) -> LogLine {
         LogLine {
@@ -458,8 +520,8 @@ mod tests {
             strip_ansi("\u{1b}[2m2026\u{1b}[0m \u{1b}[32m INFO\u{1b}[0m x"),
             "2026  INFO x"
         );
-        assert!(env_directive("warn").starts_with("warn,zenoh=warn,cranelift_codegen=warn"));
-        assert_eq!(env_directive("trace"), "trace");
+        assert!(env_directive(LogLevel::Warn).starts_with("warn,zenoh=warn,cranelift_codegen=warn"));
+        assert_eq!(env_directive(LogLevel::Trace), "trace");
     }
 
     #[test]

@@ -17,9 +17,10 @@ mixin _$RoleGrant {
 
 /// The role or subject (`operator`, `link:modbus`).
  String get subject;/// A key pattern (`wy/{site}/downstream/**`).
- String get path;/// `none`, `list`, `read`, `write`, `config`.
- String get level;/// Where it comes from: `gateway`, `link`, `peer`, …
- String get source;
+ String get path;/// An access level; for a rule of the ACL, its messages and flows.
+ GrantLevel get level;/// Where it comes from (a row from a source this client does not know
+/// is refused at decode: its level could not be read).
+ GrantSource get source;
 /// Create a copy of RoleGrant
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -55,11 +56,11 @@ abstract mixin class $RoleGrantCopyWith<$Res>  {
   factory $RoleGrantCopyWith(RoleGrant value, $Res Function(RoleGrant) _then) = _$RoleGrantCopyWithImpl;
 @useResult
 $Res call({
- String subject, String path, String level, String source
+ String subject, String path, GrantLevel level, GrantSource source
 });
 
 
-
+$GrantLevelCopyWith<$Res> get level;
 
 }
 /// @nodoc
@@ -77,11 +78,20 @@ class _$RoleGrantCopyWithImpl<$Res>
 subject: null == subject ? _self.subject : subject // ignore: cast_nullable_to_non_nullable
 as String,path: null == path ? _self.path : path // ignore: cast_nullable_to_non_nullable
 as String,level: null == level ? _self.level : level // ignore: cast_nullable_to_non_nullable
-as String,source: null == source ? _self.source : source // ignore: cast_nullable_to_non_nullable
-as String,
+as GrantLevel,source: null == source ? _self.source : source // ignore: cast_nullable_to_non_nullable
+as GrantSource,
   ));
 }
-
+/// Create a copy of RoleGrant
+/// with the given fields replaced by the non-null parameter values.
+@override
+@pragma('vm:prefer-inline')
+$GrantLevelCopyWith<$Res> get level {
+  
+  return $GrantLevelCopyWith<$Res>(_self.level, (value) {
+    return _then(_self.copyWith(level: value));
+  });
+}
 }
 
 
@@ -90,17 +100,18 @@ as String,
 
 
 class _RoleGrant implements RoleGrant {
-  const _RoleGrant({required this.subject, required this.path, required this.level, this.source = ''});
+  const _RoleGrant({required this.subject, required this.path, required this.level, required this.source});
   
 
 /// The role or subject (`operator`, `link:modbus`).
 @override final  String subject;
 /// A key pattern (`wy/{site}/downstream/**`).
 @override final  String path;
-/// `none`, `list`, `read`, `write`, `config`.
-@override final  String level;
-/// Where it comes from: `gateway`, `link`, `peer`, …
-@override@JsonKey() final  String source;
+/// An access level; for a rule of the ACL, its messages and flows.
+@override final  GrantLevel level;
+/// Where it comes from (a row from a source this client does not know
+/// is refused at decode: its level could not be read).
+@override final  GrantSource source;
 
 /// Create a copy of RoleGrant
 /// with the given fields replaced by the non-null parameter values.
@@ -134,11 +145,11 @@ abstract mixin class _$RoleGrantCopyWith<$Res> implements $RoleGrantCopyWith<$Re
   factory _$RoleGrantCopyWith(_RoleGrant value, $Res Function(_RoleGrant) _then) = __$RoleGrantCopyWithImpl;
 @override @useResult
 $Res call({
- String subject, String path, String level, String source
+ String subject, String path, GrantLevel level, GrantSource source
 });
 
 
-
+@override $GrantLevelCopyWith<$Res> get level;
 
 }
 /// @nodoc
@@ -156,12 +167,21 @@ class __$RoleGrantCopyWithImpl<$Res>
 subject: null == subject ? _self.subject : subject // ignore: cast_nullable_to_non_nullable
 as String,path: null == path ? _self.path : path // ignore: cast_nullable_to_non_nullable
 as String,level: null == level ? _self.level : level // ignore: cast_nullable_to_non_nullable
-as String,source: null == source ? _self.source : source // ignore: cast_nullable_to_non_nullable
-as String,
+as GrantLevel,source: null == source ? _self.source : source // ignore: cast_nullable_to_non_nullable
+as GrantSource,
   ));
 }
 
-
+/// Create a copy of RoleGrant
+/// with the given fields replaced by the non-null parameter values.
+@override
+@pragma('vm:prefer-inline')
+$GrantLevelCopyWith<$Res> get level {
+  
+  return $GrantLevelCopyWith<$Res>(_self.level, (value) {
+    return _then(_self.copyWith(level: value));
+  });
+}
 }
 
 // dart format on

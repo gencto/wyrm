@@ -1,7 +1,8 @@
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 
 import '../../../wyrm/calls.dart';
-import '../../../wyrm/mappers/values.dart';
+import '../../../wyrm/decode/sys_answers.dart';
+import '../../../wyrm/decode/unreadable.dart';
 import '../../app_state.dart';
 import '../../common/action.dart';
 import '../../nodes/actions/invoke_node_action.dart';
@@ -9,7 +10,7 @@ import '../../nodes/actions/invoke_node_action.dart';
 /// `sys/tokens` ▸ `add {count, hours}` (config): tokens that admit a broker
 /// below at once. They are shown once: the answer is kept in
 /// `nodes.results` under this action, never persisted.
-class IssueSiteTokenAction extends Action with WaitingAction {
+class IssueSiteTokenAction extends Action {
   IssueSiteTokenAction({this.count = 1, this.hours = 24});
 
   @override
@@ -30,7 +31,7 @@ class IssueSiteTokenAction extends Action with WaitingAction {
     return state.copyWith.nodes(
       results: state.nodes.results.add(
         InvokeNodeAction.resultId(key, 'add'),
-        [for (final r in rows) text(r) ?? '${toDart(r)}'].lock,
+        issuedTokensOf(rows).orRefuse(key: key, call: const .known(.add)).lock,
       ),
     );
   }

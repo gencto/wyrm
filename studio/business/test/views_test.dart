@@ -9,7 +9,6 @@ import 'package:business/redux/views/actions/open_views_lab_action.dart';
 import 'package:business/redux/views/actions/pick_view_sample_action.dart';
 import 'package:business/redux/views/actions/run_view_action.dart';
 import 'package:business/redux/views/actions/set_view_project_action.dart';
-import 'package:business/wyrm/session.dart';
 import 'package:business/wyrm/views/view_check.dart';
 import 'package:business/wyrm/views/view_doc.dart';
 import 'package:business/wyrm/views/view_now.dart';
@@ -482,12 +481,12 @@ not json
       api = FakeWyrmApi();
       final session = FakeSession(
         api: api,
-        who: const WhoAmI(
+        who: identityOf(
           subject: 'user:admin',
           site: 'plant',
-          roles: ['admin'],
+          roles: const ['admin'],
           max: 'config',
-          grants: [('wy/plant/**', 'config')],
+          grants: const [('wy/plant/**', 'config')],
         ),
       );
       final store = fakeStore(login: FakeLogin(session: session));

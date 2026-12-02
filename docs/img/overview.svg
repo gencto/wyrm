@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1148 430" width="1148" height="430" role="img" aria-labelledby="t d">
+<title id="t">How a WYRM site fits together</title>
+<desc id="d">Process links poll the devices and publish values and meta over mTLS into the Zenoh router of one wyrmd, where the admin, the flow engine, the historian, storage, the embedded and WASM links and the user gateway sit beside the router. Studio, wyr, wyrm-agent and MCP clients come in through the user gateway. Peer brokers, upstream and downstream sites, connect to the router over QUIC with mTLS.</desc>
+<rect x="0.5" y="0.5" width="1147" height="429" rx="12" fill="#161A1D" stroke="#252B30"/>
+<g transform="translate(24 -20)">
+<rect x="450" y="60" width="440" height="320" rx="12" fill="#1B2025" stroke="#2B3238"/>
+<rect x="0" y="162" width="120" height="36" rx="10" fill="#0E1113" stroke="#3A4249"/>
+<text x="60" y="185" text-anchor="middle" font-family="'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="13" fill="#ECE9E1">PLC · Modbus</text>
+<path d="M160 180L130 180" fill="none" stroke="#8E979C" stroke-width="2" stroke-linecap="round"/>
+<polygon points="121,180 130,175.5 130,184.5" fill="#8E979C"/>
+<rect x="0" y="204" width="120" height="36" rx="10" fill="#0E1113" stroke="#3A4249"/>
+<text x="60" y="227" text-anchor="middle" font-family="'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="13" fill="#ECE9E1">server · OPC UA</text>
+<path d="M160 222L130 222" fill="none" stroke="#8E979C" stroke-width="2" stroke-linecap="round"/>
+<polygon points="121,222 130,217.5 130,226.5" fill="#8E979C"/>
+<rect x="0" y="246" width="120" height="36" rx="10" fill="#0E1113" stroke="#3A4249"/>
+<text x="60" y="269" text-anchor="middle" font-family="'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="13" fill="#ECE9E1">meter · BACnet</text>
+<path d="M160 264L130 264" fill="none" stroke="#8E979C" stroke-width="2" stroke-linecap="round"/>
+<polygon points="121,264 130,259.5 130,268.5" fill="#8E979C"/>
+<text x="140" y="150" text-anchor="middle" font-family="'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" fill="#C5CBCE">poll</text>
+<rect x="160" y="160" width="170" height="124" rx="10" fill="#0E1113" stroke="#3A4249"/>
+<text x="245" y="184" text-anchor="middle" font-family="'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="600" fill="#ECE9E1">process links</text>
+<text x="245" y="202" text-anchor="middle" font-family="'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="13" fill="#ECE9E1">modbus · opcua ·</text>
+<text x="245" y="220" text-anchor="middle" font-family="'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="13" fill="#ECE9E1">bacnet · s7 · …</text>
+<text x="245" y="238" text-anchor="middle" font-family="'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="13" fill="#ECE9E1">own their branch,</text>
+<text x="245" y="256" text-anchor="middle" font-family="'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="13" fill="#ECE9E1">declare it again</text>
+<text x="245" y="274" text-anchor="middle" font-family="'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="13" fill="#ECE9E1">on every connect</text>
+<path d="M330 222L460 222" fill="none" stroke="#8E979C" stroke-width="2" stroke-linecap="round"/>
+<polygon points="469,222 460,217.5 460,226.5" fill="#8E979C"/>
+<text x="400" y="210" text-anchor="middle" font-family="'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" fill="#C5CBCE">mTLS</text>
+<text x="400" y="246" text-anchor="middle" font-family="'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" fill="#C5CBCE">~val, ~meta</text>
+<text x="466" y="84" text-anchor="start" font-family="'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" fill="#8E979C">wyrmd · one site</text>
+<rect x="470" y="100" width="94" height="52" rx="10" fill="#0E1113" stroke="#3A4249"/>
+<text x="517" y="122" text-anchor="middle" font-family="'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="13" fill="#ECE9E1">admin</text>
+<text x="517" y="140" text-anchor="middle" font-family="'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12" fill="#C5CBCE">sys/**</text>
+<path d="M517 152L517 196" fill="none" stroke="#8E979C" stroke-width="2" stroke-linecap="round"/>
+<rect x="572" y="100" width="94" height="52" rx="10" fill="#0E1113" stroke="#3A4249"/>
+<text x="619" y="122" text-anchor="middle" font-family="'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="13" fill="#ECE9E1">flow engine</text>
+<text x="619" y="140" text-anchor="middle" font-family="'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12" fill="#C5CBCE">dataflows/**</text>
+<path d="M619 152L619 196" fill="none" stroke="#8E979C" stroke-width="2" stroke-linecap="round"/>
+<rect x="674" y="100" width="94" height="52" rx="10" fill="#0E1113" stroke="#3A4249"/>
+<text x="721" y="122" text-anchor="middle" font-family="'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="13" fill="#ECE9E1">historian</text>
+<text x="721" y="140" text-anchor="middle" font-family="'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12" fill="#C5CBCE">history</text>
+<path d="M721 152L721 196" fill="none" stroke="#8E979C" stroke-width="2" stroke-linecap="round"/>
+<rect x="776" y="100" width="94" height="52" rx="10" fill="#0E1113" stroke="#3A4249"/>
+<text x="823" y="122" text-anchor="middle" font-family="'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="13" fill="#ECE9E1">storage</text>
+<text x="823" y="140" text-anchor="middle" font-family="'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12" fill="#C5CBCE">storage/**</text>
+<path d="M823 152L823 196" fill="none" stroke="#8E979C" stroke-width="2" stroke-linecap="round"/>
+<rect x="470" y="196" width="400" height="52" rx="10" fill="#0E1113" stroke="#3A4249"/>
+<text x="670" y="218" text-anchor="middle" font-family="'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="600" fill="#ECE9E1">Zenoh router</text>
+<text x="670" y="236" text-anchor="middle" font-family="'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="13" fill="#C5CBCE">routes by the key, checks the ACL</text>
+<rect x="470" y="292" width="230" height="60" rx="10" fill="#0E1113" stroke="#3A4249"/>
+<text x="585" y="316" text-anchor="middle" font-family="'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="600" fill="#ECE9E1">embedded and WASM links</text>
+<text x="585" y="334" text-anchor="middle" font-family="'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="13" fill="#ECE9E1">scheduler · alarm · dql · uplink</text>
+<path d="M585 248L585 292" fill="none" stroke="#8E979C" stroke-width="2" stroke-linecap="round"/>
+<rect x="720" y="292" width="150" height="60" rx="10" fill="#0E1113" stroke="#E8893A"/>
+<text x="795" y="316" text-anchor="middle" font-family="'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="600" fill="#ECE9E1">user gateway</text>
+<text x="795" y="334" text-anchor="middle" font-family="'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="13" fill="#ECE9E1">logins, roles, ptok</text>
+<path d="M795 248L795 292" fill="none" stroke="#8E979C" stroke-width="2" stroke-linecap="round"/>
+<rect x="960" y="186" width="140" height="72" rx="10" fill="#0E1113" stroke="#3A4249"/>
+<text x="1030" y="208" text-anchor="middle" font-family="'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="600" fill="#ECE9E1">peer brokers</text>
+<text x="1030" y="226" text-anchor="middle" font-family="'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="13" fill="#ECE9E1">upstream sites,</text>
+<text x="1030" y="244" text-anchor="middle" font-family="'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="13" fill="#ECE9E1">downstream sites</text>
+<path d="M880 222L950 222" fill="none" stroke="#8E979C" stroke-width="2" stroke-linecap="round" stroke-dasharray="4 5"/>
+<polygon points="870,222 879,217.5 879,226.5" fill="#8E979C"/>
+<polygon points="960,222 951,217.5 951,226.5" fill="#8E979C"/>
+<text x="1030" y="176" text-anchor="middle" font-family="'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" fill="#C5CBCE">QUIC · mTLS</text>
+<rect x="960" y="304" width="140" height="36" rx="10" fill="#0E1113" stroke="#3A4249"/>
+<text x="1030" y="327" text-anchor="middle" font-family="'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="13" fill="#ECE9E1">Studio · wyr</text>
+<path d="M960 322L910 322" fill="none" stroke="#8E979C" stroke-width="2" stroke-linecap="round"/>
+<rect x="960" y="350" width="140" height="36" rx="10" fill="#0E1113" stroke="#3A4249"/>
+<text x="1030" y="373" text-anchor="middle" font-family="'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="13" fill="#ECE9E1">wyrm-agent</text>
+<path d="M960 368L910 368" fill="none" stroke="#8E979C" stroke-width="2" stroke-linecap="round"/>
+<rect x="960" y="396" width="140" height="36" rx="10" fill="#0E1113" stroke="#3A4249"/>
+<text x="1030" y="419" text-anchor="middle" font-family="'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="13" fill="#ECE9E1">MCP · Claude</text>
+<path d="M960 414L910 414" fill="none" stroke="#8E979C" stroke-width="2" stroke-linecap="round"/>
+<path d="M910 322L910 414" fill="none" stroke="#8E979C" stroke-width="2" stroke-linecap="round"/>
+<path d="M910 322L880 322" fill="none" stroke="#8E979C" stroke-width="2" stroke-linecap="round"/>
+<polygon points="871,322 880,317.5 880,326.5" fill="#8E979C"/>
+<text x="1030" y="292" text-anchor="middle" font-family="'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" fill="#C5CBCE">HTTPS · WebSocket</text>
+</g>
+</svg>

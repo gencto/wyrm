@@ -6,9 +6,11 @@ import 'package:ui/buttons/segmented_tabs.dart';
 import 'package:ui/containers/detail_inspector.dart';
 import 'package:ui/containers/fact_grid.dart';
 import 'package:ui/forms/param_form.dart';
+import 'package:ui/indicators/app_icon.dart';
 import 'package:ui/indicators/status_pill.dart';
 import 'package:ui/models/tone.dart';
 import 'package:ui/models/value_changed.dart';
+import 'package:ui/pages/links_data.dart';
 import 'package:ui/pages/links_page.dart';
 import 'package:ui/tables/row_table.dart';
 
@@ -17,11 +19,11 @@ import 'package:ui/tables/row_table.dart';
 
 void _none(Object? _) {}
 
-List<TabItemVm> tabs() => const [
-  TabItemVm(id: 'local', label: 'On this broker', count: '5'),
-  TabItemVm(id: 'remote', label: 'On other devices', count: '3'),
+List<TabItemVm<LinksTabKey>> tabs() => const [
+  TabItemVm(id: LinksTabKey.local, label: 'On this broker', count: '5'),
+  TabItemVm(id: LinksTabKey.remote, label: 'On other devices', count: '3'),
   TabItemVm(
-    id: 'quarantine',
+    id: LinksTabKey.quarantine,
     label: 'Quarantine',
     count: '3',
     countTone: Tone.warn,
@@ -34,7 +36,7 @@ LinksPage linksLocal() => LinksPage(
   addLabel: 'Add a link',
   onTapLinkInstall: () {},
   tabs: tabs(),
-  tab: 'local',
+  tab: LinksTabKey.local,
   description: 'Started and watched by plant: built-in drivers and installed packages. You can stop, change, upgrade and remove them.',
   columns: const [
     ColumnVm('Link', flex: 3),
@@ -124,16 +126,16 @@ LinksPage linksLocal() => LinksPage(
         label: 'Run',
         actions: [
           ActionRowVm(
-            id: 'stop',
-            icon: 'action_stop',
+            id: LinkAct.stop,
+            icon: AppIcon.actionStop,
             title: 'Stop',
             description:
                 'Stays installed; its points go bad until you start it.',
             code: 'stop',
           ),
           ActionRowVm(
-            id: 'log',
-            icon: 'action_log',
+            id: LinkAct.log,
+            icon: AppIcon.actionLog,
             title: 'View log',
             description: 'Its last lines and its own log level.',
             code: 'get_log',
@@ -144,8 +146,8 @@ LinksPage linksLocal() => LinksPage(
         label: 'Version',
         actions: [
           ActionRowVm(
-            id: 'builtin',
-            icon: 'action_lock',
+            id: LinkAct.builtIn,
+            icon: AppIcon.actionLock,
             title: 'Comes with wyrmd',
             disabledReason: 'A built-in driver updates with the broker.',
           ),
@@ -155,8 +157,8 @@ LinksPage linksLocal() => LinksPage(
         label: 'Remove',
         actions: [
           ActionRowVm(
-            id: 'remove',
-            icon: 'action_trash',
+            id: LinkAct.remove,
+            icon: AppIcon.actionTrash,
             title: 'Remove link',
             description: 'Stops it and deletes its tree.',
             code: 'remove',
@@ -174,7 +176,7 @@ LinksPage linksQuarantine() => LinksPage(
   addLabel: 'Add a link',
   onTapLinkInstall: () {},
   tabs: tabs(),
-  tab: 'quarantine',
+  tab: LinksTabKey.quarantine,
   description: 'Connections with a certificate from this site that no link is set up for. They can read and write nothing until you approve them.',
   settings: const [
     SettingCardVm(
@@ -260,7 +262,7 @@ LinksPage linksQuarantine() => LinksPage(
           id: 'group',
           label: 'Who may operate it',
           kind: ParamKind.choice,
-          value: 'engineer',
+          value: TextValue('engineer'),
           choices: ['admin', 'engineer', 'operator'],
           onChanged: _none,
         ),

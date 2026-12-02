@@ -1,30 +1,21 @@
 import 'package:equatable/equatable.dart';
+import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../indicators/app_icon.dart';
+import '../indicators/app_icon_view.dart';
 import '../theme/extensions/colors.dart';
+import '../theme/sizes.dart';
 
 /// What [WindowControls] draws.
 final class WindowControlsVm extends Equatable {
-  const WindowControlsVm({
-    this.maximized = false,
-    this.minimize = 'Minimize',
-    this.maximize = 'Maximize',
-    this.restore = 'Restore',
-    this.close = 'Close',
-  });
+  const WindowControlsVm({this.maximized = false});
 
   /// The window fills the screen: the middle button restores it.
   final bool maximized;
 
-  /// The buttons' names for assistive technology, localized by the app.
-  final String minimize;
-  final String maximize;
-  final String restore;
-  final String close;
-
   @override
-  List<Object?> get props => [maximized, minimize, maximize, restore, close];
+  List<Object?> get props => [maximized];
 }
 
 /// Minimize, maximize or restore, and close of a frameless window on
@@ -61,20 +52,22 @@ class WindowControls extends StatelessWidget {
       mainAxisSize: .min,
       children: [
         _Cell(
-          icon: 'ui_minimize',
-          label: vm.minimize,
+          icon: AppIcon.uiMinimize,
+          label: S.current.windowMinimize,
           hover: c.ground4,
           onTap: onMinimize,
         ),
         _Cell(
-          icon: vm.maximized ? 'ui_restore' : 'ui_maximize',
-          label: vm.maximized ? vm.restore : vm.maximize,
+          icon: vm.maximized ? AppIcon.uiRestore : AppIcon.uiMaximize,
+          label: vm.maximized
+              ? S.current.windowRestore
+              : S.current.windowMaximize,
           hover: c.ground4,
           onTap: onMaximize,
         ),
         _Cell(
-          icon: 'ui_close',
-          label: vm.close,
+          icon: AppIcon.uiClose,
+          label: S.current.windowClose,
           hover: c.bad,
           hoverInk: c.ground0,
           onTap: onClose,
@@ -94,7 +87,7 @@ class _Cell extends StatelessWidget {
     this.hoverInk,
   });
 
-  final String icon;
+  final AppIcon icon;
   final String label;
   final Color hover;
 
@@ -122,7 +115,7 @@ class _Cell extends StatelessWidget {
             height: WindowControls.height,
             child: Center(
               child: hoverInk == null
-                  ? AppIcon(icon, size: 16, color: c.text2)
+                  ? AppIconView(icon, size: IconSizes.md, color: c.text2)
                   : _HoverIcon(icon: icon, rest: c.text2, over: hoverInk!),
             ),
           ),
@@ -140,7 +133,7 @@ class _HoverIcon extends StatefulWidget {
     required this.over,
   });
 
-  final String icon;
+  final AppIcon icon;
   final Color rest;
   final Color over;
 
@@ -158,9 +151,9 @@ class _HoverIconState extends State<_HoverIcon> {
     onExit: (_) => setState(() => _over = false),
     child: SizedBox.expand(
       child: Center(
-        child: AppIcon(
+        child: AppIconView(
           widget.icon,
-          size: 16,
+          size: IconSizes.md,
           color: _over ? widget.over : widget.rest,
         ),
       ),

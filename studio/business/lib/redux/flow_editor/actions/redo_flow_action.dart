@@ -1,9 +1,6 @@
-import 'dart:async';
-
 import '../../../wyrm/mappers/flow_canvas.dart';
 import '../../app_state.dart';
 import '../../common/action.dart';
-import 'validate_flow_action.dart';
 
 /// Does again the edit that `UndoFlowAction` took back.
 class RedoFlowAction extends Action {
@@ -18,7 +15,6 @@ class RedoFlowAction extends Action {
     final selection = flowEditor.selection.removeWhere(
       (id) => !draft.blocks.containsKey(id),
     );
-    unawaited(dispatchAndWait(ValidateFlowAction()));
     return state.copyWith.flowEditor(
       draft: draft,
       redo: steps.removeLast(),

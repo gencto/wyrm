@@ -1,10 +1,14 @@
 import 'package:equatable/equatable.dart';
-import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../indicators/app_icon.dart';
+import '../indicators/app_icon_view.dart';
 import '../indicators/code_text.dart';
 import '../theme/extensions/colors.dart';
 import '../theme/radii.dart';
+import '../theme/sizes.dart';
+import '../theme/spacing.dart';
+import '../theme/typography.dart';
 
 /// What [WarnBanner] says.
 final class WarnBannerVm extends Equatable {
@@ -34,12 +38,6 @@ class WarnBanner extends StatelessWidget {
   final WarnBannerVm vm;
   final VoidCallback? onAction;
 
-  static const _triangle = '''
-<svg viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2"
-  stroke-linecap="round" stroke-linejoin="round">
-  <path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18h.01"/>
-</svg>''';
-
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
@@ -47,7 +45,7 @@ class WarnBanner extends StatelessWidget {
       container: true,
       liveRegion: true,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        padding: Insets.notice,
         decoration: BoxDecoration(
           color: c.warnTint,
           border: .all(color: c.warnLine),
@@ -58,12 +56,11 @@ class WarnBanner extends StatelessWidget {
           spacing: 12,
           children: [
             Padding(
-              padding: const EdgeInsets.only(top: 1),
-              child: SvgPicture.string(
-                _triangle,
-                width: 18,
-                height: 18,
-                colorFilter: ColorFilter.mode(c.warn, BlendMode.srcIn),
+              padding: Insets.iconInRow,
+              child: AppIconView(
+                AppIcon.uiCaution,
+                size: IconSizes.lg,
+                color: c.warn,
               ),
             ),
             Expanded(
@@ -74,15 +71,19 @@ class WarnBanner extends StatelessWidget {
                   Text(
                     vm.title,
                     style: TextStyle(
-                      fontSize: 13,
-                      height: 1.5,
+                      fontSize: FontSizes.md,
+                      height: LineHeights.body,
                       fontWeight: .w600,
                       color: c.text1,
                     ),
                   ),
                   CodeText(
                     vm.body,
-                    style: TextStyle(fontSize: 13, height: 1.5, color: c.text2),
+                    style: TextStyle(
+                      fontSize: FontSizes.md,
+                      height: LineHeights.body,
+                      color: c.text2,
+                    ),
                   ),
                   if (vm.action case final a?)
                     InkWell(
@@ -90,8 +91,8 @@ class WarnBanner extends StatelessWidget {
                       child: Text(
                         a,
                         style: TextStyle(
-                          fontSize: 13,
-                          height: 1.5,
+                          fontSize: FontSizes.md,
+                          height: LineHeights.body,
                           color: c.emberSoft,
                         ),
                       ),

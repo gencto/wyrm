@@ -2,7 +2,10 @@ import 'package:app/common/forms.dart';
 import 'package:business/wyrm/calls.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:models/json_value.dart';
 import 'package:models/param_spec.dart';
+import 'package:ui/forms/param_form.dart';
+import 'package:wyrm_client/wyrm_client.dart' show TypeCode;
 
 /// A form built from an action's parameters reads in words (owner
 /// 2026-11-11): the display, else the name in sentence case; snake_case
@@ -34,18 +37,22 @@ void main() {
       const ParamSpec(
         name: 'display',
         display: 'Display name',
-        defaultValue: 'Boiler room',
+        defaultValue: JsonText('Boiler room'),
       ),
     );
     expect(f.label, 'Display name');
-    expect(f.value, 'Boiler room', reason: 'prefilled with the name');
+    expect(
+      f.value,
+      const TextValue('Boiler room'),
+      reason: 'prefilled with the name',
+    );
     expect(f.required, isFalse);
     // Cleared, it still goes to the broker, as "" (clears the name).
     final spec = [
       const ParamSpec(
         name: 'display',
         display: 'Display name',
-        defaultValue: 'Boiler room',
+        defaultValue: JsonText('Boiler room'),
       ),
     ];
     expect(
@@ -58,7 +65,7 @@ void main() {
     final f = paramField(
       const ParamSpec(
         name: 'mode',
-        type: 'enum',
+        type: TypeCode.enum_,
         choices: IListConst(['read_back', 'holding', 'f32_wbswap']),
       ),
     );

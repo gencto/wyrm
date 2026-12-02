@@ -5,6 +5,7 @@ import '../buttons/button.dart';
 import '../dialogs/error_dialog.dart' show ErrorRowVm;
 import '../theme/extensions/colors.dart';
 import '../theme/radii.dart';
+import '../theme/spacing.dart';
 import '../theme/typography.dart';
 
 /// What [StartFault] draws.
@@ -100,7 +101,10 @@ class StartFault extends StatelessWidget {
       ),
       child: Center(
         child: SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 32),
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.md,
+            vertical: AppSpacing.xl,
+          ),
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 560),
             child: Semantics(
@@ -132,25 +136,26 @@ class StartFault extends StatelessWidget {
                         child: Text(
                           vm.title,
                           style: boardText(
-                            size: 28,
+                            size: FontSizes.headline,
                             weight: .w600,
-                            tracking: -0.28,
+                            tracking: Trackings.faultTitle,
                             color: c.text1,
                           ),
                         ),
                       ),
                       Text(
                         vm.body,
-                        style: boardText(size: 15, height: 1.6, color: c.text2),
+                        style: boardText(
+                          size: FontSizes.lead,
+                          height: LineHeights.lead,
+                          color: c.text2,
+                        ),
                       ),
                     ],
                   ),
                   Container(
                     width: .infinity,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 14,
-                    ),
+                    padding: Insets.notice,
                     decoration: BoxDecoration(
                       color: c.ground1,
                       border: .all(color: c.line1),
@@ -166,21 +171,25 @@ class StartFault extends StatelessWidget {
                           TableRow(
                             children: [
                               Padding(
-                                padding: EdgeInsets.only(
-                                  right: 16,
-                                  top: i == 0 ? 0 : 6,
-                                ),
+                                padding: i == 0
+                                    ? Insets.factLabel
+                                    : Insets.factLabelNext,
                                 child: Text(
                                   r.label,
-                                  style: boardText(size: 12, color: c.text4),
+                                  style: boardText(
+                                    size: FontSizes.sm,
+                                    color: c.text4,
+                                  ),
                                 ),
                               ),
                               Padding(
-                                padding: EdgeInsets.only(top: i == 0 ? 0 : 6),
+                                padding: i == 0
+                                    ? EdgeInsets.zero
+                                    : Insets.factValueNext,
                                 child: SelectableText(
                                   r.value,
                                   style: boardText(
-                                    size: 12,
+                                    size: FontSizes.sm,
                                     color: c.text2,
                                     code: true,
                                   ),
@@ -218,7 +227,7 @@ class StartFault extends StatelessWidget {
                           height: 44,
                           child: Padding(
                             padding: const EdgeInsets.symmetric(
-                              horizontal: 16,
+                              horizontal: AppSpacing.md,
                             ),
                             child: Center(
                               widthFactor: 1,
@@ -235,7 +244,11 @@ class StartFault extends StatelessWidget {
                   if (vm.failed case final f?)
                     Text(
                       f,
-                      style: boardText(size: 12, height: 1.5, color: c.badText),
+                      style: boardText(
+                        size: FontSizes.sm,
+                        height: LineHeights.body,
+                        color: c.badText,
+                      ),
                     ),
                   Text.rich(
                     TextSpan(
@@ -245,8 +258,8 @@ class StartFault extends StatelessWidget {
                           TextSpan(
                             text: vm.noteCode,
                             style: boardText(
-                              size: 12,
-                              height: 1.5,
+                              size: FontSizes.sm,
+                              height: LineHeights.body,
                               color: c.text4,
                               code: true,
                             ),
@@ -255,7 +268,11 @@ class StartFault extends StatelessWidget {
                         ],
                       ],
                     ),
-                    style: boardText(size: 12, height: 1.5, color: c.text4),
+                    style: boardText(
+                      size: FontSizes.sm,
+                      height: LineHeights.body,
+                      color: c.text4,
+                    ),
                   ),
                 ],
               ),

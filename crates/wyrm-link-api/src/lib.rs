@@ -12,6 +12,10 @@ pub mod net;
 mod rights;
 
 pub use rights::Rights;
+/// Typed action arguments: one struct declares the parameters and decodes
+/// them (`wyrm_core::args`, typing audit 2026-11-15 T3).
+pub use wyrm_core::args::{Args, Patch};
+pub use wyrm_link_sdk_derive::Args;
 
 use minicbor::{Decoder, Encoder};
 use wyrm_core::ptok::Grant;
@@ -87,6 +91,15 @@ impl core::fmt::Display for AppError {
 }
 
 impl std::error::Error for AppError {}
+
+/// A refused action argument (`wyrm_core::args`): `invalid_parameter` with
+/// the field's name and why, as the SDK's `LinkError` takes it. So a portable
+/// link decodes its arguments with `X::decode(args)?`.
+impl From<wyrm_core::args::ArgError> for AppError {
+    fn from(e: wyrm_core::args::ArgError) -> Self {
+        Self::new(Status::InvalidParameter, e.to_string())
+    }
+}
 
 /// The verified caller of a `set` or `invoke`: its subject and its grants (key pattern, level).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -377,7 +390,10 @@ pub trait Host {
     }
     /// The reply comes through [`App::on_reply`].
     fn set(&mut self, key: &str, value: Value) -> Result<ReqId, AppError>;
-    fn invoke(&mut self, key: &str, action: &str, args: Value) -> Result<ReqId, AppError>;
+    /// Sends `request` as the arguments of `action` on `key`; the reply comes through
+    /// [`App::on_reply`]. (A call this link sends is a `request`; `args` names the arguments
+    /// of an action this link answers, [`App::on_invoke`].)
+    fn invoke(&mut self, key: &str, action: &str, request: Value) -> Result<ReqId, AppError>;
     // network, within the link's `net` allowlist; `addr` is an IP literal, or a host name the
     // list names (resolved by the host, ordinary addresses only: ADR 0026)
     fn tcp_connect(&mut self, addr: &str, port: u16, timeout_ms: u32) -> Result<ConnId, AppError>;
@@ -447,6 +463,22 @@ mod tests {
             AppError::from_cbor(&[0xff, 0x00, 0x13]).status,
             Status::InternalError
         );
+    }
+
+    #[test]
+    fn a_refused_argument_is_invalid_parameter_with_its_name() {
+        #[derive(Args)]
+        struct Limit {
+            n: u64,
+        }
+        let args = |v: Value| Value::Map([("n".to_owned(), v)].into());
+        assert_eq!(Limit::decode(args(Value::UInt(3))).map(|l| l.n), Ok(3));
+        let e: AppError = match Limit::decode(args(Value::from("x"))) {
+            Err(e) => e.into(),
+            Ok(_) => panic!("text is no number"),
+        };
+        assert_eq!(e.status, Status::InvalidParameter);
+        assert_eq!(e.msg, "n: expected a number");
     }
 
     #[test]

@@ -1,10 +1,13 @@
 import 'package:equatable/equatable.dart';
+import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../buttons/button.dart';
 import '../indicators/fail_chip.dart';
 import '../theme/extensions/colors.dart';
 import '../theme/radii.dart';
+import '../theme/spacing.dart';
+import '../theme/typography.dart';
 
 /// What [ReadFail] draws: the reads of one node that failed.
 ///
@@ -17,6 +20,14 @@ final class ReadFailVm extends Equatable {
     required this.lines,
     required this.retry,
   });
+
+  /// The reads of the node [id] that failed, with `Read again`.
+  factory ReadFailVm.of(String id, List<ReadFailed> reads) => ReadFailVm(
+    id: id,
+    chip: FailChipVm.reads(reads, tip: false),
+    lines: [for (final r in reads) r.line],
+    retry: S.current.readAgain,
+  );
 
   final String id;
 
@@ -54,7 +65,7 @@ class ReadFail extends StatelessWidget {
       container: true,
       liveRegion: true,
       child: Container(
-        padding: const EdgeInsets.all(12),
+        padding: Insets.box,
         decoration: BoxDecoration(
           color: c.ground2,
           border: .all(color: c.badLine),
@@ -68,7 +79,11 @@ class ReadFail extends StatelessWidget {
             for (final line in vm.lines)
               Text(
                 line,
-                style: TextStyle(fontSize: 12, height: 1.5, color: c.text2),
+                style: TextStyle(
+                  fontSize: FontSizes.sm,
+                  height: LineHeights.body,
+                  color: c.text2,
+                ),
               ),
             if (onRetry case final retry?)
               Button.secondary(

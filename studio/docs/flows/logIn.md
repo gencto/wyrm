@@ -4,78 +4,426 @@
 
 `app/lib/connectors/log_in_page_connector.dart`
 
+## screen.onChanged
+
 ```mermaid
 sequenceDiagram
     autonumber
     actor User
     participant UI as LogInPage
     participant VM as LogInPageConnector
-    participant A1 as SetGatewayAction
-    participant A2 as SetUserAction
-    participant A3 as SetPasswordAction
-    participant A4 as ProbeGatewayAction
+    participant A1 as SetMainGatewayAction
+    participant A2 as SetStandbyGatewayAction
+    participant A3 as SetUserAction
+    participant A4 as SetPasswordAction
     participant A5 as SetRememberAction
+    participant A6 as SetReEnableAction
+    participant A7 as SetRangeAction
+    participant A8 as SetRangePortAction
     participant ST as AppState
 
-    User->>UI: gateway.onChanged
-    UI->>VM: gateway()
+    User->>UI: screen.onChanged
+    UI->>VM: screen()
     VM->>A1: dispatchSync
     A1->>ST: copyWith(login.gateway)
-
-    User->>UI: standby.onChanged
-    UI->>VM: standby()
-    VM->>A1: dispatchSync
-    A1->>ST: copyWith(login.gateway)
-
-    User->>UI: user.onChanged
-    UI->>VM: user()
     VM->>A2: dispatchSync
-    A2->>ST: copyWith(login.user)
-
-    User->>UI: password.onChanged
-    UI->>VM: password()
+    A2->>ST: copyWith(login.gateway)
     VM->>A3: dispatchSync
-    A3->>ST: copyWith(login.password)
+    A3->>ST: copyWith(login.user)
+    VM->>A4: dispatchSync
+    A4->>ST: copyWith(login.password)
+    VM->>A5: dispatchSync
+    A5->>ST: copyWith(login.remember)
+    VM->>A6: dispatchSync
+    A6->>ST: copyWith(device.reEnable)
+    VM->>A7: dispatchSync
+    A7->>ST: copyWith(discovery.range)
+    VM->>A8: dispatchSync
+    A8->>ST: copyWith(discovery.rangePort)
+```
+
+## onLogIn
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as LogInPage
+    participant VM as LogInPageConnector
+    participant A1 as EnterStudioAction
+    participant ST as AppState
+
+    User->>UI: onLogIn
+    UI->>VM: onLogIn()
+    VM->>A1: dispatch
+    Note over A1: async
+    A1->>ST: dispatchAndWait(inner)
+    A1->>ST: dispatchAndWait(OpenTreeAction)
+    A1->>ST: dispatchSync(GoAction.replace)
+```
+
+## onGatewayLeave
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as LogInPage
+    participant VM as LogInPageConnector
+    participant A1 as ProbeGatewayAction
+    participant ST as AppState
 
     User->>UI: onGatewayLeave
     UI->>VM: onGatewayLeave()
-    VM->>+A4: dispatchAndWait
-    Note over A4: WaitingAction · async
-    A4->>ST: copyWith(login.probes)
-    A4-->>-VM: ActionStatus
+    VM->>A1: dispatch
+    Note over A1: WaitingAction · async
+    A1->>ST: copyWith(login.probes)
+```
+
+## onRecent
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as LogInPage
+    participant VM as LogInPageConnector
+    participant A1 as PickRecentGatewayAction
+    participant ST as AppState
 
     User->>UI: onRecent
     UI->>VM: onRecent()
-    VM->>A1: dispatchSync
-    A1->>ST: copyWith(login.gateway)
-    VM->>+A4: dispatchAndWait
-    Note over A4: WaitingAction · async
-    A4->>ST: copyWith(login.probes)
-    A4-->>-VM: ActionStatus
+    VM->>A1: dispatch
+    Note over A1: async
+    A1->>ST: dispatchSync(SetGatewayAction)
+    A1->>ST: dispatchAndWait(ProbeGatewayAction)
+    A1->>ST: dispatchAndWait(LoadDeviceAction)
+```
 
-    User->>UI: remember.onChanged
-    UI->>VM: remember()
-    VM->>A5: dispatchSync
-    A5->>ST: copyWith(login.remember)
+## onUseStandby
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as LogInPage
+    participant VM as LogInPageConnector
+    participant A1 as EnterStudioAction
+    participant ST as AppState
 
     User->>UI: onUseStandby
     UI->>VM: onUseStandby()
-    VM->>A1: dispatchSync
-    A1->>ST: copyWith(login.gateway)
-
-    Note over UI: not drawn — LogInPageConnector: 5 dispatches
+    VM->>A1: dispatch
+    Note over A1: async
+    A1->>ST: dispatchAndWait(inner)
+    A1->>ST: dispatchAndWait(OpenTreeAction)
+    A1->>ST: dispatchSync(GoAction.replace)
 ```
+
+## onFind
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as LogInPage
+    participant VM as LogInPageConnector
+    participant A1 as ToggleDiscoveryAction
+    participant ST as AppState
+
+    User->>UI: onFind
+    UI->>VM: onFind()
+    VM->>A1: dispatch
+    Note over A1: async
+    A1->>ST: dispatchSync(CloseDiscoveryAction)
+    A1->>ST: dispatchAndWait(FindGatewaysAction)
+```
+
+## onLookAgain
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as LogInPage
+    participant VM as LogInPageConnector
+    participant A1 as FindGatewaysAction
+    participant ST as AppState
+
+    User->>UI: onLookAgain
+    UI->>VM: onLookAgain()
+    VM->>A1: dispatch
+    Note over A1: async
+    A1->>ST: copyWith(discovery.scanning, discovery.ended)
+    A1->>ST: dispatchSync(BeginFindAction)
+```
+
+## onPick
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as LogInPage
+    participant VM as LogInPageConnector
+    participant A1 as ChooseFoundGatewayAction
+    participant ST as AppState
+
+    User->>UI: onPick
+    UI->>VM: onPick()
+    VM->>A1: dispatch
+    Note over A1: async
+    A1->>ST: dispatchAndWait(PickFoundGatewayAction)
+    A1->>ST: dispatchAndWait(ProbeGatewayAction)
+```
+
+## onProbe
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as LogInPage
+    participant VM as LogInPageConnector
+    participant A1 as ProbeTypedRangeAction
+    participant ST as AppState
+
+    User->>UI: onProbe
+    UI->>VM: onProbe()
+    VM->>A1: dispatch
+    Note over A1: async
+    A1->>ST: dispatchAndWait(ProbeRangeAction)
+```
+
+## onOpenSettings
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as LogInPage
+    participant VM as LogInPageConnector
+    participant A1 as OpenNetworkSettingsAction
+
+    User->>UI: onOpenSettings
+    UI->>VM: onOpenSettings()
+    VM->>A1: dispatch
+    Note over A1: async
+```
+
+## onTrust
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as LogInPage
+    participant VM as LogInPageConnector
+    participant A1 as ConfirmTrustAction
+    participant ST as AppState
+
+    User->>UI: onTrust
+    UI->>VM: onTrust()
+    VM->>A1: dispatch
+    Note over A1: async
+    A1->>ST: dispatchAndWait(TrustGatewayAction)
+    A1->>ST: dispatchAndWait(ProbeGatewayAction)
+```
+
+## onCancelTrust
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as LogInPage
+    participant VM as LogInPageConnector
+    participant A1 as SetTrustPendingAction
+    participant ST as AppState
+
+    User->>UI: onCancelTrust
+    UI->>VM: onCancelTrust()
+    VM->>A1: dispatchSync
+    A1->>ST: copyWith(discovery.trustPending)
+```
+
+## onOfferUse
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as LogInPage
+    participant VM as LogInPageConnector
+    participant A1 as EnterStudioAction
+    participant ST as AppState
+
+    User->>UI: onOfferUse
+    UI->>VM: onOfferUse()
+    VM->>A1: dispatch
+    Note over A1: async
+    A1->>ST: dispatchAndWait(inner)
+    A1->>ST: dispatchAndWait(OpenTreeAction)
+    A1->>ST: dispatchSync(GoAction.replace)
+```
+
+## onOfferNotNow
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as LogInPage
+    participant VM as LogInPageConnector
+    participant A1 as EnterStudioAction
+    participant ST as AppState
+
+    User->>UI: onOfferNotNow
+    UI->>VM: onOfferNotNow()
+    VM->>A1: dispatch
+    Note over A1: async
+    A1->>ST: dispatchAndWait(inner)
+    A1->>ST: dispatchAndWait(OpenTreeAction)
+    A1->>ST: dispatchSync(GoAction.replace)
+```
+
+## onOfferDontAsk
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as LogInPage
+    participant VM as LogInPageConnector
+    participant A1 as EnterStudioAction
+    participant ST as AppState
+
+    User->>UI: onOfferDontAsk
+    UI->>VM: onOfferDontAsk()
+    VM->>A1: dispatch
+    Note over A1: async
+    A1->>ST: dispatchAndWait(inner)
+    A1->>ST: dispatchAndWait(OpenTreeAction)
+    A1->>ST: dispatchSync(GoAction.replace)
+```
+
+## onUnlock
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as LogInPage
+    participant VM as LogInPageConnector
+    participant A1 as EnterStudioAction
+    participant ST as AppState
+
+    User->>UI: onUnlock
+    UI->>VM: onUnlock()
+    VM->>A1: dispatch
+    Note over A1: async
+    A1->>ST: dispatchAndWait(inner)
+    A1->>ST: dispatchAndWait(OpenTreeAction)
+    A1->>ST: dispatchSync(GoAction.replace)
+```
+
+## onAutoUnlock
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as LogInPage
+    participant VM as LogInPageConnector
+    participant A1 as EnterStudioAction
+    participant ST as AppState
+
+    User->>UI: onAutoUnlock
+    UI->>VM: onAutoUnlock()
+    VM->>A1: dispatch
+    Note over A1: async
+    A1->>ST: dispatchAndWait(inner)
+    A1->>ST: dispatchAndWait(OpenTreeAction)
+    A1->>ST: dispatchSync(GoAction.replace)
+```
+
+## onUsePassword
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as LogInPage
+    participant VM as LogInPageConnector
+    participant A1 as UsePasswordAction
+    participant ST as AppState
+
+    User->>UI: onUsePassword
+    UI->>VM: onUsePassword()
+    VM->>A1: dispatchSync
+    A1->>ST: copyWith(device.stage, device.fallback, device.autoPrompted)
+```
+
+## onAnotherAccount
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as LogInPage
+    participant VM as LogInPageConnector
+    participant A1 as ForgetAccountAction
+    participant ST as AppState
+
+    User->>UI: onAnotherAccount
+    UI->>VM: onAnotherAccount()
+    VM->>A1: dispatchSync
+    A1->>ST: copyWith(device, login)
+```
+
+## onTick
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as LogInPage
+    participant VM as LogInPageConnector
+    participant A1 as TickClockAction
+    participant ST as AppState
+
+    User->>UI: onTick
+    UI->>VM: onTick()
+    VM->>A1: dispatchSync
+    A1->>ST: copyWith(clock.now)
+```
+
+_Not drawn — these files dispatch outside any interaction:_
+
+- `LogInPageConnector` — 1 dispatch
 
 | Interaction | Dispatches | Writes |
 | --- | --- | --- |
-| `gateway.onChanged` | `SetGatewayAction` | `login.gateway` |
-| `standby.onChanged` | `SetGatewayAction` | `login.gateway` |
-| `user.onChanged` | `SetUserAction` | `login.user` |
-| `password.onChanged` | `SetPasswordAction` | `login.password` |
+| `screen.onChanged` | `SetMainGatewayAction`, `SetStandbyGatewayAction`, `SetUserAction`, `SetPasswordAction`, `SetRememberAction`, `SetReEnableAction`, `SetRangeAction`, `SetRangePortAction` | `login.gateway`, `login.user`, `login.password`, `login.remember`, `device.reEnable`, `discovery.range`, `discovery.rangePort` |
+| `onLogIn` | `EnterStudioAction` | — |
 | `onGatewayLeave` | `ProbeGatewayAction` | `login.probes` |
-| `onRecent` | `SetGatewayAction`, `ProbeGatewayAction` | `login.gateway`, `login.probes` |
-| `remember.onChanged` | `SetRememberAction` | `login.remember` |
-| `onUseStandby` | `SetGatewayAction` | `login.gateway` |
+| `onRecent` | `PickRecentGatewayAction` | — |
+| `onUseStandby` | `EnterStudioAction` | — |
+| `onFind` | `ToggleDiscoveryAction` | — |
+| `onLookAgain` | `FindGatewaysAction` | `discovery.scanning, discovery.ended` |
+| `onPick` | `ChooseFoundGatewayAction` | — |
+| `onProbe` | `ProbeTypedRangeAction` | — |
+| `onOpenSettings` | `OpenNetworkSettingsAction` | — |
+| `onTrust` | `ConfirmTrustAction` | — |
+| `onCancelTrust` | `SetTrustPendingAction` | `discovery.trustPending` |
+| `onOfferUse` | `EnterStudioAction` | — |
+| `onOfferNotNow` | `EnterStudioAction` | — |
+| `onOfferDontAsk` | `EnterStudioAction` | — |
+| `onUnlock` | `EnterStudioAction` | — |
+| `onAutoUnlock` | `EnterStudioAction` | — |
+| `onUsePassword` | `UsePasswordAction` | `device.stage, device.fallback, device.autoPrompted` |
+| `onAnotherAccount` | `ForgetAccountAction` | `device, login` |
+| `onTick` | `TickClockAction` | `clock.now` |
 
 `?` marks a dispatch that only runs under a condition.
 

@@ -11,7 +11,9 @@
 //!   from 32 zero bytes: removing, reordering or editing a record breaks the chain.
 //! * A record cut off at the end of the last segment (power loss) is dropped
 //!   and the file truncated. A CRC-valid record with a wrong HMAC is tampering.
-//! * Every append is `fsync`ed. The WAL is the source of truth and is never
+//! * Every append is `fsync`ed before it is answered: [`Store::apply`] one record per
+//!   `fsync`, [`Store::apply_batch`] several records under one (group commit; the bytes
+//!   on disk are the same). The WAL is the source of truth and is never
 //!   deleted; the snapshot is only a cache. A snapshot with another
 //!   [`State::SCHEMA`] is ignored and the state is rebuilt from the WAL.
 
@@ -33,6 +35,9 @@ const HEADER: usize = 4 + 4 + 32; // len, crc, hmac
 pub const SNAPSHOT_EVERY: usize = 1000;
 /// Upper bound on one record; larger is corruption, not data.
 const MAX_RECORD: usize = 16 << 20;
+/// Most records [`Store::apply_batch`] writes under one `fsync`; a longer slice is
+/// written as several batches. Also the most records an anchor may announce.
+pub const MAX_BATCH: usize = 1024;
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -56,6 +61,8 @@ pub enum StateError {
     InUse(String),
     #[error("anchor {anchor}: {why} (WAL truncated or replaced?)")]
     Anchor { anchor: String, why: String },
+    #[error("the store takes no more writes until it is opened again: {0}")]
+    Broken(String),
 }
 
 pub type Result<T, E = StateError> = core::result::Result<T, E>;
@@ -84,12 +91,60 @@ pub struct Store<S: State> {
     anchor: Option<PathBuf>,
     /// The last anchor write failed: no new record until it succeeds.
     anchor_stale: bool,
+    /// The anchor file is known to hold the plain head: the last write of it
+    /// was one and it ended. Cleared when any write of it begins.
+    anchor_plain: bool,
     since_snapshot: usize,
     snapshot_every: usize,
+    /// A write to the WAL failed and what the file holds is not known to be what
+    /// it held before: every later write is refused ([`StateError::Broken`]). A
+    /// new open reads the file and drops what was torn.
+    broken: Option<String>,
+    /// Set by tests only (`with_probe`, feature `testkit`).
+    probe: Option<Probe>,
+}
+
+/// The steps of an append, in their order. A test's probe (feature `testkit`) is
+/// asked before each one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    /// The anchor announces a batch of two or more.
+    Announce,
+    /// The records go into the WAL.
+    Write,
+    /// The WAL is synced.
+    Sync,
+    /// After a failed write: the WAL is cut back to its length before it.
+    Cut,
+    /// The anchor moves to the new head.
+    Anchor,
+}
+
+/// What a probe makes of a step.
+#[derive(Debug)]
+pub enum Fault {
+    /// The step fails with this error and does nothing.
+    Fail(std::io::Error),
+    /// [`Step::Write`] only: half of the bytes are written, then this error.
+    Torn(std::io::Error),
+}
+
+/// Asked before each [`Step`] of an append: `Err` makes the step fail. It may
+/// also look at the files as they are at that moment (a kill there leaves them).
+pub type Probe = Box<dyn FnMut(Step) -> core::result::Result<(), Fault> + Send>;
+
+/// A new HMAC-SHA-256 with `key`.
+fn hmac(key: &[u8]) -> HmacSha256 {
+    wyrm_core::mac::hmac_sha256(key)
+}
+
+/// The `N` bytes at `at`, or `None` past the end of `b`.
+fn bytes_at<const N: usize>(b: &[u8], at: usize) -> Option<[u8; N]> {
+    b.get(at..at.checked_add(N)?)?.try_into().ok()
 }
 
 fn mac(key: &[u8], prev: &[u8; 32], lsn: u64, payload: &[u8]) -> [u8; 32] {
-    let mut m = HmacSha256::new_from_slice(key).expect("HMAC takes any key length");
+    let mut m = hmac(key);
     m.update(prev);
     m.update(&lsn.to_le_bytes());
     m.update(payload);
@@ -105,10 +160,6 @@ fn snapshot_name(lsn: u64) -> String {
 }
 
 /// `fsync` the directory so new or renamed entries survive power loss.
-fn hex_of(b: &[u8]) -> String {
-    b.iter().map(|x| format!("{x:02x}")).collect()
-}
-
 fn sync_dir(dir: &Path) -> Result<()> {
     #[cfg(unix)]
     File::open(dir)?.sync_all()?;
@@ -116,22 +167,80 @@ fn sync_dir(dir: &Path) -> Result<()> {
     Ok(())
 }
 
+/// The first LSN in the name of a WAL segment (`wal.<first_lsn>.wyw`); `None`
+/// for any other file name. A store reads the files this names and no other
+/// for its records.
+pub fn segment_first_lsn(name: &str) -> Option<u64> {
+    name.strip_prefix("wal.")?
+        .strip_suffix(".wyw")?
+        .parse()
+        .ok()
+}
+
 fn segments(dir: &Path) -> Result<Vec<(u64, PathBuf)>> {
     let mut out = Vec::new();
     for e in fs::read_dir(dir)? {
         let p = e?.path();
         let name = p.file_name().and_then(|n| n.to_str()).unwrap_or_default();
-        if let Some(n) = name
-            .strip_prefix("wal.")
-            .and_then(|n| n.strip_suffix(".wyw"))
-        {
-            if let Ok(first) = n.parse::<u64>() {
-                out.push((first, p));
-            }
+        if let Some(first) = segment_first_lsn(name) {
+            out.push((first, p));
         }
     }
     out.sort();
     Ok(out)
+}
+
+/// An anchor file: `<lsn> <hex mac>`, and ` +<n>` while a batch of `n` records is
+/// being written after that head ([`Store::apply_batch`]).
+struct Anchor<'a> {
+    lsn: u64,
+    mac_hex: &'a str,
+    /// Records announced after `lsn`: 0 outside a batch.
+    pending: u64,
+}
+
+impl<'a> Anchor<'a> {
+    fn parse(text: &'a str) -> Option<Self> {
+        let mut it = text.split_whitespace();
+        let lsn = it.next()?.parse().ok()?;
+        let mac_hex = it.next().unwrap_or_default();
+        let pending = match it.next() {
+            None => 0,
+            Some(p) => p.strip_prefix('+')?.parse().ok()?,
+        };
+        Some(Self {
+            lsn,
+            mac_hex,
+            pending,
+        })
+    }
+
+    /// How many records the WAL may hold after the anchor's head: one (a crash
+    /// between the WAL write and the anchor write), or the batch the anchor
+    /// announced (a crash while that batch was written: any prefix of it may be
+    /// on disk, and none of it was answered).
+    fn may_follow(&self) -> u64 {
+        self.pending.min(MAX_BATCH as u64).max(1)
+    }
+}
+
+/// `e` again, for every caller of a batch that failed as a whole (an I/O error is
+/// not `Clone`).
+fn again(e: &StateError) -> StateError {
+    match e {
+        StateError::Io(io) => StateError::Io(std::io::Error::new(io.kind(), io.to_string())),
+        StateError::Broken(why) => StateError::Broken(why.clone()),
+        other => StateError::Io(std::io::Error::other(other.to_string())),
+    }
+}
+
+/// One WAL record: `len | crc32c | hmac | payload`.
+fn frame(out: &mut Vec<u8>, payload: &[u8], m: &[u8; 32]) {
+    out.reserve(HEADER + payload.len());
+    out.extend((payload.len() as u32).to_le_bytes());
+    out.extend(crc32c::crc32c(payload).to_le_bytes());
+    out.extend(m);
+    out.extend(payload);
 }
 
 impl<S: State> Store<S> {
@@ -208,8 +317,11 @@ impl<S: State> Store<S> {
             _lock: lock,
             anchor: None,
             anchor_stale: false,
+            anchor_plain: false,
             since_snapshot: replayed,
             snapshot_every: SNAPSHOT_EVERY,
+            broken: None,
+            probe: None,
         })
     }
 
@@ -217,7 +329,9 @@ impl<S: State> Store<S> {
     /// the store. The HMAC chain finds edited records but not records cut
     /// from the end; the anchor does. On open: an anchor ahead of the WAL,
     /// or the same LSN with another MAC, is an error; an anchor one record
-    /// behind (crash between the WAL write and the anchor write) is accepted.
+    /// behind (crash between the WAL write and the anchor write) is accepted,
+    /// and so is an anchor that announced a batch (`+<n>`) with at most `n`
+    /// records after it (crash while [`Store::apply_batch`] wrote them).
     pub fn with_anchor(mut self, path: impl Into<PathBuf>) -> Result<Self> {
         let path = path.into();
         let bad = |why: String| StateError::Anchor {
@@ -236,22 +350,18 @@ impl<S: State> Store<S> {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(e.into()),
             Ok(text) => {
-                let mut it = text.split_whitespace();
-                let lsn: u64 = it
-                    .next()
-                    .and_then(|v| v.parse().ok())
-                    .ok_or_else(|| bad("unreadable".into()))?;
-                let mac_hex = it.next().unwrap_or_default();
+                let a = Anchor::parse(&text).ok_or_else(|| bad("unreadable".into()))?;
+                let lsn = a.lsn;
                 if lsn > self.lsn {
                     return Err(bad(format!(
                         "anchor is at lsn {lsn}, the WAL ends at {}",
                         self.lsn
                     )));
                 }
-                if lsn == self.lsn && mac_hex != hex_of(&self.chain) {
+                if lsn == self.lsn && a.mac_hex != wyrm_core::hex::encode(self.chain) {
                     return Err(bad(format!("chain at lsn {lsn} differs")));
                 }
-                if lsn + 1 < self.lsn {
+                if self.lsn - lsn > a.may_follow() {
                     return Err(bad(format!(
                         "anchor is at lsn {lsn}, {} records behind the WAL",
                         self.lsn - lsn
@@ -272,18 +382,132 @@ impl<S: State> Store<S> {
         Ok(self)
     }
 
-    fn write_anchor(&self) -> Result<()> {
+    fn write_anchor(&mut self) -> Result<()> {
+        self.write_anchor_before(0)
+    }
+
+    /// Test hook: ask `probe` before every step of an append.
+    #[cfg(feature = "testkit")]
+    pub fn with_probe(mut self, probe: Probe) -> Self {
+        self.probe = Some(probe);
+        self
+    }
+
+    /// What the probe makes of `step` (no probe: nothing).
+    fn fault(&mut self, step: Step) -> Option<Fault> {
+        self.probe.as_mut().and_then(|p| p(step).err())
+    }
+
+    /// `Err` once a write left the WAL in a state this store does not know.
+    fn usable(&self) -> Result<()> {
+        match &self.broken {
+            Some(why) => Err(StateError::Broken(why.clone())),
+            None => Ok(()),
+        }
+    }
+
+    /// Write `buf` to the WAL and sync it; `Err((error, the sync failed))`.
+    fn write_synced(&mut self, buf: &[u8]) -> core::result::Result<(), (std::io::Error, bool)> {
+        match self.fault(Step::Write) {
+            Some(Fault::Fail(e)) => return Err((e, false)),
+            Some(Fault::Torn(e)) => {
+                let half = buf.get(..buf.len() / 2).unwrap_or(buf);
+                if let Err(w) = self.wal.write_all(half) {
+                    return Err((w, false));
+                }
+                return Err((e, false));
+            }
+            None => {}
+        }
+        self.wal.write_all(buf).map_err(|e| (e, false))?;
+        if let Some(Fault::Fail(e) | Fault::Torn(e)) = self.fault(Step::Sync) {
+            return Err((e, true));
+        }
+        self.wal.sync_data().map_err(|e| (e, true))
+    }
+
+    /// Append whole records to the WAL, durably. `Ok(())`: they are on disk.
+    ///
+    /// On a failure nothing of `buf` may stay behind where a later record would
+    /// follow it (a start would read that as a broken chain): the file is cut
+    /// back to the length it had. When the write failed and the cut is on disk,
+    /// the store goes on. When the cut failed, or when it was the `fsync` that
+    /// failed (what the disk holds is then not known), the store takes no more
+    /// writes ([`StateError::Broken`]) until it is opened again.
+    fn append(&mut self, buf: &[u8]) -> Result<()> {
+        let before = self.wal.metadata()?.len();
+        let Err((e, in_sync)) = self.write_synced(buf) else {
+            return Ok(());
+        };
+        let cut = match self.fault(Step::Cut) {
+            Some(Fault::Fail(c) | Fault::Torn(c)) => Err(c),
+            None => self.wal.set_len(before).and_then(|()| self.wal.sync_data()),
+        };
+        match cut {
+            Ok(()) if !in_sync => {}
+            Ok(()) => {
+                self.broken = Some(format!("an fsync of the WAL failed: {e}"));
+            }
+            Err(c) => {
+                self.broken = Some(format!(
+                    "a write to the WAL failed ({e}) and its bytes could not be cut back ({c})"
+                ));
+            }
+        }
+        if let Some(why) = &self.broken {
+            tracing::error!(dir = %self.dir.display(), "{why}; the store takes no more writes");
+        }
+        Err(e.into())
+    }
+
+    /// The head as it is, and `pending` records announced after it (0 = none).
+    fn write_anchor_before(&mut self, pending: usize) -> Result<()> {
+        if self.anchor.is_none() {
+            return Ok(());
+        }
+        let step = if pending > 0 {
+            Step::Announce
+        } else {
+            Step::Anchor
+        };
+        if let Some(Fault::Fail(e) | Fault::Torn(e)) = self.fault(step) {
+            return Err(e.into());
+        }
         let Some(path) = &self.anchor else {
             return Ok(());
         };
+        self.anchor_plain = false;
         let tmp = path.with_extension("tmp");
         let mut f = File::create(&tmp)?;
-        f.write_all(format!("{} {}\n", self.lsn, hex_of(&self.chain)).as_bytes())?;
+        let mut line = format!("{} {}", self.lsn, wyrm_core::hex::encode(self.chain));
+        if pending > 0 {
+            line.push_str(&format!(" +{pending}"));
+        }
+        line.push('\n');
+        f.write_all(line.as_bytes())?;
         f.sync_all()?;
         fs::rename(&tmp, path)?;
         if let Some(dir) = path.parent() {
             sync_dir(dir)?;
         }
+        self.anchor_plain = pending == 0;
+        Ok(())
+    }
+
+    /// See that the anchor holds the plain head (`<lsn> <mac>`, no batch
+    /// announced), when the store has one, and write it when that is not
+    /// known (a write of it failed, or a batch announced in it was not
+    /// followed by the plain head). `Ok`: every version, with or without
+    /// batches, opens the store with it. `Err` when it must be written and the
+    /// store takes no more writes ([`StateError::Broken`]), or the write fails;
+    /// the anchor is then what the last write left.
+    pub fn settle_anchor(&mut self) -> Result<()> {
+        if self.anchor.is_none() || self.anchor_plain {
+            return Ok(());
+        }
+        self.usable()?;
+        self.write_anchor()?;
+        self.anchor_stale = false;
         Ok(())
     }
 
@@ -304,6 +528,7 @@ impl<S: State> Store<S> {
 
     /// Validate `op` on a copy, append it durably, then make it current.
     pub fn apply(&mut self, op: S::Op) -> Result<u64> {
+        self.usable()?;
         if self.anchor_stale {
             // Catch up first; while the anchor cannot be written, refuse.
             self.write_anchor()?;
@@ -314,13 +539,9 @@ impl<S: State> Store<S> {
         let payload = minicbor::to_vec(&op).map_err(|e| StateError::Codec(e.to_string()))?;
         let lsn = self.lsn + 1;
         let m = mac(&self.key, &self.chain, lsn, &payload);
-        let mut rec = Vec::with_capacity(HEADER + payload.len());
-        rec.extend((payload.len() as u32).to_le_bytes());
-        rec.extend(crc32c::crc32c(&payload).to_le_bytes());
-        rec.extend(m);
-        rec.extend(&payload);
-        self.wal.write_all(&rec)?;
-        self.wal.sync_data()?;
+        let mut rec = Vec::new();
+        frame(&mut rec, &payload, &m);
+        self.append(&rec)?;
         self.state = next;
         self.lsn = lsn;
         self.chain = m;
@@ -339,6 +560,133 @@ impl<S: State> Store<S> {
         Ok(lsn)
     }
 
+    /// Group commit: validate every op of `ops` in order, append the accepted ones
+    /// with one write and one `fsync`, then make them current. One answer per op,
+    /// in the order of `ops`: its LSN, or why it was not written.
+    ///
+    /// * The records are those [`Store::apply`] would write one by one: the same
+    ///   bytes, the same LSNs, the same chain.
+    /// * An op the state rejects (or that cannot be encoded) is answered alone;
+    ///   the others are written. An I/O failure fails every accepted op.
+    /// * No answer is `Ok` before the records are on disk and the anchor is at
+    ///   the last of them.
+    /// * A failed write leaves nothing in the WAL, or the store takes no more
+    ///   writes (`append`); the state and the head in memory do not move.
+    /// * With an anchor, a batch of two or more first announces itself in the
+    ///   anchor (`<lsn> <mac> +<n>`), so a crash while it is written leaves a WAL
+    ///   that opens with any prefix of the batch, and the anchor still refuses
+    ///   every other cut. A batch of one is written exactly as `apply` writes it.
+    pub fn apply_batch(&mut self, ops: &[S::Op]) -> Vec<Result<u64>> {
+        let mut out = Vec::with_capacity(ops.len());
+        for part in ops.chunks(MAX_BATCH) {
+            self.commit(part, &mut out);
+        }
+        out
+    }
+
+    /// One batch of at most [`MAX_BATCH`] ops; the answers are added to `out`.
+    fn commit(&mut self, ops: &[S::Op], out: &mut Vec<Result<u64>>) {
+        let base = out.len();
+        let fail_all = |out: &mut Vec<Result<u64>>, e: &StateError| {
+            out.truncate(base);
+            out.extend(ops.iter().map(|_| Err(again(e))));
+        };
+        if let Err(e) = self.usable() {
+            return fail_all(out, &e);
+        }
+        if self.anchor_stale {
+            // Catch up first; while the anchor cannot be written, refuse.
+            if let Err(e) = self.write_anchor() {
+                return fail_all(out, &e);
+            }
+            self.anchor_stale = false;
+        }
+        let mut next = self.state.clone();
+        let mut buf = Vec::new();
+        let mut chain = self.chain;
+        let mut lsn = self.lsn;
+        // (index in `ops`, index in `out`) of the accepted ops
+        let mut accepted: Vec<(usize, usize)> = Vec::with_capacity(ops.len());
+        for (i, op) in ops.iter().enumerate() {
+            let payload = match minicbor::to_vec(op) {
+                Ok(p) if p.len() <= MAX_RECORD => p,
+                Ok(p) => {
+                    out.push(Err(StateError::Codec(format!(
+                        "a record of {} bytes is over the limit",
+                        p.len()
+                    ))));
+                    continue;
+                }
+                Err(e) => {
+                    out.push(Err(StateError::Codec(e.to_string())));
+                    continue;
+                }
+            };
+            if let Err(why) = next.apply(op) {
+                out.push(Err(StateError::Rejected(why)));
+                // `next` may be half changed: make it again from the accepted ops
+                next = self.state.clone();
+                for (j, _) in &accepted {
+                    let second = ops.get(*j).map(|op| next.apply(op));
+                    if !matches!(second, Some(Ok(()))) {
+                        let e = StateError::Rejected(
+                            "an accepted operation was rejected the second time".into(),
+                        );
+                        return fail_all(out, &e);
+                    }
+                }
+                continue;
+            }
+            lsn += 1;
+            chain = mac(&self.key, &chain, lsn, &payload);
+            frame(&mut buf, &payload, &chain);
+            accepted.push((i, out.len()));
+            out.push(Ok(lsn));
+        }
+        if accepted.is_empty() {
+            return;
+        }
+        let fail_accepted = |out: &mut Vec<Result<u64>>, e: &StateError| {
+            for (_, at) in &accepted {
+                if let Some(slot) = out.get_mut(*at) {
+                    *slot = Err(again(e));
+                }
+            }
+        };
+        if accepted.len() > 1 {
+            if let Err(e) = self.write_anchor_before(accepted.len()) {
+                // Nothing was written; the anchor is at the head or announces
+                // records that never come, and the next write puts it right.
+                return fail_accepted(out, &e);
+            }
+        }
+        if let Err(e) = self.append(&buf) {
+            // Cut back and usable: the announcement must not outlive the batch
+            // (it would let that many records be cut later). Broken: bytes of the
+            // batch may be in the file, and the announcement is what lets the
+            // next open take them as the unanswered prefix they are.
+            if self.broken.is_none() && accepted.len() > 1 && self.write_anchor().is_err() {
+                self.anchor_stale = true;
+            }
+            return fail_accepted(out, &e);
+        }
+        self.state = next;
+        self.lsn = lsn;
+        self.chain = chain;
+        if let Err(e) = self.write_anchor() {
+            // The records are durable (the anchor announced them, which open
+            // tolerates), but nothing more is written until it catches up.
+            self.anchor_stale = true;
+            return fail_accepted(out, &e);
+        }
+        self.since_snapshot += accepted.len();
+        if self.since_snapshot >= self.snapshot_every {
+            if let Err(e) = self.snapshot() {
+                warn!("snapshot failed (WAL still holds the truth): {e}");
+            }
+        }
+    }
+
     /// Write a snapshot at the current LSN and start a new WAL segment.
     pub fn snapshot(&mut self) -> Result<()> {
         let body =
@@ -352,7 +700,7 @@ impl<S: State> Store<S> {
         buf.extend(&body);
         let crc = crc32c::crc32c(&buf);
         buf.extend(crc.to_le_bytes());
-        let mut m = HmacSha256::new_from_slice(&self.key).expect("any key length");
+        let mut m = hmac(&self.key);
         m.update(&buf);
         buf.extend(m.finalize().into_bytes());
 
@@ -387,7 +735,7 @@ impl<S: State> Store<S> {
                 return Err("bad header".to_owned());
             }
             let (signed, tag) = buf.split_at(buf.len() - 32);
-            let mut m = HmacSha256::new_from_slice(key).expect("any key length");
+            let mut m = hmac(key);
             m.update(signed);
             m.verify_slice(tag)
                 .map_err(|_| "HMAC mismatch".to_owned())?;
@@ -395,13 +743,13 @@ impl<S: State> Store<S> {
             if crc32c::crc32c(data).to_le_bytes() != crc {
                 return Err("CRC mismatch".to_owned());
             }
-            let schema = u32::from_le_bytes(data[4..8].try_into().unwrap());
+            let schema = u32::from_le_bytes(bytes_at(data, 4).ok_or("bad header")?);
             if schema != S::SCHEMA {
                 return Err(format!("schema {schema} != {}", S::SCHEMA));
             }
-            let lsn = u64::from_le_bytes(data[8..16].try_into().unwrap());
-            let chain: [u8; 32] = data[16..48].try_into().unwrap();
-            let len = u64::from_le_bytes(data[48..56].try_into().unwrap()) as usize;
+            let lsn = u64::from_le_bytes(bytes_at(data, 8).ok_or("bad header")?);
+            let chain: [u8; 32] = bytes_at(data, 16).ok_or("bad header")?;
+            let len = u64::from_le_bytes(bytes_at(data, 48).ok_or("bad header")?) as usize;
             let body = data.get(56..56 + len).ok_or("short body")?;
             let state: S = postcard::from_bytes(body).map_err(|e| e.to_string())?;
             Ok((state, lsn, chain))
@@ -457,15 +805,22 @@ impl<S: State> Store<S> {
             if data.len() - off < HEADER {
                 return tail_cut("short header");
             }
-            let len = u32::from_le_bytes(data[off..off + 4].try_into().unwrap()) as usize;
+            let Some(len) = bytes_at(&data, off).map(u32::from_le_bytes) else {
+                return tail_cut("short header");
+            };
+            let len = len as usize;
             if len > MAX_RECORD {
                 return tail_cut("record length out of range");
             }
             if data.len() - off - HEADER < len {
                 return tail_cut("short record");
             }
-            let crc = u32::from_le_bytes(data[off + 4..off + 8].try_into().unwrap());
-            let stored: [u8; 32] = data[off + 8..off + 40].try_into().unwrap();
+            let (Some(crc), Some(stored)) = (
+                bytes_at(&data, off + 4).map(u32::from_le_bytes),
+                bytes_at::<32>(&data, off + 8),
+            ) else {
+                return tail_cut("short header");
+            };
             let payload = &data[off + HEADER..off + HEADER + len];
             if crc32c::crc32c(payload) != crc {
                 // A bad CRC on the very last record is a torn write.
@@ -572,16 +927,11 @@ pub fn verify(dir: &Path, key: &[u8], anchor: Option<&Path>) -> Result<Report> {
         }
     }
     let anchor_ok = anchor.map(|a| match fs::read_to_string(a) {
-        Ok(t) => {
-            let mut it = t.split_whitespace();
-            let alsn: Option<u64> = it.next().and_then(|v| v.parse().ok());
-            let amac = it.next().unwrap_or_default();
-            match alsn {
-                Some(n) if n == lsn => amac == hex_of(&prev),
-                Some(n) => n + 1 == lsn,
-                None => false,
-            }
-        }
+        Ok(t) => match Anchor::parse(&t) {
+            Some(a) if a.lsn == lsn => a.mac_hex == wyrm_core::hex::encode(prev),
+            Some(a) => a.lsn < lsn && lsn - a.lsn <= a.may_follow(),
+            None => false,
+        },
         Err(_) => lsn == 0,
     });
     Ok(Report {

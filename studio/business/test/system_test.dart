@@ -9,6 +9,10 @@ import 'package:business/redux/login/actions/set_gateway_action.dart';
 import 'package:business/redux/login/actions/set_password_action.dart';
 import 'package:business/redux/login/actions/set_user_action.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:models/audit_line.dart';
+import 'package:models/grant_level.dart';
+import 'package:models/logging.dart';
+import 'package:models/logging_type.dart';
 import 'package:wyrm_client/wyrm_client.dart';
 
 import 'support/fake_wyrm.dart';
@@ -61,8 +65,14 @@ void main() {
 
       expect(s.state.access.users.single.name, 'olena');
       expect(s.state.access.users.single.roles, ['operator']);
-      expect(s.state.access.grants.single.level, 'write');
-      expect(s.state.access.audit.single, 't1  user:admin  set a');
+      expect(
+        s.state.access.grants.single.level,
+        const GrantLevel.perm(Perm.write),
+      );
+      expect(
+        s.state.access.audit.single,
+        const AuditLine(time: 't1', who: 'user:admin', what: 'set a'),
+      );
 
       await s.dispatchAndWait(RemoveUserAction('olena'));
       expect(s.state.access.users, isEmpty);
@@ -98,7 +108,7 @@ void main() {
 
       final g = s.state.historian.groups.single;
       expect(g.name, 'ahu2');
-      expect(g.loggingType, 'All Data');
+      expect(g.logging, const Logging.known(LoggingType.allData));
       expect(g.interval, 60);
       expect(g.keys, ['wy/central/downstream/m/count']);
       expect(g.watchIds, ['w1']);

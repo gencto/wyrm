@@ -19,7 +19,9 @@ use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use wyrm_link_sdk::package::{self, Asset, Capabilities, Grant, Manifest, PackFile, RepoEntry};
+use wyrm_link_sdk::package::{
+    self, Asset, Capabilities, Grant, Manifest, PackFile, PackageForm, PackageWorld, RepoEntry,
+};
 use wyrm_wasm_host::ComponentWorld;
 
 /// The target a `wasm` crate is built for.
@@ -45,9 +47,13 @@ pub enum LinkCmd {
         /// Use the binaries built before, without `cargo build`.
         #[arg(long)]
         no_build: bool,
+        /// Build with `cargo zigbuild` (cargo-zigbuild and zig on `PATH`):
+        /// a Linux target of another architecture than the host's.
+        #[arg(long)]
+        zig: bool,
         /// Override `kind` of `[package.metadata.wyrm-link]`.
-        #[arg(long, value_parser = ["process", "wasm"])]
-        kind: Option<String>,
+        #[arg(long, value_parser = form_arg())]
+        kind: Option<PackageForm>,
         /// Where the zips go (default `<target dir>/wyrm-link`).
         #[arg(long)]
         out: Option<PathBuf>,
@@ -94,8 +100,8 @@ pub enum RepoCmd {
     Build {
         #[command(flatten)]
         src: official::Source,
-        #[arg(long, value_parser = ["wasm", "process"])]
-        form: String,
+        #[arg(long, value_parser = form_arg())]
+        form: PackageForm,
         /// Rust target triples of a process build (the host when none).
         #[arg(long = "target")]
         targets: Vec<String>,
@@ -104,6 +110,9 @@ pub enum RepoCmd {
         only: Vec<String>,
         #[arg(long)]
         no_build: bool,
+        /// Build with `cargo zigbuild` (see `wyr link pack --zig`).
+        #[arg(long)]
+        zig: bool,
         #[arg(long)]
         out: PathBuf,
     },
@@ -135,9 +144,9 @@ struct Meta {
     name: Option<String>,
     /// Default: the crate's description.
     description: Option<String>,
-    /// `process` (a binary per host) or `wasm` (a `wyrm:app` component).
+    /// A binary per host, or a `wyrm:app` component.
     #[serde(default = "process")]
-    kind: String,
+    kind: PackageForm,
     /// The binary (default: the crate's only one).
     bin: Option<String>,
     /// Cargo features of a process build (a wasm build uses `wasm`).
@@ -149,10 +158,21 @@ struct Meta {
     requester: Vec<Grant>,
     /// A portable app (either kind): what its link may use, granted at install (ADR 0023).
     capabilities: Option<Capabilities>,
+    /// The format of the link's private data that this version writes (ADR 0048; default 1).
+    state: Option<u32>,
+    /// The formats it reads (default `[state]`).
+    reads_state: Option<Vec<u32>>,
 }
 
-fn process() -> String {
-    "process".into()
+fn process() -> PackageForm {
+    PackageForm::Process
+}
+
+/// `--kind` / `--form`: a [`PackageForm`] by its name.
+fn form_arg() -> impl clap::builder::TypedValueParser<Value = PackageForm> {
+    use clap::builder::TypedValueParser;
+    clap::builder::PossibleValuesParser::new(PackageForm::NAMES)
+        .try_map(|s| s.parse::<PackageForm>())
 }
 
 /// The crate as `cargo metadata` describes it.
@@ -211,7 +231,7 @@ impl Plan {
 }
 
 /// The plan of crate `p`; `kind` overrides the metadata's.
-pub(crate) fn plan(p: &CargoPackage, kind: Option<&str>) -> Result<Plan, Error> {
+pub(crate) fn plan(p: &CargoPackage, kind: Option<PackageForm>) -> Result<Plan, Error> {
     let mut meta: Meta = match p.metadata.as_ref().and_then(|m| m.get("wyrm-link")) {
         Some(v) => serde_json::from_value(v.clone())
             .map_err(|e| format!("[package.metadata.wyrm-link]: {e}"))?,
@@ -221,7 +241,7 @@ pub(crate) fn plan(p: &CargoPackage, kind: Option<&str>) -> Result<Plan, Error> 
         },
     };
     if let Some(k) = kind {
-        meta.kind = k.to_owned();
+        meta.kind = k;
     }
     let name = meta.name.clone().unwrap_or_else(|| p.name.clone());
     let description = meta
@@ -229,9 +249,9 @@ pub(crate) fn plan(p: &CargoPackage, kind: Option<&str>) -> Result<Plan, Error> 
         .clone()
         .or_else(|| p.description.clone())
         .unwrap_or_default();
-    match meta.kind.as_str() {
-        "process" => {}
-        "wasm" => {
+    match meta.kind {
+        PackageForm::Process => {}
+        PackageForm::Wasm => {
             let lib = p
                 .targets
                 .iter()
@@ -244,16 +264,18 @@ pub(crate) fn plan(p: &CargoPackage, kind: Option<&str>) -> Result<Plan, Error> 
                     )
                 })?;
             let manifest = Manifest {
+                state: meta.state,
+                reads_state: meta.reads_state.clone(),
                 entry: Some(format!("{name}.wasm")),
                 name,
                 version: p.version.clone(),
                 description,
                 wyrm_link: wyrm_link_sdk::LINK_PROTOCOL,
-                kind: "wasm".into(),
+                kind: PackageForm::Wasm,
                 entries: BTreeMap::new(),
                 args: Vec::new(),
                 requester: meta.requester,
-                world: Some("app".into()),
+                world: Some(PackageWorld::App),
                 capabilities: meta.capabilities,
             };
             // before a long build
@@ -265,7 +287,6 @@ pub(crate) fn plan(p: &CargoPackage, kind: Option<&str>) -> Result<Plan, Error> 
                 manifest,
             });
         }
-        k => return Err(format!("kind {k:?}: process or wasm").into()),
     }
     let bins: Vec<&str> = p
         .targets
@@ -296,11 +317,13 @@ pub(crate) fn plan(p: &CargoPackage, kind: Option<&str>) -> Result<Plan, Error> 
         artifact: Artifact::Bin(bin),
         features: meta.features,
         manifest: Manifest {
+            state: meta.state,
+            reads_state: meta.reads_state,
             name,
             version: p.version.clone(),
             description,
             wyrm_link: wyrm_link_sdk::LINK_PROTOCOL,
-            kind: "process".into(),
+            kind: PackageForm::Process,
             entries: BTreeMap::new(),
             args: meta.args,
             entry: None,
@@ -314,10 +337,15 @@ pub(crate) fn plan(p: &CargoPackage, kind: Option<&str>) -> Result<Plan, Error> 
 
 /// The manifest `world` of a component: `wyrm:app@<v>` for an app (ADR 0030), else `driver` or
 /// `point`.
-fn manifest_world(component: &[u8]) -> Result<String, Error> {
+fn manifest_world(component: &[u8]) -> Result<PackageWorld, Error> {
     Ok(match wyrm_wasm_host::component_world(component)? {
-        ComponentWorld::App => format!("wyrm:app@{}", wyrm_wasm_host::app_version(component)?),
-        w => w.name().to_owned(),
+        ComponentWorld::App => {
+            let v = wyrm_wasm_host::app_version(component)?;
+            PackageWorld::of_app_version(v)
+                .ok_or_else(|| format!("wyrm:app@{v}: not a world a package names"))?
+        }
+        ComponentWorld::Driver => PackageWorld::Driver,
+        ComponentWorld::Point => PackageWorld::Point,
     })
 }
 
@@ -433,7 +461,11 @@ fn write_zip(out: &Path, file: &str, zip: &[u8]) -> Result<PathBuf, Error> {
     std::fs::create_dir_all(out)?;
     let path = out.join(file);
     std::fs::write(&path, zip)?;
-    println!("{}  sha256 {}", path.display(), package::sha256_hex(zip));
+    println!(
+        "{}  sha256 {}",
+        path.display(),
+        wyrm_core::hex::sha256_hex(zip)
+    );
     Ok(path)
 }
 
@@ -443,6 +475,7 @@ pub fn run_link(cmd: LinkCmd) -> Result<(), Error> {
         package: krate,
         targets,
         no_build,
+        zig,
         kind,
         out,
         component,
@@ -456,11 +489,13 @@ pub fn run_link(cmd: LinkCmd) -> Result<(), Error> {
         let data = std::fs::read(&wasm).map_err(|e| format!("{}: {e}", wasm.display()))?;
         let world = manifest_world(&data).map_err(|e| format!("{}: {e}", wasm.display()))?;
         let m = Manifest {
+            state: None,
+            reads_state: None,
             name: name.clone(),
             version: version.clone(),
             description,
             wyrm_link: wyrm_link_sdk::LINK_PROTOCOL,
-            kind: "wasm".into(),
+            kind: PackageForm::Wasm,
             entries: BTreeMap::new(),
             args: Vec::new(),
             entry: Some(file.clone()),
@@ -485,7 +520,7 @@ pub fn run_link(cmd: LinkCmd) -> Result<(), Error> {
     }
     let md = cargo_metadata(&manifest_path)?;
     let p = pick(&md, &manifest_path, krate.as_deref())?;
-    let mut plan = plan(p, kind.as_deref())?;
+    let mut plan = plan(p, kind)?;
     if let Some(n) = &name {
         plan.rename(n)?;
     }
@@ -525,8 +560,9 @@ pub fn run_link(cmd: LinkCmd) -> Result<(), Error> {
     };
     for (triple, host) in builds {
         if !no_build {
+            let build = if zig { "zigbuild" } else { "build" };
             let mut c = Command::new("cargo");
-            c.args(["build", "--release", "-p", &plan.krate, "--bin", &bin])
+            c.args([build, "--release", "-p", &plan.krate, "--bin", &bin])
                 .arg("--manifest-path")
                 .arg(&manifest_path);
             if !plan.features.is_empty() {
@@ -571,6 +607,9 @@ fn add_to_index(index: &mut Vec<RepoEntry>, m: &Manifest, url: String, sha256: S
         url: None,
         sha256: None,
         assets: BTreeMap::new(),
+        // ADR 0048: only what the manifest names, so an index stays as it was
+        state: m.state,
+        reads_state: m.reads_state.clone(),
         ..RepoEntry::default()
     };
     let i = match index.iter().position(|e| e.name == m.name) {
@@ -586,7 +625,7 @@ fn add_to_index(index: &mut Vec<RepoEntry>, m: &Manifest, url: String, sha256: S
     };
     let e = &mut index[i];
     e.description.clone_from(&m.description);
-    if m.kind == "wasm" {
+    if m.kind == PackageForm::Wasm {
         e.url = Some(url);
         e.sha256 = Some(sha256);
     } else {
@@ -613,8 +652,9 @@ pub fn run_repo(cmd: RepoCmd) -> Result<(), Error> {
             targets,
             only,
             no_build,
+            zig,
             out,
-        } => return official::build_cmd(&src, &form, &targets, &only, no_build, &out),
+        } => return official::build_cmd(&src, form, &targets, &only, no_build, zig, &out),
         RepoCmd::Index {
             src,
             zips,
@@ -645,13 +685,15 @@ pub fn run_repo(cmd: RepoCmd) -> Result<(), Error> {
             .ok_or_else(|| format!("{}: not a file name", z.display()))?;
         let rel = format!("{}/{}/{file}", m.name, m.version);
         let dest = repo.join(&rel);
-        std::fs::create_dir_all(dest.parent().expect("a directory"))?;
+        if let Some(dir) = dest.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
         std::fs::write(&dest, &bytes)?;
         let url = match &url {
             Some(base) => format!("{}/{rel}", base.trim_end_matches('/')),
             None => rel.clone(),
         };
-        add_to_index(&mut index, &m, url, package::sha256_hex(&bytes));
+        add_to_index(&mut index, &m, url, wyrm_core::hex::sha256_hex(&bytes));
         println!("{} {} → {rel}", m.name, m.version);
     }
     let text = serde_json::to_string_pretty(&index)? + "\n";
@@ -724,7 +766,7 @@ pub(crate) mod tests {
         assert_eq!(got.manifest.name, "recorder");
         assert_eq!(got.manifest.version, "1.2.0");
         assert_eq!(got.manifest.description, "records values");
-        assert_eq!(got.manifest.requester[0].level, "read");
+        assert_eq!(got.manifest.requester[0].level, wyrm_core::Perm::Read);
         // without the section: the crate as it is
         let plain = plan(&cargo_pkg(serde_json::json!({}), &["a"]), None).unwrap();
         assert_eq!(plain.manifest.name, "wyrm-example-recorder");
@@ -758,19 +800,32 @@ pub(crate) mod tests {
         }});
         let got = plan(&app_pkg(meta.clone()), None).unwrap();
         assert_eq!(got.artifact, Artifact::Component("wyrm_link_acme".into()));
-        assert_eq!(got.manifest.kind, "wasm");
-        assert_eq!(got.manifest.world.as_deref(), Some("app"));
+        assert_eq!(got.manifest.kind, PackageForm::Wasm);
+        assert_eq!(got.manifest.world, Some(PackageWorld::App));
         assert_eq!(got.manifest.entry.as_deref(), Some("acme.wasm"));
         let caps = got.manifest.capabilities.clone().unwrap();
         assert_eq!(caps.store_mb, Some(4));
         assert_eq!(caps.net, ["127.0.0.1:502"]);
-        assert_eq!(got.manifest.requester[0].level, "read");
+        assert_eq!(got.manifest.requester[0].level, wyrm_core::Perm::Read);
         // `--kind process` packs the binary of the same crate, with the same capabilities
-        let proc = plan(&app_pkg(meta), Some("process")).unwrap();
+        let proc = plan(&app_pkg(meta), Some(PackageForm::Process)).unwrap();
         assert_eq!(proc.artifact, Artifact::Bin("wyrm-link-acme".into()));
         assert_eq!(proc.features, ["process"]);
         assert_eq!(proc.manifest.capabilities, Some(caps));
         assert_eq!(proc.manifest.world, None);
+        // ADR 0048: the store format, for both kinds; absent stays absent
+        assert_eq!((got.manifest.state, proc.manifest.state()), (None, 1));
+        let meta = serde_json::json!({ "wyrm-link": {
+            "name": "acme", "kind": "wasm", "state": 3, "reads_state": [2, 3] } });
+        for kind in [None, Some(PackageForm::Process)] {
+            let m = plan(&app_pkg(meta.clone()), kind).unwrap().manifest;
+            assert_eq!((m.state(), m.reads_state()), (3, vec![2, 3]));
+        }
+        // a version that could not read its own store, before any build
+        let bad = serde_json::json!({ "wyrm-link": {
+            "kind": "wasm", "state": 3, "reads_state": [2] } });
+        let err = plan(&app_pkg(bad), None).unwrap_err().to_string();
+        assert!(err.contains("reads_state"), "{err}");
         let big = serde_json::json!({ "wyrm-link": {
             "kind": "process", "capabilities": { "call_ms": 0 } } });
         let err = plan(&app_pkg(big), None).unwrap_err().to_string();
@@ -799,7 +854,7 @@ pub(crate) mod tests {
         wasm.rename("acme-wasm").unwrap();
         assert_eq!(wasm.manifest.name, "acme-wasm");
         assert_eq!(wasm.manifest.entry.as_deref(), Some("acme-wasm.wasm"));
-        let mut proc = plan(&app_pkg(meta), Some("process")).unwrap();
+        let mut proc = plan(&app_pkg(meta), Some(PackageForm::Process)).unwrap();
         proc.rename("acme-process").unwrap();
         assert_eq!(proc.manifest.name, "acme-process");
         assert_eq!(proc.manifest.entry, None);
@@ -808,11 +863,13 @@ pub(crate) mod tests {
 
     fn manifest(version: &str, hosts: &[&str]) -> Manifest {
         Manifest {
+            state: None,
+            reads_state: None,
             name: "acme".into(),
             version: version.into(),
             description: format!("acme {version}"),
             wyrm_link: wyrm_link_sdk::LINK_PROTOCOL,
-            kind: "process".into(),
+            kind: PackageForm::Process,
             entries: hosts
                 .iter()
                 .map(|h| (h.to_string(), format!("bin/{h}/acme")))
@@ -854,6 +911,19 @@ pub(crate) mod tests {
         assert_eq!(index[0].asset("linux-x86_64").unwrap().url, "c");
         let text = serde_json::to_string(&index).unwrap();
         assert!(package::parse_index(text.as_bytes()).is_ok());
+        // ADR 0048: the index says what store format a version reads, when
+        // its manifest names it; an index of packages that do not stays as it was
+        assert!(!text.contains("state"), "{text}");
+        let mut m = manifest("2.0.0", &["linux-x86_64"]);
+        (m.state, m.reads_state) = (Some(2), Some(vec![1, 2]));
+        add_to_index(&mut index, &m, "d".into(), sha('d'));
+        assert_eq!(
+            (index[0].state, index[0].reads_state.clone()),
+            (Some(2), Some(vec![1, 2]))
+        );
+        assert!(index[0].reads(1) && !index[0].reads(3));
+        let text = serde_json::to_string(&index).unwrap();
+        assert_eq!(package::parse_index(text.as_bytes()).unwrap(), index);
     }
 
     #[test]
@@ -884,7 +954,7 @@ pub(crate) mod tests {
         let a = index[0].asset("linux-x86_64").unwrap();
         assert_eq!(a.url, "acme/1.0.0/acme-1.0.0-linux-x86_64.zip");
         assert_eq!(std::fs::read(repo.join(&a.url)).unwrap(), zip);
-        assert_eq!(a.sha256, package::sha256_hex(&zip));
+        assert_eq!(a.sha256, wyrm_core::hex::sha256_hex(&zip));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

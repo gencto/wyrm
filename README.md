@@ -16,7 +16,7 @@ Flutter app, is the desktop window onto one broker or a chain of them.
 *Wyrm*: a wingless serpent-dragon. Its long body of segments is like a tree of
 nodes, and it is kin to the dragon on Zenoh's logo.
 
-> **Status: before 1.0 (version 0.1.0).** The protocol (`spec/` 0.2.33) and the
+> **Status: before 1.0 (version 0.2.0).** The protocol (`spec/` 0.2.38) and the
 > broker are tested on every commit (unit, fixture and end-to-end tests). Every
 > protocol link is tested against its own simulator. No link has been checked
 > against a real device yet ([ADR 0029](docs/adr/0029-delegated-decisions.md),
@@ -31,7 +31,7 @@ nodes, and it is kin to the dragon on Zenoh's logo.
 - Broker storage `storage/**` for folders and typed values people create.
 
 **Links (connectors)**
-- Protocols: Modbus TCP/RTU (master and slave), BACnet/IP, OPC UA, Siemens S7, SNMP v2c/v3, MQTT and Sparkplug B, HTTP/REST JSON, Prometheus/OpenMetrics.
+- Protocols: Modbus TCP/RTU (master and slave), BACnet/IP, KNX (KNXnet/IP), OPC UA, Siemens S7, SNMP v2c/v3, MQTT and Sparkplug B, HTTP/REST JSON, Prometheus/OpenMetrics.
 - File stores: S3 and compatible stores, Google Drive, WebDAV, a local directory.
 - History sync to PostgreSQL/TimescaleDB, MySQL/MariaDB, MongoDB, InfluxDB and DynamoDB.
 - Messengers: Telegram (paired users can read and set points from a chat) and Slack.
@@ -63,28 +63,9 @@ nodes, and it is kin to the dragon on Zenoh's logo.
 
 ## How it fits together
 
-```mermaid
-flowchart TB
-  studio["WYRM Studio · wyr · MCP / Claude"] -->|"HTTPS + WebSocket"| gw
-  subgraph wyrmd["wyrmd (one site)"]
-    gw["user gateway"]
-    admin["admin · sys/**"]
-    flow["flow engine · dataflows/**"]
-    hist["historian"]
-    stor["storage/**"]
-    emb["embedded links<br/>scheduler · alarm · dql · uplink"]
-    router(("Zenoh router"))
-    gw --- router
-    admin --- router
-    flow --- router
-    hist --- router
-    stor --- router
-    emb --- router
-  end
-  router -->|"mTLS"| proc["process and WASM links<br/>modbus · opcua · bacnet · s7 · …"]
-  proc --> dev["devices and services"]
-  router <-->|"QUIC + mTLS"| peers["upstream and downstream brokers"]
-```
+![Devices, process links over mTLS, one wyrmd with its services, the embedded and WASM links and the user gateway around the Zenoh router, the clients that come in through the gateway, and peer brokers of upstream and downstream sites](docs/img/overview.svg)
+
+*Process links poll the devices, own their branch of the tree and publish values and meta over mTLS into the Zenoh router of one `wyrmd`. There the admin (`sys/**`), the flow engine (`dataflows/**`), the historian, `storage/**`, the embedded and WASM links and the user gateway sit beside the router. People and tools come in through the user gateway; the brokers of upstream and downstream sites connect to the router over QUIC with mTLS.*
 
 Rules that hold everywhere ([ADR 0001–0011](docs/adr/)):
 - Zenoh is the transport; WYRM puts its meaning into the key space, a CBOR attachment, the SDKs and static plugins. It never loads dynamic Zenoh plugins.
@@ -100,7 +81,7 @@ Rules that hold everywhere ([ADR 0001–0011](docs/adr/)):
 examples/demo/run.sh          # build, then start plant → edge → central; Ctrl+C stops all
 ```
 
-1. Wait until all three sites are up. Each site runs its links against their simulators: Modbus, HTTP, SNMP, Prometheus, S7, BACnet, OPC UA and mocks.
+1. Wait until all three sites are up. Each site runs its links against their simulators: Modbus, HTTP, SNMP, Prometheus, S7, BACnet, KNX, OPC UA and mocks.
 2. Log in to a site's gateway with user `admin` and password `wyrm-demo-1` (or `$WYRM_GATEWAY_ADMIN_PASSWORD`). The gateways are central `http://127.0.0.1:8445`, edge `:8444` and plant `:8446`.
 3. Note that central reads plant through edge.
 
@@ -145,9 +126,13 @@ To use Studio with this broker:
 1. Uncomment the `gateway` line in the config.
 2. Start `wyrmd` once with `WYRM_GATEWAY_ADMIN_PASSWORD` set. This creates the first admin ([broker reference](docs/broker.md#gateway)).
 
+### Platforms
+
+The `wyrmd` release workflow ([`packaging/wyrmd`](packaging/wyrmd/README.md)) builds static Linux binaries for x86-64, ARM64, 32-bit ARMv7 and ARMv6 (with VFP), and macOS binaries for Apple silicon and Intel. No release is published yet: build from source until then. On 32-bit ARM, WASM links and the `wasm` flow node run on an interpreter, about 10 times slower than on the other targets. Windows and RISC-V 64 are not targets yet (packaging/wyrmd/README.md says why).
+
 ### Containers
 
-[`deploy/docker`](deploy/docker/README.md) builds minimal `scratch` images: static musl binaries, no shell, a non-root user.
+[`deploy/docker`](deploy/docker/README.md) builds minimal `scratch` images for linux/amd64, linux/arm64, linux/arm/v7 and linux/arm/v6: static musl binaries, no shell, a non-root user. A `docker-v<version>` tag publishes them on Docker Hub as `genctouk/wyrmd`, `genctouk/wyrm-link-<name>`, `genctouk/wyrm-sim-<name>` and `genctouk/wyrm-tools`. No release is published yet: build them here until then.
 
 ```sh
 docker compose -f deploy/docker/compose.yaml up -d --build
@@ -155,7 +140,7 @@ docker compose -f deploy/docker/compose.yaml up -d --build
 
 ## Official links
 
-Each `links-v*` release on GitHub holds every official link as a package: WASM, and process binaries for linux-x86_64, linux-aarch64 and macos-aarch64. The release `links-index` holds the index. To get the official list in Studio's install wizard and in `install_repo`, set `packages.repository: "official"` in `wyrmd.json5`. The broker then checks the SHA-256 of every package. The manifest is [`links/official.json`](links/official.json); [links.md §12a](docs/links.md) describes the release.
+Each `links-v*` release on GitHub holds every official link as a package: WASM, and process binaries for linux-x86_64, linux-aarch64 and macos-aarch64 (from the next release also linux-armv7, linux-armv6 and macos-x86_64). The release `links-index` holds the index. To get the official list in Studio's install wizard and in `install_repo`, set `packages.repository: "official"` in `wyrmd.json5`. The broker then checks the SHA-256 of every package. The manifest is [`links/official.json`](links/official.json); [links.md §12a](docs/links.md) describes the release.
 
 ## Repository
 
@@ -199,7 +184,11 @@ cargo test --workspace --all-features
 - `spec/` is normative. A change there needs four more steps: update `spec/fixtures/gen.py`, regenerate the 28 fixtures, make every SDK's fixture test pass, and add a line to `spec/CHANGELOG.md`.
 - A decision goes into `docs/adr/`.
 - [CONTRIBUTING.md](CONTRIBUTING.md) has the code rules (wire enums, QoS, logging, drivers).
-- Zenoh is pinned to an exact version, now 1.10.1. The MSRV is Rust 1.89.
+- Zenoh is pinned to an exact version, now 1.10.1. The MSRV is Rust 1.97 (wasmtime 51).
+
+## Community
+
+The [wiki](https://github.com/gencto/wyrm/wiki) holds the same documentation as the docs site. [CONTRIBUTING.md](CONTRIBUTING.md) says how to contribute, [SUPPORT.md](SUPPORT.md) where to ask, [SECURITY.md](SECURITY.md) how to report a vulnerability, and everyone follows the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## License
 

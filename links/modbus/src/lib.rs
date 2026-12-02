@@ -342,7 +342,8 @@ fn bit_table_default(v: &Value) -> Value {
     };
     let bits = matches!(m.get("table"), Some(Value::Str(t)) if t == "coil" || t == "discrete");
     let mut m = m.clone();
-    if bits && !m.contains_key("dtype") {
+    // a `null` is not given (spec 05 0.2.38), as absent
+    if bits && m.get("dtype").is_none_or(|d| *d == Value::Null) {
         m.insert("dtype".into(), Value::Str(DType::Binary.name().into()));
     }
     Value::Map(m)
@@ -1000,15 +1001,9 @@ fn arg_uint(
     let Some(v) = args.get(name) else {
         return default.ok_or_else(|| LinkError::invalid_parameter(format!("missing {name}")));
     };
-    let n = match v {
-        Value::UInt(u) => Some(*u),
-        Value::Int(i) => u64::try_from(*i).ok(),
-        Value::Float(f) if f.fract() == 0.0 && *f >= 0.0 && *f <= u64::MAX as f64 => {
-            Some(*f as u64)
-        }
-        _ => None,
-    }
-    .ok_or_else(|| LinkError::invalid_parameter(format!("{name}: expected a whole number")))?;
+    let n: u64 = v.to_int().map_err(|e| {
+        LinkError::invalid_parameter(format!("{name}: expected a whole number ({e})"))
+    })?;
     if !(min..=max).contains(&n) {
         return Err(LinkError::invalid_parameter(format!(
             "{name}: {n} is not in {min}…{max}"
@@ -1726,6 +1721,29 @@ impl Driver for ModbusDriver {
 }
 
 #[cfg(test)]
+mod null_tests {
+    use super::{DType, Point, Value};
+    use wyrm_link_sdk::driver::params::Params;
+
+    /// Spec 05 0.2.38: a `null` `dtype` is not given, so a coil is `binary` as without one.
+    #[test]
+    fn a_null_dtype_of_a_coil_is_binary() {
+        let point = |dtype: Option<Value>| {
+            let mut m = std::collections::BTreeMap::from([
+                ("table".to_owned(), Value::from("coil")),
+                ("addr".to_owned(), Value::UInt(1)),
+            ]);
+            if let Some(d) = dtype {
+                m.insert("dtype".to_owned(), d);
+            }
+            Point::from_value(&Value::Map(m)).map(|p| p.dtype)
+        };
+        assert_eq!(point(None).ok(), Some(DType::Binary));
+        assert_eq!(point(Some(Value::Null)).ok(), Some(DType::Binary));
+    }
+}
+
+#[cfg(test)]
 mod serial_tests {
     use super::serial_path_ok;
 
@@ -1826,7 +1844,7 @@ mod guard_tests {
         m.insert("serial_port".into(), "/dev/ttyUSB0".into());
         match Conn::from_kind_value("serial_connection", &Value::Map(m)).unwrap() {
             Conn::Serial(c) => c,
-            _ => unreachable!(),
+            _ => panic!("a serial connection"),
         }
     }
 

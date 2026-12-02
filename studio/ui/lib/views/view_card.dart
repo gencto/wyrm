@@ -1,8 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../indicators/app_icon.dart';
+import '../indicators/app_icon_view.dart';
 import '../theme/extensions/colors.dart';
 import '../theme/radii.dart';
+import '../theme/sizes.dart';
 import '../theme/typography.dart';
 import 'view_style.dart';
 
@@ -49,14 +51,18 @@ class ViewCard extends StatelessWidget {
                     maxLines: 1,
                     overflow: .ellipsis,
                     style: boardText(
-                      size: d.label + 1,
+                      size: viewFontSize(d.label + 1),
                       weight: .w600,
                       color: c.text1,
                     ),
                   ),
                 ),
                 if (onTap != null)
-                  AppIcon('ui_chevron_right', size: 16, color: c.text4),
+                  AppIconView(
+                    AppIcon.uiChevronRight,
+                    size: IconSizes.md,
+                    color: c.text4,
+                  ),
               ],
             ),
           child,

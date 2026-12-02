@@ -6,26 +6,25 @@ import 'package:business/redux/access/actions/set_tab_action.dart'
     as access_slice;
 import 'package:business/redux/app_state.dart';
 import 'package:business/redux/problems/actions/add_problem_action.dart';
+import 'package:business/redux/problems/actions/dismiss_toast_action.dart';
 import 'package:business/redux/problems/actions/mark_problem_shown_action.dart';
 import 'package:business/redux/problems/actions/retry_problem_action.dart';
 import 'package:business/redux/problems/actions/show_notice_action.dart';
+import 'package:business/redux/system/actions/aim_log_action.dart';
 import 'package:business/redux/system/actions/retrieve_system_log_action.dart';
-import 'package:business/redux/system/actions/set_around_action.dart';
-import 'package:business/redux/system/actions/set_tab_action.dart'
-    as system_slice;
+import 'package:business/wyrm/error_view.dart';
 import 'package:business/wyrm/failures.dart';
-import 'package:business/wyrm/mappers/log_line_mapper.dart';
 import 'package:flutter/services.dart';
-import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:models/access_tab.dart';
 import 'package:models/studio_error.dart';
 import 'package:ui/dialogs/error_dialog.dart';
-import 'package:ui/pages/system_page.dart';
+import 'package:ui/dialogs/error_said.dart';
 
 import '../common/app_store.dart';
-import '../errors.dart';
+import '../mappers/error_mappers.dart';
 import '../navigation/app_router.dart';
-import '../navigation/go_action.dart';
+import '../navigation/go_after_action.dart';
 
 /// How an error dialog was closed.
 enum _Closed { primary, secondary, dismissed }
@@ -38,11 +37,11 @@ var _open = false;
 bool get errorDialogOpen => _open;
 
 /// Who is logged in where, for Details and *Copy details*.
-DetailsContext detailsContextOf(AppState state) => DetailsContext(
+ErrorContext errorContextOf(AppState state) => ErrorContext(
   user: state.site.user,
   role: state.site.role,
-  gateway: state.site.gateway,
-  studio: studioAbout,
+  gateway: state.site.gateway?.text,
+  about: studioAbout,
 );
 
 /// Puts the details of [e] (its report, for a fault in Studio) on the
@@ -53,15 +52,16 @@ void copyErrorDetails(Store<AppState> store, StudioError e) {
   unawaited(
     Clipboard.setData(
       ClipboardData(
-        text: detailsText(e, detailsContextOf(store.state), report: report),
+        text: e.said.details(
+          errorContextOf(store.state),
+          redact: redact,
+          report: report,
+        ),
       ),
     ),
   );
   store.dispatchSync(
-    ShowNoticeAction(
-      S.current.errCopied,
-      detail: report ? S.current.errReportCopied : S.current.errDetailsCopied,
-    ),
+    ShowNoticeAction(report ? .reportCopied : .detailsCopied),
   );
 }
 
@@ -82,7 +82,7 @@ void showUserException({
   var e = thrown.error;
   if (userException is! StudioException) {
     // It did not come through an action of ours: it is not in Problems yet.
-    e = wordError(e.copyWith(id: nextErrorId(), at: DateTime.now()));
+    e = e.copyWith(id: nextErrorId(), at: DateTime.now());
     store.dispatchSync(AddProblemAction(e));
   }
   if (_open) {
@@ -104,6 +104,13 @@ void showUserException({
 
 /// *Details* of a toast or of a card in Problems: the dialog of the problem
 /// [id], read only. It repeats no write and counts nothing down.
+/// The details of the toast [id]'s failure: the toast goes (one
+/// dispatch), the dialog opens.
+Future<void> showToastDetails(BuildContext context, int id) {
+  AppStore.of(context).dispatchSync(DismissToastAction(id));
+  return showProblemDetails(context, id);
+}
+
 Future<void> showProblemDetails(BuildContext context, int id) async {
   final store = AppStore.of(context);
   final e = store.state.problems.items.where((p) => p.id == id).firstOrNull;
@@ -113,13 +120,6 @@ Future<void> showProblemDetails(BuildContext context, int id) async {
   final ctx = NavigateAction.navigatorKey?.currentContext ?? context;
   await _show(ctx, store, e, readOnly: true);
 }
-
-/// *Open the log* (errors.md §3): System › Log is the tab, and its time is
-/// the time of [e] on the rows' clock. `get_log` takes no time: the
-/// toolbar's time keeps the lines within two minutes of it, of those read.
-void aimLogAt(Store<AppState> store, StudioError e) => store
-  ..dispatchSync(SetAroundAction(e.at == null ? null : logClockOf(e.at!)))
-  ..dispatchSync(system_slice.SetTabAction(SystemPage.logTab));
 
 Future<void> _show(
   BuildContext context,
@@ -133,20 +133,15 @@ Future<void> _show(
   if (!readOnly) {
     store.dispatchSync(MarkProblemShownAction(e.id));
   }
-  final primary = errorPrimary(e, readOnly: readOnly);
+  final primary = e.action(readOnly: readOnly);
+  final secondary = e.secondary(readOnly: readOnly);
   final _Closed closed;
   try {
     closed =
         await ErrorDialog.show<_Closed>(
           context,
           (dialog) => ErrorDialog(
-            vm: errorDialogVm(
-              e,
-              user: store.state.site.user,
-              role: store.state.site.role,
-              gateway: store.state.site.gateway,
-              readOnly: readOnly,
-            ),
+            vm: e.dialog(errorContextOf(store.state), readOnly: readOnly),
             onPrimary: () => Navigator.of(dialog).pop(_Closed.primary),
             onSecondary: () => Navigator.of(dialog).pop(_Closed.secondary),
             onClose: () => Navigator.of(dialog).pop(_Closed.dismissed),
@@ -169,16 +164,21 @@ Future<void> _show(
   switch (closed) {
     case _Closed.primary:
       switch (primary) {
+        // The dialog is closed: what follows is awaited here, and the
+        // dialog's own caller does not wait for it (`showUserException`).
         case .retry:
-          unawaited(store.dispatchAndWait(RetryProblemAction(e.id)));
+          await store.dispatchAndWait(RetryProblemAction(e.id));
         case .refresh:
-          unawaited(
-            store.dispatchAndWait(RetryProblemAction(e.id, refresh: true)),
-          );
+          await store.dispatchAndWait(RetryProblemAction(e.id, refresh: true));
         case .log:
-          aimLogAt(store, e);
-          store.dispatchSync(GoAction.navigate(const SystemRoute()));
-          unawaited(store.dispatchAndWait(RetrieveSystemLogAction()));
+          // *Open the log*: the tab and its time in one state, its lines
+          // read, then System.
+          await store.dispatchAndWait(
+            GoAfterAction(const SystemRoute(), [
+              AimLogAction(e.at),
+              RetrieveSystemLogAction(),
+            ]),
+          );
         case .ok || .form:
           // Back to the form: the form is under this dialog, with its
           // values; it marked the field itself when the dispatch failed
@@ -186,12 +186,15 @@ Future<void> _show(
           break;
       }
     case _Closed.secondary:
-      if (e.kind == .rights) {
-        // Access, on the user's own line.
-        store
-          ..dispatchSync(access_slice.SetTabAction('users'))
-          ..dispatchSync(SetSelectedAction(store.state.site.user))
-          ..dispatchSync(GoAction.navigate(const AccessRoute()));
+      if (secondary == .seeAccess) {
+        // Access, on the user's own line: one action, the tab and the
+        // user in one state, then the route.
+        await store.dispatchAndWait(
+          GoAfterAction(const AccessRoute(), [
+            access_slice.SetTabAction(AccessTab.users),
+            SetSelectedAction(store.state.site.user),
+          ]),
+        );
       }
     case _Closed.dismissed:
       break;

@@ -6,15 +6,17 @@ import 'package:business/dependencies.dart';
 import 'package:business/environment.dart';
 import 'package:business/redux/app_state.dart';
 import 'package:business/redux/store.dart';
+import 'package:business/wyrm/device_keys.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pro_pretty_logging/pro_pretty_logging.dart';
+import 'package:ui/models/unlock_prompts.dart';
 
 import 'app.dart';
 import 'common/app_store.dart';
+import 'common/blocking_actions.dart';
 import 'common/window.dart';
-import 'errors.dart';
 import 'faults.dart';
 import 'navigation/app_router.dart';
 import 'start_fault_app.dart';
@@ -26,6 +28,22 @@ bool get isDesktop =>
       TargetPlatform.linux,
     ].contains(defaultTargetPlatform) &&
     !kIsWeb;
+
+/// The words of the device key's OS prompts: `ui`'s, for `business`.
+const DevicePrompts devicePrompts = _UiPrompts();
+
+final class _UiPrompts implements DevicePrompts {
+  const _UiPrompts();
+
+  @override
+  String unlock(String site, String user) => promptUnlock(site, user);
+
+  @override
+  String enable(String site, String user) => promptEnable(site, user);
+
+  @override
+  String confirm(String site) => promptConfirm(site);
+}
 
 Future<void> runEnv(Environment env) async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -44,11 +62,16 @@ Future<void> runEnv(Environment env) async {
   // again from here.
   final Store<AppState> store;
   try {
-    store = await createStore(env, wording: wordError);
+    store = await createStore(
+      env,
+      prompts: devicePrompts,
+      // the barrier's list keeps up with the mixin (debug builds)
+      actionObservers: [BlockingActionCheck()],
+    );
   } on StorageFault catch (fault) {
     debugPrint('settings did not open: $fault');
     if (isDesktop) {
-      await setUpPlainWindow();
+      setUpPlainWindow();
     }
     runApp(StartFaultApp(fault: fault, onFresh: () => runEnv(env)));
     return;
@@ -71,14 +94,19 @@ Future<void> runEnv(Environment env) async {
   final routerConfig = appRouter.config(
     reevaluateListenable: ReevaluateListenable.stream(
       // The same selector the guard decides on, so the two cannot drift.
+      // Only a session that ends moves the router by itself: after a log-in
+      // the log-in page still shows the offer of a device key and the
+      // welcome (unlock-discover.md §2, login.md §5) and leaves for Studio
+      // itself when they are done.
       store.onChange
           .map((state) => SelectSession(state).isAvailable)
-          .distinct(),
+          .distinct()
+          .where((available) => !available),
     ),
   );
 
   if (isDesktop) {
-    await setUpWindow(store);
+    setUpWindow(store);
   }
 
   runApp(

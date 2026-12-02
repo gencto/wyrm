@@ -35,6 +35,10 @@ zenoh-link-tls 1.10.1 reads and writes one TLS session from two tasks; rustls 0.
 A link puts an audit record (`sys/audit/<link>`) at `Background` priority, without an acknowledgement. A record put while the link has no session to the router is dropped. The responder still refuses or answers the request as usual; only the record is missing. A resend needs an acknowledged audit path (a spec change); it is not done.
 *If wrong:* the audit misses commands that ran during a broker restart or a network cut.
 
+Added 2026-11-20 (audit write path, `docs/backlog.md` §14). The broker's side of the same record: what a link put and the broker received is queued (at most 1024 records, the subscriber waits when the queue is full) and written by the journal's one writer thread with the next batch, one `fsync` per batch. Nobody is answered for such a record, so a kill of the broker loses the ones still in the queue (before: the ones still in the subscriber's queue); a stop writes them all. The broker's own records are not in this class: `Control::record` returns after the `fsync` that covers the record. `docs/operations.md` §1 states both.
+
+Confirmed 2026-11-30 (#153): the decision stays. A link-reported record is not made durable before the command answers: that needs an acknowledged audit path, a spec change, and the command would then wait for the broker's `fsync`. The records the broker makes itself, and those of `wyrmd user …` (written through the same journal), are durable before their operation goes on.
+
 ### 8. RUSTSEC-2023-0071 (`rsa` 0.9, Marvin timing) is accepted in `links/opcua`
 async-opcua uses `rsa` for the RSA security policies of OPC UA, and no fixed `rsa` release exists. The attack needs many timed decryptions by the server under attack; the link is a client that decrypts only the server's replies to its own session. `docs/opcua.md` states it.
 *If wrong:* an attacker who can time many of the link's decryptions on the network could recover a session key.
@@ -55,6 +59,18 @@ Defining or changing a target stays a `config` action (ADR 0022, ruling 6). The 
 - `upload_begin` refuses a file larger than the free space of the link's disk (minus 1 GiB), checked again at each part.
 - Spool cleanup runs on the blocking pool, not on a tokio worker.
 - An S3 multipart upload cut by Stop or Edit is aborted (AbortMultipartUpload) before the connection closes.
+
+### 12. An unknown level code in a stored role grant refuses the users store
+Added 2026-11-15 (typing audit T4). The gateway users store keeps each runtime role grant as a typed `RoleGrant { key, perm: Perm }`, on disk in the layout it had as `(String, u8)` (so SCHEMA stays 5 and older stores open unchanged). A level code that this build does not know is a decode error of the WAL record and of the snapshot: the store does not open, and the gateway, so `wyrmd`, does not start; the error names the key and the code. It is never read with the grant dropped, and the role never gets "no grants" either: grants match first-intersect (ADR 0031 DQL-2), so a dropped restricting grant before a broad one widens access, and a silently emptied role would hide the problem until a user notices. Replay already refused such a code through `apply`; only a snapshot loaded it. The code can come only from a newer WYRM (a downgrade) or a restore from one: go back to that version, or remove the role's runtime grants with it, before downgrading.
+*If wrong:* a downgrade over a store that a newer version wrote with a new level stops the broker at start instead of starting with that role reduced.
+
+### 13. A history selector names each parameter once
+Added 2026-11-15 (typing audit S2, spec 01 0.2.35). The historian parses a `~val?history=` selector into the typed `wyrm_core::history::HistoryQuery` that requesters encode, and refuses `history` with `since`, a parameter given twice, and any parameter other than `history`, `since`, `agg`, `window`, `limit` (`invalid_parameter`). Names that start with `_` belong to Zenoh and are skipped, so a Zenoh option on the query never breaks a read. A selector without `history` or `since` stays the storage's, whatever else it carries.
+*If wrong:* a third-party client that adds its own parameter to a history read gets `invalid_parameter`.
+
+### 14. An agent task of an unknown state is kept, not loaded
+Added 2026-11-16 (owner decision, typing audit of #127, commit `b961157c`). The agent link keeps each task's `state` by its name as `OrUnknown<TaskState>` (`links/agent/src/store.rs`). A name this build does not know (a newer build wrote it) does not refuse the whole task store, as a closed set otherwise would (item 12): only that task is not loaded. It is logged, its id stays taken, and its record stays as written, byte for byte, through reloads, compaction and later writes, so the build that wrote it reads it again. A task is one operator request, not a grant: dropping it from the running set narrows nothing and widens nothing. This is the one closed set that tolerates an unknown value; every other one refuses it (docs/rust-rules.md §6).
+*If wrong:* after a downgrade, a task a newer build made is not listed until the newer build runs again.
 
 ## Not decided here
 - New framework hooks that links asked for (per-point quality, `poll_period` with connection and device params, the sample time from the driver, `~meta` from device data, a driver-owned connection leaf) are work items in `docs/backlog.md`, not decisions.

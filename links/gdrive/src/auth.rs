@@ -9,6 +9,7 @@ use ring::signature::{RsaKeyPair, RSA_PKCS1_SHA256};
 use serde_json::Value as Json;
 use std::time::{Duration, Instant};
 use tokio::sync::Mutex;
+use wyrm_core::clock::now_s;
 use wyrm_filestore::http::{Http, Request};
 use wyrm_filestore::util::pct_encode;
 use wyrm_filestore::Error;
@@ -59,13 +60,6 @@ pub struct Tokens {
     cached: Mutex<Option<(zeroize::Zeroizing<String>, Instant)>>,
 }
 
-fn now_s() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
-}
-
 impl Tokens {
     pub fn new(grant: Grant, http: Http, path: String, url: String, timeout: Duration) -> Self {
         Self {
@@ -101,7 +95,7 @@ impl Tokens {
         let mut sig = vec![0u8; key.public().modulus_len()];
         key.sign(
             &RSA_PKCS1_SHA256,
-            &ring::rand::SystemRandom::new(),
+            &wyrm_core::rand::secure_random(),
             signing.as_bytes(),
             &mut sig,
         )

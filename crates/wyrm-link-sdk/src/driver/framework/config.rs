@@ -1,0 +1,240 @@
+//! Node configs as the framework keeps them: the raw tree, typed slots
+//! (valid or failed), names for people and folders.
+
+use super::*;
+
+/// Bootstrap tree (`~def.params`):
+/// `{poll_unsubscribed?, connections: {<c>: {..Conn, kind?, enabled?, devices:
+/// {<d>: {..Dev, kind?, enabled?, points: {<p>: {..Point, kind?}}, folders?:
+/// {<f>: {points, folders?}}}}}}}`.
+/// `kind` names the node kind on levels with several (default: the first).
+/// `folders` only with [`Driver::FOLDERS`]; a tree is written without the
+/// key where a level has no folders (as before folders).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Tree(pub Value);
+
+impl FromParams for Tree {
+    fn from_params(v: &Value) -> Result<Self> {
+        match v {
+            Value::Map(_) | Value::Null => Ok(Tree(v.clone())),
+            _ => Err(LinkError::invalid_parameter("params must be a map")),
+        }
+    }
+}
+
+pub(super) type Map = BTreeMap<String, Value>;
+
+pub(super) fn map_of(v: &Value) -> Map {
+    match v {
+        Value::Map(m) => m.clone(),
+        _ => Map::new(),
+    }
+}
+
+/// A node config: typed when valid, raw (with the error) when not.
+#[derive(Debug, Clone)]
+pub(super) struct Slot<P: Params> {
+    pub(super) cfg: Option<P>,
+    /// The params as given, without `kind`.
+    pub(super) raw: Value,
+    /// The node kind (`""` on a single-kind level).
+    pub(super) kind: String,
+    /// The name people read instead of the key (`attr.display`, ADR
+    /// 0042); never part of the path.
+    pub(super) display: Option<String>,
+    pub(super) error: Option<String>,
+}
+
+/// Field of a connection, device or point that names it for people
+/// (ADR 0042): structural like `kind`, so no driver param may use it.
+pub const DISPLAY: &str = "display";
+
+/// The longest name for people, in bytes.
+pub const MAX_DISPLAY: usize = 128;
+
+/// `display` taken out of `m`: absent → `None`, `null` or empty text →
+/// `Some(None)` (clear it), text → `Some(Some(..))` (trimmed).
+pub(super) fn take_display(m: &mut Map) -> Result<Option<Option<String>>> {
+    match m.remove(DISPLAY) {
+        None => Ok(None),
+        Some(Value::Null) => Ok(Some(None)),
+        Some(Value::Str(t)) => {
+            let t = t.trim();
+            if t.len() > MAX_DISPLAY {
+                return Err(LinkError::invalid_parameter(format!(
+                    "{DISPLAY}: at most {MAX_DISPLAY} bytes"
+                )));
+            }
+            Ok(Some((!t.is_empty()).then(|| t.to_owned())))
+        }
+        Some(_) => Err(LinkError::invalid_parameter(format!(
+            "{DISPLAY}: expected text"
+        ))),
+    }
+}
+
+/// `m` with the name for people beside the params (tree, export).
+pub(super) fn with_display(mut m: Map, display: &Option<String>) -> Map {
+    if let Some(d) = display {
+        m.insert(DISPLAY.into(), Value::Str(d.clone()));
+    }
+    m
+}
+
+/// A level with several node kinds stores and shows `kind`.
+pub(super) fn multi_kind<P: Params>() -> bool {
+    P::kinds().len() > 1
+}
+
+impl<P: Params> Slot<P> {
+    pub(super) fn parse(raw: Value) -> Self {
+        // `kind` is structural only on levels with several kinds (their
+        // params may not use that name); elsewhere it is a driver param.
+        let mut m = map_of(&raw);
+        // A stored or imported name that is not text is dropped, not fatal.
+        let display = take_display(&mut m).ok().flatten().flatten();
+        let given = match multi_kind::<P>().then(|| m.remove("kind")).flatten() {
+            Some(Value::Str(k)) => k,
+            _ => String::new(),
+        };
+        let raw = Value::Map(m);
+        match P::from_kind_value(&given, &raw) {
+            Ok(cfg) => Self {
+                kind: cfg.kind().to_owned(),
+                cfg: Some(cfg),
+                raw,
+                display,
+                error: None,
+            },
+            Err(e) => Self {
+                kind: if given.is_empty() {
+                    P::kinds().first().map(|k| k.id).unwrap_or("").to_owned()
+                } else {
+                    given
+                },
+                cfg: None,
+                raw,
+                display,
+                error: Some(e.message),
+            },
+        }
+    }
+
+    pub(super) fn valid(cfg: P) -> Self {
+        Self {
+            raw: cfg.to_value(),
+            kind: cfg.kind().to_owned(),
+            cfg: Some(cfg),
+            display: None,
+            error: None,
+        }
+    }
+
+    /// This slot with the name for people `display`.
+    pub(super) fn named(mut self, display: Option<String>) -> Self {
+        self.display = display;
+        self
+    }
+
+    /// The node's meta with its name for people as `attr.display`.
+    pub(super) fn label(&self, meta: NodeMeta) -> NodeMeta {
+        match &self.display {
+            Some(d) => meta.display(d.clone()),
+            None => meta,
+        }
+    }
+
+    /// The parameters of this node's kind.
+    pub(super) fn schema(&self) -> Vec<ParamSpec> {
+        P::kind_schema(&self.kind).unwrap_or_default()
+    }
+
+    /// Values shown in `~meta.cfg` and pre-filled in `edit`.
+    pub(super) fn shown(&self) -> Map {
+        let mut m = match &self.cfg {
+            Some(c) => c.public_map(),
+            None => {
+                // An invalid config (possibly of an unknown kind): leave out
+                // the secrets of every kind of the level.
+                let secret = super::super::params::all_secret_names::<P>();
+                let mut m = map_of(&self.raw);
+                m.retain(|k, _| !secret.contains(&k.as_str()));
+                m
+            }
+        };
+        if multi_kind::<P>() {
+            m.insert("kind".into(), Value::Str(self.kind.clone()));
+        }
+        m
+    }
+
+    /// The params with secrets and `kind` (the sealed tree only).
+    pub(super) fn stored(&self) -> Map {
+        let mut m = map_of(&self.raw);
+        if multi_kind::<P>() {
+            m.insert("kind".into(), Value::Str(self.kind.clone()));
+        }
+        with_display(m, &self.display)
+    }
+
+    /// The params of a branch export: as shown, and each secret that has a
+    /// value as [`branch::NOT_EXPORTED`].
+    pub(super) fn exported(&self) -> Map {
+        let mut m = with_display(self.shown(), &self.display);
+        let raw = map_of(&self.raw);
+        let secret = match &self.cfg {
+            Some(_) => self
+                .schema()
+                .into_iter()
+                .filter(|s| s.secret)
+                .map(|s| s.name)
+                .collect(),
+            None => all_secret_names::<P>(),
+        };
+        for name in secret {
+            if raw.get(name).is_some_and(|v| !blank(v)) {
+                m.insert(name.into(), Value::Str(branch::NOT_EXPORTED.into()));
+            }
+        }
+        m
+    }
+
+    /// An imported node whose required secret was left out does not load:
+    /// say how to fix it.
+    pub(super) fn note_reenter(&mut self, at: &str, reenter: &[String]) {
+        let missing = reenter
+            .iter()
+            .any(|r| r.rsplit_once('.').is_some_and(|(node, _)| node == at));
+        if let (Some(e), true) = (&mut self.error, missing) {
+            e.push_str(" (secrets are not imported: enter them again with edit)");
+        }
+    }
+}
+
+/// An empty value (no secret given).
+pub(super) fn blank(v: &Value) -> bool {
+    match v {
+        Value::Null => true,
+        Value::Str(s) => s.is_empty(),
+        _ => false,
+    }
+}
+
+/// A folder's path below its device (empty: the device itself).
+pub(super) type Folder = Vec<String>;
+
+/// `folder` with `name` below it.
+pub(super) fn child(folder: &[String], name: &str) -> Folder {
+    let mut f = folder.to_vec();
+    f.push(name.to_owned());
+    f
+}
+
+/// The key of `folder` below `base`.
+pub(super) fn below(base: &str, folder: &[String]) -> String {
+    if folder.is_empty() {
+        base.to_owned()
+    } else {
+        format!("{base}/{}", folder.join("/"))
+    }
+}

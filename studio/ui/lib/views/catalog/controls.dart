@@ -3,6 +3,7 @@ import 'package:json_schema_builder/json_schema_builder.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../buttons/button.dart';
+import '../../theme/typography.dart';
 import '../view_slider.dart';
 import '../view_style.dart';
 import '../view_switch.dart';
@@ -147,19 +148,19 @@ final buttonItem = CatalogItem(
               label: label,
               onPressed: onPressed,
               expand: true,
-              fontSize: d.label + 1,
+              fontSize: viewFontSize(d.label + 1),
             ),
             'danger' => Button.danger(
               label: label,
               onPressed: onPressed,
               expand: true,
-              fontSize: d.label + 1,
+              fontSize: viewFontSize(d.label + 1),
             ),
             _ => Button.secondary(
               label: label,
               onPressed: onPressed,
               expand: true,
-              fontSize: d.label + 1,
+              fontSize: viewFontSize(d.label + 1),
             ),
           },
         );

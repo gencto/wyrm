@@ -12,8 +12,9 @@ use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use tokio::task::JoinHandle;
+use wyrm_core::clock::now_us;
 use wyrm_filestore::sim::{serve, SimRequest, SimResponse};
-use wyrm_filestore::util::{now_us, pct_decode, rfc3339};
+use wyrm_filestore::util::{pct_decode, rfc3339};
 use wyrm_filestore::xml::escape;
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -77,7 +78,7 @@ impl Default for State {
 
 impl State {
     pub fn put(&mut self, key: &str, data: &[u8]) {
-        let etag = sigv4::sha256_hex(data)[..32].to_owned();
+        let etag = wyrm_core::hex::sha256_hex(data)[..32].to_owned();
         self.objects.insert(
             key.to_owned(),
             Obj {
@@ -139,7 +140,7 @@ fn check_sig(s: &State, r: &SimRequest) -> Option<SimResponse> {
         return Some(error(400, "AuthorizationHeaderMalformed", "wrong region"));
     }
     let hash = r.header("x-amz-content-sha256").unwrap_or("").to_owned();
-    if hash != sigv4::sha256_hex(&r.body) {
+    if hash != wyrm_core::hex::sha256_hex(&r.body) {
         return Some(error(400, "XAmzContentSHA256Mismatch", "payload hash"));
     }
     let headers: Vec<(String, String)> = signed
@@ -277,7 +278,7 @@ fn handle(st: &Shared, r: SimRequest) -> Option<SimResponse> {
             if r.header("if-none-match") == Some("*") && s.objects.contains_key(&key) {
                 return Some(error(412, "PreconditionFailed", "the object exists"));
             }
-            let etag = sigv4::sha256_hex(&r.body)[..32].to_owned();
+            let etag = wyrm_core::hex::sha256_hex(&r.body)[..32].to_owned();
             let ctype = r
                 .header("content-type")
                 .unwrap_or("application/octet-stream")
@@ -341,8 +342,10 @@ fn multipart(s: &mut State, r: &SimRequest, key: &str) -> Option<SimResponse> {
                 return Some(error(404, "NoSuchUpload", "no such upload"));
             };
             parts.insert(n, r.body.clone());
-            SimResponse::new(200)
-                .header("etag", format!("\"{}\"", &sigv4::sha256_hex(&r.body)[..32]))
+            SimResponse::new(200).header(
+                "etag",
+                format!("\"{}\"", &wyrm_core::hex::sha256_hex(&r.body)[..32]),
+            )
         }
         ("POST", Some(id)) => {
             let Some((k, parts)) = s.multipart.remove(&id) else {
@@ -356,7 +359,7 @@ fn multipart(s: &mut State, r: &SimRequest, key: &str) -> Option<SimResponse> {
                 let Some(b) = parts.get(&n) else {
                     return Some(error(400, "InvalidPart", "a part is missing"));
                 };
-                let want = format!("\"{}\"", &sigv4::sha256_hex(b)[..32]);
+                let want = format!("\"{}\"", &wyrm_core::hex::sha256_hex(b)[..32]);
                 if p.text_of("ETag") != Some(want.as_str()) {
                     return Some(error(400, "InvalidPart", "an ETag does not match"));
                 }

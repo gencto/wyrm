@@ -68,6 +68,12 @@ fn denied(msg: impl Into<String>) -> AppError {
     AppError::new(Status::PermissionDenied, msg)
 }
 
+/// The argument `k` is given: there and not `null` (spec 05 0.2.38: a `null`
+/// of a parameter without `clears` is not given).
+fn given(m: &Map, k: &str) -> bool {
+    !matches!(m.get(k), None | Some(Value::Null))
+}
+
 fn args_of(args: Value) -> Result<Map, AppError> {
     match args {
         Value::Map(m) => Ok(m),
@@ -558,16 +564,26 @@ impl Bot {
                 return Vec::new();
             }
         };
+        let updates = (kind.updates)(&result);
+        let next = updates.iter().fold(offset, |n, u| n.max(u.id() + 1));
+        // kept before any of them runs: after a restart a command that ran is never read
+        // again. One that cannot be kept runs nothing; the platform hands the same
+        // updates out again at the next poll.
+        if next != offset {
+            if let Err(e) = store::put_offset(host, self.name(), next) {
+                self.error = format!("{UPDATES_FAILED}the read position is not kept: {e}");
+                host.log(
+                    Level::Error,
+                    &format!("bot {}: updates not run, {}", self.def.name, self.error),
+                );
+                return Vec::new();
+            }
+        }
         let mut out = Vec::new();
-        let mut next = offset;
-        for u in (kind.updates)(&result) {
-            next = next.max(u.id() + 1);
+        for u in updates {
             if let Some(i) = self.update(host, now, u, site) {
                 out.push(i);
             }
-        }
-        if next != offset {
-            store::put_offset(host, self.name(), next);
         }
         out
     }
@@ -1377,7 +1393,7 @@ impl<C: Chat> Messenger<C> {
             None => Self::to_of(&args, &[])?,
         };
         args.remove("to");
-        if !args.contains_key("format") {
+        if !given(&args, "format") {
             let f = self.bot(bot)?.def.format;
             args.insert("format".into(), Value::Str(f.name().into()));
         }
@@ -1847,7 +1863,7 @@ impl<C: Chat> Messenger<C> {
                 }
                 let mut fields = m.clone();
                 fields.remove("to");
-                if !fields.contains_key("format") {
+                if !given(&fields, "format") {
                     fields.insert("format".into(), Value::Str(b.def.format.name().into()));
                 }
                 Template::parse("send", kind, &fields).map_err(invalid)?;
@@ -1858,9 +1874,7 @@ impl<C: Chat> Messenger<C> {
                     .recipients
                     .get(*name)
                     .ok_or_else(|| AppError::new(Status::NotFound, (*name).to_owned()))?;
-                let Value::Map(base) = r.to_value() else {
-                    return Ok(());
-                };
+                let base = r.to_map();
                 Recipient::parse(name, kind, &Self::merged(base, &m, &["name"]))
                     .map_err(invalid)?;
             }
@@ -1870,9 +1884,7 @@ impl<C: Chat> Messenger<C> {
                     .templates
                     .get(*name)
                     .ok_or_else(|| AppError::new(Status::NotFound, (*name).to_owned()))?;
-                let Value::Map(base) = t.to_value() else {
-                    return Ok(());
-                };
+                let base = t.to_map();
                 let t = Template::parse(name, kind, &Self::merged(base, &m, &["name"]))
                     .map_err(invalid)?;
                 values_readable(&t)?;
@@ -1922,9 +1934,8 @@ impl<C: Chat> Messenger<C> {
         }
         for (k, v) in args {
             match v {
-                Value::Null => {
-                    base.remove(k);
-                }
+                // not given (spec 05 0.2.38: no parameter here says `clears`): kept
+                Value::Null => {}
                 Value::Str(s) if s.is_empty() => {
                     base.remove(k);
                 }
@@ -2200,9 +2211,7 @@ impl<C: Chat> Messenger<C> {
                     .recipients
                     .get(name)
                     .ok_or_else(|| AppError::new(Status::NotFound, name.to_owned()))?;
-                let Value::Map(base) = r.to_value() else {
-                    unreachable!()
-                };
+                let base = r.to_map();
                 let fields = Self::merged(base, &m, &["name"]);
                 let r = Recipient::parse(name, kind, &fields).map_err(invalid)?;
                 store::put(host, &store::item('r', bot, name), &r.to_value())?;
@@ -2233,9 +2242,7 @@ impl<C: Chat> Messenger<C> {
                     .templates
                     .get(name)
                     .ok_or_else(|| AppError::new(Status::NotFound, name.to_owned()))?;
-                let Value::Map(base) = t.to_value() else {
-                    unreachable!()
-                };
+                let base = t.to_map();
                 let fields = Self::merged(base, &m, &["name"]);
                 let t = Template::parse(name, kind, &fields).map_err(invalid)?;
                 let rights = caller_rights(who, "a template")?;

@@ -5,7 +5,7 @@ import '../../app_state.dart';
 import '../../common/action.dart';
 
 /// Removes a user of the gateway.
-class RemoveUserAction extends Action with WaitingAction {
+class RemoveUserAction extends Action {
   RemoveUserAction(this.name);
 
   final String name;
@@ -17,7 +17,7 @@ class RemoveUserAction extends Action with WaitingAction {
     } on WyrmException catch (e) {
       throw StudioException.refused(
         e,
-        call: 'remove_user',
+        call: const .known(.removeUser),
         thing: name,
         write: true,
       );

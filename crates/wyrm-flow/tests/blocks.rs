@@ -1,5 +1,14 @@
 //! The logic blocks (`wyrm_flow::blocks`, `docs/flow-blocks.md`), driven through `input`/`tick`.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable,
+    clippy::print_stdout,
+    reason = "test code: a failed step fails the test"
+)]
+
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use wyrm_client::WyrmClient;
@@ -65,7 +74,10 @@ fn good(v: impl Into<Value>) -> Msg {
 fn feed(n: &mut dyn Node, io: &Io, port: &str, msg: Msg) -> Vec<(String, Value)> {
     let mut out = Out::default();
     n.input(port, msg, io, &mut out);
-    out.0.into_iter().map(|(p, m)| (p, m.v)).collect()
+    out.0
+        .into_iter()
+        .map(|(p, m)| (p.into_owned(), m.v.into_value()))
+        .collect()
 }
 
 /// The value sent on `port`, if any.
@@ -366,7 +378,11 @@ async fn stopwatch_counts_loops_resets_and_keeps_its_count() {
     for i in 0..8 {
         let mut out = Out::default();
         sw.tick(i, &mut out);
-        sent.extend(out.0.into_iter().map(|(p, m)| (p, m.v)));
+        sent.extend(
+            out.0
+                .into_iter()
+                .map(|(p, m)| (p.into_owned(), m.v.into_value())),
+        );
     }
     // 8 × 50 ms = 4 steps of 100 ms: 1, 2, 0 (looped, with an event), 1
     let counts: Vec<Value> = sent
@@ -487,7 +503,7 @@ async fn text_blocks_and_variables() {
 
 #[test]
 fn config_is_checked() {
-    let bad = |ty: &str, kv: &[(&str, Value)]| nodes::ports(ty, &cfg(kv)).unwrap_err();
+    let bad = |ty: &str, kv: &[(&str, Value)]| nodes::ports(ty, &cfg(kv)).unwrap_err().to_string();
     assert!(bad("add", &[("oops", Value::Int(1))]).contains("oops"));
     assert!(bad("add", &[("inputs", names(&["a", "a"]))]).contains("twice"));
     assert!(bad("if", &[("inputs", names(&["then", "b"]))]).contains("parameter"));
@@ -575,7 +591,9 @@ async fn operand_constants() {
     );
     // only operands: not a parameter's port, not reset, not a variable's in, not unknown
     let bad = |ty: &str, port: &str| {
-        nodes::ports(ty, &cfg(&[("values", consts(&[(port, Value::UInt(1))]))])).unwrap_err()
+        nodes::ports(ty, &cfg(&[("values", consts(&[(port, Value::UInt(1))]))]))
+            .unwrap_err()
+            .to_string()
     };
     assert!(bad("round", "in.precision").contains("values.in.precision"));
     assert!(bad("add", "in.7").contains("not an operand"));

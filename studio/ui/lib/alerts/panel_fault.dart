@@ -5,8 +5,12 @@ import 'package:material_ui/material_ui.dart';
 import '../buttons/button.dart';
 import '../containers/fault_boundary.dart';
 import '../indicators/app_icon.dart';
+import '../indicators/app_icon_view.dart';
 import '../theme/common.dart';
 import '../theme/extensions/colors.dart';
+import '../theme/radii.dart';
+import '../theme/sizes.dart';
+import '../theme/spacing.dart';
 import '../theme/typography.dart';
 
 /// What [PanelFault] draws.
@@ -89,12 +93,16 @@ class PanelFault extends StatelessWidget {
           return Center(
             child: FittedBox(
               fit: .scaleDown,
-              child: _square(c, 28, 14),
+              child: _square(
+                c,
+                AppSizes.faultSquareSmall,
+                IconSizes.sm,
+              ),
             ),
           );
         }
         final card = Container(
-          padding: const EdgeInsets.all(20),
+          padding: Insets.panelFault,
           decoration: ShapeDecoration(
             color: c.ground2,
             shape: _DashedBorder(color: c.badLine),
@@ -104,28 +112,40 @@ class PanelFault extends StatelessWidget {
             crossAxisAlignment: .start,
             spacing: 12,
             children: [
-              _square(c, 36, 18),
+              _square(c, AppSizes.faultSquare, IconSizes.lg),
               Text(
                 vm.title,
-                style: boardText(size: 16, weight: .w600, color: c.text1),
+                style: boardText(
+                  size: FontSizes.sectionTitle,
+                  weight: .w600,
+                  color: c.text1,
+                ),
               ),
               Text(
                 vm.body,
-                style: boardText(size: 13, height: 1.55, color: c.text3),
+                style: boardText(
+                  size: FontSizes.md,
+                  height: LineHeights.prose,
+                  color: c.text3,
+                ),
               ),
               Container(
                 width: .infinity,
                 padding: const EdgeInsets.symmetric(
                   horizontal: 10,
-                  vertical: 8,
+                  vertical: AppSpacing.sm,
                 ),
                 decoration: BoxDecoration(
                   color: c.ground0,
-                  borderRadius: const .all(.circular(6)),
+                  borderRadius: Radii.segment,
                 ),
                 child: Text(
                   vm.line,
-                  style: boardText(size: 11, color: c.text4, code: true),
+                  style: boardText(
+                    size: FontSizes.xs,
+                    color: c.text4,
+                    code: true,
+                  ),
                 ),
               ),
               Wrap(
@@ -137,7 +157,7 @@ class PanelFault extends StatelessWidget {
                       key: const ValueKey('fault-draw-again'),
                       label: vm.drawAgain,
                       size: .compact,
-                      fontSize: 13,
+                      fontSize: FontSizes.md,
                       inset: 14,
                       onPressed: f,
                     ),
@@ -145,7 +165,7 @@ class PanelFault extends StatelessWidget {
                     key: const ValueKey('fault-copy'),
                     label: vm.copy,
                     size: .compact,
-                    fontSize: 13,
+                    fontSize: FontSizes.md,
                     fontWeight: .w400,
                     inset: 14,
                     onPressed: onCopy,
@@ -164,24 +184,27 @@ class PanelFault extends StatelessWidget {
           liveRegion: true,
           child: box.hasBoundedHeight
               ? SingleChildScrollView(
-                  padding: const EdgeInsets.all(20),
+                  padding: Insets.panelFault,
                   child: Align(alignment: .topCenter, child: sized),
                 )
-              : Padding(padding: const EdgeInsets.all(20), child: sized),
+              : Padding(
+                  padding: Insets.panelFault,
+                  child: sized,
+                ),
         );
       },
     );
   }
 
-  Widget _square(AppColors c, double size, double icon) => Container(
+  Widget _square(AppColors c, double size, IconSize icon) => Container(
     width: size,
     height: size,
     decoration: BoxDecoration(
       color: c.badTint,
-      borderRadius: const .all(.circular(10)),
+      borderRadius: Radii.card,
     ),
     alignment: .center,
-    child: AppIcon('err_studio', size: icon, color: c.bad),
+    child: AppIconView(AppIcon.errStudio, size: icon, color: c.bad),
   );
 }
 
@@ -272,7 +295,7 @@ class _DashedBorder extends ShapeBorder {
 
   final Color color;
 
-  static const _radius = Radius.circular(12);
+  static const _radius = Radius.circular(AppRadii.panel);
 
   @override
   EdgeInsetsGeometry get dimensions => const EdgeInsets.all(1);

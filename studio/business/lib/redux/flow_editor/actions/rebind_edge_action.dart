@@ -1,13 +1,12 @@
-import 'dart:async';
-
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:models/flow_edge.dart';
+import 'package:models/json_value.dart';
 
 import '../../../wyrm/mappers/flow_blocks.dart';
 import '../../../wyrm/mappers/flow_canvas.dart';
+
 import '../../app_state.dart';
 import '../../common/action.dart';
-import 'validate_flow_action.dart';
 
 /// Moves the wire into `<oldTo>.<oldToPort>` so that it feeds
 /// `<to>.<toPort>` instead (a wire picked up from its input and dropped on
@@ -30,7 +29,10 @@ class RebindEdgeAction extends Action {
   final String to;
   final String toPort;
   final String? param;
-  final Object? keep;
+
+  /// The value kept, as JSON; null when there is none or it is no JSON
+  /// within the bound (`liveJsonOf`).
+  final JsonValue? keep;
 
   @override
   AppState? reduce() {
@@ -44,11 +46,16 @@ class RebindEdgeAction extends Action {
     if (wire == null || wire.from == to) {
       return null;
     }
-    unawaited(dispatchAndWait(ValidateFlowAction()));
     final b = d.blocks[oldTo];
     final param = this.param;
-    final blocks = b != null && param != null && keep != null
-        ? d.blocks.add(oldTo, b.copyWith(cfg: b.cfg.add(param, keep)))
+    // A live value comes from the wire: it is kept only when it is JSON
+    // within the bound, since the inspector reads the config as JSON while
+    // it builds. One that is not (bytes, nested past the bound) is not
+    // kept: the parameter shows its default again.
+    final keep = this.keep;
+    final blocks =
+        b != null && param != null && keep != null && keep is! JsonNull
+        ? d.blocks.add(oldTo, b.copyWith(cfg: b.cfg.add(param, keep.raw)))
         : d.blocks;
     return state.copyWith.flowEditor(
       scopePrompt: scopeAsked(flowEditor.allTypes, d, to, toPort)

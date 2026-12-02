@@ -5,7 +5,7 @@
 
 use crate::error::{LinkError, Result};
 use std::collections::BTreeMap;
-use wyrm_core::meta::ParamMeta;
+use wyrm_core::meta::{Editor, ParamMeta};
 use wyrm_core::{TypeCode, Value};
 
 /// One parameter of a node kind.
@@ -33,8 +33,8 @@ pub struct ParamSpec {
     pub display: &'static str,
     /// Example value shown in an empty field.
     pub placeholder: &'static str,
-    /// Form editor (`"textarea"`); a secret is always `"password"`.
-    pub editor: &'static str,
+    /// Form editor; a secret is always [`Editor::Password`].
+    pub editor: Option<Editor>,
 }
 
 impl ParamSpec {
@@ -51,7 +51,7 @@ impl ParamSpec {
             desc: "",
             display: "",
             placeholder: "",
-            editor: "",
+            editor: None,
         }
     }
 
@@ -97,8 +97,8 @@ impl ParamSpec {
         self
     }
 
-    pub const fn editor(mut self, e: &'static str) -> Self {
-        self.editor = e;
+    pub const fn editor(mut self, e: Editor) -> Self {
+        self.editor = Some(e);
         self
     }
 
@@ -122,10 +122,11 @@ impl ParamSpec {
         p.description = text(self.desc);
         p.placeholder = text(self.placeholder);
         p.editor = if self.secret {
-            Some(wyrm_core::meta::EDITOR_PASSWORD.to_owned())
+            Some(Editor::Password)
         } else {
-            text(self.editor)
-        };
+            self.editor
+        }
+        .map(Into::into);
         p
     }
 }
@@ -244,8 +245,8 @@ fn bad(name: &str, what: impl std::fmt::Display) -> LinkError {
     LinkError::invalid_parameter(format!("{name}: {what}"))
 }
 
-/// Check `v` (a map) against `schema`: no unknown keys, required present,
-/// types, enum names, finite numbers within bounds. Returns the map with
+/// Check `v` (a map) against `schema`: no unknown keys, required present
+/// (a `null` is not), types, enum names, finite numbers within bounds. Returns the map with
 /// defaults filled in. Atomic: an error means nothing was accepted.
 pub fn normalize(schema: &[ParamSpec], v: &Value) -> Result<BTreeMap<String, Value>> {
     let empty = BTreeMap::new();
@@ -262,7 +263,12 @@ pub fn normalize(schema: &[ParamSpec], v: &Value) -> Result<BTreeMap<String, Val
     }
     let mut out = BTreeMap::new();
     for s in schema {
-        let v = match (given.get(s.name), &s.default) {
+        // a `null` is not given (spec 05 0.2.38): the default, as when absent;
+        // an `edit` of the framework replaces the whole config
+        let v = match (
+            given.get(s.name).filter(|v| !matches!(v, Value::Null)),
+            &s.default,
+        ) {
             (Some(v), _) => v.clone(),
             (None, Some(d)) => d.clone(),
             (None, None) => return Err(bad(s.name, "required")),
@@ -324,13 +330,14 @@ pub mod field {
             .ok_or_else(|| bad(k, "expected a number"))
     }
 
-    /// Integer that fits `T` (bounds should already guarantee it).
-    pub fn int<T: TryFrom<i64>>(m: &BTreeMap<String, Value>, k: &str) -> Result<T> {
-        let x = f64(m, k)?;
-        if x.fract() != 0.0 {
-            return Err(bad(k, "expected an integer"));
-        }
-        T::try_from(x as i64).map_err(|_| bad(k, "out of range"))
+    /// Integer that fits `T` (bounds should already guarantee it), exact
+    /// (`Value::to_int`): no detour through `f64`, which loses a `u64` above 2^53.
+    pub fn int<T: TryFrom<i128>>(m: &BTreeMap<String, Value>, k: &str) -> Result<T> {
+        get(m, k)?.to_int().map_err(|e| match e {
+            wyrm_core::value::IntError::NotANumber => bad(k, "expected a number"),
+            wyrm_core::value::IntError::Fractional => bad(k, "expected an integer"),
+            e => bad(k, format!("out of range: {e}")),
+        })
     }
 
     pub fn bool(m: &BTreeMap<String, Value>, k: &str) -> Result<bool> {
@@ -415,6 +422,22 @@ mod tests {
                 .map(|(k, v)| ((*k).to_owned(), v.clone()))
                 .collect(),
         )
+    }
+
+    /// An integer field is read exactly: through `f64` a `u64` above 2^53
+    /// came back as another number.
+    #[test]
+    fn integers_are_exact() {
+        let big = (1u64 << 53) + 1;
+        let m = BTreeMap::from([
+            ("n".to_owned(), Value::UInt(big)),
+            ("f".to_owned(), Value::Float(7.0)),
+            ("h".to_owned(), Value::Float(7.5)),
+        ]);
+        assert_eq!(field::int::<u64>(&m, "n").unwrap(), big);
+        assert_eq!(field::int::<u8>(&m, "f").unwrap(), 7);
+        assert!(field::int::<u8>(&m, "h").is_err());
+        assert!(field::int::<u8>(&m, "n").is_err());
     }
 
     #[test]

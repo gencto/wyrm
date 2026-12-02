@@ -110,7 +110,7 @@ Then the model fields by hand (`models/lib/*.dart`, freezed). One mapper per mod
 | `NodeInfo` | `key`, `name`, `display?`, `type?` (TypeCode name), `unit?`, `writable` (level or null), `hasChildren`, `hasHistory`, `isAction`, `profile?` | `list(key)` children (`~meta?view=list`) |
 | `LiveValue` | `value` (Object?), `quality` (`Quality`), `time` (DateTime) | `subscribe(pattern)` |
 | `LinkInfo` | `id`, `driver`, `mode` (`LinkMode`), `state` (installed/starting/connected/stopping/stopped/failed), `package?`, `version?`, `source?`, `sha256?`, `device?` (external: address), `certificateCn?`, `note?` | `sys/links/<id>` children and values |
-| `QuarantineEntry` | `cn`, `kind` (link/broker), `from?`, `firstSeen?`, `via` (List<String>), `key?` (broker key hash), `deauthorized` (bool) | `sys/quarantine/<cn>` |
+| `QuarantineEntry` | `cn`, `kind` (link/broker), `firstSeen?`, `via` (List<String>), `key?` (broker key hash), `deauthorized` (bool, `attr.held`); the broker keeps no source address | `sys/quarantine/<cn>` |
 | `PackageInfo` | `name`, `version`, `kind` (process/wasm), `source`, `sha256` | `sys/packages/<name>` |
 | `PackageCheck` | `title`, `detail`, `result` (ok/failed/skipped) | §6.2 custom package check |
 | `Peer` | `site`, `kind` (`PeerKind`), `parent?`, `connected`, `url?`, `status?`, `allowConfig?`, `valHz?`, `via` (List<String>), `platform?` (mqtt/sparkplug/thingsboard/azure/aws) | `sys/upstream/<u>`, `wy/<site>/downstream/<d>`, `sys/quarantine` (kind broker), uplink `<name>` |
@@ -272,6 +272,9 @@ One mapper in `business/lib/wyrm/mappers/param_spec_mapper.dart` reads an action
 | bool | `ChoiceVm<bool>` | switch |
 | `editor: file` | `FieldVm<FilePick>` | file picker (`file_selector`) |
 | `secret` | `FieldVm<String>` obscured, never prefilled | `PasswordFormField` |
+| map / array (no `editor`) | `ParamValue` `MapValue` / `ListValue` | `ValueRowsEditor`: one row per field (with its key) or item, each with its own kind (text, number, true/false, list, map, null), ✕ and Add; a list or a map inside is edited by the same rows up to 4 levels, deeper it is kept as it came. A map row with no key, or with a key another row has, is never dropped: it says so under it, the value is not `sendable` and the form holds its submit (Explorer stages nothing) until each row has a key of its own; a map that came with a field keyed `""` shows that row so, to be named (decided 2026-12-01, #181) |
+
+A parameter whose meta says `"clears": true` (spec 02 0.2.38: a `Patch` field of an `edit`, e.g. the alarm limits) shows *Clear* beside its label (not on a switch, a secret or a required field): the field becomes `ClearedValue` (*Undo* gives back what it held) and is sent as `null`, which takes the stored value away. No other field offers it: there a `null` would be "not given" and keep the value (decided 2026-12-01, #244).
 
 The same `param_form` draws link parameters (Links › Edit params), action arguments (Explorer › action flyout, Action detail), install parameters, and the arguments of a plan step (Assistant, read-only unless the plan is being edited).
 
@@ -388,7 +391,7 @@ Boards: *Studio · Sites*, *Sites · Chain, a broker waits*, *Sites · Star*, *S
 | upstream | url, status, certificate, our key hash | `set('sys/upstream/<u>/enabled', bool)`, `set(…/allow_config, bool)`, `invoke('sys/upstream/<u>', 'remove')`; add: `invoke('sys/upstream', 'add', {name, url, ca, token, enabled})` |
 | this broker | listeners, version, counts | `invoke('sys/tokens', 'add', {count, hours})` → token shown once |
 | downstream broker | admitted how, relays, rights it gives | open its tree; `invoke('sys/quarantine', 'deauthorize', {link: <site>})` |
-| broker waiting | from, relays (`via`), key hash to compare | `invoke('sys/quarantine', 'authorize', {dsid, group, name, via})`, `reject` |
+| broker waiting | relays (`via`), key hash to compare | `invoke('sys/quarantine', 'authorize', {dsid, group, name, via})`, `reject` |
 | relayed site | through, admitted by | none from here (deauthorize its relay) |
 | device (external link) | address, CN | as Links › On other devices |
 | platform (uplink) | kind, url, status, counters | opens `downstream/uplink/<name>` in Explorer |
@@ -445,7 +448,7 @@ Boards: row *Assistant* (Ask, Plan, Running, Done, Stopped, What it may do, In E
 
 Cards (a closed catalogue in `ui/lib/assistant/`, each with its Vm): `ReadTraceCard` (what it read), `ChoicesCard` (§10 item 3), `PlanCard` with `PlanStepCard`s (op, key, action, `param_form` of the args read-only, level badge, check result, the model's reason in grey under "why"), `RunCard` (progress per step), `ResultCard` (new values, links to Explorer and History, **Save as a plan**: the plan as `{"steps": [{"invoke": key, "action": …, "args": …}]}` for `wyrm-agent run`), `StoppedCard` (code, message, what stays done, ways out). Approve signs only the ticked steps.
 
-Built now (phase 12), while §10 items 1, 3, 5 and 11 are open: the agent is the link of driver `agent` on the site on screen (none → an empty state that opens Add a link); the task list is `tasks/*` with live states from their `~val`; the conversation is the `ask` stream of this session (the ask, the model's lines, `tool` rows as read chips, the states it reached); the closing card says what the task waits for. The plan card shows a note until the gateway reads `~state` (item 11); Approve is shown disabled with the reason (item 1); Reject and Cancel work. The catalogue cards above and the Explorer drawer come with item 11.
+What is built, what differs from the boards and the order of the rest: `studio/docs/design/specs/assistant.md` (broker side ADR 0049). Built now (phase 12), while §10 items 1, 3, 5 and 11 are open: the agent is the link of driver `agent` on the site on screen (none → an empty state that opens Add a link); the task list is `tasks/*` with live states from their `~val`; the conversation is the `ask` stream of this session (the ask, the model's lines, `tool` rows as read chips, the states it reached); the closing card says what the task waits for. The plan card shows a note until the gateway reads `~state` (item 11); Approve is shown disabled with the reason (item 1); Reject and Cancel work. The catalogue cards above and the Explorer drawer come with item 11.
 
 ## 8. Localization
 Every string in `localization/lib/l10n/intl_en.arb` and `intl_uk.arb`, read in connectors as `S.current.<key>`. Broker messages (`message`, `error`) are shown as they come (they are English and precise); the frame around them is translated.
@@ -493,19 +496,19 @@ Every string in `localization/lib/l10n/intl_en.arb` and `intl_uk.arb`, read in c
 ## 10. What the broker side still needs
 Each item is a change on the Rust side with its own ADR or spec line; Studio shows the feature only when it exists.
 
-1. **Approvals through the gateway.** `approve` takes one human `ptok` per request key; a browser or app user has no key. The gateway should add them for a logged-in user, as it adds flow deploy proofs (`add_flow_proofs` in `crates/wyrm-gateway/src/ws.rs`), for the ticked steps only.
-2. **Conversation.** `ask {task}` starts a task; a chat needs follow-ups in the same task (`reply {text}`) with the earlier turns in the model's context.
-3. **Clarifying choices.** A model tool that asks the user (`question`, `options[]` taken from the tree), a state `awaiting_answer`, and `answer {choice}`.
-4. **Plan steps beyond set/invoke.** `wait`, `expect` and `deploy` exist in `wyrm-agent` plans (ADR 0033) but not in the agent link (`flow_apply` is "not supported yet").
-5. **Progress per step.** The public `~val` of a task is `{state}`; the run card needs the current step (and its answer) without reading `~state` again.
-6. **Approving part of a plan.** Check that the executor runs only the steps with a token and records the rest as skipped.
+1. ~~**Approvals through the gateway.** `approve` takes one human `ptok` per request key; a browser or app user has no key. The gateway should add them for a logged-in user, as it adds flow deploy proofs (`add_flow_proofs` in `crates/wyrm-gateway/src/ws.rs`), for the ticked steps only.~~ **Done** (ADR 0049: the gateway signs `approve {steps, plan}` per step).
+2. **Conversation.** (A follow-up task with `ask {parent, context}` is done, ADR 0049 §9; a `reply` in the same task is open.) `ask {task}` starts a task; a chat needs follow-ups in the same task (`reply {text}`) with the earlier turns in the model's context.
+3. ~~**Clarifying choices.** A model tool that asks the user (`question`, `options[]` taken from the tree), a state `awaiting_answer`, and `answer {choice}`.~~ **Done** (ADR 0049: `ask_user`, `awaiting_answer`, `answer {answers}`).
+4. **Plan steps beyond set/invoke.** (`wait`, `expect`, `sleep` are done, ADR 0049 §6; `deploy` is open.) `wait`, `expect` and `deploy` exist in `wyrm-agent` plans (ADR 0033) but not in the agent link (`flow_apply` is "not supported yet").
+5. ~~**Progress per step.** The public `~val` of a task is `{state}`; the run card needs the current step (and its answer) without reading `~state` again.~~ **Done** (ADR 0049: `~val {state, step, of, last: {n, ok, result}}`; texts in `~state`).
+6. ~~**Approving part of a plan.** Check that the executor runs only the steps with a token and records the rest as skipped.~~ **Done** (ADR 0049: a step without a token is `skipped`, with the steps that need it).
 7. **A dry run of a package.** `sys/links` ▸ `check_package {zip | url | git | repo}` → the checks of docs/links.md §4 and the manifest, installing nothing, so Studio does not keep a second copy of the rules.
 8. ~~**Own blocks (sub-flows)** in the flow engine: a block whose fields are the inputs and outputs of an inner graph.~~ **Done** (ADR 0040 §3, spec 06 0.2.24; Studio: §7.6 "Custom blocks", `flow-editor.md` §20). Still open on the engine side, each small: a row of its own for an instance in `watch`; a `trigger` (Run) for the readers `load_value` and `list_children`; command targets from a port (ADR 0040 §1a).
 9. **Repeat**: one instance of a block per row of a table input, keyed by a column.
 10. **A web transport** for `wyrm_client` (`package:web` WebSocket and fetch) if Studio should run in a browser.
-11. **Documents through the gateway.** A task's full record is the `~state` document of `tasks/<id>` (the public `~val` is `{state}` only); the gateway has no op that reads `~state`/`~def` documents (`ws.rs`: `meta`, `children`, `list`, `subscribe`, `history`, `set`, `invoke`, `check`), so the Assistant cannot show a plan until it has one (`doc {key, suffix}`, rights as `list` on the node, as the agent's `restricted` folder asks).
-12. **Which secrets a link has.** `sys/links/<id>` has `set_secret`/`delete_secret` but no read of the secret names, so Studio cannot say whether the agent's API key is set; it shows the `api_key_ref` name. A `secrets` value (names only, level `config`) would let it say "not set" and offer Set secret.
-13. **Gateway info before login.** The log-in page shows a gateway's site and wyrmd version beside its address; today the gateway tells them only after login. A public `GET /api/info {site, version, tls}` would close that.
+11. ~~**Documents through the gateway.** A task's full record is the `~state` document of `tasks/<id>` (the public `~val` is `{state}` only); the gateway has no op that reads `~state`/`~def` documents (`ws.rs`: `meta`, `children`, `list`, `subscribe`, `history`, `set`, `invoke`, `check`), so the Assistant cannot show a plan until it has one (`doc {key, suffix}`, rights as `list` on the node, as the agent's `restricted` folder asks).~~ **Done** (ADR 0049: gateway op `doc {key, suffix: ~state | ~def}`).
+12. ~~**Which secrets a link has.** `sys/links/<id>` has `set_secret`/`delete_secret` but no read of the secret names, so Studio cannot say whether the agent's API key is set; it shows the `api_key_ref` name. A `secrets` value (names only, level `config`) would let it say "not set" and offer Set secret.~~ **Done** (ADR 0049: `sys/links/<id>` ▸ `secrets` (names, `config`)).
+13. **Gateway info before login.** Done (ADR 0050, 2026-11-14): the public `GET /api/info` tells the site, the wyrmd version, TLS, the CA and its code, the standby and the device policy before a login.
 14. **The list of profiles.** `sys/profiles` has `put` and `remove` but no children, and `wy/<site>/pub` answers `not_found` to a list (`serve_profiles` answers `pub/<name>/~meta` only), so Studio cannot list the profiles it could remove: System › Maintenance shows the broker's answer instead of rows. A `view=list` answer on `pub` (names, user profiles apart from the built-ins) would fill the list.
 15. **Why a link failed.** `sys/links/<id>` serves `state` and `log_level` only; the attention card of a failed link has no `error` text to show (the board shows one) and points at the link's log.
 16. **The broker's liveliness through the gateway.** The token `wy/<site>/sys/broker` is not visible to a gateway user; System reads the gateway connection instead (pill `Unreachable`, the Liveliness fact).

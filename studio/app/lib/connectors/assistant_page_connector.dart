@@ -1,37 +1,54 @@
-import 'dart:async';
-
 import 'package:async_redux/async_redux.dart';
 import 'package:auto_route/auto_route.dart';
 import 'package:business/redux/app_state.dart';
 import 'package:business/redux/assistant/actions/ask_agent_action.dart';
-import 'package:business/redux/assistant/actions/retrieve_agent_action.dart';
+import 'package:business/redux/assistant/actions/follow_drawer_action.dart';
+import 'package:business/redux/assistant/actions/pick_suggestion_action.dart';
+import 'package:business/redux/assistant/actions/send_ask_action.dart';
+import 'package:business/redux/assistant/actions/set_chip_action.dart';
 import 'package:business/redux/assistant/actions/set_draft_action.dart';
+import 'package:business/redux/assistant/actions/set_drawer_action.dart';
+import 'package:business/redux/assistant/actions/set_option_pick_action.dart';
 import 'package:business/redux/assistant/actions/set_panel_action.dart';
-import 'package:business/redux/links/actions/retrieve_links_action.dart';
+import 'package:business/redux/assistant/actions/set_row_pick_action.dart';
+import 'package:business/redux/assistant/actions/set_step_reveal_action.dart';
+import 'package:business/redux/assistant/actions/set_step_tick_action.dart';
+import 'package:business/redux/assistant/actions/set_watched_action.dart';
+import 'package:business/redux/assistant/actions/show_assistant_action.dart';
+import 'package:business/redux/assistant/actions/show_drawer_action.dart';
+import 'package:business/redux/assistant/actions/stage_agent_param_action.dart';
+import 'package:business/redux/nodes/actions/open_trend_action.dart';
+import 'package:business/redux/nodes/actions/select_node_action.dart';
+import 'package:business/redux/nodes/actions/set_history_window_action.dart';
+import 'package:business/redux/nodes/actions/zoom_history_action.dart';
+import 'package:business/redux/tasks/actions/answer_task_action.dart';
 import 'package:business/redux/tasks/actions/approve_task_action.dart';
-import 'package:business/redux/tasks/actions/cancel_task_action.dart';
-import 'package:business/redux/tasks/actions/reject_task_action.dart';
-import 'package:business/redux/tasks/actions/retrieve_tasks_action.dart';
+import 'package:business/redux/tasks/actions/new_task_action.dart';
+import 'package:business/redux/tasks/actions/open_task_action.dart';
 import 'package:business/redux/tasks/actions/set_selected_task_action.dart';
-import 'package:business/wyrm/labels.dart';
-import 'package:localization/localization.dart';
+import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:models/agent_task.dart';
-import 'package:models/task_event.dart';
-import 'package:models/task_state.dart';
-import 'package:ui/assistant/conversation.dart';
-import 'package:ui/assistant/task_list.dart';
-import 'package:ui/buttons/segmented_tabs.dart';
-import 'package:ui/containers/fact_grid.dart';
-import 'package:ui/indicators/status_pill.dart';
-import 'package:ui/models/tone.dart';
-import 'package:ui/overlays/confirm_dialog.dart';
+import 'package:ui/assistant/assistant_composer.dart';
+import 'package:ui/assistant/assistant_drawer.dart';
+import 'package:ui/assistant/choices_card.dart';
+import 'package:ui/assistant/task_badge.dart';
+import 'package:ui/models/value_changed.dart';
 import 'package:ui/pages/assistant_page.dart';
 
 import '../common/tab_visibility.dart';
+import '../dialogs/assistant_dialogs.dart';
+import '../mappers/assistant_mappers.dart';
+import '../mappers/assistant_shown.dart';
 import '../navigation/app_router.dart';
 import '../navigation/go_action.dart';
+import '../navigation/go_after_action.dart';
 
+/// The Assistant tab (spec `assistant.md`): the agent's tasks, the selected
+/// task's conversation and cards, the ask box, *This task* and *What it may
+/// do*. It reads what is drawn from `app/lib/mappers/assistant_shown.dart`
+/// (decided in `business`, mapped there, the widgets word it) and starts
+/// one action per intent; a control that asks first opens its dialog from
+/// `assistant_dialogs.dart` (studio-rules §3, §4, §5, §9).
 @RoutePage()
 class AssistantPageConnector extends StatelessWidget {
   const AssistantPageConnector({super.key});
@@ -40,381 +57,341 @@ class AssistantPageConnector extends StatelessWidget {
   Widget build(BuildContext context) => StoreConnector<AppState, _Vm>(
     debug: this,
     vm: () => _Factory(this),
-    builder: (context, vm) => TabVisibility(
-      onShow: vm.onShow,
-      onHide: () {},
-      child: AssistantPage(
-        newLabel: S.current.newTask,
-        listNote: S.current.taskListNote(vm.agentName),
-        sections: vm.sections,
-        onNew: vm.onNew,
-        onTask: vm.onTask,
-        title: vm.title,
-        status: vm.status,
-        taskKey: vm.taskKey,
-        events: vm.events,
-        card: vm.card,
-        onButton: (b) => vm.onButton(context, b),
-        draft: vm.draft,
-        askHint: S.current.askHint,
-        askLabel: S.current.askButton,
-        askReason: vm.askReason,
-        onDraft: vm.onDraft,
-        onAsk: vm.onAsk,
-        panels: [
-          TabItemVm(id: 'task', label: S.current.panelThisTask),
-          TabItemVm(id: 'rights', label: S.current.panelMayDo),
-        ],
-        panel: vm.panel,
-        onPanel: vm.onPanel,
-        facts: vm.facts,
-        readsLabel: S.current.whatItRead,
-        reads: vm.reads,
-        panelNote: vm.panelNote,
-        empty: vm.empty,
-        emptyAction: vm.empty == null ? null : S.current.addAgent,
-        onEmptyAction: vm.onAddAgent,
-      ),
-    ),
+    // the keys the Result card shows changed: watched again, in one action
+    // that keeps none while the tab is hidden
+    onWillChange: (context, store, before, now) {
+      if (!_same(before.shown.watch, now.shown.watch)) {
+        store.dispatchSync(SetWatchedAction.shown());
+      }
+    },
+    builder: (context, vm) {
+      final shown = vm.shown;
+      return TabVisibility(
+        onShow: vm.onShow,
+        onHide: vm.onHide,
+        child: AssistantPage(
+          sections: shown.sections.unlockView,
+          onNew: vm.onNew,
+          onTask: vm.onTask,
+          agent: shown.agent,
+          noAgent: shown.noAgent,
+          title: shown.title,
+          badge: shown.badge,
+          taskId: shown.taskId,
+          events: shown.events.unlockView,
+          plan: shown.plan,
+          onTick: vm.ticks?.onToggle,
+          onFix: vm.onPickSuggestion,
+          onReveal: vm.onReveal,
+          run: shown.run,
+          result: shown.result,
+          more: shown.more.unlockView,
+          onRow: vm.rows?.onToggle,
+          onMore: vm.onPickSuggestion,
+          stopped: shown.stopped,
+          onWay: vm.onPickSuggestion,
+          choices: shown.choices,
+          onPick: switch (vm.onPick) {
+            final pick? => (q, o) => pick(OptionPick(q, o)),
+            null => null,
+          },
+          onAnswer: vm.onAnswer,
+          card: shown.card,
+          // a control that asks first opens its dialog; the others start
+          // their action at once
+          onButton: (b) => pressTaskButton(
+            context,
+            b,
+            task: shown.taskId,
+            onStart: vm.onStart,
+          ),
+          composer: shown.composer,
+          onDraft: vm.onDraft,
+          onAsk: vm.onAsk,
+          onChipRemove: vm.onChipRemove,
+          onAddChip: () => pickContextKey(context),
+          panel: shown.panel,
+          onPanel: vm.onPanel,
+          facts: shown.facts,
+          reads: shown.reads.unlockView,
+          rights: shown.rights,
+          onMode: vm.onMode,
+          onRemovePrefix: vm.onRemovePrefix,
+          onAddPrefix: () => addPrefix(context, root: shown.root),
+          onAddAgent: vm.onAddAgent,
+        ),
+      );
+    },
   );
 }
 
-/// Factory that creates a view-model for the StoreConnector.
-class _Factory extends VmFactory<AppState, AssistantPageConnector, _Vm>
-    with Selectors {
-  _Factory(super._connector);
+bool _same(IList<String> a, IList<String> b) =>
+    a.length == b.length && a.every(b.contains);
+
+/// The Assistant as a drawer over Explorer (⌘J, spec `assistant.md` §5):
+/// the same task and cards as the tab, from the same mapping.
+class AssistantDrawerConnector extends StatelessWidget {
+  const AssistantDrawerConnector({super.key});
 
   @override
-  _Vm fromStore() {
-    final agent = assistant.agent;
-    final id = tasks.selectedTask;
-    final task = id == null ? null : tasks.table[id];
-    final events = id == null
-        ? const <TaskEvent>[]
-        : (tasks.events[id]?.toList() ?? const <TaskEvent>[]);
-    final reads = <String, int>{};
-    for (final e in events) {
-      if (e.kind == 'tool') {
-        reads[e.text] = (reads[e.text] ?? 0) + 1;
-      }
-    }
-    final rights = assistant.panel == 'rights';
-    final cancelReason = agent == null ? null : site.needs('write', agent);
-    return _Vm(
-      agentName: agent?.split('/').skip(2).join('/') ?? 'agent',
-      sections: _sections(id),
-      title: task == null ? null : _title(task),
-      status: task == null
-          ? null
-          : StatusPillVm(
-              label: _stateLabel(task.state),
-              tone: _tone(task.state),
-            ),
-      taskKey: task == null ? null : 'tasks/${task.id}',
-      events: task == null
-          ? [
-              if (agent != null)
-                ConversationEventVm(kind: .text, text: S.current.noTasks),
-            ]
-          : _conversation(events),
-      card: task == null ? null : _card(task, cancelReason),
-      draft: assistant.draft ?? '',
-      askReason: agent == null
-          ? S.current.noAgent
-          : (site.needs('write', agent) ?? (_asking ? '…' : null)),
-      panel: assistant.panel,
-      facts: rights
-          ? [
-              if (agent != null)
-                FactVm(
-                  label: S.current.factAgent,
-                  value: agent.split('/').skip(2).join('/'),
-                  mono: true,
-                ),
-              for (final k in shownCfg)
-                if (assistant.cfg[k] case final v?)
-                  FactVm(label: _cfgLabel(k), value: v, mono: true),
-            ]
-          : [
-              if (task != null) ...[
-                FactVm(
-                  label: S.current.factTask,
-                  value: 'tasks/${task.id}',
-                  mono: true,
-                ),
-                FactVm(
-                  label: S.current.factTaskState,
-                  value: _stateLabel(task.state),
-                ),
-                if (task.owner.isNotEmpty)
-                  FactVm(label: S.current.factAskedBy, value: task.owner),
-                if (events.isNotEmpty)
-                  FactVm(
-                    label: S.current.factEvents,
-                    value: '${events.length}',
-                  ),
-              ],
-            ],
-      reads: rights
-          ? const []
-          : [
-              for (final MapEntry(:key, :value) in reads.entries)
-                (key, value > 1 ? '× $value' : ''),
-            ],
-      panelNote: rights
-          ? S.current.mayDoNote
-          : (reads.isEmpty ? '' : S.current.readsNote),
-      empty: agent == null && !_loading ? S.current.noAgent : null,
-      onShow: () => unawaited(_load()),
-      onNew: () {
-        dispatchSync(SetSelectedTaskAction(null));
-        dispatchSync(SetPanelAction('task'));
-      },
-      onTask: (t) => dispatchSync(SetSelectedTaskAction(t)),
-      onDraft: (t) => dispatchSync(SetDraftAction(t)),
-      onAsk: () => unawaited(dispatchAndWait(AskAgentAction())),
-      onPanel: (p) => dispatchSync(SetPanelAction(p)),
-      onAddAgent: () => dispatchSync(GoAction.push(const LinkInstallRoute())),
-      onButton: (context, b) async {
-        if (id == null) {
-          return;
-        }
-        switch (b) {
-          case 'approve':
-            await dispatchAndWait(ApproveTaskAction(id));
-          case 'reject':
-            if (await ConfirmDialog.ask(
-              context,
-              title: S.current.reject,
-              message: S.current.failedNote,
-              confirm: S.current.reject,
-              cancel: S.current.cancel,
-            )) {
-              await dispatchAndWait(RejectTaskAction(id));
-            }
-          case 'cancel':
-            if (await ConfirmDialog.ask(
-              context,
-              title: S.current.cancelTask,
-              message: S.current.failedNote,
-              confirm: S.current.cancelTask,
-              cancel: S.current.cancel,
-            )) {
-              await dispatchAndWait(CancelTaskAction(id));
-            }
-        }
-      },
-    );
-  }
-
-  bool get _asking => assistant.isAsking;
-
-  bool get _loading => assistant.isWaiting || links.isWaiting;
-
-  Future<void> _load() async {
-    if (links.table.isEmpty) {
-      await dispatchAndWait(RetrieveLinksAction());
-    }
-    await dispatchAndWait(RetrieveAgentAction());
-    await dispatchAndWait(RetrieveTasksAction());
-  }
-
-  List<TaskSectionVm> _sections(String? selected) {
-    final now = <TaskItemVm>[];
-    final earlier = <TaskItemVm>[];
-    for (final id in tasks.view.reversed) {
-      final t = tasks.table[id];
-      if (t == null) {
-        continue;
-      }
-      final item = TaskItemVm(
-        id: t.id,
-        title: _title(t),
-        state: _stateLabel(t.state),
-        tone: _tone(t.state),
-        selected: t.id == selected,
-      );
-      (t.state == .done || t.state == .failed ? earlier : now).add(item);
-    }
-    return [
-      if (now.isNotEmpty)
-        TaskSectionVm(label: S.current.sectionNow, tasks: now),
-      if (earlier.isNotEmpty)
-        TaskSectionVm(label: S.current.sectionEarlier, tasks: earlier),
-    ];
-  }
-
-  static String _cfgLabel(String k) => switch (k) {
-    'model' => S.current.cfgModel,
-    'require_approval' => S.current.cfgApproval,
-    'allowed_prefixes' => S.current.cfgPrefixes,
-    'budget_tokens_day' => S.current.cfgBudget,
-    'api_key_ref' => S.current.cfgApiKey,
-    _ => humanize(k),
-  };
-
-  static String _title(AgentTask t) => t.ask.isEmpty ? t.id : t.ask;
-
-  static List<ConversationEventVm> _conversation(List<TaskEvent> events) {
-    final out = <ConversationEventVm>[];
-    var reads = <String>[];
-    void flush() {
-      if (reads.isNotEmpty) {
-        out.add(ConversationEventVm(kind: .reads, reads: reads));
-        reads = [];
-      }
-    }
-
-    for (final e in events) {
-      if (e.kind == 'tool') {
-        reads.add('read · ${e.text}');
-        continue;
-      }
-      flush();
-      out.add(switch (e.kind) {
-        'ask' => ConversationEventVm(kind: .ask, text: e.text),
-        'state' => ConversationEventVm(
-          kind: .state,
-          text: _stateLabel(_stateOf(e.text)),
-          tone: _tone(_stateOf(e.text)),
+  Widget build(BuildContext context) => StoreConnector<AppState, _Vm>(
+    debug: this,
+    vm: () => _Factory(this, drawer: true),
+    // the selected point's timeline
+    onInitialBuild: (context, store, vm) =>
+        store.dispatch(FollowDrawerAction()),
+    // the finding nodes, watched while the drawer is shown, and the
+    // timeline of Explorer's point
+    onWillChange: (context, store, before, now) =>
+        !_same(before.shown.findingKeys, now.shown.findingKeys) ||
+            before.shown.timelinePoint != now.shown.timelinePoint
+        ? store.dispatch(FollowDrawerAction())
+        : null,
+    // the drawer is in Explorer's page: shown while Explorer's tab is the
+    // active one and the drawer is open (ADR 0037 rule 5)
+    builder: (context, vm) {
+      final shown = vm.shown;
+      return TabVisibility(
+        onShow: vm.onShow,
+        onHide: vm.onHide,
+        child: AssistantDrawer(
+          taskId: shown.taskId,
+          onOpenFull: vm.onOpenFull,
+          onClose: vm.onCloseDrawer,
+          events: shown.events.unlockView,
+          choices: shown.choices,
+          onPick: switch (vm.onPick) {
+            final pick? => (q, o) => pick(OptionPick(q, o)),
+            null => null,
+          },
+          onAnswer: vm.onAnswer,
+          plan: shown.plan,
+          onTick: vm.ticks?.onToggle,
+          onFix: vm.onPickSuggestion,
+          onReveal: vm.onReveal,
+          run: shown.run,
+          stopped: shown.stopped,
+          onWay: vm.onPickSuggestion,
+          card: shown.card,
+          second: shown.second,
+          onSecond: () =>
+              pressSecond(context, shown.second, vm.onPickSuggestion),
+          onNewTask: vm.onNewTask,
+          onButton: (b) => pressTaskButton(
+            context,
+            b,
+            task: shown.taskId,
+            onStart: vm.onStart,
+          ),
+          noAgent: shown.noAgent,
+          found: shown.found,
+          onTimelineWindow: (a, b) => vm.onTimelineWindow(TrendWindow(a, b)),
+          onTimelineReset: vm.onTimelineReset,
+          composer: AssistantComposer(
+            vm: shown.composer,
+            onDraft: vm.onDraft,
+            onAsk: vm.onAsk,
+            onChipRemove: vm.onChipRemove,
+            onAddChip: () => pickContextKey(context),
+          ),
         ),
-        'error' => ConversationEventVm(kind: .error, text: e.text),
-        _ => ConversationEventVm(kind: .text, text: e.text),
-      });
-    }
-    flush();
-    return out;
-  }
-
-  TaskCardVm _card(AgentTask t, String? reason) {
-    final cancel = TaskButtonVm(
-      id: 'cancel',
-      label: S.current.cancelTask,
-      danger: true,
-      disabledReason: reason,
-    );
-    return switch (t.state) {
-      .awaitingApproval => TaskCardVm(
-        title: S.current.planCard,
-        note: S.current.planNote,
-        buttons: [
-          TaskButtonVm(
-            id: 'reject',
-            label: S.current.reject,
-            disabledReason: reason,
-          ),
-          TaskButtonVm(
-            id: 'approve',
-            label: S.current.approve,
-            primary: true,
-            disabledReason: S.current.approveReasonNote,
-          ),
-        ],
-      ),
-      .planning || .running => TaskCardVm(
-        title: _stateLabel(t.state),
-        note: S.current.runningNote,
-        buttons: [cancel],
-      ),
-      .done => TaskCardVm(
-        title: _stateLabel(t.state),
-        note: S.current.doneNote,
-      ),
-      .failed => TaskCardVm(
-        title: _stateLabel(t.state),
-        note: t.error ?? S.current.failedNote,
-      ),
-    };
-  }
-
-  static TaskState _stateOf(String s) => switch (s) {
-    'awaiting_approval' => .awaitingApproval,
-    'running' => .running,
-    'done' => .done,
-    'failed' || 'rejected' || 'cancelled' => .failed,
-    _ => .planning,
-  };
-
-  static String _stateLabel(TaskState s) => switch (s) {
-    .planning => S.current.taskPlanning,
-    .awaitingApproval => S.current.taskAwaiting,
-    .running => S.current.taskRunning,
-    .done => S.current.taskDone,
-    .failed => S.current.taskFailed,
-  };
-
-  static Tone _tone(TaskState s) => switch (s) {
-    .planning || .running => Tone.ember,
-    .awaitingApproval => Tone.warn,
-    .done => Tone.good,
-    .failed => Tone.bad,
-  };
+      );
+    },
+  );
 }
 
-/// The view-model holds the part of the Store state the dumb-widget needs.
+/// Factory that creates a view-model for the StoreConnector (of the tab
+/// and, with [drawer], of the drawer).
+class _Factory extends VmFactory<AppState, StatelessWidget, _Vm>
+    with Selectors {
+  _Factory(super._connector, {this.drawer = false});
+
+  final bool drawer;
+
+  /// What is drawn comes from [assistantShownOf], the same object while
+  /// nothing it shows changed. A callback names what was done, with only
+  /// what [AssistantShown] holds (so a view-model kept as equal keeps
+  /// callbacks that are still right); an action reads the rest when it
+  /// runs.
+  @override
+  _Vm fromStore() {
+    final shown = assistantShownOf(state, waiting, drawer: drawer);
+    final id = shown.taskId;
+    final ticked = shown.tickedSteps;
+    final picked = shown.pickedRows;
+    return _Vm(
+      shown: shown,
+      ticks: id == null || ticked == null
+          ? null
+          : ToggleVm(
+              selected: ticked.toISet(),
+              onToggle: (n, {required on}) =>
+                  dispatchSync(SetStepTickAction(id, n, ticked: on)),
+            ),
+      rows: id == null || picked == null
+          ? null
+          : ToggleVm(
+              selected: picked,
+              onToggle: (row, {required on}) => dispatchSync(
+                SetRowPickAction(id, row.suggestion, row.key, on: on),
+              ),
+            ),
+      onPick: id == null
+          ? null
+          : (p) => dispatchSync(
+              SetOptionPickAction.of(id, p.question, p.option),
+            ),
+      onAnswer: id == null ? null : () => dispatch(AnswerTaskAction(id)),
+      onPickSuggestion: id == null
+          ? null
+          : (s) => dispatch(PickSuggestionAction(id, s)),
+      onReveal: id == null
+          ? null
+          : (n) => dispatchSync(SetStepRevealAction.toggle(id, n)),
+      // a button of the card that starts its action at once: what it names
+      // (a task, a node, a point) is on the button
+      onStart: (b) => switch (b.button) {
+        // what is on screen now: the plan and the ticks as shown
+        TaskButton.approve => switch (id) {
+          final id? => dispatch(
+            ApproveTaskAction(
+              id,
+              plan: shown.planHash,
+              steps: (ticked ?? const IListConst([])).unlockView,
+            ),
+          ),
+          null => null,
+        },
+        TaskButton.followUp => dispatch(
+          AskAgentAction(text: b.says, parent: b.name),
+        ),
+        TaskButton.replacement => dispatch(OpenTaskAction(b.name)),
+        TaskButton.explorer => dispatch(
+          GoAfterAction(const ExplorerRoute(), [SelectNodeAction(b.name)]),
+        ),
+        TaskButton.trend => dispatch(
+          GoAfterAction(const ExplorerRoute(), [
+            SetDrawerAction(open: false),
+            OpenTrendAction(b.name),
+          ]),
+        ),
+        // these ask first: their dialogs start them
+        TaskButton.reject || TaskButton.cancel || TaskButton.save => null,
+      },
+      onTimelineWindow: (w) => dispatchSync(ZoomHistoryAction(w.start, w.end)),
+      onTimelineReset: () => dispatchSync(SetHistoryWindowAction(null)),
+      onDraft: (text) => dispatchSync(SetDraftAction(text)),
+      onAsk: () => dispatch(SendAskAction(drawer: drawer)),
+      onChipRemove: (k) => dispatchSync(SetChipAction(k, on: false)),
+      onPanel: (p) => dispatch(SetPanelAction(p.panel)),
+      onMode: (m) => switch (m.domain) {
+        final mode? => dispatch(StageAgentParamAction.mode(mode)),
+        null => null,
+      },
+      onRemovePrefix: (p) => dispatch(StageAgentParamAction.removePrefix(p)),
+      onAddAgent: () => dispatch(GoAction.push(const LinkInstallRoute())),
+      onShow: () => dispatch(
+        drawer
+            ? ShowDrawerAction(shown: true)
+            : ShowAssistantAction(shown: true),
+      ),
+      onHide: () => dispatch(
+        drawer
+            ? ShowDrawerAction(shown: false)
+            : ShowAssistantAction(shown: false),
+      ),
+      onNew: () => dispatchSync(NewTaskAction()),
+      onNewTask: id == null
+          ? null
+          : () => dispatchSync(SetSelectedTaskAction(null)),
+      onTask: (task) => dispatch(OpenTaskAction(task)),
+      onOpenFull: id == null
+          ? null
+          : () => dispatch(
+              GoAfterAction(const AssistantRoute(), [
+                SetDrawerAction(open: false),
+              ]),
+            ),
+      onCloseDrawer: () => dispatchSync(SetDrawerAction(open: false)),
+    );
+  }
+}
+
+/// What the Assistant draws ([shown], compared, with the ticks made of it)
+/// and what it starts (not compared, but for whether it is there).
 class _Vm extends Vm {
   _Vm({
-    required this.agentName,
-    required this.sections,
-    required this.title,
-    required this.status,
-    required this.taskKey,
-    required this.events,
-    required this.card,
-    required this.draft,
-    required this.askReason,
-    required this.panel,
-    required this.facts,
-    required this.reads,
-    required this.panelNote,
-    required this.empty,
-    required this.onShow,
-    required this.onNew,
-    required this.onTask,
+    required this.shown,
+    required this.ticks,
+    required this.rows,
+    required this.onPick,
+    required this.onAnswer,
+    required this.onPickSuggestion,
+    required this.onReveal,
+    required this.onStart,
+    required this.onTimelineWindow,
+    required this.onTimelineReset,
     required this.onDraft,
     required this.onAsk,
+    required this.onChipRemove,
     required this.onPanel,
+    required this.onMode,
+    required this.onRemovePrefix,
     required this.onAddAgent,
-    required this.onButton,
+    required this.onShow,
+    required this.onHide,
+    required this.onNew,
+    required this.onNewTask,
+    required this.onTask,
+    required this.onOpenFull,
+    required this.onCloseDrawer,
   }) : super(
          equals: [
-           agentName,
-           sections,
-           title,
-           status,
-           taskKey,
-           events,
-           card,
-           draft,
-           askReason,
-           panel,
-           facts,
-           reads,
-           panelNote,
-           empty,
+           shown,
+           ticks,
+           rows,
+           onNewTask != null,
+           onOpenFull != null,
+           onPick != null,
+           onAnswer != null,
+           onPickSuggestion != null,
+           onReveal != null,
          ],
        );
 
-  final String agentName;
-  final List<TaskSectionVm> sections;
-  final String? title;
-  final StatusPillVm? status;
-  final String? taskKey;
-  final List<ConversationEventVm> events;
-  final TaskCardVm? card;
-  final String draft;
-  final String? askReason;
-  final String panel;
-  final List<FactVm> facts;
-  final List<(String, String)> reads;
-  final String panelNote;
-  final String? empty;
-  final VoidCallback onShow;
-  final VoidCallback onNew;
-  final ValueChanged<String> onTask;
+  /// Everything drawn, as `ui` render models.
+  final AssistantShown shown;
+
+  /// The ticks of the plan; null: the plan is only shown.
+  final ToggleVm<int>? ticks;
+
+  /// The ticked rows of *Same for more units?*.
+  final ToggleVm<MoreRowRef>? rows;
+
+  /// An option of a question was picked.
+  final ValueChanged<OptionPick>? onPick;
+  final VoidCallback? onAnswer;
+
+  /// A suggestion (a fix, a way out, more units) of the task was picked.
+  final ValueChanged<String>? onPickSuggestion;
+  final ValueChanged<int>? onReveal;
+
+  /// A button of the task's card that starts its action at once.
+  final ValueChanged<TaskButtonVm> onStart;
+  final ValueChanged<TrendWindow> onTimelineWindow;
+  final VoidCallback onTimelineReset;
   final ValueChanged<String> onDraft;
   final VoidCallback onAsk;
-  final ValueChanged<String> onPanel;
+  final ValueChanged<String> onChipRemove;
+  final ValueChanged<AssistantTab> onPanel;
+  final ValueChanged<AgentModeVm> onMode;
+  final ValueChanged<String> onRemovePrefix;
   final VoidCallback onAddAgent;
-  final Future<void> Function(BuildContext context, String button) onButton;
+  final VoidCallback onShow;
+  final VoidCallback onHide;
+  final VoidCallback onNew;
+  final VoidCallback? onNewTask;
+  final ValueChanged<String> onTask;
+  final VoidCallback? onOpenFull;
+  final VoidCallback onCloseDrawer;
 }

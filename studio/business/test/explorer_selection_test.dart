@@ -5,8 +5,9 @@ import 'package:business/redux/login/actions/log_in_action.dart';
 import 'package:business/redux/login/actions/set_gateway_action.dart';
 import 'package:business/redux/login/actions/set_password_action.dart';
 import 'package:business/redux/login/actions/set_user_action.dart';
-import 'package:business/redux/nodes/actions/add_nodes_action.dart';
 import 'package:business/redux/nodes/actions/check_points_action.dart';
+import 'package:business/redux/nodes/actions/child_added_action.dart';
+import 'package:business/redux/nodes/actions/children_listed_action.dart';
 import 'package:business/redux/nodes/actions/clear_selection_action.dart';
 import 'package:business/redux/nodes/actions/mark_nodes_action.dart';
 import 'package:business/redux/nodes/actions/retrieve_audit_action.dart';
@@ -14,12 +15,14 @@ import 'package:business/redux/nodes/actions/retrieve_details_action.dart';
 import 'package:business/redux/nodes/actions/select_node_action.dart';
 import 'package:business/redux/nodes/actions/select_point_action.dart';
 import 'package:business/redux/nodes/actions/set_children_action.dart';
+import 'package:business/redux/nodes/actions/set_point_filter_action.dart';
 import 'package:business/redux/nodes/actions/stage_point_edit_action.dart';
 import 'package:business/redux/nodes/actions/stage_value_action.dart';
+import 'package:business/redux/nodes/actions/toggle_node_action.dart';
 import 'package:business/wyrm/points.dart';
-import 'package:business/wyrm/session.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:models/change_side.dart';
 import 'package:models/node_info.dart';
 import 'package:wyrm_client/wyrm_client.dart';
 
@@ -55,11 +58,18 @@ void main() {
   Future<void> logIn({List<(String, String)> grants = const []}) async {
     login = FakeLogin(
       session: FakeSession(
-        who: WhoAmI(
+        who: identityOf(
           subject: 'user:olena',
           site: 'central',
           roles: const ['operator'],
-          max: 'write',
+          // as the gateway sends it: the highest level of the grants
+          max: grants.isEmpty
+              ? 'write'
+              : grants
+                    .map((g) => g.$2)
+                    .reduce(
+                      (a, b) => Perm.fromName(a)! >= Perm.fromName(b)! ? a : b,
+                    ),
           grants: grants,
         ),
       ),
@@ -75,7 +85,7 @@ void main() {
   NodeInfo point(String name) => NodeInfo(
     key: '$dev/$name',
     name: name,
-    type: 'number',
+    type: TypeCode.number,
   );
 
   test('diagnostic values are not points', () {
@@ -92,30 +102,28 @@ void main() {
     setUp(logIn);
 
     test('a point row shows in the inspector; the device stays', () async {
-      s.dispatchSync(SelectNodeAction(dev));
+      await s.dispatchAndWait(SelectNodeAction(dev));
       api.metas['$dev/temp'] = pointMeta();
-      s.dispatchSync(SelectPointAction('$dev/temp'));
-      await Future<void>.delayed(const Duration(milliseconds: 10));
+      await s.dispatchAndWait(SelectPointAction('$dev/temp'));
 
       expect(s.state.nodes.selectedNode, dev);
       expect(s.state.nodes.point, '$dev/temp');
       expect(s.state.nodes.detail['$dev/temp']?.cfg['poll_s'], '1');
     });
 
-    test('selecting a point key shows its parent with the point', () {
-      s
-        ..dispatchSync(SetChildrenAction(dev, [point('temp')].lock))
-        ..dispatchSync(SelectNodeAction('$dev/temp'));
+    test('selecting a point key shows its parent with the point', () async {
+      s.dispatchSync(SetChildrenAction(dev, [point('temp')].lock));
+      await s.dispatchAndWait(SelectNodeAction('$dev/temp'));
 
       expect(s.state.nodes.selectedNode, dev);
       expect(s.state.nodes.point, '$dev/temp');
     });
 
     test('the device children get their meta read, diagnostics not', () async {
-      s.dispatchSync(SelectNodeAction(dev));
+      await s.dispatchAndWait(SelectNodeAction(dev));
       api.metas['$dev/temp'] = pointMeta();
-      s.dispatchSync(
-        SetChildrenAction(
+      await s.dispatchAndWait(
+        ChildrenListedAction(
           dev,
           [point('temp'), point('requests'), point('gone')].lock,
         ),
@@ -133,36 +141,64 @@ void main() {
       );
     });
 
-    test('toggle, range and all check rows; Esc clears', () {
-      final order = ['$dev/a', '$dev/b', '$dev/c', '$dev/d'];
+    test(
+      'toggle, range and all check the rows on screen; Esc clears',
+      () async {
+        s.dispatchSync(
+          SetChildrenAction(
+            dev,
+            [point('a'), point('b'), point('c'), point('d')].lock,
+          ),
+        );
+        await s.dispatchAndWait(SelectNodeAction(dev));
+        final order = ['$dev/a', '$dev/b', '$dev/c', '$dev/d'];
+        s
+          ..dispatchSync(CheckPointsAction.toggle('$dev/b'))
+          ..dispatchSync(CheckPointsAction.range('$dev/d'));
+        expect(s.state.nodes.checked, {'$dev/b', '$dev/c', '$dev/d'});
+
+        s.dispatchSync(CheckPointsAction.toggle('$dev/c'));
+        expect(s.state.nodes.checked, {'$dev/b', '$dev/d'});
+
+        s.dispatchSync(CheckPointsAction.all());
+        expect(s.state.nodes.checked, order.toSet());
+        s.dispatchSync(CheckPointsAction.all());
+        expect(s.state.nodes.checked, isEmpty);
+
+        s
+          ..dispatchSync(CheckPointsAction.toggle('$dev/a'))
+          ..dispatchSync(MarkNodesAction.toggle(dev))
+          ..dispatchSync(ClearSelectionAction());
+        expect(s.state.nodes.checked, isEmpty);
+        expect(s.state.nodes.marked, isEmpty);
+        expect(s.state.nodes.point, isNull);
+      },
+    );
+
+    test('a range checks only the rows that pass the filter', () async {
+      s.dispatchSync(
+        SetChildrenAction(dev, [point('a1'), point('b'), point('a2')].lock),
+      );
+      await s.dispatchAndWait(SelectNodeAction(dev));
       s
-        ..dispatchSync(CheckPointsAction.toggle('$dev/b'))
-        ..dispatchSync(CheckPointsAction.range('$dev/d', order));
-      expect(s.state.nodes.checked, {'$dev/b', '$dev/c', '$dev/d'});
-
-      s.dispatchSync(CheckPointsAction.toggle('$dev/c'));
-      expect(s.state.nodes.checked, {'$dev/b', '$dev/d'});
-
-      s.dispatchSync(CheckPointsAction.all(order));
-      expect(s.state.nodes.checked, order.toSet());
-      s.dispatchSync(CheckPointsAction.all(order));
-      expect(s.state.nodes.checked, isEmpty);
-
-      s
-        ..dispatchSync(CheckPointsAction.toggle('$dev/a'))
-        ..dispatchSync(MarkNodesAction.toggle(dev))
-        ..dispatchSync(ClearSelectionAction());
-      expect(s.state.nodes.checked, isEmpty);
-      expect(s.state.nodes.marked, isEmpty);
-      expect(s.state.nodes.point, isNull);
+        ..dispatchSync(SetPointFilterAction('a'))
+        ..dispatchSync(CheckPointsAction.toggle('$dev/a1'))
+        ..dispatchSync(CheckPointsAction.range('$dev/a2'));
+      expect(s.state.nodes.checked, {'$dev/a1', '$dev/a2'});
     });
 
-    test('Shift-click in the tree marks from the selected node', () {
-      const order = ['wy/central/downstream', 'a', 'b', 'c'];
+    test('Shift-click in the tree marks from the selected node', () async {
+      const down = 'wy/central/downstream';
+      NodeInfo link(String n) =>
+          NodeInfo(key: '$down/$n', name: n, hasChildren: true);
       s
-        ..dispatchSync(SelectNodeAction('wy/central/downstream'))
-        ..dispatchSync(MarkNodesAction.range('b', order));
-      expect(s.state.nodes.marked, {'wy/central/downstream', 'a', 'b'});
+        ..dispatchSync(
+          SetChildrenAction(down, [link('a'), link('b'), link('c')].lock),
+        )
+        ..dispatchSync(ToggleNodeAction(down, open: true));
+      await s.dispatchAndWait(SelectNodeAction(down));
+      s.dispatchSync(MarkNodesAction.range('$down/b'));
+      expect(s.state.nodes.marked, {down, '$down/a', '$down/b'});
     });
   });
 
@@ -180,8 +216,15 @@ void main() {
 
       expect(s.state.changes.view, ['edit:$dev/temp']);
       final c = s.state.changes.table['edit:$dev/temp']!;
-      expect((c.field, c.from, c.to), ('poll, unit', '1 s, °C', '500 ms, K'));
-      expect((c.action, c.level), ('edit', 'config'));
+      expect(
+        (c.field, c.from, c.to),
+        (
+          'poll, unit',
+          const ChangeSide.text('1 s, °C'),
+          const ChangeSide.text('500 ms, K'),
+        ),
+      );
+      expect((c.action, c.level), ('edit', Perm.config));
       expect(c.args.unlock, {
         'table': 'holding',
         'addr': 10,
@@ -215,8 +258,13 @@ void main() {
 
   test('apply leaves the changes the user lacks the level for', () async {
     await logIn(grants: const [('wy/central/downstream/**', 'write')]);
-    api.metas['$dev/temp'] = pointMeta();
-    await s.dispatchAndWait(RetrieveDetailsAction(['$dev/temp']));
+    api
+      ..metas['$dev/temp'] = pointMeta()
+      ..metas['$dev/sp'] = NodeMeta(
+        ty: TypeCode.number,
+        writable: Writable.write,
+      );
+    await s.dispatchAndWait(RetrieveDetailsAction(['$dev/temp', '$dev/sp']));
     s
       ..dispatchSync(StagePointEditAction('$dev/temp', 'poll_s', 0.5))
       ..dispatchSync(StageValueAction('$dev/sp', 21, from: '20'));
@@ -238,13 +286,14 @@ void main() {
         api.metas[p.key] = pointMeta();
       }
       // The first list, and points arriving one by one at the same time.
-      s
-        ..dispatchSync(SelectNodeAction(dev))
-        ..dispatchSync(SetChildrenAction(dev, points.take(12).toList().lock));
-      for (final p in points.skip(12)) {
-        s.dispatchSync(AddNodesAction([p].lock));
-      }
-      await Future<void>.delayed(const Duration(milliseconds: 200));
+      await s.dispatchAndWait(SelectNodeAction(dev));
+      await Future.wait([
+        s.dispatchAndWait(
+          ChildrenListedAction(dev, points.take(12).toList().lock),
+        ),
+        for (final p in points.skip(12))
+          s.dispatchAndWait(ChildAddedAction(dev, p)),
+      ]);
 
       expect(api.metaMaxInFlight, RetrieveDetailsAction.maxInFlight);
       final asked = api.calls
@@ -258,14 +307,12 @@ void main() {
     });
 
     test('a point added later gets its meta; a read one is cached', () async {
-      s.dispatchSync(SelectNodeAction(dev));
+      await s.dispatchAndWait(SelectNodeAction(dev));
       api.metas['$dev/late'] = pointMeta();
-      s.dispatchSync(AddNodesAction([point('late')].lock));
-      await Future<void>.delayed(const Duration(milliseconds: 10));
+      await s.dispatchAndWait(ChildAddedAction(dev, point('late')));
       expect(s.state.nodes.detail.containsKey('$dev/late'), isTrue);
 
-      s.dispatchSync(AddNodesAction([point('late')].lock));
-      await Future<void>.delayed(const Duration(milliseconds: 10));
+      await s.dispatchAndWait(ChildAddedAction(dev, point('late')));
       expect(
         api.calls.where((c) => c.op == 'meta' && c.key == '$dev/late'),
         hasLength(1),

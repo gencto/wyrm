@@ -24,7 +24,7 @@ name = "wyrm-agent"
 required-features = ["cli"]
 
 [dependencies]
-wyrm-core.workspace = true
+wyrm-core = { workspace = true, features = ["rand"] }
 wyrm-link-sdk.workspace = true
 wyrm-client.workspace = true
 wyrm-mcp.workspace = true
@@ -50,11 +50,19 @@ wyrm-state.workspace = true
 minicbor.workspace = true
 # `rc`: the persisted state holds `Arc`s (the store clones it per operation).
 serde = { workspace = true, features = ["rc"] }
-getrandom.workspace = true
 wyrm-gateway-client = { workspace = true, optional = true }
 clap = { workspace = true, optional = true, features = ["env"] }
 
 [dev-dependencies]
 wyrm-link-sdk = { workspace = true, features = ["harness"] }
 wyrm-link-mock.workspace = true
+# the snapshot form of a task record (`store::tests`)
+postcard.workspace = true
+# a config-level action for the plans of the tests
+wyrm-flow.workspace = true
+# `gw::parse_plan`: a task's plan is a plan of `wyrm-agent run`
+wyrm-mcp = { workspace = true, features = ["gateway"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
+
+[lints]
+workspace = true

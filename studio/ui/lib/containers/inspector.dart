@@ -1,6 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../indicators/app_icon.dart';
+import '../indicators/app_icon_view.dart';
 import '../theme/extensions/colors.dart';
+import '../theme/sizes.dart';
+import '../theme/spacing.dart';
+import '../theme/typography.dart';
 
 /// The right panel (320–360): an [eyebrow] label, a [title], an optional
 /// [header] below it, then [child]. One selection drives it.
@@ -35,7 +40,12 @@ class Inspector extends StatelessWidget {
         crossAxisAlignment: .stretch,
         children: [
           Container(
-            padding: const EdgeInsets.fromLTRB(18, 18, 12, 16),
+            padding: const EdgeInsets.fromLTRB(
+              18,
+              18,
+              12,
+              AppSpacing.md,
+            ),
             decoration: BoxDecoration(
               border: Border(bottom: BorderSide(color: c.line1)),
             ),
@@ -53,9 +63,9 @@ class Inspector extends StatelessWidget {
                           maxLines: 1,
                           overflow: .ellipsis,
                           style: TextStyle(
-                            fontSize: 12,
+                            fontSize: FontSizes.sm,
                             fontWeight: .w600,
-                            letterSpacing: 0.72,
+                            letterSpacing: Trackings.label,
                             color: c.text3,
                           ),
                         ),
@@ -77,14 +87,18 @@ class Inspector extends StatelessWidget {
                 if (onClose != null)
                   IconButton(
                     onPressed: onClose,
-                    icon: Icon(Icons.close, size: 18, color: c.text3),
+                    icon: AppIconView(
+                      AppIcon.materialClose,
+                      size: IconSizes.lg,
+                      color: c.text3,
+                    ),
                   ),
               ],
             ),
           ),
           Expanded(
             child: SingleChildScrollView(
-              padding: const EdgeInsets.all(18),
+              padding: Insets.sectionCard,
               child: child,
             ),
           ),

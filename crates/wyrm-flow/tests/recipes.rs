@@ -2,6 +2,15 @@
 //! engine compiles a deploy, the engine's `validate` accepts it on a test site, and some of
 //! them give the values their README promises when they run on the mock link.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable,
+    clippy::print_stdout,
+    reason = "test code: a failed step fails the test"
+)]
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -107,7 +116,7 @@ fn every_recipe_compiles() {
             readme.contains(&format!("{stem}.json")),
             "README.md: a line for {stem}.json"
         );
-        let (flow, _) = def::compile(d).unwrap_or_else(|e| panic!("{stem}.json: {}", e.0));
+        let (flow, _) = def::compile(d).unwrap_or_else(|e| panic!("{stem}.json: {e}"));
         let targets = wyrm_flow::command_targets(d, SITE).unwrap();
         // a recipe never acts at a start on its own
         for (id, n) in &flow.nodes {

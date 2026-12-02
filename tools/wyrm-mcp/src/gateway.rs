@@ -30,7 +30,8 @@ use serde_json::{json, Map, Value as Json};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
+use wyrm_core::clock::now_s;
 use wyrm_core::{NodeMeta, Perm};
 use wyrm_gateway_client::{Conn, Endpoint, Gateway, Me};
 use zeroize::Zeroizing;
@@ -157,13 +158,6 @@ fn done(r: Out) -> CallToolResult {
         )]),
         Err(e) => CallToolResult::error(vec![ContentBlock::text(e)]),
     }
-}
-
-fn now_s() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
 }
 
 fn yes() -> bool {
@@ -305,12 +299,7 @@ pub struct PlanParams {
     pub apply: bool,
 }
 
-#[derive(Deserialize, JsonSchema)]
-pub struct SpecParams {
-    /// `01-keyspace`, `02-meta`, `03-val`, `04-attachment`, `05-methods`, `06-flow-def`,
-    /// `readme`, `tables`, `changelog`; empty for the list.
-    pub section: Option<String>,
-}
+pub use crate::spec::SpecParams;
 
 impl GatewayMcp {
     /// The Claude Desktop extension: log in with a password.
@@ -352,6 +341,20 @@ impl GatewayMcp {
         r
     }
 
+    /// Approving a plan of the agent link is a human act (ADR 0049): this connector never
+    /// asks the gateway to sign the steps of a plan (`approve {steps}`), whatever its
+    /// switches are. The level of `approve` is `write`, but the steps it lets run may be
+    /// `config`, and they would run in the person's name.
+    fn no_approvals(key: &str, action: &str) -> Result<(), String> {
+        if action == "approve" && key.split('/').rev().nth(1) == Some("tasks") {
+            return Err(format!(
+                "{key}: approving a plan is for a person. Nothing was sent: ask the person to \
+                 read the plan and approve it in Studio."
+            ));
+        }
+        Ok(())
+    }
+
     /// The session's switches, before anything is sent. `level` is what the request needs.
     fn gate(&self, s: &Session, key: &str, level: Perm) -> Result<(), String> {
         if s.read_only {
@@ -382,8 +385,8 @@ impl GatewayMcp {
             "user": me.sub,
             "roles": me.roles,
             "site": me.site,
-            "max": me.max,
-            "grants": me.grants.iter().map(|(k, p)| json!({ "key": k, "level": p })).collect::<Vec<_>>(),
+            "max": me.max.name(),
+            "grants": me.grants.iter().map(|(k, p)| json!({ "key": k, "level": p.name() })).collect::<Vec<_>>(),
             "session_expires_in_s": me.exp.saturating_sub(now_s()),
             "connector": { "read_only": s.read_only, "allow_config": s.allow_config },
         }))
@@ -528,6 +531,7 @@ impl GatewayMcp {
         let sess = self.live(ext).await?;
         let (c, me) = (sess.conn.clone(), sess.me.clone());
         let key = full_key(&me.site, &p.path, false)?;
+        Self::no_approvals(&key, &p.action)?;
         let m = c.meta(&key).await.map_err(|e| e.to_string())?;
         if m == NodeMeta::default() {
             return Err(format!("{key}: no such node (or not visible to this user)"));
@@ -589,6 +593,7 @@ impl GatewayMcp {
         };
         Ok(match step {
             Step::Invoke { key, action, .. } => {
+                Self::no_approvals(key, action)?;
                 let (k, m) = meta(key.clone()).await?;
                 // a node that is not there yet: the strictest level until it is
                 let level = crate::check::action_level(&m, action).unwrap_or(Perm::Config);
@@ -782,19 +787,15 @@ impl GatewayMcp {
         annotations(read_only_hint = true)
     )]
     async fn spec(&self, Parameters(p): Parameters<SpecParams>) -> CallToolResult {
-        let r = match p.section.as_deref().filter(|s| !s.trim().is_empty()) {
-            None => Ok(Json::Array(
+        let Some(section) = p.section.0 else {
+            return done(Ok(Json::Array(
                 spec::FILES
                     .iter()
                     .map(|f| json!({ "section": f.file, "title": f.title, "uri": spec::uri(f) }))
                     .collect(),
-            )),
-            Some(s) => match spec::find(s) {
-                Some(f) => return CallToolResult::success(vec![ContentBlock::text(f.text)]),
-                None => Err(format!("no spec section {s:?}")),
-            },
+            )));
         };
-        done(r)
+        CallToolResult::success(vec![ContentBlock::text(section.file().text)])
     }
 }
 
@@ -869,6 +870,18 @@ mod tests {
             assert!(full_key("edge", bad, false).is_err(), "{bad}");
         }
         assert!(full_key("edge", "down*/x", true).is_err());
+    }
+
+    /// ADR 0049: the connector never asks for the steps of an agent's plan to be signed.
+    #[test]
+    fn approving_a_plan_is_not_for_the_connector() {
+        let task = "wy/edge/downstream/agent/tasks/7";
+        let e = GatewayMcp::no_approvals(task, "approve").unwrap_err();
+        assert!(e.contains("for a person"), "{e}");
+        // the other actions of a task, and an `approve` of something that is no task
+        assert!(GatewayMcp::no_approvals(task, "reject").is_ok());
+        assert!(GatewayMcp::no_approvals(task, "cancel").is_ok());
+        assert!(GatewayMcp::no_approvals("wy/edge/downstream/erp/orders", "approve").is_ok());
     }
 
     #[test]

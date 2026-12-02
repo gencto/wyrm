@@ -1,10 +1,14 @@
-import 'package:async_redux/async_redux.dart';
 import 'package:freezed_annotation/freezed_annotation.dart';
 
 import 'access/models/access_state.dart';
 import 'assistant/models/assistant_state.dart';
+import 'backups/models/backups_state.dart';
+import 'broker_update/models/broker_update_state.dart';
 import 'changes/models/changes_state.dart';
+import 'clock/models/clock_state.dart';
 import 'connectivity/models/connectivity_state.dart';
+import 'device/models/device_state.dart';
+import 'discovery/models/discovery_state.dart';
 import 'flow_editor/models/flow_editor_state.dart';
 import 'flows/models/flows_state.dart';
 import 'historian/models/historian_state.dart';
@@ -24,9 +28,11 @@ import 'site/models/site_state.dart';
 import 'system/models/system_state.dart';
 import 'tasks/models/tasks_state.dart';
 import 'theme/models/theme_state.dart';
+import 'updates/models/updates_state.dart';
 import 'views/models/views_state.dart';
 import 'window/models/window_state.dart';
 
+export 'common/waiting.dart';
 export 'selectors.dart';
 
 part 'app_state.freezed.dart';
@@ -59,7 +65,12 @@ abstract class AppState with _$AppState {
     required WindowState window,
     required ProblemsState problems,
     required ViewsState views,
-    required Wait wait,
+    required UpdatesState updates,
+    required BackupsState backups,
+    required BrokerUpdateState brokerUpdate,
+    required DeviceState device,
+    required DiscoveryState discovery,
+    required ClockState clock,
   }) = _AppState;
 
   factory AppState.initial() => const AppState(
@@ -88,6 +99,11 @@ abstract class AppState with _$AppState {
     window: WindowState(),
     problems: ProblemsState(),
     views: ViewsState(),
-    wait: Wait.empty,
+    updates: UpdatesState(),
+    backups: BackupsState(),
+    brokerUpdate: BrokerUpdateState(),
+    device: DeviceState(),
+    discovery: DiscoveryState(),
+    clock: ClockState(),
   );
 }

@@ -2,6 +2,15 @@
 //! diagnostics counters (`Driver::DIAGNOSTICS`, ruling 12), through a small
 //! test driver.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable,
+    clippy::print_stdout,
+    reason = "test code: a failed step fails the test"
+)]
+
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
@@ -176,11 +185,67 @@ impl Driver for Diag {
                 ),
                 ("fail", read()),
                 ("break", read()),
+                (
+                    "later",
+                    read()
+                        .timeout_ms(400)
+                        .param("ms", ParamMeta::of(TypeCode::Number).required(true)),
+                ),
+                ("hold", read().timeout_ms(30_000)),
                 // Framework names: never declared.
                 ("edit", read()),
                 ("add_thing", read()),
             ],
         }
+    }
+
+    /// `later {ms}` on a device: started on the owner task (logged
+    /// `start:later`), answered `ms` later off it. `hold`: never answered;
+    /// its future logs `drop:hold` when it is dropped.
+    fn invoke_later(
+        t: &mut Transport,
+        _conn: &Conn,
+        target: Target<'_, Self>,
+        action: &str,
+        args: &Value,
+    ) -> Option<wyrm_link_sdk::driver::Later> {
+        let Target::Device { id, .. } = target else {
+            return None;
+        };
+        if action == "hold" {
+            t.seen.log.lock().unwrap().push("start:hold".into());
+            let guard = Logged(t.seen.clone(), "drop:hold");
+            return Some(Box::pin(async move {
+                let _guard = guard;
+                std::future::pending::<()>().await;
+                Ok(Value::Null)
+            }));
+        }
+        if action != "later" {
+            return None;
+        }
+        let ms = match args {
+            Value::Map(m) => m
+                .get("ms")
+                .and_then(|v| v.to_int::<u64>().ok())
+                .unwrap_or(0),
+            _ => 0,
+        };
+        t.seen.log.lock().unwrap().push("start:later".into());
+        let (seen, id) = (t.seen.clone(), id.to_owned());
+        Some(Box::pin(async move {
+            tokio::time::sleep(MS(ms)).await;
+            seen.log.lock().unwrap().push("end:later".into());
+            Ok(Value::Str(id))
+        }))
+    }
+
+    /// `peek` on every point; `remove` is a framework name: never declared.
+    fn point_actions(_p: &Point) -> Vec<(&'static str, ActionMeta)> {
+        vec![
+            ("peek", ActionMeta::new().level(Perm::Read)),
+            ("remove", ActionMeta::new().level(Perm::Read)),
+        ]
     }
 
     async fn invoke(
@@ -206,6 +271,20 @@ impl Driver for Diag {
                     ("x", x),
                 ]))
             }
+            (
+                Target::Point {
+                    device,
+                    dev,
+                    id,
+                    point,
+                },
+                "peek",
+            ) => Ok(map(&[
+                ("device", device.into()),
+                ("unit", Value::UInt(dev.unit.into())),
+                ("id", id.into()),
+                ("poll_s", Value::Float(point.poll_s)),
+            ])),
             (Target::Device { .. }, "fail") => {
                 t.outcomes.push(Outcome::Exception(MS(5)));
                 Err(LinkError::invalid_parameter("illegal address"))
@@ -217,6 +296,15 @@ impl Driver for Diag {
         };
         t.leave(format!("invoke:{action}"));
         r
+    }
+}
+
+/// Logs its line when dropped.
+struct Logged(Arc<Seen>, &'static str);
+
+impl Drop for Logged {
+    fn drop(&mut self) {
+        self.0.log.lock().unwrap().push(self.1.into());
     }
 }
 
@@ -714,5 +802,178 @@ async fn nodes_take_a_name_people_read() {
         )
         .await;
     assert_eq!(status(&r), Some(Status::InvalidParameter), "{r:?}");
+    h.stop().await;
+}
+
+/// Point actions (`Driver::point_actions`): declared on points with their
+/// level, run on the owner task with the point and its device, never under
+/// a framework name; a point that is gone or stopped takes none.
+#[tokio::test(flavor = "multi_thread")]
+async fn point_actions_are_declared_and_run_with_their_point() {
+    let s = seen(21);
+    let h = H::start(tree(21, two_points())).await;
+    wait("polling", Duration::from_secs(5), || {
+        s.log.lock().unwrap().len() > 3
+    })
+    .await;
+    let point = actions(&h, "c1/d1/p");
+    assert_eq!(point["peek"].level, Some(Perm::Read));
+    assert_eq!(point["peek"].display.as_deref(), Some("Peek"));
+    assert_eq!(
+        point["remove"].level,
+        Some(Perm::Config),
+        "the framework's remove, not the driver's"
+    );
+    assert!(!actions(&h, "c1/d1").contains_key("peek"), "not on devices");
+    let peek = |path: &'static str, perm: Perm| {
+        let h = &h;
+        async move { h.invoke(path, "peek", map(&[]), Some(h.ptok(perm))).await }
+    };
+    let r = peek("c1/d1/q", Perm::Read).await;
+    assert_eq!(status(&r), Some(Status::Ok));
+    assert_eq!(
+        r[0].value(),
+        Some(map(&[
+            ("device", "d1".into()),
+            ("unit", Value::UInt(1)),
+            ("id", "q".into()),
+            ("poll_s", Value::Float(0.02)),
+        ]))
+    );
+    assert!(s.log.lock().unwrap().iter().any(|e| e == "invoke:peek"));
+    assert_eq!(s.overlaps.load(Ordering::Relaxed), 0, "never during a poll");
+    // The declared level is enforced.
+    let r = peek("c1/d1/q", Perm::List).await;
+    assert_eq!(status(&r), Some(Status::PermissionDenied));
+    // No such point; and a point of a stopped device.
+    let r = peek("c1/d1/nope", Perm::Read).await;
+    assert!(
+        matches!(status(&r), Some(Status::NotFound | Status::NotSupported)),
+        "{:?}",
+        status(&r)
+    );
+    let r = h
+        .invoke("c1/d1", "stop", map(&[]), Some(h.ptok(Perm::Config)))
+        .await;
+    assert_eq!(status(&r), Some(Status::Ok));
+    let r = peek("c1/d1/q", Perm::Read).await;
+    assert_eq!(status(&r), Some(Status::Disconnected));
+    h.stop().await;
+}
+
+/// `Driver::invoke_later`: the action starts on the owner task and is
+/// waited for off it, so polls go on meanwhile; it keeps the action slot
+/// until it answers and is bounded by its `timeout_ms`.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_action_answered_later_does_not_hold_the_polls() {
+    let s = seen(22);
+    let h = H::start(tree(22, two_points())).await;
+    wait("polling", Duration::from_secs(5), || {
+        s.log.lock().unwrap().len() > 3
+    })
+    .await;
+    let later = |ms: u64| {
+        let h = &h;
+        async move {
+            h.invoke(
+                "c1/d1",
+                "later",
+                map(&[("ms", Value::UInt(ms))]),
+                Some(h.ptok(Perm::Read)),
+            )
+            .await
+        }
+    };
+    // a second action while the first waits: the slot is taken
+    let (first, second) = tokio::join!(later(300), async {
+        tokio::time::sleep(MS(100)).await;
+        later(0).await
+    });
+    assert_eq!(status(&first), Some(Status::Ok));
+    assert_eq!(first[0].value(), Some(Value::from("d1")));
+    assert_eq!(status(&second), Some(Status::Busy));
+    let log = s.log.lock().unwrap().clone();
+    let start = log.iter().position(|e| e == "start:later").unwrap();
+    let end = log.iter().position(|e| e == "end:later").unwrap();
+    let polls = log[start..end].iter().filter(|e| *e == "poll").count();
+    assert!(polls >= 3, "polls ran while the action waited: {log:?}");
+    assert_eq!(s.overlaps.load(Ordering::Relaxed), 0);
+    // no point went stale behind it
+    assert_eq!(
+        h.ctx().last("c1/d1/p").map(|s| s.q),
+        Some(wyrm_core::Quality::Good)
+    );
+    // the slot is free again; the bound of the action holds off the owner too
+    let r = later(0).await;
+    assert_eq!(status(&r), Some(Status::Ok));
+    let r = later(5000).await;
+    assert_eq!(status(&r), Some(Status::Timeout));
+    let r = later(0).await;
+    assert_eq!(status(&r), Some(Status::Ok), "the slot was freed");
+    h.stop().await;
+}
+
+/// An action answered later ends with its connection (issue #220): a stop
+/// drops the future that waits for the answer, so it keeps no handle of the
+/// old transport, and its caller gets `disconnected` at once, not at the
+/// action's bound.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_action_answered_later_ends_with_its_connection() {
+    let s = seen(23);
+    let h = H::start(tree(23, two_points())).await;
+    wait("polling", Duration::from_secs(5), || {
+        s.log.lock().unwrap().len() > 3
+    })
+    .await;
+    let logged = |what: &str| s.log.lock().unwrap().iter().any(|e| e == what);
+    let asked = Instant::now();
+    let (held, ()) = tokio::join!(
+        h.invoke("c1/d2", "hold", map(&[]), Some(h.ptok(Perm::Read))),
+        async {
+            wait("started", Duration::from_secs(5), || logged("start:hold")).await;
+            assert!(!logged("drop:hold"));
+            let r = h
+                .invoke("c1", "stop", map(&[]), Some(h.ptok(Perm::Config)))
+                .await;
+            assert_eq!(status(&r), Some(Status::Ok));
+            assert!(logged("drop:hold"), "dropped by the time the stop answers");
+        }
+    );
+    assert_eq!(status(&held), Some(Status::Disconnected));
+    assert!(
+        asked.elapsed() < Duration::from_secs(10),
+        "not at its bound"
+    );
+    h.stop().await;
+}
+
+/// The requests of an action answered later are counted (ruling 12): one
+/// cut by its bound counts one timeout on its device.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_action_answered_later_is_counted_in_the_diagnostics() {
+    let h = H::start(tree(24, two_points())).await;
+    wait("first values", Duration::from_secs(5), || {
+        val(&h, "c1/d2/timeouts").is_some()
+    })
+    .await;
+    assert_eq!(uint(&h, "c1/d2/timeouts"), 0);
+    let r = h
+        .invoke(
+            "c1/d2",
+            "later",
+            map(&[("ms", Value::UInt(5000))]),
+            Some(h.ptok(Perm::Read)),
+        )
+        .await;
+    assert_eq!(status(&r), Some(Status::Timeout));
+    // A read of the device publishes its counters at once.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while uint(&h, "c1/d2/timeouts") == 0 {
+        assert!(Instant::now() < deadline, "timeout: counted");
+        h.meta("c1/d2").await;
+        tokio::time::sleep(MS(50)).await;
+    }
+    assert_eq!(uint(&h, "c1/d2/timeouts"), 1);
+    assert_eq!(uint(&h, "c1/d2/requests"), 1);
     h.stop().await;
 }

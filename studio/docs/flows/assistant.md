@@ -4,7 +4,7 @@
 
 `app/lib/connectors/assistant_page_connector.dart`
 
-## onShow
+## ticks.onToggle
 
 ```mermaid
 sequenceDiagram
@@ -12,30 +12,16 @@ sequenceDiagram
     actor User
     participant UI as AssistantPage
     participant VM as AssistantPageConnector
-    participant A1 as RetrieveLinksAction
-    participant A2 as RetrieveAgentAction
-    participant A3 as RetrieveTasksAction
+    participant A1 as SetStepTickAction
     participant ST as AppState
 
-    User->>UI: onShow
-    UI->>VM: onShow()
-    alt links.table.isEmpty
-        VM->>+A1: dispatchAndWait
-        Note over A1: WaitingAction · async
-        A1->>ST: copyWith(links.version, links.table, links.view)
-        A1-->>-VM: ActionStatus
-    end
-    VM->>+A2: dispatchAndWait
-    Note over A2: WaitingAction · async
-    A2->>ST: copyWith(assistant.agent, assistant.cfg)
-    A2-->>-VM: ActionStatus
-    VM->>+A3: dispatchAndWait
-    Note over A3: WaitingAction · async
-    A3->>ST: copyWith(tasks.table, tasks.view)
-    A3-->>-VM: ActionStatus
+    User->>UI: ticks.onToggle
+    UI->>VM: ticks()
+    VM->>A1: dispatchSync
+    A1->>ST: copyWith(assistant.unticked, assistant.refusals)
 ```
 
-## onNew
+## rows.onToggle
 
 ```mermaid
 sequenceDiagram
@@ -43,19 +29,16 @@ sequenceDiagram
     actor User
     participant UI as AssistantPage
     participant VM as AssistantPageConnector
-    participant A1 as SetSelectedTaskAction
-    participant A2 as SetPanelAction
+    participant A1 as SetRowPickAction
     participant ST as AppState
 
-    User->>UI: onNew
-    UI->>VM: onNew()
+    User->>UI: rows.onToggle
+    UI->>VM: rows()
     VM->>A1: dispatchSync
-    A1->>ST: copyWith(tasks.selectedTask)
-    VM->>A2: dispatchSync
-    A2->>ST: copyWith(assistant.panel)
+    A1->>ST: copyWith(assistant.rowPicks)
 ```
 
-## onTask
+## onPick
 
 ```mermaid
 sequenceDiagram
@@ -63,13 +46,148 @@ sequenceDiagram
     actor User
     participant UI as AssistantPage
     participant VM as AssistantPageConnector
-    participant A1 as SetSelectedTaskAction
+    participant A1 as SetOptionPickAction.of
     participant ST as AppState
 
-    User->>UI: onTask
-    UI->>VM: onTask()
+    User->>UI: onPick
+    UI->>VM: onPick()
     VM->>A1: dispatchSync
-    A1->>ST: copyWith(tasks.selectedTask)
+    A1->>ST: copyWith(assistant.picks)
+```
+
+## onAnswer
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as AssistantPage
+    participant VM as AssistantPageConnector
+    participant A1 as AnswerTaskAction
+    participant ST as AppState
+
+    User->>UI: onAnswer
+    UI->>VM: onAnswer()
+    VM->>A1: dispatch
+    Note over A1: TaskRows · NonReentrant · WaitingAction · async
+    A1->>ST: copyWith(assistant.picks, assistant.draft)
+    A1->>ST: dispatchAndWait(RetrieveTaskRecordAction)
+    A1->>ST: dispatchAndWait(RetrieveTaskRecordAction)
+    A1->>ST: dispatchSync(AddTaskEventAction)
+    A1->>ST: dispatchSync(AddTaskEventAction)
+```
+
+## onPickSuggestion
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as AssistantPage
+    participant VM as AssistantPageConnector
+    participant A1 as PickSuggestionAction
+    participant ST as AppState
+
+    User->>UI: onPickSuggestion
+    UI->>VM: onPickSuggestion()
+    VM->>A1: dispatch
+    Note over A1: async
+    A1->>ST: copyWith(assistant.rowPicks)
+    A1->>ST: dispatchAndWait(AskAgentAction)
+```
+
+## onReveal
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as AssistantPage
+    participant VM as AssistantPageConnector
+    participant A1 as SetStepRevealAction.toggle
+    participant ST as AppState
+
+    User->>UI: onReveal
+    UI->>VM: onReveal()
+    VM->>A1: dispatchSync
+    A1->>ST: copyWith(assistant.revealed, assistant.refusals)
+```
+
+## onStart
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as AssistantPage
+    participant VM as AssistantPageConnector
+    participant A1 as ApproveTaskAction
+    participant A2 as AskAgentAction
+    participant A3 as OpenTaskAction
+    participant A4 as GoAfterAction
+    participant ST as AppState
+
+    User->>UI: onStart
+    UI->>VM: onStart()
+    VM->>A1: dispatch
+    Note over A1: NonReentrant · WaitingAction · async
+    A1->>ST: copyWith(assistant.refusals)
+    A1->>ST: dispatchSync(_Refused)
+    A1->>ST: dispatchAndWait(RetrieveTaskRecordAction)
+    A1->>ST: dispatchAndWait(RetrieveTaskRecordAction)
+    VM->>A2: dispatch
+    Note over A2: TaskRows · NonReentrant · WaitingAction · async
+    A2->>ST: dispatchSync(AddTasksAction)
+    A2->>ST: dispatchSync(AddTaskEventAction)
+    A2->>ST: dispatchSync(_Taken)
+    A2->>ST: dispatchSync(AddTaskEventAction)
+    A2->>ST: dispatchAndWait(RetrieveTaskRecordAction)
+    VM->>A3: dispatch
+    Note over A3: async
+    A3->>ST: dispatchSync(SetSelectedTaskAction)
+    A3->>ST: dispatchAndWait(RetrieveTaskRecordAction)
+    VM->>A4: dispatch
+    Note over A4: async
+    A4->>ST: dispatchAndWait(a)
+    A4->>ST: dispatchSync(GoAction.navigate)
+    VM->>A4: dispatch
+    Note over A4: async
+    A4->>ST: dispatchAndWait(a)
+    A4->>ST: dispatchSync(GoAction.navigate)
+```
+
+## onTimelineWindow
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as AssistantPage
+    participant VM as AssistantPageConnector
+    participant A1 as ZoomHistoryAction
+    participant ST as AppState
+
+    User->>UI: onTimelineWindow
+    UI->>VM: onTimelineWindow()
+    VM->>A1: dispatchSync
+    A1->>ST: dispatchSync(SetHistoryWindowAction)
+```
+
+## onTimelineReset
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as AssistantPage
+    participant VM as AssistantPageConnector
+    participant A1 as SetHistoryWindowAction
+    participant ST as AppState
+
+    User->>UI: onTimelineReset
+    UI->>VM: onTimelineReset()
+    VM->>A1: dispatchSync
+    A1->>ST: copyWith(nodes.historyWindow)
 ```
 
 ## onDraft
@@ -97,22 +215,32 @@ sequenceDiagram
     actor User
     participant UI as AssistantPage
     participant VM as AssistantPageConnector
-    participant A1 as AskAgentAction
+    participant A1 as SendAskAction
     participant ST as AppState
 
     User->>UI: onAsk
     UI->>VM: onAsk()
-    VM->>+A1: dispatchAndWait
-    Note over A1: NonReentrant · WaitingAction · async
-    A1->>ST: dispatchSync(AddTasksAction)
-    A1->>ST: dispatchSync(AddTaskEventAction)
-    A1->>ST: dispatchSync(_Select)
-    A1->>ST: dispatchSync(_ClearDraft)
-    A1->>ST: dispatchSync(AddTaskEventAction)
-    A1->>ST: dispatchSync(AddTaskEventAction)
-    A1->>ST: dispatchSync(AddTaskEventAction)
-    A1->>ST: dispatchSync(AddTasksAction)
-    A1-->>-VM: ActionStatus
+    VM->>A1: dispatch
+    Note over A1: async
+    A1->>ST: dispatchAndWait(AnswerTaskAction)
+    A1->>ST: dispatchAndWait(AskAgentAction)
+```
+
+## onChipRemove
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as AssistantPage
+    participant VM as AssistantPageConnector
+    participant A1 as SetChipAction
+    participant ST as AppState
+
+    User->>UI: onChipRemove
+    UI->>VM: onChipRemove()
+    VM->>A1: dispatchSync
+    A1->>ST: copyWith(assistant.chips)
 ```
 
 ## onPanel
@@ -128,8 +256,48 @@ sequenceDiagram
 
     User->>UI: onPanel
     UI->>VM: onPanel()
-    VM->>A1: dispatchSync
-    A1->>ST: copyWith(assistant.panel)
+    VM->>A1: dispatch
+    Note over A1: async
+    A1->>ST: dispatchSync(_Panel)
+    A1->>ST: dispatchAndWait(RetrieveAgentSecretsAction)
+```
+
+## onMode
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as AssistantPage
+    participant VM as AssistantPageConnector
+    participant A1 as StageAgentParamAction.mode
+    participant ST as AppState
+
+    User->>UI: onMode
+    UI->>VM: onMode()
+    VM->>A1: dispatch
+    Note over A1: async
+    A1->>ST: copyWith(changes.table, changes.view)
+    A1->>ST: dispatchAndWait(RetrieveLinkHistoryAction)
+```
+
+## onRemovePrefix
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as AssistantPage
+    participant VM as AssistantPageConnector
+    participant A1 as StageAgentParamAction.removePrefix
+    participant ST as AppState
+
+    User->>UI: onRemovePrefix
+    UI->>VM: onRemovePrefix()
+    VM->>A1: dispatch
+    Note over A1: async
+    A1->>ST: copyWith(changes.table, changes.view)
+    A1->>ST: dispatchAndWait(RetrieveLinkHistoryAction)
 ```
 
 ## onAddAgent
@@ -147,7 +315,7 @@ sequenceDiagram
     VM->>NAV: GoAction.push LinkInstallRoute
 ```
 
-## onButton
+## onShow
 
 ```mermaid
 sequenceDiagram
@@ -155,37 +323,147 @@ sequenceDiagram
     actor User
     participant UI as AssistantPage
     participant VM as AssistantPageConnector
-    participant A1 as ApproveTaskAction
-    participant A2 as RejectTaskAction
-    participant A3 as CancelTaskAction
+    participant A1 as drawer ? ShowDrawerAction(shown: true) : ShowAssistantAction(shown: true)
 
-    User->>UI: onButton
-    UI->>VM: onButton()
-    VM->>+A1: dispatchAndWait
-    Note over A1: NonReentrant · WaitingAction · async
-    A1-->>-VM: ActionStatus
-    alt await ConfirmDialog.ask(context, title: S.current.reject, message: S.current.failedNote, confirm: S.current.reject, cancel: S.current.cancel)
-        VM->>+A2: dispatchAndWait
-        Note over A2: WaitingAction · async
-        A2-->>-VM: ActionStatus
-    end
-    alt await ConfirmDialog.ask(context, title: S.current.cancelTask, message: S.current.failedNote, confirm: S.current.cancelTask, cancel: S.current.cancel)
-        VM->>+A3: dispatchAndWait
-        Note over A3: WaitingAction · async
-        A3-->>-VM: ActionStatus
-    end
+    User->>UI: onShow
+    UI->>VM: onShow()
+    VM->>A1: dispatch
 ```
+
+## onHide
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as AssistantPage
+    participant VM as AssistantPageConnector
+    participant A1 as drawer ? ShowDrawerAction(shown: false) : ShowAssistantAction(shown: false)
+
+    User->>UI: onHide
+    UI->>VM: onHide()
+    VM->>A1: dispatch
+```
+
+## onNew
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as AssistantPage
+    participant VM as AssistantPageConnector
+    participant A1 as NewTaskAction
+    participant ST as AppState
+
+    User->>UI: onNew
+    UI->>VM: onNew()
+    VM->>A1: dispatchSync
+    A1->>ST: copyWith(tasks.selectedTask)
+```
+
+## onNewTask
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as AssistantPage
+    participant VM as AssistantPageConnector
+    participant A1 as SetSelectedTaskAction
+    participant ST as AppState
+
+    User->>UI: onNewTask
+    UI->>VM: onNewTask()
+    VM->>A1: dispatchSync
+    A1->>ST: copyWith(tasks.selectedTask)
+```
+
+## onTask
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as AssistantPage
+    participant VM as AssistantPageConnector
+    participant A1 as OpenTaskAction
+    participant ST as AppState
+
+    User->>UI: onTask
+    UI->>VM: onTask()
+    VM->>A1: dispatch
+    Note over A1: async
+    A1->>ST: dispatchSync(SetSelectedTaskAction)
+    A1->>ST: dispatchAndWait(RetrieveTaskRecordAction)
+```
+
+## onOpenFull
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as AssistantPage
+    participant VM as AssistantPageConnector
+    participant A1 as GoAfterAction
+    participant ST as AppState
+
+    User->>UI: onOpenFull
+    UI->>VM: onOpenFull()
+    VM->>A1: dispatch
+    Note over A1: async
+    A1->>ST: dispatchAndWait(a)
+    A1->>ST: dispatchSync(GoAction.navigate)
+```
+
+## onCloseDrawer
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as AssistantPage
+    participant VM as AssistantPageConnector
+    participant A1 as SetDrawerAction
+    participant ST as AppState
+
+    User->>UI: onCloseDrawer
+    UI->>VM: onCloseDrawer()
+    VM->>A1: dispatchSync
+    A1->>ST: copyWith(assistant.drawer)
+    A1->>ST: dispatchSync(SetChipAction)
+```
+
+_Not drawn — these files dispatch outside any interaction:_
+
+- `AssistantPageConnector` — 3 dispatches
 
 | Interaction | Dispatches | Writes |
 | --- | --- | --- |
-| `onShow` | `RetrieveLinksAction` ?, `RetrieveAgentAction`, `RetrieveTasksAction` | `links.version, links.table, links.view`, `assistant.agent, assistant.cfg`, `tasks.table, tasks.view` |
-| `onNew` | `SetSelectedTaskAction`, `SetPanelAction` | `tasks.selectedTask`, `assistant.panel` |
-| `onTask` | `SetSelectedTaskAction` | `tasks.selectedTask` |
+| `ticks.onToggle` | `SetStepTickAction` | `assistant.unticked, assistant.refusals` |
+| `rows.onToggle` | `SetRowPickAction` | `assistant.rowPicks` |
+| `onPick` | `SetOptionPickAction.of` | `assistant.picks` |
+| `onAnswer` | `AnswerTaskAction` | `assistant.picks, assistant.draft` |
+| `onPickSuggestion` | `PickSuggestionAction` | `assistant.rowPicks` |
+| `onReveal` | `SetStepRevealAction.toggle` | `assistant.revealed, assistant.refusals` |
+| `onStart` | `ApproveTaskAction`, `AskAgentAction`, `OpenTaskAction`, `GoAfterAction`, `GoAfterAction` | `assistant.refusals` |
+| `onTimelineWindow` | `ZoomHistoryAction` | — |
+| `onTimelineReset` | `SetHistoryWindowAction` | `nodes.historyWindow` |
 | `onDraft` | `SetDraftAction` | `assistant.draft` |
-| `onAsk` | `AskAgentAction` | — |
-| `onPanel` | `SetPanelAction` | `assistant.panel` |
+| `onAsk` | `SendAskAction` | — |
+| `onChipRemove` | `SetChipAction` | `assistant.chips` |
+| `onPanel` | `SetPanelAction` | — |
+| `onMode` | `StageAgentParamAction.mode` | `changes.table, changes.view` |
+| `onRemovePrefix` | `StageAgentParamAction.removePrefix` | `changes.table, changes.view` |
 | `onAddAgent` | `GoAction.push` | — |
-| `onButton` | `ApproveTaskAction`, `RejectTaskAction` ?, `CancelTaskAction` ? | — |
+| `onShow` | `drawer ? ShowDrawerAction(shown: true) : ShowAssistantAction(shown: true)` | — |
+| `onHide` | `drawer ? ShowDrawerAction(shown: false) : ShowAssistantAction(shown: false)` | — |
+| `onNew` | `NewTaskAction` | `tasks.selectedTask` |
+| `onNewTask` | `SetSelectedTaskAction` | `tasks.selectedTask` |
+| `onTask` | `OpenTaskAction` | — |
+| `onOpenFull` | `GoAfterAction` | — |
+| `onCloseDrawer` | `SetDrawerAction` | `assistant.drawer` |
 
 `?` marks a dispatch that only runs under a condition.
 

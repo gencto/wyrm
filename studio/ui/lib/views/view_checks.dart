@@ -37,7 +37,7 @@ class ViewChecks extends StatelessWidget {
         padding: const EdgeInsets.all(16),
         child: Text(
           S.current.viewsNoChecks,
-          style: boardText(size: 13, color: c.text4),
+          style: boardText(size: FontSizes.md, color: c.text4),
         ),
       );
     }
@@ -60,7 +60,6 @@ class ViewChecks extends StatelessWidget {
                   _ => .cross,
                 },
                 color: toneColor(c, check.tone),
-                size: 8,
               ),
             ),
             Expanded(
@@ -70,12 +69,20 @@ class ViewChecks extends StatelessWidget {
                 children: [
                   Text(
                     check.text,
-                    style: boardText(size: 13, color: c.text1, height: 1.4),
+                    style: boardText(
+                      size: FontSizes.md,
+                      color: c.text1,
+                      height: LineHeights.meta,
+                    ),
                   ),
                   if (check.where.isNotEmpty)
                     Text(
                       check.where,
-                      style: boardText(size: 12, color: c.text4, code: true),
+                      style: boardText(
+                        size: FontSizes.sm,
+                        color: c.text4,
+                        code: true,
+                      ),
                     ),
                 ],
               ),

@@ -6,6 +6,9 @@ import '../buttons/language_switcher.dart';
 import '../buttons/theme_switcher.dart';
 import '../models/value_changed.dart';
 import '../theme/extensions/colors.dart';
+import '../theme/radii.dart';
+import '../theme/sizes.dart';
+import '../theme/spacing.dart';
 import '../theme/typography.dart';
 
 /// What the account menu shows: who is logged in, the language and the
@@ -40,6 +43,7 @@ class AccountMenu extends StatefulWidget {
     required this.onLanguage,
     required this.onTheme,
     required this.onLogOut,
+    this.onSecurity,
     super.key,
   });
 
@@ -47,6 +51,10 @@ class AccountMenu extends StatefulWidget {
   final ValueChanged<String> onLanguage;
   final ValueChanged<ThemeMode> onTheme;
   final VoidCallback onLogOut;
+
+  /// `Security` (ADR 0050, board `UnlockApp`): above `Log out`; null hides
+  /// it.
+  final VoidCallback? onSecurity;
 
   /// Opens the menu under the avatar whose bottom right corner is [at]
   /// (global).
@@ -57,6 +65,7 @@ class AccountMenu extends StatefulWidget {
     required ValueChanged<String> onLanguage,
     required ValueChanged<ThemeMode> onTheme,
     required VoidCallback onLogOut,
+    VoidCallback? onSecurity,
   }) => showDialog<void>(
     context: context,
     barrierColor: Colors.transparent,
@@ -75,6 +84,12 @@ class AccountMenu extends StatefulWidget {
                 Navigator.of(context).pop();
                 onLogOut();
               },
+              onSecurity: onSecurity == null
+                  ? null
+                  : () {
+                      Navigator.of(context).pop();
+                      onSecurity();
+                    },
             ),
           ),
         ],
@@ -103,9 +118,9 @@ class _AccountMenuState extends State<AccountMenu> {
     Widget label(String text) => Text(
       text.toUpperCase(),
       style: TextStyle(
-        fontSize: 11,
+        fontSize: FontSizes.xs,
         fontWeight: .w600,
-        letterSpacing: 0.66,
+        letterSpacing: Trackings.smallLabel,
         color: c.text4,
       ),
     );
@@ -114,20 +129,20 @@ class _AccountMenuState extends State<AccountMenu> {
       elevation: 12,
       shadowColor: c.ground0,
       shape: RoundedRectangleBorder(
-        borderRadius: const BorderRadius.all(Radius.circular(10)),
+        borderRadius: const BorderRadius.all(Radius.circular(AppRadii.card)),
         side: BorderSide(color: c.line3),
       ),
       clipBehavior: .antiAlias,
       child: SizedBox(
-        width: 300,
+        width: AppSizes.menu,
         child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 6),
+          padding: Insets.menu,
           child: Column(
             crossAxisAlignment: .stretch,
             mainAxisSize: .min,
             children: [
               Padding(
-                padding: const EdgeInsets.fromLTRB(14, 8, 14, 10),
+                padding: Insets.menuHead,
                 child: Column(
                   crossAxisAlignment: .start,
                   spacing: 2,
@@ -142,14 +157,17 @@ class _AccountMenuState extends State<AccountMenu> {
                       vm.role,
                       maxLines: 1,
                       overflow: .ellipsis,
-                      style: TextStyle(fontSize: 12, color: c.text4),
+                      style: TextStyle(
+                        fontSize: FontSizes.sm,
+                        color: c.text4,
+                      ),
                     ),
                   ],
                 ),
               ),
               Divider(height: 1, color: c.line1),
               Padding(
-                padding: const EdgeInsets.fromLTRB(14, 12, 14, 4),
+                padding: Insets.accountMenuLines,
                 child: Column(
                   crossAxisAlignment: .stretch,
                   spacing: 8,
@@ -164,7 +182,7 @@ class _AccountMenuState extends State<AccountMenu> {
                         },
                       ),
                     ),
-                    const SizedBox(height: 4),
+                    Gaps.xs,
                     label(s.menuTheme),
                     ThemeSwitcher(
                       vm: FieldVm(
@@ -179,15 +197,31 @@ class _AccountMenuState extends State<AccountMenu> {
                 ),
               ),
               Divider(height: 21, color: c.line1),
+              if (widget.onSecurity case final security?)
+                InkWell(
+                  onTap: security,
+                  child: Container(
+                    height: 38,
+                    padding: Insets.menuItem,
+                    alignment: .centerLeft,
+                    child: Text(
+                      s.securityMenu,
+                      style: TextStyle(
+                        fontSize: FontSizes.lg,
+                        color: c.text1,
+                      ),
+                    ),
+                  ),
+                ),
               InkWell(
                 onTap: widget.onLogOut,
                 child: Container(
                   height: 38,
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  padding: Insets.menuItem,
                   alignment: .centerLeft,
                   child: Text(
                     s.logOut,
-                    style: TextStyle(fontSize: 14, color: c.text1),
+                    style: TextStyle(fontSize: FontSizes.lg, color: c.text1),
                   ),
                 ),
               ),

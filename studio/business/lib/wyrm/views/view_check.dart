@@ -1,6 +1,6 @@
 import 'package:models/view_check.dart';
+import 'package:wyrm_client/wyrm_client.dart' show Perm;
 
-import '../keys.dart';
 import 'view_doc.dart';
 import 'view_project.dart';
 
@@ -88,14 +88,13 @@ List<ViewCheck> checkView(
     ok('Parts in the catalog and valid: $parts.');
   }
 
-  final read = levelRank('read');
   var readable = 0;
   for (final key in b.read.toList()..sort()) {
     switch (tree[key]) {
       case null:
         break;
       case 'ok':
-        if (levelRank(levelOn(key, grants)) < read) {
+        if (levelOn(key, grants) < Perm.read) {
           bad('You may not read `$key`.', key: key);
         } else {
           readable++;
@@ -112,7 +111,6 @@ List<ViewCheck> checkView(
     ok('Keys that exist and that you may read: $readable.');
   }
 
-  final write = levelRank('write');
   var writable = 0;
   for (final a in b.actions) {
     if (!viewActions.contains(a.name)) {
@@ -123,7 +121,7 @@ List<ViewCheck> checkView(
     if (a.name == 'wyrm.open' || key == null) {
       continue;
     }
-    if (levelRank(levelOn(key, grants)) < write) {
+    if (levelOn(key, grants) < Perm.write) {
       bad(
         '`${a.part}` writes `$key`; you have no write right on it.',
         part: a.part,
@@ -136,10 +134,8 @@ List<ViewCheck> checkView(
   for (final t in b.templates) {
     for (final rel in t.targets) {
       final key = rel.isEmpty ? '${t.listKey}/*' : '${t.listKey}/*/$rel';
-      if (levelRank(
-            levelOn('${t.listKey}/x${rel.isEmpty ? '' : '/$rel'}', grants),
-          ) <
-          write) {
+      if (levelOn('${t.listKey}/x${rel.isEmpty ? '' : '/$rel'}', grants) <
+          Perm.write) {
         bad(
           '`${t.component}` writes `$key`; you have no write right on it.',
           part: t.component,

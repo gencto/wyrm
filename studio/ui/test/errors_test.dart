@@ -14,6 +14,7 @@ import 'package:ui/dialogs/error_dialog.dart';
 import 'package:ui/forms/action_form.dart';
 import 'package:ui/forms/log_toolbar.dart';
 import 'package:ui/forms/param_form.dart';
+import 'package:ui/indicators/app_icon.dart';
 import 'package:ui/indicators/fail_chip.dart';
 import 'package:ui/models/value_changed.dart';
 import 'package:ui/overlays/problems_drawer.dart';
@@ -212,7 +213,7 @@ void main() {
           ErrorDialog(
             vm: ErrorDialogVm(
               tone: .bad,
-              icon: 'err_broker',
+              icon: AppIcon.errBroker,
               title: 'Installing ${'a-very-long-package-name' * 3} failed',
               where: 'wy/plant/${'downstream/segment' * 8} › install_repo',
               saidLabel: 'The broker said',
@@ -496,14 +497,14 @@ void main() {
             id: 'name',
             label: 'Name',
             kind: ParamKind.text,
-            value: 'plc1',
+            value: const TextValue('plc1'),
             onChanged: (_) {},
           ),
           ParamFieldVm(
             id: 'poll_rate',
             label: 'Poll rate',
             kind: ParamKind.number,
-            value: 0,
+            value: const NumberValue(0),
             onChanged: (_) {},
           ),
         ],
@@ -514,7 +515,7 @@ void main() {
 
     testWidgets('the field the broker named shows its words and takes the '
         'focus, the values stay; typing in it clears them', (tester) async {
-      final sent = <Map<String, Object?>>[];
+      final sent = <Map<String, ParamValue>>[];
       await tester.pumpWidget(
         form((v) {
           sent.add(v);
@@ -530,7 +531,10 @@ void main() {
       await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
 
-      expect(sent.single, {'name': 'p2', 'poll_rate': 0});
+      expect(sent.single, {
+        'name': const TextValue('p2'),
+        'poll_rate': const NumberValue(0),
+      });
       expect(find.text('0 is below the minimum of 100 ms.'), findsOneWidget);
       expect(find.byKey(const ValueKey('form-refusal')), findsNothing);
       // What was typed is still there.

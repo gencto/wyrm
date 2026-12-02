@@ -142,7 +142,7 @@ class ViewsLabPage extends StatelessWidget {
                         label: s.viewsBack,
                         onPressed: onBack,
                         size: .small,
-                        fontSize: 13,
+                        fontSize: FontSizes.md,
                         inset: 12,
                       ),
                     ),
@@ -179,7 +179,12 @@ class ViewsLabPage extends StatelessWidget {
     final theme = Theme.of(context);
     Widget label(String text) => Text(
       text.toUpperCase(),
-      style: boardText(size: 11, weight: .w600, color: c.text4, tracking: 0.66),
+      style: boardText(
+        size: FontSizes.xs,
+        weight: .w600,
+        color: c.text4,
+        tracking: Trackings.smallLabel,
+      ),
     );
     return DecoratedBox(
       decoration: BoxDecoration(
@@ -203,7 +208,7 @@ class ViewsLabPage extends StatelessWidget {
             onPressed: onRefine,
             expand: true,
             size: .compact,
-            fontSize: 13,
+            fontSize: FontSizes.md,
           ),
           const SizedBox(height: 4),
           SwitchRow(title: s.viewsProject, vm: project),
@@ -214,7 +219,7 @@ class ViewsLabPage extends StatelessWidget {
             initialValue: draft.value,
             minLines: 6,
             maxLines: 10,
-            style: mono(size: 12, color: c.text1),
+            style: mono(size: FontSizes.sm, color: c.text1),
             decoration: const InputDecoration().applyDefaults(
               inputDecorationThemeFrom(
                 theme.inputDecorationTheme,
@@ -229,13 +234,16 @@ class ViewsLabPage extends StatelessWidget {
             onPressed: onShowDraft,
             expand: true,
             size: .compact,
-            fontSize: 13,
+            fontSize: FontSizes.md,
           ),
           if (result.isNotEmpty) ...[
             const SizedBox(height: 16),
             label(s.viewsResult),
             const SizedBox(height: 6),
-            Text(result, style: boardText(size: 13, color: c.text2)),
+            Text(
+              result,
+              style: boardText(size: FontSizes.md, color: c.text2),
+            ),
           ],
         ],
       ),
@@ -373,7 +381,7 @@ class ViewsLabPage extends StatelessWidget {
                 separatorBuilder: (_, _) => const SizedBox(height: 12),
                 itemBuilder: (context, i) => SelectableText(
                   messages[i],
-                  style: mono(size: 11, color: c.text2),
+                  style: mono(size: FontSizes.xs, color: c.text2),
                 ),
               ),
               'data' => ListView.builder(
@@ -386,11 +394,11 @@ class ViewsLabPage extends StatelessWidget {
                     children: [
                       Text(
                         rows[i].key,
-                        style: mono(size: 11, color: c.text4),
+                        style: mono(size: FontSizes.xs, color: c.text4),
                       ),
                       Text(
                         '${rows[i].value}',
-                        style: mono(size: 13, color: c.text1),
+                        style: mono(color: c.text1),
                       ),
                     ],
                   ),

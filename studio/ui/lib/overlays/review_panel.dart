@@ -4,10 +4,15 @@ import 'package:material_ui/material_ui.dart';
 import '../alerts/notice.dart';
 import '../buttons/button.dart';
 import '../indicators/app_icon.dart';
+import '../indicators/app_icon_view.dart';
 import '../indicators/quality_mark.dart';
+import '../models/change_words.dart';
 import '../models/tone.dart';
 import '../theme/extensions/colors.dart';
 import '../theme/radii.dart';
+import '../theme/shades.dart';
+import '../theme/sizes.dart';
+import '../theme/spacing.dart';
 import '../theme/typography.dart';
 
 /// One staged change as the review card shows it.
@@ -26,7 +31,7 @@ final class ChangeCardVm extends Equatable {
   final String id;
 
   /// `Edit`, `Add`, `Remove`.
-  final String op;
+  final ChangeOpTag op;
 
   /// The key, shortened (`…/plc1/t2`).
   final String key_;
@@ -66,7 +71,7 @@ class ChangeCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.colors;
     return Container(
-      padding: const EdgeInsets.all(14),
+      padding: Insets.cardBody,
       decoration: BoxDecoration(
         color: c.ground2,
         border: .all(color: vm.allowed ? c.line1 : c.badLine),
@@ -80,17 +85,17 @@ class ChangeCard extends StatelessWidget {
             spacing: 10,
             children: [
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                padding: Insets.monoTag,
                 decoration: BoxDecoration(
                   color: c.ground4,
                   borderRadius: Radii.chip,
                 ),
                 child: Text(
-                  vm.op.toUpperCase(),
+                  vm.op.label.toUpperCase(),
                   style: TextStyle(
-                    fontSize: 11,
+                    fontSize: FontSizes.xs,
                     fontWeight: .w600,
-                    letterSpacing: 0.55,
+                    letterSpacing: Trackings.opTag,
                     color: c.text2,
                   ),
                 ),
@@ -105,7 +110,11 @@ class ChangeCard extends StatelessWidget {
               if (onRemove != null)
                 InkWell(
                   onTap: () => onRemove!(vm.id),
-                  child: AppIcon('ui_close', size: 16, color: c.text4),
+                  child: AppIconView(
+                    AppIcon.uiClose,
+                    size: IconSizes.md,
+                    color: c.text4,
+                  ),
                 ),
             ],
           ),
@@ -125,7 +134,7 @@ class ChangeCard extends StatelessWidget {
             ],
           ),
           QualityMark(
-            size: 12,
+            size: FontSizes.sm,
             vm: QualityMarkVm(
               label: vm.levelText,
               tone: vm.allowed ? Tone.good : Tone.bad,
@@ -224,7 +233,7 @@ class ReviewPanel extends StatelessWidget {
           border: Border(left: BorderSide(color: c.line2)),
           boxShadow: const [
             BoxShadow(
-              color: Color(0x66000000),
+              color: Shades.drawerShadow,
               blurRadius: 48,
               offset: Offset(-24, 0),
             ),
@@ -234,7 +243,7 @@ class ReviewPanel extends StatelessWidget {
           crossAxisAlignment: .stretch,
           children: [
             Container(
-              padding: const EdgeInsets.fromLTRB(22, 20, 14, 16),
+              padding: Insets.reviewHead,
               decoration: BoxDecoration(
                 border: Border(bottom: BorderSide(color: c.line1)),
               ),
@@ -250,7 +259,7 @@ class ReviewPanel extends StatelessWidget {
                         Text(
                           labels.title,
                           style: TextStyle(
-                            fontSize: 20,
+                            fontSize: FontSizes.panelTitle,
                             fontWeight: .w600,
                             color: c.text1,
                           ),
@@ -258,7 +267,10 @@ class ReviewPanel extends StatelessWidget {
                         if (labels.rights.isNotEmpty)
                           Text(
                             labels.rights,
-                            style: TextStyle(fontSize: 13, color: c.text3),
+                            style: TextStyle(
+                              fontSize: FontSizes.md,
+                              color: c.text3,
+                            ),
                           ),
                       ],
                     ),
@@ -275,9 +287,13 @@ class ReviewPanel extends StatelessWidget {
                       onTap: onClose,
                       borderRadius: Radii.button,
                       child: SizedBox.square(
-                        dimension: 40,
+                        dimension: AppSizes.reviewClose,
                         child: Center(
-                          child: AppIcon('ui_close', size: 18, color: c.text3),
+                          child: AppIconView(
+                            AppIcon.uiClose,
+                            size: IconSizes.lg,
+                            color: c.text3,
+                          ),
                         ),
                       ),
                     ),
@@ -287,7 +303,7 @@ class ReviewPanel extends StatelessWidget {
             ),
             Expanded(
               child: ListView(
-                padding: const EdgeInsets.fromLTRB(22, 16, 22, 16),
+                padding: Insets.reviewList,
                 children: [
                   if (error case final e?) ...[
                     Notice(
@@ -297,22 +313,22 @@ class ReviewPanel extends StatelessWidget {
                         tone: .bad,
                       ),
                     ),
-                    const SizedBox(height: 12),
+                    Gaps.reviewCards,
                   ],
                   if (cards.isEmpty)
                     Text(
                       labels.empty,
-                      style: TextStyle(fontSize: 13, color: c.text4),
+                      style: TextStyle(fontSize: FontSizes.md, color: c.text4),
                     ),
                   for (final card in cards) ...[
                     ChangeCard(vm: card, onRemove: onRemove),
-                    const SizedBox(height: 12),
+                    Gaps.reviewCards,
                   ],
                 ],
               ),
             ),
             Container(
-              padding: const EdgeInsets.fromLTRB(22, 16, 22, 20),
+              padding: Insets.reviewFoot,
               decoration: BoxDecoration(
                 border: Border(top: BorderSide(color: c.line1)),
               ),
@@ -337,7 +353,7 @@ class ReviewPanel extends StatelessWidget {
                               ),
                             ],
                           ),
-                    style: TextStyle(fontSize: 13, color: c.text3),
+                    style: TextStyle(fontSize: FontSizes.md, color: c.text3),
                   ),
                   Row(
                     spacing: 10,

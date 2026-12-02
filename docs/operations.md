@@ -18,13 +18,92 @@ its `data_dir` and from its links:
 | History rows | `history/days/*.redb` | the rows still in the write buffer: up to `buffer_flush_time` of each watch group (5 s by default) |
 | Gateway sessions | nothing: users log in again (the explorer's client reconnects and reopens its streams) | all |
 | A `set` or an action in flight | nothing: the caller gets an error and repeats it | that one request |
-| The audit journal | `audit/` | nothing already written; records a link put while the broker was away are not sent again (ADR 0029, decision 7) |
+| The audit journal | `audit/` | nothing already written; a link's records that the broker had received and not yet written (at most 1024, about one `fsync` of time); records a link put while the broker was away are not sent again (ADR 0029, decision 7) |
+
+**The audit journal: what is durable when.** One thread writes the journal.
+It takes the records that wait (at most 256) and writes them as one batch:
+one write, one `fsync`, then the anchor (`state_anchor_dir`). The records,
+their order, their CRC and their HMAC chain are the ones a write per record
+makes; only the number of `fsync`s differs.
+
+- A record the broker makes itself (an admin action, a login, a change of
+  role, an update: everything but the next item) is on disk before the
+  operation goes on. The caller waits for the `fsync` that covers its record;
+  a failed write is logged as `audit write failed`.
+- A record a link reports for its own `set`/`invoke` was never acknowledged:
+  the link puts it after the command and does not wait (ADR 0029, decision
+  7). The broker queues it in the order it arrived and writes it with the
+  next batch. A failed write is logged.
+- The queue holds 1024 records. When it is full, who adds a record waits;
+  nothing is dropped to make room. (The limit of 50 records per second for a
+  link over the network, ADR 0031 ADM-3, is apart and is itself audited as
+  `audit_dropped`.)
+- A stop (SIGTERM) writes the whole queue before the store closes. A kill
+  loses only link records that were still in the queue.
+- With `state_anchor_dir`, a batch of two or more records first writes the
+  anchor as `<lsn> <mac> +<n>`: "`n` records follow this head". After the
+  batch the anchor is the plain head again. A start after a kill inside a
+  batch finds that announcement and accepts any whole prefix of the batch;
+  no caller had an answer for those records. Without the announcement the
+  rule is as before: at most one record after the anchor.
+- **While the broker's own update is in its trial** (`update.json` says
+  `trial`, §2: from the moment the update is staged until
+  `update_confirmed`), the journal writes record by record: one write, one
+  `fsync`, the anchor at the plain head, exactly as every earlier version
+  did. A kill in a trial is followed by the previous version (the guard goes
+  back), and that version must open what this one left; a version from
+  before group commit does not read an announcement. So in a trial the
+  files never hold one. This is a rule, not a case for one version: what a
+  version in its trial leaves on disk is what the version before it opens.
+  The journal takes about one `fsync` per record for those minutes (the
+  rate of before); after the confirmation it writes batches again. The
+  same holds from the moment `rollback_update` is asked for a confirmed
+  update (`update.json` names who asked): the guard starts the previous
+  version next, however this process ends. The action answers only after
+  the switch holds: a batch that was being written is on disk and the
+  anchor is the plain head. And after a rollback, or a rollback that could
+  not be done whole (`rolled_back`, `failed`), until the version it left
+  current came up once (`settled`): until then the guard may switch again,
+  to the older version too (#153, 2026-11-30). The switch answers an error
+  when the anchor cannot be written at the plain head; `update.json` is
+  then not written. Every change of `update.json` while the broker runs is
+  made under one lock, and the journal follows each change in its order.
+- A downgrade by hand, outside a trial, to a version from before group
+  commit: stop the broker first (a stop leaves the plain head). Only after
+  a kill inside a batch can such a version refuse the anchor (`records
+  behind the WAL`): start the newer version once, or run `wyrmd verify`
+  and then `wyrmd init-anchors`.
+- A write to a control-plane WAL that fails (all stores: registry, flows,
+  users, audit) leaves no bytes behind: the file is cut back to the length
+  it had, and the store goes on. If the cut fails too, or if it was the
+  `fsync` that failed (what the disk holds is then not known), the store
+  takes no more writes until the broker starts again: every later change
+  is refused with `the store takes no more writes until it is opened
+  again`, an audit record is logged as `audit write failed`. A start reads
+  the file, drops a torn record and goes on. Nothing is appended after
+  bytes the store does not know (before: the next record followed them,
+  and the next start read a broken log).
+- If the journal's writer thread ever ends by a panic, the queue is closed:
+  every caller that waits, and every later one, gets an error (logged as
+  `audit write failed`); nobody waits for ever. The broker's operations go
+  on unaudited until a restart, and the log says so (`the audit writer
+  ended by a panic`).
 
 So the broker needs no cluster to survive its own crash: it needs to be
 started again, quickly, with the same `data_dir`. That is the supervisor's
 job.
 
 ## 2. Run under a supervisor
+
+### Platforms
+
+`wyrmd` is built for Linux x86-64, ARM64, 32-bit ARMv7 (Cortex-A7 and
+up), ARMv6 with VFP (Raspberry Pi Zero/1), all static (musl), and for macOS on Apple silicon and Intel
+(`packaging/wyrmd/README.md`). Windows is not a target. On 32-bit ARM,
+WASM links and the `wasm` flow node run on wasmtime's interpreter, about
+10 times slower than on the other targets; process links and everything
+else are native. Prefer the ARM64 build on a board that can run a 64-bit
+OS.
 
 ### systemd
 
@@ -64,6 +143,16 @@ WantedBy=multi-user.target
 ```
 
 Notes:
+- `data_dir` must belong to the user the broker runs as. The broker makes
+  it 0700 when `wyrmd keys import` writes `state.key` and the other key
+  files into it, and a standby does the same when it copies `secrets.bin`
+  and the replicated files; `data_dir/pki`, `links/<id>`, `links/<id>/data`,
+  `operators`, the backups' and restore points' directories are made 0700
+  too. Each of them must be a real directory owned by that user: one that
+  is a symlink (below `data_dir`), or that another user owns, is refused
+  with its path, and the broker does not write keys into it. `data_dir`
+  itself may be a symlink the operator set up (`/var/lib/wyrm` →
+  `/srv/wyrm`).
 - `wyrmd` stops cleanly on SIGINT and SIGTERM. A clean stop flushes the
   historian's buffers and gives each process link its SIGTERM (10 s, then
   a kill). A process link whose broker vanished without a signal sees its
@@ -85,7 +174,596 @@ Notes:
 - `wyrmd` as a container: one container per broker, `data_dir` on a volume,
   `restart: unless-stopped` (compose) or a restart policy of the orchestrator,
   `stop_grace_period` of 20 s so SIGTERM has time to flush. The process
-  links run inside the same container.
+  links run inside the same container. The image is `genctouk/wyrmd:<version>`
+  on Docker Hub (linux/amd64, linux/arm64, linux/arm/v7, linux/arm/v6; from
+  the first `docker-v<version>` release), or `wyrm/wyrmd:local` built from the
+  repository; a link in its own container is `genctouk/wyrm-link-<name>`
+  (`deploy/docker/README.md`). To update, change the tag and run
+  `docker compose pull && docker compose up -d` (updates mode `external`,
+  "A broker that updates itself" below).
+
+### Gateway TLS from the site CA (ADR 0051 §3)
+
+A gateway that listens beyond loopback needs TLS. Without a certificate of
+your own, let the broker issue one from its site CA:
+
+```json5
+gateway: { listen: "0.0.0.0:8445", tls: "site_ca" },
+```
+
+- At each start, before the gateway opens, the broker asks its site CA
+  (`data_dir/pki`, made on the first start) for a server certificate with
+  CN `gateway:<site>` and writes it to `data_dir/gateway/tls.pem` and
+  `tls.key` (0600).
+- The certificate names `<hostname>.local`, `wyrm-<site>.local` (the name
+  the DNS-SD announce gives; one DNS label: at most 63 characters, no `-`
+  at the end) and the addresses clients use: every non-loopback address of
+  the host when `listen` is unspecified (IPv4 and IPv6 except link-local for
+  `[::]`, IPv4 only for `0.0.0.0`), else only the listen address. On Linux
+  (OpenWrt too) the broker reads `/proc/net/if_inet6` and leaves out IPv6
+  addresses that are temporary (privacy addresses, RFC 8981), deprecated,
+  tentative or failed their duplicate check. On macOS and BSD the address
+  list gives no such flags (they need an `ioctl` that the broker does not
+  make), so every global IPv6 address is named, and a
+  host with privacy addresses gets a new certificate each time one
+  rotates; to avoid that, set `listen` to one address. The host
+  name is cut at its first dot; a host whose name cannot be read uses
+  `wyrm-<site>`. While the host has no usable address (before DHCP), the
+  certificate names only the `.local` names; it is issued again when an
+  address comes.
+- A restart keeps the certificate as it is while it names exactly the same
+  names and has more than 30 days left; otherwise the broker issues a new
+  one from the same CA. A certificate that names more (an address the host
+  no longer has) is issued again too. Clients pin the CA, not the
+  certificate, so a new one needs nothing on their side.
+- While the gateway serves, the broker reads the host's addresses every
+  30 s. When the names differ from the names of the certificate it serves
+  (an address from DHCP after the start, a new or lost address), or that
+  certificate has less than 30 days left, it issues a certificate for the
+  names and serves it from the next connection on, without a restart. A key
+  that is not the certificate's (a power cut between the two writes) also
+  makes a new pair. Open connections keep the old one. The log says
+  `gateway: certificate issued for <n> names`. `GET /api/info` `names` and
+  the device-key origins follow the new certificate at the same time.
+- Clients trust `data_dir/pki/ca.pem`. `ca_fp` in `GET /api/info`, the
+  `fp` key of the DNS-SD announce and `wyrmd ca fingerprint` are the code
+  of that CA.
+- Files of your own (`tls_cert`/`tls_key`) are read at the start and again
+  at each router rebuild (an ACL change): a renewed pair is served from
+  then on. At the start, a pair that cannot be read or does not match
+  stops the broker: `wyrmd` does not start, and the error names the
+  gateway. Fix the files and start again. At a rebuild, such a pair leaves
+  the certificate in force, with a warning in the log.
+- A key restore from another site's backup (other keys, ADR 0048) sets
+  aside `data_dir/gateway/tls.{pem,key}` with everything else the replaced
+  CA issued, and the site CA issues the gateway's certificate again at the
+  next start. A certificate that the site CA did not sign is never kept.
+- `tls` excludes `tls_cert`/`tls_key`. A certificate from a public CA (for
+  the remote MCP connector, [claude.md](claude.md)) still goes in
+  `tls_cert`/`tls_key`.
+
+### First admin from a setup code (ADR 0051 §3)
+
+A broker made from an image carries no password. Its first admin comes
+from a one-time setup code; the image holds only the code's hash.
+
+1. Make a code on any machine: `wyrmd setup-code`. It prints the code on
+   the first line (`ABCD-EFGH-…`, 26 base32 characters) and its hash (64
+   hex digits) on the second. It needs no `wyrmd.json5`.
+2. Write the hash line into a file and name it in the configuration:
+
+   ```json5
+   gateway: { listen: "0.0.0.0:8445", tls: "site_ca", setup_file: "/etc/wyrm/setup" },
+   ```
+
+3. Give the code to the person who sets the broker up, apart from the
+   image. Keep it secret: whoever has it makes the first admin. Keep the
+   hash like a secret of the image too (the file, the image, the build
+   service): whoever holds it can prove a CA to a client that has the code.
+4. Start the broker. While no user exists, it moves the hash into
+   `data_dir/gateway/setup.hash` (0600) and deletes `setup_file`. The log
+   says `gateway: setup code taken in`.
+5. The person runs `wyr setup` on a computer in the same network (Studio's
+   screen for the code is planned, not built). `wyr` is not published as a
+   binary yet; `cargo install --locked --git https://github.com/gencto/wyrm wyr`
+   builds it (Rust needed), or `cargo install --locked --path tools/wyr` in a
+   clone:
+
+   ```sh
+   wyr setup --gateway https://wyrm-<site>.local:8445 --ca-out site-ca.pem
+   ```
+
+   `wyrm-<site>.local` is the name the broker announces and its
+   certificate carries (the site in lower case, each character other than
+   a letter or a digit a `-`, cut to 63 characters with no `-` at the end);
+   where it does not resolve, use the device's
+   IP address. `wyr setup` asks for the code (echo off on Linux and macOS;
+   elsewhere the input shows; Ctrl-C there ends `wyr setup` with exit code
+   130 and the echo back on), checks the
+   gateway's proof with it as the steps below say, then asks for the
+   admin's password twice (`--user` names the admin, `admin` by default).
+   The right code makes that admin, and the setup is over: the code cannot
+   be used again. `wyr setup` logs in as the new admin to check it, and
+   prints the code of the device's CA (32 hex digits in groups of four):
+   keep it, Studio and `wyrmd ca fingerprint` show the same one.
+   `--ca-out` writes that CA as PEM, the `--gateway-ca` of `wyrm-mcp` and
+   `wyrm-agent`. When stdin is no terminal, the code is its first line and
+   the password its second. Neither is ever taken from the command line.
+
+The first contact is how the client learns which CA to trust (owner's
+answer 3 of ADR 0051), so the code proves the server to the client before
+the client proves the code to the server. A client (`wyr setup`, through
+`wyrm_gateway_client::setup`) does this, in this order:
+
+1. Read `GET /api/info` over TLS, accepting the certificate for now. With a
+   setup pending and TLS on, the answer holds `ca` (the DER of the CA) and
+   `setup_proof`: HMAC-SHA-256 keyed with the setup hash over
+   `"wyrm-setup-proof-v1\n"` and the bytes of `ca`.
+2. Compute the hash from the typed code and verify `setup_proof` against
+   the `ca` it was shown (`wyrm_core::setup::verify_setup_proof`). Check
+   that the certificate of the connection chains to that `ca`. If the proof
+   is missing or does not verify, stop: send nothing, and say that the
+   device is not the one the code belongs to.
+3. Only then send `POST /api/setup {code, user, password}` on a connection
+   that trusts that `ca` alone.
+4. Pin that `ca` for every later connection.
+
+Without the hash, nobody can make a proof for a CA of their own, so a
+device that answers in place of the broker gets neither the code nor the
+new admin's password. Over plain HTTP (loopback) there is no `ca` and no
+proof. With TLS files of your own, the gateway must know the CA that
+issued its certificate: set `gateway.tls_ca`, or put the chain into
+`tls_cert`. One certificate with no `tls_ca` gives no proof, so the
+broker does not start while a setup can still happen with it: a
+`setup_file` is there and no user exists, or `data_dir/gateway/setup.hash`
+is pending. Set `tls_ca`, put the chain into `tls_cert`, or remove
+`setup_file` and `setup.hash`. Once the setup is over, a `setup_file` left
+in `wyrmd.json5` (a board image keeps it) is only a warning in the log.
+
+- The code may be typed in lower case, with spaces or `-` between the
+  groups, or with none. Its last character must be the one `wyrmd
+  setup-code` printed: another one that differs only in the 2 unused bits
+  of base32 is refused as a wrong code, so a code has one text.
+- Wrong codes count against the failed-login limits, as wrong passwords
+  do: 5 failures per 60 s for one user name from one address, and 20
+  failures per 60 s from one address over all user names (an IPv6 address
+  counts by its /64). Logins and setup attempts share both budgets; past
+  them the gateway answers `429`. They are audited as
+  failed logins with the reason `setup_code_wrong`; the first admin as a
+  user added by `setup`. Neither the code nor its hash is logged.
+- Once a user exists, a setup is void. A `setup_file` is then ignored and
+  deleted, and a `setup.hash` (a restored backup, a crash between the new
+  admin and the removal) is deleted at the next start. `/api/setup`
+  answers `409 no_setup`.
+- A `setup_file` that is not 64 hex digits (white space around them aside)
+  stays where it is, with a warning in the log that names it. A
+  `setup_file` that cannot be deleted is a warning too; it is void once a
+  user exists.
+- A damaged `data_dir/gateway/setup.hash` with no user is logged at start
+  with its path and reason, and `/api/info` shows no `setup`. To recover,
+  stop the broker, make a new code with `wyrmd setup-code`, write its hash
+  into `setup_file`, and start again: the new hash replaces the damaged
+  file.
+- `WYRM_GATEWAY_ADMIN_PASSWORD` still works. When it creates an admin, a
+  setup file of the same start is void.
+- A warm standby (ADR 0036) does not receive `data_dir/gateway/setup.hash`:
+  a pending setup belongs to its host. Make each host of a pair from an
+  image with its own `setup_file`. Users replicate, so once the first admin
+  exists on the active, the setup of the other host is void. A following
+  standby does not read its `setup_file`; the file is dropped when that
+  host's broker opens as an active (at its promotion), as above.
+
+### Seed packages (ADR 0051 §1)
+
+A broker made from an image can install link packages on its first start.
+The image cannot put them into `data_dir/packages`: `data_dir` is made at
+the first start, and the broker removes a package directory that its
+registry does not know. So the image carries the packages in a read-only
+directory with a list:
+
+```json5
+packages: { seed_dir: "/usr/share/wyrm/seed" },
+```
+
+`/usr/share/wyrm/seed/seed.json`:
+
+```json
+{
+  "format": "wyrm-seed/1",
+  "links": [
+    { "link": "modbus", "file": "modbus.zip", "accept": true },
+    { "link": "mqtt", "file": "mqtt.zip" }
+  ]
+}
+```
+
+- `format` must be `wyrm-seed/1`. An unknown field is an error. `link` is
+  the id of the new link. `file` is a package zip (as for `install_zip`) in the
+  same directory. `accept` (default `false`) is the
+  *Accept requested rights* of `install_zip`: without it, a package that
+  asks for a network allowlist or grants is not installed.
+- `file` is a plain name: no `/` or `\`, no leading `.`, not empty. The
+  broker opens it without following a symlink. The seed directory itself
+  may be a symlink. A zip is bounded as for `install_zip` (64 MiB).
+- On the first start, once the router listens, the broker installs each
+  entry as `sys/links ▸ install_zip` does, with the same checks, as the
+  subject `broker:seed` (in the audit journal). An entry whose link exists
+  already (a restored backup) is skipped before its file is read: the seed
+  never changes that link or updates its package. A new link of a package
+  that is installed at another version is an update, as with
+  `install_zip`: the package moves to the seed's version, with every link
+  that runs it ([links.md](links.md) §5a). The seed's version may be the
+  older one: then the shared package goes back to it. Keep the seed's
+  packages at the versions the image is made for.
+- One entry that fails does not stop the others. When every entry was
+  tried, the broker writes `data_dir/seed.done` (0600, written whole) and
+  never runs the seed again. The file holds the time and, per link, `ok`,
+  `skipped: the link exists`, `started and not finished: …` (below), or
+  the message of the failure. The log says `seed: link <id> installed`,
+  `… skipped (exists)`, or a warning with the message.
+- The seed runs at the first start that finds `seed.json` and no
+  `seed.done`. Normally that is the first start. A broker that has run
+  for a long time without a seed (a `seed_dir` with no `seed.json`) also
+  installs the links of a `seed.json` that an image update adds, at its
+  next start.
+- To run the seed again, delete both `data_dir/seed.done` and
+  `data_dir/seed.progress.json` and restart. Links that exist are skipped,
+  failed entries are tried again. With `seed.progress.json` left in place
+  (only `seed.done` deleted), entries that have an outcome in it are not
+  tried again, and the new `seed.done` repeats their old outcomes.
+- Each install is one operation of its own: a router rebuild (an ACL
+  change, a process link that the seed installed) waits for the install in
+  progress, not for the whole seed. While a rebuild holds the broker, the
+  seed waits (up to 60 s). If the broker closes meanwhile, the seed stops
+  without `seed.done` and goes on when the admin starts again.
+- `data_dir/seed.progress.json` (written whole) records, per link, when its
+  install started and its outcome; it goes when `seed.done` is written. A
+  run that stops before `seed.done` (a rebuild, a stop, a power cut) goes
+  on at the next start from this file:
+  - an entry with an outcome keeps it and is not tried again;
+  - an entry that started and has no outcome was cut short during its
+    install. Its link or package may be half made (a link without its
+    grants), so this holds also when its link exists: it is not reported
+    as skipped. The broker logs a warning, writes `started and not finished: …`
+    in `seed.done` and does not install it again. Check the link and its
+    package: install it again with `install_zip`, or remove it;
+  - the other entries are tried.
+- A warm standby (ADR 0036) receives `seed.done` and `seed.progress.json`
+  with the other replicated files. A promoted standby never runs a
+  finished seed again, so links that the operator removed do not come back;
+  an unfinished seed goes on where the active stopped. The standby copies
+  the files and the registry WAL in separate polls, so the two can differ
+  by a poll at a failover. A link the active was installing just before
+  the failover can then show as `skipped: the link exists` (the registry
+  has the link, the copied progress file does not) or as `started and not
+  finished` on the promoted host. Check such a link as above.
+- An entry whose install succeeded but whose outcome could not be written
+  to `seed.progress.json` (a full disk) shows as `started and not finished`
+  at the next run. The link is there; check it as above.
+- A `seed.json` that is missing or cannot be read (bad JSON, another
+  `format`, a link listed twice, more than 256 links) installs nothing and
+  writes no `seed.done`. The broker logs a warning and tries again at every
+  start. A `seed.progress.json` that cannot be read does the same.
+
+### Board images (ADR 0051 §4)
+
+A board's **base image** is OpenWrt with `wyrmd` and an empty 4 MiB config
+region. `wyr image build` writes your configuration into that region, on
+your machine: nothing of it goes to a server. The device reads the region
+at its first boot and wipes it. The image builder of the install page
+(https://wyrm.gencto.uk/install/, path "USB or SD image"; "The image
+builder" below) does the same in a browser, with the same code.
+
+You need three files: the base image of the board (`.img`, or `.img.gz` as
+downloaded), the index it was published with (`index.json`, format
+`wyrm-images/1`) and your `wyrmd.json5`.
+
+```
+wyr image build --image wyrm-rpi4-0.9.0-openwrt-25.12.6.img.gz --index index.json --board rpi4 \
+    --config wyrmd.json5 --new-setup-code --out plant-rpi4.img
+```
+
+It prints the output path and, with `--new-setup-code`, one more line:
+`setup code: ABCD-EFGH-…`. That is the only time the code is shown; the
+image holds its hash, which is printed nowhere. Give the code to the person
+who sets the broker up, apart from the image (see "First admin from a setup
+code" above). Then write `plant-rpi4.img` to the card.
+
+| Option | File in the region | Meaning |
+|---|---|---|
+| `--config <file>` | `wyrmd.json5` | the broker's configuration; required |
+| `--network <file>` | `network` | the device's network as a UCI file; without it the device is a DHCP client |
+| `--seed <file>` | `seed.json` | which of the carried links are installed at the first start (`wyrm-seed/1`) |
+| `--new-setup-code` | `setup` | make a setup code, store its hash, print the code once |
+| `--setup-hash-file <file>` | `setup` | a file with the hash of a code made before (the second line of `wyrmd setup-code`: 64 hex digits, white space around them ignored); not with `--new-setup-code` |
+| `--authorized-keys <file>` | `authorized_keys` | SSH public keys for `root`; without it the device has no SSH login |
+| `--timezone <tz>` | `timezone` | one IANA name, for example `Europe/Kyiv`: `A-Z a-z 0-9 _ + / -`, not starting with `/`, without `..` |
+| `--ntp <servers>` | `ntp` | NTP servers separated by commas, at most 16; each a host name or an address of `A-Z a-z 0-9 . : _ -`, not starting with `-` (an IPv6 address without brackets: `2001:db8::1`) |
+| `--choices <file>` | all of them | what a person chose (`wyrm-choices/1`, as the image builder of the install page makes it): site, DHCP or a static IPv4 address, links, time zone, NTP, SSH keys; the files are made from it (`wyrm_image::Choices::files`, the page's own code). Not with `--config`, `--network`, `--seed`, `--authorized-keys`, `--timezone`, `--ntp`; needs `--catalog` and `--new-setup-code` or `--setup-hash-file` |
+| `--catalog <file>` | | the links the image offers (built-in drivers, the broker's own links, packages of its seed directory), for `--choices` |
+| `--out <file>` | | the image to write, raw; an existing file is replaced only with `--force` |
+
+What the command checks, in this order:
+
+1. The index has the board, and the files fit the region and are text.
+   The configuration is one the device takes ("On the device" below): the
+   site, `data_dir`, the time zone and the NTP servers. This is refused
+   before the image is read.
+2. The region at the index's `config_offset` does not hold a configuration
+   already. **An image is assembled only from a base image**: an assembled
+   image is refused, so take the base image as it was published.
+3. The image has the size and the SHA-256 of its index entry. Any other
+   file is refused (a broken download, another board, another release):
+   the offset is right for those bytes only.
+4. The region is the empty one a base image carries (`WYRMCFG0` and zeros).
+
+- The image is read once: it is copied, unpacked when it is gzip (told by
+  its first two bytes, not by its name) and hashed in the same pass.
+- The output is written as a temporary file beside `--out`
+  (`<name>.<pid>.tmp`) and renamed at the end. A refused or failed run
+  leaves no output and no temporary file, and an existing `--out` stays as
+  it was. A run that is interrupted (a kill, a power loss) can leave that
+  temporary file (0600): remove it. It holds what the output would.
+- `--out` is never the base image itself, also with `--force`.
+- A gzip image may have several members (as `pigz` writes it). The
+  published `.img.gz` is one gzip member, a normal gzip file: `gunzip`,
+  `zcat`, Raspberry Pi Imager, `balenaEtcher` and `bmaptool` read it, and
+  Raspberry Pi Imager estimates the image's size right from its last four
+  bytes.
+- The output is readable by its owner only (0600 on Unix). It holds the
+  setup hash and your configuration: keep it like a secret, as the hash
+  itself (whoever holds the hash can prove a CA to a client that has the
+  code).
+- The hash of a code made before is read from a file, never from the
+  command line (other users of the machine see a command line, and the
+  shell keeps it). Keep the hash file private (0600) and delete it after
+  the build.
+- Without `--new-setup-code` and `--setup-hash-file` the image has no setup
+  hash: nobody can make the first admin from the network.
+
+`wyr image inspect --image <file> --index index.json --board <id>` shows
+what the region of an image holds, raw or gzip:
+
+```
+board: rpi4
+region: assembled
+wyrmd.json5 412
+setup 64
+authorized_keys 96
+```
+
+`region: empty` is a base image. Each line after it is a file name and its
+size in bytes. No content is shown, of `setup` and `authorized_keys` least
+of all. A raw file of another size than the index says is refused. A
+gzip file is unpacked only up to the end of the region: it is refused when
+it ends before that, and a longer one is not told (`wyr image build`
+refuses it by its SHA-256). A file with no region at the offset is
+refused. A line `WARNING: …` after the files tells of a setup hash or a
+seed that the image's `wyrmd.json5` does not name (the broker of that
+device will never read it), or of a configuration the device refuses (the
+rules in "On the device" below). `wyr image build` does not write such an
+image.
+
+#### The image builder
+
+The install page https://wyrm.gencto.uk/install/ builds the card in your
+browser on its path "USB or SD image", from the base images of the latest
+images release (`images-v*`) that the site carries. The path then offers the
+boards that `packaging/images/boards.json` marks `listed`; with no image on
+the site it is marked planned. The address https://wyrm.gencto.uk/start/,
+where the builder had a page of its own until 2026-11-29, sends to
+`/install/#image`, which opens the page on that path. You choose, on the
+install page:
+
+- the board (step 1, "Where it runs");
+- the links (step 2): the built-in drivers, the broker's own links (the
+  scheduler, alarms, DQL and uplink), and the packages the image carries. A
+  link the image does not carry is left out of the image and named beside
+  Build: install it from Studio once the broker runs. An image runs every
+  link inside the broker;
+- the site name (step 3);
+
+and in the builder, under step 4:
+
+- DHCP or a static IPv4 address (address, prefix, gateway, DNS), on the
+  board's LAN ports. The address and the gateway may not be a network,
+  broadcast, loopback, multicast, link-local (169.254.0.0/16) or reserved
+  (240.0.0.0/4) address. There is no Wi-Fi: the device is a plain host on a
+  wire;
+- the time zone (your browser's by default) and NTP servers;
+- SSH public keys for `root` (optional).
+
+**Build** checks the choices with the device's rules, in the
+WebAssembly of `crates/wyrm-image-web`: the code of `wyr image build
+--choices`. A refusal is shown at its field (at Build for the site and the
+links). A site name the install page refuses holds Build. Then it makes a one-time setup
+code. The code is shown once, with a QR code; the image holds only its
+hash. **Download** stays off until you tick "I wrote it down". It fetches
+the base image from the site, checks its size and SHA-256 against the index
+and writes your region into it as it streams through the browser. It saves
+`wyrm-<board>-<site>.img.gz`: one gzip member, which the imagers read as
+they read the published base image. A change of any choice voids the build
+and its code, and a download in progress stops; the same choice made again
+(the page drawn again, another path and back) keeps them.
+
+- The page asks only its own origin: the index, the catalog of links, the
+  image, the page's files. Your choices, the code and its hash stay in the
+  browser. The page writes nothing to `localStorage`, cookies or the URL.
+  The base image is kept in the browser's Cache API, so a second build does
+  not download it again.
+- The page trusts the index because it comes from the site over HTTPS. A
+  signature over the index waits for the release key (ADR 0051).
+- The browser holds the compressed base image and the finished file, about
+  3 to 4 times the size of the download (about 130 MiB for a 35 MiB
+  download), never the raw image.
+- Without JavaScript, or with no image on the site yet, use `wyr image
+  build` as above. The page then says so.
+- Studio does not ask for the setup code yet. Make the first admin with
+  `wyr setup`, as "First admin from a setup code" above shows; the page
+  names the command with your site's `wyrm-<site>.local`.
+- The time zones offered are your browser's list as the device's zoneinfo
+  names them: the image carries every IANA name, the old ones too, but
+  none under `Etc/` (`Etc/UTC` is offered as `UTC`). A name the device does
+  not have would leave its clock on UTC (the first boot logs a warning).
+- With a static address, give DNS servers, or NTP servers by their
+  addresses: without DNS the device cannot resolve the names of the OpenWrt
+  pool.
+- The page links the source of the release its images came from: the site's
+  index names its tag (`release`, written by `tool/site/fetch_images.py`).
+- GitHub Pages sends a `.img.gz` as `application/gzip` without a
+  `Content-Encoding`, so the browser hands the page the published bytes. A
+  server that sent it as `Content-Encoding: gzip` of the raw image would
+  have the browser unpack it on the way; the page sees that the bytes are
+  no gzip and says so instead of a hash error.
+
+The site's `install/images/index.json` is a filtered copy of the release's
+`index.json`: the entries of the listed boards only
+(`tool/site/fetch_images.py`), each entry unchanged, so its SHA-256 is not the
+one in the release's `SHA256SUMS`. `wyr image build` takes either for a
+listed board; the release's file also has the boards that are not listed.
+
+#### Write the card
+
+Write the assembled image whole to the card with `dd` or an imager
+(Raspberry Pi Imager, `balenaEtcher`). Use a card at least 34 MiB larger than
+the image: the rest becomes the data partition at the first boot ("On the
+device" below). If Raspberry Pi Imager offers OS customisation, choose No: it
+does not apply to this image (the configuration is in its config region). The rows of `packaging/images/boards.json` carry these
+notes:
+
+| Board | `--board` | How it boots |
+|---|---|---|
+| Raspberry Pi 4 B / 400 / CM4 | `rpi4` | from the microSD card. A board that boots from a USB stick finds its partitions there by itself; not tried on a board yet. |
+| Raspberry Pi 5 / 500 / CM5 | `rpi5` | from the microSD card. A board that boots from a USB stick or an NVMe disk finds its partitions there by itself; not tried on a board yet. |
+| Banana Pi BPI-R4 (4 GB) | `bpi-r4` | **from the SD card only**: set the boot switch to SD and leave the card in. With a static address, connect the board through a LAN port (lan1–lan3 or the LAN SFP cage); the WAN ports are not configured. Do not install onto the eMMC: OpenWrt's install writes its own partition table there, without the config region and the data partition, and the configuration does not go with it. |
+| Banana Pi BPI-R4 (8 GB) | `bpi-r4-8g` | not built: OpenWrt 25.12.6 publishes no image for the 8 GB board. |
+| QEMU `virt` (arm64) | `qemu-armsr` | tests only: `qemu-system-aarch64 -M virt` with UEFI firmware, the image as a virtio disk grown before the first boot (`qemu-img resize -f raw plant.img 1G`; `packaging/images/README.md`, "Boards"). |
+
+No image has been booted on a real board yet: the boards were built and
+their partition tables checked, and the `qemu-armsr` image boots in the
+smoke test.
+
+#### A base image of your own
+
+The project publishes base images; `wyr image base` makes one locally with
+OpenWrt's ImageBuilder in a container (`docker` or `podman`, no root), for
+a board of `packaging/images/boards.json`:
+
+```
+wyr image base --board rpi4 --wyrmd <wyrmd for aarch64, static musl> \
+    --wyrmd-version 0.9.0 --out dist/images
+```
+
+It leaves the raw image, its gzip (one member, as published), the package
+manifest and `index.json` in `--out`: `wyr image build` takes the image and
+the index. The index entry
+records the image's size, SHA-256 and `config_offset`, the version and the
+SHA-256 of the `wyrmd` binary, and the SHA-256 of the manifest. The OpenWrt
+release, the ImageBuilder archive (by SHA-256) and the build container (by
+digest) are pinned in `boards.json`; the packages the ImageBuilder fetches
+are signed by the release, not pinned, so two builds of one release can
+differ in them, and the manifest's hash tells them apart.
+
+The layout of a board never changes: the root partition has one size for
+the life of the board, and `boards.json` records where the config region
+lies (`config_offset`); a build that puts it elsewhere is refused. An image
+ends at most 1 MiB after its config region, where the data partition of a
+card starts. An image with another layout, written over a device, loses
+that device's data. `packaging/images/README.md` has the details;
+`packaging/images/verify-table.sh <image>` checks a built image's partition
+table with `sfdisk` and `sgdisk`.
+
+#### On the device (OpenWrt)
+
+The image runs the broker as the procd service `wyrmd` (`logread -e wyrm`,
+`/etc/init.d/wyrmd restart`). `packaging/openwrt/README.md` describes the
+package; what an operator meets:
+
+- **First boot.** Before the network starts, the device reads the config
+  region, checks it (magic, length, SHA-256, the file names, each file),
+  puts the files in place and wipes the region. A region that is damaged
+  or holds anything else is refused as a whole and nothing is applied; the
+  console and the log say why. A power loss while the files are put or the
+  region is wiped is safe: the next boot applies the region again, or
+  wipes it again. A power loss while the data partition is made (between
+  `sfdisk --append` and the label `wyrm-data`) is not: it leaves a
+  partition without the label, the next boot formats nothing and starts
+  no broker, and the console says so. Then write the image to the card
+  again (`packaging/openwrt/README.md`, "The data partition").
+- **An image without a configuration** (a base image written to the card
+  as it is) does not start the broker: nothing listens and nothing is
+  written to the data partition. The console says so and names `wyr image
+  build`. Assemble an image and write the card again.
+- **What your `wyrmd.json5` must say** on a board: `site: "<name>"` in
+  the outermost object, once (1 to 64 of `A-Z a-z 0-9 _ . -`, not starting
+  with `.`: it names a directory on the data partition), `data_dir:
+  "/srv/wyrm"` in the outermost object (the data partition; a relative or
+  another path is refused), `gateway: { listen: "0.0.0.0:8445", tls:
+  "site_ca", setup_file: "/etc/wyrm/setup.d/setup" }` for a setup code,
+  and `packages: { seed_dir: "/usr/share/wyrm/seed" }` with `--seed`.
+  `wyr image build` refuses a setup code or a seed whose path the
+  configuration does not name (the broker would never read the file), and
+  a site, a `data_dir`, a time zone or NTP servers the device does not
+  take. The rules are those of the device's scripts (`site.sh`,
+  `first-boot.sh`), one set: the crate `wyrm-image` checks them
+  (`ConfigFiles::check_device`), and its tests read the scripts. The
+  device checks the site again before it applies anything.
+- **The data partition.** At the first boot with a configuration the
+  device adds an ext4 partition (label `wyrm-data`) in the rest of the
+  card, 1 MiB after the config region, and mounts it at every boot before
+  the broker starts: the partition at `/srv/wyrm-part` (root's), its
+  directory `broker` at `/srv/wyrm`, the broker's `data_dir`. The
+  partition ends at least 1 MiB before the end of the card: imagers zero
+  the first and the last MiB of a drive when they write it (Raspberry Pi
+  Imager does on every write; `balenaEtcher` and `bmaptool` may too). The
+  card must be at least 34 MiB larger than the image. A partition that was there before the boot is
+  never formatted. Without a mounted data partition the broker does not
+  start, and the console says why.
+- **Writing the card again** with a newer image of the same board keeps the
+  data partition: the first boot finds the label and formats nothing. With
+  the same site in the new configuration the broker goes on with its data
+  (its CA, users, links, history). With another site, the old data is
+  renamed to `/srv/wyrm-part/.replaced-<old site>-<n>` and the broker
+  starts as a new site; that directory is never merged and never
+  deleted. A `broker` directory whose site cannot be read is set aside the
+  same way, as `.replaced-unknown-<n>`. Copy out what you need from it (as
+  root) and remove it yourself. The data partition belongs to the card; to
+  start clean, wipe the card before you write the image. With the same
+  site, the new image's **setup code is void**: a user exists, so the
+  broker offers no setup (`POST /api/setup` answers 409); log in as
+  before. Its **`seed.json` is not applied again**: `data_dir/seed.done`
+  of the first start is kept, so install the links of the new seed by
+  hand (or delete `seed.done` and `seed.progress.json`, "Seed packages"
+  above). An image with
+  another layout (a board whose `config_offset` changed, which `boards.json`
+  forbids) would add the data partition at another place and not find the
+  data.
+- **`sysupgrade` is not tried.** The project publishes no sysupgrade image,
+  and updating the system in the field is not decided (ADR 0051). Write the
+  card again instead. What the package declares for a `sysupgrade`
+  (`/lib/upgrade/keep.d/wyrm`): it keeps `wyrmd.json5` and the markers of
+  the first boot and of the host role, never the setup hash. With those
+  markers kept, the first boot and the host role do not run again, so a
+  configuration in the new image's config region is not read.
+- **The broker runs as the user `wyrm`**, as under systemd. It may open
+  serial ports (group `dialout`).
+- **The device is a plain host**: a DHCP client, no DHCP server, the
+  firewall closed except 8445/tcp (gateway), 7448/tcp+udp (peers and TLS
+  listeners) and 5353/udp (mDNS: how Studio finds the device). Another port needs a firewall rule on the device.
+  A `--network` file replaces `/etc/config/network`; keep the interface
+  names `lan`, `wan`, `wan6`.
+- **No login** without `--authorized-keys`: SSH is off and `root` has no
+  password. With keys, SSH takes those keys only.
+- **Time.** The first start waits up to 120 s for NTP before the broker
+  makes the site's CA, then goes on with the clock as it is. With a
+  network that reaches an NTP server the wait is short (in QEMU the clock
+  is set about 19 s after the boot); the log says `no NTP answer` when the
+  wait ran out.
+- **The host name** becomes `wyrm-<site>` (when the site is a valid host
+  name), so the gateway's certificate names `wyrm-<site>.local`. A name you
+  gave the device yourself is kept.
+- **`/etc/init.d/wyrmd reload` is a restart**: the broker reads its
+  configuration only when it starts.
 
 ### Recovery time
 
@@ -115,7 +793,7 @@ processes and the last output of the link process. Run it on the target
 hardware:
 
 ```bash
-cargo test --release -p wyrmd --test e2e broker_restart_rto -- --nocapture
+cargo test --release -p wyrmd --test e2e_standby broker_restart_rto -- --nocapture
 ```
 
 Measured figures live in `docs/backlog.md` item 13 beside the `wyr bench`
@@ -154,12 +832,19 @@ Two brokers of one site on two hosts, one active, one following. The
 standby copies the control plane (the registry, flow definitions, gateway
 users), `secrets.bin`, the link tokens, the links' private data (the
 sealed stores of the scheduler, alarm, DQL and uplink links, runtime edits
-of drivers, the agent's store), the installed packages and the broker
-storage and the historian's rows as they change, and takes over when
+of drivers, the agent's store), the installed packages, the seed's
+`seed.done` and `seed.progress.json`, and the broker storage and the
+historian's rows as they change, and takes over when
 the active is away. It runs no router and polls no device until then.
+A poll the active answers `busy` (its queue of replication queries is
+full) counts as an answer: the active is not away. It answers `busy` only
+while its serve loop took a query in the last 6 s (twice the standby's
+wait for one answer); a full queue that does not move answers nothing, and
+the standby counts the active as away as before.
 What it does not copy: files over 64 MiB in a link's data or a package
-(they are logged and skipped), and the audit journal (it stays on the
-host that wrote it).
+(they are logged and skipped), the audit journal (it stays on the
+host that wrote it), and a pending setup code (`gateway/setup.hash`,
+"First admin from a setup code" above).
 
 Set it up once:
 
@@ -322,6 +1007,306 @@ Rules of thumb:
   at its head; a history that forked (a record the standby never got) is
   moved aside as `state.stale.<n>` and copied again from the active.
 
+### A broker that updates itself (ADR 0048 §2)
+
+By default a broker is updated by hand: replace the binary, restart
+(`updates.mode: "off"`). Two other modes are set on the host, in
+`wyrmd.json5`:
+
+```json5
+updates: {
+  mode: "self",                       // "off" (default), "external", "self"
+  channel: "https://…/releases.json", // the signed channel file; optional for "self"
+  keys: ["<Ed25519 public key, hex>"],// release keys trusted besides the built-in ones
+  trial_s: 180,                       // 10 to 3600: how long a new version has to prove itself
+  keep_days: 7,                       // 1 to 90: how long a confirmed update can be rolled back
+}
+```
+
+- `external` (a container, a distribution package): the broker reads the
+  index and shows `sys/latest`, `sys/update_available` and, in
+  `sys/update_hint`, what to run. It never replaces itself: `update` is
+  refused with that text. Change the image tag where the container is
+  defined and run `docker compose pull && docker compose up -d`, or install
+  the new package and `systemctl restart wyrmd`. Make a backup first
+  (section 3).
+- `self`: `sys/~act/update` replaces the broker and takes the new version
+  back when it does not prove itself. It needs the layout and the unit
+  below. Linux and macOS only.
+
+`updates.channel` is a public URL: `https://` (plain `http://` only to a
+loopback address, for a mirror on the broker host). A URL with a user or
+password, a query string or a fragment is refused when the configuration
+is read: the channel is shown in `sys` and in the config copy of a
+backup, so it must hold no credential. A private mirror is reached
+through the network (a VPN, a mirror on the plant network), not through a
+token in the URL.
+
+The release key: this version of `wyrmd` has **no built-in release key**.
+A broker trusts only the keys in `updates.keys`; with none, every update
+is refused. `packaging/wyrmd/README.md` says how a key is made.
+
+#### Layout and unit
+
+```
+/opt/wyrm/versions/0.1.0/wyrmd       one directory per version
+/opt/wyrm/versions/0.2.0/release.json, release.sig   the signed release a version came from
+/opt/wyrm/current -> versions/0.1.0  a symbolic link, switched by one rename
+/opt/wyrm/bin/wyrmd-guard            a copy of the previous version's binary
+/opt/wyrm/bin/trusted.json           versions put there by hand, with the SHA-256 of each binary
+```
+
+1. As root, make the layout from the binary you have:
+   `wyrmd install-layout /opt/wyrm`. It prints the unit lines and names
+   that binary in `bin/trusted.json`.
+2. Set the owners. The broker writes new versions and switches `current`;
+   it must not be able to change the guard:
+   ```bash
+   chown root:wyrm /opt/wyrm && chmod 1775 /opt/wyrm     # sticky: the broker cannot move bin/ away
+   chown -R root:root /opt/wyrm/bin && chmod 755 /opt/wyrm/bin
+   chown -R wyrm:wyrm /opt/wyrm/versions
+   chown -h wyrm:wyrm /opt/wyrm/current
+   chown root:wyrm /etc/wyrm/wyrmd.json5 && chmod 640 /etc/wyrm/wyrmd.json5
+   ```
+3. Change the unit of section 2:
+   ```ini
+   # as the broker's user: takes a failed update back, verifies what starts
+   ExecStartPre=/opt/wyrm/bin/wyrmd-guard -c /etc/wyrm/wyrmd.json5 update-guard
+   # as root ("+"): keeps the guard the verified binary of the current version
+   ExecStartPre=+/opt/wyrm/bin/wyrmd-guard -c /etc/wyrm/wyrmd.json5 guard-refresh
+   ExecStart=/opt/wyrm/current/wyrmd -c /etc/wyrm/wyrmd.json5
+   ReadWritePaths=/var/lib/wyrm /opt/wyrm
+   Restart=always
+   ```
+   `Restart=always` is needed: a new version that gives its trial up ends
+   with code 76, and the guard acts at the next start. Do not list 76 in
+   `RestartPreventExitStatus`, and do not set a start limit
+   (`StartLimitBurst`) below 8 starts: an update that fails uses up to
+   three starts of the new version and three of the old one.
+4. `systemctl daemon-reload && systemctl restart wyrmd`. `sys/update_hint`
+   is empty when the layout and the guard are in place; else it says what
+   is missing, and `update` is refused with the same text.
+
+CAUTION: without `ExecStartPre` a failed update is not taken back. The
+broker checks that the guard ran before it started and refuses `update`
+when it did not.
+
+A simpler unit (one `ExecStartPre`, everything under `/opt/wyrm` owned by
+the broker's user) works too: the broker then replaces the guard itself.
+It gives up the protection of the next section.
+
+#### What is verified, and what that does not stop
+
+With `updates.mode: "self"` the guard verifies the version that `current`
+names before every start, and the broker verifies its own binary when it
+starts: the SHA-256 of `versions/<v>/wyrmd` must be the one a release
+document names that a key of `updates.keys` (or the built-in key) signed
+and that is kept beside the binary, or the one `bin/trusted.json` names
+for a version put there by hand. A binary that fails is never started.
+The guard makes the other version of the update current if that one
+verifies and opens the files as they are: the newer version (`to`) always,
+the older one (`from`) only while that version may start next (a trial, a
+rollback asked, a rollback that has not settled; §1, the audit journal).
+Else it ends with code 1 and the journal says why. So for a confirmed
+update, or one whose rollback settled, a binary that fails the check is
+not replaced by an older version: put a verified binary back (#153,
+2026-11-30). As root, with the unit stopped, take `wyrmd` from that
+version's release archive (`wyrmd-<v>-<target>.tar.gz` of the channel;
+the binary is at its root):
+`mkdir -p /tmp/w && tar -xzf wyrmd-<v>-<target>.tar.gz -C /tmp/w wyrmd &&
+install -m 0755 -o wyrm -g wyrm /tmp/w/wyrmd <prefix>/versions/<v>/wyrmd`, then
+start the unit; the guard checks it again. A version put there by hand
+(no signed release) is put back from the binary `bin/trusted.json` names.
+
+A `bin/trusted.json` that cannot be read (damaged, not a plain file, more
+than 1 MiB) trusts nothing: a version put there by hand is then not
+verified, the refusal names the file, and the log has an error line with
+it. `wyrmd install-layout` refuses to write such a file again, because it
+would lose the versions the file named. To recover, as root: look at the
+file; put it back from a copy, or remove it and run
+`<prefix>/versions/<v>/wyrmd install-layout <prefix>` with the binary of
+each version that was put there by hand (a version with a signed release
+needs no entry).
+
+CAUTION: each such run also makes its own version the current one and
+puts its own binary in place of the guard. Do it with the broker stopped
+and not during a trial. Run the version that must stay current last. If
+the current version has a signed release and so needs no entry, note
+where `current` points before you start and put it back afterwards
+(`ln -sfn versions/<v> <prefix>/current.new && mv -T <prefix>/current.new
+<prefix>/current`); the unit's `guard-refresh` step then makes the guard
+the binary of that version again at the next start. A wrong order starts
+an older binary on the data of a newer one at the next restart. In the
+layout of step 2, set the owners again afterwards (`chown -R wyrm:wyrm
+<prefix>/versions`, `chown -h wyrm:wyrm <prefix>/current`): what root made
+the broker cannot replace at its next update.
+
+The pre-update backup is sealed for this broker (`how: broker`): the guard
+checks its manifest with the key of `secrets.key`, every file against the
+manifest, and the file's SHA-256 against `update.json`.
+
+What this stops, with the owners of step 2: a process that runs as the
+broker's user (a process link, a package) cannot make the host run a
+binary of its own by replacing `versions/<v>/wyrmd` or by pointing
+`current` at a directory it made. It cannot replace the guard,
+`bin/trusted.json` or the configuration with its keys.
+
+What it does not stop:
+- Without the owners of step 2 (everything owned by the broker's user),
+  the same process can replace the guard or `bin/trusted.json`, and then
+  nothing is verified.
+- It can point `current` at another release that the key did sign and
+  that is still in `versions/` (an older one, with a known fault). The
+  check proves that a binary is a signed release, not which one.
+- It owns `data_dir`: the keys of the site, the control plane, the
+  backups. It needs no binary to change a link or a user.
+- A process link runs under the broker's uid: it is inside the trust
+  boundary until links get a uid of their own. Install packages you trust.
+
+#### What `update` does
+
+`sys/~act/update {version, confirm_site}` (config; `confirm_site` is the
+site name). It answers at once; follow `sys/update_state` and
+`sys/update_last`.
+
+1. The release document is checked against the pinned keys. A version
+   that is not newer, that needs a newer starting version (`min_from`),
+   that has no build for this host, that writes an older SCHEMA than
+   `data_dir` holds or that names a store this version does not know is
+   refused.
+2. The archive is fetched (https only; plain http only to loopback) and
+   its size and SHA-256 are compared with the signed document. Then it is
+   unpacked into `versions/<v>`: plain files only, the broker's own modes.
+   The binary's own SHA-256 must be the one the document names. The
+   document and its signature are kept beside it.
+3. The new binary is asked what it is (`wyrmd release-info`) and run
+   against a copy of the control plane
+   (`wyrmd -c <config> check --state <copy>`). It runs with an empty
+   environment. The live `data_dir` is not touched.
+4. A backup of the control plane is made (`sys/backups`, kind
+   `pre-update`, sealed for this broker, kept while a rollback is
+   possible).
+5. `data_dir/update.json` is written, `current` is switched, the broker
+   stops with code 0, and systemd starts the new version.
+6. The trial lasts `trial_s` seconds of **run time** of the new version.
+   The version writes how long it has run every 5 s. Time the host is
+   off, or the broker is down, is not part of a trial: a host that was
+   off for a day comes back into the trial it left. At its end the
+   version is confirmed when the admin answers, the gateway listens and
+   every link that was connected before is connected again.
+   `sys/update_state` is then `confirmed`.
+7. Else the new version ends with code 76 and the guard, at the next
+   start, restores the control plane from the pre-update backup where the
+   update moved a SCHEMA, points `current` back, and the old version
+   serves: `sys/update_state` is `rolled_back`, `sys/update_last.reason`
+   says why. The same happens after three starts that did not end the
+   trial. The clock is not asked.
+
+CAUTION: where an update moved a SCHEMA, a rollback restores the control
+plane of the moment before the update. Changes made under the new version
+(links, users, flows, tokens) are lost; the directories it replaced stay
+in `data_dir/update.aside` until the next rollback. A store that did not
+exist before the update (the gateway's users on a broker that had no
+gateway) is moved there too.
+
+The guard does not leave the broker without a version to start:
+- When the control plane cannot be restored (the backup is gone or was
+  changed, a file cannot be written), the old version is started on the
+  state as it is. `sys/update_state` is `failed`, the reason is in
+  `sys/update_last.reason` and in the audit (`update_rollback` with an
+  error status).
+- When the version that a rollback made current does not come up in three
+  starts, the guard makes the other version current, and so on, until one
+  comes up.
+- When the old version's directory is gone, the new version stays
+  (`failed`).
+- The one case in which nothing starts: no binary that verifies (the
+  section above). The guard ends with code 1; read
+  `journalctl -u wyrmd`.
+
+A new version that hangs without ending (no exit, no restart) is not seen
+by the guard. Add `WatchdogSec=` to the unit only if you also accept a
+kill of a slow start; the broker sends no watchdog pings.
+
+`sys/~act/rollback_update {confirm_site}` goes back on purpose, while the
+old version and the backup are kept: `keep_days` after the update was
+confirmed. A host without a clock battery may start with a wrong time, so
+one reading of the clock removes nothing: the time must be past
+`keep_until` at two starts of the broker, or for a full hour of one run.
+`rollback_update` is refused for a session that reaches the site through
+an upstream. `update` itself is allowed through an upstream with
+`allow_config`: what may run is decided by the keys this host pinned.
+
+An update is refused with `busy` while a backup is made or sent, a
+restore is staged, a package or a link is being installed, updated or
+restored, or another update runs. With `state_anchor_dir` set, a release
+that moves a SCHEMA is refused: update that broker by hand, then run
+`wyrmd init-anchors`.
+
+The channel file holds the releases index and its signature. Each entry
+of the index is a release document with its own signature, and the index
+carries a sequence number: a broker refuses an index older than one it
+has read (`data_dir/update.seen`), so an old index that is put back hides
+no release. A read that fails is tried again after 5 minutes; the index
+read before stays in use.
+
+`update.seen` holds that sequence as one decimal number. A host that has
+no such file starts at 0. A file that is there and cannot be told (not
+readable by the broker's user, not a plain file, more than 32 bytes, not
+a number) refuses every index: the broker does not guess 0, because then
+any old index would pass. `sys/update_hint` and the answer of
+`check_updates` name the file (`releases index: … update.seen …`). The
+broker runs on, an index read before in this run stays in use, and a
+signed archive brought by hand is still taken. To recover:
+
+1. Look at the file: `ls -l <data_dir>/update.seen` and its content. It
+   must be a plain file of the broker's user, mode 0600, with one number.
+2. If only the owner or the mode is wrong, set them right.
+3. If the content is lost, write the sequence of the index that the
+   channel serves now (the `sequence` in its `index` text), when you
+   trust that the channel is current. Then run `check_updates`.
+4. Or remove the file. **Removing it drops this guard once:** the next
+   index that verifies is taken whatever its sequence, also an old one
+   that was put back, and the broker counts from there. Before you
+   remove it, check that the channel serves the newest index.
+
+#### Without a releases index
+
+There is no published index yet. Bring a signed archive:
+
+1. Upload `wyrmd-<v>-<target>.tar.gz` in parts. `<target>` is the Rust
+   target triple the running broker was built for: `wyrmd release-info`
+   prints it (`armv7-unknown-linux-musleabihf` on a 32-bit ARMv7 board,
+   `arm-unknown-linux-musleabihf` on ARMv6; `packaging/wyrmd/README.md`
+   lists all targets). An archive of another target is refused.
+   `sys/backups/~act/restore_begin {size}`, then `restore_part {upload,
+   offset, data}`.
+2. Call `sys/~act/update {upload, release, signature, confirm_site}` with
+   the text of `wyrmd-<v>.release.json` and of its `.sig` file.
+
+#### A standby pair
+
+The standby goes first. It runs no router, so the active carries the
+order:
+
+1. Set `updates.mode: "self"`, the same `updates.keys`, the layout and
+   the unit on both hosts.
+2. On the active, call `update {target: "standby", upload, release,
+   signature, confirm_site}`. The standby fetches the archive from the
+   active, checks the signature with its own keys, proves the binary and
+   restarts on it. `sys/standby_update` shows `ordered <v>`, then
+   `<v> trial`, then `<v> confirmed` (or `rolled_back` / `failed`), and
+   `sys/standby_version` the version it runs.
+3. When the standby is confirmed, call `update` for the active (the same
+   arguments without `target`). It is refused while the standby runs
+   another version or is not confirmed. `without_standby: true` updates
+   the active alone when the standby is not connected.
+
+While the active restarts, the standby waits up to 120 s. If the new
+version does not come up in that time the standby, already on it, takes
+over. A release that changes the replication protocol cannot be done this
+way: stop the standby, update both hosts by hand, start the active first.
+
 ### Several sites
 
 A site does not depend on its upstream: it keeps polling, recording and
@@ -330,6 +1315,15 @@ history and alarm sinks (`next {after, max}`) when the link is back. A
 restart of the upstream therefore costs the downstream nothing but a gap in
 what the upstream saw live. The same holds the other way round: the upstream
 shows the downstream site as not connected and serves everything else.
+
+`downstream/<d>/connected` (and `upstream/<u>/connected` on the other side)
+is true when queries reach the peer, not only when its broker token
+`wy/<peer>/sys/broker` is there. After the token comes, the broker sends a
+probe to the peer's `sys/signing_keys` (3 s timeout; 50 ms between probes,
+doubled up to 5 s) and sets `connected` when a probe has an answer. A router
+that has just connected has its token routed before queries to it are, so
+the token alone can be true up to about 100 ms before any query answers
+(`docs/backlog.md` §6). When the token goes, `connected` is false at once.
 
 ## 3. Back up and restore
 
@@ -345,9 +1339,28 @@ Everything the broker owns is under `data_dir`. What cannot be regenerated:
 | `links/<id>/` | each link's certificate, token and private data (`data/`: runtime edits, portable stores) | the link starts from its registry parameters |
 | `history/`, `storage/` | the historian's day files and index, broker storage | history and stored values gone |
 | `audit/` | the audit journal | the record of who did what |
-| `packages/`, `peers/`, `operators/` | installed link packages, certificates issued for downstream brokers, operator certificates | reinstall, reissue |
+| `packages/`, `peers/`, `operators/` | installed link packages (and the previous version of an updated one), certificates issued for downstream brokers, operator certificates | reinstall, reissue |
+| `update.json`, `update.guard`, `update.seen`, `update.aside/` | the state of the broker's own update (ADR 0048 §2), when the guard ran last, the highest sequence of a releases index read, and the control-plane directories a rollback replaced | a rollback of a confirmed update is not possible |
+| `restore/<link>/` | restore points of links taken before a package update or a restore from a backup (docs/links.md §5a): link backups (`.wyrm-link`) sealed with a key derived from `secrets.key`, and their `.meta` | a rollback of an update restores no private data |
 
 How to take a backup:
+- **Online, from the broker itself (ADR 0048).** `sys/backups/~act/create
+  {sections, passphrase}` makes a `.wyrm-backup` while the broker runs: the
+  WALs as of one sequence number, the storage at one revision, each history
+  file inside one read transaction, keys and secrets sealed with the
+  passphrase. Read it with `download_part`, or let the broker write it into
+  a file store with `send` (the host names the link and the folder in
+  `backups.send_links`). One link goes with `sys/links/<id>/~act/backup`.
+  The keys section and a passphrase need `backups.export_secrets: true` on
+  the host; without it a backup holds no keys and its link secrets open
+  only on a broker with this site's keys. Restore with
+  `sys/backups/~act/restore_check` and `restore_apply`: `mode: add` works
+  live; `mode: replace` restarts the broker once, is refused for a caller
+  that comes through an upstream, and restores keys only with
+  `export_secrets`, the passphrase and, for keys that differ from this
+  broker's, `replace_keys`. Sections, limits and the restore of a link are
+  in [backups.md](backups.md). This is the way for a broker that runs; the
+  two ways below stay for a broker that does not start.
 - **Stopped broker (simplest, consistent).** `systemctl stop wyrmd`, copy
   `data_dir` whole, keep its modes (`cp -a`, `tar --same-permissions`), start
   again. `wyrmd -c … verify` on the copy checks the WALs (CRC, HMAC chain,
@@ -404,7 +1417,12 @@ it does for the official one.
 ## 4. Checks
 
 - `wyrmd -c … check`: the configuration parses and validates; exit code 1
-  otherwise. Run it before a restart with a changed file.
+  otherwise. Run it before a restart with a changed file. With
+  `--state <dir>` it also opens every control-plane store of a copy of a
+  `data_dir` with this binary (what a broker does with a newer version
+  before it updates to it); it never opens the live `data_dir`.
+- `wyrmd release-info`: what this binary is (version, target, the SCHEMA
+  of each store, the replication protocol).
 - `wyrmd -c … verify`: every control-plane store offline (broker stopped).
 - Running: `wy/<site>/sys/uptime`, `links_total`, `links_connected`,
   `quarantined`, `acl_denied`, `cpu`, `memory`, `disk_free`, `data_size`

@@ -51,7 +51,7 @@ use crate::codec::DType;
 use crate::{serial_path_ok, Conn, Device, ModbusDriver, Point};
 use serde_json::{Map as JsonMap, Value as Json};
 use std::collections::{BTreeMap, BTreeSet};
-use wyrm_core::meta::{ActionResult, ParamMeta, EDITOR_TEXTAREA};
+use wyrm_core::meta::{ActionResult, Editor, ParamMeta};
 use wyrm_core::{ActionMeta, Perm, TypeCode, Value};
 use wyrm_link_sdk::driver::branch::{self, Level, Node};
 use wyrm_link_sdk::driver::framework::{reserved_names, MAX_FOLDER_DEPTH};
@@ -180,7 +180,7 @@ pub fn form() -> ActionMeta {
             ParamMeta::of(TypeCode::String)
                 .required(true)
                 .display("JSON")
-                .editor(EDITOR_TEXTAREA)
+                .editor(Editor::Textarea)
                 .description("nodes.json of dslink-java-modbus, or the export of one connection"),
         )
         .param(
@@ -342,10 +342,9 @@ fn decode_name(s: &str) -> String {
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
     while i < b.len() {
-        let hex = |c: u8| (c as char).to_digit(16);
         if b[i] == b'%' && i + 2 < b.len() {
-            if let (Some(h), Some(l)) = (hex(b[i + 1]), hex(b[i + 2])) {
-                out.push(u8::try_from(h * 16 + l).unwrap_or(b'_'));
+            if let Some(byte) = wyrm_core::hex::decode_byte(b[i + 1], b[i + 2]) {
+                out.push(byte);
                 i += 3;
                 continue;
             }
@@ -451,10 +450,14 @@ impl Conv {
         let id = if free(&base) {
             base
         } else {
-            (2..)
-                .map(|i| format!("{base}_{i}"))
-                .find(|n| free(n))
-                .expect("a free name")
+            let mut i = 2u64;
+            loop {
+                let n = format!("{base}_{i}");
+                if free(&n) {
+                    break n;
+                }
+                i += 1;
+            }
         };
         if id != name {
             self.renamed

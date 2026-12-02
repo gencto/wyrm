@@ -1,12 +1,18 @@
 import 'package:equatable/equatable.dart';
+import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../indicators/app_icon.dart';
+import '../indicators/app_icon_view.dart';
 import '../indicators/fail_chip.dart';
+import '../indicators/node_state.dart';
 import '../indicators/quality_mark.dart';
 import '../models/tone.dart';
+import '../models/value_changed.dart';
 import '../theme/extensions/colors.dart';
 import '../theme/radii.dart';
+import '../theme/sizes.dart';
+import '../theme/spacing.dart';
 import '../theme/typography.dart';
 
 /// One row of the tree.
@@ -15,15 +21,15 @@ final class TreeRowVm extends Equatable {
     required this.id,
     required this.name,
     required this.depth,
-    this.icon = 'node_section',
+    this.icon = AppIcon.nodeSection,
     this.hasChildren = false,
     this.expanded = false,
     this.selected = false,
     this.staged = false,
-    this.chip,
-    this.dot,
-    this.dotLabel,
-    this.meta,
+    this.mode,
+    this.state,
+    this.count,
+    this.draft = false,
     this.hasHistory = false,
     this.marked = false,
     this.tag,
@@ -39,7 +45,7 @@ final class TreeRowVm extends Equatable {
   final int depth;
 
   /// A `node_` icon.
-  final String icon;
+  final AppIcon icon;
 
   /// A child node exists (spec 02 `has_nodes`): the triangle.
   final bool hasChildren;
@@ -49,15 +55,17 @@ final class TreeRowVm extends Equatable {
   /// An ember dot: a change waits to be applied.
   final bool staged;
 
-  /// A run mode tag (`Process`).
-  final String? chip;
+  /// A link's run mode: its chip (`Process`).
+  final LinkModeTag? mode;
 
-  /// A state dot and its word (tooltip).
-  final Tone? dot;
-  final String? dotLabel;
+  /// A link's or a flow's state: a dot, its word the tooltip.
+  final NodeState? state;
 
-  /// Right-aligned grey text: a count, `draft`.
-  final String? meta;
+  /// Right-aligned grey: the children shown under an open row…
+  final int? count;
+
+  /// …or `draft`, a flow never deployed.
+  final bool draft;
 
   /// The point has a history store.
   final bool hasHistory;
@@ -95,10 +103,10 @@ final class TreeRowVm extends Equatable {
     expanded,
     selected,
     staged,
-    chip,
-    dot,
-    dotLabel,
-    meta,
+    mode,
+    state,
+    count,
+    draft,
     hasHistory,
     marked,
     tag,
@@ -129,7 +137,7 @@ class TreeRow extends StatelessWidget {
   final ValueChanged<String>? onToggle;
 
   /// The `⋯` button of the selected row: the node menu at that point.
-  final void Function(String id, Offset at)? onMore;
+  final ItemAt<String>? onMore;
   final double height;
 
   @override
@@ -147,8 +155,8 @@ class TreeRow extends StatelessWidget {
       child: Container(
         height: height,
         padding: EdgeInsets.only(
-          left: compact ? 6.0 + vm.depth * 12 : 10.0 + vm.depth * 16,
-          right: compact ? 8 : 10,
+          left: compact ? 6 + vm.depth * 12 : 10 + vm.depth * AppSpacing.md,
+          right: compact ? AppSpacing.sm : 10,
         ),
         decoration: BoxDecoration(
           color: sel ? c.emberTint : (vm.marked ? c.ground3 : null),
@@ -166,9 +174,9 @@ class TreeRow extends StatelessWidget {
                         child: AnimatedRotation(
                           turns: vm.expanded ? 0.25 : 0,
                           duration: const Duration(milliseconds: 120),
-                          child: AppIcon(
-                            'ui_chevron_right',
-                            size: 14,
+                          child: AppIconView(
+                            AppIcon.uiChevronRight,
+                            size: IconSizes.sm,
                             color: c.text4,
                           ),
                         ),
@@ -183,14 +191,18 @@ class TreeRow extends StatelessWidget {
                   maxLines: 1,
                   overflow: .clip,
                   style: mono(
-                    size: 10,
+                    size: FontSizes.xxs,
                     weight: vm.ember ? .w600 : .w400,
                     color: vm.ember ? c.emberSoft : c.text4,
                   ),
                 ),
               )
             else
-              AppIcon(vm.icon, size: 16, color: sel ? c.ember : c.text4),
+              AppIconView(
+                vm.icon,
+                size: IconSizes.md,
+                color: sel ? c.ember : c.text4,
+              ),
             Expanded(
               child: Row(
                 spacing: 8,
@@ -201,7 +213,7 @@ class TreeRow extends StatelessWidget {
                       maxLines: 1,
                       overflow: .ellipsis,
                       style: mono(
-                        size: height < 40 ? 12 : 13,
+                        size: compact ? FontSizes.sm : FontSizes.md,
                         weight: sel ? .w600 : .w400,
                         color: sel ? c.text1 : c.text2,
                       ),
@@ -225,19 +237,27 @@ class TreeRow extends StatelessWidget {
                   maxLines: 1,
                   overflow: .ellipsis,
                   style: mono(
-                    size: 11,
+                    size: FontSizes.xs,
                     color: vm.ember ? c.emberSoft : c.text3,
                   ),
                 ),
               ),
-            if (vm.hasHistory) AppIcon('action_hist', size: 14, color: c.text4),
-            if (vm.chip case final chip?) _Chip(chip),
-            if (vm.meta case final m?)
-              Text(m, style: TextStyle(fontSize: 12, color: c.text4)),
-            if (vm.dot case final t?)
+            if (vm.hasHistory)
+              AppIconView(
+                AppIcon.actionHist,
+                size: IconSizes.sm,
+                color: c.text4,
+              ),
+            if (vm.mode case final m?) _Chip(m.label),
+            if (vm.count != null || vm.draft)
+              Text(
+                vm.draft ? S.current.treeDraft : '${vm.count}',
+                style: TextStyle(fontSize: FontSizes.sm, color: c.text4),
+              ),
+            if (vm.state case final t?)
               Tooltip(
-                message: vm.dotLabel ?? '',
-                child: StateMark(mark: Mark.dot, color: toneColor(c, t)),
+                message: t.label,
+                child: StateMark(mark: Mark.dot, color: toneColor(c, t.tone)),
               ),
             if (sel && onMore != null)
               GestureDetector(
@@ -250,7 +270,11 @@ class TreeRow extends StatelessWidget {
                     color: Color.lerp(c.emberTint, c.emberLine, 0.35),
                     borderRadius: Radii.segment,
                   ),
-                  child: AppIcon('ui_more', size: 16, color: c.emberSoft),
+                  child: AppIconView(
+                    AppIcon.uiMore,
+                    size: IconSizes.md,
+                    color: c.emberSoft,
+                  ),
                 ),
               ),
           ],
@@ -271,9 +295,12 @@ class _Chip extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.colors;
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      padding: Insets.tag,
       decoration: BoxDecoration(color: c.ground4, borderRadius: Radii.chip),
-      child: Text(label, style: TextStyle(fontSize: 11, color: c.text3)),
+      child: Text(
+        label,
+        style: TextStyle(fontSize: FontSizes.xs, color: c.text3),
+      ),
     );
   }
 }

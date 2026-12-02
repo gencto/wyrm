@@ -1,8 +1,9 @@
+import 'package:async_redux/async_redux.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:models/flow_summary.dart';
 
 import '../../../wyrm/calls.dart';
-import '../../../wyrm/mappers/values.dart';
+import '../../../wyrm/decode/flow_val.dart';
 import '../../app_state.dart';
 import '../../common/action.dart';
 import 'retrieve_flow_defs_action.dart';
@@ -10,8 +11,16 @@ import 'retrieve_flow_defs_action.dart';
 /// Reads the flows of the site: `dataflows` children, each flow's `~val`
 /// (`{state, error, version, deployed_by}`) and its newest definition
 /// (`dataflows/<id>` ▸ `history`) for what it reads and writes.
-class RetrieveFlowsAction extends Action with WaitingAction {
+///
+/// Started again after a deploy, which does not wait for it: the reads run
+/// one at a time in the order they were started, so the last table kept is
+/// the newest; a table of a site no longer viewed is dropped.
+class RetrieveFlowsAction extends Action
+    with WaitingAction, Sequential<AppState> {
   RetrieveFlowsAction({super.quiet});
+
+  @override
+  Object? sequentialKeyParams() => runtimeType;
 
   @override
   Action again() => RetrieveFlowsAction(quiet: quiet);
@@ -28,23 +37,23 @@ class RetrieveFlowsAction extends Action with WaitingAction {
     final vals = await readValues(api, '$base/*');
     final flows = <FlowSummary>[];
     for (final c in ids) {
-      final v = vals['$base/${c.name}'];
       final def = await RetrieveFlowDefsAction.read(api, base, c.name);
-      final state = integer(v?['state']);
+      // a `~val` this client cannot read: the flow is listed as one whose
+      // state is not known, never as a draft
       flows.add(
-        FlowSummary(
-          id: c.name,
-          version: integer(v?['version']),
-          deployedBy: str(v?['deployed_by']),
-          problem: state == 2 ? (str(v?['error']) ?? 'error') : null,
-          draft: state == null,
+        flowSummaryOf(
+          c.name,
+          flowValOfWire(vals['$base/${c.name}'])..record('$base/${c.name}'),
+          description: c.meta.displayName,
+        ).copyWith(
           reads: def?.reads ?? const IListConst([]),
           writes: def?.writes ?? const IListConst([]),
           blocks: def?.blocks ?? 0,
-          description: c.meta.displayName,
-          running: state == 0,
         ),
       );
+    }
+    if (site.root != root) {
+      return null;
     }
     return state.copyWith.flows(
       table: IMap<String, FlowSummary>.fromValues(

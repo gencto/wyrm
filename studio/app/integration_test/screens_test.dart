@@ -10,6 +10,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:app/common/app_store.dart';
+import 'package:app/mappers/error_mappers.dart';
 import 'package:app/navigation/app_router.dart';
 import 'package:app/run_env.dart';
 import 'package:async_redux/async_redux.dart';
@@ -36,6 +37,7 @@ import 'package:ui/flows/flow_canvas.dart';
 import 'package:ui/flows/flow_menu.dart';
 import 'package:ui/forms/log_toolbar.dart';
 import 'package:ui/indicators/app_icon.dart';
+import 'package:ui/indicators/app_icon_view.dart';
 import 'package:ui/overlays/problems_drawer.dart';
 import 'package:ui/tables/log_table.dart';
 import 'package:ui/trees/tree_row.dart';
@@ -359,8 +361,9 @@ void main() {
     // The window opens where the user left it and as large (once it is
     // ready to show); the steps below count on the boards' 1440 × 900.
     await settle(tester, 1000);
-    await windowManager.setSize(const Size(1440, 900));
-    await windowManager.center();
+    WindowManager.instance.getCurrent()
+      ?..setSize(const Size(1440, 900).toNative(), false)
+      ..center();
     await settle(tester, 2500);
     await shot(tester, '00_login');
 
@@ -381,7 +384,7 @@ void main() {
     final first = store.state.problems.items.first;
     debugPrint(
       'errors: unreachable gateway → ${first.kind.name}/'
-      '${first.status?.name}: ${first.title}',
+      '${first.status?.name}: ${first.said.title}',
     );
     expect(store.state.problems.items.first.kind, ErrorKind.reach);
     await shot(tester, '00b_login_unreachable');
@@ -394,7 +397,7 @@ void main() {
     debugPrint(
       'errors: wrong password → ${store.state.problems.items.first.kind.name}'
       '/${store.state.problems.items.first.status?.name}: '
-      '${store.state.problems.items.first.title}',
+      '${store.state.problems.items.first.said.title}',
     );
     expect(store.state.problems.items.first.kind, ErrorKind.rights);
     expect(store.state.problems.toasts, isEmpty);
@@ -405,7 +408,7 @@ void main() {
     await settle(tester, 4000);
     debugPrint(
       'after log in: token=${store.state.session.token} '
-      'site=${store.state.site.name} wait=${store.state.wait} '
+      'site=${store.state.site.name} '
       'login=${store.state.login} '
       'route=${appRouter.current.name}',
     );
@@ -454,7 +457,7 @@ void main() {
         ('01k_explorer_storage_folder', 'wy/edge/storage/line1/test'),
         ('01l_explorer_broker', 'wy/edge/upstream/central'),
       ]) {
-        store.dispatchSync(SelectNodeAction(key));
+        await store.dispatchAndWait(SelectNodeAction(key));
         await settle(tester, 2500);
         // The frame's first tab: Contents, or a flow's Parameters.
         final first = find.text('Contents').evaluate().isNotEmpty
@@ -527,7 +530,9 @@ void main() {
         // buttons come after it.
         await tester.tap(
           find
-              .byWidgetPredicate((w) => w is AppIcon && w.name == 'ui_close')
+              .byWidgetPredicate(
+                (w) => w is AppIconView && w.icon == AppIcon.uiClose,
+              )
               .first,
         );
         await settle(tester);
@@ -615,7 +620,7 @@ void main() {
       final e = store.state.problems.items.firstOrNull;
       return e == null
           ? 'nothing'
-          : '${e.kind.name}/${e.status?.name} "${e.title}" [${e.where}] '
+          : '${e.kind.name}/${e.status?.name} "${e.said.title}" [${e.where}] '
                 '"${e.message}"';
     }
 

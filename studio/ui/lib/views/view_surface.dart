@@ -123,7 +123,7 @@ class ViewSurfaceState extends State<ViewSurface> implements ActionDelegate {
       actionDelegate: this,
       defaultBuilder: (context) => Text(
         S.current.viewsEmpty,
-        style: boardText(size: 13, color: context.colors.text4),
+        style: boardText(size: FontSizes.md, color: context.colors.text4),
       ),
     );
     _apply(widget.messages);

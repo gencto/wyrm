@@ -19,7 +19,7 @@
 //! OAuth and MCP are JSON by their own standards; this is the edge, the WYRM wire stays CBOR.
 
 use crate::http::AppState;
-use crate::session::{now_s, Sealer};
+use crate::session::Sealer;
 use crate::LoginError;
 use axum::extract::{ConnectInfo, Query, State};
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, LOCATION};
@@ -29,11 +29,12 @@ use axum::Form;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::Mutex;
 use std::time::Duration;
+use wyrm_core::clock::now_s;
+use wyrm_core::weburl::{HttpUrl, SchemeCase};
 use wyrm_core::Value;
 use zeroize::Zeroizing;
 
@@ -86,36 +87,15 @@ impl McpConfig {
     }
 }
 
-/// `scheme://host[:port]` of a URL without query or fragment: `(scheme, authority, path)`.
-fn split_url(u: &str) -> Option<(&str, &str, &str)> {
-    if u.len() > URI_MAX || u.contains(['#', ' ', '"', '<', '>', '\\']) {
+/// An `http(s)://` URL (the scheme as written) without a fragment, read by
+/// [`wyrm_core::weburl`]; `"`, `<` and `>` are refused too (a URL goes into a page).
+fn split_url(u: &str) -> Option<HttpUrl> {
+    if u.len() > URI_MAX || u.contains(['"', '<', '>']) {
         return None;
     }
-    let (scheme, rest) = u.split_once("://")?;
-    if !matches!(scheme, "http" | "https") {
-        return None;
-    }
-    let (auth, path) = match rest.find(['/', '?']) {
-        Some(i) => (&rest[..i], &rest[i..]),
-        None => (rest, ""),
-    };
-    if auth.is_empty() || auth.contains('@') {
-        return None;
-    }
-    Some((scheme, auth, path))
-}
-
-fn host_of(authority: &str) -> &str {
-    if authority.starts_with('[') {
-        return authority
-            .split_once(']')
-            .map(|(h, _)| &h[1..])
-            .unwrap_or(authority);
-    }
-    authority
-        .rsplit_once(':')
-        .map(|(h, _)| h)
-        .unwrap_or(authority)
+    HttpUrl::parse(u, SchemeCase::Lower)
+        .ok()
+        .filter(|h| h.url.fragment.is_none())
 }
 
 fn is_loopback_host(h: &str) -> bool {
@@ -170,11 +150,12 @@ pub(crate) struct OAuth {
     codes: Mutex<HashMap<String, Code>>,
 }
 
-fn random_b64(n: usize) -> String {
+/// `n` random bytes in base64url; `None` without randomness (a failing OS RNG would give
+/// guessable codes: the caller refuses instead).
+fn random_b64(n: usize) -> Option<String> {
     let mut b = vec![0u8; n];
-    // a failing OS RNG would give guessable codes: refuse instead
-    getrandom::fill(&mut b).expect("OS random source");
-    URL_SAFE_NO_PAD.encode(b)
+    crate::rng::fill(&mut b).ok()?;
+    Some(URL_SAFE_NO_PAD.encode(b))
 }
 
 fn map<const N: usize>(kv: [(&str, Value); N]) -> Value {
@@ -209,12 +190,12 @@ fn bool_of(v: &Value, k: &str) -> bool {
 impl OAuth {
     pub(crate) fn new(cfg: McpConfig, state_key: &[u8]) -> Result<Self, String> {
         let issuer = cfg.public_url.trim_end_matches('/').to_owned();
-        let (scheme, auth, path) = split_url(&issuer)
+        let u = split_url(&issuer)
             .ok_or_else(|| format!("mcp.public_url {issuer:?}: https://host[:port]"))?;
-        if !path.is_empty() {
+        if !u.url.path.is_empty() || u.url.query.is_some() {
             return Err(format!("mcp.public_url {issuer:?}: no path"));
         }
-        if scheme == "http" && !is_loopback_host(host_of(auth)) {
+        if !u.tls && !is_loopback_host(&u.host().text()) {
             return Err(format!(
                 "mcp.public_url {issuer:?}: https (plain http only on loopback)"
             ));
@@ -227,8 +208,8 @@ impl OAuth {
                 continue;
             }
             match split_url(r) {
-                Some(("https", ..)) => {}
-                Some(("http", a, _)) if is_loopback_host(host_of(a)) => {}
+                Some(u) if u.tls => {}
+                Some(u) if is_loopback_host(&u.host().text()) => {}
                 _ => {
                     return Err(format!(
                         "mcp.redirect_uris {r:?}: https URL or \"loopback\""
@@ -260,9 +241,12 @@ impl OAuth {
 
     /// `host` and `host:port` of the public URL, for the MCP endpoint's `Host` check.
     pub(crate) fn hosts(&self) -> Vec<String> {
-        let (_, auth, _) = split_url(&self.issuer).expect("checked at start");
-        let host = host_of(auth).to_owned();
-        let mut v = vec![auth.to_owned()];
+        // checked at start; a broken one gives no host, so every Host check fails
+        let Some(u) = split_url(&self.issuer) else {
+            return Vec::new();
+        };
+        let (auth, host) = (u.url.authority.clone(), u.url.host_as_written.clone());
+        let mut v = vec![auth.clone()];
         if host != auth {
             v.push(host);
         }
@@ -278,7 +262,9 @@ impl OAuth {
             return true;
         }
         self.cfg.redirect_uris.iter().any(|r| r == LOOPBACK)
-            && matches!(split_url(uri), Some(("http", a, _)) if is_loopback_host(host_of(a)) && a.contains(':'))
+            && split_url(uri).is_some_and(|u| {
+                !u.tls && is_loopback_host(&u.host().text()) && u.url.port.is_some()
+            })
     }
 
     fn client(&self, client_id: &str) -> Option<(Vec<String>, String)> {
@@ -320,16 +306,17 @@ impl OAuth {
         Ok(name)
     }
 
-    fn new_code(&self, c: Code) -> Option<String> {
+    /// A new single-use code for `c`, or why there is none.
+    fn new_code(&self, c: Code) -> Result<String, &'static str> {
         let mut m = self.codes.lock().unwrap_or_else(|p| p.into_inner());
         let now = now_s();
         m.retain(|_, c| c.exp > now);
         if m.len() >= CODES_MAX {
-            return None;
+            return Err("too many sign-ins in progress: try again in a minute");
         }
-        let code = random_b64(32);
+        let code = random_b64(32).ok_or("no randomness on the gateway host: try again")?;
         m.insert(code.clone(), c);
-        Some(code)
+        Ok(code)
     }
 
     fn take_code(&self, code: &str) -> Option<Code> {
@@ -337,7 +324,9 @@ impl OAuth {
         m.remove(code).filter(|c| c.exp > now_s())
     }
 
-    fn mint(&self, kind: u8, g: &Granted<'_>, ttl: Duration) -> (String, u64) {
+    /// A sealed token and its expiry; `None` without randomness for its id (a failing OS
+    /// RNG would repeat token ids: the caller refuses).
+    fn mint(&self, kind: u8, g: &Granted<'_>, ttl: Duration) -> Option<(String, u64)> {
         let Granted {
             sub,
             gen,
@@ -348,7 +337,7 @@ impl OAuth {
         let iat = now_s();
         let exp = iat + ttl.as_secs().max(1);
         let mut jti = [0u8; 16];
-        getrandom::fill(&mut jti).expect("OS random source");
+        crate::rng::fill(&mut jti).ok()?;
         let v = map([
             ("s", Value::from(sub)),
             ("g", Value::UInt(gen)),
@@ -364,7 +353,7 @@ impl OAuth {
                 Value::from(if kind == KIND_REFRESH { client_id } else { "" }),
             ),
         ]);
-        (self.sealer.seal(kind, &v), exp)
+        Some((self.sealer.seal(kind, &v), exp))
     }
 
     fn open_token(&self, kind: u8, token: &str) -> Option<(Access, String)> {
@@ -572,9 +561,17 @@ pub(crate) struct AuthorizeForm {
     /// Checkboxes: present = on.
     write: Option<String>,
     config: Option<String>,
-    /// `allow` or `deny`.
+    /// The button; none (or `deny`) denies. Any other text refuses the form.
     #[serde(default)]
-    decision: String,
+    decision: Option<Decision>,
+}
+
+wyrm_core::name_enum! {
+    /// The consent page's two buttons (`name="decision"`).
+    pub(crate) enum Decision as "consent decision" {
+        Allow => "allow",
+        Deny => "deny",
+    }
 }
 
 fn esc(s: &str) -> String {
@@ -651,7 +648,7 @@ fn login_form(
         .map(|e| format!("<p class=\"e\">{}</p>", esc(e)))
         .unwrap_or_default();
     let redirect_host = split_url(&q.redirect_uri)
-        .map(|(_, a, _)| a.to_owned())
+        .map(|u| u.url.authority)
         .unwrap_or_default();
     page(
         if error.is_some() { StatusCode::UNAUTHORIZED } else { StatusCode::OK },
@@ -684,7 +681,7 @@ fn redirect(o: &OAuth, q: &AuthorizeQuery, params: &[(&str, &str)]) -> Response 
     all.push(("iss", o.issuer()));
     url.push_str(
         &all.iter()
-            .map(|(k, v)| format!("{k}={}", pct(v)))
+            .map(|(k, v)| format!("{k}={}", wyrm_core::weburl::percent_encode(v)))
             .collect::<Vec<_>>()
             .join("&"),
     );
@@ -695,19 +692,6 @@ fn redirect(o: &OAuth, q: &AuthorizeQuery, params: &[(&str, &str)]) -> Response 
     r.headers_mut()
         .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
     r
-}
-
-/// Percent-encode everything but the unreserved characters (RFC 3986).
-fn pct(s: &str) -> String {
-    let mut o = String::new();
-    for b in s.bytes() {
-        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
-            o.push(b as char);
-        } else {
-            o.push_str(&format!("%{b:02X}"));
-        }
-    }
-    o
 }
 
 pub(crate) async fn authorize_page(
@@ -735,7 +719,7 @@ pub(crate) async fn authorize_submit(
         Ok(n) => n,
         Err(e) => return error_page(&e),
     };
-    if f.decision != "allow" {
+    if f.decision != Some(Decision::Allow) {
         return redirect(o, &f.q, &[("error", "access_denied")]);
     }
     let user = f.user.trim().to_owned();
@@ -773,12 +757,15 @@ pub(crate) async fn authorize_submit(
                 &user,
             )
         }
+        Err(LoginError::Unavailable) => {
+            return error_page("the gateway cannot sign in now: try again")
+        }
     };
     let consent = Consent {
         write: f.write.is_some(),
         config: f.write.is_some() && f.config.is_some(),
     };
-    let Some(code) = o.new_code(Code {
+    let code = match o.new_code(Code {
         client_id: f.q.client_id.clone(),
         redirect_uri: f.q.redirect_uri.clone(),
         challenge: f.q.code_challenge.clone(),
@@ -787,8 +774,9 @@ pub(crate) async fn authorize_submit(
         consent,
         client: name.clone(),
         exp: now_s() + CODE_TTL_S,
-    }) else {
-        return error_page("too many sign-ins in progress: try again in a minute");
+    }) {
+        Ok(code) => code,
+        Err(why) => return error_page(why),
     };
     st.gw.audit(crate::AuditEvent::McpGranted {
         user: user.clone(),
@@ -813,7 +801,7 @@ pub(crate) struct TokenForm {
 }
 
 fn s256(verifier: &str) -> String {
-    URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))
+    URL_SAFE_NO_PAD.encode(wyrm_core::hex::sha256(verifier.as_bytes()))
 }
 
 /// Constant time on equal lengths.
@@ -910,8 +898,16 @@ pub(crate) async fn token(
         client: &client,
         client_id: &client_id,
     };
-    let (access, exp) = o.mint(KIND_ACCESS, &g, o.cfg.access_ttl);
-    let (refresh, _) = o.mint(KIND_REFRESH, &g, o.cfg.refresh_ttl);
+    let (Some((access, exp)), Some((refresh, _))) = (
+        o.mint(KIND_ACCESS, &g, o.cfg.access_ttl),
+        o.mint(KIND_REFRESH, &g, o.cfg.refresh_ttl),
+    ) else {
+        return oauth_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "temporarily_unavailable",
+            "no randomness on the gateway host",
+        );
+    };
     json(
         StatusCode::OK,
         serde_json::json!({
@@ -933,6 +929,9 @@ pub(crate) fn session_claims(a: &Access) -> crate::SessionClaims {
         iat: a.iat,
         jti: a.jti,
         gen: a.gen,
+        amr: crate::Amr::OAuth,
+        auth_at: a.iat,
+        dev: None,
     }
 }
 
@@ -942,6 +941,110 @@ mod tests {
 
     fn o() -> OAuth {
         OAuth::new(McpConfig::new("https://broker.example"), b"k").unwrap()
+    }
+
+    /// The splitter before review S4, kept to compare.
+    /// `scheme://host[:port]` of a URL without query or fragment: `(scheme, authority, path)`.
+    fn old_split_url(u: &str) -> Option<(&str, &str, &str)> {
+        if u.len() > URI_MAX || u.contains(['#', ' ', '"', '<', '>', '\\']) {
+            return None;
+        }
+        let (scheme, rest) = u.split_once("://")?;
+        if !matches!(scheme, "http" | "https") {
+            return None;
+        }
+        let (auth, path) = match rest.find(['/', '?']) {
+            Some(i) => (&rest[..i], &rest[i..]),
+            None => (rest, ""),
+        };
+        if auth.is_empty() || auth.contains('@') {
+            return None;
+        }
+        Some((scheme, auth, path))
+    }
+
+    fn old_host_of(authority: &str) -> &str {
+        if authority.starts_with('[') {
+            return authority
+                .split_once(']')
+                .map(|(h, _)| &h[1..])
+                .unwrap_or(authority);
+        }
+        authority
+            .rsplit_once(':')
+            .map(|(h, _)| h)
+            .unwrap_or(authority)
+    }
+
+    /// Review S4: the URLs the OAuth server took read the same (scheme, authority, path
+    /// and query, host); what it refused stays refused.
+    #[test]
+    fn urls_split_as_before() {
+        for s in [
+            "https://broker.example:8445",
+            "https://claude.ai/api/mcp/auth_callback",
+            "http://127.0.0.1:33418/callback?x=1",
+            "http://localhost:9/cb",
+            "http://[::1]:7/cb",
+            "https://Broker.Example",
+        ] {
+            let (scheme, auth, path) = old_split_url(s).unwrap();
+            let u = split_url(s).unwrap();
+            let q = u
+                .url
+                .query
+                .as_ref()
+                .map(|q| format!("?{q}"))
+                .unwrap_or_default();
+            assert_eq!(
+                (
+                    if u.tls { "https" } else { "http" },
+                    u.url.authority.as_str(),
+                    format!("{}{q}", u.url.path)
+                ),
+                (scheme, auth, path.to_owned()),
+                "{s}"
+            );
+            assert_eq!(
+                u.host().text(),
+                old_host_of(auth).to_ascii_lowercase(),
+                "{s}"
+            );
+        }
+        for s in [
+            "ftp://h",
+            "https://u@h/cb",
+            "https://h/cb#x",
+            "https://h/a b",
+            "https://h/\"x\"",
+            "https://h\\cb",
+            "HTTPS://h",
+            "https://",
+        ] {
+            assert!(old_split_url(s).is_none(), "old took {s}");
+            assert!(split_url(s).is_none(), "{s}");
+        }
+        // refused now, taken before: a host that is no host, a bad port
+        for s in ["https://[x/cb", "https://h:99999/cb", "https://h:0"] {
+            assert!(old_split_url(s).is_some(), "{s}");
+            assert!(split_url(s).is_none(), "{s}");
+        }
+    }
+
+    /// Review T5: the consent button was a `String` compared with `"allow"`. Missing or
+    /// `deny` still denies; a value that is neither is refused with the form.
+    #[test]
+    fn the_decision_is_one_of_two_buttons() {
+        let form = |d: &str| {
+            serde_urlencoded::from_str::<AuthorizeForm>(&format!("client_id=c&user=u{d}"))
+                .map(|f| f.decision)
+        };
+        assert_eq!(form("&decision=allow").unwrap(), Some(Decision::Allow));
+        assert_eq!(form("&decision=deny").unwrap(), Some(Decision::Deny));
+        assert_eq!(form("").unwrap(), None);
+        for bad in ["&decision=", "&decision=Allow", "&decision=yes"] {
+            assert!(form(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]
@@ -992,28 +1095,32 @@ mod tests {
             write: true,
             config: false,
         };
-        let (a, _) = o.mint(
-            KIND_ACCESS,
-            &Granted {
-                sub: "olena",
-                gen: 3,
-                consent: c,
-                client: "Claude",
-                client_id: "cid",
-            },
-            Duration::from_secs(60),
-        );
-        let (r, _) = o.mint(
-            KIND_REFRESH,
-            &Granted {
-                sub: "olena",
-                gen: 3,
-                consent: c,
-                client: "Claude",
-                client_id: "cid",
-            },
-            Duration::from_secs(60),
-        );
+        let (a, _) = o
+            .mint(
+                KIND_ACCESS,
+                &Granted {
+                    sub: "olena",
+                    gen: 3,
+                    consent: c,
+                    client: "Claude",
+                    client_id: "cid",
+                },
+                Duration::from_secs(60),
+            )
+            .unwrap();
+        let (r, _) = o
+            .mint(
+                KIND_REFRESH,
+                &Granted {
+                    sub: "olena",
+                    gen: 3,
+                    consent: c,
+                    client: "Claude",
+                    client_id: "cid",
+                },
+                Duration::from_secs(60),
+            )
+            .unwrap();
         let got = o.access(&a).unwrap();
         assert_eq!((got.sub.as_str(), got.gen, got.consent), ("olena", 3, c));
         assert!(o.access(&r).is_none(), "a refresh token is no access token");
@@ -1032,6 +1139,9 @@ mod tests {
             esc("<a href=\"x\">&'"),
             "&lt;a href=&quot;x&quot;&gt;&amp;&#39;"
         );
-        assert_eq!(pct("a b/c?d"), "a%20b%2Fc%3Fd");
+        assert_eq!(
+            wyrm_core::weburl::percent_encode("a b/c?d"),
+            "a%20b%2Fc%3Fd"
+        );
     }
 }

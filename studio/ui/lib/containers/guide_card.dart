@@ -1,10 +1,13 @@
 import 'package:equatable/equatable.dart';
-import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../indicators/app_icon.dart';
+import '../indicators/app_icon_view.dart';
 import '../indicators/code_text.dart';
 import '../theme/extensions/colors.dart';
 import '../theme/radii.dart';
+import '../theme/sizes.dart';
+import '../theme/typography.dart';
 
 /// What [GuideCard] says.
 final class GuideCardVm extends Equatable {
@@ -39,14 +42,6 @@ class GuideCard extends StatelessWidget {
   final GuideCardVm vm;
   final VoidCallback? onLink;
 
-  static const _pair = '''
-<svg viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.6"
-  stroke-linecap="round" stroke-linejoin="round">
-  <rect x="2" y="5" width="8" height="14" rx="2"/>
-  <rect x="14" y="5" width="8" height="14" rx="2" stroke-dasharray="3 3"/>
-  <path d="M10 12h4"/>
-</svg>''';
-
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
@@ -64,17 +59,16 @@ class GuideCard extends StatelessWidget {
               Row(
                 spacing: 12,
                 children: [
-                  SvgPicture.string(
-                    _pair,
-                    width: 28,
-                    height: 28,
-                    colorFilter: ColorFilter.mode(c.text4, BlendMode.srcIn),
+                  AppIconView(
+                    AppIcon.uiPair,
+                    size: AppSizes.guideMark,
+                    color: c.text4,
                   ),
                   Expanded(
                     child: Text(
                       vm.title,
                       style: TextStyle(
-                        fontSize: 20,
+                        fontSize: FontSizes.panelTitle,
                         fontWeight: .w600,
                         color: c.text1,
                       ),
@@ -86,7 +80,11 @@ class GuideCard extends StatelessWidget {
                 constraints: const BoxConstraints(maxWidth: 680),
                 child: CodeText(
                   vm.body,
-                  style: TextStyle(fontSize: 14, height: 1.6, color: c.text2),
+                  style: TextStyle(
+                    fontSize: FontSizes.lg,
+                    height: LineHeights.lead,
+                    color: c.text2,
+                  ),
                 ),
               ),
               Column(
@@ -96,8 +94,8 @@ class GuideCard extends StatelessWidget {
                   Text(
                     vm.stepsTitle,
                     style: TextStyle(
-                      fontSize: 13,
-                      height: 1.5,
+                      fontSize: FontSizes.md,
+                      height: LineHeights.body,
                       fontWeight: .w600,
                       color: c.text1,
                     ),
@@ -107,8 +105,8 @@ class GuideCard extends StatelessWidget {
                       s,
                       codeColor: c.text1,
                       style: TextStyle(
-                        fontSize: 13,
-                        height: 1.5,
+                        fontSize: FontSizes.md,
+                        height: LineHeights.body,
                         color: c.text3,
                       ),
                     ),
@@ -119,7 +117,10 @@ class GuideCard extends StatelessWidget {
                   onTap: onLink,
                   child: Text(
                     l,
-                    style: TextStyle(fontSize: 13, color: c.emberSoft),
+                    style: TextStyle(
+                      fontSize: FontSizes.md,
+                      color: c.emberSoft,
+                    ),
                   ),
                 ),
             ],

@@ -91,6 +91,23 @@ Through an action an enum is given by its index, as everywhere in WYRM (`algorit
 `fault`; `get_alarms` `state`: 0 `open`, 1 `active`, 2 `unacked`, 3 `closed`, 4 `all`; a sink's
 `from`: 0 `start`, 1 `now`); in an import, by its name.
 
+Arguments: each action declares its parameters once (a struct, `src/actions.rs`), and
+the same declaration reads them. The SDK checks the arguments against `~meta` before the
+link sees them: a name the action does not declare (`unknown param x`), a required
+argument that is absent (`missing id`), a value of another type (`min: expected number`,
+`algorithm: expected enum index`). The link itself refuses a number that is no whole
+number from 0 (`limit: expected a whole number (a negative number)`) and a record `id`
+that is none (`id: required` for `null`, `id: a record id`); these are
+`invalid_parameter`. A record's `id` is a number or its decimal text.
+
+An `edit` keeps what it does not give. A watch's `edit` takes a limit of `out_of_range`
+away with `null` (`{"max": null}`: no upper limit any more); one limit at least stays, so
+the `null` of the last one is refused (`min: min or max is required`). Every other field
+reads `null` as not given and keeps its value (the rule of every link: `docs/links.md`,
+"An action's arguments are one struct", spec 05 0.2.38). In `add_watch` a `null` limit is
+no limit. The two limits say `"clears": true` in their param-meta, and Studio shows *Clear*
+beside them, which sends the `null`.
+
 Common fields: `type` (`alert`, `warning`, `fault`), `message` (a template:
 `{name}` is the key's last segment, `{source}`, `{value}`, `{quality}`, `{class}`, `{watch}`,
 `{stale_s}`; default `{name}: {value}`), `to_alarm_s`, `to_normal_s`, `enabled`.
@@ -110,6 +127,16 @@ Common fields: `type` (`alert`, `warning`, `fault`), `message` (a template:
   with a new `source` takes the editor's rights.
 - **Disable, remove, a new source:** the watch's active records go back to normal (nobody
   watches them any more).
+- **No sample:** a key that has no sample is never taken as `good`. Before its first sample a
+  `boolean`, `out_of_range` or `quality` watch judges nothing and makes no record (there is no
+  value and no quality to judge). A `staleness` watch on a point counts from the start, and its
+  record, before the first sample as after a later silence, has value `null` and quality `bad`
+  (`{value}` = `null`, `{quality}` = `bad`): it says that nothing fresh is known of the key, so
+  it never reports the quality of the last sample. A record made when a wait ends takes the
+  key's last sample; without one it is `null` / `bad` too. The watch's own value
+  (`watches/<w>`) is the state of the watch, not of its source: `normal` means "no record and
+  no wait", so a watch whose key has sent nothing yet is `normal`. A key that may go silent
+  needs a `staleness` watch.
 
 ## 5. Records
 

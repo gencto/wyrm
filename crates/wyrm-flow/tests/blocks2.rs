@@ -1,6 +1,15 @@
 //! The second set of blocks (ADR 0040 §4, `docs/flow-blocks.md`), driven through
 //! `input`/`tick`.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable,
+    clippy::print_stdout,
+    reason = "test code: a failed step fails the test"
+)]
+
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -57,13 +66,19 @@ fn good(v: impl Into<Value>) -> Msg {
 fn feed(n: &mut dyn Node, io: &Io, port: &str, msg: Msg) -> Vec<(String, Value)> {
     let mut out = Out::default();
     n.input(port, msg, io, &mut out);
-    out.0.into_iter().map(|(p, m)| (p, m.v)).collect()
+    out.0
+        .into_iter()
+        .map(|(p, m)| (p.into_owned(), m.v.into_value()))
+        .collect()
 }
 
 fn tick(n: &mut dyn Node) -> Vec<(String, Value)> {
     let mut out = Out::default();
     n.tick(1, &mut out);
-    out.0.into_iter().map(|(p, m)| (p, m.v)).collect()
+    out.0
+        .into_iter()
+        .map(|(p, m)| (p.into_owned(), m.v.into_value()))
+        .collect()
 }
 
 fn on(sent: &[(String, Value)], port: &str) -> Option<Value> {
@@ -140,7 +155,7 @@ async fn text_blocks() {
     let mut out = Out::default();
     sp.input("in", good("/".repeat(2000)), io, &mut out);
     assert_eq!(
-        (out.0[0].1.v.clone(), out.0[0].1.q),
+        (out.0[0].1.v.get().clone(), out.0[0].1.q),
         (Value::Null, Quality::Bad)
     );
     let mut j = build("join", &[("separator", "/".into())]);
@@ -605,7 +620,7 @@ async fn numbers_from_ports_are_bounded() {
     let mut out = Out::default();
     j.input("in", good(texts(&["a", "b", "c"])), io, &mut out);
     assert_eq!(
-        (out.0[0].1.v.clone(), out.0[0].1.q),
+        (out.0[0].1.v.get().clone(), out.0[0].1.q),
         (Value::Null, Quality::Bad)
     );
 }

@@ -322,13 +322,13 @@ fn folder_actions(root: bool) -> BTreeMap<String, ActionMeta> {
             .param(
                 "file",
                 ParamMeta::of(TypeCode::Binary)
-                    .editor(wyrm_core::meta::EDITOR_FILE)
+                    .editor(wyrm_core::meta::Editor::File)
                     .display("File"),
             )
             .param(
                 "text",
                 ParamMeta::of(TypeCode::String)
-                    .editor(wyrm_core::meta::EDITOR_TEXTAREA)
+                    .editor(wyrm_core::meta::Editor::Textarea)
                     .display("Text")
                     .description("the content as text, instead of file"),
             )
@@ -408,10 +408,13 @@ fn upload_actions(m: &mut BTreeMap<String, ActionMeta>) {
             .timeout_ms(TRANSFER_MS)
             .param("upload", id())
             .param("index", num("Index").required(true).description("from 0"))
+            // a part is at least 64 KiB, over a gateway's WebSocket frame:
+            // `editor: file` lets it go by `POST /api/invoke` (ADR 0028)
             .param(
                 "data",
                 ParamMeta::of(TypeCode::Binary)
                     .required(true)
+                    .editor(wyrm_core::meta::Editor::File)
                     .display("Data"),
             )
             .result(ActionResult::Type(TypeCode::Map)),
@@ -1146,8 +1149,8 @@ impl<B: Backend> Session<B> {
             if got != want {
                 return Err(bad(format!(
                     "sha256: the parts make {}, not {}",
-                    crate::parts::digest_hex(&got),
-                    crate::parts::digest_hex(&want)
+                    wyrm_core::hex::encode(got),
+                    wyrm_core::hex::encode(want)
                 )));
             }
         }
@@ -1487,7 +1490,7 @@ impl<B: Backend> FileStore<B> {
             data_dir: self.ctx.data_dir().map(std::path::Path::to_path_buf),
             options: self.options.clone(),
             // what an earlier session left is gone before uploads begin
-            uploads: crate::parts::Uploads::open(spool_dir(&self.ctx, name)).await,
+            uploads: crate::parts::Uploads::open(spool_dir(&self.ctx, name)?).await,
             commits: std::sync::Mutex::new(Vec::new()),
         });
         let task = tokio::spawn(run(s.clone()));
@@ -1642,22 +1645,23 @@ fn public_of<B: Backend>(raw: &Map) -> Map {
 /// Where a connection spools its uploads in parts: `<data_dir>/uploads/c-<conn>`,
 /// or, without a `data_dir`, a directory of its own in the system's
 /// temporary one (never shared: each start clears its directory).
-fn spool_dir(ctx: &LinkCtx, conn: &str) -> std::path::PathBuf {
+fn spool_dir(ctx: &LinkCtx, conn: &str) -> Result<std::path::PathBuf> {
     spool_path(ctx.data_dir(), conn)
 }
 
-fn spool_path(data_dir: Option<&std::path::Path>, conn: &str) -> std::path::PathBuf {
-    match data_dir {
+fn spool_path(data_dir: Option<&std::path::Path>, conn: &str) -> Result<std::path::PathBuf> {
+    Ok(match data_dir {
         // a key segment may be `.` or `..`: the prefix keeps the name one
         // plain directory below `uploads` (it is removed on every start and
         // stop, so `..` would remove the link's data)
         Some(d) => d.join("uploads").join(format!("c-{conn}")),
+        // the temporary directory is shared with other users: the name is not guessed
         None => std::env::temp_dir().join(format!(
             "wyrm-filestore-{}-{}-{conn}",
             std::process::id(),
-            crate::parts::new_id()
+            crate::parts::new_id()?
         )),
-    }
+    })
 }
 
 /// The subject an upload belongs to: the `ptok` subject, else the origin.
@@ -1672,12 +1676,10 @@ fn owner_of(who: &Caller) -> String {
 fn arg_u64(args: &Map, name: &str) -> Result<Option<u64>> {
     match args.get(name) {
         None | Some(Value::Null) => Ok(None),
-        Some(Value::UInt(n)) => Ok(Some(*n)),
-        Some(Value::Int(n)) if *n >= 0 => Ok(Some(*n as u64)),
-        Some(Value::Float(f)) if f.fract() == 0.0 && *f >= 0.0 && *f < 9.0e15 => {
-            Ok(Some(*f as u64))
-        }
-        Some(_) => Err(bad(format!("{name}: a whole number of 0 or more"))),
+        Some(v) => v
+            .to_int()
+            .map(Some)
+            .map_err(|e| bad(format!("{name}: a whole number of 0 or more ({e})"))),
     }
 }
 
@@ -1918,7 +1920,7 @@ mod tests {
         let keep = base.join("filestore.conns");
         std::fs::write(&keep, b"sealed").unwrap();
         for conn in ["..", ".", "a"] {
-            let p = spool_path(Some(&base), conn);
+            let p = spool_path(Some(&base), conn).unwrap();
             assert_eq!(p.parent(), Some(base.join("uploads").as_path()), "{conn}");
             let n = p.file_name().and_then(|n| n.to_str()).unwrap();
             assert!(n != "." && n != "..", "{conn}");

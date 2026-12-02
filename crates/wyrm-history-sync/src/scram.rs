@@ -3,16 +3,9 @@
 
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine as _;
-use hmac::{Hmac, Mac};
-use sha2::{Digest, Sha256};
-
-type HmacSha256 = Hmac<Sha256>;
 
 fn hmac(key: &[u8], data: &[u8]) -> [u8; 32] {
-    // HMAC takes a key of any length
-    let mut m = HmacSha256::new_from_slice(key).unwrap_or_else(|_| unreachable!());
-    m.update(data);
-    m.finalize().into_bytes().into()
+    wyrm_core::mac::hmac_sha256_of(key, data)
 }
 
 /// `Hi()` of RFC 5802: PBKDF2-HMAC-SHA-256, one block.
@@ -72,7 +65,7 @@ pub fn client_final(
     let salt = B64.decode(s).map_err(|_| "scram: bad salt")?;
     let salted = hi(password.as_bytes(), &salt, i);
     let client_key = hmac(&salted, b"Client Key");
-    let stored_key: [u8; 32] = Sha256::digest(client_key).into();
+    let stored_key: [u8; 32] = wyrm_core::hex::sha256(client_key);
     let without_proof = format!("c=biws,r={r}");
     let auth = format!("{client_first_bare},{server_first},{without_proof}");
     let signature = hmac(&stored_key, auth.as_bytes());
@@ -107,12 +100,23 @@ fn same(a: &[u8], b: &[u8]) -> bool {
 
 /// A client nonce: 18 bytes from the host's random source (`Host::random_bytes`, ADR 0030: the
 /// native and process hosts and a WASM component of `wyrm:app@0.3.0`), as base64 (no `,`, so it
-/// fits a SCRAM attribute). A host without one (an older world, a test host) gets
-/// [`nonce_from_clock`].
-pub fn nonce(host: &mut dyn wyrm_link_api::Host, conn: u32) -> String {
+/// fits a SCRAM attribute). Only a host that has no random source (`not_supported`: an older
+/// world, a test host) gets [`nonce_from_clock`]. A host that has one and fails (the OS gave no
+/// randomness), or gives a short answer, fails the login: `Retry`, never a guessable nonce.
+pub fn nonce(host: &mut dyn wyrm_link_api::Host, conn: u32) -> Result<String, crate::TargetError> {
     match host.random_bytes(18) {
-        Ok(b) if b.len() == 18 => B64.encode(b),
-        _ => nonce_from_clock(host.now_us(), conn),
+        Ok(b) if b.len() == 18 => Ok(B64.encode(b)),
+        Ok(b) => Err(crate::TargetError::Retry(format!(
+            "scram: the host gave {} random bytes, not 18",
+            b.len()
+        ))),
+        Err(e) if e.status == wyrm_core::Status::NotSupported => {
+            Ok(nonce_from_clock(host.now_us(), conn))
+        }
+        Err(e) => Err(crate::TargetError::Retry(format!(
+            "scram: no randomness for the nonce ({})",
+            e.msg
+        ))),
     }
 }
 
@@ -125,12 +129,13 @@ pub fn nonce_from_clock(now_us: u64, conn: u32) -> String {
     use std::sync::atomic::{AtomicU64, Ordering};
     static COUNT: AtomicU64 = AtomicU64::new(0);
     let n = COUNT.fetch_add(1, Ordering::Relaxed);
-    let mut h = Sha256::new();
-    h.update(b"wyrm-scram-nonce");
-    h.update(now_us.to_le_bytes());
-    h.update(n.to_le_bytes());
-    h.update(conn.to_le_bytes());
-    B64.encode(&h.finalize()[..18])
+    let sum = wyrm_core::hex::sha256_parts(&[
+        b"wyrm-scram-nonce",
+        &now_us.to_le_bytes(),
+        &n.to_le_bytes(),
+        &conn.to_le_bytes(),
+    ]);
+    B64.encode(&sum[..18])
 }
 
 #[cfg(test)]
@@ -175,10 +180,27 @@ mod tests {
     fn nonce_takes_the_hosts_random_bytes() {
         use crate::testkit::TcpHost;
         let mut h = TcpHost::default();
-        let a = nonce(&mut h, 1);
+        let a = nonce(&mut h, 1).unwrap();
         assert_eq!(B64.decode(&a).unwrap().len(), 18);
-        assert_ne!(a, nonce(&mut h, 1), "unique without a random source");
+        assert_ne!(
+            a,
+            nonce(&mut h, 1).unwrap(),
+            "unique without a random source"
+        );
         h.random = Some(0xab);
-        assert_eq!(nonce(&mut h, 1), B64.encode([0xab; 18]));
+        assert_eq!(nonce(&mut h, 1).unwrap(), B64.encode([0xab; 18]));
+    }
+
+    /// Audit of #125: any error of the random source fell back to the clock nonce. Only a host
+    /// without one (`not_supported`) does now; a source that fails fails the login.
+    #[test]
+    fn a_random_source_that_fails_gives_no_clock_nonce() {
+        use crate::testkit::TcpHost;
+        let mut h = TcpHost::default();
+        h.random_fails = true;
+        assert!(matches!(
+            nonce(&mut h, 1),
+            Err(crate::TargetError::Retry(_))
+        ));
     }
 }

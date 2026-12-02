@@ -1,0 +1,413 @@
+//! The user gateway in `wyrmd`: users, the first admin, role grants and
+//! the audit of gateway events.
+
+use super::*;
+
+/// Gateway user management from the command line (`wyrmd user …`). The
+/// stores are locked while wyrmd runs, so this works on a stopped broker;
+/// a running one is managed through the gateway's HTTP API.
+pub struct UserAdmin {
+    pub(super) gw: Arc<Gateway>,
+    /// The broker's audit journal: its store, its anchor in `state_anchor_dir`
+    /// and its writer, as the broker opens them.
+    pub(super) audit: wyrm_admin::audit::AuditJournal,
+}
+
+impl UserAdmin {
+    pub fn open(cfg: &Config) -> Result<Self, Error> {
+        let g = cfg
+            .gateway
+            .as_ref()
+            .ok_or("no gateway section in the config")?;
+        // the stores of a running broker: say what to do instead
+        let in_use = |e: Error| -> Error {
+            if store_held(&*e) {
+                format!("{e} (stop wyrmd, or use the gateway HTTP API)").into()
+            } else {
+                // text, as before the typed errors: `wyrmd user` prints the
+                // Debug of what it returns, and nobody reads the type further
+                e.to_string().into()
+            }
+        };
+        let gw = open_gateway(cfg, g, false).map_err(in_use)?;
+        let key = wyrm_admin::secret::load_or_create_key(&cfg.data_dir.join("state.key"))?;
+        let audit = wyrm_admin::audit::AuditJournal::open(
+            &cfg.data_dir,
+            &key,
+            cfg.state_anchor_dir.as_deref(),
+        )
+        .map_err(|e| in_use(OpenError::named(e).into()))?;
+        Ok(Self { gw, audit })
+    }
+
+    pub fn gateway(&self) -> &Gateway {
+        &self.gw
+    }
+
+    /// An audit record for a change made here (`sub` = `local:cli`).
+    pub fn record(&self, op: AuditOp, user: &str, detail: &str) -> Result<(), Error> {
+        let rec = wyrm_admin::audit::AuditRecord {
+            t: wyrm_link_sdk::now_us(),
+            sub: "local:cli".into(),
+            op: op.into(),
+            key: user.into(),
+            status: wyrm_core::Status::Ok.code(),
+            detail: detail.into(),
+        };
+        self.audit.record(rec)?;
+        Ok(())
+    }
+}
+
+/// The certificate or key of `gateway.tls: "site_ca"` is not there yet.
+fn site_ca_files_missing(cfg: &Config) -> bool {
+    let (cert, key) = gateway_tls::files(&cfg.data_dir);
+    !(cert.is_file() && key.is_file())
+}
+
+pub(super) fn open_gateway(
+    cfg: &Config,
+    g: &GatewaySection,
+    bootstrap: bool,
+) -> Result<Arc<Gateway>, Error> {
+    let dir = cfg.data_dir.join("gateway");
+    std::fs::create_dir_all(&dir)?;
+    let hmac = wyrm_admin::secret::load_or_create_key(&dir.join("hmac.key"))?;
+    if g.tls == Some(GatewayTls::SiteCa) && (bootstrap || site_ca_files_missing(cfg)) {
+        // before `gateway_ca` and `Gateway::open` read the files; the CA is the one
+        // `Control::open` opens later (made here on a first start). `wyrmd user …`
+        // (no bootstrap) issues only when there is nothing to read: a running broker's
+        // watch owns the files, and the lock of one issue holds in one process only
+        let names = gateway_tls::names_now(cfg, g.listen);
+        gateway_tls::issue(cfg, &names)?;
+        tracing::info!(?names, "gateway: certificate from the site CA");
+    }
+    let mut gc = GatewayConfig::new(cfg.site.clone(), dir, g.listen);
+    // every site below this one, also through a chain
+    gc.downstream_sites = cfg.peers.peer_config().peers.reachable();
+    gc.anchor = cfg.state_anchor_dir.as_ref().map(|d| d.join("users.head"));
+    gc.anchor_init = cfg.init_anchors;
+    gc.tls = g.tls_files(&cfg.data_dir);
+    if let Some(s) = g.session_ttl_s {
+        gc.session_ttl = Duration::from_secs(s.clamp(60, 7 * 86_400));
+    }
+    if let Some(m) = &g.mcp {
+        let mut mc = wyrm_gateway::McpConfig::new(m.public_url.clone());
+        if let Some(r) = &m.redirect_uris {
+            mc.redirect_uris = r.clone();
+        }
+        if let Some(s) = m.access_ttl_s {
+            mc.access_ttl = Duration::from_secs(s.clamp(60, 3600));
+        }
+        if let Some(d) = m.refresh_days {
+            mc.refresh_ttl = Duration::from_secs(d.clamp(1, 365) * 86_400);
+        }
+        gc.mcp = Some(mc);
+    }
+    if let Some(d) = &g.devices {
+        gc.devices = d.policy()?;
+    }
+    gc.info = wyrm_gateway::InfoConfig {
+        ca: gateway_ca(cfg),
+        pair: announce::pair_of(cfg),
+        up: cfg.peers.upstream.iter().map(|u| u.site.clone()).collect(),
+    };
+    let gw = Gateway::open(gc, &hmac).map_err(|e| OpenError::new("gateway", e))?;
+    if !bootstrap {
+        return Ok(gw);
+    }
+    if let Ok(pw) = std::env::var(GATEWAY_ADMIN_PASSWORD_ENV) {
+        let pw = zeroize::Zeroizing::new(pw);
+        // Child processes get a cleared environment as well (supervisor).
+        std::env::remove_var(GATEWAY_ADMIN_PASSWORD_ENV);
+        if gw
+            .ensure_admin(&g.admin_user, &pw)
+            .map_err(|e| format!("gateway admin: {e}"))?
+        {
+            tracing::info!(user = %g.admin_user, "gateway: first admin created");
+        }
+    }
+    setup_needs_a_ca(cfg, g, &gw)?;
+    if let Some(f) = &g.setup_file {
+        import_setup_file(&gw, f);
+    }
+    // a setup file beside a user is void (a restored backup, a crash before its
+    // removal); a damaged one is told here, once, as `/api/info` shows no `setup`
+    match gw.settle_setup() {
+        Ok(true) => tracing::info!("gateway: waiting for the first admin from the setup code"),
+        Ok(false) => {}
+        Err(e) => tracing::error!(
+            path = %pending_setup_path(cfg).display(),
+            error = %e,
+            "gateway: the pending setup cannot be read, so no setup code is taken; \
+             start again with a good gateway.setup_file (docs/operations.md)"
+        ),
+    }
+    Ok(gw)
+}
+
+/// A setup client checks `setup_proof`, made for the CA it pins, before it sends the code
+/// (ADR 0051 §3): operator TLS with no CA known to the gateway (`tls_cert` one certificate
+/// and no `tls_ca`, or one of them unreadable) gives no proof, so no setup could finish.
+/// Refused at start while a setup can still happen: a pending `setup.hash`, or a
+/// `setup_file` that is there while no user exists. Once the setup is over (a user, no
+/// hash, the file gone) a `setup_file` left in `wyrmd.json5` is only a warning: a board
+/// image keeps it after its first admin (issue #215). `tls: "site_ca"` issues its
+/// certificate from the site CA; plain HTTP on loopback has no TLS to prove.
+fn setup_needs_a_ca(cfg: &Config, g: &GatewaySection, gw: &Gateway) -> Result<(), Error> {
+    if g.tls_files(&cfg.data_dir).is_none() || gateway_ca(cfg).is_some() {
+        return Ok(());
+    }
+    let file_waits = g
+        .setup_file
+        .as_deref()
+        .is_some_and(|f| f.symlink_metadata().is_ok())
+        && gw.list_users().is_empty();
+    if gw.setup_pending() || file_waits {
+        return Err(format!(
+            "gateway.setup_file: the gateway's TLS names no CA a setup client can pin \
+             (tls_cert is one certificate and no tls_ca is set, or one of them cannot be \
+             read), so /api/info gives no setup_proof and no setup can finish; set \
+             gateway.tls_ca to the CA that issued tls_cert, put the chain into tls_cert, use \
+             tls: \"site_ca\", or remove setup_file and {}",
+            pending_setup_path(cfg).display()
+        )
+        .into());
+    }
+    if g.setup_file.is_some() {
+        tracing::warn!(
+            "gateway.setup_file is set, but the gateway's TLS names no CA a setup client can \
+             pin: a new setup code would not be taken (no setup_proof); the setup is over, so \
+             the broker starts"
+        );
+    }
+    Ok(())
+}
+
+/// The gateway's pending setup (`data_dir/gateway/setup.hash`).
+fn pending_setup_path(cfg: &Config) -> PathBuf {
+    cfg.data_dir.join("gateway").join(wyrm_gateway::setup::FILE)
+}
+
+/// `gateway.setup_file` at start (ADR 0051 §3): its hash becomes the pending setup and
+/// the file goes. A file that is not 64 hex digits (white space around them aside) stays
+/// and is logged with its path; so does one the gateway could not store, for the next
+/// start. Never logs the content.
+fn import_setup_file(gw: &Gateway, path: &std::path::Path) {
+    let text = match std::fs::read_to_string(path) {
+        Ok(t) => zeroize::Zeroizing::new(t),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+        Err(e) => {
+            tracing::warn!(path = %path.display(), error = %e, "gateway: setup file not read");
+            return;
+        }
+    };
+    let hex = text.trim();
+    if hex.len() != 64 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        tracing::warn!(
+            path = %path.display(),
+            "gateway: setup file is not 64 hex digits (wyrmd setup-code): not taken"
+        );
+        return;
+    }
+    match gw.import_setup(hex) {
+        Ok(true) => tracing::info!(path = %path.display(), "gateway: setup code taken in"),
+        Ok(false) => tracing::info!(
+            path = %path.display(),
+            "gateway: setup file ignored: a user exists"
+        ),
+        Err(e) => {
+            tracing::error!(path = %path.display(), error = %e, "gateway: setup file not taken");
+            return;
+        }
+    }
+    if let Err(e) = std::fs::remove_file(path) {
+        tracing::warn!(
+            path = %path.display(),
+            error = %e,
+            "gateway: setup file not removed (void once a user exists)"
+        );
+    }
+}
+
+/// The gateway's roles behind `sys` Get/Update Permissions.
+/// Weak: the gateway's audit hook holds the control plane, which holds this; a strong
+/// handle here would keep both, and the gateway's users store locked, after the daemon
+/// ends, so a second daemon in the same process could not open it.
+pub(super) struct GatewayRoles(pub(super) std::sync::Weak<Gateway>);
+
+/// A role change asked of a gateway that has already closed (only while the broker stops).
+#[derive(Debug, thiserror::Error)]
+#[error("the gateway has closed")]
+struct GatewayClosed;
+
+impl GatewayRoles {
+    pub(super) fn gateway(&self) -> Result<Arc<Gateway>, wyrm_admin::control::RoleGrantsError> {
+        self.0
+            .upgrade()
+            .ok_or_else(|| wyrm_admin::control::RoleGrantsError(Box::new(GatewayClosed)))
+    }
+}
+
+impl wyrm_admin::control::RoleGrants for GatewayRoles {
+    fn grants(&self) -> Vec<(String, String, wyrm_core::Perm)> {
+        let Some(gw) = self.0.upgrade() else {
+            return Vec::new();
+        };
+        gw.role_table()
+            .iter()
+            .flat_map(|(role, grants)| {
+                grants
+                    .iter()
+                    .map(move |(k, p)| (role.to_owned(), k.clone(), *p))
+            })
+            .collect()
+    }
+
+    fn set_grant(
+        &self,
+        role: &str,
+        key: &str,
+        level: wyrm_core::Perm,
+    ) -> Result<(), wyrm_admin::control::RoleGrantsError> {
+        self.gateway()?
+            .set_grant(role, key, level)
+            .map_err(|e| wyrm_admin::control::RoleGrantsError(Box::new(e)))
+    }
+
+    fn revoke_widening(
+        &self,
+        keys: &[String],
+        probe: &str,
+    ) -> Result<Vec<(String, String, wyrm_core::Perm)>, wyrm_admin::control::RoleGrantsError> {
+        self.gateway()?
+            .revoke_widening(keys, probe)
+            .map_err(|e| wyrm_admin::control::RoleGrantsError(Box::new(e)))
+    }
+}
+
+/// The audit op of a request the gateway refused: the same name, in the journal's set.
+fn denied_op(op: wyrm_gateway::DeniedFor) -> AuditOp {
+    use wyrm_gateway::DeniedFor as D;
+    match op {
+        D::Meta => AuditOp::Meta,
+        D::Children => AuditOp::Children,
+        D::List => AuditOp::List,
+        D::Subscribe => AuditOp::Subscribe,
+        D::Unsubscribe => AuditOp::Unsubscribe,
+        D::Set => AuditOp::Set,
+        D::Invoke => AuditOp::Invoke,
+        D::Check => AuditOp::Check,
+        D::History => AuditOp::History,
+        D::Doc => AuditOp::Doc,
+        D::Approve => AuditOp::Approve,
+        D::ConfirmRequired => AuditOp::ConfirmRequired,
+    }
+}
+
+/// Gateway events into the admin journal (no passwords or tokens in them).
+pub(super) fn gateway_audit(ctl: &Control, e: AuditEvent) {
+    use wyrm_core::Status;
+    match e {
+        AuditEvent::LoginOk { user, ip } => ctl.record(
+            &format!("user:{user}"),
+            AuditOp::Login,
+            "",
+            Status::Ok,
+            &ip.to_string(),
+        ),
+        AuditEvent::LoginFailed { user, ip, reason } => ctl.record(
+            &format!("user:{user}"),
+            AuditOp::Login,
+            "",
+            Status::PermissionDenied,
+            &format!("{ip} {reason}"),
+        ),
+        AuditEvent::UserChanged { by, user, change } => {
+            ctl.record(&by, AuditOp::User, &user, Status::Ok, change)
+        }
+        AuditEvent::Denied { user, op, key } => ctl.record(
+            &format!("user:{user}"),
+            denied_op(op),
+            &key,
+            Status::PermissionDenied,
+            "gateway",
+        ),
+        AuditEvent::McpGranted {
+            user,
+            client,
+            write,
+            config,
+        } => ctl.record(
+            &format!("user:{user}"),
+            AuditOp::McpSignIn,
+            &client,
+            Status::Ok,
+            &format!("write={write} config={config}"),
+        ),
+        AuditEvent::Approved {
+            user,
+            task,
+            steps,
+            skipped,
+        } => ctl.record(
+            &format!("user:{user}"),
+            AuditOp::Approve,
+            &task,
+            Status::Ok,
+            &format!("signed={} skipped={skipped}", steps.join(",")),
+        ),
+        // device keys (ADR 0050): ids, names and codes, never a key, nonce or signature
+        AuditEvent::DeviceAdded {
+            user,
+            device,
+            name,
+            platform,
+            ip,
+        } => ctl.record(
+            &format!("user:{user}"),
+            AuditOp::DeviceAdded,
+            &device,
+            Status::Ok,
+            &format!("{ip} {platform} {name}"),
+        ),
+        AuditEvent::DeviceLogin { user, device, ip } => ctl.record(
+            &format!("user:{user}"),
+            AuditOp::DeviceLogin,
+            &device,
+            Status::Ok,
+            &ip.to_string(),
+        ),
+        AuditEvent::DeviceRefused {
+            user,
+            device,
+            ip,
+            code,
+        } => ctl.record(
+            &user.map_or_else(|| "gateway".to_owned(), |u| format!("user:{u}")),
+            AuditOp::DeviceRefused,
+            &device,
+            Status::PermissionDenied,
+            &format!("{ip} {code}"),
+        ),
+        AuditEvent::StepUp {
+            user,
+            method,
+            request,
+        } => ctl.record(
+            &format!("user:{user}"),
+            AuditOp::StepUp,
+            &request,
+            Status::Ok,
+            method,
+        ),
+        AuditEvent::DeviceRemoved { user, device, by } => ctl.record(
+            &by,
+            AuditOp::DeviceRemoved,
+            &device,
+            Status::Ok,
+            &format!("user:{user}"),
+        ),
+        e => ctl.record("gateway", AuditOp::Event, "", Status::Ok, &format!("{e:?}")),
+    }
+}

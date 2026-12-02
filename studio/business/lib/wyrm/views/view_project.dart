@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:wyrm_client/wyrm_client.dart' show Perm;
+
 import '../keys.dart';
 
 /// One page of a view project (docs/design/specs/genui-views.md §3.3).
@@ -151,22 +153,22 @@ final class ViewProject {
 }
 
 /// The level a user with [grants] (`(pattern, level)`) has on [key]:
-/// the highest of the grants that match it.
-String levelOn(String key, List<(String, String)> grants) {
-  var best = 0;
+/// the highest of the grants that match it. A level that is no [Perm]
+/// counts as `none`.
+Perm levelOn(String key, List<(String, String)> grants) {
+  var best = Perm.none;
   for (final (pattern, level) in grants) {
     if (keyMatches(pattern, key) || keyMatches('$pattern/**', key)) {
-      final r = levelRank(level);
-      if (r > best) {
-        best = r;
+      final p = Perm.fromWire(level) ?? Perm.none;
+      if (p > best) {
+        best = p;
       }
     }
   }
-  return levels[best];
+  return best;
 }
 
 /// A page stays in a viewer's menu when it reads no key at all or the
 /// viewer may read at least one of [keys] (§3.3).
 bool pageShown(Set<String> keys, List<(String, String)> grants) =>
-    keys.isEmpty ||
-    keys.any((k) => levelRank(levelOn(k, grants)) >= levelRank('read'));
+    keys.isEmpty || keys.any((k) => levelOn(k, grants) >= Perm.read);

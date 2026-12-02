@@ -10,7 +10,6 @@ authors.workspace = true
 
 [dependencies]
 wasmtime.workspace = true
-sha2.workspace = true
 wyrm-link-api.workspace = true
 wyrm-core.workspace = true
 minicbor.workspace = true
@@ -22,4 +21,7 @@ tracing.workspace = true
 wat.workspace = true
 # dummy components of both `wyrm:app` versions (ADR 0025 back-compat test)
 wit-component = { workspace = true, features = ["dummy-module"] }
-wit-parser = "=0.243.0"
+wit-parser = "=0.263.0"
+
+[lints]
+workspace = true

@@ -13,7 +13,10 @@
 
 use crate::commands::{is_event, MAX_INTERVAL_MS, MIN_INTERVAL_MS};
 use crate::def::Map;
-use crate::nodes::{b, f, only, read_field, truthy, Io, Msg, Node, Out, PortType, Ports, Tasks};
+use crate::nodes::{
+    b, f, only, read_field, truthy, ConfigError, Io, Msg, Node, Out, Payload, PortType, Ports,
+    Tasks,
+};
 use crate::scope;
 use crate::sources::{DynKey, Switch};
 use std::collections::BTreeMap;
@@ -72,8 +75,35 @@ fn window_ok(w: &str) -> bool {
             && w[..w.len() - 1].parse::<u32>().is_ok_and(|n| n > 0))
 }
 
-fn limit_ok(x: f64) -> bool {
-    (1.0..=MAX_HISTORY_ROWS as f64).contains(&x)
+fn limit_ok(x: usize) -> bool {
+    (1..=MAX_HISTORY_ROWS).contains(&x)
+}
+
+/// Why `load_history`'s parameters make no history query: at the config check, and at a read
+/// when a port brought the parameter (then it is the `error` event's message).
+#[derive(Debug, thiserror::Error)]
+pub enum QueryError {
+    #[error("time_zone: no such zone")]
+    Zone,
+    /// Holds the text.
+    #[error("time_range: {0} is no range")]
+    Range(String),
+    /// An end of the range, in microseconds, is before the epoch.
+    #[error("time_range: {us} is before 1970 ({source})")]
+    Before1970 {
+        us: i64,
+        #[source]
+        source: std::num::TryFromIntError,
+    },
+    /// Holds the text.
+    #[error("window: {0} is not <n>s, m, h, d or w")]
+    Window(String),
+    /// Holds the text.
+    #[error("rollup: {0} is no rollup")]
+    Rollup(String),
+    /// A window the history read itself refuses.
+    #[error(transparent)]
+    Param(#[from] wyrm_client::HistoryParamError),
 }
 
 /// The history query of `load_history`'s parameters at `now`: `None` with the reason when a
@@ -81,38 +111,39 @@ fn limit_ok(x: f64) -> bool {
 fn history_query(
     p: &BTreeMap<String, Value>,
     now: i64,
-) -> Result<wyrm_client::HistoryQuery, String> {
+) -> Result<wyrm_client::HistoryQuery, QueryError> {
     let text = |k: &str| match p.get(k) {
         Some(Value::Str(s)) => s.trim().to_owned(),
         _ => String::new(),
     };
     let tz = crate::blocks::date::zone(p.get("time_zone").unwrap_or(&Value::Null))
-        .ok_or("time_zone: no such zone")?;
+        .ok_or(QueryError::Zone)?;
     let range = text("time_range");
     let r =
         crate::blocks::date::range(if range.is_empty() { "today" } else { &range }, now, &tz, 0)
-            .ok_or_else(|| format!("time_range: {range} is no range"))?;
+            .ok_or_else(|| QueryError::Range(range.clone()))?;
     let at = |us: i64| {
-        jiff::Timestamp::from_microsecond(us)
-            .map(|t| t.to_string())
-            .map_err(|e| e.to_string())
+        u64::try_from(us)
+            .map(wyrm_client::TimeUs)
+            .map_err(|source| QueryError::Before1970 { us, source })
     };
     let rollup = text("rollup");
     let window = text("window");
     if !window_ok(&window) {
-        return Err(format!("window: {window} is not <n>s, m, h, d or w"));
+        return Err(QueryError::Window(window));
     }
     let limit = p
         .get("limit")
-        .and_then(Value::as_f64)
+        .and_then(|x| x.to_int::<usize>().ok())
         .filter(|x| limit_ok(*x))
-        .map_or(MAX_HISTORY_ROWS, |x| x as usize);
+        .unwrap_or(MAX_HISTORY_ROWS);
     Ok(wyrm_client::HistoryQuery {
         from: at(r.start)?,
-        to: at(r.end)?,
-        agg: (!rollup.is_empty() && rollup != "none").then_some(rollup),
-        window: (!window.is_empty()).then_some(window),
-        limit: Some(limit),
+        to: Some(at(r.end)?),
+        rollup: wyrm_client::Rollup::parse(&rollup)
+            .ok_or_else(|| QueryError::Rollup(rollup.clone()))?,
+        window: wyrm_client::Window::parse(&window)?,
+        limit: std::num::NonZeroUsize::new(limit),
     })
 }
 
@@ -121,7 +152,7 @@ fn interval_ok(x: f64) -> bool {
 }
 
 /// Ports and config check of `load_value` and `list_children`.
-pub(crate) fn ports(ty: &str, cfg: &Map) -> Result<Ports, String> {
+pub(crate) fn ports(ty: &str, cfg: &Map) -> Result<Ports, ConfigError> {
     use PortType::*;
     let (key, key_scope) = field(ty);
     let mut known = vec![key, key_scope, "interval_ms", "auto_run", "enabled"];
@@ -136,11 +167,18 @@ pub(crate) fn ports(ty: &str, cfg: &Map) -> Result<Ports, String> {
         }
         if let Some(Value::Str(r)) = cfg.get("rollup") {
             if !ROLLUPS.contains(&r.as_str()) {
-                return Err(format!("rollup: one of {ROLLUPS:?}"));
+                return Err(ConfigError::OneOf {
+                    field: "rollup".to_owned(),
+                    names: ROLLUPS,
+                });
             }
         }
-        if !f(cfg, "limit")?.is_none_or(limit_ok) {
-            return Err(format!("limit: 1..={MAX_HISTORY_ROWS}"));
+        // a whole number of rows: `2.5` was accepted here and read as 2
+        if cfg
+            .get("limit")
+            .is_some_and(|v| !v.to_int::<usize>().is_ok_and(limit_ok))
+        {
+            return Err(ConfigError::Limit);
         }
         let p = crate::catalog::effective_params(ty, cfg);
         history_query(&p, now_us() as i64)?;
@@ -148,9 +186,7 @@ pub(crate) fn ports(ty: &str, cfg: &Map) -> Result<Ports, String> {
     b(cfg, "auto_run", true)?;
     b(cfg, "enabled", true)?;
     if !interval_ok(f(cfg, "interval_ms")?.unwrap_or(0.0)) {
-        return Err(format!(
-            "interval_ms: 0 (off) or {MIN_INTERVAL_MS}..={MAX_INTERVAL_MS}"
-        ));
+        return Err(ConfigError::Interval);
     }
     let mut inputs: Vec<(String, PortType)> = vec![
         ("trigger".into(), Any),
@@ -192,7 +228,7 @@ pub(crate) struct Reader {
     interval_ms: f64,
     auto_run: bool,
     enabled: bool,
-    trigger: Option<Value>,
+    trigger: Option<Payload>,
     /// The number of the read in flight: an answer with another number is dropped.
     seq: u64,
     running: bool,
@@ -207,7 +243,7 @@ pub(crate) struct Reader {
     tasks: Tasks,
 }
 
-pub(crate) fn build(ty: &str, cfg: &Map) -> Result<Box<dyn Node>, String> {
+pub(crate) fn build(ty: &str, cfg: &Map) -> Result<Box<dyn Node>, ConfigError> {
     ports(ty, cfg)?;
     let (key, key_scope) = field(ty);
     Ok(Box::new(Reader {
@@ -310,7 +346,9 @@ async fn history(
     full: &str,
     q: wyrm_client::HistoryQuery,
 ) -> Result<Msg, (Status, String)> {
-    let limit = q.limit.unwrap_or(MAX_HISTORY_ROWS);
+    let limit = q
+        .limit
+        .map_or(MAX_HISTORY_ROWS, std::num::NonZeroUsize::get);
     let rows = io.client.history(full, &q).await.map_err(|e| {
         let status = match e.status {
             wyrm_core::status::StatusCode::Known(s) => s,
@@ -446,7 +484,7 @@ async fn node(io: &Io, full: &str) -> Result<Msg, (Status, String)> {
 }
 
 impl Reader {
-    fn event(&mut self, port: &str, more: &[(&str, Value)], out: &mut Out) {
+    fn event(&mut self, port: &'static str, more: &[(&str, Value)], out: &mut Out) {
         self.events += 1;
         let mut m = BTreeMap::from([
             ("event".to_owned(), Value::Str(port.to_owned())),
@@ -498,7 +536,7 @@ impl Reader {
             match history_query(&self.params, now_us() as i64) {
                 Ok(q) => Some(q),
                 Err(why) => {
-                    self.failed(Status::InvalidParameter, &why, out);
+                    self.failed(Status::InvalidParameter, &why.to_string(), out);
                     return;
                 }
             }
@@ -530,7 +568,7 @@ impl Reader {
             let (v, q, t) = match r {
                 Ok(m) => (
                     BTreeMap::from([
-                        ("v".to_owned(), m.v),
+                        ("v".to_owned(), m.v.into_value()),
                         ("q".to_owned(), Value::UInt(u64::from(m.q.code()))),
                     ]),
                     Quality::Good,
@@ -600,21 +638,13 @@ impl Node for Reader {
             if seq.parse::<u64>().ok() != Some(self.seq) {
                 return; // an answer of a read that was given up
             }
-            let Value::Map(r) = &m.v else { return };
+            let Value::Map(r) = &*m.v else { return };
             if m.q == Quality::Bad {
-                let code = r.get("code").and_then(Value::as_f64).unwrap_or(0.0) as u8;
-                let code = Status::try_from(code).unwrap_or(Status::InternalError);
-                let message = match r.get("message") {
-                    Some(Value::Str(s)) => s.clone(),
-                    _ => String::new(),
-                };
-                self.failed(code, &message, out);
+                // a failure never reads as a success: no valid error code is `internal_error`
+                let f = crate::decode::Failure::of(r);
+                self.failed(f.status(), &f.message, out);
             } else {
-                let q = r
-                    .get("q")
-                    .and_then(Value::as_f64)
-                    .and_then(|q| Quality::try_from(q as u8).ok())
-                    .unwrap_or(Quality::Bad);
+                let q = crate::codes::quality_of(r.get("q"));
                 let v = r.get("v").cloned().unwrap_or(Value::Null);
                 match (self.what, v) {
                     (What::History, Value::Map(h)) => {
@@ -681,14 +711,14 @@ impl Node for Reader {
                     .is_some_and(|n| HISTORY_PARAMS.contains(&n)) =>
             {
                 let name = &p[3..];
-                let ok = match (name, &m.v) {
-                    ("limit", v) => v.as_f64().is_some_and(limit_ok),
+                let ok = match (name, &*m.v) {
+                    ("limit", v) => v.to_int::<usize>().is_ok_and(limit_ok),
                     ("rollup", Value::Str(r)) => ROLLUPS.contains(&r.as_str()),
                     (_, Value::Str(_) | Value::Null) => true,
                     _ => false,
                 };
-                if ok && self.params.get(name) != Some(&m.v) {
-                    self.set_param(name, m.v);
+                if ok && self.params.get(name) != Some(m.v.get()) {
+                    self.set_param(name, m.v.into_value());
                     // a read is no command: a field born at the start reads too
                     if self.auto_run {
                         if self.running {
@@ -700,7 +730,7 @@ impl Node for Reader {
                 }
             }
             p if p.strip_prefix("in.") == Some(self.field) => {
-                if let Some(sw) = self.key.offer(m.v, &io.site) {
+                if let Some(sw) = self.key.offer(m.v.into_value(), &io.site) {
                     self.switch(sw, io, out);
                 }
             }
@@ -762,14 +792,22 @@ mod tests {
 
     #[test]
     fn history_queries() {
+        let us = |s: &str| wyrm_client::TimeUs::parse(s).unwrap();
         let q = history_query(&params(&[]), T).unwrap();
         assert_eq!(
-            (q.from.as_str(), q.to.as_str()),
-            ("2026-10-29T00:00:00Z", "2026-10-29T23:59:59.999999Z")
+            (q.from, q.to),
+            (
+                us("2026-10-29T00:00:00Z"),
+                Some(us("2026-10-29T23:59:59.999999Z"))
+            )
         );
         assert_eq!(
-            (q.agg, q.window, q.limit),
-            (None, None, Some(MAX_HISTORY_ROWS))
+            (q.rollup, q.window, q.limit),
+            (
+                wyrm_client::Rollup::None,
+                None,
+                std::num::NonZeroUsize::new(MAX_HISTORY_ROWS)
+            )
         );
         let q = history_query(
             &params(&[
@@ -782,10 +820,10 @@ mod tests {
             T,
         )
         .unwrap();
-        assert_eq!(q.from, "2026-10-27T22:00:00Z");
+        assert_eq!(q.from, us("2026-10-27T22:00:00Z"));
         assert_eq!(
             q.params(),
-            "history=2026-10-27T22:00:00Z..2026-10-28T21:59:59.999999Z&agg=max&window=1h&limit=24"
+            "history=2026-10-27T22:00:00.000000Z..2026-10-28T21:59:59.999999Z&agg=max&window=3600s&limit=24"
         );
         // a range from date_range's this_range, in the zone
         let q = history_query(
@@ -796,7 +834,7 @@ mod tests {
             T,
         )
         .unwrap();
-        assert_eq!(q.to, "2026-10-31T23:59:59.999999Z");
+        assert_eq!(q.to, Some(us("2026-10-31T23:59:59.999999Z")));
         for bad in [
             ("time_range", Value::from("soon")),
             ("window", Value::from("5x")),
@@ -808,6 +846,21 @@ mod tests {
                 "{bad:?}"
             );
         }
+        // what only the query says (the config check and the port refuse these before it):
+        // the texts these errors had as a `String` (audit T7)
+        let said = |k: &str, v: &str| {
+            history_query(&params(&[(k, v.into())]), T)
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        };
+        assert_eq!(
+            said("rollup", "median"),
+            Err("rollup: median is no rollup".to_owned())
+        );
+        assert_eq!(
+            said("window", "4000000000w"),
+            Err("history: window is <n>s, m, h, d or w, more than zero".to_owned())
+        );
         // the config check gives the reason at compile time
         let cfg = |kv: &[(&str, Value)]| -> Map {
             kv.iter()

@@ -1,5 +1,14 @@
 //! End-to-end responder tests over an in-memory Zenoh session.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable,
+    clippy::print_stdout,
+    reason = "test code: a failed step fails the test"
+)]
+
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use wyrm_core::meta::{ActionResult, ParamMeta, Writable};
@@ -504,6 +513,92 @@ async fn wildcard_fan_in() {
     h.stop().await;
 }
 
+/// A fan-in answers every key of the link that the pattern meets, and no other, whatever
+/// the pattern rules out before the tree is walked: with and without `answer_val`, the
+/// answer to each pattern is the keys of the whole answer (`**`) that intersect it.
+#[tokio::test(flavor = "multi_thread")]
+async fn fan_in_answers_what_the_pattern_meets() {
+    use zenoh::key_expr::keyexpr;
+    for answer_val in [false, true] {
+        let h =
+            TestHarness::<Demo>::start_with(Calls::default(), |c| c.answer_val = answer_val).await;
+        h.ctx()
+            .update("ahu1/fan", true, Quality::Good, 5)
+            .await
+            .unwrap();
+        let keys = |r: Vec<wyrm_link_sdk::harness::Reply>| {
+            let mut k: Vec<String> = r.into_iter().map(|r| r.key).collect();
+            k.sort();
+            k
+        };
+        let all = keys(h.query(&h.key("**", ""), None, Default::default()).await);
+        // the root, `ahu1` and its four children; `vault` is restricted; one value
+        let metas = all.iter().filter(|k| k.ends_with("/~meta")).count();
+        let vals: Vec<&String> = all.iter().filter(|k| k.ends_with("/~val")).collect();
+        assert_eq!(metas, 6, "{all:?}");
+        assert!(all.contains(&h.key("", "~meta")));
+        assert!(!all.iter().any(|k| k.contains("/vault")));
+        if answer_val {
+            assert_eq!(vals, [&h.key("ahu1/fan", "~val")]);
+        } else {
+            assert!(vals.is_empty(), "a storage answers the values: {vals:?}");
+        }
+        let site = format!("wy/{SITE}");
+        for p in [
+            h.key("**", "~meta"),
+            h.key("**", "~val"),
+            h.key("**", "~set"),
+            h.key("**", "~act/reset"),
+            h.key("*", "~meta"),
+            h.key("*", "~val"),
+            h.key("ahu1/*", "~meta"),
+            h.key("ahu1/*", "~val"),
+            h.key("ahu1/**", ""),
+            h.key("**/fan/*", ""),
+            h.key("*/fan", "~val"),
+            h.key("**/nothing/**", ""),
+            // chunks with `$*` and `@` chunks (no path has one: they meet nothing)
+            h.key("ahu1/f$*", "~val"),
+            h.key("ahu1/f$*", "~meta"),
+            h.key("a$*", "~meta"),
+            h.key("a$*/**", ""),
+            h.key("*", "~m$*"),
+            h.key("", "~m$*"),
+            h.key("$*1/*", "~val"),
+            h.key("@x/**", ""),
+            h.key("**/@x", "~meta"),
+            h.key("ahu1/@x", "~val"),
+            format!("{site}/downstream/de$*/**"),
+            format!("{site}/downstream/de$*/ahu1/*/~val"),
+            format!("{site}/downstream/@x/**"),
+            // the walk is steered by the pattern: literal, wild and `**` chunks in turn
+            h.key("ahu1", "~meta"),
+            h.key("ahu1/**", "~meta"),
+            h.key("*/fan", "~meta"),
+            h.key("**/ahu1/*", "~val"),
+            h.key("ahu1/*/**", ""),
+            h.key("**", "~m$*"),
+            // patterns from above the link: the root's own key has no path
+            format!("{site}/downstream/*/~meta"),
+            format!("{site}/downstream/*/~val"),
+            format!("{site}/downstream/**"),
+            format!("{site}/**/~val"),
+            format!("{site}/**/~meta"),
+            "wy/*/downstream/demo/*/fan/~val".to_owned(),
+        ] {
+            let pat = keyexpr::new(p.as_str()).unwrap();
+            let want: Vec<String> = all
+                .iter()
+                .filter(|k| keyexpr::new(k.as_str()).unwrap().intersects(pat))
+                .cloned()
+                .collect();
+            let got = keys(h.query(&p, None, Default::default()).await);
+            assert_eq!(got, want, "pattern {p}, answer_val {answer_val}");
+        }
+        h.stop().await;
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn liveliness_token() {
     let (h, _) = harness().await;
@@ -595,6 +690,42 @@ async fn val_answered_only_when_enabled() {
     assert_eq!(r.len(), 1);
     let v: Sample = wyrm_core::codec::from_slice(&r[0].payload).unwrap();
     assert_eq!(v.v, Value::Bool(true));
+    h.stop().await;
+}
+
+/// `~val` reads have a budget of their own (4 times the read budget): twice
+/// that burst leaves a `~meta` read its answer, and a `~val` read past it
+/// gets no reply and is not told to the driver (`LinkCtx::reads`).
+#[tokio::test(flavor = "multi_thread")]
+async fn val_reads_have_their_own_budget() {
+    let h = TestHarness::<Demo>::start_with(Calls::default(), |c| {
+        c.answer_val = true;
+        // burst 4 for `~meta`/list reads, 16 for `~val` reads; almost no refill
+        c.read_rate_limit = Some((0.01, 4.0));
+    })
+    .await;
+    h.ctx()
+        .update("ahu1/fan", true, Quality::Good, 5)
+        .await
+        .unwrap();
+    let mut reads = h.ctx().reads();
+    let mut answered = 0;
+    for _ in 0..32 {
+        answered += h
+            .query(&h.key("ahu1/fan", "~val"), None, Default::default())
+            .await
+            .len();
+    }
+    assert_eq!(answered, 16, "the ~val burst, and nothing past it");
+    let mut told = 0;
+    while let Ok(p) = reads.try_recv() {
+        assert_eq!(p, "ahu1/fan");
+        told += 1;
+    }
+    assert_eq!(told, 16, "a refused ~val read reached the driver");
+    let (att, m) = h.meta("ahu1").await;
+    assert_eq!(status(&att), Status::Ok);
+    assert!(m.is_some());
     h.stop().await;
 }
 
@@ -723,6 +854,156 @@ async fn stop_returns_after_the_driver_is_dropped() {
     }
 }
 
+/// When `stop` returns, the link's queryable is gone: a request sent after it is never
+/// answered by the stopped link, also when its query task was in the middle of a reply as
+/// `stop` began (an abort takes effect only at the task's next wait). A link started again
+/// on the same key is then the only one that answers; before, the old one could refuse an
+/// action with `driver stopped` beside it.
+#[tokio::test(flavor = "multi_thread")]
+async fn stop_returns_after_the_queryable_is_gone() {
+    let session = zenoh::open(wyrm_link_sdk::harness::isolated_config())
+        .await
+        .unwrap();
+    let handle = wyrm_link_sdk::spawn::<Demo>(
+        session.clone(),
+        wyrm_link_sdk::LinkConfig::new(SITE, "demo"),
+        Calls::default(),
+    )
+    .await
+    .unwrap();
+    let meta = format!("wy/{SITE}/downstream/demo/~meta");
+    // Hold the query task inside a reply: the requester's callback runs in it.
+    let (entered_tx, entered) = std::sync::mpsc::channel::<()>();
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    let released = Mutex::new(released);
+    session
+        .get(&meta)
+        .callback(move |_| {
+            let _ = entered_tx.send(());
+            let _ = released
+                .lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(5));
+        })
+        .await
+        .unwrap();
+    entered
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the query task is in its reply");
+    let releaser = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        let _ = release.send(());
+    });
+    handle.stop().await;
+    // sent after `stop` returned: nobody answers
+    let replies = session
+        .get(&meta)
+        .timeout(Duration::from_secs(2))
+        .await
+        .unwrap();
+    let mut n = 0;
+    while replies.recv_async().await.is_ok() {
+        n += 1;
+    }
+    releaser.join().unwrap();
+    assert_eq!(
+        n, 0,
+        "a stopped link answered a request sent after its stop"
+    );
+}
+
+/// A driver whose action `go` says that it runs and answers when it is let go.
+struct Gate(GateConfig);
+
+type GateConfig = (
+    tokio::sync::mpsc::UnboundedSender<()>,
+    Arc<tokio::sync::Notify>,
+);
+
+impl Link for Gate {
+    const NAME: &'static str = "gate";
+    const VERSION: &'static str = "0.1.0";
+    type Config = GateConfig;
+
+    async fn start(cfg: Self::Config, ctx: LinkCtx) -> wyrm_link_sdk::Result<Self> {
+        ctx.declare_action(
+            "",
+            "go",
+            ActionMeta::new()
+                .result(ActionResult::Type(TypeCode::String))
+                .level(Perm::Write),
+        )
+        .await?;
+        Ok(Self(cfg))
+    }
+
+    async fn on_invoke(
+        &mut self,
+        _path: &str,
+        _action: &str,
+        _args: Value,
+        _who: &Caller,
+        out: ReplySink,
+    ) -> wyrm_link_sdk::Result<()> {
+        let _ = self.0 .0.send(());
+        self.0 .1.notified().await;
+        out.reply("gone").await
+    }
+}
+
+/// When `stop` returns, the requests the driver finished are answered: the answer is sent
+/// by a task of the request, beside the driver's, and a host that closes the session next
+/// (a router rebuild) cut it off when that task had not run yet. One worker, so the task
+/// of the answer runs only after the driver's task has taken `stop` too.
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn stop_returns_after_finished_requests_are_answered() {
+    let (entered_tx, mut entered) = tokio::sync::mpsc::unbounded_channel();
+    let go = Arc::new(tokio::sync::Notify::new());
+    let h = TestHarness::<Gate>::start((entered_tx, go.clone())).await;
+    let answers = Arc::new(Mutex::new(Vec::new()));
+    let att = wyrm_core::Attachment {
+        ptok: Some(h.ptok(Perm::Write)),
+        ..Default::default()
+    };
+    let seen = answers.clone();
+    h.session()
+        .get(h.key("", "~act/go"))
+        .attachment(wyrm_core::codec::to_vec(&att).unwrap())
+        .payload(wyrm_core::codec::to_vec(&Value::Map(Default::default())).unwrap())
+        .timeout(Duration::from_secs(10))
+        .callback(move |r| {
+            if let Ok(s) = r.result() {
+                let att: wyrm_core::Attachment = s
+                    .attachment()
+                    .and_then(|a| wyrm_core::codec::from_slice(&a.to_bytes()).ok())
+                    .unwrap_or_default();
+                seen.lock().unwrap().push(status(&att));
+            }
+        })
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(10), entered.recv())
+        .await
+        .expect("the driver runs the action");
+    // `stop` (and then the close of the session) waits for the driver; only then the
+    // driver answers, so its task goes on to the stop before the answer's task runs
+    let ctx = h.ctx().clone();
+    let stop = tokio::spawn(h.stop());
+    while !ctx.is_closed() {
+        tokio::task::yield_now().await;
+    }
+    for _ in 0..50 {
+        tokio::task::yield_now().await;
+    }
+    go.notify_one();
+    stop.await.unwrap();
+    assert_eq!(
+        *answers.lock().unwrap(),
+        [Status::Ok],
+        "the answer of a finished request"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn data_dir_reaches_ctx() {
     let (h, _) = harness().await;
@@ -739,6 +1020,62 @@ async fn data_dir_reaches_ctx() {
 /// ADR 0016: the broker's attributes arrive on `sys/overlays/<link>/~val`;
 /// `~meta` and the list summary show them, `rev` moves, a re-declared node
 /// keeps them, unknown names are ignored, an empty map clears them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn overlays_follow_after_a_put_without_a_turn() {
+    let (h, _) = harness().await;
+    let overlay_key = format!("wy/{SITE}/sys/overlays/demo/~val");
+    let publish = |store: &str| {
+        let key = overlay_key.clone();
+        let s = h.session().clone();
+        let v = Value::Map(
+            [(
+                "ahu1/supply_temp".to_owned(),
+                Value::Map(
+                    [("history".to_owned(), Value::Array(vec![store.into()]))]
+                        .into_iter()
+                        .collect(),
+                ),
+            )]
+            .into_iter()
+            .collect(),
+        );
+        async move {
+            let sample = Sample {
+                v,
+                q: Quality::Good,
+                t: 1,
+            };
+            s.put(key, wyrm_core::codec::to_vec(&sample).unwrap())
+                .await
+                .unwrap();
+        }
+    };
+    // another put keeps the turn longer than a put waits for it
+    h.ctx().set_turn_wait(Duration::from_millis(200));
+    let gate = h.ctx().gate_meta_puts("ahu1/fan");
+    let c = h.ctx().clone();
+    let action =
+        tokio::spawn(async move { c.declare_action("ahu1/fan", "x", ActionMeta::new()).await });
+    gate.stopped().await;
+    for store in ["wy/test/sys/history/g/one", "wy/test/sys/history/g/two"] {
+        publish(store).await;
+        let want = Some(Value::Array(vec![store.into()]));
+        let mut seen = None;
+        for _ in 0..100 {
+            let (_, m) = h.meta("ahu1/supply_temp").await;
+            seen = m.and_then(|m| m.attr_value("history").cloned());
+            if seen == want {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(seen, want, "the overlay with {store} reached the tree");
+    }
+    gate.open();
+    action.await.unwrap().unwrap();
+    h.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn broker_overlays_merge_into_meta() {
     let (h, _) = harness().await;
@@ -831,14 +1168,13 @@ async fn broker_overlays_merge_into_meta() {
 /// the payload whose SHA-256 it names.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_token_bound_to_arguments_takes_only_them() {
-    use sha2::Digest;
     let (h, calls) = harness().await;
     let k = h.key("ahu1/supply_temp", "~set");
     let bound = |v: f64| {
         let mut c = h.claims(&[(&k, Perm::Write)]);
         let payload =
             wyrm_core::codec::to_vec(&wyrm_core::SetRequest { v: Value::Float(v) }).unwrap();
-        c.args = Some(sha2::Sha256::digest(&payload).into());
+        c.args = Some(wyrm_core::hex::sha256(&payload));
         h.sign(&c)
     };
     let att = h.set("ahu1/supply_temp", 21.5, Some(bound(21.5))).await;

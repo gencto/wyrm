@@ -8,7 +8,7 @@ the broker, how to read it back, and what the limits are. Decision: ADR 0014.
 | What | Where | How long | Who reads it |
 |---|---|---|---|
 | The **last value** of every point (`wy/**/~val`) | Zenoh storage, `memory` volume, in RAM | until the broker stops | every `subscribe` (the stored value first, then live), `get ~val` |
-| **History** of the points you watch | `data_dir/history`, one file per UTC day | until `retention_days` or `auto_purge` deletes the day | `sys/history/<group>/<watch>` ▸ Get History |
+| **History** of the points you watch | `data_dir/history/v2`, one file per UTC day (section 4a) | until `retention_days` or `auto_purge` deletes the day | `sys/history/<group>/<watch>` ▸ Get History |
 | Control-plane state (links, ACL, flows, settings) | `data_dir/state` (WAL + snapshot) | always | the admin |
 
 The last values are not saved: after a restart a point has a value again when
@@ -98,14 +98,16 @@ are needed (spec 05 0.1.10):
 |---|---|
 | Explorer | the history mark after a recorded point's name, or right-click a recorded point (in Data or Metrics; `attr.history`, as DSA's `@@getHistory`) ▸ **View History**: presets 1 h, 24 h, 7 d, 30 d, or From/To, Interval, Rollup ▸ Load; a chart of the numeric values (bad samples as red dots) and the rows; the store that records it at the top (a choice when there are several) |
 | Zenoh | `get wy/<site>/downstream/<link>/<point>/~val?history=2026-10-22T08:00:00Z..&agg=avg&window=5m` (spec 01/03): one or more replies, each a CBOR array of `[t, v, q]` (or `[t_start, v]`) |
-| Rust | `WyrmClient::history(node, &HistoryQuery { from, to, agg, window, limit })` |
+| Rust | `WyrmClient::history(node, &HistoryQuery::from_text(from, to, agg, window, limit)?)`; `HistoryQuery` holds parsed values (`TimeUs`, `Rollup`, `Window`, `NonZeroUsize`) |
 | Dart | `api.history(key, from: …, to: …, agg: …, window: …)` (gateway and FFI) |
 | CLI | `wyr values wy/<site>/downstream/mock/g0/p0 --from 2026-10-22 --agg avg --window 1h` |
 | Gateway WS | op `history`, `args {from, to, agg, window, limit}`; needs `read` on the point |
 
 - Parameters: `history=<from>..<to>` (an empty end is now) or `since=<from>`;
   `agg` and `window` as Rollup and Interval above; `limit` rows (10 000 by
-  default, at most 100 000).
+  default, at most 100 000; the gateway gives at most 10 000). Each parameter
+  at most once and no other (spec 01 0.2.35): a repeated or unknown one is
+  `invalid_parameter`.
 - This site's broker answers for its points; a downstream site's broker
   answers for the points it records.
 - Every watch also answers at its own key
@@ -139,7 +141,60 @@ and `buffer_flush_time`.
   **Unsubscribe and Purge** deletes them too. A group's ▸ **Delete** with
   Purge deletes the rows of all its watches.
 - Every change, purge and automatic deletion is in the audit journal
-  (`history_group`, `history_watch`, `history_options`, `history_purge`).
+  (`history_group`, `history_watch`, `history_options`, `history_purge`,
+  `history_format_reset` for the removal of the old store format).
+
+## 4a. How the history is stored (ADR 0053)
+
+The store is in `data_dir/history/v2`: `index.redb` (series names, journal
+numbers, the format) and `days/<UTC day>.redb`. Retention and Auto Purge still
+delete whole day files. Inside a day file:
+
+| Table | Holds |
+|---|---|
+| `blocks` | sealed samples: one block per series and 15-minute span (UTC, aligned), columns of time, value and quality |
+| `heads` | a copy of each block's header: count, first and last time, first, last, min, max and sum of the good samples |
+| `tail` | samples not sealed yet, one row each (`[value, quality]` in CBOR) |
+| `journal` | sealed change journal for sinks (section 6): packed blocks of up to 4096 entries |
+| `changes` | journal entries not sealed yet |
+
+- The historian writes every sample into `tail` (and `changes`) at each flush.
+  It **seals** after each flush and once a minute: a span that ended more than
+  60 s ago becomes one block, and its tail rows are removed. A late sample (up
+  to 31 days back) is sealed with its span's block, which is then written
+  again. One seal does at most `SEAL_BUDGET` (200 000) rows of work and goes on
+  at its next call; a span or a journal block is never split by the budget.
+- A rollup is answered from the heads of the blocks that lie whole inside one
+  window, and decodes only the blocks at the edges of the range or of a
+  window. A window of 1 h, 1 d or any other length is allowed: the header path
+  needs no alignment. Sums and averages add in one order on every path, so a
+  query gives the same bits before and after a seal.
+- A row or block that does not decode (a newer broker's, or a damaged one) is
+  kept on disk: the seal leaves it as it is, and reads (Get History,
+  `~val?history=`, start and end dates, a watch group's start, and the
+  sinks' feed for a data block) pass over it with one warning per read and
+  go on. A journal block that does not decode stops the sinks' feed and the
+  standby's history at its first number: its entries are unknown. A head that does
+  not decode has its block read in its place. A rollup over whole blocks
+  reads only their heads, so a block whose head reads and whose columns do
+  not is still folded from its head there, while a raw read passes over it
+  (ADR 0053). An explicit purge, Auto Purge and Retention Days delete what
+  their range covers, whether it decodes or not.
+- One span of one point is sealed as one block, whole: the seal holds it in
+  memory, about 120–200 B per sample at its peak (measured 2026-11-30:
+  `crates/wyrm-history/tests/seal_peak.rs`). At 1 Hz that is 0.1 MiB, at 10
+  Hz 1.7 MiB, at 100 Hz 11 MiB, at 1 kHz 100 MiB. Record a point at **100 Hz
+  at most** (Interval logging stops at 10 Hz; All Data and Point Change
+  record what the point publishes): a faster point is not refused, but on the
+  2 GB board one seal of it takes a large part of the memory.
+- Old format (`data_dir/history/index.redb`, `days/`): the broker does not
+  read it and deletes it at start, with a log line and the audit record
+  `history_format_reset`. It does not delete it while an update of the broker is
+  on trial (`update.json` says `trial`, ADR 0048): a rollback then finds its
+  old history. The first start after the update is confirmed deletes it. A
+  backup with a history section of the old format is not restored for
+  `history` (`history_format`, `docs/backups.md` section 4); a `replace`
+  restores its other sections.
 
 ## 5. Limits
 
@@ -150,7 +205,8 @@ and `buffer_flush_time`.
 | Rows in memory | 200 000 for all groups; more are dropped (Rows Dropped) |
 | Sample time | the source's time; more than 5 min ahead of the broker's clock or more than 31 days back: dropped (Rows Dropped) |
 | Get History | 10 000 rows per call (`~val?history=`: 100 000) |
-| One read | at most 5 000 000 rows scanned (a longer range is refused: ask for a shorter one); 4 reads at a time, others wait up to 5 s |
+| One read | at most 5 000 000 units read (`MAX_SCAN`): a sample decoded, a tail row, or a block header read each count 1. A longer range is refused: ask for a shorter one. A year of 1 Hz at an interval of 1 h is about 35 000 headers. 4 reads at a time, others wait up to 5 s |
+| Recording rate | 100 Hz per point at most (one span sealed whole: about 11 MiB at 100 Hz, 100 MiB at 1 kHz); not enforced |
 | Gap at a router rebuild | about a second: samples then are not recorded |
 | Sinks | 16; a batch at most 5 000 rows and 1 MiB |
 

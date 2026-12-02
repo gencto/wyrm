@@ -14,6 +14,7 @@ import 'package:ui/forms/log_toolbar.dart';
 import 'package:ui/indicators/status_pill.dart';
 import 'package:ui/models/tone.dart';
 import 'package:ui/models/value_changed.dart';
+import 'package:ui/pages/system_data.dart';
 import 'package:ui/pages/system_page.dart';
 import 'package:ui/tables/log_table.dart';
 import 'package:ui/tables/row_list.dart';
@@ -107,10 +108,11 @@ TrendVm _traffic(List<double> inward, List<double> outward) {
 const _reason = 'needs config on sys';
 
 SystemPage _page({
-  String tab = 'overview',
+  SysTab tab = SysTab.overview,
   Ha ha = Ha.ok,
   bool loading = false,
   bool rights = true,
+  bool backups = false,
 }) {
   final lag = ha == Ha.lagging;
   final dash = loading ? '—' : null;
@@ -151,7 +153,6 @@ SystemPage _page({
       ),
   ];
   return SystemPage(
-    onTapViewsLab: () {},
     title: 'wyrmd on plant',
     pill: const StatusPillVm(label: 'Running · active', tone: Tone.good),
     meta: loading ? '—' : '0.1.0 · Zenoh 1.10.1 · rust (prod) · started 2026-11-04 21:58 UTC · up 6 d 4 h',
@@ -577,7 +578,51 @@ SystemPage _page({
       ],
       profilesEmpty: 'No profiles.',
       profilesFooter: '`sys/profiles` › Put Profile, Remove Profile · config',
-      backupTitle: 'Back up and restore',
+      backups: backups
+          ? BackupsCardVm(
+              title: 'Backups',
+              note: 'Made while the broker runs, kept on it for 7 days. Download one or send it to a file store.',
+              empty: 'No backup is kept on the broker.',
+              backUpLabel: 'Back up…',
+              restoreLabel: 'Restore…',
+              reason: rights ? null : _reason,
+              rows: const [
+                RowItemVm(
+                  id: 'b3',
+                  title: 'plant-20261113t154012z.wyrm-backup',
+                  subtitle: 'broker · control, keys, storage, links · 2026-11-13 15:40',
+                  trailing: 'being made · 46 %',
+                  action: 'Open',
+                ),
+                RowItemVm(
+                  id: 'b2',
+                  title: 'plant-modbus-20261113t152400z.wyrm-link',
+                  subtitle: 'link modbus · settings, data, package · 2026-11-13 15:24',
+                  trailing: '3.1 MiB',
+                  action: 'Open',
+                ),
+                RowItemVm(
+                  id: 'b1',
+                  title: 'plant-20261112t030000z.wyrm-backup',
+                  subtitle:
+                      'broker · control, storage, history · 2026-11-12 03:00',
+                  trailing: '462 MiB',
+                  action: 'Open',
+                ),
+              ],
+            )
+          : null,
+      version: backups
+          ? const BrokerVersionCardVm(
+              title: 'Broker version',
+              line: '0.1.0 · 0.2.0 is available',
+              action: 'Update…',
+              tone: Tone.ember,
+            )
+          : null,
+      backupTitle: backups
+          ? 'When the broker does not start'
+          : 'Back up and restore',
       backupNote: "Everything the broker owns is in its `data_dir` (here 1.9 GiB). Studio does not take backups: they hold the site's keys and are made on the host. The steps, ready to copy:",
       commands: const [
         CommandCardVm(
@@ -656,6 +701,10 @@ SystemPage _page({
     onPutProfile: () {},
     onRemoveProfile: _none,
     onCopyCommand: _none,
+    onBackUp: () {},
+    onRestore: () {},
+    onOpenBackup: _none,
+    onBrokerUpdate: () {},
     onElsewhere: _none,
     onBanner: () {},
     onGuide: () {},
@@ -666,26 +715,31 @@ SystemPage _page({
 SystemPage systemOverview() => _page();
 
 /// Board `SystemAvail`: the standby follows.
-SystemPage systemAvail() => _page(tab: 'availability');
+SystemPage systemAvail() => _page(tab: SysTab.availability);
 
 /// Board `SystemAvailLag`: the standby is behind and moved a fork aside.
-SystemPage systemAvailLag() => _page(tab: 'availability', ha: Ha.lagging);
+SystemPage systemAvailLag() => _page(tab: SysTab.availability, ha: Ha.lagging);
 
 /// Board `SystemAvailNone`: no standby.
-SystemPage systemAvailNone() => _page(tab: 'availability', ha: Ha.none);
+SystemPage systemAvailNone() => _page(tab: SysTab.availability, ha: Ha.none);
 
 /// Board `SystemLog`.
-SystemPage systemLog() => _page(tab: 'log');
+SystemPage systemLog() => _page(tab: SysTab.log);
 
 /// Board `SystemMaint`.
-SystemPage systemMaint() => _page(tab: 'maintenance');
+SystemPage systemMaint() => _page(tab: SysTab.maintenance);
+
+/// Maintenance of a broker with backups (ADR 0048 §3) and, as it will be
+/// once the broker updates itself (§2), the card *Broker version*.
+SystemPage systemMaintBackups() =>
+    _page(tab: SysTab.maintenance, backups: true);
 
 /// No `sys` value yet: tiles with `—`, the traffic `Collecting…`.
 SystemPage systemLoading() => _page(loading: true);
 
 /// The user's grants do not reach `config` on `sys`: the values are shown,
 /// the controls are disabled with the reason (Maintenance).
-SystemPage systemNoRights() => _page(tab: 'maintenance', rights: false);
+SystemPage systemNoRights() => _page(tab: SysTab.maintenance, rights: false);
 
 /// The same on the Log tab: the log cannot be read, the level not changed.
-SystemPage systemLogNoRights() => _page(tab: 'log', rights: false);
+SystemPage systemLogNoRights() => _page(tab: SysTab.log, rights: false);

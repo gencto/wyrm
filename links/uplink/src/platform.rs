@@ -4,49 +4,33 @@
 
 use std::collections::BTreeMap;
 use std::net::IpAddr;
+use wyrm_core::weburl::{Url, UrlError};
 
 use base64::Engine as _;
-use hmac::{Hmac, Mac};
-use sha2::Sha256;
+use hmac::Mac;
 use wyrm_core::{Quality, Sample, TypeCode, Value};
 use wyrm_link_api::net::NetPolicy;
 
 pub type Map = BTreeMap<String, Value>;
 
-/// The platforms (ADR 0035).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Kind {
-    /// Any MQTT broker, one topic per point (a Unified Namespace).
-    Mqtt,
-    /// Sparkplug B 3.0: the site as an edge node, links as devices.
-    Sparkplug,
-    /// ThingsBoard's gateway API over MQTT.
-    ThingsBoard,
-    /// Azure IoT Hub, a device with a SAS token over MQTT.
-    Azure,
-    /// AWS IoT Core over HTTPS, Signature V4.
-    Aws,
+wyrm_core::name_enum! {
+    /// The platforms (ADR 0035).
+    #[derive(PartialOrd, Ord)]
+    pub enum Kind as "uplink kind" {
+        /// Any MQTT broker, one topic per point (a Unified Namespace).
+        Mqtt => "mqtt",
+        /// Sparkplug B 3.0: the site as an edge node, links as devices.
+        Sparkplug => "sparkplug",
+        /// ThingsBoard's gateway API over MQTT.
+        ThingsBoard => "thingsboard",
+        /// Azure IoT Hub, a device with a SAS token over MQTT.
+        Azure => "azure",
+        /// AWS IoT Core over HTTPS, Signature V4.
+        Aws => "aws",
+    }
 }
 
 impl Kind {
-    pub const ALL: [Kind; 5] = [
-        Kind::Mqtt,
-        Kind::Sparkplug,
-        Kind::ThingsBoard,
-        Kind::Azure,
-        Kind::Aws,
-    ];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Kind::Mqtt => "mqtt",
-            Kind::Sparkplug => "sparkplug",
-            Kind::ThingsBoard => "thingsboard",
-            Kind::Azure => "azure",
-            Kind::Aws => "aws",
-        }
-    }
-
     pub fn display(self) -> &'static str {
         match self {
             Kind::Mqtt => "MQTT (UNS)",
@@ -55,10 +39,6 @@ impl Kind {
             Kind::Azure => "Azure IoT Hub",
             Kind::Aws => "AWS IoT Core",
         }
-    }
-
-    pub fn from_name(s: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|k| k.name() == s)
     }
 
     /// What ▸ Set password keeps for this kind.
@@ -362,6 +342,22 @@ fn bounded(m: &Map, k: &str, default: f64, min: f64, max: f64) -> Result<f64, St
     }
 }
 
+/// A whole number in `min..=max` (also given as text): a count, a period or a
+/// level. A fraction is refused, never truncated (`qos: 0.5` was QoS 0).
+fn whole_in<T>(m: &Map, k: &str, default: T, min: T, max: T) -> Result<T, String>
+where
+    T: TryFrom<i64> + PartialOrd + Copy + std::fmt::Display,
+{
+    match number(m, k)? {
+        None => Ok(default),
+        Some(n) => wyrm_core::value::whole(n)
+            .ok()
+            .and_then(|n| T::try_from(n).ok())
+            .filter(|n| (min..=max).contains(n))
+            .ok_or_else(|| format!("{k}: a whole number, {min} to {max}")),
+    }
+}
+
 fn boolean(m: &Map, k: &str, default: bool) -> Result<bool, String> {
     match m.get(k) {
         None | Some(Value::Null) => Ok(default),
@@ -434,49 +430,25 @@ pub fn check_key(k: &str) -> Result<(), String> {
 }
 
 /// `scheme://host[:port][/…]` → the endpoint; `schemes`: what the kind takes, with the TLS
-/// flag and the default port.
+/// flag and the default port. Read by [`wyrm_core::weburl`] (the scheme in any case); what
+/// follows the authority is not used. The message never repeats the URL.
 pub fn parse_url(url: &str, schemes: &[(&str, bool, u16)]) -> Result<Endpoint, String> {
-    let (scheme, rest) = url
-        .split_once("://")
-        .ok_or_else(|| format!("url {url}: <scheme>://host[:port]"))?;
+    let u = Url::parse(url).map_err(|e| match e {
+        UrlError::NoScheme => "url: <scheme>://host[:port]".to_owned(),
+        UrlError::Credentials => "url: no credentials in the URL (use Set password)".to_owned(),
+        e => format!("url: {e}"),
+    })?;
     let (_, tls, default_port) = schemes
         .iter()
-        .find(|(s, _, _)| s.eq_ignore_ascii_case(scheme))
+        .find(|(s, _, _)| s.eq_ignore_ascii_case(&u.scheme))
         .ok_or_else(|| {
             let names: Vec<&str> = schemes.iter().map(|(s, _, _)| *s).collect();
-            format!("url {url}: the scheme must be one of {}", names.join(", "))
+            format!("url: the scheme must be one of {}", names.join(", "))
         })?;
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    if authority.contains('@') {
-        return Err("url: no credentials in the URL (use Set password)".into());
-    }
-    let (host, port) = if let Some(h) = authority.strip_prefix('[') {
-        let (h, p) = h.split_once(']').ok_or("url: bad IPv6 host")?;
-        (h.to_owned(), p.strip_prefix(':'))
-    } else {
-        match authority.rsplit_once(':') {
-            Some((h, p)) => (h.to_owned(), Some(p)),
-            None => (authority.to_owned(), None),
-        }
-    };
-    let port = match port {
-        None | Some("") => *default_port,
-        Some(p) => p
-            .parse::<u16>()
-            .ok()
-            .filter(|p| *p > 0)
-            .ok_or("url: bad port")?,
-    };
-    if host.is_empty()
-        || host.len() > 253
-        || host.contains(|c: char| c.is_whitespace() || c == '/' || c == '\\')
-    {
-        return Err("url: bad host".into());
-    }
     Ok(Endpoint {
         tls: *tls,
-        host: host.to_ascii_lowercase(),
-        port,
+        host: u.host.text(),
+        port: u.port.unwrap_or(*default_port),
     })
 }
 
@@ -531,8 +503,8 @@ impl Def {
                 let prefix = text(m, "topic_prefix")?.unwrap_or_else(|| "wyrm".into());
                 check_topic_part(&prefix, "topic_prefix")?;
                 extra.insert("topic_prefix".into(), Value::Str(prefix));
-                let qos = bounded(m, "qos", 0.0, 0.0, 1.0)?;
-                extra.insert("qos".into(), Value::UInt(qos as u64));
+                let qos: u64 = whole_in(m, "qos", 0, 0, 1)?;
+                extra.insert("qos".into(), Value::UInt(qos));
                 extra.insert("retain".into(), Value::Bool(boolean(m, "retain", true)?));
                 let payload = text(m, "payload")?.unwrap_or_else(|| "json".into());
                 if !["json", "value"].contains(&payload.as_str()) {
@@ -576,9 +548,7 @@ impl Def {
                 extra.insert("device_id".into(), Value::Str(device));
                 extra.insert(
                     "sas_ttl_s".into(),
-                    Value::UInt(
-                        bounded(m, "sas_ttl_s", DEFAULT_SAS_TTL_S as f64, 300.0, 86_400.0)? as u64,
-                    ),
+                    Value::UInt(whole_in(m, "sas_ttl_s", DEFAULT_SAS_TTL_S, 300, 86_400)?),
                 );
                 if url.is_none() {
                     url = Some(format!("mqtts://{host}:8883"));
@@ -626,13 +596,13 @@ impl Def {
             }
             extra.insert(
                 "keep_alive_s".into(),
-                Value::UInt(bounded(
+                Value::UInt(u64::from(whole_in(
                     m,
                     "keep_alive_s",
-                    f64::from(DEFAULT_KEEP_ALIVE_S),
-                    5.0,
-                    3600.0,
-                )? as u64),
+                    DEFAULT_KEEP_ALIVE_S,
+                    5,
+                    3600,
+                )?)),
             );
         }
         let url = url.ok_or("url: required")?;
@@ -664,18 +634,11 @@ impl Def {
             enabled: boolean(m, "enabled", true)?,
             select: select_of(m, site)?,
             max_hz: bounded(m, "max_hz", 0.0, 0.0, 1000.0)?,
-            queue_max: bounded(m, "queue_max", DEFAULT_QUEUE as f64, 1.0, MAX_QUEUE as f64)?
-                as usize,
-            flush_ms: bounded(m, "flush_ms", DEFAULT_FLUSH_MS as f64, 50.0, 60_000.0)? as u64,
+            queue_max: whole_in(m, "queue_max", DEFAULT_QUEUE, 1, MAX_QUEUE)?,
+            flush_ms: whole_in(m, "flush_ms", DEFAULT_FLUSH_MS, 50, 60_000)?,
             ca_pem,
-            timeout_ms: bounded(
-                m,
-                "timeout_ms",
-                f64::from(DEFAULT_TIMEOUT_MS),
-                500.0,
-                30_000.0,
-            )? as u32,
-            retry_s: bounded(m, "retry_s", DEFAULT_RETRY_S as f64, 1.0, 3600.0)? as u64,
+            timeout_ms: whole_in(m, "timeout_ms", DEFAULT_TIMEOUT_MS, 500, 30_000)?,
+            retry_s: whole_in(m, "retry_s", DEFAULT_RETRY_S, 1, 3600)?,
             insecure_plaintext,
             from_config,
             extra,
@@ -740,7 +703,7 @@ impl Def {
     }
 
     /// What is shown of it: the fields as a map (never a secret, which is not in here).
-    pub fn to_value(&self) -> Value {
+    pub fn to_map(&self) -> Map {
         let mut m = self.extra.clone();
         let s = |v: &str| Value::Str(v.to_owned());
         m.insert("name".into(), s(&self.name));
@@ -764,7 +727,11 @@ impl Def {
             Value::Bool(self.insecure_plaintext),
         );
         m.insert("from_config".into(), Value::Bool(self.from_config));
-        Value::Map(m)
+        m
+    }
+
+    pub fn to_value(&self) -> Value {
+        Value::Map(self.to_map())
     }
 
     /// A stored or configured upstream back: `kind` and `name` are in the map.
@@ -914,28 +881,15 @@ pub fn azure_sas(
     let key = base64::engine::general_purpose::STANDARD
         .decode(key_b64.trim())
         .map_err(|_| "the device key is not base64".to_owned())?;
-    let sr = url_encode(&format!("{hub}/devices/{device_id}"));
+    let sr = wyrm_core::weburl::percent_encode(&format!("{hub}/devices/{device_id}"));
     let to_sign = format!("{sr}\n{expiry_s}");
-    let mut mac = Hmac::<Sha256>::new_from_slice(&key).map_err(|_| "bad key".to_owned())?;
+    let mut mac = wyrm_core::mac::hmac_sha256(&key);
     mac.update(to_sign.as_bytes());
     let sig = base64::engine::general_purpose::STANDARD.encode(mac.finalize().into_bytes());
     Ok(format!(
         "SharedAccessSignature sr={sr}&sig={}&se={expiry_s}",
-        url_encode(&sig)
+        wyrm_core::weburl::percent_encode(&sig)
     ))
-}
-
-/// Percent-encoding of everything but the unreserved characters (RFC 3986).
-pub fn url_encode(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for b in s.bytes() {
-        if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
-            out.push(b as char);
-        } else {
-            out.push_str(&format!("%{b:02X}"));
-        }
-    }
-    out
 }
 
 #[cfg(test)]
@@ -947,6 +901,89 @@ mod tests {
             .iter()
             .map(|(k, v)| ((*k).to_owned(), v.clone()))
             .collect()
+    }
+
+    /// The parser before review S4, kept to compare.
+    /// `scheme://host[:port][/…]` → the endpoint; `schemes`: what the kind takes, with the TLS
+    /// flag and the default port.
+    fn old_parse_url(url: &str, schemes: &[(&str, bool, u16)]) -> Result<Endpoint, String> {
+        let (scheme, rest) = url
+            .split_once("://")
+            .ok_or_else(|| format!("url {url}: <scheme>://host[:port]"))?;
+        let (_, tls, default_port) = schemes
+            .iter()
+            .find(|(s, _, _)| s.eq_ignore_ascii_case(scheme))
+            .ok_or_else(|| {
+                let names: Vec<&str> = schemes.iter().map(|(s, _, _)| *s).collect();
+                format!("url {url}: the scheme must be one of {}", names.join(", "))
+            })?;
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+        if authority.contains('@') {
+            return Err("url: no credentials in the URL (use Set password)".into());
+        }
+        let (host, port) = if let Some(h) = authority.strip_prefix('[') {
+            let (h, p) = h.split_once(']').ok_or("url: bad IPv6 host")?;
+            (h.to_owned(), p.strip_prefix(':'))
+        } else {
+            match authority.rsplit_once(':') {
+                Some((h, p)) => (h.to_owned(), Some(p)),
+                None => (authority.to_owned(), None),
+            }
+        };
+        let port = match port {
+            None | Some("") => *default_port,
+            Some(p) => p
+                .parse::<u16>()
+                .ok()
+                .filter(|p| *p > 0)
+                .ok_or("url: bad port")?,
+        };
+        if host.is_empty()
+            || host.len() > 253
+            || host.contains(|c: char| c.is_whitespace() || c == '/' || c == '\\')
+        {
+            return Err("url: bad host".into());
+        }
+        Ok(Endpoint {
+            tls: *tls,
+            host: host.to_ascii_lowercase(),
+            port,
+        })
+    }
+
+    /// Review S4: every upstream URL the old parser took gives the same endpoint; what it
+    /// refused stays refused; no message repeats the URL.
+    #[test]
+    fn urls_parse_as_before() {
+        for (s, kinds) in [
+            ("mqtts://Broker.Example", MQTT_SCHEMES),
+            ("mqtt://10.0.0.5:1884", MQTT_SCHEMES),
+            ("SSL://b.example", MQTT_SCHEMES),
+            ("tcp://[::1]:1883/x", MQTT_SCHEMES),
+            ("https://iot.example/api?x=1", HTTPS_SCHEMES),
+            ("http://127.0.0.1:8080", HTTPS_SCHEMES),
+            ("https://hub_1.azure-devices.net#f", HTTPS_SCHEMES),
+        ] {
+            assert_eq!(parse_url(s, kinds), old_parse_url(s, kinds), "{s}");
+        }
+        for (s, kinds) in [
+            ("ws://b", MQTT_SCHEMES),
+            ("mqtt://u:p@b", MQTT_SCHEMES),
+            ("mqtt://b:0", MQTT_SCHEMES),
+            ("mqtt://b:99999", MQTT_SCHEMES),
+            ("mqtt://[::1", MQTT_SCHEMES),
+            ("b:1883", MQTT_SCHEMES),
+            ("mqtt://", MQTT_SCHEMES),
+            ("mqtt://a b", MQTT_SCHEMES),
+        ] {
+            assert!(old_parse_url(s, kinds).is_err(), "old took {s}");
+            let e = parse_url(s, kinds).unwrap_err();
+            assert!(!e.contains("u:p"), "{s}: {e}");
+        }
+        // refused now, taken before: an empty port, a sign, a host that is no host
+        for s in ["mqtt://b:", "mqtt://b:+1", "mqtt://b%2e", "mqtt://[zz::1]"] {
+            assert!(parse_url(s, MQTT_SCHEMES).is_err(), "{s}");
+        }
     }
 
     #[test]
@@ -1103,7 +1140,7 @@ mod tests {
         );
         assert!(t.ends_with("&se=1700000000"));
         assert!(azure_sas("h", "d", "not base64!", 1).is_err());
-        assert_eq!(url_encode("a b/c"), "a%20b%2Fc");
+        assert_eq!(wyrm_core::weburl::percent_encode("a b/c"), "a%20b%2Fc");
         assert_eq!(
             json_sample(&Sample {
                 v: Value::Float(1.5),

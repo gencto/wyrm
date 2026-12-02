@@ -1,0 +1,654 @@
+//! Link packages: install from a driver, a zip, a URL, Git or the
+//! repository, upgrades and removal.
+
+use super::*;
+
+/// Menu of the link install actions (DSA "Install Link ▸").
+pub(super) const INSTALL_GROUP: &str = "Install Link";
+
+/// Fetch, unpack and start of a package can take a while.
+pub(super) const INSTALL_TIMEOUT_MS: u32 = 120_000;
+
+/// Download of a package (Url, Repository).
+pub(super) const FETCH_TIMEOUT: Duration = Duration::from_secs(90);
+
+/// An "Install Link ▸" action: config level, `{success, message}`, time
+/// for a fetch and unpack.
+pub(super) fn install_meta<A: Args>(display: &str) -> ActionMeta {
+    A::action()
+        .display(display)
+        .group(INSTALL_GROUP)
+        .result(ActionResult::Type(TypeCode::Map))
+        .timeout_ms(INSTALL_TIMEOUT_MS)
+        .level(Perm::Config)
+}
+
+/// "from Repository" (always in the menu, as in DSA): `package` lists the
+/// index once it is fetched; until then, when it failed, or without
+/// `packages.repository`, the field says why.
+pub(super) async fn declare_repo_action(ctx: &LinkCtx, ctl: &Control) -> wyrm_link_sdk::Result<()> {
+    let state = ctl.repo.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    let hosts = |list: &[packages::RepoEntry]| -> Vec<String> {
+        list.iter()
+            .filter(|e| e.asset(&packages::platform()).is_some())
+            .map(|e| e.name.clone())
+            .collect()
+    };
+    let meta = install_meta::<InstallRepo>("From repository").shown("package", |p| match state {
+        _ if ctl.cfg.repository.is_none() => {
+            p.placeholder("set packages.repository in wyrmd.json5")
+        }
+        // only what this host can install (a build for it, ADR 0021)
+        Some(Ok(list)) if !hosts(&list).is_empty() => p.choices(hosts(&list)),
+        Some(Ok(list)) if !list.is_empty() => p.placeholder(format!(
+            "no package built for this host ({})",
+            packages::platform()
+        )),
+        Some(Ok(_)) => p.placeholder("the repository is empty"),
+        Some(Err(e)) => p.placeholder(format!("repository unreachable: {e}")),
+        None => p.placeholder("loading the repository index"),
+    });
+    ctx.declare_action("links", "install_repo", meta).await
+}
+
+/// `sys/links` with `attr.catalog` (ADR 0043): the built-in drivers and,
+/// once the index is fetched, the repository packages this host can install,
+/// each with its title, category, version and form; and
+/// `attr.updates_available` (ADR 0048): how many links run a package the
+/// repository has a newer version of. Declared again when the index arrives
+/// and when a package or a link of one changes; the node's actions stay.
+pub(super) async fn declare_links_node(ctx: &LinkCtx, ctl: &Control) -> wyrm_link_sdk::Result<()> {
+    let repo = match &*ctl.repo.lock().unwrap_or_else(|p| p.into_inner()) {
+        Some(Ok(list)) => list.clone(),
+        _ => Vec::new(),
+    };
+    let catalog = crate::official::catalog(
+        &ctl.host.drivers(),
+        &repo,
+        crate::official::is_official_index(ctl.cfg.repository.as_deref()),
+        env!("CARGO_PKG_VERSION"),
+    );
+    ctx.declare_node(
+        "links",
+        NodeMeta::folder()
+            .attr("catalog", catalog)
+            .attr("updates_available", updates::updates_available(ctl)),
+    )
+    .await
+}
+
+/// Fetch the repository index in the background, never on the start path;
+/// then list its packages in "from Repository".
+/// When the repository index is read again: after a failure 5 s, doubled up
+/// to 5 min (a repository that was down at start, or a network that came up
+/// later); after a success every hour (a new release shows without a restart).
+pub(super) fn repository_retry(failures: u32) -> Duration {
+    if failures == 0 {
+        return REPO_REFRESH;
+    }
+    REPO_RETRY_FIRST
+        .saturating_mul(1 << (failures - 1).min(16))
+        .min(REPO_RETRY_MAX)
+}
+
+const REPO_RETRY_FIRST: Duration = Duration::from_secs(5);
+
+const REPO_RETRY_MAX: Duration = Duration::from_secs(300);
+
+const REPO_REFRESH: Duration = Duration::from_secs(3600);
+
+/// Reads `packages.repository` for as long as the router runs (the task ends
+/// with the build): see [`repository_retry`]. A failure after a success keeps
+/// the index read last, so the catalogue never empties on a short outage.
+pub(super) async fn load_repository(ctl: Arc<Control>, ctx: LinkCtx) {
+    let Some(url) = ctl.cfg.repository.clone() else {
+        return;
+    };
+    let mut failures = 0u32;
+    loop {
+        let r = crate::fetch::get(&url, packages::MAX_INDEX, Duration::from_secs(15))
+            .await
+            .map_err(|e| e.to_string())
+            .and_then(|b| packages::parse_index(&b).map_err(|e| e.to_string()));
+        let changed = {
+            let mut repo = ctl.repo.lock().unwrap_or_else(|p| p.into_inner());
+            match (&r, repo.as_ref()) {
+                (Err(e), Some(Ok(_))) => {
+                    warn!(%url, "repository index: {e}; the one read last stays");
+                    false
+                }
+                (r, old) if old == Some(r) => false,
+                _ => {
+                    *repo = Some(r.clone());
+                    true
+                }
+            }
+        };
+        match &r {
+            Ok(_) => failures = 0,
+            Err(e) => {
+                if failures == 0 {
+                    warn!(%url, "repository index: {e}; trying again");
+                }
+                failures = failures.saturating_add(1);
+            }
+        }
+        if changed {
+            if let Err(e) = declare_repo_action(&ctx, &ctl).await {
+                debug!("install_repo: {e}");
+            }
+            if let Err(e) = declare_links_node(&ctx, &ctl).await {
+                debug!("sys/links catalog: {e}");
+            }
+            // `latest` and `update_available` follow the index
+            updates::publish_all(&ctx, &ctl).await;
+        }
+        tokio::time::sleep(repository_retry(failures)).await;
+    }
+}
+
+/// DSA-style install result: two output rows.
+pub(super) fn outcome<E: std::fmt::Display>(r: Result<String, E>) -> Value {
+    let (ok, message) = match r {
+        Ok(m) => (true, m),
+        Err(m) => (false, m.to_string()),
+    };
+    Value::Map(BTreeMap::from([
+        ("success".to_owned(), Value::Bool(ok)),
+        ("message".to_owned(), Value::Str(message)),
+    ]))
+}
+
+/// `packages/<name>`: version, kind, source, SHA-256; `remove`.
+/// The `package_install` audit detail (install and upgrade): version,
+/// SHA-256 and source, then what the package's links may use: its
+/// capabilities and the requester grants it asks for.
+pub(super) fn install_detail(
+    def: &PackageDef,
+    caps: Option<&wyrm_link_sdk::package::Capabilities>,
+) -> String {
+    let mut d = format!("{} sha256:{} {}", def.version, def.sha256, def.source);
+    if let Some(c) = caps {
+        d.push_str(&format!("; capabilities {}", c.describe()));
+    }
+    for g in &def.requester {
+        d.push_str(&format!("; requester {} {}", g.path, g.perm.name()));
+    }
+    d
+}
+
+pub(super) async fn declare_package(
+    ctx: &LinkCtx,
+    ctl: &Control,
+    p: &PackageDef,
+) -> wyrm_link_sdk::Result<()> {
+    let path = format!("packages/{}", p.name);
+    let mut node = NodeMeta::folder()
+        .is("wy:package")
+        .attr("version", p.version.as_str())
+        .attr("kind", p.kind.name())
+        .attr("source", p.source.as_str())
+        .attr("sha256", p.sha256.as_str())
+        .attr("installed", p.installed);
+    if !p.description.is_empty() {
+        node = node.attr("description", p.description.as_str());
+    }
+    ctx.declare_node(&path, node).await?;
+    declare_remove(ctx, &path).await?;
+    updates::declare_values(ctx, ctl, p).await
+}
+
+/// Unix milliseconds as ISO 8601 UTC with milliseconds.
+pub(super) fn iso_utc_ms(ms: u64) -> String {
+    let s = iso_utc(ms / 1000);
+    format!("{}.{:03}Z", s.trim_end_matches('Z'), ms % 1000)
+}
+
+/// `secs` since the epoch as ISO 8601 UTC (`2026-10-22T03:43:00Z`).
+pub(super) fn iso_utc(secs: u64) -> String {
+    let (y, m, d) = secret::civil_from_days((secs / 86_400) as i64);
+    let t = secs % 86_400;
+    format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z",
+        t / 3600,
+        t % 3600 / 60,
+        t % 60
+    )
+}
+
+impl Admin {
+    /// `links ▸ install`.
+    pub(super) async fn install(
+        &self,
+        a: Install,
+        sub: &str,
+    ) -> wyrm_link_sdk::Result<Option<Value>> {
+        let params = Value::Map(a.params.unwrap_or_default());
+        self.install_link(a.id, a.driver, a.mode, params, sub).await
+    }
+
+    /// A new link `id` on `driver`; `mode` left out: what the driver runs as.
+    pub(super) async fn install_link(
+        &self,
+        id: String,
+        driver: String,
+        mode: Option<Mode>,
+        params: Value,
+        sub: &str,
+    ) -> wyrm_link_sdk::Result<Option<Value>> {
+        let ctl = &self.ctl;
+        let compiled = ctl.host.drivers().contains(&driver.as_str());
+        // `pkg:<name>`: an installed package (ADR 0011); process packages
+        // run as process links, never embedded.
+        let package = match driver.strip_prefix(packages::DRIVER_PREFIX) {
+            Some(name) => Some(ctl.registry().packages.get(name).cloned().ok_or_else(|| {
+                LinkError::invalid_parameter(format!(
+                    "no package {}",
+                    wyrm_core::named::shown(name)
+                ))
+            })?),
+            None => None,
+        };
+        // process packages run as process links; wasm packages in the
+        // broker's space (ADR 0011)
+        let package_mode = |p: &PackageDef| match p.kind {
+            PackageKind::Process => Mode::Process,
+            PackageKind::Wasm => Mode::Embedded,
+        };
+        let mode = match mode {
+            Some(m) => m,
+            None => match &package {
+                Some(p) => package_mode(p),
+                None if compiled => Mode::Embedded,
+                None => Mode::External,
+            },
+        };
+        if let Some(p) = &package {
+            if mode != package_mode(p) {
+                return Err(LinkError::invalid_parameter(format!(
+                    "package {} runs as {} links",
+                    p.name,
+                    p.kind.name()
+                )));
+            }
+        }
+        crate::registry::validate_new_link_id(&id).map_err(LinkError::from)?;
+        if ctl.peers().downstream.contains(&id) {
+            return Err(LinkError::invalid_parameter(format!(
+                "link id {id:?} is a downstream site (downstream/{id} is its broker node)"
+            )));
+        }
+        // Before any side effect (token, secret purge) on an existing id.
+        if ctl.registry().links.contains_key(&id) {
+            return Err(LinkError::invalid_parameter(format!("link {id} exists")));
+        }
+        crate::secrets::lint_params(&params, "params").map_err(LinkError::invalid_parameter)?;
+        if mode != Mode::External && package.is_none() {
+            if !compiled {
+                return Err(LinkError::invalid_parameter(format!(
+                    "driver {} is not compiled in",
+                    wyrm_core::named::shown(&driver)
+                )));
+            }
+            ctl.host.validate(&driver, &params)?;
+        }
+        if mode == Mode::Process && ctl.cfg.link_endpoint.is_none() {
+            return Err(LinkError::not_supported(
+                "process mode needs a tls/ listener",
+            ));
+        }
+        if driver == AGENT_DRIVER && mode == Mode::External {
+            return Err(LinkError::invalid_parameter(
+                "an agent link runs embedded or as a supervised process: its key is trusted by every link",
+            ));
+        }
+        if driver == AGENT_DRIVER {
+            check_agent_refs(&params)?;
+        }
+        if ctl.cfg.operators.contains(&id) {
+            return Err(LinkError::invalid_parameter("id is an operator CN"));
+        }
+        let (token_hash, token) = ctl.new_token_for(&id, mode)?;
+        let def = LinkDef {
+            id: id.clone(),
+            driver,
+            mode,
+            params: encode_params(&params)?,
+            token_hash,
+            rev: 1,
+            origin: Origin::Runtime,
+            created: now_s(),
+            display: None,
+            granted: None,
+            log_level: None,
+            grants: Vec::new(),
+        };
+        ctl.secrets
+            .drop_link(&id)
+            .map_err(|e| LinkError::internal(e.to_string()))?;
+        ctl.apply(Op::Install(def.clone())).map_err(rejected)?;
+        ctl.record(sub, AuditOp::Install, &id, Status::Ok, mode.name());
+        ctl.ensure_store_key(&id)
+            .map_err(|e| LinkError::internal(e.to_string()))?;
+        if def.driver == AGENT_DRIVER {
+            // New trusted key: running links restart with the new trust list.
+            ctl.ensure_agent_key(&def)
+                .map_err(|e| LinkError::internal(e.to_string()))?;
+            ctl.schedule_reload();
+        }
+        declare_link(&self.ctx, &def).await?;
+        updates::declare_restore_points(&self.ctx, ctl, &id).await?;
+        updates::publish_count(&self.ctx, ctl).await;
+        let mut reply = BTreeMap::new();
+        if mode.is_remote() {
+            // key generation and fsync under the process-wide issue lock: off the
+            // runtime's threads
+            let cert = {
+                let (c, id) = (Arc::clone(ctl), id.clone());
+                tokio::task::spawn_blocking(move || c.link_cert(&id))
+                    .await
+                    .map_err(|e| LinkError::internal(e.to_string()))?
+                    .map_err(|e| LinkError::internal(e.to_string()))?
+            };
+            if let Some(t) = token {
+                // External links: shown once; the files stay on the broker host.
+                reply.insert("token".into(), Value::Str(t));
+                reply.insert("cert".into(), Value::Str(cert.cert.display().to_string()));
+                reply.insert("key".into(), Value::Str(cert.key.display().to_string()));
+                reply.insert("ca".into(), Value::Str(ctl.ca_path().display().to_string()));
+            }
+            ctl.schedule_reload();
+        } else {
+            start_embedded(ctl, &self.ctx, &self.embedded, &def).await?;
+            if ctl.cfg.per_link_router_rules {
+                ctl.schedule_reload();
+            }
+        }
+        Ok(Some(Value::Map(reply)))
+    }
+
+    /// Install a package from `zip` and run it as the link `link`
+    /// (ADR 0011). The same version with the same bytes is reused (another
+    /// link of the package); a new version is an update (ADR 0048,
+    /// [`Admin::update_package`]): the old one is kept for a rollback, every
+    /// link that runs the package starts on the new one, and a health check
+    /// follows in the background. `Err` is the message of `success: false`.
+    pub(super) async fn install_package(
+        &self,
+        link: &str,
+        zip: Vec<u8>,
+        source: String,
+        sub: &str,
+        opts: updates::UpdateOpts,
+    ) -> Result<String, InstallError> {
+        let accept = opts.accept;
+        crate::registry::validate_link_id(link)?;
+        let root = self.ctl.packages_root();
+        let now = now_s();
+        let unpacked = {
+            let root = root.clone();
+            tokio::task::spawn_blocking(move || packages::unpack(&zip, &root, &source, now))
+                .await
+                .map_err(InstallError::Join)??
+        };
+        let def = unpacked.def.clone();
+        let app = unpacked.app.clone();
+        if def.kind == PackageKind::Process && self.ctl.cfg.link_endpoint.is_none() {
+            return Err(InstallError::NoListener);
+        }
+        // one operation on a package at a time, from here to the end of this
+        // install or, for an update, of its health check (ADR 0048 §1.9)
+        let claim = self
+            .ctl
+            .claim_package(&def.name)
+            .map_err(InstallError::Claimed)?;
+        let reg = self.ctl.registry();
+        let driver = format!("{}{}", packages::DRIVER_PREFIX, def.name);
+        if let Some(l) = reg.links.get(link) {
+            if l.driver != driver {
+                return Err(InstallError::OtherDriver {
+                    link: link.to_owned(),
+                    driver: l.driver.clone(),
+                });
+            }
+        }
+        // A new link gets the package's network allowlist and grants: only when the installer
+        // saw them and said so (security review WASM-1: a compromised repository or URL could
+        // ship egress and PLC writes that applied unasked). Nothing is installed without it.
+        if !reg.links.contains_key(link) && !accept {
+            let mut asks = Vec::new();
+            if let Some(c) = app.as_ref().filter(|c| !c.net.is_empty()) {
+                asks.push(format!("network {}", c.net.join(", ")));
+            }
+            for g in &def.requester {
+                asks.push(format!("{} on {}", g.perm.name(), g.path));
+            }
+            if !asks.is_empty() {
+                return Err(InstallError::Asks {
+                    name: def.name,
+                    version: def.version,
+                    asks,
+                });
+            }
+        }
+        let mut message = match reg.packages.get(&def.name) {
+            Some(old) if old.version == def.version => {
+                if old.sha256 != def.sha256 {
+                    return Err(InstallError::OtherContent {
+                        name: def.name,
+                        version: def.version,
+                    });
+                }
+                if def.kind == PackageKind::Wasm {
+                    self.ctl.publish_component(&def)?;
+                }
+                format!("package {} {} is installed", def.name, def.version)
+            }
+            // another version is installed: an update (ADR 0048)
+            Some(old) => {
+                self.update_package(old, unpacked, app.as_ref(), opts, sub, claim)
+                    .await?
+            }
+            None => {
+                // no version is installed: a directory of this one is what
+                // an install that ended before its registry record left
+                let left = packages::dir(&root, &def);
+                crate::nofollow::remove_any(&left)
+                    .map_err(|e| InstallError::Left(backups::FileError::new(&left, e)))?;
+                unpacked.commit(&root)?;
+                if def.kind == PackageKind::Wasm {
+                    self.ctl.publish_component(&def)?;
+                }
+                self.ctl
+                    .apply(Op::PutPackage(def.clone()))
+                    .map_err(InstallError::Registry)?;
+                self.ctl.record(
+                    sub,
+                    AuditOp::PackageInstall,
+                    &def.name,
+                    Status::Ok,
+                    &install_detail(&def, app.as_ref()),
+                );
+                declare_package(&self.ctx, &self.ctl, &def)
+                    .await
+                    .map_err(InstallError::Declare)?;
+                format!("package {} {} installed", def.name, def.version)
+            }
+        };
+        if !reg.links.contains_key(link) {
+            let params = packages::link_params(&def.name, def.kind, app.as_ref());
+            let no_params = || Value::Map(Default::default());
+            let (mode, params) = match def.kind {
+                // a portable app as a process: its capabilities as params, as
+                // for its WASM twin (ADR 0023)
+                PackageKind::Process if app.is_some() => (Mode::Process, params),
+                PackageKind::Process => (Mode::Process, no_params()),
+                // Embedded: an app component (ADR 0023) runs as driver
+                // `app` with its capabilities as params; a driver or
+                // point component gets one connection on it, devices and
+                // points come from its own Add actions (ADR 0012).
+                PackageKind::Wasm => (Mode::Embedded, params),
+            };
+            self.install_link(link.to_owned(), driver, Some(mode), params, sub)
+                .await
+                .map_err(InstallError::Link)?;
+            message.push_str(&format!("; link {link} installed"));
+            // what the app link may use, shown (ADR 0023)
+            if let Some(c) = &app {
+                message.push_str(&format!("; capabilities {}", c.describe()));
+            }
+            // the grants the package asks for, shown and audited; one restart for all of them
+            let mut changed = false;
+            for g in &def.requester {
+                changed |= self
+                    .set_grant(link, &g.path, g.perm, sub)
+                    .map_err(InstallError::Grant)?;
+                message.push_str(&format!("; grant {} {}", g.path, g.perm.name()));
+            }
+            if changed {
+                self.restart_for_grants(link, sub)
+                    .await
+                    .map_err(InstallError::Restart)?;
+            }
+            if !def.requester.is_empty() {
+                self.ctl.schedule_reload();
+            }
+        }
+        Ok(message)
+    }
+
+    /// After an upgrade, the links of package `def` run the new version:
+    /// an app component's running links swap code in place (hot start, ADR
+    /// 0023: the tree stays, the store carries over); every other link of the
+    /// package stops and starts from the new files. One link that fails does
+    /// not stop the others; returns `<id> (<error>)` of each that failed, each
+    /// also audited, and whether any link was hot started.
+    pub(super) async fn upgrade_links(
+        &self,
+        def: &PackageDef,
+        app: bool,
+        sub: &str,
+    ) -> (Vec<String>, bool) {
+        let driver = format!("{}{}", packages::DRIVER_PREFIX, def.name);
+        let mut failed = Vec::new();
+        let swapped = if def.kind == PackageKind::Wasm && app {
+            match self.ctl.host.reload_package(&def.name).await {
+                Ok(ids) => ids,
+                Err(e) => {
+                    warn!(package = %def.name, "hot start: {e}; the links restart instead");
+                    Vec::new()
+                }
+            }
+        } else {
+            Vec::new()
+        };
+        let reg = self.ctl.registry();
+        for l in reg.links.values().filter(|l| l.driver == driver) {
+            if swapped.contains(&l.id) {
+                self.ctl
+                    .record(sub, AuditOp::HotStart, &l.id, Status::Ok, &def.version);
+                continue;
+            }
+            let _ = self.stop_link(&l.id, sub).await;
+            if let Err(e) = self.start_link(&l.id, sub).await {
+                self.ctl.record(
+                    sub,
+                    AuditOp::Start,
+                    &l.id,
+                    e.status,
+                    &format!("after upgrade to {}: {}", def.version, e.message),
+                );
+                failed.push(format!("{} ({})", l.id, e.message));
+            }
+        }
+        (failed, !swapped.is_empty())
+    }
+
+    /// "from Repository": the index entry's zip, which must match its
+    /// SHA-256.
+    pub(super) async fn install_from_repo(
+        &self,
+        link: &str,
+        package: &str,
+        sub: &str,
+        opts: updates::UpdateOpts,
+    ) -> Result<String, InstallError> {
+        let index = self
+            .ctl
+            .cfg
+            .repository
+            .clone()
+            .ok_or(InstallError::NoRepository)?;
+        let state = self
+            .ctl
+            .repo
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        let list = match state {
+            Some(Ok(list)) => list,
+            Some(Err(e)) => return Err(InstallError::RepoUnreachable(e)),
+            None => return Err(InstallError::RepoLoading),
+        };
+        let e = list
+            .into_iter()
+            .find(|e| e.name == package)
+            .ok_or_else(|| InstallError::NotInRepo(package.to_owned()))?;
+        // this host's file (ADR 0021); a relative url is in the repository
+        let host = packages::platform();
+        let a = e.asset(&host).ok_or_else(|| InstallError::NoBuild {
+            package: package.to_owned(),
+            host: host.clone(),
+        })?;
+        let url =
+            wyrm_link_sdk::package::resolve(&index, &a.url).map_err(InstallError::AssetUrl)?;
+        let zip = crate::fetch::get(&url, packages::MAX_ZIP, FETCH_TIMEOUT).await?;
+        let got = wyrm_core::hex::sha256_hex(&zip);
+        if !got.eq_ignore_ascii_case(&a.sha256) {
+            return Err(InstallError::Sha {
+                package: package.to_owned(),
+                got,
+            });
+        }
+        self.install_package(link, zip, format!("repository {index}"), sub, opts)
+            .await
+    }
+
+    pub(super) async fn remove_package(
+        &self,
+        name: &str,
+        sub: &str,
+    ) -> wyrm_link_sdk::Result<Option<Value>> {
+        let def = self
+            .ctl
+            .registry()
+            .packages
+            .get(name)
+            .cloned()
+            .ok_or_else(|| LinkError::not_found(name.to_owned()))?;
+        self.ctl
+            .apply(Op::RemovePackage(name.to_owned()))
+            .map_err(rejected)?;
+        for path in [
+            self.ctl.packages_root().join(name),
+            self.ctl.component_store().join(format!("{name}.wasm")),
+        ] {
+            self.ctl
+                .remove_left(sub, AuditOp::PackageRemove, name, &path);
+        }
+        self.ctl
+            .record(sub, AuditOp::PackageRemove, name, Status::Ok, &def.version);
+        self.ctx.remove_node(&format!("packages/{name}")).await?;
+        Ok(None)
+    }
+
+    /// The installed package `name`, or `not_found`.
+    pub(super) fn package(&self, name: &str) -> wyrm_link_sdk::Result<PackageDef> {
+        self.ctl
+            .registry()
+            .packages
+            .get(name)
+            .cloned()
+            .ok_or_else(|| LinkError::not_found(name.to_owned()))
+    }
+}

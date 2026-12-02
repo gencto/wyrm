@@ -54,7 +54,7 @@ class ViewValue extends StatelessWidget {
           vm.label,
           maxLines: 1,
           overflow: .ellipsis,
-          style: boardText(size: d.label, color: c.text3),
+          style: boardText(size: viewFontSize(d.label), color: c.text3),
         ),
         Row(
           crossAxisAlignment: .baseline,
@@ -68,7 +68,7 @@ class ViewValue extends StatelessWidget {
                 maxLines: 1,
                 overflow: .ellipsis,
                 style: boardText(
-                  size: figures,
+                  size: viewFontSize(figures),
                   weight: .w500,
                   color: vm.state.of(c),
                   code: true,
@@ -78,14 +78,18 @@ class ViewValue extends StatelessWidget {
             if (vm.unit.isNotEmpty)
               Text(
                 vm.unit,
-                style: boardText(size: d.label, color: c.text4, code: true),
+                style: boardText(
+                  size: viewFontSize(d.label),
+                  color: c.text4,
+                  code: true,
+                ),
               ),
           ],
         ),
         if (vm.note.isNotEmpty)
           Text(
             vm.note,
-            style: boardText(size: 12, color: vm.state.of(c)),
+            style: boardText(size: FontSizes.sm, color: vm.state.of(c)),
           ),
       ],
     );

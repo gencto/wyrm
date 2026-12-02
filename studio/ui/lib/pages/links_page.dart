@@ -6,11 +6,16 @@ import '../buttons/segmented_tabs.dart';
 import '../containers/detail_inspector.dart';
 import '../containers/page_header.dart';
 import '../forms/action_form.dart';
+import '../indicators/app_icon.dart';
 import '../inputs/switch_row.dart';
 import '../models/value_changed.dart';
+import '../overlays/task_sheet.dart';
 import '../tables/row_table.dart';
 import '../theme/extensions/colors.dart';
 import '../theme/radii.dart';
+import '../theme/spacing.dart';
+import '../theme/typography.dart';
+import 'links_data.dart';
 
 /// A setting shown as a card above the Quarantine table.
 final class SettingCardVm extends Equatable {
@@ -62,6 +67,13 @@ class LinksPage extends StatelessWidget {
     this.onSubmit,
     this.onSecondary,
     this.busy = false,
+    this.secondLabel,
+    this.onSecond,
+    this.secondReason,
+    this.sheet,
+    this.onSheetPrimary,
+    this.onSheetSecondary,
+    this.onSheetClose,
     super.key,
   });
 
@@ -72,52 +84,77 @@ class LinksPage extends StatelessWidget {
   /// Opens Add a link; null when the user may not install.
   final VoidCallback? onTapLinkInstall;
   final String? addReason;
-  final List<TabItemVm> tabs;
-  final String tab;
+  final List<TabItemVm<LinksTabKey>> tabs;
+  final LinksTabKey tab;
   final String description;
   final List<SettingCardVm> settings;
   final List<ColumnVm> columns;
-  final List<RowVm> rows;
+  final List<RowVm<String>> rows;
   final String? empty;
-  final DetailInspectorVm? inspector;
-  final ValueChanged<String> onTab;
+  final DetailInspectorVm<LinkAct>? inspector;
+  final ValueChanged<LinksTabKey> onTab;
   final ValueChanged<String> onRow;
-  final ValueChanged<String> onAction;
+  final ValueChanged<LinkAct> onAction;
   final FormSubmit? onSubmit;
   final VoidCallback? onSecondary;
   final bool busy;
+
+  /// A second button of the header (`Update all official…`); not shown
+  /// when null.
+  final String? secondLabel;
+  final VoidCallback? onSecond;
+  final String? secondReason;
+
+  /// The update of a package as a drawer (boards `LinkUpdate*`); it stands
+  /// where the inspector does.
+  final TaskSheetVm? sheet;
+  final VoidCallback? onSheetPrimary;
+  final VoidCallback? onSheetSecondary;
+  final VoidCallback? onSheetClose;
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
     final body = ListView(
-      padding: const EdgeInsets.fromLTRB(28, 28, 28, 40),
+      padding: Insets.workspacePage,
       children: [
         PageHeader(
           title: title,
           subtitle: subtitle,
-          trailing: Button.primary(
-            label: addLabel,
-            icon: 'ui_add',
-            disabledReason: addReason,
-            onPressed: onTapLinkInstall,
+          trailing: Row(
+            mainAxisSize: .min,
+            spacing: 10,
+            children: [
+              if (secondLabel case final label?)
+                Button.secondary(
+                  label: label,
+                  disabledReason: secondReason,
+                  onPressed: secondReason == null ? onSecond : null,
+                ),
+              Button.primary(
+                label: addLabel,
+                icon: AppIcon.uiAdd,
+                disabledReason: addReason,
+                onPressed: onTapLinkInstall,
+              ),
+            ],
           ),
         ),
-        const SizedBox(height: 22),
+        Gaps.pageTabs,
         SegmentedTabs(tabs: tabs, selected: tab, onSelect: onTab),
-        const SizedBox(height: 18),
-        Text(description, style: TextStyle(fontSize: 13, color: c.text2)),
-        const SizedBox(height: 16),
+        Gaps.tabNote,
+        Text(
+          description,
+          style: TextStyle(fontSize: FontSizes.md, color: c.text2),
+        ),
+        Gaps.md,
         if (settings.isNotEmpty) ...[
           LayoutBuilder(
             builder: (context, box) {
               final cards = [
                 for (final s in settings)
                   Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 6,
-                    ),
+                    padding: Insets.settingCard,
                     decoration: BoxDecoration(
                       color: c.ground1,
                       border: .all(color: c.line1),
@@ -141,7 +178,7 @@ class LinksPage extends StatelessWidget {
                   : Column(spacing: 12, children: cards);
             },
           ),
-          const SizedBox(height: 16),
+          Gaps.md,
         ],
         RowTable(columns: columns, rows: rows, onTap: onRow, empty: empty),
       ],
@@ -150,17 +187,26 @@ class LinksPage extends StatelessWidget {
       builder: (context, box) {
         final wide = box.maxWidth >= 1000;
         final ins = inspector;
-        if (ins == null) {
+        final task = sheet;
+        if (ins == null && task == null) {
           return body;
         }
-        final panel = DetailInspector(
-          vm: ins,
-          onAction: onAction,
-          onSubmit: onSubmit,
-          onSecondary: onSecondary,
-          busy: busy,
-          width: wide ? 340 : box.maxWidth,
-        );
+        final Widget panel = task != null
+            ? TaskSheet(
+                vm: task,
+                width: wide ? 460 : box.maxWidth,
+                onPrimary: onSheetPrimary,
+                onSecondary: onSheetSecondary,
+                onClose: onSheetClose,
+              )
+            : DetailInspector(
+                vm: ins!,
+                onAction: onAction,
+                onSubmit: onSubmit,
+                onSecondary: onSecondary,
+                busy: busy,
+                width: wide ? 340 : box.maxWidth,
+              );
         if (wide) {
           return Row(
             crossAxisAlignment: .stretch,

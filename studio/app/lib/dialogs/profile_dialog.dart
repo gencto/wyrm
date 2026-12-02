@@ -40,7 +40,7 @@ Future<String?> putProfile(BuildContext context) async {
             id: 'name',
             label: S.current.sysProfileName,
             kind: ParamKind.text,
-            value: base.contains(':') ? base : null,
+            value: base.contains(':') ? TextValue(base) : const NoValue(),
             hint: S.current.sysProfileNameHint,
             required: true,
             onChanged: (_) {},
@@ -48,7 +48,10 @@ Future<String?> putProfile(BuildContext context) async {
         ],
         submit: S.current.sysPut,
         onSubmit: (values) {
-          final name = '${values['name'] ?? ''}'.trim();
+          final name = switch (values['name']) {
+            TextValue(:final text) => text.trim(),
+            _ => '',
+          };
           if (name.isEmpty) {
             return null;
           }

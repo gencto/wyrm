@@ -1,6 +1,15 @@
 //! The `bacnet` driver against its simulator over real UDP on loopback,
 //! through the wire format (`TestHarness`: in-memory Zenoh session).
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable,
+    clippy::print_stdout,
+    reason = "test code: a failed step fails the test"
+)]
+
 use std::net::SocketAddr;
 use std::time::Duration;
 use wyrm_core::meta::TextOrCode;
@@ -1291,7 +1300,7 @@ async fn params_bounds_forms_and_no_secrets() {
     assert!(add
         .params
         .values()
-        .all(|p| p.editor.as_deref() != Some("password")));
+        .all(|p| !p.has_editor(wyrm_core::meta::Editor::Password)));
     assert!(add.params.contains_key("bbmd"));
     h.stop().await;
 }

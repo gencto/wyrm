@@ -1,12 +1,9 @@
-import 'dart:async';
-
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 
 import '../../../wyrm/mappers/flow_blocks.dart';
 import '../../../wyrm/mappers/flow_canvas.dart';
 import '../../app_state.dart';
 import '../../common/action.dart';
-import 'validate_flow_action.dart';
 
 /// The − and + of the inputs block or the outputs block of a custom
 /// block's inside: one more declared port (`in1`, `out1`, …), or the last
@@ -24,7 +21,6 @@ class ResizeBlockPortsAction extends Action {
     if (d == null || next == null) {
       return null;
     }
-    unawaited(dispatchAndWait(ValidateFlowAction()));
     return state.copyWith.flowEditor(
       draft: next,
       dirty: true,

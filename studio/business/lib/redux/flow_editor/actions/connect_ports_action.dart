@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:models/flow_edge.dart';
 
@@ -7,7 +5,6 @@ import '../../../wyrm/mappers/flow_blocks.dart';
 import '../../../wyrm/mappers/flow_canvas.dart';
 import '../../app_state.dart';
 import '../../common/action.dart';
-import 'validate_flow_action.dart';
 
 /// Wires `<from>.<fromPort>` to `<to>.<toPort>`; an input takes one wire,
 /// so a wire already into it is replaced.
@@ -25,7 +22,6 @@ class ConnectPortsAction extends Action {
     if (d == null || from == to) {
       return null;
     }
-    unawaited(dispatchAndWait(ValidateFlowAction()));
     return state.copyWith.flowEditor(
       // A key that gets a wire needs a scope: the editor asks for it in
       // place (flow-editor.md §17).

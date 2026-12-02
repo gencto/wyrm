@@ -28,6 +28,8 @@
 //!   are the host's, under the link's grants). The linker defines nothing
 //!   else: no WASI, no files. A component that imports anything else is
 //!   rejected at load with [`Error::Denied`] naming the import.
+//! - **Features**: a guest may use the WebAssembly features of [`GUEST_FEATURES`] and no
+//!   other; the engine's defaults decide nothing. Anything else is [`Error::Invalid`] at load.
 //! - **Fuel** ([`Limits::fuel`]): the store gets a fresh budget before each
 //!   call; exhaustion is [`Error::Fuel`].
 //! - **Memory** ([`Limits::memory_bytes`]): a resource limiter turns any
@@ -47,14 +49,16 @@
 
 #![forbid(unsafe_code)]
 
-use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpStream};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 use wasmtime::component::{Component, Linker};
-use wasmtime::{Config, Engine, ResourceLimiter, Store, Trap};
+use wasmtime::{Config, Engine, ResourceLimiter, Store, Trap, WasmFeatures};
+/// Lowercase hex SHA-256 of `bytes`: the artifact id (an id is 64 lowercase hex
+/// characters, `wyrm_core::hex::is_lower_hex(id, 32)`).
+use wyrm_core::hex::sha256_hex;
 use wyrm_link_api::buffer::{BufferHost, Counts, Services};
 use wyrm_link_api::{AppError, ConnId};
 
@@ -97,11 +101,39 @@ mod app3_world {
     });
 }
 
+/// Every WebAssembly feature a guest may use, by name: WebAssembly 2.0 (mutable globals,
+/// sign extension, saturating conversions, multi-value, bulk memory, reference types with
+/// `funcref` only, SIMD), multi-memory, relaxed SIMD, tail calls, extended constants, 64-bit
+/// memories and the component model. It is the set the host has run since its first version.
+///
+/// [`Host::new`] turns these on and **every other feature off**, so the engine's defaults
+/// decide nothing and an engine upgrade cannot widen the set. Off by name, among others:
+/// `GC` and `FUNCTION_REFERENCES` (typed function references, subtypes, casts, `i31`),
+/// `GC_TYPES` (`externref`, `anyref`), `EXCEPTIONS`, `THREADS`, `WIDE_ARITHMETIC`,
+/// `STACK_SWITCHING`, `CUSTOM_PAGE_SIZES`, `COMPACT_IMPORTS` and every component-model
+/// extension (async, `map`, `implements`, …). A defect in the engine's code for one of them
+/// can abort the process (RUSTSEC-2026-0567, -0570, -0573), and an abort is no trap: it ends
+/// the broker with every link. A feature is added here only with a guest that needs it, a
+/// test that pins it and a line in ADR 0010.
+pub const GUEST_FEATURES: WasmFeatures = WasmFeatures::WASM2
+    .difference(WasmFeatures::GC_TYPES)
+    .union(WasmFeatures::MULTI_MEMORY)
+    .union(WasmFeatures::RELAXED_SIMD)
+    .union(WasmFeatures::TAIL_CALL)
+    .union(WasmFeatures::EXTENDED_CONST)
+    .union(WasmFeatures::MEMORY64)
+    .union(WasmFeatures::COMPONENT_MODEL);
+
 /// Epoch tick of the time limit.
 pub const TICK: Duration = Duration::from_millis(10);
 
 /// Maximum size of a component binary the host compiles.
 pub const MAX_ARTIFACT_BYTES: usize = 16 << 20;
+
+/// Handle-table slots one instance's store may hold (`Store::set_max_component_handles`;
+/// wasmtime's default is 100 000). No world of the host has a resource, so a guest needs a
+/// handle only for a resource it defines itself; past this bound `resource.new` traps.
+pub const MAX_COMPONENT_HANDLES: usize = 64;
 
 /// Per-call limits of one instance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -200,19 +232,6 @@ pub enum Error {
     /// The guest returned `err(msg)`.
     #[error("{0}")]
     Guest(String),
-}
-
-/// Lowercase hex SHA-256 of `bytes`: the artifact id.
-pub fn sha256_hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
-}
-
-/// `true` for 64 lowercase hex characters.
-pub fn is_sha256_hex(s: &str) -> bool {
-    s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 // ---------- store data and limiter ----------
@@ -493,7 +512,9 @@ impl Host {
         let mut cfg = Config::new();
         cfg.consume_fuel(true)
             .epoch_interruption(true)
-            .wasm_component_model(true);
+            // exactly [`GUEST_FEATURES`]: explicit settings win over the engine's defaults
+            .wasm_features(GUEST_FEATURES, true)
+            .wasm_features(GUEST_FEATURES.complement(), false);
         let engine = Engine::new(&cfg).map_err(|e| Error::Invalid(format!("engine: {e:#}")))?;
         let weak = engine.weak();
         std::thread::Builder::new()
@@ -726,6 +747,11 @@ impl<W: World> Runner<W> {
             },
         );
         store.limiter(|c| c);
+        // What one call from the guest may make the host allocate for its arguments: the
+        // memory limit. The engine counts host-side sizes; for the `string` and `list<u8>`
+        // arguments of the worlds here that is one unit per byte the guest holds.
+        store.set_hostcall_fuel(self.limits.memory_bytes);
+        store.set_max_component_handles(MAX_COMPONENT_HANDLES);
         Self::arm(&mut store, &self.limits)?;
         let world = match W::instantiate(&art.pre, &mut store) {
             Ok(w) => w,
@@ -750,7 +776,9 @@ impl<W: World> Runner<W> {
         f: impl FnOnce(&W, &mut Store<Ctx>) -> wasmtime::Result<Result<R, String>>,
     ) -> Result<R, Error> {
         self.ensure()?;
-        let live = self.live.as_mut().expect("ensured");
+        let Some(live) = self.live.as_mut() else {
+            return Err(Error::Trap("no instance".into()));
+        };
         Self::arm(&mut live.store, &self.limits)?;
         let r = f(&live.world, &mut live.store);
         self.fuel_used = self
@@ -762,8 +790,10 @@ impl<W: World> Runner<W> {
             Ok(Err(m)) => Err(Error::Guest(m)),
             Err(e) => {
                 // A trapped instance cannot be entered again.
-                let live = self.live.take().expect("live");
-                Err(self.classify(e, live.store.data()))
+                Err(match self.live.take() {
+                    Some(live) => self.classify(e, live.store.data()),
+                    None => Error::Trap(e.to_string()),
+                })
             }
         }
     }
@@ -1289,6 +1319,11 @@ impl AppRunner {
             },
         );
         store.limiter(|c| c);
+        // What one call from the guest may make the host allocate for its arguments: the
+        // memory limit. The engine counts host-side sizes; for the `string` and `list<u8>`
+        // arguments of the worlds here that is one unit per byte the guest holds.
+        store.set_hostcall_fuel(self.limits.memory_bytes);
+        store.set_max_component_handles(MAX_COMPONENT_HANDLES);
         arm(&mut store, &self.limits)?;
         let world = match AppWorld::instantiate(&art.pre, &mut store) {
             Ok(w) => w,
@@ -1430,10 +1465,10 @@ impl AppRunner {
             .saturating_sub(live.store.get_fuel().unwrap_or(0));
         match r {
             Ok(v) => Ok(v),
-            Err(e) => {
-                let live = self.live.take().expect("live");
-                Err(classify(&self.limits, e, live.store.data()))
-            }
+            Err(e) => Err(match self.live.take() {
+                Some(live) => classify(&self.limits, e, live.store.data()),
+                None => Error::Trap(e.to_string()),
+            }),
         }
     }
 }
@@ -1544,12 +1579,12 @@ fn top_level(bytes: &[u8]) -> Result<(HashSet<String>, HashSet<String>), Error> 
             Payload::End(_) => depth = depth.saturating_sub(1),
             Payload::ComponentExportSection(r) if depth == 1 => {
                 for e in r {
-                    exports.insert(e.map_err(bad)?.name.0.to_owned());
+                    exports.insert(e.map_err(bad)?.name.full_name().into_owned());
                 }
             }
             Payload::ComponentImportSection(r) if depth == 1 => {
                 for i in r {
-                    imports.insert(i.map_err(bad)?.name.0.to_owned());
+                    imports.insert(i.map_err(bad)?.name.full_name().into_owned());
                 }
             }
             _ => {}
