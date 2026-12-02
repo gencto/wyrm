@@ -125,7 +125,7 @@ sequenceDiagram
     UI->>VM: onShowDraft()
     VM->>A1: dispatchSync
     Note over A1: SyncsView
-    A1->>ST: copyWith(views.sample, views.source, views.refine, views.project, views.stack, views.result)
+    A1->>ST: copyWith(views.docs, views.stack, views.result)
 ```
 
 ## width.onChanged
@@ -279,7 +279,7 @@ _Not drawn — these files dispatch outside any interaction:_
 | `project.onChanged` | `SetViewProjectAction` | `views.project, views.stack` |
 | `onSaveProject` | `SaveViewProjectAction` | `views.projects` |
 | `draft.onChanged` | `SetDraftAction` | `views.draft` |
-| `onShowDraft` | `SetViewSourceAction` | `views.sample, views.source, views.refine, views.project, views.stack, views.result` |
+| `onShowDraft` | `SetViewSourceAction` | `views.docs, views.stack, views.result` |
 | `width.onChanged` | `SetWidthAction` | `views.width` |
 | `density.onChanged` | `SetDensityAction` | `views.density` |
 | `tab.onChanged` | `SetTabAction` | `views.tab` |

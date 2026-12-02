@@ -1,3 +1,6 @@
+import 'package:fast_immutable_collections/fast_immutable_collections.dart';
+import 'package:models/view_check.dart';
+import 'package:models/view_check_level.dart';
 import 'package:models/view_origin.dart';
 import 'package:models/view_place.dart';
 import 'package:models/view_sample.dart';
@@ -152,4 +155,17 @@ Set<String> pageKeys(
     return const {};
   }
   return bindingsOf(parseViewDoc(docs[page.doc] ?? '', params: params)).read;
+}
+
+final _checks = Memo<IList<ViewCheck>>();
+
+/// The lines of the lab's Checks tab: why the project is not shown, if it
+/// is not, then the checks of the document on screen.
+IList<ViewCheck> shownChecksOf(ViewsState v) {
+  final now = viewNow(v);
+  return _checks.of([now, v.checks], () => [
+    if (now.fault case final f?)
+      ViewCheck(level: ViewCheckLevel.bad, text: f),
+    ...v.checks,
+  ].lock);
 }

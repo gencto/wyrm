@@ -113,6 +113,7 @@ import 'package:models/view_check.dart';
 import 'package:models/view_key_state.dart';
 import 'package:models/view_origin.dart';
 import 'package:models/view_place.dart';
+import 'package:models/view_project_content.dart';
 import 'package:models/view_project_entry.dart';
 import 'package:models/views_density.dart';
 import 'package:models/views_tab.dart';
@@ -156,6 +157,9 @@ import '../wyrm/shell.dart';
 import '../wyrm/sites.dart';
 import '../wyrm/task_facts.dart';
 import '../wyrm/trend_window.dart';
+import '../wyrm/views/view_now.dart' show shownChecksOf;
+import '../wyrm/views/view_projects.dart' show labProjectOf;
+import '../wyrm/views/view_shell.dart';
 import 'access/actions/retrieve_access_action.dart';
 import 'app_state.dart';
 import 'assistant/actions/ask_agent_action.dart';
@@ -3356,6 +3360,22 @@ extension type SelectViews(AppState _state) {
   /// kept (docs/studio.md §7.9).
   IList<ViewProjectEntry> get firstProjects =>
       _state.views.projects.take(trayProjectCount).toIList();
+
+  /// The frame and menu of the project on screen; null with *Project*
+  /// off.
+  ViewShell? get shell => viewShellOf(_state.views);
+
+  /// The Checks tab: why the project is not shown, then the document's
+  /// checks.
+  IList<ViewCheck> get shownChecks => shownChecksOf(_state.views);
+
+  /// How many of [shownChecks] are not passed.
+  int get problems =>
+      shownChecksOf(_state.views).where((c) => c.level != .ok).length;
+
+  /// The project the lab holds, unsaved edits included
+  /// (docs/studio.md §7.9): what a preview of it is handed.
+  ViewProjectContent? get labProject => labProjectOf(_state.views);
 }
 
 /// How many projects the tray's menu names (owner, 2026-12-02).

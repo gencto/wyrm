@@ -126,10 +126,11 @@ class AppDependencies {
   late final viewProjects = ViewProjects(settings);
 
   /// What a preview window of the kept project [id] is handed
-  /// (docs/studio.md §7.9): the project, the session in use, the CA pinned
-  /// for its gateway, the theme and language on screen. Null when nobody
-  /// is logged in, the session is not a gateway's, or no project [id] is
-  /// kept.
+  /// (docs/studio.md §7.9): the project (as the views lab holds it when
+  /// the lab has it, unsaved edits included), the session in use, the CA
+  /// pinned for its gateway, the theme and language on screen. Null when
+  /// nobody is logged in, the session is not a gateway's, or no project
+  /// [id] is kept.
   Future<PreviewHandoff?> previewHandoff(String id) async {
     final session = _session;
     final gateway = session == null ? null : handoffOf(session);
@@ -138,8 +139,9 @@ class AppDependencies {
       return null;
     }
     final state = _store.state;
+    final lab = SelectViews(state).labProject;
     return PreviewHandoff(
-      project: contentOf(kept),
+      project: lab != null && lab.id == id ? lab : contentOf(kept),
       gateway: gateway,
       pin: state.discovery.pins[gateway.base.origin],
       mode: state.theme.mode,

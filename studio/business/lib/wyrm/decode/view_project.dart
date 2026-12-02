@@ -2,23 +2,50 @@ import 'dart:convert';
 
 import '../views/view_project.dart';
 
+/// Whether [text] is meant as a project manifest (a JSON object with
+/// `wyrm_views`), whether it reads or not: the views lab puts such a text
+/// in the project's manifest, any other in the page on screen.
+bool isViewManifestText(String text) {
+  try {
+    return switch (jsonDecode(text)) {
+      final Map<String, Object?> j => j.containsKey('wyrm_views'),
+      _ => false,
+    };
+  } on FormatException {
+    return false;
+  }
+}
+
+/// Whether [text] reads as a project manifest ([viewProjectOf]).
+bool readsAsViewProject(String text) {
+  try {
+    viewProjectOf(text);
+    return true;
+  } on FormatException {
+    return false;
+  }
+}
+
 /// Reads the manifest of a view project (docs/design/specs/genui-views.md
 /// §3.3, `wyrm_views: 1`, our own JSON) into a [ViewProject]; throws a
 /// [FormatException] that says what is wrong.
+///
+/// A field of another type than the manifest's (`"pages": "x"`) reads as
+/// missing, never as a cast error.
 ViewProject viewProjectOf(String text) {
   final j = jsonDecode(text);
   if (j is! Map<String, Object?> || j['wyrm_views'] != 1) {
     throw const FormatException('Not a `wyrm_views: 1` manifest.');
   }
   final pages = [
-    for (final p in j['pages'] as List? ?? const [])
+    for (final p in _list(j['pages']))
       if (p case {
         'id': final String id,
         'doc': final String doc,
       })
         ViewPageDef(
           id: id,
-          title: p['title'] as String? ?? id,
+          title: _str(p['title']) ?? id,
           doc: doc,
           params: {
             if (p['params'] case final Map<String, Object?> ps)
@@ -41,18 +68,18 @@ ViewProject viewProjectOf(String text) {
     {'label': final String label, 'children': final Map<String, Object?> c} =>
       ViewNavDef(
         label: label,
-        page: c['page'] as String?,
-        each: c['each'] as String?,
+        page: _str(c['page']),
+        each: _str(c['each']),
       ),
     _ => throw FormatException('A menu item is not read: $n'),
   };
   final kiosk = j['kiosk'];
   return ViewProject(
-    id: j['id'] as String? ?? '',
-    title: j['title'] as String? ?? '',
-    home: j['home'] as String? ?? pages.first.id,
+    id: _str(j['id']) ?? '',
+    title: _str(j['title']) ?? '',
+    home: _str(j['home']) ?? pages.first.id,
     pages: pages,
-    nav: [for (final n in j['nav'] as List? ?? const []) nav(n)],
+    nav: [for (final n in _list(j['nav'])) nav(n)],
     rotate: [
       if (kiosk case {'rotate': final List<Object?> r})
         for (final e in r)
@@ -64,3 +91,7 @@ ViewProject viewProjectOf(String text) {
     },
   );
 }
+
+String? _str(Object? v) => v is String ? v : null;
+
+List<Object?> _list(Object? v) => v is List<Object?> ? v : const [];

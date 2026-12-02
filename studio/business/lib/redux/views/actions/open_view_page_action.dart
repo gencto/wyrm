@@ -2,6 +2,7 @@ import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:models/view_place.dart';
 
 import '../../../wyrm/views/view_now.dart';
+import '../../../wyrm/views/view_shell.dart';
 import '../../app_state.dart';
 import '../../common/action.dart';
 import 'sync_view_action.dart';
@@ -11,6 +12,16 @@ import 'sync_view_action.dart';
 /// stack starts again; from a page it grows by one.
 class OpenViewPageAction extends Action with SyncsView {
   OpenViewPageAction(this.page, {this.params = const {}, this.root = false});
+
+  /// A tap on the menu item that opens [link] ([viewPageLink]).
+  factory OpenViewPageAction.menu(String link) {
+    final place = viewPlaceOfLink(link);
+    return OpenViewPageAction(
+      place.page,
+      params: place.params.unlock,
+      root: true,
+    );
+  }
 
   final String page;
   final Map<String, String> params;

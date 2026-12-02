@@ -3,6 +3,7 @@ import 'package:models/view_project_content.dart';
 import 'package:models/view_project_entry.dart';
 import 'package:storage/storage.dart';
 
+import '../../common/memo.dart';
 import '../../redux/views/models/views_state.dart';
 import '../decode/view_project.dart';
 import 'view_now.dart';
@@ -49,6 +50,16 @@ ViewProjectContent? projectContentOf(ViewsState v) {
     docs: docs.lock,
   );
 }
+
+final _lab = Memo<ViewProjectContent?>();
+
+/// [projectContentOf] [v], kept while the texts and the sample stay the
+/// same objects: a reader on every store change parses nothing.
+ViewProjectContent? labProjectOf(ViewsState v) => _lab.of([
+  v.docs,
+  v.manifest,
+  v.sample,
+], () => projectContentOf(v));
 
 /// [c] as the storage keeps it.
 StoredProject storedOf(ViewProjectContent c) => StoredProject(

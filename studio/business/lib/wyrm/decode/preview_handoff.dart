@@ -32,12 +32,7 @@ final class PreviewHandoff {
   final String locale;
 
   Map<String, Object?> toWire() => {
-    'project': {
-      'id': project.id,
-      'title': project.title,
-      'manifest': project.manifest,
-      'docs': project.docs.unlock,
-    },
+    'project': projectWireOf(project),
     'gateway': gateway.base.text,
     'session': gateway.held.session,
     'exp': gateway.held.exp,
@@ -72,6 +67,27 @@ const previewHandoffMethod = 'handoff';
 /// The main engine tells a preview window that it closed (or the session
 /// ended): it lets its session go.
 const previewStopMethod = 'stop';
+
+/// The main engine hands a preview window its project again, edited in
+/// the views lab (docs/studio.md §7.9): the argument is
+/// [projectWireOf] the project, never the session.
+const previewProjectMethod = 'project';
+
+/// [p] as it crosses the window channel; [viewProjectContentOf] reads it
+/// back.
+Map<String, Object?> projectWireOf(ViewProjectContent p) => {
+  'id': p.id,
+  'title': p.title,
+  'manifest': p.manifest,
+  'docs': p.docs.unlock,
+};
+
+/// [v] as a [ViewProjectContent]: what [projectWireOf] wrote.
+Decoded<ViewProjectContent> viewProjectContentOf(Object? v) =>
+    switch (_projectOf(v)) {
+      final p? => Valid(p),
+      null => const Invalid('view project', '', 'not a project'),
+    };
 
 /// The project id a preview window asks for ([v], the call's argument).
 String? previewProjectOf(Object? v) => v is String && v.isNotEmpty ? v : null;
