@@ -418,7 +418,12 @@ no read of the wire. A file in `decode/` whose result is not typed yet is
 listed in the rule's `still` and stays counted. A live sample is typed
 where it enters (`liveValueOf`, `plainOfWire`): `LiveValue.value` is a
 `PlainValue`, and every reader switches over its cases
-(#181).
+(#181). The one file of `ui` that reads raw JSON is
+`ui/lib/views/catalog/part_data.dart`, the decode boundary of the views
+catalog: genui hands a part its props, its data model values and an
+event's context as `Object?`, and `ui` does not depend on `business`, so
+the catalog decodes them there once (2026-12-02, ADR 0029); nothing
+else in `ui` may.
 
 ## 9. One intent, one dispatch; rebuilds are decided, not accepted
 
