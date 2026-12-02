@@ -44,7 +44,7 @@ class ViewAlarmList extends StatelessWidget {
           Text(
             title,
             style: boardText(
-              size: viewFontSize(d.label + 1),
+              size: d.type.body,
               weight: .w600,
               color: c.text1,
             ),
@@ -52,7 +52,7 @@ class ViewAlarmList extends StatelessWidget {
         if (rows.isEmpty)
           Text(
             S.current.viewsAlarmsNone,
-            style: boardText(size: viewFontSize(d.label), color: c.text4),
+            style: boardText(size: d.type.label, color: c.text4),
           ),
         for (final r in rows)
           Row(
@@ -61,7 +61,7 @@ class ViewAlarmList extends StatelessWidget {
               Text(
                 r.time,
                 style: boardText(
-                  size: viewFontSize(d.label),
+                  size: d.type.label,
                   color: c.text4,
                   code: true,
                 ),
@@ -72,7 +72,7 @@ class ViewAlarmList extends StatelessWidget {
                   maxLines: 1,
                   overflow: .ellipsis,
                   style: boardText(
-                    size: viewFontSize(d.label),
+                    size: d.type.label,
                     color: r.state.of(c),
                   ),
                 ),

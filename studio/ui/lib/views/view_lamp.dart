@@ -36,7 +36,7 @@ class ViewLamp extends StatelessWidget {
     final d = ViewScope.densityOf(context);
     final color = vm.state.of(c);
     final lit = vm.state != .off && vm.state != .normal;
-    final dot = d.label * 0.9;
+    final dot = d.type.label * 0.9;
     return Row(
       mainAxisSize: .min,
       spacing: 10,
@@ -55,14 +55,14 @@ class ViewLamp extends StatelessWidget {
             vm.label,
             maxLines: 1,
             overflow: .ellipsis,
-            style: boardText(size: viewFontSize(d.label), color: c.text2),
+            style: boardText(size: d.type.label, color: c.text2),
           ),
         ),
         if (vm.text.isNotEmpty)
           Text(
             vm.text,
             style: boardText(
-              size: viewFontSize(d.label),
+              size: d.type.label,
               weight: .w500,
               color: color,
             ),

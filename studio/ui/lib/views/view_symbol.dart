@@ -5,6 +5,24 @@ import '../theme/extensions/colors.dart';
 import '../theme/typography.dart';
 import 'view_style.dart';
 
+/// The equipment a `Symbol` part draws (`kind` in a document).
+enum SymbolKind {
+  /// ISO 14617: a circle with a triangle that points downstream.
+  pump('pump'),
+
+  /// Any other kind: a plain circle.
+  plain('');
+
+  const SymbolKind(this.wire);
+
+  /// The name in a document.
+  final String wire;
+
+  /// The kind [name] names; [plain] for anything else.
+  static SymbolKind fromWire(String? name) =>
+      values.where((k) => k != plain && k.wire == name).firstOrNull ?? plain;
+}
+
 /// What [ViewSymbol] draws: the kind of equipment, its state, and one
 /// figure beside it.
 final class ViewSymbolVm extends Equatable {
@@ -17,8 +35,7 @@ final class ViewSymbolVm extends Equatable {
     this.size = ViewSize.m,
   });
 
-  /// `pump` is drawn; any other kind is a plain circle.
-  final String kind;
+  final SymbolKind kind;
   final ViewState state;
 
   /// `running`, `stopped`, `fault`, `no data`.
@@ -65,7 +82,7 @@ class ViewSymbol extends StatelessWidget {
               Text(
                 vm.word,
                 style: boardText(
-                  size: viewFontSize(d.label),
+                  size: d.type.label,
                   weight: .w500,
                   color: color,
                 ),
@@ -74,7 +91,7 @@ class ViewSymbol extends StatelessWidget {
                 Text(
                   vm.unit.isEmpty ? vm.value : '${vm.value} ${vm.unit}',
                   style: boardText(
-                    size: viewFontSize(d.label),
+                    size: d.type.label,
                     color: c.text3,
                     code: true,
                   ),
@@ -94,7 +111,7 @@ class _SymbolPainter extends CustomPainter {
     required this.filled,
   });
 
-  final String kind;
+  final SymbolKind kind;
   final Color color;
   final bool filled;
 
@@ -107,7 +124,7 @@ class _SymbolPainter extends CustomPainter {
     final center = size.center(.zero);
     final r = size.width / 2 - line.strokeWidth;
     canvas.drawCircle(center, r, line);
-    if (kind != 'pump') {
+    if (kind != .pump) {
       return;
     }
     // ISO 14617 pump: a circle with a triangle that points downstream.

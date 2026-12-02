@@ -39,7 +39,7 @@ class ViewSwitch extends StatelessWidget {
               maxLines: 1,
               overflow: .ellipsis,
               style: boardText(
-                size: viewFontSize(d.label),
+                size: d.type.label,
                 color: enabled ? c.text2 : c.text4,
               ),
             ),

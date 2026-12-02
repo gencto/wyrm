@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:a2ui_core/a2ui_core.dart' as a2ui;
 import 'package:equatable/equatable.dart';
 import 'package:flutter/foundation.dart';
 import 'package:genui/genui.dart';
@@ -9,12 +8,31 @@ import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../charts/trend.dart';
+import '../models/view_callbacks.dart';
 import '../overlays/confirm_dialog.dart';
 import '../theme/extensions/colors.dart';
 import '../theme/typography.dart';
 import 'catalog/bind.dart';
+import 'catalog/part_data.dart' show ViewAsk, a2uiMessageOf;
 import 'catalog/wyrm_catalog.dart';
 import 'view_style.dart';
+
+/// The actions of a WYRM view (docs/design/specs/genui-views.md §3.1), by
+/// their event names.
+enum ViewEventKind {
+  set('wyrm.set'),
+  invoke('wyrm.invoke'),
+  open('wyrm.open');
+
+  const ViewEventKind(this.wire);
+
+  /// The event name.
+  final String wire;
+
+  /// The action [name] names; null for one Studio does not run.
+  static ViewEventKind? fromWire(String name) =>
+      values.where((k) => k.wire == name).firstOrNull;
+}
 
 /// One action of a surface, as Studio took it: its name (`wyrm.set`,
 /// `wyrm.invoke`, `wyrm.open`) and its context with every path resolved.
@@ -27,6 +45,9 @@ final class ViewActionVm extends Equatable {
 
   final String name;
   final Map<String, Object?> context;
+
+  /// What [name] stands for; null for an action Studio does not run.
+  ViewEventKind? get kind => ViewEventKind.fromWire(name);
 
   /// The id of the component that fired it.
   final String part;
@@ -74,8 +95,7 @@ class ViewSurface extends StatefulWidget {
 
   /// Asks before a write (tests answer without a dialog); the confirm
   /// dialog of the design system when null.
-  final Future<bool> Function(BuildContext context, ViewActionVm action)?
-  confirm;
+  final ViewConfirm<ViewActionVm>? confirm;
 
   @override
   State<ViewSurface> createState() => ViewSurfaceState();
@@ -138,9 +158,7 @@ class ViewSurfaceState extends State<ViewSurface> implements ActionDelegate {
   void _apply(List<String> lines) {
     for (final line in lines.skip(_applied.length)) {
       try {
-        _controller.handleMessage(
-          a2ui.A2uiMessage.fromJson(jsonDecode(line) as Map<String, dynamic>),
-        );
+        _controller.handleMessage(a2uiMessageOf(line));
       } on Object catch (e) {
         submitted.add('$e');
       }
@@ -241,7 +259,7 @@ class ViewSurfaceState extends State<ViewSurface> implements ActionDelegate {
   }
 
   Future<void> _run(ViewActionVm action) async {
-    if (action.name != 'wyrm.open') {
+    if (action.kind != .open) {
       final ask = widget.confirm ?? _ask;
       if (!await ask(context, action) || !mounted) {
         return;
@@ -260,19 +278,23 @@ class ViewSurfaceState extends State<ViewSurface> implements ActionDelegate {
 
   static Future<bool> _ask(BuildContext context, ViewActionVm action) {
     final s = S.current;
-    final c = action.context;
-    final invoke = action.name == 'wyrm.invoke';
+    final c = ViewAsk.of(
+      action.context,
+      confirmEntry: confirmEntry,
+      dangerEntry: dangerEntry,
+    );
+    final invoke = action.kind == .invoke;
     return ConfirmDialog.ask(
       context,
       title: invoke ? s.viewsConfirmRunTitle : s.viewsConfirmSetTitle,
       message:
-          c[confirmEntry] as String? ??
+          c.confirm ??
           (invoke
-              ? s.viewsConfirmRun('${c['action']}', '${c['key']}')
-              : s.viewsConfirmSet('${c['value']}', '${c['key']}')),
+              ? s.viewsConfirmRun(c.action, c.key)
+              : s.viewsConfirmSet(c.value, c.key)),
       confirm: invoke ? s.viewsRun : s.viewsWrite,
       cancel: s.viewsCancel,
-      danger: c[dangerEntry] == true,
+      danger: c.danger,
     );
   }
 

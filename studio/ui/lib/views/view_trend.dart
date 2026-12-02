@@ -5,6 +5,8 @@ import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../charts/trend.dart';
+import '../models/value_changed.dart';
+import '../models/view_callbacks.dart';
 import '../theme/extensions/colors.dart';
 import '../theme/typography.dart';
 import 'view_style.dart';
@@ -59,7 +61,7 @@ class ViewTrend extends StatefulWidget {
   final ViewTrendVm vm;
 
   /// The clock (tests pass their own).
-  final DateTime Function() now;
+  final Now now;
 
   @override
   State<ViewTrend> createState() => _ViewTrendState();
@@ -69,7 +71,7 @@ class _ViewTrendState extends State<ViewTrend> {
   final _rows = <String, List<TrendSample>>{};
   final _hidden = <String>{};
   Timer? _timer;
-  (int, int)? _window;
+  TrendWindow? _window;
 
   @override
   void initState() {
@@ -123,7 +125,7 @@ class _ViewTrendState extends State<ViewTrend> {
         start = rows.first.t;
       }
     }
-    final (ws, we) = _window ?? (start, end);
+    final TrendWindow(start: ws, end: we) = _window ?? TrendWindow(start, end);
     return Column(
       crossAxisAlignment: .stretch,
       mainAxisSize: .min,
@@ -133,7 +135,7 @@ class _ViewTrendState extends State<ViewTrend> {
           Text(
             vm.title,
             style: boardText(
-              size: viewFontSize(d.label + 1),
+              size: d.type.body,
               weight: .w600,
               color: c.text1,
             ),
@@ -167,7 +169,7 @@ class _ViewTrendState extends State<ViewTrend> {
             plotHeight: d == .desktop ? 180 : 200,
             format: scope.format,
           ),
-          onWindow: (a, b) => setState(() => _window = (a, b)),
+          onWindow: (a, b) => setState(() => _window = TrendWindow(a, b)),
           onFollow: () => setState(() => _window = null),
           onReset: () => setState(() => _window = null),
           onSeriesToggle: (id) => setState(

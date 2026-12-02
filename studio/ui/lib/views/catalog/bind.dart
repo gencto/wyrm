@@ -1,18 +1,39 @@
 import 'package:collection/collection.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:genui/genui.dart';
 
+import '../../models/view_callbacks.dart';
 import '../view_placeholder.dart';
+import 'part_data.dart';
 
-/// The last segment of a template path: `/wy/…/<node>/~children`.
-const childrenSegment = '~children';
+export 'part_data.dart'
+    show
+        DatumFlag,
+        DatumNodes,
+        DatumNone,
+        DatumNumber,
+        DatumOther,
+        DatumText,
+        PartData,
+        ViewActionDef,
+        ViewChildIds,
+        ViewChildTemplate,
+        ViewChildren,
+        ViewDatum,
+        ViewEnabledWhen,
+        ViewLiteral,
+        ViewPath,
+        ViewProp,
+        childrenSegment,
+        keyOfDataPath;
 
 /// The root of the data model where the bridge writes the unit and the
 /// decimals of a key's `~meta`: `/~meta/<escaped key>/{unit,decimals}`.
 const metaRoot = '~meta';
 
 /// The root where the bridge writes a quality other than good:
-/// `/~q/<escaped key>` (`uncertain`, `bad`, `none`).
+/// `/~q/<escaped key>` ([ViewQuality]).
 const qualityRoot = '~q';
 
 /// The name of an action's `confirm` text inside the event Studio
@@ -21,6 +42,33 @@ const confirmEntry = r'$confirm';
 
 /// Whether the action's button was a `danger` one.
 const dangerEntry = r'$danger';
+
+/// The quality the bridge writes at `/~q/<escaped key>`: nothing for a
+/// good value, else one of these names (`ViewQualityMark` in `business`
+/// writes the same ones).
+enum ViewQuality {
+  good(''),
+  uncertain('uncertain'),
+  bad('bad'),
+
+  /// The key cannot be read: no value, an error.
+  none('none');
+
+  const ViewQuality(this.wire);
+
+  /// The name in the data model; empty for [good], which is not written.
+  final String wire;
+
+  /// The quality [mark] names; [good] for none.
+  static ViewQuality of(ViewDatum mark) => switch (mark) {
+    DatumText(:final text) when text.isNotEmpty =>
+      values.where((q) => q.wire == text).firstOrNull ?? good,
+    _ => good,
+  };
+
+  /// No value to show: none, or a bad one.
+  bool get unreadable => this == none || this == bad;
+}
 
 /// How many times a [ViewBind] opened its subscriptions since the app
 /// started: what a refine turn costs is read from here in tests.
@@ -32,49 +80,36 @@ var viewBindSubscriptions = 0;
 @visibleForTesting
 var viewBindBuilds = 0;
 
-/// The path of a bound property (`{"path": …}`), or null for a literal.
-String? pathOf(Object? prop) => switch (prop) {
-  {'path': final String p} => p,
-  _ => null,
-};
-
-/// The WYRM key a data path stands for: the path without its leading `/`
-/// and without the `~children` segment of a template instance.
-String keyOfDataPath(String path) => path
-    .split('/')
-    .where((s) => s.isNotEmpty && s != childrenSegment)
-    .join('/');
-
 /// The key [prop] reads in [context], or null for a literal and for `$…`
 /// names.
-String? keyOfProp(DataContext context, Object? prop) {
-  final p = pathOf(prop);
-  if (p == null || p.split('/').last.startsWith(r'$')) {
-    return null;
+String? keyOfProp(DataContext context, ViewProp prop) {
+  if (prop case ViewPath(:final path)
+      when !path.split('/').last.startsWith(r'$')) {
+    return keyOfDataPath(context.resolvePath(DataPath(path)).toString());
   }
-  return keyOfDataPath(context.resolvePath(DataPath(p)).toString());
+  return null;
 }
 
 String _escape(String key) => key.replaceAll('~', '~0').replaceAll('/', '~1');
 
 /// `[unit, decimals, quality]` of the key [prop] reads, as bound
-/// properties; three nulls for a literal.
-List<Object?> metaOf(DataContext context, Object? prop) {
+/// properties; three empty literals for a literal.
+List<ViewProp> metaOf(DataContext context, ViewProp prop) {
   final key = keyOfProp(context, prop);
   if (key == null) {
-    return const [null, null, null];
+    return const [ViewLiteral.none, ViewLiteral.none, ViewLiteral.none];
   }
   final e = _escape(key);
   return [
-    {'path': '/$metaRoot/$e/unit'},
-    {'path': '/$metaRoot/$e/decimals'},
-    {'path': '/$qualityRoot/$e'},
+    ViewPath('/$metaRoot/$e/unit'),
+    ViewPath('/$metaRoot/$e/decimals'),
+    ViewPath('/$qualityRoot/$e'),
   ];
 }
 
-/// Rebuilds with the values of [props] (each a literal or `{"path": …}`
-/// read in [dataContext]). Only this widget rebuilds when one of its paths
-/// is written; its subscriptions stay open across a rebuild of the surface
+/// Rebuilds with the values of [props] (each a literal or a path read in
+/// [dataContext]). Only this widget rebuilds when one of its paths is
+/// written; its subscriptions stay open across a rebuild of the surface
 /// while the properties and the context's path are the same.
 class ViewBind extends StatefulWidget {
   const ViewBind({
@@ -86,13 +121,13 @@ class ViewBind extends StatefulWidget {
   });
 
   final DataContext dataContext;
-  final List<Object?> props;
-  final Widget Function(BuildContext context, List<Object?> values) builder;
+  final List<ViewProp> props;
+  final ViewBound builder;
 
   /// When given, a write rebuilds only if this value of the new values
   /// differs from the last one (a container cares for the set of its
   /// children, not for what is written below them).
-  final Object? Function(List<Object?> values)? distinct;
+  final ViewBoundKey? distinct;
 
   @override
   State<ViewBind> createState() => _ViewBindState();
@@ -114,7 +149,7 @@ class _ViewBindState extends State<ViewBind> {
     super.didUpdateWidget(old);
     if (old.dataContext.path != widget.dataContext.path ||
         !identical(old.dataContext.dataModel, widget.dataContext.dataModel) ||
-        !_same.equals(old.props, widget.props)) {
+        !listEquals(old.props, widget.props)) {
       _close();
       _open();
     }
@@ -123,14 +158,13 @@ class _ViewBindState extends State<ViewBind> {
   void _open() {
     viewBindSubscriptions++;
     for (final p in widget.props) {
-      final path = pathOf(p);
-      _subs.add(
-        path == null
-            ? null
-            : (widget.dataContext.subscribe<Object?>(DataPath(path))
-                    as ValueNotifier<Object?>
-                ..addListener(_changed)),
-      );
+      _subs.add(switch (p) {
+        // The data model's notifier: this widget owns it and disposes it.
+        ViewPath(:final path) => (widget.dataContext.subscribe<Object?>(
+          DataPath(path),
+        ) as ValueNotifier<Object?>)..addListener(_changed),
+        ViewLiteral() => null,
+      });
     }
     _last = widget.distinct?.call(_values);
   }
@@ -158,9 +192,13 @@ class _ViewBindState extends State<ViewBind> {
     setState(() {});
   }
 
-  List<Object?> get _values => [
+  List<ViewDatum> get _values => [
     for (final (i, p) in widget.props.indexed)
-      if (_subs[i] case final sub?) sub.value else p,
+      switch ((_subs[i], p)) {
+        (final sub?, _) => ViewDatum.of(sub.value),
+        (null, ViewLiteral(:final value)) => value,
+        (null, ViewPath()) => const DatumNone(),
+      },
   ];
 
   @override
@@ -195,136 +233,99 @@ Widget partOf(CatalogItemContext item, String id, [DataContext? context]) {
 /// the map the bridge keeps at the path, each in its own data context.
 Widget childrenOf(
   CatalogItemContext item,
-  Object? children,
-  Widget Function(List<Widget> children) layout,
-) {
-  switch (children) {
-    case final List<Object?> ids:
-      return layout([
-        for (final id in ids)
-          if (id is String) partOf(item, id),
-      ]);
-    case final String id:
-      return layout([partOf(item, id)]);
-    case {'path': final String path, 'componentId': final String template}:
-      return ViewBind(
-        dataContext: item.dataContext,
-        props: [
-          {'path': path},
-        ],
-        distinct: (v) => switch (v.first) {
-          final Map<Object?, Object?> m => m.keys.toList(),
-          _ => null,
-        },
-        builder: (context, values) => layout([
-          if (values.first case final Map<Object?, Object?> instances)
-            for (final name in instances.keys)
-              KeyedSubtree(
-                key: ValueKey(name),
-                child: partOf(
-                  item,
-                  template,
-                  item.dataContext.nested(DataPath('$path/$name')),
-                ),
-              ),
-        ]),
-      );
-    default:
-      return layout(const []);
-  }
-}
+  ViewChildren children,
+  ViewLayout layout,
+) => switch (children) {
+  ViewChildIds(:final ids) => layout([for (final id in ids) partOf(item, id)]),
+  ViewChildTemplate(:final path, :final component) => ViewBind(
+    dataContext: item.dataContext,
+    props: [ViewPath(path)],
+    distinct: (v) => switch (v.first) {
+      DatumNodes(:final names) => names,
+      _ => null,
+    },
+    builder: (context, values) => layout([
+      if (values.first case DatumNodes(:final names))
+        for (final name in names)
+          KeyedSubtree(
+            key: ValueKey(name),
+            child: partOf(
+              item,
+              component,
+              item.dataContext.nested(DataPath('$path/$name')),
+            ),
+          ),
+    ]),
+  ),
+};
 
-/// The context of an action with its paths resolved by Studio's rules
-/// (docs/design/specs/genui-views.md §3.1): `$value` is [value], `$key`
-/// the key of the data context, `<rel>/$key` the key of `<rel>`, anything
-/// else the value at the path.
-Object? resolveAction(DataContext context, Object? v, Object? value) {
-  switch (v) {
-    case {'path': final String p}:
-      if (p == r'$value') {
-        return value;
-      }
-      if (p == r'$key') {
-        return keyOfDataPath(context.path.toString());
-      }
-      if (p.endsWith(r'/$key')) {
-        return keyOfDataPath(
-          context
-              .resolvePath(DataPath(p.substring(0, p.length - 5)))
-              .toString(),
-        );
-      }
-      return context.getValue<Object?>(DataPath(p));
-    case final Map<Object?, Object?> m:
-      return {
-        for (final e in m.entries)
-          '${e.key}': resolveAction(context, e.value, value),
-      };
-    case final List<Object?> l:
-      return [for (final e in l) resolveAction(context, e, value)];
-    default:
-      return v;
-  }
-}
-
-/// Sends [action] (`{event: {name, context}}`) of [item] to the surface's
-/// action delegate, where Studio takes it. [value] is the control's new
-/// value; [confirm] the component's own question, `{name}` replaced by the
-/// instance's name.
+/// Sends [action] of [item] to the surface's action delegate, where Studio
+/// takes it. [value] is the control's new value; [confirm] the
+/// component's own question, `{name}` replaced by the instance's name.
 void fireAction(
   CatalogItemContext item,
-  Object? action, {
+  ViewActionDef? action, {
   Object? value,
   String? confirm,
   bool danger = false,
 }) {
-  if (action case {'event': {'name': final String name} && final event}) {
-    final context = item.dataContext;
-    final resolved = resolveAction(context, event['context'], value);
-    final instance =
-        context.getValue<Object?>(DataPath(r'$name'))?.toString() ??
-        keyOfDataPath(context.path.toString()).split('/').last;
-    item.dispatchEvent(
-      UserActionEvent(
-        name: name,
-        sourceComponentId: item.id,
-        context: {
-          if (resolved is Map<String, Object?>) ...resolved,
-          confirmEntry: ?confirm?.replaceAll('{name}', instance),
-          if (danger) dangerEntry: true,
-        },
-      ),
-    );
+  if (action == null) {
+    return;
   }
+  final context = item.dataContext;
+  final resolved = resolveAction(context, action.context, value);
+  final instance =
+      context.getValue<Object?>(DataPath(r'$name'))?.toString() ??
+      keyOfDataPath(context.path.toString()).split('/').last;
+  item.dispatchEvent(
+    UserActionEvent(
+      name: action.name,
+      sourceComponentId: item.id,
+      context: {
+        ...eventContextOf(resolved),
+        confirmEntry: ?confirm?.replaceAll('{name}', instance),
+        if (danger) dangerEntry: true,
+      },
+    ),
+  );
 }
 
 /// `enabledWhen {path, equals}` as bound properties: `[value, equals]`.
-List<Object?> enabledProps(Object? enabledWhen) => switch (enabledWhen) {
-  {'path': final String p} && final m => [
-    {'path': p},
-    m['equals'],
-  ],
-  _ => const [null, null],
-};
+List<ViewProp> enabledProps(ViewEnabledWhen? enabledWhen) =>
+    switch (enabledWhen) {
+      ViewEnabledWhen(:final path, :final equals) => [
+        ViewPath(path),
+        ViewLiteral(equals),
+      ],
+      null => const [ViewLiteral.none, ViewLiteral.none],
+    };
 
 /// Whether a part with `enabledWhen` may be used, from [enabledProps]'
 /// values: true when the part has none, else when the value is the one
 /// named.
-bool isEnabled(Object? enabledWhen, Object? value, Object? equals) =>
-    enabledWhen == null || value == equals;
+bool isEnabled(
+  ViewEnabledWhen? enabledWhen,
+  ViewDatum value,
+  ViewDatum equals,
+) => enabledWhen == null || value == equals;
 
 /// A bound value as a number: a bool counts as 0 or 1.
-double? numberOf(Object? v) => switch (v) {
-  final num n => n.toDouble(),
-  true => 1,
-  false => 0,
-  final String s => double.tryParse(s),
+double? numberOf(ViewDatum v) => switch (v) {
+  DatumNumber(:final value) => value.toDouble(),
+  DatumFlag(:final value) => value ? 1 : 0,
+  DatumText(:final text) => double.tryParse(text),
+  DatumNone() || DatumNodes() || DatumOther() => null,
+};
+
+/// A bound value as a whole number.
+int? integerOf(ViewDatum v) => switch (v) {
+  DatumNumber(:final value) => value.toInt(),
   _ => null,
 };
 
 /// A bound value as a bool: a number is true when it is not zero.
-bool? boolOf(Object? v) => switch (v) {
-  final bool b => b,
-  final num n => n != 0,
+bool? boolOf(ViewDatum v) => switch (v) {
+  DatumFlag(:final value) => value,
+  DatumNumber(:final value) => value != 0,
   _ => null,
 };

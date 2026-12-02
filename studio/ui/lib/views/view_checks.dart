@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../indicators/quality_mark.dart';
 import '../models/tone.dart';
 import '../theme/extensions/colors.dart';
+import '../theme/spacing.dart';
 import '../theme/typography.dart';
 
 /// One line of [ViewChecks].
@@ -34,7 +35,7 @@ class ViewChecks extends StatelessWidget {
     final c = context.colors;
     if (checks.isEmpty) {
       return Padding(
-        padding: const EdgeInsets.all(16),
+        padding: Insets.md,
         child: Text(
           S.current.viewsNoChecks,
           style: boardText(size: FontSizes.md, color: c.text4),
@@ -42,9 +43,9 @@ class ViewChecks extends StatelessWidget {
       );
     }
     return ListView.separated(
-      padding: const EdgeInsets.all(16),
+      padding: Insets.md,
       itemCount: checks.length,
-      separatorBuilder: (_, _) => const SizedBox(height: 10),
+      separatorBuilder: (_, _) => Gaps.viewChecks,
       itemBuilder: (context, i) {
         final check = checks[i];
         return Row(
@@ -52,7 +53,7 @@ class ViewChecks extends StatelessWidget {
           spacing: 10,
           children: [
             Padding(
-              padding: const EdgeInsets.only(top: 5),
+              padding: Insets.viewCheckMark,
               child: StateMark(
                 mark: switch (check.tone) {
                   .good => .check,

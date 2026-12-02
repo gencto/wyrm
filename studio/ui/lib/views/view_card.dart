@@ -51,7 +51,7 @@ class ViewCard extends StatelessWidget {
                     maxLines: 1,
                     overflow: .ellipsis,
                     style: boardText(
-                      size: viewFontSize(d.label + 1),
+                      size: d.type.body,
                       weight: .w600,
                       color: c.text1,
                     ),

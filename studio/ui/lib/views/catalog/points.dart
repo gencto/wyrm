@@ -14,43 +14,38 @@ import 'bind.dart';
 import 'schemas.dart';
 
 /// The figures of [value] with [decimals]; a text as it is.
-String figuresOf(Object? value, int? decimals) => switch (value) {
-  null => '—',
-  final num n => n.toStringAsFixed(decimals ?? (n is int ? 0 : 1)),
-  true => '1',
-  false => '0',
-  _ => '$value',
+String figuresOf(ViewDatum value, int? decimals) => switch (value) {
+  DatumNone() => '—',
+  DatumNumber(value: final n) => n.toStringAsFixed(
+    decimals ?? (n is int ? 0 : 1),
+  ),
+  DatumFlag(value: true) => '1',
+  DatumFlag(value: false) => '0',
+  DatumText(:final text) => text,
+  DatumNodes(:final text) || DatumOther(:final text) => text,
 };
 
-int? _int(Object? v) => switch (v) {
-  final num n => n.toInt(),
-  _ => null,
-};
-
-/// The state of a number against the document's limits and the quality the
+/// The state of a number against the document's limits ([data]'s
+/// `warnAbove`, `warnBelow`, `badAbove`, `badBelow`) and the quality the
 /// bridge wrote.
-ViewState stateOf(
-  double? value,
-  Object? quality,
-  Map<String, Object?> limits,
-) {
-  if (value == null || quality == 'none' || quality == 'bad') {
+ViewState stateOf(double? value, ViewQuality quality, PartData data) {
+  if (value == null || quality.unreadable) {
     return .off;
   }
   bool above(String name) {
-    final l = numberOf(limits[name]);
+    final l = numberOf(data.datumAt(name));
     return l != null && value > l;
   }
 
   bool below(String name) {
-    final l = numberOf(limits[name]);
+    final l = numberOf(data.datumAt(name));
     return l != null && value < l;
   }
 
   if (above('badAbove') || below('badBelow')) {
     return .alarm;
   }
-  if (quality == 'uncertain' || above('warnAbove') || below('warnBelow')) {
+  if (quality == .uncertain || above('warnAbove') || below('warnBelow')) {
     return .warn;
   }
   return .normal;
@@ -77,27 +72,33 @@ final valueItem = CatalogItem(
   name: 'Value',
   dataSchema: valueSchema,
   widgetBuilder: (item) {
-    final data = item.data as JsonMap;
+    final data = PartData.of(item);
+    final bound = data.propAt('value');
     return ViewBind(
       dataContext: item.dataContext,
-      props: [data['value'], ...metaOf(item.dataContext, data['value'])],
+      props: [bound, ...metaOf(item.dataContext, bound)],
       builder: (context, v) {
-        final number = v[0] is String ? null : numberOf(v[0]);
-        final state = v[0] is String && v[3] != 'none'
+        final quality = ViewQuality.of(v[3]);
+        final text = v[0] is DatumText;
+        final number = text ? null : numberOf(v[0]);
+        final state = text && quality != .none
             ? ViewState.normal
-            : stateOf(number, v[3], data);
+            : stateOf(number, quality, data);
         final value = ViewValue(
           vm: ViewValueVm(
-            label: data['label'] as String? ?? '',
-            value: figuresOf(v[0], _int(data['decimals']) ?? _int(v[2])),
-            unit: data['unit'] as String? ?? v[1]?.toString() ?? '',
+            label: data.textAt('label') ?? '',
+            value: figuresOf(
+              v[0],
+              integerOf(data.datumAt('decimals')) ?? integerOf(v[2]),
+            ),
+            unit: data.textAt('unit') ?? v[1].shown ?? '',
             state: state,
-            size: .of(data['size']),
-            note: switch (v[3]) {
-              'none' => S.current.viewsNoData,
-              'bad' => S.current.viewsBadQuality,
-              'uncertain' => S.current.viewsUncertain,
-              _ => '',
+            size: .fromWire(data.textAt('size')),
+            note: switch (quality) {
+              .none => S.current.viewsNoData,
+              .bad => S.current.viewsBadQuality,
+              .uncertain => S.current.viewsUncertain,
+              .good => '',
             },
           ),
         );
@@ -124,13 +125,14 @@ final lampItem = CatalogItem(
   name: 'Lamp',
   dataSchema: lampSchema,
   widgetBuilder: (item) {
-    final data = item.data as JsonMap;
+    final data = PartData.of(item);
+    final bound = data.propAt('on');
     return ViewBind(
       dataContext: item.dataContext,
-      props: [data['on'], metaOf(item.dataContext, data['on'])[2]],
+      props: [bound, metaOf(item.dataContext, bound)[2]],
       builder: (context, v) {
-        final above = numberOf(data['onAbove']);
-        final on = v[1] == 'none' || v[1] == 'bad'
+        final above = numberOf(data.datumAt('onAbove'));
+        final on = ViewQuality.of(v[1]).unreadable
             ? null
             : above != null
             ? switch (numberOf(v[0])) {
@@ -140,10 +142,10 @@ final lampItem = CatalogItem(
             : boolOf(v[0]);
         return ViewLamp(
           vm: ViewLampVm(
-            label: data['label'] as String? ?? '',
+            label: data.textAt('label') ?? '',
             text: switch (on) {
-              true => data['onText'] as String? ?? '',
-              false => data['offText'] as String? ?? '',
+              true => data.textAt('onText') ?? '',
+              false => data.textAt('offText') ?? '',
               null => S.current.viewsNoData,
             },
             state: on == null
@@ -175,14 +177,15 @@ final symbolItem = CatalogItem(
   name: 'Symbol',
   dataSchema: symbolSchema,
   widgetBuilder: (item) {
-    final data = item.data as JsonMap;
+    final data = PartData.of(item);
+    final bound = data.propAt('value');
     return ViewBind(
       dataContext: item.dataContext,
       props: [
-        data['running'],
-        data['fault'],
-        data['value'],
-        ...metaOf(item.dataContext, data['value']).take(2),
+        data.propAt('running'),
+        data.propAt('fault'),
+        bound,
+        ...metaOf(item.dataContext, bound).take(2),
       ],
       builder: (context, v) {
         final running = boolOf(v[0]);
@@ -197,12 +200,12 @@ final symbolItem = CatalogItem(
               };
         return ViewSymbol(
           vm: ViewSymbolVm(
-            kind: data['kind'] as String? ?? '',
+            kind: SymbolKind.fromWire(data.textAt('kind')),
             state: state,
             word: word,
-            value: v[2] == null ? '' : figuresOf(v[2], _int(v[4])),
-            unit: data['unit'] as String? ?? v[3]?.toString() ?? '',
-            size: .of(data['size']),
+            value: v[2] is DatumNone ? '' : figuresOf(v[2], integerOf(v[4])),
+            unit: data.textAt('unit') ?? v[3].shown ?? '',
+            size: .fromWire(data.textAt('size')),
           ),
         );
       },
@@ -210,16 +213,33 @@ final symbolItem = CatalogItem(
   },
 );
 
-/// `1h`, `24h`, `15m`, `30s` as a duration; an hour for anything else.
-Duration rangeOf(Object? text) {
-  final m = RegExp(r'^(\d+)([smhd])$').firstMatch('$text');
-  final n = int.tryParse(m?.group(1) ?? '') ?? 1;
-  return switch (m?.group(2)) {
-    's' => Duration(seconds: n),
-    'm' => Duration(minutes: n),
-    'd' => Duration(days: n),
-    _ => Duration(hours: n),
+/// The unit of a trend's `range`, by its letter.
+enum RangeUnit {
+  seconds('s'),
+  minutes('m'),
+  hours('h'),
+  days('d');
+
+  const RangeUnit(this.wire);
+
+  /// The letter after the number.
+  final String wire;
+
+  /// [n] of this unit.
+  Duration times(int n) => switch (this) {
+    seconds => Duration(seconds: n),
+    minutes => Duration(minutes: n),
+    hours => Duration(hours: n),
+    days => Duration(days: n),
   };
+}
+
+/// `1h`, `24h`, `15m`, `30s` as a duration; an hour for anything else.
+Duration rangeOf(String? text) {
+  final m = RegExp(r'^(\d+)([smhd])$').firstMatch(text ?? '');
+  final n = int.tryParse(m?.group(1) ?? '') ?? 1;
+  final unit = RangeUnit.values.where((u) => u.wire == m?.group(2));
+  return (unit.firstOrNull ?? RangeUnit.hours).times(n);
 }
 
 /// `Trend`: the series over time, drawn by Studio's own trend.
@@ -236,10 +256,10 @@ final trendItem = CatalogItem(
   name: 'Trend',
   dataSchema: trendSchema,
   widgetBuilder: (item) {
-    final data = item.data as JsonMap;
+    final data = PartData.of(item);
     final series = [
-      for (final s in data['series'] as List<Object?>? ?? const [])
-        if (pathOf(s) != null) s,
+      for (final s in data.propsAt('series'))
+        if (s is ViewPath) s,
     ];
     return ViewBind(
       dataContext: item.dataContext,
@@ -250,8 +270,8 @@ final trendItem = CatalogItem(
         context,
         ViewTrend(
           vm: ViewTrendVm(
-            title: data['title'] as String? ?? '',
-            range: rangeOf(data['range']),
+            title: data.textAt('title') ?? '',
+            range: rangeOf(data.textAt('range')),
             series: [
               for (final (i, s) in series.indexed)
                 ViewTrendSeriesVm(
@@ -262,12 +282,12 @@ final trendItem = CatalogItem(
                       .toList()
                       .reversed
                       .join('/'),
-                  value: v[i * 4 + 3] == 'none' || v[i * 4 + 3] == 'bad'
+                  value: ViewQuality.of(v[i * 4 + 3]).unreadable
                       ? null
                       : numberOf(v[i * 4]),
-                  unit: v[i * 4 + 1]?.toString() ?? '',
-                  decimals: _int(v[i * 4 + 2]) ?? 1,
-                  uncertain: v[i * 4 + 3] == 'uncertain',
+                  unit: v[i * 4 + 1].shown ?? '',
+                  decimals: integerOf(v[i * 4 + 2]) ?? 1,
+                  uncertain: ViewQuality.of(v[i * 4 + 3]) == .uncertain,
                 ),
             ],
           ),
@@ -296,7 +316,7 @@ final alarmListItem = CatalogItem(
   widgetBuilder: (item) => Builder(
     builder: (context) {
       final list = ViewAlarmList(
-        title: (item.data as JsonMap)['title'] as String? ?? '',
+        title: PartData.of(item).textAt('title') ?? '',
       );
       return ViewCardScope.inside(context) ? list : ViewCard(child: list);
     },

@@ -17,7 +17,7 @@ final columnItem = CatalogItem(
   dataSchema: columnSchema,
   widgetBuilder: (item) => childrenOf(
     item,
-    (item.data as JsonMap)['children'],
+    PartData.of(item).childrenAt('children'),
     (children) => Builder(
       builder: (context) => Column(
         crossAxisAlignment: .stretch,
@@ -44,11 +44,11 @@ final rowItem = CatalogItem(
   name: 'Row',
   dataSchema: rowSchema,
   widgetBuilder: (item) {
-    final data = item.data as JsonMap;
-    final weights = data['weights'];
+    final data = PartData.of(item);
+    final weights = [for (final w in data.datumsAt('weights')) integerOf(w)];
     return childrenOf(
       item,
-      data['children'],
+      data.childrenAt('children'),
       (children) => Builder(
         builder: (context) {
           final d = ViewScope.densityOf(context);
@@ -66,12 +66,8 @@ final rowItem = CatalogItem(
             children: [
               for (final (i, child) in children.indexed)
                 Expanded(
-                  flex: switch (weights) {
-                    final List<Object?> w
-                        when i < w.length &&
-                            w[i] is int &&
-                            (w[i]! as int) > 0 =>
-                      w[i]! as int,
+                  flex: switch (weights.elementAtOrNull(i)) {
+                    final w? when w > 0 => w,
                     _ => 1,
                   },
                   child: child,
@@ -98,19 +94,19 @@ final cardItem = CatalogItem(
   name: 'Card',
   dataSchema: cardSchema,
   widgetBuilder: (item) {
-    final data = item.data as JsonMap;
-    final action = data['action'];
+    final data = PartData.of(item);
+    final action = data.actionAt('action');
     return ViewBind(
       dataContext: item.dataContext,
-      props: [data['title']],
+      props: [data.propAt('title')],
       builder: (context, v) => ViewCard(
-        title: v[0]?.toString() ?? '',
-        outlined: data['variant'] == 'outlined',
-        emphasized: data['emphasis'] == 'key',
+        title: v[0].shown ?? '',
+        outlined: CardVariant.fromWire(data.textAt('variant')) == .outlined,
+        emphasized: CardEmphasis.fromWire(data.textAt('emphasis')) == .key,
         onTap: action == null ? null : () => fireAction(item, action),
         child: childrenOf(
           item,
-          data['children'] ?? const <Object?>[],
+          data.childrenAt('children'),
           (children) => Column(
             crossAxisAlignment: .stretch,
             mainAxisSize: .min,
@@ -137,38 +133,23 @@ final textItem = CatalogItem(
   name: 'Text',
   dataSchema: textSchema,
   widgetBuilder: (item) {
-    final data = item.data as JsonMap;
+    final data = PartData.of(item);
+    final variant = TextVariant.fromWire(data.textAt('variant'));
     return ViewBind(
       dataContext: item.dataContext,
-      props: [data['text']],
+      props: [data.propAt('text')],
       builder: (context, v) {
         final c = context.colors;
-        final d = ViewScope.densityOf(context);
-        final up = d == .desktop || d == .phone ? 0.0 : 4.0;
+        final type = ViewScope.densityOf(context).type;
         return Text(
-          v[0]?.toString() ?? '',
-          style: switch (data['variant']) {
-            'h1' => boardText(
-              size: viewFontSize(26 + up),
-              weight: .w600,
-              color: c.text1,
-            ),
-            'h2' => boardText(
-              size: viewFontSize(20 + up),
-              weight: .w600,
-              color: c.text1,
-            ),
-            'h3' => boardText(
-              size: viewFontSize(16 + up),
-              weight: .w600,
-              color: c.text1,
-            ),
-            'caption' => boardText(
-              size: viewFontSize(12 + up / 2),
-              color: c.text4,
-            ),
-            _ => boardText(
-              size: viewFontSize(d.label + 1),
+          v[0].shown ?? '',
+          style: switch (variant) {
+            .h1 => boardText(size: type.h1, weight: .w600, color: c.text1),
+            .h2 => boardText(size: type.h2, weight: .w600, color: c.text1),
+            .h3 => boardText(size: type.h3, weight: .w600, color: c.text1),
+            .caption => boardText(size: type.caption, color: c.text4),
+            .body => boardText(
+              size: type.body,
               color: c.text2,
               height: LineHeights.row,
             ),
@@ -178,3 +159,53 @@ final textItem = CatalogItem(
     );
   },
 );
+
+/// A card's `variant`: how its edge is drawn.
+enum CardVariant {
+  plain('plain'),
+  outlined('outlined');
+
+  const CardVariant(this.wire);
+
+  /// The name in a document.
+  final String wire;
+
+  /// The variant [name] names; [plain] for anything else.
+  static CardVariant fromWire(String? name) =>
+      values.where((v) => v.wire == name).firstOrNull ?? plain;
+}
+
+/// A card's `emphasis`.
+enum CardEmphasis {
+  normal('normal'),
+
+  /// A key figure: the card stands out.
+  key('key');
+
+  const CardEmphasis(this.wire);
+
+  /// The name in a document.
+  final String wire;
+
+  /// The emphasis [name] names; [normal] for anything else.
+  static CardEmphasis fromWire(String? name) =>
+      values.where((v) => v.wire == name).firstOrNull ?? normal;
+}
+
+/// A text's `variant`: its step of the view's type scale.
+enum TextVariant {
+  h1('h1'),
+  h2('h2'),
+  h3('h3'),
+  body('body'),
+  caption('caption');
+
+  const TextVariant(this.wire);
+
+  /// The name in a document.
+  final String wire;
+
+  /// The variant [name] names; [body] for anything else.
+  static TextVariant fromWire(String? name) =>
+      values.where((v) => v.wire == name).firstOrNull ?? body;
+}

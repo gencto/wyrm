@@ -8,6 +8,7 @@ import '../indicators/app_icon_view.dart';
 import '../theme/extensions/colors.dart';
 import '../theme/radii.dart';
 import '../theme/sizes.dart';
+import '../theme/spacing.dart';
 import '../theme/typography.dart';
 import 'view_style.dart';
 
@@ -180,7 +181,7 @@ class _Header extends StatelessWidget {
               maxLines: 1,
               overflow: .ellipsis,
               style: boardText(
-                size: viewFontSize(density.label + 5),
+                size: density.type.title,
                 weight: .w600,
                 color: c.text1,
               ),
@@ -189,7 +190,7 @@ class _Header extends StatelessWidget {
           Text(
             vm.clock,
             style: boardText(
-              size: viewFontSize(density.label + 1),
+              size: density.type.body,
               color: c.text3,
               code: true,
             ),
@@ -211,7 +212,10 @@ class _Banner extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.colors;
     return Container(
-      padding: EdgeInsets.symmetric(horizontal: density.pad, vertical: 8),
+      padding: EdgeInsets.symmetric(
+        horizontal: density.pad,
+        vertical: AppSpacing.sm,
+      ),
       decoration: BoxDecoration(
         color: c.badTint,
         border: Border(bottom: BorderSide(color: c.badLine)),
@@ -222,7 +226,7 @@ class _Banner extends StatelessWidget {
           Text(
             S.current.viewsAlarmsActive(vm.alarms),
             style: boardText(
-              size: viewFontSize(density.label),
+              size: density.type.label,
               weight: .w600,
               color: c.badText,
             ),
@@ -233,7 +237,7 @@ class _Banner extends StatelessWidget {
               maxLines: 1,
               overflow: .ellipsis,
               style: boardText(
-                size: viewFontSize(density.label),
+                size: density.type.label,
                 color: c.badText,
               ),
             ),
@@ -243,7 +247,7 @@ class _Banner extends StatelessWidget {
             child: Button.danger(
               label: S.current.viewsAcknowledge,
               onPressed: onAcknowledge,
-              fontSize: viewFontSize(density.label),
+              fontSize: density.type.label,
             ),
           ),
         ],
@@ -268,18 +272,23 @@ class _Crumbs extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    final style = boardText(size: viewFontSize(density.label), color: c.text3);
+    final style = boardText(size: density.type.label, color: c.text3);
     return Padding(
-      padding: EdgeInsets.fromLTRB(density.pad, 8, density.pad, 0),
+      padding: EdgeInsets.fromLTRB(
+        density.pad,
+        AppSpacing.sm,
+        density.pad,
+        AppSpacing.none,
+      ),
       child: Row(
         spacing: 8,
         children: [
           SizedBox(
-            height: density == .desktop ? 32 : density.button,
+            height: density == .desktop ? AppSizes.smallButton : density.button,
             child: Button.quiet(
               label: S.current.viewsBack,
               onPressed: onBack,
-              fontSize: viewFontSize(density.label),
+              fontSize: density.type.label,
               inset: 12,
             ),
           ),
@@ -324,7 +333,7 @@ class _Badge extends StatelessWidget {
     return Container(
       constraints: const BoxConstraints(minWidth: 20),
       height: 20,
-      padding: const EdgeInsets.symmetric(horizontal: 6),
+      padding: Insets.viewBadge,
       alignment: .center,
       decoration: BoxDecoration(
         color: item.badgeState == .warn ? c.warnTint : c.badTint,
@@ -359,7 +368,7 @@ class _Sidebar extends StatelessWidget {
         onTap: () => onItem(i.id),
         child: Container(
           height: 36,
-          padding: EdgeInsets.only(left: nested ? 22 : 10, right: 8),
+          padding: nested ? Insets.viewMenuNested : Insets.viewMenuItem,
           child: Row(
             spacing: 8,
             children: [
@@ -383,7 +392,7 @@ class _Sidebar extends StatelessWidget {
     );
     return Container(
       width: 208,
-      padding: const EdgeInsets.all(10),
+      padding: Insets.viewSidebar,
       decoration: BoxDecoration(
         color: c.ground1,
         border: Border(right: BorderSide(color: c.line1)),
@@ -395,7 +404,7 @@ class _Sidebar extends StatelessWidget {
               row(i)
             else ...[
               Padding(
-                padding: const EdgeInsets.fromLTRB(10, 12, 8, 4),
+                padding: Insets.viewMenuGroup,
                 child: Text(
                   i.label.toUpperCase(),
                   style: boardText(
@@ -424,7 +433,7 @@ class _Tabs extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.colors;
     return Container(
-      height: ViewDensity.tabs,
+      height: AppSizes.viewTabs,
       decoration: BoxDecoration(
         color: c.ground1,
         border: Border(bottom: BorderSide(color: c.line1)),
@@ -436,7 +445,7 @@ class _Tabs extends StatelessWidget {
             InkWell(
               onTap: () => onItem(i.id),
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 20),
+                padding: Insets.viewTab,
                 decoration: BoxDecoration(
                   border: Border(
                     bottom: BorderSide(
@@ -507,7 +516,7 @@ class _BottomBar extends StatelessWidget {
                 ),
               ),
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4),
+              padding: Insets.viewBottomPlace,
               child: Text(
                 label,
                 maxLines: 1,
@@ -554,7 +563,7 @@ class _BottomBar extends StatelessWidget {
                           onTap: () => Navigator.of(context).pop(i.id),
                           child: Container(
                             height: 56,
-                            padding: const EdgeInsets.symmetric(horizontal: 20),
+                            padding: Insets.viewTab,
                             child: Row(
                               spacing: 8,
                               children: [
@@ -602,7 +611,7 @@ class _Dots extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.colors;
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 10),
+      padding: Insets.viewDots,
       child: Row(
         mainAxisAlignment: .center,
         spacing: 8,

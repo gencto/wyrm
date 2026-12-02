@@ -44,7 +44,6 @@ class ViewValue extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.colors;
     final d = ViewScope.densityOf(context);
-    final figures = d.value * vm.size.scale;
     return Column(
       crossAxisAlignment: .start,
       mainAxisSize: .min,
@@ -54,7 +53,7 @@ class ViewValue extends StatelessWidget {
           vm.label,
           maxLines: 1,
           overflow: .ellipsis,
-          style: boardText(size: viewFontSize(d.label), color: c.text3),
+          style: boardText(size: d.type.label, color: c.text3),
         ),
         Row(
           crossAxisAlignment: .baseline,
@@ -68,7 +67,7 @@ class ViewValue extends StatelessWidget {
                 maxLines: 1,
                 overflow: .ellipsis,
                 style: boardText(
-                  size: viewFontSize(figures),
+                  size: vm.size.figuresIn(d),
                   weight: .w500,
                   color: vm.state.of(c),
                   code: true,
@@ -79,7 +78,7 @@ class ViewValue extends StatelessWidget {
               Text(
                 vm.unit,
                 style: boardText(
-                  size: viewFontSize(d.label),
+                  size: d.type.label,
                   color: c.text4,
                   code: true,
                 ),
