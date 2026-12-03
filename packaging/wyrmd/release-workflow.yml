@@ -70,6 +70,8 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update && sudo apt-get install -y gcc-arm-linux-gnueabihf libc6-dev-armhf-cross lld qemu-user-static
+          # a cross gcc looks for lld under its target prefix (Ubuntu 24.04: "cannot find 'ld'")
+          sudo ln -sf "$(command -v ld.lld)" /usr/local/bin/arm-linux-gnueabihf-ld.lld
           # lld: GNU ld's static ARMv7 binary of this size dies at start (ADR 0055)
           {
             echo "CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_RUSTFLAGS=-C target-feature=+crt-static -C link-arg=-fuse-ld=lld"

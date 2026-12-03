@@ -85,6 +85,8 @@ jobs:
       - run: |
           sudo apt-get update -q
           sudo apt-get install -y -q qemu-user-static gcc-arm-linux-gnueabihf libc6-dev-armhf-cross lld
+          # a cross gcc looks for lld under its target prefix (Ubuntu 24.04: "cannot find 'ld'")
+          sudo ln -sf "$(command -v ld.lld)" /usr/local/bin/arm-linux-gnueabihf-ld.lld
       - run: cargo build --locked --release -p wyrmd --target "$TARGET"
       - run: qemu-arm-static -cpu cortex-a7 "target/$TARGET/release/wyrmd" release-info
       - name: the binary is static (no program interpreter)

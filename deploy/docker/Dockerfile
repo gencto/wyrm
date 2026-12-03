@@ -31,7 +31,8 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 # /etc/wyrm-build names the target (TRIPLE), the cargo subcommand (CARGO_BUILD) and the toolchain
 # of this image: RUSTUP_TOOLCHAIN overrides the repository's rust-toolchain.toml ("stable"), which
 # would otherwise download the newest stable at every build, without the target added here.
-# A cross build links with lld: GNU ld's static ARMv7 binary of this size dies at start (ADR 0055).
+# A cross build links with lld: GNU ld's static ARMv7 binary of this size dies at start (ADR 0055);
+# the cross gcc looks for it under its target prefix (`<triple>-ld.lld`).
 # hadolint ignore=DL3008
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     set -eu; \
@@ -52,6 +53,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
       printf 'CARGO_BUILD=build\nexport CARGO_TARGET_%s_RUSTFLAGS="-C target-feature=+crt-static"\n' "$U" >> /etc/wyrm-build; \
       if [ "${t%%-*}" != "${host%%-*}" ]; then \
         apt-get install -y -q --no-install-recommends "gcc-$cc" "libc6-dev-$deb-cross" lld; \
+        ln -sf "$(command -v ld.lld)" "/usr/local/bin/$cc-ld.lld"; \
         printf 'export CARGO_TARGET_%s_LINKER=%s-gcc CC_%s=%s-gcc AR_%s=%s-ar\n' "$U" "$cc" "$u" "$cc" "$u" "$cc" >> /etc/wyrm-build; \
         printf 'export CARGO_TARGET_%s_RUSTFLAGS="-C target-feature=+crt-static -C link-arg=-fuse-ld=lld"\n' "$U" >> /etc/wyrm-build; \
       fi; \
