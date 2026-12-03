@@ -493,7 +493,20 @@ async fn a_table_on_two_edges_reaches_a_sort_and_a_hub_as_it_came() {
             );
             tokio::time::sleep(Duration::from_millis(2)).await;
         }
-        let row = wyrm_flow::watch::ports(&probe, None).await;
+        // a node's input is counted before its output is made: wait for the
+        // sort's output (and the hub's) too
+        let row = loop {
+            let row = wyrm_flow::watch::ports(&probe, None).await;
+            let made = |id: &str| port_value(&row, id, "out", "out").is_some();
+            if made("s") && made("h") && made("k") {
+                break row;
+            }
+            assert!(
+                since.elapsed() < Duration::from_secs(10),
+                "the flow made no output"
+            );
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        };
         let at = |id: &str, side: &str, port: &str| port_value(&row, id, side, port);
         assert_eq!(
             at("k", "out", "out"),
