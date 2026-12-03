@@ -27,8 +27,8 @@ enum Repr {
 /// About what `v` holds in memory, in bytes, counted up to `stop` (the walk ends there):
 /// each value's own place, a text's and bytes' content, a map key and a map entry's
 /// overhead. An estimate for bounds (an inbox's bytes, #254), not an exact figure. No
-/// allocation; below the nesting a wire value may have (32, spec README rule 6) a list or a
-/// map counts as its own place only.
+/// allocation. A list or a map deeper than a wire value may nest (32, spec README rule 6)
+/// is not walked: it weighs `stop`, so a bound never takes it for less than it holds.
 pub fn weight(v: &Value, stop: usize) -> usize {
     let mut total = 0;
     add_weight(v, stop, 0, &mut total);
@@ -61,6 +61,8 @@ fn add_weight(v: &Value, stop: usize, depth: usize, total: &mut usize) {
                 add_weight(e, stop, depth + 1, total);
             }
         }
+        Value::Array(a) if !a.is_empty() => *total = (*total).max(stop),
+        Value::Map(m) if !m.is_empty() => *total = (*total).max(stop),
         _ => {}
     }
 }

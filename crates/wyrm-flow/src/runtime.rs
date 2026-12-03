@@ -717,6 +717,12 @@ mod tests {
         let a = Value::Array(vec![Value::Null; 10]);
         assert_eq!(weight(&a, usize::MAX), 11 * node);
         assert!(weight(&Value::Array(vec![Value::Null; 100_000]), 1000) < 1000 + node);
+        // past 32 levels a list is not walked: it weighs the bound
+        let mut deep = Value::Array(vec![Value::Null]);
+        for _ in 0..40 {
+            deep = Value::Array(vec![deep]);
+        }
+        assert_eq!(weight(&deep, 1 << 20), 1 << 20);
     }
 
     /// Every edge of an output takes every sample, in the order of the edges and of the
