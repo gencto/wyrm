@@ -2022,7 +2022,17 @@ without; fan-in raw 338 / 334 % against 339 / 339 %; historian at 2 Hz
 184 / 181 % against 181 / 177 %. The gap between the builds has no cause
 found in the change.
 
-Still open: the rest of the 16 s on the board; the gateway also declares one
+The rest of the 16 s (a profile of the new build): `propagate_subscriber`
+still checks each new subscriber against the one shared interest, and
+Zenoh's `Resource::matches` walks the interest resource's list of matching
+resources (`ctx.matches`, `Weak::upgrade` per entry): for `wy/<site>/**` that
+is every resource of the site. Each declaration is still O(n), with a much
+smaller constant. No interest at all would end it: embedded links would put
+through `Session::put` instead of a declared `Publisher`, but the driver
+framework's `has_subscribers()` (`poll_unsubscribed: false`) reads a
+publisher's matching status. Not done.
+
+Still open: the rest of the 16 s on the board (above); the gateway also declares one
 subscriber per point on the broker's session, and Zenoh hands a put of an
 in-process publisher to the local subscribers of its session after a check
 against every subscriber of that session (`subscriber_callbacks`, a put by
