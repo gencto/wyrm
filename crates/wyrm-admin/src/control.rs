@@ -533,6 +533,12 @@ impl Control {
             .clone()
     }
 
+    /// How the historian opens sessions of its own on the runtime of the
+    /// next [`attach`](Self::attach) (`wyrm_history::Historian::open_sessions_with`).
+    pub fn open_history_sessions_with(&self, opener: Option<wyrm_history::SessionOpener>) {
+        self.history.open_sessions_with(opener);
+    }
+
     /// The historian itself: the perf tests of `wyrmd` give it 10 000 watches without 10 000
     /// registry writes (feature `testkit`; never in a production build).
     #[cfg(feature = "testkit")]

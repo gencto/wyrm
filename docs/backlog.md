@@ -1967,6 +1967,50 @@ This closes two items left open above: the musl build's extra CPU (no musl
 build for these boards any more) and the idle RSS (37 MiB static against
 51 MiB of a dynamic glibc build).
 
+### Historian group start: declarations cost O(n) each (2026-12-03)
+
+A group of 10 000 new watches took 57–70 s on the board until every point
+had a row (`perf_d_historian` `group_start`, `all_ms`). `perf record` over the
+start found two costs in Zenoh 1.10.1, both linear per declaration and so
+quadratic over 10 000:
+
+1. **The session.** A subscriber of a plain key adds a resource to its
+   session (`declare_nonwild_prefix`), and `register_subscriber` checks the
+   new subscriber against every resource of the session. 86 % of the
+   profile was `wyrm_history::engine::follow` → `declare_subscriber`, 40 %
+   of it key comparisons. A test on the M4 Max (10 000 subscribers): one
+   session 3.69 s, 4 sessions 0.97 s, 16 sessions 0.31 s, 64 sessions
+   0.14 s; a session costs about 80 KiB.
+2. **The router.** Every declared publisher sends the router an interest in
+   the subscribers of its key (`declare_publisher_inner`), and each new
+   subscriber is checked against every interest of every face
+   (`maybe_propagate_subscriber` → `Interest::matches`). The SDK declares a
+   publisher per point, so the mock's 10 000 points were 10 000 interests.
+   With fix 1 alone the profile moved there and the time did not change.
+
+Fixes: a group follows its points on sessions of its own, 256 points each
+(`wyrm_history::FOLLOWS_PER_SESSION`; the broker gives the historian a way
+to open in-process sessions on its runtime, `Control::open_history_sessions_with`);
+and publishers share one interest by Zenoh's `aggregation/publishers`:
+`wy/<site>/**` on the broker's in-process session (the embedded links),
+`wy/<site>/downstream/<link>/**` in a process link's config. Values are
+routed as before: the router routes each put by its own tables, and a
+publisher's matching status reads them too.
+
+Same build (static glibc, frame pointers, LTO off), Pi 4, runs alternated
+with 20 s rests:
+
+| `perf_d_historian` | before (2 runs) | after (2 runs) |
+|---|---|---|
+| group start, a row of every point | 67.0 / 70.3 s | **16.0 / 17.4 s** |
+| group start, first row | 1.4 / 1.2 s | 0.63 / 0.63 s |
+| 10 000 × 2 Hz, All Data: CPU | 253 / 280 % | **189 / 187 %** |
+| 10 000 × 2 Hz: lost, rows/s | 6 674 / 0 lost, 15 810 / 18 012 rows/s | 25 / 28 lost, 18 000 / 18 000 rows/s |
+
+The M4 Max: 4.3 s → 2.2 s (the floor is about 1.5 s: a sample every 0.5 s
+and a flush every 1 s). Still open: the rest of the 16 s on the board; the
+gateway also declares one subscriber per point on the broker's session.
+
 ## 15. redb 5 with a one-way history SCHEMA step (2026-12-01)
 
 The historian stays on redb `~4.1` (ADR 0014, note of 2026-12-01). redb 4.2
