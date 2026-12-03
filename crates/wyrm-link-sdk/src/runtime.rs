@@ -4,8 +4,8 @@
 //!   waits for the driver.
 //! * `~set` / `~act/<a>` are authorized and validated here, then sent to the
 //!   driver task (`&mut self`, one call at a time) on a bounded queue.
-//! * `~val` is answered only with `answer_val` (peer mode without storage);
-//!   with a router, storage owns last values.
+//! * `~val` is answered from the last value put, with `answer_val` (the default,
+//!   ADR 0054: the broker keeps no storage of a link's values).
 //!
 //! Every `~meta`, `~set` and `~act` reply carries `attachment.status`; errors
 //! are normal replies with `status ≥ 0x20`, never `reply_err`.
@@ -64,7 +64,9 @@ pub struct LinkConfig {
     /// Bound on each driver call (overridden by `actions.*.timeout_ms`).
     /// Keep below the requester's 10 s `get` timeout.
     pub driver_timeout: Duration,
-    /// Answer `get ~val` from the last published value (peer mode only).
+    /// Answer `get ~val` from the last value put (on by default, ADR 0054): the broker keeps
+    /// no storage of a link's values. Off for a host whose values a storage holds (the
+    /// admin's `sys`) and in the test harness, whose tests bring their own stand-in storage.
     pub answer_val: bool,
     pub secrets: SecretStore,
     /// Key prefix override (`wy/<site>/sys` for the admin). Default:
@@ -120,7 +122,7 @@ impl LinkConfig {
             admin_keys: Vec::new(),
             limited_keys: Vec::new(),
             driver_timeout: Duration::from_secs(5),
-            answer_val: false,
+            answer_val: true,
             secrets: SecretStore::default(),
             root: None,
             open_actions: Vec::new(),
@@ -1007,8 +1009,9 @@ impl<C: Send + 'static> Shared<C> {
         };
         let (path, suffix) = (path.to_owned(), suffix.to_owned());
         // `~val` reads have a budget of their own (`VAL_READ_SHARE`); past
-        // it a read gets no reply (a storage answers it) and reaches nothing
-        // of the driver. Other reads share the read budget.
+        // it a read gets no reply (the reader goes on with live samples, as
+        // after a read that timed out) and reaches nothing of the driver.
+        // Other reads share the read budget.
         if suffix == SUFFIX_VAL {
             if self.val_limiter.as_ref().is_none_or(|l| l.allow(READS)) {
                 if self.answer_val {

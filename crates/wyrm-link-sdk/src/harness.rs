@@ -88,6 +88,8 @@ impl<L: Link> TestHarness<L> {
         let key = SigningKey::from_bytes(&TEST_KEY_SEED);
         let mut lcfg = LinkConfig::new(SITE, L::NAME);
         lcfg.admin_keys = vec![key.verifying_key()];
+        // the tests bring their own stand-in storage when they read values; `tune` turns it on
+        lcfg.answer_val = false;
         tune(&mut lcfg);
         let handle = runtime::spawn::<L>(session.clone(), lcfg, cfg)
             .await
