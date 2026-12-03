@@ -661,7 +661,7 @@ pub async fn stage(
         if id.version != release.version
             || id.schemas != release.schemas
             || id.replication != release.replication
-            || id.target != release::identity().target
+            || !release::same_host(&id.target, &release::identity().target)
         {
             return Err(StageError::Mismatch {
                 said: Box::new(id),
@@ -1217,8 +1217,7 @@ async fn plan_of(
         })?;
         let asset = signed
             .release
-            .targets
-            .get(&release::identity().target)
+            .asset_for(&release::identity().target)
             .ok_or_else(|| LinkError::not_found("no build for this host"))?;
         let url = asset_url(&channel, asset).map_err(LinkError::from)?;
         (

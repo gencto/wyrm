@@ -1140,6 +1140,54 @@ fn release_documents_are_bounded() {
 }
 
 #[test]
+fn a_linux_target_has_a_twin_of_the_other_c_library() {
+    for (a, b) in [
+        ("aarch64-unknown-linux-musl", "aarch64-unknown-linux-gnu"),
+        ("x86_64-unknown-linux-musl", "x86_64-unknown-linux-gnu"),
+        (
+            "armv7-unknown-linux-musleabihf",
+            "armv7-unknown-linux-gnueabihf",
+        ),
+        (
+            "arm-unknown-linux-musleabihf",
+            "arm-unknown-linux-gnueabihf",
+        ),
+    ] {
+        assert_eq!(libc_twin(a).as_deref(), Some(b));
+        assert_eq!(libc_twin(b).as_deref(), Some(a));
+        assert!(same_host(a, b) && same_host(b, a) && same_host(a, a));
+    }
+    for none in [
+        "aarch64-apple-darwin",
+        "x86_64-pc-windows-gnu",
+        "aarch64-linux-android",
+        "aarch64-unknown-linux-ohos",
+        "aarch64-unknown-linux",
+        "a-b-linux-gnu-x",
+    ] {
+        assert_eq!(libc_twin(none), None, "{none}");
+    }
+    assert!(!same_host(
+        "aarch64-unknown-linux-gnu",
+        "x86_64-unknown-linux-musl"
+    ));
+    // the exact build first, the twin only when there is none
+    let mut r = release("0.2.0");
+    let musl = r.targets["x86_64-unknown-linux-musl"].clone();
+    let gnu = Asset {
+        file: "wyrmd-0.2.0-x86_64-unknown-linux-gnu.tar.gz".into(),
+        ..musl.clone()
+    };
+    r.targets
+        .insert("x86_64-unknown-linux-gnu".into(), gnu.clone());
+    assert_eq!(r.asset_for("x86_64-unknown-linux-gnu"), Some(&gnu));
+    assert_eq!(r.asset_for("x86_64-unknown-linux-musl"), Some(&musl));
+    r.targets.remove("x86_64-unknown-linux-musl");
+    assert_eq!(r.asset_for("x86_64-unknown-linux-musl"), Some(&gnu));
+    assert_eq!(r.asset_for("aarch64-unknown-linux-musl"), None);
+}
+
+#[test]
 fn an_update_never_goes_down_and_never_below_the_schema() {
     let me = me();
     assert!(release("0.2.0").compatible(&me).is_ok());
@@ -1149,6 +1197,11 @@ fn an_update_never_goes_down_and_never_below_the_schema() {
         let err = release(old).compatible(&me).unwrap_err();
         assert!(matches!(err, Incompatible::NotNewer { .. }), "{err}");
     }
+    // a host of the other C library takes the static build of its architecture
+    // (ADR 0055); the release() archives are of x86_64-unknown-linux-musl
+    let mut gnu = me.clone();
+    gnu.target = "x86_64-unknown-linux-gnu".into();
+    assert!(release("0.2.0").compatible(&gnu).is_ok());
     // no build for this host
     let mut arm = me.clone();
     arm.target = "aarch64-linux".into();
