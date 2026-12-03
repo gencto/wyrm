@@ -147,7 +147,7 @@ pub(crate) fn tls_config(cert: &[u8], key: &[u8]) -> crate::Result<rustls::Serve
         return Err(bad("certificate", &"no certificate in the PEM"));
     }
     let key = PrivateKeyDer::from_pem_slice(key).map_err(|e| bad("key", &e))?;
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(wyrm_core::tls::provider());
     let mut c = rustls::ServerConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .map_err(|e| bad("protocols", &e))?

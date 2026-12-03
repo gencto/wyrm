@@ -14,7 +14,7 @@ authors.workspace = true
 testkit = []
 
 [dependencies]
-wyrm-core = { workspace = true, features = ["ring"] }
+wyrm-core = { workspace = true, features = ["ring", "tls"] }
 wyrm-state.workspace = true
 wyrm-storage.workspace = true
 wyrm-history.workspace = true

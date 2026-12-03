@@ -578,12 +578,17 @@ named in code and is not a source of ours.
 **The broker's certificate keys.** rcgen's own `KeyPair` opens a
 `ring::rand::SystemRandom` to make a key, to read one and for every signature.
 rcgen signs with any `SigningKey`, so the CA key, every leaf key and the
-broker keys are a `wyrm_admin::eckey::EcKey`: ring makes the P-256 key pair
+broker keys are a `wyrm_admin::eckey::EcKey`: ring makes the key pair
 (`EcdsaKeyPair::generate_pkcs8`) and each signature (`sign`) with
-`wyrm_core::rand::secure_random()`. The algorithm
-(`PKCS_ECDSA_P256_SHA256`) and the key file (PKCS#8 in a `PRIVATE KEY` PEM
-block) are the ones rcgen wrote: a key written before reads as before, and
-rcgen reads a key written now (tests in both directions).
+`wyrm_core::rand::secure_random()`. A new key is P-384
+(`PKCS_ECDSA_P384_SHA384`); a P-256 key written before
+(`PKCS_ECDSA_P256_SHA256`, by rcgen) reads and signs as before. The key file
+(PKCS#8 in a `PRIVATE KEY` PEM block) is the one rcgen writes, and rcgen reads
+a key written now (tests in both directions).
+
+**The TLS provider.** Every rustls configuration the workspace builds itself
+takes `wyrm_core::tls::provider()` (feature `tls`): ring, with P-384 first
+among the key exchange groups, then X25519 and P-256.
 
 **Libraries that draw randomness themselves.** One call takes no random source
 and cannot be routed. It is the named exception, and A5 `library-rng` counts

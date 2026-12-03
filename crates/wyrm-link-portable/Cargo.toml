@@ -9,7 +9,7 @@ repository.workspace = true
 authors.workspace = true
 
 [dependencies]
-wyrm-core = { workspace = true, features = ["rand"] }
+wyrm-core = { workspace = true, features = ["rand", "tls"] }
 wyrm-link-api.workspace = true
 wyrm-link-sdk.workspace = true
 wyrm-client.workspace = true

@@ -136,7 +136,7 @@ fn redirect(t: &Target, location: &str) -> String {
 fn tls() -> Result<TlsConnector, FetchError> {
     let mut roots = rustls::RootCertStore::empty();
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(wyrm_core::tls::provider());
     let mut cfg = rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .map_err(FetchError::TlsConfig)?

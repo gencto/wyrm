@@ -21,7 +21,7 @@ path = "src/bin/wyrmd_next.rs"
 required-features = ["test-next"]
 
 [dependencies]
-wyrm-core = { workspace = true, features = ["rand"] }
+wyrm-core = { workspace = true, features = ["rand", "tls"] }
 wyrm-link-sdk = { workspace = true, features = ["advanced", "process"] }
 wyrm-admin.workspace = true
 wyrm-state.workspace = true

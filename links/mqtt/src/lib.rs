@@ -735,12 +735,10 @@ fn tls_config(c: &Conn) -> Result<rustls::ClientConfig, DriverError> {
         return Err(DriverError::Transport("tls: no CA certificates".into()));
     }
     // ring only: never the process default provider (aws-lc is forbidden).
-    let b = rustls::ClientConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()
-    .map_err(|e| tls_err("tls", &e))?
-    .with_root_certificates(roots);
+    let b = rustls::ClientConfig::builder_with_provider(Arc::new(wyrm_core::tls::provider()))
+        .with_safe_default_protocol_versions()
+        .map_err(|e| tls_err("tls", &e))?
+        .with_root_certificates(roots);
     if c.cert_pem.is_empty() {
         return Ok(b.with_no_client_auth());
     }

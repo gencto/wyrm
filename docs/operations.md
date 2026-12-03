@@ -183,6 +183,15 @@ Notes:
   `docker compose pull && docker compose up -d` (updates mode `external`,
   "A broker that updates itself" below).
 
+### Certificate keys and TLS key exchange
+
+The site CA (`data_dir/pki`) of a new site, and every certificate it issues
+or renews, has an ECDSA P-384 key (CNSA 2.0). A CA made before keeps its
+P-256 key and signs the new P-384 certificates; every leaf moves to P-384 at
+its yearly renewal. The TLS configurations the broker, the gateway and the
+links build themselves offer P-384 first for the key exchange, then X25519
+and P-256.
+
 ### Gateway TLS from the site CA (ADR 0051 §3)
 
 A gateway that listens beyond loopback needs TLS. Without a certificate of

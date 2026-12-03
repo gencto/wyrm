@@ -595,7 +595,7 @@ impl rustls::client::danger::ServerCertVerifier for Verifier {
 
 fn verifier(c: &ConnFields) -> Result<Arc<Verifier>, DriverError> {
     // ring only: never the process default provider.
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(wyrm_core::tls::provider());
     let ca = if c.ca_pem.trim().is_empty() {
         None
     } else {
