@@ -1923,7 +1923,7 @@ Flows with tables (`wyrm-flow` `throughput` and `script_calls`):
 | `flow/table/filter_sum` | "no lossless rate", 2 error outputs | lossless at 10 tables/s, 0 errors (the test fix: tables 2k-1 and 2k had one sum, and the null on `error` after a table that passed was counted as an error) |
 | `flow/table/sort3` | lossless at 20/s; at 50/s 136 of 200 lost, RSS **739 MiB** | lossless at 10/s; at 20/s 15 of 80 lost (the queue's 16 MiB, spec 06 0.2.39, drops what it would have held), RSS at most 383 MiB in that test and 460 MiB over the whole test process |
 | `flow/table/sort1` | lossless at 20/s; at 50/s RSS 525 MiB | lossless at 20/s; at 50/s RSS 261 MiB |
-| `flow/script/table_filter` / `table_sort` (10 000 rows) | 97.5 / 58.9 ms per table | 96.8 / 58.8 ms: the parse of the input table and the output are 59 ms of it (no script in `table_sort`), the rhai rows about 38 ms, within the 100 ms budget |
+| `flow/script/table_filter` / `table_sort` (10 000 rows) | 97.5 / 58.9 ms per table | 96.8 / 58.8 ms: `table_sort` has no script, so its 59 ms are the table's own cost; the rhai rows of `table_filter` are about 38 ms, within the 100 ms budget (most of `table_sort` was the sort itself, see below) |
 
 `flow/copies` broke after the queue's byte bound (its rounds put 200 tables
 into one queue at once) and now puts tables in a window of 16, waiting with
@@ -1936,6 +1936,23 @@ host); the glibc build's idle RSS (49.7 against 32.8 MiB; `MALLOC_ARENA_MAX=2`
 saves about 8 MiB under load); the musl build's extra CPU; the historian's
 group start (57 s for 10 000 watches); the 59 ms that parsing and writing a
 10 000-row table costs on this core.
+
+That 59 ms was mostly the sort, not the parse (2026-12-03, a profile on the
+M4 Max: about 65 % in `sort_rows`, which read and converted both cells of a
+pair at each comparison). `table_sort` now reads each row's key once
+(`SortKey`: a number, a text or last), sorts `(key, index)` unstably with
+the index as the last tie-break (the same order as the stable sort), then
+moves the rows into that order. The rest is the copies of the rows
+(`Table::from_value`, 5 allocations per row, the output and the drop).
+
+| `script_calls`, 10 000 rows, Pi 4B, two alternated runs | Before | After |
+|---|---|---|
+| `table_sort` | 72.6 / 73.1 ms | 56.7 / 56.7 ms |
+| `table_filter`, `table_filter_numbers`, `table_map` (unchanged code) | 126 / 116 / 154 ms; 128 / 118 / 157 ms | 121 / 112 / 150 ms; 122 / 112 / 151 ms |
+
+On the M4 Max `table_sort` went from 4.3 to 3.2 ms. Allocations per row are
+the same (5.0). Left open: the copies of the rows, which every one of the 23
+table blocks makes through `Table`.
 
 ### Static glibc instead of musl (2026-12-03, ADR 0055)
 
