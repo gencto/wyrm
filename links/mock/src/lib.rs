@@ -14,9 +14,10 @@ pub mod df;
 
 use std::collections::HashMap;
 use std::f64::consts::TAU;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
-use tracing::debug;
+use std::time::{Duration, Instant};
+use tracing::{debug, info};
 use wyrm_core::meta::{ActionResult, ParamMeta, Writable};
 use wyrm_core::{ActionMeta, NodeMeta, Perm, Quality, Status, TypeCode, Value};
 use wyrm_link_sdk::params::narrow;
@@ -234,15 +235,65 @@ async fn publish_all(pubs: &[PointPublisher], paths: &[String], held: &Held) -> 
     Ok(())
 }
 
+/// What every mock ticker of this process did: ticks that fell due, ticks run, samples put.
+/// A tick the ticker is late for is skipped (`MissedTickBehavior::Skip`), so
+/// `due - made` is what the producer never made (under CPU load), apart from what a
+/// subscriber lost on the way (#254).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TickCounts {
+    pub due: u64,
+    pub made: u64,
+    pub samples: u64,
+}
+
+static TICKS_DUE: AtomicU64 = AtomicU64::new(0);
+static TICKS_MADE: AtomicU64 = AtomicU64::new(0);
+static SAMPLES_MADE: AtomicU64 = AtomicU64::new(0);
+
+/// The ticker counts of every mock in this process (embedded links), since the start.
+pub fn tick_counts() -> TickCounts {
+    TickCounts {
+        due: TICKS_DUE.load(Ordering::Relaxed),
+        made: TICKS_MADE.load(Ordering::Relaxed),
+        samples: SAMPLES_MADE.load(Ordering::Relaxed),
+    }
+}
+
+/// How often a ticker that skipped ticks says so in the log.
+const SKIP_REPORT: Duration = Duration::from_secs(10);
+
 async fn tick(pubs: Vec<PointPublisher>, paths: Vec<String>, held: Held, period: Duration) {
     let mut iv = tokio::time::interval(period);
     iv.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    iv.tick().await;
+    let start = iv.tick().await;
+    // ticks due so far (the first one, at `start`, is the publish of `start` itself)
+    let mut due_seen = 0u64;
+    let (mut made_rep, mut due_rep, mut rep_at) = (0u64, 0u64, Instant::now());
     loop {
-        iv.tick().await;
+        let at = iv.tick().await;
+        let due = u64::try_from(at.duration_since(start).as_nanos() / period.as_nanos().max(1))
+            .unwrap_or(u64::MAX);
+        TICKS_DUE.fetch_add(due.saturating_sub(due_seen), Ordering::Relaxed);
+        due_rep += due.saturating_sub(due_seen);
+        due_seen = due_seen.max(due);
         if let Err(e) = publish_all(&pubs, &paths, &held).await {
             debug!("mock ticker stops: {e}");
             return;
+        }
+        TICKS_MADE.fetch_add(1, Ordering::Relaxed);
+        SAMPLES_MADE.fetch_add(pubs.len() as u64, Ordering::Relaxed);
+        made_rep += 1;
+        if rep_at.elapsed() >= SKIP_REPORT {
+            if due_rep > made_rep {
+                info!(
+                    "mock ticker skipped {} of {} ticks in {:.0} s ({} points each): it was late for them",
+                    due_rep - made_rep,
+                    due_rep,
+                    rep_at.elapsed().as_secs_f64(),
+                    pubs.len()
+                );
+            }
+            (made_rep, due_rep, rep_at) = (0, 0, Instant::now());
         }
     }
 }
