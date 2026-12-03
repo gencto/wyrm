@@ -95,6 +95,20 @@
       }
     },
     {
+      "id": "mikrotik",
+      "crate": "wyrm-link-mikrotik",
+      "title": "MikroTik RouterOS",
+      "summary": "MikroTik routers over the RouterOS API (API-SSL): menus, properties, rates, writes, commands",
+      "category": "Equipment",
+      "version": "0.2.0",
+      "wyrm_link": 1,
+      "min_broker": "0.2.0",
+      "forms": {
+        "builtin": "mikrotik",
+        "process": "mikrotik"
+      }
+    },
+    {
       "id": "mqtt",
       "crate": "wyrm-link-mqtt",
       "title": "MQTT",

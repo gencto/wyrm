@@ -6985,6 +6985,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "wyrm-link-mikrotik"
+version = "0.2.0"
+dependencies = [
+ "clap",
+ "rcgen",
+ "rustls",
+ "rustls-pki-types",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-rustls",
+ "tracing",
+ "wyrm-core",
+ "wyrm-link-mikrotik",
+ "wyrm-link-sdk",
+]
+
+[[package]]
 name = "wyrm-link-mock"
 version = "0.2.0"
 dependencies = [
@@ -7465,6 +7482,7 @@ dependencies = [
  "wyrm-link-http",
  "wyrm-link-knx",
  "wyrm-link-localfs",
+ "wyrm-link-mikrotik",
  "wyrm-link-mock",
  "wyrm-link-modbus",
  "wyrm-link-mqtt",

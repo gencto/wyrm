@@ -71,9 +71,9 @@ FROM toolchain AS build
 WORKDIR /src
 COPY . .
 # The links built as their own binaries (process / external mode), by package suffix.
-ARG LINKS="modbus snmp s7 bacnet knx opcua http prometheus mqtt postgres mysql mongodb influxdb dynamodb s3 gdrive webdav localfs uplink alarm dql scheduler"
+ARG LINKS="modbus snmp mikrotik s7 bacnet knx opcua http prometheus mqtt postgres mysql mongodb influxdb dynamodb s3 gdrive webdav localfs uplink alarm dql scheduler"
 # Device simulators for the compose example.
-ARG SIMS="modbus snmp"
+ARG SIMS="modbus snmp mikrotik"
 # Jobs at a time; wyrmd's link alone takes about 3 GB (fat LTO would need more than 8 GB).
 ARG JOBS=2
 # One target directory for every platform: cargo keeps each target apart under it and shares

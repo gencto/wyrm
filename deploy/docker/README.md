@@ -14,8 +14,9 @@ package manager: nothing in an image but what the program reads.
 
 `<ns>` is `genctouk` for the images on Docker Hub and `wyrm` for images built on this host
 (tag `local`). The links with an image are the `LINKS` of `docker-bake.hcl`: alarm, bacnet,
-dql, dynamodb, gdrive, http, influxdb, knx, localfs, modbus, mongodb, mqtt, mysql, opcua,
-postgres, prometheus, s3, s7, scheduler, snmp, uplink, webdav. The simulators: modbus, snmp.
+dql, dynamodb, gdrive, http, influxdb, knx, localfs, mikrotik, modbus, mongodb, mqtt, mysql,
+opcua, postgres, prometheus, s3, s7, scheduler, snmp, uplink, webdav. The simulators: mikrotik,
+modbus, snmp.
 
 ## On Docker Hub
 

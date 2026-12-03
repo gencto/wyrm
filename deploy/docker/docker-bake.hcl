@@ -20,10 +20,10 @@ variable "TAG" {
 }
 # The links built as their own images (package suffix of wyrm-link-<name>), and the simulators.
 variable "LINKS" {
-  default = "modbus snmp s7 bacnet knx opcua http prometheus mqtt postgres mysql mongodb influxdb dynamodb s3 gdrive webdav localfs uplink alarm dql scheduler"
+  default = "modbus snmp mikrotik s7 bacnet knx opcua http prometheus mqtt postgres mysql mongodb influxdb dynamodb s3 gdrive webdav localfs uplink alarm dql scheduler"
 }
 variable "SIMS" {
-  default = "modbus snmp"
+  default = "modbus snmp mikrotik"
 }
 # Jobs of the Rust build; wyrmd's link alone takes about 3 GB.
 variable "JOBS" {

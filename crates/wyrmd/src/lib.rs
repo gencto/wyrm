@@ -50,6 +50,7 @@ use wyrm_link_scheduler::Scheduler;
 use wyrm_link_sdk::driver::{Framework, Tree};
 use wyrm_link_sdk::{FromParams, Link, LinkConfig, LinkError, LinkHandle, VerifyingKey};
 use wyrm_link_snmp::Snmp;
+use wyrm_link_mikrotik::Mikrotik;
 use wyrm_link_uplink::Uplink;
 use wyrm_link_wasm::ComponentWorld;
 use wyrm_link_wasm::Wasm;

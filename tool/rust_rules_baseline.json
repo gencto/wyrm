@@ -365,6 +365,7 @@
     "links/http/src/lib.rs": 9,
     "links/influxdb/src/lib.rs": 2,
     "links/localfs/src/lib.rs": 4,
+    "links/mikrotik/src/lib.rs": 1,
     "links/modbus/src/dsa.rs": 9,
     "links/modbus/src/lib.rs": 7,
     "links/mongodb/src/lib.rs": 2,
@@ -422,6 +423,7 @@
   "C10-plain-secret": {
     "links/gdrive/src/lib.rs": 3,
     "links/http/src/lib.rs": 4,
+    "links/mikrotik/src/lib.rs": 1,
     "links/mock/src/df.rs": 1,
     "links/opcua/src/lib.rs": 3,
     "links/s3/src/lib.rs": 2,
