@@ -26,54 +26,43 @@ enum Repr {
 
 /// About what `v` holds in memory, in bytes, counted up to `stop` (the walk ends there):
 /// each value's own place, a text's and bytes' content, a map key and a map entry's
-/// overhead. An estimate for bounds (an inbox's bytes, #254), not an exact figure. A value
-/// with no list or map in it costs no allocation.
+/// overhead. An estimate for bounds (an inbox's bytes, #254), not an exact figure. No
+/// allocation; below the nesting a wire value may have (32, spec README rule 6) a list or a
+/// map counts as its own place only.
 pub fn weight(v: &Value, stop: usize) -> usize {
+    let mut total = 0;
+    add_weight(v, stop, 0, &mut total);
+    total
+}
+
+fn add_weight(v: &Value, stop: usize, depth: usize, total: &mut usize) {
     const NODE: usize = std::mem::size_of::<Value>();
     // a BTreeMap entry: the key's place and the tree's share per entry, roughly
     const ENTRY: usize = std::mem::size_of::<String>() + 16;
-    /// A value's own place and its text or bytes; a list or a map adds its items later.
-    fn here(x: &Value) -> usize {
-        NODE + match x {
-            Value::Str(s) => s.len(),
-            Value::Bytes(b) => b.len(),
-            _ => 0,
-        }
-    }
-    let mut total = here(v);
-    if !matches!(v, Value::Array(_) | Value::Map(_)) {
-        return total;
-    }
-    // only lists and maps wait here: a scalar item is counted where it is met
-    let mut todo: Vec<&Value> = vec![v];
-    while let Some(x) = todo.pop() {
-        match x {
-            Value::Array(a) => {
-                for e in a {
-                    total = total.saturating_add(here(e));
-                    if total >= stop {
-                        return total;
-                    }
-                    if matches!(e, Value::Array(_) | Value::Map(_)) {
-                        todo.push(e);
-                    }
+    const DEPTH: usize = 32;
+    *total = total.saturating_add(NODE);
+    match v {
+        Value::Str(s) => *total = total.saturating_add(s.len()),
+        Value::Bytes(b) => *total = total.saturating_add(b.len()),
+        Value::Array(a) if depth < DEPTH => {
+            for e in a {
+                if *total >= stop {
+                    return;
                 }
+                add_weight(e, stop, depth + 1, total);
             }
-            Value::Map(m) => {
-                for (k, e) in m {
-                    total = total.saturating_add(ENTRY + k.len() + here(e));
-                    if total >= stop {
-                        return total;
-                    }
-                    if matches!(e, Value::Array(_) | Value::Map(_)) {
-                        todo.push(e);
-                    }
-                }
-            }
-            _ => {}
         }
+        Value::Map(m) if depth < DEPTH => {
+            for (k, e) in m {
+                if *total >= stop {
+                    return;
+                }
+                *total = total.saturating_add(ENTRY + k.len());
+                add_weight(e, stop, depth + 1, total);
+            }
+        }
+        _ => {}
     }
-    total
 }
 
 impl Payload {

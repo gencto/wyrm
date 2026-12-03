@@ -1856,6 +1856,87 @@ Found by this run, not fixed; tracked in issue #254, the owner's priority 1
 - A table backlog grows the flow's RSS to 739 MiB at 50 tables/s: too much
   for a 2 GB board.
 
+Two of these readings were wrong, found while fixing them (below): the
+`filter_sum` losses and error outputs were the test's, and the rhai part of
+a 10 000-row `table_filter` is about 38 ms, not 97 ms.
+
+### Reference board after the fixes of #254 (2026-12-03)
+
+The same board, conditions and commands as the run above (one test at a
+time, 20 s apart, load average 0.1–1.3 before each, SoC 34–40 °C). Build:
+`main` `96155a75` plus the test fixes of the commit that adds this section,
+glibc in `rust:1.100-trixie`, musl as `deploy/docker` builds it. Before =
+`d4b46e7e`.
+
+**Where the CPU went.** `perf` on the board (`linux-tools-raspi`) with a
+build that keeps its symbols, the broker alone with the mock at 1000 × 50 Hz
+and one `wyr bench sub` on the board: the router's memory storage on
+`wy/**/~val` (`StorageService::process_sample`, `MemoryStorage::put`, its
+replication log) with its share of `malloc`, routing and atomic reference
+counts (about 14 % of the samples in `__aarch64_ldadd8_*`/`cas*`: the A72 has
+no LSE atomics). The same broker with no `~val` storage took 64 % of a core
+instead of 172 %. An M4 Max shows no difference (34 % against 36 % in
+`perf_a_base`), so only the board can judge this class of change. Fix: the
+owners of values answer their reads and the storage keeps raw puts only
+(ADR 0054, spec 0.2.40). The samples "lost" in the first run were mostly
+ticks the mock skipped under that load: the perf lines now split `lost` into
+`not_made` (ticks the mock skipped) and `lost_on_way` (made, not received).
+
+The broker alone (as above: one subscriber on the board, 10 s of
+`/proc/<pid>`; CPU = user + system in % of one core; context switches of all
+threads):
+
+| Build | CPU | Samples made | Subscriber p99 | Switches vol. / invol. per s | RSS |
+|---|---|---|---|---|---|
+| glibc, before | 169–174 % | 49 987/s | 18.7–38.9 ms | 12 800–14 400 / 5 600–6 800 | 53.6 MiB |
+| glibc + `MALLOC_ARENA_MAX=2`, before | 182 % | 49 880/s | 37.3 ms | 14 300 / 6 400 | 45.5 MiB |
+| musl (the shipped build), before | 206–207 % | **31 161–32 555/s** | 6.5–12.8 ms | 15 700–16 200 / 5 700–6 000 | 37.9 MiB |
+| musl + mimalloc (experiment, not kept), before | 205 % | 44 342/s | 27.5 ms | 14 900 / 6 800 | 91.0 MiB |
+| **glibc, after** | **66 %** | 49 987/s | 11.4 ms | 375 / 774 | 55.0 MiB |
+| **musl, after** | **113 %** | 49 979/s | 13.0 ms | 495 / 2 350 | 38.3 MiB |
+
+The musl build keeps up at 50k/s now; it still takes about 1.7 times the CPU
+of the glibc build (system time 31 % against 10 %), which stays open.
+
+The perf tests (`crates/wyrmd/tests/perf.rs`, CPU of the whole test process
+with its in-process client):
+
+| Figure | Before | After |
+|---|---|---|
+| `perf_a_base` 1000 × 50 Hz | 271 % CPU, 0 lost, p99 4.15 ms | **143 %** (36 % of the board; target < 50 %), 45 lost (`not_made` 1000 of one skipped tick at the window's edge), p99 5.37 ms |
+| `perf_a_base` 1000 × 20 Hz | 115 %, p99 4.62 ms | 60.8 %, p99 5.98 ms |
+| `perf_b_wildcard` subscribe loop at 20k/s | 331 %, 4 471 lost, p99 13.6 ms | 271 %, 616 lost (one skipped tick), p99 8.1 ms |
+| `perf_b_wildcard` to the first event / until every point came | p50 / p99 0.62 / 3.46 ms; 26.4 / 35.9 ms | 1.03 / 14.4 ms; 24.5 / 32.1 ms (the link answers the read now) |
+| `perf_c_trace` 1000 × 20 Hz at `trace` | 233 %, p50 / p99 3.90 / 10.4 ms | 125 %, 8.92 / 15.9 ms |
+| `perf_d_historian` 10 000 × 2 Hz, All Data | **38 % lost**, 10 138 rows/s, 226 %, RSS 178 MiB | **40 of 200 040 lost (0.02 %)**, 17 876 rows/s, 0 dropped, 242 %, RSS 176 MiB |
+| `perf_d_historian` `add_watch_path` 251–300 | p50 / p99 16.8 / 160 ms | 14.1 / 24.8 ms |
+| `perf_d_historian` group start | first row 3.7 s, every point 56.7 s | 55.1 s, 56.7 s (unchanged: still open) |
+| `perf_f_gateway` 10 × 1000 × 10 Hz | **3.7 % lost**, p50 / p99 3.7 / 61.0 ms, 379 % | **151 of 1M lost (0.015 %; 67 on the way)**, 6.1 / 29.4 ms, 273 % |
+| `perf_g_fan_in` second session, raw callback | **12.5 % lost**, 354 % | **0 lost**, 271 % |
+| `perf_g_fan_in` second session, `WyrmClient::subscribe` | **15.7 % lost**, p99 87.1 ms, 381 % | **0 lost**, p99 20.2 ms, 325 %, `dropped` 0 |
+| `perf_e_audit` | 502 records/s; × 50: 2 196/s | 553/s; × 50: 2 247/s |
+
+Flows with tables (`wyrm-flow` `throughput` and `script_calls`):
+
+| Figure | Before | After |
+|---|---|---|
+| `flow/table/filter_sum` | "no lossless rate", 2 error outputs | lossless at 10 tables/s, 0 errors (the test fix: tables 2k-1 and 2k had one sum, and the null on `error` after a table that passed was counted as an error) |
+| `flow/table/sort3` | lossless at 20/s; at 50/s 136 of 200 lost, RSS **739 MiB** | lossless at 10/s; at 20/s 15 of 80 lost (the queue's 16 MiB, spec 06 0.2.39, drops what it would have held), RSS at most 383 MiB in that test and 460 MiB over the whole test process |
+| `flow/table/sort1` | lossless at 20/s; at 50/s RSS 525 MiB | lossless at 20/s; at 50/s RSS 261 MiB |
+| `flow/script/table_filter` / `table_sort` (10 000 rows) | 97.5 / 58.9 ms per table | 96.8 / 58.8 ms: the parse of the input table and the output are 59 ms of it (no script in `table_sort`), the rhai rows about 38 ms, within the 100 ms budget |
+
+`flow/copies` broke after the queue's byte bound (its rounds put 200 tables
+into one queue at once) and now puts tables in a window of 16, waiting with
+`yield_now` (a timer would add allocations to the figure it measures; the
+spin adds CPU to `cpu_us` of the table cases). Measured again on the M4 Max
+only: allocations per sample as before (`hub3` 19, `table_fanout4` 5 051).
+
+Left open in #254: the LAN `subscribe` p99 (needs a wired client on a quiet
+host); the glibc build's idle RSS (49.7 against 32.8 MiB; `MALLOC_ARENA_MAX=2`
+saves about 8 MiB under load); the musl build's extra CPU; the historian's
+group start (57 s for 10 000 watches); the 59 ms that parsing and writing a
+10 000-row table costs on this core.
+
 ## 15. redb 5 with a one-way history SCHEMA step (2026-12-01)
 
 The historian stays on redb `~4.1` (ADR 0014, note of 2026-12-01). redb 4.2
