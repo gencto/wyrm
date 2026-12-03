@@ -1937,6 +1937,36 @@ saves about 8 MiB under load); the musl build's extra CPU; the historian's
 group start (57 s for 10 000 watches); the 59 ms that parsing and writing a
 10 000-row table costs on this core.
 
+### Static glibc instead of musl (2026-12-03, ADR 0055)
+
+The musl build's extra CPU had two causes (a profile with symbols on the
+board): musl 1.2.5 reads the clock by a system call, because this kernel's
+vDSO has a GNU hash table only (1 083 ns a `clock_gettime` against 68 ns
+with glibc; musl 1.2.6 fixes it, Rust bundles it from 1.102), and mallocng's
+global lock (about 18 % of the broker's CPU). The Linux builds now link
+glibc in statically (`-C target-feature=+crt-static`); ARMv6 stays musl.
+
+Three builds of one commit (`f9ca43cc`), broker + mock at 50 000 samples/s +
+one `wyr bench sub` (`ab.sh`), runs interleaved:
+
+| Build | CPU (user + sys) | Subscriber p99 | vcs / nvcs per s | RSS under load | RSS idle (`base.json5`) |
+|---|---|---|---|---|---|
+| musl (`aarch64-unknown-linux-musl`) | 117–119 % | 297–402 ms | 700–750 / 3 170–3 280 | 38.9 MiB | 33.2 MiB |
+| **static glibc** (`aarch64-unknown-linux-gnu`, `+crt-static`) | **60–62 %** | **11.5–12.1 ms** (one run 124 ms) | 340–350 / 760–910 | 43.5 MiB | 37.4 MiB |
+| dynamic glibc | 59 % | 226 ms | 348 / 808 | 56.2 MiB | 51.1 MiB |
+
+`GLIBC_TUNABLES=glibc.malloc.arena_max=2` on the static build: 52 % + 10 %,
+RSS 43.0 MiB, so no tuning is set. The subscriber's p99 varies a lot from run
+to run in every build (it is the bench client on the same board); the CPU
+figures repeat. On OpenWrt 25.12.6 (`qemu-armsr`, `smoke.sh` passes with the
+static build) the idle broker takes 38 MiB with 15 threads; a static test
+program resolves names there with no `nsswitch.conf` and reads the clock in
+21 ns.
+
+This closes two items left open above: the musl build's extra CPU (no musl
+build for these boards any more) and the idle RSS (37 MiB static against
+51 MiB of a dynamic glibc build).
+
 ## 15. redb 5 with a one-way history SCHEMA step (2026-12-01)
 
 The historian stays on redb `~4.1` (ADR 0014, note of 2026-12-01). redb 4.2

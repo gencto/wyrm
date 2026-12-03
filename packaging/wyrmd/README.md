@@ -18,14 +18,19 @@ is brought to it (`docs/operations.md` §2, "A broker that updates itself").
 
 | Target | Hosts | Built on |
 |---|---|---|
-| `x86_64-unknown-linux-musl` | Linux x86-64 | `ubuntu-latest`, cargo |
-| `aarch64-unknown-linux-musl` | Linux ARM64 (Raspberry Pi 3/4/5 with a 64-bit OS, most boards) | `ubuntu-24.04-arm`, cargo |
-| `armv7-unknown-linux-musleabihf` | Linux 32-bit ARMv7 with VFP (Cortex-A7/A9/A15: Allwinner A40i, i.MX6, Pi 2, a Pi with a 32-bit OS) | `ubuntu-24.04`, cargo-zigbuild |
+| `x86_64-unknown-linux-gnu` | Linux x86-64 | `ubuntu-latest`, cargo |
+| `aarch64-unknown-linux-gnu` | Linux ARM64 (Raspberry Pi 3/4/5 with a 64-bit OS, OpenWrt boards, most boards) | `ubuntu-24.04-arm`, cargo |
+| `armv7-unknown-linux-gnueabihf` | Linux 32-bit ARMv7 with VFP (Cortex-A7/A9/A15: Allwinner A40i, i.MX6, Pi 2, a Pi with a 32-bit OS) | `ubuntu-24.04`, cargo with `gcc-arm-linux-gnueabihf`, linked by lld |
 | `arm-unknown-linux-musleabihf` | Linux ARMv6 with VFP (Raspberry Pi Zero/Zero W/1) | `ubuntu-24.04`, cargo-zigbuild |
 | `aarch64-apple-darwin` | macOS on Apple silicon | `macos-latest`, cargo |
 | `x86_64-apple-darwin` | macOS on Intel | `macos-latest`, cargo (cross; the checks run under Rosetta 2) |
 
-Every Linux build is static (musl). The job runs `wyrmd --version` and
+Every Linux build is static: it needs no C library on the host and runs
+on glibc and musl systems alike (OpenWrt, Alpine, `scratch` containers).
+glibc is linked in (`-C target-feature=+crt-static`, ADR 0055); ARMv6 is
+the one musl build, since no glibc toolchain of its level is at hand
+(Debian's armhf `libc.a` is ARMv7 code). The job checks that a Linux
+binary has no program interpreter (`readelf -l`: no `INTERP`), then runs `wyrmd --version` and
 `wyrmd release-info` of each binary before it packs it; a binary for
 another architecture runs under `qemu-user` with a CPU of its level
 (`-cpu arm1176` for ARMv6, `cortex-a7` for ARMv7), so an instruction above
@@ -51,6 +56,14 @@ Not built:
   `O_NOFOLLOW` copy of a link's data, stop on SIGTERM. It becomes a target
   when a Windows CI job runs `cargo test -p wyrmd`; it is not ported here.
 
+Until 2026-12-03 every Linux build was musl (`x86_64-unknown-linux-musl`,
+`aarch64-unknown-linux-musl`, `armv7-unknown-linux-musleabihf`). A host
+built so takes the static glibc build of its architecture, and a glibc
+host a musl one: `Release::asset_for` looks for the host's own target,
+then for the same target with the other C library (`release::libc_twin`),
+and the staged binary may name either (`release::same_host`). Both are
+static, so either runs on the host (ADR 0055). No step by hand.
+
 The target key was `<arch>-<os>[-musl]` until 2026-11-27 (ADR 0048,
 "Decided 2026-11-27"): `arm` was ARMv6 and ARMv7 alike. No release was
 published under that key. A broker built before that day with
@@ -71,6 +84,16 @@ An older version kept in `versions/` that came from a signed release is
 not verified any more, so the guard does not start it. To keep it as a way
 back, run `<prefix>/versions/<v>/wyrmd install-layout <prefix>` for it
 before step 1: the version that must be current runs last.
+
+## The C library's licence
+
+A static glibc build carries code of glibc, which is under the GNU LGPL 2.1
+or later. The release notes of a `wyrmd-v*`, `links-v*`, `images-v*` or
+`docker-v*` release name the glibc of the build (the `libc6-dev` package of
+the runner, or of `rust:<version>-trixie` for the images) and where its
+source is (the distribution's source package). WYRM's own source is public
+(Apache-2.0), so a user can link the program again against another glibc.
+The ARMv6 build carries musl (MIT).
 
 ## Checks
 

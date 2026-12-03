@@ -1068,7 +1068,8 @@ name is `official: false`. WYRM Studio's *Add a link* reads this list.
 ```sh
 wyr repo check                                   # the manifest against the workspace
 wyr repo build --form wasm --out dist            # every wasm form
-wyr repo build --form process --target x86_64-unknown-linux-musl --out dist
+CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C target-feature=+crt-static" \
+  wyr repo build --form process --target x86_64-unknown-linux-gnu --out dist   # static, ADR 0055
 wyr repo index --zips dist --tag links-v2026.11.11 --out dist/links-index.json
 ```
 

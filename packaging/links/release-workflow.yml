@@ -76,17 +76,18 @@ jobs:
         with: { name: links-wasm, path: dist/*.zip, if-no-files-found: error }
 
   process:
-    # One binary per link and host. Linux builds are static (musl), so they run on any board of
-    # their architecture; `hosts` in links/official.json must list exactly these. A Linux target of
-    # another architecture than the runner's is built with cargo-zigbuild (`wyr repo build --zig`).
+    # One binary per link and host. Linux builds are static, so they run on any board of their
+    # architecture; `hosts` in links/official.json must list exactly these. glibc is linked in
+    # (`+crt-static`, ADR 0055), ARMv7 with Ubuntu's armhf cross toolchain; ARMv6 has no glibc
+    # toolchain of its level and stays musl, built with cargo-zigbuild (`wyr repo build --zig`).
     needs: check
     strategy:
       fail-fast: true
       matrix:
         include:
-          - { os: ubuntu-latest, target: x86_64-unknown-linux-musl, host: linux-x86_64, build: native }
-          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, host: linux-aarch64, build: native }
-          - { os: ubuntu-24.04, target: armv7-unknown-linux-musleabihf, host: linux-armv7, build: zig }
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu, host: linux-x86_64, build: native }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, host: linux-aarch64, build: native }
+          - { os: ubuntu-24.04, target: armv7-unknown-linux-gnueabihf, host: linux-armv7, build: cross }
           - { os: ubuntu-24.04, target: arm-unknown-linux-musleabihf, host: linux-armv6, build: zig }
           - { os: macos-latest, target: aarch64-apple-darwin, host: macos-aarch64, build: native }
           - { os: macos-latest, target: x86_64-apple-darwin, host: macos-x86_64, build: native }
@@ -102,21 +103,34 @@ jobs:
         with: { targets: "${{ matrix.target }}" }
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with: { key: "${{ matrix.target }}" }
-      - name: musl toolchain
-        if: runner.os == 'Linux' && matrix.build == 'native'
+      - name: armhf cross toolchain
+        if: matrix.build == 'cross'
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q musl-tools
-          t=$(echo "$TARGET" | tr '-' '_')
-          echo "CC_${t}=musl-gcc" >> "$GITHUB_ENV"
+          sudo apt-get install -y -q gcc-arm-linux-gnueabihf libc6-dev-armhf-cross lld
+          # lld: GNU ld's static ARMv7 binary of this size dies at start (ADR 0055)
+          {
+            echo "CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_RUSTFLAGS=-C target-feature=+crt-static -C link-arg=-fuse-ld=lld"
+            echo "CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_LINKER=arm-linux-gnueabihf-gcc"
+            echo "CC_armv7_unknown_linux_gnueabihf=arm-linux-gnueabihf-gcc"
+            echo "AR_armv7_unknown_linux_gnueabihf=arm-linux-gnueabihf-ar"
+          } >> "$GITHUB_ENV"
       - name: zig toolchain
         if: matrix.build == 'zig'
         run: |
           python3 -m pip install --user --break-system-packages ziglang==0.17.1
           cargo install --locked cargo-zigbuild --version 0.24.1
       - run: cargo build --locked --release -p wyr
-      - if: matrix.build == 'native'
-        run: target/release/wyr repo build --form process --target "$TARGET" --out dist
+      # a static Linux build: only the step with `--target` gets the flag (the host's own build of
+      # wyr above and every proc-macro stay dynamic)
+      - if: matrix.build != 'zig'
+        env:
+          BUILD: ${{ matrix.build }}
+        run: |
+          if [ "$RUNNER_OS" = Linux ] && [ "$BUILD" = native ]; then
+            export "CARGO_TARGET_$(echo "$TARGET" | tr 'a-z-' 'A-Z_')_RUSTFLAGS=-C target-feature=+crt-static"
+          fi
+          target/release/wyr repo build --form process --target "$TARGET" --out dist
       - if: matrix.build == 'zig'
         run: target/release/wyr repo build --form process --target "$TARGET" --zig --out dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

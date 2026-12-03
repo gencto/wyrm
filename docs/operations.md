@@ -98,7 +98,8 @@ job.
 ### Platforms
 
 `wyrmd` is built for Linux x86-64, ARM64, 32-bit ARMv7 (Cortex-A7 and
-up), ARMv6 with VFP (Raspberry Pi Zero/1), all static (musl), and for macOS on Apple silicon and Intel
+up), ARMv6 with VFP (Raspberry Pi Zero/1), all static (glibc linked in; musl on ARMv6, ADR
+0055), and for macOS on Apple silicon and Intel
 (`packaging/wyrmd/README.md`). Windows is not a target. On 32-bit ARM,
 WASM links and the `wasm` flow node run on wasmtime's interpreter, about
 10 times slower than on the other targets; process links and everything
@@ -650,7 +651,7 @@ OpenWrt's ImageBuilder in a container (`docker` or `podman`, no root), for
 a board of `packaging/images/boards.json`:
 
 ```
-wyr image base --board rpi4 --wyrmd <wyrmd for aarch64, static musl> \
+wyr image base --board rpi4 --wyrmd <wyrmd for aarch64, static> \
     --wyrmd-version 0.9.0 --out dist/images
 ```
 
@@ -1276,9 +1277,11 @@ There is no published index yet. Bring a signed archive:
 
 1. Upload `wyrmd-<v>-<target>.tar.gz` in parts. `<target>` is the Rust
    target triple the running broker was built for: `wyrmd release-info`
-   prints it (`armv7-unknown-linux-musleabihf` on a 32-bit ARMv7 board,
+   prints it (`armv7-unknown-linux-gnueabihf` on a 32-bit ARMv7 board,
    `arm-unknown-linux-musleabihf` on ARMv6; `packaging/wyrmd/README.md`
-   lists all targets). An archive of another target is refused.
+   lists all targets). An archive of another target is refused, but a
+   Linux host takes the build of its architecture with the other C library
+   (`aarch64-unknown-linux-musl` takes `aarch64-unknown-linux-gnu`, ADR 0055).
    `sys/backups/~act/restore_begin {size}`, then `restore_part {upload,
    offset, data}`.
 2. Call `sys/~act/update {upload, release, signature, confirm_site}` with

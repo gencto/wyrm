@@ -1,7 +1,7 @@
 # Minimal container images
 
-One static build per platform (musl, the release profile: thin LTO, one codegen unit,
-stripped), then one `scratch` image per binary: the binary, the CA roots, `/etc/passwd` with
+One static build per platform (glibc linked in, musl on linux/arm/v6, ADR 0055; the release
+profile: thin LTO, one codegen unit, stripped), then one `scratch` image per binary: the binary, the CA roots, `/etc/passwd` with
 an unprivileged user (65532) and empty directories that user owns. No shell, no libc, no
 package manager: nothing in an image but what the program reads.
 
@@ -133,8 +133,10 @@ for Docker); `--build-arg LINKS="modbus snmp"` (or `LINKS="modbus snmp"` in the 
 Another platform: add `--platform linux/arm/v7` to `docker build`, or
 `--set '*.platform=linux/arm/v7'` to `bake` (with `--load`, one platform at a time). The Rust
 build runs on the build host (`$BUILDPLATFORM`): a target of the host's architecture is built
-with cargo and `musl-gcc`, any other with cargo-zigbuild (zig 0.17.1, cargo-zigbuild 0.24.1, as
-in the wyrmd release). The `tools` stage needs QEMU for a foreign platform (Docker Desktop has
+with cargo and the host's gcc, another one with Debian's cross gcc (`gcc-<triple>` and
+`libc6-dev-<arch>-cross`) and lld, each with `-C target-feature=+crt-static`; linux/arm/v6 has no glibc
+toolchain of its level and is built for musl with cargo-zigbuild (zig 0.17.1, cargo-zigbuild
+0.24.1), as in the wyrmd release. The `tools` stage needs QEMU for a foreign platform (Docker Desktop has
 it; on Linux, `docker run --privileged --rm tonistiigi/binfmt --install all`). The compiler is
 the image's (`RUST` build arg, 1.100): `RUSTUP_TOOLCHAIN` overrides the repository's
 `rust-toolchain.toml`, which names `stable`.
@@ -143,14 +145,18 @@ the image's (`RUST` build arg, 1.100): `RUSTUP_TOOLCHAIN` overrides the reposito
 file reads `WYRM_NAMESPACE` and `WYRM_TAG`.
 
 Runtime notes:
-- The allocator is musl's own. mimalloc was tried and dropped: it reserves a 1 GiB arena at
-  start, so a process link under its `RLIMIT_DATA` (`link_limits.memory_mb`, 1024 by default)
-  could not start a single thread (Linux CI). The measurements below were taken with the
-  mimalloc builds: binary and image sizes differ by a few hundred KiB at most; idle memory
-  with musl's allocator was not measured again.
+- The allocator is glibc's own, linked into the binary (musl's on linux/arm/v6). mimalloc was
+  tried and dropped: it reserves a 1 GiB arena at start, so a process link under its
+  `RLIMIT_DATA` (`link_limits.memory_mb`, 1024 by default) could not start a single thread
+  (Linux CI). The measurements below were taken with the mimalloc builds: binary and image
+  sizes differ by a few hundred KiB at most; idle memory was not measured again.
+- Why glibc and not musl (ADR 0055): musl 1.2.5, which Rust bundles, reads the clock by a
+  system call on kernels whose vDSO has no SysV hash table (about 1 µs a call instead of
+  70 ns), and its allocator takes one global lock. On a Raspberry Pi 4 the broker at 50 000
+  samples/s took 118 % of a core as musl and 61 % as static glibc.
 - The runtime runs on a thread with an 8 MiB stack (`wyrm_link_sdk::process::run_on_big_stack`):
-  with musl `stacker` cannot tell the main thread's stack bounds, and the JSON5 parser of the
-  Zenoh config then refuses every input ("stack limit reached").
+  with musl (linux/arm/v6) `stacker` cannot tell the main thread's stack bounds, and the JSON5
+  parser of the Zenoh config then refuses every input ("stack limit reached").
 
 ## The example: a broker and two links
 

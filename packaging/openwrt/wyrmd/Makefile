@@ -1,7 +1,7 @@
 # OpenWrt package `wyrmd`: the WYRM broker as a prebuilt binary (ADR 0051 §1).
 #
-# Nothing is compiled here. CI builds one static `aarch64-unknown-linux-musl` binary
-# and packs it once per package architecture of the boards:
+# Nothing is compiled here. CI builds one static `aarch64-unknown-linux-gnu` binary
+# (glibc linked in, ADR 0055) and packs it once per package architecture of the boards:
 #
 #   make package/wyrmd/compile WYRMD_BIN=/path/to/wyrmd WYRMD_VERSION=0.9.0
 #
@@ -50,7 +50,7 @@ endef
 
 define Build/Prepare
 	@[ -f "$(WYRMD_BIN)" ] || { \
-		echo "wyrmd: set WYRMD_BIN to the built binary (aarch64-unknown-linux-musl)" >&2; \
+		echo "wyrmd: set WYRMD_BIN to the built binary (static aarch64-unknown-linux-gnu)" >&2; \
 		exit 1; \
 	}
 endef
