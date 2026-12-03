@@ -251,5 +251,10 @@ free under RouterOS); the broker itself (40–90 MiB) does not.
 - No `/listen` or `follow` subscriptions yet: every value is polled.
 - No login for RouterOS before 6.43 (MD5 challenge).
 - The filter takes plain queries only (no `?#` stack operations).
-- Tested against the simulator (`links/mikrotik/tests/sim.rs`). It is not
-  yet tested against a real router.
+- Run against one real router so far (2026-12-04): a hAP ac (RB962UiGS,
+  MIPS 74Kc, RouterOS 7.25.2) over API-SSL with an RSA 4096 certificate pinned
+  by its fingerprint, from a broker on a Raspberry Pi: `new_router`, every
+  device connected, rates in bit/s, `browse`, a `monitor-traffic` stream
+  cancelled at `max_rows`. The router's handshake for RSA 4096 takes about 3 s
+  on that CPU. A MIPS router cannot run the link itself: RouterOS containers
+  are for arm, arm64 and x86 only.
