@@ -88,12 +88,14 @@ before step 1: the version that must be current runs last.
 ## The C library's licence
 
 A static glibc build carries code of glibc, which is under the GNU LGPL 2.1
-or later. The release notes of a `wyrmd-v*`, `links-v*`, `images-v*` or
-`docker-v*` release name the glibc of the build (the `libc6-dev` package of
+or later. WYRM's own source is public (Apache-2.0), so a user can link the
+program again against another glibc. The ARMv6 build carries musl (MIT).
+
+Not done yet (#256): the releases (`wyrmd-v*`, `links-v*`, `images-v*`,
+`docker-v*`) are to name the glibc of the build (the `libc6-dev` package of
 the runner, or of `rust:<version>-trixie` for the images) and where its
-source is (the distribution's source package). WYRM's own source is public
-(Apache-2.0), so a user can link the program again against another glibc.
-The ARMv6 build carries musl (MIT).
+source is, and the Docker images and the OpenWrt package are to carry the
+LGPL text and glibc's copyright file.
 
 ## Checks
 
