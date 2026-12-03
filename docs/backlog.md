@@ -1942,8 +1942,11 @@ M4 Max: about 65 % in `sort_rows`, which read and converted both cells of a
 pair at each comparison). `table_sort` now reads each row's key once
 (`SortKey`: a number, a text or last), sorts `(key, index)` unstably with
 the index as the last tie-break (the same order as the stable sort), then
-moves the rows into that order. The rest is the copies of the rows
-(`Table::from_value`, 5 allocations per row, the output and the drop).
+moves the rows into that order. The rest is one copy of the rows: a table
+block keeps its last input sample (`ins`, shared through `Payload`), so
+`Table::from_value` copies each row (5 allocations for a row of 3 cells: the
+map's node, 3 names, 1 text), and `into_value` moves those rows into the
+output with no second copy.
 
 | `script_calls`, 10 000 rows, Pi 4B, two alternated runs | Before | After |
 |---|---|---|
@@ -1951,8 +1954,10 @@ moves the rows into that order. The rest is the copies of the rows
 | `table_filter`, `table_filter_numbers`, `table_map` (unchanged code) | 126 / 116 / 154 ms; 128 / 118 / 157 ms | 121 / 112 / 150 ms; 122 / 112 / 151 ms |
 
 On the M4 Max `table_sort` went from 4.3 to 3.2 ms. Allocations per row are
-the same (5.0). Left open: the copies of the rows, which every one of the 23
-table blocks makes through `Table`.
+the same (5.0). Left open: that one copy per table block is the floor while
+`wyrm_core::Value` owns its maps; removing it needs shared rows or shared
+names in `Value` itself (every crate and the codec), not a change in
+`wyrm-flow`.
 
 ### Static glibc instead of musl (2026-12-03, ADR 0055)
 
