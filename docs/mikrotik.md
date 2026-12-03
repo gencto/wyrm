@@ -186,6 +186,19 @@ anonymous ciphers only, which the link refuses (the error says so):
 /ip service set api disabled=yes
 ```
 
+**The password from a shell.** `wyr invoke` takes it from stdin, never from
+the command line:
+
+```bash
+printf '%s\n' "$ROUTER_PASSWORD" | wyr --key admin.key invoke wy/<site>/downstream/<link>/<conn> \
+  edit host=192.168.1.20 port=8729 tls=true user=wyrm fingerprint=<hex> --stdin-arg password
+```
+
+`edit` takes the whole connection: give every field that is not its default.
+A change of `host`, `port`, `tls`, `fingerprint`, `ca_pem` or the other
+fields that say where the password goes drops the stored password, so give it
+again.
+
 **Trust.** Connect once without `fingerprint`. The connection fails, and its
 `error` names the SHA-256 fingerprint the router showed. Compare it with
 `/certificate print detail` on the router. Then set `fingerprint` to it.
