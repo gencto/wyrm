@@ -2008,8 +2008,26 @@ with 20 s rests:
 | 10 000 × 2 Hz: lost, rows/s | 6 674 / 0 lost, 15 810 / 18 012 rows/s | 25 / 28 lost, 18 000 / 18 000 rows/s |
 
 The M4 Max: 4.3 s → 2.2 s (the floor is about 1.5 s: a sample every 0.5 s
-and a flush every 1 s). Still open: the rest of the 16 s on the board; the
-gateway also declares one subscriber per point on the broker's session.
+and a flush every 1 s).
+
+Other perf tests, the two builds alternated on the board (3 pairs for the
+gateway and the fan-in): `perf_a_base` and `perf_b_wildcard` the same;
+`perf_f_gateway` 326–340 % against 306–325 % CPU, p99 42–57 against
+34–41 ms; `perf_g_fan_in` raw: the mock skipped 29 ticks against 6–8 (the
+board is saturated there, 340–355 %). Neither test starts a watch group, so
+the sessions of a group are not used in them. One build with the
+aggregation switched off by an environment variable (two pairs, alternated)
+showed no cost of the aggregation: gateway 328 / 342 % with it, 344 / 338 %
+without; fan-in raw 338 / 334 % against 339 / 339 %; historian at 2 Hz
+184 / 181 % against 181 / 177 %. The gap between the builds has no cause
+found in the change.
+
+Still open: the rest of the 16 s on the board; the gateway also declares one
+subscriber per point on the broker's session, and Zenoh hands a put of an
+in-process publisher to the local subscribers of its session after a check
+against every subscriber of that session (`subscriber_callbacks`, a put by
+key string), so subscribers on the broker's session make each put of an
+embedded link dearer.
 
 ## 15. redb 5 with a one-way history SCHEMA step (2026-12-01)
 
