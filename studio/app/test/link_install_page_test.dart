@@ -249,6 +249,32 @@ void main() {
       await app.leave(t);
     });
 
+    testWidgets('a two-way link installed through Add a link reaches the '
+        'Sites map too: the outputs are read again', (t) async {
+      final app = await placed(t);
+      expect(app.store.state.peers.outputs, isNull, reason: 'not read yet');
+      app.api.metas['$sys/upstream'] = NodeMeta(
+        attr: {
+          'outputs': Value.from([
+            {'link': 's3', 'driver': 's3', 'direction': 'both'},
+          ]),
+        },
+      );
+      await app.tap(t, 'S3');
+      await app.press(t, S.current.continueLabel);
+      await app.press(t, S.current.install);
+      expect(
+        [for (final c in app.calls('install')) c.key],
+        ['$sys/links'],
+        reason: 'Add a link installs through sys/links',
+      );
+      expect(
+        [for (final o in app.store.state.peers.outputs!) o.path],
+        ['s3'],
+      );
+      await app.leave(t);
+    });
+
     testWidgets('Add output of a driver sends its name, driver and mode', (
       t,
     ) async {

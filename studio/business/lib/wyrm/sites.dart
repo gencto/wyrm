@@ -13,6 +13,7 @@ import 'package:models/site_pick.dart';
 import 'package:wyrm_client/wyrm_client.dart' show Perm;
 
 import '../redux/app_state.dart';
+import 'decode/live_leaves.dart';
 import 'decode/outputs.dart';
 import 'mappers/value_text.dart';
 import 'rights.dart';
@@ -226,16 +227,17 @@ final class _Sites with Selectors, StateAlone {
     '${site.root}/sys/upstream_connected',
     '${site.root}/sys/downstream_connected',
     '${site.root}/sys/links/*/state',
-    for (final leaf in outputLeaves) ...[
-      '${site.root}/downstream/*/$leaf',
-      '${site.root}/downstream/$uplinkLink/*/$leaf',
+    for (final leaf in OutputLeaf.values) ...[
+      '${site.root}/downstream/*/${leaf.wire}',
+      '${site.root}/downstream/$uplinkLink/*/${leaf.wire}',
     ],
   ];
 
-  /// What an output shows of [o], read live.
+  /// What an output shows of [o], read live. A leaf not of its shape was
+  /// recorded where it arrived (`warnUnreadLive`): here it is no value.
   OutputFacts _facts(SiteOutput o) {
     final at = '${site.root}/downstream/${o.path}';
-    PlainValue? leaf(String name) => live.values['$at/$name']?.value;
+    PlainValue? leaf(OutputLeaf l) => live.values['$at/${l.wire}']?.value;
     return OutputFacts(
       title: o.row.title,
       category: o.row.category,
@@ -245,10 +247,10 @@ final class _Sites with Selectors, StateAlone {
               final l? => stateOfLink(l),
               null => null,
             },
-      status: outputWordsSampleOf(leaf('status'), 'status').orNull,
-      error: outputWordsSampleOf(leaf('error'), 'error').orNull,
-      lastSent: lastSentSampleOf(leaf('last_sent')).orNull,
-      backlog: backlogSampleOf(leaf('backlog')).orNull,
+      status: outputWordsSampleOf(leaf(.status), 'status').orNull,
+      error: outputWordsSampleOf(leaf(.error), 'error').orNull,
+      lastSent: lastSentSampleOf(leaf(.lastSent)).orNull,
+      backlog: backlogSampleOf(leaf(.backlog)).orNull,
       link: o.row.link,
       target: o.target,
       builtIn: o.row.builtin,

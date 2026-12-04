@@ -96,11 +96,11 @@ void main() {
           title: 'PostgreSQL',
           category: CatalogCategory.known(LinkCategory.historySync),
         ),
-        // no title: its id; a category this Studio does not know: as it came
+        // no title: none (ui names it by its link); a category this
+        // Studio does not know: as it came
         const OutputRow(
           link: 'files',
           driver: 's3',
-          title: 'files',
           category: CatalogCategory.named('Their own'),
           direction: LinkDirection.both,
         ),

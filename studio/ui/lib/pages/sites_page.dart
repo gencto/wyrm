@@ -99,7 +99,11 @@ final class SiteOutputData extends Equatable {
     this.backlog,
   });
 
+  /// The broker's title of it; empty when it has none.
   final String title;
+
+  /// Its name in the inspector: its title, else its link.
+  String get name => title.isEmpty ? link : title;
 
   /// Its link, and the target under it (an upstream of `uplink`).
   final String link;
@@ -737,7 +741,7 @@ class SitesPage extends StatelessWidget {
       ),
       OutputSiteVm(:final key, :final output) => DetailInspectorVm(
         eyebrow: s.outputEyebrow,
-        title: output.title,
+        title: output.name,
         pill: switch (output.linkState) {
           final st? => StatusPillVm(label: st.label, tone: st.tone),
           null => null,

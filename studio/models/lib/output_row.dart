@@ -21,7 +21,8 @@ abstract class OutputRow with _$OutputRow {
     /// Built into the broker (`uplink`): not in `sys/links`, no state there.
     @Default(false) bool builtin,
 
-    /// The broker's title of it; its id when the broker has none.
+    /// The broker's title of it; empty when it has none (`ui` then names
+    /// the output by its link).
     @Default('') String title,
 
     /// Its category; null when the broker named none.

@@ -18,6 +18,23 @@ enum LinkLiveLeaf implements WireName {
       values.where((l) => l.wire == wire).firstOrNull;
 }
 
+/// A leaf every output shows, per target (ADR 0056 §4), that Sites reads
+/// live under `downstream/<link>` or `downstream/uplink/<target>`.
+enum OutputLeaf implements WireName {
+  status('status'),
+  error('error'),
+  lastSent('last_sent'),
+  backlog('backlog');
+
+  const OutputLeaf(this.wire);
+
+  @override
+  final String wire;
+
+  static OutputLeaf? fromWire(String wire) =>
+      values.where((l) => l.wire == wire).firstOrNull;
+}
+
 /// A leaf of `sys/history/<group>` that History reads live.
 enum GroupLiveLeaf implements WireName {
   loggingType('logging_type'),

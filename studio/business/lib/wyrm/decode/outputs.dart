@@ -6,11 +6,9 @@ import 'package:models/plain_value.dart';
 import 'package:wyrm_client/wyrm_client.dart';
 
 import 'decoded.dart';
+import 'live_leaves.dart';
 
 const _shape = 'output row';
-
-/// The leaves every output shows, per target (ADR 0056 §4).
-const outputLeaves = ['status', 'error', 'last_sent', 'backlog'];
 
 /// The id of the output link built into the broker (`downstream/uplink`,
 /// ADR 0035): it shows the leaves per target, one level down.
@@ -81,7 +79,7 @@ Decoded<OutputRow> outputRowOf(Value r) {
       link: link,
       driver: driver!,
       builtin: builtin,
-      title: title!.isEmpty ? link : title,
+      title: title!,
       category: category!.isEmpty ? null : CatalogCategory.of(category),
       direction: leaves,
     ),
@@ -108,6 +106,17 @@ Decoded<int?> backlogSampleOf(PlainValue? v) => switch (v) {
     Valid(value.toInt()),
   _ => const Invalid('output', 'backlog', 'not a whole number'),
 };
+
+/// Records [v], the live value of the output leaf [leaf], at [where] when
+/// it is not of its shape: where the value arrives (`warnUnreadLive`), so
+/// Sites reads it with no record.
+void recordOutputLeaf(OutputLeaf leaf, PlainValue? v, String where) =>
+    switch (leaf) {
+      OutputLeaf.status ||
+      OutputLeaf.error => outputWordsSampleOf(v, leaf.wire).record(where),
+      OutputLeaf.lastSent => lastSentSampleOf(v).record(where),
+      OutputLeaf.backlog => backlogSampleOf(v).record(where),
+    };
 
 /// An output's `status` or `error` ([field]): the link's own words; null
 /// when it gives none.

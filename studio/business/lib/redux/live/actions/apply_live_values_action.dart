@@ -30,7 +30,13 @@ class ApplyLiveValuesAction extends Action {
     // What a screen will not be able to read is recorded here, once per
     // change; the selectors that read the values record nothing.
     if (site.root case final root?) {
-      warnUnreadLive(changed, root);
+      warnUnreadLive(
+        changed,
+        root,
+        outputs: {
+          for (final o in [...?peers.outputs]) o.path,
+        },
+      );
     }
     dispatchSync(AppendSamplesAction(changed), notify: false);
     final flows = ApplyFlowValuesAction(changed);

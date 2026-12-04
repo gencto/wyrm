@@ -14,14 +14,18 @@ import 'package:business/redux/quarantine/actions/approve_quarantine_action.dart
 import 'package:business/redux/quarantine/actions/retrieve_quarantine_action.dart';
 import 'package:business/redux/quarantine/actions/set_admission_options_action.dart';
 import 'package:business/wyrm/failures.dart';
+import 'package:business/wyrm/link_directions.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:models/call_refusal.dart';
+import 'package:models/catalog_row.dart';
 import 'package:models/change_side.dart';
 import 'package:models/error_call.dart';
 import 'package:models/error_hint.dart';
 import 'package:models/link_direction.dart';
 import 'package:models/link_group.dart';
+import 'package:models/link_info.dart';
 import 'package:models/link_mode.dart';
+import 'package:models/output_row.dart';
 import 'package:models/quarantine_entry.dart';
 import 'package:models/quarantine_kind.dart';
 import 'package:wyrm_client/wyrm_client.dart';
@@ -126,6 +130,32 @@ void main() {
       );
     },
   );
+
+  test('linkDirectionsOf: the output row wins over the catalog row, the '
+      'catalog row over the default in', () {
+    const links = [
+      LinkInfo(id: 'a', driver: 's3'),
+      LinkInfo(id: 'b', driver: 's3'),
+      LinkInfo(id: 'c', driver: 'modbus'),
+    ];
+    final d = linkDirectionsOf(
+      links,
+      catalog: const {
+        'driver:s3': CatalogRow(
+          id: 'driver:s3',
+          direction: LinkDirection.inward,
+        ),
+      },
+      outputs: const [OutputRow(link: 'a', direction: LinkDirection.both)],
+    );
+    // a: its output row (both) over its catalog row (in); b: its catalog
+    // row; c: neither, so it is left out and reads as in
+    expect(d.unlock, {'a': LinkDirection.both, 'b': LinkDirection.inward});
+    expect(linkGroupsOf(links, d.unlock).map((g) => g.group), [
+      LinkGroup.devices,
+      LinkGroup.outputs,
+    ]);
+  });
 
   test(
     'a broker before ADR 0056 places no link: every one brings data in',

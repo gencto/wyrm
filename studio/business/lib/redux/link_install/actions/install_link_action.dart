@@ -94,11 +94,12 @@ class InstallLinkAction extends Action with NonReentrant, WaitingAction {
       }
     }
     if (answer.success) {
-      // the new link is in the tables when the result is shown, and a new
-      // output on the Sites map
+      // the new link is in the tables when the result is shown, and on the
+      // Sites map when it is an output: Add output's, and a two-way link of
+      // Add a link (a file store, a chat) too (ADR 0056)
       await Future.wait([
         dispatchAndWait(RetrieveLinksAction()),
-        if (li.output) dispatchAndWait(RetrievePeersAction()),
+        dispatchAndWait(RetrievePeersAction()),
       ]);
     }
     return state.copyWith.linkInstall(

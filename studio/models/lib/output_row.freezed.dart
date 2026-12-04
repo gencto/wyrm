@@ -19,7 +19,8 @@ mixin _$OutputRow {
  String get link;/// Its driver (`pkg:<name>` for a package); empty for a link built into
 /// the broker.
  String get driver;/// Built into the broker (`uplink`): not in `sys/links`, no state there.
- bool get builtin;/// The broker's title of it; its id when the broker has none.
+ bool get builtin;/// The broker's title of it; empty when it has none (`ui` then names
+/// the output by its link).
  String get title;/// Its category; null when the broker named none.
  CatalogCategory? get category;/// `out` or `both`.
  LinkDirection get direction;
@@ -117,7 +118,8 @@ class _OutputRow implements OutputRow {
 @override@JsonKey() final  String driver;
 /// Built into the broker (`uplink`): not in `sys/links`, no state there.
 @override@JsonKey() final  bool builtin;
-/// The broker's title of it; its id when the broker has none.
+/// The broker's title of it; empty when it has none (`ui` then names
+/// the output by its link).
 @override@JsonKey() final  String title;
 /// Its category; null when the broker named none.
 @override final  CatalogCategory? category;
