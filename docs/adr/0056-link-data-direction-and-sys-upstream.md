@@ -1,6 +1,6 @@
 # ADR 0056 — The data direction of a link; `sys/upstream` shows every way data leaves the site
 
-**Status:** accepted (owner 2026-12-04: "ок це робоча реалізація, давай так і зробим"; the three open questions answered below, the Studio layout still proposed) · 2026-12-04. Touches ADR 0015 (`sys/upstream`), ADR 0035 (platform upstreams), ADR 0026 (history sync), ADR 0043 (official links manifest).
+**Status:** accepted and built (owner 2026-12-04: "ок це робоча реалізація, давай так і зробим"; the Studio layout of decision 5 accepted with "ок") · 2026-12-04. Touches ADR 0015 (`sys/upstream`), ADR 0035 (platform upstreams), ADR 0026 (history sync), ADR 0043 (official links manifest).
 
 ## Context
 
@@ -38,7 +38,7 @@ The official manifest already sorts links by `category` (ADR 0043): Equipment, F
 4. **A common status of an output.** An output link shows, per target, at least `status`, `error`, `last_sent` (UTC text of the last delivery, `YYYY-MM-DDTHH:MM:SSZ`) and `backlog` (a number: what waits), so Studio can show one table "is my data leaving the site, and how far behind is it". The existing leaves stay; the common ones are added beside them:
    - `uplink`, per upstream: `last_sent` = `last_publish`, `backlog` = `queued` (values).
    - a history sync link: `last_sent` at each batch written; `backlog` = the sink's `last` minus `next`, journal entries after the batch read, an upper bound of the rows that wait (the journal also holds series outside the sink). The historian's sink answers `next {after, max}` with `last` (its journal's last entry when read) beside `rows` and `next`; a sink that sends none leaves `backlog` unset.
-5. **Studio** (proposed, waiting for the owner): no new screen; the two that exist take the split.
+5. **Studio** (built, `docs/studio.md` §7.2, §7.3, §7.5): no new screen; the screens that exist take the split.
    - **Sites** (the layered map) becomes the map of where data comes from and where it goes: the top layer holds the brokers above *and* the outputs (`attr.outputs`: platforms, history sync, file stores, messaging), each card with `status`, `last_sent` and `backlog`; the middle this broker; the bottom the sites below and the device links. The top layer has **Add upstream broker** (as now) and **Add output**, which opens *Add a link* narrowed to `out` and `both` categories and installs through `sys/upstream ▸ add_output`.
    - **Links** groups its list by direction: Devices, Outputs, Site services; a `both` link shows in Devices and in Outputs, with a two-way mark.
    - **Add a link** gets the direction as the first chip row (All, Devices, Outputs, Site services) above the category chips; *Add output* opens it on Outputs.
@@ -46,7 +46,7 @@ The official manifest already sorts links by `category` (ADR 0043): Equipment, F
 ## Consequences
 
 - Nothing in the key space, the ACL, the SDKs or the fixtures changes for 1–3; `direction` is a new manifest field (`RepoEntry` ignores unknown fields, ADR 0043) and a new column of `attr.catalog`.
-- Spec 02 gains `attr.outputs` on `sys/upstream` (normative: `spec/` change, fixtures, CHANGELOG).
+- `attr.outputs` on `sys/upstream`, its rows and `add_output` are documented in `docs/broker.md`, as `attr.catalog` of `sys/links` is in `docs/links.md`: the `sys` section of a broker is its admin's surface, not a normative part of `spec/`, so no fixture changes.
 - 4 is a change in `links/uplink` and `crates/wyrm-history-sync` (two implementations cover every `out` link today).
 - The word stays: `downstream` keeps its DSA meaning ("connected to this broker"); the docs say so where the operator meets it (`docs/links.md`, `docs/uplink.md`, `docs/broker.md`).
 
@@ -56,6 +56,8 @@ The official manifest already sorts links by `category` (ADR 0043): Equipment, F
 - **Outbound links under `upstream/<id>`**: two places for links, two install paths or a branch in each, and a name space shared with upstream sites (`upstream/<site>`); a link that is both ways has no place.
 - **A section of its own for platforms** (`wy/<site>/platforms/…`): makes `uplink` a built-in part, not a link (against ADR 0001: extension through links), and leaves the history sync links where they are.
 - **Direction from `category`**: no field to add, but File stores and Messaging have no single answer, and a package from outside the official manifest has no category the broker trusts.
+
+As built in Studio, beside the text above: *Add output* shows only the choices of `add_output` (the drivers and packages its form lists) without the direction chips, and no custom package or backup source (the action takes neither); the direction chips of *Add a link* show only when there are two groups or more; an output card names the link (or the uplink target) and shows its category and state on one line, the title in the inspector; the built-in `uplink` shows one card per target; every successful install reads `sys/upstream` again (a `both` link installed through `sys/links` is an output too); the live output leaves are recorded where they arrive, so a bad `last_sent` or `backlog` reaches the log instead of vanishing.
 
 ## Owner answers (2026-12-04)
 
