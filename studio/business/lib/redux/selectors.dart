@@ -1657,7 +1657,7 @@ extension SelectBrokerHealth on Selectors {
       PeerKind.upstream => sysStatus[SysValue.upstreamConnected],
       PeerKind.downstream => sysStatus[SysValue.downstreamConnected],
       // `sys` counts only the brokers above and below
-      PeerKind.relayed || PeerKind.platform || PeerKind.device => null,
+      PeerKind.relayed || PeerKind.device => null,
     };
     if ((count ?? 0) <= 0) {
       return null;

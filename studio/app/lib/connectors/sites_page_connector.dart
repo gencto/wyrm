@@ -16,9 +16,8 @@ import '../mappers/sites_mappers.dart';
 import '../navigation/sites_go_action.dart';
 
 /// Sites: the map around the site on screen and the inspector of the node
-/// picked, computed in business (`peers.siteMap`, `peers.siteDetail`) and
-/// mapped through `app/lib/mappers/sites_mappers.dart`; `SitesPage` words
-/// them.
+/// picked, computed in business (`peers.siteMap`, `peers.siteDetail`),
+/// mapped by `app/lib/mappers/sites_mappers.dart`, worded by `SitesPage`.
 /// One action per intent; the forms and confirmations open from the
 /// widget, with the widget's context (`app/lib/dialogs/sites_dialogs.dart`).
 @RoutePage()
@@ -62,6 +61,7 @@ class _Factory extends VmFactory<AppState, SitesPageConnector, _Vm>
         detail: peers.siteDetail?.vm,
         lack: peers.sitesLack?.disabled,
         busy: waiting.peers || waiting.quarantine,
+        outputs: peers.outputs != null,
       ),
       onShow: () => dispatch(ShowSitesAction()),
       onHide: () => dispatchSync(UnwatchKeysAction(keys)),

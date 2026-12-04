@@ -9,6 +9,13 @@ import 'decoded.dart';
 
 const _shape = 'output row';
 
+/// The leaves every output shows, per target (ADR 0056 §4).
+const outputLeaves = ['status', 'error', 'last_sent', 'backlog'];
+
+/// The id of the output link built into the broker (`downstream/uplink`,
+/// ADR 0035): it shows the leaves per target, one level down.
+const uplinkLink = 'uplink';
+
 /// The rows of `attr.outputs` of `sys/upstream` (ADR 0056), in the
 /// broker's order; null when the broker sends none (built before ADR 0056,
 /// or a reader without the meta). A row that is not one is left out **and

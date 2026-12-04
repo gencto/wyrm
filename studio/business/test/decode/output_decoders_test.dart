@@ -25,10 +25,9 @@ void main() {
   }
 
   group('direction of a catalog row', () {
-    LinkDirection? of(Object? direction) =>
-        catalogRowOf(
-          Value.from({'id': 'driver:x', 'direction': ?direction}),
-        ).orWarn('test')?.direction;
+    LinkDirection? of(Object? direction) => catalogRowOf(
+      Value.from({'id': 'driver:x', 'direction': ?direction}),
+    ).orWarn('test')?.direction;
 
     test('each wire word is its direction', () {
       expect(of('in'), LinkDirection.inward);
@@ -49,7 +48,6 @@ void main() {
       );
     });
   });
-
 
   group('outputRowsOf', () {
     test('no attr.outputs: null (a broker before ADR 0056)', () {

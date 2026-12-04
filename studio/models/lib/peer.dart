@@ -24,8 +24,5 @@ abstract class Peer with _$Peer {
     /// Its node was answered in a form this Studio does not read: it is
     /// on the map by its name, and nothing else of it is known.
     @Default(false) bool unreadable,
-
-    /// Platform upstreams: mqtt, sparkplug, thingsboard, azure, aws.
-    String? platform,
   }) = _Peer;
 }

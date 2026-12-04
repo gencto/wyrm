@@ -18659,6 +18659,111 @@ class S {
     return Intl.message('Add output', name: 'addOutput', desc: '', args: []);
   }
 
+  /// `Output`
+  String get outputEyebrow {
+    return Intl.message('Output', name: 'outputEyebrow', desc: '', args: []);
+  }
+
+  /// `sent {time}`
+  String outputSentAt(String time) {
+    return Intl.message(
+      'sent $time',
+      name: 'outputSentAt',
+      desc: '',
+      args: [time],
+    );
+  }
+
+  /// `nothing sent yet`
+  String get outputNothingSent {
+    return Intl.message(
+      'nothing sent yet',
+      name: 'outputNothingSent',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{count} waiting`
+  String outputWaiting(int count) {
+    return Intl.message(
+      '$count waiting',
+      name: 'outputWaiting',
+      desc: '',
+      args: [count],
+    );
+  }
+
+  /// `Category`
+  String get factCategory {
+    return Intl.message('Category', name: 'factCategory', desc: '', args: []);
+  }
+
+  /// `Link`
+  String get factLink {
+    return Intl.message('Link', name: 'factLink', desc: '', args: []);
+  }
+
+  /// `Target`
+  String get factTarget {
+    return Intl.message('Target', name: 'factTarget', desc: '', args: []);
+  }
+
+  /// `Last sent`
+  String get factLastSent {
+    return Intl.message('Last sent', name: 'factLastSent', desc: '', args: []);
+  }
+
+  /// `Waiting to be sent`
+  String get factBacklog {
+    return Intl.message(
+      'Waiting to be sent',
+      name: 'factBacklog',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Error`
+  String get factError {
+    return Intl.message('Error', name: 'factError', desc: '', args: []);
+  }
+
+  /// `output`
+  String get legendOutput {
+    return Intl.message('output', name: 'legendOutput', desc: '', args: []);
+  }
+
+  /// `Sends this site's data out: a platform, a database, a file store or a chat.`
+  String get addOutputNote {
+    return Intl.message(
+      'Sends this site\'s data out: a platform, a database, a file store or a chat.',
+      name: 'addOutputNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Its settings, targets and counters are in its own tree.`
+  String get outputNote {
+    return Intl.message(
+      'Its settings, targets and counters are in its own tree.',
+      name: 'outputNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `built into the broker`
+  String get builtIntoBroker {
+    return Intl.message(
+      'built into the broker',
+      name: 'builtIntoBroker',
+      desc: '',
+      args: [],
+    );
+  }
+
   /// `{title} (process)`
   String catalogProcessForm(String title) {
     return Intl.message(
