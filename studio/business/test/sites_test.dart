@@ -214,4 +214,35 @@ void main() {
       reason: 'static patterns: shown and hidden watch the same keys',
     );
   });
+
+  test('a two-way output (a file store) says nothing of sends: only an '
+      'out link shows last_sent and backlog (ADR 0056 §4)', () async {
+    broker();
+    api.metas['wy/central/sys/upstream'] = NodeMeta(
+      attr: {
+        'outputs': Value.from([
+          {
+            'link': 'files',
+            'driver': 's3',
+            'title': 'S3',
+            'category': 'File stores',
+            'direction': 'both',
+          },
+          {
+            'link': 'pg',
+            'driver': 'pkg:postgres',
+            'title': 'PostgreSQL',
+            'category': 'History sync',
+            'direction': 'out',
+          },
+        ]),
+      },
+    );
+    await s.dispatchAndWait(RetrievePeersAction());
+    final facts = {
+      for (final n in siteMapOf(s.state))
+        if (n.output case final f?) n.name: f.reportsSends,
+    };
+    expect(facts, {'files': false, 'pg': true});
+  });
 }

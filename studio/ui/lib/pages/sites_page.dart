@@ -92,6 +92,7 @@ final class SiteOutputData extends Equatable {
     this.category,
     this.linkState,
     this.builtIn = false,
+    this.reportsSends = true,
     this.status,
     this.error,
     this.lastSent,
@@ -110,6 +111,10 @@ final class SiteOutputData extends Equatable {
   final LinkStateWord? linkState;
   final bool builtIn;
 
+  /// It shows when it last sent and what waits (an `out` link); a two-way
+  /// one does not, and its card says nothing of it.
+  final bool reportsSends;
+
   /// The link's own words of the target's state and of its last error.
   final String? status;
   final String? error;
@@ -125,14 +130,17 @@ final class SiteOutputData extends Equatable {
   /// Its state as a word: the link's own, else the state of the link.
   String? get state => status ?? linkState?.label;
 
-  /// When it last sent and what waits, as its card says it.
-  String get sent => [
-    switch (lastSent) {
-      final t? => S.current.outputSentAt(Formats.clockSeconds(t)),
-      null => S.current.outputNothingSent,
-    },
-    if (backlog case final n?) S.current.outputWaiting(n),
-  ].join(' · ');
+  /// When it last sent and what waits, as its card says it; empty for an
+  /// output that does not say.
+  String get sent => !reportsSends
+      ? ''
+      : [
+          switch (lastSent) {
+            final t? => S.current.outputSentAt(Formats.clockSeconds(t)),
+            null => S.current.outputNothingSent,
+          },
+          if (backlog case final n?) S.current.outputWaiting(n),
+        ].join(' · ');
 
   @override
   List<Object?> get props => [
@@ -142,6 +150,7 @@ final class SiteOutputData extends Equatable {
     category,
     linkState,
     builtIn,
+    reportsSends,
     status,
     error,
     lastSent,
@@ -744,13 +753,14 @@ class SitesPage extends StatelessWidget {
             FactVm(label: s.factFrom, value: s.builtIntoBroker),
           if (output.status case final st?)
             FactVm(label: s.factStatus, value: st),
-          FactVm(
-            label: s.factLastSent,
-            value: switch (output.lastSent) {
-              final t? => Formats.dateTimeSeconds(t),
-              null => s.outputNothingSent,
-            },
-          ),
+          if (output.reportsSends)
+            FactVm(
+              label: s.factLastSent,
+              value: switch (output.lastSent) {
+                final t? => Formats.dateTimeSeconds(t),
+                null => s.outputNothingSent,
+              },
+            ),
           if (output.backlog case final n?)
             FactVm(label: s.factBacklog, value: Formats.count(n)),
           if (output.error case final e?) FactVm(label: s.factError, value: e),

@@ -1,5 +1,6 @@
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:models/catalog_category.dart';
+import 'package:models/link_direction.dart';
 import 'package:models/link_state.dart';
 import 'package:models/param_spec.dart';
 import 'package:models/peer.dart';
@@ -32,6 +33,7 @@ final class OutputFacts {
     this.link = '',
     this.target,
     this.builtIn = false,
+    this.reportsSends = true,
   });
 
   final String title;
@@ -48,6 +50,11 @@ final class OutputFacts {
 
   /// Built into the broker (`uplink`): it has no state in `sys/links`.
   final bool builtIn;
+
+  /// It shows when it last sent and what waits: an `out` link (ADR 0056
+  /// §4: uplink, history sync); a two-way one (file stores, messaging)
+  /// does not, and "nothing sent yet" would not be true of it.
+  final bool reportsSends;
 }
 
 /// One node of the Sites map, with what its line says: a peer's [status]
@@ -245,6 +252,7 @@ final class _Sites with Selectors, StateAlone {
       link: o.row.link,
       target: o.target,
       builtIn: o.row.builtin,
+      reportsSends: o.row.direction == LinkDirection.out,
     );
   }
 

@@ -61,6 +61,7 @@ extension OutputFactsData on OutputFacts {
     category: category?.ui,
     linkState: linkState?.ui,
     builtIn: builtIn,
+    reportsSends: reportsSends,
     status: status,
     error: error,
     lastSent: lastSent,
