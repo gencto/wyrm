@@ -33,6 +33,8 @@ Generation by a model (the samples stand in for it), storing views on the broker
 - **Units and decimals** fall back to the node's `~meta` (`unit`, `precision`) when the component leaves them out.
 - **Page parameters.** In a page with parameters, `{name}` inside a path is replaced by the parameter's value (a full key): `{"path": "{device}/temp"}` with `device = wy/plant/downstream/bacnet/sim/d1` reads `/wy/plant/downstream/bacnet/sim/d1/temp`.
 - **A third action**, `wyrm.open` `{page, params}`, opens another page of the project (§3.3).
+- **One action at a time.** While an action of the page runs, the surface shows a strip along its top edge and starts no other action of the page, `wyrm.open` included: a second tap never sends the same write twice, and a page link waits for the write it follows (decision 2026-12-05, ADR 0029). The menu, the breadcrumbs and Back belong to the project's frame, not to the page, and stay usable.
+- **What an action did** is data in the state (`ViewResult`: wrote, ran, no such page); the lab says it in the viewer's language.
 
 ### 3.2 Style contract (board `GenStyle`)
 The surface is drawn only by Studio's catalog widgets, which use the theme tokens of `ui/lib/theme/common.dart` (dark and light). The document chooses **parts and variants**, never looks:
