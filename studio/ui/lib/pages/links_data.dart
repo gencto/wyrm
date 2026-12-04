@@ -1,4 +1,5 @@
 import 'package:equatable/equatable.dart';
+import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:localization/localization.dart';
 
 import '../forms/param_form.dart';
@@ -20,6 +21,31 @@ enum LinksTabKey {
     remote => S.current.onOtherDevices,
     quarantine => S.current.quarantine,
   };
+}
+
+/// A group of links by where their data goes (ADR 0056 §5), as drawn: in
+/// Links' list and as a chip of Add a link.
+enum LinksGroupKey {
+  devices,
+  outputs,
+  siteServices;
+
+  String get label => switch (this) {
+    devices => S.current.linkGroupDevices,
+    outputs => S.current.linkGroupOutputs,
+    siteServices => S.current.linkGroupSiteServices,
+  };
+}
+
+/// The links of one group of Links, in list order.
+final class LinksGroupData extends Equatable {
+  const LinksGroupData(this.key, this.links);
+
+  final LinksGroupKey key;
+  final IList<LinkData> links;
+
+  @override
+  List<Object?> get props => [key, links];
 }
 
 /// The state of a link, as drawn: its word and its tone.
@@ -170,6 +196,7 @@ final class LinkData extends Equatable {
     this.certificateCn,
     this.restorePoints = 0,
     this.reason,
+    this.twoWay = false,
   });
 
   final String id;
@@ -191,6 +218,10 @@ final class LinkData extends Equatable {
   /// Why the user may not change it; null when they may.
   final Disabled? reason;
 
+  /// Its data goes both ways (ADR 0056): it is listed under Devices and
+  /// under Outputs, with a mark that says so.
+  final bool twoWay;
+
   /// How it runs, as said: a WASM package runs as WASM.
   LinkRunMode get runsAs => package?.wasm ?? false ? LinkRunMode.wasm : mode;
 
@@ -206,6 +237,7 @@ final class LinkData extends Equatable {
     certificateCn,
     restorePoints,
     reason,
+    twoWay,
   ];
 }
 
@@ -595,6 +627,7 @@ final class LinksScreenVm extends Equatable {
     this.addReason,
     this.updateAll = false,
     this.local = const [],
+    this.groups = const IListConst([]),
     this.toUpdate = const [],
     this.remote = const [],
     this.waiting = const [],
@@ -626,6 +659,10 @@ final class LinksScreenVm extends Equatable {
   /// *Update all official…* is offered.
   final bool updateAll;
   final List<LinkData> local;
+
+  /// [local] by where the data of each link goes (ADR 0056), the groups
+  /// that hold a link; empty: [local] as one list.
+  final IList<LinksGroupData> groups;
 
   /// The rows of Updates.
   final List<LinkData> toUpdate;
@@ -659,6 +696,7 @@ final class LinksScreenVm extends Equatable {
     addReason,
     updateAll,
     local,
+    groups,
     toUpdate,
     remote,
     waiting,

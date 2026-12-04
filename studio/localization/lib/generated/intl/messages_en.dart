@@ -2935,6 +2935,11 @@ class MessageLookup extends MessageLookupByLibrary {
     "linkCategoryPackages": MessageLookupByLibrary.simpleMessage("Packages"),
     "linkCategoryPlatforms": MessageLookupByLibrary.simpleMessage("Platforms"),
     "linkCategoryTest": MessageLookupByLibrary.simpleMessage("Test"),
+    "linkGroupDevices": MessageLookupByLibrary.simpleMessage("Devices"),
+    "linkGroupOutputs": MessageLookupByLibrary.simpleMessage("Outputs"),
+    "linkGroupSiteServices": MessageLookupByLibrary.simpleMessage(
+      "Site services",
+    ),
     "linkName": MessageLookupByLibrary.simpleMessage("Link name"),
     "linkOverTls": MessageLookupByLibrary.simpleMessage("link · over tls"),
     "linkSummaryAgent": MessageLookupByLibrary.simpleMessage(
@@ -3041,6 +3046,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "Platform upstreams",
     ),
     "linkTitleWebdav": MessageLookupByLibrary.simpleMessage("WebDAV"),
+    "linkTwoWay": MessageLookupByLibrary.simpleMessage("two-way"),
     "linksAlready": m241,
     "linksCount": m242,
     "linksLocalNote": m243,

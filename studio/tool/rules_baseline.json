@@ -63,7 +63,7 @@
     "app/lib/connectors/gallery_page_connector.dart": 31,
     "app/lib/connectors/history_page_connector.dart": 123,
     "app/lib/connectors/link_install_page_connector.dart": 231,
-    "app/lib/connectors/links_page_connector.dart": 268,
+    "app/lib/connectors/links_page_connector.dart": 246,
     "app/lib/connectors/lock_overlay_connector.dart": 86,
     "app/lib/connectors/log_in_page_connector.dart": 310,
     "app/lib/connectors/security_dialog_connector.dart": 103,

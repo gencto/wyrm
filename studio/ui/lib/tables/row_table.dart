@@ -1,4 +1,5 @@
 import 'package:equatable/equatable.dart';
+import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../indicators/quality_mark.dart';
@@ -19,6 +20,7 @@ final class CellVm extends Equatable {
     this.mark = Mark.dot,
     this.strong = false,
     this.monospace = false,
+    this.tag,
   });
 
   final String title;
@@ -35,6 +37,9 @@ final class CellVm extends Equatable {
   final bool strong;
   final bool monospace;
 
+  /// A small tag after the title (a link that is both ways: `two-way`).
+  final String? tag;
+
   @override
   List<Object?> get props => [
     title,
@@ -44,6 +49,7 @@ final class CellVm extends Equatable {
     mark,
     strong,
     monospace,
+    tag,
   ];
 }
 
@@ -60,6 +66,18 @@ final class RowVm<T> extends Equatable {
 
   @override
   List<Object?> get props => [id, cells, selected];
+}
+
+/// A titled part of a list drawn as one [RowTable] each (Links by
+/// direction, ADR 0056): its [label] and its [rows].
+final class RowSectionVm<T> extends Equatable {
+  const RowSectionVm({required this.label, required this.rows});
+
+  final String label;
+  final IList<RowVm<T>> rows;
+
+  @override
+  List<Object?> get props => [label, rows];
 }
 
 /// A column: its header and its share of the width.
@@ -221,12 +239,22 @@ class _Cell extends StatelessWidget {
         fontWeight: vm.strong ? .w600 : .w400,
         color: vm.strong ? c.text1 : c.text2,
       );
-      head = Text(
+      final title = Text(
         vm.title,
         maxLines: 1,
         overflow: .ellipsis,
         style: vm.monospace ? mono(color: base.color) : base,
       );
+      head = switch (vm.tag) {
+        null => title,
+        final tag => Row(
+          spacing: AppSpacing.sm,
+          children: [
+            Flexible(child: title),
+            TagChip(vm: TagChipVm(label: tag)),
+          ],
+        ),
+      };
     }
     return Column(
       crossAxisAlignment: .start,

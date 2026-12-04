@@ -18619,6 +18619,41 @@ class S {
     );
   }
 
+  /// `Devices`
+  String get linkGroupDevices {
+    return Intl.message(
+      'Devices',
+      name: 'linkGroupDevices',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Outputs`
+  String get linkGroupOutputs {
+    return Intl.message(
+      'Outputs',
+      name: 'linkGroupOutputs',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Site services`
+  String get linkGroupSiteServices {
+    return Intl.message(
+      'Site services',
+      name: 'linkGroupSiteServices',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `two-way`
+  String get linkTwoWay {
+    return Intl.message('two-way', name: 'linkTwoWay', desc: '', args: []);
+  }
+
   /// `{title} (process)`
   String catalogProcessForm(String title) {
     return Intl.message(

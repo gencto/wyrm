@@ -1,12 +1,18 @@
 import 'package:async_redux/async_redux.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
+import 'package:models/catalog_row.dart';
+import 'package:models/link_direction.dart';
 import 'package:models/link_info.dart';
+import 'package:models/output_row.dart';
 import 'package:wyrm_client/wyrm_client.dart';
 
 import '../../../common/latest.dart';
 import '../../../wyrm/calls.dart';
 import '../../../wyrm/decode/broker_text.dart';
+import '../../../wyrm/decode/catalog_rows.dart';
 import '../../../wyrm/decode/link_info.dart';
+import '../../../wyrm/decode/outputs.dart';
+import '../../../wyrm/link_directions.dart';
 import '../../app_state.dart';
 import '../../common/action.dart';
 
@@ -14,7 +20,9 @@ import '../../common/action.dart';
 /// admin's `view=list` carries no `attr`). Link states are live values of
 /// `sys/links/*/state`, watched by the Links screen. The attribute
 /// `updates_available` of `sys/links` itself counts the links whose package
-/// has a newer version (ADR 0048 §1).
+/// has a newer version (ADR 0048 §1). Where each link's data goes (ADR
+/// 0056) is read from the `attr.catalog` of that meta and the
+/// `attr.outputs` of `sys/upstream`.
 ///
 /// A site switch starts it without waiting for it, while a read of the
 /// site left may still run, and several screens read the same site: the
@@ -80,6 +88,7 @@ class RetrieveLinksAction extends Action with WaitingAction {
         ),
         view: [for (final l in read.links) l.id].lock,
         updatesAvailable: read.updatesAvailable,
+        directions: read.directions,
       );
     } on Object catch (e, stack) {
       final newer = site.root == root ? deps.latest.newer(run) : null;
@@ -117,16 +126,27 @@ class RetrieveLinksAction extends Action with WaitingAction {
     final version = await readValue(api, '$root/sys/version');
     // A broker before ADR 0048, or a reader without the meta: no count.
     var updatesAvailable = 0;
+    Map<String, CatalogRow>? catalog;
     try {
-      updatesAvailable =
-          updatesAvailableOf(await api.meta(base)).orWarn(base) ?? 0;
+      final meta = await api.meta(base);
+      updatesAvailable = updatesAvailableOf(meta).orWarn(base) ?? 0;
+      catalog = catalogRowsOf(meta.attr);
     } on WyrmException {
       updatesAvailable = 0;
+    }
+    // Where each link's data goes (ADR 0056): a broker before it, or a
+    // reader without the meta of `sys/upstream`, places none.
+    IList<OutputRow>? outputs;
+    try {
+      outputs = outputRowsOf((await api.meta('$root/sys/upstream')).attr);
+    } on WyrmException {
+      outputs = null;
     }
     return _LinksRead(
       version: brokerTextOf(version, 'sys', 'version').orWarn(root),
       links: links,
       updatesAvailable: updatesAvailable,
+      directions: linkDirectionsOf(links, catalog: catalog, outputs: outputs),
     );
   }
 }
@@ -137,9 +157,11 @@ final class _LinksRead {
     required this.version,
     required this.links,
     required this.updatesAvailable,
+    required this.directions,
   });
 
   final String? version;
   final List<LinkInfo> links;
   final int updatesAvailable;
+  final IMap<String, LinkDirection> directions;
 }

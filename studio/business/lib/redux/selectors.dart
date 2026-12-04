@@ -47,6 +47,8 @@ import 'package:models/install_step.dart';
 import 'package:models/install_target.dart';
 import 'package:models/key_kind.dart';
 import 'package:models/library_off.dart';
+import 'package:models/link_direction.dart';
+import 'package:models/link_group.dart';
 import 'package:models/link_info.dart';
 import 'package:models/link_mode.dart';
 import 'package:models/link_origin.dart';
@@ -83,6 +85,7 @@ import 'package:models/restore_point.dart';
 import 'package:models/role_grant.dart';
 import 'package:models/send_link.dart';
 import 'package:models/site_choice.dart';
+import 'package:models/site_output.dart';
 import 'package:models/site_pick.dart';
 import 'package:models/staged_change.dart';
 import 'package:models/standby_state.dart';
@@ -134,6 +137,7 @@ import '../wyrm/history_steps.dart';
 import '../wyrm/history_trend.dart';
 import '../wyrm/holds.dart';
 import '../wyrm/keys.dart';
+import '../wyrm/link_directions.dart';
 import '../wyrm/link_update.dart';
 import '../wyrm/log_in_page.dart';
 import '../wyrm/mappers/agent_task_mapper.dart';
@@ -1483,6 +1487,16 @@ extension LinksTables on Selectors {
       if (l.mode == LinkMode.external) l,
   ];
 
+  /// Where the data of [l] goes (ADR 0056); a link the broker does not
+  /// place brings data in.
+  LinkDirection directionOfLink(LinkInfo l) =>
+      links.directions[l.id] ?? LinkDirection.inward;
+
+  /// The links that run here, grouped by where their data goes (Devices,
+  /// Outputs, Site services; a two-way link in the first two).
+  List<LinksInGroup> get localLinkGroups =>
+      linkGroupsOf(localLinks, links.directions.unlockView);
+
   /// The entries of `sys/quarantine`, in list order.
   List<QuarantineEntry> get quarantined => [
     for (final n in quarantine.view) ?quarantine.table[n],
@@ -2234,6 +2248,9 @@ extension type SelectLinks(AppState _state) {
 
   /// Returns shown
   bool get shown => _state.links.shown;
+
+  /// Returns directions
+  IMap<String, LinkDirection> get directions => _state.links.directions;
 }
 
 extension type SelectQuarantine(AppState _state) {
@@ -2327,6 +2344,12 @@ extension type SelectLinkInstall(AppState _state) {
 
   /// Returns refusedStatus
   String? get refusedStatus => _state.linkInstall.refusedStatus;
+
+  /// Returns group
+  LinkGroup? get group => _state.linkInstall.group;
+
+  /// Returns output
+  bool get output => _state.linkInstall.output;
 }
 
 extension type SelectPeers(AppState _state) {
@@ -2359,6 +2382,9 @@ extension type SelectPeers(AppState _state) {
 
   /// Returns siteDetail
   SiteDetail? get siteDetail => siteDetailOf(_state);
+
+  /// Returns outputs
+  IList<SiteOutput>? get outputs => _state.peers.outputs;
 }
 
 extension type SelectFlows(AppState _state) {

@@ -2976,6 +2976,11 @@ class MessageLookup extends MessageLookupByLibrary {
     "linkCategoryPackages": MessageLookupByLibrary.simpleMessage("Пакети"),
     "linkCategoryPlatforms": MessageLookupByLibrary.simpleMessage("Платформи"),
     "linkCategoryTest": MessageLookupByLibrary.simpleMessage("Тест"),
+    "linkGroupDevices": MessageLookupByLibrary.simpleMessage("Пристрої"),
+    "linkGroupOutputs": MessageLookupByLibrary.simpleMessage("Виходи"),
+    "linkGroupSiteServices": MessageLookupByLibrary.simpleMessage(
+      "Служби сайту",
+    ),
     "linkName": MessageLookupByLibrary.simpleMessage("Назва лінка"),
     "linkOverTls": MessageLookupByLibrary.simpleMessage("лінк · через tls"),
     "linkSummaryAgent": MessageLookupByLibrary.simpleMessage(
@@ -3082,6 +3087,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "Платформи верхнього рівня",
     ),
     "linkTitleWebdav": MessageLookupByLibrary.simpleMessage("WebDAV"),
+    "linkTwoWay": MessageLookupByLibrary.simpleMessage("в обидва боки"),
     "linksAlready": m241,
     "linksCount": m242,
     "linksLocalNote": m243,

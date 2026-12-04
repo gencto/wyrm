@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -123,6 +124,16 @@ class LinksScreen extends StatelessWidget {
       },
       settings: vm.tab == LinksTabKey.quarantine ? _settings() : const [],
       columns: _columns(),
+      // On this broker, by where the data of each link goes (ADR 0056)
+      sections: vm.tab == LinksTabKey.local
+          ? [
+              for (final g in vm.groups)
+                RowSectionVm(
+                  label: g.key.label,
+                  rows: [for (final l in g.links) _localRow(l)].lock,
+                ),
+            ].lock
+          : const IListConst([]),
       rows: switch (vm.tab) {
         LinksTabKey.local => [for (final l in vm.local) _localRow(l)],
         LinksTabKey.updates => [for (final l in vm.toUpdate) _updateRow(l)],
@@ -241,7 +252,12 @@ class LinksScreen extends StatelessWidget {
       id: l.id,
       selected: vm.selectedLink == l.id,
       cells: [
-        CellVm(title: l.id, subtitle: _from(l), strong: true),
+        CellVm(
+          title: l.id,
+          subtitle: _from(l),
+          strong: true,
+          tag: l.twoWay ? S.current.linkTwoWay : null,
+        ),
         if (pkg != null)
           CellVm(
             title: '${pkg.version} · ${_sourceWord(pkg.source)}',

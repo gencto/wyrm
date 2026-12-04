@@ -19,6 +19,8 @@ import 'package:models/call_refusal.dart';
 import 'package:models/change_side.dart';
 import 'package:models/error_call.dart';
 import 'package:models/error_hint.dart';
+import 'package:models/link_direction.dart';
+import 'package:models/link_group.dart';
 import 'package:models/link_mode.dart';
 import 'package:models/quarantine_entry.dart';
 import 'package:models/quarantine_kind.dart';
@@ -54,6 +56,94 @@ void main() {
     expect(l.mode, LinkMode.process);
     expect(s.state.links.view, ['modbus']);
   });
+
+  test(
+    'RetrieveLinksAction places each link by what the broker says '
+    '(ADR 0056): its output row first, else its catalog row, else in',
+    () async {
+      api.children_['wy/central/sys/links'] = [
+        for (final id in ['plc', 'pg', 'files', 'sched', 'zip', 'gone'])
+          Child(id, NodeMeta()),
+      ];
+      for (final (id, driver) in [
+        ('plc', 'modbus'),
+        ('pg', 'pkg:postgres'),
+        ('files', 's3'),
+        ('sched', 'agent'),
+        ('zip', 'pkg:acme'),
+        ('gone', 'pkg:old-sync'),
+      ]) {
+        api.metas['wy/central/sys/links/$id'] = NodeMeta(
+          attr: {'driver': VStr(driver)},
+        );
+      }
+      api.metas['wy/central/sys/links'] = NodeMeta(
+        attr: {
+          'catalog': Value.from([
+            {'id': 'driver:modbus', 'direction': 'in'},
+            {'id': 'package:postgres', 'direction': 'out'},
+            {'id': 'driver:s3', 'direction': 'both'},
+            {'id': 'driver:agent', 'direction': 'site'},
+          ]),
+        },
+      );
+      // a package that left the index is still placed by its output row
+      api.metas['wy/central/sys/upstream'] = NodeMeta(
+        attr: {
+          'outputs': Value.from([
+            {'link': 'pg', 'driver': 'pkg:postgres', 'direction': 'out'},
+            {'link': 'files', 'driver': 's3', 'direction': 'both'},
+            {'link': 'gone', 'driver': 'pkg:old-sync', 'direction': 'out'},
+            {'link': 'uplink', 'builtin': true, 'direction': 'out'},
+          ]),
+        },
+      );
+
+      await s.dispatchAndWait(RetrieveLinksAction());
+
+      expect(s.state.links.directions.unlock, {
+        'plc': LinkDirection.inward,
+        'pg': LinkDirection.out,
+        'files': LinkDirection.both,
+        'sched': LinkDirection.site,
+        'gone': LinkDirection.out,
+      });
+      final sel = _Sel(s.state);
+      expect(
+        sel.directionOfLink(s.state.links.table['zip']!),
+        LinkDirection.inward,
+      );
+      expect(
+        [
+          for (final g in sel.localLinkGroups)
+            '${g.group.name}: ${[for (final l in g.links) l.id].join(' ')}',
+        ],
+        [
+          'devices: plc files zip',
+          'outputs: pg files gone',
+          'siteServices: sched',
+        ],
+      );
+    },
+  );
+
+  test(
+    'a broker before ADR 0056 places no link: every one brings data in',
+    () async {
+      api.children_['wy/central/sys/links'] = [Child('pg', NodeMeta())];
+      api.metas['wy/central/sys/links/pg'] = NodeMeta(
+        attr: {'driver': const VStr('pkg:postgres')},
+      );
+
+      await s.dispatchAndWait(RetrieveLinksAction());
+
+      expect(s.state.links.directions, isEmpty);
+      expect(
+        [for (final g in _Sel(s.state).localLinkGroups) g.group],
+        [LinkGroup.devices],
+      );
+    },
+  );
 
   test('Start runs the action on sys/links/<id>', () async {
     api.invokes['wy/central/sys/links/modbus ▸ start'] = [];
@@ -236,6 +326,7 @@ void main() {
   });
 }
 
+/// The selectors over a state.
 class _Sel with Selectors, NothingInFlight {
   _Sel(this.state);
 
