@@ -143,7 +143,7 @@ void main() {
     expect(top('plant'), greaterThan(top('central')));
     expect(top('line1'), greaterThan(top('plant')));
     // a link's output: its category, its own status, what waits
-    expect(onPage('History sync'), findsOneWidget);
+    expect(onPage('History sync · connected'), findsOneWidget);
     expect(onPage('${S.current.outputNothingSent} · 120 waiting'), findsOne);
     // a send arrives: the card says when, in the clock of this machine
     final sent = DateTime.utc(2026, 12, 4, 9, 15, 30);

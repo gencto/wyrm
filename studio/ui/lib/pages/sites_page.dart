@@ -446,7 +446,11 @@ class SitesPage extends StatelessWidget {
     return switch (n.ref.kind) {
       SiteNodeKind.upstream =>
         n.connected ? s.yourUpstream : (n.status ?? s.stateOffline),
-      SiteNodeKind.output => n.output?.state ?? '',
+      // its category and its state: the name keeps the card's width
+      SiteNodeKind.output => [
+        ?n.output?.category?.label,
+        ?n.output?.state,
+      ].join(' · '),
       SiteNodeKind.self => s.thisBroker,
       SiteNodeKind.downstream =>
         n.count == 0 ? s.downstream : s.relaysSites(n.count),
@@ -458,9 +462,9 @@ class SitesPage extends StatelessWidget {
     };
   }
 
-  String? _tag(SiteNodeData n) => switch (n.ref.kind) {
-    SiteNodeKind.output => n.output?.category?.label,
+  String? _tag(SiteNodeKind kind) => switch (kind) {
     SiteNodeKind.self => S.current.youTag,
+    SiteNodeKind.output ||
     SiteNodeKind.upstream ||
     SiteNodeKind.downstream ||
     SiteNodeKind.waitingBroker ||
@@ -477,7 +481,7 @@ class SitesPage extends StatelessWidget {
         kind: n.ref.kind,
         sub: _sub(n),
         // a small node draws no line under its name: the tag says it
-        tag: n.notRead ? S.current.whyNotRead : _tag(n),
+        tag: n.notRead ? S.current.whyNotRead : _tag(n.ref.kind),
         note: n.output?.sent ?? '',
         parent: n.parent,
         offline: n.offline,

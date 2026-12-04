@@ -860,7 +860,7 @@ class MessageLookup extends MessageLookupByLibrary {
   static String m363(site) => "Sites around ${site}";
 
   static String m364(site) =>
-      "What ${site} connects to and what connects to it: brokers above and below, platforms it sends to, and devices whose links run outside any broker.";
+      "What ${site} connects to and what connects to it: brokers above and below, the outputs its data leaves by, and devices whose links run outside any broker.";
 
   static String m365(count) =>
       "${Intl.plural(count, one: '1 byte', other: '${count} bytes')}";
@@ -2922,7 +2922,6 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "legendOffline": MessageLookupByLibrary.simpleMessage("offline"),
     "legendOutput": MessageLookupByLibrary.simpleMessage("output"),
-    "legendPlatform": MessageLookupByLibrary.simpleMessage("platform"),
     "legendReadOnly": MessageLookupByLibrary.simpleMessage(
       "no left port = read-only point",
     ),
@@ -3489,10 +3488,6 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "planWhyNote": MessageLookupByLibrary.simpleMessage(
       "The lines after “why” and under “the assistant says” come from the model; a warning on the yellow band is the link\'s own check. Read the key and the arguments of each step: they are what runs.",
-    ),
-    "platform": MessageLookupByLibrary.simpleMessage("Platform"),
-    "platformNote": MessageLookupByLibrary.simpleMessage(
-      "Its settings and counters are under downstream/uplink.",
     ),
     "pleaseCheckYourNetworkSettings": MessageLookupByLibrary.simpleMessage(
       "Please check your network settings.",

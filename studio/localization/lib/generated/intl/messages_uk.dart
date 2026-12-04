@@ -858,7 +858,7 @@ class MessageLookup extends MessageLookupByLibrary {
   static String m363(site) => "Сайти навколо ${site}";
 
   static String m364(site) =>
-      "До чого під’єднаний ${site} і що під’єднано до нього: брокери вище й нижче, платформи, куди він надсилає, і пристрої, чиї лінки працюють поза брокером.";
+      "До чого під’єднаний ${site} і що під’єднано до нього: брокери вище й нижче, виводи, якими його дані залишають сайт, і пристрої, чиї лінки працюють поза брокером.";
 
   static String m365(count) =>
       "${Intl.plural(count, one: '${count} байт', few: '${count} байти', other: '${count} байтів')}";
@@ -2963,7 +2963,6 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "legendOffline": MessageLookupByLibrary.simpleMessage("офлайн"),
     "legendOutput": MessageLookupByLibrary.simpleMessage("вивід"),
-    "legendPlatform": MessageLookupByLibrary.simpleMessage("платформа"),
     "legendReadOnly": MessageLookupByLibrary.simpleMessage(
       "без лівого порту = точка лише для читання",
     ),
@@ -2995,7 +2994,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "linkCategoryPlatforms": MessageLookupByLibrary.simpleMessage("Платформи"),
     "linkCategoryTest": MessageLookupByLibrary.simpleMessage("Тест"),
     "linkGroupDevices": MessageLookupByLibrary.simpleMessage("Пристрої"),
-    "linkGroupOutputs": MessageLookupByLibrary.simpleMessage("Виходи"),
+    "linkGroupOutputs": MessageLookupByLibrary.simpleMessage("Виводи"),
     "linkGroupSiteServices": MessageLookupByLibrary.simpleMessage(
       "Служби сайту",
     ),
@@ -3538,10 +3537,6 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "planWhyNote": MessageLookupByLibrary.simpleMessage(
       "Рядки після «why» і під «асистент каже» пише модель; попередження на жовтій смузі — власна перевірка лінка. Прочитай ключ і аргументи кожного кроку: виконується саме це.",
-    ),
-    "platform": MessageLookupByLibrary.simpleMessage("Платформа"),
-    "platformNote": MessageLookupByLibrary.simpleMessage(
-      "Його налаштування і лічильники — у downstream/uplink.",
     ),
     "pleaseCheckYourNetworkSettings": MessageLookupByLibrary.simpleMessage(
       "Перевірте налаштування мережі.",

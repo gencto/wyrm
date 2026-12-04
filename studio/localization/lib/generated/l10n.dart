@@ -2780,11 +2780,6 @@ class S {
     return Intl.message('offline', name: 'legendOffline', desc: '', args: []);
   }
 
-  /// `platform`
-  String get legendPlatform {
-    return Intl.message('platform', name: 'legendPlatform', desc: '', args: []);
-  }
-
   /// `waiting in quarantine`
   String get legendWaiting {
     return Intl.message(
@@ -2870,21 +2865,6 @@ class S {
     );
   }
 
-  /// `Platform`
-  String get platform {
-    return Intl.message('Platform', name: 'platform', desc: '', args: []);
-  }
-
-  /// `Its settings and counters are under downstream/uplink.`
-  String get platformNote {
-    return Intl.message(
-      'Its settings and counters are under downstream/uplink.',
-      name: 'platformNote',
-      desc: '',
-      args: [],
-    );
-  }
-
   /// `Quarantine and admission`
   String get quarantineAndAdmission {
     return Intl.message(
@@ -2947,10 +2927,10 @@ class S {
     );
   }
 
-  /// `What {site} connects to and what connects to it: brokers above and below, platforms it sends to, and devices whose links run outside any broker.`
+  /// `What {site} connects to and what connects to it: brokers above and below, the outputs its data leaves by, and devices whose links run outside any broker.`
   String sitesSubtitle(Object site) {
     return Intl.message(
-      'What $site connects to and what connects to it: brokers above and below, platforms it sends to, and devices whose links run outside any broker.',
+      'What $site connects to and what connects to it: brokers above and below, the outputs its data leaves by, and devices whose links run outside any broker.',
       name: 'sitesSubtitle',
       desc: '',
       args: [site],

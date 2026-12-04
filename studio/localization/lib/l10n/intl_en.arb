@@ -364,7 +364,7 @@
     "relaysSites": "{n, plural, =1{relays 1 site} other{relays {n} sites}}",
     "siteRelayedBelow": "Site relayed below",
     "sitesAround": "Sites around {site}",
-    "sitesSubtitle": "What {site} connects to and what connects to it: brokers above and below, platforms it sends to, and devices whose links run outside any broker.",
+    "sitesSubtitle": "What {site} connects to and what connects to it: brokers above and below, the outputs its data leaves by, and devices whose links run outside any broker.",
     "tokenForBelow": "Token for a site below",
     "tokenHours": "Valid for hours",
     "tokenNote": "One token admits a broker at once. It is shown once; set its uses and hours.",
