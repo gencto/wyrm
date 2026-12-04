@@ -2315,6 +2315,7 @@
     "linkGroupOutputs": "Виходи",
     "linkGroupSiteServices": "Служби сайту",
     "linkTwoWay": "в обидва боки",
+    "addOutput": "Додати вивід",
     "catalogProcessForm": "{title} (процес)",
     "@catalogProcessForm": {"placeholders": {"title": {"type": "String"}}},
     "changeOpEdit": "Зміна",

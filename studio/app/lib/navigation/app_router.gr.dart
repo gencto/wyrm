@@ -152,18 +152,51 @@ class HistoryRoute extends PageRouteInfo<void> {
 
 /// generated route for
 /// [LinkInstallPageConnector]
-class LinkInstallRoute extends PageRouteInfo<void> {
-  const LinkInstallRoute({List<PageRouteInfo>? children})
-    : super(LinkInstallRoute.name, initialChildren: children);
+class LinkInstallRoute extends PageRouteInfo<LinkInstallRouteArgs> {
+  LinkInstallRoute({
+    bool output = false,
+    Key? key,
+    List<PageRouteInfo>? children,
+  }) : super(
+         LinkInstallRoute.name,
+         args: LinkInstallRouteArgs(output: output, key: key),
+         initialChildren: children,
+       );
 
   static const String name = 'LinkInstallRoute';
 
   static PageInfo page = PageInfo(
     name,
     builder: (data) {
-      return const LinkInstallPageConnector();
+      final args = data.argsAs<LinkInstallRouteArgs>(
+        orElse: () => const LinkInstallRouteArgs(),
+      );
+      return LinkInstallPageConnector(output: args.output, key: args.key);
     },
   );
+}
+
+class LinkInstallRouteArgs {
+  const LinkInstallRouteArgs({this.output = false, this.key});
+
+  final bool output;
+
+  final Key? key;
+
+  @override
+  String toString() {
+    return 'LinkInstallRouteArgs{output: $output, key: $key}';
+  }
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    if (other is! LinkInstallRouteArgs) return false;
+    return output == other.output && key == other.key;
+  }
+
+  @override
+  int get hashCode => output.hashCode ^ key.hashCode;
 }
 
 /// generated route for

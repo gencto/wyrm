@@ -1,4 +1,5 @@
 import 'package:equatable/equatable.dart';
+import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:localization/localization.dart';
 
 import '../containers/catalog_card.dart';
@@ -10,6 +11,7 @@ import '../models/disabled.dart';
 import '../models/link_run_mode.dart';
 import '../shell/window_bar.dart';
 import 'install_checks.dart';
+import 'links_data.dart';
 
 /// Where a new link comes from, as drawn: a card of Choose, the rail's
 /// label and the answer *From*.
@@ -298,6 +300,9 @@ final class LinkInstallVm extends Equatable {
     this.needsRights = false,
     this.offersAccept = false,
     this.accepted = false,
+    this.output = false,
+    this.groups = const IListConst([]),
+    this.group,
     this.categories = const [],
     this.category,
     this.query,
@@ -353,6 +358,15 @@ final class LinkInstallVm extends Equatable {
   final bool needsRights;
   final bool offersAccept;
   final bool accepted;
+
+  /// Add output (from Sites, ADR 0056): the list is the outputs alone, the
+  /// install goes through `sys/upstream`.
+  final bool output;
+
+  /// Choose: the direction chips (null [group]: all), shown when there are
+  /// any.
+  final IList<LinksGroupKey> groups;
+  final LinksGroupKey? group;
 
   /// Choose: the categories (null [category]: all), the words searched
   /// for and the cards shown.
@@ -417,6 +431,9 @@ final class LinkInstallVm extends Equatable {
     needsRights,
     offersAccept,
     accepted,
+    output,
+    groups,
+    group,
     categories,
     category,
     query,

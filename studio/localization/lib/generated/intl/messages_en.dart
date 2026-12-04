@@ -1414,6 +1414,7 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "addGrant": MessageLookupByLibrary.simpleMessage("Add a grant"),
     "addInput": MessageLookupByLibrary.simpleMessage("Add an input"),
+    "addOutput": MessageLookupByLibrary.simpleMessage("Add output"),
     "addPair": MessageLookupByLibrary.simpleMessage("Add a case"),
     "addPoint": MessageLookupByLibrary.simpleMessage("Add point"),
     "addPort": MessageLookupByLibrary.simpleMessage("Add a port"),

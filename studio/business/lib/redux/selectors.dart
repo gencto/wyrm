@@ -1254,14 +1254,37 @@ extension LinkInstallScreen on Selectors {
   List<CatalogItem> get installShownCatalog {
     final category = linkInstall.category;
     return [
-      for (final c in linkInstall.catalog)
+      for (final c in _installGroupCatalog)
         if (category == null || c.category == category) c,
     ];
   }
 
-  /// The categories of the official list, each once.
+  /// The official list of the group on screen (the direction chips, ADR
+  /// 0056): a two-way item is in Devices and in Outputs.
+  List<CatalogItem> get _installGroupCatalog => [
+    for (final c in linkInstall.catalog)
+      if (linkInstall.group?.holds(c.direction) ?? true) c,
+  ];
+
+  /// The categories of the official list of the group on screen, each
+  /// once.
   List<CatalogCategory> get installCategories =>
-      categoriesOf(linkInstall.catalog);
+      categoriesOf(_installGroupCatalog.lock);
+
+  /// The direction chips of the official list (ADR 0056): the groups that
+  /// hold an item, in their order, when there are two or more (one chip
+  /// would filter nothing: a broker before ADR 0056 places every item in
+  /// Devices); none as Add output, whose list is the outputs alone.
+  List<LinkGroup> get installGroups {
+    if (linkInstall.output) {
+      return const [];
+    }
+    final held = [
+      for (final g in LinkGroup.values)
+        if (linkInstall.catalog.any((c) => g.holds(c.direction))) g,
+    ];
+    return held.length > 1 ? held : const [];
+  }
 
   /// A check of the package or the backup failed.
   bool get installCheckFailed =>

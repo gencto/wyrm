@@ -169,7 +169,7 @@ class _Factory extends VmFactory<AppState, LinksPageConnector, _Vm>
       ),
       onShow: () => dispatch(ShowLinksAction()),
       onHide: () => dispatch(HideLinksAction()),
-      onAdd: () => dispatch(GoAction.push(const LinkInstallRoute())),
+      onAdd: () => dispatch(GoAction.push(LinkInstallRoute())),
       onTab: (t) => dispatch(SetTabAction(t.domain)),
       onRow: (id) => dispatch(OpenLinksRowAction(id)),
       onAct: (a) => switch (_actionOf(a)) {

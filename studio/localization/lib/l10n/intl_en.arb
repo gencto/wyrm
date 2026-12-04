@@ -2331,6 +2331,7 @@
     "linkGroupOutputs": "Outputs",
     "linkGroupSiteServices": "Site services",
     "linkTwoWay": "two-way",
+    "addOutput": "Add output",
     "catalogProcessForm": "{title} (process)",
     "@catalogProcessForm": {"placeholders": {"title": {"type": "String"}}},
     "changeOpEdit": "Edit",

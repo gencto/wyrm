@@ -42,9 +42,10 @@ List<LinksInGroup> linkGroupsOf(
 ) => [
   for (final g in LinkGroup.values)
     if ([
-      for (final l in links)
-        if (g.holds(directions[l.id] ?? LinkDirection.inward)) l,
-    ] case final held when held.isNotEmpty)
+          for (final l in links)
+            if (g.holds(directions[l.id] ?? LinkDirection.inward)) l,
+        ]
+        case final held when held.isNotEmpty)
       LinksInGroup(g, held),
 ];
 

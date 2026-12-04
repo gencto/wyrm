@@ -1,6 +1,8 @@
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:models/install_target.dart';
+import 'package:models/link_install_call.dart';
 import 'package:models/site_relation.dart';
+import 'package:wyrm_client/wyrm_client.dart' show NodeMeta;
 
 import '../../../wyrm/calls.dart';
 import '../../../wyrm/catalog.dart';
@@ -14,7 +16,8 @@ import '../../common/action.dart';
 /// described by the rows of `attr.catalog` where the broker has them; the
 /// brokers a link can go to (this one and the sites below it; which ones
 /// the user may install on is `installTargetReason`, read from the grants
-/// when drawn).
+/// when drawn). As Add output (ADR 0056) the drivers and packages are the
+/// choices of `sys/upstream` ▸ `add_output`, described by the same rows.
 class RetrieveInstallCatalogAction extends Action {
   @override
   Action again() => RetrieveInstallCatalogAction();
@@ -27,19 +30,33 @@ class RetrieveInstallCatalogAction extends Action {
       return null;
     }
     final api = deps.wyrm;
-    final (meta, version) = await (
+    final output = linkInstall.output;
+    final (meta, version, upstream) = await (
       metaOf(api, '$root/sys/links'),
       readValue(api, '$root/sys/version'),
+      // Add output (ADR 0056): what `add_output` offers is the list
+      output ? metaOf(api, '$root/sys/upstream') : Future<NodeMeta?>.value(),
     ).wait;
-    List<String> choices(String action, String param) =>
-        meta.actions?[action]?.params[param]?.enumValues ?? const [];
+    if (linkInstall.output != output) {
+      // Add a link was opened again the other way while this read ran
+      return null;
+    }
+    final from = output ? upstream : meta;
+    List<String> choices(LinkInstallCall action, String param) =>
+        from?.actions?[action.wire]?.params[param]?.enumValues ?? const [];
+    final install = output
+        ? LinkInstallCall.addOutput
+        : LinkInstallCall.builtIn;
+    final repo = output
+        ? LinkInstallCall.addOutput
+        : LinkInstallCall.repository;
     final counts = <String, int>{};
     for (final l in links.table.values) {
       counts[l.driver] = (counts[l.driver] ?? 0) + 1;
     }
     final catalog = catalogOf(
-      drivers: choices('install', 'driver'),
-      packages: choices('install_repo', 'package'),
+      drivers: choices(install, 'driver'),
+      packages: choices(repo, 'package'),
       existing: counts,
       brokerVersion: brokerTextOf(
         version,

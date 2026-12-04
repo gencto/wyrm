@@ -18654,6 +18654,11 @@ class S {
     return Intl.message('two-way', name: 'linkTwoWay', desc: '', args: []);
   }
 
+  /// `Add output`
+  String get addOutput {
+    return Intl.message('Add output', name: 'addOutput', desc: '', args: []);
+  }
+
   /// `{title} (process)`
   String catalogProcessForm(String title) {
     return Intl.message(

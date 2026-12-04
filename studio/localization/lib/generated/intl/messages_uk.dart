@@ -1415,6 +1415,7 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "addGrant": MessageLookupByLibrary.simpleMessage("Додати дозвіл"),
     "addInput": MessageLookupByLibrary.simpleMessage("Додати вхід"),
+    "addOutput": MessageLookupByLibrary.simpleMessage("Додати вивід"),
     "addPair": MessageLookupByLibrary.simpleMessage("Додати випадок"),
     "addPoint": MessageLookupByLibrary.simpleMessage("Додати точку"),
     "addPort": MessageLookupByLibrary.simpleMessage("Додати порт"),
