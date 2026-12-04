@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../buttons/button.dart';
 import '../buttons/pill_tabs.dart';
 import '../buttons/theme_switcher.dart';
+import '../indicators/wyrm_loader.dart';
 import '../inputs/switch_row.dart';
 import '../models/value_changed.dart';
 import '../shell/window_bar.dart';
@@ -15,6 +16,7 @@ import '../theme/spacing.dart';
 import '../theme/typography.dart';
 import '../views/view_checks.dart';
 import '../views/view_project_shell.dart';
+import '../views/view_result_vm.dart';
 import '../views/view_stage.dart';
 import '../views/view_surface.dart';
 import 'views_lab_data.dart';
@@ -80,8 +82,8 @@ class ViewsLabPage extends StatelessWidget {
   final FieldVm<String?> draft;
   final VoidCallback? onShowDraft;
 
-  /// What the last action did (`Wrote 22.5 to …`).
-  final String result;
+  /// What the last action did; null before the first one.
+  final ViewResultVm? result;
 
   final FieldVm<LabWidth> width;
   final FieldVm<LabDensity> density;
@@ -244,12 +246,12 @@ class ViewsLabPage extends StatelessWidget {
             size: .compact,
             fontSize: FontSizes.md,
           ),
-          if (result.isNotEmpty) ...[
+          if (result case final done?) ...[
             Gaps.md,
             label(s.viewsResult),
             Gaps.caption,
             Text(
-              result,
+              done.text,
               style: boardText(size: FontSizes.md, color: c.text2),
             ),
           ],
@@ -294,6 +296,14 @@ class ViewsLabPage extends StatelessWidget {
         Expanded(
           child: LayoutBuilder(
             builder: (context, box) {
+              if (stage.opening) {
+                return Center(
+                  child: WyrmLoader(
+                    size: .large,
+                    label: s.viewsOpening,
+                  ),
+                );
+              }
               final room = box.maxWidth - AppSpacing.xl;
               final frame = switch (width.value.frame) {
                 final w? => w.clamp(0.0, room),
@@ -310,6 +320,7 @@ class ViewsLabPage extends StatelessWidget {
                 density: d,
                 format: stage.format,
                 onAction: onAction,
+                busy: stage.busy,
               );
               return Align(
                 alignment: .topCenter,

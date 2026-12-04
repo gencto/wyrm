@@ -13,6 +13,8 @@ final class ViewStageVm extends Equatable {
     required this.data,
     required this.format,
     this.shell,
+    this.busy = false,
+    this.opening = false,
   });
 
   final String surfaceId;
@@ -28,6 +30,22 @@ final class ViewStageVm extends Equatable {
   /// shown alone.
   final ViewProjectVm? shell;
 
+  /// An action of the page is running: the surface shows it and starts no
+  /// other one.
+  final bool busy;
+
+  /// The lab reads its samples and catalog: a loader stands in for the
+  /// page.
+  final bool opening;
+
   @override
-  List<Object?> get props => [surfaceId, messages, data, format, shell];
+  List<Object?> get props => [
+    surfaceId,
+    messages,
+    data,
+    format,
+    shell,
+    busy,
+    opening,
+  ];
 }

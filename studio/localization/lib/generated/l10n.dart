@@ -20311,6 +20311,61 @@ class S {
     );
   }
 
+  /// `Wrote {value} to {key}`
+  String viewsResultWrote(String value, String key) {
+    return Intl.message(
+      'Wrote $value to $key',
+      name: 'viewsResultWrote',
+      desc: '',
+      args: [value, key],
+    );
+  }
+
+  /// `Ran {action} on {key}`
+  String viewsResultRan(String action, String key) {
+    return Intl.message(
+      'Ran $action on $key',
+      name: 'viewsResultRan',
+      desc: '',
+      args: [action, key],
+    );
+  }
+
+  /// `Ran {action} on {key}: {answer}`
+  String viewsResultRanAnswer(String action, String key, String answer) {
+    return Intl.message(
+      'Ran $action on $key: $answer',
+      name: 'viewsResultRanAnswer',
+      desc: '',
+      args: [action, key, answer],
+    );
+  }
+
+  /// `There is no page {page} to open.`
+  String viewsResultNoPage(String page) {
+    return Intl.message(
+      'There is no page $page to open.',
+      name: 'viewsResultNoPage',
+      desc: '',
+      args: [page],
+    );
+  }
+
+  /// `running`
+  String get viewsRunning {
+    return Intl.message('running', name: 'viewsRunning', desc: '', args: []);
+  }
+
+  /// `Opening the views lab…`
+  String get viewsOpening {
+    return Intl.message(
+      'Opening the views lab…',
+      name: 'viewsOpening',
+      desc: '',
+      args: [],
+    );
+  }
+
   /// `Write`
   String get viewsWrite {
     return Intl.message('Write', name: 'viewsWrite', desc: '', args: []);
@@ -20359,11 +20414,6 @@ class S {
       desc: '',
       args: [],
     );
-  }
-
-  /// `running`
-  String get viewsRunning {
-    return Intl.message('running', name: 'viewsRunning', desc: '', args: []);
   }
 
   /// `stopped`

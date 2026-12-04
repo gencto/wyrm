@@ -28,6 +28,7 @@ import 'package:ui/pages/views_lab_page.dart';
 import 'package:ui/shell/window_bar.dart';
 import 'package:ui/views/catalog/wyrm_catalog.dart';
 import 'package:ui/views/view_checks.dart';
+import 'package:ui/views/view_result_vm.dart';
 import 'package:ui/views/view_stage.dart';
 import 'package:ui/views/view_surface.dart';
 
@@ -89,64 +90,61 @@ class _Factory extends VmFactory<AppState, ViewsLabPageConnector, _Vm>
   _Factory(super._connector);
 
   @override
-  _Vm fromStore() {
-    final draft = views.draft;
-    return _Vm(
-      window: windowBar(fullScreen: window.fullScreen),
-      theme: FieldVm(
-        value: theme.mode == .light ? .light : .dark,
-        onChanged: (m) => dispatchSync(SetThemeModeAction(m)),
-      ),
-      pasted: views.sample is ViewOriginPasted ? views.sample.title : null,
-      sample: FieldVm(
-        value: views.sample.title,
-        onChanged: (name) =>
-            dispatchSync(PickViewSampleAction(viewSampleTitled(name))),
-      ),
-      onRefine: views.sample.sample?.refine != null && views.refine.isEmpty
-          ? () => dispatchSync(ApplyViewRefineAction())
-          : null,
-      project: FieldVm(
-        value: views.project,
-        enabled: views.sample.sample?.project != null,
-        onChanged: (on) => dispatchSync(SetViewProjectAction(on: on)),
-      ),
-      onSaveProject: views.project
-          ? () => dispatch(SaveViewProjectAction())
-          : null,
-      draft: FieldVm(
-        value: draft,
-        onChanged: (text) => dispatchSync(SetDraftAction(text ?? '')),
-      ),
-      onShowDraft: draft.trim().isEmpty
-          ? null
-          : () => dispatchSync(SetViewSourceAction(draft)),
-      result: views.result ?? '',
-      width: FieldVm(
-        value: views.width.lab,
-        onChanged: (w) => dispatchSync(SetWidthAction(w.domain)),
-      ),
-      density: FieldVm(
-        value: views.density.lab,
-        onChanged: (d) => dispatchSync(SetDensityAction(d.domain)),
-      ),
-      stage: viewStageOf(views, now: clock.now, format: trendFormat()),
-      tab: FieldVm(
-        value: views.tab.lab,
-        onChanged: (t) => dispatchSync(SetTabAction(t.domain)),
-      ),
-      checks: [for (final c in views.shownChecks) c.vm].lock,
-      problems: views.problems,
-      onBack: () => dispatch(GoAction.pop()),
-      onAction: (a) => dispatch(RunViewAction(a.name, a.context)),
-      onItem: (link) => dispatchSync(OpenViewPageAction.menu(link)),
-      onCrumb: (i) => dispatchSync(GoViewCrumbAction(i)),
-      onPageBack: views.stack.length > 1
-          ? () => dispatchSync(BackViewPageAction())
-          : null,
-      onTick: () => dispatchSync(TickClockAction()),
-    );
-  }
+  _Vm fromStore() => _Vm(
+    window: windowBar(fullScreen: window.fullScreen),
+    theme: FieldVm(
+      value: theme.mode == .light ? .light : .dark,
+      onChanged: (m) => dispatchSync(SetThemeModeAction(m)),
+    ),
+    pasted: views.sample is ViewOriginPasted ? views.sample.title : null,
+    sample: FieldVm(
+      value: views.sample.title,
+      onChanged: (name) =>
+          dispatchSync(PickViewSampleAction(viewSampleTitled(name))),
+    ),
+    onRefine: views.sample.sample?.refine != null && views.refine.isEmpty
+        ? () => dispatchSync(ApplyViewRefineAction())
+        : null,
+    project: FieldVm(
+      value: views.project,
+      enabled: views.sample.sample?.project != null,
+      onChanged: (on) => dispatchSync(SetViewProjectAction(on: on)),
+    ),
+    onSaveProject: views.project
+        ? () => dispatch(SaveViewProjectAction())
+        : null,
+    draft: FieldVm(
+      value: views.draft,
+      onChanged: (text) => dispatchSync(SetDraftAction(text ?? '')),
+    ),
+    onShowDraft: views.draft.trim().isEmpty
+        ? null
+        : () => dispatchSync(SetViewSourceAction(views.draft)),
+    result: viewResultVmOf(views.result),
+    width: FieldVm(
+      value: views.width.lab,
+      onChanged: (w) => dispatchSync(SetWidthAction(w.domain)),
+    ),
+    density: FieldVm(
+      value: views.density.lab,
+      onChanged: (d) => dispatchSync(SetDensityAction(d.domain)),
+    ),
+    stage: viewStageOf(this, format: trendFormat()),
+    tab: FieldVm(
+      value: views.tab.lab,
+      onChanged: (t) => dispatchSync(SetTabAction(t.domain)),
+    ),
+    checks: [for (final c in views.shownChecks) c.vm].lock,
+    problems: views.problems,
+    onBack: () => dispatch(GoAction.pop()),
+    onAction: (a) => dispatch(RunViewAction(a.name, a.context)),
+    onItem: (link) => dispatchSync(OpenViewPageAction.menu(link)),
+    onCrumb: (i) => dispatchSync(GoViewCrumbAction(i)),
+    onPageBack: views.stack.length > 1
+        ? () => dispatchSync(BackViewPageAction())
+        : null,
+    onTick: () => dispatchSync(TickClockAction()),
+  );
 }
 
 /// The view-model holds the part of the Store state the dumb-widget needs.
@@ -204,7 +202,7 @@ class _Vm extends Vm {
   final FieldVm<bool> project;
   final FieldVm<String?> draft;
   final VoidCallback? onShowDraft;
-  final String result;
+  final ViewResultVm? result;
   final FieldVm<LabWidth> width;
   final FieldVm<LabDensity> density;
   final ViewStageVm stage;

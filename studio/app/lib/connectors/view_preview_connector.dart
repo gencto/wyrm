@@ -44,7 +44,7 @@ class _Factory extends VmFactory<AppState, ViewPreviewConnector, _Vm>
 
   @override
   _Vm fromStore() => _Vm(
-    stage: viewStageOf(views, now: clock.now, format: trendFormat()),
+    stage: viewStageOf(this, format: trendFormat()),
     onAction: (a) => dispatch(RunViewAction(a.name, a.context)),
     onItem: (link) => dispatchSync(OpenViewPageAction.menu(link)),
     onCrumb: (i) => dispatchSync(GoViewCrumbAction(i)),

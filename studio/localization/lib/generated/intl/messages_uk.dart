@@ -1295,28 +1295,37 @@ class MessageLookup extends MessageLookupByLibrary {
 
   static String m554(value, key) => "Записати ${value} у ${key}?";
 
-  static String m555(part) => "${part} немає в каталозі";
+  static String m555(page) => "Сторінки ${page} немає.";
 
-  static String m556(n, who) => "${n} чекають на допуск: ${who}";
+  static String m556(action, key) => "Виконано ${action} на ${key}";
 
-  static String m557(value) => "було ${value}";
+  static String m557(action, key, answer) =>
+      "Виконано ${action} на ${key}: ${answer}";
 
-  static String m558(n) => "Групи спостереження · ${n}";
+  static String m558(value, key) => "Записано ${value} у ${key}";
 
-  static String m559(mode) =>
+  static String m559(part) => "${part} немає в каталозі";
+
+  static String m560(n, who) => "${n} чекають на допуск: ${who}";
+
+  static String m561(value) => "було ${value}";
+
+  static String m562(n) => "Групи спостереження · ${n}";
+
+  static String m563(mode) =>
       "З require_approval «${mode}» план вибраного варіанта виконує кроки запису без людини. Мітка — здогад асистента, а не перевірка. Прочитайте плитку, перш ніж вибрати її.";
 
-  static String m560(user) => "Вітаємо, ${user}";
+  static String m564(user) => "Вітаємо, ${user}";
 
-  static String m561(value) => "запустив би на ${value}";
+  static String m565(value) => "запустив би на ${value}";
 
-  static String m562(value) => "надіслав би ${value}";
+  static String m566(value) => "надіслав би ${value}";
 
-  static String m563(value) => "записав би ${value}";
+  static String m567(value) => "записав би ${value}";
 
-  static String m564(level) => "Щоб увімкнути, потрібен рівень ${level}";
+  static String m568(level) => "Щоб увімкнути, потрібен рівень ${level}";
 
-  static String m565(site) => "wyrmd на ${site}";
+  static String m569(site) => "wyrmd на ${site}";
 
   final messages = _notInlinedMessages(_notInlinedMessages);
   static Map<String, Function> _notInlinedMessages(_) => <String, Function>{
@@ -5215,6 +5224,9 @@ class MessageLookup extends MessageLookupByLibrary {
       "Ще нічого не перевірено.",
     ),
     "viewsNoData": MessageLookupByLibrary.simpleMessage("немає даних"),
+    "viewsOpening": MessageLookupByLibrary.simpleMessage(
+      "Views lab відкривається…",
+    ),
     "viewsPaste": MessageLookupByLibrary.simpleMessage("Вставити JSONL"),
     "viewsPasted": MessageLookupByLibrary.simpleMessage("Вставлене"),
     "viewsProject": MessageLookupByLibrary.simpleMessage("Проєкт"),
@@ -5222,6 +5234,10 @@ class MessageLookup extends MessageLookupByLibrary {
       "Застосувати уточнення",
     ),
     "viewsResult": MessageLookupByLibrary.simpleMessage("Остання дія"),
+    "viewsResultNoPage": m555,
+    "viewsResultRan": m556,
+    "viewsResultRanAnswer": m557,
+    "viewsResultWrote": m558,
     "viewsRun": MessageLookupByLibrary.simpleMessage("Виконати"),
     "viewsRunning": MessageLookupByLibrary.simpleMessage("працює"),
     "viewsSample": MessageLookupByLibrary.simpleMessage("Зразок"),
@@ -5234,7 +5250,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "viewsTabData": MessageLookupByLibrary.simpleMessage("Дані"),
     "viewsTabMessages": MessageLookupByLibrary.simpleMessage("A2UI"),
     "viewsUncertain": MessageLookupByLibrary.simpleMessage("непевне"),
-    "viewsUnknownPart": m555,
+    "viewsUnknownPart": m559,
     "viewsWidthDesktop": MessageLookupByLibrary.simpleMessage("Стіл"),
     "viewsWidthPanel": MessageLookupByLibrary.simpleMessage("Панель 10\""),
     "viewsWidthPhone": MessageLookupByLibrary.simpleMessage("Телефон"),
@@ -5248,17 +5264,17 @@ class MessageLookup extends MessageLookupByLibrary {
     "waitingInQuarantine": MessageLookupByLibrary.simpleMessage(
       "Чекає в карантині",
     ),
-    "waitingToBeLetIn": m556,
-    "wasValue": m557,
+    "waitingToBeLetIn": m560,
+    "wasValue": m561,
     "wasWord": MessageLookupByLibrary.simpleMessage("було"),
     "watchGroup": MessageLookupByLibrary.simpleMessage("Група спостереження"),
-    "watchGroups": m558,
-    "waysCaution": m559,
+    "watchGroups": m562,
+    "waysCaution": m563,
     "waysNote": MessageLookupByLibrary.simpleMessage(
       "Вибір — це нове прохання. Його план перевіряють, і він чекає на ваше схвалення крок за кроком.",
     ),
     "waysOut": MessageLookupByLibrary.simpleMessage("Що далі"),
-    "welcomeUser": m560,
+    "welcomeUser": m564,
     "whatItRead": MessageLookupByLibrary.simpleMessage("Що прочитано"),
     "whyAnnounce": MessageLookupByLibrary.simpleMessage(
       "На брокері може бути вимкнено gateway.announce (захищені сайти), або його gateway слухає лише loopback.",
@@ -5319,10 +5335,10 @@ class MessageLookup extends MessageLookupByLibrary {
     "wordOrderReason": MessageLookupByLibrary.simpleMessage(
       "Задається типом даних: суфіксом _wswap, _bswap або _wbswap.",
     ),
-    "wouldRun": m561,
-    "wouldSend": m562,
-    "wouldWrite": m563,
-    "writableNeeds": m564,
+    "wouldRun": m565,
+    "wouldSend": m566,
+    "wouldWrite": m567,
+    "writableNeeds": m568,
     "wrongPassword": MessageLookupByLibrary.simpleMessage(
       "Неправильний користувач або пароль. Попросіть адміністратора скинути пароль; gateway ніколи не надсилає його поштою.",
     ),
@@ -5334,7 +5350,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "wsLinks": MessageLookupByLibrary.simpleMessage("Лінки"),
     "wsSites": MessageLookupByLibrary.simpleMessage("Сайти"),
     "wsSystem": MessageLookupByLibrary.simpleMessage("Система"),
-    "wyrmdOn": m565,
+    "wyrmdOn": m569,
     "yes": MessageLookupByLibrary.simpleMessage("так"),
     "youTag": MessageLookupByLibrary.simpleMessage("ВИ"),
     "yourAnswers": MessageLookupByLibrary.simpleMessage("Ваші відповіді"),

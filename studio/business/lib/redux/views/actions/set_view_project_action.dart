@@ -14,7 +14,9 @@ class SetViewProjectAction extends Action with SyncsView {
     if (on == views.project) {
       return null;
     }
-    syncView = resetView = true;
-    return state.copyWith.views(project: on, stack: const .empty());
+    return synced(
+      state.copyWith.views(project: on, stack: const .empty()),
+      reset: true,
+    );
   }
 }

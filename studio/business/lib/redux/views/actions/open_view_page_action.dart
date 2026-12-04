@@ -1,5 +1,6 @@
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:models/view_place.dart';
+import 'package:models/view_result.dart';
 
 import '../../../wyrm/views/view_now.dart';
 import '../../../wyrm/views/view_shell.dart';
@@ -31,9 +32,7 @@ class OpenViewPageAction extends Action with SyncsView {
   AppState? reduce() {
     final project = viewNow(state.views).project;
     if (project == null || project.page(page) == null) {
-      return state.copyWith.views(
-        result: 'There is no page `$page` to open.',
-      );
+      return state.copyWith.views(result: ViewResult.noPage(page: page));
     }
     final place = ViewPlace(page: page, params: params.lock);
     final home = ViewPlace(page: project.home);
@@ -46,7 +45,9 @@ class OpenViewPageAction extends Action with SyncsView {
     if (stack.lock == views.stack) {
       return null;
     }
-    syncView = resetView = true;
-    return state.copyWith.views(stack: stack.lock, result: null);
+    return synced(
+      state.copyWith.views(stack: stack.lock, result: null),
+      reset: true,
+    );
   }
 }

@@ -19,14 +19,17 @@ class PickViewSampleAction extends Action with SyncsView {
     if (sample == null) {
       return null;
     }
-    syncView = resetView = true;
-    return state.copyWith.views(
-      sample: ViewOrigin.sample(sample),
-      source: views.docs[sample.doc] ?? '',
-      refine: '',
-      project: views.project && sample.project != null,
-      stack: const .empty(),
-      result: null,
-    );
+    return synced(pickedSample(state, sample), reset: true);
   }
 }
+
+/// [s] with [sample] on screen from its first message: no refine turn,
+/// the project's home page.
+AppState pickedSample(AppState s, ViewSample sample) => s.copyWith.views(
+  sample: ViewOrigin.sample(sample),
+  source: s.views.docs[sample.doc] ?? '',
+  refine: '',
+  project: s.views.project && sample.project != null,
+  stack: const .empty(),
+  result: null,
+);

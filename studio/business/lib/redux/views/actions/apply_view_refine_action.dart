@@ -17,7 +17,6 @@ class ApplyViewRefineAction extends Action with SyncsView {
     if (turn == null || turn == views.refine) {
       return null;
     }
-    syncView = true;
-    return state.copyWith.views(refine: turn);
+    return synced(state.copyWith.views(refine: turn), reset: false);
   }
 }

@@ -88,6 +88,7 @@ Widget _app(
   String surfaceId = 'demo-plant',
   bool shell = false,
   bool confirm = true,
+  bool busy = false,
   GlobalKey<ViewSurfaceState>? key,
 }) {
   final surface = ViewSurface(
@@ -99,6 +100,7 @@ Widget _app(
     format: _format(),
     onAction: _fired.add,
     confirm: (_, _) async => confirm,
+    busy: busy,
   );
   return MaterialApp(
     debugShowCheckedModeBanner: false,
@@ -412,6 +414,29 @@ void main() {
       await _end(tester);
     });
 
+    testWidgets('while an action runs, no other one starts', (tester) async {
+      await _size(tester, const Size(1280, 900));
+      await tester.pumpWidget(
+        _app(_lines('demo-plant.a2ui.jsonl'), _plant(), busy: true),
+      );
+      await tester.pump();
+
+      expect(find.bySemanticsLabel(S.current.viewsRunning), findsOneWidget);
+      await tester.tap(find.text('Reset S7 marker word'));
+      await tester.pump();
+      expect(_fired, isEmpty);
+
+      await tester.pumpWidget(
+        _app(_lines('demo-plant.a2ui.jsonl'), _plant()),
+      );
+      await tester.pump();
+      expect(find.bySemanticsLabel(S.current.viewsRunning), findsNothing);
+      await tester.tap(find.text('Reset S7 marker word'));
+      await tester.pump();
+      expect(_fired.single.name, 'wyrm.set');
+      await _end(tester);
+    });
+
     testWidgets('a write that is not confirmed is not made', (tester) async {
       await _size(tester, const Size(1280, 900));
       await tester.pumpWidget(
@@ -609,15 +634,14 @@ void main() {
         project: FieldVm(value: false, onChanged: (_) {}),
         draft: FieldVm(value: '', onChanged: (_) {}),
         onShowDraft: null,
-        result: '',
+        result: null,
         width: FieldVm(value: LabWidth.desktop, onChanged: (_) {}),
         density: FieldVm(value: LabDensity.auto, onChanged: (_) {}),
         stage: ViewStageVm(
           surfaceId: 'demo-plant',
           messages: _lines('demo-plant.a2ui.jsonl').lock,
           data: {
-            for (final MapEntry(:key, :value) in _plant().entries)
-              key: ?value,
+            for (final MapEntry(:key, :value) in _plant().entries) key: ?value,
           }.lock,
           format: _format(),
           shell: shell,

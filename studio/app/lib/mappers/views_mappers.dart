@@ -4,6 +4,7 @@ import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:models/view_alarm_level.dart';
 import 'package:models/view_check.dart';
 import 'package:models/view_check_level.dart';
+import 'package:models/view_result.dart';
 import 'package:models/views_density.dart';
 import 'package:models/views_tab.dart';
 import 'package:models/views_width.dart';
@@ -12,6 +13,7 @@ import 'package:ui/models/tone.dart';
 import 'package:ui/pages/views_lab_data.dart';
 import 'package:ui/views/view_checks.dart';
 import 'package:ui/views/view_project_shell.dart';
+import 'package:ui/views/view_result_vm.dart';
 import 'package:ui/views/view_stage.dart';
 import 'package:ui/views/view_style.dart';
 
@@ -86,20 +88,20 @@ extension ViewAlarmLevelState on ViewAlarmLevel {
   };
 }
 
-/// The page on screen in [views] and the project around it, as the lab's
-/// stage and a preview window draw them; the frame's clock at [now].
-ViewStageVm viewStageOf(
-  SelectViews views, {
-  required DateTime now,
-  required TrendFormat format,
-}) {
+/// The page on screen and the project around it, as the lab's stage and a
+/// preview window draw them: the frame's clock at the state's time, and
+/// whether an action of the page runs or the lab is still opening.
+ViewStageVm viewStageOf(Selectors r, {required TrendFormat format}) {
+  final views = r.views;
   final doc = views.doc;
   return ViewStageVm(
     surfaceId: doc.surfaceId ?? '',
     messages: doc.lines.lock,
     data: views.data,
     format: format,
-    shell: views.shell?.vm(now),
+    shell: views.shell?.vm(r.clock.now),
+    busy: r.waiting.runView,
+    opening: r.waiting.viewsLab,
   );
 }
 
@@ -142,3 +144,18 @@ extension ViewNavEntryDrawn on ViewNavEntry {
     children: [for (final c in children) c.vm],
   );
 }
+
+/// What the last action of a view did, for the lab to say.
+ViewResultVm? viewResultVmOf(ViewResult? r) => switch (r) {
+  ViewResultWrote(:final key, :final shown) => ViewWroteVm(
+    key: key,
+    shown: shown,
+  ),
+  ViewResultRan(:final key, :final action, :final answer) => ViewRanVm(
+    key: key,
+    action: action,
+    answer: answer,
+  ),
+  ViewResultNoPage(:final page) => ViewNoPageVm(page: page),
+  null => null,
+};

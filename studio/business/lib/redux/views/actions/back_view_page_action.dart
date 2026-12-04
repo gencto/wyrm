@@ -9,7 +9,9 @@ class BackViewPageAction extends Action with SyncsView {
     if (views.stack.length < 2) {
       return null;
     }
-    syncView = resetView = true;
-    return state.copyWith.views(stack: views.stack.removeLast());
+    return synced(
+      state.copyWith.views(stack: views.stack.removeLast()),
+      reset: true,
+    );
   }
 }

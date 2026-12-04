@@ -1298,28 +1298,37 @@ class MessageLookup extends MessageLookupByLibrary {
 
   static String m554(value, key) => "Write ${value} to ${key}?";
 
-  static String m555(part) => "${part} is not in the catalog";
+  static String m555(page) => "There is no page ${page} to open.";
 
-  static String m556(n, who) => "${n} waiting to be let in: ${who}";
+  static String m556(action, key) => "Ran ${action} on ${key}";
 
-  static String m557(value) => "was ${value}";
+  static String m557(action, key, answer) =>
+      "Ran ${action} on ${key}: ${answer}";
 
-  static String m558(n) => "Watch groups · ${n}";
+  static String m558(value, key) => "Wrote ${value} to ${key}";
 
-  static String m559(mode) =>
+  static String m559(part) => "${part} is not in the catalog";
+
+  static String m560(n, who) => "${n} waiting to be let in: ${who}";
+
+  static String m561(value) => "was ${value}";
+
+  static String m562(n) => "Watch groups · ${n}";
+
+  static String m563(mode) =>
       "With require_approval “${mode}”, the plan of a pick runs its write steps without a person. The tag is the assistant\'s guess, not a check. Read a tile before you pick it.";
 
-  static String m560(user) => "Welcome, ${user}";
+  static String m564(user) => "Welcome, ${user}";
 
-  static String m561(value) => "would run on ${value}";
+  static String m565(value) => "would run on ${value}";
 
-  static String m562(value) => "would send ${value}";
+  static String m566(value) => "would send ${value}";
 
-  static String m563(value) => "would write ${value}";
+  static String m567(value) => "would write ${value}";
 
-  static String m564(level) => "Turning this on needs ${level} level";
+  static String m568(level) => "Turning this on needs ${level} level";
 
-  static String m565(site) => "wyrmd on ${site}";
+  static String m569(site) => "wyrmd on ${site}";
 
   final messages = _notInlinedMessages(_notInlinedMessages);
   static Map<String, Function> _notInlinedMessages(_) => <String, Function>{
@@ -5132,6 +5141,9 @@ class MessageLookup extends MessageLookupByLibrary {
       "Nothing is checked yet.",
     ),
     "viewsNoData": MessageLookupByLibrary.simpleMessage("no data"),
+    "viewsOpening": MessageLookupByLibrary.simpleMessage(
+      "Opening the views lab…",
+    ),
     "viewsPaste": MessageLookupByLibrary.simpleMessage("Paste JSONL"),
     "viewsPasted": MessageLookupByLibrary.simpleMessage("Pasted"),
     "viewsProject": MessageLookupByLibrary.simpleMessage("Project"),
@@ -5139,6 +5151,10 @@ class MessageLookup extends MessageLookupByLibrary {
       "Apply the refine turn",
     ),
     "viewsResult": MessageLookupByLibrary.simpleMessage("Last action"),
+    "viewsResultNoPage": m555,
+    "viewsResultRan": m556,
+    "viewsResultRanAnswer": m557,
+    "viewsResultWrote": m558,
     "viewsRun": MessageLookupByLibrary.simpleMessage("Run"),
     "viewsRunning": MessageLookupByLibrary.simpleMessage("running"),
     "viewsSample": MessageLookupByLibrary.simpleMessage("Sample"),
@@ -5149,7 +5165,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "viewsTabData": MessageLookupByLibrary.simpleMessage("Data"),
     "viewsTabMessages": MessageLookupByLibrary.simpleMessage("A2UI"),
     "viewsUncertain": MessageLookupByLibrary.simpleMessage("uncertain"),
-    "viewsUnknownPart": m555,
+    "viewsUnknownPart": m559,
     "viewsWidthDesktop": MessageLookupByLibrary.simpleMessage("Desktop"),
     "viewsWidthPanel": MessageLookupByLibrary.simpleMessage("Panel 10\""),
     "viewsWidthPhone": MessageLookupByLibrary.simpleMessage("Phone"),
@@ -5163,17 +5179,17 @@ class MessageLookup extends MessageLookupByLibrary {
     "waitingInQuarantine": MessageLookupByLibrary.simpleMessage(
       "Waiting in quarantine",
     ),
-    "waitingToBeLetIn": m556,
-    "wasValue": m557,
+    "waitingToBeLetIn": m560,
+    "wasValue": m561,
     "wasWord": MessageLookupByLibrary.simpleMessage("was"),
     "watchGroup": MessageLookupByLibrary.simpleMessage("Watch group"),
-    "watchGroups": m558,
-    "waysCaution": m559,
+    "watchGroups": m562,
+    "waysCaution": m563,
     "waysNote": MessageLookupByLibrary.simpleMessage(
       "A pick is a new ask. Its plan is checked and waits for your approval, step by step.",
     ),
     "waysOut": MessageLookupByLibrary.simpleMessage("Ways out"),
-    "welcomeUser": m560,
+    "welcomeUser": m564,
     "whatItRead": MessageLookupByLibrary.simpleMessage("What it read"),
     "whyAnnounce": MessageLookupByLibrary.simpleMessage(
       "The broker may have gateway.announce off (hardened sites), or its gateway listens on loopback only.",
@@ -5234,10 +5250,10 @@ class MessageLookup extends MessageLookupByLibrary {
     "wordOrderReason": MessageLookupByLibrary.simpleMessage(
       "Set by the data type: its _wswap, _bswap or _wbswap suffix.",
     ),
-    "wouldRun": m561,
-    "wouldSend": m562,
-    "wouldWrite": m563,
-    "writableNeeds": m564,
+    "wouldRun": m565,
+    "wouldSend": m566,
+    "wouldWrite": m567,
+    "writableNeeds": m568,
     "wrongPassword": MessageLookupByLibrary.simpleMessage(
       "User or password is wrong. Ask an administrator to reset it; the gateway never sends it by mail.",
     ),
@@ -5249,7 +5265,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "wsLinks": MessageLookupByLibrary.simpleMessage("Links"),
     "wsSites": MessageLookupByLibrary.simpleMessage("Sites"),
     "wsSystem": MessageLookupByLibrary.simpleMessage("System"),
-    "wyrmdOn": m565,
+    "wyrmdOn": m569,
     "yes": MessageLookupByLibrary.simpleMessage("yes"),
     "youTag": MessageLookupByLibrary.simpleMessage("YOU"),
     "yourAnswers": MessageLookupByLibrary.simpleMessage("Your answers"),

@@ -118,6 +118,7 @@ import 'package:models/view_origin.dart';
 import 'package:models/view_place.dart';
 import 'package:models/view_project_content.dart';
 import 'package:models/view_project_entry.dart';
+import 'package:models/view_result.dart';
 import 'package:models/views_density.dart';
 import 'package:models/views_tab.dart';
 import 'package:models/views_width.dart';
@@ -216,6 +217,7 @@ import 'tasks/actions/retrieve_tasks_action.dart';
 import 'updates/actions/rollback_package_action.dart';
 import 'updates/actions/update_package_action.dart';
 import 'views/actions/open_views_lab_action.dart';
+import 'views/actions/run_view_action.dart';
 
 /// The facade: mix it in and every substate's selectors are in scope.
 ///
@@ -309,6 +311,9 @@ mixin NothingInFlight on Selectors {
 extension WaitingFor on Waiting {
   /// The views lab reads its catalog and samples.
   bool get viewsLab => on<OpenViewsLabAction>();
+
+  /// An action of a view runs (`wyrm.set`, `wyrm.invoke`).
+  bool get runView => on<RunViewAction>();
 
   /// `LogInAction` is in flight.
   bool get logIn => on<LogInAction>();
@@ -3383,7 +3388,7 @@ extension type SelectViews(AppState _state) {
   IList<ViewCheck> get checks => _state.views.checks;
 
   /// Returns result
-  String? get result => _state.views.result;
+  ViewResult? get result => _state.views.result;
 
   /// Returns open
   bool get open => _state.views.open;

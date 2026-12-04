@@ -8,9 +8,12 @@ import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../charts/trend.dart';
+import '../containers/refresh_frame.dart';
+import '../indicators/sweep_bar.dart';
 import '../models/view_callbacks.dart';
 import '../overlays/confirm_dialog.dart';
 import '../theme/extensions/colors.dart';
+import '../theme/motion.dart';
 import '../theme/typography.dart';
 import 'catalog/bind.dart';
 import 'catalog/part_data.dart' show ViewAsk, a2uiMessageOf;
@@ -80,6 +83,7 @@ class ViewSurface extends StatefulWidget {
     required this.onAction,
     this.padding,
     this.confirm,
+    this.busy = false,
     super.key,
   });
 
@@ -96,6 +100,11 @@ class ViewSurface extends StatefulWidget {
   /// Asks before a write (tests answer without a dialog); the confirm
   /// dialog of the design system when null.
   final ViewConfirm<ViewActionVm>? confirm;
+
+  /// An action of this view is running: a strip sweeps along the top edge,
+  /// and the surface starts no other action until it ended, so a second
+  /// tap does not send the same write again.
+  final bool busy;
 
   @override
   State<ViewSurface> createState() => ViewSurfaceState();
@@ -242,7 +251,7 @@ class ViewSurfaceState extends State<ViewSurface> implements ActionDelegate {
     Widget Function(SurfaceDefinition, Catalog, String, DataContext)
     buildWidget,
   ) {
-    if (event.isUserAction) {
+    if (event.isUserAction && !widget.busy) {
       final action = UserActionEvent.fromMap(event.toMap());
       unawaited(
         _run(
@@ -261,7 +270,7 @@ class ViewSurfaceState extends State<ViewSurface> implements ActionDelegate {
   Future<void> _run(ViewActionVm action) async {
     if (action.kind != .open) {
       final ask = widget.confirm ?? _ask;
-      if (!await ask(context, action) || !mounted) {
+      if (!await ask(context, action) || !mounted || widget.busy) {
         return;
       }
     }
@@ -302,9 +311,34 @@ class ViewSurfaceState extends State<ViewSurface> implements ActionDelegate {
   Widget build(BuildContext context) => ViewScope(
     density: widget.density,
     format: widget.format,
-    child: SingleChildScrollView(
-      padding: widget.padding ?? EdgeInsets.all(widget.density.pad),
-      child: _surface,
+    child: Stack(
+      children: [
+        SingleChildScrollView(
+          padding: widget.padding ?? EdgeInsets.all(widget.density.pad),
+          child: _surface,
+        ),
+        if (widget.busy)
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: IgnorePointer(
+              child: Semantics(
+                label: S.current.viewsRunning,
+                liveRegion: true,
+                child: reduceMotion(context)
+                    ? Container(
+                        height: RefreshFrame.height,
+                        color: context.colors.ember.withValues(alpha: .6),
+                      )
+                    : SweepBar.strip(
+                        color: context.colors.ember,
+                        height: RefreshFrame.height,
+                      ),
+              ),
+            ),
+          ),
+      ],
     ),
   );
 }

@@ -1,5 +1,7 @@
+import 'package:async_redux/async_redux.dart';
 import 'package:models/error_kind.dart';
 import 'package:models/view_action_kind.dart';
+import 'package:models/view_result.dart';
 
 import '../../../wyrm/calls.dart';
 import '../../../wyrm/decode/view_command.dart';
@@ -13,7 +15,7 @@ import 'open_view_page_action.dart';
 /// `wyrm.invoke {key, action, args?}` or `wyrm.open {page, params}`. The
 /// call is made with the viewer's session; a refusal is an error of
 /// docs/design/specs/errors.md like any other write.
-class RunViewAction extends Action with WaitingAction {
+class RunViewAction extends Action with WaitingAction, NonReentrant {
   RunViewAction(this.name, this.context);
 
   final String name;
@@ -42,7 +44,9 @@ class RunViewAction extends Action with WaitingAction {
           () => deps.wyrm.set(key, value),
           write: true,
         );
-        return state.copyWith.views(result: 'Wrote $shown to $key');
+        return state.copyWith.views(
+          result: ViewResult.wrote(key: key, shown: shown),
+        );
       case ViewCommandIncomplete(
         kind: ViewActionKind.invoke || ViewActionKind.open,
       ):
@@ -57,9 +61,11 @@ class RunViewAction extends Action with WaitingAction {
           requireSuccess(r, key, action);
         }
         return state.copyWith.views(
-          result: rows.isEmpty
-              ? 'Ran $action on $key'
-              : 'Ran $action on $key: ${viewAnswerText(rows.first)}',
+          result: ViewResult.ran(
+            key: key,
+            action: action,
+            answer: rows.isEmpty ? null : viewAnswerText(rows.first),
+          ),
         );
       case ViewOpenCommand(:final page, :final params):
         await null;

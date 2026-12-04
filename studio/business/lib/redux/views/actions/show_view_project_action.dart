@@ -22,9 +22,8 @@ class ShowViewProjectAction extends Action with SyncsView {
   @override
   Future<AppState?> reduce() async {
     final me = await deps.session?.identity();
-    syncView = resetView = true;
     // The project's frame shows the time from the first frame on.
-    return state
+    final shown = state
         .copyWith(clock: state.clock.copyWith(now: deps.clock()))
         .copyWith
         .views(
@@ -43,5 +42,6 @@ class ShowViewProjectAction extends Action with SyncsView {
           stack: const .empty(),
           result: null,
         );
+    return synced(shown, reset: true);
   }
 }

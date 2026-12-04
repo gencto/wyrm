@@ -8,6 +8,7 @@ import 'package:models/view_key_state.dart';
 import 'package:models/view_origin.dart';
 import 'package:models/view_place.dart';
 import 'package:models/view_project_entry.dart';
+import 'package:models/view_result.dart';
 import 'package:models/view_sample.dart';
 import 'package:models/views_density.dart';
 import 'package:models/views_tab.dart';
@@ -31,7 +32,7 @@ abstract class ViewsState with _$ViewsState {
     @Default(IMapConst({})) IMap<String, Object> data,
     @Default(IMapConst({})) IMap<String, IList<String>> children,
     @Default(IListConst([])) IList<ViewCheck> checks,
-    String? result,
+    ViewResult? result,
     @Default(false) bool open,
     @Default(IMapConst({})) IMap<String, ViewKeyState> keys,
     @Default(IMapConst({})) IMap<String, ViewAlarmLevel> alarms,

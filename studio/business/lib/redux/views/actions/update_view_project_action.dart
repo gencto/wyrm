@@ -51,13 +51,14 @@ class UpdateViewProjectAction extends Action with SyncsView {
     final stays =
         views.stack.isEmpty ||
         (stack.isNotEmpty && stack.last == views.stack.last);
-    syncView = true;
-    resetView = !stays;
-    return state.copyWith.views(
-      docs: docs,
-      manifest: manifest,
-      stack: stays ? stack.lock : const IListConst<ViewPlace>([]),
-      result: null,
+    return synced(
+      state.copyWith.views(
+        docs: docs,
+        manifest: manifest,
+        stack: stays ? stack.lock : const IListConst<ViewPlace>([]),
+        result: null,
+      ),
+      reset: !stays,
     );
   }
 

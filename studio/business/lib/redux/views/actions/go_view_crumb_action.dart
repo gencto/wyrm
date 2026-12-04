@@ -13,7 +13,9 @@ class GoViewCrumbAction extends Action with SyncsView {
     if (index < 0 || index >= views.stack.length - 1) {
       return null;
     }
-    syncView = resetView = true;
-    return state.copyWith.views(stack: views.stack.sublist(0, index + 1));
+    return synced(
+      state.copyWith.views(stack: views.stack.sublist(0, index + 1)),
+      reset: true,
+    );
   }
 }

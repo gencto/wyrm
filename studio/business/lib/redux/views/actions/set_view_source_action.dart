@@ -30,22 +30,25 @@ class SetViewSourceAction extends Action with SyncsView {
       }
       final docs = views.docs.add(file, text);
       final stays = file == page.doc || _keeps(text, now.place?.page);
-      syncView = true;
-      resetView = !stays;
-      return state.copyWith.views(
-        docs: docs,
-        stack: stays ? views.stack : const .empty(),
-        result: null,
+      return synced(
+        state.copyWith.views(
+          docs: docs,
+          stack: stays ? views.stack : const .empty(),
+          result: null,
+        ),
+        reset: !stays,
       );
     }
-    syncView = resetView = true;
-    return state.copyWith.views(
-      sample: const ViewOrigin.pasted(),
-      source: text,
-      refine: '',
-      project: false,
-      stack: const .empty(),
-      result: null,
+    return synced(
+      state.copyWith.views(
+        sample: const ViewOrigin.pasted(),
+        source: text,
+        refine: '',
+        project: false,
+        stack: const .empty(),
+        result: null,
+      ),
+      reset: true,
     );
   }
 

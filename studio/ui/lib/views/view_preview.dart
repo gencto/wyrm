@@ -46,6 +46,7 @@ class ViewPreview extends StatelessWidget {
           density: density,
           format: stage.format,
           onAction: onAction,
+          busy: stage.busy,
         );
         return switch (stage.shell) {
           final vm? => ViewProjectShell(

@@ -208,7 +208,7 @@ sequenceDiagram
     User->>UI: onAction
     UI->>VM: onAction()
     VM->>A1: dispatch
-    Note over A1: WaitingAction · async
+    Note over A1: WaitingAction · NonReentrant · async
     A1->>ST: copyWith(views.result)
     A1->>ST: dispatchSync(OpenViewPageAction)
 ```

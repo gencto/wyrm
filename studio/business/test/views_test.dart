@@ -1,6 +1,7 @@
 import 'package:async_redux/async_redux.dart';
 import 'package:business/redux/app_state.dart';
 import 'package:business/redux/services/view_bridge/view_bridge.dart';
+import 'package:business/redux/views/actions/add_view_keys_action.dart';
 import 'package:business/redux/views/actions/apply_view_refine_action.dart';
 import 'package:business/redux/views/actions/back_view_page_action.dart';
 import 'package:business/redux/views/actions/close_views_lab_action.dart';
@@ -24,6 +25,7 @@ import 'package:models/view_action_kind.dart';
 import 'package:models/view_check_level.dart';
 import 'package:models/view_key_state.dart';
 import 'package:models/view_origin.dart';
+import 'package:models/view_result.dart';
 import 'package:models/view_sample.dart';
 import 'package:wyrm_client/wyrm_client.dart' hide Grant;
 
@@ -631,7 +633,10 @@ not json
       final set = api.calls.where((c) => c.op == 'set').single;
       expect(set.key, '$_sim/d1/sp');
       expect(set.value, const VFloat(22.5));
-      expect(store.state.views.result, 'Wrote 22.5 to $_sim/d1/sp');
+      expect(
+        store.state.views.result,
+        const ViewResult.wrote(key: '$_sim/d1/sp', shown: '22.5'),
+      );
 
       api.errors['$_cpu/mw'] = WyrmException.of(
         Status.permissionDenied,
@@ -711,6 +716,96 @@ not json
         depsOf(store).viewBridge.subscribed,
         contains('wy/plant/downstream/modbus/plc1/v1/open'),
       );
+    });
+
+    // studio-rules §9: one intent, one state. Before, the sync of the
+    // bridge and the checks were dispatches of their own after the
+    // intent's state, and each one notified the screen.
+    group('one intent notifies once', () {
+      // The states the screen was told of while [act] ran: the broker's
+      // answers come later, in states of their own, and are not counted.
+      Future<int> changes(Store<AppState> store, void Function() act) async {
+        await pumpEventQueue();
+        final told = <AppState>[];
+        final sub = store.onChange.listen(told.add);
+        act();
+        final done = store.state;
+        await pumpEventQueue();
+        await sub.cancel();
+        return told.indexWhere((s) => identical(s, done)) + 1;
+      }
+
+      test('a sample picked: its state, its checks, the bridge', () async {
+        final store = await open();
+        final n = await changes(
+          store,
+          () => store.dispatchSync(
+            PickViewSampleAction(ViewSample.pumpStation),
+          ),
+        );
+
+        expect(n, 1);
+        expect(
+          depsOf(store).viewBridge.subscribed,
+          viewNow(store.state.views).bindings.keys,
+        );
+      });
+
+      test('a page opened and a step back', () async {
+        final store = await open();
+        store.dispatchSync(SetViewProjectAction(on: true));
+
+        expect(
+          await changes(
+            store,
+            () => store.dispatchSync(
+              OpenViewPageAction(
+                'device',
+                params: {'device': '$_sim/d1'},
+                root: true,
+              ),
+            ),
+          ),
+          1,
+        );
+        expect(
+          await changes(
+            store,
+            () => store.dispatchSync(BackViewPageAction()),
+          ),
+          1,
+        );
+      });
+
+      test('what the broker said of keys, with the checks again', () async {
+        final store = await open();
+        final n = await changes(
+          store,
+          () => store.dispatchSync(
+            AddViewKeysAction({
+              '$_cpu/temp': ViewKeyState.refused(
+                StatusCode.of(Status.permissionDenied),
+              ),
+            }),
+          ),
+        );
+
+        expect(n, 1);
+        expect(
+          store.state.views.checks.map((c) => c.key),
+          contains('$_cpu/temp'),
+        );
+      });
+
+      test('the same keys again change nothing', () async {
+        final store = await open();
+        final keys = {'$_cpu/temp': const ViewKeyState.ok()};
+        store.dispatchSync(AddViewKeysAction(keys));
+        final before = store.state;
+
+        store.dispatchSync(AddViewKeysAction(keys));
+        expect(identical(store.state, before), isTrue);
+      });
     });
   });
 }
