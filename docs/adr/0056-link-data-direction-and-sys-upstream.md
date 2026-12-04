@@ -1,6 +1,6 @@
 # ADR 0056 — The data direction of a link; `sys/upstream` shows every way data leaves the site
 
-**Status:** proposed (owner discussion 2026-12-04; nothing built) · 2026-12-04. Touches ADR 0015 (`sys/upstream`), ADR 0035 (platform upstreams), ADR 0026 (history sync), ADR 0043 (official links manifest).
+**Status:** accepted (owner 2026-12-04: "ок це робоча реалізація, давай так і зробим"; the three open questions answered below, the Studio layout still proposed) · 2026-12-04. Touches ADR 0015 (`sys/upstream`), ADR 0035 (platform upstreams), ADR 0026 (history sync), ADR 0043 (official links manifest).
 
 ## Context
 
@@ -15,25 +15,31 @@ Two things are mixed in the one word:
 
 The official manifest already sorts links by `category` (ADR 0043): Equipment, File stores, History sync, Apps, Messaging, Test.
 
-## Decision (proposed)
+## Decision
 
 1. **Key space unchanged.** A link of any direction is installed through `sys/links` and owns `wy/<site>/downstream/<link>`. `upstream/<site>` stays the node of a broker above. No virtual prefixes, no alias of a link under `upstream` (spec 01: full names, no virtual prefixes).
-2. **A link type declares its direction.** A new field `direction` in the official manifest (`links/official.json`), in the package manifest (`[package.metadata.wyrm-link]` → `wyrm-link.json`) and in the rows of `attr.catalog` on `sys/links`:
+2. **The category says the direction** (owner: "в категорію занесем", no field of its own). `category` becomes a closed set (`name_enum!`), and each category has one direction:
 
-   | `direction` | Meaning | Links today |
+   | Category | Direction | Links today |
    |---|---|---|
-   | `in` | brings data into the site | modbus, opcua, bacnet, knx, s7, snmp, mikrotik, mqtt, http, prometheus, mockdev |
-   | `out` | sends data out of the site | uplink, postgres, mysql, mongodb, influxdb, dynamodb |
-   | `site` | works inside the site | scheduler, alarm, dql, agent |
-   | `both` | both ways as its main use | to decide: file stores (backups go out, files are read), messaging (notices go out, commands come in) |
+   | Equipment | `in`: brings data into the site | modbus, opcua, bacnet, knx, s7, snmp, mikrotik, mqtt, http, prometheus |
+   | Platforms (new) | `out`: sends data out of the site | uplink (moves from Apps) |
+   | History sync | `out` | postgres, mysql, mongodb, influxdb, dynamodb |
+   | File stores | `both` (owner: "оба") | s3, gdrive, webdav, localfs |
+   | Messaging | `both` | telegram, slack |
+   | Apps | `site`: works inside the site | scheduler, alarm, dql, agent |
+   | Test | `in` | mockdev |
 
-   A package without the field is `in` (every link before this ADR was a device link or says otherwise in the official manifest). The broker never infers the direction from a name or a category.
+   A package names its category in its manifest (`[package.metadata.wyrm-link] category`, written to `wyrm-link.json`), the broker keeps it with the installed package, and `attr.catalog` carries it. A category this build does not know (a newer index, a third-party package) reads as `OrUnknown` and its direction is `in`: an output is never claimed for what the broker cannot place.
 3. **`sys/upstream` lists every way data leaves the site.**
    - Brokers above, as today (`add`, the `<site>` nodes, `connected`).
-   - `attr.outputs` on `sys/upstream`: one row per installed link whose direction is `out` (or `both`): `{link, title, driver or package, direction, state}`, `state` being the link's own state in `sys/links/<id>` (installed, connected, failed, …). The admin builds the rows from the registry and the link states it already holds; it reads nothing of the link's tree (principle 4).
+   - `attr.outputs` on `sys/upstream`: one row per installed link whose direction is `out` or `both`: `{link, title, driver or package, direction, state}`, `state` being the link's own state in `sys/links/<id>` (installed, connected, failed, …). The admin builds the rows from the registry and the link states it already holds; it reads nothing of the link's tree (principle 4).
    - Action `add_output ▸`: the install of `sys/links` (from Driver, Zip, Url, Repository) with the choices narrowed to `out` and `both` types. One install path, two entry points; level as the install's.
 4. **A common status of an output.** Today `uplink` shows `status`, `connected_since`, `published`, `dropped`, `queued`, `last_publish` per target, and a history sync link shows `status`, `error`, `cursor`, `last_batch`, `rows_sent`, `rows_refused`. An `out` link names, per target, at least `status`, `error`, `last_sent` (time of the last delivery) and `backlog` (what waits: values, rows or bytes, with its unit), so Studio can show one table "is my data leaving the site, and how far behind is it". The existing leaves stay; the common ones are added beside them.
-5. **Studio** shows four sections over the same keys: Devices (`in`), Sites below (`downstream/<site>`), Up (brokers above and `out` links, from `sys/upstream`), Site services (`site`).
+5. **Studio** (proposed, waiting for the owner): no new screen; the two that exist take the split.
+   - **Sites** (the layered map) becomes the map of where data comes from and where it goes: the top layer holds the brokers above *and* the outputs (`attr.outputs`: platforms, history sync, file stores, messaging), each card with `status`, `last_sent` and `backlog`; the middle this broker; the bottom the sites below and the device links. The top layer has **Add upstream broker** (as now) and **Add output**, which opens *Add a link* narrowed to `out` and `both` categories and installs through `sys/upstream ▸ add_output`.
+   - **Links** groups its list by direction: Devices, Outputs, Site services; a `both` link shows in Devices and in Outputs, with a two-way mark.
+   - **Add a link** gets the direction as the first chip row (All, Devices, Outputs, Site services) above the category chips; *Add output* opens it on Outputs.
 
 ## Consequences
 
@@ -49,8 +55,8 @@ The official manifest already sorts links by `category` (ADR 0043): Equipment, F
 - **A section of its own for platforms** (`wy/<site>/platforms/…`): makes `uplink` a built-in part, not a link (against ADR 0001: extension through links), and leaves the history sync links where they are.
 - **Direction from `category`**: no field to add, but File stores and Messaging have no single answer, and a package from outside the official manifest has no category the broker trusts.
 
-## Open questions for the owner
+## Owner answers (2026-12-04)
 
-1. `direction` as a field of its own (proposed) or from `category`.
-2. File stores and Messaging: `both`, or `out` with their inbound side as a detail.
-3. Whether `sys/upstream` gets `add_output`, or lists the outputs only and the install stays in `sys/links`.
+1. The direction comes from the category ("в категорію занесем").
+2. File stores and Messaging are `both` ("оба").
+3. `sys/upstream` gets `add_output` ("давай додамо додати вивід до sys/upstream"); the Studio layout of decision 5 is proposed, not yet answered.
