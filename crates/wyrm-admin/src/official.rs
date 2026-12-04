@@ -6,8 +6,9 @@
 
 use crate::packages::{platform, RepoEntry};
 use std::collections::BTreeMap;
+use wyrm_core::named::OrUnknown;
 use wyrm_core::Value;
-use wyrm_link_sdk::official::{self, Direction, Official};
+use wyrm_link_sdk::official::{self, Category, Direction, Official};
 use wyrm_link_sdk::package::PackageForm;
 
 /// `links/official.json` as this broker was built.
@@ -131,9 +132,128 @@ pub fn catalog(
     Value::Array(rows)
 }
 
+/// The category of a link on `driver` (`<driver>` or `pkg:<name>`): a built-in
+/// driver's from the embedded manifest; a package's from its repository index entry,
+/// else from the manifest when it names that package (an official package installed
+/// from a zip). `None`: nothing names it (its direction is `in`, ADR 0056).
+pub fn category_of(driver: &str, repo: &[RepoEntry]) -> Option<OrUnknown<Category>> {
+    let o = embedded();
+    match driver.strip_prefix("pkg:") {
+        Some(name) => repo
+            .iter()
+            .find(|e| e.name == name)
+            .and_then(|e| e.category.clone())
+            .or_else(|| o.by_package(name).map(|(l, _)| l.category.into())),
+        None => o.by_driver(driver).map(|l| l.category.into()),
+    }
+}
+
+/// The direction of a link on `driver` ([`category_of`]; `in` when nothing names it).
+pub fn direction_of(driver: &str, repo: &[RepoEntry]) -> Direction {
+    Direction::of(category_of(driver, repo).as_ref())
+}
+
+/// One way data leaves the site, for `attr.outputs` on `sys/upstream`.
+pub struct Output<'a> {
+    /// The link id (`downstream/<link>`).
+    pub link: &'a str,
+    /// Its driver (`pkg:<name>` for a package); empty for a link built into the broker.
+    pub driver: &'a str,
+    /// A link built into the broker (`uplink`): not in `sys/links`.
+    pub builtin: bool,
+}
+
+/// `attr.outputs` of `sys/upstream` (ADR 0056): one row per link whose category's
+/// direction is `out` or `both`, in the order given: `link`, `driver`, `builtin`,
+/// `title`, `category`, `direction`. The state of a link is read from its own
+/// `sys/links/<id>` (a built-in one has none there).
+pub fn outputs(links: &[Output<'_>], repo: &[RepoEntry]) -> Value {
+    let o = embedded();
+    let rows = links
+        .iter()
+        .filter_map(|l| {
+            let (category, title) = if l.builtin {
+                let m = o.links.iter().find(|m| m.id == l.link)?;
+                (Some(OrUnknown::Known(m.category)), m.title.clone())
+            } else {
+                let title = match l.driver.strip_prefix("pkg:") {
+                    Some(name) => repo
+                        .iter()
+                        .find(|e| e.name == name && !e.title.is_empty())
+                        .map(|e| e.title.clone())
+                        .or_else(|| o.by_package(name).map(|(m, _)| m.title.clone())),
+                    None => o.by_driver(l.driver).map(|m| m.title.clone()),
+                };
+                (
+                    category_of(l.driver, repo),
+                    title.unwrap_or_else(|| l.link.to_owned()),
+                )
+            };
+            let direction = Direction::of(category.as_ref());
+            direction.is_output().then(|| {
+                Value::Map(BTreeMap::from([
+                    ("link".to_owned(), s(l.link)),
+                    ("driver".to_owned(), s(l.driver)),
+                    ("builtin".to_owned(), Value::Bool(l.builtin)),
+                    ("title".to_owned(), Value::Str(title)),
+                    (
+                        "category".to_owned(),
+                        s(category.as_ref().map_or("", OrUnknown::name)),
+                    ),
+                    ("direction".to_owned(), s(direction.name())),
+                ]))
+            })
+        })
+        .collect();
+    Value::Array(rows)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn outputs_are_the_links_whose_data_leaves_the_site() {
+        let host = platform();
+        let repo = vec![
+            RepoEntry {
+                category: Some(OrUnknown::of("History sync")),
+                ..process("tsdb", "1.0.0", &host, "Time series")
+            },
+            RepoEntry {
+                category: Some(OrUnknown::of("Robots")),
+                ..process("robot", "1.0.0", &host, "Robot")
+            },
+        ];
+        let out = |link: &'static str, driver: &'static str, builtin: bool| Output {
+            link,
+            driver,
+            builtin,
+        };
+        let v = outputs(
+            &[
+                out("plc", "modbus", false),
+                out("hist", "pkg:tsdb", false),
+                out("bot", "pkg:robot", false),
+                out("files", "pkg:s3", false),
+                out("uplink", "", true),
+                out("own", "pkg:unknown-zip", false),
+            ],
+            &repo,
+        );
+        let Value::Array(rows) = v else { panic!() };
+        let links: Vec<_> = rows.iter().map(|r| field(r, "link")).collect();
+        assert_eq!(links, ["hist", "files", "uplink"]);
+        assert_eq!(field(&rows[0], "title"), "Time series");
+        assert_eq!(field(&rows[0], "direction"), "out");
+        // an official package from a zip: the manifest names its category
+        assert_eq!(field(&rows[1], "category"), "File stores");
+        assert_eq!(field(&rows[1], "direction"), "both");
+        assert_eq!(field(&rows[2], "category"), "Platforms");
+        assert_eq!(field(&rows[2], "title"), "Platform upstreams");
+        let Value::Map(m) = &rows[2] else { panic!() };
+        assert_eq!(m.get("builtin"), Some(&Value::Bool(true)));
+    }
 
     #[test]
     fn the_embedded_manifest_is_valid() {

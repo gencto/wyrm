@@ -295,6 +295,7 @@ impl Link for Admin {
                 .await
                 .map(|_| None),
             (["upstream"], "add") => self.add_upstream(AddUpstream::decode(args)?, &sub).await,
+            (["upstream"], "add_output") => self.add_output(AddOutput::decode(args)?, &sub).await,
             (["upstream", site], "remove") => {
                 self.runtime_upstream(site)?;
                 <()>::decode(args)?;

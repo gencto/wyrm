@@ -150,7 +150,7 @@ pub(super) fn cert_summary(pem: &str) -> String {
 /// add us themselves and come in through a token, `allow_all_links` or
 /// quarantine. Peers from `wyrmd.json5` are shown read-only.
 pub(super) async fn declare_peers(ctx: &LinkCtx, ctl: &Control) -> wyrm_link_sdk::Result<()> {
-    ctx.declare_node("upstream", NodeMeta::folder()).await?;
+    declare_upstream_node(ctx, ctl).await?;
     ctx.declare_action(
         "upstream",
         "add",
@@ -160,6 +160,7 @@ pub(super) async fn declare_peers(ctx: &LinkCtx, ctl: &Control) -> wyrm_link_sdk
             .level(Perm::Config),
     )
     .await?;
+
     for u in &ctl.config_peers().upstream {
         let pem = |p: &PathBuf| std::fs::read_to_string(p).unwrap_or_default();
         let shown = Upstream {
@@ -178,6 +179,63 @@ pub(super) async fn declare_peers(ctx: &LinkCtx, ctl: &Control) -> wyrm_link_sdk
             declare_upstream(ctx, &Upstream::of(d), true).await?;
         }
     }
+    Ok(())
+}
+
+/// `sys/upstream` with `attr.outputs` (ADR 0056): the brokers above are its
+/// children; the links whose data leaves the site are the rows of the attribute.
+/// Declared again whenever `sys/links` is (a link, a package or the index changed);
+/// the node's actions stay.
+pub(super) async fn declare_upstream_node(
+    ctx: &LinkCtx,
+    ctl: &Control,
+) -> wyrm_link_sdk::Result<()> {
+    let reg = ctl.registry();
+    let mut links: Vec<crate::official::Output<'_>> = reg
+        .links
+        .values()
+        .map(|d| crate::official::Output {
+            link: &d.id,
+            driver: &d.driver,
+            builtin: false,
+        })
+        .collect();
+    if ctl.cfg.uplink {
+        links.push(crate::official::Output {
+            link: UPLINK_LINK,
+            driver: "",
+            builtin: true,
+        });
+    }
+    let repo = ctl.repo_entries();
+    let outputs = crate::official::outputs(&links, &repo);
+    ctx.declare_node("upstream", NodeMeta::folder().attr("outputs", outputs))
+        .await?;
+    // the choices follow the drivers and the index
+    let drivers: Vec<String> = ctl
+        .host
+        .drivers()
+        .into_iter()
+        .filter(|d| crate::official::direction_of(d, &repo).is_output())
+        .map(str::to_owned)
+        .collect();
+    let packages: Vec<String> = repo
+        .iter()
+        .filter(|e| wyrm_link_sdk::official::Direction::of(e.category.as_ref()).is_output())
+        .map(|e| e.name.clone())
+        .collect();
+    ctx.declare_action(
+        "upstream",
+        "add_output",
+        AddOutput::action()
+            .display("Add output")
+            .group(GROUP_NEW)
+            .shown("driver", |p| p.choices(drivers))
+            .shown("package", |p| p.choices(packages))
+            .result(ActionResult::Type(TypeCode::Map))
+            .level(Perm::Config),
+    )
+    .await?;
     Ok(())
 }
 
