@@ -735,6 +735,32 @@ not json
         return told.indexWhere((s) => identical(s, done)) + 1;
       }
 
+      test('the lab opened: its documents and the sample in one', () async {
+        final store = await open();
+        store.dispatchSync(CloseViewsLabAction());
+        await pumpEventQueue();
+        final before = store.state;
+        final told = <AppState>[];
+        final sub = store.onChange.listen(told.add);
+
+        await store.dispatchAndWait(
+          OpenViewsLabAction(catalog: const {}, bundle: SampleBundle()),
+        );
+        final done = store.state;
+        await pumpEventQueue();
+        await sub.cancel();
+
+        // The start and the end of an awaited action are told with the
+        // state as it is; the action itself makes one new state.
+        final made = told
+            .take(told.indexWhere((s) => identical(s, done)) + 1)
+            .where((s) => !identical(s, before))
+            .toSet();
+        expect(made, hasLength(1));
+        expect(done.views.open, isTrue);
+        expect(viewNow(done.views).doc.surfaceId, 'demo-plant');
+      });
+
       test('a sample picked: its state, its checks, the bridge', () async {
         final store = await open();
         final n = await changes(
