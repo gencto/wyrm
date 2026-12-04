@@ -469,13 +469,14 @@ async fn next(ctl: &Control, ctx: &LinkCtx, name: &str, def: &SinkDef, a: Next) 
             rows: max,
             bytes: MAX_BATCH_BYTES,
         };
+        let last = st.last_seq();
         st.changes(after, limit, |s| keys.contains_key(&s))
-            .map(|b| Ok((b, keys)))
+            .map(|b| Ok((b, keys, last)))
     })
     .await
     .map_err(|e| LinkError::internal(e.to_string()))?
     .map_err(|e| LinkError::internal(e.to_string()))?;
-    let (batch, keys) = batch.map_err(|a| {
+    let (batch, keys, last) = batch.map_err(|a| {
         LinkError::invalid_parameter(format!("after {a}: beyond the last journal entry"))
     })?;
     let rows: Vec<Value> = batch
@@ -501,6 +502,8 @@ async fn next(ctl: &Control, ctx: &LinkCtx, name: &str, def: &SinkDef, a: Next) 
     Ok(Value::Map(BTreeMap::from([
         ("rows".to_owned(), Value::Array(rows)),
         ("next".to_owned(), Value::UInt(batch.next)),
+        // the journal's last entry when read: what waits after `next` (ADR 0056)
+        ("last".to_owned(), Value::UInt(last)),
     ])))
 }
 

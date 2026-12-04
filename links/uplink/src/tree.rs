@@ -5,7 +5,8 @@
 //! stats/…            upstreams, connected, published, dropped
 //! <name>             attrs kind, origin (runtime | config), select
 //!   status           connecting | connected | waiting | failed | disabled
-//!   error, url, connected_since, published, dropped, queued, last_publish
+//!   error, url, connected_since, published, dropped, queued, last_publish,
+//!   last_sent, backlog (the names every output shows, ADR 0056)
 //!   enabled          writable at config (a runtime upstream)
 //!   edit, set_password, test_connection, remove (config)
 //! ```
@@ -18,7 +19,7 @@ use crate::platform::{fields, Field, Kind, COMMON};
 pub const STATS: &str = "stats";
 pub const STAT_NAMES: [&str; 4] = ["upstreams", "connected", "published", "dropped"];
 /// The leaves of one upstream, in order.
-pub const LEAVES: [(&str, TypeCode, &str); 8] = [
+pub const LEAVES: [(&str, TypeCode, &str); 10] = [
     ("status", TypeCode::String, "connecting, connected, waiting (after an error), failed (see error; Edit, Set password or Enable start it again), disabled"),
     ("error", TypeCode::String, "The last error."),
     ("url", TypeCode::String, "Where it connects."),
@@ -27,6 +28,8 @@ pub const LEAVES: [(&str, TypeCode, &str); 8] = [
     ("dropped", TypeCode::Number, "Values the queue let go (the platform was slower than the site)."),
     ("queued", TypeCode::Number, "Values waiting to be sent."),
     ("last_publish", TypeCode::String, "UTC time of the last send."),
+    ("last_sent", TypeCode::String, "UTC time of the last send, the name every output shows (ADR 0056)."),
+    ("backlog", TypeCode::Number, "Values waiting to be sent, the name every output shows (ADR 0056)."),
 ];
 /// Nodes one upstream takes: the folder, the leaves, `enabled`.
 pub const NODES_PER_UPSTREAM: usize = 2 + LEAVES.len();

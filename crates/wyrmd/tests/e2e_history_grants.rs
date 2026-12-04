@@ -171,6 +171,11 @@ async fn history_sink_feeds_its_link() {
         let Some(Value::UInt(next)) = r.get("next") else {
             panic!("no next: {r:?}")
         };
+        // the journal's last entry when read (ADR 0056): never before `next`
+        let Some(Value::UInt(last)) = r.get("last") else {
+            panic!("no last: {r:?}")
+        };
+        assert!(last >= next, "last {last} < next {next}");
         (rows, *next)
     };
     let (key, first) = eventually("the link reads its first rows", 30, || async {

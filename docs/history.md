@@ -223,7 +223,9 @@ historian stays the store on the site; only it deletes.
    a requester key and, if it runs as a process, starts again; the broker
    rebuilds once.
 3. The link asks ▸ **Next Batch** {After, Max} on its sink and gets
-   `{rows: [{seq, key, t, v, q}], next}`; it stores the rows, then asks again
+   `{rows: [{seq, key, t, v, q}], next, last}` (`last`: the journal's last
+   entry when read, so `last − next` bounds what still waits; the sync links
+   show it as `backlog`, ADR 0056); it stores the rows, then asks again
    with `after` = `next`. That `after` confirms every row up to it (at least
    once: a lost reply sends the batch again, so the database must replace on
    `(key, t)`). At most 5 000 rows and 1 MiB per batch.
