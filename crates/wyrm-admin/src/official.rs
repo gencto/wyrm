@@ -7,7 +7,7 @@
 use crate::packages::{platform, RepoEntry};
 use std::collections::BTreeMap;
 use wyrm_core::Value;
-use wyrm_link_sdk::official::{self, Official};
+use wyrm_link_sdk::official::{self, Direction, Official};
 use wyrm_link_sdk::package::PackageForm;
 
 /// `links/official.json` as this broker was built.
@@ -42,7 +42,7 @@ pub fn is_official_index(url: Option<&str>) -> bool {
     url == Some(embedded().index_url().as_str())
 }
 
-fn row(fields: [(&str, Value); 9]) -> Value {
+fn row(fields: [(&str, Value); 10]) -> Value {
     Value::Map(
         fields
             .into_iter()
@@ -59,8 +59,9 @@ fn s(v: &str) -> Value {
 /// the broker's), then the repository packages built for this host (version
 /// = the index's). Each row: `id` (`driver:<code>` or `package:<code>`),
 /// `code` (the name `install` / `install_repo` takes), `link` (official link
-/// id, empty when none), `title`, `summary`, `category`, `version`, `form`
-/// (`builtin`, `wasm`, `process`) and `official`.
+/// id, empty when none), `title`, `summary`, `category`, `direction` (of the
+/// category, ADR 0056: `in`, `out`, `both`, `site`; `in` for none or one this build
+/// does not know), `version`, `form` (`builtin`, `wasm`, `process`) and `official`.
 ///
 /// A driver is official when the embedded manifest names it (it is compiled
 /// into this binary). A package is official only when `official_repo` (the
@@ -86,7 +87,11 @@ pub fn catalog(
             ("link", s(l.map_or("", |l| &l.id))),
             ("title", s(l.map_or(d, |l| &l.title))),
             ("summary", s(l.map_or("", |l| &l.summary))),
-            ("category", s(l.map_or("", |l| &l.category))),
+            ("category", s(l.map_or("", |l| l.category.name()))),
+            (
+                "direction",
+                s(l.map_or(Direction::In, |l| l.category.direction()).name()),
+            ),
             ("version", s(broker_version)),
             ("form", s("builtin")),
             ("official", Value::Bool(l.is_some())),
@@ -116,7 +121,8 @@ pub fn catalog(
             ("link", s(&e.link)),
             ("title", s(title)),
             ("summary", s(&e.description)),
-            ("category", s(&e.category)),
+            ("category", s(e.category.as_ref().map_or("", |c| c.name()))),
+            ("direction", s(Direction::of(e.category.as_ref()).name())),
             ("version", s(&e.version)),
             ("form", s(form.name())),
             ("official", Value::Bool(official)),
@@ -223,21 +229,37 @@ mod tests {
         let v = version_of("alarm");
         let repo = vec![
             RepoEntry {
-                category: "Apps".into(),
+                category: Some(wyrm_core::named::OrUnknown::of("Apps")),
                 kind: Some(PackageForm::Wasm.into()),
                 link: "alarm".into(),
                 ..wasm("alarm", &v, "Alarms")
             },
             // not the manifest's version: a package, not an official one
             process("alarm-process", "9.0.0", &host, ""),
+            // a category this build does not know: shown as written, direction `in`
+            RepoEntry {
+                category: Some(wyrm_core::named::OrUnknown::of("Robots")),
+                ..process("robot", "1.0.0", &host, "Robot")
+            },
+            // a history sync package: an output
+            RepoEntry {
+                category: Some(wyrm_core::named::OrUnknown::of("History sync")),
+                ..process("tsdb", "1.0.0", &host, "TSDB")
+            },
             // not built for this host: not offered
             process("elsewhere", "1.0.0", "plan9-mips", "Elsewhere"),
         ];
         let rows = rows(&["modbus", "wasm"], &repo, true);
-        assert_eq!(rows.len(), 4);
+        assert_eq!(rows.len(), 6);
         assert_eq!(field(&rows[0], "id"), "driver:modbus");
         assert_eq!(field(&rows[0], "title"), "Modbus");
         assert_eq!(field(&rows[0], "category"), "Equipment");
+        assert_eq!(field(&rows[0], "direction"), "in");
+        assert_eq!(
+            field(&rows[1], "direction"),
+            "in",
+            "a driver the manifest lacks"
+        );
         assert_eq!(field(&rows[0], "version"), "0.1.0");
         assert_eq!(field(&rows[0], "form"), "builtin");
         assert!(official(&rows[0]));
@@ -247,6 +269,7 @@ mod tests {
         assert_eq!(field(&rows[2], "title"), "Alarms");
         assert_eq!(field(&rows[2], "version"), v);
         assert_eq!(field(&rows[2], "form"), "wasm");
+        assert_eq!(field(&rows[2], "direction"), "site");
         assert!(official(&rows[2]));
         assert_eq!(field(&rows[3], "version"), "9.0.0");
         assert_eq!(field(&rows[3], "form"), "process");
@@ -256,7 +279,11 @@ mod tests {
             "never the manifest's"
         );
         assert_eq!(field(&rows[3], "category"), "");
+        assert_eq!(field(&rows[3], "direction"), "in");
         assert!(!official(&rows[3]), "another version than the manifest's");
+        assert_eq!(field(&rows[4], "category"), "Robots");
+        assert_eq!(field(&rows[4], "direction"), "in");
+        assert_eq!(field(&rows[5], "direction"), "out");
     }
 
     /// A repository that is not the official index cannot make a package

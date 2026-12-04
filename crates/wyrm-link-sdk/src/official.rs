@@ -37,7 +37,68 @@ pub const HOSTS: [&str; 6] = [
 
 const MAX_TITLE: usize = 64;
 const MAX_SUMMARY: usize = 200;
-const MAX_CATEGORY: usize = 32;
+
+wyrm_core::name_enum! {
+    /// The category of a link type (ADR 0043), and with it the direction of
+    /// its data (ADR 0056): the names as `links/official.json` writes them.
+    pub enum Category as "link category" {
+        /// Devices and systems the site reads and writes.
+        Equipment => "Equipment",
+        /// Cloud and IoT platforms the site's values go to (`uplink`).
+        Platforms => "Platforms",
+        /// Databases the site's history goes to.
+        HistorySync => "History sync",
+        /// File stores: backups go out, files are read.
+        FileStores => "File stores",
+        /// Chat platforms: notices go out, commands come in.
+        Messaging => "Messaging",
+        /// Services inside the site (scheduler, alarms, queries, the agent).
+        Apps => "Apps",
+        /// Links for tests and demos.
+        Test => "Test",
+    }
+}
+
+wyrm_core::name_enum! {
+    /// Where a link's data goes (ADR 0056).
+    pub enum Direction as "link direction" {
+        /// Into the site: a device, a system the site reads.
+        In => "in",
+        /// Out of the site: a platform, a database far away.
+        Out => "out",
+        /// Both ways as its main use.
+        Both => "both",
+        /// Inside the site.
+        Site => "site",
+    }
+}
+
+impl Category {
+    /// The direction of the links of this category.
+    pub fn direction(self) -> Direction {
+        match self {
+            Category::Equipment | Category::Test => Direction::In,
+            Category::Platforms | Category::HistorySync => Direction::Out,
+            Category::FileStores | Category::Messaging => Direction::Both,
+            Category::Apps => Direction::Site,
+        }
+    }
+}
+
+impl Direction {
+    /// A way data leaves the site: listed under `sys/upstream` (ADR 0056).
+    pub fn is_output(self) -> bool {
+        matches!(self, Direction::Out | Direction::Both)
+    }
+
+    /// The direction of a category as a repository index wrote it: one this
+    /// build does not know, or none, is `in` (never an output it cannot place).
+    pub fn of(category: Option<&wyrm_core::named::OrUnknown<Category>>) -> Direction {
+        category
+            .and_then(wyrm_core::named::OrUnknown::known)
+            .map_or(Direction::In, Category::direction)
+    }
+}
 
 /// `links/official.json`. Unknown fields are refused.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -64,7 +125,7 @@ pub struct OfficialLink {
     pub krate: String,
     pub title: String,
     pub summary: String,
-    pub category: String,
+    pub category: Category,
     /// The crate's version (checked by `wyr repo check`).
     pub version: String,
     /// The link protocol its packages are built for.
@@ -173,7 +234,6 @@ pub fn parse(bytes: &[u8]) -> Result<Official, String> {
         }
         text("title", &l.title, MAX_TITLE).map_err(bad)?;
         text("summary", &l.summary, MAX_SUMMARY).map_err(bad)?;
-        text("category", &l.category, MAX_CATEGORY).map_err(bad)?;
         if l.krate.is_empty() {
             return Err(bad("crate: required".into()));
         }
@@ -307,7 +367,7 @@ impl Official {
                     version: l.version.clone(),
                     description: l.summary.clone(),
                     title: l.title.clone(),
-                    category: l.category.clone(),
+                    category: Some(l.category.into()),
                     link: l.id.clone(),
                     kind: Some(form.into()),
                     wyrm_link: Some(l.wyrm_link),
@@ -386,6 +446,32 @@ mod tests {
         .unwrap()
     }
 
+    #[test]
+    fn a_category_says_the_direction_and_an_unknown_one_is_in() {
+        use wyrm_core::named::OrUnknown;
+        assert_eq!(Category::Equipment.direction(), Direction::In);
+        assert_eq!(Category::Platforms.direction(), Direction::Out);
+        assert_eq!(Category::HistorySync.direction(), Direction::Out);
+        assert_eq!(Category::FileStores.direction(), Direction::Both);
+        assert_eq!(Category::Messaging.direction(), Direction::Both);
+        assert_eq!(Category::Apps.direction(), Direction::Site);
+        assert!(Direction::Both.is_output() && Direction::Out.is_output());
+        assert!(!Direction::In.is_output() && !Direction::Site.is_output());
+        assert_eq!(
+            Direction::of(Some(&OrUnknown::of("History sync"))),
+            Direction::Out
+        );
+        assert_eq!(Direction::of(Some(&OrUnknown::of("Robots"))), Direction::In);
+        assert_eq!(Direction::of(None), Direction::In);
+        // a manifest with a category this build does not know is refused
+        let bad = r#"{ "format": "wyrm-official-links/1",
+            "releases": "https://github.com/acme/wyrm/releases", "hosts": [],
+            "links": [ { "id": "x", "crate": "x", "title": "X", "summary": "x",
+                "category": "Robots", "version": "1.0.0", "wyrm_link": 1, "min_broker": "0.1.0",
+                "forms": { "builtin": "x" } } ] }"#;
+        assert!(parse(bad.as_bytes()).is_err());
+    }
+
     fn built(name: &str, version: &str, host: Option<&str>) -> Built {
         Built {
             file: match host {
@@ -443,8 +529,11 @@ mod tests {
             Some("https://github.com/acme/wyrm/releases/download/v1.0.0/alarm-1.2.0.zip")
         );
         assert_eq!(
-            (wasm.title.as_str(), wasm.category.as_str()),
-            ("Alarms", "Apps")
+            (
+                wasm.title.as_str(),
+                wasm.category.as_ref().map(|c| c.name())
+            ),
+            ("Alarms", Some("Apps"))
         );
         assert_eq!(wasm.description, "Alarm records");
         assert_eq!(

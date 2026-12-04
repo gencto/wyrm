@@ -303,21 +303,20 @@ names it as `(file, "Struct.field" | "fn name")` with the reason its values
 are open (an id, a key, a URL, a label, a name another crate or another
 repository chooses). An entry takes exactly one hit: a second field of the
 same name in another struct of the file, or a second function of the name,
-stays in C3. Each entry is counted as A4 `open-text` (21), an entry that no
+stays in C3. Each entry is counted as A4 `open-text` (20), an entry that no
 longer matches a C3 hit fails the check, and a field whose values are a fixed
 list never goes there: it becomes a `name_enum!`. One C3 hit is left: the flow
 catalog's `Param.editor` (spec 02 `editor`), which takes the type
 `ParamMeta.editor` gets.
 
-**Decided: a repository entry's `category` is open text**
-(`wyrm-link-sdk/src/package.rs`, `RepoEntry.category`; this rule named it as
-the "bad" example until 2026-11-17). The official manifest uses six
-categories, but the field is read from the index of *any* repository
-(`packages.repository`, ADR 0021; ADR 0043 gives a package row the category of
-its own index entry, never the manifest's). Another repository may name
-categories of its own, the broker shows the text in `attr.catalog` and
-branches on nothing, and an enum with `OrUnknown` would add a set the broker
-never uses. So it is an entry of `C3_OPEN`, with this reason, not an enum.
+**A repository entry's `category` is `OrUnknown<Category>`**
+(`wyrm-link-sdk/src/package.rs`, `RepoEntry.category`). It was open text in
+`C3_OPEN` until 2026-12-04, while the broker branched on nothing. Since ADR
+0056 the category says the direction of a link's data (`Category::direction`),
+and the broker lists the outputs by it, so it is the closed set
+`wyrm_link_sdk::official::Category`. The index of another repository may still
+name a category of its own: it is kept as written (`OrUnknown::Unknown`),
+shown in `attr.catalog`, and its direction is `in`.
 
 **Unknown names.** `wyrm_core::named::OrUnknown<T>` is for a record this build
 did not write and must still read: a store or journal that outlives the build

@@ -1051,7 +1051,10 @@ internet access uses a mirror (docs/operations.md, *Official links offline*).
 `attr.catalog`: one map per built-in driver of this broker and per
 repository package for this host, with `id` (`driver:<code>` or
 `package:<code>`), `code`, `link`, `title`, `summary`, `category`,
-`version`, `form` (`builtin`, `wasm`, `process`) and `official`. A driver's
+`direction` (of the category, ADR 0056: `in` Equipment and Test, `out`
+Platforms and History sync, `both` File stores and Messaging, `site` Apps;
+`in` for no category or one this broker does not know), `version`, `form`
+(`builtin`, `wasm`, `process`) and `official`. A driver's
 version is the broker's, a package's is the index's. A driver's title comes
 from the broker's own copy of the manifest, so built-in drivers have one
 without the network. A package's title, summary and category come only from

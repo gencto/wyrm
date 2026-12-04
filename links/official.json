@@ -323,7 +323,7 @@
       "crate": "wyrm-link-uplink",
       "title": "Platform upstreams",
       "summary": "Live values to MQTT/UNS, Sparkplug B, ThingsBoard, Azure IoT Hub, AWS IoT Core",
-      "category": "Apps",
+      "category": "Platforms",
       "version": "0.2.0",
       "wyrm_link": 1,
       "min_broker": "0.1.0",

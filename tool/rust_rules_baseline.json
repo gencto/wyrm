@@ -518,7 +518,6 @@
     "crates/wyrm-flow/src/scope.rs": 1,
     "crates/wyrm-history/src/engine.rs": 1,
     "crates/wyrm-link-sdk/src/auth.rs": 1,
-    "crates/wyrm-link-sdk/src/package.rs": 1,
     "crates/wyrm-messenger/src/api.rs": 3,
     "crates/wyrmd/src/announce.rs": 1,
     "links/agent/src/lib.rs": 2,
