@@ -2320,6 +2320,7 @@
     "linkTitleUplink": "Platform upstreams",
     "linkSummaryUplink": "MQTT, Sparkplug, ThingsBoard, Azure, AWS",
     "linkCategoryEquipment": "Equipment",
+    "linkCategoryPlatforms": "Platforms",
     "linkCategoryApps": "Apps",
     "linkCategoryFileStores": "File stores",
     "linkCategoryHistorySync": "History sync",

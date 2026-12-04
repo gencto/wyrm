@@ -2933,6 +2933,7 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "linkCategoryMessaging": MessageLookupByLibrary.simpleMessage("Messaging"),
     "linkCategoryPackages": MessageLookupByLibrary.simpleMessage("Packages"),
+    "linkCategoryPlatforms": MessageLookupByLibrary.simpleMessage("Platforms"),
     "linkCategoryTest": MessageLookupByLibrary.simpleMessage("Test"),
     "linkName": MessageLookupByLibrary.simpleMessage("Link name"),
     "linkOverTls": MessageLookupByLibrary.simpleMessage("link · over tls"),

@@ -101,6 +101,7 @@ enum LinkWords {
 /// A category of the manifest, as its chip names it.
 enum LinkCategoryTag {
   equipment,
+  platforms,
   apps,
   fileStores,
   historySync,
@@ -112,6 +113,7 @@ enum LinkCategoryTag {
     final s = S.current;
     return switch (this) {
       equipment => s.linkCategoryEquipment,
+      platforms => s.linkCategoryPlatforms,
       apps => s.linkCategoryApps,
       fileStores => s.linkCategoryFileStores,
       historySync => s.linkCategoryHistorySync,

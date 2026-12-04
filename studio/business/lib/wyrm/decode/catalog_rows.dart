@@ -1,5 +1,6 @@
 import 'package:models/catalog_form.dart';
 import 'package:models/catalog_row.dart';
+import 'package:models/link_direction.dart';
 import 'package:wyrm_client/wyrm_client.dart';
 
 import 'decoded.dart';
@@ -51,12 +52,14 @@ Decoded<CatalogRow> catalogRowOf(Value r) {
   final summary = textAt('summary');
   final category = textAt('category');
   final version = textAt('version');
+  final direction = textAt('direction');
   for (final (field, value) in [
     ('title', title),
     ('summary', summary),
     ('category', category),
     ('version', version),
     ('form', form),
+    ('direction', direction),
   ]) {
     if (value == null) {
       return Invalid(_shape, field, 'not a text');
@@ -71,6 +74,9 @@ Decoded<CatalogRow> catalogRowOf(Value r) {
       version: version!,
       form: form!.isEmpty ? null : CatalogForm.fromWire(form),
       official: official,
+      // a word of a newer broker is no direction this Studio can place:
+      // the item reads as one that brings data in (ADR 0056)
+      direction: LinkDirection.fromWire(direction!),
     ),
   );
 }

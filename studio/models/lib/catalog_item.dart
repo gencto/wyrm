@@ -4,6 +4,7 @@ import 'package:freezed_annotation/freezed_annotation.dart';
 import 'catalog_category.dart';
 import 'known_link.dart';
 import 'link_category.dart';
+import 'link_direction.dart';
 import 'link_mode.dart';
 
 part 'catalog_item.freezed.dart';
@@ -43,6 +44,10 @@ abstract class CatalogItem with _$CatalogItem {
     /// One of the manifest's categories, or the broker's own text.
     @Default(CatalogCategory.known(LinkCategory.equipment))
     CatalogCategory category,
+
+    /// Where its data goes, as the broker's row says (ADR 0056); `in` when
+    /// the row says nothing (Studio keeps no table of its own).
+    @Default(LinkDirection.inward) LinkDirection direction,
 
     /// Built into wyrmd (`install`), else a repository package
     /// (`install_repo`).

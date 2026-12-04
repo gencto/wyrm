@@ -2304,6 +2304,7 @@
     "linkTitleUplink": "Платформи верхнього рівня",
     "linkSummaryUplink": "MQTT, Sparkplug, ThingsBoard, Azure, AWS",
     "linkCategoryEquipment": "Обладнання",
+    "linkCategoryPlatforms": "Платформи",
     "linkCategoryApps": "Застосунки",
     "linkCategoryFileStores": "Сховища файлів",
     "linkCategoryHistorySync": "Синхронізація історії",

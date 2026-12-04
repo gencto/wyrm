@@ -18559,6 +18559,16 @@ class S {
     );
   }
 
+  /// `Platforms`
+  String get linkCategoryPlatforms {
+    return Intl.message(
+      'Platforms',
+      name: 'linkCategoryPlatforms',
+      desc: '',
+      args: [],
+    );
+  }
+
   /// `Apps`
   String get linkCategoryApps {
     return Intl.message('Apps', name: 'linkCategoryApps', desc: '', args: []);

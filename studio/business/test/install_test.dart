@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:models/catalog_category.dart';
 import 'package:models/known_link.dart';
 import 'package:models/link_category.dart';
+import 'package:models/link_direction.dart';
 import 'package:models/link_mode.dart';
 import 'package:models/manifest_fault.dart';
 import 'package:models/manifest_problem.dart';
@@ -432,6 +433,36 @@ void main() {
       );
       expect(old[1].category, const CatalogCategory.known(LinkCategory.apps));
       expect(old.map((i) => i.official), everyElement(isFalse));
+    });
+
+    test("an item's direction is its row's; none without one (ADR 0056)", () {
+      final rows = catalogRowsOf({
+        'catalog': Value.from([
+          {'id': 'driver:modbus', 'direction': 'in'},
+          {'id': 'package:postgres', 'direction': 'out'},
+          {'id': 'driver:s3', 'direction': 'both'},
+          {'id': 'driver:agent', 'direction': 'site'},
+          {'id': 'driver:uplink', 'direction': 'upward'},
+        ]),
+      })!;
+      final c = catalogOf(
+        drivers: ['modbus', 's3', 'agent', 'uplink', 'mock'],
+        packages: ['postgres'],
+        rows: rows,
+      );
+      expect(
+        {for (final i in c) i.code: i.direction},
+        {
+          'modbus': LinkDirection.inward,
+          's3': LinkDirection.both,
+          'agent': LinkDirection.site,
+          // a word this Studio does not know, and no row at all: `in`;
+          // Studio keeps no table of its own
+          'uplink': LinkDirection.inward,
+          'mock': LinkDirection.inward,
+          'postgres': LinkDirection.out,
+        },
+      );
     });
 
     test('the process form is said from the typed form, never from the '

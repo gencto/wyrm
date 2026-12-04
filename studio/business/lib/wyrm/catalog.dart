@@ -6,6 +6,7 @@ import 'package:models/catalog_row.dart';
 import 'package:models/install_target.dart';
 import 'package:models/known_link.dart';
 import 'package:models/link_category.dart';
+import 'package:models/link_direction.dart';
 import 'package:models/link_info.dart';
 import 'package:models/link_mode.dart';
 
@@ -72,7 +73,8 @@ LinkCategory _categoryOf(KnownLink link) => switch (link) {
   .dlms => .equipment,
   .mock || .mockdev => .test,
   .s3 || .gdrive || .webdav || .localfs => .fileStores,
-  .agent || .scheduler || .alarm || .dql || .uplink => .apps,
+  .agent || .scheduler || .alarm || .dql => .apps,
+  .uplink => .platforms,
   .postgres || .influxdb || .mongodb || .mysql || .dynamodb => .historySync,
 };
 
@@ -146,6 +148,7 @@ IList<CatalogItem> catalogOf({
           },
         ),
       },
+      direction: row?.direction ?? LinkDirection.inward,
       builtIn: builtIn,
       modes: switch (form) {
         _ when builtIn && _embeddedOnly.contains(code) => const IListConst([

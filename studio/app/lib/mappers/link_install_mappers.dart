@@ -310,6 +310,7 @@ extension KnownLinkWords on KnownLink {
 extension LinkCategoryUi on LinkCategory {
   LinkCategoryTag get tag => switch (this) {
     LinkCategory.equipment => .equipment,
+    LinkCategory.platforms => .platforms,
     LinkCategory.apps => .apps,
     LinkCategory.fileStores => .fileStores,
     LinkCategory.historySync => .historySync,
@@ -322,6 +323,7 @@ extension LinkCategoryUi on LinkCategory {
 extension LinkCategoryTagDomain on LinkCategoryTag {
   LinkCategory get domain => switch (this) {
     LinkCategoryTag.equipment => .equipment,
+    LinkCategoryTag.platforms => .platforms,
     LinkCategoryTag.apps => .apps,
     LinkCategoryTag.fileStores => .fileStores,
     LinkCategoryTag.historySync => .historySync,

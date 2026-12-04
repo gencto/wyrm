@@ -2974,6 +2974,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "Повідомлення",
     ),
     "linkCategoryPackages": MessageLookupByLibrary.simpleMessage("Пакети"),
+    "linkCategoryPlatforms": MessageLookupByLibrary.simpleMessage("Платформи"),
     "linkCategoryTest": MessageLookupByLibrary.simpleMessage("Тест"),
     "linkName": MessageLookupByLibrary.simpleMessage("Назва лінка"),
     "linkOverTls": MessageLookupByLibrary.simpleMessage("лінк · через tls"),
