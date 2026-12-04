@@ -429,7 +429,8 @@ that was tested, all are hardening.
 
 Work that is known and not done. The decisions around it are in ADR 0029.
 
-- Evidence: `wyr bench` on the reference board (4-core ARM64, 2 GB, LAN);
+- Evidence: `wyr bench` on the reference board (4-core ARM64, 2 GB, LAN;
+  a first run on a Raspberry Pi 4 on 2026-12-02, §14 "Reference board run");
   each protocol link against a real device or a third-party simulator
   (`diagslave` for Modbus); the pentest checklist T1–T12 of
   `docs/security/threats.md`.
@@ -463,6 +464,7 @@ before 1.0. Estimates in person-days, tests included.
   | Host | start → ready | kill → ready | `wyrmd` without links, RSS |
   |---|---|---|---|
   | reference board (4-core ARM64, 2 GB) | not measured yet | | |
+  | Raspberry Pi 4 Model B (Cortex-A72 4 × 1.5 GHz, 4 GB, SD), release, 2026-12-02 | 0.20–0.36 s (port listens; no links) | not measured | 49.7 MiB glibc, 32.8 MiB musl (§14, "Reference board run") |
   | x86_64 cloud container, debug build, 2026-11-05 | 1.6 s | 1.6 s | 97 MiB |
 - Option 2, endpoint lists: done 2026-11-05 (`WYRM_ENDPOINT` list with
   `WYRM_BROKER_WAIT_S`, `wyr --connect` and FFI lists, Dart
@@ -1770,6 +1772,294 @@ broker today.
    MiB at 1 Hz, 1.7 MiB at 10 Hz, 11.2 MiB at 100 Hz, 102 MiB at 1 kHz
    (`tests/seal_peak.rs` `perf_seal_peak_per_span`). Documented maximum 100
    Hz per point; no limit in code.
+
+### Reference board run (Raspberry Pi 4 Model B, 2026-12-02)
+
+The first run of the measurements on ARM64 hardware (issue #235). Board:
+Raspberry Pi 4 Model B Rev 1.1, Cortex-A72 4 × 1.5 GHz, **4 GB** (the
+reference board has 2 GB), SD card (`mmcblk0`, ext4) for `data_dir` and the
+WAL, Ubuntu 26.10, kernel 7.3.0-1004-raspi, glibc 2.44. Build: `main`
+`d4b46e7e`, release profile, `aarch64-unknown-linux-gnu` in `rust:1.100-trixie`
+(Docker, native arm64 on the build host), test binaries run on the board at
+the target path they were built for. One test at a time, 20 s apart; load
+average 0.3–1.3 before each, SoC 44–51 °C, no throttling. The musl figures
+come from `deploy/docker/Dockerfile --target wyrmd` for `linux/arm64`.
+
+`wyrmd` alone (no links of its own; the embedded scheduler, alarm, dql and
+uplink as by default; loopback `tcp`, 60 s after the start):
+
+| Build | File | Start → port listens | RSS at 60 s | CPU idle |
+|---|---|---|---|---|
+| glibc, dynamic | 70 458 560 B (67.2 MiB) | 0.20–0.36 s | 49.7 MiB | 0.3 % |
+| musl, static (container image) | 67 902 120 B (64.8 MiB) | 0.34 s | 32.8 MiB | 0.4 % |
+
+The broker (`crates/wyrmd/tests/perf.rs`; CPU = the whole process in % of one
+core, 400 % = the four cores):
+
+| Figure | Value |
+|---|---|
+| `perf_a_base` 1000 × 20 Hz | 20k/s, 18 lost of 200k; p50 / p95 / p99 2.14 / 3.38 / 4.62 ms; 115 % CPU; RSS 58.9 MiB |
+| `perf_a_base` 1000 × 50 Hz | 50k/s, 0 lost; p50 / p95 / p99 2.00 / 3.19 / 4.15 ms; **271 % CPU** (68 % of the board; the target is < 50 %); RSS 70.8 MiB |
+| `perf_b_wildcard` | `downstream/**` to its first event p50 / p99 0.62 / 3.46 ms; until every point came once p50 / p99 26.4 / 35.9 ms (366 subscribes); `wy/<site>/**` to its first event 4.6 ms |
+| `perf_c_trace` 1000 × 20 Hz, mock at `trace` | p50 / p99 3.90 / 10.4 ms; 233 % CPU |
+| `perf_d_historian` 10 000 × 2 Hz, All Data | mock start 17.5 s; `add_watch_path` p50 10.8 ms (watches 1–50), 16.8 ms (251–300, p99 160 ms); group start: first row 3.7 s, a row of every point 56.7 s; then **75 367 of 200 068 samples lost (38 %)**, 10 138 rows/s, 0 rows dropped, 226 % CPU, RSS 178 MiB |
+| `perf_e_audit`, one caller | 502 records/s, 3.0 records per `fsync` (334 batches); 1 ms timer late p50 / p99 1.14 / 2.14 ms |
+| `perf_e_audit`, 50 subjects | invoke p50 / p99 19.7 / 45.5 ms; 2 241 invokes/s; 2 196 records/s, 20 per `fsync`; 375 % CPU; timer late p50 / p99 4.6 / 34.5 ms |
+| `perf_f_gateway` 10 WebSockets × 1000 × 10 Hz | 96.3k frames/s, 36 719 of 1M lost (3.7 %); p50 / p95 / p99 3.7 / 20.1 / 61.0 ms; 379 % CPU; RSS 131 MiB |
+| `perf_g_fan_in` 1000 × 50 Hz + a raw callback session | 43.7k/s, **12.5 % lost**; p99 20.0 ms; 354 % CPU |
+| `perf_g_fan_in` the same + `WyrmClient::subscribe` | 42.1k/s, **15.7 % lost**; p50 / p99 13.2 / 87.1 ms; 381 % CPU |
+
+Parts without a session:
+
+| Figure | Value |
+|---|---|
+| `perf_frame_path` rights check | 719 ns, 0 allocations |
+| `perf_frame_path` the client's stream alone | 1 784 ns, 1 allocation |
+| `perf_frame_path` whole path, one thread | 3 970 ns, 2 allocations (167 B), 0.008 flushes per frame |
+| `perf_frame_path` 10 × 1000 × 10 Hz, 2 workers | 100k frames/s, 142 % CPU (118 % without the producer), 9 allocations (409 B) per sample, RSS 124 MiB, 0.386 flushes per frame |
+| `perf_stored_read` one thread / task | 2 248 ns per reply; 300 reads of 1000 replies p50 / p99 2.90 / 3.70 ms, 2.99 ms CPU per read |
+| `perf_stored_read` chunk under the lock | p50 / p99 76 / 113 µs; at overflow 891 / 981 µs |
+| `perf_fan_in_stream` 50k/s | p50 / p99 9 / 34 µs, 0 dropped, stream 29.3 % CPU |
+| `flow/copies` chain10 / fanout16 / rhai | 47.8k / 73.7k / 96.8k samples/s; 31.8 / 52.9 / 11.2 µs CPU per sample; 1 allocation |
+| `flow/copies` table3 / hub3 / table_fanout4 (1000 rows) | 93.8 / 1 094 / 200 tables/s; copies 3.0 / 0.004 / 1.0 |
+| `flow/script` expression3 / state / filter | 9.0 / 9.6 / 4.4 µs per call, 0 allocations |
+| `flow/script` table_filter / table_map / table_sort (10 000 rows) | 97.5 / 124 / 58.9 ms per table |
+| `flow/script/stage` eval alone | 1.38 µs |
+| flow chain 3 hops, 1000 keys | lossless at 50k/s (q64), 100k/s offered with q65536: 47k/s out, 0 lost; 9 hops lossless at 20k/s |
+| flow table sort, 10 000 rows | lossless at 20 tables/s; at 50/s 136 of 200 lost and RSS up to **739 MiB** |
+| flow `table_filter` + `table_aggregate`, 10 000 rows | **no lossless rate**: 4 of 8 lost at 2/s, 2 error outputs (the script budget: one table takes 97 ms of rhai on this core) |
+
+`wyr bench` (`main` `d4b46e7e`; broker `site: pi`, mock 1000 points flat at 10
+Hz = 10k samples/s):
+
+| Where the client runs | `list` of 1000 children p50 / p95 / p99 | `subscribe` all 1000 points p50 / p99 | `subscribe` one point p50 / p95 / p99 |
+|---|---|---|---|
+| on the board (loopback `tcp`) | 7.8 / 9.2 / 9.5 ms | 3.5 / 6.8 ms | 0.64 / 0.73 / 2.6 ms |
+| Mac over the home LAN (Wi-Fi on the Mac side, ping avg 10 ms, max 76 ms; Mac load 120–188 from other work; clocks NTP only) — rough | 16.2 / 21.5 / 103 ms | 10.7 / 99.5 ms | 9.8 / 115 / 117 ms |
+
+What this run shows against the iteration 1 targets: `list` of 1000 < 50 ms
+holds on the board and over the LAN at p95; 50k samples/s needs 68 % of the
+four cores (target < 50 %); a one-point `subscribe` has p99 2.6 ms on the
+board itself with the broker at 10k/s (target < 2 ms over a LAN). The LAN
+figures above are not a fair test of the target: repeat with a wired client
+on a quiet host.
+
+Found by this run, not fixed; tracked in issue #254, the owner's priority 1
+(2026-12-02):
+
+- The historian with All Data on 10 000 points at 2 Hz loses 38 % of the
+  samples on this board.
+- A second fan-in session at 50k/s loses 12–16 %.
+- A 10 000-row `table_filter` runs 97 ms of rhai per table on a Cortex-A72,
+  past the script budget, so the flow gives error outputs at 2 tables/s;
+  issue #227 (Cortex-A7) will be slower still.
+- A table backlog grows the flow's RSS to 739 MiB at 50 tables/s: too much
+  for a 2 GB board.
+
+Two of these readings were wrong, found while fixing them (below): the
+`filter_sum` losses and error outputs were the test's, and the rhai part of
+a 10 000-row `table_filter` is about 38 ms, not 97 ms.
+
+### Reference board after the fixes of #254 (2026-12-03)
+
+The same board, conditions and commands as the run above (one test at a
+time, 20 s apart, load average 0.1–1.3 before each, SoC 34–40 °C). Build:
+`main` `96155a75` plus the test fixes of the commit that adds this section,
+glibc in `rust:1.100-trixie`, musl as `deploy/docker` builds it. Before =
+`d4b46e7e`.
+
+**Where the CPU went.** `perf` on the board (`linux-tools-raspi`) with a
+build that keeps its symbols, the broker alone with the mock at 1000 × 50 Hz
+and one `wyr bench sub` on the board: the router's memory storage on
+`wy/**/~val` (`StorageService::process_sample`, `MemoryStorage::put`, its
+replication log) with its share of `malloc`, routing and atomic reference
+counts (about 14 % of the samples in `__aarch64_ldadd8_*`/`cas*`: the A72 has
+no LSE atomics). The same broker with no `~val` storage took 64 % of a core
+instead of 172 %. An M4 Max shows no difference (34 % against 36 % in
+`perf_a_base`), so only the board can judge this class of change. Fix: the
+owners of values answer their reads and the storage keeps raw puts only
+(ADR 0054, spec 0.2.40). The samples "lost" in the first run were mostly
+ticks the mock skipped under that load: the perf lines now split `lost` into
+`not_made` (ticks the mock skipped) and `lost_on_way` (made, not received).
+
+The broker alone (as above: one subscriber on the board, 10 s of
+`/proc/<pid>`; CPU = user + system in % of one core; context switches of all
+threads):
+
+| Build | CPU | Samples made | Subscriber p99 | Switches vol. / invol. per s | RSS |
+|---|---|---|---|---|---|
+| glibc, before | 169–174 % | 49 987/s | 18.7–38.9 ms | 12 800–14 400 / 5 600–6 800 | 53.6 MiB |
+| glibc + `MALLOC_ARENA_MAX=2`, before | 182 % | 49 880/s | 37.3 ms | 14 300 / 6 400 | 45.5 MiB |
+| musl (the shipped build), before | 206–207 % | **31 161–32 555/s** | 6.5–12.8 ms | 15 700–16 200 / 5 700–6 000 | 37.9 MiB |
+| musl + mimalloc (experiment, not kept), before | 205 % | 44 342/s | 27.5 ms | 14 900 / 6 800 | 91.0 MiB |
+| **glibc, after** | **66 %** | 49 987/s | 11.4 ms | 375 / 774 | 55.0 MiB |
+| **musl, after** | **113 %** | 49 979/s | 13.0 ms | 495 / 2 350 | 38.3 MiB |
+
+The musl build keeps up at 50k/s now; it still takes about 1.7 times the CPU
+of the glibc build (system time 31 % against 10 %), which stays open.
+
+The perf tests (`crates/wyrmd/tests/perf.rs`, CPU of the whole test process
+with its in-process client):
+
+| Figure | Before | After |
+|---|---|---|
+| `perf_a_base` 1000 × 50 Hz | 271 % CPU, 0 lost, p99 4.15 ms | **143 %** (36 % of the board; target < 50 %), 45 lost (`not_made` 1000 of one skipped tick at the window's edge), p99 5.37 ms |
+| `perf_a_base` 1000 × 20 Hz | 115 %, p99 4.62 ms | 60.8 %, p99 5.98 ms |
+| `perf_b_wildcard` subscribe loop at 20k/s | 331 %, 4 471 lost, p99 13.6 ms | 271 %, 616 lost (one skipped tick), p99 8.1 ms |
+| `perf_b_wildcard` to the first event / until every point came | p50 / p99 0.62 / 3.46 ms; 26.4 / 35.9 ms | 1.03 / 14.4 ms; 24.5 / 32.1 ms (the link answers the read now) |
+| `perf_c_trace` 1000 × 20 Hz at `trace` | 233 %, p50 / p99 3.90 / 10.4 ms | 125 %, 8.92 / 15.9 ms |
+| `perf_d_historian` 10 000 × 2 Hz, All Data | **38 % lost**, 10 138 rows/s, 226 %, RSS 178 MiB | **40 of 200 040 lost (0.02 %)**, 17 876 rows/s, 0 dropped, 242 %, RSS 176 MiB |
+| `perf_d_historian` `add_watch_path` 251–300 | p50 / p99 16.8 / 160 ms | 14.1 / 24.8 ms |
+| `perf_d_historian` group start | first row 3.7 s, every point 56.7 s | 55.1 s, 56.7 s (unchanged: still open) |
+| `perf_f_gateway` 10 × 1000 × 10 Hz | **3.7 % lost**, p50 / p99 3.7 / 61.0 ms, 379 % | **151 of 1M lost (0.015 %; 67 on the way)**, 6.1 / 29.4 ms, 273 % |
+| `perf_g_fan_in` second session, raw callback | **12.5 % lost**, 354 % | **0 lost**, 271 % |
+| `perf_g_fan_in` second session, `WyrmClient::subscribe` | **15.7 % lost**, p99 87.1 ms, 381 % | **0 lost**, p99 20.2 ms, 325 %, `dropped` 0 |
+| `perf_e_audit` | 502 records/s; × 50: 2 196/s | 553/s; × 50: 2 247/s |
+
+Flows with tables (`wyrm-flow` `throughput` and `script_calls`):
+
+| Figure | Before | After |
+|---|---|---|
+| `flow/table/filter_sum` | "no lossless rate", 2 error outputs | lossless at 10 tables/s, 0 errors (the test fix: tables 2k-1 and 2k had one sum, and the null on `error` after a table that passed was counted as an error) |
+| `flow/table/sort3` | lossless at 20/s; at 50/s 136 of 200 lost, RSS **739 MiB** | lossless at 10/s; at 20/s 15 of 80 lost (the queue's 16 MiB, spec 06 0.2.39, drops what it would have held), RSS at most 383 MiB in that test and 460 MiB over the whole test process |
+| `flow/table/sort1` | lossless at 20/s; at 50/s RSS 525 MiB | lossless at 20/s; at 50/s RSS 261 MiB |
+| `flow/script/table_filter` / `table_sort` (10 000 rows) | 97.5 / 58.9 ms per table | 96.8 / 58.8 ms: `table_sort` has no script, so its 59 ms are the table's own cost; the rhai rows of `table_filter` are about 38 ms, within the 100 ms budget (most of `table_sort` was the sort itself, see below) |
+
+`flow/copies` broke after the queue's byte bound (its rounds put 200 tables
+into one queue at once) and now puts tables in a window of 16, waiting with
+`yield_now` (a timer would add allocations to the figure it measures; the
+spin adds CPU to `cpu_us` of the table cases). Measured again on the M4 Max
+only: allocations per sample as before (`hub3` 19, `table_fanout4` 5 051).
+
+Left open in #254: the LAN `subscribe` p99 (needs a wired client on a quiet
+host); the glibc build's idle RSS (49.7 against 32.8 MiB; `MALLOC_ARENA_MAX=2`
+saves about 8 MiB under load); the musl build's extra CPU; the historian's
+group start (57 s for 10 000 watches); the 59 ms that parsing and writing a
+10 000-row table costs on this core.
+
+That 59 ms was mostly the sort, not the parse (2026-12-03, a profile on the
+M4 Max: about 65 % in `sort_rows`, which read and converted both cells of a
+pair at each comparison). `table_sort` now reads each row's key once
+(`SortKey`: a number, a text or last), sorts `(key, index)` unstably with
+the index as the last tie-break (the same order as the stable sort), then
+moves the rows into that order. The rest is one copy of the rows: a table
+block keeps its last input sample (`ins`, shared through `Payload`), so
+`Table::from_value` copies each row (5 allocations for a row of 3 cells: the
+map's node, 3 names, 1 text), and `into_value` moves those rows into the
+output with no second copy.
+
+| `script_calls`, 10 000 rows, Pi 4B, two alternated runs | Before | After |
+|---|---|---|
+| `table_sort` | 72.6 / 73.1 ms | 56.7 / 56.7 ms |
+| `table_filter`, `table_filter_numbers`, `table_map` (unchanged code) | 126 / 116 / 154 ms; 128 / 118 / 157 ms | 121 / 112 / 150 ms; 122 / 112 / 151 ms |
+
+On the M4 Max `table_sort` went from 4.3 to 3.2 ms. Allocations per row are
+the same (5.0). Left open: that one copy per table block is the floor while
+`wyrm_core::Value` owns its maps; removing it needs shared rows or shared
+names in `Value` itself (every crate and the codec), not a change in
+`wyrm-flow`.
+
+### Static glibc instead of musl (2026-12-03, ADR 0055)
+
+The musl build's extra CPU had two causes (a profile with symbols on the
+board): musl 1.2.5 reads the clock by a system call, because this kernel's
+vDSO has a GNU hash table only (1 083 ns a `clock_gettime` against 68 ns
+with glibc; musl 1.2.6 fixes it, Rust bundles it from 1.102), and mallocng's
+global lock (about 18 % of the broker's CPU). The Linux builds now link
+glibc in statically (`-C target-feature=+crt-static`); ARMv6 stays musl.
+
+Three builds of one commit (`f9ca43cc`), broker + mock at 50 000 samples/s +
+one `wyr bench sub` (`ab.sh`), runs interleaved:
+
+| Build | CPU (user + sys) | Subscriber p99 | vcs / nvcs per s | RSS under load | RSS idle (`base.json5`) |
+|---|---|---|---|---|---|
+| musl (`aarch64-unknown-linux-musl`) | 117–119 % | 297–402 ms | 700–750 / 3 170–3 280 | 38.9 MiB | 33.2 MiB |
+| **static glibc** (`aarch64-unknown-linux-gnu`, `+crt-static`) | **60–62 %** | **11.5–12.1 ms** (one run 124 ms) | 340–350 / 760–910 | 43.5 MiB | 37.4 MiB |
+| dynamic glibc | 59 % | 226 ms | 348 / 808 | 56.2 MiB | 51.1 MiB |
+
+`GLIBC_TUNABLES=glibc.malloc.arena_max=2` on the static build: 52 % + 10 %,
+RSS 43.0 MiB, so no tuning is set. The subscriber's p99 varies a lot from run
+to run in every build (it is the bench client on the same board); the CPU
+figures repeat. On OpenWrt 25.12.6 (`qemu-armsr`, `smoke.sh` passes with the
+static build) the idle broker takes 38 MiB with 15 threads; a static test
+program resolves names there with no `nsswitch.conf` and reads the clock in
+21 ns.
+
+This closes two items left open above: the musl build's extra CPU (no musl
+build for these boards any more) and the idle RSS (37 MiB static against
+51 MiB of a dynamic glibc build).
+
+### Historian group start: declarations cost O(n) each (2026-12-03)
+
+A group of 10 000 new watches took 57–70 s on the board until every point
+had a row (`perf_d_historian` `group_start`, `all_ms`). `perf record` over the
+start found two costs in Zenoh 1.10.1, both linear per declaration and so
+quadratic over 10 000:
+
+1. **The session.** A subscriber of a plain key adds a resource to its
+   session (`declare_nonwild_prefix`), and `register_subscriber` checks the
+   new subscriber against every resource of the session. 86 % of the
+   profile was `wyrm_history::engine::follow` → `declare_subscriber`, 40 %
+   of it key comparisons. A test on the M4 Max (10 000 subscribers): one
+   session 3.69 s, 4 sessions 0.97 s, 16 sessions 0.31 s, 64 sessions
+   0.14 s; a session costs about 80 KiB.
+2. **The router.** Every declared publisher sends the router an interest in
+   the subscribers of its key (`declare_publisher_inner`), and each new
+   subscriber is checked against every interest of every face
+   (`maybe_propagate_subscriber` → `Interest::matches`). The SDK declares a
+   publisher per point, so the mock's 10 000 points were 10 000 interests.
+   With fix 1 alone the profile moved there and the time did not change.
+
+Fixes: a group follows its points on sessions of its own, 256 points each
+(`wyrm_history::FOLLOWS_PER_SESSION`; the broker gives the historian a way
+to open in-process sessions on its runtime, `Control::open_history_sessions_with`);
+and publishers share one interest by Zenoh's `aggregation/publishers`:
+`wy/<site>/**` on the broker's in-process session (the embedded links),
+`wy/<site>/downstream/<link>/**` in a process link's config. Values are
+routed as before: the router routes each put by its own tables, and a
+publisher's matching status reads them too.
+
+Same build (static glibc, frame pointers, LTO off), Pi 4, runs alternated
+with 20 s rests:
+
+| `perf_d_historian` | before (2 runs) | after (2 runs) |
+|---|---|---|
+| group start, a row of every point | 67.0 / 70.3 s | **16.0 / 17.4 s** |
+| group start, first row | 1.4 / 1.2 s | 0.63 / 0.63 s |
+| 10 000 × 2 Hz, All Data: CPU | 253 / 280 % | **189 / 187 %** |
+| 10 000 × 2 Hz: lost, rows/s | 6 674 / 0 lost, 15 810 / 18 012 rows/s | 25 / 28 lost, 18 000 / 18 000 rows/s |
+
+The M4 Max: 4.3 s → 2.2 s (the floor is about 1.5 s: a sample every 0.5 s
+and a flush every 1 s).
+
+Other perf tests, the two builds alternated on the board (3 pairs for the
+gateway and the fan-in): `perf_a_base` and `perf_b_wildcard` the same;
+`perf_f_gateway` 326–340 % against 306–325 % CPU, p99 42–57 against
+34–41 ms; `perf_g_fan_in` raw: the mock skipped 29 ticks against 6–8 (the
+board is saturated there, 340–355 %). Neither test starts a watch group, so
+the sessions of a group are not used in them. One build with the
+aggregation switched off by an environment variable (two pairs, alternated)
+showed no cost of the aggregation: gateway 328 / 342 % with it, 344 / 338 %
+without; fan-in raw 338 / 334 % against 339 / 339 %; historian at 2 Hz
+184 / 181 % against 181 / 177 %. The gap between the builds has no cause
+found in the change.
+
+The rest of the 16 s (a profile of the new build): `propagate_subscriber`
+still checks each new subscriber against the one shared interest, and
+Zenoh's `Resource::matches` walks the interest resource's list of matching
+resources (`ctx.matches`, `Weak::upgrade` per entry): for `wy/<site>/**` that
+is every resource of the site. Each declaration is still O(n), with a much
+smaller constant. No interest at all would end it: embedded links would put
+through `Session::put` instead of a declared `Publisher`, but the driver
+framework's `has_subscribers()` (`poll_unsubscribed: false`) reads a
+publisher's matching status. Not done.
+
+Still open: the rest of the 16 s on the board (above); the gateway also declares one
+subscriber per point on the broker's session, and Zenoh hands a put of an
+in-process publisher to the local subscribers of its session after a check
+against every subscriber of that session (`subscriber_callbacks`, a put by
+key string), so subscribers on the broker's session make each put of an
+embedded link dearer.
 
 ## 15. redb 5 with a one-way history SCHEMA step (2026-12-01)
 

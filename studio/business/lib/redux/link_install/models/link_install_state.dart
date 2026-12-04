@@ -8,6 +8,7 @@ import 'package:models/install_phase.dart';
 import 'package:models/install_source.dart';
 import 'package:models/install_step.dart';
 import 'package:models/install_target.dart';
+import 'package:models/link_group.dart';
 import 'package:models/link_mode.dart';
 import 'package:models/package_check.dart';
 import 'package:models/package_method.dart';
@@ -43,5 +44,13 @@ abstract class LinkInstallState with _$LinkInstallState {
     InstallField? refusedField,
     String? refusedSaid,
     String? refusedStatus,
+
+    /// The group of the official list on screen (the direction chips,
+    /// ADR 0056); null: all of them.
+    LinkGroup? group,
+
+    /// Add output (Sites, ADR 0056): the list is what `sys/upstream` ▸
+    /// `add_output` offers, and the install goes through it.
+    @Default(false) bool output,
   }) = _LinkInstallState;
 }

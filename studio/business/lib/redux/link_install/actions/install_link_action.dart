@@ -18,9 +18,12 @@ import '../../../wyrm/install_args.dart';
 import '../../app_state.dart';
 import '../../common/action.dart';
 import '../../links/actions/retrieve_links_action.dart';
+import '../../peers/actions/retrieve_peers_action.dart';
 import 'installing_action.dart';
 
-/// Install: one call on `wy/<broker>/sys/links` (config) by the source:
+/// Install: one call on `wy/<broker>/sys/links` (config) by the source
+/// (Add output, ADR 0056: `wy/<broker>/sys/upstream` ▸ `add_output {name,
+/// driver, mode}` or `{name, package, accept}`):
 /// `install {id, driver, mode}` · `install_repo {name, package}` ·
 /// `install_zip {name, zip}` · `install_url {name, url}` · `install_git
 /// {name, url, ref}` · `install_wasm {name, wasm}`, each package one with
@@ -42,7 +45,13 @@ class InstallLinkAction extends Action with NonReentrant, WaitingAction {
     final accept = li.acceptRights;
     final request = switch (li.path) {
       InstallPath.official => switch (installItem) {
-        final item? => _official(name, item, li.mode, accept: accept),
+        final item? => _official(
+          name,
+          item,
+          li.mode,
+          accept: accept,
+          output: li.output,
+        ),
         null => null,
       },
       InstallPath.custom ||
@@ -58,7 +67,11 @@ class InstallLinkAction extends Action with NonReentrant, WaitingAction {
     String? refusedSaid;
     try {
       final rows = await deps.wyrm
-          .invoke('wy/$broker/sys/links', action, installArgsOf(request))
+          .invoke(
+            'wy/$broker/sys/${request.call.node}',
+            action,
+            installArgsOf(request),
+          )
           .toList();
       answer = sysVerdictOf(rows, where: '$action on $broker');
     } on WyrmException catch (e) {
@@ -81,8 +94,13 @@ class InstallLinkAction extends Action with NonReentrant, WaitingAction {
       }
     }
     if (answer.success) {
-      // the new link is in the tables when the result is shown
-      await dispatchAndWait(RetrieveLinksAction());
+      // the new link is in the tables when the result is shown, and on the
+      // Sites map when it is an output: Add output's, and a two-way link of
+      // Add a link (a file store, a chat) too (ADR 0056)
+      await Future.wait([
+        dispatchAndWait(RetrieveLinksAction()),
+        dispatchAndWait(RetrievePeersAction()),
+      ]);
     }
     return state.copyWith.linkInstall(
       phase: answer.success ? InstallPhase.done : InstallPhase.failed,
@@ -129,21 +147,34 @@ class InstallLinkAction extends Action with NonReentrant, WaitingAction {
   };
 
   /// A driver built into the broker (`install`) or a package of its
-  /// repository (`install_repo`).
+  /// repository (`install_repo`); an [output] through `sys/upstream` ▸
+  /// `add_output` (ADR 0056), a package with no mode.
   static InstallRequest _official(
     String name,
     CatalogItem item,
     LinkMode? mode, {
     required bool accept,
-  }) => item.builtIn
-      ? InstallRequest.builtIn(
-          id: name,
-          driver: item.code,
-          mode: mode ?? LinkMode.embedded,
-        )
-      : InstallRequest.repository(
-          name: name,
-          package: item.code,
-          accept: accept,
-        );
+    required bool output,
+  }) => switch ((output, item.builtIn)) {
+    (false, true) => InstallRequest.builtIn(
+      id: name,
+      driver: item.code,
+      mode: mode ?? LinkMode.embedded,
+    ),
+    (false, false) => InstallRequest.repository(
+      name: name,
+      package: item.code,
+      accept: accept,
+    ),
+    (true, true) => InstallRequest.outputDriver(
+      name: name,
+      driver: item.code,
+      mode: mode ?? LinkMode.embedded,
+    ),
+    (true, false) => InstallRequest.outputPackage(
+      name: name,
+      package: item.code,
+      accept: accept,
+    ),
+  };
 }

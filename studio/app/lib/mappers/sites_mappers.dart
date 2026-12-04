@@ -6,6 +6,8 @@ import 'package:ui/charts/site_map.dart';
 import 'package:ui/pages/sites_page.dart';
 
 import '../common/forms.dart';
+import 'link_install_mappers.dart';
+import 'links_mappers.dart';
 
 /// A node of the domain as the map draws it; a waiting one by what waits
 /// (`broker`: a broker, else a link).
@@ -13,7 +15,7 @@ extension SitePickRef on SitePick {
   SiteRef ref({bool broker = false}) => SiteRef(switch (node) {
     SiteNode.self => .self,
     SiteNode.upstream => .upstream,
-    SiteNode.platform => .platform,
+    SiteNode.output => .output,
     SiteNode.downstream => .downstream,
     SiteNode.waiting => broker ? .waitingBroker : .waitingLink,
     SiteNode.device => .device,
@@ -26,7 +28,7 @@ extension SiteRefPick on SiteRef {
   SitePick get pick => SitePick(switch (kind) {
     SiteNodeKind.self => .self,
     SiteNodeKind.upstream => .upstream,
-    SiteNodeKind.platform => .platform,
+    SiteNodeKind.output => .output,
     SiteNodeKind.downstream => .downstream,
     SiteNodeKind.waitingBroker || SiteNodeKind.waitingLink => .waiting,
     SiteNodeKind.device => .device,
@@ -46,6 +48,24 @@ extension SiteMapNodeData on SiteMapNode {
     count: count,
     notRead: notRead,
     selected: selected,
+    output: output?.data,
+  );
+}
+
+extension OutputFactsData on OutputFacts {
+  /// What an output shows, as `SitesPage` words it.
+  SiteOutputData get data => SiteOutputData(
+    title: title,
+    link: link,
+    target: target,
+    category: category?.ui,
+    linkState: linkState?.ui,
+    builtIn: builtIn,
+    reportsSends: reportsSends,
+    status: status,
+    error: error,
+    lastSent: lastSent,
+    backlog: backlog,
   );
 }
 
@@ -104,10 +124,10 @@ extension SiteDetailVmOf on SiteDetail {
       key,
       through: through,
     ),
-    PlatformDetail(:final name, :final key, :final platform) => PlatformSiteVm(
+    OutputDetail(:final name, :final key, :final facts) => OutputSiteVm(
       name,
       key,
-      platform: platform,
+      output: facts.data,
     ),
   };
 }

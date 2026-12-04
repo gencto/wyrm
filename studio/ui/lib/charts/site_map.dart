@@ -16,8 +16,9 @@ enum SiteNodeKind {
   /// A broker above the site (row 0).
   upstream,
 
-  /// A platform the site sends to (row 0, dotted line).
-  platform,
+  /// An output: a way the site's data leaves it (ADR 0056; row 0, dotted
+  /// line).
+  output,
 
   /// The site on screen (row 1).
   self,
@@ -45,6 +46,7 @@ final class SiteNodeVm<T> extends Equatable {
     required this.name,
     required this.kind,
     this.sub = '',
+    this.note = '',
     this.parent,
     this.offline = false,
     this.tag,
@@ -55,6 +57,9 @@ final class SiteNodeVm<T> extends Equatable {
   final String name;
   final SiteNodeKind kind;
   final String sub;
+
+  /// A third line (an output's last send and what waits); empty: none.
+  final String note;
 
   /// The node it hangs from (its edge); the self node for most.
   final T? parent;
@@ -71,7 +76,7 @@ final class SiteNodeVm<T> extends Equatable {
       kind == SiteNodeKind.device || kind == SiteNodeKind.waitingLink;
 
   int get row => switch (kind) {
-    .upstream || .platform => 0,
+    .upstream || .output => 0,
     .self => 1,
     .relayed => 3,
     _ => 2,
@@ -83,6 +88,7 @@ final class SiteNodeVm<T> extends Equatable {
     name,
     kind,
     sub,
+    note,
     parent,
     offline,
     tag,
@@ -91,9 +97,9 @@ final class SiteNodeVm<T> extends Equatable {
 }
 
 /// Board *Studio · Sites*: a layered map drawn from data (upstreams and
-/// platforms above, the site, the brokers, devices and waiting connections
+/// outputs above, the site, the brokers, devices and waiting connections
 /// below, relayed sites under their relay). Edges are solid when connected,
-/// dashed when offline or waiting, dotted to platforms.
+/// dashed when offline or waiting, dotted to outputs.
 class SiteMap<T> extends StatelessWidget {
   /// [onTap] gets the id of the node tapped.
   SiteMap({required this.nodes, required ValueChanged<T> onTap, super.key})
@@ -158,8 +164,9 @@ class SiteMap<T> extends StatelessWidget {
     );
   }
 
-  static Size _size(SiteNodeVm<Object?> n) =>
-      n.small ? const Size(150, 44) : const Size(176, 60);
+  static Size _size(SiteNodeVm<Object?> n) => n.small
+      ? const Size(150, 44)
+      : (n.note.isEmpty ? const Size(176, 60) : const Size(196, 78));
 }
 
 class _Card extends StatelessWidget {
@@ -259,6 +266,13 @@ class _Card extends StatelessWidget {
                   overflow: .ellipsis,
                   style: TextStyle(fontSize: FontSizes.sm, color: c.text4),
                 ),
+              if (vm.note.isNotEmpty && !vm.small)
+                Text(
+                  vm.note,
+                  maxLines: 1,
+                  overflow: .ellipsis,
+                  style: TextStyle(fontSize: FontSizes.sm, color: c.text3),
+                ),
             ],
           ),
         ),
@@ -290,7 +304,10 @@ class _Edges<T> extends CustomPainter {
         ..moveTo(a.dx, a.dy)
         ..cubicTo(a.dx, my, b.dx, my, b.dx, b.dy);
       final (color, dash) = switch (n) {
-        _ when n.kind == SiteNodeKind.platform => (c.good, (2.0, 5.0)),
+        _ when n.kind == SiteNodeKind.output => (
+          n.offline ? c.muted : c.good,
+          (2.0, 5.0),
+        ),
         _ when n.waiting => (c.warn, (6.0, 5.0)),
         _ when n.offline => (c.muted, (6.0, 5.0)),
         _ => (c.good, null),
@@ -348,7 +365,7 @@ class SiteLegend extends StatelessWidget {
         item(c.good, false, false, S.current.legendConnected),
         item(c.muted, true, false, S.current.legendOffline),
         item(c.warn, true, false, S.current.legendWaiting),
-        item(c.good, false, true, S.current.legendPlatform),
+        item(c.good, false, true, S.current.legendOutput),
       ],
     );
   }

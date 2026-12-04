@@ -441,6 +441,8 @@ impl Control {
         lcfg.open_actions = vec!["hello".into(), "enroll".into()];
         // the admin publishes overlays; it lays none over itself
         lcfg.overlays = false;
+        // the `sys` storage holds its values (and the overlays, raw puts): ADR 0054
+        lcfg.answer_val = false;
         lcfg.audit = false; // the admin writes its own journal directly
         let admin = wyrm_link_sdk::spawn::<Admin>(
             session.clone(),

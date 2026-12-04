@@ -676,6 +676,72 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    /// A new site's CA and every new leaf are P-384; a CA made before on P-256
+    /// is read, signs new P-384 leaves, and those verify through webpki.
+    #[test]
+    fn new_keys_are_p384_and_a_p256_ca_still_signs() {
+        use crate::eckey::{Curve, EcKey};
+        use rustls::client::danger::ServerCertVerifier;
+        use rustls_pki_types::pem::PemObject;
+        use rustls_pki_types::{CertificateDer, ServerName, UnixTime};
+        use std::sync::Arc;
+        let base = std::env::temp_dir().join(format!("wyrm-p384-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let curve_of = |key: &Path| {
+            EcKey::from_pem(&std::fs::read_to_string(key).unwrap())
+                .unwrap()
+                .curve()
+        };
+        // a new site
+        let new_dir = base.join("new/pki");
+        let fresh = Pki::open_or_create(&new_dir).unwrap();
+        assert_eq!(curve_of(&new_dir.join("ca.key")), Curve::P384);
+        let out = base.join("out");
+        let leaf = fresh
+            .issue("broker:s", &["localhost".into()], true, &out, "new")
+            .unwrap();
+        assert_eq!(curve_of(&leaf.key), Curve::P384);
+        // a site whose CA was made before, on P-256, as `open_or_create` made it then
+        let old_dir = base.join("old/pki");
+        let pd = private_dir_of(&old_dir).unwrap();
+        let key = EcKey::generate_on(Curve::P256).unwrap();
+        let mut p = CertificateParams::new(Vec::<String>::new()).unwrap();
+        p.distinguished_name.push(DnType::CommonName, "wyrm-ca");
+        p.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
+        p.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
+        let cert = p.self_signed(&key).unwrap();
+        pd.write_file("ca.key", key.pem().as_bytes(), false)
+            .unwrap();
+        pd.write_file("ca.pem", cert.pem().as_bytes(), false)
+            .unwrap();
+        let old = Pki::open_or_create(&old_dir).unwrap();
+        assert_eq!(curve_of(&old_dir.join("ca.key")), Curve::P256);
+        let leaf = old
+            .issue("broker:s", &["localhost".into()], true, &out, "old")
+            .unwrap();
+        assert_eq!(curve_of(&leaf.key), Curve::P384);
+        let mut roots = rustls::RootCertStore::empty();
+        roots
+            .add(CertificateDer::from_pem_file(old_dir.join("ca.pem")).unwrap())
+            .unwrap();
+        let servers = rustls::client::WebPkiServerVerifier::builder_with_provider(
+            Arc::new(roots),
+            Arc::new(rustls::crypto::ring::default_provider()),
+        )
+        .build()
+        .unwrap();
+        servers
+            .verify_server_cert(
+                &CertificateDer::from_pem_file(&leaf.cert).unwrap(),
+                &[],
+                &ServerName::try_from("localhost").unwrap(),
+                &[],
+                UnixTime::now(),
+            )
+            .unwrap();
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     /// A directory that others could read is made the owner's only.
     #[cfg(unix)]
     #[test]

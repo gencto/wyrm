@@ -2,6 +2,8 @@
 //! repository, upgrades and removal.
 
 use super::*;
+use wyrm_core::named::OrUnknown;
+use wyrm_link_sdk::official::Direction;
 
 /// Menu of the link install actions (DSA "Install Link ▸").
 pub(super) const INSTALL_GROUP: &str = "Install Link";
@@ -58,10 +60,9 @@ pub(super) async fn declare_repo_action(ctx: &LinkCtx, ctl: &Control) -> wyrm_li
 /// repository has a newer version of. Declared again when the index arrives
 /// and when a package or a link of one changes; the node's actions stay.
 pub(super) async fn declare_links_node(ctx: &LinkCtx, ctl: &Control) -> wyrm_link_sdk::Result<()> {
-    let repo = match &*ctl.repo.lock().unwrap_or_else(|p| p.into_inner()) {
-        Some(Ok(list)) => list.clone(),
-        _ => Vec::new(),
-    };
+    let repo = ctl.repo_entries();
+    // the outputs among the links follow every change of the links (ADR 0056)
+    super::peers::declare_upstream_node(ctx, ctl).await?;
     let catalog = crate::official::catalog(
         &ctl.host.drivers(),
         &repo,
@@ -217,6 +218,56 @@ pub(super) fn iso_utc(secs: u64) -> String {
 }
 
 impl Admin {
+    /// `upstream ▸ add_output` (ADR 0056): `links ▸ install` of a built-in driver,
+    /// or `install_repo` of a repository package, whose category's direction is
+    /// `out` or `both`; anything else is refused before anything is installed.
+    pub(super) async fn add_output(
+        &self,
+        a: AddOutput,
+        sub: &str,
+    ) -> wyrm_link_sdk::Result<Option<Value>> {
+        let repo = self.ctl.repo_entries();
+        let not_output = |what: &str, category: Option<&str>| {
+            LinkError::invalid_parameter(format!(
+                "{what} is not an output (category {}): install it in sys/links",
+                category.unwrap_or("none")
+            ))
+        };
+        match (a.driver, a.package) {
+            (Some(driver), None) => {
+                let category = crate::official::category_of(&driver, &repo);
+                if !Direction::of(category.as_ref()).is_output() {
+                    return Err(not_output(&driver, category.as_ref().map(OrUnknown::name)));
+                }
+                let params = Value::Map(a.params.unwrap_or_default());
+                self.install_link(a.link.name, driver, a.mode, params, sub)
+                    .await
+            }
+            (None, Some(package)) => {
+                if a.mode.is_some() || a.params.is_some() {
+                    return Err(LinkError::invalid_parameter(
+                        "mode and params are a driver's: a package runs as its kind",
+                    ));
+                }
+                let category = repo
+                    .iter()
+                    .find(|e| e.name == package)
+                    .and_then(|e| e.category.clone());
+                if !Direction::of(category.as_ref()).is_output() {
+                    return Err(not_output(&package, category.as_ref().map(OrUnknown::name)));
+                }
+                let _busy = self.ctl.busy()?;
+                Ok(Some(outcome(
+                    self.install_from_repo(&a.link.name, &package, sub, a.opts)
+                        .await,
+                )))
+            }
+            _ => Err(LinkError::invalid_parameter(
+                "driver or package: give one of them",
+            )),
+        }
+    }
+
     /// `links ▸ install`.
     pub(super) async fn install(
         &self,

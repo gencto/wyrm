@@ -65,7 +65,24 @@ sealed class InstallRequest with _$InstallRequest {
     String? passphrase,
   }) = InstallBackup;
 
-  /// The action of `sys/links` it is.
+  /// `sys/upstream` ▸ `add_output {name, driver, mode}` (ADR 0056): a
+  /// built-in driver whose data leaves the site.
+  const factory InstallRequest.outputDriver({
+    required String name,
+    required String driver,
+    required LinkMode mode,
+  }) = InstallOutputDriver;
+
+  /// `sys/upstream` ▸ `add_output {name, package, accept}` (ADR 0056): a
+  /// repository package whose data leaves the site; it runs as its kind
+  /// (no mode).
+  const factory InstallRequest.outputPackage({
+    required String name,
+    required String package,
+    required bool accept,
+  }) = InstallOutputPackage;
+
+  /// The action it is.
   LinkInstallCall get call => switch (this) {
     InstallBuiltIn() => LinkInstallCall.builtIn,
     InstallRepository() => LinkInstallCall.repository,
@@ -74,5 +91,7 @@ sealed class InstallRequest with _$InstallRequest {
     InstallGit() => LinkInstallCall.git,
     InstallWasm() => LinkInstallCall.wasm,
     InstallBackup() => LinkInstallCall.backup,
+    InstallOutputDriver() ||
+    InstallOutputPackage() => LinkInstallCall.addOutput,
   };
 }

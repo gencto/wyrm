@@ -163,6 +163,7 @@ messenger and history sync apps check the same.
   WASM component, section 9) and `portable-echo` (the example portable link,
   native). Install them with *from Driver*.
 - **`snmp`** (built in, from Driver): SNMP v2c/v3 poller; guide [snmp.md](snmp.md).
+- **`mikrotik`** (built in, from Driver): MikroTik routers over the RouterOS API (API-SSL); guide [mikrotik.md](mikrotik.md).
 - **`s7`** (built in): Siemens S7-300/400/1200/1500 PLCs over S7comm (ISO-on-TCP); guide: [`docs/s7.md`](s7.md).
 - **Link SDK** (`crates/wyrm-link-sdk`): the raw link layer, the driver
   framework (Connection → Device → Point with `Add`/`Edit`/`Remove` actions)
@@ -1050,7 +1051,10 @@ internet access uses a mirror (docs/operations.md, *Official links offline*).
 `attr.catalog`: one map per built-in driver of this broker and per
 repository package for this host, with `id` (`driver:<code>` or
 `package:<code>`), `code`, `link`, `title`, `summary`, `category`,
-`version`, `form` (`builtin`, `wasm`, `process`) and `official`. A driver's
+`direction` (of the category, ADR 0056: `in` Equipment and Test, `out`
+Platforms and History sync, `both` File stores and Messaging, `site` Apps;
+`in` for no category or one this broker does not know), `version`, `form`
+(`builtin`, `wasm`, `process`) and `official`. A driver's
 version is the broker's, a package's is the index's. A driver's title comes
 from the broker's own copy of the manifest, so built-in drivers have one
 without the network. A package's title, summary and category come only from
@@ -1068,7 +1072,8 @@ name is `official: false`. WYRM Studio's *Add a link* reads this list.
 ```sh
 wyr repo check                                   # the manifest against the workspace
 wyr repo build --form wasm --out dist            # every wasm form
-wyr repo build --form process --target x86_64-unknown-linux-musl --out dist
+CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C target-feature=+crt-static" \
+  wyr repo build --form process --target x86_64-unknown-linux-gnu --out dist   # static, ADR 0055
 wyr repo index --zips dist --tag links-v2026.11.11 --out dist/links-index.json
 ```
 

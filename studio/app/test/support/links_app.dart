@@ -47,6 +47,7 @@ final class LinksFixture {
     this.update = UpdateShown.none,
     this.points = true,
     this.backups = true,
+    this.directions = false,
   });
 
   /// What `sys/packages/bacnet/last_update` says.
@@ -57,6 +58,11 @@ final class LinksFixture {
 
   /// `sys/backups` exists (ADR 0048).
   final bool backups;
+
+  /// The broker places its links (ADR 0056): `bacnet` brings data in and
+  /// `telegram` both ways (its rows of `attr.catalog` and `attr.outputs`);
+  /// else it is a broker before it and places none.
+  final bool directions;
 }
 
 /// The last update of `bacnet` in a fixture.
@@ -111,7 +117,15 @@ class LinksApp {
           Child(id, NodeMeta()),
       ]
       ..metas['$sys/links'] = NodeMeta(
-        attr: {'updates_available': const VInt(1)},
+        attr: {
+          'updates_available': const VInt(1),
+          if (fixture.directions)
+            'catalog': Value.from([
+              {'id': 'driver:modbus', 'direction': 'in'},
+              {'id': 'package:bacnet', 'direction': 'in'},
+              {'id': 'package:telegram', 'direction': 'both'},
+            ]),
+        },
       )
       ..metas['$sys/links/modbus'] = link({
         'driver': 'modbus',
@@ -213,6 +227,21 @@ class LinksApp {
       ..invokes['$sys/packages/bacnet ▸ rollback'] = [
         Value.from({'success': true, 'message': 'rolled back'}),
       ];
+    if (fixture.directions) {
+      api.metas['$sys/upstream'] = NodeMeta(
+        attr: {
+          'outputs': Value.from([
+            {
+              'link': 'telegram',
+              'driver': 'pkg:telegram',
+              'title': 'Telegram',
+              'category': 'Messaging',
+              'direction': 'both',
+            },
+          ]),
+        },
+      );
+    }
     if (fixture.backups) {
       api.metas['$sys/backups'] = NodeMeta(
         attr: {

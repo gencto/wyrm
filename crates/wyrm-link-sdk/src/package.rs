@@ -383,8 +383,10 @@ pub struct RepoEntry {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub title: String,
     /// `Equipment`, `Apps`, `History sync`, `File stores`, …
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub category: String,
+    /// A category this build does not know is kept as written: its direction is `in`
+    /// (ADR 0056).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category: Option<OrUnknown<crate::official::Category>>,
     /// The official link this package is a form of (`alarm` for
     /// `alarm-process`).
     #[serde(default, skip_serializing_if = "String::is_empty")]

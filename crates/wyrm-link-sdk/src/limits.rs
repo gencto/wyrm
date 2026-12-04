@@ -71,9 +71,13 @@ impl Limits {
                 LinkError::internal(format!("resource limit {what}: {e}"))
             };
             // Never above the current hard limit (lowering needs no privilege).
+            // `rlim_t` is 32 bits on 32-bit glibc (64 on musl): a larger value
+            // is "no limit" there, and the hard limit caps it.
             let cap = |r: Resource, v: u64, what: &str| -> Result<()> {
                 let (_, hard) = getrlimit(r).map_err(|e| fail(what, e))?;
-                let v = v.min(hard);
+                let v = nix::libc::rlim_t::try_from(v)
+                    .unwrap_or(nix::libc::rlim_t::MAX)
+                    .min(hard);
                 setrlimit(r, v, v).map_err(|e| fail(what, e))
             };
             cap(Resource::RLIMIT_CORE, 0, "core")?;

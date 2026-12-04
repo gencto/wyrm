@@ -1,0 +1,52 @@
+[package]
+name = "wyrm-link-mikrotik"
+description = "WYRM MikroTik RouterOS link over the RouterOS API on the driver framework (ADR 0004)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[features]
+# In-process RouterOS API server for tests and demos.
+sim = []
+bin = ["sim", "dep:clap", "tokio/rt-multi-thread", "tokio/signal"]
+# The link as a package binary (ADR 0021).
+process = ["wyrm-link-sdk/process"]
+
+[[bin]]
+name = "wyrm-mikrotik-sim"
+required-features = ["bin"]
+
+[[bin]]
+name = "wyrm-link-mikrotik"
+required-features = ["process"]
+
+[dependencies]
+wyrm-core = { workspace = true, features = ["tls"] }
+wyrm-link-sdk.workspace = true
+tokio = { workspace = true, features = ["rt", "time", "macros", "sync", "net", "io-util"] }
+tracing.workspace = true
+# API-SSL: tokio-rustls with the ring provider, as links/http.
+rustls = { workspace = true, features = ["ring", "std", "tls12"] }
+rustls-pki-types = { workspace = true, features = ["std"] }
+tokio-rustls = { workspace = true, features = ["ring", "tls12"] }
+thiserror.workspace = true
+clap = { workspace = true, optional = true }
+
+[dev-dependencies]
+wyrm-link-mikrotik = { path = ".", features = ["sim"] }
+wyrm-link-sdk = { workspace = true, features = ["harness"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
+rcgen.workspace = true
+
+# The package (ADR 0021): `wyr link pack`.
+[package.metadata.wyrm-link]
+name = "mikrotik"
+description = "MikroTik RouterOS over the API (API-SSL): menus as devices, properties as points, writes, commands"
+bin = "wyrm-link-mikrotik"
+features = ["process"]
+
+[lints]
+workspace = true

@@ -155,7 +155,40 @@ pub(super) fn plain_name(s: &str, max: usize) -> bool {
         && !s.contains("..")
 }
 
+/// The same Linux target with the other C library: `aarch64-unknown-linux-musl`
+/// ↔ `aarch64-unknown-linux-gnu`, `armv7-unknown-linux-musleabihf` ↔
+/// `armv7-unknown-linux-gnueabihf`. Every Linux build of a release is static,
+/// so one runs wherever the other does (ADR 0055); `None` for any other target.
+pub fn libc_twin(target: &str) -> Option<String> {
+    let mut parts = target.split('-');
+    let (arch, vendor, os, env) = (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
+    if os != "linux" || parts.next().is_some() {
+        return None;
+    }
+    let other = if let Some(abi) = env.strip_prefix("musl") {
+        format!("gnu{abi}")
+    } else {
+        format!("musl{}", env.strip_prefix("gnu")?)
+    };
+    Some(format!("{arch}-{vendor}-linux-{other}"))
+}
+
+/// May a binary built for `built` run as the broker of a host built for `host`:
+/// the same target, or its [`libc_twin`].
+pub fn same_host(built: &str, host: &str) -> bool {
+    built == host || libc_twin(host).as_deref() == Some(built)
+}
+
 impl Release {
+    /// The archive for a host built for `target`: the one of that target, else
+    /// the one of its [`libc_twin`] (a host of a musl build takes the static glibc
+    /// build of its architecture and back, ADR 0055).
+    pub fn asset_for(&self, target: &str) -> Option<&Asset> {
+        self.targets
+            .get(target)
+            .or_else(|| self.targets.get(&libc_twin(target)?))
+    }
+
     /// The bounds of a release document.
     pub fn check(&self) -> Result<(), ReleaseError> {
         if self.wyrmd_release != FORMAT {
@@ -215,8 +248,7 @@ impl Release {
     pub fn compatible(&self, me: &Identity) -> Result<&Asset, Incompatible> {
         let version = || self.version.clone();
         let asset = self
-            .targets
-            .get(&me.target)
+            .asset_for(&me.target)
             .ok_or_else(|| Incompatible::NoBuild {
                 version: version(),
                 target: me.target.clone(),
@@ -437,7 +469,7 @@ impl Index {
     pub fn latest(&self, target: &str) -> Option<&Signed> {
         self.releases
             .iter()
-            .filter(|s| s.release.targets.contains_key(target))
+            .filter(|s| s.release.asset_for(target).is_some())
             .fold(None, |best: Option<&Signed>, s| match best {
                 Some(b) if !newer(&s.release.version, &b.release.version) => Some(b),
                 _ => Some(s),

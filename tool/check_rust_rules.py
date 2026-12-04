@@ -425,7 +425,6 @@ def c3_item(s: Source, offset: int) -> str:
 C3_OPEN: dict[tuple[str, str], str] = {
     ("crates/wyrm-core/src/time.rs", "fn parse_interval"): "the interval text `<n><unit>` this function parses: it is the decoder, and the listed letters are the units of its grammar",
     ("crates/wyrm-link-sdk/src/auth.rs", "fn perm_on"): "`key` is a Zenoh key; the doc speaks of a grant of level `none`, which is typed (`Perm`)",
-    ("crates/wyrm-link-sdk/src/package.rs", "RepoEntry.category"): "a repository entry's category is the text its repository wrote (any repository, ADR 0021, 0043); the broker shows it and branches on nothing; the doc lists examples",
     ("crates/wyrmd/src/announce.rs", "fn txt"): "the arguments are a site name and a host; the doc lists the keys of the TXT record the function writes",
     ("crates/wyrm-history/src/engine.rs", "WatchCfg.id"): "a watch's node id, numbered by the broker (`w<n>`); the doc gives two examples",
     ("crates/wyrm-admin/src/audit.rs", "AuditRecord.sub"): "a subject: `user:<id>`, `link:<id>`, `claimed:<text>`; it carries an id, so its values are open",

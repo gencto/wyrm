@@ -551,4 +551,148 @@ as String?,
 
 }
 
+/// @nodoc
+
+
+class InstallOutputDriver extends InstallRequest {
+  const InstallOutputDriver({required this.name, required this.driver, required this.mode}): super._();
+  
+
+ final  String name;
+ final  String driver;
+ final  LinkMode mode;
+
+/// Create a copy of InstallRequest
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$InstallOutputDriverCopyWith<InstallOutputDriver> get copyWith => _$InstallOutputDriverCopyWithImpl<InstallOutputDriver>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is InstallOutputDriver&&(identical(other.name, name) || other.name == name)&&(identical(other.driver, driver) || other.driver == driver)&&(identical(other.mode, mode) || other.mode == mode));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,name,driver,mode);
+}
+
+@override
+String toString() {
+    return 'InstallRequest.outputDriver(name: $name, driver: $driver, mode: $mode)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $InstallOutputDriverCopyWith<$Res> implements $InstallRequestCopyWith<$Res> {
+  factory $InstallOutputDriverCopyWith(InstallOutputDriver value, $Res Function(InstallOutputDriver) _then) = _$InstallOutputDriverCopyWithImpl;
+@useResult
+$Res call({
+ String name, String driver, LinkMode mode
+});
+
+
+
+
+}
+/// @nodoc
+class _$InstallOutputDriverCopyWithImpl<$Res>
+    implements $InstallOutputDriverCopyWith<$Res> {
+  _$InstallOutputDriverCopyWithImpl(this._self, this._then);
+
+  final InstallOutputDriver _self;
+  final $Res Function(InstallOutputDriver) _then;
+
+/// Create a copy of InstallRequest
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? name = null,Object? driver = null,Object? mode = null,}) {
+  return _then(InstallOutputDriver(
+name: null == name ? _self.name : name // ignore: cast_nullable_to_non_nullable
+as String,driver: null == driver ? _self.driver : driver // ignore: cast_nullable_to_non_nullable
+as String,mode: null == mode ? _self.mode : mode // ignore: cast_nullable_to_non_nullable
+as LinkMode,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class InstallOutputPackage extends InstallRequest {
+  const InstallOutputPackage({required this.name, required this.package, required this.accept}): super._();
+  
+
+ final  String name;
+ final  String package;
+ final  bool accept;
+
+/// Create a copy of InstallRequest
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$InstallOutputPackageCopyWith<InstallOutputPackage> get copyWith => _$InstallOutputPackageCopyWithImpl<InstallOutputPackage>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is InstallOutputPackage&&(identical(other.name, name) || other.name == name)&&(identical(other.package, package) || other.package == package)&&(identical(other.accept, accept) || other.accept == accept));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,name,package,accept);
+}
+
+@override
+String toString() {
+    return 'InstallRequest.outputPackage(name: $name, package: $package, accept: $accept)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $InstallOutputPackageCopyWith<$Res> implements $InstallRequestCopyWith<$Res> {
+  factory $InstallOutputPackageCopyWith(InstallOutputPackage value, $Res Function(InstallOutputPackage) _then) = _$InstallOutputPackageCopyWithImpl;
+@useResult
+$Res call({
+ String name, String package, bool accept
+});
+
+
+
+
+}
+/// @nodoc
+class _$InstallOutputPackageCopyWithImpl<$Res>
+    implements $InstallOutputPackageCopyWith<$Res> {
+  _$InstallOutputPackageCopyWithImpl(this._self, this._then);
+
+  final InstallOutputPackage _self;
+  final $Res Function(InstallOutputPackage) _then;
+
+/// Create a copy of InstallRequest
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? name = null,Object? package = null,Object? accept = null,}) {
+  return _then(InstallOutputPackage(
+name: null == name ? _self.name : name // ignore: cast_nullable_to_non_nullable
+as String,package: null == package ? _self.package : package // ignore: cast_nullable_to_non_nullable
+as String,accept: null == accept ? _self.accept : accept // ignore: cast_nullable_to_non_nullable
+as bool,
+  ));
+}
+
+
+}
+
 // dart format on

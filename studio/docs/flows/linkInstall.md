@@ -34,6 +34,23 @@ sequenceDiagram
     VM->>A1: dispatch
 ```
 
+## onGroup
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as LinkInstallPage
+    participant VM as LinkInstallPageConnector
+    participant A1 as SetLinkGroupAction
+    participant ST as AppState
+
+    User->>UI: onGroup
+    UI->>VM: onGroup()
+    VM->>A1: dispatch
+    A1->>ST: copyWith(linkInstall.group, linkInstall.category)
+```
+
 ## onCategory
 
 ```mermaid
@@ -296,6 +313,7 @@ _Not drawn — these files dispatch outside any interaction:_
 | --- | --- | --- |
 | `onClose` | `GoAction.pop` | — |
 | `onFrom` | `StartInstallOverAction` | — |
+| `onGroup` | `SetLinkGroupAction` | `linkInstall.group, linkInstall.category` |
 | `onCategory` | `SetCategoryAction` | `linkInstall.category` |
 | `onQuery` | `SetQueryAction` | `linkInstall.query` |
 | `onItem` | `SetItemAction` | `linkInstall.item, linkInstall.mode, linkInstall.name, linkInstall.acceptRights, linkInstall.message, linkInstall.refusedStatus, linkInstall.rights` |

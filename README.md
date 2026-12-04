@@ -16,7 +16,7 @@ Flutter app, is the desktop window onto one broker or a chain of them.
 *Wyrm*: a wingless serpent-dragon. Its long body of segments is like a tree of
 nodes, and it is kin to the dragon on Zenoh's logo.
 
-> **Status: before 1.0 (version 0.2.0).** The protocol (`spec/` 0.2.38) and the
+> **Status: before 1.0 (version 0.2.0).** The protocol (`spec/` 0.2.40) and the
 > broker are tested on every commit (unit, fixture and end-to-end tests). Every
 > protocol link is tested against its own simulator. No link has been checked
 > against a real device yet ([ADR 0029](docs/adr/0029-delegated-decisions.md),
@@ -132,7 +132,7 @@ The `wyrmd` release workflow ([`packaging/wyrmd`](packaging/wyrmd/README.md)) bu
 
 ### Containers
 
-[`deploy/docker`](deploy/docker/README.md) builds minimal `scratch` images for linux/amd64, linux/arm64, linux/arm/v7 and linux/arm/v6: static musl binaries, no shell, a non-root user. A `docker-v<version>` tag publishes them on Docker Hub as `genctouk/wyrmd`, `genctouk/wyrm-link-<name>`, `genctouk/wyrm-sim-<name>` and `genctouk/wyrm-tools`. No release is published yet: build them here until then.
+[`deploy/docker`](deploy/docker/README.md) builds minimal `scratch` images for linux/amd64, linux/arm64, linux/arm/v7 and linux/arm/v6: static binaries (glibc linked in, ADR 0055), no shell, a non-root user. A `docker-v<version>` tag publishes them on Docker Hub as `genctouk/wyrmd`, `genctouk/wyrm-link-<name>`, `genctouk/wyrm-sim-<name>` and `genctouk/wyrm-tools`. No release is published yet: build them here until then.
 
 ```sh
 docker compose -f deploy/docker/compose.yaml up -d --build

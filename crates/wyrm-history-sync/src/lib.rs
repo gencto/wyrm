@@ -203,18 +203,24 @@ fn sink_key(s: &str) -> bool {
 }
 
 /// A batch as the sink answers it: `{rows: [{seq, key, t, v, q}], next}`.
-fn parse_batch(v: Value) -> Result<(Vec<Row>, u64), String> {
-    let Value::Map(mut m) = v else {
+/// A sink's answer: its rows, `next`, and `last` (the journal's last entry when it
+/// was read; a sink before ADR 0056 sends none).
+fn parse_batch(v: Value) -> Result<(Vec<Row>, u64, Option<u64>), String> {
+    let Value::Map(m) = v else {
         return Err("batch: not a map".into());
     };
-    let next = match m.remove("next") {
-        Some(Value::UInt(n)) => n,
-        _ => return Err("batch: no next".into()),
-    };
-    let rows = match m.remove("rows") {
-        Some(Value::Array(a)) => a,
-        _ => return Err("batch: no rows".into()),
-    };
+    // one pass over the answer's fields; others (a newer sink's) are left
+    let (mut next, mut last, mut rows) = (None, None, None);
+    for (k, v) in m {
+        match (k.as_str(), v) {
+            ("next", Value::UInt(n)) => next = Some(n),
+            ("last", Value::UInt(n)) => last = Some(n),
+            ("rows", Value::Array(a)) => rows = Some(a),
+            _ => {}
+        }
+    }
+    let next = next.ok_or("batch: no next")?;
+    let rows = rows.ok_or("batch: no rows")?;
     let rows = rows
         .into_iter()
         .map(|r| {
@@ -244,7 +250,7 @@ fn parse_batch(v: Value) -> Result<(Vec<Row>, u64), String> {
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
-    Ok((rows, next))
+    Ok((rows, next, last))
 }
 
 /// What the app is doing, shown in `status`.
@@ -425,10 +431,15 @@ impl<T: Target> SyncApp<T> {
     }
 
     fn batch(&mut self, host: &mut dyn Host, reply: Value) {
-        let (rows, next) = match parse_batch(reply) {
+        let (rows, next, last) = match parse_batch(reply) {
             Ok(b) => b,
             Err(e) => return self.back_off(host, &e),
         };
+        if let Some(last) = last {
+            // journal entries after this batch: an upper bound of the rows that wait
+            let s = good(host, Value::UInt(last.saturating_sub(next)));
+            host.update("backlog", s);
+        }
         if rows.is_empty() {
             self.after = Some(next);
             self.retry_ms = FIRST_RETRY_MS;
@@ -454,6 +465,8 @@ impl<T: Target> SyncApp<T> {
                 host.update("last_batch", s);
                 let s = good(host, Value::UInt(next));
                 host.update("cursor", s);
+                let s = good(host, Value::from(wyrm_core::time::iso_us(host.now_us())));
+                host.update("last_sent", s);
                 // the next batch at once: it also confirms this one
                 self.arm(host, 1);
             }
@@ -503,6 +516,16 @@ impl<T: Target> App for SyncApp<T> {
             (
                 "cursor",
                 "The sink's journal entry after the last batch written.",
+                TypeCode::Number,
+            ),
+            (
+                "last_sent",
+                "UTC time of the last batch written (ADR 0056).",
+                TypeCode::String,
+            ),
+            (
+                "backlog",
+                "Journal entries the sink holds after the last batch read: at most the rows that wait (ADR 0056).",
                 TypeCode::Number,
             ),
         ] {

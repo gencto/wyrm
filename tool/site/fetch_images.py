@@ -104,26 +104,6 @@ class DirSource:
             raise Refused(f"the release has no {name}") from e
 
 
-class GitHubSource:
-    """The releases of a GitHub repository."""
-
-    API = "https://api.github.com"
-
-    def __init__(self, repo: str, token: str | None):
-        self.repo = repo
-        self.token = token
-        self.assets: dict[str, str] = {}
-        self.tag: str | None = None
-
-    def _get(self, url: str, api: bool):
-        req = urllib.request.Request(url, headers={"User-Agent": "wyrm-site-build"})
-        if api:
-            req.add_header("Accept", "application/vnd.github+json")
-            if self.token:
-                req.add_header("Authorization", f"Bearer {self.token}")
-        return with_retries(lambda: urllib.request.urlopen(req, timeout=120))  # noqa: S310
-
-
 def with_retries(call, waits=RETRY_WAITS, sleep=time.sleep):
     """`call()`, tried again after each of `waits` (seconds) when it fails on the network
     or the server answers 429 or 5xx; any other answer (a 404) fails at once."""
@@ -142,6 +122,26 @@ def with_retries(call, waits=RETRY_WAITS, sleep=time.sleep):
         print(f"fetch_images: {why}; trying again in {waits[n]} s", file=sys.stderr)
         sleep(waits[n])
     raise AssertionError("unreachable")
+
+
+class GitHubSource:
+    """The releases of a GitHub repository."""
+
+    API = "https://api.github.com"
+
+    def __init__(self, repo: str, token: str | None):
+        self.repo = repo
+        self.token = token
+        self.assets: dict[str, str] = {}
+        self.tag: str | None = None
+
+    def _get(self, url: str, api: bool):
+        req = urllib.request.Request(url, headers={"User-Agent": "wyrm-site-build"})
+        if api:
+            req.add_header("Accept", "application/vnd.github+json")
+            if self.token:
+                req.add_header("Authorization", f"Bearer {self.token}")
+        return with_retries(lambda: urllib.request.urlopen(req, timeout=120))  # noqa: S310
 
     def latest(self) -> str | None:
         best = None

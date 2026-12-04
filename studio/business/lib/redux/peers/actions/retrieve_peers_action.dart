@@ -3,10 +3,12 @@ import 'package:models/link_mode.dart';
 import 'package:models/link_state.dart';
 import 'package:models/peer.dart';
 import 'package:models/peer_kind.dart';
+import 'package:models/site_output.dart';
 import 'package:models/site_relation.dart';
 import 'package:wyrm_client/wyrm_client.dart';
 
 import '../../../wyrm/calls.dart';
+import '../../../wyrm/decode/outputs.dart';
 import '../../../wyrm/decode/peers.dart';
 import '../../../wyrm/decode/unreadable.dart';
 import '../../app_state.dart';
@@ -14,10 +16,11 @@ import '../../common/action.dart';
 import '../../problems/actions/add_problem_action.dart';
 
 /// Reads what the Sites map draws around the site on screen: its upstreams
-/// (`sys/upstream/*` and their values), the brokers below it
-/// (`downstream/*` of profile `wy:broker`) and the sites they relay, the
-/// devices of its external links, and its platform upstreams (the
-/// `uplink` link's entries). Quarantine entries come from
+/// (`sys/upstream/*` and their values), the ways its data leaves it
+/// (`attr.outputs` of `sys/upstream`, ADR 0056; the built-in `uplink` by
+/// its targets), the brokers below it (`downstream/*` of profile
+/// `wy:broker`) and the sites they relay, and the devices of its external
+/// links. Quarantine entries come from
 /// `RetrieveQuarantineAction`. A broker node this client cannot read is
 /// on the map by its name as one that was not read; the user is told
 /// which (a toast and a line in Problems).
@@ -85,23 +88,9 @@ class RetrievePeersAction extends Action with WaitingAction {
                 unreadable: true,
               ),
         );
-      } else if (c.name == 'uplink') {
-        for (final pl in await _children(api, '$root/downstream/uplink')) {
-          if (pl.name == 'stats') {
-            continue;
-          }
-          peers.add(
-            Peer(
-              site: pl.name,
-              kind: PeerKind.platform,
-              parent: viewed,
-              connected: true,
-              platform: pl.meta.displayName ?? pl.name,
-            ),
-          );
-        }
       }
     }
+    final outputs = await _outputs(api, root);
     for (final c in site.choices) {
       if (c.relation == SiteRelation.downstream &&
           c.via != null &&
@@ -134,6 +123,7 @@ class RetrievePeersAction extends Action with WaitingAction {
       dispatchSync(AddProblemAction(p));
     }
     return state.copyWith.peers(
+      outputs: outputs,
       table: IMap<String, Peer>.fromValues(
         values: peers,
         keyMapper: (p) => '${p.kind.name}:${p.site}',
@@ -141,6 +131,46 @@ class RetrievePeersAction extends Action with WaitingAction {
       view: [for (final p in peers) '${p.kind.name}:${p.site}'].lock,
     );
   }
+
+  /// The ways data leaves the site (ADR 0056): the rows of `attr.outputs`
+  /// of `sys/upstream`, a link built into the broker (`uplink`) once per
+  /// target under its node (its `stats` aside), or once itself while it
+  /// has none; null when the broker names no outputs (built before it, or
+  /// a reader without the meta).
+  static Future<IList<SiteOutput>?> _outputs(WyrmApi api, String root) async {
+    final NodeMeta meta;
+    try {
+      meta = await api.meta('$root/sys/upstream');
+    } on WyrmException {
+      return null;
+    }
+    final rows = outputRowsOf(meta.attr);
+    if (rows == null) {
+      return null;
+    }
+    final out = <SiteOutput>[];
+    for (final row in rows) {
+      final targets = row.builtin
+          ? [
+              for (final t in await _children(
+                api,
+                '$root/downstream/${row.link}',
+              ))
+                if (t.name != _stats) t.name,
+            ]
+          : const <String>[];
+      if (targets.isEmpty) {
+        out.add(SiteOutput(row: row));
+      }
+      for (final t in targets) {
+        out.add(SiteOutput(row: row, target: t));
+      }
+    }
+    return out.lock;
+  }
+
+  /// The node of a built-in output's own counters, no target.
+  static const _stats = 'stats';
 
   static Future<List<Child>> _children(WyrmApi api, String key) async {
     try {

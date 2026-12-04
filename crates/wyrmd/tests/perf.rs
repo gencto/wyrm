@@ -27,9 +27,11 @@
 //!   `downstream` section: what a steady pattern (fan-in) consumer costs, and how much of
 //!   it is the client's value stream.
 //!
-//! "lost" is expected (points × Hz × seconds) minus received: the mock's ticker skips a
-//! missed tick (`MissedTickBehavior::Skip`) without a trace, so a skipped tick shows only as
-//! a shortfall. CPU is this process (broker, links and the counting client) in % of one core.
+//! "lost" is expected (points × Hz × seconds) minus received. It is split in two: `not_made`
+//! are the samples of ticks the mock's ticker was late for and skipped
+//! (`MissedTickBehavior::Skip`, `wyrm_link_mock::tick_counts`), `lost_on_way` the samples
+//! made but not received (Zenoh's `CongestionControl::Drop` on a full queue, a client
+//! stream that kept only the newest value of a key). CPU is this process (broker, links and the counting client) in % of one core.
 //! No OS counts `fsync` calls: the audit's are the journal's own count of batches
 //! (`Control::audit_batches`, one `sync_data` of the WAL per batch; with
 //! `state_anchor_dir`, which these tests do not set, each batch adds the anchor's
@@ -55,7 +57,7 @@ use wyrm_admin::Control;
 use wyrm_bench::{Lat, Perf, Usage};
 use wyrm_client::{SigningTokens, WyrmClient};
 use wyrm_core::{Sample, Value};
-use wyrm_link_mock::{point_paths, MockConfig};
+use wyrm_link_mock::{point_paths, tick_counts, MockConfig, TickCounts};
 use wyrmd::{Config, Daemon};
 
 const SEED: [u8; 32] = [9; 32];
@@ -215,12 +217,32 @@ impl Counter {
     }
 }
 
+/// Where the samples of a window went: `not_made` (ticks the mock skipped, times its points)
+/// and `lost_on_way` (made, not received by `receivers` consumers that each take all).
+fn split_loss(
+    p: Perf,
+    t0: TickCounts,
+    t1: TickCounts,
+    points: usize,
+    receivers: u64,
+    got: u64,
+) -> Perf {
+    let skipped = (t1.due - t0.due).saturating_sub(t1.made - t0.made);
+    let made = (t1.samples - t0.samples) * receivers;
+    p.field("made", made)
+        .field("ticks_skipped", skipped)
+        .field("not_made", skipped * points as u64 * receivers)
+        .field("lost_on_way", made.saturating_sub(got))
+}
+
 /// `secs` of samples: the figure line for them.
 async fn window(name: &str, c: &Counter, points: usize, hz: f64, secs: f64, note: &str) -> Perf {
     let base = c.reset();
+    let t0 = tick_counts();
     let u0 = Usage::read();
     tokio::time::sleep(Duration::from_secs_f64(secs)).await;
     let u1 = Usage::read();
+    let t1 = tick_counts();
     let got = c.count() - base;
     let wall = u1.wall_since(&u0).as_secs_f64();
     let expected = (points as f64 * hz * wall).round() as u64;
@@ -233,6 +255,7 @@ async fn window(name: &str, c: &Counter, points: usize, hz: f64, secs: f64, note
         .field("expected", expected)
         .field("lost", expected.saturating_sub(got))
         .note(note);
+    p = split_loss(p, t0, t1, points, 1, got);
     if let Some(io) = u1.io_since(&u0) {
         p = p
             .field("syscw", io.syscw)
@@ -813,24 +836,24 @@ async fn perf_f_gateway() {
     tokio::time::sleep(Duration::from_secs(3)).await;
     *lat.lock().unwrap() = Lat::new();
     let base = n.load(Ordering::Relaxed);
+    let t0 = tick_counts();
     let u0 = Usage::read();
     tokio::time::sleep(Duration::from_secs(10)).await;
     let u1 = Usage::read();
+    let t1 = tick_counts();
     let got = n.load(Ordering::Relaxed) - base;
     let wall = u1.wall_since(&u0).as_secs_f64();
     let expected = (points as f64 * hz * wall * clients as f64).round() as u64;
     let mut l = std::mem::take(&mut *lat.lock().unwrap());
-    println!(
-        "{}",
-        Perf::new(&format!("gateway/ws/{clients}x{points}x{hz}hz"))
-            .lat(&mut l)
-            .per_s(got as f64 / wall)
-            .cpu_pct(u1.cpu_pct_since(&u0))
-            .rss(u1.rss_bytes)
-            .field("expected", expected)
-            .field("lost", expected.saturating_sub(got))
-            .note("samples to gateway WebSocket clients; latency = arrival - sample t")
-    );
+    let p = Perf::new(&format!("gateway/ws/{clients}x{points}x{hz}hz"))
+        .lat(&mut l)
+        .per_s(got as f64 / wall)
+        .cpu_pct(u1.cpu_pct_since(&u0))
+        .rss(u1.rss_bytes)
+        .field("expected", expected)
+        .field("lost", expected.saturating_sub(got))
+        .note("samples to gateway WebSocket clients; latency = arrival - sample t");
+    println!("{}", split_loss(p, t0, t1, points, clients as u64, got));
     for t in tasks {
         t.abort();
     }
@@ -842,6 +865,7 @@ async fn perf_f_gateway() {
 /// 10 s of one consumer's own count (after 2 s to settle): its line and the CPU figure.
 async fn fan_window(
     name: &str,
+    points: usize,
     n: &AtomicU64,
     lat: &Mutex<Lat>,
     expected_per_s: f64,
@@ -850,9 +874,11 @@ async fn fan_window(
     tokio::time::sleep(Duration::from_secs(2)).await;
     *lat.lock().unwrap() = Lat::new();
     let base = n.load(Ordering::Relaxed);
+    let t0 = tick_counts();
     let u0 = Usage::read();
     tokio::time::sleep(Duration::from_secs(10)).await;
     let u1 = Usage::read();
+    let t1 = tick_counts();
     let got = n.load(Ordering::Relaxed) - base;
     let wall = u1.wall_since(&u0).as_secs_f64();
     let expected = (expected_per_s * wall).round() as u64;
@@ -866,7 +892,7 @@ async fn fan_window(
         .field("expected", expected)
         .field("lost", expected.saturating_sub(got))
         .note(note);
-    (p, cpu)
+    (split_loss(p, t0, t1, points, 1, got), cpu)
 }
 
 /// The steady cost of one pattern (fan-in) consumer: 1000 points at 50 Hz, and beside the
@@ -886,6 +912,7 @@ async fn perf_g_fan_in() {
     c.ready(points).await;
     let (p, base_cpu) = fan_window(
         &format!("broker/fan_in/base/{points}x{hz}hz"),
+        points,
         &c.n,
         &c.lat,
         rate,
@@ -900,6 +927,7 @@ async fn perf_g_fan_in() {
     raw.ready(points).await;
     let (p, raw_cpu) = fan_window(
         &format!("broker/fan_in/raw/{points}x{hz}hz"),
+        points,
         &raw.n,
         &raw.lat,
         rate,
@@ -936,6 +964,7 @@ async fn perf_g_fan_in() {
     });
     let (p, client_cpu) = fan_window(
         &format!("broker/fan_in/client/{points}x{hz}hz"),
+        points,
         &n,
         &lat,
         rate,

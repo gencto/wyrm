@@ -375,6 +375,26 @@ pub(super) struct Deauthorize {
     pub link: String,
 }
 
+/// `upstream ▸ add_output` (ADR 0056): a link whose data leaves the site, from a
+/// built-in driver or a repository package of an output category.
+#[derive(Args)]
+pub(super) struct AddOutput {
+    #[param(flatten)]
+    pub link: NewLink,
+    /// A built-in driver of an output category (the form lists them).
+    #[param(display = "Driver")]
+    pub driver: Option<String>,
+    /// A repository package of an output category (the form lists them).
+    #[param(display = "Package")]
+    pub package: Option<String>,
+    #[param(choice, display = "Mode")]
+    pub mode: Option<Mode>,
+    #[param(display = "Params")]
+    pub params: Option<BTreeMap<String, Value>>,
+    #[param(flatten)]
+    pub opts: UpdateOpts,
+}
+
 /// `upstream ▸ add`.
 #[derive(Args)]
 pub(super) struct AddUpstream {

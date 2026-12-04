@@ -8,7 +8,7 @@ side is `wyr image build` (`docs/operations.md`, "Board images").
 
 | File of the package | What |
 |---|---|
-| `/usr/bin/wyrmd` | the broker: one static `aarch64-unknown-linux-musl` binary, given to the package as `WYRMD_BIN` |
+| `/usr/bin/wyrmd` | the broker: one static `aarch64-unknown-linux-gnu` binary (glibc linked in: it does not use the system's musl, ADR 0055), given to the package as `WYRMD_BIN` |
 | `/etc/wyrm/wyrmd.json5` | a placeholder until the first boot puts the person's file; the broker never runs with it (valid and loopback-only all the same) |
 | `/usr/libexec/wyrm/first-boot.sh` | reads the config region, checks it, puts its files in place, wipes it |
 | `/usr/libexec/wyrm/data-part.sh` | makes the data partition at the first boot, mounts it at `/srv/wyrm-part` and its `broker` directory at `/srv/wyrm` at every boot, keeps the data of another site apart |

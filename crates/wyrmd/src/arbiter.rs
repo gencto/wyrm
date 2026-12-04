@@ -260,7 +260,7 @@ fn roots(ca: &Path) -> Result<rustls::RootCertStore, Error> {
 }
 
 fn provider() -> Arc<rustls::crypto::CryptoProvider> {
-    Arc::new(rustls::crypto::ring::default_provider())
+    Arc::new(wyrm_core::tls::provider())
 }
 
 /// The common name of a DER certificate.

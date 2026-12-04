@@ -887,7 +887,10 @@ How to read them:
 - `samples_in` stands still while the flow runs: no source sends. Check the
   source keys and the links behind them.
 - `dropped` grows: a node is slower than its input. Make `policy.queue`
-  bigger, or reduce the input with `throttle`, `deadband` or `window`.
+  bigger, or reduce the input with `throttle`, `deadband` or `window`. A
+  queue also holds at most 16 MiB of values (spec 06 0.2.39): with large
+  tables (10 000 rows take a few MiB each), a bigger `policy.queue` does not
+  help. Send fewer tables, or smaller ones.
 - `commands.error` grows: open a watch on the command block. Its `error`
   output has the code and the message.
 

@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../buttons/action_row.dart';
 import '../buttons/button.dart';
 import '../charts/site_map.dart';
+import '../containers/catalog_words.dart';
 import '../containers/detail_inspector.dart';
 import '../containers/fact_grid.dart';
 import '../containers/page_header.dart';
@@ -18,6 +19,7 @@ import '../theme/extensions/colors.dart';
 import '../theme/radii.dart';
 import '../theme/spacing.dart';
 import '../theme/typography.dart';
+import 'links_data.dart';
 
 /// A node of the Sites map: what it is and its name.
 final class SiteRef extends Equatable {
@@ -53,8 +55,11 @@ enum SiteAct {
   /// A link on another device: Links › On other devices.
   openInLinks,
 
-  /// A platform: its node in Explorer.
-  platform,
+  /// An output: its node in Explorer.
+  output,
+
+  /// Add output: Add a link narrowed to the outputs (ADR 0056).
+  addOutput,
 }
 
 /// Where a link of Sites leads.
@@ -68,14 +73,99 @@ enum SiteGo {
   /// The picked site's own tree, in Explorer.
   tree,
 
-  /// The picked platform's node, in Explorer.
-  platform,
+  /// The picked output's node, in Explorer.
+  output,
+
+  /// Add a link narrowed to the outputs, installing through `sys/upstream`
+  /// (ADR 0056).
+  addOutput,
+}
+
+/// What an output shows (ADR 0056): its title and category, the state of
+/// its link (none for one built into the broker), its own words, when it
+/// last sent and what waits.
+final class SiteOutputData extends Equatable {
+  const SiteOutputData({
+    required this.title,
+    required this.link,
+    this.target,
+    this.category,
+    this.linkState,
+    this.builtIn = false,
+    this.reportsSends = true,
+    this.status,
+    this.error,
+    this.lastSent,
+    this.backlog,
+  });
+
+  /// The broker's title of it; empty when it has none.
+  final String title;
+
+  /// Its name in the inspector: its title, else its link.
+  String get name => title.isEmpty ? link : title;
+
+  /// Its link, and the target under it (an upstream of `uplink`).
+  final String link;
+  final String? target;
+  final CatalogCategoryVm? category;
+
+  /// The state of its link; null for one built into the broker ([builtIn])
+  /// or not read yet.
+  final LinkStateWord? linkState;
+  final bool builtIn;
+
+  /// It shows when it last sent and what waits (an `out` link); a two-way
+  /// one does not, and its card says nothing of it.
+  final bool reportsSends;
+
+  /// The link's own words of the target's state and of its last error.
+  final String? status;
+  final String? error;
+  final DateTime? lastSent;
+  final int? backlog;
+
+  /// Its node: `downstream/<link>` or `downstream/<link>/<target>`.
+  String get node => switch (target) {
+    final t? => 'downstream/$link/$t',
+    null => 'downstream/$link',
+  };
+
+  /// Its state as a word: the link's own, else the state of the link.
+  String? get state => status ?? linkState?.label;
+
+  /// When it last sent and what waits, as its card says it; empty for an
+  /// output that does not say.
+  String get sent => !reportsSends
+      ? ''
+      : [
+          switch (lastSent) {
+            final t? => S.current.outputSentAt(Formats.clockSeconds(t)),
+            null => S.current.outputNothingSent,
+          },
+          if (backlog case final n?) S.current.outputWaiting(n),
+        ].join(' · ');
+
+  @override
+  List<Object?> get props => [
+    title,
+    link,
+    target,
+    category,
+    linkState,
+    builtIn,
+    reportsSends,
+    status,
+    error,
+    lastSent,
+    backlog,
+  ];
 }
 
 /// One node of the map and what its line says: a peer's [status] or
-/// [detail] (a platform's kind, a device's address, the site a relayed one
-/// comes through) and a [count] (the sites a broker below relays, the
-/// relays of a waiting broker).
+/// [detail] (a device's address, the site a relayed one comes through), a
+/// [count] (the sites a broker below relays, the relays of a waiting
+/// broker) and what an [output] shows.
 final class SiteNodeData extends Equatable {
   const SiteNodeData({
     required this.ref,
@@ -88,6 +178,7 @@ final class SiteNodeData extends Equatable {
     this.count = 0,
     this.notRead = false,
     this.selected = false,
+    this.output,
   });
 
   final SiteRef ref;
@@ -105,6 +196,9 @@ final class SiteNodeData extends Equatable {
   /// The node picked.
   final bool selected;
 
+  /// What an output shows; null for any other node.
+  final SiteOutputData? output;
+
   @override
   List<Object?> get props => [
     ref,
@@ -117,6 +211,7 @@ final class SiteNodeData extends Equatable {
     count,
     notRead,
     selected,
+    output,
   ];
 }
 
@@ -263,14 +358,14 @@ final class RelayedSiteVm extends SiteDetailVm {
   List<Object?> get props => [name, key, through];
 }
 
-/// A platform the site sends to.
-final class PlatformSiteVm extends SiteDetailVm {
-  const PlatformSiteVm(super.name, super.key, {this.platform});
+/// An output: a way the site's data leaves it (ADR 0056).
+final class OutputSiteVm extends SiteDetailVm {
+  const OutputSiteVm(super.name, super.key, {required this.output});
 
-  final String? platform;
+  final SiteOutputData output;
 
   @override
-  List<Object?> get props => [name, key, platform];
+  List<Object?> get props => [name, key, output];
 }
 
 /// What Sites draws.
@@ -282,6 +377,7 @@ final class SitesVm extends Equatable {
     this.detail,
     this.lack,
     this.busy = false,
+    this.outputs = false,
   });
 
   final String site;
@@ -295,6 +391,10 @@ final class SitesVm extends Equatable {
   final Disabled? lack;
   final bool busy;
 
+  /// The broker names the ways its data leaves it (ADR 0056): Add output
+  /// is offered.
+  final bool outputs;
+
   @override
   List<Object?> get props => [
     site,
@@ -303,6 +403,7 @@ final class SitesVm extends Equatable {
     detail,
     lack,
     busy,
+    outputs,
   ];
 }
 
@@ -346,7 +447,8 @@ class SitesPage extends StatelessWidget {
     SiteAct.admission || SiteAct.decideInLinks => onGo(SiteGo.quarantine),
     SiteAct.openInLinks => onGo(SiteGo.remote),
     SiteAct.open => onGo(SiteGo.tree),
-    SiteAct.platform => onGo(SiteGo.platform),
+    SiteAct.output => onGo(SiteGo.output),
+    SiteAct.addOutput => onGo(SiteGo.addOutput),
   };
 
   String _sub(SiteNodeData n) {
@@ -357,7 +459,11 @@ class SitesPage extends StatelessWidget {
     return switch (n.ref.kind) {
       SiteNodeKind.upstream =>
         n.connected ? s.yourUpstream : (n.status ?? s.stateOffline),
-      SiteNodeKind.platform => n.detail ?? '',
+      // its category and its state: the name keeps the card's width
+      SiteNodeKind.output => [
+        ?n.output?.category?.label,
+        ?n.output?.state,
+      ].join(' · '),
       SiteNodeKind.self => s.thisBroker,
       SiteNodeKind.downstream =>
         n.count == 0 ? s.downstream : s.relaysSites(n.count),
@@ -370,8 +476,8 @@ class SitesPage extends StatelessWidget {
   }
 
   String? _tag(SiteNodeKind kind) => switch (kind) {
-    SiteNodeKind.platform => 'UP',
     SiteNodeKind.self => S.current.youTag,
+    SiteNodeKind.output ||
     SiteNodeKind.upstream ||
     SiteNodeKind.downstream ||
     SiteNodeKind.waitingBroker ||
@@ -389,6 +495,7 @@ class SitesPage extends StatelessWidget {
         sub: _sub(n),
         // a small node draws no line under its name: the tag says it
         tag: n.notRead ? S.current.whyNotRead : _tag(n.ref.kind),
+        note: n.output?.sent ?? '',
         parent: n.parent,
         offline: n.offline,
         selected: n.selected,
@@ -473,6 +580,15 @@ class SitesPage extends StatelessWidget {
                 'sys/upstream add',
                 locked: true,
               ),
+              if (vm.outputs)
+                _row(
+                  SiteAct.addOutput,
+                  AppIcon.uiAdd,
+                  s.addOutput,
+                  s.addOutputNote,
+                  'add_output',
+                  locked: true,
+                ),
             ],
           ),
         ],
@@ -623,23 +739,46 @@ class SitesPage extends StatelessWidget {
         ],
         footer: s.relayedFooter,
       ),
-      PlatformSiteVm(:final name, :final key) && final d => DetailInspectorVm(
-        eyebrow: s.platform,
-        title: name,
+      OutputSiteVm(:final key, :final output) => DetailInspectorVm(
+        eyebrow: s.outputEyebrow,
+        title: output.name,
+        pill: switch (output.linkState) {
+          final st? => StatusPillVm(label: st.label, tone: st.tone),
+          null => null,
+        },
         keyName: key,
         facts: [
-          if (d.platform case final k?) FactVm(label: s.factKind, value: k),
+          if (output.category case final cat?)
+            FactVm(label: s.factCategory, value: cat.label),
+          FactVm(label: s.factLink, value: output.link, mono: true),
+          if (output.target case final t?)
+            FactVm(label: s.factTarget, value: t, mono: true),
+          if (output.builtIn)
+            FactVm(label: s.factFrom, value: s.builtIntoBroker),
+          if (output.status case final st?)
+            FactVm(label: s.factStatus, value: st),
+          if (output.reportsSends)
+            FactVm(
+              label: s.factLastSent,
+              value: switch (output.lastSent) {
+                final t? => Formats.dateTimeSeconds(t),
+                null => s.outputNothingSent,
+              },
+            ),
+          if (output.backlog case final n?)
+            FactVm(label: s.factBacklog, value: Formats.count(n)),
+          if (output.error case final e?) FactVm(label: s.factError, value: e),
         ],
         groups: [
           ActionGroupVm(
             label: s.groupWork,
             actions: [
               _row(
-                SiteAct.platform,
+                SiteAct.output,
                 AppIcon.wsExplorer,
                 s.openInExplorer,
-                s.platformNote,
-                'downstream/uplink',
+                s.outputNote,
+                'downstream/${output.link}',
               ),
             ],
           ),
@@ -658,11 +797,26 @@ class SitesPage extends StatelessWidget {
         PageHeader(
           title: S.current.sitesAround(vm.site),
           subtitle: S.current.sitesSubtitle(vm.site),
-          trailing: Button.secondary(
-            label: S.current.connectUpstream,
-            icon: AppIcon.actionUp,
-            disabledReason: reason,
-            onPressed: reason == null ? onConnect : null,
+          trailing: Row(
+            mainAxisSize: .min,
+            spacing: AppSpacing.sm,
+            children: [
+              Button.secondary(
+                label: S.current.connectUpstream,
+                icon: AppIcon.actionUp,
+                disabledReason: reason,
+                onPressed: reason == null ? onConnect : null,
+              ),
+              if (vm.outputs)
+                Button.secondary(
+                  label: S.current.addOutput,
+                  icon: AppIcon.uiAdd,
+                  disabledReason: reason,
+                  onPressed: reason == null
+                      ? () => onGo(SiteGo.addOutput)
+                      : null,
+                ),
+            ],
           ),
         ),
         Gaps.underButtons,

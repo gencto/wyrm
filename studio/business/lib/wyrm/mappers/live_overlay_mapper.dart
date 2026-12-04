@@ -10,6 +10,7 @@ import '../decode/flow_val.dart';
 import '../decode/live_fields.dart' show liveNumber;
 import '../decode/live_leaves.dart';
 import '../decode/live_values.dart';
+import '../decode/outputs.dart' show recordOutputLeaf;
 import '../decode/package_info.dart';
 import '../decode/sys_answers.dart';
 
@@ -85,12 +86,19 @@ FlowSummary liveFlow(FlowSummary f, LiveValue? v) =>
 
 /// Records each value of [changed] (one batch of the live values, under
 /// the site [root]) that the screens read and that is not of its shape: a
-/// flow's `~val`, the settings of a watch group, and a link's `state` and
-/// `restore_points`. Called once per batch
+/// flow's `~val`, the settings of a watch group, a link's `state` and
+/// `restore_points`, and the leaves of the site's outputs ([outputs]: their
+/// nodes under `downstream`, `SiteOutput.path`; ADR 0056). Called once per
+/// batch
 /// where the values arrive, so a value is recorded once per change and
 /// the selectors that read it record nothing.
-void warnUnreadLive(Map<String, LiveValue?> changed, String root) {
+void warnUnreadLive(
+  Map<String, LiveValue?> changed,
+  String root, {
+  Set<String> outputs = const {},
+}) {
   final flows = '$root/dataflows/';
+  final down = '$root/downstream/';
   final history = '$root/sys/history/';
   final links = '$root/sys/links/';
   final backups = '$root/sys/backups/';
@@ -128,6 +136,15 @@ void warnUnreadLive(Map<String, LiveValue?> changed, String root) {
           (leaf) => leaf == parts.last ? value.value : null,
           '$backups${parts.first}',
         );
+      }
+    } else if (key.startsWith(down)) {
+      // only an output's leaves: another link's `status` is its own shape
+      final rest = key.substring(down.length);
+      final cut = rest.lastIndexOf('/');
+      if (cut > 0 && outputs.contains(rest.substring(0, cut))) {
+        if (OutputLeaf.fromWire(rest.substring(cut + 1)) case final leaf?) {
+          recordOutputLeaf(leaf, value.value, key);
+        }
       }
     } else if (key.startsWith(history)) {
       final parts = key.substring(history.length).split('/');

@@ -552,7 +552,7 @@ fn tls_config(p: &ConnParams) -> wyrm_link_sdk::Result<rustls::ClientConfig> {
     use rustls_pki_types::pem::PemObject;
     use rustls_pki_types::{CertificateDer, PrivateKeyDer};
     // ring only: never the process default provider (aws-lc is forbidden).
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(wyrm_core::tls::provider());
     let b = rustls::ClientConfig::builder_with_provider(provider.clone())
         .with_safe_default_protocol_versions()
         .map_err(|e| bad("tls", e))?;

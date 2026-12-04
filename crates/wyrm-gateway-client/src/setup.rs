@@ -276,7 +276,7 @@ fn check_again(again: &Value, code: &str, offer: &Offer) -> Result<(), SetupErro
 }
 
 fn provider() -> Arc<rustls::crypto::CryptoProvider> {
-    Arc::new(rustls::crypto::ring::default_provider())
+    Arc::new(wyrm_core::tls::provider())
 }
 
 /// TLS that trusts `ca_der` alone.

@@ -377,7 +377,25 @@ impl Broker {
             .await?;
         // Admin and embedded links come up before the listeners open, so the
         // first remote query already finds their queryables and tokens.
-        let session = zenoh::session::init(runtime.clone().into()).await?;
+        // Every publisher (a declared one per point of each embedded link)
+        // sends the router an interest in the subscribers of its key, and
+        // Zenoh 1.10 checks each new subscriber against every interest of
+        // every face: 10 000 points made 10 000 subscribers cost 10^8
+        // checks. Publishers of this site share one interest; values go as
+        // before (the router routes each put by its own tables, and a
+        // publisher's matching status reads them too). docs/backlog.md §14.
+        let site_all: zenoh::key_expr::OwnedKeyExpr = format!("wy/{}/**", cfg.site).try_into()?;
+        let session = zenoh::session::init(runtime.clone().into())
+            .aggregated_publishers(vec![site_all])
+            .await?;
+        // a big watch group follows its points on sessions of its own
+        // (`wyrm_history::FOLLOWS_PER_SESSION`, docs/backlog.md §14)
+        let rt = runtime.clone();
+        let opener: wyrm_history::SessionOpener = Arc::new(move || {
+            let rt = rt.clone();
+            Box::pin(async move { zenoh::session::init(rt.into()).await })
+        });
+        ctl.open_history_sessions_with(Some(opener));
         let mut admin = ctl.attach(session.clone()).await?;
         if let Some(g) = gateway {
             // downstream sites may have changed at runtime (install, quarantine)

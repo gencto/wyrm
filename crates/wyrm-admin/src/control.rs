@@ -23,10 +23,10 @@ use crate::registry::{
 use crate::secret::{self, CertFiles, Error, Pki};
 use crate::supervisor::{ProcSpec, ProcState, Supervisor};
 use actions::{
-    AddToken, AddUpstream, Approve, ApproveBroker, AuditTail, Authorize, Deauthorize, DeleteSecret,
-    Enroll, GetBrokerLog, GetLog, Grant, Hello, Install, InstallGit, InstallRepo, InstallUrl,
-    InstallWasm, InstallZip, PutProfile, RemoveProfile, Rollback, SetSecret, Start, UpdateParams,
-    UpdatePermissions,
+    AddOutput, AddToken, AddUpstream, Approve, ApproveBroker, AuditTail, Authorize, Deauthorize,
+    DeleteSecret, Enroll, GetBrokerLog, GetLog, Grant, Hello, Install, InstallGit, InstallRepo,
+    InstallUrl, InstallWasm, InstallZip, PutProfile, RemoveProfile, Rollback, SetSecret, Start,
+    UpdateParams, UpdatePermissions,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::future::Future;
@@ -367,6 +367,18 @@ fn sub_of(who: &Caller) -> String {
 }
 
 impl Control {
+    /// The repository index as read last (empty while none was read).
+    pub(crate) fn repo_entries(&self) -> Vec<packages::RepoEntry> {
+        match &*self
+            .repo
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        {
+            Some(Ok(list)) => list.clone(),
+            _ => Vec::new(),
+        }
+    }
+
     /// Open stores and the CA under `data_dir`. The receiver yields reload
     /// requests (ACL changed).
     pub fn open(
@@ -531,6 +543,12 @@ impl Control {
             .state()
             .options
             .clone()
+    }
+
+    /// How the historian opens sessions of its own on the runtime of the
+    /// next [`attach`](Self::attach) (`wyrm_history::Historian::open_sessions_with`).
+    pub fn open_history_sessions_with(&self, opener: Option<wyrm_history::SessionOpener>) {
+        self.history.open_sessions_with(opener);
     }
 
     /// The historian itself: the perf tests of `wyrmd` give it 10 000 watches without 10 000

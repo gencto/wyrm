@@ -135,6 +135,163 @@ void main() {
     });
   });
 
+  group('directions (ADR 0056)', () {
+    Future<LinkInstallApp> placed(WidgetTester t, {bool output = false}) async {
+      final app = LinkInstallApp(directions: true);
+      await app.pump(t, output: output);
+      return app;
+    }
+
+    List<String> cards(WidgetTester t) => [
+      for (final w in t.widgetList(
+        find.byWidgetPredicate(
+          (w) => switch (w.key) {
+            ValueKey<String>(:final value) => value.startsWith('card:'),
+            _ => false,
+          },
+        ),
+      ))
+        if (w.key case ValueKey<String>(:final value)) value,
+    ];
+
+    Finder chip(String key) => find.byKey(ValueKey('group:$key'));
+
+    testWidgets('a broker before it: no direction chips', (t) async {
+      final app = await shown(t);
+      expect(chip('*'), findsNothing);
+      await app.leave(t);
+    });
+
+    testWidgets('the direction chips above the categories filter the list; '
+        'a two-way item is in Devices and in Outputs', (t) async {
+      final app = await placed(t);
+      expect(chip('*'), findsOneWidget);
+      expect(chip('devices'), findsOneWidget);
+      expect(chip('outputs'), findsOneWidget);
+      expect(chip('siteServices'), findsNothing, reason: 'none holds an item');
+      expect(
+        t.getTopLeft(chip('*')).dy,
+        lessThan(t.getTopLeft(find.byKey(const ValueKey('category:*'))).dy),
+        reason: 'the direction row is above the category chips',
+      );
+      final all = cards(t);
+      await t.tap(chip('outputs'));
+      await app.settle(t);
+      expect(find.byKey(const ValueKey('card:driver:s3')), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('card:package:postgres')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('card:driver:modbus')), findsNothing);
+      // the categories follow the group: no Equipment among the outputs
+      expect(find.byKey(const ValueKey('category:equipment')), findsNothing);
+      await t.tap(chip('devices'));
+      await app.settle(t);
+      expect(find.byKey(const ValueKey('card:driver:s3')), findsOneWidget);
+      expect(find.byKey(const ValueKey('card:driver:modbus')), findsOneWidget);
+      expect(find.byKey(const ValueKey('card:package:postgres')), findsNothing);
+      await t.tap(chip('*'));
+      await app.settle(t);
+      expect(cards(t), all);
+      await app.leave(t);
+    });
+
+    testWidgets('a category the new group does not hold is let go', (
+      t,
+    ) async {
+      final app = await placed(t);
+      await t.tap(find.byKey(const ValueKey('category:equipment')));
+      await app.settle(t);
+      await t.tap(chip('outputs'));
+      await app.settle(t);
+      expect(app.store.state.linkInstall.category, isNull);
+      await app.leave(t);
+    });
+
+    testWidgets('Add output: the outputs of add_output alone, no other '
+        'source, installed through sys/upstream', (t) async {
+      final app = await placed(t, output: true);
+      expect(find.text(S.current.addOutput), findsOneWidget);
+      expect(chip('*'), findsNothing, reason: 'the list is the outputs');
+      expect(find.text(S.current.customPackage), findsNothing);
+      expect(find.text(S.current.fromBackup), findsNothing);
+      expect(find.byKey(const ValueKey('card:driver:s3')), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('card:package:postgres')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('card:driver:modbus')), findsNothing);
+      await app.tap(t, 'PostgreSQL / TimescaleDB');
+      await app.press(t, S.current.continueLabel);
+      await app.tap(t, S.current.acceptRequestedRights);
+      await app.press(t, S.current.install);
+      expect(app.calls('install_repo'), isEmpty);
+      expect(
+        [
+          for (final c in app.calls('add_output')) (c.key, c.args),
+        ],
+        [
+          (
+            '$sys/upstream',
+            Value.from({
+              'name': 'postgres',
+              'package': 'postgres',
+              'accept': true,
+            }),
+          ),
+        ],
+      );
+      expect(
+        {for (final c in app.api.calls) c.key},
+        contains('$sys/upstream'),
+      );
+      expect(app.store.state.linkInstall.output, isTrue);
+      await app.leave(t);
+    });
+
+    testWidgets('a two-way link installed through Add a link reaches the '
+        'Sites map too: the outputs are read again', (t) async {
+      final app = await placed(t);
+      expect(app.store.state.peers.outputs, isNull, reason: 'not read yet');
+      app.api.metas['$sys/upstream'] = NodeMeta(
+        attr: {
+          'outputs': Value.from([
+            {'link': 's3', 'driver': 's3', 'direction': 'both'},
+          ]),
+        },
+      );
+      await app.tap(t, 'S3');
+      await app.press(t, S.current.continueLabel);
+      await app.press(t, S.current.install);
+      expect(
+        [for (final c in app.calls('install')) c.key],
+        ['$sys/links'],
+        reason: 'Add a link installs through sys/links',
+      );
+      expect(
+        [for (final o in app.store.state.peers.outputs!) o.path],
+        ['s3'],
+      );
+      await app.leave(t);
+    });
+
+    testWidgets('Add output of a driver sends its name, driver and mode', (
+      t,
+    ) async {
+      final app = await placed(t, output: true);
+      await app.tap(t, 'S3');
+      await app.press(t, S.current.continueLabel);
+      await app.press(t, S.current.install);
+      expect(
+        [for (final c in app.calls('add_output')) c.args],
+        [
+          Value.from({'name': 's3', 'driver': 's3', 'mode': 'embedded'}),
+        ],
+      );
+      await app.leave(t);
+    });
+  });
+
   group('a custom package', () {
     testWidgets('a zip: picked, checked, installed', (t) async {
       final app = await shown(t);

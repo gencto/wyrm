@@ -171,6 +171,11 @@ async fn history_sink_feeds_its_link() {
         let Some(Value::UInt(next)) = r.get("next") else {
             panic!("no next: {r:?}")
         };
+        // the journal's last entry when read (ADR 0056): never before `next`
+        let Some(Value::UInt(last)) = r.get("last") else {
+            panic!("no last: {r:?}")
+        };
+        assert!(last >= next, "last {last} < next {next}");
         (rows, *next)
     };
     let (key, first) = eventually("the link reads its first rows", 30, || async {
@@ -949,5 +954,57 @@ async fn history_overlays_mark_recorded_points() {
         (h == Value::Array(vec![Value::from(format!("{group}/w1"))])).then_some(())
     })
     .await;
+    env.stop().await;
+}
+
+/// A group bigger than `FOLLOWS_PER_SESSION` follows its points on sessions
+/// of its own (docs/backlog.md §14): every point still gets its rows, and the
+/// group stops, its sessions with it, when it is configured away.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_big_group_records_every_point_on_sessions_of_its_own() {
+    use std::sync::atomic::Ordering;
+    let cfg = wyrm_link_mock::MockConfig {
+        points: 2 * wyrm_history::FOLLOWS_PER_SESSION + 88,
+        rate_hz: 5.0,
+        depth: 1,
+        fanout: 4,
+        writable: false,
+    };
+    let links = format!(
+        r#"links: {{ mock: {{ driver: "mock", params: {{ points: {}, rate_hz: 5, depth: 1, fanout: 4 }} }} }},"#,
+        cfg.points
+    );
+    let env = Env::start("history-big", &links).await;
+    let keys: Vec<String> = wyrm_link_mock::point_paths(&cfg)
+        .iter()
+        .map(|p| format!("wy/{SITE}/downstream/mock/{p}"))
+        .collect();
+    let h = env.ctl.historian().clone();
+    h.configure(vec![wyrm_history::GroupCfg {
+        name: "big".into(),
+        logging: wyrm_history::Logging::AllData,
+        interval_ms: 1000,
+        flush_ms: 200,
+        watches: keys
+            .iter()
+            .enumerate()
+            .map(|(i, k)| wyrm_history::WatchCfg {
+                id: format!("w{i}"),
+                key: k.clone(),
+                enabled: true,
+            })
+            .collect(),
+    }]);
+    eventually("a row of every point", 60, || async {
+        let missing = keys.iter().filter(|k| h.last_written(k).is_none()).count();
+        (missing == 0).then_some(())
+    })
+    .await;
+    h.configure(Vec::new());
+    // the group's last flush, then nothing more
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let n = h.counters().rows_written.load(Ordering::Relaxed);
+    tokio::time::sleep(Duration::from_millis(1000)).await;
+    assert_eq!(h.counters().rows_written.load(Ordering::Relaxed), n);
     env.stop().await;
 }

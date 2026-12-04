@@ -14,6 +14,8 @@ authors.workspace = true
 # from its host. `ring` adds the source as ring's `SecureRandom`.
 rand = ["dep:getrandom"]
 ring = ["rand", "dep:ring"]
+# `tls`: the one rustls provider of the workspace (`wyrm_core::tls::provider`).
+tls = ["dep:rustls"]
 
 [dependencies]
 minicbor.workspace = true
@@ -35,6 +37,7 @@ sha2.workspace = true
 hex.workspace = true
 getrandom = { workspace = true, optional = true }
 ring = { workspace = true, optional = true }
+rustls = { workspace = true, optional = true, features = ["ring", "std"] }
 
 [dev-dependencies]
 postcard.workspace = true

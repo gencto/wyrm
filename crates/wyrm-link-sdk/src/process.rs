@@ -144,6 +144,17 @@ impl Env {
         set(&mut c, "mode", r#""client""#)?;
         set(&mut c, "connect/endpoints", &format!("[{endpoint:?}]"))?;
         set(&mut c, "scouting/multicast/enabled", "false")?;
+        // one interest in subscribers for all the link's publishers (one per
+        // point), not one each: the router checks every new subscriber
+        // against every interest of a face (Zenoh 1.10; docs/backlog.md §14)
+        set(
+            &mut c,
+            "aggregation/publishers",
+            &format!(
+                "[{:?}]",
+                format!("wy/{}/downstream/{}/**", self.site, self.link)
+            ),
+        )?;
         if let Some((ca, cert, key)) = &self.tls {
             set(
                 &mut c,
@@ -660,6 +671,26 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// All the link's publishers share one interest in subscribers
+    /// (`aggregation/publishers`, docs/backlog.md §14).
+    #[test]
+    fn the_links_publishers_share_one_interest() {
+        let env = Env {
+            site: "s".into(),
+            link: "mock".into(),
+            endpoints: vec!["tcp/127.0.0.1:7447".into()],
+            tls: None,
+            data_dir: None,
+            broker_wait: DEFAULT_BROKER_WAIT,
+            token: Zeroizing::new(Vec::new()),
+        };
+        let c = env.zenoh_config("tcp/127.0.0.1:7447").unwrap();
+        assert_eq!(
+            c.get_json("aggregation/publishers").unwrap(),
+            r#"["wy/s/downstream/mock/**"]"#
+        );
+    }
 
     /// Bound keys arrive in their own field with their subject; a bound
     /// entry without one, or a free entry with one, is refused.

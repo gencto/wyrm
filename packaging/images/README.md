@@ -18,14 +18,15 @@ boot.
 ## Build a base image
 
 ```
-wyr image base --board qemu-armsr --wyrmd target/aarch64-unknown-linux-musl/release/wyrmd \
+wyr image base --board qemu-armsr --wyrmd target/aarch64-unknown-linux-gnu/release/wyrmd \
     --wyrmd-version 0.9.0 --seed-dir dist/seed --out dist/images
 ```
 
 Run it from the repository root (`--packaging` names the `packaging`
 directory otherwise). It needs `docker` or `podman` (`--runtime`), no root
-and about 2 GB of disk. With `podman` it is not tried yet. `--wyrmd` is the static `aarch64-unknown-linux-musl`
-binary (`deploy/docker/Dockerfile` builds it); a file that is no ELF for
+and about 2 GB of disk. With `podman` it is not tried yet. `--wyrmd` is the static aarch64 binary
+(`aarch64-unknown-linux-gnu` with `-C target-feature=+crt-static`: glibc is linked in, the
+board's musl is not used, ADR 0055; `images-release.yml` builds it); a file that is no ELF for
 aarch64 is refused. `--wyrmd-version` is required: it goes into the names,
 the index and `/etc/wyrm/image.json`. The binary is not run to ask it (it
 is built for the board, not for this host); its SHA-256 is recorded beside
@@ -371,7 +372,7 @@ packaging/images/verify-table.sh dist/images/wyrm-rpi4-….img     # needs docke
 ### The smoke test in QEMU
 
 ```
-packaging/images/smoke.sh --wyrmd target/aarch64-unknown-linux-musl/release/wyrmd \
+packaging/images/smoke.sh --wyrmd target/aarch64-unknown-linux-gnu/release/wyrmd \
     --wyrmd-version 0.9.0 [--work dir] [--cache dir] [--base dir]
 ```
 

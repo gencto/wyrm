@@ -2,7 +2,7 @@
 # The smoke test of a board image in QEMU (ADR 0051 §2, §3): the base image of the board
 # `qemu-armsr` is built, its table checked, and two images of it are booted.
 #
-#   smoke.sh --wyrmd <aarch64 musl wyrmd> --wyrmd-version <version> [options]
+#   smoke.sh --wyrmd <static aarch64 wyrmd> --wyrmd-version <version> [options]
 #
 #   --wyr <path>        the `wyr` that builds and assembles (default: target/debug/wyr,
 #                       else `wyr` on PATH)
@@ -99,7 +99,7 @@ while [ $# -gt 0 ]; do
     shift 2
 done
 if [ -z "$base" ] && { [ -z "$wyrmd" ] || [ -z "$version" ]; }; then
-    die "usage: smoke.sh --wyrmd <aarch64 musl wyrmd> --wyrmd-version <version> [--base <dir>] [--assembled <img.gz> [--network dhcp|static]] [--catalog <file>] [--wyr <path>] [--work <dir>] [--cache <dir>] [--timeout <s>]"
+    die "usage: smoke.sh --wyrmd <static aarch64 wyrmd> --wyrmd-version <version> [--base <dir>] [--assembled <img.gz> [--network dhcp|static]] [--catalog <file>] [--wyr <path>] [--work <dir>] [--cache <dir>] [--timeout <s>]"
 fi
 case $network in
 dhcp) ;;

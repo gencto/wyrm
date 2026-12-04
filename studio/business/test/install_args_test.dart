@@ -26,6 +26,16 @@ void main() {
         const InstallRequest.git(name: 'a', url: 'https://x', accept: false),
         InstallRequest.wasm(name: 'a', wasm: bytes, accept: false),
         const InstallRequest.backup(upload: 'u', id: 'a', accept: false),
+        const InstallRequest.outputDriver(
+          name: 'a',
+          driver: 'uplink',
+          mode: LinkMode.embedded,
+        ),
+        const InstallRequest.outputPackage(
+          name: 'a',
+          package: 'postgres',
+          accept: false,
+        ),
       ].map((r) => r.call.wire),
       [
         'install',
@@ -35,9 +45,55 @@ void main() {
         'install_git',
         'install_wasm',
         'install_backup',
+        'add_output',
+        'add_output',
       ],
     );
-    expect(LinkInstallCall.values, hasLength(7));
+    expect(LinkInstallCall.values, hasLength(8));
+  });
+
+  test('an output goes to sys/upstream, every other install to sys/links '
+      '(ADR 0056)', () {
+    expect(
+      {for (final c in LinkInstallCall.values) c: c.node},
+      {
+        for (final c in LinkInstallCall.values)
+          c: c == LinkInstallCall.addOutput ? 'upstream' : 'links',
+      },
+    );
+  });
+
+  test('add_output takes a name, not an id; a package no mode', () {
+    expect(
+      installArgsOf(
+        const InstallRequest.outputDriver(
+          name: 'cloud',
+          driver: 's3',
+          mode: LinkMode.process,
+        ),
+      ),
+      Value.from({'name': 'cloud', 'driver': 's3', 'mode': 'process'}),
+    );
+    expect(
+      installArgsOf(
+        const InstallRequest.outputPackage(
+          name: 'pg',
+          package: 'postgres',
+          accept: true,
+        ),
+      ),
+      Value.from({'name': 'pg', 'package': 'postgres', 'accept': true}),
+    );
+    expect(
+      installArgsOf(
+        const InstallRequest.outputPackage(
+          name: 'pg',
+          package: 'postgres',
+          accept: false,
+        ),
+      ),
+      Value.from({'name': 'pg', 'package': 'postgres'}),
+    );
   });
 
   test('the arguments: accept only when given, the mode by its name', () {

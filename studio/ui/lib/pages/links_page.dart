@@ -1,4 +1,5 @@
 import 'package:equatable/equatable.dart';
+import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../buttons/button.dart';
@@ -62,6 +63,7 @@ class LinksPage extends StatelessWidget {
     this.onTapLinkInstall,
     this.addReason,
     this.settings = const [],
+    this.sections = const IListConst([]),
     this.empty,
     this.inspector,
     this.onSubmit,
@@ -90,6 +92,10 @@ class LinksPage extends StatelessWidget {
   final List<SettingCardVm> settings;
   final List<ColumnVm> columns;
   final List<RowVm<String>> rows;
+
+  /// The list in titled parts (On this broker, by direction: ADR 0056),
+  /// one table each, in place of [rows]; empty: one table of [rows].
+  final IList<RowSectionVm<String>> sections;
   final String? empty;
   final DetailInspectorVm<LinkAct>? inspector;
   final ValueChanged<LinksTabKey> onTab;
@@ -180,7 +186,27 @@ class LinksPage extends StatelessWidget {
           ),
           Gaps.md,
         ],
-        RowTable(columns: columns, rows: rows, onTap: onRow, empty: empty),
+        if (sections.isEmpty)
+          RowTable(columns: columns, rows: rows, onTap: onRow, empty: empty)
+        else
+          for (final (i, part) in sections.indexed) ...[
+            if (i > 0) Gaps.lg,
+            Text(
+              part.label,
+              key: ValueKey('section:${part.label}'),
+              style: TextStyle(
+                fontSize: FontSizes.md,
+                fontWeight: .w600,
+                color: c.text2,
+              ),
+            ),
+            Gaps.sectionTitle,
+            RowTable(
+              columns: columns,
+              rows: part.rows.unlockView,
+              onTap: onRow,
+            ),
+          ],
       ],
     );
     return LayoutBuilder(

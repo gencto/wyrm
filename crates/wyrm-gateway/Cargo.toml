@@ -17,7 +17,7 @@ mcp = ["dep:rmcp", "dep:wyrm-mcp", "dep:wyrm-gateway-client", "dep:tokio-tungste
 testkit = ["wyrm-client/testkit"]
 
 [dependencies]
-wyrm-core = { workspace = true, features = ["ring"] }
+wyrm-core = { workspace = true, features = ["ring", "tls"] }
 wyrm-client.workspace = true
 wyrm-state.workspace = true
 wyrm-flow.workspace = true

@@ -274,6 +274,38 @@ void main() {
       );
     });
 
+    testWidgets('On this broker is grouped by where the data goes (ADR 0056): '
+        'a two-way link in Devices and in Outputs, with its mark', (t) async {
+      final app = await shown(t, fixture: const LinksFixture(directions: true));
+      final words = app.words(t);
+      int at(String w, [int from = 0]) => words.indexOf(w, from);
+      final devices = at(S.current.linkGroupDevices);
+      final outputs = at(S.current.linkGroupOutputs);
+      expect(devices, greaterThan(0));
+      expect(outputs, greaterThan(devices));
+      expect(words, isNot(contains(S.current.linkGroupSiteServices)));
+      // modbus, bacnet and telegram bring data in; telegram also sends out
+      for (final id in ['modbus', 'bacnet', 'telegram']) {
+        expect(at(id, devices), allOf(greaterThan(devices), lessThan(outputs)));
+      }
+      expect(at('telegram', outputs), greaterThan(outputs));
+      expect(at('modbus', outputs), -1);
+      expect(
+        find.text(S.current.linkTwoWay),
+        findsNWidgets(2),
+        reason: 'the mark on both rows of telegram',
+      );
+      expect(
+        {for (final c in app.calls('meta')) c.key},
+        contains('$sys/upstream'),
+        reason: 'the outputs are read from sys/upstream',
+      );
+      // one link, two rows: a tap on either selects it
+      await app.tap(t, 'bacnet');
+      expect(app.store.state.links.selectedLink, 'bacnet');
+      await app.leave(t);
+    });
+
     testWidgets('Stop and Start run on the selected link', (t) async {
       final app = await shown(t);
       await app.tap(t, 'modbus');

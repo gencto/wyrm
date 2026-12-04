@@ -2780,11 +2780,6 @@ class S {
     return Intl.message('offline', name: 'legendOffline', desc: '', args: []);
   }
 
-  /// `platform`
-  String get legendPlatform {
-    return Intl.message('platform', name: 'legendPlatform', desc: '', args: []);
-  }
-
   /// `waiting in quarantine`
   String get legendWaiting {
     return Intl.message(
@@ -2870,21 +2865,6 @@ class S {
     );
   }
 
-  /// `Platform`
-  String get platform {
-    return Intl.message('Platform', name: 'platform', desc: '', args: []);
-  }
-
-  /// `Its settings and counters are under downstream/uplink.`
-  String get platformNote {
-    return Intl.message(
-      'Its settings and counters are under downstream/uplink.',
-      name: 'platformNote',
-      desc: '',
-      args: [],
-    );
-  }
-
   /// `Quarantine and admission`
   String get quarantineAndAdmission {
     return Intl.message(
@@ -2947,10 +2927,10 @@ class S {
     );
   }
 
-  /// `What {site} connects to and what connects to it: brokers above and below, platforms it sends to, and devices whose links run outside any broker.`
+  /// `What {site} connects to and what connects to it: brokers above and below, the outputs its data leaves by, and devices whose links run outside any broker.`
   String sitesSubtitle(Object site) {
     return Intl.message(
-      'What $site connects to and what connects to it: brokers above and below, platforms it sends to, and devices whose links run outside any broker.',
+      'What $site connects to and what connects to it: brokers above and below, the outputs its data leaves by, and devices whose links run outside any broker.',
       name: 'sitesSubtitle',
       desc: '',
       args: [site],
@@ -18559,6 +18539,16 @@ class S {
     );
   }
 
+  /// `Platforms`
+  String get linkCategoryPlatforms {
+    return Intl.message(
+      'Platforms',
+      name: 'linkCategoryPlatforms',
+      desc: '',
+      args: [],
+    );
+  }
+
   /// `Apps`
   String get linkCategoryApps {
     return Intl.message('Apps', name: 'linkCategoryApps', desc: '', args: []);
@@ -18604,6 +18594,151 @@ class S {
     return Intl.message(
       'Packages',
       name: 'linkCategoryPackages',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Devices`
+  String get linkGroupDevices {
+    return Intl.message(
+      'Devices',
+      name: 'linkGroupDevices',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Outputs`
+  String get linkGroupOutputs {
+    return Intl.message(
+      'Outputs',
+      name: 'linkGroupOutputs',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Site services`
+  String get linkGroupSiteServices {
+    return Intl.message(
+      'Site services',
+      name: 'linkGroupSiteServices',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `two-way`
+  String get linkTwoWay {
+    return Intl.message('two-way', name: 'linkTwoWay', desc: '', args: []);
+  }
+
+  /// `Add output`
+  String get addOutput {
+    return Intl.message('Add output', name: 'addOutput', desc: '', args: []);
+  }
+
+  /// `Output`
+  String get outputEyebrow {
+    return Intl.message('Output', name: 'outputEyebrow', desc: '', args: []);
+  }
+
+  /// `sent {time}`
+  String outputSentAt(String time) {
+    return Intl.message(
+      'sent $time',
+      name: 'outputSentAt',
+      desc: '',
+      args: [time],
+    );
+  }
+
+  /// `nothing sent yet`
+  String get outputNothingSent {
+    return Intl.message(
+      'nothing sent yet',
+      name: 'outputNothingSent',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{count} waiting`
+  String outputWaiting(int count) {
+    return Intl.message(
+      '$count waiting',
+      name: 'outputWaiting',
+      desc: '',
+      args: [count],
+    );
+  }
+
+  /// `Category`
+  String get factCategory {
+    return Intl.message('Category', name: 'factCategory', desc: '', args: []);
+  }
+
+  /// `Link`
+  String get factLink {
+    return Intl.message('Link', name: 'factLink', desc: '', args: []);
+  }
+
+  /// `Target`
+  String get factTarget {
+    return Intl.message('Target', name: 'factTarget', desc: '', args: []);
+  }
+
+  /// `Last sent`
+  String get factLastSent {
+    return Intl.message('Last sent', name: 'factLastSent', desc: '', args: []);
+  }
+
+  /// `Waiting to be sent`
+  String get factBacklog {
+    return Intl.message(
+      'Waiting to be sent',
+      name: 'factBacklog',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Error`
+  String get factError {
+    return Intl.message('Error', name: 'factError', desc: '', args: []);
+  }
+
+  /// `output`
+  String get legendOutput {
+    return Intl.message('output', name: 'legendOutput', desc: '', args: []);
+  }
+
+  /// `Sends this site's data out: a platform, a database, a file store or a chat.`
+  String get addOutputNote {
+    return Intl.message(
+      'Sends this site\'s data out: a platform, a database, a file store or a chat.',
+      name: 'addOutputNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Its settings, targets and counters are in its own tree.`
+  String get outputNote {
+    return Intl.message(
+      'Its settings, targets and counters are in its own tree.',
+      name: 'outputNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `built into the broker`
+  String get builtIntoBroker {
+    return Intl.message(
+      'built into the broker',
+      name: 'builtIntoBroker',
       desc: '',
       args: [],
     );

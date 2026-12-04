@@ -6,6 +6,7 @@ import 'package:wyrm_core/wyrm_core.dart';
 /// names no category for. `ui` words each in the language on screen.
 enum LinkCategory implements WireName {
   equipment('Equipment'),
+  platforms('Platforms'),
   apps('Apps'),
   fileStores('File stores'),
   historySync('History sync'),

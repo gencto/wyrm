@@ -576,3 +576,90 @@ async fn what_does_not_exist_is_said_before_the_arguments_are_read() {
     }
     h.stop().await;
 }
+
+/// ADR 0056: `sys/upstream` lists the links whose data leaves the site in
+/// `attr.outputs`, and `add_output` refuses what is not an output before it
+/// installs anything.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn upstream_lists_outputs_and_add_output_takes_only_outputs() {
+    let ctl = control_tweaked("outputs", |c| c.uplink = true);
+    let entry = |name: &str, category: &str| -> packages::RepoEntry {
+        serde_json::from_value(serde_json::json!({
+            "name": name, "version": "1.0.0", "url": "https://x.example/a.zip",
+            "sha256": "00", "category": category,
+            "assets": { packages::platform(): { "url": "https://x.example/a.zip", "sha256": "00" } }
+        }))
+        .unwrap()
+    };
+    *ctl.repo.lock().unwrap() = Some(Ok(vec![
+        entry("tsdb", "History sync"),
+        entry("robot", "Robots"),
+    ]));
+    for name in ["tsdb", "robot"] {
+        ctl.apply(Op::PutPackage(package(name))).unwrap();
+    }
+    for (id, driver) in [
+        ("plc", "modbus"),
+        ("hist", "pkg:tsdb"),
+        ("bot", "pkg:robot"),
+    ] {
+        let mut def = link(id, Mode::Embedded);
+        def.driver = driver.into();
+        ctl.apply(Op::Install(def)).unwrap();
+    }
+    let h = harness(ctl).await;
+    let (_, meta) = h.meta("upstream").await;
+    let Some(Value::Array(rows)) = meta.and_then(|m| m.attr_value("outputs").cloned()) else {
+        panic!("no attr.outputs")
+    };
+    let link_of = |r: &Value| match r {
+        Value::Map(m) => match m.get("link") {
+            Some(Value::Str(s)) => s.clone(),
+            _ => panic!(),
+        },
+        _ => panic!(),
+    };
+    let links: Vec<String> = rows.iter().map(link_of).collect();
+    assert_eq!(
+        links,
+        ["hist", "uplink"],
+        "outputs only, the built-in uplink last"
+    );
+    let refuse = |r: &[wyrm_link_sdk::harness::Reply]| {
+        r.first()
+            .and_then(|r| r.att.err.as_ref())
+            .cloned()
+            .unwrap_or_default()
+    };
+    // an equipment driver and a package of a category this build does not know
+    for a in [
+        args(&[("name", "x".into()), ("driver", "modbus".into())]),
+        args(&[("name", "y".into()), ("package", "robot".into())]),
+    ] {
+        let r = h
+            .invoke("upstream", "add_output", a, Some(h.ptok(Perm::Config)))
+            .await;
+        assert!(refuse(&r).contains("is not an output"), "{:?}", refuse(&r));
+    }
+    // neither or both
+    let r = h
+        .invoke(
+            "upstream",
+            "add_output",
+            args(&[("name", "z".into())]),
+            Some(h.ptok(Perm::Config)),
+        )
+        .await;
+    assert!(refuse(&r).contains("give one of them"), "{:?}", refuse(&r));
+    // an output package passes the check (the install itself then fetches the zip)
+    let r = h
+        .invoke(
+            "upstream",
+            "add_output",
+            args(&[("name", "h2".into()), ("package", "tsdb".into())]),
+            Some(h.ptok(Perm::Config)),
+        )
+        .await;
+    assert!(!refuse(&r).contains("is not an output"), "{:?}", refuse(&r));
+    h.stop().await;
+}

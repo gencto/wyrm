@@ -26,6 +26,8 @@ pub mod secret;
 pub mod setup;
 pub mod status;
 pub mod time;
+#[cfg(feature = "tls")]
+pub mod tls;
 pub mod value;
 pub mod weburl;
 pub mod wire;

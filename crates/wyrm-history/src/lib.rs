@@ -9,7 +9,9 @@ pub mod rollup;
 pub mod store;
 pub mod time;
 
-pub use engine::{Counters, GroupCfg, Historian, Logging, SinkStats, WatchCfg};
+pub use engine::{
+    Counters, GroupCfg, Historian, Logging, SessionOpener, SinkStats, WatchCfg, FOLLOWS_PER_SESSION,
+};
 pub use query::{parse_selector, HistoryRead, QueryError};
 pub use rollup::{Folder, Rollup};
 pub use store::{encode_row, Change, ChangeBatch, ChangeLimit, Row, SealReport, Store};

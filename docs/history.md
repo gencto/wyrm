@@ -7,7 +7,7 @@ the broker, how to read it back, and what the limits are. Decision: ADR 0014.
 
 | What | Where | How long | Who reads it |
 |---|---|---|---|
-| The **last value** of every point (`wy/**/~val`) | Zenoh storage, `memory` volume, in RAM | until the broker stops | every `subscribe` (the stored value first, then live), `get ~val` |
+| The **last value** of every point (`~val`) | the point's owner (its link, the flow engine, broker storage) in RAM; a Zenoh `memory` storage only for `sys`, each flow's state and external links (ADR 0054) | while the owner runs | every `subscribe` (the last value first, then live), `get ~val` |
 | **History** of the points you watch | `data_dir/history/v2`, one file per UTC day (section 4a) | until `retention_days` or `auto_purge` deletes the day | `sys/history/<group>/<watch>` ▸ Get History |
 | Control-plane state (links, ACL, flows, settings) | `data_dir/state` (WAL + snapshot) | always | the admin |
 
@@ -223,7 +223,9 @@ historian stays the store on the site; only it deletes.
    a requester key and, if it runs as a process, starts again; the broker
    rebuilds once.
 3. The link asks ▸ **Next Batch** {After, Max} on its sink and gets
-   `{rows: [{seq, key, t, v, q}], next}`; it stores the rows, then asks again
+   `{rows: [{seq, key, t, v, q}], next, last}` (`last`: the journal's last
+   entry when read, so `last − next` bounds what still waits; the sync links
+   show it as `backlog`, ADR 0056); it stores the rows, then asks again
    with `after` = `next`. That `after` confirms every row up to it (at least
    once: a lost reply sends the batch again, so the database must replace on
    `(key, t)`). At most 5 000 rows and 1 MiB per batch.

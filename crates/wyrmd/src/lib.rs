@@ -38,6 +38,7 @@ use wyrm_link_dql::Dql;
 use wyrm_link_gdrive::GDrive;
 use wyrm_link_http::Http;
 use wyrm_link_localfs::LocalFs;
+use wyrm_link_mikrotik::Mikrotik;
 use wyrm_link_mock::df::MockDev;
 use wyrm_link_mock::{Mock, MockConfig};
 use wyrm_link_modbus::Modbus;

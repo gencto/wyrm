@@ -27,7 +27,9 @@ mixin _$CatalogItem {
 /// so (both forms of one link carry one title).
  bool get processForm;/// A short tag (`MB`, `PG`).
  String get tag;/// One of the manifest's categories, or the broker's own text.
- CatalogCategory get category;/// Built into wyrmd (`install`), else a repository package
+ CatalogCategory get category;/// Where its data goes, as the broker's row says (ADR 0056); `in` when
+/// the row says nothing (Studio keeps no table of its own).
+ LinkDirection get direction;/// Built into wyrmd (`install`), else a repository package
 /// (`install_repo`).
  bool get builtIn;/// How it can run, the first the default.
  IList<LinkMode> get modes;/// Links of it the broker already has.
@@ -52,20 +54,20 @@ $CatalogItemCopyWith<CatalogItem> get copyWith => _$CatalogItemCopyWithImpl<Cata
 @override
 bool operator ==(Object other) {
   final _this = this as CatalogItem;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is CatalogItem&&(identical(other.id, _this.id) || other.id == _this.id)&&(identical(other.code, _this.code) || other.code == _this.code)&&(identical(other.name, _this.name) || other.name == _this.name)&&(identical(other.description, _this.description) || other.description == _this.description)&&(identical(other.titled, _this.titled) || other.titled == _this.titled)&&(identical(other.described, _this.described) || other.described == _this.described)&&(identical(other.processForm, _this.processForm) || other.processForm == _this.processForm)&&(identical(other.tag, _this.tag) || other.tag == _this.tag)&&(identical(other.category, _this.category) || other.category == _this.category)&&(identical(other.builtIn, _this.builtIn) || other.builtIn == _this.builtIn)&&const DeepCollectionEquality().equals(other.modes, _this.modes)&&(identical(other.existing, _this.existing) || other.existing == _this.existing)&&(identical(other.version, _this.version) || other.version == _this.version)&&(identical(other.official, _this.official) || other.official == _this.official));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is CatalogItem&&(identical(other.id, _this.id) || other.id == _this.id)&&(identical(other.code, _this.code) || other.code == _this.code)&&(identical(other.name, _this.name) || other.name == _this.name)&&(identical(other.description, _this.description) || other.description == _this.description)&&(identical(other.titled, _this.titled) || other.titled == _this.titled)&&(identical(other.described, _this.described) || other.described == _this.described)&&(identical(other.processForm, _this.processForm) || other.processForm == _this.processForm)&&(identical(other.tag, _this.tag) || other.tag == _this.tag)&&(identical(other.category, _this.category) || other.category == _this.category)&&(identical(other.direction, _this.direction) || other.direction == _this.direction)&&(identical(other.builtIn, _this.builtIn) || other.builtIn == _this.builtIn)&&const DeepCollectionEquality().equals(other.modes, _this.modes)&&(identical(other.existing, _this.existing) || other.existing == _this.existing)&&(identical(other.version, _this.version) || other.version == _this.version)&&(identical(other.official, _this.official) || other.official == _this.official));
 }
 
 
 @override
 int get hashCode {
   final _this = this as CatalogItem;
-  return Object.hash(runtimeType,_this.id,_this.code,_this.name,_this.description,_this.titled,_this.described,_this.processForm,_this.tag,_this.category,_this.builtIn,const DeepCollectionEquality().hash(_this.modes),_this.existing,_this.version,_this.official);
+  return Object.hash(runtimeType,_this.id,_this.code,_this.name,_this.description,_this.titled,_this.described,_this.processForm,_this.tag,_this.category,_this.direction,_this.builtIn,const DeepCollectionEquality().hash(_this.modes),_this.existing,_this.version,_this.official);
 }
 
 @override
 String toString() {
   final _this = this as CatalogItem;
-  return 'CatalogItem(id: ${_this.id}, code: ${_this.code}, name: ${_this.name}, description: ${_this.description}, titled: ${_this.titled}, described: ${_this.described}, processForm: ${_this.processForm}, tag: ${_this.tag}, category: ${_this.category}, builtIn: ${_this.builtIn}, modes: ${_this.modes}, existing: ${_this.existing}, version: ${_this.version}, official: ${_this.official})';
+  return 'CatalogItem(id: ${_this.id}, code: ${_this.code}, name: ${_this.name}, description: ${_this.description}, titled: ${_this.titled}, described: ${_this.described}, processForm: ${_this.processForm}, tag: ${_this.tag}, category: ${_this.category}, direction: ${_this.direction}, builtIn: ${_this.builtIn}, modes: ${_this.modes}, existing: ${_this.existing}, version: ${_this.version}, official: ${_this.official})';
 }
 
 
@@ -76,7 +78,7 @@ abstract mixin class $CatalogItemCopyWith<$Res>  {
   factory $CatalogItemCopyWith(CatalogItem value, $Res Function(CatalogItem) _then) = _$CatalogItemCopyWithImpl;
 @useResult
 $Res call({
- String id, String code, String name, String description, KnownLink? titled, KnownLink? described, bool processForm, String tag, CatalogCategory category, bool builtIn, IList<LinkMode> modes, int existing, String? version, bool official
+ String id, String code, String name, String description, KnownLink? titled, KnownLink? described, bool processForm, String tag, CatalogCategory category, LinkDirection direction, bool builtIn, IList<LinkMode> modes, int existing, String? version, bool official
 });
 
 
@@ -93,7 +95,7 @@ class _$CatalogItemCopyWithImpl<$Res>
 
 /// Create a copy of CatalogItem
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? code = null,Object? name = null,Object? description = null,Object? titled = freezed,Object? described = freezed,Object? processForm = null,Object? tag = null,Object? category = null,Object? builtIn = null,Object? modes = null,Object? existing = null,Object? version = freezed,Object? official = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? code = null,Object? name = null,Object? description = null,Object? titled = freezed,Object? described = freezed,Object? processForm = null,Object? tag = null,Object? category = null,Object? direction = null,Object? builtIn = null,Object? modes = null,Object? existing = null,Object? version = freezed,Object? official = null,}) {
   return _then(CatalogItem(
 id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
 as String,code: null == code ? _self.code : code // ignore: cast_nullable_to_non_nullable
@@ -104,7 +106,8 @@ as KnownLink?,described: freezed == described ? _self.described : described // i
 as KnownLink?,processForm: null == processForm ? _self.processForm : processForm // ignore: cast_nullable_to_non_nullable
 as bool,tag: null == tag ? _self.tag : tag // ignore: cast_nullable_to_non_nullable
 as String,category: null == category ? _self.category : category // ignore: cast_nullable_to_non_nullable
-as CatalogCategory,builtIn: null == builtIn ? _self.builtIn : builtIn // ignore: cast_nullable_to_non_nullable
+as CatalogCategory,direction: null == direction ? _self.direction : direction // ignore: cast_nullable_to_non_nullable
+as LinkDirection,builtIn: null == builtIn ? _self.builtIn : builtIn // ignore: cast_nullable_to_non_nullable
 as bool,modes: null == modes ? _self.modes : modes // ignore: cast_nullable_to_non_nullable
 as IList<LinkMode>,existing: null == existing ? _self.existing : existing // ignore: cast_nullable_to_non_nullable
 as int,version: freezed == version ? _self.version : version // ignore: cast_nullable_to_non_nullable
@@ -130,7 +133,7 @@ $CatalogCategoryCopyWith<$Res> get category {
 
 
 class _CatalogItem implements CatalogItem {
-  const _CatalogItem({required this.id, required this.code, this.name = '', this.description = '', this.titled, this.described, this.processForm = false, this.tag = '', this.category = const CatalogCategory.known(LinkCategory.equipment), this.builtIn = true, this.modes = const IListConst([]), this.existing = 0, this.version, this.official = false});
+  const _CatalogItem({required this.id, required this.code, this.name = '', this.description = '', this.titled, this.described, this.processForm = false, this.tag = '', this.category = const CatalogCategory.known(LinkCategory.equipment), this.direction = LinkDirection.inward, this.builtIn = true, this.modes = const IListConst([]), this.existing = 0, this.version, this.official = false});
   
 
 /// `driver:<name>` or `package:<name>`.
@@ -154,6 +157,9 @@ class _CatalogItem implements CatalogItem {
 @override@JsonKey() final  String tag;
 /// One of the manifest's categories, or the broker's own text.
 @override@JsonKey() final  CatalogCategory category;
+/// Where its data goes, as the broker's row says (ADR 0056); `in` when
+/// the row says nothing (Studio keeps no table of its own).
+@override@JsonKey() final  LinkDirection direction;
 /// Built into wyrmd (`install`), else a repository package
 /// (`install_repo`).
 @override@JsonKey() final  bool builtIn;
@@ -183,18 +189,18 @@ _$CatalogItemCopyWith<_CatalogItem> get copyWith => __$CatalogItemCopyWithImpl<_
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _CatalogItem&&(identical(other.id, id) || other.id == id)&&(identical(other.code, code) || other.code == code)&&(identical(other.name, name) || other.name == name)&&(identical(other.description, description) || other.description == description)&&(identical(other.titled, titled) || other.titled == titled)&&(identical(other.described, described) || other.described == described)&&(identical(other.processForm, processForm) || other.processForm == processForm)&&(identical(other.tag, tag) || other.tag == tag)&&(identical(other.category, category) || other.category == category)&&(identical(other.builtIn, builtIn) || other.builtIn == builtIn)&&const DeepCollectionEquality().equals(other.modes, modes)&&(identical(other.existing, existing) || other.existing == existing)&&(identical(other.version, version) || other.version == version)&&(identical(other.official, official) || other.official == official));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _CatalogItem&&(identical(other.id, id) || other.id == id)&&(identical(other.code, code) || other.code == code)&&(identical(other.name, name) || other.name == name)&&(identical(other.description, description) || other.description == description)&&(identical(other.titled, titled) || other.titled == titled)&&(identical(other.described, described) || other.described == described)&&(identical(other.processForm, processForm) || other.processForm == processForm)&&(identical(other.tag, tag) || other.tag == tag)&&(identical(other.category, category) || other.category == category)&&(identical(other.direction, direction) || other.direction == direction)&&(identical(other.builtIn, builtIn) || other.builtIn == builtIn)&&const DeepCollectionEquality().equals(other.modes, modes)&&(identical(other.existing, existing) || other.existing == existing)&&(identical(other.version, version) || other.version == version)&&(identical(other.official, official) || other.official == official));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,id,code,name,description,titled,described,processForm,tag,category,builtIn,const DeepCollectionEquality().hash(modes),existing,version,official);
+    return Object.hash(runtimeType,id,code,name,description,titled,described,processForm,tag,category,direction,builtIn,const DeepCollectionEquality().hash(modes),existing,version,official);
 }
 
 @override
 String toString() {
-    return 'CatalogItem(id: $id, code: $code, name: $name, description: $description, titled: $titled, described: $described, processForm: $processForm, tag: $tag, category: $category, builtIn: $builtIn, modes: $modes, existing: $existing, version: $version, official: $official)';
+    return 'CatalogItem(id: $id, code: $code, name: $name, description: $description, titled: $titled, described: $described, processForm: $processForm, tag: $tag, category: $category, direction: $direction, builtIn: $builtIn, modes: $modes, existing: $existing, version: $version, official: $official)';
 }
 
 
@@ -205,7 +211,7 @@ abstract mixin class _$CatalogItemCopyWith<$Res> implements $CatalogItemCopyWith
   factory _$CatalogItemCopyWith(_CatalogItem value, $Res Function(_CatalogItem) _then) = __$CatalogItemCopyWithImpl;
 @override @useResult
 $Res call({
- String id, String code, String name, String description, KnownLink? titled, KnownLink? described, bool processForm, String tag, CatalogCategory category, bool builtIn, IList<LinkMode> modes, int existing, String? version, bool official
+ String id, String code, String name, String description, KnownLink? titled, KnownLink? described, bool processForm, String tag, CatalogCategory category, LinkDirection direction, bool builtIn, IList<LinkMode> modes, int existing, String? version, bool official
 });
 
 
@@ -222,7 +228,7 @@ class __$CatalogItemCopyWithImpl<$Res>
 
 /// Create a copy of CatalogItem
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? code = null,Object? name = null,Object? description = null,Object? titled = freezed,Object? described = freezed,Object? processForm = null,Object? tag = null,Object? category = null,Object? builtIn = null,Object? modes = null,Object? existing = null,Object? version = freezed,Object? official = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? code = null,Object? name = null,Object? description = null,Object? titled = freezed,Object? described = freezed,Object? processForm = null,Object? tag = null,Object? category = null,Object? direction = null,Object? builtIn = null,Object? modes = null,Object? existing = null,Object? version = freezed,Object? official = null,}) {
   return _then(_CatalogItem(
 id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
 as String,code: null == code ? _self.code : code // ignore: cast_nullable_to_non_nullable
@@ -233,7 +239,8 @@ as KnownLink?,described: freezed == described ? _self.described : described // i
 as KnownLink?,processForm: null == processForm ? _self.processForm : processForm // ignore: cast_nullable_to_non_nullable
 as bool,tag: null == tag ? _self.tag : tag // ignore: cast_nullable_to_non_nullable
 as String,category: null == category ? _self.category : category // ignore: cast_nullable_to_non_nullable
-as CatalogCategory,builtIn: null == builtIn ? _self.builtIn : builtIn // ignore: cast_nullable_to_non_nullable
+as CatalogCategory,direction: null == direction ? _self.direction : direction // ignore: cast_nullable_to_non_nullable
+as LinkDirection,builtIn: null == builtIn ? _self.builtIn : builtIn // ignore: cast_nullable_to_non_nullable
 as bool,modes: null == modes ? _self.modes : modes // ignore: cast_nullable_to_non_nullable
 as IList<LinkMode>,existing: null == existing ? _self.existing : existing // ignore: cast_nullable_to_non_nullable
 as int,version: freezed == version ? _self.version : version // ignore: cast_nullable_to_non_nullable

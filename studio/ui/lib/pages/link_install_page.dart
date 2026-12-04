@@ -26,6 +26,7 @@ import '../theme/sizes.dart';
 import '../theme/spacing.dart';
 import '../theme/typography.dart';
 import 'link_install_data.dart';
+import 'links_data.dart';
 
 export 'link_install_data.dart';
 
@@ -36,6 +37,7 @@ class LinkInstallPage extends StatelessWidget {
     required this.vm,
     required this.onClose,
     this.onFrom,
+    this.onGroup,
     this.onCategory,
     this.onQuery,
     this.onItem,
@@ -58,6 +60,9 @@ class LinkInstallPage extends StatelessWidget {
   final LinkInstallVm vm;
   final VoidCallback onClose;
   final ValueChanged<InstallFrom>? onFrom;
+
+  /// A direction chip of the official list picked (ADR 0056); null: all.
+  final ValueChanged<LinksGroupKey?>? onGroup;
 
   /// A category of the official list picked; null: all of them.
   final ValueChanged<CatalogCategoryVm?>? onCategory;
@@ -157,7 +162,9 @@ class LinkInstallPage extends StatelessWidget {
                   children: [
                     const WyrmLogo(showStudio: false),
                     Text(
-                      S.current.linksOn(vm.site),
+                      vm.output
+                          ? S.current.sitesAround(vm.site)
+                          : S.current.linksOn(vm.site),
                       style: TextStyle(
                         fontSize: FontSizes.lg,
                         color: c.text3,
@@ -165,7 +172,7 @@ class LinkInstallPage extends StatelessWidget {
                     ),
                     Text('/', style: TextStyle(color: c.text4)),
                     Text(
-                      S.current.addALink,
+                      vm.output ? S.current.addOutput : S.current.addALink,
                       style: TextStyle(
                         fontSize: FontSizes.lg,
                         color: c.text1,
@@ -404,16 +411,19 @@ class _Center extends StatelessWidget {
 
   List<Widget> _content(BuildContext context, AppColors c) => switch (vm.step) {
     InstallStepKey.choose => [
-      _cards([
-        for (final f in InstallFrom.values)
-          ChoiceCardVm(
-            id: f,
-            title: f.title,
-            detail: f.detail,
-            selected: f == vm.from,
-          ),
-      ], page.onFrom),
-      Gaps.stepGroup,
+      // an output comes from the official list alone (ADR 0056)
+      if (!vm.output) ...[
+        _cards([
+          for (final f in InstallFrom.values)
+            ChoiceCardVm(
+              id: f,
+              title: f.title,
+              detail: f.detail,
+              selected: f == vm.from,
+            ),
+        ], page.onFrom),
+        Gaps.stepGroup,
+      ],
       if (_official) ..._catalog(c) else ..._bring(c),
     ],
     InstallStepKey.check => _check(c),
@@ -422,6 +432,22 @@ class _Center extends StatelessWidget {
   };
 
   List<Widget> _catalog(AppColors c) => [
+    if (vm.groups.isNotEmpty) ...[
+      Wrap(
+        spacing: _CatalogFilter._gap,
+        runSpacing: _CatalogFilter._gap,
+        children: [
+          for (final g in [null, ...vm.groups])
+            _FilterChip(
+              key: ValueKey('group:${g?.name ?? '*'}'),
+              label: g?.label ?? S.current.catalogAll,
+              selected: g == vm.group,
+              onTap: () => page.onGroup?.call(g),
+            ),
+        ],
+      ),
+      Gaps.md,
+    ],
     _CatalogFilter(
       categories: vm.categories,
       category: vm.category,
@@ -820,7 +846,7 @@ class _CatalogFilter extends StatelessWidget {
     final scaler = MediaQuery.textScalerOf(context);
     final font = DefaultTextStyle.of(context).style.merge(_chipText);
     final chips = [
-      for (final k in _chips) _chip(c, k, selected: k == category),
+      for (final k in _chips) _chip(k, selected: k == category),
     ];
     final search = _search(c);
     return LayoutBuilder(
@@ -897,32 +923,56 @@ class _CatalogFilter extends StatelessWidget {
   );
 
   Widget _chip(
-    AppColors c,
     CatalogCategoryVm? k, {
     required bool selected,
-  }) => InkWell(
+  }) => _FilterChip(
     key: ValueKey('category:${k?.chipKey ?? '*'}'),
+    label: _label(k),
+    selected: selected,
     onTap: () => onCategory?.call(k),
-    borderRadius: Radii.pill,
-    child: Container(
-      height: _height,
-      padding: Insets.filterPill,
-      decoration: BoxDecoration(
-        color: selected ? c.ground4 : null,
-        border: .all(color: selected ? c.line3 : c.line1),
-        borderRadius: Radii.pill,
-      ),
-      child: Center(
-        widthFactor: 1,
-        child: Text(
-          _label(k),
-          maxLines: 1,
-          style: TextStyle(
-            fontSize: FontSizes.md,
-            color: selected ? c.text1 : c.text3,
+  );
+}
+
+/// A chip of the official list's filters (a direction, a category): one
+/// height with the search field, its word at 13.
+class _FilterChip extends StatelessWidget {
+  const _FilterChip({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+    super.key,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return InkWell(
+      onTap: onTap,
+      borderRadius: Radii.pill,
+      child: Container(
+        height: _CatalogFilter._height,
+        padding: Insets.filterPill,
+        decoration: BoxDecoration(
+          color: selected ? c.ground4 : null,
+          border: .all(color: selected ? c.line3 : c.line1),
+          borderRadius: Radii.pill,
+        ),
+        child: Center(
+          widthFactor: 1,
+          child: Text(
+            label,
+            maxLines: 1,
+            style: TextStyle(
+              fontSize: FontSizes.md,
+              color: selected ? c.text1 : c.text3,
+            ),
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }

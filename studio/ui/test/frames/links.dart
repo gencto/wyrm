@@ -1,6 +1,7 @@
 // Canvas data, kept as the boards write it.
 // ignore_for_file: lines_longer_than_80_chars
 
+import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:ui/buttons/action_row.dart';
 import 'package:ui/buttons/segmented_tabs.dart';
 import 'package:ui/containers/detail_inspector.dart';
@@ -44,69 +45,124 @@ LinksPage linksLocal() => LinksPage(
     ColumnVm('Runs as', flex: 2),
     ColumnVm('State', flex: 3),
   ],
-  rows: const [
-    RowVm(
-      id: 'modbus',
-      selected: true,
-      cells: [
-        CellVm(
-          title: 'modbus',
-          subtitle: 'built-in driver modbus',
-          strong: true,
+  rows: const [],
+  sections: const IListConst([
+    RowSectionVm(
+      label: 'Devices',
+      rows: IListConst([
+        RowVm(
+          id: 'modbus',
+          selected: true,
+          cells: [
+            CellVm(
+              title: 'modbus',
+              subtitle: 'built-in driver modbus',
+              strong: true,
+            ),
+            CellVm(title: 'wyrmd 0.9.4', subtitle: 'downstream/modbus'),
+            CellVm(chip: 'Embedded'),
+            CellVm(
+              title: 'Connected',
+              tone: Tone.good,
+              subtitle: '2 connections · 23 devices',
+            ),
+          ],
         ),
-        CellVm(title: 'wyrmd 0.9.4', subtitle: 'downstream/modbus'),
-        CellVm(chip: 'Embedded'),
-        CellVm(
-          title: 'Connected',
-          tone: Tone.good,
-          subtitle: '2 connections · 23 devices',
+        RowVm(
+          id: 's7-press',
+          cells: [
+            CellVm(
+              title: 's7-press',
+              subtitle: 'built-in driver s7',
+              strong: true,
+            ),
+            CellVm(title: 'wyrmd 0.9.4', subtitle: 'downstream/s7-press'),
+            CellVm(chip: 'Process'),
+            CellVm(
+              title: 'Connected',
+              tone: Tone.good,
+              subtitle: '1 connection · up 3 d',
+            ),
+          ],
         ),
-      ],
+        RowVm(
+          id: 'cloud-files',
+          cells: [
+            CellVm(
+              title: 'cloud-files',
+              subtitle: 'built-in driver s3',
+              strong: true,
+              tag: 'two-way',
+            ),
+            CellVm(title: 'wyrmd 0.9.4', subtitle: 'downstream/cloud-files'),
+            CellVm(chip: 'Embedded'),
+            CellVm(
+              title: 'Connected',
+              tone: Tone.good,
+              subtitle: '1 connection',
+            ),
+          ],
+        ),
+        RowVm(
+          id: 'acme-meter',
+          cells: [
+            CellVm(
+              title: 'acme-meter',
+              subtitle: 'package acme-meter',
+              strong: true,
+            ),
+            CellVm(title: '1.2.0 · zip', subtitle: 'sha256 0b7e…c912'),
+            CellVm(chip: 'Process'),
+            CellVm(
+              title: 'Failed',
+              tone: Tone.bad,
+              subtitle: 'exit 101 · 5 restarts, stopped',
+            ),
+          ],
+        ),
+      ]),
     ),
-    RowVm(
-      id: 's7-press',
-      cells: [
-        CellVm(title: 's7-press', subtitle: 'built-in driver s7', strong: true),
-        CellVm(title: 'wyrmd 0.9.4', subtitle: 'downstream/s7-press'),
-        CellVm(chip: 'Process'),
-        CellVm(
-          title: 'Connected',
-          tone: Tone.good,
-          subtitle: '1 connection · up 3 d',
+    RowSectionVm(
+      label: 'Outputs',
+      rows: IListConst([
+        RowVm(
+          id: 'cloud-files',
+          cells: [
+            CellVm(
+              title: 'cloud-files',
+              subtitle: 'built-in driver s3',
+              strong: true,
+              tag: 'two-way',
+            ),
+            CellVm(title: 'wyrmd 0.9.4', subtitle: 'downstream/cloud-files'),
+            CellVm(chip: 'Embedded'),
+            CellVm(
+              title: 'Connected',
+              tone: Tone.good,
+              subtitle: '1 connection',
+            ),
+          ],
         ),
-      ],
+        RowVm(
+          id: 'pg-history',
+          cells: [
+            CellVm(
+              title: 'pg-history',
+              subtitle: 'package postgres',
+              strong: true,
+            ),
+            CellVm(title: '1.3.0 · repository', subtitle: 'sha256 9f2c…41ab'),
+            CellVm(chip: 'WASM'),
+            CellVm(
+              title: 'Connected',
+              tone: Tone.good,
+              subtitle: '1.4.0 in the repository',
+            ),
+          ],
+        ),
+      ]),
     ),
-    RowVm(
-      id: 'pg-history',
-      cells: [
-        CellVm(title: 'pg-history', subtitle: 'package postgres', strong: true),
-        CellVm(title: '1.3.0 · repository', subtitle: 'sha256 9f2c…41ab'),
-        CellVm(chip: 'WASM'),
-        CellVm(
-          title: 'Connected',
-          tone: Tone.good,
-          subtitle: '1.4.0 in the repository',
-        ),
-      ],
-    ),
-    RowVm(
-      id: 'acme-meter',
-      cells: [
-        CellVm(
-          title: 'acme-meter',
-          subtitle: 'package acme-meter',
-          strong: true,
-        ),
-        CellVm(title: '1.2.0 · zip', subtitle: 'sha256 0b7e…c912'),
-        CellVm(chip: 'Process'),
-        CellVm(
-          title: 'Failed',
-          tone: Tone.bad,
-          subtitle: 'exit 101 · 5 restarts, stopped',
-        ),
-      ],
-    ),
-  ],
+  ]),
   onTab: _none,
   onRow: _none,
   onAction: _none,

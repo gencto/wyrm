@@ -9,7 +9,7 @@ import 'support/screen_app.dart';
 import 'support/sites_fixture.dart';
 
 /// Where Sites' links lead, in Studio's own shell and router: Review and
-/// the inspector's rows open Links at its tab, a site below or a platform
+/// the inspector's rows open Links at its tab, a site below or an output
 /// opens Explorer. One test, because the app's router is built once per
 /// test file.
 void main() {
@@ -64,13 +64,28 @@ void main() {
     expect(app.top, LinksRoute.name);
     expect(app.store.state.links.tab, LinksTab.remote);
 
-    // a platform: Open in Explorer, at its node
-    await back(pick: const SitePick(SiteNode.platform, 'mqtt-cloud'));
+    // an output (ADR 0056): Open in Explorer, at its node — a target of
+    // the built-in uplink, and a link of its own
+    await back(pick: const SitePick(SiteNode.output, 'uplink/mqtt-cloud'));
     await tap('downstream/uplink');
     expect(app.top, ExplorerRoute.name);
     expect(
       app.store.state.nodes.selectedNode,
       '$plant/downstream/uplink/mqtt-cloud',
+    );
+    await back(pick: const SitePick(SiteNode.output, 'pg-history'));
+    await tap('downstream/pg-history');
+    expect(app.top, ExplorerRoute.name);
+    expect(app.store.state.nodes.selectedNode, '$plant/downstream/pg-history');
+
+    // Add output: Add a link narrowed to the outputs
+    await back();
+    await tap('add_output');
+    expect(app.top, LinkInstallRoute.name);
+    expect(
+      app.store.state.linkInstall.output,
+      isTrue,
+      reason: 'it opens as Add output',
     );
 
     // a broker below: Open its tree, its site viewed

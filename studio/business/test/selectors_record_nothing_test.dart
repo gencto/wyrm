@@ -2,6 +2,7 @@ import 'package:business/redux/app_state.dart';
 import 'package:business/wyrm/decode/decoded.dart';
 import 'package:business/wyrm/decode/plain_value.dart';
 import 'package:business/wyrm/mappers/live_overlay_mapper.dart';
+import 'package:business/wyrm/sites.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:logging/logging.dart';
@@ -11,7 +12,9 @@ import 'package:models/backup_status.dart';
 import 'package:models/link_info.dart';
 import 'package:models/link_state.dart';
 import 'package:models/live_value.dart';
+import 'package:models/output_row.dart';
 import 'package:models/quarantine_entry.dart';
+import 'package:models/site_output.dart';
 
 class _Sel with Selectors, NothingInFlight {
   _Sel(this.state);
@@ -154,6 +157,59 @@ void main() {
     expect(items.where((i) => _nodeOf(i) == 'gw-9'), hasLength(1));
     // one that is held back does not wait
     expect(items.where((i) => _nodeOf(i) == 'held'), isEmpty);
+  });
+
+  test("an output's leaves (ADR 0056) not of their shape are recorded where "
+      'they arrive; the card shows nothing for them and records nothing', () {
+    final bad = <String, LiveValue>{
+      // no `Z`: not a UTC time
+      '$_root/downstream/pg/last_sent': _live('2026-12-04T03:30:43'),
+      '$_root/downstream/pg/backlog': _live(-1),
+      '$_root/downstream/uplink/uns/backlog': _live('3'),
+      '$_root/downstream/uplink/uns/status': _live(2),
+    };
+    warnUnreadLive(bad, _root, outputs: {'pg', 'uplink/uns'});
+    expect(warned, [
+      '$_root/downstream/pg/last_sent: output.last_sent: not a UTC time',
+      '$_root/downstream/pg/backlog: output.backlog: not a whole number',
+      '$_root/downstream/uplink/uns/backlog: output.backlog: not a whole number',
+      '$_root/downstream/uplink/uns/status: output.status: not a text',
+    ]);
+
+    // a link that is no output keeps its own shapes: nothing recorded
+    warned.clear();
+    warnUnreadLive(
+      {
+        '$_root/downstream/modbus/status': _live(2),
+        '$_root/downstream/pg/rows_sent': _live('many'),
+      },
+      _root,
+      outputs: {'pg'},
+    );
+    expect(warned, isEmpty);
+
+    // the map reads them with no record, and shows none of them
+    final s = state();
+    const row = OutputRow(link: 'pg', title: 'PostgreSQL');
+    final st = s.copyWith(
+      peers: s.peers.copyWith(
+        outputs: const IListConst([
+          SiteOutput(row: row),
+          SiteOutput(
+            row: OutputRow(link: 'uplink', builtin: true),
+            target: 'uns',
+          ),
+        ]),
+      ),
+      live: s.live.copyWith(values: bad.lock),
+    );
+    final facts = {
+      for (final n in siteMapOf(st))
+        n.name: ?n.output,
+    };
+    expect((facts['pg']!.lastSent, facts['pg']!.backlog), (null, null));
+    expect((facts['uns']!.status, facts['uns']!.backlog), (null, null));
+    expect(warned, isEmpty);
   });
 }
 

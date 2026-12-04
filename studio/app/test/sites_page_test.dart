@@ -3,6 +3,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:models/link_state.dart';
+import 'package:models/live_value.dart';
+import 'package:models/plain_value.dart';
 import 'package:models/site_node.dart';
 import 'package:models/site_pick.dart';
 import 'package:ui/buttons/button.dart';
@@ -77,7 +79,8 @@ void main() {
       ('waiting link', const SitePick(SiteNode.waiting, 'field-x')),
       ('device', const SitePick(SiteNode.device, 'field-gw')),
       ('relayed', const SitePick(SiteNode.relayed, 'line3')),
-      ('platform', const SitePick(SiteNode.platform, 'mqtt-cloud')),
+      ('output uplink', const SitePick(SiteNode.output, 'uplink/mqtt-cloud')),
+      ('output link', const SitePick(SiteNode.output, 'pg-history')),
     ]) {
       testWidgets('the map, $name picked', (t) async {
         final app = await shown(t, selected: selected);
@@ -115,18 +118,91 @@ void main() {
     expect(s.peers.view, [
       'upstream:central',
       'downstream:line1',
-      'platform:mqtt-cloud',
       'relayed:line3',
       'device:field-gw',
     ]);
     expect(s.quarantine.view, ['line2', 'field-x']);
-    expect(s.links.view, ['modbus', 'field-gw']);
+    expect(s.links.view, ['modbus', 'pg-history', 'field-gw']);
     expect(s.live.watched.keys, containsAll(['$plant/sys/version']));
     await app.leave(t);
     expect(
       app.store.state.live.watched.keys,
       isNot(contains('$plant/sys/version')),
     );
+  });
+
+  testWidgets('the top layer holds the brokers above and the outputs '
+      '(ADR 0056), each output with its state, last send and backlog', (
+    t,
+  ) async {
+    final app = await shown(t);
+    double top(String name) => t.getTopLeft(onPage(name).first).dy;
+    // one row: the upstream and both outputs, this broker under them
+    expect(top('mqtt-cloud'), closeTo(top('central'), 20));
+    expect(top('pg-history'), closeTo(top('central'), 20));
+    expect(top('plant'), greaterThan(top('central')));
+    expect(top('line1'), greaterThan(top('plant')));
+    // a link's output: its category, its own status, what waits
+    expect(onPage('History sync · connected'), findsOneWidget);
+    expect(onPage('${S.current.outputNothingSent} · 120 waiting'), findsOne);
+    // a send arrives: the card says when, in the clock of this machine
+    final sent = DateTime.utc(2026, 12, 4, 9, 15, 30);
+    app.put(
+      (s) => s.copyWith.live(
+        values: s.live.values.add(
+          '$plant/downstream/pg-history/last_sent',
+          LiveValue(
+            time: sent,
+            value: const PlainValue.text('2026-12-04T09:15:30Z'),
+          ),
+        ),
+      ),
+    );
+    await app.settle(t);
+    expect(
+      onPage(
+        '${S.current.outputSentAt(Formats.clockSeconds(sent))} · 120 waiting',
+      ),
+      findsOne,
+    );
+    // the header offers Add output beside Connect to an upstream
+    expect(
+      find.descendant(
+        of: find.byType(SitesPage),
+        matching: find.widgetWithText(Button, S.current.addOutput),
+      ),
+      findsOne,
+    );
+    expect(
+      app.store.state.live.watched.keys,
+      containsAll([
+        '$plant/sys/links/*/state',
+        '$plant/downstream/*/backlog',
+        '$plant/downstream/uplink/*/status',
+      ]),
+    );
+    await app.leave(t);
+    expect(
+      app.store.state.live.watched.keys.where((k) => k.contains('downstream')),
+      isEmpty,
+      reason: 'hidden, Sites lets go of every key it watched',
+    );
+  });
+
+  testWidgets('a broker before ADR 0056: no outputs, no Add output', (
+    t,
+  ) async {
+    final app = ScreenApp();
+    sitesBroker(app.api);
+    app.api.metas['$plant/sys/upstream'] = NodeMeta();
+    await app.logIn(t);
+    app.put(withSites);
+    await app.pump(t, const SitesPageConnector());
+    await app.settle(t, rounds: 50);
+    expect(onPage('pg-history'), findsNothing);
+    expect(onPage('mqtt-cloud'), findsNothing);
+    expect(onPage(S.current.addOutput), findsNothing);
+    await app.leave(t);
   });
 
   testWidgets('a node of the map picks it', (t) async {

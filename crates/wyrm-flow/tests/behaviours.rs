@@ -1642,18 +1642,16 @@ fn readers() -> Value {
 async fn load_value_and_list_children_read_inside_their_scope() {
     let env = Env::start("readers").await;
     env.deploy(readers()).await.unwrap();
-    // The static read runs at the start and again every period. This in-memory session has
-    // no storage of values (wyrmd has one; its e2e test reads a value), so each read answers
-    // `not_found`: an `error` event per read, and never `ok`.
-    let err = wait("periodic reads", || {
-        env.last("rd/nodes/lerr").filter(|s| ev_id(s) >= Some(4))
+    // The static read runs at the start and again every period. The mock answers a read of
+    // its own value (ADR 0054: no storage holds a link's values), so each read is an `ok`
+    // event and a number, and never an `error`.
+    wait("periodic reads", || {
+        env.last("rd/nodes/ok").filter(|s| ev_id(s) >= Some(4))
     })
     .await;
-    assert_eq!(
-        at(&err.v, &["code"]),
-        Some(&Value::UInt(u64::from(Status::NotFound.code())))
-    );
-    assert!(env.last("rd/nodes/ok").is_none() && env.last("rd/nodes/v").is_none());
+    let v = wait("the value read", || env.last("rd/nodes/v")).await;
+    assert!(v.v.as_f64().is_some(), "{v:?}");
+    assert!(env.last("rd/nodes/lerr").is_none());
     // the children of the mock: its two points, each a row
     let rows = wait("the rows", || {
         env.last("rd/nodes/rows").and_then(|s| match s.v {

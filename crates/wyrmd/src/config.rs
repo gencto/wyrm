@@ -495,9 +495,17 @@ impl Config {
         )?;
         // `~val` only, in memory: the broker keeps its own state with
         // wyrm-state (ADR 0029, decision 4); rocksdb is a dynamic `.so`.
+        // Only for the values no SDK host answers itself (ADR 0054).
+        let external: Vec<String> = ctl
+            .registry()
+            .links
+            .into_iter()
+            .filter(|(_, l)| l.mode == Mode::External)
+            .map(|(id, _)| id)
+            .collect();
         c.insert_json5(
             "plugins/storage_manager",
-            r#"{ storages: { val: { key_expr: "wy/**/~val", volume: "memory" } } }"#,
+            &val_storages(&self.site, &external),
         )?;
         if let Some(addr) = self.rest {
             c.insert_json5("plugins/rest", &format!(r#"{{ http_port: "{addr}" }}"#))?;
@@ -529,4 +537,30 @@ pub fn single_stream(endpoint: &str) -> String {
         Some(c) => format!("{addr}?multistream=0#{c}"),
         None => format!("{addr}?multistream=0"),
     }
+}
+
+/// The `~val` storages of the router (ADR 0054). Every SDK host answers a `get` of its own
+/// values from the last one it put (`LinkConfig::answer_val`), so a storage that took every
+/// sample of every link would only cost (on a Raspberry Pi 4 it took 108 % of a core at
+/// 50 000 samples/s). It stays for the values a raw put makes, which nothing else holds:
+/// the broker's `sys` (the admin's values and the overlays), each flow's own state
+/// (`dataflows/<id>/~val`, not its nodes) and each external link (a responder of spec 05
+/// need not answer `~val`).
+pub(crate) fn val_storages(site: &str, external: &[String]) -> String {
+    let mut storages = serde_json::Map::new();
+    let mut add = |name: String, key_expr: String| {
+        storages.insert(
+            name,
+            serde_json::json!({ "key_expr": key_expr, "volume": "memory" }),
+        );
+    };
+    add("sys".into(), format!("wy/{site}/sys/**/~val"));
+    add("flows".into(), format!("wy/{site}/dataflows/*/~val"));
+    for (i, id) in external.iter().enumerate() {
+        add(
+            format!("ext{i}"),
+            format!("wy/{site}/downstream/{id}/**/~val"),
+        );
+    }
+    serde_json::json!({ "storages": storages }).to_string()
 }

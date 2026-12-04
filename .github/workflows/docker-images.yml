@@ -93,9 +93,9 @@ jobs:
             *-*) ;;
             *) tags="$tags ${version%.*} latest" ;;
           esac
-          # amd64 builds natively; arm64 natively on an Arm runner, arm/v7 and arm/v6 with
-          # cargo-zigbuild there too (the compile runs at the host's speed either way; the Arm
-          # runners spread the load). The tools image runs apk under QEMU on every 32-bit platform.
+          # amd64 builds natively; arm64 natively on an Arm runner, arm/v7 there too with the armhf
+          # cross gcc and lld, arm/v6 (musl) with cargo-zigbuild (ADR 0055; the compile runs at the
+          # host's speed either way; the Arm runners spread the load). The tools image runs apk under QEMU on every 32-bit platform.
           all='[
             {"platform":"linux/amd64","slug":"linux-amd64","runner":"ubuntu-24.04"},
             {"platform":"linux/arm64","slug":"linux-arm64","runner":"ubuntu-24.04-arm"},

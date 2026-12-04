@@ -1186,3 +1186,30 @@ fn a_pending_setup_needs_a_ca_the_client_can_pin() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The router keeps `~val` storages only for raw puts (ADR 0054): the broker's `sys`, each
+/// flow's own state (one level, not its nodes) and each external link; no storage takes the
+/// values of the other links or of other sites.
+#[test]
+fn val_storages_keep_only_raw_puts() {
+    let v: serde_json::Value =
+        serde_json::from_str(&config::val_storages("s1", &["dev-1".into()])).unwrap();
+    let mut keys: Vec<&str> = v["storages"]
+        .as_object()
+        .unwrap()
+        .values()
+        .map(|s| {
+            assert_eq!(s["volume"], "memory");
+            s["key_expr"].as_str().unwrap()
+        })
+        .collect();
+    keys.sort_unstable();
+    assert_eq!(
+        keys,
+        [
+            "wy/s1/dataflows/*/~val",
+            "wy/s1/downstream/dev-1/**/~val",
+            "wy/s1/sys/**/~val"
+        ]
+    );
+}

@@ -214,5 +214,13 @@ class FetchImagesTest(unittest.TestCase):
         self.assertFalse(self.out.exists())
 
 
+    def test_both_sources_can_be_read(self):
+        # the deploy reads GitHubSource, which no other test runs: a function put in the
+        # middle of its class once left it without `latest` and `open`
+        for source in (fi.DirSource, fi.GitHubSource):
+            for method in ("latest", "open"):
+                self.assertTrue(callable(getattr(source, method, None)), f"{source.__name__}.{method}")
+
+
 if __name__ == "__main__":
     unittest.main()

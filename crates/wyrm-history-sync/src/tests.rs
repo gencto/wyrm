@@ -260,9 +260,20 @@ fn batches_are_written_then_confirmed() {
         panic!()
     };
     assert_eq!(m.get("max"), Some(&Value::UInt(2)));
-    app.on_reply(&mut h, id, Ok(batch(&[1, 2], 2)));
+    // a sink of ADR 0056 says its journal's last entry: 5 after `next` 2
+    let Value::Map(mut reply) = batch(&[1, 2], 2) else {
+        panic!()
+    };
+    reply.insert("last".to_owned(), Value::UInt(5));
+    app.on_reply(&mut h, id, Ok(Value::Map(reply)));
     assert_eq!(seen().borrow().written, [1, 2]);
     assert_eq!(h.values.get("rows_sent"), Some(&Value::UInt(2)));
+    assert_eq!(h.values.get("backlog"), Some(&Value::UInt(3)));
+    assert!(
+        matches!(h.values.get("last_sent"), Some(Value::Str(t)) if t.ends_with('Z')),
+        "{:?}",
+        h.values.get("last_sent")
+    );
     // the next request at once, confirming the batch written
     assert_eq!(fire(&mut app, &mut h), 1);
     let (id, after) = last_next(&h);

@@ -48,6 +48,8 @@ import 'package:models/install_target.dart';
 import 'package:models/json_value.dart';
 import 'package:models/key_kind.dart';
 import 'package:models/library_off.dart';
+import 'package:models/link_direction.dart';
+import 'package:models/link_group.dart';
 import 'package:models/link_info.dart';
 import 'package:models/link_mode.dart';
 import 'package:models/link_origin.dart';
@@ -84,6 +86,7 @@ import 'package:models/restore_point.dart';
 import 'package:models/role_grant.dart';
 import 'package:models/send_link.dart';
 import 'package:models/site_choice.dart';
+import 'package:models/site_output.dart';
 import 'package:models/site_pick.dart';
 import 'package:models/staged_change.dart';
 import 'package:models/standby_state.dart';
@@ -146,6 +149,7 @@ import '../wyrm/history_steps.dart';
 import '../wyrm/history_trend.dart';
 import '../wyrm/holds.dart';
 import '../wyrm/keys.dart';
+import '../wyrm/link_directions.dart';
 import '../wyrm/link_update.dart';
 import '../wyrm/log_in_page.dart';
 import '../wyrm/mappers/agent_task_mapper.dart';
@@ -1270,14 +1274,37 @@ extension LinkInstallScreen on Selectors {
   List<CatalogItem> get installShownCatalog {
     final category = linkInstall.category;
     return [
-      for (final c in linkInstall.catalog)
+      for (final c in _installGroupCatalog)
         if (category == null || c.category == category) c,
     ];
   }
 
-  /// The categories of the official list, each once.
+  /// The official list of the group on screen (the direction chips, ADR
+  /// 0056): a two-way item is in Devices and in Outputs.
+  List<CatalogItem> get _installGroupCatalog => [
+    for (final c in linkInstall.catalog)
+      if (linkInstall.group?.holds(c.direction) ?? true) c,
+  ];
+
+  /// The categories of the official list of the group on screen, each
+  /// once.
   List<CatalogCategory> get installCategories =>
-      categoriesOf(linkInstall.catalog);
+      categoriesOf(_installGroupCatalog.lock);
+
+  /// The direction chips of the official list (ADR 0056): the groups that
+  /// hold an item, in their order, when there are two or more (one chip
+  /// would filter nothing: a broker before ADR 0056 places every item in
+  /// Devices); none as Add output, whose list is the outputs alone.
+  List<LinkGroup> get installGroups {
+    if (linkInstall.output) {
+      return const [];
+    }
+    final held = [
+      for (final g in LinkGroup.values)
+        if (linkInstall.catalog.any((c) => g.holds(c.direction))) g,
+    ];
+    return held.length > 1 ? held : const [];
+  }
 
   /// A check of the package or the backup failed.
   bool get installCheckFailed =>
@@ -1503,6 +1530,16 @@ extension LinksTables on Selectors {
       if (l.mode == LinkMode.external) l,
   ];
 
+  /// Where the data of [l] goes (ADR 0056); a link the broker does not
+  /// place brings data in.
+  LinkDirection directionOfLink(LinkInfo l) =>
+      links.directions[l.id] ?? LinkDirection.inward;
+
+  /// The links that run here, grouped by where their data goes (Devices,
+  /// Outputs, Site services; a two-way link in the first two).
+  List<LinksInGroup> get localLinkGroups =>
+      linkGroupsOf(localLinks, links.directions.unlockView);
+
   /// The entries of `sys/quarantine`, in list order.
   List<QuarantineEntry> get quarantined => [
     for (final n in quarantine.view) ?quarantine.table[n],
@@ -1640,7 +1677,7 @@ extension SelectBrokerHealth on Selectors {
       PeerKind.upstream => sysStatus[SysValue.upstreamConnected],
       PeerKind.downstream => sysStatus[SysValue.downstreamConnected],
       // `sys` counts only the brokers above and below
-      PeerKind.relayed || PeerKind.platform || PeerKind.device => null,
+      PeerKind.relayed || PeerKind.device => null,
     };
     if ((count ?? 0) <= 0) {
       return null;
@@ -2254,6 +2291,9 @@ extension type SelectLinks(AppState _state) {
 
   /// Returns shown
   bool get shown => _state.links.shown;
+
+  /// Returns directions
+  IMap<String, LinkDirection> get directions => _state.links.directions;
 }
 
 extension type SelectQuarantine(AppState _state) {
@@ -2347,6 +2387,12 @@ extension type SelectLinkInstall(AppState _state) {
 
   /// Returns refusedStatus
   String? get refusedStatus => _state.linkInstall.refusedStatus;
+
+  /// Returns group
+  LinkGroup? get group => _state.linkInstall.group;
+
+  /// Returns output
+  bool get output => _state.linkInstall.output;
 }
 
 extension type SelectPeers(AppState _state) {
@@ -2379,6 +2425,9 @@ extension type SelectPeers(AppState _state) {
 
   /// Returns siteDetail
   SiteDetail? get siteDetail => siteDetailOf(_state);
+
+  /// Returns outputs
+  IList<SiteOutput>? get outputs => _state.peers.outputs;
 }
 
 extension type SelectFlows(AppState _state) {

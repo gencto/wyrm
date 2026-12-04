@@ -1,0 +1,35 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:localization/localization.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../frames/harness.dart';
+import '../frames/sites.dart';
+
+/// Board *Studio · Sites* with the outputs of ADR 0056: the brokers above
+/// and the outputs in the top row (a target of the built-in uplink and a
+/// history sync link, each with its category, state, last send and what
+/// waits), the output picked in the inspector.
+void main() {
+  if (!Platform.isMacOS) {
+    test('goldens', () {}, skip: 'goldens are compared on macOS');
+    return;
+  }
+  setUpAll(() => S.load(const Locale('en')));
+
+  testWidgets('sites with outputs', (tester) async {
+    tester.view.physicalSize = const Size(1364, 940);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(frame(sitesOutputs()));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 50)),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+    await expectLater(
+      find.byType(MaterialApp),
+      matchesGoldenFile('sites_outputs.png'),
+    );
+  });
+}

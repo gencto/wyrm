@@ -713,14 +713,25 @@ fn sort_rows(v: &View) -> Outs {
     if t.columns.contains(&col) {
         let method = ptext(v, "method");
         let desc = ptext(v, "order") == "descending";
-        t.rows.sort_by(|a, b| {
-            order(
-                a.get(&col).unwrap_or(&Value::Null),
-                b.get(&col).unwrap_or(&Value::Null),
-                &method,
-                desc,
-            )
-        });
+        // each row's key once, then a stable sort of the rows by it: a comparison of the
+        // cells themselves looked both up by name and, by text, wrote both out each time
+        // (10 000 rows: about 130 000 comparisons; docs/backlog.md §14)
+        // (small pairs sorted, the place breaking ties as a stable sort would; then the rows
+        // taken in that order)
+        let mut keyed: Vec<(SortKey, usize)> = t
+            .rows
+            .iter()
+            .map(|r| sort_key(r.get(&col).unwrap_or(&Value::Null), &method))
+            .zip(0..)
+            .collect();
+        let natural = method == "natural";
+        keyed.sort_unstable_by(|a, b| key_order(&a.0, &b.0, natural, desc).then(a.1.cmp(&b.1)));
+        let mut rows: Vec<Option<BTreeMap<String, Value>>> =
+            std::mem::take(&mut t.rows).into_iter().map(Some).collect();
+        t.rows = keyed
+            .into_iter()
+            .filter_map(|(_, i)| rows.get_mut(i).and_then(Option::take))
+            .collect();
     }
     one(table_out(t))
 }
@@ -1268,30 +1279,42 @@ fn natural(a: &str, b: &str) -> Ordering {
     }
 }
 
-/// Sort order of two cells; a cell that is no number (`number`) or `null` (the others) is last
-/// in both orders.
-fn order(a: &Value, b: &Value, method: &str, desc: bool) -> Ordering {
-    let flip = |o: Ordering| if desc { o.reverse() } else { o };
+/// What `table_sort` orders a row by: its cell as a number (`number`, the default) or as a
+/// text (`string`, `natural`); `Last` for a cell that is no number, or `null`.
+enum SortKey {
+    Num(f64),
+    Text(String),
+    Last,
+}
+
+/// The sort key of a cell by `method`.
+fn sort_key(v: &Value, method: &str) -> SortKey {
     match method {
-        "string" | "natural" => match (a, b) {
-            (Value::Null, Value::Null) => Ordering::Equal,
-            (Value::Null, _) => Ordering::Greater,
-            (_, Value::Null) => Ordering::Less,
-            _ => {
-                let (x, y) = (text(a), text(b));
-                flip(if method == "natural" {
-                    natural(&x, &y)
-                } else {
-                    x.cmp(&y)
-                })
-            }
+        "string" | "natural" => match v {
+            Value::Null => SortKey::Last,
+            x => SortKey::Text(text(x)),
         },
-        _ => match (num(a), num(b)) {
-            (None, None) => Ordering::Equal,
-            (None, _) => Ordering::Greater,
-            (_, None) => Ordering::Less,
-            (Some(x), Some(y)) => flip(x.f().total_cmp(&y.f())),
-        },
+        _ => num(v).map_or(SortKey::Last, |n| SortKey::Num(n.f())),
+    }
+}
+
+/// Sort order of two keys; `Last` is last in both orders.
+fn key_order(a: &SortKey, b: &SortKey, natural_order: bool, desc: bool) -> Ordering {
+    let flip = |o: Ordering| if desc { o.reverse() } else { o };
+    match (a, b) {
+        (SortKey::Last, SortKey::Last) => Ordering::Equal,
+        (SortKey::Last, _) => Ordering::Greater,
+        (_, SortKey::Last) => Ordering::Less,
+        (SortKey::Num(x), SortKey::Num(y)) => flip(x.total_cmp(y)),
+        (SortKey::Text(x), SortKey::Text(y)) => flip(if natural_order {
+            natural(x, y)
+        } else {
+            x.cmp(y)
+        }),
+        // one method makes keys of one kind
+        (SortKey::Num(_), SortKey::Text(_)) | (SortKey::Text(_), SortKey::Num(_)) => {
+            Ordering::Equal
+        }
     }
 }
 

@@ -168,7 +168,7 @@ impl Layout {
             if release.version != version {
                 return Err(Unverified::OtherVersion(release.version));
             }
-            let asset = release.targets.get(&target()).ok_or(Unverified::NoBuild)?;
+            let asset = release.asset_for(&target()).ok_or(Unverified::NoBuild)?;
             if asset.bin_sha256 != sha256 {
                 return Err(Unverified::BinaryMismatch);
             }

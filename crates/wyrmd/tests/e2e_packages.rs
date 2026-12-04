@@ -266,8 +266,11 @@ async fn seed_installs_packages_once() {
         .iter()
         .any(|r| r.op.name() == "install" && r.key == "sb"));
     let marker = std::fs::read(data.join("seed.done")).unwrap();
-    // the marker says all of it: the progress file is gone
-    assert!(!data.join("seed.progress.json").exists());
+    // the marker says all of it: the progress file goes right after it
+    eventually("the progress file removed", 5, || async {
+        (!data.join("seed.progress.json").exists()).then_some(())
+    })
+    .await;
     env.stop().await;
 
     // a restart: the marker is there, nothing is installed again

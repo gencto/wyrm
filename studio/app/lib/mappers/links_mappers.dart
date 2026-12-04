@@ -1,5 +1,10 @@
+import 'package:business/redux/app_state.dart';
 import 'package:business/wyrm/link_update.dart';
+import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:models/backups_read.dart';
+import 'package:models/link_direction.dart';
+import 'package:models/link_group.dart';
+import 'package:models/link_info.dart';
 import 'package:models/link_state.dart';
 import 'package:models/links_tab.dart';
 import 'package:models/package_info.dart';
@@ -13,6 +18,7 @@ import 'package:ui/forms/param_form.dart';
 import 'package:ui/models/disabled.dart';
 import 'package:ui/pages/links_data.dart';
 
+import 'link_install_mappers.dart';
 import 'rights_mappers.dart';
 
 // Links: one exhaustive map per domain enum to the `ui` enum that draws
@@ -34,6 +40,54 @@ extension LinksTabKeyDomain on LinksTabKey {
     LinksTabKey.updates => LinksTab.updates,
     LinksTabKey.remote => LinksTab.remote,
     LinksTabKey.quarantine => LinksTab.quarantine,
+  };
+}
+
+/// [l] as its row and inspector draw it, as [r] reads it.
+LinkData linkDataOf(Selectors r, LinkInfo l) {
+  final pkg = r.packageRunBy(l);
+  final points = r.restorePointsOfLink(l.id).length;
+  return LinkData(
+    id: l.id,
+    driver: l.driver,
+    mode: l.mode.ui,
+    state: r.stateOfLink(l).ui,
+    package: pkg?.data(
+      peers: r.linksOfPackage(pkg.name).length,
+      restorePoints: points,
+    ),
+    device: l.device,
+    note: l.note,
+    certificateCn: l.certificateCn,
+    restorePoints: points,
+    reason: r.linkConfigReason(l.id)?.disabled,
+    twoWay: r.directionOfLink(l) == LinkDirection.both,
+  );
+}
+
+/// The links that run here by where their data goes (ADR 0056), as [r]
+/// reads them: Devices, Outputs, Site services, the groups that hold one.
+IList<LinksGroupData> linkGroupsDataOf(Selectors r) => [
+  for (final g in r.localLinkGroups)
+    LinksGroupData(
+      g.group.ui,
+      [for (final l in g.links) linkDataOf(r, l)].lock,
+    ),
+].lock;
+
+extension LinkGroupUi on LinkGroup {
+  LinksGroupKey get ui => switch (this) {
+    LinkGroup.devices => LinksGroupKey.devices,
+    LinkGroup.outputs => LinksGroupKey.outputs,
+    LinkGroup.siteServices => LinksGroupKey.siteServices,
+  };
+}
+
+extension LinksGroupKeyDomain on LinksGroupKey {
+  LinkGroup get domain => switch (this) {
+    LinksGroupKey.devices => LinkGroup.devices,
+    LinksGroupKey.outputs => LinkGroup.outputs,
+    LinksGroupKey.siteServices => LinkGroup.siteServices,
   };
 }
 

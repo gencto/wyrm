@@ -71,9 +71,9 @@
       { id: 'bpi-r4', t: 'Banana Pi BPI-R4', s: 'arm64, runs from the SD card (eMMC later)', host: 'linux-aarch64' }
     ],
     archive: [
-      { id: 'lx64', t: 'Linux', s: 'x86-64, static', host: 'linux-x86_64', rel: 'x86_64-unknown-linux-musl' },
-      { id: 'la64', t: 'Linux', s: 'ARM64, static', host: 'linux-aarch64', rel: 'aarch64-unknown-linux-musl' },
-      { id: 'la32', t: 'Linux', s: 'ARMv7 32-bit, static; WASM on an interpreter', host: 'linux-armv7', rel: 'armv7-unknown-linux-musleabihf' },
+      { id: 'lx64', t: 'Linux', s: 'x86-64, static', host: 'linux-x86_64', rel: 'x86_64-unknown-linux-gnu' },
+      { id: 'la64', t: 'Linux', s: 'ARM64, static', host: 'linux-aarch64', rel: 'aarch64-unknown-linux-gnu' },
+      { id: 'la32', t: 'Linux', s: 'ARMv7 32-bit, static; WASM on an interpreter', host: 'linux-armv7', rel: 'armv7-unknown-linux-gnueabihf' },
       { id: 'la6', t: 'Linux', s: 'ARMv6 (Pi Zero/1), static; WASM on an interpreter', host: 'linux-armv6', rel: 'arm-unknown-linux-musleabihf' },
       { id: 'mac', t: 'macOS', s: 'Apple silicon', host: 'macos-aarch64', rel: 'aarch64-apple-darwin' },
       { id: 'macx', t: 'macOS', s: 'Intel', host: 'macos-x86_64', rel: 'x86_64-apple-darwin' },

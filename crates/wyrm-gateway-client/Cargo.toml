@@ -9,7 +9,7 @@ repository.workspace = true
 authors.workspace = true
 
 [dependencies]
-wyrm-core.workspace = true
+wyrm-core = { workspace = true, features = ["tls"] }
 tokio = { workspace = true, features = ["rt", "sync", "time", "macros", "net", "io-util"] }
 tokio-tungstenite.workspace = true
 futures-util = { workspace = true, features = ["sink", "std"] }

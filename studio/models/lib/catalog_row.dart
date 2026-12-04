@@ -1,6 +1,7 @@
 import 'package:freezed_annotation/freezed_annotation.dart';
 
 import 'catalog_form.dart';
+import 'link_direction.dart';
 
 part 'catalog_row.freezed.dart';
 
@@ -17,6 +18,11 @@ abstract class CatalogRow with _$CatalogRow {
     @Default('') String category,
     @Default('') String version,
     CatalogForm? form,
+
+    /// Where its data goes (ADR 0056), from its category; null when the
+    /// broker sent none (built before ADR 0056) or a word Studio does not
+    /// know.
+    LinkDirection? direction,
     @Default(false) bool official,
   }) = _CatalogRow;
 }

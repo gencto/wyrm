@@ -23,6 +23,7 @@ Amended 2026-11-01 (spec 04 0.2.12, security review SDK-1): the responder rememb
 ### 4. The broker persists its own state with `wyrm-state`, not a Zenoh volume
 The registry (links, grants, ACL inputs, peers, profiles `pub/**`, history watches, options), the gateway users, the flow definitions and their node state, broker storage and the historian are kept by their owners (WAL + postcard snapshot, or redb for storage and the historian). Zenoh's storage manager keeps only `wy/**/~val` in memory (the last value for a late subscriber). The rocksdb volume is not used: it exists only as a dynamic `.so`, which principle 2 forbids.
 *If wrong:* nothing is lost on restart that the owner of a key does not declare again; a `~val` of a link appears again on its next sample.
+Amended 2026-12-03 (ADR 0054, issue #254): the memory storage keeps only the values that raw puts make (`sys/**`, each flow's own state, external links). Every SDK host answers its own `~val` reads from the last value it put: the storage that took every sample cost 108 % of a core at 50 000 samples/s on a Raspberry Pi 4.
 
 ### 5. Links are tested against their own simulators
 Every protocol link has a simulator in its crate, and the tests run against it. No link has been checked against a real device or a third-party simulator (`diagslave` for Modbus) yet; the guides say so in their limits. This is a gap in evidence, not a decision to skip it.

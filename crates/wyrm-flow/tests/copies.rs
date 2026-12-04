@@ -61,6 +61,9 @@ use wyrm_link_sdk::{LinkConfig, LinkCtx, LinkHandle};
 #[global_allocator]
 static A: wyrm_bench::Counting = wyrm_bench::Counting;
 
+/// Tables in a node's queue at once while a round is put in (`measure`), well within a
+/// queue's 16 MiB (spec 06 0.2.39).
+const TABLE_WINDOW: u64 = 16;
 const ROUNDS: usize = 7;
 const ROWS: u64 = 1000;
 
@@ -206,6 +209,9 @@ async fn measure(env: &Env, c: &Case<'_>, rounds: usize) -> Vec<Round> {
     let base = taken();
     inbox.push_now(port, Msg::new(make(0), Quality::Good, 1));
     settle(base + inputs_per_sample, Instant::now()).await;
+    // tables go in a window of `TABLE_WINDOW`: a node's queue holds at most 16 MiB
+    // (spec 06 0.2.39), and a round of 200 tables at once would drop some of them
+    let window = matches!(make(0), Value::Array(_) | Value::Map(_)).then_some(TABLE_WINDOW);
     let mut i = 1u64;
     let mut out = Vec::new();
     for _ in 0..rounds {
@@ -217,7 +223,14 @@ async fn measure(env: &Env, c: &Case<'_>, rounds: usize) -> Vec<Round> {
         let u0 = Usage::read();
         let a0 = Allocs::read();
         let t0 = Instant::now();
-        for m in msgs {
+        for (k, m) in (0u64..).zip(msgs) {
+            if let Some(w) = window {
+                // a yield, not a timer: the round counts allocations, and a timer makes some
+                while k >= w && taken() < base + (k - w + 1) * inputs_per_sample {
+                    assert!(t0.elapsed() < Duration::from_secs(120), "{name}: stuck");
+                    tokio::task::yield_now().await;
+                }
+            }
             inbox.push_now(port, m);
         }
         settle(base + count * inputs_per_sample, t0).await;
@@ -480,7 +493,20 @@ async fn a_table_on_two_edges_reaches_a_sort_and_a_hub_as_it_came() {
             );
             tokio::time::sleep(Duration::from_millis(2)).await;
         }
-        let row = wyrm_flow::watch::ports(&probe, None).await;
+        // a node's input is counted before its output is made: wait for the
+        // sort's output (and the hub's) too
+        let row = loop {
+            let row = wyrm_flow::watch::ports(&probe, None).await;
+            let made = |id: &str| port_value(&row, id, "out", "out").is_some();
+            if made("s") && made("h") && made("k") {
+                break row;
+            }
+            assert!(
+                since.elapsed() < Duration::from_secs(10),
+                "the flow made no output"
+            );
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        };
         let at = |id: &str, side: &str, port: &str| port_value(&row, id, side, port);
         assert_eq!(
             at("k", "out", "out"),

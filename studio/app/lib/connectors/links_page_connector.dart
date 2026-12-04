@@ -24,7 +24,6 @@ import 'package:business/redux/updates/actions/set_auto_rollback_action.dart';
 import 'package:business/redux/updates/actions/set_take_point_action.dart';
 import 'package:business/redux/updates/actions/update_package_action.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:models/link_info.dart';
 import 'package:ui/models/submit.dart';
 import 'package:ui/pages/links_screen.dart';
 
@@ -32,7 +31,6 @@ import '../common/forms.dart';
 import '../common/tab_visibility.dart';
 import '../common/update_file_action.dart';
 import '../dialogs/link_dialogs.dart';
-import '../mappers/link_install_mappers.dart';
 import '../mappers/links_mappers.dart';
 import '../mappers/rights_mappers.dart';
 import '../navigation/app_router.dart';
@@ -87,27 +85,6 @@ class _Factory extends VmFactory<AppState, LinksPageConnector, _Vm>
     with Selectors {
   _Factory(super._connector);
 
-  /// [l] as its row and inspector draw it.
-  LinkData _link(LinkInfo l) {
-    final pkg = packageRunBy(l);
-    final points = restorePointsOfLink(l.id).length;
-    return LinkData(
-      id: l.id,
-      driver: l.driver,
-      mode: l.mode.ui,
-      state: stateOfLink(l).ui,
-      package: pkg?.data(
-        peers: linksOfPackage(pkg.name).length,
-        restorePoints: points,
-      ),
-      device: l.device,
-      note: l.note,
-      certificateCn: l.certificateCn,
-      restorePoints: points,
-      reason: linkConfigReason(l.id)?.disabled,
-    );
-  }
-
   /// What an action card of the selected link that runs at once starts;
   /// null for the others (they open a dialog or ask first, in
   /// `LinksScreen`, or are done on the device).
@@ -157,9 +134,10 @@ class _Factory extends VmFactory<AppState, LinksPageConnector, _Vm>
         ],
         addReason: linksConfigReason?.disabled,
         updateAll: tab == .updates && updatablePackages.isNotEmpty,
-        local: [for (final l in local) _link(l)],
-        toUpdate: [for (final l in linksToUpdate) _link(l)],
-        remote: [for (final l in remote) _link(l)],
+        local: [for (final l in local) linkDataOf(this, l)],
+        groups: linkGroupsDataOf(this),
+        toUpdate: [for (final l in linksToUpdate) linkDataOf(this, l)],
+        remote: [for (final l in remote) linkDataOf(this, l)],
         waiting: [
           for (final q in held)
             q.data(
@@ -191,7 +169,7 @@ class _Factory extends VmFactory<AppState, LinksPageConnector, _Vm>
       ),
       onShow: () => dispatch(ShowLinksAction()),
       onHide: () => dispatch(HideLinksAction()),
-      onAdd: () => dispatch(GoAction.push(const LinkInstallRoute())),
+      onAdd: () => dispatch(GoAction.push(LinkInstallRoute())),
       onTab: (t) => dispatch(SetTabAction(t.domain)),
       onRow: (id) => dispatch(OpenLinksRowAction(id)),
       onAct: (a) => switch (_actionOf(a)) {

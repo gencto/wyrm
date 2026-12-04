@@ -4,10 +4,20 @@
 //!
 //! The historian outlives router rebuilds: [`Historian::attach`] binds it to
 //! each new session, [`Historian::detach`] flushes and lets go of the old one.
+//!
+//! A group follows its points on sessions of its own when the broker gives
+//! a way to open them ([`Historian::open_sessions_with`]), at most
+//! [`FOLLOWS_PER_SESSION`] points on each: Zenoh 1.10 adds a resource to a
+//! session for each subscriber of a plain key and checks every new
+//! subscriber against all of them, so 10 000 subscribers on one session
+//! cost 50 million key comparisons (57 s on a Cortex-A72; docs/backlog.md
+//! §14).
 
 use crate::store::{encode_row, NewRow, Row, SealReport, Store};
 use std::collections::HashMap;
+use std::future::Future;
 use std::path::Path;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -55,6 +65,15 @@ pub struct WatchCfg {
     pub key: String,
     pub enabled: bool,
 }
+
+/// Opens one more session on the broker's router runtime (in process). The
+/// historian closes what it opened when its group stops.
+pub type SessionOpener =
+    Arc<dyn Fn() -> Pin<Box<dyn Future<Output = zenoh::Result<Session>> + Send>> + Send + Sync>;
+
+/// Points a group follows on one session of its own (see the module
+/// documentation): 10 000 points take 40 sessions of about 80 KiB each.
+pub const FOLLOWS_PER_SESSION: usize = 256;
 
 /// Stored-value reads of the follows of all groups in flight at once.
 pub const FOLLOW_READS: usize = 64;
@@ -223,6 +242,8 @@ struct Running {
 #[derive(Default)]
 struct Run {
     session: Option<Session>,
+    /// More sessions on the same runtime, for the follows of big groups.
+    opener: Option<SessionOpener>,
     groups: HashMap<String, Running>,
     /// The `~val?history=` queryables of this session.
     serve: Option<JoinHandle<()>>,
@@ -365,11 +386,19 @@ impl Historian {
         self.configure(groups);
     }
 
+    /// How a group opens sessions of its own on the runtime of the next
+    /// [`attach`](Self::attach) (`None`: every follow on the attached
+    /// session). Set before `attach`; [`detach`](Self::detach) forgets it.
+    pub fn open_sessions_with(&self, opener: Option<SessionOpener>) {
+        self.run.lock().unwrap_or_else(|p| p.into_inner()).opener = opener;
+    }
+
     /// Flush and stop every group; the session goes away.
     pub async fn detach(&self) {
         let groups: Vec<Running> = {
             let mut run = self.run.lock().unwrap_or_else(|p| p.into_inner());
             run.session = None;
+            run.opener = None;
             if let Some(serve) = run.serve.take() {
                 serve.abort();
             }
@@ -424,7 +453,7 @@ impl Historian {
                 (self.store.clone(), self.clock.clone(), self.sealing.clone()),
                 self.counters.clone(),
                 self.last.clone(),
-                session.clone(),
+                (session.clone(), run.opener.clone()),
                 cfg.clone(),
                 rx,
             ));
@@ -494,7 +523,7 @@ async fn run_group(
     (store, clock, sealing): (Arc<Store>, Clock, Arc<Sealing>),
     counters: Arc<Counters>,
     last: Arc<Mutex<HashMap<String, Row>>>,
-    session: Session,
+    (session, opener): (Session, Option<SessionOpener>),
     cfg: GroupCfg,
     mut stop: watch::Receiver<bool>,
 ) {
@@ -542,14 +571,14 @@ async fn run_group(
     // stored read waits for its turn, first among its owner's points, so a
     // link that answers no read delays the stored values of its own points
     // alone.
-    let client = WyrmClient::new(session);
-    let mut clients: HashMap<String, WyrmClient> = HashMap::new();
+    let own = own_sessions(opener.as_ref(), points.len(), &cfg.name).await;
+    let mut clients: HashMap<(usize, String), WyrmClient> = HashMap::new();
     for (i, p) in points.iter().enumerate() {
+        let on = i / FOLLOWS_PER_SESSION;
         let client = clients
-            .entry(FollowReads::owner(&p.key))
+            .entry((on, FollowReads::owner(&p.key)))
             .or_insert_with(|| {
-                client
-                    .clone()
+                WyrmClient::new(own.get(on).unwrap_or(&session).clone())
                     .with_stored_reads(follow_reads.of(&p.key))
                     .with_stored_reads(follow_reads.all.clone())
             })
@@ -564,7 +593,7 @@ async fn run_group(
         tokio::time::interval(Duration::from_millis(cfg.interval_ms.max(MIN_INTERVAL_MS)));
     sample_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let interval = cfg.logging == Logging::Interval;
-    debug!(group = %cfg.name, points = points.len(), "history group running");
+    debug!(group = %cfg.name, points = points.len(), sessions = own.len(), "history group running");
     loop {
         tokio::select! {
             m = rx.recv() => {
@@ -596,6 +625,12 @@ async fn run_group(
         }
     }
     subs.shutdown().await;
+    drop(clients);
+    for s in own {
+        if let Err(e) = s.close().await {
+            debug!(group = %cfg.name, "history session close: {e}");
+        }
+    }
     // no seal here: a group stops at every router rebuild, and the minute's
     // seal and the next flush do it
     let to = Flush {
@@ -606,6 +641,27 @@ async fn run_group(
     };
     write(to, &counters, &last, &mut points, &mut buffer).await;
     debug!(group = %cfg.name, "history group stopped");
+}
+
+/// The sessions of a group of `points` follows: one per
+/// [`FOLLOWS_PER_SESSION`], none for a small group or without `opener`. A
+/// session that does not open leaves its points on the attached session, as
+/// before (logged).
+async fn own_sessions(opener: Option<&SessionOpener>, points: usize, group: &str) -> Vec<Session> {
+    let Some(open) = opener.filter(|_| points > FOLLOWS_PER_SESSION) else {
+        return Vec::new();
+    };
+    let mut out = Vec::with_capacity(points.div_ceil(FOLLOWS_PER_SESSION));
+    for _ in 0..points.div_ceil(FOLLOWS_PER_SESSION) {
+        match open().await {
+            Ok(s) => out.push(s),
+            Err(e) => {
+                warn!(%group, "history session: {e}; the rest follow on the broker's session");
+                break;
+            }
+        }
+    }
+    out
 }
 
 /// Follow one point (stored value first, then live), retrying while the

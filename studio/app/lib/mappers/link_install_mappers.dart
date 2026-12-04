@@ -1,5 +1,7 @@
+import 'package:business/redux/app_state.dart';
 import 'package:business/wyrm/catalog.dart';
 import 'package:business/wyrm/search.dart';
+import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:models/catalog_category.dart';
 import 'package:models/catalog_item.dart';
 import 'package:models/install_block.dart';
@@ -25,8 +27,10 @@ import 'package:ui/models/broker_said.dart';
 import 'package:ui/models/link_run_mode.dart';
 import 'package:ui/pages/install_checks.dart';
 import 'package:ui/pages/link_install_data.dart';
+import 'package:ui/shell/window_bar.dart';
 
 import 'backup_mappers.dart';
+import 'links_mappers.dart';
 import 'rights_mappers.dart';
 
 // Add a link: one exhaustive map per domain enum to the `ui` enum that
@@ -310,6 +314,7 @@ extension KnownLinkWords on KnownLink {
 extension LinkCategoryUi on LinkCategory {
   LinkCategoryTag get tag => switch (this) {
     LinkCategory.equipment => .equipment,
+    LinkCategory.platforms => .platforms,
     LinkCategory.apps => .apps,
     LinkCategory.fileStores => .fileStores,
     LinkCategory.historySync => .historySync,
@@ -322,6 +327,7 @@ extension LinkCategoryUi on LinkCategory {
 extension LinkCategoryTagDomain on LinkCategoryTag {
   LinkCategory get domain => switch (this) {
     LinkCategoryTag.equipment => .equipment,
+    LinkCategoryTag.platforms => .platforms,
     LinkCategoryTag.apps => .apps,
     LinkCategoryTag.fileStores => .fileStores,
     LinkCategoryTag.historySync => .historySync,
@@ -406,3 +412,52 @@ BrokerSaidVm? brokerSaid(String? status, String? message) =>
     status == null && message == null
     ? null
     : BrokerSaidVm(status: status, message: message);
+
+/// Add a link as [r] reads it, in the frameless window's [window] bar
+/// (docs/studio.md §7.3).
+LinkInstallVm linkInstallVmOf(Selectors r, {required WindowBarVm window}) {
+  final li = r.linkInstall;
+  final item = r.installItem;
+  return LinkInstallVm(
+    window: window,
+    site: r.site.viewed ?? '',
+    from: li.path.ui,
+    steps: [for (final s in r.installSteps) s.ui],
+    step: r.installStep.ui,
+    item: item?.title,
+    itemBuiltIn: item?.builtIn ?? true,
+    sourceName: r.installSourceName,
+    broker: r.installBroker,
+    mode: r.installMode.ui,
+    name: li.name,
+    checkFailed: r.installCheckFailed,
+    needsRights: r.installNeedsRights,
+    offersAccept: r.installOffersAccept,
+    accepted: li.acceptRights,
+    output: li.output,
+    groups: [for (final g in r.installGroups) g.ui].lock,
+    group: li.group?.ui,
+    categories: [for (final c in r.installCategories) c.ui],
+    category: li.category?.ui,
+    query: li.query,
+    cards: catalogCards(r.installShownCatalog, li.query, li.item),
+    method: li.method.ui,
+    file: r.installFileName,
+    url: r.installUrl,
+    ref: r.installRef,
+    refused: li.refusedField?.ui,
+    refusedSaid: li.refusedSaid,
+    checks: [for (final c in li.checks) c.row],
+    manifest: li.manifest,
+    brokers: [for (final b in r.installBrokers) b.ui],
+    modes: [for (final m in r.installModes) m.ui],
+    nameError: r.installNameProblem?.ui,
+    replaces: r.installReplaces,
+    rights: [...?li.rights?.map((r) => r.ui)],
+    result: li.phase?.ui,
+    message: brokerSaid(li.refusedStatus, li.message),
+    hold: r.installBlock?.ui,
+    configReason: r.installConfigReason?.disabled,
+    canPickStep: !r.installEnded,
+  );
+}

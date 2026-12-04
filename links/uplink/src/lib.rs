@@ -385,7 +385,9 @@ impl Up {
         set("published", Value::UInt(self.published), &mut shown);
         set("dropped", Value::UInt(self.dropped), &mut shown);
         set("queued", Value::UInt(queued), &mut shown);
-        set("last_publish", Value::from(last), &mut shown);
+        set("last_publish", Value::from(last.as_str()), &mut shown);
+        set("last_sent", Value::from(last), &mut shown);
+        set("backlog", Value::UInt(queued), &mut shown);
         set("enabled", Value::Bool(self.def.enabled), &mut shown);
         self.shown = shown;
     }

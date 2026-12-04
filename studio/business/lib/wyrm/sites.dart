@@ -1,4 +1,6 @@
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
+import 'package:models/catalog_category.dart';
+import 'package:models/link_direction.dart';
 import 'package:models/link_state.dart';
 import 'package:models/param_spec.dart';
 import 'package:models/peer.dart';
@@ -6,17 +8,60 @@ import 'package:models/peer_kind.dart';
 import 'package:models/plain_value.dart';
 import 'package:models/quarantine_entry.dart';
 import 'package:models/site_node.dart';
+import 'package:models/site_output.dart';
 import 'package:models/site_pick.dart';
 import 'package:wyrm_client/wyrm_client.dart' show Perm;
 
 import '../redux/app_state.dart';
+import 'decode/live_leaves.dart';
+import 'decode/outputs.dart';
 import 'mappers/value_text.dart';
 import 'rights.dart';
 
+/// What an output of the site shows (ADR 0056), read live: its title and
+/// category, the state of its link (`sys/links/<id>/state`; none for a
+/// link built into the broker) and, from its node, its own `status` and
+/// `error` words, when it last sent and what waits.
+final class OutputFacts {
+  const OutputFacts({
+    required this.title,
+    this.category,
+    this.linkState,
+    this.status,
+    this.error,
+    this.lastSent,
+    this.backlog,
+    this.link = '',
+    this.target,
+    this.builtIn = false,
+    this.reportsSends = true,
+  });
+
+  final String title;
+  final CatalogCategory? category;
+  final LinkState? linkState;
+  final String? status;
+  final String? error;
+  final DateTime? lastSent;
+  final int? backlog;
+
+  /// The link, and the target under it (an upstream of `uplink`).
+  final String link;
+  final String? target;
+
+  /// Built into the broker (`uplink`): it has no state in `sys/links`.
+  final bool builtIn;
+
+  /// It shows when it last sent and what waits: an `out` link (ADR 0056
+  /// §4: uplink, history sync); a two-way one (file stores, messaging)
+  /// does not, and "nothing sent yet" would not be true of it.
+  final bool reportsSends;
+}
+
 /// One node of the Sites map, with what its line says: a peer's [status]
-/// or [detail] (a platform's kind, a device's address, the site a relayed
-/// one comes through) and a [count] (the sites a broker below relays, the
-/// relays of a waiting broker).
+/// or [detail] (a device's address, the site a relayed one comes through),
+/// a [count] (the sites a broker below relays, the relays of a waiting
+/// broker) and an output's [output] facts.
 final class SiteMapNode {
   const SiteMapNode({
     required this.pick,
@@ -30,6 +75,7 @@ final class SiteMapNode {
     this.waitingBroker = false,
     this.notRead = false,
     this.selected = false,
+    this.output,
   });
 
   final SitePick pick;
@@ -53,6 +99,9 @@ final class SiteMapNode {
   /// The node picked.
   final bool selected;
 
+  /// What an output shows; null for any other node.
+  final OutputFacts? output;
+
   SiteMapNode _picked(SitePick p) => SiteMapNode(
     pick: pick,
     name: name,
@@ -65,6 +114,7 @@ final class SiteMapNode {
     waitingBroker: waitingBroker,
     notRead: notRead,
     selected: pick == p,
+    output: output,
   );
 }
 
@@ -152,11 +202,12 @@ final class RelayedDetail extends SiteDetail {
   final String through;
 }
 
-/// A platform the site sends to through the `uplink` link.
-final class PlatformDetail extends SiteDetail {
-  const PlatformDetail(super.name, super.key, {this.platform});
+/// An output: a link whose data leaves the site (ADR 0056), or one target
+/// of the built-in `uplink`.
+final class OutputDetail extends SiteDetail {
+  const OutputDetail(super.name, super.key, {required this.facts});
 
-  final String? platform;
+  final OutputFacts facts;
 }
 
 /// What Sites shows, computed from the state.
@@ -166,12 +217,65 @@ final class _Sites with Selectors, StateAlone {
   @override
   final AppState state;
 
-  /// The values Sites watches while shown.
+  /// The values Sites watches while shown: the same keys every time it
+  /// is shown and hidden (a watch counts its readers). An output's leaves
+  /// (ADR 0056) are watched by pattern: a link's own node
+  /// (`downstream/<link>/…`), a target of the built-in `uplink`
+  /// (`downstream/uplink/<target>/…`), and the links' states.
   List<String> get sitesKeys => [
     '${site.root}/sys/version',
     '${site.root}/sys/upstream_connected',
     '${site.root}/sys/downstream_connected',
+    '${site.root}/sys/links/*/state',
+    for (final leaf in OutputLeaf.values) ...[
+      '${site.root}/downstream/*/${leaf.wire}',
+      '${site.root}/downstream/$uplinkLink/*/${leaf.wire}',
+    ],
   ];
+
+  /// What an output shows of [o], read live. A leaf not of its shape was
+  /// recorded where it arrived (`warnUnreadLive`): here it is no value.
+  OutputFacts _facts(SiteOutput o) {
+    final at = '${site.root}/downstream/${o.path}';
+    PlainValue? leaf(OutputLeaf l) => live.values['$at/${l.wire}']?.value;
+    return OutputFacts(
+      title: o.row.title,
+      category: o.row.category,
+      linkState: o.row.builtin
+          ? null
+          : switch (links.table[o.row.link]) {
+              final l? => stateOfLink(l),
+              null => null,
+            },
+      status: outputWordsSampleOf(leaf(.status), 'status').orNull,
+      error: outputWordsSampleOf(leaf(.error), 'error').orNull,
+      lastSent: lastSentSampleOf(leaf(.lastSent)).orNull,
+      backlog: backlogSampleOf(leaf(.backlog)).orNull,
+      link: o.row.link,
+      target: o.target,
+      builtIn: o.row.builtin,
+      reportsSends: o.row.direction == LinkDirection.out,
+    );
+  }
+
+  /// The node of the output [o], hung from this broker ([self]). A link
+  /// built into the broker has no state in `sys/links`: it is not drawn
+  /// offline.
+  SiteMapNode _outputNode(SiteOutput o, SitePick self) {
+    final f = _facts(o);
+    final down = f.linkState != null && f.linkState != LinkState.connected;
+    return SiteMapNode(
+      pick: SitePick(SiteNode.output, o.path),
+      name: o.target ?? o.row.link,
+      parent: self,
+      connected: !down,
+      offline: down,
+      output: f,
+    );
+  }
+
+  /// The outputs of the site, as the map draws them.
+  List<SiteOutput> get _outputs => [...?peers.outputs];
 
   /// The node picked; this broker when none is.
   SitePick get sitePicked =>
@@ -222,13 +326,7 @@ final class _Sites with Selectors, StateAlone {
         offline: !p.connected,
         notRead: p.unreadable,
       ),
-    for (final p in of(PeerKind.platform))
-      SiteMapNode(
-        pick: SitePick(SiteNode.platform, p.site),
-        name: p.site,
-        detail: p.platform,
-        parent: self,
-      ),
+    for (final o in _outputs) _outputNode(o, self),
     SiteMapNode(
       pick: self,
       name: viewed,
@@ -342,11 +440,14 @@ final class _Sites with Selectors, StateAlone {
         'wy/$name',
         through: _peer(PeerKind.relayed, name)?.parent ?? '',
       ),
-      SiteNode.platform => PlatformDetail(
-        name,
-        '$root/downstream/uplink/$name',
-        platform: _peer(PeerKind.platform, name)?.platform,
-      ),
+      SiteNode.output => switch (_outputs.where((o) => o.path == name)) {
+        Iterable(:final firstOrNull?) => OutputDetail(
+          firstOrNull.target ?? firstOrNull.row.link,
+          '$root/downstream/$name',
+          facts: _facts(firstOrNull),
+        ),
+        _ => null,
+      },
     };
   }
 }

@@ -289,7 +289,7 @@ class _Factory extends VmFactory<AppState, StatelessWidget, _Vm>
         null => null,
       },
       onRemovePrefix: (p) => dispatch(StageAgentParamAction.removePrefix(p)),
-      onAddAgent: () => dispatch(GoAction.push(const LinkInstallRoute())),
+      onAddAgent: () => dispatch(GoAction.push(LinkInstallRoute())),
       onShow: () => dispatch(
         drawer
             ? ShowDrawerAction(shown: true)

@@ -11,6 +11,7 @@ import 'package:business/redux/link_install/actions/set_broker_action.dart';
 import 'package:business/redux/link_install/actions/set_category_action.dart';
 import 'package:business/redux/link_install/actions/set_git_ref_action.dart';
 import 'package:business/redux/link_install/actions/set_item_action.dart';
+import 'package:business/redux/link_install/actions/set_link_group_action.dart';
 import 'package:business/redux/link_install/actions/set_method_action.dart';
 import 'package:business/redux/link_install/actions/set_mode_action.dart';
 import 'package:business/redux/link_install/actions/set_name_action.dart';
@@ -22,11 +23,12 @@ import 'package:models/install_phase.dart';
 import 'package:ui/containers/catalog_words.dart';
 import 'package:ui/models/link_run_mode.dart';
 import 'package:ui/pages/link_install_page.dart';
+import 'package:ui/pages/links_data.dart';
 
 import '../common/install_file_actions.dart';
 import '../common/window.dart';
 import '../mappers/link_install_mappers.dart';
-import '../mappers/rights_mappers.dart';
+import '../mappers/links_mappers.dart';
 import '../navigation/go_action.dart';
 import '../navigation/show_installed_link_action.dart';
 
@@ -40,7 +42,11 @@ import '../navigation/show_installed_link_action.dart';
 /// store.
 @RoutePage()
 class LinkInstallPageConnector extends StatefulWidget {
-  const LinkInstallPageConnector({super.key});
+  const LinkInstallPageConnector({this.output = false, super.key});
+
+  /// Add output (from Sites, ADR 0056): the outputs alone, installed
+  /// through `sys/upstream` ▸ `add_output`.
+  final bool output;
 
   @override
   State<LinkInstallPageConnector> createState() =>
@@ -60,11 +66,13 @@ class _LinkInstallPageConnectorState extends State<LinkInstallPageConnector> {
   Widget build(BuildContext context) => StoreConnector<AppState, _Vm>(
     debug: widget,
     vm: () => _Factory(widget, _held),
-    onInit: (store) => store.dispatch(OpenLinkInstallAction()),
+    onInit: (store) =>
+        store.dispatch(OpenLinkInstallAction(output: widget.output)),
     builder: (context, vm) => LinkInstallPage(
       vm: vm.page,
       onClose: vm.onClose,
       onFrom: vm.onFrom,
+      onGroup: vm.onGroup,
       onCategory: vm.onCategory,
       onQuery: vm.onQuery,
       onItem: vm.onItem,
@@ -95,51 +103,15 @@ class _Factory extends VmFactory<AppState, LinkInstallPageConnector, _Vm>
   @override
   _Vm fromStore() {
     final li = linkInstall;
-    final step = installStep;
     final last = installEnded;
-    final item = installItem;
     return _Vm(
-      page: LinkInstallVm(
+      page: linkInstallVmOf(
+        this,
         window: windowBar(fullScreen: window.fullScreen),
-        site: site.viewed ?? '',
-        from: li.path.ui,
-        steps: [for (final s in installSteps) s.ui],
-        step: step.ui,
-        item: item?.title,
-        itemBuiltIn: item?.builtIn ?? true,
-        sourceName: installSourceName,
-        broker: installBroker,
-        mode: installMode.ui,
-        name: li.name,
-        checkFailed: installCheckFailed,
-        needsRights: installNeedsRights,
-        offersAccept: installOffersAccept,
-        accepted: li.acceptRights,
-        categories: [for (final c in installCategories) c.ui],
-        category: li.category?.ui,
-        query: li.query,
-        cards: catalogCards(installShownCatalog, li.query, li.item),
-        method: li.method.ui,
-        file: installFileName,
-        url: installUrl,
-        ref: installRef,
-        refused: li.refusedField?.ui,
-        refusedSaid: li.refusedSaid,
-        checks: [for (final c in li.checks) c.row],
-        manifest: li.manifest,
-        brokers: [for (final b in installBrokers) b.ui],
-        modes: [for (final m in installModes) m.ui],
-        nameError: installNameProblem?.ui,
-        replaces: installReplaces,
-        rights: [...?li.rights?.map((r) => r.ui)],
-        result: li.phase?.ui,
-        message: brokerSaid(li.refusedStatus, li.message),
-        hold: installBlock?.ui,
-        configReason: installConfigReason?.disabled,
-        canPickStep: !last,
       ),
       onClose: () => dispatch(GoAction.pop()),
       onFrom: (f) => dispatch(StartInstallOverAction(_held, f.domain)),
+      onGroup: (g) => dispatch(SetLinkGroupAction(g?.domain)),
       onCategory: (c) => dispatch(SetCategoryAction(c?.domain)),
       onQuery: (q) => dispatch(SetQueryAction(q)),
       onItem: (id) => dispatch(SetItemAction(id)),
@@ -189,6 +161,7 @@ class _Vm extends Vm {
     required this.page,
     required this.onClose,
     required this.onFrom,
+    required this.onGroup,
     required this.onCategory,
     required this.onQuery,
     required this.onItem,
@@ -212,6 +185,7 @@ class _Vm extends Vm {
   final LinkInstallVm page;
   final VoidCallback onClose;
   final ValueChanged<InstallFrom> onFrom;
+  final ValueChanged<LinksGroupKey?> onGroup;
   final ValueChanged<CatalogCategoryVm?> onCategory;
   final ValueChanged<String?> onQuery;
   final ValueChanged<String> onItem;

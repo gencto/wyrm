@@ -452,7 +452,8 @@ pub struct BaseArgs {
     /// The board id, as `boards.json` names it.
     #[arg(long)]
     pub board: String,
-    /// The broker's binary for the board: a static `aarch64-unknown-linux-musl` build.
+    /// The broker's binary for the board: a static aarch64 build
+    /// (`aarch64-unknown-linux-gnu` with `+crt-static`, ADR 0055).
     #[arg(long)]
     pub wyrmd: PathBuf,
     /// The version of that binary, for the index and `/etc/wyrm/image.json`. The binary is
@@ -505,7 +506,7 @@ pub enum BaseError {
     #[error("board `{board}` is not built: {why}")]
     Unavailable { board: String, why: String },
     /// `--wyrmd` is not a binary for the boards.
-    #[error("`{}` is not a binary for a board: it must be an ELF file for aarch64 (a static `aarch64-unknown-linux-musl` build)", .0.display())]
+    #[error("`{}` is not a binary for a board: it must be an ELF file for aarch64 (a static `aarch64-unknown-linux-gnu` build)", .0.display())]
     NotForBoard(PathBuf),
     /// A version that is not a plain word.
     #[error("`{0}` is no version: letters, digits, `.`, `-` and `+`")]

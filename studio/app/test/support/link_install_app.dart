@@ -143,9 +143,11 @@ final class FakeFilePicker extends FilePickerPlatform {
 /// Add a link over a fake gateway: the site `plant` (config there) with a
 /// broker below it (`line2`, read only), two drivers and one repository
 /// package to offer, one link `modbus` already there, and answers for
-/// each install call.
+/// each install call. With [directions] the broker places its links (ADR
+/// 0056): its catalog rows say where the data goes (modbus in, s3 both,
+/// postgres out) and `sys/upstream` ▸ `add_output` offers s3 and postgres.
 class LinkInstallApp {
-  LinkInstallApp()
+  LinkInstallApp({this.directions = false})
     : login = FakeLogin(
         session: FakeSession(
           who: identityOf(
@@ -168,6 +170,9 @@ class LinkInstallApp {
   late final Store<AppState> store;
   final picker = FakeFilePicker();
 
+  /// The broker places its links (ADR 0056).
+  final bool directions;
+
   FakeWyrmApi get api => login.session.api;
 
   void _broker() {
@@ -184,7 +189,19 @@ class LinkInstallApp {
               'version': '0.1.0',
               'form': 'builtin',
               'official': true,
+              if (directions) 'direction': 'in',
             },
+            if (directions)
+              {
+                'id': 'driver:s3',
+                'title': 'S3',
+                'summary': 'Files in a bucket',
+                'category': 'File stores',
+                'version': '0.1.0',
+                'form': 'builtin',
+                'official': true,
+                'direction': 'both',
+              },
             {
               'id': 'package:postgres',
               'title': 'PostgreSQL / TimescaleDB',
@@ -193,6 +210,7 @@ class LinkInstallApp {
               'version': '0.4.0',
               'form': 'wasm',
               'official': true,
+              if (directions) 'direction': 'out',
             },
           ]),
         },
@@ -202,7 +220,11 @@ class LinkInstallApp {
             params: {
               'driver': ParamMeta(
                 ty: TypeCode.enum_,
-                enumValues: const ['modbus', 'mock'],
+                enumValues: [
+                  'modbus',
+                  'mock',
+                  if (directions) 's3',
+                ],
               ),
             },
           ),
@@ -264,12 +286,40 @@ class LinkInstallApp {
       ..invokes['$sys/links ▸ install_backup'] = [
         Value.from({'success': true, 'message': 'link meter installed'}),
       ];
+    if (directions) {
+      api
+        ..errors.remove('$sys/upstream')
+        ..children_['$sys/upstream'] = const []
+        ..metas['$sys/upstream'] = NodeMeta(
+          attr: {'outputs': Value.from(<Object?>[])},
+          actions: {
+            'add_output': ActionMeta(
+              level: Perm.config,
+              params: {
+                'driver': ParamMeta(
+                  ty: TypeCode.enum_,
+                  enumValues: const ['s3'],
+                ),
+                'package': ParamMeta(
+                  ty: TypeCode.enum_,
+                  enumValues: const ['postgres'],
+                ),
+              },
+            ),
+          },
+        )
+        ..invokes['$sys/upstream ▸ add_output'] = [
+          Value.from({'success': true, 'message': 'link postgres installed'}),
+        ];
+    }
   }
 
-  /// Logs in and shows Add a link in [locale].
+  /// Logs in and shows Add a link in [locale]; as Add output with
+  /// [output].
   Future<void> pump(
     WidgetTester tester, {
     Locale locale = const Locale('en'),
+    bool output = false,
   }) async {
     tester.view.physicalSize = const Size(1800, 2400);
     tester.view.devicePixelRatio = 1;
@@ -300,7 +350,7 @@ class LinkInstallApp {
               S.delegate,
               ...GlobalMaterialLocalizations.delegates,
             ],
-            home: const LinkInstallPageConnector(),
+            home: LinkInstallPageConnector(output: output),
           ),
         ),
       ),

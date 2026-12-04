@@ -1,16 +1,17 @@
 # syntax=docker/dockerfile:1.29
 #
-# Minimal container images of WYRM (deploy/docker/README.md): one static musl build per
-# platform (the release profile: thin LTO, one codegen unit, stripped), then one `scratch`
-# image per binary: no shell, no libc, no package manager.
+# Minimal container images of WYRM (deploy/docker/README.md): one static build per platform
+# (glibc linked in, ADR 0055; musl on linux/arm/v6; the release profile: thin LTO, one codegen
+# unit, stripped), then one `scratch` image per binary: no shell, no libc, no package manager.
 #
 #   docker build -f deploy/docker/Dockerfile --target wyrmd -t wyrm/wyrmd:local .
 #   docker build -f deploy/docker/Dockerfile --target link --build-arg LINK=modbus -t wyrm/wyrm-link-modbus:local .
 #   docker buildx bake -f deploy/docker/docker-bake.hcl        # every image, one build stage
 #
 # Platforms: linux/amd64, linux/arm64, linux/arm/v7, linux/arm/v6. The Rust build runs on the
-# build host ($BUILDPLATFORM, no emulation): a target of the host's architecture is built with
-# cargo and musl-gcc, any other with cargo-zigbuild, as the wyrmd release workflow does. Only
+# build host ($BUILDPLATFORM, no emulation): with cargo and the host's gcc for its own
+# architecture, Debian's cross gcc for another one, cargo-zigbuild for ARMv6 (musl: no glibc
+# toolchain of that level), as the wyrmd release workflow does. Only
 # the `tools` stage runs a command on the target platform (apk, under QEMU elsewhere).
 #
 # The build context is the repository root (.dockerignore keeps it to the sources).
@@ -19,24 +20,26 @@ ARG RUST=1.100
 ARG DEBIAN=trixie
 ARG ALPINE=3.24
 
-# ---- toolchain: the Rust target of $TARGETPLATFORM and, for a cross build, zig -------------
+# ---- toolchain: the Rust target of $TARGETPLATFORM and its C toolchain ----------------------
 # hadolint ignore=DL3029
 FROM --platform=$BUILDPLATFORM rust:${RUST}-${DEBIAN} AS toolchain
 ARG TARGETPLATFORM
-# zig and cargo-zigbuild as in .github/workflows/ci.yml and packaging/wyrmd/release-workflow.yml
+# zig and cargo-zigbuild as in packaging/wyrmd/release-workflow.yml (ARMv6 only)
 ARG ZIG=0.17.1
 ARG ZIGBUILD=0.24.1
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 # /etc/wyrm-build names the target (TRIPLE), the cargo subcommand (CARGO_BUILD) and the toolchain
 # of this image: RUSTUP_TOOLCHAIN overrides the repository's rust-toolchain.toml ("stable"), which
 # would otherwise download the newest stable at every build, without the target added here.
+# A cross build links with lld: GNU ld's static ARMv7 binary of this size dies at start (ADR 0055);
+# the cross gcc looks for it under its target prefix (`<triple>-ld.lld`).
 # hadolint ignore=DL3008
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     set -eu; \
     case "$TARGETPLATFORM" in \
-      linux/amd64) t=x86_64-unknown-linux-musl ;; \
-      linux/arm64|linux/arm64/v8) t=aarch64-unknown-linux-musl ;; \
-      linux/arm/v7) t=armv7-unknown-linux-musleabihf ;; \
+      linux/amd64) t=x86_64-unknown-linux-gnu; deb=amd64; cc=x86_64-linux-gnu ;; \
+      linux/arm64|linux/arm64/v8) t=aarch64-unknown-linux-gnu; deb=arm64; cc=aarch64-linux-gnu ;; \
+      linux/arm/v7) t=armv7-unknown-linux-gnueabihf; deb=armhf; cc=arm-linux-gnueabihf ;; \
       linux/arm/v6) t=arm-unknown-linux-musleabihf ;; \
       *) echo "unsupported platform: $TARGETPLATFORM (linux/amd64, linux/arm64, linux/arm/v7, linux/arm/v6)" >&2; exit 1 ;; \
     esac; \
@@ -45,9 +48,15 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     rustup target add "$t"; \
     printf 'TRIPLE=%s\nexport RUSTUP_TOOLCHAIN=%s\n' "$t" "$toolchain" > /etc/wyrm-build; \
     apt-get update -q; \
-    if [ "${t%%-*}" = "${host%%-*}" ]; then \
-      apt-get install -y -q --no-install-recommends musl-tools; \
-      printf 'CARGO_BUILD=build\nexport CC_%s=musl-gcc\n' "$(echo "$t" | tr - _)" >> /etc/wyrm-build; \
+    u="$(echo "$t" | tr - _)"; U="$(echo "$t" | tr 'a-z-' 'A-Z_')"; \
+    if [ "$t" != arm-unknown-linux-musleabihf ]; then \
+      printf 'CARGO_BUILD=build\nexport CARGO_TARGET_%s_RUSTFLAGS="-C target-feature=+crt-static"\n' "$U" >> /etc/wyrm-build; \
+      if [ "${t%%-*}" != "${host%%-*}" ]; then \
+        apt-get install -y -q --no-install-recommends "gcc-$cc" "libc6-dev-$deb-cross" lld; \
+        ln -sf "$(command -v ld.lld)" "/usr/local/bin/$cc-ld.lld"; \
+        printf 'export CARGO_TARGET_%s_LINKER=%s-gcc CC_%s=%s-gcc AR_%s=%s-ar\n' "$U" "$cc" "$u" "$cc" "$u" "$cc" >> /etc/wyrm-build; \
+        printf 'export CARGO_TARGET_%s_RUSTFLAGS="-C target-feature=+crt-static -C link-arg=-fuse-ld=lld"\n' "$U" >> /etc/wyrm-build; \
+      fi; \
     else \
       apt-get install -y -q --no-install-recommends python3-pip; \
       pip3 install --no-cache-dir --break-system-packages "ziglang==$ZIG"; \
@@ -62,9 +71,9 @@ FROM toolchain AS build
 WORKDIR /src
 COPY . .
 # The links built as their own binaries (process / external mode), by package suffix.
-ARG LINKS="modbus snmp s7 bacnet knx opcua http prometheus mqtt postgres mysql mongodb influxdb dynamodb s3 gdrive webdav localfs uplink alarm dql scheduler"
+ARG LINKS="modbus snmp mikrotik s7 bacnet knx opcua http prometheus mqtt postgres mysql mongodb influxdb dynamodb s3 gdrive webdav localfs uplink alarm dql scheduler"
 # Device simulators for the compose example.
-ARG SIMS="modbus snmp"
+ARG SIMS="modbus snmp mikrotik"
 # Jobs at a time; wyrmd's link alone takes about 3 GB (fat LTO would need more than 8 GB).
 ARG JOBS=2
 # One target directory for every platform: cargo keeps each target apart under it and shares

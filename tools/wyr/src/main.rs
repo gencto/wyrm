@@ -150,6 +150,10 @@ enum Cmd {
         node: String,
         action: String,
         args: Vec<String>,
+        /// One more argument whose text is the first line of stdin, never the
+        /// command line (a password: `--stdin-arg password`).
+        #[arg(long)]
+        stdin_arg: Option<String>,
     },
     /// Latency benchmarks.
     Bench {
@@ -438,12 +442,26 @@ async fn run(cli: Cli) -> Result<(), Error> {
             out!("ok");
             Ok(())
         }
-        Cmd::Invoke { node, action, args } => {
+        Cmd::Invoke {
+            node,
+            action,
+            args,
+            stdin_arg,
+        } => {
             let client = broker().await?;
             let mut map = BTreeMap::new();
             for a in &args {
                 let (k, v) = parse_param(a)?;
                 map.insert(k, v);
+            }
+            if let Some(name) = stdin_arg {
+                let mut line = zeroize::Zeroizing::new(String::new());
+                std::io::stdin().read_line(&mut line)?;
+                let text = line.trim_end_matches(['\r', '\n']);
+                if text.is_empty() {
+                    return Err(format!("--stdin-arg {name}: empty line on stdin").into());
+                }
+                map.insert(name, Value::Str(text.to_owned()));
             }
             let c = client.with_site(&node, &cli.key)?;
             let mut s = c.invoke(&node, &action, Value::Map(map)).await?;

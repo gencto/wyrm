@@ -10,10 +10,11 @@ import 'screen_app.dart';
 const _sys = '$plant/sys';
 
 /// What the broker of `plant` holds for Sites: the upstream `central`, the
-/// broker `line1` below (relaying `line3`), the platform upstream of the
-/// `uplink` link, the external link `field-gw` on another device, the
-/// broker `line2` and the link `field-x` waiting in quarantine, and the
-/// actions Sites calls.
+/// broker `line1` below (relaying `line3`), two outputs (ADR 0056: the
+/// built-in `uplink` with its target `mqtt-cloud`, and the history sync
+/// link `pg-history`, with what they last sent and what waits), the
+/// external link `field-gw` on another device, the broker `line2` and the
+/// link `field-x` waiting in quarantine, and the actions Sites calls.
 void sitesBroker(FakeWyrmApi api) {
   ValSample at(String key, Value v) => ValSample(key, Sample(v, t: 1));
   api
@@ -53,7 +54,33 @@ void sitesBroker(FakeWyrmApi api) {
     // the links (field-gw runs on another device)
     ..children_['$_sys/links'] = [
       Child('modbus', NodeMeta()),
+      Child('pg-history', NodeMeta()),
       Child('field-gw', NodeMeta()),
+    ]
+    ..metas['$_sys/links/pg-history'] = NodeMeta(
+      attr: {'driver': const VStr('pkg:postgres')},
+    )
+    ..initial['$_sys/links/*/state'] = [
+      at('$_sys/links/pg-history/state', const VStr('connected')),
+    ]
+    // what the outputs show (ADR 0056 §4)
+    ..initial['$plant/downstream/*/status'] = [
+      at('$plant/downstream/pg-history/status', const VStr('connected')),
+    ]
+    ..initial['$plant/downstream/*/backlog'] = [
+      at('$plant/downstream/pg-history/backlog', const VInt(120)),
+    ]
+    ..initial['$plant/downstream/uplink/*/status'] = [
+      at('$plant/downstream/uplink/mqtt-cloud/status', const VStr('waiting')),
+    ]
+    ..initial['$plant/downstream/uplink/*/error'] = [
+      at(
+        '$plant/downstream/uplink/mqtt-cloud/error',
+        const VStr('connection refused'),
+      ),
+    ]
+    ..initial['$plant/downstream/uplink/*/backlog'] = [
+      at('$plant/downstream/uplink/mqtt-cloud/backlog', const VInt(3)),
     ]
     ..metas['$_sys/links/modbus'] = NodeMeta(
       attr: {'driver': const VStr('modbus')},
@@ -96,6 +123,26 @@ void sitesBroker(FakeWyrmApi api) {
     )
     // the action forms and answers
     ..metas['$_sys/upstream'] = NodeMeta(
+      attr: {
+        'outputs': Value.from([
+          {
+            'link': 'uplink',
+            'driver': '',
+            'builtin': true,
+            'title': 'Platform upstreams',
+            'category': 'Platforms',
+            'direction': 'out',
+          },
+          {
+            'link': 'pg-history',
+            'driver': 'pkg:postgres',
+            'builtin': false,
+            'title': 'PostgreSQL / TimescaleDB',
+            'category': 'History sync',
+            'direction': 'out',
+          },
+        ]),
+      },
       actions: {
         'add': ActionMeta(
           level: Perm.config,
