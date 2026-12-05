@@ -6870,7 +6870,10 @@ dependencies = [
 name = "wyrm-link-dlms"
 version = "0.2.0"
 dependencies = [
+ "clap",
+ "thiserror 2.0.21",
  "tokio",
+ "tokio-serial",
  "tracing",
  "wyrm-core",
  "wyrm-link-dlms",
@@ -6881,7 +6884,10 @@ dependencies = [
 name = "wyrm-link-dnp3"
 version = "0.2.0"
 dependencies = [
+ "clap",
+ "thiserror 2.0.21",
  "tokio",
+ "tokio-serial",
  "tracing",
  "wyrm-core",
  "wyrm-link-dnp3",
@@ -7011,7 +7017,10 @@ dependencies = [
 name = "wyrm-link-mbus"
 version = "0.2.0"
 dependencies = [
+ "clap",
+ "thiserror 2.0.21",
  "tokio",
+ "tokio-serial",
  "tracing",
  "wyrm-core",
  "wyrm-link-mbus",

@@ -1,96 +1,835 @@
-//! Device simulator (feature `sim`) for the placeholder line protocol in
-//! the crate docs: `SIZE` numeric registers per station, all zero at start.
-//! Addresses outside the table answer `ERR illegal address`; `silent`
-//! makes the simulator stop answering (device timeout). Replace it with a
-//! simulator of the real protocol.
+//! A DLMS/COSEM meter simulator (feature `sim`): a logical device with a
+//! clock, identification, registers with scalers and units, an extended
+//! and a demand register, a disconnect control and a load profile, served
+//! over the IEC 62056-47 wrapper or HDLC (IEC 62056-46) on TCP. It listens
+//! ([`spawn`]) or dials a listener the way a meter with a modem does
+//! ([`dial`]).
+//!
+//! What it does on purpose: answers longer than the negotiated PDU go in
+//! blocks (`Get-Response-With-Datablock`), HDLC information fields are
+//! 128 octets so APDUs are segmented both ways, an LLS password is checked,
+//! and the flags of [`Meter`] make it refuse lists, refuse associations or
+//! stop answering.
 
-use std::collections::HashMap;
+use crate::acse::{self, Auth, UserDiagnostic};
+use crate::axdr::{Data, DateTime};
+use crate::hdlc::{self, Control, Frame, FrameReader};
+use crate::obis::Obis;
+use crate::session::Framing;
+use crate::wrapper;
+use crate::xdlms::{
+    self, Access, AccessResult, ActionResult, AttrRef, GetResult, Refusal, Request,
+};
+use std::collections::{BTreeMap, VecDeque};
 use std::net::SocketAddr;
-use std::sync::{Arc, Mutex};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use std::sync::{Arc, Mutex, MutexGuard};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::watch;
+use tokio::task::JoinHandle;
+use tracing::debug;
 
-pub const SIZE: u16 = 1000;
+/// The meter's deviation (minutes; DLMS: UTC = local + deviation, so
+/// -60 is UTC+1).
+pub const DEVIATION: i16 = -60;
+/// The logical device name.
+pub const LDN: &str = "WYR0012345678";
+/// The serial number.
+pub const SERIAL: &str = "12345678";
+/// The load profile.
+pub const PROFILE: Obis = Obis([1, 0, 99, 1, 0, 255]);
+/// The first entry of the load profile: 2026-12-01T00:00:00Z.
+pub const PROFILE_START: i64 = 1_796_083_200;
+/// Entries of the load profile (one per 15 minutes).
+pub const PROFILE_ROWS: i64 = 96;
 
-#[derive(Debug, Default)]
-pub struct Registers {
-    /// `(station, addr)` → value.
-    pub values: HashMap<(u8, u16), f64>,
-    /// Requests served.
-    pub requests: u64,
-    /// Do not answer at all.
-    pub silent: bool,
+/// One COSEM object.
+#[derive(Debug, Clone)]
+pub struct Object {
+    pub class_id: u16,
+    pub obis: Obis,
+    pub attrs: BTreeMap<i8, Data>,
+    /// The attributes a Set may change.
+    pub writable: Vec<i8>,
 }
 
-pub type Device = Arc<Mutex<Registers>>;
+impl Object {
+    fn new(class_id: u16, obis: [u8; 6], attrs: Vec<(i8, Data)>) -> Object {
+        Object {
+            class_id,
+            obis: Obis(obis),
+            attrs: attrs.into_iter().collect(),
+            writable: Vec::new(),
+        }
+    }
 
-/// Listen on `addr` (`127.0.0.1:0` for a free port).
-pub async fn spawn(
-    addr: &str,
-) -> std::io::Result<(SocketAddr, Device, tokio::task::JoinHandle<()>)> {
-    let listener = TcpListener::bind(addr).await?;
-    let local = listener.local_addr()?;
-    let device = Device::default();
-    let dev = device.clone();
-    let task = tokio::spawn(async move {
-        while let Ok((stream, _)) = listener.accept().await {
-            tokio::spawn(serve(stream, dev.clone()));
-        }
-    });
-    Ok((local, device, task))
-}
-
-async fn serve(stream: TcpStream, dev: Device) {
-    let mut io = BufReader::new(stream);
-    let mut line = String::new();
-    loop {
-        line.clear();
-        match io.read_line(&mut line).await {
-            Ok(0) | Err(_) => return,
-            Ok(_) => {}
-        }
-        let Some(reply) = answer(&dev, line.trim_end()) else {
-            continue;
-        };
-        if io.write_all(reply.as_bytes()).await.is_err() {
-            return;
-        }
+    fn writable(mut self, attr: i8) -> Object {
+        self.writable.push(attr);
+        self
     }
 }
 
-fn answer(dev: &Device, req: &str) -> Option<String> {
-    let mut t = dev.lock().unwrap_or_else(|p| p.into_inner());
-    t.requests += 1;
-    if t.silent {
+/// `scaler_unit`.
+fn su(scaler: i8, unit: u8) -> Data {
+    Data::Structure(vec![Data::Integer(scaler), Data::Enum(unit)])
+}
+
+/// The meter: its objects, its settings and what it counted.
+#[derive(Debug, Clone)]
+pub struct Meter {
+    pub objects: Vec<Object>,
+    /// The LLS password; `None` takes any association.
+    pub password: Option<Vec<u8>>,
+    /// Offer `Get-Request-With-List` (conformance bit 14).
+    pub lists: bool,
+    /// Offer lists but answer each with an exception.
+    pub refuse_lists: bool,
+    /// Read every request and answer none.
+    pub silent: bool,
+    /// The longest APDU it sends (longer answers go in blocks).
+    pub max_pdu: u16,
+    /// The longest HDLC information field it sends and takes.
+    pub hdlc_info: usize,
+    /// Seconds the clock is ahead of the host's.
+    pub clock_offset: i64,
+    /// xDLMS requests served.
+    pub requests: u64,
+    /// `Get-Request-With-List` received.
+    pub list_requests: u64,
+    /// `Get-Request-Next` received.
+    pub next_requests: u64,
+    /// Associations accepted.
+    pub associations: u64,
+    /// Associations refused.
+    pub refused: u64,
+}
+
+impl Default for Meter {
+    fn default() -> Self {
+        Meter::standard()
+    }
+}
+
+fn epoch_secs() -> i64 {
+    i64::try_from(wyrm_core::clock::since_epoch().as_secs()).unwrap_or(i64::MAX)
+}
+
+impl Meter {
+    /// The meter of the tests and the demo.
+    pub fn standard() -> Meter {
+        let text = |s: &str| Data::OctetString(s.as_bytes().to_vec());
+        let capture = |class: u16, ln: [u8; 6]| {
+            Data::Structure(vec![
+                Data::LongUnsigned(class),
+                Data::OctetString(ln.to_vec()),
+                Data::Integer(2),
+                Data::LongUnsigned(0),
+            ])
+        };
+        let at = |t: i64| Data::OctetString(DateTime::from_utc(t, Some(DEVIATION), 0).to_vec());
+        let objects = vec![
+            Object::new(15, [0, 0, 40, 0, 0, 255], Vec::new()),
+            Object::new(
+                8,
+                [0, 0, 1, 0, 0, 255],
+                vec![(3, Data::Long(DEVIATION)), (4, Data::Unsigned(0))],
+            ),
+            Object::new(1, [0, 0, 42, 0, 0, 255], vec![(2, text(LDN))]),
+            Object::new(
+                1,
+                [0, 0, 96, 1, 0, 255],
+                vec![(2, Data::VisibleString(SERIAL.into()))],
+            ),
+            Object::new(
+                1,
+                [1, 0, 0, 2, 0, 255],
+                vec![(2, Data::VisibleString("1.2.3".into()))],
+            ),
+            Object::new(1, [0, 0, 96, 14, 0, 255], vec![(2, Data::Unsigned(1))]).writable(2),
+            Object::new(1, [0, 0, 96, 7, 21, 255], vec![(2, Data::LongUnsigned(3))]),
+            Object::new(
+                3,
+                [1, 0, 32, 7, 0, 255],
+                vec![(2, Data::LongUnsigned(2301)), (3, su(-1, 35))],
+            ),
+            Object::new(
+                3,
+                [1, 0, 31, 7, 0, 255],
+                vec![(2, Data::LongUnsigned(512)), (3, su(-2, 33))],
+            ),
+            Object::new(
+                3,
+                [1, 0, 1, 8, 0, 255],
+                vec![(2, Data::DoubleLongUnsigned(1_234_567)), (3, su(0, 30))],
+            ),
+            Object::new(
+                3,
+                [1, 0, 1, 8, 1, 255],
+                vec![(2, Data::DoubleLongUnsigned(800_000)), (3, su(0, 30))],
+            ),
+            Object::new(
+                3,
+                [1, 0, 1, 8, 2, 255],
+                vec![(2, Data::DoubleLongUnsigned(434_567)), (3, su(0, 30))],
+            ),
+            Object::new(
+                3,
+                [1, 0, 2, 8, 0, 255],
+                vec![(2, Data::DoubleLongUnsigned(12_000)), (3, su(0, 30))],
+            ),
+            Object::new(
+                3,
+                [1, 0, 1, 7, 0, 255],
+                vec![(2, Data::DoubleLong(1520)), (3, su(0, 27))],
+            ),
+            Object::new(
+                3,
+                [1, 0, 14, 7, 0, 255],
+                vec![(2, Data::LongUnsigned(5001)), (3, su(-2, 44))],
+            ),
+            Object::new(
+                4,
+                [1, 0, 1, 6, 0, 255],
+                vec![
+                    (2, Data::DoubleLongUnsigned(4200)),
+                    (3, su(0, 27)),
+                    (4, Data::Unsigned(0)),
+                    (5, at(PROFILE_START)),
+                ],
+            ),
+            Object::new(
+                5,
+                [1, 0, 1, 4, 0, 255],
+                vec![
+                    (2, Data::DoubleLongUnsigned(1480)),
+                    (3, Data::DoubleLongUnsigned(1500)),
+                    (4, su(0, 27)),
+                    (8, Data::DoubleLongUnsigned(900)),
+                ],
+            ),
+            Object::new(
+                70,
+                [0, 0, 96, 3, 10, 255],
+                vec![
+                    (2, Data::Bool(true)),
+                    (3, Data::Enum(1)),
+                    (4, Data::Enum(2)),
+                ],
+            ),
+            Object::new(
+                7,
+                PROFILE.0,
+                vec![
+                    (
+                        3,
+                        Data::Array(vec![
+                            capture(8, Obis::CLOCK.0),
+                            capture(3, [1, 0, 1, 8, 0, 255]),
+                        ]),
+                    ),
+                    (4, Data::DoubleLongUnsigned(900)),
+                    (7, Data::DoubleLongUnsigned(96)),
+                ],
+            ),
+        ];
+        Meter {
+            objects,
+            password: None,
+            lists: true,
+            refuse_lists: false,
+            silent: false,
+            max_pdu: 512,
+            hdlc_info: hdlc::DEFAULT_INFO,
+            clock_offset: 0,
+            requests: 0,
+            list_requests: 0,
+            next_requests: 0,
+            associations: 0,
+            refused: 0,
+        }
+    }
+
+    /// The meter with an LLS password.
+    pub fn with_password(mut self, password: &str) -> Meter {
+        self.password = Some(password.as_bytes().to_vec());
+        self
+    }
+
+    fn find(&self, obis: Obis) -> Option<&Object> {
+        self.objects.iter().find(|o| o.obis == obis)
+    }
+
+    /// The value of an attribute as stored.
+    pub fn value(&self, obis: Obis, attr: i8) -> Option<&Data> {
+        self.find(obis)?.attrs.get(&attr)
+    }
+
+    /// Change an attribute (the meter measured something else).
+    pub fn set(&mut self, obis: Obis, attr: i8, d: Data) {
+        if let Some(o) = self.objects.iter_mut().find(|o| o.obis == obis) {
+            o.attrs.insert(attr, d);
+        }
+    }
+
+    fn clock(&self) -> Data {
+        let t = epoch_secs().saturating_add(self.clock_offset);
+        Data::OctetString(DateTime::from_utc(t, Some(DEVIATION), 0).to_vec())
+    }
+
+    fn object_list(&self) -> Data {
+        Data::Array(self.objects.iter().map(list_element).collect())
+    }
+
+    /// The load profile's entries in `access`'s range.
+    fn buffer(access: Option<&Access>) -> Data {
+        let (from, to) = match access {
+            Some((1, Data::Structure(p))) => match p.as_slice() {
+                [_, Data::OctetString(from), Data::OctetString(to), ..] => (bound(from), bound(to)),
+                _ => (None, None),
+            },
+            _ => (None, None),
+        };
+        let rows = (0..PROFILE_ROWS)
+            .map(|i| (i, PROFILE_START + i * 900))
+            .filter(|(_, t)| from.is_none_or(|f| *t >= f) && to.is_none_or(|e| *t <= e))
+            .map(|(i, t)| {
+                let energy = u32::try_from(1_000_000 + i * 250).unwrap_or(u32::MAX);
+                Data::Structure(vec![
+                    Data::OctetString(DateTime::from_utc(t, Some(DEVIATION), 0).to_vec()),
+                    Data::DoubleLongUnsigned(energy),
+                ])
+            })
+            .collect();
+        Data::Array(rows)
+    }
+
+    fn read(&self, attr: &AttrRef, access: Option<&Access>) -> GetResult {
+        let o = self
+            .find(attr.obis)
+            .ok_or(Refusal(AccessResult::ObjectUndefined.code()))?;
+        if o.class_id != attr.class_id {
+            return Err(Refusal(AccessResult::ClassInconsistent.code()));
+        }
+        match (o.class_id, attr.attr) {
+            (_, 1) => Ok(Data::OctetString(o.obis.0.to_vec())),
+            (15, 2) => Ok(self.object_list()),
+            (8, 2) => Ok(self.clock()),
+            (7, 2) => Ok(Meter::buffer(access)),
+            (_, a) => o
+                .attrs
+                .get(&a)
+                .cloned()
+                .ok_or(Refusal(AccessResult::ObjectUnavailable.code())),
+        }
+    }
+
+    fn write(&mut self, attr: &AttrRef, value: Data) -> AccessResult {
+        if attr.class_id == 8 && attr.obis == Obis::CLOCK && attr.attr == 2 {
+            let t = value
+                .bytes()
+                .and_then(|b| <&[u8; 12]>::try_from(b).ok())
+                .and_then(DateTime::parse)
+                .map(|dt| {
+                    dt.unix_utc()
+                        .unwrap_or_else(|| dt.wall_seconds() + i64::from(DEVIATION) * 60)
+                });
+            return match t {
+                Some(t) => {
+                    self.clock_offset = t - epoch_secs();
+                    AccessResult::Success
+                }
+                None => AccessResult::TypeUnmatched,
+            };
+        }
+        let Some(o) = self.objects.iter_mut().find(|o| o.obis == attr.obis) else {
+            return AccessResult::ObjectUndefined;
+        };
+        if o.class_id != attr.class_id {
+            return AccessResult::ClassInconsistent;
+        }
+        if !o.writable.contains(&attr.attr) {
+            return AccessResult::ReadWriteDenied;
+        }
+        match o.attrs.get(&attr.attr) {
+            Some(old) if old.tag() != value.tag() => AccessResult::TypeUnmatched,
+            _ => {
+                o.attrs.insert(attr.attr, value);
+                AccessResult::Success
+            }
+        }
+    }
+
+    fn act(&mut self, method: &AttrRef) -> ActionResult {
+        let Some(o) = self.objects.iter_mut().find(|o| o.obis == method.obis) else {
+            return ActionResult::ObjectUndefined;
+        };
+        let connected = match (o.class_id, method.class_id, method.attr) {
+            (70, 70, 1) => false,
+            (70, 70, 2) => true,
+            _ => return ActionResult::ObjectUnavailable,
+        };
+        o.attrs.insert(2, Data::Bool(connected));
+        o.attrs.insert(3, Data::Enum(u8::from(connected)));
+        ActionResult::Success
+    }
+}
+
+/// A range bound in UTC seconds: its deviation, else the meter's.
+fn bound(b: &[u8]) -> Option<i64> {
+    let dt = <&[u8; 12]>::try_from(b).ok().and_then(DateTime::parse)?;
+    Some(
+        dt.unix_utc()
+            .unwrap_or_else(|| dt.wall_seconds() + i64::from(DEVIATION) * 60),
+    )
+}
+
+/// One `object_list_element`: class, version, name, access rights.
+fn list_element(o: &Object) -> Data {
+    let attrs = (1..=o.attrs.keys().copied().max().unwrap_or(1).max(2))
+        .map(|a| {
+            let mode = if o.writable.contains(&a) { 3 } else { 1 };
+            Data::Structure(vec![Data::Integer(a), Data::Enum(mode), Data::Null])
+        })
+        .collect();
+    let methods = match o.class_id {
+        70 => (1..=2)
+            .map(|m| Data::Structure(vec![Data::Integer(m), Data::Enum(1)]))
+            .collect(),
+        _ => Vec::new(),
+    };
+    Data::Structure(vec![
+        Data::LongUnsigned(o.class_id),
+        Data::Unsigned(0),
+        Data::OctetString(o.obis.0.to_vec()),
+        Data::Structure(vec![Data::Array(attrs), Data::Array(methods)]),
+    ])
+}
+
+fn lock(meter: &Mutex<Meter>) -> MutexGuard<'_, Meter> {
+    meter.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// A long answer being sent block by block.
+struct Pending {
+    invoke: u8,
+    raw: Vec<u8>,
+    sent: usize,
+    block: u32,
+    chunk: usize,
+}
+
+/// The state of one connection.
+#[derive(Default)]
+struct Conn {
+    associated: bool,
+    client_pdu: usize,
+    pending: Option<Pending>,
+}
+
+impl Conn {
+    /// The next block of the pending answer.
+    fn next_block(&mut self) -> Option<Vec<u8>> {
+        let p = self.pending.as_mut()?;
+        let end = (p.sent + p.chunk).min(p.raw.len());
+        let part = p.raw.get(p.sent..end).unwrap_or(&[]).to_vec();
+        p.sent = end;
+        p.block += 1;
+        let last = end >= p.raw.len();
+        let out = xdlms::get_block_response(p.invoke, last, p.block, &part);
+        if last {
+            self.pending = None;
+        }
+        Some(out)
+    }
+
+    /// An answer of `raw` (a get result or a list body), in blocks when
+    /// `whole` is longer than the PDU.
+    fn answer(&mut self, meter: &Meter, invoke: u8, whole: Vec<u8>, raw: Vec<u8>) -> Vec<u8> {
+        let limit = usize::from(meter.max_pdu).min(self.client_pdu);
+        if whole.len() <= limit {
+            return whole;
+        }
+        self.pending = Some(Pending {
+            invoke,
+            raw,
+            sent: 0,
+            block: 0,
+            chunk: limit.saturating_sub(16).max(16),
+        });
+        self.next_block().unwrap_or(whole)
+    }
+}
+
+/// The answer to an AARQ.
+fn associate(meter: &mut Meter, conn: &mut Conn, apdu: &[u8]) -> Vec<u8> {
+    let refuse = |m: &mut Meter, d: UserDiagnostic| {
+        m.refused += 1;
+        acse::aare(Err(d))
+    };
+    let info = match acse::parse_aarq(apdu) {
+        Ok(i) => i,
+        Err(e) => {
+            debug!("dlms sim: AARQ: {e}");
+            return refuse(meter, UserDiagnostic::NoReasonGiven);
+        }
+    };
+    if !info.ln {
+        return refuse(meter, UserDiagnostic::ContextNotSupported);
+    }
+    match (&meter.password, &info.auth) {
+        (None, _) => {}
+        (Some(_), Auth::None) => return refuse(meter, UserDiagnostic::AuthenticationRequired),
+        (Some(p), Auth::Low(given)) if p != given => {
+            return refuse(meter, UserDiagnostic::AuthenticationFailure)
+        }
+        (Some(_), Auth::Low(_)) => {}
+    }
+    let mut offered = acse::PROPOSED;
+    if !meter.lists && !meter.refuse_lists {
+        offered &= !acse::MULTIPLE_REFERENCES;
+    }
+    conn.associated = true;
+    conn.client_pdu = match info.max_pdu {
+        0 => usize::from(u16::MAX),
+        n => usize::from(n),
+    };
+    conn.pending = None;
+    meter.associations += 1;
+    acse::aare(Ok((info.conformance & offered, meter.max_pdu)))
+}
+
+/// The answer to one APDU, `None` for none.
+fn answer(meter: &Mutex<Meter>, conn: &mut Conn, apdu: &[u8]) -> Option<Vec<u8>> {
+    let mut m = lock(meter);
+    if m.silent {
         return None;
     }
-    let words: Vec<&str> = req.split(' ').collect();
-    let seq = words.first()?;
-    let num = |i: usize| words.get(i).and_then(|w| w.parse::<f64>().ok());
-    let slot = |i: usize, j: usize| -> Result<(u8, u16), &'static str> {
-        let st = words.get(i).and_then(|w| w.parse::<u8>().ok());
-        let a = words.get(j).and_then(|w| w.parse::<u16>().ok());
-        match (st, a) {
-            (Some(st), Some(a)) if a < SIZE => Ok((st, a)),
-            (Some(_), Some(_)) => Err("illegal address"),
-            _ => Err("bad request"),
+    match apdu.first() {
+        Some(0x60) => return Some(associate(&mut m, conn, apdu)),
+        Some(0x62) => {
+            conn.associated = false;
+            conn.pending = None;
+            return Some(acse::RLRE.to_vec());
+        }
+        _ => {}
+    }
+    if !conn.associated {
+        return Some(xdlms::exception(1, 1));
+    }
+    m.requests += 1;
+    let request = match xdlms::parse_request(apdu) {
+        Ok(r) => r,
+        Err(e) => {
+            debug!("dlms sim: request: {e}");
+            return Some(xdlms::exception(2, 2));
         }
     };
-    let body = match words.get(1).copied() {
-        Some("PING") => Ok(String::new()),
-        Some("READ") => slot(2, 3).map(|k| {
-            let v = t.values.get(&k).copied().unwrap_or(0.0);
-            format!(" {v}")
-        }),
-        Some("WRITE") => slot(2, 3).and_then(|k| {
-            let v = num(4).ok_or("bad value")?;
-            t.values.insert(k, v);
-            Ok(String::new())
-        }),
-        _ => Err("unknown command"),
-    };
-    Some(match body {
-        Ok(rest) => format!("{seq} OK{rest}\n"),
-        Err(e) => format!("{seq} ERR {e}\n"),
+    Some(match request {
+        Request::Get {
+            invoke,
+            attr,
+            access,
+        } => {
+            conn.pending = None;
+            let result = m.read(&attr, access.as_ref());
+            let whole = xdlms::get_response(invoke, &result);
+            match result {
+                Ok(d) => conn.answer(&m, invoke, whole, d.to_bytes()),
+                Err(_refused) => whole,
+            }
+        }
+        Request::GetNext { invoke, block } => {
+            m.next_requests += 1;
+            match conn.pending.as_mut() {
+                Some(p) if p.block == block => {
+                    // each request has its own invoke id
+                    p.invoke = invoke;
+                    conn.next_block().unwrap_or_else(|| xdlms::exception(1, 1))
+                }
+                _ => xdlms::exception(1, 1),
+            }
+        }
+        Request::GetList { invoke, attrs } => {
+            m.list_requests += 1;
+            if !m.lists || m.refuse_lists {
+                return Some(xdlms::exception(2, 2));
+            }
+            conn.pending = None;
+            let results: Vec<GetResult> = attrs.iter().map(|a| m.read(a, None)).collect();
+            let whole = xdlms::get_list_response(invoke, &results);
+            conn.answer(&m, invoke, whole, xdlms::list_body(&results))
+        }
+        Request::Set {
+            invoke,
+            attr,
+            value,
+        } => xdlms::set_response(invoke, m.write(&attr, value).code()),
+        Request::Action { invoke, method, .. } => {
+            xdlms::action_response(invoke, m.act(&method).code(), None)
+        }
+        Request::Unknown(..) => xdlms::exception(2, 2),
     })
+}
+
+/// The HDLC state of one connection (window 1).
+#[derive(Default)]
+struct HdlcState {
+    ns: u8,
+    nr: u8,
+    rx: Vec<u8>,
+    tx: VecDeque<Vec<u8>>,
+}
+
+impl HdlcState {
+    /// The next queued segment as a frame answering `to`.
+    fn segment(&mut self, to: &Frame) -> Option<Frame> {
+        let info = self.tx.pop_front()?;
+        let control = Control::I {
+            ns: self.ns,
+            nr: self.nr,
+        }
+        .octet();
+        self.ns = (self.ns + 1) & 7;
+        Some(reply(to, control, !self.tx.is_empty(), info))
+    }
+}
+
+fn reply(to: &Frame, control: u8, segmented: bool, info: Vec<u8>) -> Frame {
+    Frame {
+        segmented,
+        dest: to.src.clone(),
+        src: to.dest.clone(),
+        control,
+        info,
+    }
+}
+
+/// The frames that answer one frame.
+fn on_frame(meter: &Mutex<Meter>, conn: &mut Conn, st: &mut HdlcState, f: &Frame) -> Option<Frame> {
+    let info_size = {
+        let m = lock(meter);
+        if m.silent {
+            return None;
+        }
+        m.hdlc_info.max(16)
+    };
+    match Control::of(f.control) {
+        Control::U(hdlc::SNRM) => {
+            *st = HdlcState::default();
+            *conn = Conn::default();
+            let info = hdlc::negotiation(info_size, info_size);
+            Some(reply(f, hdlc::UA, false, info))
+        }
+        Control::U(hdlc::DISC) => {
+            *st = HdlcState::default();
+            *conn = Conn::default();
+            Some(reply(f, hdlc::UA, false, Vec::new()))
+        }
+        Control::I { ns, .. } if ns == st.nr => {
+            st.nr = (st.nr + 1) & 7;
+            st.rx.extend_from_slice(&f.info);
+            if f.segmented {
+                return Some(reply(
+                    f,
+                    Control::Rr { nr: st.nr }.octet(),
+                    false,
+                    Vec::new(),
+                ));
+            }
+            let info = std::mem::take(&mut st.rx);
+            let apdu = info.strip_prefix(&hdlc::LLC_REQUEST).unwrap_or(&info);
+            let out = answer(meter, conn, apdu)?;
+            let whole = [hdlc::LLC_RESPONSE.as_slice(), &out].concat();
+            st.tx = whole.chunks(info_size).map(<[u8]>::to_vec).collect();
+            st.segment(f)
+        }
+        Control::Rr { nr } if nr == st.ns => st.segment(f),
+        _ => None,
+    }
+}
+
+async fn serve_hdlc<S>(mut io: S, meter: Arc<Mutex<Meter>>, mut closed: watch::Receiver<bool>)
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let mut conn = Conn::default();
+    let mut st = HdlcState::default();
+    let mut reader = FrameReader::default();
+    let mut buf = vec![0u8; 4096];
+    loop {
+        let n = tokio::select! {
+            r = io.read(&mut buf) => match r {
+                Ok(0) | Err(_) => return,
+                Ok(n) => n,
+            },
+            _ = closed.changed() => return,
+        };
+        reader.push(buf.get(..n).unwrap_or(&[]));
+        while let Some(f) = reader.next_frame() {
+            let out = match f {
+                Ok(f) => on_frame(&meter, &mut conn, &mut st, &f),
+                Err(e) => {
+                    debug!("dlms sim: hdlc: {e}");
+                    None
+                }
+            };
+            if let Some(out) = out {
+                if io.write_all(&out.encode()).await.is_err() {
+                    return;
+                }
+            }
+        }
+    }
+}
+
+async fn serve_wrapper<S>(mut io: S, meter: Arc<Mutex<Meter>>, mut closed: watch::Receiver<bool>)
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let mut conn = Conn::default();
+    let mut pending: Vec<u8> = Vec::new();
+    let mut buf = vec![0u8; 4096];
+    loop {
+        let n = tokio::select! {
+            r = io.read(&mut buf) => match r {
+                Ok(0) | Err(_) => return,
+                Ok(n) => n,
+            },
+            _ = closed.changed() => return,
+        };
+        pending.extend_from_slice(buf.get(..n).unwrap_or(&[]));
+        while let Some(head) = pending
+            .get(..wrapper::HEADER)
+            .and_then(|h| <[u8; wrapper::HEADER]>::try_from(h).ok())
+        {
+            let h = match wrapper::Header::parse(&head) {
+                Ok(h) => h,
+                Err(e) => {
+                    debug!("dlms sim: wrapper: {e}");
+                    return;
+                }
+            };
+            let end = wrapper::HEADER + usize::from(h.len);
+            let Some(apdu) = pending.get(wrapper::HEADER..end).map(<[u8]>::to_vec) else {
+                break;
+            };
+            pending.drain(..end);
+            let out =
+                answer(&meter, &mut conn, &apdu).and_then(|a| wrapper::wrap(h.dest, h.source, &a));
+            if let Some(out) = out {
+                if io.write_all(&out).await.is_err() {
+                    return;
+                }
+            }
+        }
+    }
+}
+
+fn serve(
+    stream: TcpStream,
+    framing: Framing,
+    meter: Arc<Mutex<Meter>>,
+    closed: watch::Receiver<bool>,
+) {
+    if let Err(e) = stream.set_nodelay(true) {
+        debug!("dlms sim: nodelay: {e}");
+    }
+    match framing {
+        Framing::Hdlc => tokio::spawn(serve_hdlc(stream, meter, closed)),
+        Framing::Wrapper => tokio::spawn(serve_wrapper(stream, meter, closed)),
+    };
+}
+
+/// A running simulator; dropping it stops it and closes its connections.
+pub struct Sim {
+    addr: SocketAddr,
+    meter: Arc<Mutex<Meter>>,
+    closed: watch::Sender<bool>,
+    task: Option<JoinHandle<()>>,
+}
+
+impl Sim {
+    /// Where it listens (a dialling meter: its own end).
+    pub fn addr(&self) -> SocketAddr {
+        self.addr
+    }
+
+    pub fn meter(&self) -> MutexGuard<'_, Meter> {
+        lock(&self.meter)
+    }
+
+    /// Stop listening and close every connection.
+    pub fn stop(&mut self) {
+        if let Some(t) = self.task.take() {
+            t.abort();
+        }
+        self.closed.send_modify(|c| *c = true);
+    }
+}
+
+impl Drop for Sim {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+/// A meter listening on `listen` (`127.0.0.1:0` for a free port).
+pub async fn spawn(listen: &str, framing: Framing, meter: Meter) -> std::io::Result<Sim> {
+    let listener = TcpListener::bind(listen).await?;
+    let addr = listener.local_addr()?;
+    let meter = Arc::new(Mutex::new(meter));
+    let (closed, rx) = watch::channel(false);
+    let m = meter.clone();
+    let task = tokio::spawn(async move {
+        loop {
+            match listener.accept().await {
+                Ok((stream, _)) => serve(stream, framing, m.clone(), rx.clone()),
+                Err(e) => debug!("dlms sim: accept: {e}"),
+            }
+        }
+    });
+    Ok(Sim {
+        addr,
+        meter,
+        closed,
+        task: Some(task),
+    })
+}
+
+/// A meter that dials `target` (a listener of the link) and answers there.
+pub async fn dial(target: SocketAddr, framing: Framing, meter: Meter) -> std::io::Result<Sim> {
+    let stream = TcpStream::connect(target).await?;
+    let addr = stream.local_addr()?;
+    let meter = Arc::new(Mutex::new(meter));
+    let (closed, rx) = watch::channel(false);
+    serve(stream, framing, meter.clone(), rx);
+    Ok(Sim {
+        addr,
+        meter,
+        closed,
+        task: None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn profile_start_is_the_first_of_december() {
+        let dt = DateTime::parse(&DateTime::from_utc(PROFILE_START, Some(0), 0));
+        assert_eq!(dt.map(|d| d.iso()).as_deref(), Some("2026-12-01T00:00:00Z"));
+    }
+
+    #[test]
+    fn range_of_the_profile() {
+        let from = DateTime::parse_iso("2026-12-01T01:00:00Z").unwrap();
+        let to = DateTime::parse_iso("2026-12-01T02:00:00Z").unwrap();
+        let rows = Meter::buffer(Some(&xdlms::range_access(from, to)));
+        assert_eq!(rows.items().map(<[Data]>::len), Some(5));
+        // the meter's wall time: 02:00 local is 01:00 UTC
+        let from = DateTime::parse_iso("2026-12-01T02:00:00").unwrap();
+        let rows = Meter::buffer(Some(&xdlms::range_access(from, to)));
+        assert_eq!(rows.items().map(<[Data]>::len), Some(5));
+    }
 }

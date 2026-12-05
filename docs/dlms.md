@@ -1,0 +1,277 @@
+# DLMS/COSEM link
+
+The `dlms` link reads and writes electricity, gas, water and heat meters
+that speak DLMS/COSEM (IEC 62056): over TCP with the IEC 62056-47 wrapper
+or HDLC, over a serial line or an optical probe with HDLC (IEC 62056-46,
+mode E of IEC 62056-21), and from meters that dial in to a TCP listener of
+the link (a GPRS/LTE modem calling home). It runs on the driver framework
+(ADR 0004, ADR 0059), so connections, devices and points have the same
+actions, states and quality as every framework link
+([`docs/links.md`](links.md)).
+
+Code: `links/dlms` (`wyrm-link-dlms`). The codec is in the crate: A-XDR
+data (`src/axdr.rs`), OBIS codes and units (`src/obis.rs`), HDLC frames
+(`src/hdlc.rs`), the wrapper (`src/wrapper.rs`), the association
+(`src/acse.rs`), the xDLMS services Get, Set and Action (`src/xdlms.rs`),
+and one session of associations over one stream (`src/session.rs`).
+
+## 1. Run it
+
+| Mode | How |
+|---|---|
+| Built in | *Install Link ▸ from Driver*, driver `dlms`; or `wyrmd link dlms` as a process link. |
+| Package | `dlms` (`wyr link pack --manifest-path links/dlms/Cargo.toml`), binary `wyrm-link-dlms` (feature `process`). |
+| Simulator | `cargo run -p wyrm-link-dlms --features bin --bin wyrm-dlms-sim` (section 9). |
+
+## 2. Tree
+
+```
+<connection>            a TCP connection, a serial line, or a TCP listener meters dial in to
+  <meter>               one logical device of one meter (its addresses and credentials)
+    [<folder>/…]        up to 4 folders deep (`book` holds what create_from_book made)
+      <point>           one attribute of one COSEM object
+```
+
+A point's id is free; the points made from the register book are named by
+their OBIS code with dots (`1.0.1.8.0.255`), and `.a<n>` is added for an
+attribute other than the value (`1.0.1.8.0.255.a5`).
+
+The usual way to set a meter up is the register book (ADR 0059 part 2):
+add the connection and the meter, run **Read register book** to see what
+the meter has, then **Create from book** to make points of the rows you
+pick. Points can also be added by hand with their OBIS code, class and
+attribute.
+
+## 3. Parameters
+
+### TCP connection (`add_tcp_connection`)
+
+| Param | Default | |
+|---|---|---|
+| `host`, `port` | —, 4059 | The meter, a data concentrator or a terminal server. |
+| `framing` | `wrapper` | `wrapper` (IEC 62056-47) or `hdlc` (HDLC over TCP, as most terminal servers carry it). |
+| `timeout_ms` | 5000 | One request and its answer (and the connect). |
+
+### Serial connection (`add_serial_connection`)
+
+| Param | Default | |
+|---|---|---|
+| `serial_port` | — | `/dev/ttyUSB0`, `COM3`; *Rescan for serial ports* lists them. Named `serial_port` (not `port`) because the list of choices is per parameter name and a TCP connection has a `port`. |
+| `baud`, `data_bits`, `parity`, `stop_bits` | 9600, 8, none, 1 | The line. |
+| `optical` | false | An optical probe: the IEC 62056-21 opening (`/?!`, identification, ACK for mode E) at 300 baud, then HDLC at the rate the meter offers, at most `baud`. |
+| `timeout_ms` | 5000 | |
+
+A serial line always carries HDLC. Several meters on one line (RS-485) are
+several meter nodes with their own `physical_address`.
+
+### TCP listener (`add_tcp_listener`)
+
+Meters dial in to it; each one that associates and tells its identity
+becomes a meter node `meter_<identity>` (lower case, other characters
+`_`), with `identity`, `server_address`, `client_address` and `auth` set
+from the listener. The node keeps no password of its own: an empty password
+of a meter of a listener is the listener's.
+
+| Param | Default | |
+|---|---|---|
+| `listen_host`, `listen_port` | 127.0.0.1, 4059 | Where it listens. Off loopback the connection's `status` shows a warning (the wrapper and LLS travel in clear: put it behind a VPN or a firewall). |
+| `framing` | `wrapper` | |
+| `identify_by` | `logical_device_name` | What names a meter: its logical device name (`0.0.42.0.0.255`), its serial number (`0.0.96.1.0.255`) or its IP address. |
+| `server_address`, `client_address`, `auth`, `password` | 1, 16, none, "" | The association the identity is read with, and the one of the meters it adds. |
+| `allowed_peers` | "" | IP addresses or CIDR blocks, comma-separated; another peer is closed at once. Empty: any. |
+| `auto_add` | true | Add a meter that dials in; when false only meters already in the tree (by `identity`) are served. |
+| `max_devices` | 1000 | Meters it adds at most. |
+| `identify_s` | 30 | A session not associated and identified by then is closed; at most 64 sessions wait to be identified. |
+| `timeout_ms` | 5000 | |
+
+The action **Sessions** (`sessions`, read) answers the table of the meters
+connected now: `identity`, `device`, `peer`, `since` (µs), `frames_in`,
+`frames_out`, `connected`. A meter that dials in again replaces its old
+session. A request to a meter that is not connected fails with
+`disconnected`; the meter node shows it as failed until the meter calls
+again.
+
+### Meter (`add_device`)
+
+| Param | Default | |
+|---|---|---|
+| `server_address` | 1 | The logical device: the wrapper's server wPort, the HDLC upper address. 1 is the management logical device. |
+| `physical_address` | 0 | The HDLC lower address (often from the serial number); 0: none (one-byte server address). |
+| `client_address` | 16 | 16 is the public client (no password); meters give other clients (1, 2, 3 …) other rights. |
+| `auth`, `password` | none, "" | `low` is LLS: the password goes in clear in the AARQ. The password is a secret: sealed with the tree, never shown or logged. HLS (`high`, GMAC) is not in this build. |
+| `identity` | "" | On a TCP listener: the identity the meter dials in with. |
+| `max_pdu` | 1024 | The longest APDU the link takes; a longer answer comes in blocks. |
+| `max_list` | 10 | Attributes of one `Get-Request-With-List`. |
+| `keep_open` | true | Keep the association between polls; false releases it after each poll and action (RLRQ over the wrapper, DISC over HDLC). |
+| `ping_s` | 60 | A read of the clock; 0: none. |
+
+### Point (`add_point`)
+
+| Param | Default | |
+|---|---|---|
+| `obis` | — | `1.0.1.8.0.255` or `1-0:1.8.0*255`; five groups take 255 as the sixth. |
+| `class_id` | 3 | 1 data, 3 register, 4 extended register, 5 demand register, 8 clock, 70 disconnect control, … |
+| `attribute` | 2 | The value of classes 1, 3, 4, 8 and 70 (the current average of class 5). |
+| `element` | "" | A path into a structure or an array (`0`, `1.2`); empty: the whole value. |
+| `scaler` | `auto` | `auto` reads the register's `scaler_unit` (attribute 3 of classes 3 and 4, attribute 4 of class 5) once per plan and applies `10^scaler`; `none` takes the number as sent. |
+| `unit` | "" | The unit shown; create_from_book fills it from the book. |
+| `poll_s` | 60 | |
+| `writable` | false | |
+
+## 4. Values
+
+| A-XDR | Value |
+|---|---|
+| integers, enum | `uint`/`int`; with a scaler other than 0 a float (`2301` × 10⁻¹ = `230.1`) |
+| float32, float64 | float |
+| boolean | bool |
+| visible-string, utf8-string | text |
+| octet-string | an ISO 8601 date-time when it is one (12 octets), else lower-case hex |
+| date-time, date, time | ISO 8601 text: `Z` when the meter gives its deviation, else the meter's wall time without a zone |
+| bit-string | text of `0`/`1` |
+| array, structure | array |
+
+DLMS writes the deviation as UTC = local time + deviation (minutes):
+a meter on UTC+1 sends -60.
+
+The points of one meter are read in lists of `max_list` (when the meter
+offers `multiple-references` in the association). A meter that answers a
+list with an exception is asked one attribute at a time from then on (in
+that association). The scalers are read once per plan in the same way.
+
+## 5. Writes
+
+A write sends a Set of the point's attribute with the A-XDR type of the
+last value read of it (a point is written after it was read once), the
+point's scaler undone (`230.5` V with scaler -1 is `2305`). The value
+comes back by the next poll (no optimistic update). A point of an
+`element` is read-only; write the whole attribute with **Write object**.
+
+## 6. Errors and quality
+
+| What | Node |
+|---|---|
+| A refusal of one attribute (`object-undefined`, `read-write-denied`, …) | that point `bad`, the meter stays connected |
+| No answer within `timeout_ms` | the meter's values `uncertain/stale`, then `bad/comm_fail`; the meter fails |
+| The association refused (a wrong password: `authentication-failure`) | the meter fails with the AARE's diagnostic in `error` |
+| The stream closed, an I/O error | the connection fails, its meters `stopped_by_parent`; the framework reconnects with back-off |
+| An answer that does not parse | the meter fails; HDLC frames with a bad check sequence are skipped and counted |
+
+Diagnostics (ruling 12) are on: `requests`, `errors`, `timeouts`,
+`exceptions`, `last_rtt_ms`, `avg_rtt_ms` on connections and meters.
+
+Action errors: a refusal of the meter is `not_found` (object undefined or
+unavailable), `invalid_parameter` (type unmatched), `busy` (temporary
+failure) or `not_supported` (any other); an exception is `not_supported`;
+a refused association `permission_denied`; no answer `timeout`; a lost
+stream or a meter of a listener that is not connected `disconnected`.
+
+## 7. Actions
+
+### Meter
+
+| Action | Level | Arguments | Answer |
+|---|---|---|---|
+| `read_register_book` | read | `refresh` (false), `with_values` (200) | the book table |
+| `create_from_book` | config | `select` (`*`), `folder` (`book`), `merge` (true), `overwrite` (false), `poll_s` (60), `refresh` (false) | the import report |
+| `read_object` | read | `obis`, `class_id`, `attribute`, `element`? | `{value, type, data}` |
+| `write_object` | config | `obis`, `class_id`, `attribute`, `value` | `{type}` |
+| `invoke_method` | config | `obis`, `class_id`, `method`, `args`?, `args_type`? | `{result, data?}` |
+| `read_clock` | read | — | `{time, deviation, status}` |
+| `set_clock` | write | — | the time sent |
+| `read_profile` | read | `obis`, `from`?, `to`?, `max_rows` (1000) | `{columns, rows, truncated}` |
+
+`read_register_book`, `create_from_book` and `read_profile` may take up to
+120 s.
+
+**Read register book** reads the object list of the association
+(`0.0.40.0.0.255`, class 15, attribute 2; long lists come in blocks), then
+the value and the scaler and unit of the first `with_values` objects of
+classes 1, 3, 4, 5 and 8, in lists. It answers a table value (rows ≤
+10 000) of `id`, `address` (`3/1.0.1.8.0.255/2`), `name` (the OBIS name
+when the link knows it, else the class), `class_id`, `version`, `type`,
+`unit`, `access` (`r`, `w`, `rw`, `-` of attribute 2 for this client),
+`value` (scaled) and `point` (a point can be made of it: classes 1, 3, 4,
+5, 8 and 70). The book is kept per meter until the link restarts; without
+`refresh` the kept book is answered and the meter is not asked.
+
+**Create from book** picks rows of the book (reading it first when there is
+none or with `refresh`): `*` for every row with `point`, or row ids
+separated by commas, each may end in `*` (`1.0.1.8.*`). It makes one point
+per row in `folder` (id = row id, class, attribute 2, the book's unit,
+`scaler` auto, not writable). With `merge` (the default) only the ids the
+meter does not have are added; the others keep their settings and
+history, and the answer lists them in `skipped`. `overwrite` replaces a
+folder of that name with everything in it. A selection that picks nothing
+is `invalid_parameter`. The new points are polled at once.
+
+**Write object** reads the attribute first and writes the value with that
+type. **Invoke method** sends `args` with the A-XDR type `args_type`
+(`integer` when not given; `null` or none: no argument), e.g. method 1
+(remote disconnect) or 2 (remote reconnect) of the disconnect control
+`0.0.96.3.10.255`, class 70, with `args` 0.
+
+**Set clock** writes the host's time with the meter's deviation (from the
+clock's time, else its `time_zone`, attribute 3), so the meter's wall time
+stays local.
+
+**Read profile** reads a profile generic (class 7): its capture objects
+(attribute 3) name the columns (the OBIS code, `.a<n>` for another
+attribute), its buffer (attribute 2) gives the rows. With `from` and/or
+`to` (ISO 8601; with `Z` UTC, without it the meter's wall time) the buffer
+is read with a range selection on the clock column (selective access 1).
+At most `max_rows` rows; `truncated` tells whether the meter sent more.
+
+### TCP listener
+
+`sessions` (read): section 3.
+
+## 8. Wire details
+
+- Association: logical name referencing, conformance proposed `00 7E 1F`
+  (get, set, action, selective access, multiple references, block
+  transfer with get), the link's `max_pdu`; the meter's answer decides
+  what is used.
+- HDLC: SNRM with information fields of 2030 octets and windows of 1; the
+  sizes the meter answers in its UA are used, APDUs longer than them are
+  segmented both ways and each segment acknowledged (RR). DM to an SNRM
+  is a refused connection; DM, DISC or FRMR later drops the link and its
+  association.
+- Every request has its invoke id; an answer with another id is late and
+  skipped (counted in the session, not an error).
+- Blocks of one answer at most 10 000, an answer at most 16 MiB.
+
+## 9. Simulator
+
+`wyrm-dlms-sim` (feature `bin`) is a meter with a clock (UTC+1), its
+logical device name `WYR0012345678`, serial `12345678`, a writable tariff
+(`0.0.96.14.0.255`), voltage, current, frequency and energy registers with
+scalers and units, an extended register, a demand register, a disconnect
+control and a load profile of 96 quarter hours from 2026-12-01T00:00Z. The
+voltage moves between 225.0 and 235.0 V and the energy grows once per
+second.
+
+```
+wyrm-dlms-sim --listen 127.0.0.1:4059            # wrapper
+wyrm-dlms-sim --listen 127.0.0.1:4060 --hdlc     # HDLC over TCP
+wyrm-dlms-sim --dial 127.0.0.1:4061              # dials a TCP listener of the link
+wyrm-dlms-sim --password 12345678                # LLS
+```
+
+It sends answers longer than its PDU (512) in blocks and HDLC information
+fields of 128 octets, so blocks and segmentation are exercised. In tests
+(`wyrm_link_dlms::sim`, feature `sim`) its `Meter` also refuses lists,
+stops answering, or stops altogether. The tests in
+`links/dlms/tests/sim.rs` run the link against it.
+
+## 10. Known limits
+
+- HLS (GMAC, mechanism 5) and ciphered APDUs are not in this build: auth
+  `none` and `low` only.
+- Short name referencing is not supported (logical names only).
+- Data notifications (push) are not taken; meters are polled.
+- Set and Action with blocks are not sent: one request must fit the
+  meter's PDU.
+- The meter's unit is shown for points made from the book (their `unit`
+  param); a point added by hand shows the `unit` it is given.
+- Tested against the simulator only, not yet against a real meter.

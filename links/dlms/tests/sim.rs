@@ -1,14 +1,34 @@
-//! The `dlms` driver against its in-process simulator, through the
-//! real wire format (`TestHarness`: in-memory Zenoh session, no network).
+//! The `dlms` driver against its simulator over real TCP on loopback,
+//! through the wire format (`TestHarness`: in-memory Zenoh session).
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable,
+    clippy::print_stdout,
+    reason = "test code: a failed step fails the test"
+)]
+
+use std::net::SocketAddr;
 use std::time::Duration;
+use wyrm_core::meta::TextOrCode;
 use wyrm_core::{Perm, Quality, Status, Value};
+use wyrm_link_dlms::axdr::Data;
+use wyrm_link_dlms::obis::Obis;
+use wyrm_link_dlms::session::Framing;
+use wyrm_link_dlms::sim::{self, Meter, Sim};
+use wyrm_link_dlms::Dlms;
 use wyrm_link_sdk::driver::Tree;
 use wyrm_link_sdk::TestHarness;
 
-use wyrm_link_dlms::{sim, Dlms};
-
 type H = TestHarness<Dlms>;
+
+const VOLTAGE: &str = "1.0.32.7.0.255";
+const CURRENT: &str = "1.0.31.7.0.255";
+const ENERGY: &str = "1.0.1.8.0.255";
+const TARIFF: &str = "0.0.96.14.0.255";
+const SERIAL: &str = "0.0.96.1.0.255";
 
 fn map(kv: &[(&str, Value)]) -> Value {
     Value::Map(
@@ -18,52 +38,58 @@ fn map(kv: &[(&str, Value)]) -> Value {
     )
 }
 
-fn point(addr: u64, extra: &[(&str, Value)]) -> Value {
-    let mut kv = vec![("addr", Value::UInt(addr)), ("poll_s", Value::Float(0.05))];
+fn obis(text: &str) -> Obis {
+    Obis::parse(text).unwrap()
+}
+
+/// A point on `obis` of class `class_id`, polled every 200 ms.
+fn pt(obis: &str, class_id: u64, extra: &[(&str, Value)]) -> Value {
+    let mut kv = vec![
+        ("obis", Value::from(obis)),
+        ("class_id", Value::UInt(class_id)),
+        ("poll_s", Value::Float(0.2)),
+    ];
     kv.extend_from_slice(extra);
     map(&kv)
 }
 
-/// `c1/d1` on the simulator at `port` with points `temp`, `sp` and `bad`.
-fn tree(port: u16) -> Tree {
-    let points = map(&[
-        ("temp", point(10, &[("unit", "°C".into())])),
-        ("sp", point(11, &[("writable", Value::Bool(true))])),
-        ("bad", point(5000, &[])),
-    ]);
-    Tree(map(&[
-        // Tests have no subscribers; poll anyway.
-        ("poll_unsubscribed", Value::Bool(true)),
-        (
-            "connections",
-            map(&[(
-                "c1",
-                map(&[
-                    ("host", "127.0.0.1".into()),
-                    ("port", Value::UInt(port.into())),
-                    ("timeout_ms", Value::UInt(200)),
-                    (
-                        "devices",
-                        map(&[(
-                            "d1",
-                            map(&[
-                                ("station", Value::UInt(1)),
-                                ("ping_s", Value::Float(0.1)),
-                                ("points", points),
-                            ]),
-                        )]),
-                    ),
-                ]),
-            )]),
-        ),
-    ]))
+/// The usual points of the tests.
+fn points() -> Value {
+    map(&[
+        ("voltage", pt(VOLTAGE, 3, &[("unit", "V".into())])),
+        ("current", pt(CURRENT, 3, &[])),
+        ("energy", pt(ENERGY, 3, &[])),
+        ("serial", pt(SERIAL, 1, &[])),
+        ("tariff", pt(TARIFF, 1, &[("writable", Value::Bool(true))])),
+        ("missing", pt("1.0.99.99.0.255", 3, &[])),
+    ])
 }
 
-/// The `status` enum leaf as a state name (`connected`, `failed`, …).
+/// `c1/d1`: a TCP connection to `sim`, `dev` over the device's defaults.
+fn tree(sim: &Sim, framing: &str, dev: &[(&str, Value)], points: Value) -> Tree {
+    let mut d: Vec<(&str, Value)> = vec![("ping_s", Value::Float(0.5)), ("points", points)];
+    d.extend_from_slice(dev);
+    Tree(map(&[(
+        "connections",
+        map(&[(
+            "c1",
+            map(&[
+                ("kind", "tcp_connection".into()),
+                ("host", "127.0.0.1".into()),
+                ("port", Value::UInt(sim.addr().port().into())),
+                ("framing", framing.into()),
+                ("timeout_ms", Value::UInt(400)),
+                ("devices", map(&[("d1", map(&d))])),
+            ]),
+        )]),
+    )]))
+}
+
+/// The `status` enum leaf as a state name.
 fn state(h: &H, base: &str) -> Option<String> {
     match h.ctx().last(&format!("{base}/status"))?.v {
         Value::UInt(i) => wyrm_link_sdk::driver::NodeState::NAMES
-            .get(i as usize)
+            .get(usize::try_from(i).unwrap())
             .map(|s| (*s).to_owned()),
         _ => None,
     }
@@ -78,6 +104,14 @@ async fn wait(what: &str, mut f: impl FnMut() -> bool) {
     }
 }
 
+fn val(h: &H, p: &str) -> Option<Value> {
+    h.ctx().last(&format!("c1/d1/{p}")).map(|s| s.v)
+}
+
+fn qual(h: &H, p: &str) -> Option<Quality> {
+    h.ctx().last(&format!("c1/d1/{p}")).map(|s| s.q)
+}
+
 fn status(a: &wyrm_core::Attachment) -> Option<Status> {
     match a.status? {
         wyrm_core::status::StatusCode::Known(s) => Some(s),
@@ -85,56 +119,461 @@ fn status(a: &wyrm_core::Attachment) -> Option<Status> {
     }
 }
 
+/// Invoke `action` on `path` with a token of `perm`: status, value, error.
+async fn act(
+    h: &H,
+    path: &str,
+    action: &str,
+    args: Value,
+    perm: Perm,
+) -> (Option<Status>, Option<Value>, String) {
+    let mut r = h.invoke(path, action, args, Some(h.ptok(perm))).await;
+    assert_eq!(r.len(), 1, "{path} {action}: one reply");
+    let r = r.remove(0);
+    let msg = r.att.err.clone().unwrap_or_default();
+    (status(&r.att), r.value(), msg)
+}
+
+fn field<'a>(v: &'a Value, k: &str) -> &'a Value {
+    match v {
+        Value::Map(m) => m.get(k).unwrap_or_else(|| panic!("no {k} in {m:?}")),
+        other => panic!("not a map: {other:?}"),
+    }
+}
+
+fn array(v: &Value) -> &[Value] {
+    match v {
+        Value::Array(a) => a,
+        other => panic!("not an array: {other:?}"),
+    }
+}
+
+async fn start(meter: Meter, framing: Framing) -> Sim {
+    sim::spawn("127.0.0.1:0", framing, meter).await.unwrap()
+}
+
 #[tokio::test(flavor = "multi_thread")]
-async fn values_errors_and_writes() {
-    let (addr, dev, _task) = sim::spawn("127.0.0.1:0").await.unwrap();
-    dev.lock().unwrap().values.insert((1, 10), 21.5);
-    let h = H::start(tree(addr.port())).await;
-    wait("device connected", || {
-        state(&h, "c1/d1").as_deref() == Some("connected")
+async fn values_with_scaler_and_unit_in_lists_and_a_write() {
+    let sim = start(Meter::standard(), Framing::Wrapper).await;
+    let h = H::start(tree(&sim, "wrapper", &[], points())).await;
+    wait("voltage", || {
+        val(&h, "voltage") == Some(Value::Float(230.1))
     })
     .await;
-    wait("temp polled", || h.ctx().last("c1/d1/temp").is_some()).await;
-    let temp = h.ctx().last("c1/d1/temp").unwrap();
-    assert_eq!((temp.v, temp.q), (Value::Float(21.5), Quality::Good));
-    // an error reply fails one point, not the device
-    wait("bad point", || {
-        h.ctx()
-            .last("c1/d1/bad")
-            .is_some_and(|s| s.q == Quality::Bad)
-    })
-    .await;
+    assert_eq!(val(&h, "current"), Some(Value::Float(5.12)));
+    assert_eq!(val(&h, "energy"), Some(Value::UInt(1_234_567)));
+    assert_eq!(val(&h, "serial"), Some(Value::from("12345678")));
+    assert_eq!(val(&h, "tariff"), Some(Value::UInt(1)));
+    assert_eq!(qual(&h, "voltage"), Some(Quality::Good));
+    // an object the meter does not have fails its point only
+    wait("missing bad", || qual(&h, "missing") == Some(Quality::Bad)).await;
     assert_eq!(state(&h, "c1/d1").as_deref(), Some("connected"));
-    // writes: request/response, the value comes from the read-back
-    let att = h.set("c1/d1/sp", 42.0, Some(h.ptok(Perm::Write))).await;
-    assert_eq!(status(&att), Some(Status::Ok));
-    assert_eq!(dev.lock().unwrap().values.get(&(1, 11)), Some(&42.0));
-    wait("read back", || {
-        h.ctx().last("c1/d1/sp").map(|s| s.v) == Some(Value::Float(42.0))
+    let (_, m) = h.meta("c1/d1/voltage").await;
+    assert_eq!(m.unwrap().unit, Some(TextOrCode::Text("V".into())));
+    // the points and their scalers go in lists, one association
+    {
+        let m = sim.meter();
+        assert!(m.list_requests >= 2, "{}", m.list_requests);
+        assert_eq!(m.associations, 1);
+    }
+    // a write: the type of the value read, then read back
+    let a = h.set("c1/d1/tariff", 2u64, Some(h.ptok(Perm::Write))).await;
+    assert_eq!(status(&a), Some(Status::Ok), "{:?}", a.err);
+    assert_eq!(sim.meter().value(obis(TARIFF), 2), Some(&Data::Unsigned(2)));
+    wait("read back", || val(&h, "tariff") == Some(Value::UInt(2))).await;
+    // a point that is not writable
+    let a = h.set("c1/d1/voltage", 1.0, Some(h.ptok(Perm::Write))).await;
+    assert_eq!(status(&a), Some(Status::NotSupported));
+    // a new value of the meter
+    sim.meter().set(obis(VOLTAGE), 2, Data::LongUnsigned(2299));
+    wait("new voltage", || {
+        val(&h, "voltage") == Some(Value::Float(229.9))
     })
     .await;
-    // read-only point refuses the write
-    let att = h.set("c1/d1/temp", 1.0, Some(h.ptok(Perm::Write))).await;
-    assert_ne!(status(&att), Some(Status::Ok));
     h.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn silent_device_degrades_quality() {
-    let (addr, dev, _task) = sim::spawn("127.0.0.1:0").await.unwrap();
-    let h = H::start(tree(addr.port())).await;
-    wait("good value", || {
-        h.ctx()
-            .last("c1/d1/temp")
-            .is_some_and(|s| s.q == Quality::Good)
+async fn a_meter_that_refuses_lists_is_asked_one_by_one() {
+    let mut meter = Meter::standard();
+    meter.refuse_lists = true;
+    let sim = start(meter, Framing::Wrapper).await;
+    let h = H::start(tree(&sim, "wrapper", &[], points())).await;
+    wait("voltage", || {
+        val(&h, "voltage") == Some(Value::Float(230.1))
     })
     .await;
-    dev.lock().unwrap().silent = true;
+    wait("energy again", || {
+        sim.meter().requests > 30 && qual(&h, "energy") == Some(Quality::Good)
+    })
+    .await;
+    assert_eq!(sim.meter().list_requests, 1, "asked once, then one by one");
+    h.stop().await;
+
+    // a meter that does not offer lists is never asked for one
+    let mut meter = Meter::standard();
+    meter.lists = false;
+    let sim = start(meter, Framing::Wrapper).await;
+    let h = H::start(tree(&sim, "wrapper", &[], points())).await;
+    wait("voltage", || {
+        val(&h, "voltage") == Some(Value::Float(230.1))
+    })
+    .await;
+    assert_eq!(sim.meter().list_requests, 0);
+    h.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_register_book_over_hdlc_in_blocks_and_segments() {
+    let mut meter = Meter::standard();
+    meter.max_pdu = 256;
+    let sim = start(meter, Framing::Hdlc).await;
+    let h = H::start(tree(&sim, "hdlc", &[], map(&[]))).await;
+    wait("device", || {
+        state(&h, "c1/d1").as_deref() == Some("connected")
+    })
+    .await;
+    let (st, v, msg) = act(&h, "c1/d1", "read_register_book", map(&[]), Perm::Read).await;
+    assert_eq!(st, Some(Status::Ok), "{msg}");
+    let v = v.unwrap();
+    let rows = array(field(&v, "rows"));
+    assert_eq!(rows.len(), sim.meter().objects.len());
+    let voltage = rows
+        .iter()
+        .find(|r| field(r, "id") == &Value::from(VOLTAGE))
+        .unwrap();
+    assert_eq!(field(voltage, "value"), &Value::Float(230.1));
+    assert_eq!(field(voltage, "unit"), &Value::from("V"));
+    assert_eq!(
+        field(voltage, "address"),
+        &Value::from("3/1.0.32.7.0.255/2")
+    );
+    assert_eq!(field(voltage, "point"), &Value::Bool(true));
+    let tariff = rows
+        .iter()
+        .find(|r| field(r, "id") == &Value::from(TARIFF))
+        .unwrap();
+    assert_eq!(field(tariff, "access"), &Value::from("rw"));
+    // the object list did not fit in one PDU
+    assert!(sim.meter().next_requests > 0);
+    // a kept book is answered without asking the meter again
+    let before = sim.meter().requests;
+    let (st, _, msg) = act(&h, "c1/d1", "read_register_book", map(&[]), Perm::Read).await;
+    assert_eq!(st, Some(Status::Ok), "{msg}");
+    assert!(sim.meter().requests <= before + 2, "only pings in between");
+    h.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_book_makes_points_and_a_merge_adds_only_new_ones() {
+    let sim = start(Meter::standard(), Framing::Wrapper).await;
+    let h = H::start(tree(&sim, "wrapper", &[], map(&[]))).await;
+    wait("device", || {
+        state(&h, "c1/d1").as_deref() == Some("connected")
+    })
+    .await;
+    let pick = |select: &str| map(&[("select", select.into()), ("poll_s", Value::Float(0.2))]);
+    let (st, v, msg) = act(
+        &h,
+        "c1/d1",
+        "create_from_book",
+        pick("1.0.1.8.*, 1.0.32.7.0.255"),
+        Perm::Config,
+    )
+    .await;
+    assert_eq!(st, Some(Status::Ok), "{msg}");
+    let v = v.unwrap();
+    assert_eq!(field(&v, "name"), &Value::from("book"));
+    assert_eq!(field(&v, "selected"), &Value::UInt(4));
+    let voltage = format!("book/{VOLTAGE}");
+    wait("voltage polled", || {
+        val(&h, &voltage) == Some(Value::Float(230.1))
+    })
+    .await;
+    let (_, m) = h.meta(&format!("c1/d1/{voltage}")).await;
+    assert_eq!(m.unwrap().unit, Some(TextOrCode::Text("V".into())));
+    assert_eq!(
+        val(&h, &format!("book/{ENERGY}")),
+        Some(Value::UInt(1_234_567))
+    );
+    // a merge of everything keeps the points that are there
+    let (st, v, msg) = act(&h, "c1/d1", "create_from_book", pick("*"), Perm::Config).await;
+    assert_eq!(st, Some(Status::Ok), "{msg}");
+    let v = v.unwrap();
+    let skipped = array(field(&v, "skipped"));
+    assert_eq!(skipped.len(), 4, "{skipped:?}");
+    assert!(skipped.contains(&Value::from(VOLTAGE)));
+    let created = array(field(&v, "created"));
+    assert!(created.contains(&Value::from(format!("c1/d1/book/{CURRENT}"))));
+    assert!(!created.contains(&Value::from(format!("c1/d1/book/{VOLTAGE}"))));
+    wait("current polled", || {
+        val(&h, &format!("book/{CURRENT}")) == Some(Value::Float(5.12))
+    })
+    .await;
+    // the profile and the association are not points
+    assert!(h
+        .meta(&format!("c1/d1/book/{}", sim::PROFILE))
+        .await
+        .1
+        .is_none());
+    // a selection that picks nothing changes nothing
+    let (st, _, msg) = act(&h, "c1/d1", "create_from_book", pick("9.9.*"), Perm::Config).await;
+    assert_eq!(st, Some(Status::InvalidParameter), "{msg}");
+    // config only
+    let (st, _, _) = act(&h, "c1/d1", "create_from_book", pick("*"), Perm::Write).await;
+    assert_eq!(st, Some(Status::PermissionDenied));
+    h.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_wrong_password_fails_the_device() {
+    let sim = start(
+        Meter::standard().with_password("12345678"),
+        Framing::Wrapper,
+    )
+    .await;
+    let dev = [("auth", Value::from("low")), ("password", "nope".into())];
+    let h = H::start(tree(&sim, "wrapper", &dev, points())).await;
+    wait("device failed", || {
+        state(&h, "c1/d1").as_deref() == Some("failed")
+    })
+    .await;
+    let error = h.ctx().last("c1/d1/error").map(|s| s.v);
+    let Some(Value::Str(error)) = error else {
+        panic!("no error: {error:?}")
+    };
+    assert!(error.contains("authentication-failure"), "{error}");
+    assert!(sim.meter().refused > 0);
+    assert_eq!(val(&h, "voltage"), None);
+    h.stop().await;
+
+    // the right one
+    let dev = [
+        ("auth", Value::from("low")),
+        ("password", "12345678".into()),
+    ];
+    let h = H::start(tree(&sim, "wrapper", &dev, points())).await;
+    wait("voltage", || {
+        val(&h, "voltage") == Some(Value::Float(230.1))
+    })
+    .await;
+    h.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn object_clock_and_profile_actions() {
+    let sim = start(Meter::standard(), Framing::Hdlc).await;
+    let h = H::start(tree(&sim, "hdlc", &[], map(&[]))).await;
+    wait("device", || {
+        state(&h, "c1/d1").as_deref() == Some("connected")
+    })
+    .await;
+    let object = |o: &str, class: u64, attr: u64| {
+        vec![
+            ("obis", Value::from(o)),
+            ("class_id", Value::UInt(class)),
+            ("attribute", Value::UInt(attr)),
+        ]
+    };
+    // read_object: a value, an element of a structure
+    let (st, v, msg) = act(
+        &h,
+        "c1/d1",
+        "read_object",
+        map(&object(SERIAL, 1, 2)),
+        Perm::Read,
+    )
+    .await;
+    assert_eq!(st, Some(Status::Ok), "{msg}");
+    assert_eq!(field(&v.unwrap(), "value"), &Value::from("12345678"));
+    let mut a = object(VOLTAGE, 3, 3);
+    a.push(("element", "0".into()));
+    let (st, v, msg) = act(&h, "c1/d1", "read_object", map(&a), Perm::Read).await;
+    assert_eq!(st, Some(Status::Ok), "{msg}");
+    let v = v.unwrap();
+    assert_eq!(field(&v, "value"), &Value::Int(-1));
+    assert_eq!(field(&v, "type"), &Value::from("integer"));
+    let (st, _, msg) = act(
+        &h,
+        "c1/d1",
+        "read_object",
+        map(&object("1.2.3.4.5.6", 3, 2)),
+        Perm::Read,
+    )
+    .await;
+    assert_eq!(st, Some(Status::NotFound), "{msg}");
+    assert!(msg.contains("object-undefined"), "{msg}");
+    // write_object: config, with the type of what is there
+    let mut a = object(TARIFF, 1, 2);
+    a.push(("value", Value::UInt(3)));
+    let (st, _, _) = act(&h, "c1/d1", "write_object", map(&a), Perm::Write).await;
+    assert_eq!(st, Some(Status::PermissionDenied));
+    let (st, _, msg) = act(&h, "c1/d1", "write_object", map(&a), Perm::Config).await;
+    assert_eq!(st, Some(Status::Ok), "{msg}");
+    assert_eq!(sim.meter().value(obis(TARIFF), 2), Some(&Data::Unsigned(3)));
+    // a read-only attribute
+    let mut a = object(VOLTAGE, 3, 2);
+    a.push(("value", Value::UInt(3)));
+    let (st, _, msg) = act(&h, "c1/d1", "write_object", map(&a), Perm::Config).await;
+    assert_eq!(st, Some(Status::NotSupported), "{msg}");
+    assert!(msg.contains("read-write-denied"), "{msg}");
+    // invoke_method: remote disconnect
+    let a = map(&[
+        ("obis", "0.0.96.3.10.255".into()),
+        ("class_id", Value::UInt(70)),
+        ("method", Value::UInt(1)),
+        ("args", Value::Int(0)),
+    ]);
+    let (st, _, msg) = act(&h, "c1/d1", "invoke_method", a, Perm::Config).await;
+    assert_eq!(st, Some(Status::Ok), "{msg}");
+    assert_eq!(
+        sim.meter().value(obis("0.0.96.3.10.255"), 2),
+        Some(&Data::Bool(false))
+    );
+    // the clock: one hour off, then set
+    sim.meter().clock_offset = 3600;
+    let (st, v, msg) = act(&h, "c1/d1", "read_clock", map(&[]), Perm::Read).await;
+    assert_eq!(st, Some(Status::Ok), "{msg}");
+    let v = v.unwrap();
+    assert_eq!(
+        field(&v, "deviation"),
+        &Value::Int(i64::from(sim::DEVIATION))
+    );
+    assert!(matches!(field(&v, "time"), Value::Str(t) if t.ends_with('Z')));
+    let (st, _, _) = act(&h, "c1/d1", "set_clock", map(&[]), Perm::Read).await;
+    assert_eq!(st, Some(Status::PermissionDenied));
+    let (st, _, msg) = act(&h, "c1/d1", "set_clock", map(&[]), Perm::Write).await;
+    assert_eq!(st, Some(Status::Ok), "{msg}");
+    assert!(
+        sim.meter().clock_offset.abs() <= 2,
+        "{}",
+        sim.meter().clock_offset
+    );
+    // the load profile: a range in UTC, and in the meter's wall time
+    let a = map(&[
+        ("obis", Value::from(sim::PROFILE.to_string())),
+        ("from", "2026-12-01T01:00:00Z".into()),
+        ("to", "2026-12-01T02:00:00Z".into()),
+    ]);
+    let (st, v, msg) = act(&h, "c1/d1", "read_profile", a, Perm::Read).await;
+    assert_eq!(st, Some(Status::Ok), "{msg}");
+    let v = v.unwrap();
+    assert_eq!(
+        array(field(&v, "columns")),
+        &[Value::from("0.0.1.0.0.255"), Value::from(ENERGY)]
+    );
+    let rows = array(field(&v, "rows"));
+    assert_eq!(rows.len(), 5);
+    assert_eq!(
+        field(&rows[0], "0.0.1.0.0.255"),
+        &Value::from("2026-12-01T01:00:00Z")
+    );
+    assert_eq!(field(&rows[0], ENERGY), &Value::UInt(1_001_000));
+    assert_eq!(field(&v, "truncated"), &Value::Bool(false));
+    // the whole buffer is longer than a PDU; at most max_rows of it
+    let a = map(&[
+        ("obis", Value::from(sim::PROFILE.to_string())),
+        ("max_rows", Value::UInt(10)),
+    ]);
+    let (st, v, msg) = act(&h, "c1/d1", "read_profile", a, Perm::Read).await;
+    assert_eq!(st, Some(Status::Ok), "{msg}");
+    let v = v.unwrap();
+    assert_eq!(array(field(&v, "rows")).len(), 10);
+    assert_eq!(field(&v, "truncated"), &Value::Bool(true));
+    let (st, _, msg) = act(
+        &h,
+        "c1/d1",
+        "read_profile",
+        map(&[
+            ("obis", "1.0.99.1.0.255".into()),
+            ("from", "yesterday".into()),
+        ]),
+        Perm::Read,
+    )
+    .await;
+    assert_eq!(st, Some(Status::InvalidParameter), "{msg}");
+    h.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_silent_meter_goes_stale_then_bad() {
+    let sim = start(Meter::standard(), Framing::Wrapper).await;
+    let h = H::start(tree(&sim, "wrapper", &[], points())).await;
+    wait("voltage", || qual(&h, "voltage") == Some(Quality::Good)).await;
+    sim.meter().silent = true;
+    let mut seen_uncertain = false;
     wait("uncertain/stale then bad/comm_fail", || {
-        h.ctx()
-            .last("c1/d1/temp")
-            .is_some_and(|s| s.q == Quality::Bad)
+        let q = qual(&h, "voltage");
+        seen_uncertain |= q == Some(Quality::Uncertain);
+        q == Some(Quality::Bad)
     })
     .await;
+    assert!(seen_uncertain, "stale before bad");
+    sim.meter().silent = false;
+    wait("good again", || qual(&h, "voltage") == Some(Quality::Good)).await;
+    h.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dropped_connection_fails_and_stops_its_meters() {
+    let mut sim = start(Meter::standard(), Framing::Wrapper).await;
+    let h = H::start(tree(&sim, "wrapper", &[], points())).await;
+    wait("voltage", || qual(&h, "voltage") == Some(Quality::Good)).await;
+    sim.stop();
+    wait("failed, stopped by parent", || {
+        state(&h, "c1").as_deref() == Some("failed")
+            && state(&h, "c1/d1").as_deref() == Some("stopped_by_parent")
+    })
+    .await;
+    wait("bad", || qual(&h, "voltage") == Some(Quality::Bad)).await;
+    h.stop().await;
+}
+
+/// A port on loopback that was free a moment ago.
+async fn free_port() -> u16 {
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    l.local_addr().unwrap().port()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_meter_that_dials_in_becomes_a_device() {
+    let port = free_port().await;
+    let h = H::start(Tree(map(&[(
+        "connections",
+        map(&[(
+            "c1",
+            map(&[
+                ("kind", "tcp_listener".into()),
+                ("listen_host", "127.0.0.1".into()),
+                ("listen_port", Value::UInt(port.into())),
+                ("timeout_ms", Value::UInt(1000)),
+            ]),
+        )]),
+    )])))
+    .await;
+    wait("listening", || {
+        state(&h, "c1").as_deref() == Some("connected")
+    })
+    .await;
+    let target = SocketAddr::from(([127, 0, 0, 1], port));
+    let _meter = sim::dial(target, Framing::Wrapper, Meter::standard())
+        .await
+        .unwrap();
+    let name = "c1/meter_wyr0012345678";
+    wait("meter added", || {
+        state(&h, name).as_deref() == Some("connected")
+    })
+    .await;
+    let (_, m) = h.meta(name).await;
+    assert!(m.is_some());
+    // the device works like any other
+    let (st, v, msg) = act(&h, name, "read_clock", map(&[]), Perm::Read).await;
+    assert_eq!(st, Some(Status::Ok), "{msg}");
+    assert!(matches!(field(&v.unwrap(), "time"), Value::Str(_)));
+    let (st, v, msg) = act(&h, "c1", "sessions", map(&[]), Perm::Read).await;
+    assert_eq!(st, Some(Status::Ok), "{msg}");
+    let rows = array(field(&v.unwrap(), "rows")).to_vec();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(field(&rows[0], "identity"), &Value::from(sim::LDN));
     h.stop().await;
 }
