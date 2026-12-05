@@ -23,17 +23,8 @@ class ViewSiteAction extends Action {
 
   final String target;
 
-  /// The site that was shown, when this run changed it.
-  String? _from;
-
-  /// The keys the Assistant watched on the site that was left (its Result
-  /// card): unwatched, not moved, since its tasks go with that site.
-  IList<String> _assistantWatched = const IListConst([]);
-
-  /// The finding nodes the Assistant drawer watched on the site that was
-  /// left: unwatched too (the drawer closes with the old site's state).
-  IList<String> _drawerWatched = const IListConst([]);
-
+  /// The new site's state and every step that follows it, told once when
+  /// this action ends (studio-rules §9): the reloads start their own reads.
   @override
   AppState? reduce() {
     if (target == site.viewed) {
@@ -43,77 +34,88 @@ class ViewSiteAction extends Action {
     // The tasks of the old site's agent stop coming: a late `~val` would
     // put its task back into the emptied table.
     deps.agentTasks.follow(null);
-    _from = site.viewed;
-    _assistantWatched = state.assistant.watched;
-    _drawerWatched = state.assistant.drawerWatched;
-    return state.copyWith(
-      site: state.site.copyWith(current: target == site.name ? null : target),
-      nodes: const NodesState(),
-      // whether Links is on screen is the screen's, not the site's
-      links: LinksState(tab: state.links.tab, shown: state.links.shown),
-      quarantine: state.quarantine.copyWith(
-        table: const IMapConst({}),
-        view: const IListConst([]),
-        selectedEntry: null,
-      ),
-      packages: state.packages.copyWith(
-        table: const IMapConst({}),
-        view: const IListConst([]),
-      ),
-      // Each site has its own block catalogue and flows. What a shown
-      // screen follows (`follow`) is kept: `after` moves it to the new site.
-      flows: state.flows.copyWith(
-        blockTypes: const IListConst([]),
-        table: const IMapConst({}),
-        view: const IListConst([]),
-        selectedFlow: null,
-      ),
-      // The update sheet, the backups and the broker update belong to the
-      // site that was shown: a package of the same name on the other site
-      // is another package, and `sys/backups` there has its own options.
-      // A download that runs sees `downloading` cleared and stops.
-      updates: const UpdatesState(),
-      backups: const BackupsState(),
-      brokerUpdate: const BrokerUpdateState(),
-      historian: HistorianState(
-        range: state.historian.range,
-        follow: state.historian.follow,
-      ),
-      // The agent link, its tasks and what the person chose for a plan
-      // (ticks, a refused approval) are the old site's: a task of central
-      // shown on plant would read as plant's. What is typed, the panel and
-      // whether the tab is shown stay; the reload reads the new site's.
-      tasks: const TasksState(),
-      assistant: AssistantState(
-        draft: state.assistant.draft,
-        panel: state.assistant.panel,
-        shown: state.assistant.shown,
-      ),
-    );
-  }
-
-  @override
-  void after() {
-    super.after();
+    final from = site.viewed;
+    // The keys the Assistant watched on the site that was left (its Result
+    // card): unwatched, not moved, since its tasks go with that site; the
+    // finding nodes its drawer watched too (the drawer closes with the old
+    // site's state).
+    final assistantWatched = state.assistant.watched;
+    final drawerWatched = state.assistant.drawerWatched;
+    dispatchSync(_Viewed(target), notify: false);
     afterSafely(() {
-      if (_assistantWatched.isNotEmpty) {
-        dispatchSync(UnwatchKeysAction(_assistantWatched));
+      if (assistantWatched.isNotEmpty) {
+        dispatchSync(UnwatchKeysAction(assistantWatched), notify: false);
       }
-      if (_drawerWatched.isNotEmpty) {
-        dispatchSync(UnwatchKeysAction(_drawerWatched));
+      if (drawerWatched.isNotEmpty) {
+        dispatchSync(UnwatchKeysAction(drawerWatched), notify: false);
       }
       for (final reload in deps.reloads) {
         reload(store);
       }
       // A shown History or Flows closes the old site's lists and values
       // and opens the new site's; their lists fill them again.
-      dispatchSync(FollowHistoryAction());
-      dispatchSync(FollowFlowsAction());
-      if (_from case final from?) {
-        dispatchSync(_MoveWatched('wy/$from/', 'wy/$target/'));
+      dispatchSync(FollowHistoryAction(), notify: false);
+      dispatchSync(FollowFlowsAction(), notify: false);
+      if (from != null) {
+        dispatchSync(_MoveWatched('wy/$from/', 'wy/$target/'), notify: false);
       }
     });
+    return null;
   }
+}
+
+/// The state of site [target] in place of the one that was shown: what
+/// belongs to a site is emptied, what belongs to the screen stays.
+class _Viewed extends Action {
+  _Viewed(this.target);
+
+  final String target;
+
+  @override
+  AppState reduce() => state.copyWith(
+    site: state.site.copyWith(current: target == site.name ? null : target),
+    nodes: const NodesState(),
+    // whether Links is on screen is the screen's, not the site's
+    links: LinksState(tab: state.links.tab, shown: state.links.shown),
+    quarantine: state.quarantine.copyWith(
+      table: const IMapConst({}),
+      view: const IListConst([]),
+      selectedEntry: null,
+    ),
+    packages: state.packages.copyWith(
+      table: const IMapConst({}),
+      view: const IListConst([]),
+    ),
+    // Each site has its own block catalogue and flows. What a shown
+    // screen follows (`follow`) is kept: `after` moves it to the new site.
+    flows: state.flows.copyWith(
+      blockTypes: const IListConst([]),
+      table: const IMapConst({}),
+      view: const IListConst([]),
+      selectedFlow: null,
+    ),
+    // The update sheet, the backups and the broker update belong to the
+    // site that was shown: a package of the same name on the other site
+    // is another package, and `sys/backups` there has its own options.
+    // A download that runs sees `downloading` cleared and stops.
+    updates: const UpdatesState(),
+    backups: const BackupsState(),
+    brokerUpdate: const BrokerUpdateState(),
+    historian: HistorianState(
+      range: state.historian.range,
+      follow: state.historian.follow,
+    ),
+    // The agent link, its tasks and what the person chose for a plan
+    // (ticks, a refused approval) are the old site's: a task of central
+    // shown on plant would read as plant's. What is typed, the panel and
+    // whether the tab is shown stay; the reload reads the new site's.
+    tasks: const TasksState(),
+    assistant: AssistantState(
+      draft: state.assistant.draft,
+      panel: state.assistant.panel,
+      shown: state.assistant.shown,
+    ),
+  );
 }
 
 /// The keys a shown screen still watches on the site that was left

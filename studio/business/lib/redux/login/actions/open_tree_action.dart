@@ -60,23 +60,29 @@ class OpenTreeAction extends Action {
 
     for (var i = 0; i < steps; i++) {
       final left = atMost - clock.elapsed;
-      if (left <= Duration.zero) {
-        // The deadline: what has not started loads in the background.
-        dispatchSync(
-          StartPreloadReadsAction([
-            for (var j = i; j < steps; j++) ?_action(j, root),
-          ]),
-        );
-        late.addAll([for (var j = i; j < steps; j++) j]);
-        dispatchSync(SetPreloadAction(steps, late: late));
-        break;
+      if (left > Duration.zero) {
+        final wait = left < perStep ? left : perStep;
+        final done = await _start(
+          i,
+          root,
+        ).timeout(wait, onTimeout: () => false);
+        if (!done) {
+          late.add(i);
+        }
+        dispatchSync(SetPreloadAction(i + 1, late: late));
+        continue;
       }
-      final wait = left < perStep ? left : perStep;
-      final done = await _start(i, root).timeout(wait, onTimeout: () => false);
-      if (!done) {
-        late.add(i);
-      }
-      dispatchSync(SetPreloadAction(i + 1, late: late));
+      // The deadline: what has not started loads in the background (it
+      // starts reads, it changes no state), told with the board's end.
+      dispatchSync(
+        StartPreloadReadsAction([
+          for (var j = i; j < steps; j++) ?_action(j, root),
+        ]),
+        notify: false,
+      );
+      late.addAll([for (var j = i; j < steps; j++) j]);
+      dispatchSync(SetPreloadAction(steps, late: late));
+      break;
     }
 
     await shown;

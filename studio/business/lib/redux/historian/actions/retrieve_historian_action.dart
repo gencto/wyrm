@@ -77,25 +77,37 @@ class RetrieveHistorianAction extends Action with WaitingAction {
         ),
     };
     if (unread.problem(key: base, call: const .known(.list)) case final p?) {
-      dispatchSync(AddProblemAction(p));
+      // told with what was read, in one state
+      dispatchSync(AddProblemAction(p), notify: false);
     }
     final selected = historian.selected ?? groups.firstOrNull?.name;
     final shown = groups.where((g) => g.name == selected).firstOrNull;
-    return state.copyWith.historian(
-      groups: groups.lock,
-      stats: stats.lock,
-      selected: selected,
-      // A picked point that is no longer recorded leaves the trend.
-      points: historian.points
-          .where((k) => shown?.keys.contains(k) ?? false)
-          .toIList(),
+    dispatchSync(
+      _Read(
+        state.copyWith.historian(
+          groups: groups.lock,
+          stats: stats.lock,
+          selected: selected,
+          // A picked point that is no longer recorded leaves the trend.
+          points: historian.points
+              .where((k) => shown?.keys.contains(k) ?? false)
+              .toIList(),
+        ),
+      ),
+      notify: false,
     );
+    // While History is shown, its subscriptions follow the new group and
+    // points: in the same state, told when this action ends (§9).
+    afterSafely(() => dispatchSync(FollowHistoryAction(), notify: false));
+    return null;
   }
+}
 
-  /// While History is shown, its subscriptions follow the new group and points.
+class _Read extends Action {
+  _Read(this.next);
+
+  final AppState next;
+
   @override
-  void after() {
-    super.after();
-    afterSafely(() => dispatchSync(FollowHistoryAction()));
-  }
+  AppState reduce() => next;
 }

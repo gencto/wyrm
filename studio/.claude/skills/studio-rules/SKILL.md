@@ -481,6 +481,13 @@ class OpenTaskAction extends Action {
 **Check.** `multi-dispatch`: a callback body with two or more `dispatch…(`
 calls, in `app/lib/connectors`, `app/lib/pages`, `app/lib/dialogs`.
 `dispatch-cascade`: `..dispatchSync(`, several states in a row.
+`action-states`: inside an action, a `dispatchSync` that tells the screen
+(no `notify:` decided) followed by another one or by a returned state with
+no `await` between them, and every such `dispatchSync` in `after()` — two
+states in one turn. Run the steps with `notify: false` (the end of an
+action always tells the screen, even with `null`), or return one state;
+what `after()` started moves into `reduce` (a private sub-action with
+`notify: false` when the step reads the new state).
 `vm-equality`: a `List`/`Set`/`Map` field in a view-model (use `IList`,
 `ISet`, `IMap` or an `Equatable` model: a plain collection made in
 `fromStore` is never equal, and the screen is built on every dispatch in

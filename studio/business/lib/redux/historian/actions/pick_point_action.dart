@@ -17,8 +17,16 @@ class PickPointAction extends Action {
   /// Points on one trend at most.
   static const max = 3;
 
+  /// The points, and while History is shown its subscriptions following
+  /// them: one state, told when this action ends (studio-rules §9).
   @override
   AppState? reduce() {
+    dispatchSync(_Picked(_picked()), notify: false);
+    afterSafely(() => dispatchSync(FollowHistoryAction(), notify: false));
+    return null;
+  }
+
+  AppState _picked() {
     final now = historian.points;
     final IList<String> next;
     if (!add) {
@@ -50,11 +58,13 @@ class PickPointAction extends Action {
       trendGen: historian.trendGen + 1,
     );
   }
+}
 
-  /// While History is shown, its subscriptions follow the new points.
+class _Picked extends Action {
+  _Picked(this.next);
+
+  final AppState next;
+
   @override
-  void after() {
-    super.after();
-    afterSafely(() => dispatchSync(FollowHistoryAction()));
-  }
+  AppState reduce() => next;
 }

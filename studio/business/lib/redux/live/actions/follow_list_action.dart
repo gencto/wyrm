@@ -30,7 +30,8 @@ class FollowListAction extends Action {
       }
     } else if (parent.contains('/sys/history')) {
       final list = ApplyHistoryListAction(parent, change);
-      dispatchSync(list);
+      // told with what the history follows next, in one state
+      dispatchSync(list, notify: false);
       // The selected group is listed live; the others are read once.
       final read = [
         for (final n in list.unread)

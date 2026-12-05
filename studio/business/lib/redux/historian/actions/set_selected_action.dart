@@ -11,19 +11,28 @@ class SetSelectedAction extends Action {
 
   final String? selected;
 
+  /// The group, and while History is shown its subscriptions following
+  /// the new group: one state, told when this action ends (studio-rules
+  /// §9).
   @override
-  AppState reduce() => selected == historian.selected
-      ? state
-      : state.copyWith.historian(
-          selected: selected,
-          points: const IListConst([]),
-          series: const IMapConst({}),
-        );
-
-  /// While History is shown, its subscriptions follow the new group.
-  @override
-  void after() {
-    super.after();
-    afterSafely(() => dispatchSync(FollowHistoryAction()));
+  AppState? reduce() {
+    if (selected != historian.selected) {
+      dispatchSync(_Selected(selected), notify: false);
+    }
+    afterSafely(() => dispatchSync(FollowHistoryAction(), notify: false));
+    return null;
   }
+}
+
+class _Selected extends Action {
+  _Selected(this.selected);
+
+  final String? selected;
+
+  @override
+  AppState reduce() => state.copyWith.historian(
+    selected: selected,
+    points: const IListConst([]),
+    series: const IMapConst({}),
+  );
 }

@@ -27,11 +27,13 @@ class FollowAction extends Action {
     final gainedValues = now.values.where((k) => !was.values.contains(k));
     final lostValues = was.values.where((k) => !now.values.contains(k));
     if (gainedValues.isNotEmpty) {
-      dispatchSync(WatchKeysAction(gainedValues.toList()));
+      dispatchSync(WatchKeysAction(gainedValues.toList()), notify: false);
     }
     if (lostValues.isNotEmpty) {
-      dispatchSync(UnwatchKeysAction(lostValues.toList()));
+      dispatchSync(UnwatchKeysAction(lostValues.toList()), notify: false);
     }
+    // The watches above are told with the lists, or by the end of this
+    // action: one state (studio-rules §9).
     var lists = state.live.lists;
     for (final k in now.lists.toSet()) {
       if (!was.lists.contains(k)) {

@@ -120,7 +120,8 @@ class RetrievePeersAction extends Action with WaitingAction {
       }
     }
     if (unread.problem(key: root, call: const .known(.list)) case final p?) {
-      dispatchSync(AddProblemAction(p));
+      // told with what was read, in one state
+      dispatchSync(AddProblemAction(p), notify: false);
     }
     return state.copyWith.peers(
       outputs: outputs,

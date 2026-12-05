@@ -33,7 +33,7 @@ class FollowFlowsAction extends Action {
     if (after == before) {
       return null;
     }
-    dispatchSync(FollowAction(before, after));
+    dispatchSync(FollowAction(before, after), notify: false);
     return state.copyWith.flows(follow: after);
   }
 }
