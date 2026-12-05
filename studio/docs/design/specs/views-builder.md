@@ -27,6 +27,36 @@ Customization is not written into each project. A **style guide** is a set of to
 - **Unpublish** takes the publication back: the versions stay in Studio, the state reads `vN withdrawn`, and no viewer or kiosk opens the project until it is published again (which makes the next version).
 - **One page for "not there"**: the viewer answers an id that is unknown, never published, withdrawn, or not open to the viewer's role with the same page, *This view is not available* (HTTP 404 on the web), and names no reason: a link must not tell a stranger which projects exist. The author sees the reason in Studio (the state in Views). On the desktop, a preview window is the author's tool and shows the draft; when its project is removed while it is open it shows *This preview is no longer available* (`PreviewGone`).
 
+## Status (2026-12-05, branch `studio/genui-lab`)
+
+| Phase | State | What is there | What is left of it |
+|---|---|---|---|
+| 1 Project model and store | done | tags, description, `style`, who may open, `writes`, versions `v1…`, `withdrawn`, pages' titles, who changed it (`storage/lib/src/view_projects.dart`, `ViewProjectEntry`) | export / import as one file (`wyrm-view-project/1`) |
+| 2 Views workspace | done | rail item *Views*, filter All / Published / Drafts, the inspector: Open, Edit, Details…, Publish, Unpublish, Remove…, versions | the board's cards with thumbnails (a table today), Duplicate, Export, the kiosk link, *publish again* of an old version |
+| 3 New view | done | name → id, tags, description (a memo), who may open, *May set values*, start: empty or the demo plant | start *from a device*; a first page of kind grid or canvas (an empty project starts with a Column) |
+| 4 Open in Studio | done | the run page under Studio's bar: live values, state, Full screen (the preview window), Edit; read-only without `writes` | "You may not read this" in place of a part |
+| 5 Editor, grid page | done | `Grid` part (12 columns, a cell per width, rows); the draft model (`decode/view_draft.dart`); slice `viewEditor`, one `EditViewDraftAction(ViewEdit)`, undo / redo (100), a save after each edit; the page: palette tiles, Layers, Pages as cards, the stage with a press to pick, the cell's steppers, properties, a part's ↑ ↓ ✕ | live values on the stage; dragging to place and resize; a search in the palette; rename / remove a page, the first page, a page's variables |
+| — Menu | done | tab *Menu*: a page, a group of pages, one item per child of a variable's node (a page or a group); add, move, into / out of a group, remove (`views/view_menu.dart`) | rename a group |
+| 6 Data | done | *Bind…* beside each property: the site's tree from its sections (nobody answers for `wy/<site>` itself), values with type and "writable", a key relative to the page's variable | dragging a node from Explorer; the value "now"; convert (scale, decimals, unit, value map); dimming nodes of another type |
+| 7 Actions | done | *On press*: Nothing / Set a value / Run an action / Open a page, *Ask first*, *Enabled when*; `action`, `confirm`, `enabledWhen` round-trip (`decode/view_action_form.dart`) | an action's arguments, *After it runs*, Bind… for the action's key, a check that the action exists |
+| 8 Rules | not started | | colour by state, show when |
+| 9 Canvas page | not started | | `Canvas` part, absolute placement, snap, symbols, pipes |
+| 10 Publish and the viewer | part | Publish / Unpublish make and take back versions in Studio | the publish checks; Studio's server and the viewer build (ADR 0057), the "not available" page, the kiosk |
+| 11 Assistant and artifacts | not started | | the assistant composes into the draft; the `Artifact` part (ADR 0058) |
+| 12 Style guides | not started (`ViewProject.style` is in the model) | | a guide as data, Studio's guide, the editor |
+
+**Next:** phase 8 (rules), then 9 (canvas page).
+
+**Checked live** (macOS, the demo plant): the preview window, the tray, Full screen. **Not clicked live:** the Views workspace's actions, New view / Details…, the run page's bar, the builder (palette, Menu, Bind…, On press); widget tests cover them, and one rendered image of the properties panel.
+
+**Found live by the owner and fixed** (each with a test): a button's label overflowed in the picked menu row (a `Button` now cuts its label); *Bind…* asked the site's root, which nobody answers; the Bind button was stretched inside its field (it stands beside the field, as the flow inspector's link button).
+
+**To know before going on:**
+- The catalog id is still `wyrm:views/0.1`: adding `Grid` breaks nothing; it becomes `0.2` with the first breaking change.
+- A new connector needs a `connector-lines` entry in `tool/rules_baseline.json`; the owner allowed adding it for each new screen's connector, named in the report (`views_page` 55, `view_run_page` 104, `view_editor_page` 108).
+- `EditViewProjectAction` (a kept project handed to the views lab) has no button now: *Edit* opens the builder. The lab stays under System for raw documents.
+- The live test of the preview windows is `app/test_driver/preview_app.dart` (flutter_driver); `integration_test` cannot show a preview.
+
 ## Phases
 
 Each phase ends usable and merged into the branch with its tests; the lab stays under System as the tool for raw documents.
