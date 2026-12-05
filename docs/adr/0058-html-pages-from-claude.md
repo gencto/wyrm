@@ -19,7 +19,7 @@ A genui page can only be what the catalog draws. A chart of a kind the catalog d
 
 | | How the page gets data | Verdict |
 |---|---|---|
-| A | **A page of the project, kind `html`, in a sandbox; a host bridge gives it data.** Studio (preview window, lab) and the viewer of ADR 0057 draw it in a sandboxed frame and answer its requests with the viewer's session. | **Recommended.** One way for desktop and web, rights and confirm as for genui pages, no token in the page. |
+| A | **A page of the project, kind `html`, in a sandbox; a host bridge gives it data.** Studio (preview window, lab) and the viewer that Studio serves (ADR 0057) draw it in a sandboxed frame and answer its requests with the viewer's session. | **Recommended.** One way for desktop and web, rights and confirm as for genui pages, no token in the page. |
 | B | The page calls the gateway itself (`/api/ws`, REST) with a token. | Refused. A token inside third-party code; CORS; any key the token reaches. |
 | C | The artifact stays on claude.ai and reads through the WYRM connector there (`/mcp`, ADR 0041). | Works today for a person exploring in Claude, with their own sign-in; not an operator screen: lives outside WYRM, needs the public `/mcp`, nobody else sees it. Kept as it is, not built on. |
 | D | Studio pulls the artifact from claude.ai by its link. | Not possible: no public API for a private artifact. Replaced by the two ways in decision 4. |
@@ -47,9 +47,9 @@ A genui page can only be what the catalog draws. A chart of a kind the catalog d
 
    Values come from the view bridge's subscriptions (the reader's rights, the bridge's batching); history from `~val?history=`; tables from `get_table` of a stored query, already filtered by the reader's `auth`. No ad-hoc DQL `run` from a page. Writes go through the confirm of `ViewSurface` and `RunViewAction`, one at a time (`genui-views.md` §3.1). Units and decimals come with each value from `~meta`, as for genui pages.
 
-4. **How a page gets into WYRM.**
-   - **Claude writes it straight in.** A new `wyrm-mcp` / `/mcp` tool `view_page_put {project, file, html, reads, writes, queries}`: dry run first, then an approval token, as `flow_deploy`; it writes into a published project (ADR 0057, `config`). Claude Code can take an artifact the person made on claude.ai by its link (Artifact `read`) and put it through this tool.
-   - **A person imports it.** *Import page* in the lab takes an `.html` file into the project on the computer; *Publish* (ADR 0057) copies it to the broker.
+4. **How a page gets into a project.** A project lives in Studio on the computer, not on the broker (ADR 0057), so a page goes into Studio:
+   - **A person imports it.** *Import page* in the lab takes an `.html` file into the project; the Checks tab shows what it declares.
+   - **Claude puts it in.** Studio's server (ADR 0057) answers on loopback only `PUT /studio/api/projects/<id>/pages/<file>` with a token Studio shows once (*Allow Claude to add pages*); the page arrives as a draft the person accepts in the lab before it is part of the project. Claude Code reaches it with a small tool beside `wyrm-mcp`; it can take an artifact the person made on claude.ai by its link (Artifact `read`, raw HTML of the person's own artifact) and put it through. Nothing of it goes to the broker.
 
 5. **Claude knows the bridge.** `wyrm-mcp`'s `spec` tool returns `wyrm-bridge/1` (the API above, the manifest fields, the limits, the CSP) and an example page; a skill in `.claude/skills` says how to find the keys (`tree_list`, `node_meta`, DQL) and write the page. Without it, pages would call an API that does not exist.
 
@@ -59,7 +59,7 @@ A genui page can only be what the catalog draws. A chart of a kind the catalog d
 2. `wyrm-bridge/1` in `business` (host side, typed messages, the key checks) and `wyrm.js`; tests with a fake page.
 3. Kind `html` in the manifest (`viewProjectOf`), the page in the preview window and the lab (WebView), Checks for `reads`/`writes`.
 4. The viewer of ADR 0057: the same page in a sandboxed iframe.
-5. `view_page_put` in `wyrm-mcp` and the gateway's `/mcp`; the bridge in `spec`; the skill.
+5. *Import page*; the loopback page endpoint of Studio's server with its token and the draft to accept; the bridge in `wyrm-mcp`'s `spec`; the skill.
 
 ## Consequences
 
