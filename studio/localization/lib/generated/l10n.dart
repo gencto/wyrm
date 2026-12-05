@@ -21778,6 +21778,111 @@ class S {
   String get viewEdBind {
     return Intl.message('Bind…', name: 'viewEdBind', desc: '', args: []);
   }
+
+  /// `On press`
+  String get viewEdOnPress {
+    return Intl.message('On press', name: 'viewEdOnPress', desc: '', args: []);
+  }
+
+  /// `Nothing`
+  String get viewEdActNone {
+    return Intl.message('Nothing', name: 'viewEdActNone', desc: '', args: []);
+  }
+
+  /// `Set a value`
+  String get viewEdActSet {
+    return Intl.message(
+      'Set a value',
+      name: 'viewEdActSet',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Run an action`
+  String get viewEdActInvoke {
+    return Intl.message(
+      'Run an action',
+      name: 'viewEdActInvoke',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Open a page`
+  String get viewEdActOpen {
+    return Intl.message(
+      'Open a page',
+      name: 'viewEdActOpen',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Key`
+  String get viewEdActKey {
+    return Intl.message('Key', name: 'viewEdActKey', desc: '', args: []);
+  }
+
+  /// `Node`
+  String get viewEdActNode {
+    return Intl.message('Node', name: 'viewEdActNode', desc: '', args: []);
+  }
+
+  /// `Value`
+  String get viewEdActValue {
+    return Intl.message('Value', name: 'viewEdActValue', desc: '', args: []);
+  }
+
+  /// `Action`
+  String get viewEdActAction {
+    return Intl.message('Action', name: 'viewEdActAction', desc: '', args: []);
+  }
+
+  /// `Page`
+  String get viewEdActPage {
+    return Intl.message('Page', name: 'viewEdActPage', desc: '', args: []);
+  }
+
+  /// `Ask first`
+  String get viewEdActAsk {
+    return Intl.message('Ask first', name: 'viewEdActAsk', desc: '', args: []);
+  }
+
+  /// `Empty: no question. A write to a device should ask.`
+  String get viewEdActAskNote {
+    return Intl.message(
+      'Empty: no question. A write to a device should ask.',
+      name: 'viewEdActAskNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Enabled when`
+  String get viewEdActEnabled {
+    return Intl.message(
+      'Enabled when',
+      name: 'viewEdActEnabled',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `equals`
+  String get viewEdActEquals {
+    return Intl.message('equals', name: 'viewEdActEquals', desc: '', args: []);
+  }
+
+  /// `It runs with the rights of whoever presses it, never yours. $value is the control's own new value.`
+  String get viewEdActNote {
+    return Intl.message(
+      'It runs with the rights of whoever presses it, never yours. \$value is the control\'s own new value.',
+      name: 'viewEdActNote',
+      desc: '',
+      args: [],
+    );
+  }
 }
 
 class AppLocalizationDelegate extends LocalizationsDelegate<S> {

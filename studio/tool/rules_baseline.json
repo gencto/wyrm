@@ -74,7 +74,7 @@
     "app/lib/connectors/system_page_connector.dart": 289,
     "app/lib/connectors/toast_stack_connector.dart": 62,
     "app/lib/connectors/top_level_page_connector.dart": 46,
-    "app/lib/connectors/view_editor_page_connector.dart": 109,
+    "app/lib/connectors/view_editor_page_connector.dart": 108,
     "app/lib/connectors/view_preview_connector.dart": 77,
     "app/lib/connectors/view_run_page_connector.dart": 104,
     "app/lib/connectors/views_lab_page_connector.dart": 219,

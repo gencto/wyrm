@@ -230,6 +230,72 @@ final class EditorPropVm extends Equatable {
   List<Object?> get props => [name, text, bound];
 }
 
+/// What a part does when it is pressed.
+enum EditorActKind {
+  none,
+  set,
+  invoke,
+  open;
+
+  String get label => switch (this) {
+    none => S.current.viewEdActNone,
+    set => S.current.viewEdActSet,
+    invoke => S.current.viewEdActInvoke,
+    open => S.current.viewEdActOpen,
+  };
+}
+
+/// The fields of *On press*.
+enum EditorActField {
+  key,
+  value,
+  action,
+  page,
+  confirm,
+  enabledPath,
+  enabledEquals,
+}
+
+/// *On press* of the picked part, every field as text.
+final class EditorActionVm extends Equatable {
+  const EditorActionVm({
+    required this.kind,
+    this.key = '',
+    this.value = '',
+    this.action = '',
+    this.page = '',
+    this.confirm = '',
+    this.enabledPath = '',
+    this.enabledEquals = '',
+    this.asks = true,
+  });
+
+  final EditorActKind kind;
+  final String key;
+  final String value;
+  final String action;
+  final String page;
+  final String confirm;
+  final String enabledPath;
+  final String enabledEquals;
+
+  /// The part takes *Ask first* and *Enabled when*.
+  final bool asks;
+
+  @override
+  List<Object?> get props => [
+    kind,
+    key,
+    value,
+    action,
+    page,
+    confirm,
+    enabledPath,
+    enabledEquals,
+    asks,
+  ];
+}
+
 /// The picked part: its properties, and its cell when it sits on a grid.
 final class EditorPickedVm extends Equatable {
   const EditorPickedVm({
@@ -239,11 +305,15 @@ final class EditorPickedVm extends Equatable {
     this.columns,
     this.rows,
     this.root = false,
+    this.action,
   });
 
   final String id;
   final String type;
   final List<EditorPropVm> fields;
+
+  /// What it does when pressed; null for a part that does not act.
+  final EditorActionVm? action;
 
   /// Its width in columns at the stage's width; null: not on a grid.
   final int? columns;
@@ -255,7 +325,7 @@ final class EditorPickedVm extends Equatable {
   final bool root;
 
   @override
-  List<Object?> get props => [id, type, fields, columns, rows, root];
+  List<Object?> get props => [id, type, fields, columns, rows, root, action];
 }
 
 /// What the builder draws.
@@ -353,6 +423,8 @@ class ViewEditorPage extends StatefulWidget {
     required this.onMenu,
     required this.onAddGroup,
     required this.onBind,
+    required this.onActKind,
+    required this.onActField,
     super.key,
   });
 
@@ -392,6 +464,10 @@ class ViewEditorPage extends StatefulWidget {
 
   /// *Bind…* of the picked part's property, by its name.
   final ValueChanged<String> onBind;
+
+  /// *On press* of the picked part: what it does, and a field as typed.
+  final ValueChanged<EditorActKind> onActKind;
+  final EnumFieldEdited<EditorActField> onActField;
 
   @override
   State<ViewEditorPage> createState() => _ViewEditorPageState();
@@ -950,6 +1026,104 @@ class _ViewEditorPageState extends State<ViewEditorPage> {
     ],
   );
 
+  /// One choice of a few: a chip, the chosen one in ember.
+  Widget _choice(
+    BuildContext context,
+    String label, {
+    required bool chosen,
+    required VoidCallback onTap,
+  }) {
+    final c = context.colors;
+    return Material(
+      color: chosen ? c.emberTint : c.ground2,
+      shape: RoundedRectangleBorder(
+        borderRadius: Radii.control,
+        side: BorderSide(color: chosen ? c.emberLine : c.line1),
+      ),
+      clipBehavior: .antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: Insets.viewEditorLayer,
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: FontSizes.md,
+              color: chosen ? c.emberSoft : c.text2,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// *On press* of the picked part [id]: what it does and with what.
+  List<Widget> _onPress(BuildContext context, String id, EditorActionVm a) {
+    final s = S.current;
+    Widget field(EditorActField f, String label, String text) => Padding(
+      padding: Insets.viewEditorField,
+      child: _PropField(
+        key: ValueKey('$id/act/${f.name}'),
+        vm: EditorPropVm(name: label, text: text),
+        onDone: (t) => widget.onActField(f, t),
+      ),
+    );
+    return [
+      _label(context, s.viewEdOnPress),
+      Gaps.sm,
+      Wrap(
+        spacing: AppSpacing.xs,
+        runSpacing: AppSpacing.xs,
+        children: [
+          for (final k in EditorActKind.values)
+            _choice(
+              context,
+              k.label,
+              chosen: k == a.kind,
+              onTap: () => widget.onActKind(k),
+            ),
+        ],
+      ),
+      Gaps.sm,
+      ...switch (a.kind) {
+        .none => const <Widget>[],
+        .set => [
+          field(.key, s.viewEdActKey, a.key),
+          field(.value, s.viewEdActValue, a.value),
+        ],
+        .invoke => [
+          field(.key, s.viewEdActNode, a.key),
+          field(.action, s.viewEdActAction, a.action),
+        ],
+        .open => [
+          Wrap(
+            spacing: AppSpacing.xs,
+            runSpacing: AppSpacing.xs,
+            children: [
+              for (final p in vm.pages)
+                _choice(
+                  context,
+                  p.title,
+                  chosen: p.id == a.page,
+                  onTap: () => widget.onActField(.page, p.id),
+                ),
+            ],
+          ),
+          Gaps.sm,
+        ],
+      },
+      if (a.asks && a.kind != .none) ...[
+        field(.confirm, s.viewEdActAsk, a.confirm),
+        _note(context, s.viewEdActAskNote),
+        Gaps.sm,
+        field(.enabledPath, s.viewEdActEnabled, a.enabledPath),
+        field(.enabledEquals, s.viewEdActEquals, a.enabledEquals),
+      ],
+      if (a.kind != .none) _note(context, s.viewEdActNote),
+      Gaps.md,
+    ];
+  }
+
   Widget _right(BuildContext context) {
     final c = context.colors;
     final s = S.current;
@@ -1019,6 +1193,7 @@ class _ViewEditorPageState extends State<ViewEditorPage> {
                   _note(context, s.viewEdBindHint),
                   Gaps.md,
                 ],
+                if (p.action case final a?) ..._onPress(context, p.id, a),
                 if (!p.root) ...[
                   _label(context, s.viewEdOrder),
                   Gaps.sm,

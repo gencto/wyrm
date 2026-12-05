@@ -42,7 +42,6 @@ flowchart LR
     flowEditor ==>|"onLogo (navigate)"| explorer
     viewsLab -.->|"onBack"| frxBack
     viewRun -.->|"onBack"| frxBack
-    viewEditor -.->|"onBack"| frxBack
 
     classDef frxEntry stroke-dasharray: 5 3
     class logIn,gallery,studio,viewsLab,viewRun,viewEditor frxEntry
@@ -69,4 +68,4 @@ Solid arrow: `push`. Dashed: `pop` (drawn back to the only screen that pushes it
 | `FlowEditorPage` | `/flow-editor/:id` | no | 41 | [flowEditor](flowEditor.md) |
 | `ViewsLabPage` | `/views-lab` | no | 16 | [viewsLab](viewsLab.md) |
 | `ViewRunPage` | `/view-run` | no | 8 | [viewRun](viewRun.md) |
-| `ViewEditorPage` | `/view-editor/:id` | no | 7 | [viewEditor](viewEditor.md) |
+| `ViewEditorPage` | `/view-editor/:id` | no | 6 | [viewEditor](viewEditor.md) |

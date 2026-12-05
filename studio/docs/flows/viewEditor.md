@@ -17,11 +17,6 @@ sequenceDiagram
     participant A5 as SelectViewMenuItemAction
     participant A6 as EditViewDraftAction
     participant ST as AppState
-    participant NAV as Router
-
-    User->>UI: onBack
-    UI->>VM: onBack()
-    VM->>NAV: GoAction.pop
 
     User->>UI: onPage
     UI->>VM: onPage()
@@ -62,7 +57,6 @@ sequenceDiagram
 
 | Interaction | Dispatches | Writes |
 | --- | --- | --- |
-| `onBack` | `GoAction.pop` | — |
 | `onPage` | `SetViewEditorPageAction` | `viewEditor.page, viewEditor.selected` |
 | `onWidth` | `SetViewEditorWidthAction` | `viewEditor.width` |
 | `onUndo` | `UndoViewEditAction` | — |

@@ -39,7 +39,7 @@ class ViewEditorPageConnector extends StatelessWidget {
     builder: (context, vm) => ViewEditorPage(
       vm: vm.page,
       window: vm.window,
-      onBack: vm.onBack,
+      onBack: () => vm.onBar(GoAction.pop()),
       onPage: vm.onPage,
       onAddPage: () => addViewPage(context),
       onWidth: vm.onWidth,
@@ -59,6 +59,8 @@ class ViewEditorPageConnector extends StatelessWidget {
       onMenu: (act) => vm.onEdit(act.edit),
       onAddGroup: () => addViewMenuGroup(context),
       onBind: (name) => bindViewProp(context, name),
+      onActKind: (k) => vm.onEdit(ViewEditActionKind(k.domain)),
+      onActField: (f, t) => vm.onEdit(ViewEditActionField(f.domain, t)),
     ),
   );
 }
@@ -71,7 +73,6 @@ class _Factory extends VmFactory<AppState, ViewEditorPageConnector, _Vm>
   _Vm fromStore() => _Vm(
     page: viewEditorVmOf(this, format: trendFormat()),
     window: windowBar(fullScreen: window.fullScreen),
-    onBack: () => dispatch(GoAction.pop()),
     onPage: (id) => dispatchSync(SetViewEditorPageAction(id)),
     onWidth: (w) => dispatchSync(SetViewEditorWidthAction(w.domain)),
     onUndo: (redo) => dispatch(UndoViewEditAction(redo: redo)),
@@ -86,7 +87,6 @@ class _Vm extends Vm {
   _Vm({
     required this.page,
     required this.window,
-    required this.onBack,
     required this.onPage,
     required this.onWidth,
     required this.onUndo,
@@ -98,7 +98,6 @@ class _Vm extends Vm {
 
   final ViewEditorVm page;
   final WindowBarVm window;
-  final VoidCallback onBack;
   final ValueChanged<String> onPage;
   final ValueChanged<EditorWidth> onWidth;
   final ValueChanged<bool> onUndo;

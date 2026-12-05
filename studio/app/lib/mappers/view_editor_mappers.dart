@@ -1,7 +1,9 @@
 import 'package:business/redux/app_state.dart';
+import 'package:business/wyrm/decode/view_action_form.dart';
 import 'package:business/wyrm/decode/view_draft.dart';
 import 'package:business/wyrm/decode/view_props.dart';
 import 'package:business/wyrm/views/view_editor.dart';
+import 'package:models/view_action_kind.dart';
 import 'package:ui/charts/trend.dart';
 import 'package:ui/pages/view_editor_page.dart';
 
@@ -86,6 +88,25 @@ ViewEditorVm viewEditorVmOf(Selectors r, {required TrendFormat format}) {
               for (final f in propFieldsOf(draft, picked))
                 EditorPropVm(name: f.name, text: f.text, bound: f.bound),
             ],
+            action: switch (actionFormOf(draft, picked)) {
+              null => null,
+              final f => EditorActionVm(
+                kind: switch (f.kind) {
+                  null => .none,
+                  ViewActionKind.set => .set,
+                  ViewActionKind.invoke => .invoke,
+                  ViewActionKind.open => .open,
+                },
+                key: f.key,
+                value: f.value,
+                action: f.action,
+                page: f.page,
+                confirm: f.confirm,
+                enabledPath: f.enabledPath,
+                enabledEquals: f.enabledEquals,
+                asks: f.asks,
+              ),
+            },
             columns: place?.columns,
             rows: place?.rows,
             root: picked == ViewPageDraft.root,
@@ -106,5 +127,27 @@ extension EditorMenuEdit on EditorMenuAct {
     EditorMenuAct.eachOn => const MenuEditEach(on: true),
     EditorMenuAct.eachOff => const MenuEditEach(on: false),
     EditorMenuAct.remove => const MenuEditRemove(),
+  };
+}
+
+extension EditorActKindDomain on EditorActKind {
+  /// Null: the part does nothing.
+  ViewActionKind? get domain => switch (this) {
+    EditorActKind.none => null,
+    EditorActKind.set => .set,
+    EditorActKind.invoke => .invoke,
+    EditorActKind.open => .open,
+  };
+}
+
+extension EditorActFieldDomain on EditorActField {
+  ViewActionField get domain => switch (this) {
+    EditorActField.key => .key,
+    EditorActField.value => .value,
+    EditorActField.action => .action,
+    EditorActField.page => .page,
+    EditorActField.confirm => .confirm,
+    EditorActField.enabledPath => .enabledPath,
+    EditorActField.enabledEquals => .enabledEquals,
   };
 }

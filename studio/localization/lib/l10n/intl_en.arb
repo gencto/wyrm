@@ -2783,5 +2783,20 @@
     "bindNothing": "Nothing below it.",
     "bindFailed": "It did not answer.",
     "bindWritable": "writable",
-    "viewEdBind": "Bind…"
+    "viewEdBind": "Bind…",
+    "viewEdOnPress": "On press",
+    "viewEdActNone": "Nothing",
+    "viewEdActSet": "Set a value",
+    "viewEdActInvoke": "Run an action",
+    "viewEdActOpen": "Open a page",
+    "viewEdActKey": "Key",
+    "viewEdActNode": "Node",
+    "viewEdActValue": "Value",
+    "viewEdActAction": "Action",
+    "viewEdActPage": "Page",
+    "viewEdActAsk": "Ask first",
+    "viewEdActAskNote": "Empty: no question. A write to a device should ask.",
+    "viewEdActEnabled": "Enabled when",
+    "viewEdActEquals": "equals",
+    "viewEdActNote": "It runs with the rights of whoever presses it, never yours. $value is the control's own new value."
 }

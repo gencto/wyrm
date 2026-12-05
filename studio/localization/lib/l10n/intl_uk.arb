@@ -2705,5 +2705,20 @@
     "bindNothing": "Нижче нічого немає.",
     "bindFailed": "Вузол не відповів.",
     "bindWritable": "запис",
-    "viewEdBind": "Прив'язати…"
+    "viewEdBind": "Прив'язати…",
+    "viewEdOnPress": "При натисканні",
+    "viewEdActNone": "Нічого",
+    "viewEdActSet": "Встановити значення",
+    "viewEdActInvoke": "Запустити дію",
+    "viewEdActOpen": "Відкрити сторінку",
+    "viewEdActKey": "Ключ",
+    "viewEdActNode": "Вузол",
+    "viewEdActValue": "Значення",
+    "viewEdActAction": "Дія",
+    "viewEdActPage": "Сторінка",
+    "viewEdActAsk": "Спитати спершу",
+    "viewEdActAskNote": "Порожньо: без питання. Запис на пристрій варто підтверджувати.",
+    "viewEdActEnabled": "Активна, коли",
+    "viewEdActEquals": "дорівнює",
+    "viewEdActNote": "Виконується з правами того, хто натискає, а не з вашими. $value — це нове значення самого елемента керування."
 }

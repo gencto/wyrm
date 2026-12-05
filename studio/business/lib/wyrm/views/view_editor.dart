@@ -1,8 +1,10 @@
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:models/json_value.dart';
+import 'package:models/view_action_kind.dart';
 
 import '../../common/memo.dart';
 import '../../redux/view_editor/models/view_editor_state.dart';
+import '../decode/view_action_form.dart';
 import '../decode/view_doc.dart';
 import '../decode/view_draft.dart';
 import '../decode/view_project.dart';
@@ -52,6 +54,21 @@ final class ViewEditProp extends ViewEdit {
 
   final String name;
   final JsonValue? value;
+}
+
+/// What the picked part does when pressed: [kind] (null: nothing).
+final class ViewEditActionKind extends ViewEdit {
+  const ViewEditActionKind(this.kind);
+
+  final ViewActionKind? kind;
+}
+
+/// A field of the picked part's *On press* form, as typed.
+final class ViewEditActionField extends ViewEdit {
+  const ViewEditActionField(this.field, this.text);
+
+  final ViewActionField field;
+  final String text;
 }
 
 /// A new dashboard page titled [title], shown on the stage.
@@ -197,6 +214,30 @@ ViewEdited? applyViewEdit(ViewEditorState e, ViewEdit edit) {
         return null;
       }
       now = setProp(was, picked, name, value);
+    case ViewEditActionKind() || ViewEditActionField():
+      final form = picked == null ? null : actionFormOf(was, picked);
+      if (picked == null || form == null) {
+        return null;
+      }
+      final next = switch (edit) {
+        ViewEditActionKind(:final kind) => form.withKind(kind),
+        ViewEditActionField(:final field, :final text) => form.withField(
+          field,
+          text,
+        ),
+        _ => form,
+      };
+      now = withActionForm(
+        was,
+        picked,
+        next,
+        params: [
+          ...?editorPagesOf(
+            e.docs,
+            e.manifest,
+          ).where((p) => p.id == next.page.trim()).firstOrNull?.params.keys,
+        ],
+      );
     case ViewEditAddPage() || ViewMenuEdit():
       return null;
   }

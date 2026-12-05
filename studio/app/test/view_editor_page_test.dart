@@ -176,6 +176,54 @@ void main() {
     expect(SelectViewEditor(store.state).menuPicked, isNull);
   });
 
+  testWidgets('On press: a button sets a value and asks first', (
+    tester,
+  ) async {
+    final store = await pump(tester);
+    await tester.tap(find.text('Button'));
+    await settle(tester);
+    expect(vm(tester).picked?.action?.kind, EditorActKind.none);
+
+    await tester.ensureVisible(find.text('Set a value'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Set a value'));
+    await settle(tester);
+    expect(vm(tester).picked?.action?.value, r'$value');
+
+    Future<void> type(String label, String text) async {
+      final field = find.widgetWithText(TextField, label);
+      await tester.ensureVisible(field);
+      await tester.pumpAndSettle();
+      await tester.enterText(field, text);
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await settle(tester);
+    }
+
+    await type('Key', 'wy/plant/downstream/s7/plc1/cpu/mw');
+    await type('Value', '0');
+    await type('Ask first', 'Reset the marker word?');
+
+    final part = SelectViewEditor(store.state).draft!.parts['button1']!.raw;
+    expect(part['action'], {
+      'event': {
+        'name': 'wyrm.set',
+        'context': {'key': 'wy/plant/downstream/s7/plc1/cpu/mw', 'value': 0},
+      },
+    });
+    expect(part['confirm'], 'Reset the marker word?');
+
+    await tester.ensureVisible(find.text('Nothing'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Nothing'));
+    await settle(tester);
+    expect(
+      SelectViewEditor(
+        store.state,
+      ).draft!.parts['button1']!.raw.containsKey('action'),
+      isFalse,
+    );
+  });
+
   testWidgets('a page with a variable in the menu: its switch has room', (
     tester,
   ) async {
