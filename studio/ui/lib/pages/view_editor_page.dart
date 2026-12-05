@@ -97,7 +97,8 @@ enum PalettePart {
   text('Text', 'A', .layout),
   row('Row', '⇆', .layout),
   column('Column', '⇅', .layout),
-  grid('Grid', '▦', .layout);
+  grid('Grid', '▦', .layout),
+  canvas('Canvas', '▭', .layout);
 
   const PalettePart(this.type, this.glyph, this.group);
 
@@ -124,6 +125,7 @@ enum PalettePart {
     row => S.current.viewPartTipRow,
     column => S.current.viewPartTipColumn,
     grid => S.current.viewPartTipGrid,
+    canvas => S.current.viewPartTipCanvas,
   };
 }
 
@@ -298,6 +300,88 @@ final class EditorActionVm extends Equatable {
   ];
 }
 
+/// The kinds of page *Pages* adds.
+enum EditorPageKind {
+  /// A dashboard: a grid of 12 columns.
+  grid,
+
+  /// A mimic: a sheet of a fixed size, its parts placed freely.
+  canvas;
+
+  String get add => switch (this) {
+    grid => S.current.viewEdAddPage,
+    canvas => S.current.viewEdAddMimic,
+  };
+}
+
+/// The sides of a part's box on a canvas.
+enum EditorBoxSide {
+  x,
+  y,
+  w,
+  h;
+
+  String get label => switch (this) {
+    x => S.current.viewEdBoxX,
+    y => S.current.viewEdBoxY,
+    w => S.current.viewEdWidth,
+    h => S.current.viewEdHeight,
+  };
+}
+
+/// The picked part's box on its canvas, in the sheet's units.
+final class EditorBoxVm extends Equatable {
+  const EditorBoxVm({
+    required this.x,
+    required this.y,
+    required this.w,
+    required this.h,
+  });
+
+  final int x;
+  final int y;
+  final int w;
+  final int h;
+
+  int at(EditorBoxSide side) => switch (side) {
+    .x => x,
+    .y => y,
+    .w => w,
+    .h => h,
+  };
+
+  @override
+  List<Object?> get props => [x, y, w, h];
+}
+
+/// One edit of where the picked part sits: its cell on a grid, or its box
+/// on a canvas.
+sealed class EditorPlaceEdit {
+  const EditorPlaceEdit();
+}
+
+/// Its width on the grid, in columns, at the stage's width.
+final class EditorPlaceColumns extends EditorPlaceEdit {
+  const EditorPlaceColumns(this.columns);
+
+  final int columns;
+}
+
+/// Its height on the grid, in rows; 0: as high as its content.
+final class EditorPlaceRows extends EditorPlaceEdit {
+  const EditorPlaceRows(this.rows);
+
+  final int rows;
+}
+
+/// One side of its box on the canvas.
+final class EditorPlaceBox extends EditorPlaceEdit {
+  const EditorPlaceBox(this.side, this.value);
+
+  final EditorBoxSide side;
+  final int value;
+}
+
 /// How a condition of *Rules* compares its key's value with its own.
 enum EditorCompare {
   equals('='),
@@ -441,6 +525,7 @@ final class EditorPickedVm extends Equatable {
     this.root = false,
     this.action,
     this.rules,
+    this.box,
   });
 
   final String id;
@@ -459,6 +544,9 @@ final class EditorPickedVm extends Equatable {
   /// Its height in rows; 0: as high as its content.
   final int? rows;
 
+  /// Its box; null: not on a canvas.
+  final EditorBoxVm? box;
+
   /// It is the page's root: it is not moved or removed.
   final bool root;
 
@@ -472,6 +560,7 @@ final class EditorPickedVm extends Equatable {
     root,
     action,
     rules,
+    box,
   ];
 }
 
@@ -561,8 +650,7 @@ class ViewEditorPage extends StatefulWidget {
     required this.onPublish,
     required this.onAdd,
     required this.onPick,
-    required this.onCell,
-    required this.onRows,
+    required this.onPlace,
     required this.onMove,
     required this.onRemove,
     required this.onProp,
@@ -580,7 +668,7 @@ class ViewEditorPage extends StatefulWidget {
   final WindowBarVm window;
   final VoidCallback onBack;
   final ValueChanged<String> onPage;
-  final VoidCallback onAddPage;
+  final ValueChanged<EditorPageKind> onAddPage;
   final ValueChanged<EditorWidth> onWidth;
   final VoidCallback onUndo;
   final VoidCallback onRedo;
@@ -594,8 +682,8 @@ class ViewEditorPage extends StatefulWidget {
   final ValueChanged<String> onPick;
 
   /// The picked part's width in columns, and its height in rows.
-  final ValueChanged<int> onCell;
-  final ValueChanged<int> onRows;
+  /// Where the picked part sits: its cell, or its box.
+  final ValueChanged<EditorPlaceEdit> onPlace;
 
   /// The picked part moves this many places among its neighbours.
   final ValueChanged<int> onMove;
@@ -1075,9 +1163,13 @@ class _ViewEditorPageState extends State<ViewEditorPage> {
       ],
       .pages => [
         for (final p in vm.pages) ...[_pageCard(context, p), Gaps.sm],
-        Align(
-          alignment: .centerLeft,
-          child: _small(s.viewEdAddPage, widget.onAddPage),
+        Wrap(
+          spacing: AppSpacing.xs,
+          runSpacing: AppSpacing.xs,
+          children: [
+            for (final k in EditorPageKind.values)
+              _small(k.add, () => widget.onAddPage(k)),
+          ],
         ),
         Gaps.md,
         _note(context, s.viewEdPagesNote),
@@ -1447,10 +1539,10 @@ class _ViewEditorPageState extends State<ViewEditorPage> {
                     label: s.viewEdWidth,
                     value: s.viewEdCols(columns),
                     onLess: columns > 1
-                        ? () => widget.onCell(columns - 1)
+                        ? () => widget.onPlace(EditorPlaceColumns(columns - 1))
                         : null,
                     onMore: columns < 12
-                        ? () => widget.onCell(columns + 1)
+                        ? () => widget.onPlace(EditorPlaceColumns(columns + 1))
                         : null,
                   ),
                   Gaps.sm,
@@ -1462,10 +1554,44 @@ class _ViewEditorPageState extends State<ViewEditorPage> {
                       final n => s.viewEdRows(n),
                     },
                     onLess: (p.rows ?? 0) > 0
-                        ? () => widget.onRows((p.rows ?? 0) - 1)
+                        ? () =>
+                              widget.onPlace(EditorPlaceRows((p.rows ?? 0) - 1))
                         : null,
-                    onMore: () => widget.onRows((p.rows ?? 0) + 1),
+                    onMore: () =>
+                        widget.onPlace(EditorPlaceRows((p.rows ?? 0) + 1)),
                   ),
+                  Gaps.md,
+                ],
+                if (p.box case final box?) ...[
+                  _label(context, s.viewEdPlaceCanvas),
+                  Gaps.sm,
+                  for (final pair in const [
+                    [EditorBoxSide.x, EditorBoxSide.y],
+                    [EditorBoxSide.w, EditorBoxSide.h],
+                  ]) ...[
+                    Row(
+                      spacing: AppSpacing.sm,
+                      children: [
+                        for (final side in pair)
+                          Expanded(
+                            child: _PropField(
+                              key: ValueKey('${p.id}/box/${side.name}'),
+                              vm: EditorPropVm(
+                                name: side.label,
+                                text: '${box.at(side)}',
+                              ),
+                              onDone: (t) {
+                                if (int.tryParse(t.trim()) case final n?) {
+                                  widget.onPlace(EditorPlaceBox(side, n));
+                                }
+                              },
+                            ),
+                          ),
+                      ],
+                    ),
+                    Gaps.sm,
+                  ],
+                  _note(context, s.viewEdBoxNote),
                   Gaps.md,
                 ],
                 if (p.fields.isNotEmpty) ...[

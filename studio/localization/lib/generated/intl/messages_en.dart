@@ -5142,6 +5142,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "viewEdActSet": MessageLookupByLibrary.simpleMessage("Set a value"),
     "viewEdActValue": MessageLookupByLibrary.simpleMessage("Value"),
     "viewEdAdd": MessageLookupByLibrary.simpleMessage("Add"),
+    "viewEdAddMimic": MessageLookupByLibrary.simpleMessage("+ Mimic page"),
     "viewEdAddPage": MessageLookupByLibrary.simpleMessage("+ Page"),
     "viewEdAddRule": MessageLookupByLibrary.simpleMessage("+ Rule"),
     "viewEdAuto": MessageLookupByLibrary.simpleMessage("auto"),
@@ -5149,6 +5150,11 @@ class MessageLookup extends MessageLookupByLibrary {
     "viewEdBindHint": MessageLookupByLibrary.simpleMessage(
       "A key (wy/…) binds a value to live data; anything else is the value itself.",
     ),
+    "viewEdBoxNote": MessageLookupByLibrary.simpleMessage(
+      "In the sheet\'s own units, from its top left corner. A part later in Layers is drawn over an earlier one.",
+    ),
+    "viewEdBoxX": MessageLookupByLibrary.simpleMessage("X"),
+    "viewEdBoxY": MessageLookupByLibrary.simpleMessage("Y"),
     "viewEdCmpAbove": MessageLookupByLibrary.simpleMessage("is above"),
     "viewEdCmpBelow": MessageLookupByLibrary.simpleMessage("is below"),
     "viewEdCmpEquals": MessageLookupByLibrary.simpleMessage("equals"),
@@ -5196,6 +5202,9 @@ class MessageLookup extends MessageLookupByLibrary {
       "A group of the menu holds pages.",
     ),
     "viewEdNewGroupTitle": MessageLookupByLibrary.simpleMessage("New group"),
+    "viewEdNewMimicNote": MessageLookupByLibrary.simpleMessage(
+      "A mimic page: a sheet of a fixed size, its parts placed freely.",
+    ),
     "viewEdNewPageNote": MessageLookupByLibrary.simpleMessage(
       "A dashboard page: a grid of 12 columns.",
     ),
@@ -5220,6 +5229,9 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "viewEdPhone": MessageLookupByLibrary.simpleMessage("Phone"),
     "viewEdPlace": MessageLookupByLibrary.simpleMessage("Place on the grid"),
+    "viewEdPlaceCanvas": MessageLookupByLibrary.simpleMessage(
+      "Place on the canvas",
+    ),
     "viewEdPreview": MessageLookupByLibrary.simpleMessage("Preview"),
     "viewEdProperties": MessageLookupByLibrary.simpleMessage("Properties"),
     "viewEdPublish": MessageLookupByLibrary.simpleMessage("Publish"),
@@ -5250,6 +5262,9 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "viewPartTipButton": MessageLookupByLibrary.simpleMessage(
       "Runs an action, sets a value or opens a page",
+    ),
+    "viewPartTipCanvas": MessageLookupByLibrary.simpleMessage(
+      "A sheet of a fixed size: parts placed freely",
     ),
     "viewPartTipCard": MessageLookupByLibrary.simpleMessage(
       "A container with a title",

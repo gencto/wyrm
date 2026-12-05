@@ -140,4 +140,79 @@ void main() {
       ],
     );
   });
+
+  group('a mimic page', () {
+    Map<Object?, Object?> root(ViewPageDraft d) => d.parts['root']!.raw;
+
+    test('starts as a canvas of a size; it reads back the same', () {
+      final d = emptyCanvasPage('p-mimic');
+      expect(root(d), {
+        'id': 'root',
+        'component': 'Canvas',
+        'width': 1280,
+        'height': 720,
+        'children': <String>[],
+        'boxes': <Object?>[],
+      });
+      expect(pageDraftOf(pageDraftText(d)), d);
+    });
+
+    test('a new part gets a box of its size, a step from the last', () {
+      var d = addPart(emptyCanvasPage('p'), 'Value')!.draft;
+      d = addPart(d, 'Trend')!.draft;
+      expect(root(d)['children'], ['value1', 'trend1']);
+      expect(root(d)['boxes'], [
+        {'x': 24, 'y': 24, 'w': 220, 'h': 96},
+        {'x': 48, 'y': 48, 'w': 480, 'h': 240},
+      ]);
+      expect(boxOf(d, 'trend1')!.raw, {'x': 48, 'y': 48, 'w': 480, 'h': 240});
+      // On a canvas it has a box, no cell.
+      expect(cellOf(d, 'value1'), isNull);
+      expect(boxOf(emptyGridPage('g'), 'root'), isNull);
+    });
+
+    test('a box is set side by side, within its bounds', () {
+      var d = addPart(emptyCanvasPage('p'), 'Lamp')!.draft;
+      d = setBox(d, 'lamp1', x: 400, h: 60);
+      expect(boxOf(d, 'lamp1')!.raw, {'x': 400, 'y': 24, 'w': 220, 'h': 60});
+      d = setBox(d, 'lamp1', x: -5, y: 99999, w: 1, h: 0);
+      expect(boxOf(d, 'lamp1')!.raw, {'x': 0, 'y': 10000, 'w': 8, 'h': 8});
+      // The same box changes nothing; a part of a grid has no box.
+      expect(identical(setBox(d, 'lamp1', x: 0), d), isTrue);
+      final g = addPart(emptyGridPage('g'), 'Lamp')!.draft;
+      expect(identical(setBox(g, 'lamp1', x: 10), g), isTrue);
+    });
+
+    test('moved and removed parts take their boxes with them', () {
+      var d = addPart(emptyCanvasPage('p'), 'Value')!.draft;
+      d = addPart(d, 'Lamp')!.draft;
+      d = addPart(d, 'Button')!.draft;
+      // To the front: the last of the list is drawn over the others.
+      d = movePart(d, 'value1', to: 2);
+      expect(root(d)['children'], ['lamp1', 'button1', 'value1']);
+      expect((root(d)['boxes']! as List).map((b) => (b as Map)['w']), [
+        220,
+        160,
+        220,
+      ]);
+      expect(boxOf(d, 'value1')!.raw['x'], 24);
+      d = removePart(d, 'lamp1');
+      expect(root(d)['children'], ['button1', 'value1']);
+      expect((root(d)['boxes']! as List).map((b) => (b as Map)['x']), [72, 24]);
+    });
+
+    test('a box the document leaves out sits in the corner', () {
+      final d = pageDraftOf(
+        pageDraftText(
+          setProp(
+            addPart(emptyCanvasPage('p'), 'Value')!.draft,
+            'root',
+            'boxes',
+            null,
+          ),
+        ),
+      )!;
+      expect(boxOf(d, 'value1')!.raw, {'x': 0, 'y': 0, 'w': 8, 'h': 8});
+    });
+  });
 }

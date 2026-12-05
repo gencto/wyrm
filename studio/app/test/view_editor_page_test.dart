@@ -13,6 +13,7 @@ import 'package:models/view_project_template.dart';
 import 'package:storage/storage.dart';
 import 'package:ui/pages/view_editor_page.dart';
 import 'package:ui/theme/common.dart';
+import 'package:ui/views/view_canvas.dart';
 import 'package:ui/views/view_grid.dart';
 
 import '../../business/test/support/fake_wyrm.dart';
@@ -294,6 +295,67 @@ void main() {
     await settle(tester);
     expect(vm(tester).picked?.id, 'root');
     expect(vm(tester).picked?.rules, isNull);
+  });
+
+  testWidgets('a mimic page: a canvas, a part placed by its box', (
+    tester,
+  ) async {
+    final store = await pump(tester);
+    await tester.tap(find.text('Pages'));
+    await tester.pump();
+    await tester.tap(find.text('+ Mimic page'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('A mimic page'), findsOneWidget);
+    await tester.enterText(
+      find.byKey(const ValueKey('name-dialog-field')),
+      'Mimic',
+    );
+    await tester.pump();
+    await tester.tap(find.text('Add'));
+    await settle(tester);
+    expect(vm(tester).page, 'mimic');
+    expect(find.byType(ViewCanvas), findsOneWidget);
+
+    await tester.tap(find.text('Elements'));
+    await tester.pump();
+    await tester.tap(find.text('Value'));
+    await settle(tester);
+    final picked = vm(tester).picked!;
+    expect(picked.columns, isNull, reason: 'no cell on a canvas');
+    expect(
+      (picked.box!.x, picked.box!.y, picked.box!.w, picked.box!.h),
+      (24, 24, 220, 96),
+    );
+    expect(find.text('PLACE ON THE CANVAS'), findsOneWidget);
+    expect(find.text('PLACE ON THE GRID'), findsNothing);
+
+    Future<void> type(String side, String text) async {
+      final field = find.descendant(
+        of: find.byKey(ValueKey('value1/box/$side')),
+        matching: find.byType(TextField),
+      );
+      await tester.enterText(field, text);
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await settle(tester);
+    }
+
+    await type('x', '400');
+    await type('w', '300');
+    // What is no number changes nothing.
+    await type('y', 'top');
+    expect(boxOf(SelectViewEditor(store.state).draft!, 'value1')!.raw, {
+      'x': 400,
+      'y': 24,
+      'w': 300,
+      'h': 96,
+    });
+    // The part is where its box says, in the sheet's scale.
+    final sheet = tester.getRect(find.byType(ViewCanvas));
+    final scale = sheet.width / 1280;
+    final part = tester.getRect(find.byKey(const ValueKey('box-0')));
+    expect((part.left - sheet.left) / scale, closeTo(400, 0.5));
+    expect(part.width / scale, closeTo(300, 0.5));
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('a page with a variable in the menu: its switch has room', (

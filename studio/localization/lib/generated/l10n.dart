@@ -22003,6 +22003,66 @@ class S {
       args: [],
     );
   }
+
+  /// `+ Mimic page`
+  String get viewEdAddMimic {
+    return Intl.message(
+      '+ Mimic page',
+      name: 'viewEdAddMimic',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `A mimic page: a sheet of a fixed size, its parts placed freely.`
+  String get viewEdNewMimicNote {
+    return Intl.message(
+      'A mimic page: a sheet of a fixed size, its parts placed freely.',
+      name: 'viewEdNewMimicNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Place on the canvas`
+  String get viewEdPlaceCanvas {
+    return Intl.message(
+      'Place on the canvas',
+      name: 'viewEdPlaceCanvas',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `X`
+  String get viewEdBoxX {
+    return Intl.message('X', name: 'viewEdBoxX', desc: '', args: []);
+  }
+
+  /// `Y`
+  String get viewEdBoxY {
+    return Intl.message('Y', name: 'viewEdBoxY', desc: '', args: []);
+  }
+
+  /// `In the sheet's own units, from its top left corner. A part later in Layers is drawn over an earlier one.`
+  String get viewEdBoxNote {
+    return Intl.message(
+      'In the sheet\'s own units, from its top left corner. A part later in Layers is drawn over an earlier one.',
+      name: 'viewEdBoxNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `A sheet of a fixed size: parts placed freely`
+  String get viewPartTipCanvas {
+    return Intl.message(
+      'A sheet of a fixed size: parts placed freely',
+      name: 'viewPartTipCanvas',
+      desc: '',
+      args: [],
+    );
+  }
 }
 
 class AppLocalizationDelegate extends LocalizationsDelegate<S> {

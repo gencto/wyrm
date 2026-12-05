@@ -121,6 +121,10 @@ ViewEditorVm viewEditorVmOf(Selectors r, {required TrendFormat format}) {
                 states: f.states,
               ),
             },
+            box: switch (boxPlaceOf(draft, picked)) {
+              null => null,
+              final b => EditorBoxVm(x: b.x, y: b.y, w: b.w, h: b.h),
+            },
             columns: place?.columns,
             rows: place?.rows,
             root: picked == ViewPageDraft.root,
@@ -223,5 +227,19 @@ extension EditorRuleEditDomain on EditorRuleEdit {
     ),
     EditorRuleAdd() => const RuleEditAdd(),
     EditorRuleRemove(:final at) => RuleEditRemove(at),
+  };
+}
+
+/// What an edit of the picked part's place does to the draft.
+extension EditorPlaceEditDomain on EditorPlaceEdit {
+  ViewEdit get edit => switch (this) {
+    EditorPlaceColumns(:final columns) => ViewEditCell(columns: columns),
+    EditorPlaceRows(:final rows) => ViewEditCell(rows: rows),
+    EditorPlaceBox(:final side, :final value) => switch (side) {
+      .x => ViewEditBox(x: value),
+      .y => ViewEditBox(y: value),
+      .w => ViewEditBox(w: value),
+      .h => ViewEditBox(h: value),
+    },
   };
 }

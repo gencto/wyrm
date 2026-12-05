@@ -120,6 +120,44 @@ void main() {
     expect(identical(store.state.viewEditor, before), isTrue);
   });
 
+  test('a mimic page: a canvas, parts with boxes, the order', () async {
+    final store = await editor();
+    await edit(store, const ViewEditAddPage('Mimic', canvas: true));
+    expect(of(store).page, 'mimic');
+    expect(of(store).pageInfos.last.root, 'Canvas');
+
+    await edit(store, const ViewEditAdd('Symbol'));
+    await edit(store, const ViewEditAdd('Value'));
+    expect(onPage(store), ['root', 'symbol1', 'value1']);
+    final draft = of(store).draft!;
+    expect(cellPlaceOf(draft, 'value1', ViewCellWidth.desktop), isNull);
+    var box = boxPlaceOf(draft, 'value1')!;
+    expect((box.x, box.y, box.w, box.h), (48, 48, 220, 96));
+
+    await edit(store, const ViewEditBox(x: 300, y: 120));
+    await edit(store, const ViewEditBox(w: 180));
+    box = boxPlaceOf(of(store).draft!, 'value1')!;
+    expect((box.x, box.y, box.w, box.h), (300, 120, 180, 96));
+
+    // Behind the symbol: its box goes with it.
+    await edit(store, const ViewEditMove(-1));
+    expect(onPage(store), ['root', 'value1', 'symbol1']);
+    expect(boxPlaceOf(of(store).draft!, 'value1')!.x, 300);
+
+    // The sheet's own size is a property of the root.
+    store.dispatchSync(SelectViewPartAction('root'));
+    await edit(store, ViewEditProp.typed('width', '1920'));
+    expect(of(store).draft!.parts['root']!.raw['width'], 1920);
+
+    // A part of a column has no box: nothing changes.
+    store.dispatchSync(SetViewEditorPageAction('overview'));
+    expect(of(store).page, 'overview');
+    store.dispatchSync(SelectViewPartAction('title'));
+    final same = store.state.viewEditor;
+    await edit(store, const ViewEditBox(x: 10));
+    expect(identical(store.state.viewEditor, same), isTrue);
+  });
+
   test('rules: show when, a rule added, stated and removed', () async {
     final store = await editor();
     await edit(store, const ViewEditAdd('Value'));

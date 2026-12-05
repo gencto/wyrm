@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../theme/extensions/colors.dart';
 import '../../theme/typography.dart';
+import '../view_canvas.dart';
 import '../view_card.dart';
 import '../view_grid.dart';
 import '../view_style.dart';
@@ -102,6 +103,40 @@ final gridItem = CatalogItem(
       item,
       data.childrenAt('children'),
       (children) => ViewGrid(cells: cells, children: children),
+    );
+  },
+);
+
+/// `Canvas`: a sheet of a fixed size (`width` × `height`, its own units)
+/// with its children where `boxes` say, drawn in the order of `children`;
+/// the sheet is scaled to the width it is shown at
+/// (docs/design/specs/views-builder.md, phase 9). The builder's mimic
+/// page, and the one place a document sets a position.
+final Schema canvasSchema = part(
+  {
+    'width': S.number(minimum: 1),
+    'height': S.number(minimum: 1),
+    'children': S.list(items: S.string()),
+    'boxes': S.list(items: boxSchema),
+  },
+  ['width', 'height', 'children'],
+);
+
+final canvasItem = CatalogItem(
+  name: 'Canvas',
+  dataSchema: canvasSchema,
+  widgetBuilder: (item) {
+    final data = PartData.of(item);
+    final boxes = data.boxesAt('boxes');
+    return childrenOf(
+      item,
+      data.childrenAt('children'),
+      (children) => ViewCanvas(
+        width: numberOf(data.datumAt('width')),
+        height: numberOf(data.datumAt('height')),
+        boxes: boxes,
+        children: children,
+      ),
     );
   },
 );

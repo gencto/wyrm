@@ -109,6 +109,18 @@ Schema get cellSchema => S.object(
   additionalProperties: false,
 );
 
+/// A box of a `Canvas`: `{x, y, w, h}`, in the sheet's own units.
+Schema get boxSchema => S.object(
+  properties: {
+    'x': S.number(minimum: 0),
+    'y': S.number(minimum: 0),
+    'w': S.number(minimum: 0),
+    'h': S.number(minimum: 0),
+  },
+  required: ['x', 'y', 'w', 'h'],
+  additionalProperties: false,
+);
+
 /// The properties of one part: only these, [required] among them, and
 /// `showWhen`, which every part takes.
 Schema part(

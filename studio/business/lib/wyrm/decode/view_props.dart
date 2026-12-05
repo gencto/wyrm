@@ -28,6 +28,7 @@ const _formProps = <String, List<String>>{
   'Slider': ['label', 'value', 'min', 'max', 'step', 'unit'],
   'Button': ['label', 'variant'],
   'Card': ['title', 'variant', 'emphasis'],
+  'Canvas': ['width', 'height'],
 };
 
 /// The properties that are words: `42` typed there is the text "42".

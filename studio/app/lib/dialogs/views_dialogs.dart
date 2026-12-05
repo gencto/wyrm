@@ -94,11 +94,13 @@ Future<void> runViewsAction(BuildContext context, ViewsAction a) async {
 
 /// *+ Page* in the builder: asks the page's name, then adds a dashboard
 /// page to the draft.
-Future<void> addViewPage(BuildContext context) async {
+Future<void> addViewPage(BuildContext context, {bool canvas = false}) async {
   final name = await NameDialog.ask(
     context,
     title: S.current.viewEdNewPageTitle,
-    message: S.current.viewEdNewPageNote,
+    message: canvas
+        ? S.current.viewEdNewMimicNote
+        : S.current.viewEdNewPageNote,
     label: S.current.viewEdPageName,
     confirm: S.current.viewEdAdd,
     cancel: S.current.cancel,
@@ -106,7 +108,7 @@ Future<void> addViewPage(BuildContext context) async {
   if (name != null && context.mounted) {
     await StoreProvider.dispatchAndWait<AppState>(
       context,
-      EditViewDraftAction(ViewEditAddPage(name)),
+      EditViewDraftAction(ViewEditAddPage(name, canvas: canvas)),
     );
   }
 }

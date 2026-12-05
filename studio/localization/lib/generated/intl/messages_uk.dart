@@ -5221,6 +5221,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "viewEdActSet": MessageLookupByLibrary.simpleMessage("Встановити значення"),
     "viewEdActValue": MessageLookupByLibrary.simpleMessage("Значення"),
     "viewEdAdd": MessageLookupByLibrary.simpleMessage("Додати"),
+    "viewEdAddMimic": MessageLookupByLibrary.simpleMessage("+ Мнемосхема"),
     "viewEdAddPage": MessageLookupByLibrary.simpleMessage("+ Сторінка"),
     "viewEdAddRule": MessageLookupByLibrary.simpleMessage("+ Правило"),
     "viewEdAuto": MessageLookupByLibrary.simpleMessage("авто"),
@@ -5228,6 +5229,11 @@ class MessageLookup extends MessageLookupByLibrary {
     "viewEdBindHint": MessageLookupByLibrary.simpleMessage(
       "Ключ (wy/…) прив\'язує значення до живих даних; будь-що інше є самим значенням.",
     ),
+    "viewEdBoxNote": MessageLookupByLibrary.simpleMessage(
+      "В одиницях аркуша, від лівого верхнього кута. Елемент, що нижче в «Шарах», малюється поверх попереднього.",
+    ),
+    "viewEdBoxX": MessageLookupByLibrary.simpleMessage("X"),
+    "viewEdBoxY": MessageLookupByLibrary.simpleMessage("Y"),
     "viewEdCmpAbove": MessageLookupByLibrary.simpleMessage("більше"),
     "viewEdCmpBelow": MessageLookupByLibrary.simpleMessage("менше"),
     "viewEdCmpEquals": MessageLookupByLibrary.simpleMessage("дорівнює"),
@@ -5271,6 +5277,9 @@ class MessageLookup extends MessageLookupByLibrary {
       "Група меню містить сторінки.",
     ),
     "viewEdNewGroupTitle": MessageLookupByLibrary.simpleMessage("Нова група"),
+    "viewEdNewMimicNote": MessageLookupByLibrary.simpleMessage(
+      "Сторінка-мнемосхема: аркуш сталого розміру, елементи стоять вільно.",
+    ),
     "viewEdNewPageNote": MessageLookupByLibrary.simpleMessage(
       "Сторінка-панель: сітка з 12 колонок.",
     ),
@@ -5295,6 +5304,9 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "viewEdPhone": MessageLookupByLibrary.simpleMessage("Телефон"),
     "viewEdPlace": MessageLookupByLibrary.simpleMessage("Місце на сітці"),
+    "viewEdPlaceCanvas": MessageLookupByLibrary.simpleMessage(
+      "Місце на аркуші",
+    ),
     "viewEdPreview": MessageLookupByLibrary.simpleMessage("Перегляд"),
     "viewEdProperties": MessageLookupByLibrary.simpleMessage("Властивості"),
     "viewEdPublish": MessageLookupByLibrary.simpleMessage("Опублікувати"),
@@ -5329,6 +5341,9 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "viewPartTipButton": MessageLookupByLibrary.simpleMessage(
       "Запускає дію, встановлює значення або відкриває сторінку",
+    ),
+    "viewPartTipCanvas": MessageLookupByLibrary.simpleMessage(
+      "Аркуш сталого розміру: елементи стоять вільно",
     ),
     "viewPartTipCard": MessageLookupByLibrary.simpleMessage(
       "Контейнер із заголовком",

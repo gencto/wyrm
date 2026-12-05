@@ -41,7 +41,7 @@ final class ViewPageDraft {
 const viewCatalogId = 'wyrm:views/0.1';
 
 /// The parts that hold other parts, and the property that names them.
-const _containers = {'Column', 'Row', 'Grid', 'Card'};
+const _containers = {'Column', 'Row', 'Grid', 'Canvas', 'Card'};
 
 /// [jsonl] as a draft; null when it has no `createSurface` (not a page).
 ViewPageDraft? pageDraftOf(String jsonl) {
@@ -67,6 +67,27 @@ ViewPageDraft emptyGridPage(String surfaceId) => ViewPageDraft(
       'component': 'Grid',
       'children': <String>[],
       'cells': <Object?>[],
+    }),
+  }.lock,
+);
+
+/// The size a new mimic page starts with, in its own units.
+const canvasWidth = 1280;
+const canvasHeight = 720;
+
+/// An empty mimic page: a `Canvas` at the root
+/// (docs/design/specs/views-builder.md, phase 9).
+ViewPageDraft emptyCanvasPage(String surfaceId) => ViewPageDraft(
+  surfaceId: surfaceId,
+  catalogId: viewCatalogId,
+  parts: {
+    ViewPageDraft.root: _part({
+      'id': ViewPageDraft.root,
+      'component': 'Canvas',
+      'width': canvasWidth,
+      'height': canvasHeight,
+      'children': <String>[],
+      'boxes': <Object?>[],
     }),
   }.lock,
 );
@@ -165,6 +186,12 @@ Map<String, Object?> _fresh(String type) => switch (type) {
   'Button' => {'label': 'Button'},
   'Card' => {'title': 'Card', 'children': <String>[]},
   'Grid' => {'children': <String>[], 'cells': <Object?>[]},
+  'Canvas' => {
+    'width': canvasWidth ~/ 2,
+    'height': canvasHeight ~/ 2,
+    'children': <String>[],
+    'boxes': <Object?>[],
+  },
   'Column' || 'Row' => {'children': <String>[]},
   _ => {},
 };
@@ -175,6 +202,45 @@ int _freshWidth(String type) => switch (type) {
   'Card' || 'Column' || 'Row' => 6,
   'Text' => 12,
   _ => 3,
+};
+
+/// A size on a canvas, in the sheet's units.
+final class _Size {
+  const _Size(this.w, this.h);
+
+  final int w;
+  final int h;
+}
+
+/// The size a new part of [type] takes on a canvas.
+_Size _freshSize(String type) => switch (type) {
+  'Trend' || 'AlarmList' || 'Grid' || 'Canvas' => const _Size(480, 240),
+  'Card' || 'Column' || 'Row' => const _Size(320, 200),
+  'Text' => const _Size(320, 40),
+  'Slider' => const _Size(320, 72),
+  'Switch' => const _Size(240, 56),
+  'Button' => const _Size(160, 48),
+  'Symbol' => const _Size(140, 160),
+  'Lamp' => const _Size(220, 40),
+  _ => const _Size(220, 96),
+};
+
+/// The step between the corners of new parts on a canvas, so one does not
+/// hide the one before it; after [_freshRound] of them it starts again.
+const _freshStep = 24;
+const _freshRound = 10;
+
+/// The smallest side of a box, and the largest number a box takes.
+const minBoxSide = 8;
+const maxBoxNumber = 10000;
+
+/// The property of the container [kind] that places its children, one
+/// entry per child: a grid's `cells`, a canvas's `boxes`; null for a
+/// container that has none.
+String? _placesOf(String? kind) => switch (kind) {
+  'Grid' => 'cells',
+  'Canvas' => 'boxes',
+  _ => null,
 };
 
 /// A draft after a part was added, and the new part's id.
@@ -209,6 +275,15 @@ AddedPart? addPart(
     next['cells'] = [
       ..._cells(parent, children.length - 1),
       {'w': _freshWidth(type)},
+    ];
+  }
+  if (kind == 'Canvas') {
+    final before = children.length - 1;
+    final corner = _freshStep * (1 + before % _freshRound);
+    final size = _freshSize(type);
+    next['boxes'] = [
+      ..._boxes(parent, before),
+      {'x': corner, 'y': corner, 'w': size.w, 'h': size.h},
     ];
   }
   return AddedPart(
@@ -247,8 +322,8 @@ ViewPageDraft removePart(ViewPageDraft d, String id) {
       ..._raw(parent),
       'children': [...before]..removeAt(at),
     };
-    if (partTypeOf(parent) == 'Grid') {
-      next['cells'] = _cells(parent, before.length)..removeAt(at);
+    if (_placesOf(partTypeOf(parent)) case final places?) {
+      next[places] = _placed(parent, places, before.length)..removeAt(at);
     }
     parts = parts.add(holder, _part(next));
   }
@@ -277,9 +352,9 @@ ViewPageDraft movePart(ViewPageDraft d, String id, {required int to}) {
     ..._raw(parent),
     'children': children..insert(at, children.removeAt(from)),
   };
-  if (partTypeOf(parent) == 'Grid') {
-    final cells = _cells(parent, children.length);
-    next['cells'] = cells..insert(at, cells.removeAt(from));
+  if (_placesOf(partTypeOf(parent)) case final places?) {
+    final placed = _placed(parent, places, children.length);
+    next[places] = placed..insert(at, placed.removeAt(from));
   }
   return _with(d, holder, next);
 }
@@ -339,6 +414,47 @@ JsonMap? cellOf(ViewPageDraft d, String id) {
   return _part(_cells(parent, children.length)[children.indexOf(id)]);
 }
 
+/// Sets the box of the part [id] on its canvas: each of [x], [y], [w], [h]
+/// that is given, in the sheet's units ([x] and [y] from 0, a side from
+/// [minBoxSide]). The draft as it is when [id] is not on a canvas.
+ViewPageDraft setBox(
+  ViewPageDraft d,
+  String id, {
+  int? x,
+  int? y,
+  int? w,
+  int? h,
+}) {
+  final holder = parentOf(d, id);
+  final parent = holder == null ? null : d.parts[holder];
+  if (holder == null || parent == null || partTypeOf(parent) != 'Canvas') {
+    return d;
+  }
+  final children = childIdsOf(parent).toList();
+  final boxes = _boxes(parent, children.length);
+  final i = children.indexOf(id);
+  boxes[i] = {
+    ...boxes[i],
+    'x': ?x?.clamp(0, maxBoxNumber),
+    'y': ?y?.clamp(0, maxBoxNumber),
+    'w': ?w?.clamp(minBoxSide, maxBoxNumber),
+    'h': ?h?.clamp(minBoxSide, maxBoxNumber),
+  };
+  return _with(d, holder, {..._raw(parent), 'boxes': boxes});
+}
+
+/// The box of the part [id] as its canvas writes it; null when it is not
+/// on a canvas.
+JsonMap? boxOf(ViewPageDraft d, String id) {
+  final holder = parentOf(d, id);
+  final parent = holder == null ? null : d.parts[holder];
+  if (parent == null || partTypeOf(parent) != 'Canvas') {
+    return null;
+  }
+  final children = childIdsOf(parent).toList();
+  return _part(_boxes(parent, children.length)[children.indexOf(id)]);
+}
+
 /// Sets the property [name] of the part [id] to [value] (JSON), or takes
 /// it away with null. `id` and `component` are not properties.
 ViewPageDraft setProp(
@@ -373,8 +489,18 @@ ViewPageDraft _with(ViewPageDraft d, String id, Map<String, Object?> part) {
 
 /// The cells of the grid [grid], one per child ([count]): what the
 /// document leaves out is a whole row.
-List<Map<String, Object?>> _cells(JsonMap grid, int count) {
-  final written = switch (grid.raw['cells']) {
+List<Map<String, Object?>> _cells(JsonMap grid, int count) =>
+    _placed(grid, 'cells', count);
+
+/// The boxes of the canvas [canvas], one per child ([count]): what the
+/// document leaves out sits in the corner at the smallest size.
+List<Map<String, Object?>> _boxes(JsonMap canvas, int count) =>
+    _placed(canvas, 'boxes', count);
+
+/// The entries of [places] (`cells`, `boxes`) of [holder], one per child
+/// ([count]), with its default for what the document leaves out.
+List<Map<String, Object?>> _placed(JsonMap holder, String places, int count) {
+  final written = switch (holder.raw[places]) {
     final List<Object?> l => l,
     _ => const <Object?>[],
   };
@@ -383,6 +509,12 @@ List<Map<String, Object?>> _cells(JsonMap grid, int count) {
       switch (written.elementAtOrNull(i)) {
         final Map<Object?, Object?> m => {
           for (final MapEntry(:key, :value) in m.entries) '$key': value,
+        },
+        _ when places == 'boxes' => <String, Object?>{
+          'x': 0,
+          'y': 0,
+          'w': minBoxSide,
+          'h': minBoxSide,
         },
         _ => <String, Object?>{'w': 12},
       },

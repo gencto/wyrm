@@ -309,6 +309,13 @@ extension type PartData._(Map<String, Object?> _props) {
       ViewCell.of(_objectOf(c)),
   ];
 
+  /// The boxes of a `Canvas` at [name]: where each child is and how large,
+  /// in the order of its children.
+  List<ViewBox> boxesAt(String name) => [
+    for (final b in _arrayOf(_props[name]) ?? const <Object?>[])
+      ViewBox.of(_objectOf(b)),
+  ];
+
   ViewChildren childrenAt(String name) {
     final v = _props[name];
     if (v case {
@@ -484,4 +491,31 @@ final class ViewCell {
 
   /// The width on a phone; the whole row when null.
   final int? phone;
+}
+
+/// One box of a `Canvas` (`wyrm:views`, docs/design/specs/views-builder.md,
+/// phase 9): where a child is on the sheet and how large, in the sheet's
+/// own units.
+final class ViewBox {
+  const ViewBox({
+    required this.x,
+    required this.y,
+    required this.w,
+    required this.h,
+  });
+
+  /// A box as a document writes it: `{x, y, w, h}`; what is no number, or
+  /// below zero, is zero.
+  factory ViewBox.of(Map<String, Object?>? json) {
+    double at(String name) => switch (json?[name]) {
+      final num n when n > 0 => n.toDouble(),
+      _ => 0,
+    };
+    return ViewBox(x: at('x'), y: at('y'), w: at('w'), h: at('h'));
+  }
+
+  final double x;
+  final double y;
+  final double w;
+  final double h;
 }

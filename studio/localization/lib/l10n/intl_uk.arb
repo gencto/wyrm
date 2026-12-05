@@ -2738,5 +2738,12 @@
     "viewEdStateWarn": "Попередження",
     "viewEdStateAlarm": "Аварія",
     "viewEdStateOff": "Вимкнено",
-    "viewEdRemoveRule": "Вилучити правило"
+    "viewEdRemoveRule": "Вилучити правило",
+    "viewEdAddMimic": "+ Мнемосхема",
+    "viewEdNewMimicNote": "Сторінка-мнемосхема: аркуш сталого розміру, елементи стоять вільно.",
+    "viewEdPlaceCanvas": "Місце на аркуші",
+    "viewEdBoxX": "X",
+    "viewEdBoxY": "Y",
+    "viewEdBoxNote": "В одиницях аркуша, від лівого верхнього кута. Елемент, що нижче в «Шарах», малюється поверх попереднього.",
+    "viewPartTipCanvas": "Аркуш сталого розміру: елементи стоять вільно"
 }

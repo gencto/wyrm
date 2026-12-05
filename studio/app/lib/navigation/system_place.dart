@@ -66,8 +66,7 @@ class GoSystemPlaceAction extends Action {
       if (_route(place) case final r?) {
         _go(
           r,
-          push:
-              place == SystemPlace.gallery || place == SystemPlace.viewsLab,
+          push: place == SystemPlace.gallery || place == SystemPlace.viewsLab,
         );
       }
     });

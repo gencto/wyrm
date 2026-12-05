@@ -68,6 +68,9 @@ Two properties use it:
 
 `enabledWhen` keeps its first form, `{path, equals}`. The keys of conditions are bindings like any other: the page subscribes to them and the checks read them.
 
+### 3.5 `Canvas`: the mimic sheet (builder phase 9, 2026-12-05)
+`Canvas` is the one part where a document sets a position (§3.2): `{"width", "height", "children": [ids], "boxes": [{"x", "y", "w", "h"}]}`. The sheet has a fixed size in its own units; `boxes[i]` says where `children[i]` is and how large, from the top left corner. The children are drawn in the order of the list, a later one over an earlier one. The sheet is scaled to the width it is shown at with everything on it, so a mimic keeps its proportions on a desktop, a panel and a phone. A child without a box is not drawn. A canvas takes ids only (no template), and may itself sit in a cell of a `Grid`.
+
 Catalog for the prototype (subset of `GenCatalog`): `Column`, `Row` (`weights`), `Card` (`title`, `variant`, `emphasis`, `action`: a whole card can open a page), `Text` (`variant`), `Value` (`label`, `value`, `unit`, `decimals`, `warnAbove`), `Lamp` (`label`, `on`, `onAbove`, `onText`, `offText`), `Trend` (`title`, `range`, `series`), `Symbol` (`kind: pump`, `running`, `fault`, `value`, `unit`), `Switch`, `Slider` (`min`, `max`, `step`, `unit`), `Button` (`label`, `variant`, `confirm`, `enabledWhen`, `action`), `AlarmList` (static placeholder is enough). Unknown parts render as a placeholder card naming the part.
 
 ## 4. Where it goes in Studio

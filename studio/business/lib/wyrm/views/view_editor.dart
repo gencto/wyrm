@@ -52,6 +52,17 @@ final class ViewEditCell extends ViewEdit {
   final int? rows;
 }
 
+/// The picked part's box on its canvas: each side that is given, in the
+/// sheet's units.
+final class ViewEditBox extends ViewEdit {
+  const ViewEditBox({this.x, this.y, this.w, this.h});
+
+  final int? x;
+  final int? y;
+  final int? w;
+  final int? h;
+}
+
 /// The picked part's property [name] is [value]; null takes it away.
 final class ViewEditProp extends ViewEdit {
   const ViewEditProp(this.name, this.value);
@@ -130,11 +141,13 @@ final class RuleEditRemove extends ViewRuleEdit {
   final int at;
 }
 
-/// A new dashboard page titled [title], shown on the stage.
+/// A new page titled [title], shown on the stage: a dashboard (a grid),
+/// or a mimic (a canvas) with [canvas].
 final class ViewEditAddPage extends ViewEdit {
-  const ViewEditAddPage(this.title);
+  const ViewEditAddPage(this.title, {this.canvas = false});
 
   final String title;
+  final bool canvas;
 }
 
 /// An edit of the project's menu (the manifest's `nav`), on the entry
@@ -224,8 +237,8 @@ ViewPageDraft? stageDraftOf(ViewEditorState e) {
 
 /// [edit] applied to [e]; null when it changes nothing.
 ViewEdited? applyViewEdit(ViewEditorState e, ViewEdit edit) {
-  if (edit case ViewEditAddPage(:final title)) {
-    return _addPage(e, title);
+  if (edit case ViewEditAddPage(:final title, :final canvas)) {
+    return _addPage(e, title, canvas: canvas);
   }
   if (edit case final ViewMenuEdit menu) {
     return _editMenu(e, menu);
@@ -268,6 +281,11 @@ ViewEdited? applyViewEdit(ViewEditorState e, ViewEdit edit) {
         return null;
       }
       now = setCell(was, picked, at: e.width, columns: columns, rows: rows);
+    case ViewEditBox(:final x, :final y, :final w, :final h):
+      if (picked == null) {
+        return null;
+      }
+      now = setBox(was, picked, x: x, y: y, w: w, h: h);
     case ViewEditProp(:final name, :final value):
       if (picked == null) {
         return null;
@@ -339,7 +357,11 @@ ViewRulesForm? _ruled(ViewRulesForm form, ViewRuleEdit edit) {
   };
 }
 
-ViewEdited? _addPage(ViewEditorState e, String title) {
+ViewEdited? _addPage(
+  ViewEditorState e,
+  String title, {
+  required bool canvas,
+}) {
   final manifest = e.manifest;
   final text = e.docs[manifest ?? ''];
   final name = title.trim();
@@ -364,7 +386,14 @@ ViewEdited? _addPage(ViewEditorState e, String title) {
   return ViewEdited(
     e.docs
         .add(manifest, next)
-        .add(doc, pageDraftText(emptyGridPage('${e.project}-$id'))),
+        .add(
+          doc,
+          pageDraftText(
+            canvas
+                ? emptyCanvasPage('${e.project}-$id')
+                : emptyGridPage('${e.project}-$id'),
+          ),
+        ),
     page: id,
   );
 }
@@ -411,6 +440,34 @@ ViewCellPlace? cellPlaceOf(ViewPageDraft d, String id, ViewCellWidth at) {
     },
     rows: n('h') ?? 0,
   );
+}
+
+/// Where the picked part sits on its canvas, in the sheet's units.
+final class ViewBoxPlace {
+  const ViewBoxPlace({
+    required this.x,
+    required this.y,
+    required this.w,
+    required this.h,
+  });
+
+  final int x;
+  final int y;
+  final int w;
+  final int h;
+}
+
+/// The box of the part [id] of [d]; null when the part is not on a canvas.
+ViewBoxPlace? boxPlaceOf(ViewPageDraft d, String id) {
+  final box = boxOf(d, id);
+  if (box == null) {
+    return null;
+  }
+  int n(String name) => switch (box.fields[name]) {
+    JsonNumber(:final value) => value.round(),
+    _ => 0,
+  };
+  return ViewBoxPlace(x: n('x'), y: n('y'), w: n('w'), h: n('h'));
 }
 
 /// The project of the draft [e]; null when its manifest does not read.

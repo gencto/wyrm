@@ -873,6 +873,11 @@ void main() {
                 as Map<String, Object?>;
         expect(schema['additionalProperties'], false, reason: part);
         for (final name in properties.keys) {
+          // The one exception of §3.2: a mimic canvas has a size, in its
+          // own units (the sheet is scaled to where it is shown).
+          if (part == 'Canvas' && (name == 'width' || name == 'height')) {
+            continue;
+          }
           expect(
             RegExp(
               'colou?r|font|width|height|padding|margin|style|url|html',

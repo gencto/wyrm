@@ -2816,5 +2816,12 @@
     "viewEdStateWarn": "Warning",
     "viewEdStateAlarm": "Alarm",
     "viewEdStateOff": "Off",
-    "viewEdRemoveRule": "Remove rule"
+    "viewEdRemoveRule": "Remove rule",
+    "viewEdAddMimic": "+ Mimic page",
+    "viewEdNewMimicNote": "A mimic page: a sheet of a fixed size, its parts placed freely.",
+    "viewEdPlaceCanvas": "Place on the canvas",
+    "viewEdBoxX": "X",
+    "viewEdBoxY": "Y",
+    "viewEdBoxNote": "In the sheet's own units, from its top left corner. A part later in Layers is drawn over an earlier one.",
+    "viewPartTipCanvas": "A sheet of a fixed size: parts placed freely"
 }
