@@ -1,6 +1,6 @@
 # ADR 0058 — HTML pages in a view project, written by Claude, fed by the view's paths
 
-**Status:** proposed (analysis asked by the owner 2026-12-05) · 2026-12-05. Touches ADR 0057 (published views), ADR 0041 (Claude connector, remote MCP), ADR 0025 (DQL), ADR 0014 (history), ADR 0009 (gateway trust), PR #71 (`studio/genui-lab`), `studio/docs/design/specs/genui-views.md`.
+**Status:** proposed (analysis asked by the owner 2026-12-05; layout and writes answered the same day, decisions 1 and 6) · 2026-12-05. Touches ADR 0057 (published views), ADR 0041 (Claude connector, remote MCP), ADR 0025 (DQL), ADR 0014 (history), ADR 0009 (gateway trust), PR #71 (`studio/genui-lab`), `studio/docs/design/specs/genui-views.md`.
 
 ## Context
 
@@ -26,7 +26,11 @@ A genui page can only be what the catalog draws. A chart of a kind the catalog d
 
 ## Proposed decision (option A)
 
-1. **A page kind `html`.** A manifest page may be `{"id": "plan", "kind": "html", "file": "plan.html", "title": "…", "reads": ["wy/plant/downstream/s7/plc1/cpu/**"], "writes": ["wy/plant/downstream/bacnet/sim/d1/sp"], "queries": ["dql:energy_by_line"]}`. The file is one self-contained HTML page (≤ 1 MiB). `reads`/`writes` are key patterns (Zenoh wildcards); `queries` name stored DQL queries. The Checks tab shows what a page declares and what the viewer may not read or write.
+1. **An artifact is a frame placed in the viewer's layout** (owner, 2026-12-05: "робим щось типу іфрейму для артифакта"). The viewer keeps its critical elements (the project's header, the alarm banner, the menu, the breadcrumbs); inside the content the person places the artifact as they like:
+   - **a part of a page**: a catalog part `Artifact` in an A2UI document, beside other parts (`{"component": "Artifact", "file": "plan.html", "height": 360}` in a `Column`, `Row`, `Card`), sized by its container like any part;
+   - **the whole content**: a page of kind `html` (`{"id": "plan", "kind": "html", "file": "plan.html", "title": "…"}`) whose artifact fills the content area under the frame, at every density (desktop, panel, phone, kiosk).
+
+   The artifact is told the size it has and the density (`wyrm.layout`: `{width, height, density}`, again on every change) and adapts to it; it never draws over the frame. Each artifact declares `reads`, `writes` (key patterns, Zenoh wildcards) and `queries` (stored DQL queries) where it is placed. The file is one self-contained HTML page (≤ 1 MiB). The Checks tab shows what each artifact declares and what the viewer may not read or write.
 
 2. **The sandbox (not negotiable).**
    - Web: `<iframe sandbox="allow-scripts" srcdoc="…">`, never `allow-same-origin`: the page's origin is opaque (`"null"`), it reaches no cookie, no storage of the gateway origin, no token.
@@ -53,6 +57,8 @@ A genui page can only be what the catalog draws. A chart of a kind the catalog d
 
 5. **Claude knows the bridge.** `wyrm-mcp`'s `spec` tool returns `wyrm-bridge/1` (the API above, the manifest fields, the limits, the CSP) and an example page; a skill in `.claude/skills` says how to find the keys (`tree_list`, `node_meta`, DQL) and write the page. Without it, pages would call an API that does not exist.
 
+6. **Writing is an option of each artifact, off by default** (owner, 2026-12-05: "дати артифактам опцію вкл викл встановлення параметрів"). An artifact placed with `"writes": [...]` still sets nothing until *Allow setting values* is on for it (`"allowWrites": true`, a switch on the artifact in the lab); off, `wyrm.set`/`wyrm.invoke` answer `writes_off` and the host asks nothing. On, each write goes through the host's confirm and the viewer's rights, as for genui parts.
+
 ## Steps
 
 1. Check the WebView on macOS in the preview engine (a spike, no product code); record the package and its limits.
@@ -69,5 +75,4 @@ A genui page can only be what the catalog draws. A chart of a kind the catalog d
 
 ## Open
 
-- Whether a page may draw over the project's frame (full screen) or always inside it.
-- Whether an operator may write from an `html` page at all, or only read, at first.
+- Whether a site may forbid writes from artifacts altogether, whatever an artifact allows.
