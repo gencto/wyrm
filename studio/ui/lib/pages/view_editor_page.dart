@@ -298,6 +298,138 @@ final class EditorActionVm extends Equatable {
   ];
 }
 
+/// How a condition of *Rules* compares its key's value with its own.
+enum EditorCompare {
+  equals('='),
+  not('≠'),
+  above('>'),
+  below('<');
+
+  const EditorCompare(this.sign);
+
+  /// The sign on its chip.
+  final String sign;
+
+  String get label => switch (this) {
+    equals => S.current.viewEdCmpEquals,
+    not => S.current.viewEdCmpNot,
+    above => S.current.viewEdCmpAbove,
+    below => S.current.viewEdCmpBelow,
+  };
+}
+
+/// The state a rule gives its part: a role the style guide colours.
+enum EditorRuleState {
+  normal(ViewState.normal),
+  on(ViewState.on),
+  warn(ViewState.warn),
+  alarm(ViewState.alarm),
+  off(ViewState.off);
+
+  const EditorRuleState(this.state);
+
+  /// How the views draw it.
+  final ViewState state;
+
+  String get label => switch (this) {
+    normal => S.current.viewEdStateNormal,
+    on => S.current.viewEdStateOn,
+    warn => S.current.viewEdStateWarn,
+    alarm => S.current.viewEdStateAlarm,
+    off => S.current.viewEdStateOff,
+  };
+}
+
+/// A condition of *Rules*, as typed.
+final class EditorCondVm extends Equatable {
+  const EditorCondVm({
+    this.key = '',
+    this.compare = EditorCompare.equals,
+    this.value = '',
+  });
+
+  final String key;
+  final EditorCompare compare;
+  final String value;
+
+  @override
+  List<Object?> get props => [key, compare, value];
+}
+
+/// One rule: the state the part shows while its condition holds.
+final class EditorRuleVm extends Equatable {
+  const EditorRuleVm({required this.when, required this.state});
+
+  final EditorCondVm when;
+  final EditorRuleState state;
+
+  @override
+  List<Object?> get props => [when, state];
+}
+
+/// *Rules* of the picked part.
+final class EditorRulesVm extends Equatable {
+  const EditorRulesVm({
+    this.show = const EditorCondVm(),
+    this.rules = const [],
+    this.states = false,
+  });
+
+  /// *Show when*; an empty key: always.
+  final EditorCondVm show;
+  final List<EditorRuleVm> rules;
+
+  /// The part has a state a rule can give.
+  final bool states;
+
+  @override
+  List<Object?> get props => [show, rules, states];
+}
+
+/// One edit of *Rules*. A condition is named by its rule's place; null is
+/// *Show when*.
+sealed class EditorRuleEdit {
+  const EditorRuleEdit();
+}
+
+final class EditorRuleKey extends EditorRuleEdit {
+  const EditorRuleKey(this.at, this.text);
+
+  final int? at;
+  final String text;
+}
+
+final class EditorRuleCompare extends EditorRuleEdit {
+  const EditorRuleCompare(this.at, this.compare);
+
+  final int? at;
+  final EditorCompare compare;
+}
+
+final class EditorRuleValue extends EditorRuleEdit {
+  const EditorRuleValue(this.at, this.text);
+
+  final int? at;
+  final String text;
+}
+
+final class EditorRuleStated extends EditorRuleEdit {
+  const EditorRuleStated(this.at, this.state);
+
+  final int at;
+  final EditorRuleState state;
+}
+
+final class EditorRuleAdd extends EditorRuleEdit {
+  const EditorRuleAdd();
+}
+
+final class EditorRuleRemove extends EditorRuleEdit {
+  const EditorRuleRemove(this.at);
+
+  final int at;
+}
+
 /// The picked part: its properties, and its cell when it sits on a grid.
 final class EditorPickedVm extends Equatable {
   const EditorPickedVm({
@@ -308,6 +440,7 @@ final class EditorPickedVm extends Equatable {
     this.rows,
     this.root = false,
     this.action,
+    this.rules,
   });
 
   final String id;
@@ -316,6 +449,9 @@ final class EditorPickedVm extends Equatable {
 
   /// What it does when pressed; null for a part that does not act.
   final EditorActionVm? action;
+
+  /// When it is shown and what state it takes; null for the page's root.
+  final EditorRulesVm? rules;
 
   /// Its width in columns at the stage's width; null: not on a grid.
   final int? columns;
@@ -327,7 +463,16 @@ final class EditorPickedVm extends Equatable {
   final bool root;
 
   @override
-  List<Object?> get props => [id, type, fields, columns, rows, root, action];
+  List<Object?> get props => [
+    id,
+    type,
+    fields,
+    columns,
+    rows,
+    root,
+    action,
+    rules,
+  ];
 }
 
 /// What the builder draws.
@@ -427,6 +572,7 @@ class ViewEditorPage extends StatefulWidget {
     required this.onBind,
     required this.onActKind,
     required this.onActField,
+    required this.onRule,
     super.key,
   });
 
@@ -470,6 +616,9 @@ class ViewEditorPage extends StatefulWidget {
   /// *On press* of the picked part: what it does, and a field as typed.
   final ValueChanged<EditorActKind> onActKind;
   final EnumFieldEdited<EditorActField> onActField;
+
+  /// An edit of the picked part's *Rules*.
+  final ValueChanged<EditorRuleEdit> onRule;
 
   @override
   State<ViewEditorPage> createState() => _ViewEditorPageState();
@@ -1041,15 +1190,19 @@ class _ViewEditorPageState extends State<ViewEditorPage> {
     ],
   );
 
-  /// One choice of a few: a chip, the chosen one in ember.
+  /// One choice of a few: a chip, the chosen one in ember. [color] is the
+  /// colour of its words when they stand for a state.
   Widget _choice(
     BuildContext context,
     String label, {
     required bool chosen,
     required VoidCallback onTap,
+    Color? color,
+    Key? key,
   }) {
     final c = context.colors;
     return Material(
+      key: key,
       color: chosen ? c.emberTint : c.ground2,
       shape: RoundedRectangleBorder(
         borderRadius: Radii.control,
@@ -1064,7 +1217,7 @@ class _ViewEditorPageState extends State<ViewEditorPage> {
             label,
             style: TextStyle(
               fontSize: FontSizes.md,
-              color: chosen ? c.emberSoft : c.text2,
+              color: color ?? (chosen ? c.emberSoft : c.text2),
             ),
           ),
         ),
@@ -1136,6 +1289,122 @@ class _ViewEditorPageState extends State<ViewEditorPage> {
       ],
       if (a.kind != .none) _note(context, s.viewEdActNote),
       Gaps.md,
+    ];
+  }
+
+  /// One condition of the picked part [id]: its key, then how it is
+  /// compared and with what. [at] is its rule's place; null: *Show when*,
+  /// whose comparison is asked for once it has a key.
+  List<Widget> _condition(
+    BuildContext context,
+    String id,
+    int? at,
+    EditorCondVm cond, {
+    required String keyLabel,
+    Widget? end,
+  }) {
+    final s = S.current;
+    final where = at == null ? 'show' : 'rule$at';
+    return [
+      Row(
+        spacing: AppSpacing.xs,
+        children: [
+          Expanded(
+            child: _PropField(
+              key: ValueKey('$id/$where/key'),
+              vm: EditorPropVm(name: keyLabel, text: cond.key, bound: true),
+              onDone: (t) => widget.onRule(EditorRuleKey(at, t)),
+            ),
+          ),
+          ?end,
+        ],
+      ),
+      Gaps.sm,
+      if (at != null || cond.key.isNotEmpty) ...[
+        Row(
+          spacing: AppSpacing.xs,
+          children: [
+            for (final k in EditorCompare.values)
+              Tooltip(
+                message: k.label,
+                child: _choice(
+                  context,
+                  k.sign,
+                  chosen: k == cond.compare,
+                  onTap: () => widget.onRule(EditorRuleCompare(at, k)),
+                ),
+              ),
+            Expanded(
+              child: _PropField(
+                key: ValueKey('$id/$where/value'),
+                vm: EditorPropVm(name: s.viewEdActValue, text: cond.value),
+                onDone: (t) => widget.onRule(EditorRuleValue(at, t)),
+              ),
+            ),
+          ],
+        ),
+        Gaps.sm,
+      ],
+    ];
+  }
+
+  /// *Rules* of the picked part [id]: when it is shown, and the state its
+  /// rules give it.
+  List<Widget> _rules(BuildContext context, String id, EditorRulesVm r) {
+    final s = S.current;
+    final c = context.colors;
+    return [
+      _label(context, s.viewEdRules),
+      Gaps.sm,
+      ..._condition(context, id, null, r.show, keyLabel: s.viewEdShowWhen),
+      _note(context, s.viewEdShowNote),
+      Gaps.md,
+      if (r.states) ...[
+        _label(context, s.viewEdStateRules),
+        Gaps.sm,
+        for (final (i, rule) in r.rules.indexed) ...[
+          ..._condition(
+            context,
+            id,
+            i,
+            rule.when,
+            keyLabel: s.viewEdRuleWhen(i + 1),
+            end: _iconAct(
+              context,
+              '✕',
+              s.viewEdRemoveRule,
+              () => widget.onRule(EditorRuleRemove(i)),
+              danger: true,
+            ),
+          ),
+          Wrap(
+            spacing: AppSpacing.xs,
+            runSpacing: AppSpacing.xs,
+            children: [
+              for (final st in EditorRuleState.values)
+                _choice(
+                  context,
+                  st.label,
+                  key: ValueKey('rule$i-${st.name}'),
+                  chosen: st == rule.state,
+                  color: st.state.of(c),
+                  onTap: () => widget.onRule(EditorRuleStated(i, st)),
+                ),
+            ],
+          ),
+          Gaps.md,
+        ],
+        Align(
+          alignment: .centerLeft,
+          child: _small(
+            s.viewEdAddRule,
+            () => widget.onRule(const EditorRuleAdd()),
+          ),
+        ),
+        Gaps.sm,
+        _note(context, s.viewEdRulesNote),
+        Gaps.md,
+      ],
     ];
   }
 
@@ -1238,6 +1507,7 @@ class _ViewEditorPageState extends State<ViewEditorPage> {
                   Gaps.md,
                 ],
                 if (p.action case final a?) ..._onPress(context, p.id, a),
+                if (p.rules case final r?) ..._rules(context, p.id, r),
               ],
       ),
     );

@@ -56,6 +56,18 @@ Behaviour:
 - A menu item carries a badge with the number of active alarms whose source is one of the keys its page reads (Studio knows them from the bindings), coloured by the worst.
 - A page none of whose keys the viewer may read is left out of their menu.
 
+### 3.4 Conditions: `showWhen` and `rules` (builder phase 8, 2026-12-05)
+A **condition** reads one key and compares its value: `{"path": …, "equals" | "not" | "above" | "below": <value>}`, one comparison (the first of these four that the condition carries). The path follows §3.1 (a full key, a page parameter, a relative path in a template). Rules of the comparison:
+- two values that are numbers are compared as numbers; a bool counts as 0 or 1, so `equals: true` holds for a point that reads 1;
+- `equals` and `not` compare anything else as it is (a text with a text); `above` and `below` take a number and hold for numbers only;
+- a key with no value holds nothing but `not`.
+
+Two properties use it:
+- **`showWhen`** on any part but the page's root: the part is there only while the condition holds. A hidden part keeps its cell on a `Grid` (the layout does not jump); in a `Column` or a `Row` it takes no room, but the gap around it stays. In the builder a part is always drawn, or it could not be picked.
+- **`rules`** on `Value`, `Lamp`, `Symbol` and `Text`: `[{"when": <condition>, "state": "normal" | "on" | "warn" | "alarm" | "off"}]`. The first rule that holds gives the part its state; with none, the part keeps its own (limits, `on`, `running`/`fault`). A state is a role of §3.2, never a colour, so the ban on "a rule that colours something by hand" stands. A `Value` or a `Lamp` whose own key cannot be read stays `off` whatever a rule says. On a `Text` the state colours the words. What is no rule (no path, a state that is none) is passed over; the check names an empty path.
+
+`enabledWhen` keeps its first form, `{path, equals}`. The keys of conditions are bindings like any other: the page subscribes to them and the checks read them.
+
 Catalog for the prototype (subset of `GenCatalog`): `Column`, `Row` (`weights`), `Card` (`title`, `variant`, `emphasis`, `action`: a whole card can open a page), `Text` (`variant`), `Value` (`label`, `value`, `unit`, `decimals`, `warnAbove`), `Lamp` (`label`, `on`, `onAbove`, `onText`, `offText`), `Trend` (`title`, `range`, `series`), `Symbol` (`kind: pump`, `running`, `fault`, `value`, `unit`), `Switch`, `Slider` (`min`, `max`, `step`, `unit`), `Button` (`label`, `variant`, `confirm`, `enabledWhen`, `action`), `AlarmList` (static placeholder is enough). Unknown parts render as a placeholder card naming the part.
 
 ## 4. Where it goes in Studio

@@ -21883,6 +21883,126 @@ class S {
       args: [],
     );
   }
+
+  /// `Rules`
+  String get viewEdRules {
+    return Intl.message('Rules', name: 'viewEdRules', desc: '', args: []);
+  }
+
+  /// `Show when`
+  String get viewEdShowWhen {
+    return Intl.message(
+      'Show when',
+      name: 'viewEdShowWhen',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Empty: always shown. A key, then how its value is compared.`
+  String get viewEdShowNote {
+    return Intl.message(
+      'Empty: always shown. A key, then how its value is compared.',
+      name: 'viewEdShowNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `State by rule`
+  String get viewEdStateRules {
+    return Intl.message(
+      'State by rule',
+      name: 'viewEdStateRules',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Rule {n}: when`
+  String viewEdRuleWhen(int n) {
+    return Intl.message(
+      'Rule $n: when',
+      name: 'viewEdRuleWhen',
+      desc: '',
+      args: [n],
+    );
+  }
+
+  /// `+ Rule`
+  String get viewEdAddRule {
+    return Intl.message('+ Rule', name: 'viewEdAddRule', desc: '', args: []);
+  }
+
+  /// `The first rule that holds gives the state; with none, the part's own. A state is a role: the style guide colours it.`
+  String get viewEdRulesNote {
+    return Intl.message(
+      'The first rule that holds gives the state; with none, the part\'s own. A state is a role: the style guide colours it.',
+      name: 'viewEdRulesNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `equals`
+  String get viewEdCmpEquals {
+    return Intl.message('equals', name: 'viewEdCmpEquals', desc: '', args: []);
+  }
+
+  /// `is not`
+  String get viewEdCmpNot {
+    return Intl.message('is not', name: 'viewEdCmpNot', desc: '', args: []);
+  }
+
+  /// `is above`
+  String get viewEdCmpAbove {
+    return Intl.message('is above', name: 'viewEdCmpAbove', desc: '', args: []);
+  }
+
+  /// `is below`
+  String get viewEdCmpBelow {
+    return Intl.message('is below', name: 'viewEdCmpBelow', desc: '', args: []);
+  }
+
+  /// `Normal`
+  String get viewEdStateNormal {
+    return Intl.message(
+      'Normal',
+      name: 'viewEdStateNormal',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `On`
+  String get viewEdStateOn {
+    return Intl.message('On', name: 'viewEdStateOn', desc: '', args: []);
+  }
+
+  /// `Warning`
+  String get viewEdStateWarn {
+    return Intl.message('Warning', name: 'viewEdStateWarn', desc: '', args: []);
+  }
+
+  /// `Alarm`
+  String get viewEdStateAlarm {
+    return Intl.message('Alarm', name: 'viewEdStateAlarm', desc: '', args: []);
+  }
+
+  /// `Off`
+  String get viewEdStateOff {
+    return Intl.message('Off', name: 'viewEdStateOff', desc: '', args: []);
+  }
+
+  /// `Remove rule`
+  String get viewEdRemoveRule {
+    return Intl.message(
+      'Remove rule',
+      name: 'viewEdRemoveRule',
+      desc: '',
+      args: [],
+    );
+  }
 }
 
 class AppLocalizationDelegate extends LocalizationsDelegate<S> {

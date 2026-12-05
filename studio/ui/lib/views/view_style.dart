@@ -134,6 +134,11 @@ enum ViewState {
   /// Stopped, no data, not readable: `muted`.
   off;
 
+  /// The state a document names (`normal`, `on`, `warn`, `alarm`, `off`:
+  /// the names of the cases); null for a name that is none.
+  static ViewState? fromWire(String? name) =>
+      values.where((s) => s.name == name).firstOrNull;
+
   Color of(AppColors c) => switch (this) {
     normal => c.text1,
     on => c.good,

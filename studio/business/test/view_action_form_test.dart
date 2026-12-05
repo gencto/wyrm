@@ -65,10 +65,12 @@ void main() {
       },
     });
     expect(raw(done, 'button1')['confirm'], 'Write it?');
+    // A full key is an absolute path: the page reads it.
     expect(raw(done, 'button1')['enabledWhen'], {
-      'path': 'wy/plant/a/run',
+      'path': '/wy/plant/a/run',
       'equals': false,
     });
+    expect(actionFormOf(done, 'button1')!.enabledPath, 'wy/plant/a/run');
 
     done = withActionForm(done, 'button1', form.withField(.key, '{pump}/sp'));
     expect(

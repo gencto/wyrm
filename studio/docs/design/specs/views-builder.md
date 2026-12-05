@@ -39,20 +39,21 @@ Customization is not written into each project. A **style guide** is a set of to
 | — Menu | done | tab *Menu*: a page, a group of pages, one item per child of a variable's node (a page or a group); add, move, into / out of a group, remove (`views/view_menu.dart`) | rename a group |
 | 6 Data | done | *Bind…* beside each property: the site's tree from its sections (nobody answers for `wy/<site>` itself), values with type and "writable", a key relative to the page's variable | dragging a node from Explorer; the value "now"; convert (scale, decimals, unit, value map); dimming nodes of another type |
 | 7 Actions | done | *On press*: Nothing / Set a value / Run an action / Open a page, *Ask first*, *Enabled when*; `action`, `confirm`, `enabledWhen` round-trip (`decode/view_action_form.dart`) | an action's arguments, *After it runs*, Bind… for the action's key, a check that the action exists |
-| 8 Rules | not started | | colour by state, show when |
+| 8 Rules | done | section *Rules* of the picked part: *Show when* (a key, `=` `≠` `>` `<`, a value) on every part but the root; *State by rule* on Value, Lamp, Symbol and Text (rules in order, the first that holds gives Normal / On / Warning / Alarm / Off; add, remove); the catalog's `showWhen` and `rules` (`genui-views.md` §3.4; `decode/view_rules_form.dart`, `catalog/bind.dart`) | Bind… for a condition's key; moving a rule up or down; a hidden part's mark on the stage and in Layers; `enabledWhen` with the other comparisons; a rule on a Card or a Button; closing the gap a hidden part leaves in a Column |
 | 9 Canvas page | not started | | `Canvas` part, absolute placement, snap, symbols, pipes |
 | 10 Publish and the viewer | part | Publish / Unpublish make and take back versions in Studio | the publish checks; Studio's server and the viewer build (ADR 0057), the "not available" page, the kiosk |
 | 11 Assistant and artifacts | not started | | the assistant composes into the draft; the `Artifact` part (ADR 0058) |
 | 12 Style guides | not started (`ViewProject.style` is in the model) | | a guide as data, Studio's guide, the editor |
 
-**Next:** phase 8 (rules), then 9 (canvas page).
+**Next:** phase 9 (canvas page), then 10 (publish and the viewer).
 
-**Checked live** (macOS, the demo plant): the preview window, the tray, Full screen. **Not clicked live:** the Views workspace's actions, New view / Details…, the run page's bar, the builder (palette, Menu, Bind…, On press); widget tests cover them, and one rendered image of the properties panel.
+**Checked live** (macOS, the demo plant): the preview window, the tray, Full screen. **Not clicked live:** the Views workspace's actions, New view / Details…, the run page's bar, the builder (palette, Menu, Bind…, On press); widget tests cover them, and rendered images of the properties panel (properties, *Rules*).
 
 **Found live by the owner and fixed** (each with a test): a button's label overflowed in the picked menu row (a `Button` now cuts its label); *Bind…* asked the site's root, which nobody answers; the Bind button was stretched inside its field (it stands beside the field, as the flow inspector's link button).
 
 **To know before going on:**
-- The catalog id is still `wyrm:views/0.1`: adding `Grid` breaks nothing; it becomes `0.2` with the first breaking change.
+- The catalog id is still `wyrm:views/0.1`: adding `Grid` breaks nothing; it becomes `0.2` with the first breaking change `showWhen` and `rules` (phase 8) are additions too.
+- Phase 8 also corrected *Enabled when* of phase 7: a full key typed there was written without its leading `/`, so the page did not read it; it is written as `/wy/…` now (documents made before are read as they are: open the part and type the key again).
 - A new connector needs a `connector-lines` entry in `tool/rules_baseline.json`; the owner allowed adding it for each new screen's connector, named in the report (`views_page` 55, `view_run_page` 104, `view_editor_page` 108).
 - `EditViewProjectAction` (a kept project handed to the views lab) has no button now: *Edit* opens the builder. The lab stays under System for raw documents.
 - The live test of the preview windows is `app/test_driver/preview_app.dart` (flutter_driver); `integration_test` cannot show a preview.

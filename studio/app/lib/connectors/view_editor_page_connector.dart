@@ -10,7 +10,6 @@ import 'package:business/redux/view_editor/actions/set_view_editor_page_action.d
 import 'package:business/redux/view_editor/actions/set_view_editor_width_action.dart';
 import 'package:business/redux/view_editor/actions/undo_view_edit_action.dart';
 import 'package:business/redux/views/actions/publish_view_project_action.dart';
-import 'package:business/wyrm/decode/view_props.dart';
 import 'package:business/wyrm/views/view_editor.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ui/pages/view_editor_page.dart';
@@ -53,14 +52,14 @@ class ViewEditorPageConnector extends StatelessWidget {
       onRows: (n) => vm.onEdit(ViewEditCell(rows: n)),
       onMove: (by) => vm.onEdit(ViewEditMove(by)),
       onRemove: () => vm.onEdit(const ViewEditRemove()),
-      onProp: (name, text) =>
-          vm.onEdit(ViewEditProp(name, propValueOf(name, text))),
+      onProp: (name, text) => vm.onEdit(ViewEditProp.typed(name, text)),
       onMenuPick: vm.onMenuPick,
       onMenu: (act) => vm.onEdit(act.edit),
       onAddGroup: () => addViewMenuGroup(context),
       onBind: (name) => bindViewProp(context, name),
       onActKind: (k) => vm.onEdit(ViewEditActionKind(k.domain)),
       onActField: (f, t) => vm.onEdit(ViewEditActionField(f.domain, t)),
+      onRule: (r) => vm.onEdit(r.edit),
     ),
   );
 }

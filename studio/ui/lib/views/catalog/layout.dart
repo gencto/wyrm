@@ -151,6 +151,7 @@ final Schema textSchema = part(
   {
     'text': boundText,
     'variant': S.string(enumValues: ['h1', 'h2', 'h3', 'body', 'caption']),
+    'rules': rulesSchema,
   },
   ['text'],
 );
@@ -161,22 +162,37 @@ final textItem = CatalogItem(
   widgetBuilder: (item) {
     final data = PartData.of(item);
     final variant = TextVariant.fromWire(data.textAt('variant'));
+    final rules = data.rulesAt('rules');
     return ViewBind(
       dataContext: item.dataContext,
-      props: [data.propAt('text')],
+      props: [data.propAt('text'), ...ruleProps(rules)],
       builder: (context, v) {
         final c = context.colors;
         final type = ViewScope.densityOf(context).type;
+        // A rule's state colours the words; without one, the variant's.
+        final state = ruleState(rules, v.sublist(1))?.of(c);
         return Text(
           v[0].shown ?? '',
           style: switch (variant) {
-            .h1 => boardText(size: type.h1, weight: .w600, color: c.text1),
-            .h2 => boardText(size: type.h2, weight: .w600, color: c.text1),
-            .h3 => boardText(size: type.h3, weight: .w600, color: c.text1),
-            .caption => boardText(size: type.caption, color: c.text4),
+            .h1 => boardText(
+              size: type.h1,
+              weight: .w600,
+              color: state ?? c.text1,
+            ),
+            .h2 => boardText(
+              size: type.h2,
+              weight: .w600,
+              color: state ?? c.text1,
+            ),
+            .h3 => boardText(
+              size: type.h3,
+              weight: .w600,
+              color: state ?? c.text1,
+            ),
+            .caption => boardText(size: type.caption, color: state ?? c.text4),
             .body => boardText(
               size: type.body,
-              color: c.text2,
+              color: state ?? c.text2,
               height: LineHeights.row,
             ),
           },

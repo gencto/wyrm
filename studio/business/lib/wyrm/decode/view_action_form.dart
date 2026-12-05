@@ -3,6 +3,7 @@ import 'package:models/view_action_kind.dart';
 
 import 'view_doc.dart';
 import 'view_draft.dart';
+import 'view_props.dart';
 
 /// The fields of the builder's *On press* form
 /// (docs/design/specs/views-builder.md, phase 7).
@@ -133,7 +134,7 @@ ViewActionForm? actionFormOf(ViewPageDraft d, String id) {
     action: _valueText(context?.fields['action']),
     page: _valueText(context?.fields['page']),
     confirm: _valueText(part.fields['confirm']),
-    enabledPath: _valueText(enabled?.fields['path']),
+    enabledPath: keyOfPath(_valueText(enabled?.fields['path'])),
     enabledEquals: _valueText(enabled?.fields['equals']),
     asks: type != 'Card',
   );
@@ -167,16 +168,6 @@ String _valueText(JsonValue? v) => switch (v) {
   _ => '',
 };
 
-/// A literal as typed: `true`, `false`, a number, else the text.
-Object _literal(String text) {
-  final t = text.trim();
-  return switch (t) {
-    'true' => true,
-    'false' => false,
-    _ => num.tryParse(t) ?? t,
-  };
-}
-
 /// [d] with the part [id] doing what [form] says: its `action`, and its
 /// `confirm` and `enabledWhen` when it takes them. [params] are the
 /// parameters of the page a `wyrm.open` names: each is filled with the key
@@ -199,7 +190,7 @@ ViewPageDraft withActionForm(
     .set => {
       'key': ?keyJson,
       if (value.isNotEmpty)
-        'value': value.startsWith(r'$') ? {'path': value} : _literal(value),
+        'value': value.startsWith(r'$') ? {'path': value} : literalOf(value),
     },
     .invoke => {
       'key': ?keyJson,
@@ -240,6 +231,9 @@ ViewPageDraft withActionForm(
     'enabledWhen',
     path.isEmpty
         ? null
-        : JsonValue.of({'path': path, 'equals': _literal(form.enabledEquals)}),
+        : JsonValue.of({
+            'path': bindPathOf(path),
+            'equals': literalOf(form.enabledEquals),
+          }),
   );
 }

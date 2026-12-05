@@ -16,6 +16,8 @@ import 'package:business/wyrm/decode/view_draft.dart';
 import 'package:business/wyrm/views/view_editor.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:models/json_value.dart';
+import 'package:models/view_compare.dart';
+import 'package:models/view_part_state.dart';
 import 'package:models/view_project_meta.dart';
 import 'package:models/view_project_status.dart';
 import 'package:storage/storage.dart';
@@ -115,6 +117,50 @@ void main() {
     expect(of(store).selected, isNull);
     final before = store.state.viewEditor;
     await edit(store, const ViewEditRemove());
+    expect(identical(store.state.viewEditor, before), isTrue);
+  });
+
+  test('rules: show when, a rule added, stated and removed', () async {
+    final store = await editor();
+    await edit(store, const ViewEditAdd('Value'));
+    Map<Object?, Object?> part() => of(store).draft!.parts['value1']!.raw;
+
+    await edit(store, const RuleEditKey(null, 'wy/plant/a/run'));
+    await edit(store, const RuleEditValue(null, 'true'));
+    expect(part()['showWhen'], {'path': '/wy/plant/a/run', 'equals': true});
+
+    await edit(store, const RuleEditAdd());
+    await edit(store, const RuleEditKey(0, 'wy/plant/a/temp'));
+    await edit(store, const RuleEditCompare(0, ViewCompare.above));
+    await edit(store, const RuleEditValue(0, '80'));
+    await edit(store, const RuleEditState(0, ViewPartState.warn));
+    expect(part()['rules'], [
+      {
+        'when': {'path': '/wy/plant/a/temp', 'above': 80},
+        'state': 'warn',
+      },
+    ]);
+
+    // A rule that is not there, and a rule on a part that takes none:
+    // nothing changes.
+    final same = store.state.viewEditor;
+    await edit(store, const RuleEditState(3, ViewPartState.off));
+    await edit(store, const RuleEditRemove(3));
+    await edit(store, const RuleEditKey(3, 'wy/x'));
+    expect(identical(store.state.viewEditor, same), isTrue);
+
+    await edit(store, const RuleEditRemove(0));
+    await edit(store, const RuleEditKey(null, ''));
+    expect(part().containsKey('rules'), isFalse);
+    expect(part().containsKey('showWhen'), isFalse);
+
+    // Undo brings the condition back.
+    await store.dispatchAndWait(UndoViewEditAction());
+    expect(part()['showWhen'], isNotNull);
+
+    await edit(store, const ViewEditAdd('Button'));
+    final before = store.state.viewEditor;
+    await edit(store, const RuleEditAdd());
     expect(identical(store.state.viewEditor, before), isTrue);
   });
 

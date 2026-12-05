@@ -272,6 +272,10 @@ ViewBindings bindingsOf(ViewDoc doc) {
       if (p.startsWith(r'$')) {
         return;
       }
+      if (p.isEmpty) {
+        faults[id] = 'A path is empty: it reads no key.';
+        return;
+      }
       if (p.split('/').contains(childrenSegment)) {
         faults[id] = '`$childrenSegment` is only read by a container.';
         return;

@@ -230,6 +230,72 @@ void main() {
     );
   });
 
+  testWidgets('Rules: show when, and a rule that gives a state', (
+    tester,
+  ) async {
+    final store = await pump(tester);
+    await tester.tap(find.text('Value'));
+    await settle(tester);
+    final rules = vm(tester).picked!.rules!;
+    expect((rules.show.key, rules.rules.length, rules.states), ('', 0, true));
+
+    Future<void> type(String key, String text) async {
+      final field = find.descendant(
+        of: find.byKey(ValueKey('value1/$key')),
+        matching: find.byType(TextField),
+      );
+      await tester.ensureVisible(field);
+      await tester.pumpAndSettle();
+      await tester.enterText(field, text);
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await settle(tester);
+    }
+
+    Future<void> press(Finder chip) async {
+      await tester.ensureVisible(chip);
+      await tester.pumpAndSettle();
+      await tester.tap(chip);
+      await settle(tester);
+    }
+
+    Map<Object?, Object?> part() =>
+        SelectViewEditor(store.state).draft!.parts['value1']!.raw;
+
+    // The comparison is asked for once there is a key.
+    expect(find.byKey(const ValueKey('value1/show/value')), findsNothing);
+    await type('show/key', 'wy/plant/downstream/s7/plc1/cpu/run');
+    await type('show/value', 'true');
+    expect(part()['showWhen'], {
+      'path': '/wy/plant/downstream/s7/plc1/cpu/run',
+      'equals': true,
+    });
+
+    await press(find.text('+ Rule'));
+    expect(vm(tester).picked!.rules!.rules.single.state, EditorRuleState.alarm);
+    await type('rule0/key', 'wy/plant/downstream/s7/plc1/cpu/temp');
+    await press(find.text('>').last);
+    await type('rule0/value', '80');
+    await press(find.byKey(const ValueKey('rule0-warn')));
+    expect(part()['rules'], [
+      {
+        'when': {'path': '/wy/plant/downstream/s7/plc1/cpu/temp', 'above': 80},
+        'state': 'warn',
+      },
+    ]);
+    expect(tester.takeException(), isNull);
+
+    await press(find.byTooltip('Remove rule'));
+    expect(part().containsKey('rules'), isFalse);
+
+    // The page's root is always shown: it has no rules.
+    await tester.tap(find.text('Layers'));
+    await tester.pump();
+    await tester.tap(find.text('root').first);
+    await settle(tester);
+    expect(vm(tester).picked?.id, 'root');
+    expect(vm(tester).picked?.rules, isNull);
+  });
+
   testWidgets('a page with a variable in the menu: its switch has room', (
     tester,
   ) async {

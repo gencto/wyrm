@@ -6,6 +6,7 @@ import 'package:genui/genui.dart';
 import '../../models/view_callbacks.dart';
 import '../view_edit_scope.dart';
 import '../view_placeholder.dart';
+import '../view_style.dart';
 import 'part_data.dart';
 
 export 'part_data.dart'
@@ -21,11 +22,14 @@ export 'part_data.dart'
         ViewChildIds,
         ViewChildTemplate,
         ViewChildren,
+        ViewCompare,
+        ViewCondition,
         ViewDatum,
         ViewEnabledWhen,
         ViewLiteral,
         ViewPath,
         ViewProp,
+        ViewRule,
         childrenSegment,
         keyOfDataPath;
 
@@ -226,7 +230,54 @@ Widget partOf(CatalogItemContext item, String id, [DataContext? context]) {
   if (item.getCatalogItem(component.type) == null) {
     return ViewPlaceholder(part: component.type, id: id);
   }
-  return ViewPickable(id: id, child: item.buildChild(id, context));
+  final child = ViewPickable(id: id, child: item.buildChild(id, context));
+  final show = PartData.ofComponent(component).conditionAt('showWhen');
+  if (show == null) {
+    return child;
+  }
+  // Rebuilt only when the answer changes. In the builder a part is always
+  // there, or it could not be picked.
+  return ViewBind(
+    dataContext: context ?? item.dataContext,
+    props: [ViewPath(show.path)],
+    distinct: (v) => conditionHolds(show, v.first),
+    builder: (context, v) =>
+        ViewEditScope.maybeOf(context) != null || conditionHolds(show, v.first)
+        ? child
+        : const SizedBox.shrink(),
+  );
+}
+
+/// Whether [condition] holds for the value [now] at its path. Two values
+/// that are numbers (a bool counts as 0 or 1) are compared as numbers;
+/// `equals` and `not` compare anything else as it is; no value holds
+/// nothing but `not`.
+bool conditionHolds(ViewCondition condition, ViewDatum now) {
+  final a = now is DatumText ? null : numberOf(now);
+  final b = condition.value is DatumText ? null : numberOf(condition.value);
+  final same = a != null && b != null ? a == b : now == condition.value;
+  return switch (condition.compare) {
+    .equals => same,
+    .not => !same,
+    .above => a != null && b != null && a > b,
+    .below => a != null && b != null && a < b,
+  };
+}
+
+/// The values [rules] read, as bound properties: one per rule, in order.
+List<ViewProp> ruleProps(List<ViewRule> rules) => [
+  for (final r in rules) ViewPath(r.when.path),
+];
+
+/// The state of the first of [rules] that holds for [values] (the values
+/// of [ruleProps]); null when none does.
+ViewState? ruleState(List<ViewRule> rules, List<ViewDatum> values) {
+  for (final (i, r) in rules.indexed) {
+    if (conditionHolds(r.when, values[i])) {
+      return r.state;
+    }
+  }
+  return null;
 }
 
 /// The children of a container: a list of ids, or a template

@@ -64,6 +64,36 @@ Schema get enabledWhenSchema => S.object(
   additionalProperties: false,
 );
 
+/// A condition: `{path, equals | not | above | below}`, one comparison
+/// (docs/design/specs/genui-views.md §3.4).
+Schema get conditionSchema {
+  final literal = S.combined(anyOf: [S.boolean(), S.number(), S.string()]);
+  return S.object(
+    properties: {
+      'path': S.string(),
+      'equals': literal,
+      'not': literal,
+      'above': S.number(),
+      'below': S.number(),
+    },
+    required: ['path'],
+    additionalProperties: false,
+  );
+}
+
+/// `[{when, state}]`: the first rule whose condition holds gives the part
+/// its state. A state is a role (never a colour).
+Schema get rulesSchema => S.list(
+  items: S.object(
+    properties: {
+      'when': conditionSchema,
+      'state': S.string(enumValues: ['normal', 'on', 'warn', 'alarm', 'off']),
+    },
+    required: ['when', 'state'],
+    additionalProperties: false,
+  ),
+);
+
 /// `s`, `m`, `l`.
 Schema get sizeSchema => S.string(enumValues: ['s', 'm', 'l']);
 
@@ -79,12 +109,13 @@ Schema get cellSchema => S.object(
   additionalProperties: false,
 );
 
-/// The properties of one part: only these, [required] among them.
+/// The properties of one part: only these, [required] among them, and
+/// `showWhen`, which every part takes.
 Schema part(
   Map<String, Schema> properties, [
   List<String> required = const [],
 ]) => S.object(
-  properties: properties,
+  properties: {...properties, 'showWhen': conditionSchema},
   required: required,
   additionalProperties: false,
 );

@@ -2,8 +2,11 @@ import 'package:business/redux/app_state.dart';
 import 'package:business/wyrm/decode/view_action_form.dart';
 import 'package:business/wyrm/decode/view_draft.dart';
 import 'package:business/wyrm/decode/view_props.dart';
+import 'package:business/wyrm/decode/view_rules_form.dart';
 import 'package:business/wyrm/views/view_editor.dart';
 import 'package:models/view_action_kind.dart';
+import 'package:models/view_compare.dart';
+import 'package:models/view_part_state.dart';
 import 'package:ui/charts/trend.dart';
 import 'package:ui/pages/view_editor_page.dart';
 
@@ -107,6 +110,17 @@ ViewEditorVm viewEditorVmOf(Selectors r, {required TrendFormat format}) {
                 asks: f.asks,
               ),
             },
+            rules: switch (rulesFormOf(draft, picked)) {
+              null => null,
+              final f => EditorRulesVm(
+                show: f.show.vm,
+                rules: [
+                  for (final r in f.rules)
+                    EditorRuleVm(when: r.when.vm, state: r.state.chip),
+                ],
+                states: f.states,
+              ),
+            },
             columns: place?.columns,
             rows: place?.rows,
             root: picked == ViewPageDraft.root,
@@ -149,5 +163,65 @@ extension EditorActFieldDomain on EditorActField {
     EditorActField.confirm => .confirm,
     EditorActField.enabledPath => .enabledPath,
     EditorActField.enabledEquals => .enabledEquals,
+  };
+}
+
+extension EditorCondOf on ViewConditionForm {
+  EditorCondVm get vm => EditorCondVm(
+    key: key,
+    compare: switch (compare) {
+      ViewCompare.equals => .equals,
+      ViewCompare.not => .not,
+      ViewCompare.above => .above,
+      ViewCompare.below => .below,
+    },
+    value: value,
+  );
+}
+
+extension EditorRuleStateOf on ViewPartState {
+  EditorRuleState get chip => switch (this) {
+    ViewPartState.normal => .normal,
+    ViewPartState.on => .on,
+    ViewPartState.warn => .warn,
+    ViewPartState.alarm => .alarm,
+    ViewPartState.off => .off,
+  };
+}
+
+extension EditorCompareDomain on EditorCompare {
+  ViewCompare get domain => switch (this) {
+    EditorCompare.equals => .equals,
+    EditorCompare.not => .not,
+    EditorCompare.above => .above,
+    EditorCompare.below => .below,
+  };
+}
+
+extension EditorRuleStateDomain on EditorRuleState {
+  ViewPartState get domain => switch (this) {
+    EditorRuleState.normal => .normal,
+    EditorRuleState.on => .on,
+    EditorRuleState.warn => .warn,
+    EditorRuleState.alarm => .alarm,
+    EditorRuleState.off => .off,
+  };
+}
+
+/// What an edit of *Rules* does to the draft.
+extension EditorRuleEditDomain on EditorRuleEdit {
+  ViewRuleEdit get edit => switch (this) {
+    EditorRuleKey(:final at, :final text) => RuleEditKey(at, text),
+    EditorRuleCompare(:final at, :final compare) => RuleEditCompare(
+      at,
+      compare.domain,
+    ),
+    EditorRuleValue(:final at, :final text) => RuleEditValue(at, text),
+    EditorRuleStated(:final at, :final state) => RuleEditState(
+      at,
+      state.domain,
+    ),
+    EditorRuleAdd() => const RuleEditAdd(),
+    EditorRuleRemove(:final at) => RuleEditRemove(at),
   };
 }

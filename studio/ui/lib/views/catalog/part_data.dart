@@ -4,6 +4,8 @@ import 'package:a2ui_core/a2ui_core.dart' as a2ui;
 import 'package:equatable/equatable.dart';
 import 'package:genui/genui.dart';
 
+import '../view_style.dart';
+
 // What genui hands the catalog is JSON, by its contract: a component's
 // properties (`CatalogItemContext.data`), a value of the surface's data
 // model (`DataContext.subscribe<Object?>`), an action's context
@@ -207,12 +209,69 @@ final class ViewEnabledWhen {
   final ViewDatum equals;
 }
 
+/// How a condition compares the value at its path with its own: the
+/// property that carries the value names the comparison.
+enum ViewCompare {
+  equals('equals'),
+  not('not'),
+  above('above'),
+  below('below');
+
+  const ViewCompare(this.wire);
+
+  /// The property's name in a document.
+  final String wire;
+}
+
+/// A condition (docs/design/specs/genui-views.md §3.4):
+/// `{path, equals | not | above | below}`.
+final class ViewCondition {
+  const ViewCondition({
+    required this.path,
+    required this.compare,
+    required this.value,
+  });
+
+  final String path;
+  final ViewCompare compare;
+  final ViewDatum value;
+
+  /// [json] as a document writes it; null when it names no path or no
+  /// comparison (the first of [ViewCompare] it carries is the one).
+  static ViewCondition? of(Object? json) {
+    if (json case {'path': final String path} && final m when path.isNotEmpty) {
+      for (final c in ViewCompare.values) {
+        if (m.containsKey(c.wire)) {
+          return ViewCondition(
+            path: path,
+            compare: c,
+            value: ViewDatum.of(m[c.wire]),
+          );
+        }
+      }
+    }
+    return null;
+  }
+}
+
+/// One rule of a part: the state it shows while [when] holds.
+final class ViewRule {
+  const ViewRule({required this.when, required this.state});
+
+  final ViewCondition when;
+  final ViewState state;
+}
+
 /// The properties of one component, as genui hands them to its catalog
 /// item, read by name.
 extension type PartData._(Map<String, Object?> _props) {
   /// The properties of [item].
   factory PartData.of(CatalogItemContext item) =>
       PartData._(_objectOf(item.data) ?? const {});
+
+  /// The properties of [component], read by the part that holds it.
+  factory PartData.ofComponent(Component component) =>
+      PartData._(component.properties);
 
   /// The text [name]; null when it is none or no text.
   String? textAt(String name) => switch (ViewDatum.of(_props[name])) {
@@ -279,6 +338,25 @@ extension type PartData._(Map<String, Object?> _props) {
     ),
     _ => null,
   };
+
+  /// The condition [name] (`showWhen`); null when the part has none.
+  ViewCondition? conditionAt(String name) => ViewCondition.of(_props[name]);
+
+  /// The rules [name] (`[{when, state}]`) in the document's order; what is
+  /// no rule (no condition, a state that is none) is left out.
+  List<ViewRule> rulesAt(String name) => [
+    for (final r in _arrayOf(_props[name]) ?? const <Object?>[])
+      if (_objectOf(r) case final m?)
+        if ((
+              ViewCondition.of(m['when']),
+              ViewState.fromWire(switch (ViewDatum.of(m['state'])) {
+                DatumText(:final text) => text,
+                _ => null,
+              }),
+            )
+            case (final condition?, final state?))
+          ViewRule(when: condition, state: state),
+  ];
 
   /// `enabledWhen` [name]; null when the part has none.
   ViewEnabledWhen? enabledAt(String name) => switch (_props[name]) {

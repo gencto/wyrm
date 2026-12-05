@@ -100,3 +100,21 @@ JsonValue? propValueOf(String name, String text) {
     },
   };
 }
+
+/// A literal as typed: `true`, `false`, a number, else the text.
+Object literalOf(String text) {
+  final t = text.trim();
+  return switch (t) {
+    'true' => true,
+    'false' => false,
+    _ => num.tryParse(t) ?? t,
+  };
+}
+
+/// The data path of the key [key] as typed into a condition: a full key
+/// (`wy/…`) is absolute; one relative to where the part is (`{device}/x`,
+/// `x` in a template) stays as it is.
+String bindPathOf(String key) {
+  final t = key.trim();
+  return t.startsWith('wy/') ? '/$t' : t;
+}

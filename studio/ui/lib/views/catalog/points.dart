@@ -64,6 +64,7 @@ final jsb.Schema valueSchema = part(
     'warnBelow': jsb.S.number(),
     'badAbove': jsb.S.number(),
     'badBelow': jsb.S.number(),
+    'rules': rulesSchema,
   },
   ['value'],
 );
@@ -74,16 +75,21 @@ final valueItem = CatalogItem(
   widgetBuilder: (item) {
     final data = PartData.of(item);
     final bound = data.propAt('value');
+    final rules = data.rulesAt('rules');
     return ViewBind(
       dataContext: item.dataContext,
-      props: [bound, ...metaOf(item.dataContext, bound)],
+      props: [bound, ...metaOf(item.dataContext, bound), ...ruleProps(rules)],
       builder: (context, v) {
         final quality = ViewQuality.of(v[3]);
         final text = v[0] is DatumText;
         final number = text ? null : numberOf(v[0]);
-        final state = text && quality != .none
+        final own = text && quality != .none
             ? ViewState.normal
             : stateOf(number, quality, data);
+        // A value that cannot be read says so whatever a rule says.
+        final state = quality.unreadable
+            ? own
+            : ruleState(rules, v.sublist(4)) ?? own;
         final value = ViewValue(
           vm: ViewValueVm(
             label: data.textAt('label') ?? '',
@@ -117,6 +123,7 @@ final jsb.Schema lampSchema = part(
     'onAbove': jsb.S.number(),
     'onText': jsb.S.string(),
     'offText': jsb.S.string(),
+    'rules': rulesSchema,
   },
   ['on'],
 );
@@ -127,9 +134,10 @@ final lampItem = CatalogItem(
   widgetBuilder: (item) {
     final data = PartData.of(item);
     final bound = data.propAt('on');
+    final rules = data.rulesAt('rules');
     return ViewBind(
       dataContext: item.dataContext,
-      props: [bound, metaOf(item.dataContext, bound)[2]],
+      props: [bound, metaOf(item.dataContext, bound)[2], ...ruleProps(rules)],
       builder: (context, v) {
         final above = numberOf(data.datumAt('onAbove'));
         final on = ViewQuality.of(v[1]).unreadable
@@ -150,9 +158,7 @@ final lampItem = CatalogItem(
             },
             state: on == null
                 ? .off
-                : on
-                ? .on
-                : .normal,
+                : ruleState(rules, v.sublist(2)) ?? (on ? .on : .normal),
           ),
         );
       },
@@ -169,6 +175,7 @@ final jsb.Schema symbolSchema = part(
     'value': boundValue,
     'unit': jsb.S.string(),
     'size': sizeSchema,
+    'rules': rulesSchema,
   },
   ['kind'],
 );
@@ -179,6 +186,7 @@ final symbolItem = CatalogItem(
   widgetBuilder: (item) {
     final data = PartData.of(item);
     final bound = data.propAt('value');
+    final rules = data.rulesAt('rules');
     return ViewBind(
       dataContext: item.dataContext,
       props: [
@@ -186,12 +194,13 @@ final symbolItem = CatalogItem(
         data.propAt('fault'),
         bound,
         ...metaOf(item.dataContext, bound).take(2),
+        ...ruleProps(rules),
       ],
       builder: (context, v) {
         final running = boolOf(v[0]);
         final fault = boolOf(v[1]) ?? false;
         final s = S.current;
-        final (state, word) = fault
+        final (own, word) = fault
             ? (ViewState.alarm, s.viewsFault)
             : switch (running) {
                 true => (ViewState.on, s.viewsRunning),
@@ -201,7 +210,7 @@ final symbolItem = CatalogItem(
         return ViewSymbol(
           vm: ViewSymbolVm(
             kind: SymbolKind.fromWire(data.textAt('kind')),
-            state: state,
+            state: ruleState(rules, v.sublist(5)) ?? own,
             word: word,
             value: v[2] is DatumNone ? '' : figuresOf(v[2], integerOf(v[4])),
             unit: data.textAt('unit') ?? v[3].shown ?? '',

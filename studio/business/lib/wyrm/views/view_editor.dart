@@ -1,6 +1,8 @@
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:models/json_value.dart';
 import 'package:models/view_action_kind.dart';
+import 'package:models/view_compare.dart';
+import 'package:models/view_part_state.dart';
 
 import '../../common/memo.dart';
 import '../../redux/view_editor/models/view_editor_state.dart';
@@ -8,6 +10,8 @@ import '../decode/view_action_form.dart';
 import '../decode/view_doc.dart';
 import '../decode/view_draft.dart';
 import '../decode/view_project.dart';
+import '../decode/view_props.dart';
+import '../decode/view_rules_form.dart';
 import 'view_menu.dart';
 import 'view_project.dart';
 
@@ -52,6 +56,10 @@ final class ViewEditCell extends ViewEdit {
 final class ViewEditProp extends ViewEdit {
   const ViewEditProp(this.name, this.value);
 
+  /// The property [name] as [text] typed into its field writes it.
+  ViewEditProp.typed(String name, String text)
+    : this(name, propValueOf(name, text));
+
   final String name;
   final JsonValue? value;
 }
@@ -69,6 +77,57 @@ final class ViewEditActionField extends ViewEdit {
 
   final ViewActionField field;
   final String text;
+}
+
+/// An edit of the picked part's *Rules*
+/// (docs/design/specs/views-builder.md, phase 8). A condition is named by
+/// its rule's place; null is *Show when*.
+sealed class ViewRuleEdit extends ViewEdit {
+  const ViewRuleEdit();
+}
+
+/// The key a condition reads, as typed (empty: *Show when* is taken away).
+final class RuleEditKey extends ViewRuleEdit {
+  const RuleEditKey(this.at, this.text);
+
+  final int? at;
+  final String text;
+}
+
+/// How a condition compares.
+final class RuleEditCompare extends ViewRuleEdit {
+  const RuleEditCompare(this.at, this.compare);
+
+  final int? at;
+  final ViewCompare compare;
+}
+
+/// The value a condition compares with, as typed.
+final class RuleEditValue extends ViewRuleEdit {
+  const RuleEditValue(this.at, this.text);
+
+  final int? at;
+  final String text;
+}
+
+/// The state the rule [at] gives.
+final class RuleEditState extends ViewRuleEdit {
+  const RuleEditState(this.at, this.state);
+
+  final int at;
+  final ViewPartState state;
+}
+
+/// One more rule, after the others.
+final class RuleEditAdd extends ViewRuleEdit {
+  const RuleEditAdd();
+}
+
+/// The rule [at] is removed.
+final class RuleEditRemove extends ViewRuleEdit {
+  const RuleEditRemove(this.at);
+
+  final int at;
 }
 
 /// A new dashboard page titled [title], shown on the stage.
@@ -238,6 +297,13 @@ ViewEdited? applyViewEdit(ViewEditorState e, ViewEdit edit) {
           ).where((p) => p.id == next.page.trim()).firstOrNull?.params.keys,
         ],
       );
+    case final ViewRuleEdit rule:
+      final form = picked == null ? null : rulesFormOf(was, picked);
+      final next = form == null ? null : _ruled(form, rule);
+      if (picked == null || next == null) {
+        return null;
+      }
+      now = withRulesForm(was, picked, next);
     case ViewEditAddPage() || ViewMenuEdit():
       return null;
   }
@@ -248,6 +314,29 @@ ViewEdited? applyViewEdit(ViewEditorState e, ViewEdit edit) {
     e.docs.add(pageDef.doc, pageDraftText(now)),
     selected: selected,
   );
+}
+
+/// [form] after [edit]; null when the edit names a rule that is not there
+/// or one the part does not take.
+ViewRulesForm? _ruled(ViewRulesForm form, ViewRuleEdit edit) {
+  ViewRulesForm? on(int? at, ViewConditionForm Function(ViewConditionForm) f) =>
+      switch (form.conditionAt(at)) {
+        final c? => form.withCondition(at, f(c)),
+        null => null,
+      };
+  return switch (edit) {
+    RuleEditKey(:final at, :final text) => on(at, (c) => c.withKey(text)),
+    RuleEditCompare(:final at, :final compare) => on(
+      at,
+      (c) => c.withCompare(compare),
+    ),
+    RuleEditValue(:final at, :final text) => on(at, (c) => c.withValue(text)),
+    RuleEditState(:final at, :final state) =>
+      at < form.rules.length ? form.withState(at, state) : null,
+    RuleEditAdd() => form.states ? form.added() : null,
+    RuleEditRemove(:final at) =>
+      at < form.rules.length ? form.removed(at) : null,
+  };
 }
 
 ViewEdited? _addPage(ViewEditorState e, String title) {
