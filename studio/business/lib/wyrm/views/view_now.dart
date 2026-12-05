@@ -168,12 +168,9 @@ final _checks = Memo<IList<ViewCheck>>();
 /// is not, then the checks of the document on screen.
 IList<ViewCheck> shownChecksOf(ViewsState v) {
   final now = viewNow(v);
-  return _checks.of(
-    [now, v.checks],
-    () => [
-      if (now.fault case final f?)
-        ViewCheck(level: ViewCheckLevel.bad, text: f),
-      ...v.checks,
-    ].lock,
-  );
+  return _checks.of([now, v.checks], () => [
+    if (now.fault case final f?)
+      ViewCheck(level: ViewCheckLevel.bad, text: f),
+    ...v.checks,
+  ].lock);
 }
