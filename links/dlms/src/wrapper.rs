@@ -44,14 +44,23 @@ impl Header {
 
 /// One wrapped APDU; `None` when it is longer than a wrapper can say.
 pub fn wrap(source: u16, dest: u16, apdu: &[u8]) -> Option<Vec<u8>> {
-    let len = u16::try_from(apdu.len()).ok()?;
     let mut out = Vec::with_capacity(HEADER + apdu.len());
+    wrap_into(&mut out, source, dest, apdu).then_some(out)
+}
+
+/// Append one wrapped APDU to `out`; `false` (nothing appended) when it
+/// is longer than a wrapper can say.
+pub fn wrap_into(out: &mut Vec<u8>, source: u16, dest: u16, apdu: &[u8]) -> bool {
+    let Ok(len) = u16::try_from(apdu.len()) else {
+        return false;
+    };
+    out.reserve(HEADER + apdu.len());
     out.extend_from_slice(&VERSION.to_be_bytes());
     out.extend_from_slice(&source.to_be_bytes());
     out.extend_from_slice(&dest.to_be_bytes());
     out.extend_from_slice(&len.to_be_bytes());
     out.extend_from_slice(apdu);
-    Some(out)
+    true
 }
 
 #[cfg(test)]

@@ -12,11 +12,15 @@
 //! released, the stream breaks, or a request goes unanswered (then the
 //! next request associates again: the meter may have restarted).
 
-use crate::acse::{self, Aare, Auth};
-use crate::axdr::Data;
-use crate::hdlc::{self, Control, Frame, FrameReader, Sizes};
-use crate::wrapper;
-use crate::xdlms::{self, Access, AttrRef, GetResult, Response};
+use crate::acse::{self, Aare, Auth, Conformance, Rejection};
+use crate::axdr::{AxdrError, Data};
+use crate::convert;
+use crate::hdlc::{self, Control, Frame, FrameReader, HdlcAddress, Sizes, UFrame};
+use crate::wrapper::{self, WrapperError};
+use crate::xdlms::{
+    self, Access, AccessResult, ActionFailure, ActionResult, AttrRef, Exception, GetResult,
+    MethodRef, Refusal, Response, ServiceError, XdlmsError,
+};
 use std::collections::HashMap;
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -32,6 +36,9 @@ impl<T: AsyncRead + AsyncWrite + Send + Unpin> Stream for T {}
 pub const MAX_BLOCKS: u32 = 10_000;
 /// Bytes of one long Get answer at most.
 pub const MAX_ANSWER: usize = 16 << 20;
+/// Attributes whose type a session keeps for writes at most (the
+/// writable points' attributes, [`Session::remember_type`]).
+pub const MAX_TYPES: usize = 4096;
 
 /// How the APDUs travel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, wyrm_link_sdk::ParamEnum)]
@@ -53,6 +60,96 @@ pub struct Key {
     pub physical: u16,
 }
 
+/// Why a stream is gone.
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+pub enum Broken {
+    /// A read or a write failed.
+    #[error("{0}")]
+    Io(std::io::ErrorKind),
+    #[error("connection closed by the meter")]
+    Closed,
+    /// A wrapper header the link cannot follow.
+    #[error(transparent)]
+    Wrapper(#[from] WrapperError),
+}
+
+/// Why the meter refused to talk (the association or the HDLC link).
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+pub enum Refused {
+    #[error("{0}")]
+    Association(Rejection),
+    #[error("HDLC: the meter answered the SNRM with DM (disconnected mode)")]
+    Disconnected,
+}
+
+impl Refused {
+    /// The meter refused the credentials.
+    pub fn authentication(&self) -> bool {
+        matches!(self, Refused::Association(r) if r.authentication())
+    }
+}
+
+/// The meter answered, but not with what was asked.
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+pub enum Denial {
+    /// A `Data-Access-Result` (a Get or a Set).
+    #[error("{0}")]
+    Access(Refusal),
+    /// An `Action-Result`.
+    #[error("{0}")]
+    Action(ActionFailure),
+    #[error("{0}")]
+    Exception(Exception),
+    #[error("{0}")]
+    Service(ServiceError),
+    /// The request is longer than the meter takes (not sent).
+    #[error("request of {len} bytes, longer than the meter takes ({max})")]
+    TooLong { len: usize, max: u16 },
+}
+
+/// An answer that does not fit the request (or a request the framing
+/// cannot carry).
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+pub enum ProtocolError {
+    #[error(transparent)]
+    Xdlms(#[from] XdlmsError),
+    /// A list answer that came in blocks.
+    #[error(transparent)]
+    Axdr(#[from] AxdrError),
+    /// The value of one attribute that came in blocks.
+    #[error("{attr}: {err}")]
+    Value { attr: AttrRef, err: AxdrError },
+    #[error("AARE: {0}")]
+    Aare(#[from] acse::AcseError),
+    #[error("HDLC: no link")]
+    NoLink,
+    #[error("HDLC client address {0} > 127")]
+    ClientAddress(u16),
+    #[error("HDLC: the meter sent {}: the link is down", frame_name(*.0))]
+    LinkDown(std::result::Result<UFrame, u8>),
+    #[error("HDLC: answer too long")]
+    HdlcTooLong,
+    #[error("APDU too long for the wrapper")]
+    WrapperTooLong,
+    #[error("answer too long")]
+    TooLong,
+    #[error("first block is {0}")]
+    FirstBlock(u32),
+    #[error("block {got} after block {after}")]
+    BlockOrder { got: u32, after: u32 },
+    #[error("{results} results for {attrs} attributes")]
+    ListLength { results: usize, attrs: usize },
+    #[error("unexpected answer: {0}")]
+    Unexpected(&'static str),
+}
+
+fn frame_name(f: std::result::Result<UFrame, u8>) -> &'static str {
+    match f {
+        Ok(f) => f.name(),
+        Err(_) => "an unnumbered frame",
+    }
+}
+
 /// What a request failed of; [`SessionError::driver`] maps it to the node
 /// that fails.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
@@ -60,20 +157,38 @@ pub enum SessionError {
     /// The stream is gone (closed, an I/O error, a framing it cannot
     /// follow).
     #[error("{0}")]
-    Broken(String),
+    Broken(Broken),
     /// No answer in time.
     #[error("no answer within {0:?}")]
     Timeout(Duration),
     /// The meter refused the association (or the HDLC link).
     #[error("{0}")]
-    Refused(String),
+    Refused(Refused),
     /// The meter answered, but not with the value (a data access result,
     /// an exception).
     #[error("{0}")]
-    Access(String),
+    Access(Denial),
     /// An answer that does not fit the request.
     #[error("{0}")]
-    Protocol(String),
+    Protocol(ProtocolError),
+}
+
+impl From<ProtocolError> for SessionError {
+    fn from(e: ProtocolError) -> Self {
+        SessionError::Protocol(e)
+    }
+}
+
+impl From<Broken> for SessionError {
+    fn from(e: Broken) -> Self {
+        SessionError::Broken(e)
+    }
+}
+
+impl From<Denial> for SessionError {
+    fn from(e: Denial) -> Self {
+        SessionError::Access(e)
+    }
 }
 
 impl SessionError {
@@ -83,11 +198,11 @@ impl SessionError {
     pub fn driver(&self) -> wyrm_link_sdk::driver::DriverError {
         use wyrm_link_sdk::driver::DriverError;
         match self {
-            SessionError::Broken(m) => DriverError::Transport(m.clone()),
-            SessionError::Access(m) => DriverError::Point(m.clone()),
-            e @ (SessionError::Timeout(_)
-            | SessionError::Refused(_)
-            | SessionError::Protocol(_)) => DriverError::Device(e.to_string()),
+            SessionError::Broken(_) => DriverError::Transport(self.to_string()),
+            SessionError::Access(_) => DriverError::Point(self.to_string()),
+            SessionError::Timeout(_) | SessionError::Refused(_) | SessionError::Protocol(_) => {
+                DriverError::Device(self.to_string())
+            }
         }
     }
 }
@@ -95,13 +210,13 @@ impl SessionError {
 type Result<T> = std::result::Result<T, SessionError>;
 
 fn broken(e: std::io::Error) -> SessionError {
-    SessionError::Broken(e.to_string())
+    SessionError::Broken(Broken::Io(e.kind()))
 }
 
 /// An open association.
 #[derive(Debug, Clone, Copy)]
 struct Assoc {
-    conformance: u32,
+    conformance: Conformance,
     /// The longest APDU the server takes.
     max_pdu: u16,
     /// The server refused a with-list Get once: Normal from then on.
@@ -114,6 +229,9 @@ struct Link {
     sizes: Sizes,
     ns: u8,
     nr: u8,
+    /// The client's and the server's address of the link.
+    me: HdlcAddress,
+    them: HdlcAddress,
 }
 
 /// How an association is opened: who and with what.
@@ -142,17 +260,33 @@ struct WrapReader {
 }
 
 impl WrapReader {
-    fn next_frame(&mut self) -> Option<std::result::Result<(wrapper::Header, Vec<u8>), String>> {
+    fn next_frame(
+        &mut self,
+    ) -> Option<std::result::Result<(wrapper::Header, Vec<u8>), WrapperError>> {
         let head: [u8; wrapper::HEADER] = self.buf.get(..wrapper::HEADER)?.try_into().ok()?;
         let h = match wrapper::Header::parse(&head) {
             Ok(h) => h,
-            Err(e) => return Some(Err(e.to_string())),
+            Err(e) => return Some(Err(e)),
         };
         let end = wrapper::HEADER + usize::from(h.len);
-        let apdu = self.buf.get(wrapper::HEADER..end)?.to_vec();
-        self.buf.drain(..end);
+        if self.buf.len() < end {
+            return None;
+        }
+        // the frame's bytes become the APDU: what follows moves to a
+        // buffer of its own (usually nothing), the header is cut off
+        let rest = self.buf.split_off(end);
+        let mut apdu = std::mem::replace(&mut self.buf, rest);
+        apdu.drain(..wrapper::HEADER);
         Some(Ok((h, apdu)))
     }
+}
+
+/// The type a write takes for one attribute, and the scaler a poll
+/// applied to it.
+#[derive(Debug)]
+struct Written {
+    template: Data,
+    scaler: i8,
 }
 
 /// A stream with its framing and associations.
@@ -168,12 +302,13 @@ pub struct Session {
     pub stats: Stats,
     outcomes: Vec<Outcome>,
     /// Why the stream is gone, once it is.
-    dead: Option<String>,
-    /// The last value read of each attribute and the scaler applied to it:
-    /// a write takes its type.
-    last: HashMap<(Key, AttrRef), Data>,
-    /// The scaler a poll applied to each attribute (a write undoes it).
-    scales: HashMap<(Key, AttrRef), i8>,
+    dead: Option<Broken>,
+    /// The type of the last value a poll read of each writable point's
+    /// attribute and the scaler applied to it: a write takes the type and
+    /// undoes the scaler. At most [`MAX_TYPES`].
+    types: HashMap<(Key, AttrRef), Written>,
+    /// The bytes of the frames being sent (kept between frames).
+    tx: Vec<u8>,
 }
 
 impl Session {
@@ -190,8 +325,8 @@ impl Session {
             stats: Stats::default(),
             outcomes: Vec::new(),
             dead: None,
-            last: HashMap::new(),
-            scales: HashMap::new(),
+            types: HashMap::new(),
+            tx: Vec::new(),
         }
     }
 
@@ -204,30 +339,46 @@ impl Session {
     }
 
     /// Why the stream is gone, if it is.
-    pub fn dead(&self) -> Option<&str> {
-        self.dead.as_deref()
+    pub fn dead(&self) -> Option<&Broken> {
+        self.dead.as_ref()
     }
 
     pub fn take_outcomes(&mut self) -> Vec<Outcome> {
         std::mem::take(&mut self.outcomes)
     }
 
-    /// The last value read of `attr` through `key`.
-    pub fn last_value(&self, key: Key, attr: &AttrRef) -> Option<&Data> {
-        self.last.get(&(key, *attr))
+    /// The type a write of `attr` through `key` takes (that of the last
+    /// value a poll read) and the scaler the poll applied.
+    pub fn write_type(&self, key: Key, attr: &AttrRef) -> Option<(&Data, i8)> {
+        self.types
+            .get(&(key, *attr))
+            .map(|w| (&w.template, w.scaler))
     }
 
-    /// The scaler a poll applied to `attr` through `key` (0 when none).
-    pub fn scale(&self, key: Key, attr: &AttrRef) -> i8 {
-        self.scales.get(&(key, *attr)).map_or(0, |s| *s)
-    }
-
-    pub fn set_scale(&mut self, key: Key, attr: AttrRef, scaler: i8) {
-        self.scales.insert((key, attr), scaler);
-    }
-
-    fn remember(&mut self, key: Key, attr: AttrRef, d: &Data) {
-        self.last.insert((key, attr), d.clone());
+    /// Keep the type of `d`, read of `attr` through `key` and scaled by
+    /// `scaler`, for a write (a writable point's poll). Nothing is built
+    /// while the kept type still fits; a value too large to keep the type
+    /// of, or a new attribute beyond [`MAX_TYPES`], is not kept.
+    pub fn remember_type(&mut self, key: Key, attr: AttrRef, d: &Data, scaler: i8) {
+        if let Some(w) = self.types.get_mut(&(key, attr)) {
+            w.scaler = scaler;
+            if !convert::fits_template(&w.template, d) {
+                match convert::type_template(d) {
+                    Some(t) => w.template = t,
+                    None => {
+                        self.types.remove(&(key, attr));
+                    }
+                }
+            }
+            return;
+        }
+        if self.types.len() >= MAX_TYPES {
+            trace!("{attr}: {MAX_TYPES} types kept, this one is not");
+            return;
+        }
+        if let Some(template) = convert::type_template(d) {
+            self.types.insert((key, attr), Written { template, scaler });
+        }
     }
 
     /// Whether the association of `key` is open.
@@ -247,6 +398,14 @@ impl Session {
         e
     }
 
+    /// Write `self.tx` (the frame built there).
+    async fn write_tx(&mut self) -> Result<()> {
+        let tx = std::mem::take(&mut self.tx);
+        let r = self.write(&tx).await;
+        self.tx = tx;
+        r
+    }
+
     async fn write(&mut self, bytes: &[u8]) -> Result<()> {
         self.io.write_all(bytes).await.map_err(broken)?;
         self.io.flush().await.map_err(broken)?;
@@ -259,9 +418,7 @@ impl Session {
         let mut chunk = [0u8; 2048];
         let n = self.io.read(&mut chunk).await.map_err(broken)?;
         let Some(got) = chunk.get(..n).filter(|g| !g.is_empty()) else {
-            return Err(SessionError::Broken(
-                "connection closed by the meter".into(),
-            ));
+            return Err(SessionError::Broken(Broken::Closed));
         };
         match self.framing {
             Framing::Hdlc => self.hdlc.push(got),
@@ -272,11 +429,17 @@ impl Session {
 
     // ---- HDLC ------------------------------------------------------------
 
-    /// The next frame between `key`'s server and client; others are
-    /// skipped, broken ones counted.
-    async fn hdlc_frame(&mut self, key: &Key) -> Result<Frame> {
-        let me = hdlc::client_address(client_octet(key)?);
-        let them = hdlc::server_address(key.server, key.physical);
+    /// The client's and the server's address of `key`.
+    fn hdlc_addresses(key: &Key) -> Result<(HdlcAddress, HdlcAddress)> {
+        Ok((
+            hdlc::client_address(client_octet(key)?),
+            hdlc::server_address(key.server, key.physical),
+        ))
+    }
+
+    /// The next frame from `them` to `me`; others are skipped, broken ones
+    /// counted.
+    async fn hdlc_frame(&mut self, me: HdlcAddress, them: HdlcAddress) -> Result<Frame> {
         loop {
             while let Some(f) = self.hdlc.next_frame() {
                 match f {
@@ -295,21 +458,26 @@ impl Session {
         }
     }
 
+    /// Send one frame from `me` to `them` whose information field is the
+    /// pieces of `info`.
     async fn hdlc_send(
         &mut self,
-        key: &Key,
+        (me, them): (HdlcAddress, HdlcAddress),
         control: u8,
         segmented: bool,
-        info: Vec<u8>,
+        info: &[&[u8]],
     ) -> Result<()> {
-        let f = Frame {
-            segmented,
-            dest: hdlc::server_address(key.server, key.physical),
-            src: hdlc::client_address(client_octet(key)?),
-            control,
-            info,
-        };
-        self.write(&f.encode()).await
+        self.tx.clear();
+        hdlc::encode_into(&mut self.tx, segmented, them, me, control, info);
+        self.write_tx().await
+    }
+
+    /// The link of `key` (after its UA).
+    fn hdlc_link(&self, key: &Key) -> Result<Link> {
+        self.links
+            .get(key)
+            .copied()
+            .ok_or(SessionError::Protocol(ProtocolError::NoLink))
     }
 
     /// SNRM → UA: the link of `key` is up with the agreed sizes.
@@ -317,115 +485,120 @@ impl Session {
         if self.links.contains_key(key) {
             return Ok(());
         }
+        let (me, them) = Self::hdlc_addresses(key)?;
         let proposed = Sizes {
             tx: hdlc::MAX_INFO,
             rx: hdlc::MAX_INFO,
         };
         let info = hdlc::negotiation(proposed.tx, proposed.rx);
-        self.hdlc_send(key, hdlc::SNRM, false, info).await?;
+        self.hdlc_send((me, them), UFrame::Snrm.octet(), false, &[&info])
+            .await?;
         loop {
-            let f = self.hdlc_frame(key).await?;
+            let f = self.hdlc_frame(me, them).await?;
             match Control::of(f.control) {
-                Control::U(hdlc::UA) => {
+                Control::U(Ok(UFrame::Ua)) => {
                     let link = Link {
                         sizes: Sizes::agreed(proposed, &f.info),
                         ns: 0,
                         nr: 0,
+                        me,
+                        them,
                     };
                     self.links.insert(*key, link);
                     return Ok(());
                 }
-                Control::U(hdlc::DM) => {
-                    return Err(SessionError::Refused(
-                        "HDLC: the meter answered the SNRM with DM (disconnected mode)".into(),
-                    ))
+                Control::U(Ok(UFrame::Dm)) => {
+                    return Err(SessionError::Refused(Refused::Disconnected))
                 }
                 _ => self.stats.late += 1,
             }
         }
     }
 
-    /// Send one APDU as I-frames (segments acknowledged one by one).
+    /// Send one APDU as I-frames (segments acknowledged one by one), each
+    /// encoded straight from the LLC header and the APDU.
     async fn hdlc_send_apdu(&mut self, key: &Key, apdu: &[u8]) -> Result<()> {
-        let mut link = *self
-            .links
-            .get(key)
-            .ok_or_else(|| SessionError::Protocol("HDLC: no link".into()))?;
-        let info = [hdlc::LLC_REQUEST.as_slice(), apdu].concat();
-        let parts: Vec<&[u8]> = info.chunks(link.sizes.tx.max(1)).collect();
-        let count = parts.len();
-        for (i, part) in parts.into_iter().enumerate() {
-            let more = i + 1 < count;
+        let mut link = self.hdlc_link(key)?;
+        let llc = hdlc::LLC_REQUEST.as_slice();
+        let total = llc.len() + apdu.len();
+        let size = link.sizes.tx.max(1);
+        let mut start = 0;
+        while start < total {
+            let end = (start + size).min(total);
+            let head = llc
+                .get(start.min(llc.len())..end.min(llc.len()))
+                .unwrap_or(&[]);
+            let body = apdu
+                .get(start.saturating_sub(llc.len())..end.saturating_sub(llc.len()))
+                .unwrap_or(&[]);
+            let more = end < total;
             let control = Control::I {
                 ns: link.ns,
                 nr: link.nr,
             }
             .octet();
-            self.hdlc_send(key, control, more, part.to_vec()).await?;
+            self.hdlc_send((link.me, link.them), control, more, &[head, body])
+                .await?;
             link.ns = (link.ns + 1) & 7;
             if more {
                 // window 1: the server acknowledges each segment
                 loop {
-                    let f = self.hdlc_frame(key).await?;
+                    let f = self.hdlc_frame(link.me, link.them).await?;
                     match Control::of(f.control) {
                         Control::Rr { nr } if nr == link.ns => break,
-                        Control::U(c) => return Err(self.hdlc_lost(key, c)),
+                        Control::U(u) => return Err(self.hdlc_lost(key, u)),
                         _ => self.stats.late += 1,
                     }
                 }
             }
             self.links.insert(*key, link);
+            start = end;
         }
         Ok(())
     }
 
     /// The server left the link (DM, DISC, FRMR).
-    fn hdlc_lost(&mut self, key: &Key, control: u8) -> SessionError {
+    fn hdlc_lost(&mut self, key: &Key, frame: std::result::Result<UFrame, u8>) -> SessionError {
         self.links.remove(key);
         self.assocs.remove(key);
-        let what = match control {
-            hdlc::DM => "DM",
-            hdlc::FRMR => "FRMR",
-            hdlc::DISC => "DISC",
-            _ => "an unnumbered frame",
-        };
-        SessionError::Protocol(format!("HDLC: the meter sent {what}: the link is down"))
+        SessionError::Protocol(ProtocolError::LinkDown(frame))
     }
 
     /// One APDU from I-frames (segments joined, each acknowledged).
     async fn hdlc_recv_apdu(&mut self, key: &Key) -> Result<Vec<u8>> {
         let mut info = Vec::new();
         loop {
-            let f = self.hdlc_frame(key).await?;
-            let mut link = *self
-                .links
-                .get(key)
-                .ok_or_else(|| SessionError::Protocol("HDLC: no link".into()))?;
+            let mut link = self.hdlc_link(key)?;
+            let f = self.hdlc_frame(link.me, link.them).await?;
             match Control::of(f.control) {
                 Control::I { ns, .. } if ns == link.nr => {
                     link.nr = (link.nr + 1) & 7;
                     self.links.insert(*key, link);
-                    info.extend_from_slice(&f.info);
+                    if info.is_empty() {
+                        info = f.info;
+                    } else {
+                        info.extend_from_slice(&f.info);
+                    }
                     if info.len() > MAX_ANSWER {
-                        return Err(SessionError::Protocol("HDLC: answer too long".into()));
+                        return Err(SessionError::Protocol(ProtocolError::HdlcTooLong));
                     }
                     if !f.segmented {
                         break;
                     }
                     let rr = Control::Rr { nr: link.nr }.octet();
-                    self.hdlc_send(key, rr, false, Vec::new()).await?;
+                    self.hdlc_send((link.me, link.them), rr, false, &[]).await?;
                 }
-                Control::U(c @ (hdlc::DM | hdlc::DISC | hdlc::FRMR)) => {
-                    return Err(self.hdlc_lost(key, c))
+                Control::U(u @ Ok(UFrame::Dm | UFrame::Disc | UFrame::Frmr)) => {
+                    return Err(self.hdlc_lost(key, u))
                 }
                 // a repeated or late frame, or an RR
                 _ => self.stats.late += 1,
             }
         }
-        Ok(match info.strip_prefix(&hdlc::LLC_RESPONSE) {
-            Some(apdu) => apdu.to_vec(),
-            None => info,
-        })
+        if info.starts_with(&hdlc::LLC_RESPONSE) {
+            info.drain(..hdlc::LLC_RESPONSE.len());
+        }
+        Ok(info)
     }
 
     // ---- wrapper -----------------------------------------------------------
@@ -433,7 +606,7 @@ impl Session {
     async fn wrap_recv_apdu(&mut self, key: &Key) -> Result<Vec<u8>> {
         loop {
             while let Some(f) = self.wrap.next_frame() {
-                let (h, apdu) = f.map_err(SessionError::Broken)?;
+                let (h, apdu) = f.map_err(|e| SessionError::Broken(Broken::Wrapper(e)))?;
                 if h.source == key.server && h.dest == key.client {
                     self.stats.frames_in += 1;
                     return Ok(apdu);
@@ -453,10 +626,11 @@ impl Session {
                 self.hdlc_send_apdu(key, apdu).await
             }
             Framing::Wrapper => {
-                let w = wrapper::wrap(key.client, key.server, apdu).ok_or_else(|| {
-                    SessionError::Protocol("APDU too long for the wrapper".into())
-                })?;
-                self.write(&w).await
+                self.tx.clear();
+                if !wrapper::wrap_into(&mut self.tx, key.client, key.server, apdu) {
+                    return Err(SessionError::Protocol(ProtocolError::WrapperTooLong));
+                }
+                self.write_tx().await
             }
         }
     }
@@ -509,8 +683,7 @@ impl Session {
         self.send_apdu(key, apdu).await?;
         loop {
             let answer = self.recv_apdu(key).await?;
-            let resp = xdlms::parse_response(&answer)
-                .map_err(|e| SessionError::Protocol(e.to_string()))?;
+            let resp = xdlms::parse_response(&answer).map_err(ProtocolError::from)?;
             match resp.invoke() {
                 Some(id) if id != invoke => self.stats.late += 1,
                 _ if matches!(resp, Response::Other(_)) => self.stats.late += 1,
@@ -519,11 +692,15 @@ impl Session {
         }
     }
 
-    async fn disc(&mut self, key: &Key) -> Result<()> {
-        self.hdlc_send(key, hdlc::DISC, false, Vec::new()).await?;
+    async fn disc(&mut self, addresses: (HdlcAddress, HdlcAddress)) -> Result<()> {
+        self.hdlc_send(addresses, UFrame::Disc.octet(), false, &[])
+            .await?;
         loop {
-            let f = self.hdlc_frame(key).await?;
-            if matches!(Control::of(f.control), Control::U(hdlc::UA | hdlc::DM)) {
+            let f = self.hdlc_frame(addresses.0, addresses.1).await?;
+            if matches!(
+                Control::of(f.control),
+                Control::U(Ok(UFrame::Ua | UFrame::Dm))
+            ) {
                 return Ok(());
             }
         }
@@ -566,9 +743,9 @@ impl Session {
             Ok(Aare::Rejected(why)) => {
                 // the HDLC link stays up for another try with other
                 // credentials; nothing else is open
-                Err(SessionError::Refused(why))
+                Err(SessionError::Refused(Refused::Association(why)))
             }
-            Err(e) => Err(SessionError::Protocol(format!("AARE: {e}"))),
+            Err(e) => Err(SessionError::Protocol(ProtocolError::Aare(e))),
         };
         self.count(&r, started);
         r
@@ -587,8 +764,11 @@ impl Session {
                 .await
                 .map(|r| r.map(drop)),
             Framing::Hdlc => {
-                self.links.remove(key);
-                tokio::time::timeout(t, self.disc(key)).await
+                let addresses = match self.links.remove(key) {
+                    Some(link) => (link.me, link.them),
+                    None => Self::hdlc_addresses(key)?,
+                };
+                tokio::time::timeout(t, self.disc(addresses)).await
             }
         };
         self.settle(key, r)
@@ -617,11 +797,10 @@ impl Session {
         let apdu = build(invoke);
         if let Some(a) = self.assocs.get(&key) {
             if apdu.len() > usize::from(a.max_pdu) && a.max_pdu > 0 {
-                return Err(SessionError::Access(format!(
-                    "request of {} bytes, longer than the meter takes ({})",
-                    apdu.len(),
-                    a.max_pdu
-                )));
+                return Err(SessionError::Access(Denial::TooLong {
+                    len: apdu.len(),
+                    max: a.max_pdu,
+                }));
             }
         }
         let started = Instant::now();
@@ -630,23 +809,15 @@ impl Session {
             Err(e) => Ok(Err(e)),
         };
         let r = match self.settle(&key, r) {
-            Ok(Response::Exception { state, service }) => {
-                Err(SessionError::Access(xdlms::exception_text(state, service)))
-            }
-            Ok(Response::ServiceError {
-                service,
-                kind,
-                code,
-            }) => Err(SessionError::Access(format!(
-                "confirmed service error {service}/{kind}/{code}"
-            ))),
+            Ok(Response::Exception(e)) => Err(SessionError::Access(Denial::Exception(e))),
+            Ok(Response::ServiceError(e)) => Err(SessionError::Access(Denial::Service(e))),
             other => other,
         };
         self.count(&r, started);
         r
     }
 
-    /// Get one attribute (blocks joined).
+    /// Get one attribute (blocks joined). Nothing of the value is kept.
     pub async fn get(
         &mut self,
         login: &Login,
@@ -662,14 +833,11 @@ impl Session {
                 last, block, raw, ..
             } => match self.blocks(login, last, block, raw).await? {
                 Ok(raw) => Ok(Data::from_bytes(&raw)
-                    .map_err(|e| SessionError::Protocol(format!("{attr}: {e}")))?),
+                    .map_err(|err| ProtocolError::Value { attr: *attr, err })?),
                 Err(refusal) => Err(refusal),
             },
             other => return Err(unexpected(&other)),
         };
-        if let Ok(d) = &result {
-            self.remember(login.key, *attr, d);
-        }
         Ok(result)
     }
 
@@ -686,11 +854,11 @@ impl Session {
             Err(refusal) => return Ok(Err(refusal)),
         };
         if block != 1 {
-            return Err(SessionError::Protocol(format!("first block is {block}")));
+            return Err(SessionError::Protocol(ProtocolError::FirstBlock(block)));
         }
         while !last {
             if block >= MAX_BLOCKS || raw.len() > MAX_ANSWER {
-                return Err(SessionError::Protocol("answer too long".into()));
+                return Err(SessionError::Protocol(ProtocolError::TooLong));
             }
             let resp = self.request(login, |id| xdlms::get_next(id, block)).await?;
             match resp {
@@ -708,9 +876,10 @@ impl Session {
                     block = b;
                 }
                 Response::GetBlock { block: b, .. } => {
-                    return Err(SessionError::Protocol(format!(
-                        "block {b} after block {block}"
-                    )))
+                    return Err(SessionError::Protocol(ProtocolError::BlockOrder {
+                        got: b,
+                        after: block,
+                    }))
                 }
                 other => return Err(unexpected(&other)),
             }
@@ -722,7 +891,7 @@ impl Session {
     pub fn lists(&self, key: &Key) -> bool {
         self.assocs
             .get(key)
-            .is_some_and(|a| a.conformance & acse::MULTIPLE_REFERENCES != 0 && !a.no_lists)
+            .is_some_and(|a| a.conformance.has(Conformance::MULTIPLE_REFERENCES) && !a.no_lists)
     }
 
     /// Get several attributes: one `Get-Request-With-List` when the meter
@@ -733,7 +902,7 @@ impl Session {
         login: &Login,
         attrs: &[AttrRef],
     ) -> Result<Vec<Result<Data>>> {
-        let refused = |r: GetResult| r.map_err(|why| SessionError::Access(why.to_string()));
+        let refused = |r: GetResult| r.map_err(|why| SessionError::Access(Denial::Access(why)));
         self.associate(login).await?;
         if attrs.len() > 1 && self.lists(&login.key) {
             match self.get_list(login, attrs).await {
@@ -768,23 +937,16 @@ impl Session {
             Response::GetBlock {
                 last, block, raw, ..
             } => match self.blocks(login, last, block, raw).await? {
-                Ok(raw) => xdlms::parse_list_body(&raw)
-                    .map_err(|e| SessionError::Protocol(e.to_string()))?,
-                Err(refusal) => return Err(SessionError::Access(refusal.to_string())),
+                Ok(raw) => xdlms::parse_list_body(&raw).map_err(ProtocolError::from)?,
+                Err(refusal) => return Err(SessionError::Access(Denial::Access(refusal))),
             },
             other => return Err(unexpected(&other)),
         };
         if results.len() != attrs.len() {
-            return Err(SessionError::Protocol(format!(
-                "{} results for {} attributes",
-                results.len(),
-                attrs.len()
-            )));
-        }
-        for (a, r) in attrs.iter().zip(&results) {
-            if let Ok(d) = r {
-                self.remember(login.key, *a, d);
-            }
+            return Err(SessionError::Protocol(ProtocolError::ListLength {
+                results: results.len(),
+                attrs: attrs.len(),
+            }));
         }
         Ok(results)
     }
@@ -795,19 +957,22 @@ impl Session {
             .request(login, |id| xdlms::set_normal(id, attr, value))
             .await?;
         match resp {
-            Response::Set { result: 0, .. } => Ok(()),
+            Response::Set {
+                result: Ok(AccessResult::Success),
+                ..
+            } => Ok(()),
             Response::Set { result, .. } => {
-                Err(SessionError::Access(xdlms::Refusal(result).to_string()))
+                Err(SessionError::Access(Denial::Access(Refusal(result))))
             }
             other => Err(unexpected(&other)),
         }
     }
 
-    /// Invoke a method (`method.attr` is the method id).
+    /// Invoke a method.
     pub async fn action(
         &mut self,
         login: &Login,
-        method: &AttrRef,
+        method: &MethodRef,
         args: Option<&Data>,
     ) -> Result<Option<GetResult>> {
         let resp = self
@@ -815,10 +980,12 @@ impl Session {
             .await?;
         match resp {
             Response::Action {
-                result: 0, data, ..
+                result: Ok(ActionResult::Success),
+                data,
+                ..
             } => Ok(data),
             Response::Action { result, .. } => {
-                Err(SessionError::Access(xdlms::action_result_name(result)))
+                Err(SessionError::Access(Denial::Action(ActionFailure(result))))
             }
             other => Err(unexpected(&other)),
         }
@@ -826,7 +993,7 @@ impl Session {
 }
 
 fn unexpected(r: &Response) -> SessionError {
-    SessionError::Protocol(format!("unexpected answer {r:?}"))
+    SessionError::Protocol(ProtocolError::Unexpected(r.kind()))
 }
 
 /// The client address of HDLC (one octet: below 128).
@@ -834,5 +1001,45 @@ fn client_octet(key: &Key) -> Result<u8> {
     u8::try_from(key.client)
         .ok()
         .filter(|c| *c < 0x80)
-        .ok_or_else(|| SessionError::Protocol(format!("HDLC client address {} > 127", key.client)))
+        .ok_or(SessionError::Protocol(ProtocolError::ClientAddress(
+            key.client,
+        )))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::obis::{ClassId, Obis};
+
+    /// A write keeps the type of a polled value, not the value, and only
+    /// for so many attributes.
+    #[test]
+    fn types_kept_for_writes_are_small_and_bounded() {
+        let (io, _far) = tokio::io::duplex(8);
+        let mut s = Session::new(Box::new(io), Framing::Wrapper, Duration::from_millis(10));
+        let key = Key {
+            client: 16,
+            server: 1,
+            physical: 0,
+        };
+        let attr = |i: u16| {
+            let [hi, lo] = i.to_be_bytes();
+            AttrRef::new(ClassId::DATA, Obis([0, 0, 96, 14, hi, lo]), 2)
+        };
+        let big = Data::Array(vec![Data::OctetString(vec![0; 1000]); 1000]);
+        s.remember_type(key, attr(0), &big, 0);
+        let small = Data::Array(vec![Data::OctetString(Vec::new())]);
+        assert_eq!(s.write_type(key, &attr(0)), Some((&small, 0)));
+        // another type read later replaces it, with the poll's scaler
+        s.remember_type(key, attr(0), &Data::Unsigned(1), -1);
+        assert_eq!(s.write_type(key, &attr(0)), Some((&Data::Unsigned(1), -1)));
+        assert_eq!(s.write_type(key, &attr(1)), None);
+        for i in 0..u16::try_from(MAX_TYPES + 10).unwrap() {
+            s.remember_type(key, attr(i), &Data::Unsigned(2), 0);
+        }
+        assert_eq!(s.types.len(), MAX_TYPES);
+        // one kept goes on being updated
+        s.remember_type(key, attr(0), &Data::Long(3), 1);
+        assert_eq!(s.write_type(key, &attr(0)), Some((&Data::Long(3), 1)));
+    }
 }

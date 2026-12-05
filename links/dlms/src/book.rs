@@ -6,7 +6,7 @@
 
 use crate::axdr::Data;
 use crate::convert;
-use crate::obis::{self, Obis};
+use crate::obis::{self, ClassId, Obis};
 use std::collections::{BTreeMap, HashSet};
 use thiserror::Error;
 use wyrm_core::Value;
@@ -62,7 +62,7 @@ pub enum BookError {
 /// One `object_list_element`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
-    pub class_id: u16,
+    pub class_id: ClassId,
     pub version: u8,
     pub obis: Obis,
     /// The access to the value attribute (2), `None` when not listed.
@@ -92,7 +92,7 @@ fn entry(d: &Data) -> Result<Entry, BookError> {
         .and_then(|attrs| attrs.iter().find_map(value_access))
         .unwrap_or(Access::None);
     Ok(Entry {
-        class_id: *class_id,
+        class_id: ClassId(*class_id),
         version: *version,
         obis,
         access,
@@ -113,7 +113,7 @@ pub struct Row {
     /// The point id it makes: the OBIS code with dots.
     pub id: String,
     pub obis: Obis,
-    pub class_id: u16,
+    pub class_id: ClassId,
     pub version: u8,
     pub name: String,
     pub ty: RowType,
@@ -132,8 +132,8 @@ impl Row {
 }
 
 /// The classes whose objects are read with the book (value and scaler).
-pub fn with_value(class_id: u16) -> bool {
-    matches!(class_id, 1 | 3 | 4 | 5 | 8)
+pub fn with_value(class_id: ClassId) -> bool {
+    class_id == ClassId::DATA || class_id == ClassId::CLOCK || class_id.is_register()
 }
 
 /// What was read of an object with the book: its value and its
@@ -144,14 +144,16 @@ pub struct Read {
     pub scaler_unit: Option<(i8, u8)>,
 }
 
-fn row_type(class_id: u16, value: Option<&Data>) -> RowType {
+fn row_type(class_id: ClassId, value: Option<&Data>) -> RowType {
     match (class_id, value) {
-        (3..=5, _) => RowType::Number,
-        (8, _) => RowType::Text,
-        (70, _) => RowType::Bool,
+        (c, _) if c.is_register() => RowType::Number,
+        (ClassId::CLOCK, _) => RowType::Text,
+        (ClassId::DISCONNECT_CONTROL, _) => RowType::Bool,
         (_, Some(Data::Bool(_))) => RowType::Bool,
         (_, Some(Data::Enum(_))) => RowType::Enum,
-        (_, Some(Data::Array(_) | Data::Structure(_))) | (7, _) => RowType::Map,
+        (_, Some(Data::Array(_) | Data::Structure(_))) | (ClassId::PROFILE_GENERIC, _) => {
+            RowType::Map
+        }
         (_, Some(d)) if d.as_i128().is_some() => RowType::Number,
         (_, Some(Data::Float32(_) | Data::Float64(_))) => RowType::Number,
         _ => RowType::Text,
@@ -219,7 +221,7 @@ impl Row {
             Column::Id => Value::Str(self.id.clone()),
             Column::Address => Value::Str(self.address()),
             Column::Name => Value::Str(self.name.clone()),
-            Column::ClassId => Value::UInt(u64::from(self.class_id)),
+            Column::ClassId => Value::UInt(u64::from(self.class_id.0)),
             Column::Version => Value::UInt(u64::from(self.version)),
             Column::Type => Value::from(self.ty.name()),
             Column::Unit => Value::Str(self.unit.clone()),

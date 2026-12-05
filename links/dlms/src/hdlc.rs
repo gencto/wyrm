@@ -19,11 +19,25 @@ pub const DEFAULT_INFO: usize = 128;
 /// The longest information field the link proposes and takes.
 pub const MAX_INFO: usize = 2030;
 
-pub const SNRM: u8 = 0x93;
-pub const UA: u8 = 0x73;
-pub const DISC: u8 = 0x53;
-pub const DM: u8 = 0x1F;
-pub const FRMR: u8 = 0x97;
+wyrm_core::wire_enum! {
+    /// The unnumbered frames, by their control octet with the poll/final
+    /// bit set.
+    pub enum UFrame {
+        Snrm = 0x93 => "SNRM",
+        Ua = 0x73 => "UA",
+        Disc = 0x53 => "DISC",
+        Dm = 0x1F => "DM",
+        Frmr = 0x97 => "FRMR",
+        Ui = 0x13 => "UI",
+    }
+}
+
+impl UFrame {
+    /// The control octet of this frame (poll/final bit set).
+    pub const fn octet(self) -> u8 {
+        self.code()
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Error)]
 pub enum HdlcError {
@@ -56,27 +70,61 @@ pub fn crc16(bytes: &[u8]) -> u16 {
     !crc
 }
 
+/// An HDLC address of one, two or four octets, as it is sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct HdlcAddress {
+    bytes: [u8; 4],
+    len: u8,
+}
+
+impl HdlcAddress {
+    /// The address of these octets (1 to 4; `None` otherwise).
+    pub fn from_slice(b: &[u8]) -> Option<HdlcAddress> {
+        let len = u8::try_from(b.len()).ok().filter(|n| (1..=4).contains(n))?;
+        let mut bytes = [0u8; 4];
+        bytes.get_mut(..b.len())?.copy_from_slice(b);
+        Some(HdlcAddress { bytes, len })
+    }
+
+    /// The octets as they are sent.
+    pub fn as_bytes(&self) -> &[u8] {
+        self.bytes.get(..usize::from(self.len)).unwrap_or(&[])
+    }
+}
+
 /// The client's address (one octet; the link's client SAPs are < 128).
-pub fn client_address(addr: u8) -> Vec<u8> {
-    vec![((addr & 0x7F) << 1) | 1]
+pub fn client_address(addr: u8) -> HdlcAddress {
+    HdlcAddress {
+        bytes: [((addr & 0x7F) << 1) | 1, 0, 0, 0],
+        len: 1,
+    }
 }
 
 /// A server's address: the logical device (upper) and the physical device
 /// (lower, 0 = none). One octet with no lower address, two while both are
 /// below 128, four otherwise (14 bits each).
-pub fn server_address(upper: u16, lower: u16) -> Vec<u8> {
+pub fn server_address(upper: u16, lower: u16) -> HdlcAddress {
     let seven = |v: u16, shift: u32| -> u8 { u8::try_from((v >> shift) & 0x7F).unwrap_or(0x7F) };
     if lower == 0 && upper < 0x80 {
-        vec![(seven(upper, 0) << 1) | 1]
+        HdlcAddress {
+            bytes: [(seven(upper, 0) << 1) | 1, 0, 0, 0],
+            len: 1,
+        }
     } else if upper < 0x80 && lower < 0x80 {
-        vec![seven(upper, 0) << 1, (seven(lower, 0) << 1) | 1]
+        HdlcAddress {
+            bytes: [seven(upper, 0) << 1, (seven(lower, 0) << 1) | 1, 0, 0],
+            len: 2,
+        }
     } else {
-        vec![
-            seven(upper, 7) << 1,
-            seven(upper, 0) << 1,
-            seven(lower, 7) << 1,
-            (seven(lower, 0) << 1) | 1,
-        ]
+        HdlcAddress {
+            bytes: [
+                seven(upper, 7) << 1,
+                seven(upper, 0) << 1,
+                seven(lower, 7) << 1,
+                (seven(lower, 0) << 1) | 1,
+            ],
+            len: 4,
+        }
     }
 }
 
@@ -85,8 +133,8 @@ pub fn server_address(upper: u16, lower: u16) -> Vec<u8> {
 pub struct Frame {
     /// The segmentation bit: more of this information follows.
     pub segmented: bool,
-    pub dest: Vec<u8>,
-    pub src: Vec<u8>,
+    pub dest: HdlcAddress,
+    pub src: HdlcAddress,
     pub control: u8,
     pub info: Vec<u8>,
 }
@@ -105,8 +153,8 @@ pub enum Control {
         nr: u8,
     },
     /// An unnumbered frame (SNRM, UA, DISC, DM, FRMR, UI), poll/final bit
-    /// set.
-    U(u8),
+    /// set; the raw octet of one the link does not know.
+    U(Result<UFrame, u8>),
 }
 
 impl Control {
@@ -121,7 +169,7 @@ impl Control {
         } else if c & 0x0F == 0x05 {
             Control::Rnr { nr: c >> 5 }
         } else {
-            Control::U(c | 0x10)
+            Control::U(UFrame::try_from(c | 0x10))
         }
     }
 
@@ -131,7 +179,8 @@ impl Control {
             Control::I { ns, nr } => ((nr & 7) << 5) | 0x10 | ((ns & 7) << 1),
             Control::Rr { nr } => ((nr & 7) << 5) | 0x11,
             Control::Rnr { nr } => ((nr & 7) << 5) | 0x15,
-            Control::U(c) => c | 0x10,
+            Control::U(Ok(f)) => f.octet(),
+            Control::U(Err(c)) => c | 0x10,
         }
     }
 }
@@ -139,28 +188,15 @@ impl Control {
 impl Frame {
     /// The frame with its flags.
     pub fn encode(&self) -> Vec<u8> {
-        let header = 2 + self.dest.len() + self.src.len() + 1;
-        let len = if self.info.is_empty() {
-            header + 2
-        } else {
-            header + 2 + self.info.len() + 2
-        };
-        let len = u16::try_from(len).unwrap_or(0x7FF) & 0x7FF;
-        let format = 0xA000 | if self.segmented { 0x0800 } else { 0 } | len;
-        let mut out = Vec::with_capacity(usize::from(len) + 2);
-        out.push(FLAG);
-        out.extend_from_slice(&format.to_be_bytes());
-        out.extend_from_slice(&self.dest);
-        out.extend_from_slice(&self.src);
-        out.push(self.control);
-        if !self.info.is_empty() {
-            let hcs = crc16(out.get(1..).unwrap_or(&[]));
-            out.extend_from_slice(&hcs.to_le_bytes());
-            out.extend_from_slice(&self.info);
-        }
-        let fcs = crc16(out.get(1..).unwrap_or(&[]));
-        out.extend_from_slice(&fcs.to_le_bytes());
-        out.push(FLAG);
+        let mut out = Vec::new();
+        encode_into(
+            &mut out,
+            self.segmented,
+            self.dest,
+            self.src,
+            self.control,
+            &[&self.info],
+        );
         out
     }
 
@@ -197,12 +233,51 @@ impl Frame {
         };
         Ok(Frame {
             segmented: format & 0x0800 != 0,
-            dest: dest.to_vec(),
-            src: src.to_vec(),
+            dest: HdlcAddress::from_slice(dest).ok_or(HdlcError::Address)?,
+            src: HdlcAddress::from_slice(src).ok_or(HdlcError::Address)?,
             control: *control,
             info,
         })
     }
+}
+
+/// Append one frame with its flags to `out`: the information field is the
+/// pieces of `info` one after the other (none: a frame without one), so a
+/// segment is sent from the slices it is cut of, without a copy first.
+pub fn encode_into(
+    out: &mut Vec<u8>,
+    segmented: bool,
+    dest: HdlcAddress,
+    src: HdlcAddress,
+    control: u8,
+    info: &[&[u8]],
+) {
+    let info_len: usize = info.iter().map(|p| p.len()).sum();
+    let header = 2 + dest.as_bytes().len() + src.as_bytes().len() + 1;
+    let len = if info_len == 0 {
+        header + 2
+    } else {
+        header + 2 + info_len + 2
+    };
+    let len = u16::try_from(len).unwrap_or(0x7FF) & 0x7FF;
+    let format = 0xA000 | if segmented { 0x0800 } else { 0 } | len;
+    out.reserve(usize::from(len) + 2);
+    out.push(FLAG);
+    let start = out.len();
+    out.extend_from_slice(&format.to_be_bytes());
+    out.extend_from_slice(dest.as_bytes());
+    out.extend_from_slice(src.as_bytes());
+    out.push(control);
+    if info_len > 0 {
+        let hcs = crc16(out.get(start..).unwrap_or(&[]));
+        out.extend_from_slice(&hcs.to_le_bytes());
+        for piece in info {
+            out.extend_from_slice(piece);
+        }
+    }
+    let fcs = crc16(out.get(start..).unwrap_or(&[]));
+    out.extend_from_slice(&fcs.to_le_bytes());
+    out.push(FLAG);
 }
 
 /// An address: octets up to the first whose low bit is set (≤ 4).
@@ -377,7 +452,7 @@ mod tests {
             segmented: false,
             dest: server_address(1, 0),
             src: client_address(16),
-            control: SNRM,
+            control: UFrame::Snrm.octet(),
             info: Vec::new(),
         };
         let bytes = f.encode();
@@ -393,12 +468,18 @@ mod tests {
 
     #[test]
     fn addresses() {
-        assert_eq!(server_address(1, 0), [0x03]);
+        assert_eq!(server_address(1, 0).as_bytes(), [0x03]);
         // logical 1, physical 17: Green Book two-octet form
-        assert_eq!(server_address(1, 17), [0x02, 0x23]);
+        assert_eq!(server_address(1, 17).as_bytes(), [0x02, 0x23]);
         // physical 0x3FFF (broadcast in four octets)
-        assert_eq!(server_address(1, 0x3FFF), [0x00, 0x02, 0xFE, 0xFF]);
-        assert_eq!(client_address(1), [0x03]);
+        assert_eq!(
+            server_address(1, 0x3FFF).as_bytes(),
+            [0x00, 0x02, 0xFE, 0xFF]
+        );
+        assert_eq!(client_address(1).as_bytes(), [0x03]);
+        assert_eq!(HdlcAddress::from_slice(&[0x03]), Some(client_address(1)));
+        assert_eq!(HdlcAddress::from_slice(&[]), None);
+        assert_eq!(HdlcAddress::from_slice(&[0, 0, 0, 0, 1]), None);
     }
 
     #[test]
@@ -411,6 +492,21 @@ mod tests {
             info: [LLC_REQUEST.as_slice(), &[0xC0, 0x01, 0xC1]].concat(),
         };
         assert_eq!(Control::of(f.control), Control::I { ns: 3, nr: 5 });
+        assert_eq!(Control::of(0x93), Control::U(Ok(UFrame::Snrm)));
+        assert_eq!(Control::of(0x83), Control::U(Ok(UFrame::Snrm)));
+        assert_eq!(Control::of(0xE3), Control::U(Err(0xF3)));
+        assert_eq!(Control::U(Ok(UFrame::Dm)).octet(), 0x1F);
+        // a segment encoded from its pieces is the frame of the joined field
+        let mut pieces = Vec::new();
+        encode_into(
+            &mut pieces,
+            f.segmented,
+            f.dest,
+            f.src,
+            f.control,
+            &[&LLC_REQUEST, &[0xC0, 0x01, 0xC1]],
+        );
+        assert_eq!(pieces, f.encode());
         let bytes = f.encode();
         // two frames back to back sharing one flag, split across reads,
         // with garbage and idle flags before

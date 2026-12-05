@@ -13,12 +13,13 @@
 
 use crate::acse::{self, Auth, UserDiagnostic};
 use crate::axdr::{Data, DateTime};
-use crate::hdlc::{self, Control, Frame, FrameReader};
-use crate::obis::Obis;
+use crate::hdlc::{self, Control, Frame, FrameReader, UFrame};
+use crate::obis::{ClassId, Obis};
 use crate::session::Framing;
 use crate::wrapper;
 use crate::xdlms::{
-    self, Access, AccessResult, ActionResult, AttrRef, GetResult, Refusal, Request,
+    self, Access, AccessResult, ActionResult, AttrRef, ExceptionService, GetResult, MethodRef,
+    Refusal, Request, StateError,
 };
 use std::collections::{BTreeMap, VecDeque};
 use std::net::SocketAddr;
@@ -46,7 +47,7 @@ pub const PROFILE_ROWS: i64 = 96;
 /// One COSEM object.
 #[derive(Debug, Clone)]
 pub struct Object {
-    pub class_id: u16,
+    pub class_id: ClassId,
     pub obis: Obis,
     pub attrs: BTreeMap<i8, Data>,
     /// The attributes a Set may change.
@@ -56,7 +57,7 @@ pub struct Object {
 impl Object {
     fn new(class_id: u16, obis: [u8; 6], attrs: Vec<(i8, Data)>) -> Object {
         Object {
-            class_id,
+            class_id: ClassId(class_id),
             obis: Obis(obis),
             attrs: attrs.into_iter().collect(),
             writable: Vec::new(),
@@ -306,25 +307,25 @@ impl Meter {
     fn read(&self, attr: &AttrRef, access: Option<&Access>) -> GetResult {
         let o = self
             .find(attr.obis)
-            .ok_or(Refusal(AccessResult::ObjectUndefined.code()))?;
+            .ok_or(Refusal::from(AccessResult::ObjectUndefined))?;
         if o.class_id != attr.class_id {
-            return Err(Refusal(AccessResult::ClassInconsistent.code()));
+            return Err(Refusal::from(AccessResult::ClassInconsistent));
         }
         match (o.class_id, attr.attr) {
             (_, 1) => Ok(Data::OctetString(o.obis.0.to_vec())),
-            (15, 2) => Ok(self.object_list()),
-            (8, 2) => Ok(self.clock()),
-            (7, 2) => Ok(Meter::buffer(access)),
+            (ClassId::ASSOCIATION_LN, 2) => Ok(self.object_list()),
+            (ClassId::CLOCK, 2) => Ok(self.clock()),
+            (ClassId::PROFILE_GENERIC, 2) => Ok(Meter::buffer(access)),
             (_, a) => o
                 .attrs
                 .get(&a)
                 .cloned()
-                .ok_or(Refusal(AccessResult::ObjectUnavailable.code())),
+                .ok_or(Refusal::from(AccessResult::ObjectUnavailable)),
         }
     }
 
     fn write(&mut self, attr: &AttrRef, value: Data) -> AccessResult {
-        if attr.class_id == 8 && attr.obis == Obis::CLOCK && attr.attr == 2 {
+        if attr.class_id == ClassId::CLOCK && attr.obis == Obis::CLOCK && attr.attr == 2 {
             let t = value
                 .bytes()
                 .and_then(|b| <&[u8; 12]>::try_from(b).ok())
@@ -359,13 +360,14 @@ impl Meter {
         }
     }
 
-    fn act(&mut self, method: &AttrRef) -> ActionResult {
+    fn act(&mut self, method: &MethodRef) -> ActionResult {
         let Some(o) = self.objects.iter_mut().find(|o| o.obis == method.obis) else {
             return ActionResult::ObjectUndefined;
         };
-        let connected = match (o.class_id, method.class_id, method.attr) {
-            (70, 70, 1) => false,
-            (70, 70, 2) => true,
+        const DC: ClassId = ClassId::DISCONNECT_CONTROL;
+        let connected = match (o.class_id, method.class_id, method.method) {
+            (DC, DC, 1) => false,
+            (DC, DC, 2) => true,
             _ => return ActionResult::ObjectUnavailable,
         };
         o.attrs.insert(2, Data::Bool(connected));
@@ -392,13 +394,13 @@ fn list_element(o: &Object) -> Data {
         })
         .collect();
     let methods = match o.class_id {
-        70 => (1..=2)
+        ClassId::DISCONNECT_CONTROL => (1..=2)
             .map(|m| Data::Structure(vec![Data::Integer(m), Data::Enum(1)]))
             .collect(),
         _ => Vec::new(),
     };
     Data::Structure(vec![
-        Data::LongUnsigned(o.class_id),
+        Data::LongUnsigned(o.class_id.0),
         Data::Unsigned(0),
         Data::OctetString(o.obis.0.to_vec()),
         Data::Structure(vec![Data::Array(attrs), Data::Array(methods)]),
@@ -479,14 +481,14 @@ fn associate(meter: &mut Meter, conn: &mut Conn, apdu: &[u8]) -> Vec<u8> {
     match (&meter.password, &info.auth) {
         (None, _) => {}
         (Some(_), Auth::None) => return refuse(meter, UserDiagnostic::AuthenticationRequired),
-        (Some(p), Auth::Low(given)) if p != given => {
+        (Some(p), Auth::Low(given)) if p.as_slice() != given.expose() => {
             return refuse(meter, UserDiagnostic::AuthenticationFailure)
         }
         (Some(_), Auth::Low(_)) => {}
     }
     let mut offered = acse::PROPOSED;
     if !meter.lists && !meter.refuse_lists {
-        offered &= !acse::MULTIPLE_REFERENCES;
+        offered = offered.without(acse::Conformance::MULTIPLE_REFERENCES);
     }
     conn.associated = true;
     conn.client_pdu = match info.max_pdu {
@@ -495,7 +497,7 @@ fn associate(meter: &mut Meter, conn: &mut Conn, apdu: &[u8]) -> Vec<u8> {
     };
     conn.pending = None;
     meter.associations += 1;
-    acse::aare(Ok((info.conformance & offered, meter.max_pdu)))
+    acse::aare(Ok((info.conformance.and(offered), meter.max_pdu)))
 }
 
 /// The answer to one APDU, `None` for none.
@@ -514,14 +516,20 @@ fn answer(meter: &Mutex<Meter>, conn: &mut Conn, apdu: &[u8]) -> Option<Vec<u8>>
         _ => {}
     }
     if !conn.associated {
-        return Some(xdlms::exception(1, 1));
+        return Some(xdlms::exception(
+            StateError::ServiceNotAllowed,
+            ExceptionService::OperationNotPossible,
+        ));
     }
     m.requests += 1;
     let request = match xdlms::parse_request(apdu) {
         Ok(r) => r,
         Err(e) => {
             debug!("dlms sim: request: {e}");
-            return Some(xdlms::exception(2, 2));
+            return Some(xdlms::exception(
+                StateError::ServiceUnknown,
+                ExceptionService::ServiceNotSupported,
+            ));
         }
     };
     Some(match request {
@@ -544,15 +552,26 @@ fn answer(meter: &Mutex<Meter>, conn: &mut Conn, apdu: &[u8]) -> Option<Vec<u8>>
                 Some(p) if p.block == block => {
                     // each request has its own invoke id
                     p.invoke = invoke;
-                    conn.next_block().unwrap_or_else(|| xdlms::exception(1, 1))
+                    conn.next_block().unwrap_or_else(|| {
+                        xdlms::exception(
+                            StateError::ServiceNotAllowed,
+                            ExceptionService::OperationNotPossible,
+                        )
+                    })
                 }
-                _ => xdlms::exception(1, 1),
+                _ => xdlms::exception(
+                    StateError::ServiceNotAllowed,
+                    ExceptionService::OperationNotPossible,
+                ),
             }
         }
         Request::GetList { invoke, attrs } => {
             m.list_requests += 1;
             if !m.lists || m.refuse_lists {
-                return Some(xdlms::exception(2, 2));
+                return Some(xdlms::exception(
+                    StateError::ServiceUnknown,
+                    ExceptionService::ServiceNotSupported,
+                ));
             }
             conn.pending = None;
             let results: Vec<GetResult> = attrs.iter().map(|a| m.read(a, None)).collect();
@@ -563,11 +582,14 @@ fn answer(meter: &Mutex<Meter>, conn: &mut Conn, apdu: &[u8]) -> Option<Vec<u8>>
             invoke,
             attr,
             value,
-        } => xdlms::set_response(invoke, m.write(&attr, value).code()),
+        } => xdlms::set_response(invoke, m.write(&attr, value)),
         Request::Action { invoke, method, .. } => {
-            xdlms::action_response(invoke, m.act(&method).code(), None)
+            xdlms::action_response(invoke, m.act(&method), None)
         }
-        Request::Unknown(..) => xdlms::exception(2, 2),
+        Request::Unknown(..) => xdlms::exception(
+            StateError::ServiceUnknown,
+            ExceptionService::ServiceNotSupported,
+        ),
     })
 }
 
@@ -597,8 +619,8 @@ impl HdlcState {
 fn reply(to: &Frame, control: u8, segmented: bool, info: Vec<u8>) -> Frame {
     Frame {
         segmented,
-        dest: to.src.clone(),
-        src: to.dest.clone(),
+        dest: to.src,
+        src: to.dest,
         control,
         info,
     }
@@ -614,16 +636,16 @@ fn on_frame(meter: &Mutex<Meter>, conn: &mut Conn, st: &mut HdlcState, f: &Frame
         m.hdlc_info.max(16)
     };
     match Control::of(f.control) {
-        Control::U(hdlc::SNRM) => {
+        Control::U(Ok(UFrame::Snrm)) => {
             *st = HdlcState::default();
             *conn = Conn::default();
             let info = hdlc::negotiation(info_size, info_size);
-            Some(reply(f, hdlc::UA, false, info))
+            Some(reply(f, UFrame::Ua.octet(), false, info))
         }
-        Control::U(hdlc::DISC) => {
+        Control::U(Ok(UFrame::Disc)) => {
             *st = HdlcState::default();
             *conn = Conn::default();
-            Some(reply(f, hdlc::UA, false, Vec::new()))
+            Some(reply(f, UFrame::Ua.octet(), false, Vec::new()))
         }
         Control::I { ns, .. } if ns == st.nr => {
             st.nr = (st.nr + 1) & 7;

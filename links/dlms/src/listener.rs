@@ -9,18 +9,29 @@
 //! Peers outside `allowed_peers` (when it is set) are closed at once. A
 //! session is identified within `identify_s` or closed; at most
 //! [`MAX_PENDING`] sessions wait to be identified.
+//!
+//! The sessions kept are bounded: one per identity, at most `max_devices`
+//! (the least used one is closed for a new one, one no device asked for
+//! first). A session whose stream broke is closed when the next one comes
+//! or the next request is counted, and so is one that no device asked for
+//! within `identify_s` of its coming (a meter without a device: `auto_add`
+//! off, a full connection, a stopped device). A device asks for its
+//! identity at its first poll or ping; a meter that dials in again under
+//! an identity a device asked for before is kept at once.
 
+use crate::acse::Auth;
 use crate::axdr::Data;
 use crate::convert;
-use crate::obis::Obis;
-use crate::session::{Framing, Login, Session};
-use crate::xdlms::AttrRef;
-use std::collections::{BTreeMap, HashMap};
+use crate::obis::{ClassId, Obis};
+use crate::session::{Framing, Login, Session, SessionError};
+use crate::xdlms::{AttrRef, Refusal};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 use thiserror::Error;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
+use tokio::time::Instant;
 use tracing::{debug, info};
 use wyrm_core::Value;
 use wyrm_link_sdk::driver::{Arrival, DriverError};
@@ -129,6 +140,8 @@ pub struct ListenCfg {
     pub identify: Duration,
     pub timeout: Duration,
     pub auto_add: bool,
+    /// Sessions kept at most (the connection's `max_devices`).
+    pub max_sessions: usize,
 }
 
 /// A meter's session that is identified.
@@ -137,6 +150,24 @@ pub struct Dialled {
     pub peer: SocketAddr,
     /// When it came (µs since 1970).
     pub since_us: u64,
+    /// When it came (for the bounds).
+    came: Instant,
+    /// When a device last routed a request to it; `None` while none did.
+    used: Option<Instant>,
+}
+
+/// Why a meter that dialled in was not identified.
+#[derive(Debug, Clone, PartialEq, Error)]
+pub enum IdentifyError {
+    #[error(transparent)]
+    Session(#[from] SessionError),
+    #[error("{what}: {refusal}")]
+    Refused { what: AttrRef, refusal: Refusal },
+    #[error("{what}: no identity in a {}", .tag.name())]
+    NoIdentity {
+        what: AttrRef,
+        tag: crate::axdr::Tag,
+    },
 }
 
 struct Ready {
@@ -159,7 +190,10 @@ impl Drop for Task {
 pub struct Listener {
     cfg: ListenCfg,
     rx: mpsc::Receiver<Ready>,
-    pub sessions: HashMap<String, Dialled>,
+    sessions: HashMap<String, Dialled>,
+    /// The identities devices asked for (at most `max_sessions`): a
+    /// session of one of them is kept from its coming.
+    wanted: HashSet<String>,
     note: Option<String>,
     _task: Task,
 }
@@ -185,9 +219,84 @@ impl Listener {
             cfg,
             rx,
             sessions: HashMap::new(),
+            wanted: HashSet::new(),
             note,
             _task: task,
         })
+    }
+
+    /// The session of `identity` and the connection's credentials, for a
+    /// device's request; the identity is remembered as wanted.
+    pub fn route(&mut self, identity: &str) -> Option<(&mut Session, &Auth)> {
+        if !self.wanted.contains(identity) && self.wanted.len() < self.cfg.max_sessions.max(1) {
+            self.wanted.insert(identity.to_owned());
+        }
+        let d = self.sessions.get_mut(identity)?;
+        d.used = Some(Instant::now());
+        Some((&mut d.session, &self.cfg.login.auth))
+    }
+
+    /// Close the session of `identity` (its stream broke).
+    pub fn end(&mut self, identity: &str) {
+        self.sessions.remove(identity);
+    }
+
+    /// Every session kept.
+    pub fn sessions_mut(&mut self) -> impl Iterator<Item = &mut Session> {
+        self.sessions.values_mut().map(|d| &mut d.session)
+    }
+
+    /// Sessions kept.
+    pub fn len(&self) -> usize {
+        self.sessions.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.sessions.is_empty()
+    }
+
+    /// Close the sessions whose stream broke and those no device asked
+    /// for within `identify` of their coming.
+    pub fn prune(&mut self) {
+        let now = Instant::now();
+        let within = self.cfg.identify;
+        self.sessions.retain(|identity, d| {
+            let keep = d.session.dead().is_none()
+                && (d.used.is_some() || now.saturating_duration_since(d.came) < within);
+            if !keep {
+                debug!(%identity, peer = %d.peer, "meter session closed");
+            }
+            keep
+        });
+    }
+
+    /// Keep a session that came: it replaces one of the same identity, and
+    /// beyond `max_sessions` the least used other one is closed (one no
+    /// device asked for first).
+    fn admit(&mut self, r: Ready) {
+        self.prune();
+        let now = Instant::now();
+        let used = self.wanted.contains(&r.identity).then_some(now);
+        let dialled = Dialled {
+            session: r.session,
+            peer: r.peer,
+            since_us: wyrm_core::clock::now_us(),
+            came: now,
+            used,
+        };
+        // a second session of the same meter replaces the first
+        self.sessions.insert(r.identity.clone(), dialled);
+        while self.sessions.len() > self.cfg.max_sessions.max(1) {
+            let victim = self
+                .sessions
+                .iter()
+                .filter(|(identity, _)| **identity != r.identity)
+                .min_by_key(|(_, d)| (d.used.is_some(), d.used.unwrap_or(d.came)))
+                .map(|(identity, _)| identity.clone());
+            let Some(victim) = victim else { break };
+            debug!(identity = %victim, "too many meter sessions: the least used one closed");
+            self.sessions.remove(&victim);
+        }
     }
 
     /// The warning of a listener beyond loopback.
@@ -208,13 +317,8 @@ impl Listener {
             };
             let name = device_name(&r.identity);
             info!(meter = %name, peer = %r.peer, "a meter dialled in");
-            let dialled = Dialled {
-                session: r.session,
-                peer: r.peer,
-                since_us: wyrm_core::clock::now_us(),
-            };
-            // a second session of the same meter replaces the first
-            self.sessions.insert(r.identity.clone(), dialled);
+            let identity = r.identity.clone();
+            self.admit(r);
             if !self.cfg.auto_add {
                 continue;
             }
@@ -224,7 +328,7 @@ impl Listener {
                 crate::acse::Auth::Low(_) => "low",
             };
             let params = Value::Map(BTreeMap::from([
-                ("identity".to_owned(), Value::Str(r.identity.clone())),
+                ("identity".to_owned(), Value::Str(identity.clone())),
                 (
                     "server_address".to_owned(),
                     Value::UInt(u64::from(login.key.server)),
@@ -240,7 +344,7 @@ impl Listener {
             return Ok(Arrival {
                 name,
                 dev,
-                display: Some(r.identity),
+                display: Some(identity),
             });
         }
     }
@@ -341,7 +445,11 @@ async fn accept(listener: TcpListener, cfg: ListenCfg, tx: mpsc::Sender<Ready>) 
 }
 
 /// Associate and read the identity.
-async fn identify(stream: TcpStream, peer: SocketAddr, cfg: &ListenCfg) -> Result<Ready, String> {
+async fn identify(
+    stream: TcpStream,
+    peer: SocketAddr,
+    cfg: &ListenCfg,
+) -> Result<Ready, IdentifyError> {
     if let Err(e) = stream.set_nodelay(true) {
         debug!(%peer, "nodelay: {e}");
     }
@@ -354,17 +462,15 @@ async fn identify(stream: TcpStream, peer: SocketAddr, cfg: &ListenCfg) -> Resul
                 session,
             })
         }
-        IdentifyBy::LogicalDeviceName => AttrRef::new(1, Obis::LDN, 2),
-        IdentifyBy::SerialNumber => AttrRef::new(1, Obis::SERIAL, 2),
+        IdentifyBy::LogicalDeviceName => AttrRef::new(ClassId::DATA, Obis::LDN, 2),
+        IdentifyBy::SerialNumber => AttrRef::new(ClassId::DATA, Obis::SERIAL, 2),
     };
-    let got = session
-        .get(&cfg.login, &what, None)
-        .await
-        .map_err(|e| e.to_string())?;
+    let got = session.get(&cfg.login, &what, None).await?;
     let identity = got
-        .map_err(|refusal| format!("{what}: {refusal}"))
+        .map_err(|refusal| IdentifyError::Refused { what, refusal })
         .and_then(|d: Data| {
-            convert::identity_text(&d).ok_or_else(|| format!("{what}: no identity in {d:?}"))
+            convert::identity_text(&d)
+                .ok_or_else(|| IdentifyError::NoIdentity { what, tag: d.tag() })
         })?;
     Ok(Ready {
         identity,
@@ -393,5 +499,132 @@ mod tests {
         assert!(parse_peers("").unwrap().is_empty());
         assert_eq!(device_name("LGZ0012345678"), "meter_lgz0012345678");
         assert_eq!(device_name("10.0.0.1"), "meter_10_0_0_1");
+    }
+
+    async fn listener(max_sessions: usize) -> Listener {
+        Listener::bind(ListenCfg {
+            host: "127.0.0.1".into(),
+            port: 0,
+            framing: Framing::Wrapper,
+            identify_by: IdentifyBy::PeerIp,
+            login: Login {
+                key: crate::session::Key {
+                    client: 16,
+                    server: 1,
+                    physical: 0,
+                },
+                auth: Auth::None,
+                max_pdu: 1024,
+            },
+            allowed: Vec::new(),
+            identify: Duration::from_secs(30),
+            timeout: Duration::from_millis(100),
+            auto_add: false,
+            max_sessions,
+        })
+        .await
+        .unwrap()
+    }
+
+    /// A session over an in-memory stream; the other end is returned (drop
+    /// it to hang up).
+    fn ready(identity: &str) -> (Ready, tokio::io::DuplexStream) {
+        let (a, b) = tokio::io::duplex(64);
+        let session = Session::new(Box::new(a), Framing::Wrapper, Duration::from_millis(100));
+        let r = Ready {
+            identity: identity.to_owned(),
+            peer: "127.0.0.1:4059".parse().unwrap(),
+            session,
+        };
+        (r, b)
+    }
+
+    fn kept(l: &Listener) -> Vec<String> {
+        let mut v: Vec<String> = l.sessions.keys().cloned().collect();
+        v.sort();
+        v
+    }
+
+    /// Sessions no device asks for are closed after `identify`; one a
+    /// device routed to, or whose identity a device asked for before it
+    /// came, is kept.
+    #[tokio::test(start_paused = true)]
+    async fn sessions_without_a_device_are_closed() {
+        let mut l = listener(10).await;
+        let (a, _a) = ready("a");
+        let (b, _b) = ready("b");
+        l.admit(a);
+        l.admit(b);
+        assert!(l.route("a").is_some());
+        // a device of "c" asked before its meter came
+        assert!(l.route("c").is_none());
+        tokio::time::advance(Duration::from_secs(31)).await;
+        let (c, _c) = ready("c");
+        l.admit(c);
+        assert_eq!(kept(&l), ["a", "c"]);
+        tokio::time::advance(Duration::from_secs(31)).await;
+        l.prune();
+        assert_eq!(kept(&l), ["a", "c"]);
+    }
+
+    /// A session whose stream broke is closed at the next prune.
+    #[tokio::test(start_paused = true)]
+    async fn broken_sessions_are_closed() {
+        let mut l = listener(10).await;
+        let (a, far) = ready("a");
+        l.admit(a);
+        drop(far);
+        let (s, auth) = l.route("a").unwrap();
+        let login = Login {
+            key: crate::session::Key {
+                client: 16,
+                server: 1,
+                physical: 0,
+            },
+            auth: auth.clone(),
+            max_pdu: 1024,
+        };
+        let what = AttrRef::new(ClassId::CLOCK, Obis::CLOCK, 2);
+        assert!(matches!(
+            s.get(&login, &what, None).await,
+            Err(SessionError::Broken(_))
+        ));
+        l.prune();
+        assert!(l.is_empty());
+    }
+
+    /// At most `max_sessions`: the session no device asked for goes first,
+    /// then the least recently used one; the one that came stays.
+    #[tokio::test(start_paused = true)]
+    async fn sessions_are_bounded() {
+        let mut l = listener(2).await;
+        let mut far = Vec::new();
+        for id in ["a", "b"] {
+            let (r, f) = ready(id);
+            far.push(f);
+            l.admit(r);
+        }
+        assert!(l.route("a").is_some());
+        let (c, f) = ready("c");
+        far.push(f);
+        l.admit(c);
+        assert_eq!(kept(&l), ["a", "c"]);
+        tokio::time::advance(Duration::from_secs(1)).await;
+        assert!(l.route("c").is_some());
+        tokio::time::advance(Duration::from_secs(1)).await;
+        let (d, f) = ready("d");
+        far.push(f);
+        l.admit(d);
+        assert_eq!(kept(&l), ["c", "d"]);
+        // a meter that dials in again replaces its session, nothing else
+        let (d2, f) = ready("d");
+        far.push(f);
+        l.admit(d2);
+        assert_eq!(l.len(), 2);
+        // the identities wanted are bounded too
+        for i in 0..10 {
+            l.route(&format!("x{i}"));
+        }
+        assert!(l.wanted.len() <= 2);
     }
 }

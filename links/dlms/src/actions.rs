@@ -7,11 +7,11 @@
 use crate::axdr::{Data, DateTime, Tag};
 use crate::book::{self, Row};
 use crate::convert;
-use crate::obis::{self, Obis};
-use crate::session::{Login, Session, SessionError};
-use crate::xdlms::{self, AccessResult, AttrRef};
+use crate::obis::{self, ClassId, Obis};
+use crate::session::{Denial, Login, Refused, Session, SessionError};
+use crate::xdlms::{self, AccessResult, AttrRef, MethodRef};
 use crate::{Dev, Line, Point, PointFields, ScalerMode, Transport, LONG_MS};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use tracing::trace;
 use wyrm_core::meta::ActionResult;
 use wyrm_core::{ActionMeta, Perm, Status, TypeCode, Value};
@@ -241,14 +241,21 @@ fn message(e: DriverError) -> String {
     }
 }
 
-/// A failed request as the caller sees it: a broken connection, or a
-/// meter that dialled in and left, is `disconnected`; a refusal of the
-/// meter (an exception, an error of the service) is `not_supported`.
+/// A failed request as the caller sees it: a broken connection, a meter
+/// that dialled in and left, or an HDLC link the meter refused, is
+/// `disconnected`; refused credentials are `permission_denied`, another
+/// refused association `not_supported`; a refused value is told by its
+/// data access result ([`refusal_status`]), another refusal of the meter
+/// (an exception, an error of the service) is `not_supported`.
 fn failed(t: &mut Transport, dev: &Dev, e: &SessionError) -> LinkError {
     let status = match e {
-        SessionError::Broken(_) => Status::Disconnected,
+        SessionError::Broken(_) | SessionError::Refused(Refused::Disconnected) => {
+            Status::Disconnected
+        }
         SessionError::Timeout(_) => Status::Timeout,
-        SessionError::Refused(_) => Status::PermissionDenied,
+        SessionError::Refused(r) if r.authentication() => Status::PermissionDenied,
+        SessionError::Refused(_) => Status::NotSupported,
+        SessionError::Access(Denial::Access(r)) => refusal_status(*r),
         SessionError::Access(_) => Status::NotSupported,
         SessionError::Protocol(_) => Status::InvalidMessage,
     };
@@ -264,24 +271,35 @@ fn parse_obis(text: &str) -> Result<Obis, LinkError> {
     Obis::parse(text).map_err(|e| LinkError::invalid_parameter(format!("obis: {e}")))
 }
 
-/// An attribute or method named by an action's fields.
-fn attr_ref(class_id: u64, obis: &str, member: i64) -> Result<AttrRef, LinkError> {
+/// The class, the object and a member id (an attribute or a method)
+/// named by an action's fields.
+fn member(class_id: u64, obis: &str, member: i64) -> Result<(ClassId, Obis, i8), LinkError> {
     let class_id = u16::try_from(class_id)
         .map_err(|e| LinkError::invalid_parameter(format!("class_id: {e}")))?;
     let member =
         i8::try_from(member).map_err(|e| LinkError::invalid_parameter(format!("member: {e}")))?;
-    Ok(AttrRef::new(class_id, parse_obis(obis)?, member))
+    Ok((ClassId(class_id), parse_obis(obis)?, member))
 }
 
-/// The meter refused one attribute or method.
-fn refused(what: &AttrRef, r: xdlms::Refusal) -> LinkError {
-    let status = match AccessResult::try_from(r.0) {
+/// An attribute named by an action's fields.
+fn attr_ref(class_id: u64, obis: &str, attr: i64) -> Result<AttrRef, LinkError> {
+    let (class_id, obis, attr) = member(class_id, obis, attr)?;
+    Ok(AttrRef::new(class_id, obis, attr))
+}
+
+/// The status of a data access result that is not success.
+fn refusal_status(r: xdlms::Refusal) -> Status {
+    match r.0 {
         Ok(AccessResult::ObjectUndefined | AccessResult::ObjectUnavailable) => Status::NotFound,
         Ok(AccessResult::TypeUnmatched) => Status::InvalidParameter,
         Ok(AccessResult::TemporaryFailure) => Status::Busy,
         _ => Status::NotSupported,
-    };
-    LinkError::new(status, format!("{what}: {r}"))
+    }
+}
+
+/// The meter refused one attribute or method.
+fn refused(what: &impl std::fmt::Display, r: xdlms::Refusal) -> LinkError {
+    LinkError::new(refusal_status(r), format!("{what}: {r}"))
 }
 
 fn map<const N: usize>(fields: [(&str, Value); N]) -> Value {
@@ -295,11 +313,10 @@ pub async fn invoke(
     action: &str,
     args: &Value,
 ) -> Result<Value, LinkError> {
-    let args = args.clone();
     match target {
         Target::Connection => match (&t.line, action) {
             (Line::Listener(l), SESSIONS) => {
-                <()>::decode(args)?;
+                <()>::decode(args.clone())?;
                 Ok(l.table())
             }
             _ => Err(LinkError::not_supported(format!("action {action}"))),
@@ -313,33 +330,36 @@ pub async fn invoke(
     }
 }
 
+/// A device action; its arguments are decoded (a copy of them) only by
+/// the action that runs.
 async fn device(
     t: &mut Transport,
     id: &str,
     dev: &Dev,
     action: &str,
-    args: Value,
+    args: &Value,
 ) -> Result<Value, LinkError> {
+    let args = || args.clone();
     match action {
         READ_REGISTER_BOOK => {
-            let a = ReadBook::decode(args)?;
+            let a = ReadBook::decode(args())?;
             let with_values = usize::try_from(a.with_values).unwrap_or(usize::MAX);
             let rows = book_rows(t, id, dev, a.refresh, with_values).await?;
             Ok(book::table(rows))
         }
-        CREATE_FROM_BOOK => create_from_book(t, id, dev, CreateFromBook::decode(args)?).await,
-        READ_OBJECT => read_object(t, dev, ReadObject::decode(args)?).await,
-        WRITE_OBJECT => write_object(t, dev, WriteObject::decode(args)?).await,
-        INVOKE_METHOD => invoke_method(t, dev, InvokeMethod::decode(args)?).await,
+        CREATE_FROM_BOOK => create_from_book(t, id, dev, CreateFromBook::decode(args())?).await,
+        READ_OBJECT => read_object(t, dev, ReadObject::decode(args())?).await,
+        WRITE_OBJECT => write_object(t, dev, WriteObject::decode(args())?).await,
+        INVOKE_METHOD => invoke_method(t, dev, InvokeMethod::decode(args())?).await,
         READ_CLOCK => {
-            <()>::decode(args)?;
+            <()>::decode(args())?;
             read_clock(t, dev).await
         }
         SET_CLOCK => {
-            <()>::decode(args)?;
+            <()>::decode(args())?;
             set_clock(t, dev).await
         }
-        READ_PROFILE => read_profile(t, dev, ReadProfile::decode(args)?).await,
+        READ_PROFILE => read_profile(t, dev, ReadProfile::decode(args())?).await,
         _ => Err(LinkError::not_supported(format!("action {action}"))),
     }
 }
@@ -353,9 +373,13 @@ async fn book_rows<'a>(
     with_values: usize,
 ) -> Result<&'a [Row], LinkError> {
     if refresh || !t.books.contains_key(id) {
+        let what = AttrRef::new(ClassId::ASSOCIATION_LN, Obis::ASSOCIATION, 2);
+        let list = get(t, dev, &what, None).await?;
+        let entries = book::entries(&list)
+            .map_err(|e| LinkError::new(Status::InvalidMessage, format!("{what}: {e}")))?;
         let (s, login) = t.route(dev).map_err(not_routed)?;
         let max_list = usize::from(dev.p.max_list.max(1));
-        let rows = match read_book(s, &login, max_list, with_values).await {
+        let rows = match read_book(s, &login, &entries, max_list, with_values).await {
             Ok(rows) => rows,
             Err(e) => return Err(failed(t, dev, &e)),
         };
@@ -374,20 +398,15 @@ enum Want {
     ScalerUnit,
 }
 
-/// Read the object list, then the values and scalers of the first
-/// `with_values` objects that carry one.
+/// The rows of the object list `entries` with the values and scalers of
+/// the first `with_values` objects that carry one.
 async fn read_book(
     s: &mut Session,
     login: &Login,
+    entries: &[book::Entry],
     max_list: usize,
     with_values: usize,
 ) -> Result<Vec<Row>, SessionError> {
-    let what = AttrRef::new(15, Obis::ASSOCIATION, 2);
-    let list = s
-        .get(login, &what, None)
-        .await?
-        .map_err(|r| SessionError::Access(format!("object list ({what}): {r}")))?;
-    let entries = book::entries(&list).map_err(|e| SessionError::Protocol(e.to_string()))?;
     let mut asks: Vec<(usize, Want, AttrRef)> = Vec::new();
     let with = entries
         .iter()
@@ -420,7 +439,7 @@ async fn read_book(
             }
         }
     }
-    Ok(book::rows(&entries, &read))
+    Ok(book::rows(entries, &read))
 }
 
 async fn create_from_book(
@@ -437,7 +456,7 @@ async fn create_from_book(
         .map(|r| {
             let p = PointFields {
                 obis: r.obis.to_string(),
-                class_id: r.class_id,
+                class_id: r.class_id.0,
                 attribute: 2,
                 element: String::new(),
                 scaler: ScalerMode::Auto,
@@ -534,7 +553,8 @@ async fn write_object(t: &mut Transport, dev: &Dev, a: WriteObject) -> Result<Va
 }
 
 async fn invoke_method(t: &mut Transport, dev: &Dev, a: InvokeMethod) -> Result<Value, LinkError> {
-    let method = attr_ref(a.class_id, &a.obis, a.method)?;
+    let (class_id, obis, method) = member(a.class_id, &a.obis, a.method)?;
+    let method = MethodRef::new(class_id, obis, method);
     // a null argument is no argument
     let args = match a.args.filter(|v| *v != Value::Null) {
         None => None,
@@ -576,13 +596,13 @@ fn clock_value(d: &Data) -> Value {
 }
 
 async fn read_clock(t: &mut Transport, dev: &Dev) -> Result<Value, LinkError> {
-    let d = get(t, dev, &AttrRef::new(8, Obis::CLOCK, 2), None).await?;
+    let d = get(t, dev, &AttrRef::new(ClassId::CLOCK, Obis::CLOCK, 2), None).await?;
     Ok(clock_value(&d))
 }
 
 /// The meter's deviation: from its time, else its `time_zone` (attribute 3).
 async fn deviation(t: &mut Transport, dev: &Dev) -> Result<Option<i16>, LinkError> {
-    let d = get(t, dev, &AttrRef::new(8, Obis::CLOCK, 2), None).await?;
+    let d = get(t, dev, &AttrRef::new(ClassId::CLOCK, Obis::CLOCK, 2), None).await?;
     let from_time = d
         .bytes()
         .and_then(|b| <&[u8; 12]>::try_from(b).ok())
@@ -591,7 +611,7 @@ async fn deviation(t: &mut Transport, dev: &Dev) -> Result<Option<i16>, LinkErro
     if from_time.is_some() {
         return Ok(from_time);
     }
-    match get(t, dev, &AttrRef::new(8, Obis::CLOCK, 3), None).await {
+    match get(t, dev, &AttrRef::new(ClassId::CLOCK, Obis::CLOCK, 3), None).await {
         Ok(Data::Long(m)) if (-840..=840).contains(&m) => Ok(Some(m)),
         Ok(_) => Ok(None),
         Err(e) => {
@@ -606,7 +626,7 @@ async fn set_clock(t: &mut Transport, dev: &Dev) -> Result<Value, LinkError> {
     let now = i64::try_from(wyrm_core::clock::since_epoch().as_secs())
         .map_err(|e| LinkError::internal(format!("clock: {e}")))?;
     let bytes = DateTime::from_utc(now, deviation, 0);
-    let what = AttrRef::new(8, Obis::CLOCK, 2);
+    let what = AttrRef::new(ClassId::CLOCK, Obis::CLOCK, 2);
     let (s, login) = t.route(dev).map_err(not_routed)?;
     match s
         .set(&login, &what, &Data::OctetString(bytes.to_vec()))
@@ -632,6 +652,24 @@ fn column(d: &Data) -> String {
     }
 }
 
+/// The names in order, each unique: a name taken before gets `_2`, `_3`, …
+/// (a key of a row map each).
+fn unique(names: impl Iterator<Item = String>) -> Vec<String> {
+    let mut taken = HashSet::new();
+    names
+        .map(|base| {
+            let mut name = base.clone();
+            let mut n = 2;
+            while taken.contains(&name) {
+                name = format!("{base}_{n}");
+                n += 1;
+            }
+            taken.insert(name.clone());
+            name
+        })
+        .collect()
+}
+
 /// A time of a profile range: ISO 8601 text.
 fn range_time(text: Option<&str>, default: &str) -> Result<[u8; 12], LinkError> {
     let text = text.unwrap_or(default);
@@ -641,20 +679,8 @@ fn range_time(text: Option<&str>, default: &str) -> Result<[u8; 12], LinkError> 
 
 async fn read_profile(t: &mut Transport, dev: &Dev, a: ReadProfile) -> Result<Value, LinkError> {
     let o = parse_obis(&a.obis)?;
-    let capture = get(t, dev, &AttrRef::new(7, o, 3), None).await?;
-    let mut columns: Vec<String> = capture.items().unwrap_or(&[]).iter().map(column).collect();
-    // unique names: a key of a row map each
-    for i in 1..columns.len() {
-        let taken = columns.get(..i).unwrap_or(&[]).to_vec();
-        if let Some(c) = columns.get_mut(i) {
-            let base = c.clone();
-            let mut n = 2;
-            while taken.contains(c) {
-                *c = format!("{base}_{n}");
-                n += 1;
-            }
-        }
-    }
+    let capture = get(t, dev, &AttrRef::new(ClassId::PROFILE_GENERIC, o, 3), None).await?;
+    let columns = unique(capture.items().unwrap_or(&[]).iter().map(column));
     let access = match (a.from.as_deref(), a.to.as_deref()) {
         (None, None) => None,
         (from, to) => Some(xdlms::range_access(
@@ -662,7 +688,13 @@ async fn read_profile(t: &mut Transport, dev: &Dev, a: ReadProfile) -> Result<Va
             range_time(to, "9999-12-31T23:59:59Z")?,
         )),
     };
-    let buffer = get(t, dev, &AttrRef::new(7, o, 2), access.as_ref()).await?;
+    let buffer = get(
+        t,
+        dev,
+        &AttrRef::new(ClassId::PROFILE_GENERIC, o, 2),
+        access.as_ref(),
+    )
+    .await?;
     let entries = buffer.items().unwrap_or(&[]);
     let max = usize::try_from(a.max_rows).unwrap_or(usize::MAX);
     let rows: Vec<Value> = entries
@@ -682,4 +714,15 @@ async fn read_profile(t: &mut Transport, dev: &Dev, a: ReadProfile) -> Result<Va
     let mut out = book::table_map(columns, rows);
     out.insert("truncated".to_owned(), Value::Bool(entries.len() > max));
     Ok(Value::Map(out))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unique_names() {
+        let names = ["a", "b", "a", "a_2", "a"].map(str::to_owned);
+        assert_eq!(unique(names.into_iter()), ["a", "b", "a_2", "a_2_2", "a_3"]);
+    }
 }

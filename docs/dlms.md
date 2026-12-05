@@ -80,7 +80,7 @@ of a meter of a listener is the listener's.
 | `server_address`, `client_address`, `auth`, `password` | 1, 16, none, "" | The association the identity is read with, and the one of the meters it adds. |
 | `allowed_peers` | "" | IP addresses or CIDR blocks, comma-separated; another peer is closed at once. Empty: any. |
 | `auto_add` | true | Add a meter that dials in; when false only meters already in the tree (by `identity`) are served. |
-| `max_devices` | 1000 | Meters it adds at most. |
+| `max_devices` | 1000 | Meters it adds at most, and sessions it keeps at most. |
 | `identify_s` | 30 | A session not associated and identified by then is closed; at most 64 sessions wait to be identified. |
 | `timeout_ms` | 5000 | |
 
@@ -90,6 +90,16 @@ connected now: `identity`, `device`, `peer`, `since` (µs), `frames_in`,
 session. A request to a meter that is not connected fails with
 `disconnected`; the meter node shows it as failed until the meter calls
 again.
+
+The sessions kept are bounded. There is one per identity and at most
+`max_devices`: beyond, the least used one is closed (one that no meter
+node asked for first). A session whose stream broke is closed when the
+next meter comes or the next request is counted, and so is one that no
+meter node asked for within `identify_s` of its coming (with `auto_add`
+off and no node of that `identity`, a full listener, a stopped node). A
+meter node asks for its identity at its first poll or ping, so a meter
+that dials in again under the identity of a node is kept at once; a node
+without points and with `ping_s` 0 never asks.
 
 ### Meter (`add_device`)
 
@@ -142,8 +152,12 @@ that association). The scalers are read once per plan in the same way.
 ## 5. Writes
 
 A write sends a Set of the point's attribute with the A-XDR type of the
-last value read of it (a point is written after it was read once), the
-point's scaler undone (`230.5` V with scaler -1 is `2305`). The value
+last value a poll read of it (a point is written after it was polled
+once), the point's scaler undone (`230.5` V with scaler -1 is `2305`).
+Only writable points keep a type, and only the type: an array with its
+first element, strings empty, at most 256 nodes (a larger value is not
+written as a point: use **Write object**), at most 4096 attributes per
+session. The value
 comes back by the next poll (no optimistic update). A point of an
 `element` is read-only; write the whole attribute with **Write object**.
 
@@ -160,11 +174,15 @@ comes back by the next poll (no optimistic update). A point of an
 Diagnostics (ruling 12) are on: `requests`, `errors`, `timeouts`,
 `exceptions`, `last_rtt_ms`, `avg_rtt_ms` on connections and meters.
 
-Action errors: a refusal of the meter is `not_found` (object undefined or
-unavailable), `invalid_parameter` (type unmatched), `busy` (temporary
-failure) or `not_supported` (any other); an exception is `not_supported`;
-a refused association `permission_denied`; no answer `timeout`; a lost
-stream or a meter of a listener that is not connected `disconnected`.
+Action errors: a refusal of the meter (of a Get or a Set) is `not_found`
+(object undefined or unavailable), `invalid_parameter` (type unmatched),
+`busy` (temporary failure) or `not_supported` (any other); an exception,
+a service error or a refused method is `not_supported`; an association
+refused for its credentials (`authentication-failure`,
+`authentication-required`, a mechanism the meter does not take)
+`permission_denied`, refused for another reason `not_supported`; no
+answer `timeout`; a lost stream, a meter of a listener that is not
+connected or a DM to the SNRM `disconnected`.
 
 ## 7. Actions
 

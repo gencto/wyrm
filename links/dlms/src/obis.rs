@@ -10,6 +10,36 @@ use thiserror::Error;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Obis(pub [u8; 6]);
 
+/// A COSEM interface class (Blue Book), by its `class_id`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ClassId(pub u16);
+
+impl ClassId {
+    pub const DATA: ClassId = ClassId(1);
+    pub const REGISTER: ClassId = ClassId(3);
+    pub const EXTENDED_REGISTER: ClassId = ClassId(4);
+    pub const DEMAND_REGISTER: ClassId = ClassId(5);
+    pub const PROFILE_GENERIC: ClassId = ClassId(7);
+    pub const CLOCK: ClassId = ClassId(8);
+    pub const ASSOCIATION_LN: ClassId = ClassId(15);
+    pub const DISCONNECT_CONTROL: ClassId = ClassId(70);
+
+    /// A register of any kind (with a `scaler_unit`): register, extended
+    /// register, demand register.
+    pub fn is_register(self) -> bool {
+        matches!(
+            self,
+            ClassId::REGISTER | ClassId::EXTENDED_REGISTER | ClassId::DEMAND_REGISTER
+        )
+    }
+}
+
+impl fmt::Display for ClassId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Error)]
 #[error("{0:?} is no OBIS code: six numbers 0-255 as 1.0.1.8.0.255 or 1-0:1.8.0*255")]
 pub struct ObisError(pub String);
@@ -211,8 +241,8 @@ pub fn unit_symbol(code: u8) -> Option<&'static str> {
 }
 
 /// The name of a COSEM interface class (Blue Book).
-pub fn class_name(class_id: u16) -> &'static str {
-    match class_id {
+pub fn class_name(class_id: ClassId) -> &'static str {
+    match class_id.0 {
         1 => "Data",
         3 => "Register",
         4 => "Extended register",
@@ -254,17 +284,26 @@ pub fn class_name(class_id: u16) -> &'static str {
 /// The attribute that holds the value of an object of `class_id`, for the
 /// classes a point is made of (Data, Register, Extended and Demand
 /// register, Clock, Disconnect control).
-pub fn value_attribute(class_id: u16) -> Option<i8> {
-    matches!(class_id, 1 | 3 | 4 | 5 | 8 | 70).then_some(2)
+pub fn value_attribute(class_id: ClassId) -> Option<i8> {
+    matches!(
+        class_id,
+        ClassId::DATA
+            | ClassId::REGISTER
+            | ClassId::EXTENDED_REGISTER
+            | ClassId::DEMAND_REGISTER
+            | ClassId::CLOCK
+            | ClassId::DISCONNECT_CONTROL
+    )
+    .then_some(2)
 }
 
 /// The attribute that holds the `scaler_unit` that applies to attribute
 /// `attr` of `class_id`: 3 for the value of a register or an extended
 /// register, 4 for the current and last average of a demand register.
-pub fn scaler_attribute(class_id: u16, attr: i8) -> Option<i8> {
+pub fn scaler_attribute(class_id: ClassId, attr: i8) -> Option<i8> {
     match (class_id, attr) {
-        (3 | 4, 2) => Some(3),
-        (5, 2 | 3) => Some(4),
+        (ClassId::REGISTER | ClassId::EXTENDED_REGISTER, 2) => Some(3),
+        (ClassId::DEMAND_REGISTER, 2 | 3) => Some(4),
         _ => None,
     }
 }
@@ -293,6 +332,8 @@ mod tests {
         assert_eq!(want.name(), Some("Active energy import (+A), total"));
         assert_eq!(unit_symbol(30), Some("Wh"));
         assert_eq!(unit_symbol(255), None);
-        assert_eq!(scaler_attribute(5, 3), Some(4));
+        assert_eq!(scaler_attribute(ClassId::DEMAND_REGISTER, 3), Some(4));
+        assert_eq!(class_name(ClassId::CLOCK), "Clock");
+        assert_eq!(ClassId::REGISTER.to_string(), "3");
     }
 }

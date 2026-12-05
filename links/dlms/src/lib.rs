@@ -21,7 +21,8 @@
 //!   meter does not take lists. With `scaler = auto` the `scaler_unit` of
 //!   registers is read once per plan and applied (`10^scaler`).
 //! * **Writes** (`writable` points) are a `Set-Request-Normal` with the
-//!   type of the last value read of the attribute.
+//!   type of the last value a poll read of the attribute (the type only,
+//!   bounded: [`session::MAX_TYPES`]).
 //! * **Register book** (ADR 0059 part 2): `read_register_book` answers the
 //!   object list of the association as a table ([`book`]),
 //!   `create_from_book` turns rows of it into a folder of points, live.
@@ -51,10 +52,10 @@ pub mod xdlms;
 use acse::Auth;
 use axdr::Data;
 use listener::{IdentifyBy, ListenCfg, Listener};
-use obis::Obis;
+use obis::{ClassId, Obis};
 use session::{Framing, Key, Login, Session, SessionError};
 use std::collections::{BTreeMap, HashMap};
-use std::sync::Mutex;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use wyrm_core::meta::Writable;
 use wyrm_core::{ActionMeta, NodeMeta, TypeCode, Value};
@@ -95,13 +96,21 @@ pub enum ScalerMode {
 }
 
 /// A secret text of a hand-written `Params` (the derive takes no `Secret`
-/// yet): compared by its bytes, never printed.
+/// yet): compared by its bytes, never printed. Shared, not copied, by the
+/// logins that use it.
 #[derive(Clone)]
-pub struct Password(Secret);
+pub struct Password(Arc<Secret>);
 
 impl Password {
     fn of(m: &BTreeMap<String, Value>, name: &str) -> wyrm_link_sdk::Result<Password> {
-        Ok(Password(Secret::new(field::string(m, name)?.into_bytes())))
+        Ok(Password(Arc::new(Secret::new(
+            field::string(m, name)?.into_bytes(),
+        ))))
+    }
+
+    /// LLS with this password.
+    fn auth(&self) -> Auth {
+        Auth::Low(Arc::clone(&self.0))
     }
 
     fn value(&self) -> Value {
@@ -407,13 +416,14 @@ impl Dev {
     }
 
     /// How its association is opened; `fallback` is a listener's own
-    /// password, for a meter without one.
+    /// password, for a meter without one. The password is shared, not
+    /// copied.
     fn login(&self, fallback: Option<&Auth>) -> Login {
         let auth = match self.p.auth {
             AuthKind::None => Auth::None,
             AuthKind::Low => match (self.password.bytes(), fallback) {
-                ([], Some(Auth::Low(p))) => Auth::Low(p.clone()),
-                (own, _) => Auth::Low(own.to_vec()),
+                ([], Some(own @ Auth::Low(_))) => own.clone(),
+                _ => self.password.auth(),
             },
         };
         Login {
@@ -484,8 +494,12 @@ impl Params for Point {
 }
 
 impl Point {
+    fn class_id(&self) -> ClassId {
+        ClassId(self.p.class_id)
+    }
+
     fn attr(&self) -> AttrRef {
-        AttrRef::new(self.p.class_id, self.obis, self.p.attribute)
+        AttrRef::new(self.class_id(), self.obis, self.p.attribute)
     }
 
     /// The `scaler_unit` attribute this point's value is scaled by.
@@ -493,16 +507,35 @@ impl Point {
         if self.p.scaler != ScalerMode::Auto || !self.element.is_empty() {
             return None;
         }
-        obis::scaler_attribute(self.p.class_id, self.p.attribute)
-            .map(|a| AttrRef::new(self.p.class_id, self.obis, a))
+        obis::scaler_attribute(self.class_id(), self.p.attribute)
+            .map(|a| AttrRef::new(self.class_id(), self.obis, a))
+    }
+
+    /// A write takes the type of the value a poll read: only a writable
+    /// point of a whole attribute keeps it.
+    fn keeps_type(&self) -> bool {
+        self.p.writable && self.element.is_empty()
     }
 }
 
-/// The points of one `(meter, poll period)` group.
+/// The scaler attributes of one request: the points' indexes and their
+/// `scaler_unit` attributes.
+struct ScalerChunk {
+    points: Vec<usize>,
+    attrs: Vec<AttrRef>,
+}
+
+/// The points of one `(meter, poll period)` group, with their requests
+/// made once.
 pub struct Plan {
     points: Vec<(PointId, Point)>,
-    /// The scaler of each point (by index) once read.
-    scalers: Mutex<Option<Vec<i8>>>,
+    /// The points' attributes in requests of `max_list`, in point order.
+    chunks: Vec<Vec<AttrRef>>,
+    /// The `scaler_unit` attributes in requests of `max_list`.
+    scaler_chunks: Vec<ScalerChunk>,
+    /// The scaler of each point (by index) once read; read again only by a
+    /// new plan.
+    scalers: OnceLock<Box<[i8]>>,
 }
 
 /// What a connection holds open.
@@ -531,9 +564,11 @@ impl Transport {
                             .into(),
                     ));
                 }
-                let fallback = l.login().auth.clone();
-                match l.sessions.get_mut(identity) {
-                    Some(d) => Ok((&mut d.session, dev.login(Some(&fallback)))),
+                match l.route(identity) {
+                    Some((session, fallback)) => {
+                        let login = dev.login(Some(fallback));
+                        Ok((session, login))
+                    }
                     None => Err(DriverError::Device(format!(
                         "meter {identity} not connected"
                     ))),
@@ -548,7 +583,7 @@ impl Transport {
         match (&mut self.line, e) {
             (Line::Listener(l), SessionError::Broken(why)) => {
                 let identity = dev.p.identity.trim();
-                l.sessions.remove(identity);
+                l.end(identity);
                 DriverError::Device(format!("meter {identity} not connected: {why}"))
             }
             _ => e.driver(),
@@ -569,10 +604,16 @@ impl Transport {
         }
     }
 
-    fn sessions(&mut self) -> Vec<&mut Session> {
+    /// The outcomes of every session; a listener closes the sessions it
+    /// no longer keeps first.
+    fn take_outcomes(&mut self) -> Vec<Outcome> {
         match &mut self.line {
-            Line::Session(s) => vec![&mut **s],
-            Line::Listener(l) => l.sessions.values_mut().map(|d| &mut d.session).collect(),
+            Line::Session(s) => s.take_outcomes(),
+            Line::Listener(l) => {
+                let out = l.sessions_mut().flat_map(Session::take_outcomes).collect();
+                l.prune();
+                out
+            }
         }
     }
 }
@@ -634,31 +675,14 @@ fn all(plan: &Plan, e: &DriverError) -> Vec<(PointId, Result<Value, DriverError>
 }
 
 /// Read the scalers of `plan` once (nothing when they are known).
-async fn scalers(
-    s: &mut Session,
-    login: &Login,
-    dev: &Dev,
-    plan: &Plan,
-) -> Result<(), SessionError> {
-    let known = plan
-        .scalers
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .is_some();
-    if known {
+async fn scalers(s: &mut Session, login: &Login, plan: &Plan) -> Result<(), SessionError> {
+    if plan.scalers.get().is_some() {
         return Ok(());
     }
-    let wanted: Vec<(usize, AttrRef)> = plan
-        .points
-        .iter()
-        .enumerate()
-        .filter_map(|(i, (_, p))| p.scaler_attr().map(|a| (i, a)))
-        .collect();
     let mut out = vec![0i8; plan.points.len()];
-    for chunk in wanted.chunks(usize::from(dev.p.max_list.max(1))) {
-        let attrs: Vec<AttrRef> = chunk.iter().map(|(_, a)| *a).collect();
-        let got = s.get_many(login, &attrs).await?;
-        for ((i, _), r) in chunk.iter().zip(got) {
+    for chunk in &plan.scaler_chunks {
+        let got = s.get_many(login, &chunk.attrs).await?;
+        for (r, i) in got.into_iter().zip(&chunk.points) {
             // a register without a scaler_unit is read as it is
             let su = r.ok().and_then(|d| convert::scaler_unit(&d));
             if let (Some(slot), Some((scaler, _unit))) = (out.get_mut(*i), su) {
@@ -666,7 +690,9 @@ async fn scalers(
             }
         }
     }
-    *plan.scalers.lock().unwrap_or_else(|p| p.into_inner()) = Some(out);
+    if plan.scalers.set(out.into_boxed_slice()).is_err() {
+        tracing::trace!("scalers of a plan read twice");
+    }
     Ok(())
 }
 
@@ -683,32 +709,26 @@ fn point_value(p: &Point, d: &Data, scaler: i8) -> Result<Value, DriverError> {
 async fn poll_session(
     s: &mut Session,
     login: &Login,
-    dev: &Dev,
     plan: &Plan,
 ) -> Result<Vec<(PointId, Result<Value, DriverError>)>, SessionError> {
-    scalers(s, login, dev, plan).await?;
-    let known = plan
-        .scalers
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .clone();
-    let scales: Vec<i8> = known.into_iter().flatten().collect();
+    scalers(s, login, plan).await?;
+    let scales: &[i8] = plan.scalers.get().map_or(&[], |b| b);
     let mut out = Vec::with_capacity(plan.points.len());
-    let indexed: Vec<(usize, &(PointId, Point))> = plan.points.iter().enumerate().collect();
-    for chunk in indexed.chunks(usize::from(dev.p.max_list.max(1))) {
-        let attrs: Vec<AttrRef> = chunk.iter().map(|(_, (_, p))| p.attr()).collect();
-        let got = s.get_many(login, &attrs).await?;
-        for ((i, (id, p)), r) in chunk.iter().zip(got) {
-            let scaler = match scales.get(*i) {
-                Some(x) => *x,
-                None => 0,
+    let mut points = plan.points.iter().enumerate();
+    for attrs in &plan.chunks {
+        let got = s.get_many(login, attrs).await?;
+        for ((r, attr), (i, (id, p))) in got.into_iter().zip(attrs).zip(points.by_ref()) {
+            let scaler = scales.get(i).copied().unwrap_or(0);
+            let value = match r {
+                Ok(d) => {
+                    if p.keeps_type() {
+                        s.remember_type(login.key, *attr, &d, scaler);
+                    }
+                    point_value(p, &d, scaler)
+                }
+                Err(e) => Err(e.driver()),
             };
-            s.set_scale(login.key, p.attr(), scaler);
-            out.push((
-                id.clone(),
-                r.map_err(|e| e.driver())
-                    .and_then(|d| point_value(p, &d, scaler)),
-            ));
+            out.push((id.clone(), value));
         }
     }
     Ok(out)
@@ -738,7 +758,7 @@ impl Driver for DlmsDriver {
             Conn::Listener(c) => {
                 let auth = match c.p.auth {
                     AuthKind::None => Auth::None,
-                    AuthKind::Low => Auth::Low(c.password.bytes().to_vec()),
+                    AuthKind::Low => c.password.auth(),
                 };
                 let cfg = ListenCfg {
                     host: c.p.listen_host.clone(),
@@ -758,6 +778,7 @@ impl Driver for DlmsDriver {
                     identify: Duration::from_secs(c.p.identify_s.into()),
                     timeout: conn.timeout(),
                     auto_add: c.p.auto_add,
+                    max_sessions: Self::max_devices(conn),
                 };
                 let l = Listener::bind(cfg).await.map_err(|e| {
                     DriverError::Transport(format!(
@@ -778,7 +799,9 @@ impl Driver for DlmsDriver {
     /// meter is there.
     async fn ping(t: &mut Transport, dev: &Dev) -> Result<(), DriverError> {
         let (s, login) = t.route(dev)?;
-        let r = s.get(&login, &AttrRef::new(8, Obis::CLOCK, 2), None).await;
+        let r = s
+            .get(&login, &AttrRef::new(ClassId::CLOCK, Obis::CLOCK, 2), None)
+            .await;
         let r = match r {
             Ok(_) | Err(SessionError::Access(_)) => Ok(()),
             Err(e) => Err(t.fail(dev, &e)),
@@ -787,10 +810,29 @@ impl Driver for DlmsDriver {
         r
     }
 
-    fn plan(_dev: &Dev, points: &[(PointId, Point)]) -> Plan {
+    fn plan(dev: &Dev, points: &[(PointId, Point)]) -> Plan {
+        let per = usize::from(dev.p.max_list.max(1));
+        let chunks = points
+            .chunks(per)
+            .map(|c| c.iter().map(|(_, p)| p.attr()).collect())
+            .collect();
+        let wanted: Vec<(usize, AttrRef)> = points
+            .iter()
+            .enumerate()
+            .filter_map(|(i, (_, p))| p.scaler_attr().map(|a| (i, a)))
+            .collect();
+        let scaler_chunks = wanted
+            .chunks(per)
+            .map(|c| ScalerChunk {
+                points: c.iter().map(|(i, _)| *i).collect(),
+                attrs: c.iter().map(|(_, a)| *a).collect(),
+            })
+            .collect();
         Plan {
             points: points.to_vec(),
-            scalers: Mutex::new(None),
+            chunks,
+            scaler_chunks,
+            scalers: OnceLock::new(),
         }
     }
 
@@ -803,7 +845,7 @@ impl Driver for DlmsDriver {
             Ok(r) => r,
             Err(e) => return all(plan, &e),
         };
-        let out = match poll_session(s, &login, dev, plan).await {
+        let out = match poll_session(s, &login, plan).await {
             Ok(out) => out,
             Err(e) => {
                 let e = t.fail(dev, &e);
@@ -831,10 +873,10 @@ impl Driver for DlmsDriver {
         }
         let attr = point.attr();
         let (s, login) = t.route(dev)?;
-        let template = s.last_value(login.key, &attr).cloned().ok_or_else(|| {
+        let (template, scaler) = s.write_type(login.key, &attr).ok_or_else(|| {
             DriverError::Point("not read yet: a write takes the type of the last value read".into())
         })?;
-        let data = convert::from_value(v, &template, s.scale(login.key, &attr))
+        let data = convert::from_value(v, template, scaler)
             .map_err(|e| DriverError::Point(e.to_string()))?;
         let r = s.set(&login, &attr, &data).await;
         let r = r.map_err(|e| t.fail(dev, &e));
@@ -844,10 +886,15 @@ impl Driver for DlmsDriver {
 
     fn point_meta(p: &Point) -> NodeMeta {
         let whole = p.element.is_empty();
-        let ty = match (p.p.class_id, p.p.attribute) {
-            (3 | 4, 2) | (5, 2 | 3) if whole => TypeCode::Number,
-            (8, 2) if whole => TypeCode::String,
-            (70, 2) if whole => TypeCode::Bool,
+        let ty = match (p.class_id(), p.p.attribute) {
+            (ClassId::REGISTER | ClassId::EXTENDED_REGISTER, 2)
+            | (ClassId::DEMAND_REGISTER, 2 | 3)
+                if whole =>
+            {
+                TypeCode::Number
+            }
+            (ClassId::CLOCK, 2) if whole => TypeCode::String,
+            (ClassId::DISCONNECT_CONTROL, 2) if whole => TypeCode::Bool,
             _ => TypeCode::Dynamic,
         };
         let mut m = NodeMeta::leaf(ty).writable(if p.p.writable {
@@ -883,10 +930,7 @@ impl Driver for DlmsDriver {
     }
 
     fn take_outcomes(t: &mut Transport) -> Vec<Outcome> {
-        t.sessions()
-            .into_iter()
-            .flat_map(Session::take_outcomes)
-            .collect()
+        t.take_outcomes()
     }
 
     fn choices(param: &str) -> Vec<String> {

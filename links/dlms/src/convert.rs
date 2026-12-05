@@ -8,12 +8,88 @@ use crate::axdr::{date_text, time_text, Data, DateTime, Tag};
 use thiserror::Error;
 use wyrm_core::Value;
 
+/// Why a value does not become data (or a path is not one).
 #[derive(Debug, Clone, PartialEq, Error)]
-#[error("{0}")]
-pub struct ConvertError(pub String);
+pub enum ConvertError {
+    #[error("element {text:?}: {err} (indexes from 0, as 0 or 1.2)")]
+    Path {
+        text: String,
+        err: std::num::ParseIntError,
+    },
+    #[error("expected {0}")]
+    Expected(&'static str),
+    #[error("{value}: {err}")]
+    NotWhole {
+        value: f64,
+        err: wyrm_core::value::IntError,
+    },
+    #[error("{0} does not fit a float32")]
+    Float32(f64),
+    #[error("{value} does not fit a {}", .tag.name())]
+    Range { value: i128, tag: Tag },
+    #[error("expected an array for a {}", .0.name())]
+    NotArray(Tag),
+    #[error("element {0}: not in the value read")]
+    NoElement(usize),
+    #[error("a structure of {0} elements")]
+    Structure(usize),
+    #[error("{0:?}: not a date-time")]
+    DateTime(String),
+    #[error("a bit-string is 0/1 text")]
+    BitString,
+    #[error("a {} is written with the type of a value read (write_object)", .0.name())]
+    NeedsTemplate(Tag),
+}
 
-fn bad(why: impl Into<String>) -> ConvertError {
-    ConvertError(why.into())
+/// Nodes of a type template at most ([`type_template`]).
+pub const MAX_TEMPLATE_NODES: usize = 256;
+
+/// The type of `d` as a write needs it ([`from_value`]): the same tags and
+/// structure, an array with its first element only, strings empty. `None`
+/// for a value of more than [`MAX_TEMPLATE_NODES`] nodes in that form.
+pub fn type_template(d: &Data) -> Option<Data> {
+    let mut budget = MAX_TEMPLATE_NODES;
+    template_of(d, &mut budget)
+}
+
+fn template_of(d: &Data, budget: &mut usize) -> Option<Data> {
+    *budget = budget.checked_sub(1)?;
+    Some(match d {
+        Data::Array(items) => Data::Array(match items.first() {
+            Some(first) => vec![template_of(first, budget)?],
+            None => Vec::new(),
+        }),
+        Data::Structure(items) => Data::Structure(
+            items
+                .iter()
+                .map(|i| template_of(i, budget))
+                .collect::<Option<Vec<_>>>()?,
+        ),
+        Data::BitString { .. } => Data::BitString {
+            bits: 0,
+            bytes: Vec::new(),
+        },
+        Data::OctetString(_) => Data::OctetString(Vec::new()),
+        Data::VisibleString(_) => Data::VisibleString(Vec::new()),
+        Data::Utf8String(_) => Data::Utf8String(Vec::new()),
+        other => other.clone(),
+    })
+}
+
+/// Whether `d` has the type `template` describes (an empty array fits any
+/// array), without building its template.
+pub fn fits_template(template: &Data, d: &Data) -> bool {
+    match (template, d) {
+        (Data::Array(t), Data::Array(items)) => match (t.first(), items.first()) {
+            (_, None) => true,
+            (Some(t), Some(first)) => fits_template(t, first),
+            (None, Some(_)) => false,
+        },
+        (Data::Structure(t), Data::Structure(items)) => {
+            t.len() == items.len() && t.iter().zip(items).all(|(t, d)| fits_template(t, d))
+        }
+        (t, d) => t.tag() == d.tag(),
+    }
 }
 
 /// The ISO 8601 text of an octet-string that is a fully specified
@@ -106,10 +182,9 @@ pub fn parse_path(text: &str) -> Result<Vec<usize>, ConvertError> {
     }
     text.split('.')
         .map(|p| {
-            p.parse::<usize>().map_err(|e| {
-                bad(format!(
-                    "element {text:?}: {e} (indexes from 0, as 0 or 1.2)"
-                ))
+            p.parse::<usize>().map_err(|err| ConvertError::Path {
+                text: text.to_owned(),
+                err,
             })
         })
         .collect()
@@ -146,17 +221,17 @@ fn whole(v: &Value, scaler: i8) -> Result<i128, ConvertError> {
             return Ok(i);
         }
     }
-    let x = v.as_f64().ok_or_else(|| bad("expected a number"))?;
+    let x = v.as_f64().ok_or(ConvertError::Expected("a number"))?;
     let raw = (x / 10f64.powi(i32::from(scaler))).round();
     wyrm_core::value::whole(raw)
         .map(i128::from)
-        .map_err(|e| bad(format!("{x}: {e}")))
+        .map_err(|err| ConvertError::NotWhole { value: x, err })
 }
 
-fn text<'a>(v: &'a Value, what: &str) -> Result<&'a str, ConvertError> {
+fn text<'a>(v: &'a Value, what: &'static str) -> Result<&'a str, ConvertError> {
     match v {
         Value::Str(s) => Ok(s),
-        _ => Err(bad(format!("expected {what}"))),
+        _ => Err(ConvertError::Expected(what)),
     }
 }
 
@@ -166,16 +241,16 @@ fn nearest_f32(x: f64) -> Result<f32, ConvertError> {
     let f: f32 = x
         .to_string()
         .parse()
-        .map_err(|e| bad(format!("{x}: {e}")))?;
+        .map_err(|_e| ConvertError::Float32(x))?;
     if f.is_finite() == x.is_finite() {
         Ok(f)
     } else {
-        Err(bad(format!("{x} does not fit a float32")))
+        Err(ConvertError::Float32(x))
     }
 }
 
 fn fit<T: TryFrom<i128>>(i: i128, tag: Tag) -> Result<T, ConvertError> {
-    T::try_from(i).map_err(|_e| bad(format!("{i} does not fit a {}", tag.name())))
+    T::try_from(i).map_err(|_e| ConvertError::Range { value: i, tag })
 }
 
 /// Bytes of a text value: hex when it is hex, else the text's own bytes.
@@ -188,7 +263,7 @@ fn octets(v: &Value) -> Result<Vec<u8>, ConvertError> {
             }
             Ok(wyrm_core::hex::decode(s.trim()).unwrap_or_else(|| s.as_bytes().to_vec()))
         }
-        _ => Err(bad("expected text or bytes")),
+        _ => Err(ConvertError::Expected("text or bytes")),
     }
 }
 
@@ -200,7 +275,7 @@ pub fn from_value(v: &Value, template: &Data, scaler: i8) -> Result<Data, Conver
         Data::Array(items) | Data::Structure(items) => {
             let vs = match v {
                 Value::Array(vs) => vs,
-                _ => return Err(bad(format!("expected an array for a {}", tag.name()))),
+                _ => return Err(ConvertError::NotArray(tag)),
             };
             let out = vs
                 .iter()
@@ -211,12 +286,12 @@ pub fn from_value(v: &Value, template: &Data, scaler: i8) -> Result<Data, Conver
                     } else {
                         items.get(i)
                     };
-                    let t = t.ok_or_else(|| bad(format!("element {i}: not in the value read")))?;
+                    let t = t.ok_or(ConvertError::NoElement(i))?;
                     from_value(v, t, 0)
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             if tag == Tag::Structure && out.len() != items.len() {
-                return Err(bad(format!("a structure of {} elements", items.len())));
+                return Err(ConvertError::Structure(items.len()));
             }
             Ok(if tag == Tag::Array {
                 Data::Array(out)
@@ -225,7 +300,7 @@ pub fn from_value(v: &Value, template: &Data, scaler: i8) -> Result<Data, Conver
             })
         }
         Data::Float32(_) | Data::Float64(_) => {
-            let x = v.as_f64().ok_or_else(|| bad("expected a number"))?;
+            let x = v.as_f64().ok_or(ConvertError::Expected("a number"))?;
             let x = x / 10f64.powi(i32::from(scaler));
             Ok(if tag == Tag::Float32 {
                 Data::Float32(nearest_f32(x)?)
@@ -275,7 +350,7 @@ pub fn of_tag(v: &Value, tag: Tag, scaler: i8) -> Result<Data, ConvertError> {
         Tag::DateTime => {
             let s = text(v, "an ISO 8601 date-time")?;
             Data::DateTime(
-                DateTime::parse_iso(s).ok_or_else(|| bad(format!("{s:?}: not a date-time")))?,
+                DateTime::parse_iso(s).ok_or_else(|| ConvertError::DateTime(s.to_owned()))?,
             )
         }
         Tag::BitString => {
@@ -285,7 +360,7 @@ pub fn of_tag(v: &Value, tag: Tag, scaler: i8) -> Result<Data, ConvertError> {
                 match (c, bytes.get_mut(i / 8)) {
                     ('1', Some(b)) => *b |= 0x80 >> (i % 8),
                     ('0', _) => {}
-                    _ => return Err(bad("a bit-string is 0/1 text")),
+                    _ => return Err(ConvertError::BitString),
                 }
             }
             Data::BitString {
@@ -294,10 +369,7 @@ pub fn of_tag(v: &Value, tag: Tag, scaler: i8) -> Result<Data, ConvertError> {
             }
         }
         Tag::Array | Tag::Structure | Tag::CompactArray | Tag::Date | Tag::Time => {
-            return Err(bad(format!(
-                "a {} is written with the type of a value read (write_object)",
-                tag.name()
-            )))
+            return Err(ConvertError::NeedsTemplate(tag))
         }
     })
 }
@@ -362,6 +434,55 @@ mod tests {
         assert_eq!(
             of_tag(&Value::UInt(0), Tag::Integer, 0).unwrap(),
             Data::Integer(0)
+        );
+        assert_eq!(
+            from_value(&Value::Int(70_000), &t, 0),
+            Err(ConvertError::Range {
+                value: 70_000,
+                tag: Tag::LongUnsigned
+            })
+        );
+    }
+
+    /// A write keeps the type of what was read, not the value: arrays
+    /// keep their first element, strings are empty, and a big value is
+    /// not kept at all.
+    #[test]
+    fn templates() {
+        let d = Data::Structure(vec![
+            Data::OctetString(vec![1; 300]),
+            Data::Array(vec![Data::Long(1), Data::Long(2), Data::Long(3)]),
+            Data::Unsigned(5),
+        ]);
+        let t = type_template(&d).unwrap();
+        assert_eq!(
+            t,
+            Data::Structure(vec![
+                Data::OctetString(Vec::new()),
+                Data::Array(vec![Data::Long(1)]),
+                Data::Unsigned(5),
+            ])
+        );
+        assert!(fits_template(&t, &d));
+        assert!(fits_template(&t, &t));
+        assert!(!fits_template(&t, &Data::Unsigned(5)));
+        assert!(!fits_template(
+            &t,
+            &Data::Structure(vec![Data::Null, Data::Array(vec![]), Data::Unsigned(1)])
+        ));
+        // the write takes the template as it took the value
+        let v = Value::Array(vec![
+            Value::from("0a"),
+            Value::Array(vec![Value::Int(-1)]),
+            Value::UInt(9),
+        ]);
+        assert_eq!(from_value(&v, &t, 0), from_value(&v, &d, 0));
+        let wide = Data::Structure(vec![Data::Unsigned(0); MAX_TEMPLATE_NODES]);
+        assert_eq!(type_template(&wide), None);
+        let long = Data::Array(vec![Data::Unsigned(0); 100_000]);
+        assert_eq!(
+            type_template(&long),
+            Some(Data::Array(vec![Data::Unsigned(0)]))
         );
     }
 }
