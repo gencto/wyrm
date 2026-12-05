@@ -743,12 +743,16 @@ class _ViewEditorPageState extends State<ViewEditorPage> {
                       ),
                     ),
                   ),
-                  Text(
-                    [
-                      if (m.group) s.viewEdMenuGroup,
-                      if (m.each case final e?) s.viewEdMenuPerChild('{$e}'),
-                    ].join(' · '),
-                    style: TextStyle(fontSize: FontSizes.sm, color: c.text3),
+                  Flexible(
+                    child: Text(
+                      [
+                        if (m.group) s.viewEdMenuGroup,
+                        if (m.each case final e?) s.viewEdMenuPerChild('{$e}'),
+                      ].join(' · '),
+                      maxLines: 1,
+                      overflow: .ellipsis,
+                      style: TextStyle(fontSize: FontSizes.sm, color: c.text3),
+                    ),
                   ),
                 ],
               ),
@@ -770,15 +774,7 @@ class _ViewEditorPageState extends State<ViewEditorPage> {
                         m.nested ? s.viewEdMenuUnnest : s.viewEdMenuNest,
                         () => act(.nest),
                       ),
-                    if (each case (final label, final what)?)
-                      Expanded(
-                        child: Align(
-                          alignment: .centerLeft,
-                          child: _small(label, () => act(what)),
-                        ),
-                      )
-                    else
-                      const Spacer(),
+                    const Spacer(),
                     _iconAct(
                       context,
                       '✕',
@@ -787,6 +783,12 @@ class _ViewEditorPageState extends State<ViewEditorPage> {
                       danger: true,
                     ),
                   ],
+                ),
+              // On a line of its own: its words are long.
+              if (each case (final label, final what)? when picked)
+                Align(
+                  alignment: .centerLeft,
+                  child: _small(label, () => act(what)),
                 ),
             ],
           ),

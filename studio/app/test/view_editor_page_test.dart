@@ -9,12 +9,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:models/view_project_meta.dart';
+import 'package:models/view_project_template.dart';
 import 'package:storage/storage.dart';
 import 'package:ui/pages/view_editor_page.dart';
 import 'package:ui/theme/common.dart';
 import 'package:ui/views/view_grid.dart';
 
 import '../../business/test/support/fake_wyrm.dart';
+import '../../business/test/support/view_samples.dart';
 
 void main() {
   setUpAll(() => S.load(const Locale('en')));
@@ -172,6 +174,61 @@ void main() {
     await settle(tester);
     expect(menu(), 'Overview|Station');
     expect(SelectViewEditor(store.state).menuPicked, isNull);
+  });
+
+  testWidgets('a page with a variable in the menu: its switch has room', (
+    tester,
+  ) async {
+    // Seen live 2026-12-05: "One item per {device}" beside the row's small
+    // buttons overflowed the side.
+    final store = fakeStore(settings: InMemoryKeyValueStorage());
+    await tester.runAsync(
+      () => store.dispatchAndWait(
+        CreateViewProjectAction(
+          const ViewProjectMeta(title: 'North plant'),
+          template: ViewProjectTemplate.demoPlant,
+          bundle: SampleBundle(),
+        ),
+      ),
+    );
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(1600, 1000);
+    addTearDown(tester.view.reset);
+    // The trend's legend overflows with the test's wide font (a known
+    // limit, docs/studio.md §7.9); every other overflow fails the test.
+    final report = FlutterError.onError;
+    FlutterError.onError = (details) {
+      if (!'$details'.contains('charts/trend.dart')) {
+        report?.call(details);
+      }
+    };
+    addTearDown(() => FlutterError.onError = report);
+    await tester.pumpWidget(
+      StoreProvider(
+        store: store,
+        child: MaterialApp(
+          theme: darkTheme(),
+          home: const ViewEditorPageConnector(id: 'north-plant'),
+        ),
+      ),
+    );
+    await settle(tester);
+    await tester.tap(find.text('Pages'));
+    await tester.pump();
+    await tester.tap(find.text('Device {device}'));
+    await settle(tester);
+    await tester.tap(find.text('Menu'));
+    await tester.pump();
+    await tester.tap(find.text('+ This page'));
+    await settle(tester);
+
+    expect(vm(tester).menuPicked, '2');
+    expect(find.text('One item per {device}'), findsOneWidget);
+    await tester.tap(find.text('One item per {device}'));
+    await settle(tester);
+    expect(vm(tester).menu.last.each, 'device');
+    expect(find.text('One item only'), findsOneWidget);
   });
 }
 
