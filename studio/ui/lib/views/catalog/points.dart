@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../view_alarm_list.dart';
 import '../view_card.dart';
+import '../view_image.dart';
 import '../view_lamp.dart';
 import '../view_style.dart';
 import '../view_symbol.dart';
@@ -218,6 +219,44 @@ final symbolItem = CatalogItem(
           ),
         );
       },
+    );
+  },
+);
+
+/// `Image`: a picture from an `http(s)` address, kept in a cache; with
+/// `refresh` (seconds) it is read again on that period
+/// (docs/design/specs/genui-views.md §3.6). The address may be a key's
+/// value.
+final jsb.Schema imageSchema = part(
+  {
+    'src': boundText,
+    'fit': jsb.S.string(enumValues: ['contain', 'cover', 'fill']),
+    'refresh': jsb.S.integer(minimum: 1),
+  },
+  ['src'],
+);
+
+final imageItem = CatalogItem(
+  name: 'Image',
+  dataSchema: imageSchema,
+  widgetBuilder: (item) {
+    final data = PartData.of(item);
+    final refresh = integerOf(data.datumAt('refresh'));
+    return ViewBind(
+      dataContext: item.dataContext,
+      props: [data.propAt('src')],
+      builder: (context, v) => ViewImage(
+        vm: ViewImageVm(
+          src: switch (v[0]) {
+            DatumText(:final text) => text,
+            _ => '',
+          },
+          fit: .fromWire(data.textAt('fit')),
+          refresh: refresh == null || refresh < 1
+              ? null
+              : Duration(seconds: refresh),
+        ),
+      ),
     );
   },
 );

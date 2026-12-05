@@ -5,6 +5,7 @@ import 'package:async_redux/async_redux.dart';
 import 'package:business/redux/app_state.dart';
 import 'package:business/redux/views/actions/create_view_project_action.dart';
 import 'package:business/wyrm/decode/view_draft.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
@@ -355,6 +356,34 @@ void main() {
     final part = tester.getRect(find.byKey(const ValueKey('box-0')));
     expect((part.left - sheet.left) / scale, closeTo(400, 0.5));
     expect(part.width / scale, closeTo(300, 0.5));
+
+    // Dragged on the stage: 160 units along, 80 down, on the step of 8.
+    Future<void> drag(String key, Offset units) async {
+      final g = await tester.startGesture(
+        tester.getCenter(find.byKey(ValueKey(key))),
+        kind: PointerDeviceKind.mouse,
+      );
+      await g.moveBy(units * scale / 2);
+      await g.moveBy(units * scale / 2);
+      await g.up();
+      await settle(tester);
+    }
+
+    await drag('drag-value1', const Offset(160, 80));
+    Map<Object?, Object?> box() =>
+        boxOf(SelectViewEditor(store.state).draft!, 'value1')!.raw;
+    expect(box(), {'x': 560, 'y': 104, 'w': 300, 'h': 96});
+    expect(vm(tester).picked!.id, 'value1');
+    // The handle in the corner of the picked part changes its size.
+    await drag('size-value1', const Offset(-100, 48));
+    expect(box(), {'x': 560, 'y': 104, 'w': 200, 'h': 144});
+    final moved = tester.getRect(find.byKey(const ValueKey('box-0')));
+    expect((moved.left - sheet.left) / scale, closeTo(560, 0.5));
+    expect(moved.height / scale, closeTo(144, 0.5));
+    // One undo, one drag.
+    await tester.tap(find.text('Undo'));
+    await settle(tester);
+    expect(box(), {'x': 560, 'y': 104, 'w': 300, 'h': 96});
     expect(tester.takeException(), isNull);
   });
 

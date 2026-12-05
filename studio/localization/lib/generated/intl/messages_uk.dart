@@ -5232,6 +5232,9 @@ class MessageLookup extends MessageLookupByLibrary {
     "viewEdBoxNote": MessageLookupByLibrary.simpleMessage(
       "В одиницях аркуша, від лівого верхнього кута. Елемент, що нижче в «Шарах», малюється поверх попереднього.",
     ),
+    "viewEdBoxNotePercent": MessageLookupByLibrary.simpleMessage(
+      "У відсотках площі стека, від лівого верхнього кута. Елемент, що нижче в «Шарах», малюється поверх попереднього.",
+    ),
     "viewEdBoxX": MessageLookupByLibrary.simpleMessage("X"),
     "viewEdBoxY": MessageLookupByLibrary.simpleMessage("Y"),
     "viewEdCmpAbove": MessageLookupByLibrary.simpleMessage("більше"),
@@ -5307,6 +5310,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "viewEdPlaceCanvas": MessageLookupByLibrary.simpleMessage(
       "Місце на аркуші",
     ),
+    "viewEdPlaceStack": MessageLookupByLibrary.simpleMessage("Місце в стеку"),
     "viewEdPreview": MessageLookupByLibrary.simpleMessage("Перегляд"),
     "viewEdProperties": MessageLookupByLibrary.simpleMessage("Властивості"),
     "viewEdPublish": MessageLookupByLibrary.simpleMessage("Опублікувати"),
@@ -5354,6 +5358,9 @@ class MessageLookup extends MessageLookupByLibrary {
     "viewPartTipGrid": MessageLookupByLibrary.simpleMessage(
       "Сітка з 12 колонок",
     ),
+    "viewPartTipImage": MessageLookupByLibrary.simpleMessage(
+      "Зображення за адресою, з кешем",
+    ),
     "viewPartTipLamp": MessageLookupByLibrary.simpleMessage(
       "Увімк./вимк. або стан кольором",
     ),
@@ -5362,6 +5369,9 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "viewPartTipSlider": MessageLookupByLibrary.simpleMessage(
       "Записує число в діапазоні",
+    ),
+    "viewPartTipStack": MessageLookupByLibrary.simpleMessage(
+      "Елементи один над одним, місце у відсотках його площі",
     ),
     "viewPartTipSwitch": MessageLookupByLibrary.simpleMessage(
       "Записує true або false",
@@ -5539,6 +5549,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "Ще нічого не перевірено.",
     ),
     "viewsNoData": MessageLookupByLibrary.simpleMessage("немає даних"),
+    "viewsNoImage": MessageLookupByLibrary.simpleMessage("немає зображення"),
     "viewsNone": MessageLookupByLibrary.simpleMessage(
       "Екранів ще немає. «Новий екран» створить перший.",
     ),

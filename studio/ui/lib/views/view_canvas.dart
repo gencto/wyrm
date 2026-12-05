@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'catalog/part_data.dart' show ViewBox;
+import 'view_placed.dart';
 
 /// The page of a mimic (`Canvas` of `wyrm:views`,
 /// docs/design/specs/views-builder.md, phase 9): a sheet of a fixed size
@@ -14,6 +15,7 @@ class ViewCanvas extends StatelessWidget {
     required this.height,
     required this.boxes,
     required this.children,
+    this.ids = const [],
     super.key,
   });
 
@@ -26,6 +28,9 @@ class ViewCanvas extends StatelessWidget {
   /// drawn.
   final List<ViewBox> boxes;
   final List<Widget> children;
+
+  /// The id of each child, by its index: the builder drags them by it.
+  final List<String> ids;
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
@@ -50,12 +55,11 @@ class ViewCanvas extends StatelessWidget {
               children: [
                 for (final (i, child) in children.indexed)
                   if (boxes.elementAtOrNull(i) case final box?)
-                    Positioned(
+                    ViewPlaced(
                       key: ValueKey('box-$i'),
-                      left: box.x,
-                      top: box.y,
-                      width: box.w,
-                      height: box.h,
+                      id: ids.elementAtOrNull(i),
+                      box: box,
+                      grid: ViewBoxGrid.canvas,
                       child: child,
                     ),
               ],

@@ -5153,6 +5153,9 @@ class MessageLookup extends MessageLookupByLibrary {
     "viewEdBoxNote": MessageLookupByLibrary.simpleMessage(
       "In the sheet\'s own units, from its top left corner. A part later in Layers is drawn over an earlier one.",
     ),
+    "viewEdBoxNotePercent": MessageLookupByLibrary.simpleMessage(
+      "In percent of the stack\'s area, from its top left corner. A part later in Layers is drawn over an earlier one.",
+    ),
     "viewEdBoxX": MessageLookupByLibrary.simpleMessage("X"),
     "viewEdBoxY": MessageLookupByLibrary.simpleMessage("Y"),
     "viewEdCmpAbove": MessageLookupByLibrary.simpleMessage("is above"),
@@ -5232,6 +5235,9 @@ class MessageLookup extends MessageLookupByLibrary {
     "viewEdPlaceCanvas": MessageLookupByLibrary.simpleMessage(
       "Place on the canvas",
     ),
+    "viewEdPlaceStack": MessageLookupByLibrary.simpleMessage(
+      "Place in the stack",
+    ),
     "viewEdPreview": MessageLookupByLibrary.simpleMessage("Preview"),
     "viewEdProperties": MessageLookupByLibrary.simpleMessage("Properties"),
     "viewEdPublish": MessageLookupByLibrary.simpleMessage("Publish"),
@@ -5275,6 +5281,9 @@ class MessageLookup extends MessageLookupByLibrary {
     "viewPartTipGrid": MessageLookupByLibrary.simpleMessage(
       "A grid of 12 columns",
     ),
+    "viewPartTipImage": MessageLookupByLibrary.simpleMessage(
+      "A picture from an address, kept in a cache",
+    ),
     "viewPartTipLamp": MessageLookupByLibrary.simpleMessage(
       "On/off or a state by colour",
     ),
@@ -5283,6 +5292,9 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "viewPartTipSlider": MessageLookupByLibrary.simpleMessage(
       "Writes a number in a range",
+    ),
+    "viewPartTipStack": MessageLookupByLibrary.simpleMessage(
+      "Parts one over another, placed in percent of its area",
     ),
     "viewPartTipSwitch": MessageLookupByLibrary.simpleMessage(
       "Writes true or false",
@@ -5448,6 +5460,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "Nothing is checked yet.",
     ),
     "viewsNoData": MessageLookupByLibrary.simpleMessage("no data"),
+    "viewsNoImage": MessageLookupByLibrary.simpleMessage("no picture"),
     "viewsNone": MessageLookupByLibrary.simpleMessage(
       "No views yet. New view starts one.",
     ),

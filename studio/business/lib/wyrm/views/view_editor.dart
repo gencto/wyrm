@@ -52,10 +52,14 @@ final class ViewEditCell extends ViewEdit {
   final int? rows;
 }
 
-/// The picked part's box on its canvas: each side that is given, in the
-/// sheet's units.
+/// The picked part's box on its canvas or in its stack: each side that is
+/// given, in the holder's units. With [of] the box is of that part, and
+/// the part is picked (a drag on the stage moves the holder's child, while
+/// the press picked the deepest part under the pointer).
 final class ViewEditBox extends ViewEdit {
-  const ViewEditBox({this.x, this.y, this.w, this.h});
+  const ViewEditBox({this.of, this.x, this.y, this.w, this.h});
+
+  final String? of;
 
   final int? x;
   final int? y;
@@ -281,11 +285,13 @@ ViewEdited? applyViewEdit(ViewEditorState e, ViewEdit edit) {
         return null;
       }
       now = setCell(was, picked, at: e.width, columns: columns, rows: rows);
-    case ViewEditBox(:final x, :final y, :final w, :final h):
-      if (picked == null) {
+    case ViewEditBox(:final of, :final x, :final y, :final w, :final h):
+      final id = of ?? picked;
+      if (id == null) {
         return null;
       }
-      now = setBox(was, picked, x: x, y: y, w: w, h: h);
+      now = setBox(was, id, x: x, y: y, w: w, h: h);
+      selected = id;
     case ViewEditProp(:final name, :final value):
       if (picked == null) {
         return null;
@@ -449,15 +455,20 @@ final class ViewBoxPlace {
     required this.y,
     required this.w,
     required this.h,
+    this.percent = false,
   });
 
   final int x;
   final int y;
   final int w;
   final int h;
+
+  /// In percent of a stack's area; else in the units of a canvas's sheet.
+  final bool percent;
 }
 
-/// The box of the part [id] of [d]; null when the part is not on a canvas.
+/// The box of the part [id] of [d]; null when the part is neither on a
+/// canvas nor in a stack.
 ViewBoxPlace? boxPlaceOf(ViewPageDraft d, String id) {
   final box = boxOf(d, id);
   if (box == null) {
@@ -467,7 +478,13 @@ ViewBoxPlace? boxPlaceOf(ViewPageDraft d, String id) {
     JsonNumber(:final value) => value.round(),
     _ => 0,
   };
-  return ViewBoxPlace(x: n('x'), y: n('y'), w: n('w'), h: n('h'));
+  return ViewBoxPlace(
+    x: n('x'),
+    y: n('y'),
+    w: n('w'),
+    h: n('h'),
+    percent: boxInPercent(d, id),
+  );
 }
 
 /// The project of the draft [e]; null when its manifest does not read.

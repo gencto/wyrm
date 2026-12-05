@@ -87,6 +87,7 @@ class ViewSurface extends StatefulWidget {
     this.busy = false,
     this.picked,
     this.onPick,
+    this.onBox,
     super.key,
   });
 
@@ -114,6 +115,10 @@ class ViewSurface extends StatefulWidget {
   /// no part acts.
   final String? picked;
   final ValueChanged<String>? onPick;
+
+  /// In the builder: a part of a canvas or of a stack was dragged to
+  /// this box.
+  final ValueChanged<ViewBoxMove>? onBox;
 
   @override
   State<ViewSurface> createState() => ViewSurfaceState();
@@ -341,6 +346,7 @@ class ViewSurfaceState extends State<ViewSurface> implements ActionDelegate {
               ViewEditScope(
                 picker: _picker..onPick = onPick,
                 picked: widget.picked,
+                onBox: widget.onBox,
                 child: _surface,
               ),
             ),

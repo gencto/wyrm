@@ -90,6 +90,7 @@ enum PalettePart {
   trend('Trend', '∿', .show),
   symbol('Symbol', 'P', .show),
   alarmList('AlarmList', '!', .show),
+  image('Image', '▣', .show),
   button('Button', '▶', .control),
   toggle('Switch', '◐', .control),
   slider('Slider', '─', .control),
@@ -98,7 +99,8 @@ enum PalettePart {
   row('Row', '⇆', .layout),
   column('Column', '⇅', .layout),
   grid('Grid', '▦', .layout),
-  canvas('Canvas', '▭', .layout);
+  canvas('Canvas', '▭', .layout),
+  stack('Stack', '❐', .layout);
 
   const PalettePart(this.type, this.glyph, this.group);
 
@@ -126,6 +128,8 @@ enum PalettePart {
     column => S.current.viewPartTipColumn,
     grid => S.current.viewPartTipGrid,
     canvas => S.current.viewPartTipCanvas,
+    stack => S.current.viewPartTipStack,
+    image => S.current.viewPartTipImage,
   };
 }
 
@@ -336,12 +340,16 @@ final class EditorBoxVm extends Equatable {
     required this.y,
     required this.w,
     required this.h,
+    this.percent = false,
   });
 
   final int x;
   final int y;
   final int w;
   final int h;
+
+  /// In percent of a stack's area; else in the units of a canvas's sheet.
+  final bool percent;
 
   int at(EditorBoxSide side) => switch (side) {
     .x => x,
@@ -351,7 +359,7 @@ final class EditorBoxVm extends Equatable {
   };
 
   @override
-  List<Object?> get props => [x, y, w, h];
+  List<Object?> get props => [x, y, w, h, percent];
 }
 
 /// One edit of where the picked part sits: its cell on a grid, or its box
@@ -380,6 +388,24 @@ final class EditorPlaceBox extends EditorPlaceEdit {
 
   final EditorBoxSide side;
   final int value;
+}
+
+/// A part dragged on the stage to a box: the part [id] is picked and
+/// takes it.
+final class EditorPlaceDrag extends EditorPlaceEdit {
+  const EditorPlaceDrag(
+    this.id, {
+    required this.x,
+    required this.y,
+    required this.w,
+    required this.h,
+  });
+
+  final String id;
+  final int x;
+  final int y;
+  final int w;
+  final int h;
 }
 
 /// How a condition of *Rules* compares its key's value with its own.
@@ -1248,6 +1274,9 @@ class _ViewEditorPageState extends State<ViewEditorPage> {
                 onAction: (_) {},
                 picked: vm.picked?.id,
                 onPick: widget.onPick,
+                onBox: (m) => widget.onPlace(
+                  EditorPlaceDrag(m.id, x: m.x, y: m.y, w: m.w, h: m.h),
+                ),
               ),
             ),
           ),
@@ -1563,7 +1592,10 @@ class _ViewEditorPageState extends State<ViewEditorPage> {
                   Gaps.md,
                 ],
                 if (p.box case final box?) ...[
-                  _label(context, s.viewEdPlaceCanvas),
+                  _label(
+                    context,
+                    box.percent ? s.viewEdPlaceStack : s.viewEdPlaceCanvas,
+                  ),
                   Gaps.sm,
                   for (final pair in const [
                     [EditorBoxSide.x, EditorBoxSide.y],
@@ -1591,7 +1623,10 @@ class _ViewEditorPageState extends State<ViewEditorPage> {
                     ),
                     Gaps.sm,
                   ],
-                  _note(context, s.viewEdBoxNote),
+                  _note(
+                    context,
+                    box.percent ? s.viewEdBoxNotePercent : s.viewEdBoxNote,
+                  ),
                   Gaps.md,
                 ],
                 if (p.fields.isNotEmpty) ...[

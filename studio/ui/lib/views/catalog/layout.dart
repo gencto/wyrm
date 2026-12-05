@@ -7,6 +7,7 @@ import '../../theme/typography.dart';
 import '../view_canvas.dart';
 import '../view_card.dart';
 import '../view_grid.dart';
+import '../view_stack.dart';
 import '../view_style.dart';
 import 'bind.dart';
 import 'schemas.dart';
@@ -128,12 +129,53 @@ final canvasItem = CatalogItem(
   widgetBuilder: (item) {
     final data = PartData.of(item);
     final boxes = data.boxesAt('boxes');
+    final held = data.childrenAt('children');
     return childrenOf(
       item,
-      data.childrenAt('children'),
+      held,
       (children) => ViewCanvas(
+        ids: switch (held) {
+          ViewChildIds(:final ids) => ids,
+          ViewChildTemplate() => const [],
+        },
         width: numberOf(data.datumAt('width')),
         height: numberOf(data.datumAt('height')),
+        boxes: boxes,
+        children: children,
+      ),
+    );
+  },
+);
+
+/// `Stack`: its children one over another in its own area, each where
+/// `boxes` say in percent of it; a child without a box fills it
+/// (docs/design/specs/genui-views.md §3.6). `ratio` is its width over its
+/// height where nothing gives it one.
+final Schema stackSchema = part(
+  {
+    'ratio': S.number(minimum: 0.1, maximum: 10),
+    'children': S.list(items: S.string()),
+    'boxes': S.list(items: boxSchema),
+  },
+  ['children'],
+);
+
+final stackItem = CatalogItem(
+  name: 'Stack',
+  dataSchema: stackSchema,
+  widgetBuilder: (item) {
+    final data = PartData.of(item);
+    final boxes = data.boxesAt('boxes');
+    final held = data.childrenAt('children');
+    return childrenOf(
+      item,
+      held,
+      (children) => ViewStack(
+        ids: switch (held) {
+          ViewChildIds(:final ids) => ids,
+          ViewChildTemplate() => const [],
+        },
+        ratio: numberOf(data.datumAt('ratio')),
         boxes: boxes,
         children: children,
       ),

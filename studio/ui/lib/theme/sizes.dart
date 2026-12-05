@@ -131,6 +131,13 @@ abstract final class AppSizes {
   static const double viewEditorPhone = 390;
   static const double viewEditorStep = 64;
 
+  /// A view's `Stack` where nothing gives it a height: its width over its
+  /// height.
+  static const double viewStackRatio = 16 / 9;
+
+  /// The handle that resizes the picked part on the builder's stage.
+  static const double viewEditorHandle = 12;
+
   /// The top bar of a window without a title bar of its own, where macOS
   /// draws its buttons on the centre line (`MainFlutterWindow.frameless`:
   /// a 52 pt title bar): a preview window's header.

@@ -158,6 +158,56 @@ void main() {
     expect(identical(store.state.viewEditor, same), isTrue);
   });
 
+  test('a stack: boxes in percent; a picture fills it; a drag names its '
+      'part', () async {
+    final store = await editor();
+    await edit(store, const ViewEditAdd('Stack'));
+    expect(of(store).selected, 'stack1');
+    await edit(store, const ViewEditAdd('Image'));
+    expect(of(store).draft!.parts['image1']!.raw['src'], '');
+    var box = boxPlaceOf(of(store).draft!, 'image1')!;
+    expect((box.x, box.y, box.w, box.h, box.percent), (0, 0, 100, 100, true));
+
+    store.dispatchSync(SelectViewPartAction('stack1'));
+    await edit(store, const ViewEditAdd('Value'));
+    box = boxPlaceOf(of(store).draft!, 'value1')!;
+    expect((box.x, box.y, box.w, box.h), (8, 8, 30, 20));
+
+    // Percent: a corner stays inside the area, a side is 1 to 100.
+    await edit(store, const ViewEditBox(x: 250, w: 0, h: 400));
+    box = boxPlaceOf(of(store).draft!, 'value1')!;
+    expect((box.x, box.y, box.w, box.h), (99, 8, 1, 100));
+
+    // A drag on the stage: the box of the part it names, which is picked
+    // whatever was picked before.
+    store.dispatchSync(SelectViewPartAction('title'));
+    await edit(
+      store,
+      const ViewEditBox(of: 'value1', x: 40, y: 50, w: 20, h: 10),
+    );
+    expect(of(store).selected, 'value1');
+    box = boxPlaceOf(of(store).draft!, 'value1')!;
+    expect((box.x, box.y, box.w, box.h), (40, 50, 20, 10));
+    expect(of(store).draft!.parts['stack1']!.raw['boxes'], [
+      {'x': 0, 'y': 0, 'w': 100, 'h': 100},
+      {'x': 40, 'y': 50, 'w': 20, 'h': 10},
+    ]);
+
+    // The same box again, and a part that has no box: nothing changes.
+    final same = store.state.viewEditor;
+    await edit(
+      store,
+      const ViewEditBox(of: 'value1', x: 40, y: 50, w: 20, h: 10),
+    );
+    await edit(store, const ViewEditBox(of: 'title', x: 1));
+    await edit(store, const ViewEditBox(of: 'nothing', x: 1));
+    expect(identical(store.state.viewEditor, same), isTrue);
+
+    // The document the stack writes reads without a fault.
+    final kept = (await ViewProjects(settings).read('pump-station'))!;
+    expect(parseViewDoc(kept.docs['overview.a2ui.jsonl']!).faults, isEmpty);
+  });
+
   test('rules: show when, a rule added, stated and removed', () async {
     final store = await editor();
     await edit(store, const ViewEditAdd('Value'));

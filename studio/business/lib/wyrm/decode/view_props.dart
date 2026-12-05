@@ -29,6 +29,8 @@ const _formProps = <String, List<String>>{
   'Button': ['label', 'variant'],
   'Card': ['title', 'variant', 'emphasis'],
   'Canvas': ['width', 'height'],
+  'Stack': ['ratio'],
+  'Image': ['src', 'fit', 'refresh'],
 };
 
 /// The properties that are words: `42` typed there is the text "42".
@@ -44,6 +46,8 @@ const _words = {
   'range',
   'onText',
   'offText',
+  'src',
+  'fit',
 };
 
 /// The form of the part [id] of [d]: one field per property the builder

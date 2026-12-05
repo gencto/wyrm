@@ -41,7 +41,7 @@ final class ViewPageDraft {
 const viewCatalogId = 'wyrm:views/0.1';
 
 /// The parts that hold other parts, and the property that names them.
-const _containers = {'Column', 'Row', 'Grid', 'Canvas', 'Card'};
+const _containers = {'Column', 'Row', 'Grid', 'Canvas', 'Stack', 'Card'};
 
 /// [jsonl] as a draft; null when it has no `createSurface` (not a page).
 ViewPageDraft? pageDraftOf(String jsonl) {
@@ -186,6 +186,8 @@ Map<String, Object?> _fresh(String type) => switch (type) {
   'Button' => {'label': 'Button'},
   'Card' => {'title': 'Card', 'children': <String>[]},
   'Grid' => {'children': <String>[], 'cells': <Object?>[]},
+  'Stack' => {'children': <String>[], 'boxes': <Object?>[]},
+  'Image' => {'src': ''},
   'Canvas' => {
     'width': canvasWidth ~/ 2,
     'height': canvasHeight ~/ 2,
@@ -199,7 +201,8 @@ Map<String, Object?> _fresh(String type) => switch (type) {
 /// The width a new part of [type] takes on a grid, in columns.
 int _freshWidth(String type) => switch (type) {
   'Trend' || 'AlarmList' || 'Grid' => 8,
-  'Card' || 'Column' || 'Row' => 6,
+  'Card' || 'Column' || 'Row' || 'Stack' => 6,
+  'Image' => 4,
   'Text' => 12,
   _ => 3,
 };
@@ -215,6 +218,8 @@ final class _Size {
 /// The size a new part of [type] takes on a canvas.
 _Size _freshSize(String type) => switch (type) {
   'Trend' || 'AlarmList' || 'Grid' || 'Canvas' => const _Size(480, 240),
+  'Stack' => const _Size(480, 270),
+  'Image' => const _Size(320, 180),
   'Card' || 'Column' || 'Row' => const _Size(320, 200),
   'Text' => const _Size(320, 40),
   'Slider' => const _Size(320, 72),
@@ -224,6 +229,22 @@ _Size _freshSize(String type) => switch (type) {
   'Lamp' => const _Size(220, 40),
   _ => const _Size(220, 96),
 };
+
+/// The box a new part of [type] takes in a stack that holds [before]
+/// parts, in percent: a picture fills it (it lies under the others), a
+/// large part takes more than a small one, a step from the last.
+Map<String, Object?> _freshShare(String type, int before) {
+  if (type == 'Image') {
+    return {'x': 0, 'y': 0, 'w': wholeShare, 'h': wholeShare};
+  }
+  final corner = _shareStep * (1 + before % _freshRound);
+  final large = _freshSize(type).w > 240;
+  return {'x': corner, 'y': corner, 'w': large ? 50 : 30, 'h': large ? 40 : 20};
+}
+
+/// The whole of a stack's side, in a box's units (percent).
+const wholeShare = 100;
+const _shareStep = 4;
 
 /// The step between the corners of new parts on a canvas, so one does not
 /// hide the one before it; after [_freshRound] of them it starts again.
@@ -239,7 +260,7 @@ const maxBoxNumber = 10000;
 /// container that has none.
 String? _placesOf(String? kind) => switch (kind) {
   'Grid' => 'cells',
-  'Canvas' => 'boxes',
+  'Canvas' || 'Stack' => 'boxes',
   _ => null,
 };
 
@@ -275,6 +296,13 @@ AddedPart? addPart(
     next['cells'] = [
       ..._cells(parent, children.length - 1),
       {'w': _freshWidth(type)},
+    ];
+  }
+  if (kind == 'Stack') {
+    final before = children.length - 1;
+    next['boxes'] = [
+      ..._boxes(parent, before),
+      _freshShare(type, before),
     ];
   }
   if (kind == 'Canvas') {
@@ -414,9 +442,15 @@ JsonMap? cellOf(ViewPageDraft d, String id) {
   return _part(_cells(parent, children.length)[children.indexOf(id)]);
 }
 
-/// Sets the box of the part [id] on its canvas: each of [x], [y], [w], [h]
-/// that is given, in the sheet's units ([x] and [y] from 0, a side from
-/// [minBoxSide]). The draft as it is when [id] is not on a canvas.
+/// Whether [kind] places its children by boxes, and in what: a canvas in
+/// the sheet's units, a stack in percent of its area.
+bool _boxed(String? kind) => kind == 'Canvas' || kind == 'Stack';
+
+/// Sets the box of the part [id] in its canvas or its stack: each of [x],
+/// [y], [w], [h] that is given. On a canvas they are the sheet's units
+/// ([x] and [y] from 0, a side from [minBoxSide]); in a stack percent (the
+/// box stays inside the area, a side from 1). The draft as it is when [id]
+/// is in neither.
 ViewPageDraft setBox(
   ViewPageDraft d,
   String id, {
@@ -427,33 +461,47 @@ ViewPageDraft setBox(
 }) {
   final holder = parentOf(d, id);
   final parent = holder == null ? null : d.parts[holder];
-  if (holder == null || parent == null || partTypeOf(parent) != 'Canvas') {
+  final kind = parent == null ? null : partTypeOf(parent);
+  if (holder == null || parent == null || !_boxed(kind)) {
     return d;
   }
+  final share = kind == 'Stack';
+  final most = share ? wholeShare : maxBoxNumber;
+  final least = share ? 1 : minBoxSide;
   final children = childIdsOf(parent).toList();
   final boxes = _boxes(parent, children.length);
   final i = children.indexOf(id);
   boxes[i] = {
     ...boxes[i],
-    'x': ?x?.clamp(0, maxBoxNumber),
-    'y': ?y?.clamp(0, maxBoxNumber),
-    'w': ?w?.clamp(minBoxSide, maxBoxNumber),
-    'h': ?h?.clamp(minBoxSide, maxBoxNumber),
+    'x': ?x?.clamp(0, share ? most - least : most),
+    'y': ?y?.clamp(0, share ? most - least : most),
+    'w': ?w?.clamp(least, most),
+    'h': ?h?.clamp(least, most),
   };
   return _with(d, holder, {..._raw(parent), 'boxes': boxes});
 }
 
-/// The box of the part [id] as its canvas writes it; null when it is not
-/// on a canvas.
+/// The box of the part [id] as its canvas or its stack writes it; null
+/// when it is in neither.
 JsonMap? boxOf(ViewPageDraft d, String id) {
   final holder = parentOf(d, id);
   final parent = holder == null ? null : d.parts[holder];
-  if (parent == null || partTypeOf(parent) != 'Canvas') {
+  if (parent == null || !_boxed(partTypeOf(parent))) {
     return null;
   }
   final children = childIdsOf(parent).toList();
   return _part(_boxes(parent, children.length)[children.indexOf(id)]);
 }
+
+/// The boxes of the part that holds [id] are percent of its area (a
+/// stack), not units of a sheet (a canvas).
+bool boxInPercent(ViewPageDraft d, String id) => switch (parentOf(d, id)) {
+  final holder? => switch (d.parts[holder]) {
+    final parent? => partTypeOf(parent) == 'Stack',
+    null => false,
+  },
+  null => false,
+};
 
 /// Sets the property [name] of the part [id] to [value] (JSON), or takes
 /// it away with null. `id` and `component` are not properties.
@@ -492,8 +540,9 @@ ViewPageDraft _with(ViewPageDraft d, String id, Map<String, Object?> part) {
 List<Map<String, Object?>> _cells(JsonMap grid, int count) =>
     _placed(grid, 'cells', count);
 
-/// The boxes of the canvas [canvas], one per child ([count]): what the
-/// document leaves out sits in the corner at the smallest size.
+/// The boxes of the canvas or the stack [canvas], one per child
+/// ([count]): what a canvas's document leaves out sits in the corner at
+/// the smallest size; in a stack it fills the area.
 List<Map<String, Object?>> _boxes(JsonMap canvas, int count) =>
     _placed(canvas, 'boxes', count);
 
@@ -509,6 +558,12 @@ List<Map<String, Object?>> _placed(JsonMap holder, String places, int count) {
       switch (written.elementAtOrNull(i)) {
         final Map<Object?, Object?> m => {
           for (final MapEntry(:key, :value) in m.entries) '$key': value,
+        },
+        _ when partTypeOf(holder) == 'Stack' => <String, Object?>{
+          'x': 0,
+          'y': 0,
+          'w': wholeShare,
+          'h': wholeShare,
         },
         _ when places == 'boxes' => <String, Object?>{
           'x': 0,

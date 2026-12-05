@@ -123,7 +123,13 @@ ViewEditorVm viewEditorVmOf(Selectors r, {required TrendFormat format}) {
             },
             box: switch (boxPlaceOf(draft, picked)) {
               null => null,
-              final b => EditorBoxVm(x: b.x, y: b.y, w: b.w, h: b.h),
+              final b => EditorBoxVm(
+                x: b.x,
+                y: b.y,
+                w: b.w,
+                h: b.h,
+                percent: b.percent,
+              ),
             },
             columns: place?.columns,
             rows: place?.rows,
@@ -241,5 +247,7 @@ extension EditorPlaceEditDomain on EditorPlaceEdit {
       .w => ViewEditBox(w: value),
       .h => ViewEditBox(h: value),
     },
+    EditorPlaceDrag(:final id, :final x, :final y, :final w, :final h) =>
+      ViewEditBox(of: id, x: x, y: y, w: w, h: h),
   };
 }

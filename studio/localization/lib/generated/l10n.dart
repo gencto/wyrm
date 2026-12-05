@@ -22063,6 +22063,51 @@ class S {
       args: [],
     );
   }
+
+  /// `no picture`
+  String get viewsNoImage {
+    return Intl.message('no picture', name: 'viewsNoImage', desc: '', args: []);
+  }
+
+  /// `Parts one over another, placed in percent of its area`
+  String get viewPartTipStack {
+    return Intl.message(
+      'Parts one over another, placed in percent of its area',
+      name: 'viewPartTipStack',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `A picture from an address, kept in a cache`
+  String get viewPartTipImage {
+    return Intl.message(
+      'A picture from an address, kept in a cache',
+      name: 'viewPartTipImage',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `In percent of the stack's area, from its top left corner. A part later in Layers is drawn over an earlier one.`
+  String get viewEdBoxNotePercent {
+    return Intl.message(
+      'In percent of the stack\'s area, from its top left corner. A part later in Layers is drawn over an earlier one.',
+      name: 'viewEdBoxNotePercent',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Place in the stack`
+  String get viewEdPlaceStack {
+    return Intl.message(
+      'Place in the stack',
+      name: 'viewEdPlaceStack',
+      desc: '',
+      args: [],
+    );
+  }
 }
 
 class AppLocalizationDelegate extends LocalizationsDelegate<S> {

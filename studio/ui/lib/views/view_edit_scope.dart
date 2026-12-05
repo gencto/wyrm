@@ -22,14 +22,33 @@ final class ViewPicker {
   }
 }
 
+/// A box a drag on the stage gave the part [id] of a canvas or of a
+/// stack, in the units of that holder.
+final class ViewBoxMove {
+  const ViewBoxMove({
+    required this.id,
+    required this.x,
+    required this.y,
+    required this.w,
+    required this.h,
+  });
+
+  final String id;
+  final int x;
+  final int y;
+  final int w;
+  final int h;
+}
+
 /// A surface in the builder (docs/design/specs/views-builder.md, phase 5):
 /// its parts are picked by a press and the picked one is outlined; they do
-/// not act.
+/// not act. The parts of a canvas and of a stack are dragged.
 class ViewEditScope extends InheritedWidget {
   const ViewEditScope({
     required this.picker,
     required this.picked,
     required super.child,
+    this.onBox,
     super.key,
   });
 
@@ -37,6 +56,10 @@ class ViewEditScope extends InheritedWidget {
 
   /// The id of the part picked; null: none.
   final String? picked;
+
+  /// A part of a canvas or of a stack was dragged to this box; null:
+  /// parts are not dragged.
+  final ValueChanged<ViewBoxMove>? onBox;
 
   static ViewEditScope? maybeOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<ViewEditScope>();
