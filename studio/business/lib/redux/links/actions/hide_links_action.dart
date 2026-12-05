@@ -8,7 +8,8 @@ import '../../live/actions/unwatch_keys_action.dart';
 class HideLinksAction extends Action {
   @override
   AppState? reduce() {
-    dispatchSync(UnwatchKeysAction(linksKeys));
+    // told with `shown`, or by the end of this action
+    dispatchSync(UnwatchKeysAction(linksKeys), notify: false);
     return state.links.shown ? state.copyWith.links(shown: false) : null;
   }
 }

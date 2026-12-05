@@ -68,6 +68,7 @@ class RetrieveTaskRecordAction extends Action with Sequential {
         return null;
       }
       dispatchSync(AddTasksAction([task.copyWith(plan: plan)].lock));
+      return null;
     } on WyrmException catch (e) {
       if (isUnknownOp(e)) {
         return state.copyWith.assistant(docs: false);

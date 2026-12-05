@@ -40,7 +40,7 @@ class FollowHistoryAction extends Action {
     if (after == before) {
       return null;
     }
-    dispatchSync(FollowAction(before, after));
+    dispatchSync(FollowAction(before, after), notify: false);
     return state.copyWith.historian(follow: after);
   }
 }

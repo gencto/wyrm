@@ -74,7 +74,7 @@ sequenceDiagram
     User->>UI: onGroup
     UI->>VM: onGroup()
     VM->>A1: dispatchSync
-    A1->>ST: copyWith(historian.selected, historian.points, historian.series)
+    A1->>ST: dispatchSync(_Selected)
     A1->>ST: dispatchSync(FollowHistoryAction)
 ```
 
@@ -194,7 +194,7 @@ sequenceDiagram
 | `screen.onToggle` | `PickTrendPointAction` | — |
 | `onShow` | `ShowHistoryAction` | — |
 | `onHide` | `FollowHistoryAction` | `historian.follow` |
-| `onGroup` | `SetSelectedAction` | `historian.selected, historian.points, historian.series` |
+| `onGroup` | `SetSelectedAction` | — |
 | `onSpan` | `PickRangeAction` | — |
 | `onPick` | `PickTrendPointAction` | — |
 | `onTrendWindow` | `ZoomHistoryAction` | — |

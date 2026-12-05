@@ -16,7 +16,8 @@ class ShowInstalledLinkAction extends Action {
   @override
   AppState? reduce() {
     dispatchSync(SetSelectedNodeAction(key));
-    dispatchSync(GoAction.pop());
+    // the route changes, the state does not: nothing to tell
+    dispatchSync(GoAction.pop(), notify: false);
     return null;
   }
 }

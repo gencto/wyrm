@@ -36,12 +36,13 @@ class SampleTrafficAction extends Action {
     final held = system.trafficRoot;
     if (root != held) {
       if (held != null) {
-        dispatchSync(UnwatchKeysAction(_watch(held)));
+        dispatchSync(UnwatchKeysAction(_watch(held)), notify: false);
       }
       if (root != null) {
-        dispatchSync(WatchKeysAction(_watch(root)));
+        dispatchSync(WatchKeysAction(_watch(root)), notify: false);
       }
-      // `state` is the store's: it holds what the two dispatches wrote.
+      // `state` is the store's: it holds what the two dispatches wrote,
+      // told in this one state.
       return state.copyWith.system(
         trafficRoot: root,
         samples: const IListConst([]),

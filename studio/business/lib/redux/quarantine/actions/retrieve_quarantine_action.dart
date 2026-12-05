@@ -54,7 +54,8 @@ class RetrieveQuarantineAction extends Action with WaitingAction {
       }
     }
     if (unread.problem(key: base, call: const .known(.list)) case final p?) {
-      dispatchSync(AddProblemAction(p));
+      // told with the table, in one state
+      dispatchSync(AddProblemAction(p), notify: false);
     }
     return state.copyWith.quarantine(
       table: IMap.fromValues(values: entries, keyMapper: (e) => e.node),

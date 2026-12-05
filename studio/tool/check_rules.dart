@@ -199,6 +199,13 @@ final _rules = <Rule>[
     'business/lib/',
     'ui/lib/',
   ], _dispatchWrapper),
+  // 9. one intent, one state, inside an action too: a `dispatchSync` that
+  // tells the screen (no `notify: false`) and is followed by another such
+  // dispatch or by a returned state with no `await` between them is two
+  // states in one turn, two rebuilds, and the first one is drawn half
+  // applied. A `dispatchSync` in `after()` is a second state right after
+  // the action's own (owner, 2026-12-05: "no extra rebuilds").
+  const Rule('action-states', ['app/lib/', 'business/lib/'], _actionStates),
   // 9. one dispatch per intent: a cascade of dispatches is several states,
   // each one built (a cascade of one dispatch is one state)
   const Rule('dispatch-cascade', [
@@ -843,6 +850,71 @@ int _dispatchWrapper(String text) {
 }
 
 /// Each dispatch of a cascade after the first in the same statement.
+int _actionStates(String text) {
+  final c = _code(text);
+  var n = 0;
+  bool tells(String body, int at) {
+    final open = at - 1;
+    final close = _closing(body, open);
+    final arg = close < 0 ? '' : body.substring(open, close);
+    // `notify:` with anything but `true` is a decision already made
+    // (`notify: !run`): only a dispatch that tells by default is counted.
+    return !arg.contains(RegExp(r'\bnotify:\s*(?!true\b)'));
+  }
+
+  // In `reduce`: D (a dispatch that tells), A (`await`), R (a state
+  // returned), E (an end that is not a state: `return null`, `return;`, a
+  // `throw`/`rethrow` that leaves the action, a `break`/`continue` that
+  // leaves the path, a branch boundary `case`/`else`/`default`/`=>`). A D
+  // whose next event is a D or an R is counted.
+  final events = RegExp(
+    r'\bdispatchSync\(|\bawait\b|\breturn\b([^;]*);'
+    r'|\bcase\b|\belse\b|\bdefault\s*:|=>|\brethrow\b|\bthrow\b'
+    r'|\bbreak\b|\bcontinue\b',
+  );
+  for (final m in RegExp(r'\breduce\(\)\s*(?:async\s*)?\{').allMatches(c)) {
+    final close = _closing(c, m.end - 1);
+    if (close < 0) {
+      continue;
+    }
+    final body = c.substring(m.end - 1, close);
+    final seen = <String>[];
+    for (final e in events.allMatches(body)) {
+      final t = e.group(0)!;
+      if (t.startsWith('dispatchSync')) {
+        if (tells(body, e.end)) {
+          seen.add('D');
+        }
+      } else if (t == 'await') {
+        seen.add('A');
+      } else if (t.startsWith('return')) {
+        final r = e.group(1)!.trim();
+        seen.add(r.isEmpty || r == 'null' ? 'E' : 'R');
+      } else {
+        seen.add('E');
+      }
+    }
+    for (var k = 0; k < seen.length - 1; k++) {
+      if (seen[k] == 'D' && (seen[k + 1] == 'D' || seen[k + 1] == 'R')) {
+        n++;
+      }
+    }
+  }
+  for (final m in RegExp(r'\bvoid\s+after\(\)\s*\{').allMatches(c)) {
+    final close = _closing(c, m.end - 1);
+    if (close < 0) {
+      continue;
+    }
+    final body = c.substring(m.end - 1, close);
+    for (final e in RegExp(r'\bdispatchSync\(').allMatches(body)) {
+      if (tells(body, e.end)) {
+        n++;
+      }
+    }
+  }
+  return n;
+}
+
 int _dispatchCascade(String text) {
   final c = _code(text);
   var n = 0;
