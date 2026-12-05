@@ -1,6 +1,6 @@
 # ADR 0058 — HTML pages in a view project, written by Claude, fed by the view's paths
 
-**Status:** proposed (analysis asked by the owner 2026-12-05; layout and writes answered the same day, decisions 1 and 6) · 2026-12-05. Touches ADR 0057 (published views), ADR 0041 (Claude connector, remote MCP), ADR 0025 (DQL), ADR 0014 (history), ADR 0009 (gateway trust), PR #71 (`studio/genui-lab`), `studio/docs/design/specs/genui-views.md`.
+**Status:** proposed (analysis asked by the owner 2026-12-05; layout and writes answered the same day, decisions 1, 6 and 7) · 2026-12-05. Touches ADR 0057 (published views), ADR 0041 (Claude connector, remote MCP), ADR 0025 (DQL), ADR 0014 (history), ADR 0009 (gateway trust), PR #71 (`studio/genui-lab`), `studio/docs/design/specs/genui-views.md`.
 
 ## Context
 
@@ -59,6 +59,8 @@ A genui page can only be what the catalog draws. A chart of a kind the catalog d
 
 6. **Writing is an option of each artifact, off by default** (owner, 2026-12-05: "дати артифактам опцію вкл викл встановлення параметрів"). An artifact placed with `"writes": [...]` still sets nothing until *Allow setting values* is on for it (`"allowWrites": true`, a switch on the artifact in the lab); off, `wyrm.set`/`wyrm.invoke` answer `writes_off` and the host asks nothing. On, each write goes through the host's confirm and the viewer's rights, as for genui parts.
 
+7. **A site can forbid writes from every artifact** (owner, 2026-12-05: "може заблокувати не залежно що вказано в артифакті"). `gateway.artifacts.writes: false` in `wyrmd.json5` (default `true`) is announced in `GET /api/info` (`artifact_writes`); while it is `false` the host (Studio, the preview window, the viewer that Studio serves) answers every `wyrm.set`/`wyrm.invoke` of an artifact with `writes_off`, whatever the artifact allows, and the lab shows the switch of decision 6 as forbidden by the site. The host is the only way an artifact reaches the broker (decision 2), so the host's check holds against the artifact's code; the viewer's rights still apply to everything else.
+
 ## Steps
 
 1. Check the WebView on macOS in the preview engine (a spike, no product code); record the package and its limits.
@@ -75,4 +77,4 @@ A genui page can only be what the catalog draws. A chart of a kind the catalog d
 
 ## Open
 
-- Whether a site may forbid writes from artifacts altogether, whatever an artifact allows.
+- Nothing yet.
