@@ -174,10 +174,17 @@ int _freshWidth(String type) => switch (type) {
   _ => 3,
 };
 
+/// A draft after a part was added, and the new part's id.
+final class AddedPart {
+  const AddedPart(this.draft, this.id);
+
+  final ViewPageDraft draft;
+  final String id;
+}
+
 /// Adds a part of [type] at the end of the container [into] (the root by
-/// default) and returns the draft with the new part's id. Null when [into]
-/// is not a container of [d].
-(ViewPageDraft, String)? addPart(
+/// default). Null when [into] is not a container of [d].
+AddedPart? addPart(
   ViewPageDraft d,
   String type, {
   String into = ViewPageDraft.root,
@@ -201,7 +208,7 @@ int _freshWidth(String type) => switch (type) {
       {'w': _freshWidth(type)},
     ];
   }
-  return (
+  return AddedPart(
     ViewPageDraft(
       surfaceId: d.surfaceId,
       catalogId: d.catalogId,

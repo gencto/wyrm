@@ -16,8 +16,10 @@ List<Object?> cells(ViewPageDraft d, String id) =>
 void main() {
   ViewPageDraft grid() => emptyGridPage('pump-station');
 
-  (ViewPageDraft, String) add(ViewPageDraft d, String type, {String? into}) =>
-      addPart(d, type, into: into ?? ViewPageDraft.root)!;
+  (ViewPageDraft, String) add(ViewPageDraft d, String type, {String? into}) {
+    final added = addPart(d, type, into: into ?? ViewPageDraft.root)!;
+    return (added.draft, added.id);
+  }
 
   test('an empty page writes two lines that read back the same', () {
     final d = grid();
