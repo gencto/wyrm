@@ -26,6 +26,7 @@ flowchart LR
     linkInstall["LinkInstallPage · /link-install"]
     flowEditor["FlowEditorPage · /flow-editor/:id"]
     viewsLab["ViewsLabPage · /views-lab"]
+    viewRun["ViewRunPage · /view-run"]
     frxBack(["◀ back"])
 
     logIn ==>|"⚡ EnterStudioAction (replace)"| studio
@@ -39,9 +40,10 @@ flowchart LR
     flowEditor -.->|"onClose"| frxBack
     flowEditor ==>|"onLogo (navigate)"| explorer
     viewsLab -.->|"onBack"| frxBack
+    viewRun -.->|"onBack"| frxBack
 
     classDef frxEntry stroke-dasharray: 5 3
-    class logIn,gallery,studio,viewsLab frxEntry
+    class logIn,gallery,studio,viewsLab,viewRun frxEntry
 ```
 
 Solid arrow: `push`. Dashed: `pop` (drawn back to the only screen that pushes it, when there is exactly one). Thick: a hop that replaces the stack. `⚡` marks navigation dispatched from a reducer rather than the view-model. A dashed border means nothing pushes that screen — you arrive by path, deep link or a guard redirect.
@@ -64,3 +66,4 @@ Solid arrow: `push`. Dashed: `pop` (drawn back to the only screen that pushes it
 | `LinkInstallPage` | `/link-install` | no | 18 | [linkInstall](linkInstall.md) |
 | `FlowEditorPage` | `/flow-editor/:id` | no | 41 | [flowEditor](flowEditor.md) |
 | `ViewsLabPage` | `/views-lab` | no | 16 | [viewsLab](viewsLab.md) |
+| `ViewRunPage` | `/view-run` | no | 8 | [viewRun](viewRun.md) |

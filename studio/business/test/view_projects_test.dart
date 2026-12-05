@@ -4,6 +4,7 @@
 import 'package:async_redux/async_redux.dart';
 import 'package:business/persistor.dart';
 import 'package:business/redux/app_state.dart';
+import 'package:business/redux/views/actions/close_view_run_action.dart';
 import 'package:business/redux/views/actions/close_views_lab_action.dart';
 import 'package:business/redux/views/actions/create_view_project_action.dart';
 import 'package:business/redux/views/actions/edit_view_project_action.dart';
@@ -241,22 +242,59 @@ void main() {
       expect(listed(), ['b']);
     });
 
-    test('edit puts the draft into the lab; leaving lets it go', () async {
+    test(
+      'edit hands the draft to the lab; the next opening is samples',
+      () async {
+        final store = await made('Pump station');
+        await store.dispatchAndWait(EditViewProjectAction('pump-station'));
+        expect(store.state.views.sample, const ViewOrigin.kept('pump-station'));
+
+        await store.dispatchAndWait(
+          OpenViewsLabAction(catalog: const {}, bundle: SampleBundle()),
+        );
+        expect(viewNow(store.state.views).project?.id, 'pump-station');
+        expect(labProjectOf(store.state.views)?.id, 'pump-station');
+        expect(store.state.views.editing, isNull);
+
+        store.dispatchSync(CloseViewsLabAction());
+        await store.dispatchAndWait(
+          OpenViewsLabAction(catalog: const {}, bundle: SampleBundle()),
+        );
+        expect(
+          store.state.views.sample,
+          const ViewOrigin.sample(ViewSample.demoPlant),
+        );
+      },
+    );
+
+    test('a run in Studio closes with its page, not after an edit', () async {
       final store = await made('Pump station');
+      final kept = (await ViewProjects(settings).read('pump-station'))!;
+      await store.dispatchAndWait(
+        ShowViewProjectAction(
+          contentOf(kept),
+          catalog: const {},
+          inStudio: true,
+        ),
+      );
+      expect(store.state.views.running, isTrue);
+      expect(SelectViews(store.state).keptOnScreen?.id, 'pump-station');
+
       await store.dispatchAndWait(EditViewProjectAction('pump-station'));
-      expect(store.state.views.sample, const ViewOrigin.kept('pump-station'));
+      final handed = store.state;
+      store.dispatchSync(CloseViewRunAction());
+      expect(identical(store.state, handed), isTrue);
 
       await store.dispatchAndWait(
-        OpenViewsLabAction(catalog: const {}, bundle: SampleBundle()),
+        ShowViewProjectAction(
+          contentOf(kept),
+          catalog: const {},
+          inStudio: true,
+        ),
       );
-      expect(viewNow(store.state.views).project?.id, 'pump-station');
-      expect(labProjectOf(store.state.views)?.id, 'pump-station');
-
-      store.dispatchSync(CloseViewsLabAction());
-      expect(
-        store.state.views.sample,
-        const ViewOrigin.sample(ViewSample.demoPlant),
-      );
+      store.dispatchSync(CloseViewRunAction());
+      expect(store.state.views.running, isFalse);
+      expect(store.state.views.open, isFalse);
     });
 
     test('a pick again lets the project go', () async {

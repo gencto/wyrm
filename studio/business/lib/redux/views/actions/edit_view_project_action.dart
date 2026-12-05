@@ -26,6 +26,10 @@ class EditViewProjectAction extends Action with NonReentrant {
       source: '',
       refine: '',
       project: true,
+      editing: id,
+      // a run of it in Studio ends here: its page closes nothing
+      running: false,
+      readOnly: false,
       stack: const .empty(),
       result: null,
     );

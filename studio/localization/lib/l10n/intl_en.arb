@@ -2693,5 +2693,9 @@
     "viewsYes": "yes",
     "viewsNo": "no, it only shows",
     "viewsOpens": "Who may open",
-    "viewsOpensHint": "operator, engineer — empty: everyone who logs in"
+    "viewsOpensHint": "operator, engineer — empty: everyone who logs in",
+    "viewRunLive": "live · {site}",
+    "@viewRunLive": {"placeholders": {"site": {"type": "String"}}},
+    "viewRunFullScreen": "Full screen",
+    "viewRunDraft": "draft"
 }

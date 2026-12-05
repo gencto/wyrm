@@ -3466,6 +3466,17 @@ extension type SelectViews(AppState _state) {
   /// The project on screen may not set values or run actions.
   bool get readOnly => _state.views.readOnly;
 
+  /// A kept project runs inside Studio.
+  bool get running => _state.views.running;
+
+  /// The kept project on screen (running, or edited in the lab); null for
+  /// a sample or pasted text.
+  ViewProjectEntry? get keptOnScreen => switch (_state.views.sample) {
+    ViewOriginKept(:final id) =>
+      _state.views.projects.where((p) => p.id == id).firstOrNull,
+    _ => null,
+  };
+
   /// The id of the project picked in the Views workspace.
   String? get selectedProject => _state.views.selectedProject;
 

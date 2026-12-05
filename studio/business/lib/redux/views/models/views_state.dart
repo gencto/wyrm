@@ -52,6 +52,12 @@ abstract class ViewsState with _$ViewsState {
     /// project whose *May set values* is off, in its preview window).
     @Default(false) bool readOnly,
 
+    /// A kept project runs inside Studio (*Open* in Views), not in the lab.
+    @Default(false) bool running,
+
+    /// The kept project *Edit* handed to the lab, until the lab takes it.
+    String? editing,
+
     /// The project picked in the Views workspace, by its id.
     String? selectedProject,
 

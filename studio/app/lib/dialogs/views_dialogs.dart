@@ -64,7 +64,7 @@ Future<void> runViewsAction(BuildContext context, ViewsAction a) async {
     case .open:
       await StoreProvider.dispatchAndWait<AppState>(
         context,
-        OpenViewPreviewAction(p.id, p.title),
+        RunViewInStudioAction(p.id),
       );
     case .edit:
       await StoreProvider.dispatchAndWait<AppState>(

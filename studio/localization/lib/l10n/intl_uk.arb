@@ -2623,5 +2623,8 @@
     "viewsYes": "так",
     "viewsNo": "ні, тільки показує",
     "viewsOpens": "Хто може відкрити",
-    "viewsOpensHint": "operator, engineer — порожньо: усі, хто увійшов"
+    "viewsOpensHint": "operator, engineer — порожньо: усі, хто увійшов",
+    "viewRunLive": "наживо · {site}",
+    "viewRunFullScreen": "На весь екран",
+    "viewRunDraft": "чернетка"
 }

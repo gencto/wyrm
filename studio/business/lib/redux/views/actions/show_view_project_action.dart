@@ -18,6 +18,7 @@ class ShowViewProjectAction extends Action with SyncsView {
     this.project, {
     required this.catalog,
     this.writes = false,
+    this.inStudio = false,
   });
 
   final ViewProjectContent project;
@@ -25,6 +26,9 @@ class ShowViewProjectAction extends Action with SyncsView {
 
   /// The project may set values and run actions; off: it only shows.
   final bool writes;
+
+  /// It runs inside Studio (*Open* in Views), not in a preview window.
+  final bool inStudio;
 
   @override
   Future<AppState?> reduce() async {
@@ -46,6 +50,8 @@ class ShowViewProjectAction extends Action with SyncsView {
           ].lock,
           project: true,
           readOnly: !writes,
+          running: inStudio,
+          editing: null,
           open: true,
           stack: const .empty(),
           result: null,

@@ -5,6 +5,7 @@ import 'package:models/view_project_template.dart';
 import 'package:models/view_projects_filter.dart';
 import 'package:ui/overlays/new_view_dialog.dart';
 import 'package:ui/pages/views_page.dart';
+import 'package:ui/views/view_preview.dart';
 
 /// What Views draws: the projects by the filter and the one picked.
 ViewsVm viewsVmOf(Selectors r) => ViewsVm(
@@ -14,6 +15,17 @@ ViewsVm viewsVmOf(Selectors r) => ViewsVm(
   picked: r.views.pickedProject?.id,
   now: r.clock.now,
 );
+
+/// Studio's bar over the kept project on screen; null when none is.
+ViewRunBarVm? viewRunBarOf(Selectors r) => switch (r.views.keptOnScreen) {
+  null => null,
+  final p => ViewRunBarVm(
+    name: p.title,
+    site: r.site.viewed ?? '',
+    user: r.site.userName,
+    status: p.row.status.label(p.published?.number),
+  ),
+};
 
 /// A kept project as Views draws it.
 extension ViewProjectRow on ViewProjectEntry {

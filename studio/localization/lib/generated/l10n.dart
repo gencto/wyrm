@@ -21103,6 +21103,31 @@ class S {
       args: [],
     );
   }
+
+  /// `live · {site}`
+  String viewRunLive(String site) {
+    return Intl.message(
+      'live · $site',
+      name: 'viewRunLive',
+      desc: '',
+      args: [site],
+    );
+  }
+
+  /// `Full screen`
+  String get viewRunFullScreen {
+    return Intl.message(
+      'Full screen',
+      name: 'viewRunFullScreen',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `draft`
+  String get viewRunDraft {
+    return Intl.message('draft', name: 'viewRunDraft', desc: '', args: []);
+  }
 }
 
 class AppLocalizationDelegate extends LocalizationsDelegate<S> {

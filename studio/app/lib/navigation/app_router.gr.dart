@@ -296,6 +296,22 @@ class SystemRoute extends PageRouteInfo<void> {
 }
 
 /// generated route for
+/// [ViewRunPageConnector]
+class ViewRunRoute extends PageRouteInfo<void> {
+  const ViewRunRoute({List<PageRouteInfo>? children})
+    : super(ViewRunRoute.name, initialChildren: children);
+
+  static const String name = 'ViewRunRoute';
+
+  static PageInfo page = PageInfo(
+    name,
+    builder: (data) {
+      return const ViewRunPageConnector();
+    },
+  );
+}
+
+/// generated route for
 /// [ViewsLabPageConnector]
 class ViewsLabRoute extends PageRouteInfo<void> {
   const ViewsLabRoute({List<PageRouteInfo>? children})

@@ -2,6 +2,7 @@ import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:flutter/services.dart';
 import 'package:models/grant.dart';
 import 'package:models/view_origin.dart';
+import 'package:models/view_sample.dart';
 
 import '../../../wyrm/decode/view_schema.dart';
 import '../../../wyrm/views/view_now.dart';
@@ -34,15 +35,26 @@ class OpenViewsLabAction extends Action with WaitingAction, SyncsView {
       if (me != null)
         for (final g in me.grants) Grant(key: g.k, level: g.p),
     ];
+    // *Edit* handed a kept project over; else the lab shows its samples.
+    final edited =
+        state.views.editing != null && views.sample is ViewOriginKept;
     // The project's frame shows the time from the first frame on.
     final opened = state
         .copyWith(clock: state.clock.copyWith(now: deps.clock()))
         .copyWith
         .views(
-          // a kept project being edited keeps its own documents
-          docs: views.sample is ViewOriginKept
-              ? docs.lock.addAll(views.docs)
-              : docs.lock,
+          // a kept project handed over by *Edit* keeps its own documents
+          docs: edited ? docs.lock.addAll(views.docs) : docs.lock,
+          sample: edited
+              ? views.sample
+              : views.sample is ViewOriginKept
+              ? const ViewOrigin.sample(ViewSample.demoPlant)
+              : views.sample,
+          manifest: edited ? views.manifest : null,
+          project: edited || (views.sample is! ViewOriginKept && views.project),
+          editing: null,
+          running: false,
+          readOnly: false,
           catalog: viewCatalogOf(catalog),
           grants: grants.lock,
           open: true,
