@@ -5,7 +5,7 @@ use super::*;
 impl<D: Driver> Framework<D> {
     /// `add_*`: a connection (below the root), device (below a connection)
     /// or point (below a device or folder) of `kind`.
-    async fn add_child(&mut self, at: &At<'_>, kind: &str, args: &Value) -> Result<()> {
+    pub(super) async fn add_child(&mut self, at: &At<'_>, kind: &str, args: &Value) -> Result<()> {
         let (name, params) = split_name(args)?;
         let mut params = map_of(&params);
         let display = take_display(&mut params)?.flatten();

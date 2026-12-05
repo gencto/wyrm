@@ -590,6 +590,7 @@ fn import_ets(args: ImportEts) -> Result<FolderImport, LinkError> {
     Ok(FolderImport {
         folder: got.folder,
         overwrite: args.overwrite,
+        merge: false,
         report: BTreeMap::from([
             ("points".to_owned(), Value::UInt(points)),
             ("without_type".to_owned(), list(got.without_type)),

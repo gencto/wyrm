@@ -363,7 +363,17 @@ pub(crate) struct Inner {
     pub driver_timeout: std::time::Duration,
     /// Paths whose `~meta` or `~val` a requester read ([`LinkCtx::reads`]).
     reads: tokio::sync::broadcast::Sender<String>,
+    /// The link task's inbox of its own events ([`LinkCtx::post`]), set by
+    /// the runtime once the link task exists.
+    events: std::sync::OnceLock<tokio::sync::mpsc::Sender<LinkEvent>>,
 }
+
+/// An event a link's own tasks post to its link task ([`LinkCtx::post`]),
+/// handled by [`crate::Link::on_event`] in order with sets and invokes.
+pub type LinkEvent = Box<dyn std::any::Any + Send>;
+
+/// Events waiting for the link task at most; [`LinkCtx::post`] beyond is refused.
+pub const EVENT_DEPTH: usize = 64;
 
 /// What the host hands to a new [`LinkCtx`] besides its address.
 pub(crate) struct HostState {
@@ -419,6 +429,7 @@ impl LinkCtx {
             grants: host.grants,
             driver_timeout: host.driver_timeout,
             reads: tokio::sync::broadcast::channel(64).0,
+            events: std::sync::OnceLock::new(),
         }));
         // in a `link{id}` span of its own, so that the link's log filter takes its lines
         let span = tracing::error_span!("link", id = %link);
@@ -1097,6 +1108,25 @@ impl LinkCtx {
     /// [`Link::call_timeout`](crate::Link::call_timeout)).
     pub fn driver_timeout(&self) -> std::time::Duration {
         self.0.driver_timeout
+    }
+
+    /// Hand `ev` to the link task, which runs [`crate::Link::on_event`] with
+    /// it between its sets and invokes (a task of the link asks the link for
+    /// a change of its tree: a device that dialled in). Never waits: `false`
+    /// when the inbox is full ([`EVENT_DEPTH`]), the link stopped or it has
+    /// no link task yet (during `start`).
+    pub fn post(&self, ev: LinkEvent) -> bool {
+        self.0
+            .events
+            .get()
+            .is_some_and(|tx| tx.try_send(ev).is_ok())
+    }
+
+    /// The runtime's inbox for [`LinkCtx::post`].
+    pub(crate) fn set_events(&self, tx: tokio::sync::mpsc::Sender<LinkEvent>) {
+        if self.0.events.set(tx).is_err() {
+            tracing::debug!("the link's event inbox was set already");
+        }
     }
 
     /// Lay the broker's overlays over the tree (ADR 0016) and publish the

@@ -78,6 +78,13 @@ pub trait Link: Send + Sized + 'static {
         None
     }
 
+    /// An event one of the link's own tasks posted ([`LinkCtx::post`]), run
+    /// on the link task in order with sets and invokes, bounded like them by
+    /// `LinkConfig::driver_timeout`. The default drops it.
+    fn on_event(&mut self, _ev: crate::ctx::LinkEvent) -> impl Future<Output = ()> + Send {
+        async {}
+    }
+
     /// Graceful stop: close device connections. Bounded to 10 s by the SDK.
     fn stop(&mut self) -> impl Future<Output = ()> + Send {
         async {}

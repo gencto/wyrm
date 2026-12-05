@@ -110,6 +110,25 @@ fn run_token() -> u64 {
     NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
+/// What the framework's own tasks ask of its link task ([`LinkCtx::post`],
+/// ADR 0059).
+pub(super) enum FwEvent {
+    /// A device came to a listening connection: add it.
+    Arrive {
+        conn: String,
+        arrival: super::Arrival,
+    },
+    /// A device action answered a folder ([`Driver::reads_folder`]): import
+    /// it and answer the caller.
+    Import {
+        conn: String,
+        dev: String,
+        action: String,
+        answer: Value,
+        out: ReplySink,
+    },
+}
+
 /// How deep folders nest below a device ([`Driver::FOLDERS`]).
 pub const MAX_FOLDER_DEPTH: usize = 4;
 

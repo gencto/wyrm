@@ -655,6 +655,7 @@ impl<D: Driver> Framework<D> {
             timeout_ms,
             slot,
         } = found;
+        let (found_dev, found_point) = (dev.clone(), point.clone());
         let run = self
             .conns
             .get(&conn)
@@ -704,10 +705,38 @@ impl<D: Driver> Framework<D> {
                     LinkError::new(Status::Disconnected, "connection stopped")
                 }
             })?;
+        // A device action whose answer is a folder to import (ADR 0059):
+        // the link task imports it and answers the caller.
+        let import = match (&found_dev, &found_point) {
+            (Some(d), None) if D::reads_folder(action) => {
+                Some((self.ctx.clone(), conn.clone(), d.clone(), action.to_owned()))
+            }
+            _ => None,
+        };
         tokio::spawn(
             async move {
                 let _ = match rx.await {
-                    Ok(Ok(v)) => out.reply(v).await,
+                    Ok(Ok(v)) => match import {
+                        Some((ctx, conn, dev, action)) => {
+                            let ev = FwEvent::Import {
+                                conn,
+                                dev,
+                                action,
+                                answer: v,
+                                out: out.clone(),
+                            };
+                            if ctx.post(Box::new(ev)) {
+                                Ok(())
+                            } else {
+                                out.error(LinkError::new(
+                                    Status::Busy,
+                                    "the link is busy: read, but nothing imported; try again",
+                                ))
+                                .await
+                            }
+                        }
+                        None => out.reply(v).await,
+                    },
                     Ok(Err(e)) => out.error(e).await,
                     Err(_) => {
                         out.error(LinkError::new(Status::Disconnected, "connection stopped"))
