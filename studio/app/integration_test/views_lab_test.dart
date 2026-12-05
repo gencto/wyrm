@@ -19,6 +19,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:models/view_result.dart';
 import 'package:ui/inputs/switch_row.dart';
 import 'package:ui/views/view_lamp.dart';
 import 'package:ui/views/view_placeholder.dart';
@@ -64,15 +65,27 @@ void main() {
       ?..setSize(const Size(1760, 1000).toNative(), false)
       ..center();
     await settle(tester, 2500);
+    // A Mac that keeps a device key opens on the unlock board: the form
+    // is behind "Another account or gateway".
+    final another = find.text('Another account or gateway');
+    if (another.evaluate().isNotEmpty) {
+      await tester.tap(another);
+      await settle(tester);
+    }
     final fields = find.byType(EditableText);
     await tester.enterText(fields.at(0), gateway);
     await tester.enterText(fields.at(1), 'admin');
     await tester.enterText(fields.at(2), 'wyrm-demo-1');
-    await tester.tap(find.text('Log in').last);
-    await settle(tester, 5000);
     final store = AppStore.of(
       tester.element(find.byType(Router<Object>).first),
     );
+    await tester.tap(find.text('Log in').last);
+    // The log-in and the first tree read take their own time.
+    for (var i = 0; i < 30 && store.state.session.token == null; i++) {
+      await settle(tester, 500);
+    }
+    expect(store.state.session.token, isNotNull);
+    await settle(tester, 2500);
     Object? value(String key) => store.state.views.data['/$key'];
 
     // Reached from System ▸ Maintenance ▸ Elsewhere.
@@ -129,7 +142,11 @@ void main() {
     await tester.tap(find.text('Write'));
     await settle(tester, 3000);
     debugPrint('set: mw (${store.state.views.result})');
-    expect(store.state.views.result, 'Wrote 0 to $_mw');
+    expect(
+      store.state.views.result,
+      const ViewResult.wrote(key: _mw, shown: '0'),
+    );
+    expect(find.text('Wrote 0 to $_mw'), findsOneWidget);
 
     // 4. Widths and themes.
     await tester.tap(find.text('Panel 10"'));
