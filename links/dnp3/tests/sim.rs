@@ -633,6 +633,78 @@ async fn an_outstation_that_dials_in_appears_by_itself() {
     h.stop().await;
 }
 
+/// A listener that identifies by peer IP: the outstation appears as
+/// `ip_127_0_0_1` and is read by that identity; a device of it without
+/// `peer_ip` cannot be found by IP and says so.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_outstation_identified_by_peer_ip() {
+    let port = free_port();
+    let tree = Tree(map(&[(
+        "connections",
+        map(&[(
+            "c1",
+            map(&[
+                ("kind", "tcp_listener".into()),
+                ("listen_port", Value::UInt(port.into())),
+                ("identify_by", "peer_ip".into()),
+                ("timeout_ms", Value::UInt(300)),
+                ("devices", map(&[("by_address", dev(77, &[], map(&[])))])),
+            ]),
+        )]),
+    )]));
+    let h = H::start(tree).await;
+    wait("listening", || {
+        state(&h, "c1").as_deref() == Some("connected")
+    })
+    .await;
+    let to = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    let cfg = Config {
+        address: 77,
+        ..Config::default()
+    };
+    let sim = sim::dial(to, cfg);
+    sim.set(PointType::AnalogInput, 5, 55.0);
+    wait_async("ip_127_0_0_1 added", async || {
+        exists(&h, "c1/ip_127_0_0_1").await
+    })
+    .await;
+    wait("ip_127_0_0_1 connected", || {
+        state(&h, "c1/ip_127_0_0_1").as_deref() == Some("connected")
+    })
+    .await;
+    let (st, _, msg) = act(
+        &h,
+        "c1/ip_127_0_0_1",
+        "create_from_book",
+        map(&[("select", "ai_5".into())]),
+        Perm::Config,
+    )
+    .await;
+    assert_eq!(st, Some(Status::Ok), "{msg}");
+    wait("ai_5", || {
+        val(&h, "c1/ip_127_0_0_1/book/ai_5") == Some(Value::Float(55.0))
+    })
+    .await;
+    let (st, v, msg) = act(&h, "c1", "sessions", map(&[]), Perm::Read).await;
+    assert_eq!(st, Some(Status::Ok), "{msg}");
+    let v = v.unwrap();
+    let sessions = list(&v);
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(
+        field(&sessions[0], "identity"),
+        &Value::from("peer 127.0.0.1")
+    );
+    wait("by_address failed", || {
+        matches!(
+            val(&h, "c1/by_address/error"),
+            Some(Value::Str(e)) if e.contains("peer_ip is empty")
+        )
+    })
+    .await;
+    sim.stop();
+    h.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_silent_outstation_goes_stale_then_bad() {
     use std::sync::atomic::{AtomicBool, Ordering};

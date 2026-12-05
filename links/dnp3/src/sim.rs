@@ -17,9 +17,11 @@
 //! sequence number), `command_status` (every command answers that status),
 //! [`Outstation::drop_sessions`] and [`Outstation::stop`].
 
-use crate::app::{self, Function, Iin};
+use crate::app::{self, CommandStatus, Function, Iin, IinBit};
 use crate::link::{Control, Decoder, Frame, Primary, Secondary};
-use crate::objects::{self, flag, time_octets, Crob, Data, PointType};
+use crate::objects::{
+    self, time_octets, Crob, Data, Flags, OpType, PointType, Qualifier, TripClose,
+};
 use crate::transport::{self, Reassembly, Segment};
 use std::collections::VecDeque;
 use std::net::SocketAddr;
@@ -107,7 +109,7 @@ impl State {
                     PointType::DoubleBitInput => 1.0, // off
                     _ => 0.0,
                 };
-                (*ty, vec![(start, flag::ONLINE); n])
+                (*ty, vec![(start, Flags::ONLINE.bits()); n])
             })
             .collect();
         State {
@@ -175,20 +177,20 @@ impl State {
     }
 
     fn iin(&self) -> Iin {
-        let mut bits = 0u16;
+        let mut iin = Iin::NONE;
         if self.restart {
-            bits |= Iin::DEVICE_RESTART;
+            iin.insert(IinBit::DeviceRestart);
         }
         if self.need_time {
-            bits |= Iin::NEED_TIME;
+            iin.insert(IinBit::NeedTime);
         }
         if !self.events.is_empty() {
-            bits |= 0x0002; // CLASS_1_EVENTS
+            iin.insert(IinBit::Class1Events);
         }
         if self.overflow {
-            bits |= 0x0800;
+            iin.insert(IinBit::EventBufferOverflow);
         }
-        Iin(bits)
+        iin
     }
 }
 
@@ -230,7 +232,7 @@ impl Outstation {
             let flags = s
                 .points(ty)
                 .get(usize::from(index))
-                .map_or(flag::ONLINE, |p| p.1);
+                .map_or(Flags::ONLINE.bits(), |p| p.1);
             s.set(ty, index, value, flags);
         });
     }
@@ -506,12 +508,12 @@ impl Session {
             return Ok(());
         };
         self.lock().requests += 1;
-        let Ok(function) = Function::try_from(req.function) else {
+        let Ok(function) = req.function else {
             return self
                 .respond(
                     req.control.seq,
                     Vec::new(),
-                    Iin::NO_FUNC_CODE_SUPPORT,
+                    IinBit::NoFuncCodeSupport.into(),
                     false,
                 )
                 .await;
@@ -540,17 +542,23 @@ impl Session {
             }
             Function::EnableUnsolicited | Function::DisableUnsolicited => {
                 self.lock().unsolicited = function == Function::EnableUnsolicited;
-                (Vec::new(), 0, 0)
+                (Vec::new(), Iin::NONE, 0)
             }
             Function::ColdRestart | Function::WarmRestart => {
                 let mut st = self.lock();
                 st.restarts += 1;
                 st.restart = true;
-                (vec![52, 2, 0x07, 1, 100, 0], 0, 0)
+                (
+                    vec![52, 2, Qualifier::Count8.code(), 1, 100, 0],
+                    Iin::NONE,
+                    0,
+                )
             }
-            Function::DelayMeasure => (vec![52, 2, 0x07, 1, 0, 0], 0, 0),
-            Function::RecordCurrentTime => (Vec::new(), 0, 0),
-            _ => (Vec::new(), Iin::NO_FUNC_CODE_SUPPORT, 0),
+            Function::DelayMeasure => {
+                (vec![52, 2, Qualifier::Count8.code(), 1, 0, 0], Iin::NONE, 0)
+            }
+            Function::RecordCurrentTime => (Vec::new(), Iin::NONE, 0),
+            _ => (Vec::new(), IinBit::NoFuncCodeSupport.into(), 0),
         };
         let mut seq = req.control.seq;
         if with_events > 0 {
@@ -566,10 +574,10 @@ impl Session {
         &mut self,
         seq: u8,
         objects: Vec<u8>,
-        errors: u16,
+        errors: Iin,
         con: bool,
     ) -> std::io::Result<()> {
-        let iin = Iin(self.lock().iin().0 | errors);
+        let iin = self.lock().iin() | errors;
         let c = app::Control {
             fir: true,
             fin: true,
@@ -583,17 +591,19 @@ impl Session {
 
     /// The objects a READ asks for, the IIN2 bits of what it cannot give,
     /// and the events it holds.
-    fn read(&mut self, req: &[u8]) -> (Vec<u8>, u16, usize) {
+    fn read(&mut self, req: &[u8]) -> (Vec<u8>, Iin, usize) {
         let st = self.lock();
         let mut out = Vec::new();
-        let mut errors = 0;
+        let mut errors = Iin::NONE;
         let mut n_events = 0;
         let mut rest = req;
         while let [g, v, q, tail @ ..] = rest {
-            let (range, tail) = match (q, tail) {
-                (0x06, t) => (None, t),
-                (0x00, [a, b, t @ ..]) => (Some((u16::from(*a), u16::from(*b))), t),
-                (0x01, [a0, a1, b0, b1, t @ ..]) => (
+            let (range, tail) = match (Qualifier::try_from(*q), tail) {
+                (Ok(Qualifier::All), t) => (None, t),
+                (Ok(Qualifier::Range8), [a, b, t @ ..]) => {
+                    (Some((u16::from(*a), u16::from(*b))), t)
+                }
+                (Ok(Qualifier::Range16), [a0, a1, b0, b1, t @ ..]) => (
                     Some((
                         u16::from_le_bytes([*a0, *a1]),
                         u16::from_le_bytes([*b0, *b1]),
@@ -601,7 +611,7 @@ impl Session {
                     t,
                 ),
                 _ => {
-                    errors |= Iin::PARAMETER_ERROR;
+                    errors.insert(IinBit::ParameterError);
                     break;
                 }
             };
@@ -621,22 +631,22 @@ impl Session {
                 (0, 254) => attributes(&st, &mut out),
                 (g, 0) => match PointType::ALL.iter().find(|t| t.static_group() == g) {
                     Some(ty) => static_objects(&st, *ty, range, &mut out),
-                    None => errors |= Iin::OBJECT_UNKNOWN,
+                    None => errors.insert(IinBit::ObjectUnknown),
                 },
-                _ => errors |= Iin::OBJECT_UNKNOWN,
+                _ => errors.insert(IinBit::ObjectUnknown),
             }
         }
         (out, errors, n_events)
     }
 
     /// WRITE of the time (g50 v1, v3) or of IIN1.7 (g80 v1).
-    fn write(&mut self, req: &[u8]) -> u16 {
+    fn write(&mut self, req: &[u8]) -> Iin {
         let p = objects::parse(req);
         let mut st = self.lock();
         let mut errors = if p.error.is_some() {
-            Iin::PARAMETER_ERROR
+            IinBit::ParameterError.into()
         } else {
-            0
+            Iin::NONE
         };
         for i in p.items {
             match (i.group, i.data) {
@@ -645,7 +655,7 @@ impl Session {
                     st.time_ms = Some(t);
                     st.need_time = false;
                 }
-                _ => errors |= Iin::OBJECT_UNKNOWN,
+                _ => errors.insert(IinBit::ObjectUnknown),
             }
         }
         errors
@@ -653,10 +663,10 @@ impl Session {
 
     /// SELECT, OPERATE or DIRECT_OPERATE of CROBs and analog outputs: the
     /// echo with each command's status.
-    fn command(&mut self, f: Function, req: &[u8]) -> (Vec<u8>, u16) {
+    fn command(&mut self, f: Function, req: &[u8]) -> (Vec<u8>, Iin) {
         let p = objects::parse(req);
         if p.error.is_some() {
-            return (Vec::new(), Iin::PARAMETER_ERROR);
+            return (Vec::new(), IinBit::ParameterError.into());
         }
         let no_select = f == Function::Operate && self.selected.as_deref() != Some(req);
         if f == Function::Select {
@@ -677,20 +687,20 @@ impl Session {
             };
             let exists = st.value(ty, index).is_some();
             let status = match (st.command_status, exists, value) {
-                (Some(s), _, _) => s,
-                (None, false, _) | (None, _, None) => 4, // NOT_SUPPORTED
-                (None, true, Some(_)) if no_select => 2, // NO_SELECT
-                (None, true, Some(_)) => 0,
+                (Some(s), _, _) => CommandStatus::try_from(s),
+                (None, false, _) | (None, _, None) => Ok(CommandStatus::NotSupported),
+                (None, true, Some(_)) if no_select => Ok(CommandStatus::NoSelect),
+                (None, true, Some(_)) => Ok(CommandStatus::Success),
             };
-            if status == 0 && f != Function::Select {
+            if status == Ok(CommandStatus::Success) && f != Function::Select {
                 if let Some(v) = value {
                     let flags = st
                         .points(ty)
                         .get(usize::from(index))
-                        .map_or(flag::ONLINE, |p| p.1);
+                        .map_or(Flags::ONLINE.bits(), |p| p.1);
                     st.set(ty, index, v, flags);
                     st.operated.push(match i.data {
-                        Data::Crob(c) => format!("crob {index} {:#04x}", c.code),
+                        Data::Crob(c) => format!("crob {index} {:#04x}", c.code()),
                         _ => format!("ao {index} {v}"),
                     });
                 }
@@ -703,17 +713,17 @@ impl Session {
                 _ => {}
             }
         }
-        (out, 0)
+        (out, Iin::NONE)
     }
 }
 
 /// The state a CROB sets: on for LATCH_ON, PULSE_ON and CLOSE, off for the
 /// rest.
 fn crob_state(c: &Crob) -> f64 {
-    let on = match c.code & 0xC0 {
-        Crob::CLOSE => true,
-        Crob::TRIP => false,
-        _ => matches!(c.code & 0x0F, Crob::LATCH_ON | Crob::PULSE_ON),
+    let on = match c.tcc {
+        Ok(TripClose::Close) => true,
+        Ok(TripClose::Trip) => false,
+        _ => matches!(c.op, Ok(OpType::LatchOn | OpType::PulseOn)),
     };
     if on {
         1.0
@@ -809,7 +819,7 @@ fn events(st: &State) -> (Vec<u8>, usize) {
             PointType::AnalogInput => (32, 7, true),
             PointType::AnalogOutput => (42, 7, true),
         };
-        out.extend_from_slice(&[g, v, 0x28, 1, 0]);
+        out.extend_from_slice(&[g, v, Qualifier::Prefix16.code(), 1, 0]);
         out.extend_from_slice(&e.index.to_le_bytes());
         out.push(flags_octet(e.ty, e.value, e.flags));
         value_octets(e.ty, e.value, &mut out);
@@ -826,12 +836,12 @@ fn attributes(st: &State, out: &mut Vec<u8>) {
     let text = |out: &mut Vec<u8>, v: u8, s: &str| {
         let b = s.as_bytes();
         let len = u8::try_from(b.len()).unwrap_or(u8::MAX);
-        out.extend_from_slice(&[0, v, 0x00, 0, 0, 1, len]);
+        out.extend_from_slice(&[0, v, Qualifier::Range8.code(), 0, 0, 1, len]);
         if let Some(b) = b.get(..usize::from(len)) {
             out.extend_from_slice(b);
         }
     };
     text(out, 250, &st.name);
     text(out, 252, "WYRM");
-    out.extend_from_slice(&[0, 240, 0x00, 0, 0, 2, 2, 0x00, 0x08]);
+    out.extend_from_slice(&[0, 240, Qualifier::Range8.code(), 0, 0, 2, 2, 0x00, 0x08]);
 }

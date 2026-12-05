@@ -12,17 +12,26 @@
 //!   fragment with CON is confirmed.
 //! * The outstation's link layer requests (link status, reset, test) are
 //!   answered.
+//! * Frames are taken only from the outstations the link sent a request
+//!   to on this channel, and from the one a listened session was
+//!   identified with; any other source address is dropped and counted
+//!   (`dropped`), so a stranger on the line makes no state. Each image holds
+//!   [`MAX_IMAGE`] points at most and is emptied when a new session of its
+//!   outstation starts; a listened session's image goes when it ends.
 //! * On a listening connection the task first identifies the outstation
 //!   (the source address of its first frame, or the peer's IP) and
 //!   registers itself under that identity; a later session of the same
 //!   identity replaces it.
 
 use crate::app::{self, Function, Iin};
-use crate::link::{Control, Decoder, Frame, Primary, Secondary};
+use crate::link::{self, Control, Decoder, FrameError, Primary, Secondary};
 use crate::objects::{self, Data, Item, ObjError, PointType, PointValue};
 use crate::transport::{self, Reassembly, Segment};
-use std::collections::{BTreeMap, HashMap};
+use crate::IdentifyBy;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::net::{IpAddr, SocketAddr};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -31,12 +40,12 @@ use tokio::time::Instant;
 use tracing::{debug, trace};
 use wyrm_link_sdk::driver::{Arrival, Outcome};
 
-/// A byte stream a channel runs on.
 /// Diagnostic counter: unsolicited responses taken.
 pub const UNSOLICITED: &str = "unsolicited";
 /// Diagnostic counter: frames or fragments dropped.
 pub const DROPPED: &str = "dropped";
 
+/// A byte stream a channel runs on.
 pub trait Io: AsyncRead + AsyncWrite + Unpin + Send + 'static {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send + 'static> Io for T {}
 
@@ -46,6 +55,10 @@ const QUEUE: usize = 32;
 const MAX_OUTCOMES: usize = 1024;
 /// The DNP3 broadcast addresses (0xFFFD–0xFFFF): never an outstation's own.
 const BROADCAST: u16 = 0xFFFD;
+/// Points of one outstation's image at most: as many as a register book
+/// has rows. A point beyond it is not kept (its value is counted out in
+/// the log); the points already in it are still updated.
+pub const MAX_IMAGE: usize = crate::book::MAX_ROWS;
 
 /// A value of the image.
 #[derive(Debug, Clone, PartialEq)]
@@ -56,14 +69,15 @@ pub struct Sample {
     pub variation: u8,
 }
 
-/// What the link keeps of one outstation (by its address).
+/// What the link keeps of one outstation in one session.
 #[derive(Debug, Default)]
 pub struct Out {
-    /// The last value of every point, by type and index.
+    /// The last value of every point, by type and index, at most
+    /// [`MAX_IMAGE`].
     pub image: BTreeMap<(PointType, u32), Sample>,
     /// The IIN of its last response.
     pub iin: Iin,
-    /// The session the schedule below belongs to.
+    /// The session all of this belongs to.
     pub session: u64,
     /// When the last integrity poll of this session answered.
     pub integrity_at: Option<Instant>,
@@ -73,36 +87,55 @@ pub struct Out {
     pub events_waiting: bool,
     /// Unsolicited responses were enabled or disabled in this session.
     pub unsolicited_set: bool,
-    /// The last register book read (rows as the table gives them).
-    pub book: Option<Vec<crate::book::Row>>,
+    /// The last register book read.
+    pub book: Option<Arc<[crate::book::Row]>>,
 }
 
 impl Out {
-    fn apply(&mut self, items: &[Item], iin: Iin) {
-        for i in items {
-            if let Data::Point(v) = &i.data {
-                self.image.insert(
-                    (v.ty, i.index),
-                    Sample {
-                        value: *v,
-                        group: i.group,
-                        variation: i.variation,
-                    },
-                );
+    /// Take one object into the image; `false`: a point the image has no
+    /// room for, not kept.
+    fn take(&mut self, i: &Item) -> bool {
+        let Data::Point(v) = &i.data else {
+            return true;
+        };
+        let sample = Sample {
+            value: *v,
+            group: i.group,
+            variation: i.variation,
+        };
+        let full = self.image.len() >= MAX_IMAGE;
+        match self.image.get_mut(&(v.ty, i.index)) {
+            Some(s) => *s = sample,
+            None if full => return false,
+            None => {
+                self.image.insert((v.ty, i.index), sample);
             }
         }
+        true
+    }
+
+    fn note_iin(&mut self, iin: Iin) {
         self.iin = iin;
-        if iin.has(Iin::CLASS_EVENTS) {
+        if iin.intersects(Iin::CLASS_EVENTS) {
             self.events_waiting = true;
         }
     }
 }
 
-/// How a session of a listening connection is known.
+/// Who an outstation is: by its link address (a client or serial channel,
+/// a listener that identifies by link address), or by the peer's IP (a
+/// listener that identifies by peer IP).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Identity {
     Address(u16),
     Ip(IpAddr),
+}
+
+/// Frames of a session, counted without a lock.
+#[derive(Debug, Default)]
+pub struct Counters {
+    frames_in: AtomicU64,
+    frames_out: AtomicU64,
 }
 
 /// A session of a listening connection, as `sessions` lists it.
@@ -113,48 +146,66 @@ pub struct SessionInfo {
     pub peer: SocketAddr,
     pub address: u16,
     pub since_us: u64,
-    pub frames_in: u64,
-    pub frames_out: u64,
+    counters: Arc<Counters>,
     kill: Arc<Notify>,
+}
+
+impl SessionInfo {
+    pub fn frames_in(&self) -> u64 {
+        self.counters.frames_in.load(Ordering::Relaxed)
+    }
+
+    pub fn frames_out(&self) -> u64 {
+        self.counters.frames_out.load(Ordering::Relaxed)
+    }
 }
 
 /// What the channels of one connection share with the driver.
 #[derive(Debug, Default)]
 pub struct State {
-    pub outs: HashMap<u16, Out>,
+    /// Per outstation, by identity. A listened session's entry goes when
+    /// the session ends.
+    pub outs: HashMap<Identity, Out>,
     pub sessions: BTreeMap<Identity, SessionInfo>,
     /// Why the channel of a client connection ended.
-    pub dead: Option<String>,
-    outcomes: Vec<Outcome>,
+    pub dead: Option<End>,
+    outcomes: VecDeque<Outcome>,
 }
 
 impl State {
-    /// The outstation `addr` as seen by session `session`: a new session
-    /// starts its schedule again (integrity poll first).
-    pub fn out(&mut self, addr: u16, session: u64) -> &mut Out {
-        let out = self.outs.entry(addr).or_default();
-        if out.session != session {
-            out.session = session;
-            out.integrity_at = None;
-            out.events_at = None;
-            out.unsolicited_set = false;
+    /// The outstation `key` as seen by session `session`: a newer session
+    /// starts it again (an empty image, the integrity poll first); an
+    /// older one changes nothing.
+    pub fn out(&mut self, key: Identity, session: u64) -> &mut Out {
+        let out = self.outs.entry(key).or_default();
+        if session > out.session {
+            *out = Out {
+                session,
+                ..Out::default()
+            };
         }
         out
     }
 
+    /// [`State::out`], unless a newer session has it.
+    fn live_out(&mut self, key: Identity, session: u64) -> Option<&mut Out> {
+        let out = self.out(key, session);
+        if out.session == session {
+            Some(out)
+        } else {
+            None
+        }
+    }
+
     pub fn record(&mut self, o: Outcome) {
         if self.outcomes.len() >= MAX_OUTCOMES {
-            self.outcomes.remove(0);
+            self.outcomes.pop_front();
         }
-        self.outcomes.push(o);
+        self.outcomes.push_back(o);
     }
 
     pub fn take_outcomes(&mut self) -> Vec<Outcome> {
-        std::mem::take(&mut self.outcomes)
-    }
-
-    fn session_mut(&mut self, identity: Option<Identity>, id: u64) -> Option<&mut SessionInfo> {
-        self.sessions.get_mut(&identity?).filter(|s| s.id == id)
+        Vec::from(std::mem::take(&mut self.outcomes))
     }
 }
 
@@ -169,11 +220,22 @@ impl Shared {
     }
 }
 
+/// What a request keeps of its response's objects (the image takes them
+/// either way).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Keep {
+    /// Every object, in [`Answer::items`].
+    Items,
+    /// None: the caller reads the image.
+    Nothing,
+}
+
 /// What a request got back.
 #[derive(Debug, Clone, Default)]
 pub struct Answer {
     /// The IIN of every fragment, or-ed.
     pub iin: Iin,
+    /// The objects, with [`Keep::Items`].
     pub items: Vec<Item>,
     /// Why the objects stopped parsing, if they did.
     pub error: Option<ObjError>,
@@ -183,12 +245,36 @@ pub struct Answer {
     pub recv_us: u64,
 }
 
+/// Why a channel ended.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum End {
+    #[error("closed by the far side")]
+    FarSide,
+    #[error("read: {0}")]
+    Read(std::io::ErrorKind),
+    #[error("write: {0}")]
+    Write(std::io::ErrorKind),
+    #[error("write: timed out")]
+    WriteTimeout,
+    #[error("{0}")]
+    Frame(FrameError),
+    #[error("the link let the channel go")]
+    Released,
+    #[error("replaced by a new session of the same outstation")]
+    Replaced,
+    #[error("no frame from the outstation to identify it")]
+    NotIdentified,
+    /// Seen by a caller whose channel is gone without a word.
+    #[error("the session ended")]
+    Gone,
+}
+
 /// Why a request got no answer.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ChanError {
     /// The session is gone.
     #[error("{0}")]
-    Closed(String),
+    Closed(End),
     #[error("no answer from outstation {0} in time")]
     Timeout(u16),
     #[error("too many requests wait for the channel")]
@@ -199,7 +285,8 @@ enum Cmd {
     App {
         dest: u16,
         function: Function,
-        objects: Vec<u8>,
+        objects: Cow<'static, [u8]>,
+        keep: Keep,
         reply: oneshot::Sender<Result<Answer, ChanError>>,
     },
     LinkStatus {
@@ -236,7 +323,7 @@ impl Chan {
     async fn queue(&self, cmd: Cmd) -> Result<(), ChanError> {
         match tokio::time::timeout(self.timeout, self.tx.send(cmd)).await {
             Ok(Ok(())) => Ok(()),
-            Ok(Err(_closed)) => Err(ChanError::Closed("the session ended".into())),
+            Ok(Err(_closed)) => Err(ChanError::Closed(End::Gone)),
             Err(_elapsed) => Err(ChanError::Full),
         }
     }
@@ -246,19 +333,21 @@ impl Chan {
         &self,
         dest: u16,
         function: Function,
-        objects: Vec<u8>,
+        objects: impl Into<Cow<'static, [u8]>>,
+        keep: Keep,
     ) -> Result<Answer, ChanError> {
         let (reply, rx) = oneshot::channel();
         self.queue(Cmd::App {
             dest,
             function,
-            objects,
+            objects: objects.into(),
+            keep,
             reply,
         })
         .await?;
         match tokio::time::timeout(self.guard(), rx).await {
             Ok(Ok(r)) => r,
-            Ok(Err(_dropped)) => Err(ChanError::Closed("the session ended".into())),
+            Ok(Err(_dropped)) => Err(ChanError::Closed(End::Gone)),
             Err(_elapsed) => Err(ChanError::Timeout(dest)),
         }
     }
@@ -269,7 +358,7 @@ impl Chan {
         self.queue(Cmd::LinkStatus { dest, reply }).await?;
         match tokio::time::timeout(self.guard(), rx).await {
             Ok(Ok(r)) => r,
-            Ok(Err(_dropped)) => Err(ChanError::Closed("the session ended".into())),
+            Ok(Err(_dropped)) => Err(ChanError::Closed(End::Gone)),
             Err(_elapsed) => Err(ChanError::Timeout(dest)),
         }
     }
@@ -279,8 +368,7 @@ impl Chan {
 #[derive(Debug, Clone)]
 pub struct Listened {
     pub peer: SocketAddr,
-    /// Identify by the peer's IP (else by the first frame's source).
-    pub by_ip: bool,
+    pub identify_by: IdentifyBy,
     /// Wait for the first frame this long.
     pub identify: Duration,
     /// The outstation address of a session identified by IP that sent no
@@ -322,8 +410,9 @@ pub fn start(
         session: cfg.id,
         timeout: cfg.timeout,
     };
+    let (rd, wr) = tokio::io::split(io);
     let task = Task {
-        wr: None,
+        wr,
         cfg,
         shared,
         role,
@@ -332,11 +421,15 @@ pub fn start(
         reasm: HashMap::new(),
         tseq: HashMap::new(),
         aseq: HashMap::new(),
+        addressed: HashSet::new(),
         pending: None,
         identity: None,
+        counters: Arc::new(Counters::default()),
         kill: Arc::new(Notify::new()),
+        out: Vec::with_capacity(link::MAX_FRAME),
+        apdu: Vec::new(),
     };
-    (chan, task.run(io, rx))
+    (chan, task.run(rd, rx))
 }
 
 enum Pending {
@@ -344,6 +437,7 @@ enum Pending {
         dest: u16,
         /// The sequence the next fragment must carry.
         seq: u8,
+        keep: Keep,
         reply: oneshot::Sender<Result<Answer, ChanError>>,
         deadline: Instant,
         sent: Instant,
@@ -366,10 +460,11 @@ impl Pending {
     }
 }
 
+type Reader = tokio::io::ReadHalf<Box<dyn Io>>;
 type Writer = tokio::io::WriteHalf<Box<dyn Io>>;
 
 struct Task {
-    wr: Option<Writer>,
+    wr: Writer,
     cfg: Cfg,
     shared: Arc<Shared>,
     role: Role,
@@ -377,20 +472,30 @@ struct Task {
     /// the task ends when the last handle does.
     chan: Option<Chan>,
     decoder: Decoder,
+    /// Segments being joined, per accepted source.
     reasm: HashMap<u16, Reassembly>,
     /// Transport sequence per destination.
     tseq: HashMap<u16, u8>,
     /// Application sequence per destination.
     aseq: HashMap<u16, u8>,
+    /// The outstations the link sent a request to on this channel: frames
+    /// from them are taken (and from the identified one of a listened
+    /// session), any other source is dropped.
+    addressed: HashSet<u16>,
     pending: Option<Pending>,
-    identity: Option<Identity>,
+    /// A listened session's identity and the outstation address it was
+    /// identified with.
+    identity: Option<(Identity, u16)>,
+    counters: Arc<Counters>,
     kill: Arc<Notify>,
+    /// The octets of one write (every frame of a fragment), reused.
+    out: Vec<u8>,
+    /// The fragment being sent, reused.
+    apdu: Vec<u8>,
 }
 
 impl Task {
-    async fn run(mut self, io: Box<dyn Io>, mut rx: mpsc::Receiver<Cmd>) {
-        let (mut rd, wr) = tokio::io::split(io);
-        self.wr = Some(wr);
+    async fn run(mut self, mut rd: Reader, mut rx: mpsc::Receiver<Cmd>) {
         if matches!(self.role, Role::Client) {
             // nothing to identify: the client's handle is the driver's
             self.chan = None;
@@ -413,19 +518,19 @@ impl Task {
             let idle = self.pending.is_none();
             let r = tokio::select! {
                 r = rd.read(&mut buf) => match r {
-                    Ok(0) => Err("closed by the far side".to_owned()),
+                    Ok(0) => Err(End::FarSide),
                     Ok(n) => match buf.get(..n) {
                         Some(bytes) => self.on_bytes(bytes).await,
                         None => Ok(()),
                     },
-                    Err(e) => Err(format!("read: {e}")),
+                    Err(e) => Err(End::Read(e.kind())),
                 },
                 cmd = rx.recv(), if idle => match cmd {
                     Some(cmd) => self.start(cmd).await,
-                    None => Err("the link let the channel go".to_owned()),
+                    None => Err(End::Released),
                 },
                 () = sleep_until(deadline) => self.on_deadline(identify_at).await,
-                () = kill.notified() => Err("replaced by a new session of the same outstation".to_owned()),
+                () = kill.notified() => Err(End::Replaced),
             };
             if let Err(why) = r {
                 break why;
@@ -434,7 +539,7 @@ impl Task {
         self.end(why);
     }
 
-    fn end(&mut self, why: String) {
+    fn end(&mut self, why: End) {
         debug!(session = self.cfg.id, "channel ends: {why}");
         match self.pending.take() {
             Some(Pending::App { reply, .. }) => {
@@ -453,50 +558,63 @@ impl Task {
         match &self.role {
             Role::Client => st.dead = Some(why),
             Role::Listened(_) => {
-                if let Some(identity) = self.identity {
-                    if st
-                        .sessions
-                        .get(&identity)
-                        .is_some_and(|s| s.id == self.cfg.id)
-                    {
+                if let Some((identity, _)) = self.identity {
+                    let id = self.cfg.id;
+                    if st.sessions.get(&identity).is_some_and(|s| s.id == id) {
                         st.sessions.remove(&identity);
+                    }
+                    // what the session read goes with it
+                    if st.outs.get(&identity).is_some_and(|o| o.session == id) {
+                        st.outs.remove(&identity);
                     }
                 }
             }
         }
     }
 
-    async fn write_frame(&mut self, frame: Frame) -> Result<(), String> {
-        let bytes = frame.encode().map_err(|e| e.to_string())?;
-        let Some(wr) = self.wr.as_mut() else {
-            return Err("no writer".into());
-        };
-        match tokio::time::timeout(self.cfg.timeout, wr.write_all(&bytes)).await {
+    /// Write the frames in `out` (`frames` of them) at once.
+    async fn flush(&mut self, frames: u64) -> Result<(), End> {
+        match tokio::time::timeout(self.cfg.timeout, self.wr.write_all(&self.out)).await {
             Ok(Ok(())) => {}
-            Ok(Err(e)) => return Err(format!("write: {e}")),
-            Err(_elapsed) => return Err("write: timed out".into()),
+            Ok(Err(e)) => return Err(End::Write(e.kind())),
+            Err(_elapsed) => return Err(End::WriteTimeout),
         }
-        let mut st = self.shared.lock();
-        if let Some(s) = st.session_mut(self.identity, self.cfg.id) {
-            s.frames_out += 1;
-        }
+        self.counters
+            .frames_out
+            .fetch_add(frames, Ordering::Relaxed);
         Ok(())
     }
 
-    /// An application fragment to `dest`, in as many link frames as it
-    /// takes (unconfirmed user data).
-    async fn send_apdu(&mut self, dest: u16, apdu: &[u8]) -> Result<(), String> {
+    /// A link frame without data to `dest`.
+    async fn write_link(&mut self, control: Control, dest: u16) -> Result<(), End> {
+        self.out.clear();
+        link::encode_into(&mut self.out, control, dest, self.cfg.master, &[])
+            .map_err(End::Frame)?;
+        self.flush(1).await
+    }
+
+    /// An application fragment that `build` writes, to `dest`, in as many
+    /// link frames as it takes (unconfirmed user data), in one write.
+    async fn send_apdu(&mut self, dest: u16, build: impl FnOnce(&mut Vec<u8>)) -> Result<(), End> {
+        let mut apdu = std::mem::take(&mut self.apdu);
+        apdu.clear();
+        build(&mut apdu);
+        self.out.clear();
+        let control = Control::primary(true, Primary::UnconfirmedUserData);
+        let master = self.cfg.master;
         let seq = self.tseq.entry(dest).or_default();
-        let segments = transport::segments(apdu, seq);
-        for s in segments {
-            let c = Control::primary(true, Primary::UnconfirmedUserData);
-            self.write_frame(Frame::new(c, dest, self.cfg.master, s))
-                .await?;
-        }
-        Ok(())
+        let out = &mut self.out;
+        let mut frames = 0u64;
+        let encoded = transport::each_segment(&apdu, seq, |segment| {
+            frames += 1;
+            link::encode_into(out, control, dest, master, segment)
+        });
+        self.apdu = apdu;
+        encoded.map_err(End::Frame)?;
+        self.flush(frames).await
     }
 
-    async fn start(&mut self, cmd: Cmd) -> Result<(), String> {
+    async fn start(&mut self, cmd: Cmd) -> Result<(), End> {
         trace!(session = self.cfg.id, "send {cmd:?}");
         let now = Instant::now();
         let deadline = now + self.cfg.timeout;
@@ -505,16 +623,21 @@ impl Task {
                 dest,
                 function,
                 objects,
+                keep,
                 reply,
             } => {
+                self.addressed.insert(dest);
                 let next = self.aseq.entry(dest).or_default();
                 let seq = *next;
                 *next = (seq + 1) & 0x0F;
-                self.send_apdu(dest, &app::request(seq, function, &objects))
-                    .await?;
+                self.send_apdu(dest, |apdu| {
+                    app::write_request(apdu, seq, function, &objects);
+                })
+                .await?;
                 self.pending = Some(Pending::App {
                     dest,
                     seq,
+                    keep,
                     reply,
                     deadline,
                     sent: Instant::now(),
@@ -526,9 +649,9 @@ impl Task {
                 });
             }
             Cmd::LinkStatus { dest, reply } => {
+                self.addressed.insert(dest);
                 let c = Control::primary(true, Primary::RequestLinkStatus);
-                self.write_frame(Frame::new(c, dest, self.cfg.master, Vec::new()))
-                    .await?;
+                self.write_link(c, dest).await?;
                 self.pending = Some(Pending::Link {
                     dest,
                     reply,
@@ -540,7 +663,7 @@ impl Task {
         Ok(())
     }
 
-    async fn on_deadline(&mut self, identify_at: Option<Instant>) -> Result<(), String> {
+    async fn on_deadline(&mut self, identify_at: Option<Instant>) -> Result<(), End> {
         let now = Instant::now();
         if let Some(p) = self.pending.take_if(|p| p.deadline() <= now) {
             self.shared.lock().record(Outcome::Timeout);
@@ -559,11 +682,11 @@ impl Task {
         }
         if identify_at.is_some_and(|at| at <= now) && self.identity.is_none() {
             match &self.role {
-                Role::Listened(l) if l.by_ip => {
+                Role::Listened(l) if l.identify_by == IdentifyBy::PeerIp => {
                     let address = l.default_address;
                     self.identify(address);
                 }
-                _ => return Err("no frame from the outstation to identify it".into()),
+                _ => return Err(End::NotIdentified),
             }
         }
         Ok(())
@@ -574,12 +697,11 @@ impl Task {
         let Role::Listened(l) = &self.role else {
             return;
         };
-        let identity = if l.by_ip {
-            Identity::Ip(l.peer.ip())
-        } else {
-            Identity::Address(address)
+        let identity = match l.identify_by {
+            IdentifyBy::PeerIp => Identity::Ip(l.peer.ip()),
+            IdentifyBy::LinkAddress => Identity::Address(address),
         };
-        self.identity = Some(identity);
+        self.identity = Some((identity, address));
         let Some(chan) = self.chan.take() else {
             return;
         };
@@ -589,8 +711,7 @@ impl Task {
             peer: l.peer,
             address,
             since_us: wyrm_core::clock::now_us(),
-            frames_in: 1,
-            frames_out: 0,
+            counters: self.counters.clone(),
             kill: self.kill.clone(),
         };
         let old = self.shared.lock().sessions.insert(identity, info);
@@ -598,14 +719,9 @@ impl Task {
             debug!(peer = %l.peer, "a new session of {identity:?} replaces session {}", old.id);
             old.kill.notify_one();
         }
-        let ip = if l.by_ip {
-            l.peer.ip().to_string()
-        } else {
-            String::new()
-        };
-        let name = match identity {
-            Identity::Address(a) => format!("outstation_{a}"),
-            Identity::Ip(ip) => ip_name(ip),
+        let (name, ip) = match identity {
+            Identity::Address(a) => (format!("outstation_{a}"), String::new()),
+            Identity::Ip(ip) => (ip_name(ip), ip.to_string()),
         };
         if let Some(tx) = &l.arrivals {
             let params = wyrm_core::Value::Map(BTreeMap::from([
@@ -633,7 +749,22 @@ impl Task {
         }
     }
 
-    async fn on_bytes(&mut self, bytes: &[u8]) -> Result<(), String> {
+    /// A source this channel takes frames from: an outstation the link
+    /// addressed, or the one the session was identified with.
+    fn accepts(&self, src: u16) -> bool {
+        self.addressed.contains(&src) || matches!(self.identity, Some((_, a)) if a == src)
+    }
+
+    /// The image a fragment from `src` goes to: the session's identity on
+    /// a listener, the address on a client or serial channel.
+    fn key(&self, src: u16) -> Identity {
+        match self.identity {
+            Some((identity, _)) => identity,
+            None => Identity::Address(src),
+        }
+    }
+
+    async fn on_bytes(&mut self, bytes: &[u8]) -> Result<(), End> {
         self.decoder.push(bytes);
         while let Some(f) = self.decoder.next_frame() {
             match f {
@@ -647,7 +778,7 @@ impl Task {
         Ok(())
     }
 
-    async fn on_frame(&mut self, frame: Frame) -> Result<(), String> {
+    async fn on_frame(&mut self, frame: link::Frame) -> Result<(), End> {
         if frame.dest != self.cfg.master || frame.src >= BROADCAST || frame.control.dir {
             trace!(
                 session = self.cfg.id,
@@ -659,12 +790,16 @@ impl Task {
         }
         if self.identity.is_none() && matches!(self.role, Role::Listened(_)) {
             self.identify(frame.src);
-        } else {
-            let mut st = self.shared.lock();
-            if let Some(s) = st.session_mut(self.identity, self.cfg.id) {
-                s.frames_in += 1;
-            }
         }
+        if !self.accepts(frame.src) {
+            debug!(
+                session = self.cfg.id,
+                "frame from {} dropped: no outstation of this channel", frame.src
+            );
+            self.shared.lock().record(Outcome::Count(DROPPED));
+            return Ok(());
+        }
+        self.counters.frames_in.fetch_add(1, Ordering::Relaxed);
         let c = frame.control;
         if let Some(f) = c.primary_func() {
             let answer = match f {
@@ -675,18 +810,22 @@ impl Task {
                 Primary::UnconfirmedUserData => None,
             };
             if let Some(a) = answer {
-                let back = Frame::new(
-                    Control::secondary(true, a),
-                    frame.src,
-                    self.cfg.master,
-                    Vec::new(),
-                );
-                self.write_frame(back).await?;
+                self.write_link(Control::secondary(true, a), frame.src)
+                    .await?;
             }
             if matches!(f, Primary::ConfirmedUserData | Primary::UnconfirmedUserData) {
                 let r = self.reasm.entry(frame.src).or_default();
-                if let Segment::Done(apdu) = r.push(&frame.data) {
-                    self.on_apdu(frame.src, &apdu).await?;
+                match r.push(&frame.data) {
+                    Segment::Done(apdu) => self.on_apdu(frame.src, &apdu).await?,
+                    Segment::More => {}
+                    Segment::Dropped => {
+                        self.reasm.remove(&frame.src);
+                        debug!(
+                            session = self.cfg.id,
+                            "segment from {} dropped: out of sequence or too long", frame.src
+                        );
+                        self.shared.lock().record(Outcome::Count(DROPPED));
+                    }
                 }
             }
             return Ok(());
@@ -705,7 +844,7 @@ impl Task {
         Ok(())
     }
 
-    async fn on_apdu(&mut self, src: u16, apdu: &[u8]) -> Result<(), String> {
+    async fn on_apdu(&mut self, src: u16, apdu: &[u8]) -> Result<(), End> {
         let r = match app::parse_response(apdu) {
             Ok(r) => r,
             Err(e) => {
@@ -714,42 +853,71 @@ impl Task {
                 return Ok(());
             }
         };
-        let parsed = objects::parse(r.objects);
-        if let Some(e) = &parsed.error {
-            debug!(session = self.cfg.id, "objects from {src}: {e}");
-        }
-        if r.function == Function::UnsolicitedResponse || r.control.uns {
-            {
-                let mut st = self.shared.lock();
-                st.out(src, self.cfg.id).apply(&parsed.items, r.iin);
+        let unsolicited = r.function == Function::UnsolicitedResponse || r.control.uns;
+        let keep = match &self.pending {
+            _ if unsolicited => Keep::Nothing,
+            Some(Pending::App {
+                dest,
+                seq,
+                started,
+                keep,
+                ..
+            }) if *dest == src && *seq == r.control.seq && (*started || r.control.fir) => *keep,
+            _ => {
+                debug!(
+                    session = self.cfg.id,
+                    "response from {src} with sequence {} dropped", r.control.seq
+                );
+                self.shared.lock().record(Outcome::Count(DROPPED));
+                return Ok(());
+            }
+        };
+        // the objects go into the image as they are read; only a request
+        // that keeps them collects them
+        let mut kept = Vec::new();
+        let mut lost = 0usize;
+        let error = {
+            let mut st = self.shared.lock();
+            let error = match st.live_out(self.key(src), self.cfg.id) {
+                Some(out) => {
+                    let error = objects::parse_each(r.objects, |item| {
+                        if !out.take(&item) {
+                            lost += 1;
+                        }
+                        if keep == Keep::Items {
+                            kept.push(item);
+                        }
+                    });
+                    out.note_iin(r.iin);
+                    error
+                }
+                None => objects::parse_each(r.objects, |item| {
+                    if keep == Keep::Items {
+                        kept.push(item);
+                    }
+                }),
+            };
+            if unsolicited {
                 st.record(Outcome::Count(UNSOLICITED));
             }
-            if r.control.con {
-                self.send_apdu(src, &app::confirm(r.control.seq, true))
-                    .await?;
-            }
-            return Ok(());
+            error
+        };
+        if let Some(e) = &error {
+            debug!(session = self.cfg.id, "objects from {src}: {e}");
         }
-        let matches = matches!(
-            &self.pending,
-            Some(Pending::App { dest, seq, started, .. })
-                if *dest == src && *seq == r.control.seq && (*started || r.control.fir)
-        );
-        if !matches {
+        if lost > 0 {
             debug!(
                 session = self.cfg.id,
-                "response from {src} with sequence {} dropped", r.control.seq
+                "{lost} points of outstation {src} not kept: the image holds {MAX_IMAGE} at most"
             );
-            self.shared.lock().record(Outcome::Count(DROPPED));
-            return Ok(());
         }
-        self.shared
-            .lock()
-            .out(src, self.cfg.id)
-            .apply(&parsed.items, r.iin);
         if r.control.con {
-            self.send_apdu(src, &app::confirm(r.control.seq, false))
+            let (seq, uns) = (r.control.seq, unsolicited);
+            self.send_apdu(src, |apdu| app::write_confirm(apdu, seq, uns))
                 .await?;
+        }
+        if unsolicited {
+            return Ok(());
         }
         let timeout = self.cfg.timeout;
         let Some(Pending::App {
@@ -766,10 +934,10 @@ impl Task {
             answer.recv_us = wyrm_core::clock::now_us();
             *started = true;
         }
-        answer.iin = Iin(answer.iin.0 | r.iin.0);
-        answer.items.extend(parsed.items);
+        answer.iin |= r.iin;
+        answer.items.extend(kept);
         if answer.error.is_none() {
-            answer.error = parsed.error;
+            answer.error = error;
         }
         if !r.control.fin {
             *seq = (*seq + 1) & 0x0F;
@@ -784,7 +952,7 @@ impl Task {
         }) = self.pending.take()
         {
             let rtt = sent.elapsed();
-            let o = if answer.iin.has(Iin::ERRORS) {
+            let o = if answer.iin.intersects(Iin::ERRORS) {
                 Outcome::Exception(rtt)
             } else {
                 Outcome::Reply(rtt)
@@ -812,5 +980,242 @@ async fn sleep_until(at: Option<Instant>) {
     match at {
         Some(at) => tokio::time::sleep_until(at).await,
         None => std::future::pending().await,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::link::Frame;
+    use crate::objects::{Flags, Raw};
+    use tokio::io::DuplexStream;
+
+    const MASTER: u16 = 1;
+
+    /// One analog input g30 v1 at `index` with `value`.
+    fn ai(index: u8, value: i32) -> Vec<u8> {
+        let mut o = vec![30, 1, 0x00, index, index, 0x01];
+        o.extend_from_slice(&value.to_le_bytes());
+        o
+    }
+
+    /// The frames of a fragment an outstation `src` sends.
+    fn frames(src: u16, function: Function, seq: u8, objects: &[u8]) -> Vec<u8> {
+        let uns = function == Function::UnsolicitedResponse;
+        let c = app::Control {
+            fir: true,
+            fin: true,
+            con: false,
+            uns,
+            seq,
+        };
+        let apdu = app::response(c, function, Iin::NONE, objects);
+        let mut tseq = 0;
+        let mut out = Vec::new();
+        for seg in transport::segments(&apdu, &mut tseq) {
+            let c = Control::primary(false, Primary::UnconfirmedUserData);
+            out.extend(Frame::new(c, MASTER, src, seg).encode().unwrap());
+        }
+        out
+    }
+
+    /// The application sequence of the request the master sent.
+    async fn request_seq(io: &mut DuplexStream) -> u8 {
+        let mut d = Decoder::default();
+        let mut r = Reassembly::default();
+        let mut buf = [0u8; 512];
+        loop {
+            let n = io.read(&mut buf).await.unwrap();
+            d.push(&buf[..n]);
+            while let Some(f) = d.next_frame() {
+                if let Segment::Done(apdu) = r.push(&f.unwrap().data) {
+                    return app::parse_request(&apdu).unwrap().control.seq;
+                }
+            }
+        }
+    }
+
+    async fn until(what: &str, f: impl Fn() -> bool) {
+        for _ in 0..500 {
+            if f() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("{what}");
+    }
+
+    fn value(st: &State, key: Identity, index: u32) -> Option<Raw> {
+        let out = st.outs.get(&key)?;
+        Some(out.image.get(&(PointType::AnalogInput, index))?.value.raw)
+    }
+
+    fn cfg(id: u64) -> Cfg {
+        Cfg {
+            master: MASTER,
+            timeout: Duration::from_secs(2),
+            id,
+        }
+    }
+
+    /// Frames of an outstation the link never addressed are dropped and
+    /// counted; they make no image. The addressed one is answered.
+    #[tokio::test]
+    async fn a_client_channel_takes_only_the_outstations_it_addressed() {
+        let (io, mut far) = tokio::io::duplex(4096);
+        let shared = Arc::new(Shared::default());
+        let (chan, task) = start(Box::new(io), cfg(7), shared.clone(), Role::Client);
+        let task = tokio::spawn(task);
+        far.write_all(&frames(77, Function::UnsolicitedResponse, 0, &ai(0, 5)))
+            .await
+            .unwrap();
+        until("the stranger counted", || {
+            shared
+                .lock()
+                .outcomes
+                .iter()
+                .any(|o| matches!(o, Outcome::Count(DROPPED)))
+        })
+        .await;
+        assert!(shared.lock().outs.is_empty(), "no image for a stranger");
+        let asker = chan.clone();
+        let ask = tokio::spawn(async move {
+            asker
+                .request(1024, Function::Read, objects::INTEGRITY, Keep::Items)
+                .await
+        });
+        let seq = request_seq(&mut far).await;
+        far.write_all(&frames(1024, Function::Response, seq, &ai(3, 42)))
+            .await
+            .unwrap();
+        let a = ask.await.unwrap().unwrap();
+        assert_eq!(a.items.len(), 1);
+        // addressed now: its unsolicited responses are taken too
+        far.write_all(&frames(1024, Function::UnsolicitedResponse, 0, &ai(4, 9)))
+            .await
+            .unwrap();
+        until("the unsolicited value", || {
+            value(&shared.lock(), Identity::Address(1024), 4).is_some()
+        })
+        .await;
+        let st = shared.lock();
+        assert_eq!(value(&st, Identity::Address(1024), 3), Some(Raw::Int(42)));
+        assert_eq!(st.outs.len(), 1);
+        drop(st);
+        drop(chan);
+        task.abort();
+    }
+
+    fn listened(peer: &str) -> Role {
+        Role::Listened(Listened {
+            peer: peer.parse().unwrap(),
+            identify_by: IdentifyBy::PeerIp,
+            identify: Duration::from_secs(5),
+            default_address: 1024,
+            arrivals: None,
+        })
+    }
+
+    /// Two outstations with the same link address behind two IPs: a
+    /// listener by peer IP keeps two sessions and two images; a source
+    /// other than the identified one is dropped; the image goes with its
+    /// session.
+    #[tokio::test]
+    async fn a_listener_by_peer_ip_keeps_outstations_of_one_address_apart() {
+        let shared = Arc::new(Shared::default());
+        let mut fars = Vec::new();
+        let mut tasks = Vec::new();
+        for (id, peer, v) in [(11, "10.0.0.1:2000", 1), (12, "10.0.0.2:2000", 2)] {
+            let (io, mut far) = tokio::io::duplex(4096);
+            let (_chan, task) = start(Box::new(io), cfg(id), shared.clone(), listened(peer));
+            tasks.push(tokio::spawn(task));
+            far.write_all(&frames(1024, Function::UnsolicitedResponse, 0, &ai(0, v)))
+                .await
+                .unwrap();
+            fars.push(far);
+        }
+        let a: Identity = Identity::Ip("10.0.0.1".parse().unwrap());
+        let b: Identity = Identity::Ip("10.0.0.2".parse().unwrap());
+        until("both images", || {
+            let st = shared.lock();
+            value(&st, a, 0).is_some() && value(&st, b, 0).is_some()
+        })
+        .await;
+        {
+            let st = shared.lock();
+            assert_eq!(st.sessions.len(), 2);
+            assert_eq!(value(&st, a, 0), Some(Raw::Int(1)));
+            assert_eq!(value(&st, b, 0), Some(Raw::Int(2)));
+        }
+        // another source on the first session: dropped
+        fars[0]
+            .write_all(&frames(5, Function::UnsolicitedResponse, 1, &ai(1, 3)))
+            .await
+            .unwrap();
+        until("the stranger counted", || {
+            shared
+                .lock()
+                .outcomes
+                .iter()
+                .any(|o| matches!(o, Outcome::Count(DROPPED)))
+        })
+        .await;
+        assert_eq!(value(&shared.lock(), a, 1), None);
+        // the session ends: its image goes, the other stays
+        drop(fars.remove(0));
+        until("the image gone", || !shared.lock().outs.contains_key(&a)).await;
+        assert!(shared.lock().outs.contains_key(&b));
+        for t in tasks {
+            t.abort();
+        }
+    }
+
+    fn point(index: u32) -> Item {
+        Item {
+            group: 30,
+            variation: 1,
+            index,
+            data: Data::Point(PointValue {
+                ty: PointType::AnalogInput,
+                raw: Raw::Int(1),
+                flags: Flags::ONLINE,
+                time: None,
+            }),
+        }
+    }
+
+    #[test]
+    fn the_image_is_bounded_and_starts_again_with_a_session() {
+        let mut st = State::default();
+        let key = Identity::Address(1024);
+        let out = st.out(key, 1);
+        let limit = u32::try_from(MAX_IMAGE).unwrap();
+        for i in 0..limit {
+            assert!(out.take(&point(i)));
+        }
+        // a new point beyond the bound is not kept; a known one is updated
+        assert!(!out.take(&point(limit)));
+        assert!(out.take(&point(0)));
+        assert_eq!(out.image.len(), MAX_IMAGE);
+        out.integrity_at = Some(Instant::now());
+        // an older session changes nothing, a newer one starts again
+        assert_eq!(st.out(key, 0).image.len(), MAX_IMAGE);
+        assert!(st.live_out(key, 0).is_none());
+        let out = st.out(key, 2);
+        assert!(out.image.is_empty());
+        assert!(out.integrity_at.is_none());
+    }
+
+    #[test]
+    fn outcomes_keep_the_newest() {
+        let mut st = State::default();
+        for _ in 0..MAX_OUTCOMES {
+            st.record(Outcome::Timeout);
+        }
+        st.record(Outcome::Count(DROPPED));
+        let all = st.take_outcomes();
+        assert_eq!(all.len(), MAX_OUTCOMES);
+        assert!(matches!(all.last(), Some(Outcome::Count(DROPPED))));
+        assert!(st.take_outcomes().is_empty());
     }
 }

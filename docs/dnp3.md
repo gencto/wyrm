@@ -116,6 +116,13 @@ A framework poll sends the read that is due and answers the planned points
 from the image; a point the outstation never reported after an integrity
 poll is an error ("the outstation reports no analog input 7").
 
+The image is per outstation and per session: a new session of an
+outstation (a reconnect, a new dial-in) starts it empty, with the register
+book, and the integrity poll fills it again; a listener's image goes when
+its session ends. One image holds 10 000 points at most (a register book's
+bound): a point beyond them is not kept (logged at debug), the points in it
+are still updated.
+
 | Type | Static group | Value |
 |---|---|---|
 | binary input / output | g1 / g10 | bool |
@@ -135,6 +142,16 @@ bit, float, double, events with and without time, packed binaries).
   children.
 * A response with another application sequence than the request's is
   dropped and counted (`dropped`).
+* A channel takes frames only from the outstations the link sent a
+  request or a link status to on it, and on a listener from the
+  outstation the session was identified with. Frames from any other
+  source address are dropped and counted (`dropped`) before they make any
+  state (no image, no reassembly), so a stranger on a shared line or a
+  dial-in session cannot fill the master's memory. An outstation's
+  unsolicited response that comes before the master's first request to it
+  is dropped too; the integrity poll reads what it said.
+* A transport segment out of sequence drops the fragment being joined and
+  is counted (`dropped`).
 * IIN DEVICE_RESTART: the restart bit is cleared (write g80 v1 index 7),
   an integrity poll follows, and the time is set when the device asks.
 * IIN NEED_TIME: the time is set by `time_sync` (`lan` when `none`).
@@ -198,7 +215,11 @@ A `tcp_listener` identifies each session:
   request at once); no frame within `identify_s` closes the session.
 * `peer_ip`: by the peer's IP address, matched against devices'
   `peer_ip`; the link address is taken from the first frame, or 1024 when
-  none came within `identify_s`.
+  none came within `identify_s`. Two outstations with the same link
+  address behind two IPs are two devices, each with its own image and
+  schedule. A device of such a listener without `peer_ip` fails ("peer_ip
+  is empty"); on a listener by `link_address` a device's `peer_ip` is not
+  used.
 
 With `auto_add` the outstation is reported to the framework, which adds a
 device `outstation_<address>` (or `ip_<address>` by peer IP) with

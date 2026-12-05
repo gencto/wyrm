@@ -7,6 +7,9 @@
 //! AC = FIR | FIN | CON | UNS | SEQ(4)
 //! ```
 
+use std::borrow::Cow;
+use std::ops::{BitAnd, BitOr, BitOrAssign};
+
 wyrm_core::wire_enum! {
     /// Application function codes.
     pub enum Function {
@@ -56,12 +59,20 @@ wyrm_core::wire_enum! {
     }
 }
 
-/// The name of a command status code (one this link does not know as
-/// `STATUS_<n>`).
-pub fn status_name(code: u8) -> String {
-    match CommandStatus::try_from(code) {
-        Ok(s) => s.name().to_owned(),
-        Err(n) => format!("STATUS_{n}"),
+/// The name of a command status as an echo carries it (a code this link
+/// does not know as `STATUS_<n>`).
+pub fn status_name(status: Result<CommandStatus, u8>) -> Cow<'static, str> {
+    match status {
+        Ok(s) => Cow::Borrowed(s.name()),
+        Err(n) => Cow::Owned(format!("STATUS_{n}")),
+    }
+}
+
+/// The octet of a command status as an echo carries it.
+pub fn status_code(status: Result<CommandStatus, u8>) -> u8 {
+    match status {
+        Ok(s) => s.code(),
+        Err(n) => n,
     }
 }
 
@@ -108,9 +119,10 @@ impl Control {
     }
 }
 
-/// Internal indications: IIN1 in the low octet, IIN2 in the high one.
+/// Internal indications: IIN1 in the low octet, IIN2 in the high one. A
+/// set of [`IinBit`]s.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Iin(pub u16);
+pub struct Iin(u16);
 
 wyrm_core::wire_enum! {
     /// The IIN bits by their number (IIN1.0 is 0, IIN2.0 is 8).
@@ -135,15 +147,31 @@ wyrm_core::wire_enum! {
 }
 
 impl Iin {
-    pub const CLASS_EVENTS: u16 = 0x000E;
-    pub const NEED_TIME: u16 = 0x0010;
-    pub const DEVICE_RESTART: u16 = 0x0080;
-    pub const NO_FUNC_CODE_SUPPORT: u16 = 0x0100;
-    pub const OBJECT_UNKNOWN: u16 = 0x0200;
-    pub const PARAMETER_ERROR: u16 = 0x0400;
+    /// No bit set.
+    pub const NONE: Iin = Iin(0);
+    /// Events of class 1, 2 or 3 wait.
+    pub const CLASS_EVENTS: Iin = Iin::of(&[
+        IinBit::Class1Events,
+        IinBit::Class2Events,
+        IinBit::Class3Events,
+    ]);
     /// The bits that say a request was not done as asked.
-    pub const ERRORS: u16 =
-        Self::NO_FUNC_CODE_SUPPORT | Self::OBJECT_UNKNOWN | Self::PARAMETER_ERROR;
+    pub const ERRORS: Iin = Iin::of(&[
+        IinBit::NoFuncCodeSupport,
+        IinBit::ObjectUnknown,
+        IinBit::ParameterError,
+    ]);
+
+    /// The set of `bits`.
+    pub const fn of(bits: &[IinBit]) -> Iin {
+        let mut set = 0u16;
+        let mut i = 0;
+        while i < bits.len() {
+            set |= 1 << bits[i].code();
+            i += 1;
+        }
+        Iin(set)
+    }
 
     pub fn from_octets(iin1: u8, iin2: u8) -> Self {
         Iin(u16::from_le_bytes([iin1, iin2]))
@@ -153,34 +181,100 @@ impl Iin {
         self.0.to_le_bytes()
     }
 
-    pub fn has(self, bits: u16) -> bool {
-        self.0 & bits != 0
+    pub fn contains(self, bit: IinBit) -> bool {
+        self.0 & (1 << bit.code()) != 0
+    }
+
+    /// Any bit of `bits` is set.
+    pub fn intersects(self, bits: Iin) -> bool {
+        self.0 & bits.0 != 0
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    pub fn insert(&mut self, bit: IinBit) {
+        *self |= Iin::from(bit);
+    }
+
+    pub fn remove(&mut self, bits: Iin) {
+        self.0 &= !bits.0;
+    }
+
+    /// The bits that are set.
+    pub fn bits(self) -> impl Iterator<Item = IinBit> {
+        IinBit::ALL
+            .iter()
+            .copied()
+            .filter(move |b| self.contains(*b))
     }
 
     /// The names of the bits that are set.
     pub fn names(self) -> Vec<&'static str> {
-        IinBit::ALL
-            .iter()
-            .filter(|b| self.0 & (1u16 << b.code()) != 0)
-            .map(|b| b.name())
-            .collect()
+        self.bits().map(IinBit::name).collect()
+    }
+}
+
+impl From<IinBit> for Iin {
+    fn from(bit: IinBit) -> Iin {
+        Iin::of(&[bit])
+    }
+}
+
+impl BitOr for Iin {
+    type Output = Iin;
+    fn bitor(self, other: Iin) -> Iin {
+        Iin(self.0 | other.0)
+    }
+}
+
+impl BitOr<IinBit> for Iin {
+    type Output = Iin;
+    fn bitor(self, bit: IinBit) -> Iin {
+        self | Iin::from(bit)
+    }
+}
+
+impl BitOrAssign for Iin {
+    fn bitor_assign(&mut self, other: Iin) {
+        self.0 |= other.0;
+    }
+}
+
+impl BitAnd for Iin {
+    type Output = Iin;
+    fn bitand(self, other: Iin) -> Iin {
+        Iin(self.0 & other.0)
     }
 }
 
 /// A request fragment: control, function, objects.
 pub fn request(seq: u8, f: Function, objects: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(objects.len() + 2);
+    write_request(&mut out, seq, f, objects);
+    out
+}
+
+/// Append a request fragment to `out`.
+pub fn write_request(out: &mut Vec<u8>, seq: u8, f: Function, objects: &[u8]) {
     out.push(Control::single(seq).byte());
     out.push(f.code());
     out.extend_from_slice(objects);
-    out
 }
 
 /// A confirm of a response (`uns` for an unsolicited one).
 pub fn confirm(seq: u8, uns: bool) -> Vec<u8> {
+    let mut out = Vec::with_capacity(2);
+    write_confirm(&mut out, seq, uns);
+    out
+}
+
+/// Append a confirm of a response to `out`.
+pub fn write_confirm(out: &mut Vec<u8>, seq: u8, uns: bool) {
     let mut c = Control::single(seq);
     c.uns = uns;
-    vec![c.byte(), Function::Confirm.code()]
+    out.extend_from_slice(&[c.byte(), Function::Confirm.code()]);
 }
 
 /// A response fragment as received.
@@ -222,8 +316,8 @@ pub fn parse_response(apdu: &[u8]) -> Result<Response<'_>, FragmentError> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Request<'a> {
     pub control: Control,
-    /// The function code (one this link may not know).
-    pub function: u8,
+    /// The function (`Err`: a code this link does not know).
+    pub function: Result<Function, u8>,
     pub objects: &'a [u8],
 }
 
@@ -233,7 +327,7 @@ pub fn parse_request(apdu: &[u8]) -> Result<Request<'_>, FragmentError> {
     };
     Ok(Request {
         control: Control::from_byte(*ac),
-        function: *fc,
+        function: Function::try_from(*fc),
         objects,
     })
 }
@@ -268,7 +362,8 @@ mod tests {
         let r = parse_response(&[0xF0, 0x82, 0x80, 0x00]).unwrap();
         assert_eq!(r.function, Function::UnsolicitedResponse);
         assert!(r.control.con && r.control.uns);
-        assert!(r.iin.has(Iin::DEVICE_RESTART));
+        assert!(r.iin.contains(IinBit::DeviceRestart));
+        assert!(!r.iin.intersects(Iin::ERRORS));
         assert_eq!(r.iin.names(), vec!["DEVICE_RESTART"]);
         assert!(r.objects.is_empty());
         assert_eq!(parse_response(&[0xC0, 0x01]), Err(FragmentError::Short(2)));
@@ -280,8 +375,26 @@ mod tests {
 
     #[test]
     fn status_names() {
-        assert_eq!(status_name(0), "SUCCESS");
-        assert_eq!(status_name(4), "NOT_SUPPORTED");
-        assert_eq!(status_name(99), "STATUS_99");
+        assert_eq!(status_name(CommandStatus::try_from(0)), "SUCCESS");
+        assert_eq!(status_name(CommandStatus::try_from(4)), "NOT_SUPPORTED");
+        assert_eq!(status_name(CommandStatus::try_from(99)), "STATUS_99");
+        assert_eq!(status_code(CommandStatus::try_from(99)), 99);
+    }
+
+    #[test]
+    fn iin_sets() {
+        let mut iin = Iin::from_octets(0x82, 0x04);
+        assert!(iin.contains(IinBit::DeviceRestart));
+        assert!(iin.contains(IinBit::Class1Events));
+        assert!(iin.intersects(Iin::CLASS_EVENTS));
+        assert_eq!((iin & Iin::ERRORS).names(), vec!["PARAMETER_ERROR"]);
+        iin.remove(IinBit::DeviceRestart.into());
+        assert_eq!(iin.octets(), [0x02, 0x04]);
+        assert_eq!(
+            (Iin::NONE | IinBit::NeedTime).octets(),
+            [0x10, 0x00],
+            "IIN1.4"
+        );
+        assert_eq!(Iin::ERRORS.octets(), [0x00, 0x07]);
     }
 }

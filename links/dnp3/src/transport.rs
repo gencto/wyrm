@@ -11,32 +11,58 @@ pub const MAX_FRAGMENT: usize = 8192;
 const FIN: u8 = 0x80;
 const FIR: u8 = 0x40;
 
+/// Hand each segment of `apdu` (its header octet and data) to `each`, in
+/// order, numbered from `seq` (which moves on). The segments are made in
+/// one buffer on the stack: nothing is allocated.
+pub fn each_segment<E>(
+    apdu: &[u8],
+    seq: &mut u8,
+    mut each: impl FnMut(&[u8]) -> Result<(), E>,
+) -> Result<(), E> {
+    let mut seg = [0u8; MAX_SEGMENT + 1];
+    let mut chunks = apdu.chunks(MAX_SEGMENT).peekable();
+    let mut first = true;
+    loop {
+        let chunk = match chunks.next() {
+            Some(c) => c,
+            // an empty fragment is one empty segment
+            None if first => &[],
+            None => return Ok(()),
+        };
+        let last = chunks.peek().is_none();
+        let mut head = *seq & 0x3F;
+        if first {
+            head |= FIR;
+        }
+        if last {
+            head |= FIN;
+        }
+        *seq = (*seq + 1) & 0x3F;
+        let (h, data) = seg.split_at_mut(1);
+        h.fill(head);
+        let n = chunk.len();
+        if let Some(d) = data.get_mut(..n) {
+            d.copy_from_slice(chunk);
+        }
+        each(seg.get(..=n).unwrap_or_default())?;
+        if last {
+            return Ok(());
+        }
+        first = false;
+    }
+}
+
 /// The segments of `apdu`, numbered from `seq` (which moves on).
 pub fn segments(apdu: &[u8], seq: &mut u8) -> Vec<Vec<u8>> {
-    let chunks: Vec<&[u8]> = if apdu.is_empty() {
-        vec![&[][..]]
-    } else {
-        apdu.chunks(MAX_SEGMENT).collect()
-    };
-    let last = chunks.len().saturating_sub(1);
-    chunks
-        .into_iter()
-        .enumerate()
-        .map(|(i, chunk)| {
-            let mut head = *seq & 0x3F;
-            if i == 0 {
-                head |= FIR;
-            }
-            if i == last {
-                head |= FIN;
-            }
-            *seq = (*seq + 1) & 0x3F;
-            let mut out = Vec::with_capacity(chunk.len() + 1);
-            out.push(head);
-            out.extend_from_slice(chunk);
-            out
-        })
-        .collect()
+    let mut out = Vec::new();
+    let done: Result<(), std::convert::Infallible> = each_segment(apdu, seq, |s| {
+        out.push(s.to_vec());
+        Ok(())
+    });
+    match done {
+        Ok(()) => out,
+        Err(never) => match never {},
+    }
 }
 
 /// Joins the segments of one source into fragments. A segment out of
@@ -98,6 +124,9 @@ mod tests {
         let s = segments(&[0xC0, 0x01], &mut seq);
         assert_eq!(s, vec![vec![0xC5, 0xC0, 0x01]]);
         assert_eq!(seq, 6);
+        // an empty fragment is one segment of its header alone
+        assert_eq!(segments(&[], &mut seq), vec![vec![0xC6]]);
+        assert_eq!(seq, 7);
         let mut r = Reassembly::default();
         assert_eq!(r.push(&s[0]), Segment::Done(vec![0xC0, 0x01]));
     }

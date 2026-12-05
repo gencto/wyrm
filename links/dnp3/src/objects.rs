@@ -9,6 +9,7 @@
 //! g51 v1/v2, g52 v1/v2, g80 v1. Qualifiers 0x00, 0x01, 0x06, 0x07, 0x08,
 //! 0x17, 0x28 and 0x5B (objects with a size prefix, read as raw octets).
 
+use crate::app::{self, CommandStatus};
 use wyrm_link_sdk::ParamEnum;
 
 /// The point types of the link (the point param `type`).
@@ -112,28 +113,72 @@ impl PointType {
 
     /// The flags that are set, by name (`ONLINE,COMM_LOST`); the state bits
     /// of binary types are not flags.
-    pub fn flags_text(self, flags: u8) -> String {
-        (0..8u8)
-            .filter(|b| flags & (1 << b) != 0)
+    pub fn flags_text(self, flags: Flags) -> String {
+        let mut out = String::new();
+        for name in (0..8u8)
+            .filter(|b| flags.0 & (1 << b) != 0)
             .filter_map(|b| self.flag_name(b))
-            .collect::<Vec<_>>()
-            .join(",")
+        {
+            if !out.is_empty() {
+                out.push(',');
+            }
+            out.push_str(name);
+        }
+        out
     }
 }
 
-/// Flag bits common to every point type.
-pub mod flag {
-    pub const ONLINE: u8 = 0x01;
-    pub const RESTART: u8 = 0x02;
-    pub const COMM_LOST: u8 = 0x04;
+/// The flags octet of a point object.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Flags(pub u8);
+
+impl Flags {
+    pub const ONLINE: Flags = Flags(0x01);
+    pub const RESTART: Flags = Flags(0x02);
+    pub const COMM_LOST: Flags = Flags(0x04);
+    /// The state bit of a binary object (bit 7).
+    const STATE: u8 = 0x80;
+
+    pub fn bits(self) -> u8 {
+        self.0
+    }
+
+    pub fn online(self) -> bool {
+        self.0 & Self::ONLINE.0 != 0
+    }
+
+    pub fn comm_lost(self) -> bool {
+        self.0 & Self::COMM_LOST.0 != 0
+    }
+
+    /// The flags set, by name for a point of `ty`.
+    pub fn text(self, ty: PointType) -> String {
+        ty.flags_text(self)
+    }
+}
+
+wyrm_core::wire_enum! {
+    /// The state of a double-bit input (2 bits).
+    pub enum DoubleBit {
+        Intermediate = 0 => "intermediate",
+        Off = 1 => "off",
+        On = 2 => "on",
+        Indeterminate = 3 => "indeterminate",
+    }
+}
+
+impl DoubleBit {
+    /// The state in the two low bits of `bits`.
+    pub fn from_bits(bits: u8) -> DoubleBit {
+        DoubleBit::try_from(bits & 0x03).unwrap_or(DoubleBit::Indeterminate)
+    }
 }
 
 /// A point's value as the outstation sent it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Raw {
     Bool(bool),
-    /// A double-bit state: 0 intermediate, 1 off, 2 on, 3 indeterminate.
-    Double(u8),
+    Double(DoubleBit),
     Count(u32),
     Int(i32),
     Float(f64),
@@ -144,21 +189,11 @@ impl Raw {
     pub fn number(self) -> f64 {
         match self {
             Raw::Bool(b) => f64::from(u8::from(b)),
-            Raw::Double(d) => f64::from(d),
+            Raw::Double(d) => f64::from(d.code()),
             Raw::Count(c) => f64::from(c),
             Raw::Int(i) => f64::from(i),
             Raw::Float(f) => f,
         }
-    }
-}
-
-/// The name of a double-bit state.
-pub fn double_bit_name(state: u8) -> &'static str {
-    match state & 0x03 {
-        0 => "intermediate",
-        1 => "off",
-        2 => "on",
-        _ => "indeterminate",
     }
 }
 
@@ -167,39 +202,87 @@ pub fn double_bit_name(state: u8) -> &'static str {
 pub struct PointValue {
     pub ty: PointType,
     pub raw: Raw,
-    pub flags: u8,
+    pub flags: Flags,
     /// Milliseconds since 1970 UTC, when the object carries a time.
     pub time: Option<u64>,
 }
 
-/// A control relay output block (g12 v1).
+wyrm_core::wire_enum! {
+    /// The operation type of a CROB (control code bits 0–3).
+    pub enum OpType {
+        Nul = 0 => "NUL",
+        PulseOn = 1 => "PULSE_ON",
+        PulseOff = 2 => "PULSE_OFF",
+        LatchOn = 3 => "LATCH_ON",
+        LatchOff = 4 => "LATCH_OFF",
+    }
+}
+
+wyrm_core::wire_enum! {
+    /// The trip-close code of a CROB (control code bits 6–7).
+    pub enum TripClose {
+        Nul = 0 => "NUL",
+        Close = 1 => "CLOSE",
+        Trip = 2 => "TRIP",
+    }
+}
+
+/// A control relay output block (g12 v1). The control code is kept by its
+/// parts (`Err`: a code this link does not know, as it came) and made into
+/// its octet only by [`Crob::code`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Crob {
-    /// Control code: operation type in bits 0–3, queue/clear, trip-close
-    /// code in bits 6–7.
-    pub code: u8,
+    pub op: Result<OpType, u8>,
+    pub tcc: Result<TripClose, u8>,
+    pub queue: bool,
+    pub clear: bool,
     pub count: u8,
     pub on_ms: u32,
     pub off_ms: u32,
-    pub status: u8,
+    pub status: Result<CommandStatus, u8>,
 }
 
 impl Crob {
-    pub const PULSE_ON: u8 = 0x01;
-    pub const PULSE_OFF: u8 = 0x02;
-    pub const LATCH_ON: u8 = 0x03;
-    pub const LATCH_OFF: u8 = 0x04;
-    /// Trip-close code CLOSE (bits 6–7 = 01).
-    pub const CLOSE: u8 = 0x40;
-    /// Trip-close code TRIP (bits 6–7 = 10).
-    pub const TRIP: u8 = 0x80;
+    const QUEUE: u8 = 0x10;
+    const CLEAR: u8 = 0x20;
+
+    /// A command of `op` and `tcc`, once, with status SUCCESS.
+    pub fn new(op: OpType, tcc: TripClose, on_ms: u32, off_ms: u32) -> Self {
+        Crob {
+            op: Ok(op),
+            tcc: Ok(tcc),
+            queue: false,
+            clear: false,
+            count: 1,
+            on_ms,
+            off_ms,
+            status: Ok(CommandStatus::Success),
+        }
+    }
+
+    /// The control code octet.
+    pub fn code(&self) -> u8 {
+        let op = self.op.map_or_else(|c| c & 0x0F, OpType::code);
+        let tcc = self.tcc.map_or_else(|c| c & 0x03, TripClose::code);
+        let bit = |on: bool, b: u8| if on { b } else { 0 };
+        op | bit(self.queue, Self::QUEUE) | bit(self.clear, Self::CLEAR) | (tcc << 6)
+    }
+
+    fn from_code(code: u8) -> (Result<OpType, u8>, Result<TripClose, u8>, bool, bool) {
+        (
+            OpType::try_from(code & 0x0F),
+            TripClose::try_from(code >> 6),
+            code & Self::QUEUE != 0,
+            code & Self::CLEAR != 0,
+        )
+    }
 
     fn encode(&self, out: &mut Vec<u8>) {
-        out.push(self.code);
+        out.push(self.code());
         out.push(self.count);
         out.extend_from_slice(&self.on_ms.to_le_bytes());
         out.extend_from_slice(&self.off_ms.to_le_bytes());
-        out.push(self.status);
+        out.push(app::status_code(self.status));
     }
 }
 
@@ -231,14 +314,14 @@ impl AnalogCommand {
         }
     }
 
-    fn encode(&self, status: u8, out: &mut Vec<u8>) {
+    fn encode(&self, status: Result<CommandStatus, u8>, out: &mut Vec<u8>) {
         match self {
             AnalogCommand::Int32(v) => out.extend_from_slice(&v.to_le_bytes()),
             AnalogCommand::Int16(v) => out.extend_from_slice(&v.to_le_bytes()),
             AnalogCommand::Float32(v) => out.extend_from_slice(&v.to_le_bytes()),
             AnalogCommand::Float64(v) => out.extend_from_slice(&v.to_le_bytes()),
         }
-        out.push(status);
+        out.push(app::status_code(status));
     }
 }
 
@@ -259,11 +342,11 @@ pub enum Data {
     Crob(Crob),
     Analog {
         command: AnalogCommand,
-        status: u8,
+        status: Result<CommandStatus, u8>,
     },
     /// An analog command event (g43): kept for completeness, not used.
     AnalogEvent {
-        status: u8,
+        status: Result<CommandStatus, u8>,
         value: f64,
     },
     Attr(Attr),
@@ -486,14 +569,14 @@ fn point(ty: PointType, l: Layout, c: &mut Cursor<'_>, cto: Option<u64>) -> Opti
         Layout::State { double, time } => {
             let flags = c.u8()?;
             let raw = if double {
-                Raw::Double(flags >> 6)
+                Raw::Double(DoubleBit::from_bits(flags >> 6))
             } else {
-                Raw::Bool(flags & 0x80 != 0)
+                Raw::Bool(flags & Flags::STATE != 0)
             };
-            (flags, raw, time)
+            (Flags(flags), raw, time)
         }
         Layout::Number { flags, num, time } => {
-            let f = if flags { c.u8()? } else { flag::ONLINE };
+            let f = if flags { Flags(c.u8()?) } else { Flags::ONLINE };
             (f, num.read(c)?, time)
         }
     };
@@ -507,12 +590,16 @@ fn point(ty: PointType, l: Layout, c: &mut Cursor<'_>, cto: Option<u64>) -> Opti
 }
 
 fn crob_object(c: &mut Cursor<'_>) -> Option<Data> {
+    let (op, tcc, queue, clear) = Crob::from_code(c.u8()?);
     Some(Data::Crob(Crob {
-        code: c.u8()?,
+        op,
+        tcc,
+        queue,
+        clear,
         count: c.u8()?,
         on_ms: c.u32()?,
         off_ms: c.u32()?,
-        status: c.u8()?,
+        status: CommandStatus::try_from(c.u8()?),
     }))
 }
 
@@ -525,12 +612,12 @@ fn analog_command_object(v: u8, c: &mut Cursor<'_>) -> Option<Data> {
     };
     Some(Data::Analog {
         command,
-        status: c.u8()?,
+        status: CommandStatus::try_from(c.u8()?),
     })
 }
 
 fn analog_event_object(v: u8, c: &mut Cursor<'_>) -> Option<Data> {
-    let status = c.u8()?;
+    let status = CommandStatus::try_from(c.u8()?);
     let value = match v {
         1 | 3 => f64::from(c.i32()?),
         2 | 4 => f64::from(c.i16()?),
@@ -607,23 +694,24 @@ fn packed(g: u8, v: u8) -> Option<u8> {
 }
 
 fn packed_data(g: u8, bits: u8) -> Option<Data> {
+    let state = if bits != 0 { Flags::STATE } else { 0 };
     Some(match g {
         1 => Data::Point(PointValue {
             ty: PointType::BinaryInput,
             raw: Raw::Bool(bits != 0),
-            flags: flag::ONLINE | if bits != 0 { 0x80 } else { 0 },
+            flags: Flags(Flags::ONLINE.0 | state),
             time: None,
         }),
         10 => Data::Point(PointValue {
             ty: PointType::BinaryOutput,
             raw: Raw::Bool(bits != 0),
-            flags: flag::ONLINE | if bits != 0 { 0x80 } else { 0 },
+            flags: Flags(Flags::ONLINE.0 | state),
             time: None,
         }),
         3 => Data::Point(PointValue {
             ty: PointType::DoubleBitInput,
-            raw: Raw::Double(bits),
-            flags: flag::ONLINE | (bits << 6),
+            raw: Raw::Double(DoubleBit::from_bits(bits)),
+            flags: Flags(Flags::ONLINE.0 | (bits << 6)),
             time: None,
         }),
         80 => Data::Bit(bits != 0),
@@ -631,51 +719,88 @@ fn packed_data(g: u8, bits: u8) -> Option<Data> {
     })
 }
 
+wyrm_core::wire_enum! {
+    /// The qualifier codes of an object header this link takes and sends.
+    pub enum Qualifier {
+        Range8 = 0x00 => "UINT8_START_STOP",
+        Range16 = 0x01 => "UINT16_START_STOP",
+        All = 0x06 => "ALL_OBJECTS",
+        Count8 = 0x07 => "UINT8_COUNT",
+        Count16 = 0x08 => "UINT16_COUNT",
+        Prefix8 = 0x17 => "UINT8_COUNT_UINT8_INDEX",
+        Prefix16 = 0x28 => "UINT16_COUNT_UINT16_INDEX",
+        FreeFormat = 0x5B => "UINT16_FREE_FORMAT",
+    }
+}
+
+/// How the objects of a header are numbered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Index {
+    /// From `first` on, one by one.
+    Range { first: u32 },
+    /// Each object behind a one-octet index.
+    Prefix1,
+    /// Each object behind a two-octet index.
+    Prefix2,
+}
+
 /// The objects of a response fragment.
 pub fn parse(objects: &[u8]) -> Parsed {
-    let mut out = Parsed::default();
+    let mut items = Vec::new();
+    let error = parse_each(objects, |i| items.push(i));
+    Parsed { items, error }
+}
+
+/// The objects of a response fragment, each handed to `each` as it is
+/// read; why the objects stopped parsing, if they did.
+pub fn parse_each(objects: &[u8], mut each: impl FnMut(Item)) -> Option<ObjError> {
     let mut c = Cursor { b: objects };
     let mut cto = None;
     while !c.b.is_empty() {
-        if let Err(e) = header(&mut c, &mut cto, &mut out.items) {
-            out.error = Some(e);
-            break;
+        if let Err(e) = header(&mut c, &mut cto, &mut each) {
+            return Some(e);
         }
     }
-    out
+    None
 }
 
 /// One object header and its objects.
 fn header(
     c: &mut Cursor<'_>,
     cto: &mut Option<u64>,
-    items: &mut Vec<Item>,
+    each: &mut impl FnMut(Item),
 ) -> Result<(), ObjError> {
     let (Some(g), Some(v), Some(q)) = (c.u8(), c.u8(), c.u8()) else {
         return Err(ObjError::Truncated(0, 0));
     };
     let short = ObjError::Truncated(g, v);
-    // (first index or none, count, index prefix octets, size prefix)
-    let (start, count, prefix) = match q {
-        0x00 => {
+    let qualifier = Qualifier::try_from(q).map_err(ObjError::Qualifier)?;
+    let (index, count) = match qualifier {
+        Qualifier::Range8 => {
             let (a, b) = (c.u8().ok_or(short.clone())?, c.u8().ok_or(short.clone())?);
             range(u32::from(a), u32::from(b))?
         }
-        0x01 => {
+        Qualifier::Range16 => {
             let (a, b) = (c.u16().ok_or(short.clone())?, c.u16().ok_or(short.clone())?);
             range(u32::from(a), u32::from(b))?
         }
-        0x06 => return Ok(()),
-        0x07 => (Some(0), u32::from(c.u8().ok_or(short.clone())?), 0),
-        0x08 => (Some(0), u32::from(c.u16().ok_or(short.clone())?), 0),
-        0x17 => (None, u32::from(c.u8().ok_or(short.clone())?), 1),
-        0x28 => (None, u32::from(c.u16().ok_or(short.clone())?), 2),
-        0x5B => {
+        Qualifier::All => return Ok(()),
+        Qualifier::Count8 => (
+            Index::Range { first: 0 },
+            u32::from(c.u8().ok_or(short.clone())?),
+        ),
+        Qualifier::Count16 => (
+            Index::Range { first: 0 },
+            u32::from(c.u16().ok_or(short.clone())?),
+        ),
+        Qualifier::Prefix8 => (Index::Prefix1, u32::from(c.u8().ok_or(short.clone())?)),
+        Qualifier::Prefix16 => (Index::Prefix2, u32::from(c.u16().ok_or(short.clone())?)),
+        Qualifier::FreeFormat => {
             let n = c.u8().ok_or(short.clone())?;
             for i in 0..n {
                 let size = usize::from(c.u16().ok_or(short.clone())?);
                 let b = c.bytes(size).ok_or(short.clone())?;
-                items.push(Item {
+                each(Item {
                     group: g,
                     variation: v,
                     index: u32::from(i),
@@ -684,10 +809,9 @@ fn header(
             }
             return Ok(());
         }
-        other => return Err(ObjError::Qualifier(other)),
     };
     if let Some(bits) = packed(g, v) {
-        let Some(first) = start else {
+        let Index::Range { first } = index else {
             return Err(ObjError::Qualifier(q));
         };
         let n = usize::try_from(count).map_err(|_e| short.clone())?;
@@ -703,7 +827,7 @@ fn header(
                 return Err(ObjError::Unknown(g, v));
             };
             let at = u32::try_from(i).map_err(|_e| short.clone())?;
-            items.push(Item {
+            each(Item {
                 group: g,
                 variation: v,
                 index: first + at,
@@ -713,17 +837,16 @@ fn header(
         return Ok(());
     }
     for i in 0..count {
-        let index = match (prefix, start) {
-            (1, _) => u32::from(c.u8().ok_or(short.clone())?),
-            (2, _) => u32::from(c.u16().ok_or(short.clone())?),
-            (_, Some(first)) => first + i,
-            _ => i,
+        let index = match index {
+            Index::Prefix1 => u32::from(c.u8().ok_or(short.clone())?),
+            Index::Prefix2 => u32::from(c.u16().ok_or(short.clone())?),
+            Index::Range { first } => first + i,
         };
         let data = object(g, v, c, *cto)?.ok_or(short.clone())?;
         if let (51, Data::Time(t)) = (g, &data) {
             *cto = Some(*t);
         }
-        items.push(Item {
+        each(Item {
             group: g,
             variation: v,
             index,
@@ -733,27 +856,27 @@ fn header(
     Ok(())
 }
 
-/// A start-stop range: first index and count.
-fn range(start: u32, stop: u32) -> Result<(Option<u32>, u32, u8), ObjError> {
+/// A start-stop range: the numbering from its first index, and the count.
+fn range(start: u32, stop: u32) -> Result<(Index, u32), ObjError> {
     if stop < start {
         return Err(ObjError::Range(start, stop));
     }
-    Ok((Some(start), stop - start + 1, 0))
+    Ok((Index::Range { first: start }, stop - start + 1))
 }
 
 // ---------------------------------------------------------------- requests
 
 /// A header for every object of `(g, v)` (qualifier 0x06).
 pub fn all(g: u8, v: u8) -> Vec<u8> {
-    vec![g, v, 0x06]
+    vec![g, v, Qualifier::All.code()]
 }
 
 /// A header for the indices `start..=stop` (qualifier 0x00 or 0x01).
 pub fn range_header(g: u8, v: u8, start: u16, stop: u16) -> Vec<u8> {
     match (u8::try_from(start), u8::try_from(stop)) {
-        (Ok(a), Ok(b)) => vec![g, v, 0x00, a, b],
+        (Ok(a), Ok(b)) => vec![g, v, Qualifier::Range8.code(), a, b],
         _ => {
-            let mut h = vec![g, v, 0x01];
+            let mut h = vec![g, v, Qualifier::Range16.code()];
             h.extend_from_slice(&start.to_le_bytes());
             h.extend_from_slice(&stop.to_le_bytes());
             h
@@ -761,24 +884,24 @@ pub fn range_header(g: u8, v: u8, start: u16, stop: u16) -> Vec<u8> {
     }
 }
 
-/// A read of event classes 1–3 (g60 v2–v4) and, with `static_too`, class
-/// 0 (g60 v1) last: the integrity poll `C0 01 3C 02 06 3C 03 06 3C 04 06
-/// 3C 01 06` of most masters.
-pub fn class_read(static_too: bool) -> Vec<u8> {
-    let mut out = Vec::with_capacity(12);
-    for v in 2..=4 {
-        out.extend(all(60, v));
-    }
-    if static_too {
-        out.extend(all(60, 1));
-    }
-    out
-}
+const ALL: u8 = Qualifier::All.code();
 
-/// The headers of event classes 1–3 (to enable or disable unsolicited
-/// responses).
-pub fn event_classes() -> Vec<u8> {
-    class_read(false)
+/// The integrity poll: a read of event classes 1–3 (g60 v2–v4) and class
+/// 0 (g60 v1) last, `C0 01 3C 02 06 3C 03 06 3C 04 06 3C 01 06` of most
+/// masters.
+pub const INTEGRITY: &[u8] = &[60, 2, ALL, 60, 3, ALL, 60, 4, ALL, 60, 1, ALL];
+
+/// The headers of event classes 1–3: an event read, and the objects of
+/// enabling or disabling unsolicited responses.
+pub const EVENT_CLASSES: &[u8] = &[60, 2, ALL, 60, 3, ALL, 60, 4, ALL];
+
+/// A read of event classes 1–3 and, with `static_too`, class 0.
+pub fn class_read(static_too: bool) -> &'static [u8] {
+    if static_too {
+        INTEGRITY
+    } else {
+        EVENT_CLASSES
+    }
 }
 
 /// One object of `(g, v)` at `index`, with a one- or two-octet index
@@ -786,9 +909,9 @@ pub fn event_classes() -> Vec<u8> {
 fn indexed(g: u8, v: u8, index: u16, body: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
     let mut out = vec![g, v];
     match u8::try_from(index) {
-        Ok(i) => out.extend_from_slice(&[0x17, 1, i]),
+        Ok(i) => out.extend_from_slice(&[Qualifier::Prefix8.code(), 1, i]),
         Err(_) => {
-            out.extend_from_slice(&[0x28, 1, 0]);
+            out.extend_from_slice(&[Qualifier::Prefix16.code(), 1, 0]);
             out.extend_from_slice(&index.to_le_bytes());
         }
     }
@@ -803,26 +926,28 @@ pub fn crob(index: u16, c: &Crob) -> Vec<u8> {
 
 /// An analog output command for one output (g41).
 pub fn analog_command(index: u16, a: AnalogCommand) -> Vec<u8> {
-    indexed(41, a.variation(), index, |out| a.encode(0, out))
+    indexed(41, a.variation(), index, |out| {
+        a.encode(Ok(CommandStatus::Success), out)
+    })
 }
 
 /// The echo of an analog output command with its status (outstation
 /// side).
-pub fn analog_echo(index: u16, a: AnalogCommand, status: u8) -> Vec<u8> {
+pub fn analog_echo(index: u16, a: AnalogCommand, status: Result<CommandStatus, u8>) -> Vec<u8> {
     indexed(41, a.variation(), index, |out| a.encode(status, out))
 }
 
 /// A time object (g50 v1, or v3 for the LAN procedure), one object
 /// (qualifier 0x07).
 pub fn time_write(variation: u8, ms: u64) -> Vec<u8> {
-    let mut out = vec![50, variation, 0x07, 1];
+    let mut out = vec![50, variation, Qualifier::Count8.code(), 1];
     out.extend_from_slice(&time_octets(ms));
     out
 }
 
 /// Clear IIN1.7 DEVICE_RESTART: g80 v1, index 7, value 0.
 pub fn clear_restart() -> Vec<u8> {
-    vec![80, 1, 0x00, 7, 7, 0x00]
+    vec![80, 1, Qualifier::Range8.code(), 7, 7, 0x00]
 }
 
 /// `x` as the nearest single-precision float; `None` when out of its
@@ -845,7 +970,7 @@ mod tests {
     #[test]
     fn integrity_read_objects() {
         assert_eq!(
-            class_read(true),
+            class_read(true).to_vec(),
             [0x3C, 0x02, 0x06, 0x3C, 0x03, 0x06, 0x3C, 0x04, 0x06, 0x3C, 0x01, 0x06]
         );
     }
@@ -867,7 +992,7 @@ mod tests {
             Data::Point(PointValue {
                 ty: PointType::AnalogInput,
                 raw: Raw::Int(12345),
-                flags: flag::ONLINE,
+                flags: Flags::ONLINE,
                 time: None
             })
         );
@@ -917,10 +1042,10 @@ mod tests {
         assert_eq!(
             states,
             vec![
-                Raw::Double(3),
-                Raw::Double(2),
-                Raw::Double(1),
-                Raw::Double(0)
+                Raw::Double(DoubleBit::Indeterminate),
+                Raw::Double(DoubleBit::On),
+                Raw::Double(DoubleBit::Off),
+                Raw::Double(DoubleBit::Intermediate)
             ]
         );
     }
@@ -943,7 +1068,7 @@ mod tests {
             Data::Point(PointValue {
                 ty: PointType::AnalogInput,
                 raw: Raw::Float(21.5),
-                flags: flag::ONLINE,
+                flags: Flags::ONLINE,
                 time: Some(1_700_000_000_123)
             })
         );
@@ -953,7 +1078,7 @@ mod tests {
             Data::Point(PointValue {
                 ty: PointType::BinaryInput,
                 raw: Raw::Bool(true),
-                flags: 0x81,
+                flags: Flags(0x81),
                 time: Some(1_000_016)
             })
         );
@@ -963,13 +1088,7 @@ mod tests {
     /// with status NOT_SUPPORTED (4).
     #[test]
     fn crob_and_its_echo() {
-        let c = Crob {
-            code: Crob::LATCH_ON,
-            count: 1,
-            on_ms: 100,
-            off_ms: 0,
-            status: 0,
-        };
+        let c = Crob::new(OpType::LatchOn, TripClose::Nul, 100, 0);
         let b = crob(3, &c);
         assert_eq!(
             b,
@@ -980,7 +1099,30 @@ mod tests {
             *last = 4;
         }
         let p = parse(&echo);
-        assert_eq!(p.items[0].data, Data::Crob(Crob { status: 4, ..c }));
+        assert_eq!(
+            p.items[0].data,
+            Data::Crob(Crob {
+                status: Ok(CommandStatus::NotSupported),
+                ..c
+            })
+        );
+        // CLOSE + PULSE_ON, queue: 0x51; an unknown op type is kept as it came
+        let close = Crob {
+            queue: true,
+            ..Crob::new(OpType::PulseOn, TripClose::Close, 0, 0)
+        };
+        assert_eq!(close.code(), 0x51);
+        let mut odd = crob(1, &close);
+        odd[5] = 0x8F;
+        odd[15] = 200;
+        let Data::Crob(back) = parse(&odd).items[0].data else {
+            panic!()
+        };
+        assert_eq!(back.op, Err(0x0F));
+        assert_eq!(back.tcc, Ok(TripClose::Trip));
+        assert!(!back.queue);
+        assert_eq!(back.status, Err(200));
+        assert_eq!(back.code(), 0x8F);
         // a two-octet index
         assert_eq!(
             &crob(300, &c)[..7],
@@ -996,7 +1138,7 @@ mod tests {
             p.items[0].data,
             Data::Analog {
                 command: AnalogCommand::Float32(12.5),
-                status: 0
+                status: Ok(CommandStatus::Success)
             }
         );
         assert_eq!(p.items[0].index, 2);
@@ -1050,8 +1192,11 @@ mod tests {
 
     #[test]
     fn flags_text() {
-        assert_eq!(PointType::AnalogInput.flags_text(0x05), "ONLINE,COMM_LOST");
-        assert_eq!(PointType::BinaryInput.flags_text(0x81), "ONLINE");
-        assert_eq!(PointType::Counter.flags_text(0x21), "ONLINE,ROLLOVER");
+        assert_eq!(Flags(0x05).text(PointType::AnalogInput), "ONLINE,COMM_LOST");
+        assert_eq!(Flags(0x81).text(PointType::BinaryInput), "ONLINE");
+        assert_eq!(Flags(0x21).text(PointType::Counter), "ONLINE,ROLLOVER");
+        assert_eq!(Flags(0).text(PointType::Counter), "");
+        assert!(Flags(0x05).online() && Flags(0x05).comm_lost());
+        assert!(!Flags(0x80).online());
     }
 }

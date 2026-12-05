@@ -49,9 +49,10 @@ pub mod objects;
 pub mod sim;
 pub mod transport;
 
-use app::{Function, Iin};
-use channel::{Answer, Chan, ChanError, Identity, Shared};
-use objects::{flag, AnalogCommand, Crob, Data, PointType, Raw};
+use app::{CommandStatus, Function, Iin, IinBit};
+use channel::{Answer, Chan, ChanError, Identity, Keep, Shared};
+use objects::{AnalogCommand, Crob, Data, DoubleBit, OpType, PointType, Raw, TripClose};
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::net::IpAddr;
 use std::sync::Arc;
@@ -386,11 +387,13 @@ impl Drop for Task {
     }
 }
 
+#[derive(Clone)]
 enum Mode {
     /// A client or serial connection: one channel.
     Channel(Chan),
-    /// A listener: a channel per session, found by identity.
-    Listener,
+    /// A listener: a channel per session, found by the identity its
+    /// outstation is known by.
+    Listener(IdentifyBy),
 }
 
 /// The open connection as the driver holds it.
@@ -407,7 +410,9 @@ pub struct Transport {
 struct Station {
     chan: Chan,
     addr: u16,
-    listener: bool,
+    /// Who it is: its image and schedule go by this.
+    key: Identity,
+    mode: Mode,
     shared: Arc<Shared>,
 }
 
@@ -418,28 +423,37 @@ fn not_connected(addr: u16) -> DriverError {
 impl Transport {
     fn station(&self, dev: &Dev) -> Result<Station, DriverError> {
         let addr = dev.p.outstation_address;
-        let (chan, listener) = match &self.mode {
+        let (chan, key) = match &self.mode {
             Mode::Channel(chan) => {
                 if let Some(why) = &self.shared.lock().dead {
-                    return Err(DriverError::Transport(why.clone()));
+                    return Err(DriverError::Transport(why.to_string()));
                 }
-                (chan.clone(), false)
+                (chan.clone(), Identity::Address(addr))
             }
-            Mode::Listener => {
-                let identity = dev.ip.map_or(Identity::Address(addr), Identity::Ip);
+            Mode::Listener(by) => {
+                let key = match by {
+                    IdentifyBy::LinkAddress => Identity::Address(addr),
+                    IdentifyBy::PeerIp => Identity::Ip(dev.ip.ok_or_else(|| {
+                        DriverError::Device(format!(
+                            "outstation {addr}: peer_ip is empty, and the listener identifies \
+                             outstations by peer IP"
+                        ))
+                    })?),
+                };
                 let st = self.shared.lock();
                 let chan = st
                     .sessions
-                    .get(&identity)
+                    .get(&key)
                     .map(|s| s.chan.clone())
                     .ok_or_else(|| not_connected(addr))?;
-                (chan, true)
+                (chan, key)
             }
         };
         Ok(Station {
             chan,
             addr,
-            listener,
+            key,
+            mode: self.mode.clone(),
             shared: self.shared.clone(),
         })
     }
@@ -448,26 +462,53 @@ impl Transport {
 impl Station {
     fn error(&self, e: ChanError) -> DriverError {
         match e {
-            ChanError::Closed(why) if self.listener => {
+            ChanError::Closed(why) if matches!(self.mode, Mode::Listener(_)) => {
                 DriverError::Device(format!("outstation {} is not connected: {why}", self.addr))
             }
-            ChanError::Closed(why) => DriverError::Transport(why),
+            ChanError::Closed(why) => DriverError::Transport(why.to_string()),
             e @ (ChanError::Timeout(_) | ChanError::Full) => DriverError::Device(e.to_string()),
         }
     }
 
-    async fn request(&self, f: Function, objects: Vec<u8>) -> Result<Answer, DriverError> {
+    /// A request that answers the objects of its response.
+    async fn request(
+        &self,
+        f: Function,
+        objects: impl Into<Cow<'static, [u8]>>,
+    ) -> Result<Answer, DriverError> {
+        self.send(f, objects, Keep::Items).await
+    }
+
+    /// A request whose objects only go into the image.
+    async fn read(
+        &self,
+        f: Function,
+        objects: impl Into<Cow<'static, [u8]>>,
+    ) -> Result<Answer, DriverError> {
+        self.send(f, objects, Keep::Nothing).await
+    }
+
+    async fn send(
+        &self,
+        f: Function,
+        objects: impl Into<Cow<'static, [u8]>>,
+        keep: Keep,
+    ) -> Result<Answer, DriverError> {
         self.chan
-            .request(self.addr, f, objects)
+            .request(self.addr, f, objects, keep)
             .await
             .map_err(|e| self.error(e))
     }
 
     /// A request whose IIN must not say it was refused.
-    async fn command(&self, f: Function, objects: Vec<u8>) -> Result<Answer, DriverError> {
+    async fn command(
+        &self,
+        f: Function,
+        objects: impl Into<Cow<'static, [u8]>>,
+    ) -> Result<Answer, DriverError> {
         let a = self.request(f, objects).await?;
-        if a.iin.has(Iin::ERRORS) {
-            let names = Iin(a.iin.0 & Iin::ERRORS).names().join(", ");
+        if a.iin.intersects(Iin::ERRORS) {
+            let names = (a.iin & Iin::ERRORS).names().join(", ");
             return Err(DriverError::Point(format!(
                 "{} refused by outstation {}: {names}",
                 f.name(),
@@ -480,14 +521,12 @@ impl Station {
     /// The image's schedule of this outstation in this session.
     fn with_out<T>(&self, f: impl FnOnce(&mut channel::Out) -> T) -> T {
         let mut st = self.shared.lock();
-        f(st.out(self.addr, self.chan.session))
+        f(st.out(self.key, self.chan.session))
     }
 
     /// An integrity poll (with the events); the schedule notes it.
-    async fn integrity(&self) -> Result<Answer, DriverError> {
-        let a = self
-            .request(Function::Read, objects::class_read(true))
-            .await?;
+    async fn integrity(&self, keep: Keep) -> Result<Answer, DriverError> {
+        let a = self.send(Function::Read, objects::INTEGRITY, keep).await?;
         let now = Instant::now();
         self.with_out(|o| {
             o.integrity_at = Some(now);
@@ -502,15 +541,13 @@ impl Station {
         match method {
             TimeSync::None => Ok(Value::Null),
             TimeSync::Lan => {
-                let a = self
-                    .command(Function::RecordCurrentTime, Vec::new())
-                    .await?;
+                let a = self.command(Function::RecordCurrentTime, &[][..]).await?;
                 self.command(Function::Write, objects::time_write(3, a.sent_us / 1000))
                     .await?;
                 Ok(row([("method", "lan".into())]))
             }
             TimeSync::NonLan => {
-                let a = self.command(Function::DelayMeasure, Vec::new()).await?;
+                let a = self.command(Function::DelayMeasure, &[][..]).await?;
                 let processing = a
                     .items
                     .iter()
@@ -536,20 +573,20 @@ impl Station {
     /// time when asked.
     async fn on_iin(&self, dev: &Dev) -> Result<(), DriverError> {
         let iin = self.with_out(|o| o.iin);
-        if iin.has(Iin::DEVICE_RESTART) {
+        if iin.contains(IinBit::DeviceRestart) {
             debug!(outstation = self.addr, "restarted: clear IIN1.7");
-            self.request(Function::Write, objects::clear_restart())
-                .await?;
+            self.read(Function::Write, objects::clear_restart()).await?;
             // what it had is gone: read everything again, set unsolicited again
             self.with_out(|o| {
                 o.integrity_at = None;
                 o.unsolicited_set = false;
-                o.iin = Iin(o.iin.0 & !Iin::DEVICE_RESTART);
+                o.iin.remove(IinBit::DeviceRestart.into());
             });
         }
-        if dev.p.time_sync != TimeSync::None && iin.has(Iin::NEED_TIME | Iin::DEVICE_RESTART) {
+        let time_asked = Iin::of(&[IinBit::NeedTime, IinBit::DeviceRestart]);
+        if dev.p.time_sync != TimeSync::None && iin.intersects(time_asked) {
             self.time_sync(dev.p.time_sync).await?;
-            self.with_out(|o| o.iin = Iin(o.iin.0 & !Iin::NEED_TIME));
+            self.with_out(|o| o.iin.remove(IinBit::NeedTime.into()));
         }
         Ok(())
     }
@@ -570,16 +607,15 @@ impl Station {
         if set_unsolicited && !dev.p.unsolicited {
             // unsolicited responses off: answers that come anyway are still
             // taken; an outstation without the function says so in IIN
-            self.request(Function::DisableUnsolicited, objects::event_classes())
+            self.read(Function::DisableUnsolicited, objects::EVENT_CLASSES)
                 .await?;
             self.with_out(|o| o.unsolicited_set = true);
         }
         self.on_iin(dev).await?;
         if integrity_due {
-            self.integrity().await?;
+            self.integrity(Keep::Nothing).await?;
         } else if events_due {
-            self.request(Function::Read, objects::class_read(false))
-                .await?;
+            self.read(Function::Read, objects::EVENT_CLASSES).await?;
             let at = Instant::now();
             self.with_out(|o| {
                 o.events_at = Some(at);
@@ -589,7 +625,7 @@ impl Station {
         self.on_iin(dev).await?;
         let enable = self.with_out(|o| !o.unsolicited_set && o.integrity_at.is_some());
         if enable && dev.p.unsolicited {
-            self.request(Function::EnableUnsolicited, objects::event_classes())
+            self.read(Function::EnableUnsolicited, objects::EVENT_CLASSES)
                 .await?;
             self.with_out(|o| o.unsolicited_set = true);
         }
@@ -601,7 +637,7 @@ impl Station {
 fn scaled(p: &Point, raw: Raw) -> Value {
     match raw {
         Raw::Bool(b) => Value::Bool(b),
-        Raw::Double(d) => Value::UInt(u64::from(d)),
+        Raw::Double(d) => Value::UInt(u64::from(d.code())),
         Raw::Count(c) if p.scale == 1.0 && p.offset == 0.0 => Value::UInt(u64::from(c)),
         raw => Value::Float(raw.number() * p.scale + p.offset),
     }
@@ -624,8 +660,8 @@ fn from_image(
         });
     };
     let f = s.value.flags;
-    if f & flag::ONLINE == 0 || f & flag::COMM_LOST != 0 {
-        let text = p.ty.flags_text(f);
+    if !f.online() || f.comm_lost() {
+        let text = f.text(p.ty);
         let text = if text.is_empty() { "none" } else { &text };
         return Some(Err(DriverError::Point(format!("flags {text}"))));
     }
@@ -635,23 +671,17 @@ fn from_image(
 /// The CROB a value set on a binary output makes.
 fn crob_for(p: &Point, v: &Value) -> Result<Crob, DriverError> {
     let on = decode::state(v).ok_or_else(|| DriverError::Point("expected true or false".into()))?;
-    let code = match (p.command, on) {
-        (Command::Latch, true) => Crob::LATCH_ON,
-        (Command::Latch, false) => Crob::LATCH_OFF,
-        (Command::Pulse, true) => Crob::PULSE_ON,
+    let (op, tcc) = match (p.command, on) {
+        (Command::Latch, true) => (OpType::LatchOn, TripClose::Nul),
+        (Command::Latch, false) => (OpType::LatchOff, TripClose::Nul),
+        (Command::Pulse, true) => (OpType::PulseOn, TripClose::Nul),
         (Command::Pulse, false) => {
             return Err(DriverError::Point("a pulse command takes true".into()))
         }
-        (Command::CloseTrip, true) => Crob::CLOSE | Crob::PULSE_ON,
-        (Command::CloseTrip, false) => Crob::TRIP | Crob::PULSE_ON,
+        (Command::CloseTrip, true) => (OpType::PulseOn, TripClose::Close),
+        (Command::CloseTrip, false) => (OpType::PulseOn, TripClose::Trip),
     };
-    Ok(Crob {
-        code,
-        count: 1,
-        on_ms: p.on_ms,
-        off_ms: p.off_ms,
-        status: 0,
-    })
+    Ok(Crob::new(op, tcc, p.on_ms, p.off_ms))
 }
 
 /// The g41 command a value set on an analog output makes: `(value −
@@ -693,7 +723,7 @@ fn echoed(a: &Answer, group: u8) -> Result<(), DriverError> {
             _ => None,
         });
     match status {
-        Some(0) => Ok(()),
+        Some(Ok(CommandStatus::Success)) => Ok(()),
         Some(s) => Err(DriverError::Point(format!(
             "command status {}",
             app::status_name(s)
@@ -803,13 +833,13 @@ struct TimeSyncArgs {
 }
 
 /// The rows of the book: read now, or the one kept.
-async fn book_rows(st: &Station, refresh: bool) -> Result<Vec<book::Row>, DriverError> {
+async fn book_rows(st: &Station, refresh: bool) -> Result<Arc<[book::Row]>, DriverError> {
     if !refresh {
         if let Some(rows) = st.with_out(|o| o.book.clone()) {
             return Ok(rows);
         }
     }
-    let a = st.integrity().await?;
+    let a = st.integrity(Keep::Items).await?;
     // An outstation without device attributes says so in IIN (or keeps
     // silent): the book has its points all the same.
     let attrs = match st.request(Function::Read, objects::all(0, 254)).await {
@@ -820,7 +850,7 @@ async fn book_rows(st: &Station, refresh: bool) -> Result<Vec<book::Row>, Driver
             Vec::new()
         }
     };
-    let rows = book::rows(&a.items, &attrs);
+    let rows: Arc<[book::Row]> = book::rows(&a.items, &attrs).into();
     st.with_out(|o| o.book = Some(rows.clone()));
     Ok(rows)
 }
@@ -883,7 +913,7 @@ fn from_book(args: &Value) -> Result<FolderImport, LinkError> {
 
 async fn integrity_poll(st: Station, args: Value) -> Result<Value, LinkError> {
     <()>::decode(args)?;
-    let a = st.integrity().await.map_err(action_error)?;
+    let a = st.integrity(Keep::Items).await.map_err(action_error)?;
     let mut tally: BTreeMap<String, u64> = BTreeMap::new();
     for i in &a.items {
         if let Data::Point(v) = &i.data {
@@ -940,7 +970,7 @@ async fn unsolicited(st: Station, args: Value, on: bool) -> Result<Value, LinkEr
         Function::DisableUnsolicited
     };
     let a = st
-        .command(f, objects::event_classes())
+        .command(f, objects::EVENT_CLASSES)
         .await
         .map_err(action_error)?;
     st.with_out(|o| o.unsolicited_set = true);
@@ -954,7 +984,7 @@ async fn restart(st: Station, args: Value, cold: bool) -> Result<Value, LinkErro
     } else {
         Function::WarmRestart
     };
-    let a = st.command(f, Vec::new()).await.map_err(action_error)?;
+    let a = st.command(f, &[][..]).await.map_err(action_error)?;
     let delay = a.items.iter().find_map(|i| match i.data {
         Data::Delay(ms) => Some(Value::UInt(u64::from(ms))),
         _ => None,
@@ -974,8 +1004,8 @@ fn sessions(t: &Transport) -> Value {
             ("peer", Value::Str(s.peer.to_string())),
             ("outstation_address", Value::UInt(u64::from(s.address))),
             ("since", Value::UInt(s.since_us)),
-            ("frames_in", Value::UInt(s.frames_in)),
-            ("frames_out", Value::UInt(s.frames_out)),
+            ("frames_in", Value::UInt(s.frames_in())),
+            ("frames_out", Value::UInt(s.frames_out())),
         ])
     });
     Value::Array(rows.collect())
@@ -1066,7 +1096,7 @@ async fn open_listener(conn: &Conn, c: &TcpListenerConn) -> Result<Transport, Dr
     let cfg = listener::Cfg {
         master: c.p.master_address,
         timeout: conn.timeout(),
-        by_ip: c.p.identify_by == IdentifyBy::PeerIp,
+        identify_by: c.p.identify_by,
         identify: Duration::from_secs(c.p.identify_s.into()),
         default_address: 1024,
         allowed: c.allowed.clone(),
@@ -1076,7 +1106,7 @@ async fn open_listener(conn: &Conn, c: &TcpListenerConn) -> Result<Transport, Dr
     let task = tokio::spawn(listener::accept(bound, cfg, shared.clone()));
     Ok(Transport {
         shared,
-        mode: Mode::Listener,
+        mode: Mode::Listener(c.p.identify_by),
         // without auto_add nothing is reported: wait for ever, never "closed"
         arrivals: c.p.auto_add.then_some(rx),
         note,
@@ -1154,7 +1184,7 @@ impl Driver for Dnp3Driver {
             return all(e);
         }
         let mut state = t.shared.lock();
-        let out = state.out(st.addr, st.chan.session);
+        let out = state.out(st.key, st.chan.session);
         let integrity = out.integrity_at.is_some();
         plan.points
             .iter()
@@ -1188,7 +1218,7 @@ impl Driver for Dnp3Driver {
         echoed(&a, group)?;
         // the output's own value into the image, for the read-back
         let read = objects::range_header(p.ty.static_group(), 0, p.index, p.index);
-        match st.request(Function::Read, read).await {
+        match st.read(Function::Read, read).await {
             Err(DriverError::Transport(m)) => Err(DriverError::Transport(m)),
             Err(e) => {
                 debug!(outstation = st.addr, "output not read back: {e}");
@@ -1201,7 +1231,7 @@ impl Driver for Dnp3Driver {
     fn point_meta(p: &Point) -> NodeMeta {
         let mut m = NodeMeta::leaf(book::type_code(p.ty));
         if p.ty == PointType::DoubleBitInput {
-            m = m.enum_values((0..4u8).map(objects::double_bit_name));
+            m = m.enum_values(DoubleBit::ALL.iter().map(|d| d.name()));
         }
         if !p.unit.is_empty() {
             m = m.unit(p.unit.clone());

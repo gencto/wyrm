@@ -3,7 +3,7 @@
 //! and per attribute, answered as a table `{columns, rows}`; and the rows
 //! an operator picks, as a folder of points.
 
-use crate::objects::{double_bit_name, Attr, Data, Item, PointType, Raw};
+use crate::objects::{Attr, Data, Flags, Item, PointType, Raw};
 use std::collections::BTreeMap;
 use wyrm_core::{TypeCode, Value};
 use wyrm_link_sdk::driver::branch::{Level, Node};
@@ -21,37 +21,77 @@ wyrm_core::name_enum! {
     }
 }
 
-/// One row of a book.
+/// One row of a book: typed fields, made into text only by [`table`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct Row {
     /// The point id it makes (`ai_7`), or `attr_<variation>`.
     pub id: String,
-    /// `g30v1:7`, `g0v250`.
-    pub address: String,
-    pub name: String,
-    pub ty: TypeCode,
-    pub access: Access,
-    pub value: Value,
-    pub flags: String,
-    /// `g30v1`.
-    pub variation: String,
+    /// The group and variation it came in.
+    pub group: u8,
+    pub variation: u8,
     /// The point it makes: type and index (`None`: an attribute).
     pub point: Option<(PointType, u32)>,
+    pub flags: Flags,
+    pub value: Value,
 }
 
 impl Row {
+    /// `g30v1:7`, `g0v250`.
+    pub fn address(&self) -> String {
+        match self.point {
+            Some((_, index)) => format!("g{}v{}:{index}", self.group, self.variation),
+            None => self.variation_text(),
+        }
+    }
+
+    /// `g30v1`.
+    pub fn variation_text(&self) -> String {
+        format!("g{}v{}", self.group, self.variation)
+    }
+
+    pub fn name(&self) -> String {
+        match self.point {
+            Some((ty, index)) => format!("{} {index}", ty.display()),
+            None => attribute_name(self.variation),
+        }
+    }
+
+    pub fn ty(&self) -> TypeCode {
+        match (self.point, &self.value) {
+            (Some((ty, _)), _) => type_code(ty),
+            (None, Value::Str(_)) => TypeCode::String,
+            (None, Value::Bytes(_)) => TypeCode::Binary,
+            (None, _) => TypeCode::Number,
+        }
+    }
+
+    pub fn access(&self) -> Access {
+        match self.point {
+            Some((PointType::BinaryOutput | PointType::AnalogOutput, _)) => Access::ReadWrite,
+            _ => Access::Read,
+        }
+    }
+
+    /// The flags set, by name (none for an attribute).
+    pub fn flags_text(&self) -> String {
+        match self.point {
+            Some((ty, _)) => self.flags.text(ty),
+            None => String::new(),
+        }
+    }
+
     /// The row's cells, in the table's column order.
     fn cells(&self) -> [(&'static str, Value); 10] {
         [
             ("id", Value::Str(self.id.clone())),
-            ("address", Value::Str(self.address.clone())),
-            ("name", Value::Str(self.name.clone())),
-            ("type", Value::Str(self.ty.name().to_owned())),
+            ("address", Value::Str(self.address())),
+            ("name", Value::Str(self.name())),
+            ("type", Value::Str(self.ty().name().to_owned())),
             ("unit", Value::Str(String::new())),
-            ("access", Value::Str(self.access.name().to_owned())),
+            ("access", Value::Str(self.access().name().to_owned())),
             ("value", self.value.clone()),
-            ("flags", Value::Str(self.flags.clone())),
-            ("variation", Value::Str(self.variation.clone())),
+            ("flags", Value::Str(self.flags_text())),
+            ("variation", Value::Str(self.variation_text())),
             ("point", Value::Bool(self.point.is_some())),
         ]
     }
@@ -70,14 +110,11 @@ impl Row {
 pub fn columns() -> Vec<&'static str> {
     let blank = Row {
         id: String::new(),
-        address: String::new(),
-        name: String::new(),
-        ty: TypeCode::Number,
-        access: Access::Read,
-        value: Value::Null,
-        flags: String::new(),
-        variation: String::new(),
+        group: 0,
+        variation: 0,
         point: None,
+        flags: Flags::default(),
+        value: Value::Null,
     };
     blank.cells().into_iter().map(|(k, _v)| k).collect()
 }
@@ -110,7 +147,7 @@ pub fn point_id(ty: PointType, index: u32) -> String {
 pub fn raw_value(raw: Raw) -> Value {
     match raw {
         Raw::Bool(b) => Value::Bool(b),
-        Raw::Double(d) => Value::UInt(u64::from(d)),
+        Raw::Double(d) => Value::UInt(u64::from(d.code())),
         Raw::Count(c) => Value::UInt(u64::from(c)),
         Raw::Int(i) => Value::Int(i64::from(i)),
         Raw::Float(f) => Value::Float(f),
@@ -192,62 +229,43 @@ pub fn attribute_value(a: &Attr) -> Value {
 }
 
 /// The rows of an integrity poll's static objects (events are left out)
-/// and of the device attributes, in point type and index order; a point
-/// that came twice keeps its last object.
+/// and of the device attributes, in point type and index order, at most
+/// [`MAX_ROWS`]; a point that came twice keeps its last object. Only the
+/// rows kept are made.
 pub fn rows(points: &[Item], attributes: &[Item]) -> Vec<Row> {
-    let mut by_point: BTreeMap<(PointType, u32), Row> = BTreeMap::new();
+    let mut by_point: BTreeMap<(PointType, u32), (&Item, Raw, Flags)> = BTreeMap::new();
     for i in points {
         let Data::Point(v) = &i.data else { continue };
         if i.group != v.ty.static_group() {
             continue;
         }
-        let access = match v.ty {
-            PointType::BinaryOutput | PointType::AnalogOutput => Access::ReadWrite,
-            _ => Access::Read,
-        };
-        let value = match v.raw {
-            Raw::Double(d) => Value::Str(double_bit_name(d).to_owned()),
-            raw => raw_value(raw),
-        };
-        let variation = format!("g{}v{}", i.group, i.variation);
-        by_point.insert(
-            (v.ty, i.index),
-            Row {
-                id: point_id(v.ty, i.index),
-                address: format!("{variation}:{}", i.index),
-                name: format!("{} {}", v.ty.display(), i.index),
-                ty: type_code(v.ty),
-                access,
-                value,
-                flags: v.ty.flags_text(v.flags),
-                variation,
-                point: Some((v.ty, i.index)),
+        by_point.insert((v.ty, i.index), (i, v.raw, v.flags));
+    }
+    let point_rows = by_point
+        .into_iter()
+        .map(|((ty, index), (i, raw, flags))| Row {
+            id: point_id(ty, index),
+            group: i.group,
+            variation: i.variation,
+            point: Some((ty, index)),
+            flags,
+            value: match raw {
+                Raw::Double(d) => Value::Str(d.name().to_owned()),
+                raw => raw_value(raw),
             },
-        );
-    }
-    let mut out: Vec<Row> = by_point.into_values().collect();
-    for i in attributes {
-        let Data::Attr(a) = &i.data else { continue };
-        let value = attribute_value(a);
-        let ty = match value {
-            Value::Str(_) => TypeCode::String,
-            Value::Bytes(_) => TypeCode::Binary,
-            _ => TypeCode::Number,
-        };
-        out.push(Row {
-            id: attribute_key(i.variation),
-            address: format!("g0v{}", i.variation),
-            name: attribute_name(i.variation),
-            ty,
-            access: Access::Read,
-            value,
-            flags: String::new(),
-            variation: format!("g0v{}", i.variation),
-            point: None,
         });
-    }
-    out.truncate(MAX_ROWS);
-    out
+    let attribute_rows = attributes.iter().filter_map(|i| match &i.data {
+        Data::Attr(a) => Some(Row {
+            id: attribute_key(i.variation),
+            group: 0,
+            variation: i.variation,
+            point: None,
+            flags: Flags::default(),
+            value: attribute_value(a),
+        }),
+        _ => None,
+    });
+    point_rows.chain(attribute_rows).take(MAX_ROWS).collect()
 }
 
 /// Why a selection is refused.
@@ -326,7 +344,7 @@ pub fn folder(folder: &str, points: BTreeMap<String, BTreeMap<String, Value>>) -
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::objects::{flag, PointValue};
+    use crate::objects::PointValue;
 
     fn item(g: u8, v: u8, index: u32, ty: PointType, raw: Raw) -> Item {
         Item {
@@ -336,7 +354,7 @@ mod tests {
             data: Data::Point(PointValue {
                 ty,
                 raw,
-                flags: flag::ONLINE,
+                flags: Flags::ONLINE,
                 time: None,
             }),
         }
@@ -360,10 +378,21 @@ mod tests {
         let rows = rows(&points, &attrs);
         let ids: Vec<&str> = rows.iter().map(|r| r.id.as_str()).collect();
         assert_eq!(ids, vec!["bi_0", "ai_7", "ao_1", "attr_250"]);
-        assert_eq!(rows[1].address, "g30v1:7");
-        assert_eq!(rows[1].name, "Analog input 7");
-        assert_eq!(rows[2].access, Access::ReadWrite);
-        assert_eq!(rows[1].flags, "ONLINE");
+        assert_eq!(rows[1].address(), "g30v1:7");
+        assert_eq!(rows[1].name(), "Analog input 7");
+        assert_eq!(rows[2].access(), Access::ReadWrite);
+        assert_eq!(rows[1].flags_text(), "ONLINE");
+        assert_eq!(rows[3].address(), "g0v250");
+        assert_eq!(rows[3].ty(), TypeCode::String);
+        assert_eq!(rows[3].flags_text(), "");
+        let t = table(&rows);
+        let Value::Map(t) = t else { panic!() };
+        let Some(Value::Array(r)) = t.get("rows") else {
+            panic!()
+        };
+        let Value::Map(ai) = &r[1] else { panic!() };
+        assert_eq!(ai.get("variation"), Some(&Value::Str("g30v1".into())));
+        assert_eq!(ai.get("access"), Some(&Value::Str("r".into())));
         let (all, _) = select(&rows, "*").unwrap();
         assert_eq!(all.len(), 3, "attributes are no points");
         let (some, unmatched) = select(&rows, "ai_*, bi_0, cnt_*").unwrap();
@@ -374,5 +403,21 @@ mod tests {
         assert_eq!(unmatched, vec!["cnt_*".to_owned()]);
         assert_eq!(select(&rows, "x"), Err(SelectError::NoMatch("x".into())));
         assert_eq!(select(&rows, "ai_7,"), Err(SelectError::Empty));
+    }
+
+    #[test]
+    fn rows_are_bounded() {
+        let points: Vec<Item> = (0..u32::try_from(MAX_ROWS + 5).unwrap())
+            .map(|i| item(30, 1, i, PointType::AnalogInput, Raw::Int(1)))
+            .collect();
+        let attrs = vec![Item {
+            group: 0,
+            variation: 250,
+            index: 0,
+            data: Data::Attr(Attr::Text("Sim".into())),
+        }];
+        let rows = rows(&points, &attrs);
+        assert_eq!(rows.len(), MAX_ROWS);
+        assert!(rows.iter().all(|r| r.point.is_some()));
     }
 }

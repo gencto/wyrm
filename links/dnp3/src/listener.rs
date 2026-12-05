@@ -97,7 +97,7 @@ pub fn parse_allowed(text: &str) -> Result<Vec<Net>, NetError> {
 pub struct Cfg {
     pub master: u16,
     pub timeout: Duration,
-    pub by_ip: bool,
+    pub identify_by: crate::IdentifyBy,
     pub identify: Duration,
     pub default_address: u16,
     pub allowed: Vec<Net>,
@@ -148,7 +148,7 @@ fn open(
     }
     let role = Role::Listened(Listened {
         peer,
-        by_ip: cfg.by_ip,
+        identify_by: cfg.identify_by,
         identify: cfg.identify,
         default_address: cfg.default_address,
         arrivals: cfg.arrivals.clone(),
