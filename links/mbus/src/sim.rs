@@ -15,8 +15,9 @@
 //! primary 0, so they are reached by secondary address).
 
 use crate::bus::Secondary;
-use crate::frame::{self, Frame, Parsed, ADDR_NETWORK};
-use crate::records::Ident;
+use crate::frame::{self, Ci, Control, Frame, Parsed, ADDR_NETWORK};
+use crate::records::{Id, Ident};
+use crate::units::{Manufacturer, Medium};
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -45,14 +46,16 @@ pub struct Meter {
 }
 
 impl Meter {
+    /// A meter of identification `id` (eight digits; anything else is
+    /// `00000000`).
     pub fn new(primary: u8, id: &str, manufacturer: u16, version: u8, medium: u8) -> Meter {
         Meter {
             primary,
             ident: Ident {
-                id: id.to_owned(),
-                manufacturer,
+                id: Id::parse(id).unwrap_or(Id([0; 4])),
+                manufacturer: Manufacturer(manufacturer),
                 version,
-                medium,
+                medium: Medium(medium),
             },
             status: 0,
             access: 0,
@@ -87,10 +90,9 @@ impl Meter {
         }
         self.last_fcb = Some(fcb);
         self.access = self.access.wrapping_add(1);
-        let id = wyrm_core::hex::decode(&self.ident.id).unwrap_or_default();
-        let mut data: Vec<u8> = id.iter().rev().copied().collect();
-        data.extend_from_slice(&self.ident.manufacturer.to_le_bytes());
-        data.extend_from_slice(&[self.ident.version, self.ident.medium]);
+        let mut data: Vec<u8> = self.ident.id.0.iter().rev().copied().collect();
+        data.extend_from_slice(&self.ident.manufacturer.0.to_le_bytes());
+        data.extend_from_slice(&[self.ident.version, self.ident.medium.0]);
         data.extend_from_slice(&[self.access, self.status, 0, 0]);
         if let Some(records) = self.telegrams.get(self.next) {
             data.extend_from_slice(records);
@@ -99,9 +101,12 @@ impl Meter {
             data.push(0x1F);
         }
         let mut bytes = Frame::Long {
-            c: frame::RSP_UD,
+            c: Control::RspUd {
+                acd: false,
+                dfc: false,
+            },
             a: self.primary,
-            ci: frame::CI_LONG,
+            ci: Ci::Long { msb: false },
             data,
         }
         .encode()?;
@@ -189,7 +194,7 @@ pub fn answer(line: &mut Line, req: &Frame) -> Option<Vec<u8>> {
             }
     };
     match req {
-        Frame::Short { .. } if c == frame::SND_NKE => {
+        Frame::Short { .. } if c == Control::SndNke => {
             let mut n = 0;
             for m in line.meters.iter_mut().filter(|m| reached(m)) {
                 m.reset();
@@ -200,8 +205,11 @@ pub fn answer(line: &mut Line, req: &Frame) -> Option<Vec<u8>> {
             }
             acks(n)
         }
-        Frame::Short { .. } if c & !frame::FCB == frame::REQ_UD2 => {
-            let fcb = c & frame::FCB != 0;
+        Frame::Short {
+            c: Control::ReqUd2 { fcb },
+            ..
+        } => {
+            let fcb = *fcb;
             let mut targets: Vec<&mut Meter> =
                 line.meters.iter_mut().filter(|m| reached(m)).collect();
             match targets.as_mut_slice() {
@@ -210,8 +218,13 @@ pub fn answer(line: &mut Line, req: &Frame) -> Option<Vec<u8>> {
                 _ => Some(COLLISION_GARBAGE.to_vec()),
             }
         }
-        Frame::Long { ci, data, .. } if c & !frame::FCB == frame::SND_UD => match *ci {
-            frame::CI_SELECT if a == ADDR_NETWORK => {
+        Frame::Long {
+            c: Control::SndUd { .. },
+            ci,
+            data,
+            ..
+        } => match *ci {
+            Ci::Select if a == ADDR_NETWORK => {
                 line.selections += 1;
                 let mask = Secondary::from_selection(data)?;
                 let mut n = 0;
@@ -226,7 +239,7 @@ pub fn answer(line: &mut Line, req: &Frame) -> Option<Vec<u8>> {
                 }
                 acks(n)
             }
-            frame::CI_RESET => {
+            Ci::Reset => {
                 let mut n = 0;
                 for m in line.meters.iter_mut().filter(|m| reached(m)) {
                     m.reset();
@@ -234,7 +247,7 @@ pub fn answer(line: &mut Line, req: &Frame) -> Option<Vec<u8>> {
                 }
                 acks(n)
             }
-            frame::CI_DATA => {
+            Ci::Data => {
                 let [0x01, 0x7A, to] = data.as_slice() else {
                     return None;
                 };
@@ -372,20 +385,15 @@ mod tests {
             ..Line::default()
         };
         assert_eq!(
-            answer(&mut line, &Frame::short(frame::SND_NKE, 1)),
+            answer(&mut line, &Frame::short(Control::SndNke, 1)),
             Some(vec![frame::ACK])
         );
         let read = |line: &mut Line, fcb: bool| {
-            let c = if fcb {
-                frame::REQ_UD2 | frame::FCB
-            } else {
-                frame::REQ_UD2
-            };
-            let bytes = answer(line, &Frame::short(c, 1)).unwrap();
+            let bytes = answer(line, &Frame::short(Control::ReqUd2 { fcb }, 1)).unwrap();
             let Parsed::Frame(Frame::Long { a, ci, data, .. }, _) = frame::parse(&bytes) else {
                 panic!()
             };
-            parse_telegram(a, ci, &data).unwrap()
+            parse_telegram(a, ci, data).unwrap()
         };
         let t1 = read(&mut line, true);
         assert!(t1.more);
@@ -394,14 +402,14 @@ mod tests {
         assert!(!t2.more);
         // two meters on primary 0
         assert_eq!(
-            answer(&mut line, &Frame::short(frame::REQ_UD2, 0)),
+            answer(&mut line, &Frame::short(Control::ReqUd2 { fcb: false }, 0)),
             Some(COLLISION_GARBAGE.to_vec())
         );
         // a wildcard selection two meters match
         let sel = |s: &str| Frame::Long {
-            c: frame::SND_UD,
+            c: Control::SndUd { fcb: false },
             a: ADDR_NETWORK,
-            ci: frame::CI_SELECT,
+            ci: Ci::Select,
             data: Secondary::parse(s).unwrap().selection(),
         };
         assert_eq!(

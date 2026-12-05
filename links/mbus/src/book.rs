@@ -12,7 +12,7 @@
 
 use crate::bus::Cycle;
 use crate::records::{Function, Header, Record};
-use crate::units::{self, slug};
+use crate::units::slug;
 use std::collections::{BTreeMap, HashMap};
 use wyrm_core::Value;
 
@@ -66,14 +66,24 @@ impl HdrField {
     pub fn value(self, h: &Header) -> Option<Value> {
         let ident = h.ident.as_ref();
         Some(match self {
-            HdrField::Id => Value::Str(ident?.id.clone()),
-            HdrField::Manufacturer => Value::Str(units::manufacturer(ident?.manufacturer)),
+            HdrField::Id => Value::Str(ident?.id.to_string()),
+            HdrField::Manufacturer => Value::Str(ident?.manufacturer.to_string()),
             HdrField::Version => Value::UInt(ident?.version.into()),
-            HdrField::Medium => Value::Str(units::medium_name(ident?.medium).to_owned()),
+            HdrField::Medium => Value::Str(ident?.medium.name().to_owned()),
             HdrField::AccessNumber => Value::UInt(h.access.into()),
             HdrField::Status => Value::UInt(h.status.into()),
         })
     }
+}
+
+/// What a row of a data record says of it (not of manufacturer data or
+/// a header field).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RecordInfo {
+    pub function: Function,
+    pub storage: u64,
+    pub tariff: u32,
+    pub subunit: u32,
 }
 
 /// One row of a book.
@@ -84,10 +94,7 @@ pub struct Row {
     /// The record's DIB+VIB in hex, or `hdr.<field>`.
     pub address: String,
     pub name: String,
-    pub function: Option<Function>,
-    pub storage: Option<u64>,
-    pub tariff: Option<u32>,
-    pub subunit: Option<u32>,
+    pub record: Option<RecordInfo>,
     /// The telegram it came in, from 1.
     pub telegram: u32,
     /// The n-th record with this address in the cycle, from 1.
@@ -148,7 +155,7 @@ fn function_text(f: Function) -> &'static str {
 /// The id and name of a record's row (before duplicates are counted).
 fn naming(r: &Record) -> (String, String) {
     let a = &r.address;
-    if a.manufacturer {
+    if a.is_manufacturer() {
         return ("manufacturer_data".into(), "Manufacturer data".into());
     }
     let mut id = slug(&a.desc);
@@ -157,7 +164,7 @@ fn naming(r: &Record) -> (String, String) {
         id.push('_');
         id.push_str(&unit);
     }
-    let mut name = a.desc.clone();
+    let mut name = a.desc.to_string();
     if a.storage > 0 {
         id.push_str(&format!("_s{}", a.storage));
         name.push_str(&format!(", storage {}", a.storage));
@@ -188,10 +195,7 @@ pub fn build(cycle: &Cycle) -> Book {
                     id: format!("hdr_{}", f.name()),
                     address: format!("{}{}", HdrField::PREFIX, f.name()),
                     name: f.display().into(),
-                    function: None,
-                    storage: None,
-                    tariff: None,
-                    subunit: None,
+                    record: None,
                     telegram: 1,
                     occurrence: 1,
                     ty: if f.is_text() {
@@ -207,7 +211,7 @@ pub fn build(cycle: &Cycle) -> Book {
         }
     }
     let mut seen_ids: HashMap<String, u32> = HashMap::new();
-    let mut seen_addresses: HashMap<Vec<u8>, u32> = HashMap::new();
+    let mut seen_addresses: HashMap<&[u8], u32> = HashMap::new();
     for (n, t) in cycle.telegrams.iter().enumerate() {
         let telegram = u32::try_from(n + 1).unwrap_or(u32::MAX);
         for r in &t.records {
@@ -222,17 +226,19 @@ pub fn build(cycle: &Cycle) -> Book {
             } else {
                 format!("{base}_{count}")
             };
-            let occurrence = seen_addresses.entry(r.address.bytes.clone()).or_insert(0);
+            let occurrence = seen_addresses.entry(&r.address.bytes).or_insert(0);
             *occurrence += 1;
             let a = &r.address;
             rows.push(Row {
                 id,
                 address: a.hex(),
                 name,
-                function: (!a.manufacturer).then_some(a.function),
-                storage: (!a.manufacturer).then_some(a.storage),
-                tariff: (!a.manufacturer).then_some(a.tariff),
-                subunit: (!a.manufacturer).then_some(a.subunit),
+                record: (!a.is_manufacturer()).then_some(RecordInfo {
+                    function: a.function,
+                    storage: a.storage,
+                    tariff: a.tariff,
+                    subunit: a.subunit,
+                }),
                 telegram,
                 occurrence: *occurrence,
                 ty: if a.is_text() {
@@ -240,9 +246,9 @@ pub fn build(cycle: &Cycle) -> Book {
                 } else {
                     RowType::Number
                 },
-                unit: a.unit.clone(),
+                unit: a.unit.to_string(),
                 value: r.value().unwrap_or(Value::Null),
-                point: !a.manufacturer,
+                point: !a.is_manufacturer(),
             });
         }
     }
@@ -262,11 +268,10 @@ impl Row {
             Value::Str(self.id.clone()),
             Value::Str(self.address.clone()),
             Value::Str(self.name.clone()),
-            self.function
-                .map_or(Value::Null, |f| Value::Str(f.name().to_owned())),
-            opt(self.storage),
-            opt(self.tariff.map(u64::from)),
-            opt(self.subunit.map(u64::from)),
+            opt(self.record.map(|r| r.function.name())),
+            opt(self.record.map(|r| r.storage)),
+            opt(self.record.map(|r| u64::from(r.tariff))),
+            opt(self.record.map(|r| u64::from(r.subunit))),
             Value::UInt(self.telegram.into()),
             Value::UInt(self.occurrence.into()),
             Value::Str(self.ty.name().to_owned()),
@@ -363,7 +368,7 @@ pub fn folder(driver: &str, name: &str, rows: &[&Row], poll_s: f64) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::frame::CI_LONG;
+    use crate::frame::Ci;
     use crate::records::parse_telegram;
 
     fn hex(s: &str) -> Vec<u8> {
@@ -375,8 +380,8 @@ mod tests {
         // the documentation's example, then the same energy twice more
         let t = parse_telegram(
             2,
-            CI_LONG,
-            &hex("78 56 34 12 24 40 01 07 55 00 00 00 \
+            Ci::Long { msb: false },
+            hex("78 56 34 12 24 40 01 07 55 00 00 00 \
                  03 13 15 31 00 DA 02 3B 13 01 8B 60 04 37 18 02 \
                  04 06 01 00 00 00 04 06 02 00 00 00 0F AA"),
         )

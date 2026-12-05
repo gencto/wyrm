@@ -25,30 +25,119 @@ pub const ADDR_NETWORK: u8 = 0xFD;
 /// Primary addresses a slave may have (251–255 are reserved).
 pub const MAX_PRIMARY: u8 = 250;
 
-/// C field: initialise the slave (reset its FCB and telegram counter).
-pub const SND_NKE: u8 = 0x40;
-/// C field: send user data to the slave.
-pub const SND_UD: u8 = 0x53;
-/// C field: request class 2 data (the meter's readout).
-pub const REQ_UD2: u8 = 0x5B;
-/// C field: the slave's answer with user data (without ACD/DFC).
-pub const RSP_UD: u8 = 0x08;
-/// The frame count bit of a request.
-pub const FCB: u8 = 0x20;
+/// The frame count bit of a request's C field.
+const FCB: u8 = 0x20;
+/// The access demand bit of a RSP_UD's C field.
+const ACD: u8 = 0x20;
+/// The data flow control bit of a RSP_UD's C field.
+const DFC: u8 = 0x10;
 
-/// CI of a SND_UD: application reset.
-pub const CI_RESET: u8 = 0x50;
-/// CI of a SND_UD: data send (a record to write; set primary address).
-pub const CI_DATA: u8 = 0x51;
-/// CI of a SND_UD: select by secondary address.
-pub const CI_SELECT: u8 = 0x52;
-/// CI of a RSP_UD: variable data, long header (12 bytes).
-pub const CI_LONG: u8 = 0x72;
-/// CI of a RSP_UD: variable data, long header, numbers most significant
-/// byte first.
-pub const CI_LONG_MSB: u8 = 0x76;
-/// CI of a RSP_UD: variable data, short header (4 bytes).
-pub const CI_SHORT: u8 = 0x7A;
+/// The C field of a frame: what it asks or answers. Coded only at the
+/// frame's edge ([`Control::of`], [`Control::code`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Control {
+    /// `SND_NKE` (40): initialise the slave (reset its FCB and telegram
+    /// counter).
+    SndNke,
+    /// `SND_UD` (53, 73 with the FCB): send user data to the slave.
+    SndUd { fcb: bool },
+    /// `REQ_UD2` (5B, 7B with the FCB): request class 2 data (the meter's
+    /// readout).
+    ReqUd2 { fcb: bool },
+    /// `RSP_UD` (08): the slave's answer with user data, with its access
+    /// demand and data flow control bits.
+    RspUd { acd: bool, dfc: bool },
+    /// Any other C field, as on the wire.
+    Other(u8),
+}
+
+impl Control {
+    const SND_NKE: u8 = 0x40;
+    const SND_UD: u8 = 0x53;
+    const REQ_UD2: u8 = 0x5B;
+    const RSP_UD: u8 = 0x08;
+
+    /// The C field of `c`.
+    pub fn of(c: u8) -> Control {
+        let fcb = c & FCB != 0;
+        match c {
+            Self::SND_NKE => Control::SndNke,
+            _ if c & !FCB == Self::SND_UD => Control::SndUd { fcb },
+            _ if c & !FCB == Self::REQ_UD2 => Control::ReqUd2 { fcb },
+            _ if c & !(ACD | DFC) == Self::RSP_UD => Control::RspUd {
+                acd: c & ACD != 0,
+                dfc: c & DFC != 0,
+            },
+            _ => Control::Other(c),
+        }
+    }
+
+    /// The byte on the wire.
+    pub fn code(self) -> u8 {
+        let bit = |on: bool, b: u8| if on { b } else { 0 };
+        match self {
+            Control::SndNke => Self::SND_NKE,
+            Control::SndUd { fcb } => Self::SND_UD | bit(fcb, FCB),
+            Control::ReqUd2 { fcb } => Self::REQ_UD2 | bit(fcb, FCB),
+            Control::RspUd { acd, dfc } => Self::RSP_UD | bit(acd, ACD) | bit(dfc, DFC),
+            Control::Other(c) => c,
+        }
+    }
+}
+
+/// The CI field of a long frame: what its data are. Coded only at the
+/// frame's edge ([`Ci::of`], [`Ci::code`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ci {
+    /// SND_UD 50: application reset.
+    Reset,
+    /// SND_UD 51: data send (a record to write; set primary address).
+    Data,
+    /// SND_UD 52: select by secondary address.
+    Select,
+    /// RSP_UD 72 / 76: variable data with the long header (12 bytes);
+    /// `msb`: numbers most significant byte first (76).
+    Long { msb: bool },
+    /// RSP_UD 7A: variable data with the short header (4 bytes).
+    Short,
+    /// Any other CI, as on the wire.
+    Other(u8),
+}
+
+impl Ci {
+    const RESET: u8 = 0x50;
+    const DATA: u8 = 0x51;
+    const SELECT: u8 = 0x52;
+    const LONG: u8 = 0x72;
+    const LONG_MSB: u8 = 0x76;
+    const SHORT: u8 = 0x7A;
+
+    /// The CI of `ci`.
+    pub fn of(ci: u8) -> Ci {
+        match ci {
+            Self::RESET => Ci::Reset,
+            Self::DATA => Ci::Data,
+            Self::SELECT => Ci::Select,
+            Self::LONG => Ci::Long { msb: false },
+            Self::LONG_MSB => Ci::Long { msb: true },
+            Self::SHORT => Ci::Short,
+            other => Ci::Other(other),
+        }
+    }
+
+    /// The byte on the wire.
+    pub fn code(self) -> u8 {
+        match self {
+            Ci::Reset => Self::RESET,
+            Ci::Data => Self::DATA,
+            Ci::Select => Self::SELECT,
+            Ci::Long { msb: false } => Self::LONG,
+            Ci::Long { msb: true } => Self::LONG_MSB,
+            Ci::Short => Self::SHORT,
+            Ci::Other(ci) => ci,
+        }
+    }
+}
 
 /// Largest `L` of a long frame.
 pub const MAX_LEN: usize = 255;
@@ -59,9 +148,34 @@ pub enum Frame {
     /// `E5`.
     Ack,
     /// `10 C A CS 16`.
-    Short { c: u8, a: u8 },
+    Short { c: Control, a: u8 },
     /// `68 L L 68 C A CI data CS 16`; a control frame has no data.
-    Long { c: u8, a: u8, ci: u8, data: Vec<u8> },
+    Long {
+        c: Control,
+        a: u8,
+        ci: Ci,
+        data: Vec<u8>,
+    },
+}
+
+/// What a frame is, for an error that names one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FrameKind {
+    Ack,
+    Short,
+    Long,
+    RspUd,
+}
+
+impl std::fmt::Display for FrameKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            FrameKind::Ack => "an acknowledge",
+            FrameKind::Short => "a short frame",
+            FrameKind::Long => "a long frame",
+            FrameKind::RspUd => "RSP_UD",
+        })
+    }
 }
 
 /// Why bytes at the start of a buffer are no frame.
@@ -97,19 +211,35 @@ pub fn checksum(bytes: &[u8]) -> u8 {
 
 impl Frame {
     /// A short frame.
-    pub fn short(c: u8, a: u8) -> Frame {
+    pub fn short(c: Control, a: u8) -> Frame {
         Frame::Short { c, a }
+    }
+
+    /// What the frame is.
+    pub fn kind(&self) -> FrameKind {
+        match self {
+            Frame::Ack => FrameKind::Ack,
+            Frame::Short { .. } => FrameKind::Short,
+            Frame::Long {
+                c: Control::RspUd { .. },
+                ..
+            } => FrameKind::RspUd,
+            Frame::Long { .. } => FrameKind::Long,
+        }
     }
 
     /// The frame's bytes. `None` for a long frame whose data is too long.
     pub fn encode(&self) -> Option<Vec<u8>> {
         match self {
             Frame::Ack => Some(vec![ACK]),
-            Frame::Short { c, a } => Some(vec![START_SHORT, *c, *a, checksum(&[*c, *a]), STOP]),
+            Frame::Short { c, a } => {
+                let c = c.code();
+                Some(vec![START_SHORT, c, *a, checksum(&[c, *a]), STOP])
+            }
             Frame::Long { c, a, ci, data } => {
                 let len = u8::try_from(data.len().checked_add(3)?).ok()?;
                 let mut out = Vec::with_capacity(data.len() + 9);
-                out.extend_from_slice(&[START_LONG, len, len, START_LONG, *c, *a, *ci]);
+                out.extend_from_slice(&[START_LONG, len, len, START_LONG, c.code(), *a, ci.code()]);
                 out.extend_from_slice(data);
                 let cs = checksum(out.get(4..)?);
                 out.extend_from_slice(&[cs, STOP]);
@@ -119,7 +249,19 @@ impl Frame {
     }
 }
 
-/// Read one frame from the start of `buf`.
+/// Where the next byte that may start a frame is in `buf`, from `from`;
+/// the end of `buf` when there is none.
+fn next_start(buf: &[u8], from: usize) -> usize {
+    buf.get(from..)
+        .and_then(|rest| {
+            rest.iter()
+                .position(|b| matches!(*b, ACK | START_SHORT | START_LONG))
+        })
+        .map_or(buf.len(), |at| from + at)
+}
+
+/// Read one frame from the start of `buf`. Bytes that start no frame are
+/// dropped up to the next possible start byte at once.
 pub fn parse(buf: &[u8]) -> Parsed {
     let Some(&first) = buf.first() else {
         return Parsed::Need(1);
@@ -128,7 +270,7 @@ pub fn parse(buf: &[u8]) -> Parsed {
         ACK => Parsed::Frame(Frame::Ack, 1),
         START_SHORT => short(buf),
         START_LONG => long(buf),
-        _ => Parsed::Bad(FrameError::Garbage, 1),
+        _ => Parsed::Bad(FrameError::Garbage, next_start(buf, 1)),
     }
 }
 
@@ -142,21 +284,24 @@ fn short(buf: &[u8]) -> Parsed {
     if stop != STOP {
         return Parsed::Bad(FrameError::Stop, 5);
     }
-    Parsed::Frame(Frame::Short { c, a }, 5)
+    Parsed::Frame(
+        Frame::Short {
+            c: Control::of(c),
+            a,
+        },
+        5,
+    )
 }
 
 fn long(buf: &[u8]) -> Parsed {
     let Some(&[_, l1, l2, start2]) = buf.get(..4).and_then(|b| <&[u8; 4]>::try_from(b).ok()) else {
         return Parsed::Need(4);
     };
-    if l1 != l2 || start2 != START_LONG {
+    if l1 != l2 || start2 != START_LONG || usize::from(l1) < 3 {
         // not a frame: look for the next start byte after this one
-        return Parsed::Bad(FrameError::Length, 1);
+        return Parsed::Bad(FrameError::Length, next_start(buf, 1));
     }
     let len = usize::from(l1);
-    if len < 3 {
-        return Parsed::Bad(FrameError::Length, 1);
-    }
     let total = len + 6;
     let Some(frame) = buf.get(..total) else {
         return Parsed::Need(total);
@@ -179,18 +324,14 @@ fn long(buf: &[u8]) -> Parsed {
     };
     Parsed::Frame(
         Frame::Long {
-            c: *c,
+            c: Control::of(*c),
             a: *a,
-            ci: *ci,
+            ci: Ci::of(*ci),
+            // the one copy of the data: the telegram's records take it over
             data: data.to_vec(),
         },
         total,
     )
-}
-
-/// A RSP_UD C field (the ACD and DFC bits may be set).
-pub fn is_rsp_ud(c: u8) -> bool {
-    c & 0xCF == RSP_UD
 }
 
 #[cfg(test)]
@@ -206,20 +347,24 @@ mod tests {
     #[test]
     fn short_frames() {
         assert_eq!(
-            Frame::short(REQ_UD2, 1).encode().unwrap(),
+            Frame::short(Control::ReqUd2 { fcb: false }, 1)
+                .encode()
+                .unwrap(),
             hex("10 5B 01 5C 16")
         );
         assert_eq!(
-            Frame::short(REQ_UD2 | FCB, 1).encode().unwrap(),
+            Frame::short(Control::ReqUd2 { fcb: true }, 1)
+                .encode()
+                .unwrap(),
             hex("10 7B 01 7C 16")
         );
         assert_eq!(
-            Frame::short(SND_NKE, 1).encode().unwrap(),
+            Frame::short(Control::SndNke, 1).encode().unwrap(),
             hex("10 40 01 41 16")
         );
         assert_eq!(
             parse(&hex("10 7B FD 78 16")),
-            Parsed::Frame(Frame::short(0x7B, 0xFD), 5)
+            Parsed::Frame(Frame::short(Control::ReqUd2 { fcb: true }, 0xFD), 5)
         );
     }
 
@@ -233,7 +378,18 @@ mod tests {
         let Parsed::Frame(Frame::Long { c, a, ci, data }, used) = parse(&bytes) else {
             panic!("{:?}", parse(&bytes))
         };
-        assert_eq!((c, a, ci, used), (0x08, 0x02, CI_LONG, bytes.len()));
+        assert_eq!(
+            (c, a, ci, used),
+            (
+                Control::RspUd {
+                    acd: false,
+                    dfc: false
+                },
+                0x02,
+                Ci::Long { msb: false },
+                bytes.len()
+            )
+        );
         assert_eq!(data.len(), 28);
         let again = Frame::Long { c, a, ci, data }.encode().unwrap();
         assert_eq!(again, bytes);
@@ -244,9 +400,9 @@ mod tests {
     #[test]
     fn selection_frame() {
         let f = Frame::Long {
-            c: SND_UD,
+            c: Control::SndUd { fcb: false },
             a: ADDR_NETWORK,
-            ci: CI_SELECT,
+            ci: Ci::Select,
             data: hex("78 56 34 12 FF FF FF FF"),
         };
         assert_eq!(
@@ -262,6 +418,15 @@ mod tests {
         assert_eq!(parse(&hex("10 5B")), Parsed::Need(5));
         assert_eq!(parse(&[]), Parsed::Need(1));
         assert_eq!(parse(&hex("00 E5")), Parsed::Bad(FrameError::Garbage, 1));
+        // a run of noise goes in one step, up to the next possible start
+        assert_eq!(
+            parse(&hex("00 FF 7E 13 00 37 10 5B")),
+            Parsed::Bad(FrameError::Garbage, 6)
+        );
+        assert_eq!(
+            parse(&hex("00 FF 7E 13")),
+            Parsed::Bad(FrameError::Garbage, 4)
+        );
         assert_eq!(
             parse(&hex("10 5B 01 5D 16")),
             Parsed::Bad(FrameError::Checksum, 5)
@@ -272,7 +437,7 @@ mod tests {
         );
         assert_eq!(
             parse(&hex("68 04 05 68")),
-            Parsed::Bad(FrameError::Length, 1)
+            Parsed::Bad(FrameError::Length, 3)
         );
         assert_eq!(
             parse(&hex("68 03 03 68 53 FD 50 A1 16")),
@@ -282,14 +447,30 @@ mod tests {
             parse(&hex("68 03 03 68 53 FD 50 A0 16")),
             Parsed::Frame(
                 Frame::Long {
-                    c: 0x53,
+                    c: Control::SndUd { fcb: false },
                     a: 0xFD,
-                    ci: 0x50,
+                    ci: Ci::Reset,
                     data: vec![]
                 },
                 9
             )
         );
-        assert!(is_rsp_ud(0x08) && is_rsp_ud(0x28) && is_rsp_ud(0x18) && !is_rsp_ud(0x5B));
+        assert!(matches!(Control::of(0x08), Control::RspUd { .. }));
+        assert_eq!(
+            Control::of(0x38),
+            Control::RspUd {
+                acd: true,
+                dfc: true
+            }
+        );
+        assert_eq!(Control::of(0x7B), Control::ReqUd2 { fcb: true });
+        assert_eq!(Control::of(0x73), Control::SndUd { fcb: true });
+        assert_eq!(Control::of(0x5A), Control::Other(0x5A));
+        // every C field and CI comes back as the same byte
+        for b in 0..=u8::MAX {
+            assert_eq!(Control::of(b).code(), b);
+            assert_eq!(Ci::of(b).code(), b);
+        }
+        assert_eq!(Ci::of(0x76), Ci::Long { msb: true });
     }
 }

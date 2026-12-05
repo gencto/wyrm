@@ -185,61 +185,84 @@ pub fn fb(v: u8) -> Vif {
     }
 }
 
-/// The medium of a fixed data header (EN 13757-3 table 3).
-pub fn medium_name(m: u8) -> &'static str {
-    match m {
-        0x00 => "Other",
-        0x01 => "Oil",
-        0x02 => "Electricity",
-        0x03 => "Gas",
-        0x04 => "Heat (outlet)",
-        0x05 => "Steam",
-        0x06 => "Warm water",
-        0x07 => "Water",
-        0x08 => "Heat cost allocator",
-        0x09 => "Compressed air",
-        0x0A => "Cooling load (outlet)",
-        0x0B => "Cooling load (inlet)",
-        0x0C => "Heat (inlet)",
-        0x0D => "Heat / cooling load",
-        0x0E => "Bus / system component",
-        0x0F => "Unknown",
-        0x15 => "Hot water",
-        0x16 => "Cold water",
-        0x17 => "Dual register water",
-        0x18 => "Pressure",
-        0x19 => "A/D converter",
-        0x1A => "Smoke detector",
-        0x1B => "Room sensor",
-        0x1C => "Gas detector",
-        0x20 => "Breaker",
-        0x21 => "Valve",
-        0x25 => "Customer unit",
-        0x28 => "Waste water",
-        0x29 => "Garbage",
-        0x2A => "Carbon dioxide",
-        0x31 => "Communication controller",
-        0x32 => "Unidirectional repeater",
-        0x33 => "Bidirectional repeater",
-        0x36 => "Radio converter (system side)",
-        0x37 => "Radio converter (meter side)",
-        _ => "Reserved",
+/// The medium of a fixed data header (EN 13757-3 table 3), as the meter
+/// sends it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Medium(pub u8);
+
+impl Medium {
+    /// Its name for people (`Water`); `Reserved` for a code the table has
+    /// not.
+    pub fn name(self) -> &'static str {
+        match self.0 {
+            0x00 => "Other",
+            0x01 => "Oil",
+            0x02 => "Electricity",
+            0x03 => "Gas",
+            0x04 => "Heat (outlet)",
+            0x05 => "Steam",
+            0x06 => "Warm water",
+            0x07 => "Water",
+            0x08 => "Heat cost allocator",
+            0x09 => "Compressed air",
+            0x0A => "Cooling load (outlet)",
+            0x0B => "Cooling load (inlet)",
+            0x0C => "Heat (inlet)",
+            0x0D => "Heat / cooling load",
+            0x0E => "Bus / system component",
+            0x0F => "Unknown",
+            0x15 => "Hot water",
+            0x16 => "Cold water",
+            0x17 => "Dual register water",
+            0x18 => "Pressure",
+            0x19 => "A/D converter",
+            0x1A => "Smoke detector",
+            0x1B => "Room sensor",
+            0x1C => "Gas detector",
+            0x20 => "Breaker",
+            0x21 => "Valve",
+            0x25 => "Customer unit",
+            0x28 => "Waste water",
+            0x29 => "Garbage",
+            0x2A => "Carbon dioxide",
+            0x31 => "Communication controller",
+            0x32 => "Unidirectional repeater",
+            0x33 => "Bidirectional repeater",
+            0x36 => "Radio converter (system side)",
+            0x37 => "Radio converter (meter side)",
+            _ => "Reserved",
+        }
     }
 }
 
-/// The three letters of a manufacturer code (EN 13757-3 §5.6: five bits
-/// per letter, `A` = 1), or the code in hex when it is no letters.
-pub fn manufacturer(code: u16) -> String {
-    let letter = |shift: u16| {
-        let n = (code >> shift) & 0x1F;
+/// The manufacturer code of a fixed data header (EN 13757-3 §5.6: five
+/// bits per letter, `A` = 1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Manufacturer(pub u16);
+
+impl Manufacturer {
+    /// Letter `shift` (10, 5, 0) of the code, when it is one.
+    fn letter(self, shift: u16) -> Option<char> {
+        let n = (self.0 >> shift) & 0x1F;
         u8::try_from(n)
             .ok()
             .filter(|n| (1..=26).contains(n))
             .map(|n| char::from(b'@' + n))
-    };
-    match (letter(10), letter(5), letter(0)) {
-        (Some(a), Some(b), Some(c)) if code & 0x8000 == 0 => [a, b, c].iter().collect(),
-        _ => wyrm_core::hex::encode_upper(code.to_be_bytes()),
+    }
+}
+
+impl std::fmt::Display for Manufacturer {
+    /// The three letters (`PAD`), or the code in hex when it is no letters.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        use std::fmt::Write as _;
+        match (self.letter(10), self.letter(5), self.letter(0)) {
+            (Some(a), Some(b), Some(c)) if self.0 & 0x8000 == 0 => {
+                f.write_char(a)?;
+                f.write_char(b)?;
+                f.write_char(c)
+            }
+            _ => f.write_str(&wyrm_core::hex::encode_upper(self.0.to_be_bytes())),
+        }
     }
 }
 
@@ -293,10 +316,12 @@ mod tests {
     #[test]
     fn names_and_slugs() {
         // the manufacturer of the documentation's example telegram
-        assert_eq!(manufacturer(0x4024), "PAD");
-        assert_eq!(manufacturer(0x2C2D), "KAM");
-        assert_eq!(manufacturer(0x0000), "0000");
-        assert_eq!(medium_name(0x07), "Water");
+        assert_eq!(Manufacturer(0x4024).to_string(), "PAD");
+        assert_eq!(Manufacturer(0x2C2D).to_string(), "KAM");
+        assert_eq!(Manufacturer(0x0000).to_string(), "0000");
+        assert_eq!(Manufacturer(0xC024).to_string(), "C024");
+        assert_eq!(Medium(0x07).name(), "Water");
+        assert_eq!(Medium(0x99).name(), "Reserved");
         assert_eq!(slug("Flow temperature"), "flow_temperature");
         assert_eq!(slug("m³/h"), "m3_h");
         assert_eq!(slug("°C"), "c");

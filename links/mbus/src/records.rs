@@ -17,8 +17,9 @@
 //! telegram); `1F` also says that more records follow in the next
 //! telegram. `DIF 2F` is a filler byte.
 
-use crate::frame::{CI_LONG, CI_LONG_MSB, CI_SHORT};
-use crate::units::{self, Kind, Vif};
+use crate::frame::Ci;
+use crate::units::{self, Kind, Manufacturer, Medium, Vif};
+use std::borrow::Cow;
 use wyrm_core::Value;
 
 /// At most this many DIFEs or VIFEs (EN 13757-3: 10).
@@ -55,23 +56,137 @@ pub enum RecordError {
     Hex(String),
 }
 
+/// The data field of a DIF (its low nibble): the data's coding and
+/// length (EN 13757-3 table 4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DataField {
+    /// `0`: no data.
+    None,
+    /// `1`–`4`, `6`, `7`: an integer (type B) of this many bytes.
+    Int(usize),
+    /// `5`: a 32-bit real (type H).
+    Real32,
+    /// `8`: selection for readout (no data).
+    Selection,
+    /// `9`–`C`, `E`: a BCD number (type A) of this many bytes.
+    Bcd(usize),
+    /// `D`: variable length (an LVAR byte first).
+    Variable,
+    /// `DIF 0F`/`1F`: manufacturer data to the end of the telegram;
+    /// `more`: `1F`, more records follow in the next telegram.
+    Manufacturer { more: bool },
+}
+
+impl DataField {
+    const MANUFACTURER: u8 = 0x0F;
+    const MORE: u8 = 0x1F;
+
+    /// The data field of `dif` (not the filler `2F`).
+    fn of(dif: u8) -> Result<DataField, RecordError> {
+        Ok(match dif & 0x0F {
+            0x00 => DataField::None,
+            0x01 => DataField::Int(1),
+            0x02 => DataField::Int(2),
+            0x03 => DataField::Int(3),
+            0x04 => DataField::Int(4),
+            0x05 => DataField::Real32,
+            0x06 => DataField::Int(6),
+            0x07 => DataField::Int(8),
+            0x08 => DataField::Selection,
+            0x09 => DataField::Bcd(1),
+            0x0A => DataField::Bcd(2),
+            0x0B => DataField::Bcd(3),
+            0x0C => DataField::Bcd(4),
+            0x0D => DataField::Variable,
+            0x0E => DataField::Bcd(6),
+            _ => match dif {
+                Self::MANUFACTURER => DataField::Manufacturer { more: false },
+                Self::MORE => DataField::Manufacturer { more: true },
+                d => return Err(RecordError::ReservedDif(d)),
+            },
+        })
+    }
+}
+
+/// Bytes of a record address kept inline (a DIB and VIB of every
+/// extension byte EN 13757-3 allows: 1 + 10 + 2 + 10).
+const INLINE: usize = 23;
+
+/// The bytes of a record address: inline, on the heap only for a plain
+/// text VIB longer than [`INLINE`].
+#[derive(Clone)]
+pub enum AddrBytes {
+    Inline { len: u8, b: [u8; INLINE] },
+    Heap(Box<[u8]>),
+}
+
+impl AddrBytes {
+    pub fn new(bytes: &[u8]) -> AddrBytes {
+        match u8::try_from(bytes.len()) {
+            Ok(len) if bytes.len() <= INLINE => {
+                let mut b = [0u8; INLINE];
+                for (o, i) in b.iter_mut().zip(bytes) {
+                    *o = *i;
+                }
+                AddrBytes::Inline { len, b }
+            }
+            _ => AddrBytes::Heap(bytes.into()),
+        }
+    }
+}
+
+impl std::ops::Deref for AddrBytes {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        match self {
+            AddrBytes::Inline { len, b } => b.get(..usize::from(*len)).unwrap_or_default(),
+            AddrBytes::Heap(b) => b,
+        }
+    }
+}
+
+impl PartialEq for AddrBytes {
+    fn eq(&self, other: &AddrBytes) -> bool {
+        **self == **other
+    }
+}
+
+impl Eq for AddrBytes {}
+
+impl std::hash::Hash for AddrBytes {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        (**self).hash(state);
+    }
+}
+
+impl std::borrow::Borrow<[u8]> for AddrBytes {
+    fn borrow(&self) -> &[u8] {
+        self
+    }
+}
+
+impl std::fmt::Debug for AddrBytes {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_list().entries(self.iter()).finish()
+    }
+}
+
 /// The DIB and VIB of a record: what the record is.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Address {
     /// The DIF, DIFEs, VIF, plain text and VIFEs as on the wire.
-    pub bytes: Vec<u8>,
-    /// Manufacturer data (`DIF 0F`/`1F`): the rest of the telegram.
-    pub manufacturer: bool,
+    pub bytes: AddrBytes,
     /// The low nibble of the DIF: the data's coding and length.
-    pub data_field: u8,
+    pub data_field: DataField,
     pub function: Function,
     pub storage: u64,
     pub tariff: u32,
     pub subunit: u32,
     /// What is measured (`Energy`).
-    pub desc: String,
+    pub desc: Cow<'static, str>,
     /// The unit after scaling (`Wh`); a plain text VIF gives its own.
-    pub unit: String,
+    pub unit: Cow<'static, str>,
     /// The raw value times 10^exp is the value in `unit`.
     pub exp: i32,
     pub kind: Kind,
@@ -80,7 +195,7 @@ pub struct Address {
 impl Address {
     /// The address as a point names it: hex, upper case (`0C13`).
     pub fn hex(&self) -> String {
-        wyrm_core::hex::encode_upper(&self.bytes)
+        wyrm_core::hex::encode_upper(&*self.bytes)
     }
 
     /// Parse a whole address (a point's `record`) from hex.
@@ -91,7 +206,7 @@ impl Address {
         let mut r = Reader::new(&bytes, false);
         let a = match address(&mut r)? {
             Some(a) => a,
-            None => return Err(RecordError::ReservedDif(0x2F)),
+            None => return Err(RecordError::ReservedDif(FILLER)),
         };
         match r.left() {
             0 => Ok(a),
@@ -99,12 +214,18 @@ impl Address {
         }
     }
 
+    /// Manufacturer data (`DIF 0F`/`1F`): the rest of the telegram.
+    pub fn is_manufacturer(&self) -> bool {
+        matches!(self.data_field, DataField::Manufacturer { .. })
+    }
+
     /// The values of this address are text (dates, variable length data,
     /// manufacturer data), not numbers.
     pub fn is_text(&self) -> bool {
-        self.manufacturer
-            || self.data_field == 0x0D
-            || matches!(self.kind, Kind::Date | Kind::DateTime)
+        matches!(
+            self.data_field,
+            DataField::Manufacturer { .. } | DataField::Variable
+        ) || matches!(self.kind, Kind::Date | Kind::DateTime)
     }
 }
 
@@ -168,14 +289,31 @@ impl Record {
     }
 }
 
+/// The identification number of a meter: eight BCD digits, the first two
+/// in the first byte.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Id(pub [u8; 4]);
+
+impl Id {
+    /// Eight hex digits (`12345678`).
+    pub fn parse(text: &str) -> Option<Id> {
+        wyrm_core::hex::decode_array::<4>(text).map(Id)
+    }
+}
+
+impl std::fmt::Display for Id {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&wyrm_core::hex::encode_upper(self.0))
+    }
+}
+
 /// The identification of a long header (the secondary address).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ident {
-    /// The identification number: eight BCD digits.
-    pub id: String,
-    pub manufacturer: u16,
+    pub id: Id,
+    pub manufacturer: Manufacturer,
     pub version: u8,
-    pub medium: u8,
+    pub medium: Medium,
 }
 
 impl Ident {
@@ -184,9 +322,9 @@ impl Ident {
         format!(
             "{}.{}.{}.{}",
             self.id,
-            wyrm_core::hex::encode_upper(self.manufacturer.to_be_bytes()),
+            wyrm_core::hex::encode_upper(self.manufacturer.0.to_be_bytes()),
             wyrm_core::hex::encode_upper([self.version]),
-            wyrm_core::hex::encode_upper([self.medium])
+            wyrm_core::hex::encode_upper([self.medium.0])
         )
     }
 }
@@ -210,6 +348,18 @@ pub struct Telegram {
     pub records: Vec<Record>,
     /// `DIF 1F`: more records follow in the next telegram.
     pub more: bool,
+}
+
+/// The bytes of a number of at most 8 bytes, least significant first.
+struct Num {
+    b: [u8; 8],
+    len: usize,
+}
+
+impl Num {
+    fn bytes(&self) -> &[u8] {
+        self.b.get(..self.len).unwrap_or_default()
+    }
 }
 
 /// A cursor over user data.
@@ -246,8 +396,29 @@ impl<'a> Reader<'a> {
         Ok(s)
     }
 
-    /// `n` bytes of a number, least significant first.
-    fn number(&mut self, n: usize) -> Result<Vec<u8>, RecordError> {
+    /// `n` (at most 8) bytes of a number, least significant first, without
+    /// an allocation.
+    fn number(&mut self, n: usize) -> Result<Num, RecordError> {
+        if n > 8 {
+            return Err(RecordError::Truncated);
+        }
+        let s = self.take(n)?;
+        let mut b = [0u8; 8];
+        if self.msb {
+            for (o, i) in b.iter_mut().zip(s.iter().rev()) {
+                *o = *i;
+            }
+        } else {
+            for (o, i) in b.iter_mut().zip(s) {
+                *o = *i;
+            }
+        }
+        Ok(Num { b, len: n })
+    }
+
+    /// `n` bytes of a number of variable length (LVAR), least significant
+    /// first.
+    fn long_number(&mut self, n: usize) -> Result<Vec<u8>, RecordError> {
         let mut v = self.take(n)?.to_vec();
         if self.msb {
             v.reverse();
@@ -256,60 +427,66 @@ impl<'a> Reader<'a> {
     }
 
     /// From `from` to here.
-    fn since(&self, from: usize) -> Vec<u8> {
-        self.b
-            .get(from..self.at)
-            .map(<[u8]>::to_vec)
-            .unwrap_or_default()
+    fn since(&self, from: usize) -> &'a [u8] {
+        self.b.get(from..self.at).unwrap_or_default()
     }
 }
 
+/// `DIF 2F`: a filler byte.
+const FILLER: u8 = 0x2F;
+
 /// Parse the user data of a RSP_UD with `ci`, from a frame of address `a`.
-pub fn parse_telegram(a: u8, ci: u8, data: &[u8]) -> Result<Telegram, RecordError> {
-    let msb = ci == CI_LONG_MSB;
-    let mut r = Reader::new(data, msb);
+/// The data are taken over: manufacturer data stay in them, not copied.
+pub fn parse_telegram(a: u8, ci: Ci, mut data: Vec<u8>) -> Result<Telegram, RecordError> {
+    let msb = match ci {
+        Ci::Long { msb } => msb,
+        Ci::Short => false,
+        other => return Err(RecordError::Ci(other.code())),
+    };
+    let mut r = Reader::new(&data, msb);
     let ident = match ci {
-        CI_LONG | CI_LONG_MSB => {
+        Ci::Long { .. } => {
             let id = r.number(4)?;
             let man = r.number(2)?;
-            let id: Vec<u8> = id.iter().rev().copied().collect();
+            let [i0, i1, i2, i3, ..] = id.b;
+            let [m0, m1, ..] = man.b;
             Some(Ident {
-                id: wyrm_core::hex::encode_upper(id),
-                manufacturer: u16::from_le_bytes([
-                    man.first().copied().unwrap_or(0),
-                    man.get(1).copied().unwrap_or(0),
-                ]),
+                id: Id([i3, i2, i1, i0]),
+                manufacturer: Manufacturer(u16::from_le_bytes([m0, m1])),
                 version: r.byte()?,
-                medium: r.byte()?,
+                medium: Medium(r.byte()?),
             })
         }
-        CI_SHORT => None,
-        _ => return Err(RecordError::Ci(ci)),
+        _ => None,
     };
     let access = r.byte()?;
     let status = r.byte()?;
     let sig = r.number(2)?;
-    let signature = u16::from_le_bytes([
-        sig.first().copied().unwrap_or(0),
-        sig.get(1).copied().unwrap_or(0),
-    ]);
+    let [s0, s1, ..] = sig.b;
+    let signature = u16::from_le_bytes([s0, s1]);
     let mut records = Vec::new();
     let mut more = false;
+    let mut manufacturer_at = None;
     while r.left() > 0 {
         let Some(address) = address(&mut r)? else {
             continue; // a filler byte
         };
-        if address.manufacturer {
-            more = address.bytes.first() == Some(&0x1F);
-            let rest = r.take(r.left())?.to_vec();
+        if let DataField::Manufacturer { more: m } = address.data_field {
+            more = m;
+            manufacturer_at = Some(r.at);
             records.push(Record {
                 address,
-                data: Data::Bytes(rest),
+                data: Data::Bytes(Vec::new()),
             });
             break;
         }
         let data = read_data(&mut r, &address)?;
         records.push(Record { address, data });
+    }
+    if let (Some(at), Some(last)) = (manufacturer_at, records.last_mut()) {
+        // the rest of the telegram, moved to the front of its own buffer
+        data.drain(..at.min(data.len()));
+        last.data = Data::Bytes(data);
     }
     Ok(Telegram {
         address: a,
@@ -328,25 +505,23 @@ pub fn parse_telegram(a: u8, ci: u8, data: &[u8]) -> Result<Telegram, RecordErro
 fn address(r: &mut Reader<'_>) -> Result<Option<Address>, RecordError> {
     let start = r.at;
     let dif = r.byte()?;
-    match dif {
-        0x2F => return Ok(None),
-        0x0F | 0x1F => {
-            return Ok(Some(Address {
-                bytes: vec![dif],
-                manufacturer: true,
-                data_field: 0x0F,
-                function: Function::Instant,
-                storage: 0,
-                tariff: 0,
-                subunit: 0,
-                desc: "Manufacturer data".into(),
-                unit: String::new(),
-                exp: 0,
-                kind: Kind::Number,
-            }))
-        }
-        d if d & 0x0F == 0x0F => return Err(RecordError::ReservedDif(d)),
-        _ => {}
+    if dif == FILLER {
+        return Ok(None);
+    }
+    let data_field = DataField::of(dif)?;
+    if let DataField::Manufacturer { .. } = data_field {
+        return Ok(Some(Address {
+            bytes: AddrBytes::new(&[dif]),
+            data_field,
+            function: Function::Instant,
+            storage: 0,
+            tariff: 0,
+            subunit: 0,
+            desc: Cow::Borrowed("Manufacturer data"),
+            unit: Cow::Borrowed(""),
+            exp: 0,
+            kind: Kind::Number,
+        }));
     }
     let function = match (dif >> 4) & 0x03 {
         0 => Function::Instant,
@@ -370,9 +545,9 @@ fn address(r: &mut Reader<'_>) -> Result<Option<Address>, RecordError> {
         n += 1;
     }
     let ValueInfo { vif, text, ext } = value_info(r)?;
-    let mut unit = text.unwrap_or_else(|| vif.unit.to_owned());
+    let mut unit = text.map_or(Cow::Borrowed(vif.unit), Cow::Owned);
     let mut exp = vif.exp;
-    let mut desc = vif.desc.to_owned();
+    let mut desc = Cow::Borrowed(vif.desc);
     let mut ext = ext;
     let mut count = 0;
     while ext {
@@ -385,9 +560,8 @@ fn address(r: &mut Reader<'_>) -> Result<Option<Address>, RecordError> {
         orthogonal(e & 0x7F, &mut desc, &mut unit, &mut exp);
     }
     Ok(Some(Address {
-        bytes: r.since(start),
-        manufacturer: false,
-        data_field: dif & 0x0F,
+        bytes: AddrBytes::new(r.since(start)),
+        data_field,
         function,
         storage,
         tariff,
@@ -453,14 +627,14 @@ fn value_info(r: &mut Reader<'_>) -> Result<ValueInfo, RecordError> {
 }
 
 /// Apply an orthogonal VIFE (EN 13757-3 table 14) to a record's meaning.
-fn orthogonal(e: u8, desc: &mut String, unit: &mut String, exp: &mut i32) {
-    let per = |unit: &mut String, p: &str| {
+fn orthogonal(e: u8, desc: &mut Cow<'static, str>, unit: &mut Cow<'static, str>, exp: &mut i32) {
+    let per = |unit: &mut Cow<'static, str>, p: &str| {
         if !unit.is_empty() {
-            unit.push_str(p);
+            unit.to_mut().push_str(p);
         }
     };
     match e {
-        0x00..=0x1F => desc.push_str(" (record error)"),
+        0x00..=0x1F => desc.to_mut().push_str(" (record error)"),
         0x20 => per(unit, "/s"),
         0x21 => per(unit, "/min"),
         0x22 => per(unit, "/h"),
@@ -468,8 +642,8 @@ fn orthogonal(e: u8, desc: &mut String, unit: &mut String, exp: &mut i32) {
         0x24 => per(unit, "/week"),
         0x25 => per(unit, "/month"),
         0x26 => per(unit, "/year"),
-        0x3B => desc.push_str(", forward flow"),
-        0x3C => desc.push_str(", backward flow"),
+        0x3B => desc.to_mut().push_str(", forward flow"),
+        0x3C => desc.to_mut().push_str(", backward flow"),
         0x70..=0x77 => *exp += i32::from(e & 0x07) - 6,
         0x7D => *exp += 3,
         _ => {}
@@ -479,31 +653,28 @@ fn orthogonal(e: u8, desc: &mut String, unit: &mut String, exp: &mut i32) {
 /// The data of `a` at the cursor.
 fn read_data(r: &mut Reader<'_>, a: &Address) -> Result<Data, RecordError> {
     let len = match a.data_field {
-        0x00 | 0x08 => return Ok(Data::None),
-        0x01 | 0x09 => 1,
-        0x02 | 0x0A => 2,
-        0x03 | 0x0B => 3,
-        0x04 | 0x05 | 0x0C => 4,
-        0x06 | 0x0E => 6,
-        0x07 => 8,
-        0x0D => return variable(r),
-        d => return Err(RecordError::ReservedDif(d)),
+        DataField::None | DataField::Selection => return Ok(Data::None),
+        DataField::Variable => return variable(r),
+        DataField::Manufacturer { .. } => return Ok(Data::Bytes(r.take(r.left())?.to_vec())),
+        DataField::Int(n) | DataField::Bcd(n) => n,
+        DataField::Real32 => 4,
     };
-    let raw = r.number(len)?;
+    let num = r.number(len)?;
+    let raw = num.bytes();
     let time = match (a.kind, len) {
-        (Kind::Date, 2) | (Kind::DateTime, 2) => Some(date_g(&raw)),
-        (Kind::DateTime, 4) | (Kind::Date, 4) => Some(date_f(&raw)),
-        (Kind::DateTime, 6) => Some(date_i(&raw)),
+        (Kind::Date, 2) | (Kind::DateTime, 2) => Some(date_g(raw)),
+        (Kind::DateTime, 4) | (Kind::Date, 4) => Some(date_f(raw)),
+        (Kind::DateTime, 6) => Some(date_i(raw)),
         _ => None,
     };
     if let Some(t) = time {
         return Ok(t);
     }
     Ok(match a.data_field {
-        0x05 => Data::Real(f64::from(f32::from_le_bytes(array(&raw)))),
-        0x09..=0x0E => bcd(&raw),
-        _ if a.kind == Kind::Ident => Data::Ident(unsigned(&raw)),
-        _ => Data::Int(signed(&raw)),
+        DataField::Real32 => Data::Real(f64::from(f32::from_le_bytes(array(raw)))),
+        DataField::Bcd(_) => bcd(raw),
+        _ if a.kind == Kind::Ident => Data::Ident(unsigned(raw)),
+        _ => Data::Int(signed(raw)),
     })
 }
 
@@ -563,7 +734,7 @@ fn variable(r: &mut Reader<'_>) -> Result<Data, RecordError> {
             Data::Text(raw.iter().rev().map(|b| char::from(*b)).collect())
         }
         0xC0..=0xC9 | 0xD0..=0xD9 => {
-            let raw = r.number(usize::from(lvar & 0x0F))?;
+            let raw = r.long_number(usize::from(lvar & 0x0F))?;
             match bcd(&raw) {
                 Data::Int(v) if lvar >= 0xD0 => Data::Text((-v).to_string()),
                 Data::Int(v) => Data::Text(v.to_string()),
@@ -571,16 +742,16 @@ fn variable(r: &mut Reader<'_>) -> Result<Data, RecordError> {
             }
         }
         0xE0..=0xEF => {
-            let raw = r.number(usize::from(lvar - 0xE0))?;
+            let raw = r.long_number(usize::from(lvar - 0xE0))?;
             if raw.len() <= 8 {
                 Data::Text(signed(&raw).to_string())
             } else {
                 Data::Bytes(raw)
             }
         }
-        0xF0..=0xF4 => Data::Bytes(r.number(4 * usize::from(lvar - 0xEC))?),
-        0xF5 => Data::Bytes(r.number(48)?),
-        0xF6 => Data::Bytes(r.number(64)?),
+        0xF0..=0xF4 => Data::Bytes(r.long_number(4 * usize::from(lvar - 0xEC))?),
+        0xF5 => Data::Bytes(r.long_number(48)?),
+        0xF6 => Data::Bytes(r.long_number(64)?),
         _ => return Err(RecordError::ReservedLength(lvar)),
     })
 }
@@ -656,11 +827,11 @@ mod tests {
     fn the_documentation_example() {
         let data = hex("78 56 34 12 24 40 01 07 55 00 00 00 \
              03 13 15 31 00 DA 02 3B 13 01 8B 60 04 37 18 02");
-        let t = parse_telegram(2, CI_LONG, &data).unwrap();
+        let t = parse_telegram(2, Ci::Long { msb: false }, data).unwrap();
         let id = t.header.ident.clone().unwrap();
-        assert_eq!(id.id, "12345678");
-        assert_eq!(units::manufacturer(id.manufacturer), "PAD");
-        assert_eq!((id.version, id.medium), (1, 7));
+        assert_eq!(id.id.to_string(), "12345678");
+        assert_eq!(id.manufacturer.to_string(), "PAD");
+        assert_eq!((id.version, id.medium), (1, Medium(7)));
         assert_eq!(id.secondary(), "12345678.4024.01.07");
         assert_eq!((t.header.access, t.header.status), (0x55, 0));
         assert!(!t.more);
@@ -668,10 +839,7 @@ mod tests {
             panic!("{:?}", t.records)
         };
         assert_eq!(vol.address.hex(), "0313");
-        assert_eq!(
-            (vol.address.desc.as_str(), vol.address.unit.as_str()),
-            ("Volume", "m³")
-        );
+        assert_eq!((&*vol.address.desc, &*vol.address.unit), ("Volume", "m³"));
         assert_eq!(vol.value(), Ok(Value::Float(12.565)));
         assert_eq!(flow.address.hex(), "DA023B");
         assert_eq!(flow.address.function, Function::Max);
@@ -703,7 +871,7 @@ mod tests {
              84 10 06 0A 00 00 00 \
              02 A2 22 05 00 \
              1F 01 02 03");
-        let t = parse_telegram(1, CI_SHORT, &data).unwrap();
+        let t = parse_telegram(1, Ci::Short, data).unwrap();
         assert_eq!(t.header.ident, None);
         assert_eq!(t.header.access, 0x2A);
         assert!(t.more);
@@ -723,7 +891,7 @@ mod tests {
         assert_eq!(t.records[7].address.tariff, 1);
         assert_eq!(v[7], Ok(Value::Int(10_000)));
         assert_eq!(t.records[8].address.unit, "h/h");
-        assert!(t.records[9].address.manufacturer);
+        assert!(t.records[9].address.is_manufacturer());
         assert_eq!(t.records[9].address.hex(), "1F");
         assert_eq!(v[9], Ok(Value::Str("010203".into())));
         assert_eq!(t.records.len(), 10);
@@ -732,41 +900,51 @@ mod tests {
     #[test]
     fn invalid_and_broken_data() {
         // type F with the IV bit
-        let t = parse_telegram(1, CI_SHORT, &hex("00 00 00 00 04 6D AD 0D 45 3C")).unwrap();
+        let t = parse_telegram(1, Ci::Short, hex("00 00 00 00 04 6D AD 0D 45 3C")).unwrap();
         assert!(t.records[0].value().is_err());
         assert_eq!(
-            parse_telegram(1, CI_SHORT, &hex("00 00 00 00 04 13 01 02")),
+            parse_telegram(1, Ci::Short, hex("00 00 00 00 04 13 01 02")),
             Err(RecordError::Truncated)
         );
         assert_eq!(
-            parse_telegram(1, 0x51, &hex("00 00 00 00")),
+            parse_telegram(1, Ci::Data, hex("00 00 00 00")),
             Err(RecordError::Ci(0x51))
         );
         assert_eq!(
-            parse_telegram(1, CI_SHORT, &hex("00 00 00 00 3F 13")),
+            parse_telegram(1, Ci::Short, hex("00 00 00 00 3F 13")),
             Err(RecordError::ReservedDif(0x3F))
         );
         // MSB first (CI 76): the same volume as the documentation's record
         let t = parse_telegram(
             2,
-            CI_LONG_MSB,
-            &hex("12 34 56 78 40 24 01 07 55 00 00 00 03 13 00 31 15"),
+            Ci::Long { msb: true },
+            hex("12 34 56 78 40 24 01 07 55 00 00 00 03 13 00 31 15"),
         )
         .unwrap();
-        assert_eq!(t.header.ident.unwrap().id, "12345678");
+        assert_eq!(t.header.ident.unwrap().id, Id([0x12, 0x34, 0x56, 0x78]));
         assert_eq!(t.records[0].value(), Ok(Value::Float(12.565)));
     }
 
     #[test]
     fn addresses_of_points() {
         let a = Address::parse("0c13").unwrap();
-        assert_eq!(
-            (a.hex(), a.desc.as_str(), a.exp),
-            ("0C13".into(), "Volume", -3)
-        );
+        assert_eq!((a.hex(), &*a.desc, a.exp), ("0C13".into(), "Volume", -3));
         assert!(!a.is_text());
         assert!(Address::parse("046D").unwrap().is_text());
-        assert!(Address::parse("0F").unwrap().manufacturer);
+        assert!(Address::parse("0F").unwrap().is_manufacturer());
+        assert_eq!(
+            Address::parse("1F").unwrap().data_field,
+            DataField::Manufacturer { more: true }
+        );
+        assert_eq!(
+            Address::parse("0C13").unwrap().data_field,
+            DataField::Bcd(4)
+        );
+        // inline and on the heap compare by their bytes
+        let long = [0x0Cu8; 40];
+        assert_eq!(&*AddrBytes::new(&long), &long[..]);
+        assert_eq!(&*AddrBytes::new(&[1, 2]), &[1u8, 2][..]);
+        assert!(matches!(AddrBytes::new(&long), AddrBytes::Heap(_)));
         assert_eq!(Address::parse("0C1300"), Err(RecordError::Trailing(1)));
         assert!(Address::parse("0C").is_err());
         assert!(Address::parse("xyz").is_err());

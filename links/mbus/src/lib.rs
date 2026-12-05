@@ -45,9 +45,12 @@ pub mod sim;
 pub mod units;
 
 use book::{Book, HdrField};
-use bus::{Bus, BusError, Cycle, Direction, Found, HalfDuplex, Meter, Secondary, Start, Wire};
-use records::Address;
+use bus::{
+    Bus, BusError, Cycle, Direction, Found, FoundState, HalfDuplex, Meter, Secondary, Start, Wire,
+};
+use records::{AddrBytes, Address, Record};
 use std::collections::{BTreeMap, HashMap};
+use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::net::TcpStream;
@@ -58,8 +61,8 @@ use wyrm_core::{ActionMeta, NodeMeta, Perm, Status, TypeCode, Value};
 use wyrm_link_sdk::driver::params::{field, ParamSpec};
 // Traits (type namespace) beside the derive macros of the same name.
 use wyrm_link_sdk::driver::{
-    branch, Arrival, Driver, DriverError, FolderImport, Framework, Level, Outcome, Params, PointId,
-    Target,
+    branch, Arrival, Driver, DriverError, FolderImport, Framework, Level, Outcome, ParamEnum,
+    Params, PointId, Target,
 };
 use wyrm_link_sdk::{Args, LinkError, ParamEnum, Params};
 
@@ -331,11 +334,13 @@ pub struct Point {
     pub record: String,
     /// The n-th record with this address, from 1.
     pub occurrence: u32,
-    /// Only the record of this telegram, from 1; 0 = any.
-    pub telegram: u32,
+    /// Only the records of this telegram, from 1; `None`: any (the
+    /// parameter's 0).
+    pub telegram: Option<NonZeroU32>,
     pub poll_s: f64,
     pub scale: f64,
-    pub unit: String,
+    /// The unit shown; `None`: the record's (the parameter's empty text).
+    pub unit: Option<String>,
     pub selector: Selector,
 }
 
@@ -396,13 +401,14 @@ impl Params for Point {
                 (a.hex(), Selector::Record(a))
             }
         };
+        let unit = field::string(m, "unit")?;
         Ok(Point {
             record,
             occurrence: field::int(m, "occurrence")?,
-            telegram: field::int(m, "telegram")?,
+            telegram: NonZeroU32::new(field::int(m, "telegram")?),
             poll_s: field::f64(m, "poll_s")?,
             scale: field::f64(m, "scale")?,
-            unit: field::string(m, "unit")?,
+            unit: (!unit.is_empty()).then_some(unit),
             selector,
         })
     }
@@ -411,10 +417,16 @@ impl Params for Point {
         BTreeMap::from([
             ("record".into(), Value::Str(self.record.clone())),
             ("occurrence".into(), Value::UInt(self.occurrence.into())),
-            ("telegram".into(), Value::UInt(self.telegram.into())),
+            (
+                "telegram".into(),
+                Value::UInt(self.telegram.map_or(0, NonZeroU32::get).into()),
+            ),
             ("poll_s".into(), Value::Float(self.poll_s)),
             ("scale".into(), Value::Float(self.scale)),
-            ("unit".into(), Value::Str(self.unit.clone())),
+            (
+                "unit".into(),
+                Value::Str(self.unit.clone().unwrap_or_default()),
+            ),
         ])
     }
 }
@@ -425,30 +437,85 @@ pub struct Plan {
     max_telegrams: u8,
 }
 
+/// A read cycle and where each record address is in it.
+pub struct Indexed {
+    pub cycle: Cycle,
+    /// Every record of an address, in the order of the cycle: (telegram,
+    /// record), both from 0.
+    at: HashMap<AddrBytes, Vec<(usize, usize)>>,
+}
+
+impl Indexed {
+    pub fn new(cycle: Cycle) -> Indexed {
+        let mut at: HashMap<AddrBytes, Vec<(usize, usize)>> = HashMap::new();
+        for (ti, t) in cycle.telegrams.iter().enumerate() {
+            for (ri, r) in t.records.iter().enumerate() {
+                at.entry(r.address.bytes.clone())
+                    .or_default()
+                    .push((ti, ri));
+            }
+        }
+        Indexed { cycle, at }
+    }
+
+    /// The `occurrence`-th record (from 1) of `address`, of telegram
+    /// `telegram` (from 1) or of any.
+    pub fn record(
+        &self,
+        address: &[u8],
+        occurrence: u32,
+        telegram: Option<NonZeroU32>,
+    ) -> Option<&Record> {
+        let nth = usize::try_from(occurrence.checked_sub(1)?).ok()?;
+        let want = match telegram {
+            Some(n) => Some(usize::try_from(n.get() - 1).ok()?),
+            None => None,
+        };
+        let &(ti, ri) = self
+            .at
+            .get(address)?
+            .iter()
+            .filter(|(ti, _)| want.is_none_or(|w| w == *ti))
+            .nth(nth)?;
+        self.cycle.telegrams.get(ti)?.records.get(ri)
+    }
+}
+
+/// Whether a poll may take a read cycle another poll group just made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Fresh {
+    /// A cycle younger than [`CYCLE_REUSE`] of the same meter answers.
+    ReuseYoung,
+    /// Always a new read cycle.
+    Always,
+}
+
 /// The open line as the driver holds it.
 pub struct Transport {
     bus: Bus,
     /// The last book read of each device, by name, while the line is open.
     books: HashMap<String, Book>,
     /// The last read cycle, of which meter, when.
-    last: Option<(Meter, Instant, Arc<Cycle>)>,
+    last: Option<(Meter, Instant, Arc<Indexed>)>,
     /// Meters a scan found, for the framework to add.
     found_tx: mpsc::Sender<Arrival<Dev>>,
     found_rx: mpsc::Receiver<Arrival<Dev>>,
 }
 
 fn driver_error(e: BusError) -> DriverError {
-    match e {
-        BusError::Io(m) => DriverError::Transport(m),
-        e => DriverError::Device(e.to_string()),
+    match e.connection() {
+        Some(m) => DriverError::Transport(m),
+        None => DriverError::Device(e.to_string()),
     }
 }
 
 /// A failed action request as the caller sees it. A broken connection is
 /// `disconnected`: the framework reconnects.
 fn link_error(e: BusError) -> LinkError {
+    if let Some(m) = e.connection() {
+        return LinkError::new(Status::Disconnected, m);
+    }
     match e {
-        BusError::Io(m) => LinkError::new(Status::Disconnected, m),
         BusError::Silent => LinkError::timeout("no answer from the meter"),
         e => LinkError::new(Status::InvalidMessage, e.to_string()),
     }
@@ -456,14 +523,15 @@ fn link_error(e: BusError) -> LinkError {
 
 impl Transport {
     /// A read cycle of `dev`, or the last one when it is young enough.
-    async fn cycle(&mut self, dev: &Dev, max: u8, reuse: bool) -> Result<Arc<Cycle>, BusError> {
+    async fn cycle(&mut self, dev: &Dev, max: u8, fresh: Fresh) -> Result<Arc<Indexed>, BusError> {
         if let Some((m, at, c)) = &self.last {
-            if reuse && *m == dev.meter && at.elapsed() < CYCLE_REUSE {
+            if fresh == Fresh::ReuseYoung && *m == dev.meter && at.elapsed() < CYCLE_REUSE {
                 return Ok(c.clone());
             }
         }
         self.last = None;
-        let c = Arc::new(self.bus.cycle(&dev.meter, dev.p.reset.start(), max).await?);
+        let cycle = self.bus.cycle(&dev.meter, dev.p.reset.start(), max).await?;
+        let c = Arc::new(Indexed::new(cycle));
         self.last = Some((dev.meter, Instant::now(), c.clone()));
         Ok(c)
     }
@@ -471,35 +539,32 @@ impl Transport {
     /// Read `dev`'s book and keep it.
     async fn read_book(&mut self, id: &str, dev: &Dev) -> Result<&Book, LinkError> {
         let c = self
-            .cycle(dev, dev.p.max_telegrams, false)
+            .cycle(dev, dev.p.max_telegrams, Fresh::Always)
             .await
             .map_err(link_error)?;
         let b = self.books.entry(id.to_owned()).or_default();
-        *b = book::build(&c);
+        *b = book::build(&c.cycle);
         Ok(b)
     }
 }
 
-/// A point's value from a read cycle.
-fn answer(c: &Cycle, p: &Point) -> Result<Value, DriverError> {
-    let telegrams = c
-        .telegrams
-        .iter()
-        .enumerate()
-        .filter(|(i, _)| p.telegram == 0 || u32::try_from(i + 1).ok() == Some(p.telegram));
+/// A point's value from a read cycle (a look-up in its index).
+fn answer(c: &Indexed, p: &Point) -> Result<Value, DriverError> {
     let v = match &p.selector {
         Selector::Header(f) => {
-            let first = telegrams.map(|(_, t)| t).next();
+            let first = match p.telegram {
+                None => c.cycle.telegrams.first(),
+                Some(n) => usize::try_from(n.get() - 1)
+                    .ok()
+                    .and_then(|i| c.cycle.telegrams.get(i)),
+            };
             first.and_then(|t| f.value(&t.header)).ok_or_else(|| {
                 DriverError::Point(format!("the meter's header has no {}", f.name()))
             })?
         }
         Selector::Record(a) => {
-            let nth = usize::try_from(p.occurrence.saturating_sub(1)).unwrap_or(usize::MAX);
-            let r = telegrams
-                .flat_map(|(_, t)| t.records.iter())
-                .filter(|r| r.address.bytes == a.bytes)
-                .nth(nth)
+            let r = c
+                .record(&a.bytes, p.occurrence, p.telegram)
                 .ok_or_else(|| {
                     DriverError::Point(format!(
                         "no record {} (occurrence {}) in the meter's answer",
@@ -631,15 +696,18 @@ fn table_of<'a>(
 
 /// The device a scan's meter becomes: its name, display and params.
 fn arrival(f: &Found) -> Option<Arrival<Dev>> {
-    if f.error.is_some() {
+    let FoundState::Read { header, .. } = &f.state else {
         return None;
-    }
-    let ident = f.header.as_ref().and_then(|h| h.ident.as_ref());
+    };
+    let ident = header.ident.as_ref();
     let (name, params) = match f.target {
         Meter::Primary(a) => (
             format!("meter_p{a}"),
             BTreeMap::from([
-                ("addressing".to_owned(), Value::Str("primary".into())),
+                (
+                    "addressing".to_owned(),
+                    Value::from(Addressing::Primary.name()),
+                ),
                 ("primary".to_owned(), Value::UInt(a.into())),
             ]),
         ),
@@ -648,20 +716,16 @@ fn arrival(f: &Found) -> Option<Arrival<Dev>> {
             (
                 format!("meter_{}", s.id_text().to_ascii_lowercase()),
                 BTreeMap::from([
-                    ("addressing".to_owned(), Value::Str("secondary".into())),
+                    (
+                        "addressing".to_owned(),
+                        Value::from(Addressing::Secondary.name()),
+                    ),
                     ("secondary".to_owned(), Value::Str(s.to_string())),
                 ]),
             )
         }
     };
-    let display = ident.map(|i| {
-        format!(
-            "{} {} ({})",
-            units::medium_name(i.medium),
-            i.id,
-            units::manufacturer(i.manufacturer)
-        )
-    });
+    let display = ident.map(|i| format!("{} {} ({})", i.medium.name(), i.id, i.manufacturer));
     let dev = match Dev::from_value(&Value::Map(params)) {
         Ok(dev) => dev,
         Err(e) => {
@@ -677,7 +741,7 @@ fn scan_rows(found: &[Found]) -> Vec<Value> {
     found
         .iter()
         .map(|f| {
-            let h = f.header.as_ref();
+            let h = f.state.header();
             let ident = h.and_then(|h| h.ident.as_ref());
             let address = match f.target {
                 Meter::Primary(a) => a.to_string(),
@@ -691,19 +755,15 @@ fn scan_rows(found: &[Found]) -> Vec<Value> {
                 ("name".to_owned(), name),
                 (
                     "id".to_owned(),
-                    ident.map_or(Value::Null, |i| Value::Str(i.id.clone())),
+                    ident.map_or(Value::Null, |i| Value::Str(i.id.to_string())),
                 ),
                 (
                     "manufacturer".to_owned(),
-                    ident.map_or(Value::Null, |i| {
-                        Value::Str(units::manufacturer(i.manufacturer))
-                    }),
+                    ident.map_or(Value::Null, |i| Value::Str(i.manufacturer.to_string())),
                 ),
                 (
                     "medium".to_owned(),
-                    ident.map_or(Value::Null, |i| {
-                        Value::Str(units::medium_name(i.medium).to_owned())
-                    }),
+                    ident.map_or(Value::Null, |i| Value::from(i.medium.name())),
                 ),
                 (
                     "version".to_owned(),
@@ -715,11 +775,13 @@ fn scan_rows(found: &[Found]) -> Vec<Value> {
                 ),
                 (
                     "primary".to_owned(),
-                    f.primary.map_or(Value::Null, |a| Value::UInt(a.into())),
+                    f.state
+                        .primary()
+                        .map_or(Value::Null, |a| Value::UInt(a.into())),
                 ),
                 (
                     "error".to_owned(),
-                    f.error.clone().map_or(Value::Null, Value::Str),
+                    f.state.error().map_or(Value::Null, Value::Str),
                 ),
             ]))
         })
@@ -819,7 +881,7 @@ async fn set_primary_address(t: &mut Transport, dev: &Dev, to: u8) -> Result<Val
         .await
         .map_err(link_error)?;
     t.bus
-        .snd_ud(a, frame::CI_DATA, vec![0x01, 0x7A, to])
+        .snd_ud(a, frame::Ci::Data, vec![0x01, 0x7A, to])
         .await
         .map_err(link_error)?;
     let mut out = BTreeMap::from([("address".to_owned(), Value::UInt(to.into()))]);
@@ -905,7 +967,7 @@ impl Driver for MbusDriver {
         dev: &Dev,
         plan: &Plan,
     ) -> Vec<(PointId, Result<Value, DriverError>)> {
-        match t.cycle(dev, plan.max_telegrams, true).await {
+        match t.cycle(dev, plan.max_telegrams, Fresh::ReuseYoung).await {
             Ok(c) => plan
                 .points
                 .iter()
@@ -936,14 +998,14 @@ impl Driver for MbusDriver {
     fn point_meta(p: &Point) -> NodeMeta {
         let (text, unit) = match &p.selector {
             Selector::Header(f) => (f.is_text(), ""),
-            Selector::Record(a) => (a.is_text(), a.unit.as_str()),
+            Selector::Record(a) => (a.is_text(), &*a.unit),
         };
         let mut m = if text {
             NodeMeta::leaf(TypeCode::String)
         } else {
             NodeMeta::number()
         };
-        let unit = if p.unit.is_empty() { unit } else { &p.unit };
+        let unit = p.unit.as_deref().unwrap_or(unit);
         if !unit.is_empty() && !text {
             m = m.unit(unit);
         }
@@ -1156,6 +1218,60 @@ fn open_serial(c: &SerialConn) -> Result<tokio_serial::SerialStream, DriverError
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn hex(s: &str) -> Vec<u8> {
+        wyrm_core::hex::decode(&s.replace(' ', "")).unwrap()
+    }
+
+    fn point(record: &str, occurrence: u64, telegram: u64) -> Point {
+        let m = BTreeMap::from([
+            ("record".to_owned(), Value::from(record)),
+            ("occurrence".to_owned(), Value::UInt(occurrence)),
+            ("telegram".to_owned(), Value::UInt(telegram)),
+        ]);
+        Point::from_value(&Value::Map(m)).unwrap()
+    }
+
+    /// Two telegrams with the same energy record twice in the first and
+    /// once in the second: a point finds its record by occurrence and
+    /// telegram through the cycle's index.
+    #[test]
+    fn answer_by_occurrence_and_telegram_from_the_index() {
+        let t = |records: &str, more: bool| {
+            let mut data = hex("78 56 34 12 24 40 01 07 55 00 00 00");
+            data.extend(hex(records));
+            if more {
+                data.push(0x1F);
+            }
+            records::parse_telegram(2, frame::Ci::Long { msb: false }, data).unwrap()
+        };
+        let c = Indexed::new(Cycle {
+            telegrams: vec![
+                t("04 06 01 00 00 00 02 5A 10 00 04 06 02 00 00 00", true),
+                t("04 06 03 00 00 00", false),
+            ],
+            truncated: false,
+        });
+        let v = |p: Point| answer(&c, &p);
+        assert_eq!(v(point("0406", 1, 0)), Ok(Value::Int(1000)));
+        assert_eq!(v(point("0406", 2, 0)), Ok(Value::Int(2000)));
+        assert_eq!(v(point("0406", 3, 0)), Ok(Value::Int(3000)));
+        assert_eq!(v(point("0406", 1, 2)), Ok(Value::Int(3000)));
+        assert_eq!(v(point("0406", 2, 1)), Ok(Value::Int(2000)));
+        assert!(v(point("0406", 2, 2)).is_err());
+        assert!(v(point("0406", 4, 0)).is_err());
+        assert!(v(point("0406", 1, 3)).is_err());
+        assert!(v(point("0413", 1, 0)).is_err());
+        assert_eq!(v(point("025A", 1, 1)), Ok(Value::Float(1.6)));
+        assert_eq!(v(point("hdr.id", 1, 2)), Ok(Value::from("12345678")));
+        assert!(v(point("hdr.id", 1, 3)).is_err());
+        // the wire form of the parameters is as before
+        let p = point("0406", 1, 0);
+        assert_eq!((p.telegram, p.unit.as_deref()), (None, None));
+        let m = p.to_map();
+        assert_eq!(m.get("telegram"), Some(&Value::UInt(0)));
+        assert_eq!(m.get("unit"), Some(&Value::from("")));
+    }
 
     #[test]
     fn rs485_is_a_connection_kind_with_half_duplex_defaults() {

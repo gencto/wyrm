@@ -19,8 +19,9 @@
 //! next digit of the identification (as libmbus and the M-Bus
 //! documentation do).
 
-use crate::frame::{self, Frame, FrameError, Parsed, ADDR_NETWORK, CI_RESET, CI_SELECT};
+use crate::frame::{self, Ci, Control, Frame, FrameError, FrameKind, Parsed, ADDR_NETWORK};
 use crate::records::{self, Header, Ident, RecordError, Telegram};
+use std::io;
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::time::Instant;
@@ -105,6 +106,13 @@ const GAP: Duration = Duration::from_millis(50);
 /// Most selections of one secondary scan.
 const MAX_SELECTIONS: usize = 5000;
 
+/// The text of [`BusError::NoEcho`].
+const NO_ECHO: &str = "no echo of the request (is echo on for this adapter?)";
+/// The text of [`BusError::EchoDiffers`].
+const ECHO_DIFFERS: &str = "the echo differs from the request: another sender on the line";
+/// The text of a connection the other side closed.
+const CLOSED: &str = "connection closed";
+
 /// Why a request failed.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum BusError {
@@ -114,12 +122,40 @@ pub enum BusError {
     Broken(FrameError, u32),
     #[error("several meters answered at once")]
     Collision,
-    #[error("unexpected answer: {0}")]
-    Unexpected(String),
+    #[error("unexpected answer: {got} instead of {wanted}")]
+    Unexpected { got: FrameKind, wanted: FrameKind },
+    #[error("unexpected answer: RSP_UD from address {got} to a request to {wanted}")]
+    OtherAddress { got: u8, wanted: u8 },
+    #[error("more than {MAX_SELECTIONS} selections: the scan stopped")]
+    TooManySelections,
+    #[error("request too long")]
+    RequestTooLong,
     #[error("answer not understood: {0}")]
     Records(#[from] RecordError),
-    #[error("connection: {0}")]
-    Io(String),
+    /// RS-485 with echo: the adapter did not hear its own request.
+    #[error("connection: {NO_ECHO}")]
+    NoEcho,
+    /// RS-485 with echo: what came back is not the request.
+    #[error("connection: {ECHO_DIFFERS}")]
+    EchoDiffers,
+    #[error("connection: {1}")]
+    Io(io::ErrorKind, String),
+}
+
+impl BusError {
+    /// The line itself failed (it must be opened again): its text.
+    pub fn connection(&self) -> Option<String> {
+        match self {
+            BusError::Io(_, m) => Some(m.clone()),
+            BusError::NoEcho => Some(NO_ECHO.to_owned()),
+            BusError::EchoDiffers => Some(ECHO_DIFFERS.to_owned()),
+            _ => None,
+        }
+    }
+
+    fn closed() -> BusError {
+        BusError::Io(io::ErrorKind::UnexpectedEof, CLOSED.to_owned())
+    }
 }
 
 /// A secondary address or a mask of one: eight digits of the
@@ -190,9 +226,24 @@ impl Secondary {
         Ok(s)
     }
 
-    /// The secondary address of a meter that told its identification.
+    /// The secondary address of a meter that told its identification;
+    /// `None` when a digit of it is A–E (no address selects it).
     pub fn of(ident: &Ident) -> Option<Secondary> {
-        Secondary::parse(&ident.secondary()).ok()
+        let digit_ok = |n: u8| n <= 9 || n == 0x0F;
+        if !ident
+            .id
+            .0
+            .iter()
+            .all(|b| digit_ok(b >> 4) && digit_ok(b & 0x0F))
+        {
+            return None;
+        }
+        Some(Secondary {
+            id: ident.id.0,
+            manufacturer: ident.manufacturer.0.to_be_bytes(),
+            version: ident.version,
+            medium: ident.medium.0,
+        })
     }
 
     /// The selection data of a SND_UD CI 52: everything least significant
@@ -239,7 +290,8 @@ impl Secondary {
         self
     }
 
-    /// Whether a meter of `ident` answers this mask.
+    /// Whether a meter of `ident` answers this mask (without an
+    /// allocation).
     pub fn matches(&self, ident: &Ident) -> bool {
         let Some(other) = Secondary::of(ident) else {
             return false;
@@ -313,12 +365,51 @@ pub struct Cycle {
 pub struct Found {
     /// How it was found: the primary address or the selection.
     pub target: Meter,
+    pub state: FoundState,
+}
+
+/// What a scan learned of a meter it found.
+#[derive(Debug, Clone, PartialEq)]
+pub enum FoundState {
+    /// It answered `REQ_UD2`: its header and the A field of its answer.
+    Read { header: Header, primary: u8 },
+    /// It answered the reset or selection, but `REQ_UD2` failed.
+    Failed { error: BusError },
+    /// The reset of a primary address was answered wrongly (two meters on
+    /// one address?).
+    Clash { primary: u8, error: BusError },
+    /// Several meters with this identification (a secondary scan).
+    Collision,
+}
+
+impl FoundState {
+    /// Why the meter was not read.
+    pub fn error(&self) -> Option<String> {
+        match self {
+            FoundState::Read { .. } => None,
+            FoundState::Failed { error } => Some(error.to_string()),
+            FoundState::Clash { error, .. } => {
+                Some(format!("{error} (two meters on one address?)"))
+            }
+            FoundState::Collision => Some("several meters with this identification".to_owned()),
+        }
+    }
+
+    /// The meter's primary address, as its answer said.
+    pub fn primary(&self) -> Option<u8> {
+        match self {
+            FoundState::Read { primary, .. } | FoundState::Clash { primary, .. } => Some(*primary),
+            FoundState::Failed { .. } | FoundState::Collision => None,
+        }
+    }
+
     /// Its header, when it answered `REQ_UD2`.
-    pub header: Option<Header>,
-    /// The A field of its answer.
-    pub primary: Option<u8>,
-    /// Why it was not read.
-    pub error: Option<String>,
+    pub fn header(&self) -> Option<&Header> {
+        match self {
+            FoundState::Read { header, .. } => Some(header),
+            _ => None,
+        }
+    }
 }
 
 /// What one read of the line gave.
@@ -340,8 +431,8 @@ pub struct Bus {
     outcomes: Vec<Outcome>,
 }
 
-fn io_error(e: std::io::Error) -> BusError {
-    BusError::Io(e.to_string())
+fn io_error(e: io::Error) -> BusError {
+    BusError::Io(e.kind(), e.to_string())
 }
 
 impl Bus {
@@ -378,7 +469,7 @@ impl Bus {
         let mut tmp = [0u8; 256];
         loop {
             match tokio::time::timeout(Duration::ZERO, self.io.read(&mut tmp)).await {
-                Ok(Ok(0)) => return Err(BusError::Io("connection closed".into())),
+                Ok(Ok(0)) => return Err(BusError::closed()),
                 Ok(Ok(_)) => continue,
                 Ok(Err(e)) => return Err(io_error(e)),
                 Err(_elapsed) => return Ok(()),
@@ -387,9 +478,7 @@ impl Bus {
     }
 
     async fn send(&mut self, f: &Frame) -> Result<(), BusError> {
-        let bytes = f
-            .encode()
-            .ok_or_else(|| BusError::Unexpected("request too long".into()))?;
+        let bytes = f.encode().ok_or(BusError::RequestTooLong)?;
         let Some(half) = self.half else {
             self.io.write_all(&bytes).await.map_err(io_error)?;
             return self.io.flush().await.map_err(io_error);
@@ -427,14 +516,12 @@ impl Bus {
         let mut tmp = [0u8; 512];
         while self.buf.len() < sent.len() {
             match tokio::time::timeout_at(deadline, self.io.read(&mut tmp)).await {
-                Ok(Ok(0)) => return Err(BusError::Io("connection closed".into())),
+                Ok(Ok(0)) => return Err(BusError::closed()),
                 Ok(Ok(n)) => self.buf.extend_from_slice(tmp.get(..n).unwrap_or_default()),
                 Ok(Err(e)) => return Err(io_error(e)),
                 Err(_elapsed) => {
                     self.buf.clear();
-                    return Err(BusError::Io(
-                        "no echo of the request (is echo on for this adapter?)".into(),
-                    ));
+                    return Err(BusError::NoEcho);
                 }
             }
         }
@@ -444,9 +531,7 @@ impl Bus {
             Ok(())
         } else {
             self.buf.clear();
-            Err(BusError::Io(
-                "the echo differs from the request: another sender on the line".into(),
-            ))
+            Err(BusError::EchoDiffers)
         }
     }
 
@@ -474,7 +559,7 @@ impl Bus {
                 Parsed::Need(_) => {}
             }
             match tokio::time::timeout_at(deadline, self.io.read(&mut tmp)).await {
-                Ok(Ok(0)) => return Err(BusError::Io("connection closed".into())),
+                Ok(Ok(0)) => return Err(BusError::closed()),
                 Ok(Ok(n)) => self.buf.extend_from_slice(tmp.get(..n).unwrap_or_default()),
                 Ok(Err(e)) => return Err(io_error(e)),
                 Err(_elapsed) if !self.buf.is_empty() => {
@@ -494,7 +579,7 @@ impl Bus {
         }
         let mut tmp = [0u8; 64];
         match tokio::time::timeout(gap, self.io.read(&mut tmp)).await {
-            Ok(Ok(0)) => Err(BusError::Io("connection closed".into())),
+            Ok(Ok(0)) => Err(BusError::closed()),
             Ok(Ok(_)) => Ok(false),
             Ok(Err(e)) => Err(io_error(e)),
             Err(_elapsed) => Ok(true),
@@ -532,21 +617,22 @@ impl Bus {
     async fn acknowledged(&mut self, f: &Frame) -> Result<(), BusError> {
         match self.exchange(f).await? {
             Frame::Ack => Ok(()),
-            other => Err(BusError::Unexpected(format!(
-                "{other:?} instead of an acknowledge"
-            ))),
+            other => Err(BusError::Unexpected {
+                got: other.kind(),
+                wanted: FrameKind::Ack,
+            }),
         }
     }
 
     /// `SND_NKE` to `a`: the meter resets its link layer.
     pub async fn snd_nke(&mut self, a: u8) -> Result<(), BusError> {
-        self.acknowledged(&Frame::short(frame::SND_NKE, a)).await
+        self.acknowledged(&Frame::short(Control::SndNke, a)).await
     }
 
     /// `SND_UD` to `a` with `ci` and `data`.
-    pub async fn snd_ud(&mut self, a: u8, ci: u8, data: Vec<u8>) -> Result<(), BusError> {
+    pub async fn snd_ud(&mut self, a: u8, ci: Ci, data: Vec<u8>) -> Result<(), BusError> {
         let f = Frame::Long {
-            c: frame::SND_UD,
+            c: Control::SndUd { fcb: false },
             a,
             ci,
             data,
@@ -556,30 +642,37 @@ impl Bus {
 
     /// `REQ_UD2` to `a`: one telegram.
     pub async fn req_ud2(&mut self, a: u8, fcb: bool) -> Result<Telegram, BusError> {
-        let c = if fcb {
-            frame::REQ_UD2 | frame::FCB
-        } else {
-            frame::REQ_UD2
-        };
-        match self.exchange(&Frame::short(c, a)).await? {
+        match self
+            .exchange(&Frame::short(Control::ReqUd2 { fcb }, a))
+            .await?
+        {
             Frame::Long {
-                c,
+                c: Control::RspUd { .. },
                 a: from,
                 ci,
                 data,
-            } if frame::is_rsp_ud(c) && (a == ADDR_NETWORK || from == a) => {
-                Ok(records::parse_telegram(from, ci, &data)?)
+            } => {
+                if a != ADDR_NETWORK && from != a {
+                    return Err(BusError::OtherAddress {
+                        got: from,
+                        wanted: a,
+                    });
+                }
+                Ok(records::parse_telegram(from, ci, data)?)
             }
-            other => Err(BusError::Unexpected(format!("{other:?} instead of RSP_UD"))),
+            other => Err(BusError::Unexpected {
+                got: other.kind(),
+                wanted: FrameKind::RspUd,
+            }),
         }
     }
 
     /// Select by secondary address (or a mask of one).
     pub async fn select(&mut self, s: &Secondary) -> Result<Select, BusError> {
         let f = Frame::Long {
-            c: frame::SND_UD,
+            c: Control::SndUd { fcb: false },
             a: ADDR_NETWORK,
-            ci: CI_SELECT,
+            ci: Ci::Select,
             data: s.selection(),
         };
         self.drain().await?;
@@ -618,7 +711,7 @@ impl Bus {
     /// acknowledge (or none) is let pass.
     async fn deselect(&mut self) -> Result<(), BusError> {
         self.drain().await?;
-        self.send(&Frame::short(frame::SND_NKE, ADDR_NETWORK))
+        self.send(&Frame::short(Control::SndNke, ADDR_NETWORK))
             .await?;
         while !self.quiet(GAP.min(self.timeout)).await? {
             self.buf.clear();
@@ -634,7 +727,7 @@ impl Bus {
             Meter::Primary(a) => {
                 match start {
                     Start::SndNke => self.snd_nke(*a).await?,
-                    Start::ApplicationReset => self.snd_ud(*a, CI_RESET, Vec::new()).await?,
+                    Start::ApplicationReset => self.snd_ud(*a, Ci::Reset, Vec::new()).await?,
                     Start::Nothing => {}
                 }
                 Ok(*a)
@@ -645,7 +738,7 @@ impl Bus {
                 }
                 self.select_one(s).await?;
                 if start == Start::ApplicationReset {
-                    self.snd_ud(ADDR_NETWORK, CI_RESET, Vec::new()).await?;
+                    self.snd_ud(ADDR_NETWORK, Ci::Reset, Vec::new()).await?;
                 }
                 Ok(ADDR_NETWORK)
             }
@@ -683,13 +776,11 @@ impl Bus {
             match self.snd_nke(a).await {
                 Ok(()) => {}
                 Err(BusError::Silent) => continue,
-                Err(e @ BusError::Io(_)) => return Err(e),
-                Err(e) => {
+                Err(e) if e.connection().is_some() => return Err(e),
+                Err(error) => {
                     found.push(Found {
                         target,
-                        header: None,
-                        primary: Some(a),
-                        error: Some(format!("{e} (two meters on one address?)")),
+                        state: FoundState::Clash { primary: a, error },
                     });
                     continue;
                 }
@@ -701,21 +792,15 @@ impl Bus {
 
     /// The header of a meter that answered, for a scan.
     async fn read_found(&mut self, target: Meter, a: u8) -> Result<Found, BusError> {
-        Ok(match self.req_ud2(a, true).await {
-            Ok(t) => Found {
-                target,
-                header: Some(t.header),
-                primary: Some(t.address),
-                error: None,
+        let state = match self.req_ud2(a, true).await {
+            Ok(t) => FoundState::Read {
+                header: t.header,
+                primary: t.address,
             },
-            Err(e @ BusError::Io(_)) => return Err(e),
-            Err(e) => Found {
-                target,
-                header: None,
-                primary: None,
-                error: Some(e.to_string()),
-            },
-        })
+            Err(e) if e.connection().is_some() => return Err(e),
+            Err(error) => FoundState::Failed { error },
+        };
+        Ok(Found { target, state })
     }
 
     /// Every meter that matches `mask`, by wildcard selections; a
@@ -741,9 +826,7 @@ impl Bus {
             for d in (0..=9u8).rev() {
                 selections += 1;
                 if selections > MAX_SELECTIONS {
-                    return Err(BusError::Unexpected(format!(
-                        "more than {MAX_SELECTIONS} selections: the scan stopped"
-                    )));
+                    return Err(BusError::TooManySelections);
                 }
                 let probe = m.with_digit(pos, d);
                 match self.select(&probe).await? {
@@ -772,9 +855,7 @@ impl Bus {
 fn collision(s: Secondary) -> Found {
     Found {
         target: Meter::Secondary(s),
-        header: None,
-        primary: None,
-        error: Some("several meters with this identification".into()),
+        state: FoundState::Collision,
     }
 }
 
@@ -802,11 +883,21 @@ mod tests {
         assert_eq!(m.digit(4), 0x0F);
         assert_eq!(m.with_digit(4, 7).to_string(), "12347FFF");
         let ident = Ident {
-            id: "12345678".into(),
-            manufacturer: 0x4024,
+            id: records::Id([0x12, 0x34, 0x56, 0x78]),
+            manufacturer: crate::units::Manufacturer(0x4024),
             version: 1,
-            medium: 7,
+            medium: crate::units::Medium(7),
         };
+        assert_eq!(
+            Secondary::of(&ident).unwrap().to_string(),
+            "12345678.4024.01.07"
+        );
+        let odd = Ident {
+            id: records::Id([0x12, 0x34, 0x56, 0x7A]),
+            ..ident.clone()
+        };
+        assert_eq!(Secondary::of(&odd), None);
+        assert!(!Secondary::ANY.matches(&odd));
         assert!(m.matches(&ident));
         assert!(Secondary::ANY.matches(&ident));
         assert!(!Secondary::parse("1235FFFF").unwrap().matches(&ident));
@@ -921,6 +1012,31 @@ mod tests {
         assert_eq!(h.on_line(5), Duration::from_nanos(22_916_665));
     }
 
+    /// Noise before the answer is dropped in one step up to the next
+    /// possible start byte, and the answer is read.
+    #[tokio::test]
+    async fn noise_before_an_answer_is_skipped() {
+        let (a, mut b) = tokio::io::duplex(4096);
+        tokio::spawn(async move {
+            let mut req = [0u8; 5];
+            while b.read_exact(&mut req).await.is_ok() {
+                let mut out = vec![0x00u8; 1000];
+                out.push(0xE5);
+                if b.write_all(&out).await.is_err() {
+                    return;
+                }
+            }
+        });
+        let rts = Levels::default();
+        let mut bus = Bus::new(Box::new(Line { io: a, rts }), Duration::from_millis(500), 0);
+        bus.snd_nke(5).await.unwrap();
+        assert!(bus.buf.is_empty());
+        assert_eq!(
+            frame::parse(&[0u8; 1000]),
+            Parsed::Bad(FrameError::Garbage, 1000)
+        );
+    }
+
     #[tokio::test]
     async fn rs485_turns_the_line_around_after_the_last_byte() {
         // SND_NKE to 5 is a short frame of five bytes.
@@ -968,10 +1084,9 @@ mod tests {
             .half_duplex(half(Direction::Auto, true))
             .unwrap();
         let e = bus.snd_nke(5).await.unwrap_err();
-        assert!(
-            matches!(e, BusError::Io(ref m) if m.contains("another sender")),
-            "{e:?}"
-        );
+        assert_eq!(e, BusError::EchoDiffers);
+        assert!(e.to_string().contains("another sender"), "{e}");
+        assert!(e.connection().is_some());
     }
 
     #[tokio::test]
@@ -982,9 +1097,7 @@ mod tests {
             .unwrap();
         // The acknowledge alone is too short to be the echo.
         let e = bus.snd_nke(5).await.unwrap_err();
-        assert!(
-            matches!(e, BusError::Io(ref m) if m.contains("no echo")),
-            "{e:?}"
-        );
+        assert_eq!(e, BusError::NoEcho);
+        assert!(e.to_string().contains("no echo"), "{e}");
     }
 }
