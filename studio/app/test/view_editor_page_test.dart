@@ -122,7 +122,7 @@ void main() {
     await tester.tap(find.text('trend1'));
     await settle(tester);
     expect(vm(tester).picked?.id, 'trend1');
-    await tester.tap(find.text('Remove element'));
+    await tester.tap(find.byTooltip('Remove element').first);
     await settle(tester);
     expect(
       [for (final l in layersOf(SelectViewEditor(store.state).draft!)) l.id],

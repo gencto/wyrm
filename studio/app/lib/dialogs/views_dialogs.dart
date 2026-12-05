@@ -156,7 +156,10 @@ Future<void> bindViewProp(BuildContext context, String name) async {
     title: S.current.bindTitle(name, part),
     root: root,
     load: (key) async => [
-      for (final n in await bindNodesUnder(api, key))
+      for (final n
+          in key == root
+              ? bindSectionsOf(root)
+              : await bindNodesUnder(api, key))
         BindNodeVm(
           key: n.key,
           name: n.name,

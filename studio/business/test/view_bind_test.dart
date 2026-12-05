@@ -29,6 +29,15 @@ void main() {
     expect(nodes[2].key, 'wy/plant/downstream/s7/plc1/temp');
   });
 
+  test('the tree starts with the sections: nobody answers for the root', () {
+    // Seen live 2026-12-05: `children('wy/plant')` times out.
+    expect(
+      [for (final n in bindSectionsOf('wy/plant')) n.key],
+      ['wy/plant/downstream', 'wy/plant/dataflows', 'wy/plant/storage'],
+    );
+    expect(bindSectionsOf('wy/plant').every((n) => !n.isValue), isTrue);
+  });
+
   test('a key under a variable is written relative to it', () {
     const params = {'device': 'wy/plant/downstream/bacnet/sim'};
     expect(

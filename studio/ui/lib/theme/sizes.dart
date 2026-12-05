@@ -121,6 +121,9 @@ abstract final class AppSizes {
   /// tablet and phone widths, the value between a stepper's buttons.
   static const double viewEditorSide = 336;
 
+  /// The tree of the *Bind* dialog.
+  static const double bindTree = 380;
+
   /// A tile of the builder's palette, and the glyph on it and on a layer.
   static const double viewEditorTile = 36;
   static const double viewEditorGlyph = 18;

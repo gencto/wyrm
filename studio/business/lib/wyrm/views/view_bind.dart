@@ -28,6 +28,13 @@ final class BindNode {
   bool get isValue => type != null;
 }
 
+/// The sections of the site [root] (`wy/<site>`) a view reads from. Nobody
+/// answers for the site's root itself, so the tree starts with these.
+List<BindNode> bindSectionsOf(String root) => [
+  for (final section in const ['downstream', 'dataflows', 'storage'])
+    BindNode(key: '$root/$section', name: section, hasNodes: true),
+];
+
 /// The children of [key], as the viewer may read them: values and nodes,
 /// nodes first, each group by name. Meta keys (`~…`) are left out.
 Future<List<BindNode>> bindNodesUnder(WyrmApi api, String key) async {

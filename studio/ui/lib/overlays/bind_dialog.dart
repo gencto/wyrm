@@ -261,7 +261,8 @@ class _BindDialogState extends State<BindDialog> {
                 s.bindNote,
                 style: TextStyle(fontSize: FontSizes.md, color: c.text3),
               ),
-              Flexible(
+              SizedBox(
+                height: AppSizes.bindTree,
                 child: Material(
                   color: c.ground0,
                   shape: RoundedRectangleBorder(
@@ -270,7 +271,6 @@ class _BindDialogState extends State<BindDialog> {
                   ),
                   clipBehavior: .antiAlias,
                   child: ListView(
-                    shrinkWrap: true,
                     padding: Insets.viewEditorTile,
                     children: _rows(context, widget.root, 0),
                   ),

@@ -5,6 +5,8 @@ import 'package:material_ui/material_ui.dart';
 import '../buttons/button.dart';
 import '../buttons/pill_tabs.dart';
 import '../charts/trend.dart';
+import '../indicators/app_icon.dart';
+import '../indicators/app_icon_view.dart';
 import '../models/value_changed.dart';
 import '../shell/window_bar.dart';
 import '../theme/extensions/colors.dart';
@@ -660,10 +662,13 @@ class _ViewEditorPageState extends State<ViewEditorPage> {
                   ),
                 ),
               ),
-              Text(
-                l.type,
-                style: TextStyle(fontSize: FontSizes.sm, color: c.text3),
-              ),
+              if (selected && l.depth > 0)
+                ..._partActs(context)
+              else
+                Text(
+                  l.type,
+                  style: TextStyle(fontSize: FontSizes.sm, color: c.text3),
+                ),
             ],
           ),
         ),
@@ -765,6 +770,16 @@ class _ViewEditorPageState extends State<ViewEditorPage> {
         ),
       ),
     );
+  }
+
+  /// The picked part's own small buttons: earlier, later, remove.
+  List<Widget> _partActs(BuildContext context) {
+    final s = S.current;
+    return [
+      _iconAct(context, '↑', s.viewEdEarlier, () => widget.onMove(-1)),
+      _iconAct(context, '↓', s.viewEdLater, () => widget.onMove(1)),
+      _iconAct(context, '✕', s.viewEdRemove, widget.onRemove, danger: true),
+    ];
   }
 
   /// One entry of the menu; the picked one carries its actions.
@@ -1140,7 +1155,20 @@ class _ViewEditorPageState extends State<ViewEditorPage> {
             ? [_note(context, s.viewEdNothingPicked)]
             : [
                 _label(context, p.type),
-                Text(p.id, style: Theme.of(context).textTheme.titleMedium),
+                Row(
+                  spacing: AppSpacing.xs,
+                  children: [
+                    Expanded(
+                      child: Text(
+                        p.id,
+                        maxLines: 1,
+                        overflow: .ellipsis,
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                    ),
+                    if (!p.root) ..._partActs(context),
+                  ],
+                ),
                 Gaps.md,
                 if (p.columns case final columns?) ...[
                   _label(context, s.viewEdPlace),
@@ -1175,18 +1203,11 @@ class _ViewEditorPageState extends State<ViewEditorPage> {
                   _label(context, s.viewEdProperties),
                   Gaps.sm,
                   for (final f in p.fields) ...[
-                    Row(
-                      spacing: AppSpacing.sm,
-                      children: [
-                        Expanded(
-                          child: _PropField(
-                            key: ValueKey('${p.id}/${f.name}'),
-                            vm: f,
-                            onDone: (text) => widget.onProp(f.name, text),
-                          ),
-                        ),
-                        _small(s.viewEdBind, () => widget.onBind(f.name)),
-                      ],
+                    _PropField(
+                      key: ValueKey('${p.id}/${f.name}'),
+                      vm: f,
+                      onDone: (text) => widget.onProp(f.name, text),
+                      onBind: () => widget.onBind(f.name),
                     ),
                     Gaps.sm,
                   ],
@@ -1194,30 +1215,6 @@ class _ViewEditorPageState extends State<ViewEditorPage> {
                   Gaps.md,
                 ],
                 if (p.action case final a?) ..._onPress(context, p.id, a),
-                if (!p.root) ...[
-                  _label(context, s.viewEdOrder),
-                  Gaps.sm,
-                  Row(
-                    spacing: AppSpacing.sm,
-                    children: [
-                      _small(s.viewEdEarlier, () => widget.onMove(-1)),
-                      _small(s.viewEdLater, () => widget.onMove(1)),
-                    ],
-                  ),
-                  Gaps.md,
-                  Align(
-                    alignment: .centerLeft,
-                    child: SizedBox(
-                      height: AppSizes.smallButton,
-                      child: Button.danger(
-                        label: s.viewEdRemove,
-                        onPressed: widget.onRemove,
-                        size: .small,
-                        fontSize: FontSizes.md,
-                      ),
-                    ),
-                  ),
-                ],
               ],
       ),
     );
@@ -1248,10 +1245,18 @@ class _ViewEditorPageState extends State<ViewEditorPage> {
 /// One property of the picked part: its text is written when the field is
 /// left or Enter is pressed, not on every key.
 class _PropField extends StatefulWidget {
-  const _PropField({required this.vm, required this.onDone, super.key});
+  const _PropField({
+    required this.vm,
+    required this.onDone,
+    this.onBind,
+    super.key,
+  });
 
   final EditorPropVm vm;
   final ValueChanged<String> onDone;
+
+  /// *Bind…*: a button at the field's end; none when null.
+  final VoidCallback? onBind;
 
   @override
   State<_PropField> createState() => _PropFieldState();
@@ -1301,12 +1306,27 @@ class _PropFieldState extends State<_PropField> {
       focusNode: _focus,
       onSubmitted: (_) => _done(),
       style: TextStyle(
-        fontSize: FontSizes.md,
+        fontSize: FontSizes.lg,
         color: widget.vm.bound ? c.emberSoft : c.text1,
       ),
       decoration: InputDecoration(
         labelText: widget.vm.name,
         contentPadding: Insets.formField,
+        suffixIcon: switch (widget.onBind) {
+          null => null,
+          final bind => Tooltip(
+            message: S.current.viewEdBind,
+            child: InkWell(
+              key: ValueKey('bind-${widget.vm.name}'),
+              onTap: bind,
+              child: AppIconView(
+                AppIcon.uiBind,
+                size: IconSizes.md,
+                color: widget.vm.bound ? c.emberSoft : c.text3,
+              ),
+            ),
+          ),
+        },
       ),
     );
   }
