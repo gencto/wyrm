@@ -1,0 +1,390 @@
+import 'dart:convert';
+
+import 'package:fast_immutable_collections/fast_immutable_collections.dart';
+import 'package:models/json_value.dart';
+
+import 'view_doc.dart';
+
+/// A page of a view project as the builder edits it
+/// (docs/design/specs/views-builder.md, phase 5): its parts by id, as the
+/// document writes them. The document stays A2UI: [pageDraftOf] reads one,
+/// [pageDraftText] writes it back as one `createSurface` and one
+/// `updateComponents`, and every edit below returns a new draft.
+final class ViewPageDraft {
+  const ViewPageDraft({
+    required this.surfaceId,
+    required this.catalogId,
+    required this.parts,
+  });
+
+  final String surfaceId;
+  final String catalogId;
+
+  /// Part id → its definition (`id`, `component`, properties).
+  final IMap<String, JsonMap> parts;
+
+  /// The id every page's tree starts at.
+  static const root = 'root';
+
+  @override
+  bool operator ==(Object other) =>
+      other is ViewPageDraft &&
+      other.surfaceId == surfaceId &&
+      other.catalogId == catalogId &&
+      other.parts == parts;
+
+  @override
+  int get hashCode => Object.hash(surfaceId, catalogId, parts);
+}
+
+/// The catalog a new page names.
+const viewCatalogId = 'wyrm:views/0.1';
+
+/// The parts that hold other parts, and the property that names them.
+const _containers = {'Column', 'Row', 'Grid', 'Card'};
+
+/// [jsonl] as a draft; null when it has no `createSurface` (not a page).
+ViewPageDraft? pageDraftOf(String jsonl) {
+  final doc = parseViewDoc(jsonl);
+  final surface = doc.surfaceId;
+  if (surface == null) {
+    return null;
+  }
+  return ViewPageDraft(
+    surfaceId: surface,
+    catalogId: doc.catalogId ?? viewCatalogId,
+    parts: doc.components.lock,
+  );
+}
+
+/// An empty dashboard page: a `Grid` at the root.
+ViewPageDraft emptyGridPage(String surfaceId) => ViewPageDraft(
+  surfaceId: surfaceId,
+  catalogId: viewCatalogId,
+  parts: {
+    ViewPageDraft.root: _part({
+      'id': ViewPageDraft.root,
+      'component': 'Grid',
+      'children': <String>[],
+      'cells': <Object?>[],
+    }),
+  }.lock,
+);
+
+/// [d] as the document's text: two lines, the parts in tree order (what
+/// the tree does not reach comes last, so nothing is lost).
+String pageDraftText(ViewPageDraft d) {
+  final order = [for (final l in layersOf(d)) l.id];
+  final rest = d.parts.keys.where((id) => !order.contains(id)).toList()..sort();
+  return '${[
+    jsonEncode({
+      'version': 'v0.9',
+      'createSurface': {'surfaceId': d.surfaceId, 'catalogId': d.catalogId},
+    }),
+    jsonEncode({
+      'version': 'v0.9',
+      'updateComponents': {
+        'surfaceId': d.surfaceId,
+        'components': [
+          for (final id in [...order, ...rest]) d.parts[id]!.raw,
+        ],
+      },
+    }),
+  ].join('\n')}\n';
+}
+
+/// One row of *Layers*: a part and how deep it sits.
+final class ViewLayer {
+  const ViewLayer(this.id, this.type, this.depth);
+
+  final String id;
+
+  /// The part's `component`; empty when it names none.
+  final String type;
+  final int depth;
+}
+
+/// The parts of [d] in tree order from the root (drawing order: a later
+/// row is drawn over an earlier one). A part named twice is listed once.
+List<ViewLayer> layersOf(ViewPageDraft d) {
+  final out = <ViewLayer>[];
+  final seen = <String>{};
+  void walk(String id, int depth) {
+    final part = d.parts[id];
+    if (part == null || !seen.add(id)) {
+      return;
+    }
+    out.add(ViewLayer(id, partTypeOf(part) ?? '', depth));
+    for (final child in childIdsOf(part)) {
+      walk(child, depth + 1);
+    }
+  }
+
+  walk(ViewPageDraft.root, 0);
+  return out;
+}
+
+/// The part that holds [id]; null for the root and for what nothing holds.
+String? parentOf(ViewPageDraft d, String id) {
+  for (final MapEntry(:key, :value) in d.parts.entries) {
+    if (childIdsOf(value).contains(id)) {
+      return key;
+    }
+  }
+  return null;
+}
+
+/// The container a new part goes into when [selected] is picked: the
+/// selected part when it holds parts, else the one that holds it, else the
+/// root.
+String containerFor(ViewPageDraft d, String? selected) {
+  bool holds(String? id) => switch (d.parts[id ?? '']) {
+    final part? => _containers.contains(partTypeOf(part)),
+    null => false,
+  };
+  if (holds(selected)) {
+    return selected!;
+  }
+  final parent = selected == null ? null : parentOf(d, selected);
+  return holds(parent) ? parent! : ViewPageDraft.root;
+}
+
+/// What a new part of [type] starts with.
+Map<String, Object?> _fresh(String type) => switch (type) {
+  'Text' => {'text': 'Text'},
+  'Value' => {'label': 'Value', 'value': 0},
+  'Lamp' => {'label': 'Lamp', 'on': false},
+  'Trend' => {'title': 'Trend', 'series': <Object?>[]},
+  'AlarmList' => {'title': 'Alarms'},
+  'Symbol' => {'kind': 'pump'},
+  'Switch' => {'label': 'Switch', 'value': false},
+  'Slider' => {'label': 'Slider', 'value': 0, 'min': 0, 'max': 100},
+  'Button' => {'label': 'Button'},
+  'Card' => {'title': 'Card', 'children': <String>[]},
+  'Grid' => {'children': <String>[], 'cells': <Object?>[]},
+  'Column' || 'Row' => {'children': <String>[]},
+  _ => {},
+};
+
+/// The width a new part of [type] takes on a grid, in columns.
+int _freshWidth(String type) => switch (type) {
+  'Trend' || 'AlarmList' || 'Grid' => 8,
+  'Card' || 'Column' || 'Row' => 6,
+  'Text' => 12,
+  _ => 3,
+};
+
+/// Adds a part of [type] at the end of the container [into] (the root by
+/// default) and returns the draft with the new part's id. Null when [into]
+/// is not a container of [d].
+(ViewPageDraft, String)? addPart(
+  ViewPageDraft d,
+  String type, {
+  String into = ViewPageDraft.root,
+}) {
+  final parent = d.parts[into];
+  final kind = parent == null ? null : partTypeOf(parent);
+  if (parent == null || !_containers.contains(kind)) {
+    return null;
+  }
+  final base = type.toLowerCase();
+  var n = 1;
+  while (d.parts.containsKey('$base$n')) {
+    n++;
+  }
+  final id = '$base$n';
+  final children = [...childIdsOf(parent), id];
+  final next = {..._raw(parent), 'children': children};
+  if (kind == 'Grid') {
+    next['cells'] = [
+      ..._cells(parent, children.length - 1),
+      {'w': _freshWidth(type)},
+    ];
+  }
+  return (
+    ViewPageDraft(
+      surfaceId: d.surfaceId,
+      catalogId: d.catalogId,
+      parts: d.parts
+          .add(into, _part(next))
+          .add(id, _part({'id': id, 'component': type, ..._fresh(type)})),
+    ),
+    id,
+  );
+}
+
+/// Removes the part [id] with everything it holds. The root stays.
+ViewPageDraft removePart(ViewPageDraft d, String id) {
+  if (id == ViewPageDraft.root || !d.parts.containsKey(id)) {
+    return d;
+  }
+  final gone = <String>{};
+  void collect(String at) {
+    final part = d.parts[at];
+    if (part != null && gone.add(at)) {
+      childIdsOf(part).forEach(collect);
+    }
+  }
+
+  collect(id);
+  var parts = d.parts.removeWhere((key, _) => gone.contains(key));
+  final holder = parentOf(d, id);
+  final parent = holder == null ? null : d.parts[holder];
+  if (holder != null && parent != null) {
+    final before = childIdsOf(parent).toList();
+    final at = before.indexOf(id);
+    final next = {
+      ..._raw(parent),
+      'children': [...before]..removeAt(at),
+    };
+    if (partTypeOf(parent) == 'Grid') {
+      next['cells'] = _cells(parent, before.length)..removeAt(at);
+    }
+    parts = parts.add(holder, _part(next));
+  }
+  return ViewPageDraft(
+    surfaceId: d.surfaceId,
+    catalogId: d.catalogId,
+    parts: parts,
+  );
+}
+
+/// Moves the part [id] to the place [to] among its container's children
+/// (its cell goes with it). The draft as it is when nothing moves.
+ViewPageDraft movePart(ViewPageDraft d, String id, {required int to}) {
+  final holder = parentOf(d, id);
+  final parent = holder == null ? null : d.parts[holder];
+  if (holder == null || parent == null) {
+    return d;
+  }
+  final children = childIdsOf(parent).toList();
+  final from = children.indexOf(id);
+  final at = to.clamp(0, children.length - 1);
+  if (from == at) {
+    return d;
+  }
+  final next = {
+    ..._raw(parent),
+    'children': children..insert(at, children.removeAt(from)),
+  };
+  if (partTypeOf(parent) == 'Grid') {
+    final cells = _cells(parent, children.length);
+    next['cells'] = cells..insert(at, cells.removeAt(from));
+  }
+  return _with(d, holder, next);
+}
+
+/// The widths of a grid a cell is set at.
+enum ViewCellWidth { desktop, tablet, phone }
+
+/// Sets the cell of the part [id] on its grid: [columns] at the width [at]
+/// (1…12), or its height in [rows] (0: as high as its content). The draft
+/// as it is when [id] is not on a grid.
+ViewPageDraft setCell(
+  ViewPageDraft d,
+  String id, {
+  ViewCellWidth at = .desktop,
+  int? columns,
+  int? rows,
+}) {
+  final holder = parentOf(d, id);
+  final parent = holder == null ? null : d.parts[holder];
+  if (holder == null || parent == null || partTypeOf(parent) != 'Grid') {
+    return d;
+  }
+  final children = childIdsOf(parent).toList();
+  final cells = _cells(parent, children.length);
+  final i = children.indexOf(id);
+  final cell = {...cells[i]};
+  if (columns != null) {
+    cell[switch (at) {
+      .desktop => 'w',
+      .tablet => 'tablet',
+      .phone => 'phone',
+    }] = columns.clamp(
+      1,
+      12,
+    );
+  }
+  if (rows != null) {
+    if (rows <= 0) {
+      cell.remove('h');
+    } else {
+      cell['h'] = rows.clamp(1, 24);
+    }
+  }
+  cells[i] = cell;
+  return _with(d, holder, {..._raw(parent), 'cells': cells});
+}
+
+/// The cell of the part [id] as its grid writes it; null when it is not on
+/// a grid.
+JsonMap? cellOf(ViewPageDraft d, String id) {
+  final holder = parentOf(d, id);
+  final parent = holder == null ? null : d.parts[holder];
+  if (parent == null || partTypeOf(parent) != 'Grid') {
+    return null;
+  }
+  final children = childIdsOf(parent).toList();
+  return _part(_cells(parent, children.length)[children.indexOf(id)]);
+}
+
+/// Sets the property [name] of the part [id] to [value] (JSON), or takes
+/// it away with null. `id` and `component` are not properties.
+ViewPageDraft setProp(
+  ViewPageDraft d,
+  String id,
+  String name,
+  JsonValue? value,
+) {
+  final part = d.parts[id];
+  if (part == null || name == 'id' || name == 'component') {
+    return d;
+  }
+  final next = {..._raw(part)};
+  if (value == null) {
+    next.remove(name);
+  } else {
+    next[name] = value.raw;
+  }
+  return _with(d, id, next);
+}
+
+ViewPageDraft _with(ViewPageDraft d, String id, Map<String, Object?> part) {
+  final next = _part(part);
+  return next == d.parts[id]
+      ? d
+      : ViewPageDraft(
+          surfaceId: d.surfaceId,
+          catalogId: d.catalogId,
+          parts: d.parts.add(id, next),
+        );
+}
+
+/// The cells of the grid [grid], one per child ([count]): what the
+/// document leaves out is a whole row.
+List<Map<String, Object?>> _cells(JsonMap grid, int count) {
+  final written = switch (grid.raw['cells']) {
+    final List<Object?> l => l,
+    _ => const <Object?>[],
+  };
+  return [
+    for (var i = 0; i < count; i++)
+      switch (written.elementAtOrNull(i)) {
+        final Map<Object?, Object?> m => {
+          for (final MapEntry(:key, :value) in m.entries) '$key': value,
+        },
+        _ => <String, Object?>{'w': 12},
+      },
+  ];
+}
+
+/// [m] as the document writes it, its keys as texts.
+Map<String, Object?> _raw(JsonMap m) => {
+  for (final MapEntry(:key, :value) in m.raw.entries) '$key': value,
+};
+
+JsonMap _part(Map<String, Object?> m) => switch (JsonValue.of(m)) {
+  final JsonMap j => j,
+  _ => throw StateError('a map decodes to a map'),
+};
