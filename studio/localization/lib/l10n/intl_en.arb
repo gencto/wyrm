@@ -2771,5 +2771,17 @@
     "viewEdPageFree": "free",
     "viewEdPageParam": "{name}: a child of {node}",
     "@viewEdPageParam": {"placeholders": {"name": {"type": "String"}, "node": {"type": "String"}}},
-    "viewEdPagesNote": "A page with a variable is one layout opened for many things: its keys are written relative to it."
+    "viewEdPagesNote": "A page with a variable is one layout opened for many things: its keys are written relative to it.",
+    "bindTitle": "Bind {prop} of {part}",
+    "@bindTitle": {"placeholders": {"prop": {"type": "String"}, "part": {"type": "String"}}},
+    "bindNote": "Pick a value. You see what you may read.",
+    "bindKey": "Key",
+    "bindRelative": "Write it relative to the page's variable",
+    "bindRemove": "Remove the binding",
+    "bindDo": "Bind",
+    "bindReading": "Reading…",
+    "bindNothing": "Nothing below it.",
+    "bindFailed": "It did not answer.",
+    "bindWritable": "writable",
+    "viewEdBind": "Bind…"
 }

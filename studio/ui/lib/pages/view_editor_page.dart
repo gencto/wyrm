@@ -352,6 +352,7 @@ class ViewEditorPage extends StatefulWidget {
     required this.onMenuPick,
     required this.onMenu,
     required this.onAddGroup,
+    required this.onBind,
     super.key,
   });
 
@@ -388,6 +389,9 @@ class ViewEditorPage extends StatefulWidget {
   final ValueChanged<String> onMenuPick;
   final ValueChanged<EditorMenuAct> onMenu;
   final VoidCallback onAddGroup;
+
+  /// *Bind…* of the picked part's property, by its name.
+  final ValueChanged<String> onBind;
 
   @override
   State<ViewEditorPage> createState() => _ViewEditorPageState();
@@ -995,10 +999,18 @@ class _ViewEditorPageState extends State<ViewEditorPage> {
                   _label(context, s.viewEdProperties),
                   Gaps.sm,
                   for (final f in p.fields) ...[
-                    _PropField(
-                      key: ValueKey('${p.id}/${f.name}'),
-                      vm: f,
-                      onDone: (text) => widget.onProp(f.name, text),
+                    Row(
+                      spacing: AppSpacing.sm,
+                      children: [
+                        Expanded(
+                          child: _PropField(
+                            key: ValueKey('${p.id}/${f.name}'),
+                            vm: f,
+                            onDone: (text) => widget.onProp(f.name, text),
+                          ),
+                        ),
+                        _small(s.viewEdBind, () => widget.onBind(f.name)),
+                      ],
                     ),
                     Gaps.sm,
                   ],

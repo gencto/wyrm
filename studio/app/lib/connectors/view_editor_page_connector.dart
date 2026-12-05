@@ -23,8 +23,7 @@ import '../mappers/view_editor_mappers.dart';
 import '../navigation/go_action.dart';
 import '../navigation/view_project_actions.dart';
 
-/// The views builder (docs/design/specs/views-builder.md) on the draft of
-/// the kept project [id]; every edit is one `EditViewDraftAction`.
+/// The views builder on the draft of the kept project [id].
 @RoutePage()
 class ViewEditorPageConnector extends StatelessWidget {
   const ViewEditorPageConnector({required this.id, super.key});
@@ -59,6 +58,7 @@ class ViewEditorPageConnector extends StatelessWidget {
       onMenuPick: vm.onMenuPick,
       onMenu: (act) => vm.onEdit(act.edit),
       onAddGroup: () => addViewMenuGroup(context),
+      onBind: (name) => bindViewProp(context, name),
     ),
   );
 }

@@ -73,7 +73,7 @@ List<ViewPropField> propFieldsOf(ViewPageDraft d, String id) {
 }
 
 /// What [text], typed into the field of the property [name], writes: a key
-/// (`wy/…`) binds the property to it; nothing takes the property away; a
+/// (`wy/…`, or `{variable}/…` of the page) binds the property to it; nothing takes the property away; a
 /// word stays a word; elsewhere `true`, `false` and a number are that.
 JsonValue? propValueOf(String name, String text) {
   final t = text.trim();
@@ -83,6 +83,10 @@ JsonValue? propValueOf(String name, String text) {
   final key = t.startsWith('/') ? t.substring(1) : t;
   if (key.startsWith('wy/')) {
     return JsonValue.of({'path': '/$key'});
+  }
+  // A key relative to a variable of the page: `{device}/temp`.
+  if (RegExp(r'^\{[a-z0-9_]+\}(/|$)').hasMatch(key)) {
+    return JsonValue.of({'path': key});
   }
   if (_words.contains(name)) {
     return JsonText(t);

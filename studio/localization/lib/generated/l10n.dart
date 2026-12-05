@@ -21693,6 +21693,91 @@ class S {
       args: [],
     );
   }
+
+  /// `Bind {prop} of {part}`
+  String bindTitle(String prop, String part) {
+    return Intl.message(
+      'Bind $prop of $part',
+      name: 'bindTitle',
+      desc: '',
+      args: [prop, part],
+    );
+  }
+
+  /// `Pick a value. You see what you may read.`
+  String get bindNote {
+    return Intl.message(
+      'Pick a value. You see what you may read.',
+      name: 'bindNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Key`
+  String get bindKey {
+    return Intl.message('Key', name: 'bindKey', desc: '', args: []);
+  }
+
+  /// `Write it relative to the page's variable`
+  String get bindRelative {
+    return Intl.message(
+      'Write it relative to the page\'s variable',
+      name: 'bindRelative',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Remove the binding`
+  String get bindRemove {
+    return Intl.message(
+      'Remove the binding',
+      name: 'bindRemove',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Bind`
+  String get bindDo {
+    return Intl.message('Bind', name: 'bindDo', desc: '', args: []);
+  }
+
+  /// `Reading…`
+  String get bindReading {
+    return Intl.message('Reading…', name: 'bindReading', desc: '', args: []);
+  }
+
+  /// `Nothing below it.`
+  String get bindNothing {
+    return Intl.message(
+      'Nothing below it.',
+      name: 'bindNothing',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `It did not answer.`
+  String get bindFailed {
+    return Intl.message(
+      'It did not answer.',
+      name: 'bindFailed',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `writable`
+  String get bindWritable {
+    return Intl.message('writable', name: 'bindWritable', desc: '', args: []);
+  }
+
+  /// `Bind…`
+  String get viewEdBind {
+    return Intl.message('Bind…', name: 'viewEdBind', desc: '', args: []);
+  }
 }
 
 class AppLocalizationDelegate extends LocalizationsDelegate<S> {

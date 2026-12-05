@@ -1,4 +1,5 @@
 import 'package:async_redux/async_redux.dart';
+import 'package:business/dependencies.dart';
 import 'package:business/redux/app_state.dart';
 import 'package:business/redux/view_editor/actions/edit_view_draft_action.dart';
 import 'package:business/redux/views/actions/create_view_project_action.dart';
@@ -6,17 +7,21 @@ import 'package:business/redux/views/actions/publish_view_project_action.dart';
 import 'package:business/redux/views/actions/remove_view_project_action.dart';
 import 'package:business/redux/views/actions/set_view_project_meta_action.dart';
 import 'package:business/redux/views/actions/unpublish_view_project_action.dart';
+import 'package:business/wyrm/decode/view_props.dart';
 import 'package:business/wyrm/views/new_view_project.dart';
+import 'package:business/wyrm/views/view_bind.dart';
 import 'package:business/wyrm/views/view_editor.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:models/view_project_meta.dart';
+import 'package:ui/overlays/bind_dialog.dart';
 import 'package:ui/overlays/confirm_dialog.dart';
 import 'package:ui/overlays/name_dialog.dart';
 import 'package:ui/overlays/new_view_dialog.dart';
 import 'package:ui/pages/views_page.dart';
 
+import '../common/app_store.dart';
 import '../mappers/view_project_mappers.dart';
 import '../navigation/view_project_actions.dart';
 
@@ -121,6 +126,59 @@ Future<void> addViewMenuGroup(BuildContext context) async {
     await StoreProvider.dispatchAndWait<AppState>(
       context,
       EditViewDraftAction(MenuEditAddGroup(name)),
+    );
+  }
+}
+
+/// *Bind…* of the property [name] of the part picked in the builder: the
+/// tree of the viewed site, read with the session; the value picked there
+/// is what the property reads (relative to the page's variable when it is
+/// under it).
+Future<void> bindViewProp(BuildContext context, String name) async {
+  final store = AppStore.of(context);
+  final editor = SelectViewEditor(store.state);
+  final (draft, part) = (editor.draft, editor.selected);
+  final root = SelectSite(store.state).root;
+  if (draft == null || part == null || root == null) {
+    return;
+  }
+  final api = (store.dependencies! as AppDependencies).wyrm;
+  final params = editor.pageInfos
+      .where((p) => p.id == editor.page)
+      .firstOrNull
+      ?.params;
+  final bound = propFieldsOf(
+    draft,
+    part,
+  ).where((f) => f.name == name && f.bound).firstOrNull;
+  final answer = await BindDialog.ask(
+    context,
+    title: S.current.bindTitle(name, part),
+    root: root,
+    load: (key) async => [
+      for (final n in await bindNodesUnder(api, key))
+        BindNodeVm(
+          key: n.key,
+          name: n.name,
+          type: n.type?.wire,
+          writable: n.writable,
+          opens: n.hasNodes,
+        ),
+    ],
+    relative: params == null || params.isEmpty
+        ? null
+        : (key) => relativeBindKey(key, params),
+    bound: bound?.text,
+  );
+  if (answer != null && context.mounted) {
+    await StoreProvider.dispatchAndWait<AppState>(
+      context,
+      EditViewDraftAction(
+        ViewEditProp(
+          name,
+          answer.remove ? null : propValueOf(name, answer.key ?? ''),
+        ),
+      ),
     );
   }
 }
