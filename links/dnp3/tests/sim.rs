@@ -644,15 +644,19 @@ async fn a_silent_outstation_goes_stale_then_bad() {
     let done = AtomicBool::new(false);
     let watch = async {
         let mut seen = Vec::new();
-        while !done.load(Ordering::Acquire) {
+        loop {
+            // Read before the stop check: the last reading sees what `bad` saw.
+            let stop = done.load(Ordering::Acquire);
             if let Some(q) = qual(&h, "c1/d1/ai_0") {
                 if seen.last() != Some(&q) {
                     seen.push(q);
                 }
             }
+            if stop {
+                break seen;
+            }
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
-        seen
     };
     let bad = async {
         wait("bad/comm_fail", || {
