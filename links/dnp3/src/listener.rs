@@ -101,7 +101,7 @@ pub struct Cfg {
     pub identify: Duration,
     pub default_address: u16,
     pub allowed: Vec<Net>,
-    pub arrivals: Option<mpsc::Sender<Arrival>>,
+    pub arrivals: Option<mpsc::Sender<Arrival<crate::Dev>>>,
     /// Sessions open at once at most.
     pub max_sessions: usize,
 }

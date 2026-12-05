@@ -610,8 +610,17 @@ async fn run_driver<L: Link>(
                 None => return,
             },
             Some(ev) = events.recv() => {
-                let bound = ctx.driver_timeout();
-                match guarded(tokio::time::timeout(bound, link.on_event(ev))).await {
+                // with the events that wait behind it, each with its own bound
+                let mut batch = vec![ev];
+                while batch.len() < crate::ctx::EVENT_DEPTH {
+                    match events.try_recv() {
+                        Ok(ev) => batch.push(ev),
+                        Err(_) => break,
+                    }
+                }
+                let n = u32::try_from(batch.len()).unwrap_or(u32::MAX);
+                let bound = ctx.driver_timeout().saturating_mul(n);
+                match guarded(tokio::time::timeout(bound, link.on_events(batch))).await {
                     Ok(Ok(())) => {}
                     Ok(Err(_)) => warn!("link event not handled in time"),
                     Err(()) => {

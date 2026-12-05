@@ -676,14 +676,14 @@ fn transport_error(results: &[(PointId, Result<Value, DriverError>)]) -> Option<
 /// What the owner serves next: one of its requests, or (a server) a
 /// request of the remote side that [`Driver::remote`] took and that
 /// [`Driver::apply_remote`] answers next.
-pub(super) enum Next {
+pub(super) enum Next<D: Driver> {
     Req(Req),
     /// [`Driver::remote`] took a request.
     Remote(std::result::Result<(), DriverError>),
     /// An action answered later ([`Driver::invoke_later`]) is done.
     Later(std::result::Result<LaterDone, tokio::task::JoinError>),
     /// A device came to a listening connection ([`Driver::arrivals`]).
-    Arrival(std::result::Result<super::super::Arrival, DriverError>),
+    Arrival(std::result::Result<super::super::Arrival<D::Dev>, DriverError>),
 }
 
 /// Serve requests on an open transport. `None` = stopped; `Some(err)` =
@@ -706,7 +706,7 @@ async fn serve<D: Driver>(
         // to a listening connection (never both: a server does not listen).
         let far = async {
             if server {
-                Next::Remote(D::remote(t).await)
+                Next::<D>::Remote(D::remote(t).await)
             } else if listens {
                 Next::Arrival(D::arrivals(t).await)
             } else {
@@ -733,16 +733,18 @@ async fn serve<D: Driver>(
                 continue;
             }
             Next::Arrival(Ok(a)) => {
-                // Known already: nothing to add (the common case, a session
-                // that came again).
-                if !o.devs.contains_key(&a.name) {
-                    let name = a.name.clone();
-                    let ev = FwEvent::Arrive {
+                // Known already, running or not: nothing to add (the common
+                // case, a session that came again).
+                let known = o.view.read().await.names.contains(&a.name);
+                if !known {
+                    let ev = FwEvent::<D>::Arrive {
                         conn: o.conn.clone(),
                         arrival: a,
                     };
-                    if !o.ctx.post(Box::new(ev)) {
-                        warn!(conn = %o.conn, device = %name, "device came, not added: the link is busy");
+                    if let Err(e) = o.ctx.post(ev) {
+                        if let FwEvent::Arrive { arrival, .. } = &e.event {
+                            warn!(conn = %o.conn, device = %arrival.name, "device came, not added: {e}");
+                        }
                     }
                 }
                 continue;

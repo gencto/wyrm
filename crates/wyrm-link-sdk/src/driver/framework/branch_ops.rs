@@ -578,10 +578,11 @@ impl<D: Driver> Framework<D> {
         node: Node,
         created: &mut Vec<Value>,
     ) -> Result<()> {
-        let mut new = Vec::new();
         {
-            let d = self.dev_mut(conn, dev)?;
-            for c in node.children {
+            // Names first, without a copy of any: none twice, none taken.
+            let d = &*self.dev_mut(conn, dev)?;
+            let mut seen: std::collections::HashSet<&str> = d.subfolders(&folder).collect();
+            for c in &node.children {
                 if c.level != branch::Level::Point {
                     return Err(LinkError::invalid_parameter(format!(
                         "{}: a merge into a folder that is there takes points only",
@@ -590,50 +591,47 @@ impl<D: Driver> Framework<D> {
                 }
                 valid_name(&c.name)?;
                 diag_reserved::<D>(&c.name)?;
-                if d.taken(&folder, &c.name) || new.iter().any(|(n, _)| *n == c.name) {
+                let in_folder = d.points.get(&c.name).is_some_and(|p| p.folder == folder);
+                if in_folder || !seen.insert(c.name.as_str()) {
                     return Err(exists_err(&c.name));
                 }
-                // Checked like an imported point (secrets never taken).
-                let here = format!("{conn}/{dev}/{}", c.name);
-                let tree = import_params::<D::Point>(&here, &c.params, &mut Vec::new())?;
-                let slot = Slot::parse(tree);
-                if slot.cfg.is_none() {
-                    return Err(LinkError::invalid_parameter(format!(
-                        "{here}: {}",
-                        slot.error.unwrap_or_default()
-                    )));
-                }
-                new.push((
-                    c.name,
-                    PointEntry {
-                        slot,
-                        folder: folder.clone(),
-                    },
-                ));
             }
+        }
+        let mut names = Vec::with_capacity(node.children.len());
+        let mut new = Vec::with_capacity(node.children.len());
+        for c in node.children {
+            // Checked like an imported point (secrets never taken).
+            let here = format!("{conn}/{dev}/{}", c.name);
+            let tree = import_params::<D::Point>(&here, &c.params, &mut Vec::new())?;
+            let slot = Slot::parse(tree);
+            if slot.cfg.is_none() {
+                return Err(LinkError::invalid_parameter(format!(
+                    "{here}: {}",
+                    slot.error.unwrap_or_default()
+                )));
+            }
+            names.push(c.name);
+            new.push(slot);
         }
         if new.is_empty() {
             return Ok(());
         }
-        let names: Vec<String> = new.iter().map(|(n, _)| n.clone()).collect();
+        let base = below(&format!("{conn}/{dev}"), &folder);
+        // Each point keeps its folder: the last one takes it.
+        let folders =
+            std::iter::repeat_n(folder.clone(), new.len() - 1).chain(std::iter::once(folder));
         let d = self.dev_mut(conn, dev)?;
-        for (n, e) in new {
-            d.points.insert(n, e);
+        for ((n, slot), folder) in names.iter().zip(new).zip(folders) {
+            d.points.insert(n.clone(), PointEntry { slot, folder });
         }
-        let (c, dv) = (conn.to_owned(), dev.to_owned());
-        let undo = names.clone();
-        self.save_or_undo(move |fw| {
-            if let Some(d) = fw
-                .conns
-                .get_mut(c.as_str())
-                .and_then(|c| c.devices.get_mut(dv.as_str()))
-            {
-                for n in &undo {
+        let undo = &names;
+        self.save_or_undo(|fw| {
+            if let Some(d) = fw.conns.get_mut(conn).and_then(|c| c.devices.get_mut(dev)) {
+                for n in undo {
                     d.points.remove(n);
                 }
             }
         })?;
-        let base = below(&format!("{conn}/{dev}"), &folder);
         for n in &names {
             self.declare_point(conn, dev, n).await?;
             created.push(Value::Str(format!("{base}/{n}")));

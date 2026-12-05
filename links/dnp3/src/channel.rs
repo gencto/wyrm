@@ -287,7 +287,7 @@ pub struct Listened {
     /// frame in time.
     pub default_address: u16,
     /// Where the identified outstations go (`None`: `auto_add` is off).
-    pub arrivals: Option<mpsc::Sender<Arrival>>,
+    pub arrivals: Option<mpsc::Sender<Arrival<crate::Dev>>>,
 }
 
 /// Who a channel serves.
@@ -615,10 +615,16 @@ impl Task {
                 ),
                 ("peer_ip".to_owned(), wyrm_core::Value::Str(ip)),
             ]));
+            let dev = match <crate::Dev as wyrm_link_sdk::driver::Params>::from_value(&params) {
+                Ok(dev) => dev,
+                Err(e) => {
+                    debug!(peer = %l.peer, "arrival not reported: {e}");
+                    return;
+                }
+            };
             let arrival = Arrival {
                 name,
-                kind: String::new(),
-                params,
+                dev,
                 display: Some(format!("Outstation {address}")),
             };
             if tx.try_send(arrival).is_err() {

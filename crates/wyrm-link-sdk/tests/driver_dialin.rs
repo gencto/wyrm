@@ -19,20 +19,23 @@ use wyrm_core::status::StatusCode;
 use wyrm_core::{NodeMeta, Perm, Status, TypeCode, Value};
 use wyrm_link_sdk::driver::branch::{Level as BLevel, Node};
 use wyrm_link_sdk::driver::{
-    Arrival, Driver, DriverError, FolderImport, Framework, Level, PointId, Target, Tree,
+    Arrival, Driver, DriverError, FolderImport, Framework, Level, NodeState, PointId, Target, Tree,
 };
 use wyrm_link_sdk::{LinkError, Params, TestHarness};
 
 /// The arrivals of each test's connection, by its `tag`.
-type Door = (mpsc::Sender<Arrival>, Option<mpsc::Receiver<Arrival>>);
+type Door = (
+    mpsc::Sender<Arrival<Dev>>,
+    Option<mpsc::Receiver<Arrival<Dev>>>,
+);
 
 static DOORS: LazyLock<Mutex<HashMap<u32, Door>>> = LazyLock::new(Default::default);
 
-fn door(tag: u32) -> mpsc::Sender<Arrival> {
+fn door(tag: u32) -> mpsc::Sender<Arrival<Dev>> {
     let mut d = DOORS.lock().unwrap();
     d.entry(tag)
         .or_insert_with(|| {
-            let (tx, rx) = mpsc::channel(8);
+            let (tx, rx) = mpsc::channel(64);
             (tx, Some(rx))
         })
         .0
@@ -45,6 +48,8 @@ struct Conn {
     tag: u32,
     #[param(default = true)]
     listen: bool,
+    #[param(default = 3)]
+    max: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Params)]
@@ -62,7 +67,7 @@ struct Point {
 }
 
 struct Transport {
-    arrivals: Option<mpsc::Receiver<Arrival>>,
+    arrivals: Option<mpsc::Receiver<Arrival<Dev>>>,
 }
 
 struct Dial;
@@ -133,7 +138,7 @@ impl Driver for Dial {
         conn.listen
     }
 
-    async fn arrivals(t: &mut Transport) -> Result<Arrival, DriverError> {
+    async fn arrivals(t: &mut Transport) -> Result<Arrival<Dev>, DriverError> {
         match t.arrivals.as_mut() {
             Some(rx) => rx
                 .recv()
@@ -143,8 +148,8 @@ impl Driver for Dial {
         }
     }
 
-    fn max_devices(_conn: &Conn) -> usize {
-        3
+    fn max_devices(conn: &Conn) -> usize {
+        usize::try_from(conn.max).unwrap_or(0)
     }
 
     fn actions(level: Level, _kind: &str) -> Vec<(&'static str, ActionMeta)> {
@@ -245,7 +250,14 @@ fn map(kv: &[(&str, Value)]) -> Value {
 }
 
 fn tree(tag: u32) -> Tree {
-    let c1 = map(&[("tag", Value::UInt(tag.into()))]);
+    tree_max(tag, 3)
+}
+
+fn tree_max(tag: u32, max: u32) -> Tree {
+    let c1 = map(&[
+        ("tag", Value::UInt(tag.into())),
+        ("max", Value::UInt(max.into())),
+    ]);
     Tree(map(&[("connections", map(&[("c1", c1)]))]))
 }
 
@@ -261,11 +273,10 @@ async fn exists(h: &H, path: &str) -> bool {
     h.meta(path).await.1.is_some()
 }
 
-fn arrival(address: u32) -> Arrival {
+fn arrival(address: u32) -> Arrival<Dev> {
     Arrival {
         name: format!("dev_{address}"),
-        kind: String::new(),
-        params: map(&[("address", Value::UInt(address.into()))]),
+        dev: Dev { address },
         display: Some(format!("Device {address}")),
     }
 }
@@ -395,4 +406,47 @@ async fn a_merge_fills_the_folder() {
     })
     .await;
     assert!(exists(&h, "c1/dev_5/book/r50").await);
+}
+
+/// A burst of devices that dial in at once (handled by the link task in
+/// batches, re-planned once per batch) all appear, each polled, and an
+/// arrival of a stopped device leaves it stopped.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_burst_of_arrivals_all_appear() {
+    let tag = 4;
+    let n = 40;
+    let tx = door(tag);
+    let h = H::start(tree_max(tag, n)).await;
+    for a in 0..n {
+        tx.send(arrival(100 + a)).await.unwrap();
+    }
+    for a in 0..n {
+        let path = format!("c1/dev_{}", 100 + a);
+        wait(&path.clone(), async || exists(&h, &path).await).await;
+    }
+    let r = h
+        .invoke(
+            "c1/dev_139",
+            "create_from_book",
+            map(&[]),
+            Some(h.ptok(Perm::Config)),
+        )
+        .await;
+    assert_eq!(status(&r), Some(Status::Ok), "{r:?}");
+    wait("r1391 polled", async || {
+        h.ctx().last("c1/dev_139/book/r1391").map(|s| s.v) == Some(Value::UInt(15291))
+    })
+    .await;
+    let r = h
+        .invoke("c1/dev_100", "stop", map(&[]), Some(h.ptok(Perm::Config)))
+        .await;
+    assert_eq!(status(&r), Some(Status::Ok), "{r:?}");
+    tx.send(arrival(100)).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let (_, meta) = h.meta("c1/dev_100").await;
+    assert!(meta.is_some());
+    assert_eq!(
+        h.ctx().last("c1/dev_100/status").map(|s| s.v),
+        Some(Value::UInt(NodeState::Stopped as u64))
+    );
 }

@@ -908,7 +908,7 @@ impl Driver for DlmsDriver {
         matches!(conn, Conn::Listener(_))
     }
 
-    async fn arrivals(t: &mut Transport) -> Result<Arrival, DriverError> {
+    async fn arrivals(t: &mut Transport) -> Result<Arrival<Dev>, DriverError> {
         match &mut t.line {
             Line::Listener(l) => l.arrival().await,
             Line::Session(_) => std::future::pending().await,

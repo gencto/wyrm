@@ -171,13 +171,12 @@ pub struct Remote {
 /// its params (the address it gave), so the name is the driver's stable id
 /// of it (`outstation_1024`, `meter_lgz12345678`).
 #[derive(Debug, Clone)]
-pub struct Arrival {
+pub struct Arrival<Dev> {
     /// The device's name in the tree (a key segment).
     pub name: String,
-    /// Its node kind (`""` on a single-kind level).
-    pub kind: String,
-    /// Its params, checked like those of `add_<kind>`.
-    pub params: Value,
+    /// Its params, typed: the tree keeps `dev.kind()` and `dev.to_map()`,
+    /// checked against the kind's schema like those of `add_<kind>`.
+    pub dev: Dev,
     /// A name for people, if the device told one.
     pub display: Option<String>,
 }
@@ -528,7 +527,7 @@ pub trait Driver: Sized + Send + Sync + 'static {
     /// is not added again, so a driver may report every session it opens.
     fn arrivals(
         _t: &mut Self::Transport,
-    ) -> impl Future<Output = Result<Arrival, DriverError>> + Send {
+    ) -> impl Future<Output = Result<Arrival<Self::Dev>, DriverError>> + Send {
         std::future::pending()
     }
 

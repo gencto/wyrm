@@ -397,7 +397,7 @@ enum Mode {
 pub struct Transport {
     shared: Arc<Shared>,
     mode: Mode,
-    arrivals: Option<mpsc::Receiver<Arrival>>,
+    arrivals: Option<mpsc::Receiver<Arrival<Dev>>>,
     note: Option<String>,
     _task: Task,
 }
@@ -1387,7 +1387,7 @@ impl Driver for Dnp3Driver {
         matches!(conn, Conn::Listener(_))
     }
 
-    async fn arrivals(t: &mut Transport) -> Result<Arrival, DriverError> {
+    async fn arrivals(t: &mut Transport) -> Result<Arrival<Dev>, DriverError> {
         match t.arrivals.as_mut() {
             Some(rx) => rx
                 .recv()

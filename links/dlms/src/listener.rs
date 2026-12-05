@@ -201,7 +201,7 @@ impl Listener {
 
     /// The next meter that came (cancel-safe: only the receipt is
     /// awaited). Its session is kept; with `auto_add` it is reported.
-    pub async fn arrival(&mut self) -> Result<Arrival, DriverError> {
+    pub async fn arrival(&mut self) -> Result<Arrival<crate::Dev>, DriverError> {
         loop {
             let Some(r) = self.rx.recv().await else {
                 return Err(DriverError::Transport("the listener stopped".to_owned()));
@@ -223,21 +223,23 @@ impl Listener {
                 crate::acse::Auth::None => "none",
                 crate::acse::Auth::Low(_) => "low",
             };
+            let params = Value::Map(BTreeMap::from([
+                ("identity".to_owned(), Value::Str(r.identity.clone())),
+                (
+                    "server_address".to_owned(),
+                    Value::UInt(u64::from(login.key.server)),
+                ),
+                (
+                    "client_address".to_owned(),
+                    Value::UInt(u64::from(login.key.client)),
+                ),
+                ("auth".to_owned(), Value::from(auth)),
+            ]));
+            let dev = <crate::Dev as wyrm_link_sdk::driver::Params>::from_value(&params)
+                .map_err(|e| DriverError::Device(e.to_string()))?;
             return Ok(Arrival {
                 name,
-                kind: String::new(),
-                params: Value::Map(BTreeMap::from([
-                    ("identity".to_owned(), Value::Str(r.identity.clone())),
-                    (
-                        "server_address".to_owned(),
-                        Value::UInt(u64::from(login.key.server)),
-                    ),
-                    (
-                        "client_address".to_owned(),
-                        Value::UInt(u64::from(login.key.client)),
-                    ),
-                    ("auth".to_owned(), Value::from(auth)),
-                ])),
+                dev,
                 display: Some(r.identity),
             });
         }

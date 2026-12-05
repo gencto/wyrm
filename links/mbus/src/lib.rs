@@ -433,8 +433,8 @@ pub struct Transport {
     /// The last read cycle, of which meter, when.
     last: Option<(Meter, Instant, Arc<Cycle>)>,
     /// Meters a scan found, for the framework to add.
-    found_tx: mpsc::Sender<Arrival>,
-    found_rx: mpsc::Receiver<Arrival>,
+    found_tx: mpsc::Sender<Arrival<Dev>>,
+    found_rx: mpsc::Receiver<Arrival<Dev>>,
 }
 
 fn driver_error(e: BusError) -> DriverError {
@@ -630,7 +630,7 @@ fn table_of<'a>(
 }
 
 /// The device a scan's meter becomes: its name, display and params.
-fn arrival(f: &Found) -> Option<Arrival> {
+fn arrival(f: &Found) -> Option<Arrival<Dev>> {
     if f.error.is_some() {
         return None;
     }
@@ -662,12 +662,14 @@ fn arrival(f: &Found) -> Option<Arrival> {
             units::manufacturer(i.manufacturer)
         )
     });
-    Some(Arrival {
-        name,
-        kind: String::new(),
-        params: Value::Map(params),
-        display,
-    })
+    let dev = match Dev::from_value(&Value::Map(params)) {
+        Ok(dev) => dev,
+        Err(e) => {
+            tracing::warn!(device = %name, "meter found, not added: {e}");
+            return None;
+        }
+    };
+    Some(Arrival { name, dev, display })
 }
 
 /// The rows of a scan's answer.
@@ -976,7 +978,7 @@ impl Driver for MbusDriver {
         true
     }
 
-    async fn arrivals(t: &mut Transport) -> Result<Arrival, DriverError> {
+    async fn arrivals(t: &mut Transport) -> Result<Arrival<Dev>, DriverError> {
         t.found_rx
             .recv()
             .await
