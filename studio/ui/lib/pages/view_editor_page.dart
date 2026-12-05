@@ -794,8 +794,9 @@ class _ViewEditorPageState extends State<ViewEditorPage> {
   List<Widget> _menuBody(BuildContext context) {
     final s = S.current;
     return [
-      Row(
+      Wrap(
         spacing: AppSpacing.sm,
+        runSpacing: AppSpacing.sm,
         children: [
           _small(s.viewEdMenuAddPage, () => widget.onMenu(.addPage)),
           _small(s.viewEdMenuAddGroup, widget.onAddGroup),
