@@ -2591,6 +2591,7 @@
     "@viewsResultRanAnswer": {"placeholders": {"action": {"type": "String"}, "key": {"type": "String"}, "answer": {"type": "String"}}},
     "viewsResultNoPage": "There is no page {page} to open.",
     "viewsRunning": "Running the action…",
+    "previewKeepInFocus": "Keep in focus",
     "viewsOpening": "Opening the views lab…",
     "@viewsResultNoPage": {"placeholders": {"page": {"type": "String"}}},
     "viewsWrite": "Write",

@@ -20356,6 +20356,16 @@ class S {
     return Intl.message('running', name: 'viewsRunning', desc: '', args: []);
   }
 
+  /// `Keep in focus`
+  String get previewKeepInFocus {
+    return Intl.message(
+      'Keep in focus',
+      name: 'previewKeepInFocus',
+      desc: '',
+      args: [],
+    );
+  }
+
   /// `Opening the views lab…`
   String get viewsOpening {
     return Intl.message(

@@ -71,18 +71,33 @@ final class PreviewWindows {
     closeAll();
   }
 
-  /// The one question a preview window asks: its handoff. Null when there
-  /// is none to give (no session, no such project): the window says so.
+  /// What a preview window asks: its handoff (null when there is none to
+  /// give: no session, no such project; the window says so), or to keep
+  /// its window in focus or let it go.
   Future<Object?> _answer(MethodCall call) async {
-    final id = previewProjectOf(call.arguments);
-    if (PreviewCall.fromWire(call.method) != .handoff || id == null) {
-      throw MissingPluginException('preview: ${call.method}');
+    switch (PreviewCall.fromWire(call.method)) {
+      case .handoff:
+        final id = previewProjectOf(call.arguments);
+        if (id == null) {
+          break;
+        }
+        final handoff = (await _deps.previewHandoff(id))?.placed(
+          window: _open[id]?.window?.id,
+          focused: (await _deps.viewProjects.focused()).contains(id),
+        );
+        _log.fine('preview $id: handoff ${handoff == null ? 'no' : 'given'}');
+        return handoff?.toWire();
+      case .focus:
+        final f = previewFocusOf(call.arguments);
+        if (f == null) {
+          break;
+        }
+        await keepInFocus(f.id, on: f.on);
+        return null;
+      case .stop || .project || null:
+        break;
     }
-    final handoff = (await _deps.previewHandoff(id))?.inWindow(
-      _open[id]?.window?.id,
-    );
-    _log.fine('preview $id: handoff ${handoff == null ? 'refused' : 'given'}');
-    return handoff?.toWire();
+    throw MissingPluginException('preview: ${call.method}');
   }
 
   /// Hands [project], as the views lab holds it now, to its preview window
@@ -103,17 +118,43 @@ final class PreviewWindows {
         .ignore();
   }
 
+  /// The native window of the project [id]'s preview, when one is open.
+  @visibleForTesting
+  Window? windowOf(String id) => _open[id]?.window;
+
+  /// Keeps the preview window of the project [id] in focus ([on]: over the
+  /// other windows, active now and whenever it opens) or lets it go; the
+  /// choice is kept with the project.
+  Future<void> keepInFocus(String id, {required bool on}) async {
+    await _deps.viewProjects.setFocused(id, on: on);
+    if (_open[id]?.window case final w?) {
+      w.isAlwaysOnTop = on;
+      if (on) {
+        w.focus();
+      }
+    }
+  }
+
   /// Shows the preview window of the project [id] (titled [title]): the
   /// one open already, in front, or a new one.
+  ///
+  /// By default the window opens in front of the others without taking
+  /// the focus from the work in hand, and stays a window like any other;
+  /// a project whose window keeps the focus (its header's menu) opens on
+  /// top and active (owner, 2026-12-05).
   Future<void> open(String id, String title) async {
+    final focused = (await _deps.viewProjects.focused()).contains(id);
     if (_open[id] case final had?) {
-      had.window
-        ?..show()
-        ..focus();
+      _show(had.window, had.controller, focused: focused);
       return;
     }
     const windows = WindowManager.instance;
-    final before = {for (final w in windows.getAll()) w.id};
+    final all = windows.getAll();
+    final before = {for (final w in all) w.id};
+    // The window in use, to give the focus back to when the preview does
+    // not keep it: the new window becomes key when Studio is the active
+    // app (desktop_multi_window orders it front).
+    final inUse = all.where((w) => w.isFocused).firstOrNull;
     final controller = await WindowController.create(
       WindowConfiguration(arguments: id),
     );
@@ -126,7 +167,7 @@ final class PreviewWindows {
     final preview = _Preview(controller, window);
     _open[id] = preview;
     if (window != null) {
-      placePreviewWindow(window, title);
+      placePreviewWindow(window, title, focused: focused);
       window.addListener((event) {
         if (event is WindowClosedEvent) {
           _closed(id, preview);
@@ -135,11 +176,33 @@ final class PreviewWindows {
     } else {
       _log.warning('preview $id: its native window was not found');
     }
-    await controller.show();
-    // Opened from the tray's menu, Studio is not the active app: the new
-    // window comes to the front as the key window (seen live 2026-12-05:
-    // it opened behind the focus, its title bar grey).
-    window?.focus();
+    _show(window, controller, focused: focused);
+    if (!focused && inUse != null && window != null) {
+      // The engine of the new window takes the key once it runs: give it
+      // back after that, to the window that had it.
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      if (window.isFocused) {
+        inUse.focus();
+      }
+    }
+  }
+
+  /// Brings [window] to the front: active when it keeps the focus, else
+  /// without taking the focus from the window in use.
+  void _show(
+    Window? window,
+    WindowController controller, {
+    required bool focused,
+  }) {
+    if (window == null) {
+      controller.show().ignore();
+    } else if (focused) {
+      window
+        ..show()
+        ..focus();
+    } else {
+      window.showInactive();
+    }
   }
 
   /// Closes every preview window.

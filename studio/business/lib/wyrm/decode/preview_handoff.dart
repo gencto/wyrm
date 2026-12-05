@@ -22,6 +22,7 @@ final class PreviewHandoff {
     required this.locale,
     this.pin,
     this.window,
+    this.focused = false,
   });
 
   final ViewProjectContent project;
@@ -37,15 +38,22 @@ final class PreviewHandoff {
   /// its top bar is dragged. Null when it was not found.
   final int? window;
 
-  /// This handoff for the native window [id].
-  PreviewHandoff inWindow(int? id) => PreviewHandoff(
-    project: project,
-    gateway: gateway,
-    pin: pin,
-    mode: mode,
-    locale: locale,
-    window: id,
-  );
+  /// Whether the window keeps the focus (over other windows, in front when
+  /// it opens); its header's menu shows it and turns it.
+  final bool focused;
+
+  /// This handoff for the native window [window], which keeps the focus
+  /// when [focused].
+  PreviewHandoff placed({required int? window, required bool focused}) =>
+      PreviewHandoff(
+        project: project,
+        gateway: gateway,
+        pin: pin,
+        mode: mode,
+        locale: locale,
+        window: window,
+        focused: focused,
+      );
 
   Map<String, Object?> toWire() => {
     'project': projectWireOf(project),
@@ -65,6 +73,7 @@ final class PreviewHandoff {
     'mode': mode.name,
     'locale': locale,
     'window': window,
+    'focused': focused,
   };
 
   @override
@@ -92,6 +101,24 @@ Decoded<ViewProjectContent> viewProjectContentOf(Object? v) =>
       final p? => Valid(p),
       null => const Invalid('view project', '', 'not a project'),
     };
+
+/// What a preview asks of the main engine with `PreviewCall.focus`: keep
+/// the window of the project [id] in focus ([on]) or let it go.
+final class PreviewFocus {
+  const PreviewFocus({required this.id, required this.on});
+
+  final String id;
+  final bool on;
+
+  Map<String, Object?> toWire() => {'id': id, 'on': on};
+}
+
+/// [v] as a [PreviewFocus]: what [PreviewFocus.toWire] wrote.
+PreviewFocus? previewFocusOf(Object? v) => switch (v) {
+  {'id': final String id, 'on': final bool on} when id.isNotEmpty =>
+    PreviewFocus(id: id, on: on),
+  _ => null,
+};
 
 /// The project id a preview window asks for ([v], the call's argument).
 String? previewProjectOf(Object? v) => v is String && v.isNotEmpty ? v : null;
@@ -142,6 +169,7 @@ Decoded<PreviewHandoff> previewHandoffOf(Object? v) {
         final int id => id,
         _ => null,
       },
+      focused: v['focused'] == true,
     ),
   );
 }

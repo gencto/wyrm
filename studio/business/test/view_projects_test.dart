@@ -207,6 +207,24 @@ void main() {
       expect(handoff.gateway.toString(), isNot(contains('secret-bearer')));
     });
 
+    test('the window and its focus cross too; none by default', () {
+      expect(previewHandoffOf(handoff.toWire()).orNull!.focused, isFalse);
+      final placed = previewHandoffOf(
+        handoff.placed(window: 7, focused: true).toWire(),
+      ).orNull!;
+      expect(placed.window, 7);
+      expect(placed.focused, isTrue);
+    });
+
+    test('a focus asked of the main engine reads back', () {
+      final f = previewFocusOf(
+        const PreviewFocus(id: 'plant', on: true).toWire(),
+      );
+      expect((f?.id, f?.on), ('plant', true));
+      expect(previewFocusOf({'id': '', 'on': true}), isNull);
+      expect(previewFocusOf({'id': 'plant'}), isNull);
+    });
+
     test('a value without a session is no handoff', () {
       final wire = handoff.toWire()..remove('session');
 

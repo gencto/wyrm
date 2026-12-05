@@ -20,6 +20,7 @@ import 'package:business/redux/views/actions/set_view_project_action.dart';
 import 'package:business/redux/views/actions/set_view_source_action.dart';
 import 'package:flutter_driver/driver_extension.dart';
 import 'package:ui/views/catalog/wyrm_catalog.dart';
+import 'package:window_manager/window_manager.dart';
 
 const _overview = 'demo-plant.a2ui.jsonl';
 
@@ -70,6 +71,19 @@ Future<String> _step(String? step) async {
     case 'tray':
       final names = SelectViews(_store.state).firstProjects;
       return 'tray ${names.map((p) => p.id).join(',')}';
+    case 'focus':
+      final p = _store.state.views.projects.first;
+      await PreviewWindows.running!.keepInFocus(p.id, on: rest[0] == 'on');
+      return 'focus ${rest[0]}';
+    case 'state':
+      final p = _store.state.views.projects.first;
+      final w = PreviewWindows.running!.windowOf(p.id);
+      final key = WindowManager.instance
+          .getAll()
+          .where((w) => w.isFocused)
+          .map((w) => w.title)
+          .join(',');
+      return 'key=${w?.isFocused} top=${w?.isAlwaysOnTop} keyWindow=$key';
     case 'close':
       PreviewWindows.running!.closeAll();
       return 'closed';

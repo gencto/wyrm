@@ -13,6 +13,8 @@ import 'package:ui/shell/window_bar.dart';
 import 'package:ui/shell/window_controls.dart';
 import 'package:window_manager/window_manager.dart';
 
+import 'preview_menu.dart';
+
 /// Who draws the window's frame (owner decision 2026-11-09: no native
 /// title bar on the desktop, docs/studio.md §7.1).
 enum WindowFrame {
@@ -234,8 +236,9 @@ void quitStudio() => na.Application.instance.quit(0);
 const previewWindowSize = Size(900, 600);
 
 /// Gives the new preview [window] its title and frame: [previewWindowSize]
-/// in the middle of the screen the pointer is on, over other windows.
-void placePreviewWindow(Window window, String title) {
+/// in the middle of the screen the pointer is on; over other windows only
+/// when it keeps the focus ([focused]).
+void placePreviewWindow(Window window, String title, {required bool focused}) {
   if (windowFrame == .macos) {
     // No title bar, as Studio's own window: the project's header is the
     // bar, and macOS keeps its three buttons over it.
@@ -245,16 +248,22 @@ void placePreviewWindow(Window window, String title) {
   }
   window
     ..title = title
-    ..isAlwaysOnTop = true
+    ..isAlwaysOnTop = focused
     ..bounds = _centred(previewWindowSize).toNative();
 }
 
 /// What a preview window's top bar keeps free and does: the room for the
-/// macOS buttons and the drag of the window, as Studio's own window. On
-/// Windows and Linux a preview keeps the system's title bar.
+/// macOS buttons and the drag of the window, as Studio's own window, and
+/// its own menu on a right click (*Keep in focus*). On Windows and Linux a
+/// preview keeps the system's title bar.
 WindowBarVm previewWindowBar({required bool fullScreen}) =>
-    windowFrame == .macos
-    ? windowBar(fullScreen: fullScreen)
+    windowFrame == .macos && !fullScreen
+    ? const WindowBarVm(
+        leading: macosButtonsInset,
+        onDrag: dragWindow,
+        onZoom: zoomWindow,
+        onMenu: showPreviewMenu,
+      )
     : const WindowBarVm();
 
 /// In a preview window's engine: [window] is the native window its top bar

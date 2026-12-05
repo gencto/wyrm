@@ -3538,6 +3538,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "This project cannot be shown here: open it again from Studio\'s icon in the tray once you are logged in.",
     ),
     "previewInvalid": m300,
+    "previewKeepInFocus": MessageLookupByLibrary.simpleMessage("Keep in focus"),
     "previewTag": MessageLookupByLibrary.simpleMessage("preview"),
     "probeButton": MessageLookupByLibrary.simpleMessage("Probe"),
     "probeNote": MessageLookupByLibrary.simpleMessage(

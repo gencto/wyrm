@@ -14,6 +14,7 @@ final class WindowBarVm extends Equatable {
     this.trailing = 0,
     this.onDrag,
     this.onZoom,
+    this.onMenu,
   });
 
   /// Room kept at the left for the native window buttons (macOS: 92; 0 in
@@ -32,8 +33,17 @@ final class WindowBarVm extends Equatable {
   /// native title bar).
   final VoidCallback? onZoom;
 
+  /// A right click on the bar: the window's own menu (a preview window's
+  /// *Keep in focus*); null: the bar has none.
+  final VoidCallback? onMenu;
+
   @override
-  List<Object?> get props => [leading, trailing, onDrag != null];
+  List<Object?> get props => [
+    leading,
+    trailing,
+    onDrag != null,
+    onMenu != null,
+  ];
 }
 
 /// The top area of a page as the window's title bar: it keeps the room
@@ -71,6 +81,7 @@ class WindowBar extends StatelessWidget {
     return GestureDetector(
       behavior: .translucent,
       onPanStart: (_) => vm.onDrag!(),
+      onSecondaryTap: vm.onMenu,
       child: Stack(
         fit: .passthrough,
         children: [

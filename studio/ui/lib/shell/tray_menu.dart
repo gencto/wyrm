@@ -123,3 +123,8 @@ Future<void> loadTrayWords(String locale) => S.load(Locale(locale));
 
 /// The words over the tray's icon.
 String trayTooltip() => S.current.trayTooltip;
+
+/// The one item of a preview window's own menu (a right click on its
+/// header): the window stays over the others and comes to the front
+/// active when it opens.
+String previewFocusLabel() => S.current.previewKeepInFocus;

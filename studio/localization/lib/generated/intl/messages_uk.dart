@@ -3587,6 +3587,9 @@ class MessageLookup extends MessageLookupByLibrary {
       "Цей проєкт тут не показати: увійди в Studio і відкрий його знову з іконки в треї.",
     ),
     "previewInvalid": m300,
+    "previewKeepInFocus": MessageLookupByLibrary.simpleMessage(
+      "Тримати у фокусі",
+    ),
     "previewTag": MessageLookupByLibrary.simpleMessage("перегляд"),
     "probeButton": MessageLookupByLibrary.simpleMessage("Перевірити"),
     "probeNote": MessageLookupByLibrary.simpleMessage(

@@ -91,6 +91,10 @@ final class ViewProjects {
 
   static const listKey = 'viewProjects';
 
+  /// The ids of the projects whose preview window keeps the focus: over
+  /// other windows, in front when it opens (a JSON list).
+  static const focusedKey = 'viewProjectsFocused';
+
   /// The key of the documents of the project [id].
   static String docsKey(String id) => 'viewProject/$id';
 
@@ -152,5 +156,32 @@ final class ViewProjects {
       jsonEncode([for (final e in next) e._toMap()]),
     );
     return next;
+  }
+
+  /// The projects whose preview window keeps the focus. By default a
+  /// preview opens behind the work in hand and stays a window like any
+  /// other (owner, 2026-12-05).
+  Future<Set<String>> focused() async {
+    final text = await _storage.get<String>(focusedKey);
+    if (text == null) {
+      return const {};
+    }
+    try {
+      return {
+        for (final v in jsonDecode(text) as List<Object?>)
+          if (v is String) v,
+      };
+    } on Object {
+      return const {};
+    }
+  }
+
+  /// Whether the preview window of the project [id] keeps the focus.
+  Future<void> setFocused(String id, {required bool on}) async {
+    final now = {...await focused()};
+    if (on ? !now.add(id) : !now.remove(id)) {
+      return;
+    }
+    await _storage.put(focusedKey, jsonEncode(now.toList()..sort()));
   }
 }

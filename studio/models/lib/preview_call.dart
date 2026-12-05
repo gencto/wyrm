@@ -13,7 +13,11 @@ enum PreviewCall implements WireName {
 
   /// The main engine hands a preview its project again, edited in the
   /// views lab; never the session.
-  project('project');
+  project('project'),
+
+  /// A preview asks the main engine to keep its window in focus or to let
+  /// it go (its header's menu); the argument is a `PreviewFocus`.
+  focus('focus');
 
   const PreviewCall(this.wire);
 

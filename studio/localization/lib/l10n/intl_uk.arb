@@ -2532,6 +2532,7 @@
     "viewsResultRanAnswer": "Виконано {action} на {key}: {answer}",
     "viewsResultNoPage": "Сторінки {page} немає.",
     "viewsRunning": "Дія виконується…",
+    "previewKeepInFocus": "Тримати у фокусі",
     "viewsOpening": "Views lab відкривається…",
     "viewsWrite": "Записати",
     "viewsRun": "Виконати",

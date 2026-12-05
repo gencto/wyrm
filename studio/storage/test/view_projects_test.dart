@@ -54,4 +54,20 @@ void main() {
     await storage.put(ViewProjects.listKey, 'not json');
     expect(await ViewProjects(storage).list(), isEmpty);
   });
+
+  test('a preview keeps the focus only when asked, per project', () async {
+    final projects = ViewProjects(InMemoryKeyValueStorage());
+    expect(await projects.focused(), isEmpty);
+
+    await projects.setFocused('a', on: true);
+    await projects.setFocused('b', on: true);
+    await projects.setFocused('a', on: false);
+    expect(await projects.focused(), {'b'});
+  });
+
+  test('a focus list that does not read keeps no focus', () async {
+    final storage = InMemoryKeyValueStorage();
+    await storage.put(ViewProjects.focusedKey, '{');
+    expect(await ViewProjects(storage).focused(), isEmpty);
+  });
 }

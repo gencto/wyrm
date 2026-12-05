@@ -41,8 +41,18 @@ void main() {
     expect(await step('login $gateway', 2), 'token true');
     expect(await step('keep'), startsWith('kept demo-plant'));
     expect(await step('open', 10), 'opened demo-plant');
+    await step('state');
     expect(await step('open', 3), 'opened demo-plant');
     expect(await step('edit', 6), 'edited');
+    // By default the window does not take the focus; kept in focus it is
+    // on top and active, and opens so again.
+    expect(await step('focus on', 4), 'focus on');
+    await step('state');
+    expect(await step('close', 2), 'closed');
+    expect(await step('open', 5), 'opened demo-plant');
+    await step('state');
+    expect(await step('focus off', 2), 'focus off');
+    await step('state');
     expect(await step('close', 3), 'closed');
     // The tray's menu names the kept project: a right click on the icon
     // in this pause shows it (cliclick, screencapture).
