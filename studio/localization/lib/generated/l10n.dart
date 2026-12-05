@@ -21370,6 +21370,136 @@ class S {
   String get viewEdOrder {
     return Intl.message('Order', name: 'viewEdOrder', desc: '', args: []);
   }
+
+  /// `A number or text with its unit`
+  String get viewPartTipValue {
+    return Intl.message(
+      'A number or text with its unit',
+      name: 'viewPartTipValue',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `On/off or a state by colour`
+  String get viewPartTipLamp {
+    return Intl.message(
+      'On/off or a state by colour',
+      name: 'viewPartTipLamp',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Live and history lines`
+  String get viewPartTipTrend {
+    return Intl.message(
+      'Live and history lines',
+      name: 'viewPartTipTrend',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `A pump: running, fault`
+  String get viewPartTipSymbol {
+    return Intl.message(
+      'A pump: running, fault',
+      name: 'viewPartTipSymbol',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The alarm list of the alarm link`
+  String get viewPartTipAlarmList {
+    return Intl.message(
+      'The alarm list of the alarm link',
+      name: 'viewPartTipAlarmList',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Runs an action, sets a value or opens a page`
+  String get viewPartTipButton {
+    return Intl.message(
+      'Runs an action, sets a value or opens a page',
+      name: 'viewPartTipButton',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Writes true or false`
+  String get viewPartTipSwitch {
+    return Intl.message(
+      'Writes true or false',
+      name: 'viewPartTipSwitch',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Writes a number in a range`
+  String get viewPartTipSlider {
+    return Intl.message(
+      'Writes a number in a range',
+      name: 'viewPartTipSlider',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `A container with a title`
+  String get viewPartTipCard {
+    return Intl.message(
+      'A container with a title',
+      name: 'viewPartTipCard',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `A heading or a note`
+  String get viewPartTipText {
+    return Intl.message(
+      'A heading or a note',
+      name: 'viewPartTipText',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Its parts side by side`
+  String get viewPartTipRow {
+    return Intl.message(
+      'Its parts side by side',
+      name: 'viewPartTipRow',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Its parts one under another`
+  String get viewPartTipColumn {
+    return Intl.message(
+      'Its parts one under another',
+      name: 'viewPartTipColumn',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `A grid of 12 columns`
+  String get viewPartTipGrid {
+    return Intl.message(
+      'A grid of 12 columns',
+      name: 'viewPartTipGrid',
+      desc: '',
+      args: [],
+    );
+  }
 }
 
 class AppLocalizationDelegate extends LocalizationsDelegate<S> {

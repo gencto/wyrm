@@ -2733,5 +2733,18 @@
     "viewEdGroupLayout": "Layout",
     "viewEdElementsNote": "A new element goes into the picked container, or onto the page.",
     "viewEdLayersNote": "Order here is the drawing order.",
-    "viewEdOrder": "Order"
+    "viewEdOrder": "Order",
+    "viewPartTipValue": "A number or text with its unit",
+    "viewPartTipLamp": "On/off or a state by colour",
+    "viewPartTipTrend": "Live and history lines",
+    "viewPartTipSymbol": "A pump: running, fault",
+    "viewPartTipAlarmList": "The alarm list of the alarm link",
+    "viewPartTipButton": "Runs an action, sets a value or opens a page",
+    "viewPartTipSwitch": "Writes true or false",
+    "viewPartTipSlider": "Writes a number in a range",
+    "viewPartTipCard": "A container with a title",
+    "viewPartTipText": "A heading or a note",
+    "viewPartTipRow": "Its parts side by side",
+    "viewPartTipColumn": "Its parts one under another",
+    "viewPartTipGrid": "A grid of 12 columns"
 }

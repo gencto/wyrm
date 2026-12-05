@@ -119,7 +119,11 @@ abstract final class AppSizes {
 
   /// The views builder: its left side, the frames of its stage at the
   /// tablet and phone widths, the value between a stepper's buttons.
-  static const double viewEditorSide = 240;
+  static const double viewEditorSide = 288;
+
+  /// A tile of the builder's palette, and the glyph on it and on a layer.
+  static const double viewEditorTile = 36;
+  static const double viewEditorGlyph = 18;
   static const double viewEditorTablet = 820;
   static const double viewEditorPhone = 390;
   static const double viewEditorStep = 64;

@@ -5221,6 +5221,45 @@ class MessageLookup extends MessageLookupByLibrary {
     "viewEdTablet": MessageLookupByLibrary.simpleMessage("Планшет"),
     "viewEdUndo": MessageLookupByLibrary.simpleMessage("Скасувати"),
     "viewEdWidth": MessageLookupByLibrary.simpleMessage("Ширина"),
+    "viewPartTipAlarmList": MessageLookupByLibrary.simpleMessage(
+      "Список тривог від alarm link",
+    ),
+    "viewPartTipButton": MessageLookupByLibrary.simpleMessage(
+      "Запускає дію, встановлює значення або відкриває сторінку",
+    ),
+    "viewPartTipCard": MessageLookupByLibrary.simpleMessage(
+      "Контейнер із заголовком",
+    ),
+    "viewPartTipColumn": MessageLookupByLibrary.simpleMessage(
+      "Його частини одна під одною",
+    ),
+    "viewPartTipGrid": MessageLookupByLibrary.simpleMessage(
+      "Сітка з 12 колонок",
+    ),
+    "viewPartTipLamp": MessageLookupByLibrary.simpleMessage(
+      "Увімк./вимк. або стан кольором",
+    ),
+    "viewPartTipRow": MessageLookupByLibrary.simpleMessage(
+      "Його частини поруч",
+    ),
+    "viewPartTipSlider": MessageLookupByLibrary.simpleMessage(
+      "Записує число в діапазоні",
+    ),
+    "viewPartTipSwitch": MessageLookupByLibrary.simpleMessage(
+      "Записує true або false",
+    ),
+    "viewPartTipSymbol": MessageLookupByLibrary.simpleMessage(
+      "Насос: працює, аварія",
+    ),
+    "viewPartTipText": MessageLookupByLibrary.simpleMessage(
+      "Заголовок або примітка",
+    ),
+    "viewPartTipTrend": MessageLookupByLibrary.simpleMessage(
+      "Лінії живих даних та історії",
+    ),
+    "viewPartTipValue": MessageLookupByLibrary.simpleMessage(
+      "Число або текст з одиницею",
+    ),
     "viewRunDraft": MessageLookupByLibrary.simpleMessage("чернетка"),
     "viewRunFullScreen": MessageLookupByLibrary.simpleMessage("На весь екран"),
     "viewRunLive": m551,

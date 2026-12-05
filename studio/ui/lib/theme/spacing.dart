@@ -568,6 +568,13 @@ abstract final class Insets {
   /// Inside a small dialog: a confirmation, a reason, a panel of fields.
   static const dialog = EdgeInsets.all(22);
 
+  /// Inside a tile of the builder's palette, and a row of its layers.
+  static const viewEditorTile = EdgeInsets.symmetric(horizontal: AppSpacing.sm);
+  static const viewEditorLayer = EdgeInsets.symmetric(
+    horizontal: AppSpacing.sm,
+    vertical: AppSpacing.xs,
+  );
+
   /// Inside a side panel of the views builder.
   static const viewEditorPanel = EdgeInsets.all(AppSpacing.md);
 

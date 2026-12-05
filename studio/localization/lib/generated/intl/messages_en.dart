@@ -5142,6 +5142,45 @@ class MessageLookup extends MessageLookupByLibrary {
     "viewEdTablet": MessageLookupByLibrary.simpleMessage("Tablet"),
     "viewEdUndo": MessageLookupByLibrary.simpleMessage("Undo"),
     "viewEdWidth": MessageLookupByLibrary.simpleMessage("Width"),
+    "viewPartTipAlarmList": MessageLookupByLibrary.simpleMessage(
+      "The alarm list of the alarm link",
+    ),
+    "viewPartTipButton": MessageLookupByLibrary.simpleMessage(
+      "Runs an action, sets a value or opens a page",
+    ),
+    "viewPartTipCard": MessageLookupByLibrary.simpleMessage(
+      "A container with a title",
+    ),
+    "viewPartTipColumn": MessageLookupByLibrary.simpleMessage(
+      "Its parts one under another",
+    ),
+    "viewPartTipGrid": MessageLookupByLibrary.simpleMessage(
+      "A grid of 12 columns",
+    ),
+    "viewPartTipLamp": MessageLookupByLibrary.simpleMessage(
+      "On/off or a state by colour",
+    ),
+    "viewPartTipRow": MessageLookupByLibrary.simpleMessage(
+      "Its parts side by side",
+    ),
+    "viewPartTipSlider": MessageLookupByLibrary.simpleMessage(
+      "Writes a number in a range",
+    ),
+    "viewPartTipSwitch": MessageLookupByLibrary.simpleMessage(
+      "Writes true or false",
+    ),
+    "viewPartTipSymbol": MessageLookupByLibrary.simpleMessage(
+      "A pump: running, fault",
+    ),
+    "viewPartTipText": MessageLookupByLibrary.simpleMessage(
+      "A heading or a note",
+    ),
+    "viewPartTipTrend": MessageLookupByLibrary.simpleMessage(
+      "Live and history lines",
+    ),
+    "viewPartTipValue": MessageLookupByLibrary.simpleMessage(
+      "A number or text with its unit",
+    ),
     "viewRunDraft": MessageLookupByLibrary.simpleMessage("draft"),
     "viewRunFullScreen": MessageLookupByLibrary.simpleMessage("Full screen"),
     "viewRunLive": m551,

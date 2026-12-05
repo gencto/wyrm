@@ -2660,5 +2660,18 @@
     "viewEdGroupLayout": "Розкладка",
     "viewEdElementsNote": "Новий елемент потрапляє у вибраний контейнер або на сторінку.",
     "viewEdLayersNote": "Порядок тут є порядком малювання.",
-    "viewEdOrder": "Порядок"
+    "viewEdOrder": "Порядок",
+    "viewPartTipValue": "Число або текст з одиницею",
+    "viewPartTipLamp": "Увімк./вимк. або стан кольором",
+    "viewPartTipTrend": "Лінії живих даних та історії",
+    "viewPartTipSymbol": "Насос: працює, аварія",
+    "viewPartTipAlarmList": "Список тривог від alarm link",
+    "viewPartTipButton": "Запускає дію, встановлює значення або відкриває сторінку",
+    "viewPartTipSwitch": "Записує true або false",
+    "viewPartTipSlider": "Записує число в діапазоні",
+    "viewPartTipCard": "Контейнер із заголовком",
+    "viewPartTipText": "Заголовок або примітка",
+    "viewPartTipRow": "Його частини поруч",
+    "viewPartTipColumn": "Його частини одна під одною",
+    "viewPartTipGrid": "Сітка з 12 колонок"
 }

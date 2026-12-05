@@ -47,21 +47,79 @@ enum EditorSide {
   };
 }
 
-/// The groups of the palette and the parts of the catalog in each.
+/// The groups of the palette, each with its colour.
 enum PaletteGroup {
-  show(['Value', 'Lamp', 'Trend', 'Symbol', 'AlarmList']),
-  control(['Button', 'Switch', 'Slider']),
-  layout(['Card', 'Text', 'Row', 'Column', 'Grid']);
-
-  const PaletteGroup(this.parts);
-
-  /// The parts' names as the catalog writes them.
-  final List<String> parts;
+  show,
+  control,
+  layout;
 
   String get label => switch (this) {
     show => S.current.viewEdGroupShow,
     control => S.current.viewEdGroupControl,
     layout => S.current.viewEdGroupLayout,
+  };
+
+  /// The glyph's colour and the tile under it.
+  Color ink(AppColors c) => switch (this) {
+    show => c.good,
+    control => c.emberSoft,
+    layout => c.text3,
+  };
+
+  Color tint(AppColors c) => switch (this) {
+    show => c.goodTint,
+    control => c.emberTint,
+    layout => c.ground3,
+  };
+
+  List<PalettePart> get parts => [
+    for (final p in PalettePart.values)
+      if (p.group == this) p,
+  ];
+}
+
+/// The parts of the catalog the palette offers: the name the catalog
+/// writes, a glyph, and the group.
+enum PalettePart {
+  value('Value', '12', .show),
+  lamp('Lamp', '●', .show),
+  trend('Trend', '∿', .show),
+  symbol('Symbol', 'P', .show),
+  alarmList('AlarmList', '!', .show),
+  button('Button', '▶', .control),
+  toggle('Switch', '◐', .control),
+  slider('Slider', '─', .control),
+  card('Card', '▢', .layout),
+  text('Text', 'A', .layout),
+  row('Row', '⇆', .layout),
+  column('Column', '⇅', .layout),
+  grid('Grid', '▦', .layout);
+
+  const PalettePart(this.type, this.glyph, this.group);
+
+  /// Its name in the catalog.
+  final String type;
+  final String glyph;
+  final PaletteGroup group;
+
+  /// The part of this catalog name; null for one the palette has not.
+  static PalettePart? ofType(String type) =>
+      values.where((p) => p.type == type).firstOrNull;
+
+  String get tip => switch (this) {
+    value => S.current.viewPartTipValue,
+    lamp => S.current.viewPartTipLamp,
+    trend => S.current.viewPartTipTrend,
+    symbol => S.current.viewPartTipSymbol,
+    alarmList => S.current.viewPartTipAlarmList,
+    button => S.current.viewPartTipButton,
+    toggle => S.current.viewPartTipSwitch,
+    slider => S.current.viewPartTipSlider,
+    card => S.current.viewPartTipCard,
+    text => S.current.viewPartTipText,
+    row => S.current.viewPartTipRow,
+    column => S.current.viewPartTipColumn,
+    grid => S.current.viewPartTipGrid,
   };
 }
 
@@ -370,28 +428,141 @@ class _ViewEditorPageState extends State<ViewEditorPage> {
     );
   }
 
+  /// The small tile with a part's glyph, in its group's colour.
+  Widget _glyph(BuildContext context, PalettePart? part) {
+    final c = context.colors;
+    return Container(
+      width: AppSizes.viewEditorGlyph,
+      height: AppSizes.viewEditorGlyph,
+      alignment: .center,
+      decoration: BoxDecoration(
+        color: part?.group.tint(c) ?? c.ground3,
+        borderRadius: Radii.chip,
+      ),
+      child: Text(
+        part?.glyph ?? '?',
+        style: mono(
+          size: FontSizes.xs,
+          weight: .w600,
+          color: part?.group.ink(c) ?? c.text3,
+        ),
+      ),
+    );
+  }
+
+  /// One part of the palette: a tile that adds it.
+  Widget _tile(BuildContext context, PalettePart part) {
+    final c = context.colors;
+    return Tooltip(
+      message: part.tip,
+      child: Material(
+        color: c.ground2,
+        shape: RoundedRectangleBorder(
+          borderRadius: Radii.control,
+          side: BorderSide(color: c.line1),
+        ),
+        clipBehavior: .antiAlias,
+        child: InkWell(
+          onTap: () => widget.onAdd(part.type),
+          child: Container(
+            height: AppSizes.viewEditorTile,
+            padding: Insets.viewEditorTile,
+            child: Row(
+              spacing: AppSpacing.sm,
+              children: [
+                _glyph(context, part),
+                Expanded(
+                  child: Text(
+                    part.type,
+                    maxLines: 1,
+                    overflow: .ellipsis,
+                    style: TextStyle(fontSize: FontSizes.md, color: c.text2),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// The parts of [group], two tiles in a row.
+  Widget _tiles(BuildContext context, PaletteGroup group) {
+    final parts = group.parts;
+    return Column(
+      spacing: AppSpacing.xs,
+      children: [
+        for (var i = 0; i < parts.length; i += 2)
+          Row(
+            spacing: AppSpacing.xs,
+            children: [
+              Expanded(child: _tile(context, parts[i])),
+              Expanded(
+                child: i + 1 < parts.length
+                    ? _tile(context, parts[i + 1])
+                    : const SizedBox.shrink(),
+              ),
+            ],
+          ),
+      ],
+    );
+  }
+
+  /// One row of *Layers*: the part's glyph, its id, its type.
+  Widget _layer(BuildContext context, EditorLayerVm l) {
+    final c = context.colors;
+    final selected = l.id == vm.picked?.id;
+    return Material(
+      color: selected ? c.emberTint : Colors.transparent,
+      borderRadius: Radii.segment,
+      child: InkWell(
+        borderRadius: Radii.segment,
+        onTap: () => widget.onPick(l.id),
+        child: Padding(
+          padding: Insets.viewEditorLayer.add(
+            EdgeInsets.only(left: AppSpacing.md * l.depth),
+          ),
+          child: Row(
+            spacing: AppSpacing.sm,
+            children: [
+              _glyph(context, PalettePart.ofType(l.type)),
+              Expanded(
+                child: Text(
+                  l.id,
+                  maxLines: 1,
+                  overflow: .ellipsis,
+                  style: TextStyle(
+                    fontSize: FontSizes.md,
+                    color: selected ? c.emberSoft : c.text2,
+                  ),
+                ),
+              ),
+              Text(
+                l.type,
+                style: TextStyle(fontSize: FontSizes.sm, color: c.text3),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   List<Widget> _sideBody(BuildContext context) {
     final s = S.current;
     return switch (_side) {
       .elements => [
         for (final g in PaletteGroup.values) ...[
           _label(context, g.label),
-          for (final part in g.parts)
-            _row(context, text: part, onTap: () => widget.onAdd(part)),
+          Gaps.caption,
+          _tiles(context, g),
           Gaps.md,
         ],
         _note(context, s.viewEdElementsNote),
       ],
       .layers => [
-        for (final l in vm.layers)
-          _row(
-            context,
-            text: l.id,
-            trailing: l.type,
-            indent: AppSpacing.md * l.depth,
-            selected: l.id == vm.picked?.id,
-            onTap: () => widget.onPick(l.id),
-          ),
+        for (final l in vm.layers) _layer(context, l),
         Gaps.md,
         _note(context, s.viewEdLayersNote),
       ],
