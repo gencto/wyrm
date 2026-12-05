@@ -3529,6 +3529,19 @@ extension type SelectViewEditor(AppState _state) {
   /// The page on the stage as the surface takes it.
   List<String> get lines => stageLinesOf(_e);
 
+  /// The pages with what *Pages* says of each.
+  List<EditorPageInfo> get pageInfos => pageInfosOf(_e);
+
+  /// The rows of *Menu*, and the entry picked there.
+  List<EditorMenuRow> get menuRows => menuRowsOf(_e);
+  String? get menuPicked => _e.menuPicked;
+
+  /// The page on the stage has a parameter: a menu entry can show one
+  /// item per child of its node.
+  String? get stageParam => editorProjectOf(
+    _e,
+  )?.page(_e.page ?? '')?.params.keys.firstOrNull;
+
   ViewCellWidth get width => _e.width;
   bool get canUndo => _e.undo.isNotEmpty;
   bool get canRedo => _e.redo.isNotEmpty;

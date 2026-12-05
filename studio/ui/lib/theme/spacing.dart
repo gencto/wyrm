@@ -575,6 +575,9 @@ abstract final class Insets {
     vertical: AppSpacing.xs,
   );
 
+  /// A page of a group, in the builder's *Menu*: set in under its group.
+  static const viewEditorNested = EdgeInsets.only(left: AppSpacing.lg);
+
   /// Inside a side panel of the views builder.
   static const viewEditorPanel = EdgeInsets.all(AppSpacing.md);
 

@@ -127,6 +127,52 @@ void main() {
       ['root', 'value1'],
     );
   });
+
+  testWidgets('the menu: a group, the page into it, and out again', (
+    tester,
+  ) async {
+    final store = await pump(tester);
+    String menu() => [
+      for (final m in vm(tester).menu) '${m.nested ? '  ' : ''}${m.text}',
+    ].join('|');
+
+    await tester.tap(find.text('Pages'));
+    await tester.pump();
+    final page = vm(tester).pages.single;
+    expect((page.title, page.home, page.grid), ('Overview', true, false));
+    expect(find.text('1 element · the first page'), findsOneWidget);
+
+    await tester.tap(find.text('Menu'));
+    await tester.pump();
+    expect(menu(), 'Overview');
+
+    await tester.tap(find.text('+ Group'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('name-dialog-field')),
+      'Station',
+    );
+    await tester.pump();
+    await tester.tap(find.text('Add'));
+    await settle(tester);
+    expect(menu(), 'Overview|Station');
+    expect(vm(tester).menuPicked, '1');
+
+    // The page on the stage goes into the picked group.
+    await tester.tap(find.text('+ This page'));
+    await settle(tester);
+    expect(menu(), 'Overview|Station|  Overview');
+    expect(vm(tester).menuPicked, '1/0');
+
+    await tester.tap(find.text('Out of its group'));
+    await settle(tester);
+    expect(menu(), 'Overview|Station|Overview');
+
+    await tester.tap(find.text('Remove'));
+    await settle(tester);
+    expect(menu(), 'Overview|Station');
+    expect(SelectViewEditor(store.state).menuPicked, isNull);
+  });
 }
 
 /// The edits save through async storage: real time for it, then frames.

@@ -6,6 +6,7 @@ import '../../redux/view_editor/models/view_editor_state.dart';
 import '../decode/view_doc.dart';
 import '../decode/view_draft.dart';
 import '../decode/view_project.dart';
+import 'view_menu.dart';
 import 'view_project.dart';
 
 /// How many edits Undo goes back.
@@ -60,14 +61,66 @@ final class ViewEditAddPage extends ViewEdit {
   final String title;
 }
 
+/// An edit of the project's menu (the manifest's `nav`), on the entry
+/// picked in *Menu*.
+sealed class ViewMenuEdit extends ViewEdit {
+  const ViewMenuEdit();
+}
+
+/// An item for the page on the stage.
+final class MenuEditAddPage extends ViewMenuEdit {
+  const MenuEditAddPage();
+}
+
+/// A group named [label].
+final class MenuEditAddGroup extends ViewMenuEdit {
+  const MenuEditAddGroup(this.label);
+
+  final String label;
+}
+
+final class MenuEditRemove extends ViewMenuEdit {
+  const MenuEditRemove();
+}
+
+final class MenuEditMove extends ViewMenuEdit {
+  const MenuEditMove(this.by);
+
+  final int by;
+}
+
+/// Into the group before it, or out of its group.
+final class MenuEditNest extends ViewMenuEdit {
+  const MenuEditNest();
+}
+
+/// One item per child of the node of a parameter ([on]), or back.
+final class MenuEditEach extends ViewMenuEdit {
+  const MenuEditEach({required this.on});
+
+  final bool on;
+}
+
 /// The draft after an edit: the texts, the part picked, and the page shown
 /// when the edit changed it.
 final class ViewEdited {
-  const ViewEdited(this.docs, {this.selected, this.page});
+  const ViewEdited(
+    this.docs, {
+    this.selected,
+    this.page,
+    this.menu,
+    this.ofMenu = false,
+  });
 
   final IMap<String, String> docs;
   final String? selected;
   final String? page;
+
+  /// The entry picked in *Menu* after an edit of the menu.
+  final MenuPath? menu;
+
+  /// It was an edit of the menu: [menu] is the entry picked after it.
+  final bool ofMenu;
 }
 
 /// The pages of the draft [docs] by its manifest; none when it does not
@@ -97,6 +150,9 @@ ViewPageDraft? stageDraftOf(ViewEditorState e) {
 ViewEdited? applyViewEdit(ViewEditorState e, ViewEdit edit) {
   if (edit case ViewEditAddPage(:final title)) {
     return _addPage(e, title);
+  }
+  if (edit case final ViewMenuEdit menu) {
+    return _editMenu(e, menu);
   }
   final pageDef = editorPagesOf(
     e.docs,
@@ -141,7 +197,7 @@ ViewEdited? applyViewEdit(ViewEditorState e, ViewEdit edit) {
         return null;
       }
       now = setProp(was, picked, name, value);
-    case ViewEditAddPage():
+    case ViewEditAddPage() || ViewMenuEdit():
       return null;
   }
   if (now == was) {
@@ -225,4 +281,171 @@ ViewCellPlace? cellPlaceOf(ViewPageDraft d, String id, ViewCellWidth at) {
     },
     rows: n('h') ?? 0,
   );
+}
+
+/// The project of the draft [e]; null when its manifest does not read.
+ViewProject? editorProjectOf(ViewEditorState e) {
+  try {
+    return viewProjectOf(e.docs[e.manifest ?? ''] ?? '');
+  } on FormatException {
+    return null;
+  }
+}
+
+ViewEdited? _editMenu(ViewEditorState e, ViewMenuEdit edit) {
+  final manifest = e.manifest;
+  final project = editorProjectOf(e);
+  if (manifest == null || project == null) {
+    return null;
+  }
+  final nav = project.nav;
+  final picked = MenuPath.of(e.menuPicked);
+  final stage = project.page(e.page ?? '');
+  final MenuEdited? done;
+  switch (edit) {
+    case MenuEditAddPage():
+      done = stage == null ? null : menuAddPage(nav, stage.id, picked);
+    case MenuEditAddGroup(:final label):
+      done = label.trim().isEmpty ? null : menuAddGroup(nav, label.trim());
+    case MenuEditRemove():
+      done = picked == null ? null : menuRemove(nav, picked);
+    case MenuEditMove(:final by):
+      done = picked == null ? null : menuMove(nav, picked, by);
+    case MenuEditNest():
+      done = picked == null ? null : menuNest(nav, picked);
+    case MenuEditEach(:final on):
+      final entry = menuEntryAt(nav, picked);
+      // A page item repeats its own page; a group repeats the stage's.
+      final page = entry?.label == null
+          ? project.page(entry?.page ?? '')
+          : stage;
+      final param = page?.params.keys.firstOrNull;
+      done = picked == null || (on && param == null)
+          ? null
+          : menuEach(
+              nav,
+              picked,
+              page: page?.id,
+              param: on ? param : null,
+            );
+  }
+  final text = done == null
+      ? null
+      : manifestWithNav(e.docs[manifest] ?? '', done.nav);
+  if (done == null || text == null || text == e.docs[manifest]) {
+    return null;
+  }
+  return ViewEdited(
+    e.docs.add(manifest, text),
+    selected: e.selected,
+    menu: done.picked,
+    ofMenu: true,
+  );
+}
+
+/// One page of the draft, as *Pages* shows it.
+final class EditorPageInfo {
+  const EditorPageInfo({
+    required this.id,
+    required this.title,
+    required this.elements,
+    required this.root,
+    required this.params,
+    required this.home,
+  });
+
+  final String id;
+  final String title;
+
+  /// How many parts the page has, its root not counted.
+  final int elements;
+
+  /// The root part's type (`Grid`, `Column`); empty when the document does
+  /// not read.
+  final String root;
+
+  /// Parameter name → the node its value is a child of.
+  final Map<String, String> params;
+
+  /// The project opens on it.
+  final bool home;
+}
+
+final _infos = Memo<List<EditorPageInfo>>();
+
+/// The pages of the draft [e] with what *Pages* says of each. Kept while
+/// the draft's texts are the same.
+List<EditorPageInfo> pageInfosOf(ViewEditorState e) => _infos.of([e.docs], () {
+  final project = editorProjectOf(e);
+  if (project == null) {
+    return const [];
+  }
+  return [
+    for (final p in project.pages)
+      () {
+        final text = e.docs[p.doc];
+        final draft = text == null ? null : pageDraftOf(text);
+        final layers = draft == null ? const <ViewLayer>[] : layersOf(draft);
+        return EditorPageInfo(
+          id: p.id,
+          title: p.title,
+          elements: layers.isEmpty ? 0 : layers.length - 1,
+          root: layers.firstOrNull?.type ?? '',
+          params: p.params,
+          home: p.id == project.home,
+        );
+      }(),
+  ];
+});
+
+/// One row of *Menu*.
+final class EditorMenuRow {
+  const EditorMenuRow({
+    required this.path,
+    required this.text,
+    required this.group,
+    this.each,
+    this.param,
+  });
+
+  final MenuPath path;
+
+  /// A group's label, or a page's title.
+  final String text;
+  final bool group;
+
+  /// The parameter it shows one item per child of; null: none.
+  final String? each;
+
+  /// The first parameter of its own page (a page entry).
+  final String? param;
+}
+
+/// The rows of *Menu* of the draft [e], groups with their pages under
+/// them.
+List<EditorMenuRow> menuRowsOf(ViewEditorState e) {
+  final project = editorProjectOf(e);
+  if (project == null) {
+    return const [];
+  }
+  String title(String? page) => project.page(page ?? '')?.title ?? '$page';
+  return [
+    for (final (i, n) in project.nav.indexed) ...[
+      EditorMenuRow(
+        path: MenuPath(i),
+        text: n.label ?? title(n.page),
+        group: n.label != null,
+        each: n.each,
+        param: n.label == null
+            ? project.page(n.page ?? '')?.params.keys.firstOrNull
+            : null,
+      ),
+      for (final (j, c) in n.children.indexed)
+        EditorMenuRow(
+          path: MenuPath(i, j),
+          text: title(c.page),
+          group: false,
+        ),
+    ],
+  ];
 }

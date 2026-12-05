@@ -38,6 +38,7 @@ class _Edited extends Action {
       docs: done.docs,
       page: done.page ?? e.page,
       selected: done.selected,
+      menuPicked: done.ofMenu ? done.menu?.text : e.menuPicked,
       undo: (e.undo.length >= maxViewUndo ? e.undo.removeAt(0) : e.undo).add(
         e.docs,
       ),

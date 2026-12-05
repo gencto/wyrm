@@ -30,6 +30,37 @@ bool readsAsViewProject(String text) {
 /// §3.3, `wyrm_views: 1`, our own JSON) into a [ViewProject]; throws a
 /// [FormatException] that says what is wrong.
 ///
+/// The manifest [text] with the menu [nav]; null when [text] is no
+/// manifest.
+String? manifestWithNav(String text, List<ViewNavDef> nav) {
+  final Object? json;
+  try {
+    json = jsonDecode(text);
+  } on FormatException {
+    return null;
+  }
+  if (json is! Map<String, Object?>) {
+    return null;
+  }
+  Object navJson(ViewNavDef n) {
+    final (page, label, each) = (n.page, n.label, n.each);
+    if (label == null) {
+      return {'page': ?page, 'each': ?each};
+    }
+    return {
+      'label': label,
+      'children': page != null && each != null
+          ? {'page': page, 'each': each}
+          : [for (final c in n.children) navJson(c)],
+    };
+  }
+
+  return jsonEncode({
+    ...json,
+    'nav': [for (final n in nav) navJson(n)],
+  });
+}
+
 /// The manifest [text] with one more page (and its item in the menu);
 /// null when [text] is no manifest.
 String? manifestWithPage(

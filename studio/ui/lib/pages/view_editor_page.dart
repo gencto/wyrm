@@ -38,12 +38,14 @@ enum EditorWidth {
 enum EditorSide {
   elements,
   layers,
-  pages;
+  pages,
+  menu;
 
   String get label => switch (this) {
     elements => S.current.viewEdElements,
     layers => S.current.viewEdLayers,
     pages => S.current.viewEdPages,
+    menu => S.current.viewEdMenu,
   };
 }
 
@@ -139,16 +141,77 @@ final class EditorLayerVm extends Equatable {
   List<Object?> get props => [id, type, depth];
 }
 
-/// A page of the draft, as its tab names it.
+/// A page of the draft, as its card in *Pages* shows it.
 final class EditorPageVm extends Equatable {
-  const EditorPageVm({required this.id, required this.title});
+  const EditorPageVm({
+    required this.id,
+    required this.title,
+    this.elements = 0,
+    this.grid = false,
+    this.home = false,
+    this.params = const [],
+  });
 
   final String id;
   final String title;
+  final int elements;
+
+  /// Its root is a grid (a dashboard page).
+  final bool grid;
+
+  /// The project opens on it.
+  final bool home;
+
+  /// Its variables: the name and the node its value is a child of.
+  final List<EditorParamVm> params;
 
   @override
-  List<Object?> get props => [id, title];
+  List<Object?> get props => [id, title, elements, grid, home, params];
 }
+
+/// A variable of a page.
+final class EditorParamVm extends Equatable {
+  const EditorParamVm(this.name, this.node);
+
+  final String name;
+  final String node;
+
+  @override
+  List<Object?> get props => [name, node];
+}
+
+/// One row of *Menu*: an entry of the project's menu.
+final class EditorMenuRowVm extends Equatable {
+  const EditorMenuRowVm({
+    required this.path,
+    required this.text,
+    this.group = false,
+    this.nested = false,
+    this.each,
+    this.param,
+  });
+
+  /// Where it is: `2`, or `2/0` inside a group.
+  final String path;
+  final String text;
+  final bool group;
+
+  /// It is a page of a group.
+  final bool nested;
+
+  /// The variable it shows one item per child of.
+  final String? each;
+
+  /// The variable of its own page (a page entry), which it can show one
+  /// item per child of.
+  final String? param;
+
+  @override
+  List<Object?> get props => [path, text, group, nested, each, param];
+}
+
+/// What *Menu* starts on the picked entry.
+enum EditorMenuAct { addPage, earlier, later, nest, eachOn, eachOff, remove }
 
 /// One property of the picked part: its name and what the document
 /// writes, as text ([bound]: it is the key the value is read from).
@@ -211,6 +274,9 @@ final class ViewEditorVm extends Equatable {
     this.canUndo = false,
     this.canRedo = false,
     this.reads = true,
+    this.menu = const [],
+    this.menuPicked,
+    this.stageParam,
   });
 
   final String name;
@@ -233,8 +299,17 @@ final class ViewEditorVm extends Equatable {
   /// The page's document reads as a page.
   final bool reads;
 
+  /// The project's menu, the entry picked in it, and the variable of the
+  /// page on the stage (an entry can show one item per child of it).
+  final List<EditorMenuRowVm> menu;
+  final String? menuPicked;
+  final String? stageParam;
+
   @override
   List<Object?> get props => [
+    menu,
+    menuPicked,
+    stageParam,
     name,
     status,
     pages,
@@ -274,6 +349,9 @@ class ViewEditorPage extends StatefulWidget {
     required this.onMove,
     required this.onRemove,
     required this.onProp,
+    required this.onMenuPick,
+    required this.onMenu,
+    required this.onAddGroup,
     super.key,
   });
 
@@ -304,6 +382,12 @@ class ViewEditorPage extends StatefulWidget {
 
   /// The picked part's property, as typed.
   final FieldEdited onProp;
+
+  /// An entry picked in *Menu*, by its path; what is started on it; and
+  /// *+ Group*.
+  final ValueChanged<String> onMenuPick;
+  final ValueChanged<EditorMenuAct> onMenu;
+  final VoidCallback onAddGroup;
 
   @override
   State<ViewEditorPage> createState() => _ViewEditorPageState();
@@ -385,48 +469,6 @@ class _ViewEditorPageState extends State<ViewEditorPage> {
       color: context.colors.text3,
     ),
   );
-
-  Widget _row(
-    BuildContext context, {
-    required String text,
-    required VoidCallback onTap,
-    bool selected = false,
-    double indent = 0,
-    String? trailing,
-  }) {
-    final c = context.colors;
-    return Material(
-      color: selected ? c.emberTint : Colors.transparent,
-      borderRadius: Radii.segment,
-      child: InkWell(
-        borderRadius: Radii.segment,
-        onTap: onTap,
-        child: Padding(
-          padding: Insets.viewMenuItem.add(EdgeInsets.only(left: indent)),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(
-                  text,
-                  maxLines: 1,
-                  overflow: .ellipsis,
-                  style: TextStyle(
-                    fontSize: FontSizes.md,
-                    color: selected ? c.emberSoft : c.text2,
-                  ),
-                ),
-              ),
-              if (trailing != null)
-                Text(
-                  trailing,
-                  style: TextStyle(fontSize: FontSizes.sm, color: c.text3),
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
 
   /// The small tile with a part's glyph, in its group's colour.
   Widget _glyph(BuildContext context, PalettePart? part) {
@@ -549,6 +591,154 @@ class _ViewEditorPageState extends State<ViewEditorPage> {
     );
   }
 
+  /// A page of the draft: its name, what kind it is, how much is on it,
+  /// its variables.
+  Widget _pageCard(BuildContext context, EditorPageVm p) {
+    final c = context.colors;
+    final s = S.current;
+    final selected = p.id == vm.page;
+    return Material(
+      color: c.ground2,
+      shape: RoundedRectangleBorder(
+        borderRadius: Radii.control,
+        side: BorderSide(color: selected ? c.emberLine : c.line1),
+      ),
+      clipBehavior: .antiAlias,
+      child: InkWell(
+        onTap: () => widget.onPage(p.id),
+        child: Padding(
+          padding: Insets.card,
+          child: Column(
+            crossAxisAlignment: .start,
+            spacing: AppSpacing.xs,
+            children: [
+              Row(
+                spacing: AppSpacing.sm,
+                children: [
+                  Expanded(
+                    child: Text(
+                      p.title,
+                      maxLines: 1,
+                      overflow: .ellipsis,
+                      style: TextStyle(
+                        fontSize: FontSizes.md,
+                        fontWeight: .w600,
+                        color: selected ? c.emberSoft : c.text1,
+                      ),
+                    ),
+                  ),
+                  Text(
+                    p.grid ? s.viewEdPageGrid : s.viewEdPageFree,
+                    style: mono(size: FontSizes.sm, color: c.text3),
+                  ),
+                ],
+              ),
+              _note(
+                context,
+                [
+                  s.viewEdPageElements(p.elements),
+                  if (p.home) s.viewEdPageHome,
+                ].join(' · '),
+              ),
+              for (final v in p.params)
+                Text(
+                  s.viewEdPageParam('{${v.name}}', v.node),
+                  style: mono(size: FontSizes.sm, color: c.emberSoft),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _menuBody(BuildContext context) {
+    final s = S.current;
+    final c = context.colors;
+    final picked = vm.menu.where((m) => m.path == vm.menuPicked).firstOrNull;
+    void act(EditorMenuAct a) => widget.onMenu(a);
+    return [
+      if (vm.menu.isEmpty) _note(context, s.viewEdMenuEmpty),
+      for (final m in vm.menu)
+        Material(
+          color: m.path == vm.menuPicked ? c.emberTint : Colors.transparent,
+          borderRadius: Radii.segment,
+          child: InkWell(
+            borderRadius: Radii.segment,
+            onTap: () => widget.onMenuPick(m.path),
+            child: Padding(
+              padding: m.nested
+                  ? Insets.viewEditorLayer.add(Insets.viewEditorNested)
+                  : Insets.viewEditorLayer,
+              child: Row(
+                spacing: AppSpacing.sm,
+                children: [
+                  Expanded(
+                    child: Text(
+                      m.text,
+                      maxLines: 1,
+                      overflow: .ellipsis,
+                      style: TextStyle(
+                        fontSize: FontSizes.md,
+                        fontWeight: m.group ? .w600 : .w400,
+                        color: m.path == vm.menuPicked ? c.emberSoft : c.text2,
+                      ),
+                    ),
+                  ),
+                  Text(
+                    [
+                      if (m.group) s.viewEdMenuGroup,
+                      if (m.each case final e?) s.viewEdMenuPerChild('{$e}'),
+                    ].join(' · '),
+                    style: TextStyle(fontSize: FontSizes.sm, color: c.text3),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      Gaps.md,
+      Wrap(
+        spacing: AppSpacing.sm,
+        runSpacing: AppSpacing.sm,
+        children: [
+          _small(s.viewEdMenuAddPage, () => act(.addPage)),
+          _small(s.viewEdMenuAddGroup, widget.onAddGroup),
+          if (picked != null) ...[
+            _small(s.viewEdEarlier, () => act(.earlier)),
+            _small(s.viewEdLater, () => act(.later)),
+            if (!picked.group)
+              _small(
+                picked.nested ? s.viewEdMenuUnnest : s.viewEdMenuNest,
+                () => act(.nest),
+              ),
+            if (!picked.nested && picked.each != null)
+              _small(
+                picked.group ? s.viewEdMenuGroupList : s.viewEdMenuEachOff,
+                () => act(.eachOff),
+              )
+            else if (!picked.nested)
+              if (vm.stageParam case final param? when picked.group)
+                _small(s.viewEdMenuEach('{$param}'), () => act(.eachOn))
+              else if (picked.param case final param? when !picked.group)
+                _small(s.viewEdMenuEach('{$param}'), () => act(.eachOn)),
+            SizedBox(
+              height: AppSizes.smallButton,
+              child: Button.danger(
+                label: s.remove,
+                onPressed: () => act(.remove),
+                size: .small,
+                fontSize: FontSizes.md,
+              ),
+            ),
+          ],
+        ],
+      ),
+      Gaps.md,
+      _note(context, s.viewEdMenuNote),
+    ];
+  }
+
   List<Widget> _sideBody(BuildContext context) {
     final s = S.current;
     return switch (_side) {
@@ -567,20 +757,15 @@ class _ViewEditorPageState extends State<ViewEditorPage> {
         _note(context, s.viewEdLayersNote),
       ],
       .pages => [
-        for (final p in vm.pages)
-          _row(
-            context,
-            text: p.title,
-            trailing: p.id,
-            selected: p.id == vm.page,
-            onTap: () => widget.onPage(p.id),
-          ),
-        Gaps.md,
+        for (final p in vm.pages) ...[_pageCard(context, p), Gaps.sm],
         Align(
           alignment: .centerLeft,
           child: _small(s.viewEdAddPage, widget.onAddPage),
         ),
+        Gaps.md,
+        _note(context, s.viewEdPagesNote),
       ],
+      .menu => _menuBody(context),
     };
   }
 

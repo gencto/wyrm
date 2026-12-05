@@ -21500,6 +21500,199 @@ class S {
       args: [],
     );
   }
+
+  /// `Menu`
+  String get viewEdMenu {
+    return Intl.message('Menu', name: 'viewEdMenu', desc: '', args: []);
+  }
+
+  /// `+ This page`
+  String get viewEdMenuAddPage {
+    return Intl.message(
+      '+ This page',
+      name: 'viewEdMenuAddPage',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `+ Group`
+  String get viewEdMenuAddGroup {
+    return Intl.message(
+      '+ Group',
+      name: 'viewEdMenuAddGroup',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Into the group above`
+  String get viewEdMenuNest {
+    return Intl.message(
+      'Into the group above',
+      name: 'viewEdMenuNest',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Out of its group`
+  String get viewEdMenuUnnest {
+    return Intl.message(
+      'Out of its group',
+      name: 'viewEdMenuUnnest',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `One item per {param}`
+  String viewEdMenuEach(String param) {
+    return Intl.message(
+      'One item per $param',
+      name: 'viewEdMenuEach',
+      desc: '',
+      args: [param],
+    );
+  }
+
+  /// `One item only`
+  String get viewEdMenuEachOff {
+    return Intl.message(
+      'One item only',
+      name: 'viewEdMenuEachOff',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `List its pages`
+  String get viewEdMenuGroupList {
+    return Intl.message(
+      'List its pages',
+      name: 'viewEdMenuGroupList',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The project's menu: pages, groups of pages, or one item per child of a node. A page not in the menu is still opened by a button or a card.`
+  String get viewEdMenuNote {
+    return Intl.message(
+      'The project\'s menu: pages, groups of pages, or one item per child of a node. A page not in the menu is still opened by a button or a card.',
+      name: 'viewEdMenuNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `group`
+  String get viewEdMenuGroup {
+    return Intl.message('group', name: 'viewEdMenuGroup', desc: '', args: []);
+  }
+
+  /// `one per {param}`
+  String viewEdMenuPerChild(String param) {
+    return Intl.message(
+      'one per $param',
+      name: 'viewEdMenuPerChild',
+      desc: '',
+      args: [param],
+    );
+  }
+
+  /// `The menu is empty.`
+  String get viewEdMenuEmpty {
+    return Intl.message(
+      'The menu is empty.',
+      name: 'viewEdMenuEmpty',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `New group`
+  String get viewEdNewGroupTitle {
+    return Intl.message(
+      'New group',
+      name: 'viewEdNewGroupTitle',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `A group of the menu holds pages.`
+  String get viewEdNewGroupNote {
+    return Intl.message(
+      'A group of the menu holds pages.',
+      name: 'viewEdNewGroupNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Group name`
+  String get viewEdGroupName {
+    return Intl.message(
+      'Group name',
+      name: 'viewEdGroupName',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `the first page`
+  String get viewEdPageHome {
+    return Intl.message(
+      'the first page',
+      name: 'viewEdPageHome',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{n, plural, =0{no elements} one{1 element} other{{n} elements}}`
+  String viewEdPageElements(int n) {
+    return Intl.plural(
+      n,
+      zero: 'no elements',
+      one: '1 element',
+      other: '$n elements',
+      name: 'viewEdPageElements',
+      desc: '',
+      args: [n],
+    );
+  }
+
+  /// `grid`
+  String get viewEdPageGrid {
+    return Intl.message('grid', name: 'viewEdPageGrid', desc: '', args: []);
+  }
+
+  /// `free`
+  String get viewEdPageFree {
+    return Intl.message('free', name: 'viewEdPageFree', desc: '', args: []);
+  }
+
+  /// `{name}: a child of {node}`
+  String viewEdPageParam(String name, String node) {
+    return Intl.message(
+      '$name: a child of $node',
+      name: 'viewEdPageParam',
+      desc: '',
+      args: [name, node],
+    );
+  }
+
+  /// `A page with a variable is one layout opened for many things: its keys are written relative to it.`
+  String get viewEdPagesNote {
+    return Intl.message(
+      'A page with a variable is one layout opened for many things: its keys are written relative to it.',
+      name: 'viewEdPagesNote',
+      desc: '',
+      args: [],
+    );
+  }
 }
 
 class AppLocalizationDelegate extends LocalizationsDelegate<S> {

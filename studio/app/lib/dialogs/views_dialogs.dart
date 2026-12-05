@@ -106,6 +106,25 @@ Future<void> addViewPage(BuildContext context) async {
   }
 }
 
+/// *+ Group* in the builder's *Menu*: asks the group's name, then adds it
+/// to the project's menu.
+Future<void> addViewMenuGroup(BuildContext context) async {
+  final name = await NameDialog.ask(
+    context,
+    title: S.current.viewEdNewGroupTitle,
+    message: S.current.viewEdNewGroupNote,
+    label: S.current.viewEdGroupName,
+    confirm: S.current.viewEdAdd,
+    cancel: S.current.cancel,
+  );
+  if (name != null && context.mounted) {
+    await StoreProvider.dispatchAndWait<AppState>(
+      context,
+      EditViewDraftAction(MenuEditAddGroup(name)),
+    );
+  }
+}
+
 /// *Details…* of the project picked in Views: its name, tags, description,
 /// who may open it and whether it may set values.
 Future<void> editViewDetails(BuildContext context) async {

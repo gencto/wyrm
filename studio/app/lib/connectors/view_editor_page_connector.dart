@@ -4,6 +4,7 @@ import 'package:business/redux/app_state.dart';
 import 'package:business/redux/view_editor/actions/close_view_editor_action.dart';
 import 'package:business/redux/view_editor/actions/edit_view_draft_action.dart';
 import 'package:business/redux/view_editor/actions/open_view_editor_action.dart';
+import 'package:business/redux/view_editor/actions/select_view_menu_item_action.dart';
 import 'package:business/redux/view_editor/actions/select_view_part_action.dart';
 import 'package:business/redux/view_editor/actions/set_view_editor_page_action.dart';
 import 'package:business/redux/view_editor/actions/set_view_editor_width_action.dart';
@@ -22,9 +23,8 @@ import '../mappers/view_editor_mappers.dart';
 import '../navigation/go_action.dart';
 import '../navigation/view_project_actions.dart';
 
-/// The views builder (board *Editor · grid page*,
-/// docs/design/specs/views-builder.md): the draft of the kept project
-/// [id]. One action per intent; every edit is one `EditViewDraftAction`.
+/// The views builder (docs/design/specs/views-builder.md) on the draft of
+/// the kept project [id]; every edit is one `EditViewDraftAction`.
 @RoutePage()
 class ViewEditorPageConnector extends StatelessWidget {
   const ViewEditorPageConnector({required this.id, super.key});
@@ -44,10 +44,10 @@ class ViewEditorPageConnector extends StatelessWidget {
       onPage: vm.onPage,
       onAddPage: () => addViewPage(context),
       onWidth: vm.onWidth,
-      onUndo: vm.onUndo,
-      onRedo: vm.onRedo,
-      onPreview: vm.onPreview,
-      onPublish: vm.onPublish,
+      onUndo: () => vm.onUndo(false),
+      onRedo: () => vm.onUndo(true),
+      onPreview: () => vm.onBar(RunViewInStudioAction(id)),
+      onPublish: () => vm.onBar(PublishViewProjectAction(id)),
       onAdd: (type) => vm.onEdit(ViewEditAdd(type)),
       onPick: vm.onPick,
       onCell: (n) => vm.onEdit(ViewEditCell(columns: n)),
@@ -56,6 +56,9 @@ class ViewEditorPageConnector extends StatelessWidget {
       onRemove: () => vm.onEdit(const ViewEditRemove()),
       onProp: (name, text) =>
           vm.onEdit(ViewEditProp(name, propValueOf(name, text))),
+      onMenuPick: vm.onMenuPick,
+      onMenu: (act) => vm.onEdit(act.edit),
+      onAddGroup: () => addViewMenuGroup(context),
     ),
   );
 }
@@ -71,11 +74,10 @@ class _Factory extends VmFactory<AppState, ViewEditorPageConnector, _Vm>
     onBack: () => dispatch(GoAction.pop()),
     onPage: (id) => dispatchSync(SetViewEditorPageAction(id)),
     onWidth: (w) => dispatchSync(SetViewEditorWidthAction(w.domain)),
-    onUndo: () => dispatch(UndoViewEditAction()),
-    onRedo: () => dispatch(UndoViewEditAction(redo: true)),
-    onPreview: () => dispatch(RunViewInStudioAction(connector.id)),
-    onPublish: () => dispatch(PublishViewProjectAction(connector.id)),
+    onUndo: (redo) => dispatch(UndoViewEditAction(redo: redo)),
+    onBar: dispatch,
     onPick: (id) => dispatchSync(SelectViewPartAction(id)),
+    onMenuPick: (path) => dispatchSync(SelectViewMenuItemAction(path)),
     onEdit: (edit) => dispatch(EditViewDraftAction(edit)),
   );
 }
@@ -88,10 +90,9 @@ class _Vm extends Vm {
     required this.onPage,
     required this.onWidth,
     required this.onUndo,
-    required this.onRedo,
-    required this.onPreview,
-    required this.onPublish,
+    required this.onBar,
     required this.onPick,
+    required this.onMenuPick,
     required this.onEdit,
   }) : super(equals: [page, window]);
 
@@ -100,10 +101,9 @@ class _Vm extends Vm {
   final VoidCallback onBack;
   final ValueChanged<String> onPage;
   final ValueChanged<EditorWidth> onWidth;
-  final VoidCallback onUndo;
-  final VoidCallback onRedo;
-  final VoidCallback onPreview;
-  final VoidCallback onPublish;
+  final ValueChanged<bool> onUndo;
+  final ValueChanged<ReduxAction<AppState>> onBar;
   final ValueChanged<String> onPick;
+  final ValueChanged<String> onMenuPick;
   final ValueChanged<ViewEdit> onEdit;
 }

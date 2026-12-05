@@ -13,10 +13,9 @@ sequenceDiagram
     participant A1 as SetViewEditorPageAction
     participant A2 as SetViewEditorWidthAction
     participant A3 as UndoViewEditAction
-    participant A4 as RunViewInStudioAction
-    participant A5 as PublishViewProjectAction
-    participant A6 as SelectViewPartAction
-    participant A7 as EditViewDraftAction
+    participant A4 as SelectViewPartAction
+    participant A5 as SelectViewMenuItemAction
+    participant A6 as EditViewDraftAction
     participant ST as AppState
     participant NAV as Router
 
@@ -41,34 +40,22 @@ sequenceDiagram
     A3->>ST: dispatchSync(_Restored)
     A3->>ST: dispatchAndWait(SaveViewDraftAction)
 
-    User->>UI: onRedo
-    UI->>VM: onRedo()
-    VM->>A3: dispatch
-    Note over A3: async
-    A3->>ST: dispatchSync(_Restored)
-    A3->>ST: dispatchAndWait(SaveViewDraftAction)
-
-    User->>UI: onPreview
-    UI->>VM: onPreview()
-    VM->>A4: dispatch
-
-    User->>UI: onPublish
-    UI->>VM: onPublish()
-    VM->>A5: dispatch
-    Note over A5: NonReentrant · async
-    A5->>ST: copyWith(views.projects)
-
     User->>UI: onPick
     UI->>VM: onPick()
-    VM->>A6: dispatchSync
-    A6->>ST: copyWith(viewEditor.selected)
+    VM->>A4: dispatchSync
+    A4->>ST: copyWith(viewEditor.selected)
+
+    User->>UI: onMenuPick
+    UI->>VM: onMenuPick()
+    VM->>A5: dispatchSync
+    A5->>ST: copyWith(viewEditor.menuPicked)
 
     User->>UI: onEdit
     UI->>VM: onEdit()
-    VM->>A7: dispatch
-    Note over A7: async
-    A7->>ST: dispatchSync(_Edited)
-    A7->>ST: dispatchAndWait(SaveViewDraftAction)
+    VM->>A6: dispatch
+    Note over A6: async
+    A6->>ST: dispatchSync(_Edited)
+    A6->>ST: dispatchAndWait(SaveViewDraftAction)
 
     Note over UI: not drawn — ViewEditorPageConnector: 2 dispatches
 ```
@@ -79,10 +66,8 @@ sequenceDiagram
 | `onPage` | `SetViewEditorPageAction` | `viewEditor.page, viewEditor.selected` |
 | `onWidth` | `SetViewEditorWidthAction` | `viewEditor.width` |
 | `onUndo` | `UndoViewEditAction` | — |
-| `onRedo` | `UndoViewEditAction` | — |
-| `onPreview` | `RunViewInStudioAction` | — |
-| `onPublish` | `PublishViewProjectAction` | `views.projects` |
 | `onPick` | `SelectViewPartAction` | `viewEditor.selected` |
+| `onMenuPick` | `SelectViewMenuItemAction` | `viewEditor.menuPicked` |
 | `onEdit` | `EditViewDraftAction` | — |
 
 `?` marks a dispatch that only runs under a condition.

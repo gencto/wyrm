@@ -40,7 +40,33 @@ ViewEditorVm viewEditorVmOf(Selectors r, {required TrendFormat format}) {
       null => '',
       final p => p.row.status.label(p.published?.number),
     },
-    pages: [for (final p in e.pages) EditorPageVm(id: p.id, title: p.title)],
+    pages: [
+      for (final p in e.pageInfos)
+        EditorPageVm(
+          id: p.id,
+          title: p.title,
+          elements: p.elements,
+          grid: p.root == 'Grid',
+          home: p.home,
+          params: [
+            for (final MapEntry(:key, :value) in p.params.entries)
+              EditorParamVm(key, value),
+          ],
+        ),
+    ],
+    menu: [
+      for (final m in e.menuRows)
+        EditorMenuRowVm(
+          path: m.path.text,
+          text: m.text,
+          group: m.group,
+          nested: m.path.child != null,
+          each: m.each,
+          param: m.param,
+        ),
+    ],
+    menuPicked: e.menuPicked,
+    stageParam: e.stageParam,
     page: e.page,
     width: e.width.tab,
     layers: [
@@ -68,4 +94,17 @@ ViewEditorVm viewEditorVmOf(Selectors r, {required TrendFormat format}) {
     canRedo: e.canRedo,
     reads: draft != null,
   );
+}
+
+/// What an act of *Menu* does to the draft.
+extension EditorMenuEdit on EditorMenuAct {
+  ViewMenuEdit get edit => switch (this) {
+    EditorMenuAct.addPage => const MenuEditAddPage(),
+    EditorMenuAct.earlier => const MenuEditMove(-1),
+    EditorMenuAct.later => const MenuEditMove(1),
+    EditorMenuAct.nest => const MenuEditNest(),
+    EditorMenuAct.eachOn => const MenuEditEach(on: true),
+    EditorMenuAct.eachOff => const MenuEditEach(on: false),
+    EditorMenuAct.remove => const MenuEditRemove(),
+  };
 }

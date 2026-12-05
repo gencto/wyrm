@@ -25,6 +25,9 @@ abstract class ViewEditorState with _$ViewEditorState {
     /// The id of the part picked on the stage.
     String? selected,
 
+    /// The entry picked in *Menu*: `2` or `2/0` (`MenuPath`).
+    String? menuPicked,
+
     /// The drafts before each edit, the last one last; and those undone.
     @Default(IListConst([])) IList<IMap<String, String>> undo,
     @Default(IListConst([])) IList<IMap<String, String>> redo,

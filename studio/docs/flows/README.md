@@ -69,4 +69,4 @@ Solid arrow: `push`. Dashed: `pop` (drawn back to the only screen that pushes it
 | `FlowEditorPage` | `/flow-editor/:id` | no | 41 | [flowEditor](flowEditor.md) |
 | `ViewsLabPage` | `/views-lab` | no | 16 | [viewsLab](viewsLab.md) |
 | `ViewRunPage` | `/view-run` | no | 8 | [viewRun](viewRun.md) |
-| `ViewEditorPage` | `/view-editor/:id` | no | 9 | [viewEditor](viewEditor.md) |
+| `ViewEditorPage` | `/view-editor/:id` | no | 7 | [viewEditor](viewEditor.md) |
