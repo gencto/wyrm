@@ -164,11 +164,11 @@ void main() {
     expect(menu(), 'Overview|Station|  Overview');
     expect(vm(tester).menuPicked, '1/0');
 
-    await tester.tap(find.text('Out of its group'));
+    await tester.tap(find.byTooltip('Out of its group'));
     await settle(tester);
     expect(menu(), 'Overview|Station|Overview');
 
-    await tester.tap(find.text('Remove'));
+    await tester.tap(find.byTooltip('Remove'));
     await settle(tester);
     expect(menu(), 'Overview|Station');
     expect(SelectViewEditor(store.state).menuPicked, isNull);

@@ -652,25 +652,79 @@ class _ViewEditorPageState extends State<ViewEditorPage> {
     );
   }
 
-  List<Widget> _menuBody(BuildContext context) {
+  /// A small square button of a picked menu entry: a glyph, its words on
+  /// hover.
+  Widget _iconAct(
+    BuildContext context,
+    String glyph,
+    String tip,
+    VoidCallback onTap, {
+    bool danger = false,
+  }) {
+    final c = context.colors;
+    return Tooltip(
+      message: tip,
+      child: Material(
+        color: danger ? c.badTint : c.ground3,
+        borderRadius: Radii.segment,
+        clipBehavior: .antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: SizedBox.square(
+            dimension: AppSizes.flowInspectorButton,
+            child: Center(
+              child: Text(
+                glyph,
+                style: TextStyle(
+                  fontSize: FontSizes.md,
+                  color: danger ? c.badText : c.text1,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// One entry of the menu; the picked one carries its actions.
+  Widget _menuRow(BuildContext context, EditorMenuRowVm m) {
     final s = S.current;
     final c = context.colors;
-    final picked = vm.menu.where((m) => m.path == vm.menuPicked).firstOrNull;
+    final picked = m.path == vm.menuPicked;
     void act(EditorMenuAct a) => widget.onMenu(a);
-    return [
-      if (vm.menu.isEmpty) _note(context, s.viewEdMenuEmpty),
-      for (final m in vm.menu)
-        Material(
-          color: m.path == vm.menuPicked ? c.emberTint : Colors.transparent,
-          borderRadius: Radii.segment,
-          child: InkWell(
-            borderRadius: Radii.segment,
-            onTap: () => widget.onMenuPick(m.path),
-            child: Padding(
-              padding: m.nested
-                  ? Insets.viewEditorLayer.add(Insets.viewEditorNested)
-                  : Insets.viewEditorLayer,
-              child: Row(
+    final each = switch (m) {
+      _ when m.nested => null,
+      EditorMenuRowVm(each: _?, group: true) => (
+        s.viewEdMenuGroupList,
+        EditorMenuAct.eachOff,
+      ),
+      EditorMenuRowVm(each: _?) => (s.viewEdMenuEachOff, EditorMenuAct.eachOff),
+      EditorMenuRowVm(group: true) => switch (vm.stageParam) {
+        final p? => (s.viewEdMenuEach('{$p}'), EditorMenuAct.eachOn),
+        null => null,
+      },
+      EditorMenuRowVm(:final param?) => (
+        s.viewEdMenuEach('{$param}'),
+        EditorMenuAct.eachOn,
+      ),
+      _ => null,
+    };
+    return Material(
+      color: picked ? c.emberTint : Colors.transparent,
+      borderRadius: Radii.segment,
+      clipBehavior: .antiAlias,
+      child: InkWell(
+        onTap: () => widget.onMenuPick(m.path),
+        child: Padding(
+          padding: m.nested
+              ? Insets.viewEditorLayer.add(Insets.viewEditorNested)
+              : Insets.viewEditorLayer,
+          child: Column(
+            crossAxisAlignment: .start,
+            spacing: AppSpacing.sm,
+            children: [
+              Row(
                 spacing: AppSpacing.sm,
                 children: [
                   Expanded(
@@ -681,7 +735,7 @@ class _ViewEditorPageState extends State<ViewEditorPage> {
                       style: TextStyle(
                         fontSize: FontSizes.md,
                         fontWeight: m.group ? .w600 : .w400,
-                        color: m.path == vm.menuPicked ? c.emberSoft : c.text2,
+                        color: picked ? c.emberSoft : c.text2,
                       ),
                     ),
                   ),
@@ -694,46 +748,62 @@ class _ViewEditorPageState extends State<ViewEditorPage> {
                   ),
                 ],
               ),
-            ),
+              if (picked)
+                Row(
+                  spacing: AppSpacing.xs,
+                  children: [
+                    _iconAct(
+                      context,
+                      '↑',
+                      s.viewEdEarlier,
+                      () => act(.earlier),
+                    ),
+                    _iconAct(context, '↓', s.viewEdLater, () => act(.later)),
+                    if (!m.group)
+                      _iconAct(
+                        context,
+                        m.nested ? '⇤' : '⇥',
+                        m.nested ? s.viewEdMenuUnnest : s.viewEdMenuNest,
+                        () => act(.nest),
+                      ),
+                    if (each case (final label, final what)?)
+                      Expanded(
+                        child: Align(
+                          alignment: .centerLeft,
+                          child: _small(label, () => act(what)),
+                        ),
+                      )
+                    else
+                      const Spacer(),
+                    _iconAct(
+                      context,
+                      '✕',
+                      s.remove,
+                      () => act(.remove),
+                      danger: true,
+                    ),
+                  ],
+                ),
+            ],
           ),
         ),
-      Gaps.md,
-      Wrap(
+      ),
+    );
+  }
+
+  List<Widget> _menuBody(BuildContext context) {
+    final s = S.current;
+    return [
+      Row(
         spacing: AppSpacing.sm,
-        runSpacing: AppSpacing.sm,
         children: [
-          _small(s.viewEdMenuAddPage, () => act(.addPage)),
+          _small(s.viewEdMenuAddPage, () => widget.onMenu(.addPage)),
           _small(s.viewEdMenuAddGroup, widget.onAddGroup),
-          if (picked != null) ...[
-            _small(s.viewEdEarlier, () => act(.earlier)),
-            _small(s.viewEdLater, () => act(.later)),
-            if (!picked.group)
-              _small(
-                picked.nested ? s.viewEdMenuUnnest : s.viewEdMenuNest,
-                () => act(.nest),
-              ),
-            if (!picked.nested && picked.each != null)
-              _small(
-                picked.group ? s.viewEdMenuGroupList : s.viewEdMenuEachOff,
-                () => act(.eachOff),
-              )
-            else if (!picked.nested)
-              if (vm.stageParam case final param? when picked.group)
-                _small(s.viewEdMenuEach('{$param}'), () => act(.eachOn))
-              else if (picked.param case final param? when !picked.group)
-                _small(s.viewEdMenuEach('{$param}'), () => act(.eachOn)),
-            SizedBox(
-              height: AppSizes.smallButton,
-              child: Button.danger(
-                label: s.remove,
-                onPressed: () => act(.remove),
-                size: .small,
-                fontSize: FontSizes.md,
-              ),
-            ),
-          ],
         ],
       ),
+      Gaps.md,
+      if (vm.menu.isEmpty) _note(context, s.viewEdMenuEmpty),
+      for (final m in vm.menu) _menuRow(context, m),
       Gaps.md,
       _note(context, s.viewEdMenuNote),
     ];
