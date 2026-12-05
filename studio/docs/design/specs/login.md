@@ -1,6 +1,6 @@
 # Log in
 
-Biometric unlock, the idle lock, step-up and *Find on this network* are in `unlock-discover.md` (ADR 0050).
+Biometric unlock, the idle lock, step-up and *Find on this network* are in `unlock-discover.md` (ADR 0050); sign-in with a company account (OpenID Connect, LDAP) in `company-signin.md` (ADR 0059).
 
 Boards: `Login` (clickable: Log in plays the whole sequence), `LoginSigning`, `LoginWrong`, `LoginUnreachable`, `LoginWelcome`. Source: `../canvas/Login.dc.html` (the four frames mount it with `stage=…`). The page replaces the template's `LogInPage` layout; its fields and `LogInAction` stay.
 

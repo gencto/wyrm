@@ -1,0 +1,101 @@
+# Company sign-in (OIDC, LDAP) and Access › Sign-in
+
+Boards (canvas row *Log in, part 3*, y 24880):
+- `SignIn` (clickable: Entra → browser → in), `SignInWaiting`, `SignInWelcome`, `SignInNoRole`, `SignInAsked`, `SignInLdapDown`, `SignInIdpDown`, `SignInSsoOnly`;
+- `SignInMethods` (Access › Sign-in, clickable: methods, Test, requests), `SignInLdap`, `SignInLocal`, `SignInRequests`.
+
+Broker side: **ADR 0059** (proposed). This spec adds to `login.md` and `unlock-discover.md`; the hero, motion, probe and device unlock stay as they are there.
+
+## 1. Log-in page
+
+The page is built from `/api/info` `sign_in[]` and `local`, read by the probe (`login.md` §6) before anything is shown below the gateway field. The status line under the field lists the methods: `plant · answered in 12 ms · sign-in: Entra ID, CORP directory, local administrators`.
+
+| `/api/info` | What the form shows | Board |
+|---|---|---|
+| no methods, `local: on` | the form of `login.md`, unchanged | `Login` |
+| OIDC method(s) + LDAP, `admins_only` | one button per OIDC method (light surface, provider mark, 50 high), divider `or with a password`, a two-way switch `<LDAP label>` / `Local administrator`, user + password, `Log in` (outlined while an OIDC button is the main way) | `SignIn` |
+| LDAP only | switch + form; `Log in` primary | — |
+| OIDC only, `admins_only` | the OIDC button 56 high, and a link `Local administrator account` that opens the form for local accounts only | `SignInSsoOnly` |
+| `local: off` | no local tab, no link | — |
+
+- **Kinds of account.** The switch decides `method` in `POST /api/login`. Its hint line says what to type: for LDAP, the Windows name with or without the domain; for local, *only administrators of <site> have local accounts*. The last kind used is remembered per gateway.
+- **OIDC button** → `POST /api/sso/<id>/start` → the system browser (desktop) or ASWebAuthenticationSession / Custom Tabs (mobile) → `SignInWaiting`: a spinner card with three steps (browser opened, waiting for the IdP, session), the line that Studio never sees the company password, `Open the browser again` and `Cancel`. The return comes to `wyrm-studio://sso` (mobile, macOS) or a loopback port (Windows, Linux) → `POST /api/sso/exchange` → Welcome.
+- **Welcome** (`SignInWelcome`) lists where the roles came from (`engineer · from the group OT-Engineers (Entra ID)`, `operator-line2 · added by admin on 3 Dec`) and how often it is checked again. The biometric offer of `unlock-discover.md` follows as for a password login. The *Welcome back* card says *via Entra ID* and opens the system prompt as before; when `reauth_days` is due it goes to the OIDC button instead of the password.
+
+### Answers and their screens
+| Gateway code | Screen |
+|---|---|
+| wrong user or password | as `login.md` (shake, one line, no hint of which part was wrong) |
+| `directory_unreachable` | coral notice over the form `The <LDAP label> directory does not answer`, `plant could not reach <host> or <host2> in 5 s. Your password was not checked.` and the ways left; the switch stays (`SignInLdapDown`) |
+| `idp_unreachable` | the OIDC button disabled with a coral line under it: `plant cannot reach <IdP host> …`; `Log in` becomes primary (`SignInIdpDown`) |
+| `local_not_allowed` | under the password: `Only administrators of <site> log in with a local account here. Use <method labels>.` |
+| `account_disabled` | `An administrator of <site> turned this account off.` |
+| `name_clash` | `<name> is already a local account on <site>. Ask an administrator.` |
+| `no_role` | `SignInNoRole` |
+
+- **No role (`SignInNoRole`, `SignInAsked`).**
+  - The screen shows the account card (name, method, the groups the IdP sent), the title `You have no role on <site> yet`, one paragraph, a message field (500 characters, shown to the admins), `Ask for access` (primary) and `Sign out`.
+  - After asking, a teal card reads `Asked at <time>` with what happens next, and the session stays open. When an admin gives a role, Studio goes to Welcome by itself. When they decline, the card turns grey with `Declined by <admin>` and `Sign out`.
+  - A request older than 7 days shows `Ask again`.
+
+## 2. Access › Sign-in (`SignInMethods`)
+
+A fifth tab in Access, between Users and Tokens (Roles · Users · **Sign-in** · Tokens · Audit). Admins only. The three-pane layout of Access: methods list, editor, *Check a person*.
+- **Methods list.** One row per method (a kind tile `OIDC` / `LDAP` / `WY`, the label, `<kind> · <n> people`), then `Access requests` with a count badge. `+ Add ▾` opens OpenID Connect or LDAP.
+- **OIDC editor.**
+  - Title, kind pill, state pill (`on · last sign-in 2 min ago`), and `Test the connection`.
+  - *Connection* rows:
+    - the button label;
+    - the issuer, with `discovery read <time> · <n> signing keys`;
+    - the client ID;
+    - the client secret (`set <date>`, an expiry note when the admin entered one, `Replace`);
+    - the redirect URI to add in the IdP, with `Copy`;
+    - the scopes;
+    - the claims for the name and the groups;
+    - how often it is checked again and signed in again.
+  - *Groups → roles*: rows of group (name, id), people count, `→`, a role picker. `admin` gets a coral picker and a `reaches sys` tag. `+ Map a group` adds a row.
+- **LDAP editor** (`SignInLdap`): the servers in order with TLS and CA, the service account and its password, the users base, the find filter (with a hint of the two name forms), how groups are read, the time-outs. `Test with a user` takes a name and an optional password.
+- **Test** results show in a card under *Connection*: one row per step with a mark and its time.
+  - OIDC: amber `3 of 4 checked · finish with a real sign-in` until *Sign in as you to test* has run in the browser.
+  - LDAP: teal `<name> would get <roles>`.
+- **Local accounts** (`SignInLocal`): three radio cards.
+  - `Everyone with a local account`.
+  - `Administrators only` (the default once a company method exists).
+  - `Nobody`, disabled with its reason while no LDAP method exists. With LDAP it is allowed, with the warning about Entra and no internet.
+  - Below them, the list of local accounts with role and last use; a *break-glass* account says *never used*.
+- **Requests** (`SignInRequests`):
+  - One card per request: who, method and groups, when, the message in quotes, `Give <role ▾> for <until ▾>`, `Decline`, `Give the role`.
+  - Answered cards fold into one line: `✓ Given viewer (no end) by admin · they are in`, or `Declined`.
+  - A note under the list explains that roles given here are added by hand.
+- **Check a person** (right pane): a name field → source and last sign-in, groups, roles from groups, roles added by hand (by whom, until when), effective roles and max level, devices. Buttons `Add a role by hand` and `Sign out everywhere`.
+- **Users tab:** a `Source` column (`local`, `Entra ID`, `CORP`) and, for company users, *roles by hand* separate from *roles from groups* (read only). A company user has no `Set password`.
+- **System attention panel:** `<n> people ask for access` (info) → Requests.
+- **Staging.** Edits to methods and maps are staged in *Review and apply* like role edits. Secrets go at once: `Replace` sets them and nothing is staged. Saving needs step-up when it is on.
+
+## 3. Calls
+| UI | Call |
+|---|---|
+| Form, buttons | `GET /api/info` (`sign_in`, `local`) |
+| OIDC | `POST /api/sso/<id>/start` → browser → `POST /api/sso/exchange` |
+| LDAP, local | `POST /api/login {user, password, method}` |
+| No role | `POST /api/access-request {message}`; answer on the session's socket |
+| Access › Sign-in | `GET/POST/PUT/DELETE /api/sign-in/methods[/<id>]`, `POST …/<id>/test`, `PUT /api/sign-in/local`, `GET /api/access-requests`, `POST /api/access-requests/<id>/{give,decline}` |
+| Check a person | `GET /api/users/<name>` (with `source`, groups, roles by hand) |
+
+New state through `frx`:
+- in `session`: `signInMethods` (list of a `SignInMethod` model), `localMode` (enum), `lastKind`;
+- a substate `ssoAttempt` (`attempt`, `methodId`, `step`);
+- a substate `signInAdmin` (methods, test result, requests).
+
+Actions: `StartSsoAction`, `FinishSsoAction` (from the deep link or loopback service), `AskAccessAction`, `LoadSignInMethodsAction`, `SaveSignInMethodAction`, `TestSignInMethodAction`, `SetLocalModeAction`, `AnswerAccessRequestAction`.
+
+The return channel: `app_links` for `wyrm-studio://`, and a loopback `HttpServer` service on `127.0.0.1` (one request, then closed) on Windows and Linux.
+
+## 4. Checklist
+- [ ] Form built from `/api/info`: every row of the table in §1.
+- [ ] OIDC through the system browser on macOS, Windows, Linux, iOS, Android; Cancel; Open again; a late return after Cancel is ignored.
+- [ ] LDAP with both name forms; every error code has its screen.
+- [ ] No role → ask → given (Studio goes in by itself) / declined / expired.
+- [ ] Welcome says where the roles came from; device unlock after SSO; `reauth_days` sends to the OIDC button.
+- [ ] Access › Sign-in: OIDC and LDAP editors, Test, groups → roles with the admin warning, local modes with `Nobody` rules, requests, Check a person, Users source column.
+- [ ] `frx doctor`, `dart run tool/check_rules.dart`, `flutter analyze`; goldens for the 12 frames.
