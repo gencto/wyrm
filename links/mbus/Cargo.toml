@@ -1,6 +1,6 @@
 [package]
 name = "wyrm-link-mbus"
-description = "WYRM mbus connector on the driver framework (ADR 0004)"
+description = "WYRM M-Bus master (EN 13757-2/-3) on the driver framework: serial or TCP gateway, primary and secondary addressing, scans, register books"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,16 +9,41 @@ repository.workspace = true
 authors.workspace = true
 
 [features]
-# In-process device simulator for tests and demos.
+# In-process M-Bus line simulator (a TCP gateway with meters) for tests and demos.
 sim = []
+bin = ["sim", "dep:clap", "tokio/rt-multi-thread", "tokio/signal"]
+# The link as a package binary (ADR 0021).
+process = ["wyrm-link-sdk/process"]
+
+[[bin]]
+name = "wyrm-mbus-sim"
+required-features = ["bin"]
+
+[[bin]]
+name = "wyrm-link-mbus"
+required-features = ["process"]
 
 [dependencies]
 wyrm-core.workspace = true
 wyrm-link-sdk.workspace = true
 tokio = { workspace = true, features = ["rt", "time", "macros", "sync", "net", "io-util"] }
+# Serial lines; no libudev (as links/modbus).
+tokio-serial = { version = "5.4", default-features = false }
 tracing.workspace = true
+thiserror.workspace = true
+clap = { workspace = true, optional = true }
 
 [dev-dependencies]
 wyrm-link-mbus = { path = ".", features = ["sim"] }
 wyrm-link-sdk = { workspace = true, features = ["harness"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
+
+# The package (ADR 0021): `wyr link pack`.
+[package.metadata.wyrm-link]
+name = "mbus"
+description = "Wired M-Bus meters (EN 13757) on a serial line or a TCP gateway: primary and secondary addressing, scans, register books"
+bin = "wyrm-link-mbus"
+features = ["process"]
+
+[lints]
+workspace = true
