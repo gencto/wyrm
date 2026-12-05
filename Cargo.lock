@@ -6867,6 +6867,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "wyrm-link-dlms"
+version = "0.2.0"
+dependencies = [
+ "tokio",
+ "tracing",
+ "wyrm-core",
+ "wyrm-link-dlms",
+ "wyrm-link-sdk",
+]
+
+[[package]]
+name = "wyrm-link-dnp3"
+version = "0.2.0"
+dependencies = [
+ "tokio",
+ "tracing",
+ "wyrm-core",
+ "wyrm-link-dnp3",
+ "wyrm-link-sdk",
+]
+
+[[package]]
 name = "wyrm-link-dql"
 version = "0.2.0"
 dependencies = [
@@ -6982,6 +7004,17 @@ dependencies = [
  "tracing",
  "wyrm-core",
  "wyrm-filestore",
+ "wyrm-link-sdk",
+]
+
+[[package]]
+name = "wyrm-link-mbus"
+version = "0.2.0"
+dependencies = [
+ "tokio",
+ "tracing",
+ "wyrm-core",
+ "wyrm-link-mbus",
  "wyrm-link-sdk",
 ]
 
