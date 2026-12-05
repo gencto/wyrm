@@ -67,6 +67,18 @@ Schema get enabledWhenSchema => S.object(
 /// `s`, `m`, `l`.
 Schema get sizeSchema => S.string(enumValues: ['s', 'm', 'l']);
 
+/// A cell of a `Grid`: `{w, h?, tablet?, phone?}`, columns of 12 and rows.
+Schema get cellSchema => S.object(
+  properties: {
+    'w': S.integer(minimum: 1, maximum: 12),
+    'h': S.integer(minimum: 1, maximum: 24),
+    'tablet': S.integer(minimum: 1, maximum: 12),
+    'phone': S.integer(minimum: 1, maximum: 12),
+  },
+  required: ['w'],
+  additionalProperties: false,
+);
+
 /// The properties of one part: only these, [required] among them.
 Schema part(
   Map<String, Schema> properties, [

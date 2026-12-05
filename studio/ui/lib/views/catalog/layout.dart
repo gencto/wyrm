@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../theme/extensions/colors.dart';
 import '../../theme/typography.dart';
 import '../view_card.dart';
+import '../view_grid.dart';
 import '../view_style.dart';
 import 'bind.dart';
 import 'schemas.dart';
@@ -76,6 +77,31 @@ final rowItem = CatalogItem(
           );
         },
       ),
+    );
+  },
+);
+
+/// `Grid`: its children on a grid of 12 columns, row after row; `cells`
+/// says how wide and how high each one is at each width of the screen
+/// (docs/design/specs/views-builder.md). The builder's dashboard page.
+final Schema gridSchema = part(
+  {
+    'children': S.list(items: S.string()),
+    'cells': S.list(items: cellSchema),
+  },
+  ['children'],
+);
+
+final gridItem = CatalogItem(
+  name: 'Grid',
+  dataSchema: gridSchema,
+  widgetBuilder: (item) {
+    final data = PartData.of(item);
+    final cells = data.cellsAt('cells');
+    return childrenOf(
+      item,
+      data.childrenAt('children'),
+      (children) => ViewGrid(cells: cells, children: children),
     );
   },
 );

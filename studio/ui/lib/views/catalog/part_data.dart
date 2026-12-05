@@ -243,6 +243,13 @@ extension type PartData._(Map<String, Object?> _props) {
 
   /// The children [name] names: ids, or a template; none when it is
   /// neither.
+  /// The cells of a `Grid` at [name]: how wide and how high each child is,
+  /// in the order of its children. What is no cell is a full-width one.
+  List<ViewCell> cellsAt(String name) => [
+    for (final c in _arrayOf(_props[name]) ?? const <Object?>[])
+      ViewCell.of(_objectOf(c)),
+  ];
+
   ViewChildren childrenAt(String name) {
     final v = _props[name];
     if (v case {
@@ -359,4 +366,44 @@ final class ViewAsk {
   final String action;
   final String key;
   final String value;
+}
+
+/// One cell of a `Grid` (`wyrm:views`, docs/design/specs/views-builder.md):
+/// its width in columns of 12 at each width of the screen, and its height
+/// in rows (null: as high as its content).
+final class ViewCell {
+  const ViewCell({this.w = columns, this.h, this.tablet, this.phone});
+
+  /// A cell as a document writes it: `{w, h?, tablet?, phone?}`; numbers
+  /// out of 1…12 are brought into it.
+  factory ViewCell.of(Map<String, Object?>? json) {
+    int? at(String name) => switch (json?[name]) {
+      final num n => n.round().clamp(1, columns),
+      _ => null,
+    };
+    return ViewCell(
+      w: at('w') ?? columns,
+      h: switch (json?['h']) {
+        final num n when n >= 1 => n.round().clamp(1, maxRows),
+        _ => null,
+      },
+      tablet: at('tablet'),
+      phone: at('phone'),
+    );
+  }
+
+  /// The columns of a grid.
+  static const columns = 12;
+
+  /// The most rows one cell takes.
+  static const maxRows = 24;
+
+  final int w;
+  final int? h;
+
+  /// The width on a panel; [w] when null.
+  final int? tablet;
+
+  /// The width on a phone; the whole row when null.
+  final int? phone;
 }

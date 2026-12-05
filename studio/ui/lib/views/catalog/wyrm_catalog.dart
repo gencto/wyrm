@@ -16,6 +16,7 @@ Catalog wyrmCatalog() => Catalog(
   [
     columnItem,
     rowItem,
+    gridItem,
     cardItem,
     textItem,
     valueItem,
@@ -37,6 +38,7 @@ Catalog wyrmCatalog() => Catalog(
 Map<String, Schema> get wyrmPartSchemas => {
   'Column': columnSchema,
   'Row': rowSchema,
+  'Grid': gridSchema,
   'Card': cardSchema,
   'Text': textSchema,
   'Value': valueSchema,
