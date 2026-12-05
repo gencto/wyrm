@@ -76,7 +76,7 @@
     "app/lib/connectors/top_level_page_connector.dart": 46,
     "app/lib/connectors/view_preview_connector.dart": 77,
     "app/lib/connectors/views_lab_page_connector.dart": 219,
-    "app/lib/connectors/views_page_connector.dart": 66,
+    "app/lib/connectors/views_page_connector.dart": 55,
     "app/lib/connectors/window_controls_connector.dart": 75
   },
   "context-in-connector": {
@@ -164,6 +164,7 @@
     "business/lib/redux/flow_editor/actions/run_block_action.dart": 1,
     "business/lib/redux/login/actions/start_preload_reads_action.dart": 1
   },
+  "action-states": {},
   "dispatch-cascade": {},
   "raw-type": {},
   "icon-id": {}
