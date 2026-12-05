@@ -534,7 +534,7 @@ pub(crate) async fn register(State(st): State<AppState>, body: axum::body::Bytes
 
 // ---------- authorization ----------
 
-#[derive(Deserialize, Clone, Default)]
+#[derive(Deserialize, serde::Serialize, Clone, Default)]
 pub(crate) struct AuthorizeQuery {
     #[serde(default)]
     response_type: String,
@@ -558,6 +558,10 @@ pub(crate) struct AuthorizeForm {
     user: String,
     #[serde(default)]
     password: String,
+    /// After a company sign-in in the browser (ADR 0059 §5): the attempt and its one-time
+    /// code stand for user and password.
+    sso_attempt: Option<String>,
+    sso_code: Option<String>,
     /// Checkboxes: present = on.
     write: Option<String>,
     config: Option<String>,
@@ -621,14 +625,8 @@ fn error_page(msg: &str) -> Response {
     )
 }
 
-fn login_form(
-    st: &AppState,
-    q: &AuthorizeQuery,
-    client: &str,
-    error: Option<&str>,
-    user: &str,
-) -> Response {
-    let hidden = [
+fn hidden_fields(q: &AuthorizeQuery) -> String {
+    [
         ("response_type", q.response_type.as_str()),
         ("client_id", q.client_id.as_str()),
         ("redirect_uri", q.redirect_uri.as_str()),
@@ -643,7 +641,152 @@ fn login_form(
     ]
     .iter()
     .map(|(k, v)| format!("<input type=\"hidden\" name=\"{k}\" value=\"{}\">", esc(v)))
-    .collect::<String>();
+    .collect::<String>()
+}
+
+const CONSENT_BOXES: &str = "<div class=\"c\"><input id=\"w\" type=\"checkbox\" name=\"write\" value=\"on\" checked><label for=\"w\">Allow changes: write values, run actions (after a dry run you approve in the chat)</label></div>\
+<div class=\"c\"><input id=\"g\" type=\"checkbox\" name=\"config\" value=\"on\"><label for=\"g\">Allow config-level changes: devices, anything under <code>sys</code>, dataflow deploys</label></div>";
+
+/// The company sign-in buttons of the page (ADR 0059 §5): one form per OIDC method, which
+/// carries the request to the IdP and back.
+fn sso_buttons(st: &AppState, hidden: &str) -> String {
+    st.gw
+        .sign_in_methods()
+        .iter()
+        .filter(|m| m.kind() == crate::signin::store::MethodKind::Oidc)
+        .map(|m| {
+            format!(
+                "<form method=\"post\" action=\"/oauth/sso/{id}\">{hidden}\
+<button type=\"submit\">Sign in with {label}</button></form>",
+                id = esc(m.id()),
+                label = esc(m.label()),
+            )
+        })
+        .collect()
+}
+
+/// The consent page after a company sign-in in the browser: the same choices, the person
+/// already known by the attempt's one-time code.
+fn consent_form(
+    st: &AppState,
+    q: &AuthorizeQuery,
+    client: &str,
+    attempt: &str,
+    code: &str,
+) -> Response {
+    let hidden = hidden_fields(q);
+    page(
+        StatusCode::OK,
+        format!(
+            "<h1>Connect {client} to WYRM {site}</h1>\
+<p><small>You are signed in with your company account. {client} asks to work on this broker \
+network as you. It can do what your role allows, and no more.</small></p>\
+<form method=\"post\" action=\"/oauth/authorize\">{hidden}\
+<input type=\"hidden\" name=\"sso_attempt\" value=\"{attempt}\">\
+<input type=\"hidden\" name=\"sso_code\" value=\"{code}\">{CONSENT_BOXES}\
+<button type=\"submit\" name=\"decision\" value=\"allow\">Allow</button>\
+<button type=\"submit\" name=\"decision\" value=\"deny\">Deny</button></form>",
+            client = esc(client),
+            site = esc(st.gw.site()),
+            attempt = esc(attempt),
+            code = esc(code),
+        ),
+    )
+}
+
+/// The browser is back from the IdP for the sign-in page (`CallbackEnd::Page`).
+pub(crate) async fn after_sso(st: &AppState, attempt: &str, code: &str) -> Response {
+    let Some(o) = st.gw.oauth.as_ref() else {
+        return not_enabled();
+    };
+    let q = st
+        .gw
+        .signin
+        .attempts
+        .page_query(attempt)
+        .and_then(|q| serde_json::from_str::<AuthorizeQuery>(&q).ok());
+    let Some(q) = q else {
+        return error_page("this sign-in is no longer open: start again from the app");
+    };
+    match o.check_request(&q) {
+        Ok(name) => consent_form(st, &q, &name, attempt, code),
+        Err(e) => error_page(&e),
+    }
+}
+
+/// `POST /oauth/sso/<id>`: a company sign-in button of the page. The authorize request
+/// waits in the attempt while the browser is at the IdP.
+pub(crate) async fn sso_begin(
+    State(st): State<AppState>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    Form(q): Form<AuthorizeQuery>,
+) -> Response {
+    let Some(o) = st.gw.oauth.as_ref() else {
+        return not_enabled();
+    };
+    let name = match o.check_request(&q) {
+        Ok(n) => n,
+        Err(e) => return error_page(&e),
+    };
+    if !st.gw.challenge_limit.allowed(peer.ip()) {
+        return login_form(&st, &q, &name, Some("too many requests: wait a minute"), "");
+    }
+    let Ok(query) = serde_json::to_string(&q) else {
+        return error_page("the request cannot be kept");
+    };
+    let purpose = crate::signin::sso::Purpose::OAuth { query };
+    match st
+        .gw
+        .sso_start(&id, purpose, crate::signin::sso::Return::Page, "")
+        .await
+    {
+        Ok((url, _)) => {
+            let mut r = StatusCode::SEE_OTHER.into_response();
+            if let Ok(v) = HeaderValue::from_str(&url) {
+                r.headers_mut().insert(LOCATION, v);
+            }
+            r.headers_mut()
+                .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            r
+        }
+        Err(e) => login_form(&st, &q, &name, Some(&login_words(&e)), ""),
+    }
+}
+
+/// What the page says for a sign-in that did not go through.
+fn login_words(e: &LoginError) -> String {
+    match e {
+        LoginError::Invalid | LoginError::NoMethod => "wrong user or password".into(),
+        LoginError::RateLimited => "too many failed logins: wait a minute".into(),
+        LoginError::Unavailable => "the gateway cannot sign in now: try again".into(),
+        LoginError::LocalNotAllowed => {
+            "local accounts are for administrators here: use your company account".into()
+        }
+        LoginError::DirectoryUnreachable { label, .. } => {
+            format!("{label} did not answer: nothing was checked. Try again")
+        }
+        LoginError::IdpUnreachable { label, .. } => {
+            format!("{label} did not answer. Try again")
+        }
+        LoginError::AccountDisabled => "this account is disabled on this gateway".into(),
+        LoginError::NameClash(n) => {
+            format!("the name {n} belongs to another account on this gateway: ask an administrator")
+        }
+        LoginError::SsoCancelled(_) => "the sign-in was not completed".into(),
+        LoginError::SsoRefused(_) => "the company sign-in was not accepted".into(),
+    }
+}
+
+fn login_form(
+    st: &AppState,
+    q: &AuthorizeQuery,
+    client: &str,
+    error: Option<&str>,
+    user: &str,
+) -> Response {
+    let hidden = hidden_fields(q);
+    let buttons = sso_buttons(st, &hidden);
     let err = error
         .map(|e| format!("<p class=\"e\">{}</p>", esc(e)))
         .unwrap_or_default();
@@ -659,10 +802,9 @@ It can do what that user's role allows, and no more.</small></p>{err}\
 <form method=\"post\" action=\"/oauth/authorize\">{hidden}\
 <label for=\"u\">User</label><input id=\"u\" type=\"text\" name=\"user\" value=\"{user}\" autocomplete=\"username\" required>\
 <label for=\"p\">Password</label><input id=\"p\" type=\"password\" name=\"password\" autocomplete=\"current-password\" required>\
-<div class=\"c\"><input id=\"w\" type=\"checkbox\" name=\"write\" value=\"on\" checked><label for=\"w\">Allow changes: write values, run actions (after a dry run you approve in the chat)</label></div>\
-<div class=\"c\"><input id=\"g\" type=\"checkbox\" name=\"config\" value=\"on\"><label for=\"g\">Allow config-level changes: devices, anything under <code>sys</code>, dataflow deploys</label></div>\
+{CONSENT_BOXES}\
 <button type=\"submit\" name=\"decision\" value=\"allow\">Sign in and allow</button>\
-<button type=\"submit\" name=\"decision\" value=\"deny\" formnovalidate>Deny</button></form>",
+<button type=\"submit\" name=\"decision\" value=\"deny\" formnovalidate>Deny</button></form>{buttons}",
             client = esc(client),
             site = esc(st.gw.site()),
             rh = esc(&redirect_host),
@@ -724,43 +866,29 @@ pub(crate) async fn authorize_submit(
     }
     let user = f.user.trim().to_owned();
     let password = Zeroizing::new(f.password);
-    if user.is_empty() || user.len() > 64 || password.len() > crate::users::MAX_PASSWORD {
-        return login_form(&st, &f.q, &name, Some("wrong user or password"), &user);
-    }
-    let r = match st.gw.check_limit(&user, peer.ip()) {
-        Err(e) => Err(e),
-        Ok(()) => {
-            let Ok(_permit) = st.gw.hashing.acquire().await else {
-                return error_page("the gateway is stopping");
-            };
-            let gw = st.gw.clone();
-            let u = user.clone();
-            match tokio::task::spawn_blocking(move || gw.verify_login(&u, password, peer.ip()))
+    let signed = match (&f.sso_attempt, &f.sso_code) {
+        (Some(attempt), Some(code)) if attempt.len() <= 64 && code.len() <= 64 => {
+            st.gw.sso_page_take(attempt, code, peer.ip())
+        }
+        _ if user.is_empty() || user.len() > 64 || password.len() > crate::users::MAX_PASSWORD => {
+            Err(LoginError::Invalid)
+        }
+        _ => {
+            st.gw
+                .password_sign_in(&user, password, None, peer.ip())
                 .await
-            {
-                Ok(r) => r,
-                Err(_) => return error_page("login failed"),
-            }
         }
     };
-    let gen = match r {
-        Ok((_, gen)) => gen,
-        Err(LoginError::Invalid) => {
-            return login_form(&st, &f.q, &name, Some("wrong user or password"), &user)
+    let who = match signed {
+        // signed in with no role: nothing a connector could be allowed
+        Ok(who) if who.no_role() => {
+            let words = "this account has no role on this gateway yet: ask for access in Studio";
+            return login_form(&st, &f.q, &name, Some(words), &user);
         }
-        Err(LoginError::RateLimited) => {
-            return login_form(
-                &st,
-                &f.q,
-                &name,
-                Some("too many failed logins: wait a minute"),
-                &user,
-            )
-        }
-        Err(LoginError::Unavailable) => {
-            return error_page("the gateway cannot sign in now: try again")
-        }
+        Ok(who) => who,
+        Err(e) => return login_form(&st, &f.q, &name, Some(&login_words(&e)), &user),
     };
+    let (user, gen) = (who.name, who.gen);
     let consent = Consent {
         write: f.write.is_some(),
         config: f.write.is_some() && f.config.is_some(),

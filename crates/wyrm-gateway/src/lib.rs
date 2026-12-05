@@ -35,6 +35,7 @@ pub mod rng;
 pub mod roles;
 pub mod session;
 pub mod setup;
+pub mod signin;
 pub mod users;
 pub mod ws;
 
@@ -43,6 +44,8 @@ pub use oauth::McpConfig;
 pub use roles::{with_grant, Grants, RoleTable};
 pub use session::{Amr, SessionClaims};
 pub use setup::SetupError;
+pub use signin::store::{LocalMode, Method};
+pub use signin::{SeedMethod, SignInConfig};
 
 use ed25519_dalek::{SigningKey, VerifyingKey};
 use session::SessionKey;
@@ -83,6 +86,11 @@ pub enum Error {
     Config(String),
     #[error("{0}")]
     Rejected(String),
+    #[error("{0}")]
+    NotFound(String),
+    /// A refusal a client acts on by its code (`already_asked`).
+    #[error("{0}")]
+    Conflict(&'static str),
 }
 
 pub type Result<T, E = Error> = core::result::Result<T, E>;
@@ -115,6 +123,8 @@ pub struct GatewayConfig {
     pub devices: DevicePolicy,
     /// What `GET /api/info` tells beyond the site (ADR 0050 §2.2).
     pub info: InfoConfig,
+    /// Company sign-in (ADR 0059): methods seeded from the file, the public address.
+    pub sign_in: SignInConfig,
 }
 
 /// The parts of `GET /api/info` the broker knows (ADR 0050 §2).
@@ -145,6 +155,7 @@ impl GatewayConfig {
             mcp: None,
             devices: DevicePolicy::default(),
             info: InfoConfig::default(),
+            sign_in: SignInConfig::default(),
         }
     }
 }
@@ -332,6 +343,36 @@ pub enum AuditEvent {
         device: String,
         by: String,
     },
+    /// The sign-in methods or the local mode changed (ADR 0059): `change` is `add`,
+    /// `edit`, `remove`, `secret`, `local`, `test`; `method` the method's id (the mode's
+    /// name for `local`). Never a secret.
+    SignInChanged {
+        by: String,
+        method: String,
+        change: &'static str,
+    },
+    /// A person without a role asked for access.
+    AccessRequested {
+        user: String,
+    },
+    /// An admin gave a role by hand (answering a request or on the user's page).
+    AccessGiven {
+        user: String,
+        role: String,
+        until: Option<u64>,
+        by: String,
+    },
+    AccessDeclined {
+        user: String,
+        by: String,
+    },
+    /// A company user's sessions ended: `why` is `recheck_refused` (the IdP refused the
+    /// refresh), `not_in_directory`, `disabled_in_directory`, `no_role_left`,
+    /// `hand_role_ended` or `admin` (signed out by an admin).
+    SessionsEnded {
+        user: String,
+        why: &'static str,
+    },
 }
 
 type AuditHook = Arc<dyn Fn(AuditEvent) + Send + Sync>;
@@ -410,6 +451,9 @@ pub struct Gateway {
     /// The setup file could not be read at the last look: told once, not at every
     /// `/api/info`, until it is read again.
     setup_unreadable: AtomicBool,
+    /// Company sign-in (ADR 0059): the key of its sealed secrets, IdP documents, browser
+    /// sign-ins in progress.
+    pub(crate) signin: signin::State,
 }
 
 /// What the gateway reads from the certificate it serves.
@@ -552,7 +596,8 @@ impl Gateway {
             }
             None => (None, Served::default()),
         };
-        Ok(Arc::new(Self {
+        let gw = Arc::new(Self {
+            signin: signin::State::new(hmac_key)?,
             session_key: SessionKey::derive(hmac_key),
             oauth: match &cfg.mcp {
                 Some(m) => Some(oauth::OAuth::new(m.clone(), hmac_key).map_err(Error::Config)?),
@@ -583,7 +628,9 @@ impl Gateway {
             setup: Mutex::new(()),
             setup_unreadable: AtomicBool::new(false),
             cfg,
-        }))
+        });
+        gw.seed_sign_in()?;
+        Ok(gw)
     }
 
     /// A place for one more WebSocket of `user`; `None` at [`SOCKETS_PER_USER`].
@@ -757,6 +804,7 @@ impl Gateway {
             );
         }
         self.insert_setup(&mut m, ca);
+        self.insert_sign_in(&mut m);
         Value::Map(m)
     }
 
@@ -941,11 +989,12 @@ impl Gateway {
 
     /// `(name, roles, disabled)` of every user.
     pub fn list_users(&self) -> Vec<(String, Vec<String>, bool)> {
+        let now = wyrm_core::clock::now_s();
         self.store()
             .state()
             .users
             .iter()
-            .map(|(n, u)| (n.clone(), u.roles.clone(), u.disabled))
+            .map(|(n, u)| (n.clone(), u.roles_at(now), u.disabled))
             .collect()
     }
 
@@ -1375,8 +1424,18 @@ impl Gateway {
     }
 
     pub(crate) fn resolve(&self, claims: SessionClaims) -> Option<Principal> {
-        let u = self.user(&claims.sub)?;
-        if u.disabled || u.gen != claims.gen || wyrm_core::clock::now_s() >= claims.exp {
+        let now = wyrm_core::clock::now_s();
+        let u = {
+            let store = self.store();
+            let db = store.state();
+            let u = db.users.get(&claims.sub)?;
+            // the local mode and a company account's method and re-check (ADR 0059)
+            if !self.account_holds(db, u, now) {
+                return None;
+            }
+            u.clone()
+        };
+        if u.disabled || u.gen != claims.gen || now >= claims.exp {
             return None;
         }
         // a device login ends with its device (removed, forgotten, signed out)
@@ -1388,10 +1447,12 @@ impl Gateway {
                 return None;
             }
         }
+        // roles by hand count until their end (ADR 0059 §3.2)
+        let roles = u.roles_at(now);
         Some(Principal {
             name: claims.sub.clone(),
-            grants: self.grants_of(&u.roles),
-            roles: u.roles,
+            grants: self.grants_of(&roles),
+            roles,
             claims,
         })
     }
@@ -1411,43 +1472,6 @@ impl Gateway {
             });
         }
         Err(LoginError::RateLimited)
-    }
-
-    /// Check `user`/`password` (rate limited per user and address) and mint
-    /// a session. The caller runs this on a blocking thread.
-    fn login(
-        &self,
-        user: &str,
-        password: Zeroizing<String>,
-        device: Option<&str>,
-        ip: IpAddr,
-    ) -> Result<(String, u64), LoginError> {
-        let (roles, gen) = self.verify_login(user, password, ip)?;
-        // the device saw the password: its `password_due` starts again (ADR 0050)
-        if let Some(d) = device {
-            self.password_seen(user, d).map_err(|e| {
-                tracing::error!(
-                    user,
-                    device = d,
-                    "login: the device's password time not saved: {e}"
-                );
-                LoginError::Unavailable
-            })?;
-        }
-        let iat = wyrm_core::clock::now_s();
-        let exp = iat + self.cfg.session_ttl.as_secs().max(1);
-        let claims = SessionClaims {
-            sub: user.into(),
-            roles,
-            exp,
-            iat,
-            jti: session::new_jti()?,
-            gen,
-            amr: session::Amr::Password,
-            auth_at: iat,
-            dev: None,
-        };
-        Ok((self.session_key.mint(&claims), exp))
     }
 
     /// Check `user`/`password` (rate limited per user and address, audited);
@@ -1537,11 +1561,34 @@ pub(crate) enum SetupRefused {
 }
 
 #[derive(Debug)]
-enum LoginError {
+pub(crate) enum LoginError {
     Invalid,
     RateLimited,
     /// No randomness for the session id, or the user store refused a write.
     Unavailable,
+    /// The password was right, and local accounts are off for this one (ADR 0059 §5).
+    LocalNotAllowed,
+    /// No server of the directory did the search: nothing was checked.
+    DirectoryUnreachable {
+        label: String,
+        hosts: Vec<String>,
+        timeout_s: u32,
+    },
+    /// The IdP did not answer (discovery, the token endpoint).
+    IdpUnreachable {
+        label: String,
+        host: String,
+    },
+    /// The person proved who they are; an admin disabled the record here.
+    AccountDisabled,
+    /// The name the directory or the IdP gives belongs to another account here.
+    NameClash(String),
+    /// No such OIDC method.
+    NoMethod,
+    /// The person closed the IdP's page or it refused them (`error` of the callback).
+    SsoCancelled(String),
+    /// The IdP's answer did not pass a check.
+    SsoRefused(String),
 }
 
 impl From<rng::NoRandomness> for LoginError {

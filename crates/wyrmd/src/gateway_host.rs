@@ -107,6 +107,7 @@ pub(super) fn open_gateway(
     if let Some(d) = &g.devices {
         gc.devices = d.policy()?;
     }
+    gc.sign_in = g.sign_in_config()?;
     gc.info = wyrm_gateway::InfoConfig {
         ca: gateway_ca(cfg),
         pair: announce::pair_of(cfg),
@@ -408,6 +409,38 @@ pub(super) fn gateway_audit(ctl: &Control, e: AuditEvent) {
             Status::Ok,
             &format!("user:{user}"),
         ),
+        // company sign-in (ADR 0059): never a secret in these
+        AuditEvent::SignInChanged { by, method, change } => {
+            ctl.record(&by, AuditOp::SignIn, &method, Status::Ok, change)
+        }
+        AuditEvent::AccessRequested { user } => ctl.record(
+            &format!("user:{user}"),
+            AuditOp::AccessRequested,
+            "",
+            Status::Ok,
+            "",
+        ),
+        AuditEvent::AccessGiven {
+            user,
+            role,
+            until,
+            by,
+        } => ctl.record(
+            &by,
+            AuditOp::AccessGiven,
+            &user,
+            Status::Ok,
+            &match until {
+                Some(u) => format!("{role} until {u}"),
+                None => role,
+            },
+        ),
+        AuditEvent::AccessDeclined { user, by } => {
+            ctl.record(&by, AuditOp::AccessDeclined, &user, Status::Ok, "")
+        }
+        AuditEvent::SessionsEnded { user, why } => {
+            ctl.record("gateway", AuditOp::SessionsEnded, &user, Status::Ok, why)
+        }
         e => ctl.record("gateway", AuditOp::Event, "", Status::Ok, &format!("{e:?}")),
     }
 }

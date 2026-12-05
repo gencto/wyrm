@@ -113,6 +113,9 @@ pub(crate) async fn upgrade(
     if !p.is_person() {
         return ApiError::not_a_person().into_response();
     }
+    if let Err(e) = crate::http::has_role(&st.gw, &p) {
+        return e.into_response();
+    }
     let Some(slot) = st.gw.socket_slot(&p.name) else {
         return ApiError::new(
             axum::http::StatusCode::TOO_MANY_REQUESTS,

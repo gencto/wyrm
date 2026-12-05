@@ -655,7 +655,8 @@ impl Gateway {
     /// The session checked the password in the last [`FRESH_S`] (to register a device).
     pub(crate) fn password_fresh(&self, p: &Principal) -> bool {
         let (now, fresh) = (wyrm_core::clock::now_s(), self.cfg.devices.fresh_s);
-        (p.claims.amr == Amr::Password && now.saturating_sub(p.claims.auth_at) < fresh)
+        (matches!(p.claims.amr, Amr::Password | Amr::Sso)
+            && now.saturating_sub(p.claims.auth_at) < fresh)
             || now.saturating_sub(self.fresh.get(&p.claims.jti).password_at) < fresh
     }
 
@@ -888,7 +889,9 @@ impl Gateway {
         {
             Some("password_changed")
         } else if now.saturating_sub(d.password_at)
-            > self.cfg.devices.password_every_days.saturating_mul(86_400)
+            > self
+                .password_every_days(user.as_ref())
+                .saturating_mul(86_400)
         {
             Some("password_due")
         } else {
@@ -998,22 +1001,18 @@ impl Gateway {
         Ok(())
     }
 
-    /// `POST /api/confirm {password}`: a step-up with the password, which also lets the
-    /// session register a device for [`FRESH_S`]. On a blocking thread (argon2).
-    pub(crate) fn confirm_password(
-        &self,
-        p: &Principal,
-        password: Zeroizing<String>,
-        ip: IpAddr,
-    ) -> Result<(), Refused> {
-        if !p.claims.amr.is_person() {
-            return Err(Refused::Code("password_required"));
-        }
-        self.check_limit(&p.name, ip)
-            .map_err(|_| Refused::RateLimited)?;
-        if self.verify_login(&p.name, password, ip).is_err() {
-            return Err(Refused::Code("bad_password"));
-        }
+    /// How often a device of `user` must see a full sign-in: the policy's days, or for a
+    /// company account its method's `reauth_days` (ADR 0059 §3.5).
+    pub(crate) fn password_every_days(&self, user: Option<&crate::users::User>) -> u64 {
+        user.and_then(|u| u.company.as_ref())
+            .and_then(|c| self.sign_in_method(&c.source))
+            .map_or(self.cfg.devices.password_every_days, |m| {
+                u64::from(m.reauth_days())
+            })
+    }
+
+    /// The session of `p` checked its password again (a company LDAP bind included).
+    pub(crate) fn note_password(&self, p: &Principal) {
         self.fresh
             .note(p.claims.jti, wyrm_core::clock::now_s(), Proof::Password);
         self.audit(AuditEvent::StepUp {
@@ -1021,15 +1020,22 @@ impl Gateway {
             method: "password",
             request: String::new(),
         });
-        Ok(())
+    }
+
+    /// The session `jti` signed in again at the IdP (a step-up by OIDC, ADR 0059 §4).
+    pub(crate) fn note_fresh(&self, jti: [u8; 16]) {
+        self.fresh
+            .note(jti, wyrm_core::clock::now_s(), Proof::Password);
     }
 
     /// The device records of `user`, as `GET /api/devices` shows them; `this` marks the
     /// caller's own device.
     pub fn devices_of(&self, user: &str, this: Option<&str>) -> Vec<Value> {
+        let every = self
+            .password_every_days(self.user(user).as_ref())
+            .saturating_mul(86_400);
         let store = self.store();
         let db = store.state();
-        let every = self.cfg.devices.password_every_days.saturating_mul(86_400);
         db.devices
             .iter()
             .filter(|(_, d)| d.user == user)

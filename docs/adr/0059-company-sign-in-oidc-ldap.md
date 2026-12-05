@@ -1,6 +1,6 @@
 # ADR 0059 — Company sign-in: OpenID Connect and LDAP in the gateway
 
-Status: proposed (2026-12-05; owner decisions in "Decision" marked *owner*). Design: canvas row *Log in, part 3* (`SignIn*`, `SignInMethods`, `SignInLdap`, `SignInLocal`, `SignInRequests`). Studio side: `studio/docs/design/specs/company-signin.md`. Takes the OIDC item out of `docs/backlog.md` ("Platform: … the cloud profile (OIDC, …)").
+Status: proposed; the gateway side is built (2026-12-05, "Amendment 1"), Studio is not (2026-12-05; owner decisions in "Decision" marked *owner*). Design: canvas row *Log in, part 3* (`SignIn*`, `SignInMethods`, `SignInLdap`, `SignInLocal`, `SignInRequests`). Studio side: `studio/docs/design/specs/company-signin.md`. Takes the OIDC item out of `docs/backlog.md` ("Platform: … the cloud profile (OIDC, …)").
 
 ## Context
 
@@ -141,3 +141,27 @@ Identity is turned into roles in one place, the gateway, which already mints a `
 - SCIM provisioning of users before their first sign-in.
 - Kerberos / Windows integrated sign-in.
 - Group-to-site mapping across many sites from a central broker (each gateway has its own map).
+
+## Amendment 1 (2026-12-05): as built in the gateway
+
+Built in `crates/wyrm-gateway/src/signin` (`store`, `seal`, `ldap`, `oidc` with `jws` and `web`, `sso`, `api`) and `signin.rs`; tests `crates/wyrm-gateway/tests/signin.rs`. Where the text above left a choice, or the build needed more than it says:
+
+- **OIDC client: in-crate**, on the gateway's `hyper` + `tokio-rustls` + `ring` (discovery, keys, code and refresh grants, JWS verify of RS256 and ES256). `openidconnect` would bring `reqwest` and a second HTTP stack. Client authentication is `client_secret_basic`, or `client_secret_post` when the discovery document offers only that.
+- **Start takes the client's PKCE challenge**: `POST /api/sso/<id>/start {client, return, challenge, device?, purpose?}`, `challenge` = S256 of the verifier the client later sends to `/api/sso/exchange`. The one-time code can only be bound to a verifier the gateway has seen a commitment to.
+- **The callback always returns to the client**, also when the sign-in failed: the reason comes from `exchange` as a coded error. Two codes beside §4's: `sso_cancelled` (the IdP's `error`, e.g. the person closed the page) and `sso_refused` (the IdP's answer did not pass a check). A callback with no open attempt shows a plain page and redirects nowhere.
+- **`purpose`** of a start: `login` (default), `test` (an admin's *Sign in as you to test*: `exchange` answers `{test: {subject, name, groups, roles, claims}}`, no session) and `confirm` (the step-up of §4: `prompt=login&max_age=0`, `auth_time` checked, `exchange` answers `{confirmed: true}`).
+- **Told over the open session** (§3.3) is a long poll: `GET /api/access-request?wait=<s ≤ 25>&have=<state>` is held until the state changes. The WebSocket carries tree operations by key and a session without a role opens none.
+- **A session without a role** reaches `GET /api/me`, `POST /api/me/sign-out` and `/api/access-request`; everything else answers `403 no_role`. The login answers `200 {session, exp, code: "no_role", groups}`.
+- **Local modes are enforced on every request** (`Gateway::resolve`), so a mode change ends the sessions, device logins and MCP tokens it excludes. `local_not_allowed` is answered only after a right password. `off` needs an LDAP method that maps a group to a role with `config` on `sys`; that method cannot be removed while the mode is `off`.
+- **Company accounts**: the account name is the part of the name before `@` (after `DOMAIN\`), in lower case. Roles from groups are `User.roles`; roles by hand are separate and only for company accounts (a local account's roles are set as before). A company account has no password here: `POST /api/users/<n>/password` and `/roles` refuse it. New calls: `GET /api/users/<n>`, `POST /api/users/<n>/hand-roles {role, until?}`, `DELETE /api/users/<n>/hand-roles/<role>`, `POST /api/users/<n>/sign-out`.
+- **Removed method**: its people keep their records and their sessions are refused.
+- **OIDC without a refresh token** (an IdP that gives none): nothing to re-check with, so the session is refused `recheck_h` after the sign-in and the person signs in again.
+- **Device keys**: a company sign-in counts as the password for registering a device; a device of a company account must see a full sign-in every `reauth_days` of its method (`password_due`).
+- **LDAP settings beyond §2**: `tls: "ldaps" | "starttls" | "plain"` (plain only to a loopback address), `ca_pem`, `group_base`, `timeout_s`, and the filter placeholders `{user}` (the bare name) and `{login}` (as typed). OIDC has `ca_pem` for an IdP behind a private CA.
+- **Seeding**: `gateway.sign_in.methods[]` with `client_secret_file` / `bind_password_file` / `ca_file`, `gateway.sign_in.local`, `gateway.public_url`. The store keeps a keyed mark of the file's method; only a file that changed since it was applied replaces what Studio edited.
+- **Audit**: `sign_in` (add, edit, secret, remove, local, test), `access_requested`, `access_given`, `access_declined`, `sessions_ended` (with the reason).
+- **The gateway's sign-in page** (`/oauth/authorize`): one button per OIDC method; an LDAP account types its name and password into the same form as a local one. After the IdP the consent page follows, unchanged in what it asks.
+
+**For the owner to decide:** §5 says no server address is shown before login, and the Studio spec shows the directory's servers in the `directory_unreachable` message. As built, `directory_unreachable` carries `{label, hosts, timeout_s}` and `idp_unreachable` `{label, host}` to a caller without a session. Dropping `hosts`/`host` from the answers is one line each in `http.rs` if §5 wins.
+
+Not built here: the Studio side (spec §4); a run against a real IdP or directory.

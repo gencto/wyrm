@@ -3,6 +3,7 @@
 //! operation is logged, so the WAL never sees a plaintext password.
 
 use crate::devices::{KeyAlg, Platform};
+use crate::signin::store::{AccessRequest, Answer, LocalMode, Method, SignIn};
 use argon2::password_hash::{PasswordHash, PasswordHasher, SaltString};
 use argon2::{Argon2, PasswordVerifier};
 use minicbor::{decode, encode, Decode, Decoder, Encode, Encoder};
@@ -16,14 +17,73 @@ pub const MIN_PASSWORD: usize = 8;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct User {
-    /// argon2id PHC string.
+    /// argon2id PHC string; empty for a company user (no local password).
     pub hash: String,
+    /// A local user's roles. For a company user: the roles its groups gave at the last
+    /// sign-in or check (`role_map`); the roles by hand are in [`Company::by_hand`].
     pub roles: Vec<String>,
     pub disabled: bool,
     /// Set from the store-wide counter at creation, password change and
     /// disable: older sessions stop, also those of an earlier user with the
     /// same name (the counter never goes back).
     pub gen: u64,
+    /// The record of a company sign-in (ADR 0059 §3); `None` for a local account.
+    #[serde(default)]
+    pub company: Option<Company>,
+}
+
+/// What the gateway keeps of a person who signs in with a company account (ADR 0059 §3).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Company {
+    /// The id of the sign-in method.
+    pub source: String,
+    /// The id the source gives the person and never changes (the IdP's subject claim, the
+    /// directory entry's unique id, else its DN): a renamed account stays the same person.
+    pub subject: String,
+    /// Roles an admin added on top of the groups.
+    pub by_hand: Vec<HandRole>,
+    /// The groups as last read (shown to admins and to the person without a role).
+    pub groups: Vec<String>,
+    /// The IdP's refresh token, sealed (`signin::seal`); never returned by any call.
+    pub refresh: Option<Vec<u8>>,
+    /// The last company sign-in, Unix seconds.
+    pub signed_in: u64,
+    /// The last time the groups were read (a sign-in or a re-check).
+    pub checked: u64,
+}
+
+/// A role an admin gave by hand (ADR 0059 §3.2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HandRole {
+    pub role: String,
+    /// Unix seconds; `None` = no end.
+    pub until: Option<u64>,
+    /// `user:<admin>`.
+    pub by: String,
+    pub at: u64,
+}
+
+impl User {
+    /// The roles that count at `now`: the user's own (a company user's from its groups)
+    /// and the roles by hand that have not ended.
+    pub fn roles_at(&self, now: u64) -> Vec<String> {
+        let mut out = self.roles.clone();
+        if let Some(c) = &self.company {
+            for h in &c.by_hand {
+                if h.until.is_none_or(|u| u > now) && !out.contains(&h.role) {
+                    out.push(h.role.clone());
+                }
+            }
+        }
+        out
+    }
+
+    /// A role by hand has reached its end at `now`.
+    pub fn hand_role_ended(&self, now: u64) -> bool {
+        self.company
+            .as_ref()
+            .is_some_and(|c| c.by_hand.iter().any(|h| h.until.is_some_and(|u| u <= now)))
+    }
 }
 
 #[derive(Debug, Encode, Decode)]
@@ -127,6 +187,103 @@ pub enum Op {
     /// out, as a password change does.
     #[n(11)]
     EndSessions(#[n(0)] String),
+    /// Add or replace a sign-in method (ADR 0059 §2), its secret sealed.
+    #[n(12)]
+    PutMethod(#[n(0)] Method),
+    #[n(13)]
+    RemoveMethod(#[n(0)] String),
+    /// The local-account mode an admin chose; `None` = the default by rule.
+    #[n(14)]
+    SetLocal(#[n(0)] Option<LocalMode>),
+    /// A company sign-in or re-check of `name` (ADR 0059 §3): the record is made at the
+    /// first one, found again by `(source, subject)` under a new name, and its roles from
+    /// groups replaced. Roles that end with none left end the person's sessions.
+    #[n(15)]
+    Company {
+        #[n(0)]
+        name: String,
+        #[n(1)]
+        source: String,
+        #[n(2)]
+        subject: String,
+        /// From the groups, by the method's `role_map`.
+        #[n(3)]
+        roles: Vec<String>,
+        #[n(4)]
+        groups: Vec<String>,
+        #[n(5)]
+        at: u64,
+        /// A sign-in (the person proved who they are), not a re-check.
+        #[n(6)]
+        sign_in: bool,
+    },
+    /// The sealed refresh token of a company user; `None` forgets it.
+    #[n(16)]
+    SetRefresh {
+        #[n(0)]
+        name: String,
+        #[n(1)]
+        refresh: Option<Vec<u8>>,
+    },
+    /// A role by hand for a company user (replaces the same role).
+    #[n(17)]
+    HandRole {
+        #[n(0)]
+        name: String,
+        #[n(1)]
+        role: String,
+        #[n(2)]
+        until: Option<u64>,
+        #[n(3)]
+        by: String,
+        #[n(4)]
+        at: u64,
+    },
+    /// Remove a role by hand; with no role left the person's sessions end.
+    #[n(18)]
+    DropHandRole {
+        #[n(0)]
+        name: String,
+        #[n(1)]
+        role: String,
+    },
+    /// Roles by hand that ended by `now` go, and the person's sessions end.
+    #[n(19)]
+    ExpireHandRoles {
+        #[n(0)]
+        name: String,
+        #[n(1)]
+        now: u64,
+    },
+    /// A person without a role asks for access (one request per person).
+    #[n(20)]
+    AskAccess {
+        #[n(0)]
+        id: String,
+        #[n(1)]
+        name: String,
+        #[n(2)]
+        message: String,
+        #[n(3)]
+        at: u64,
+    },
+    /// An admin answers a request; `role` gives it by hand (until `until`), none declines.
+    #[n(21)]
+    AnswerAccess {
+        #[n(0)]
+        id: String,
+        #[n(1)]
+        by: String,
+        #[n(2)]
+        at: u64,
+        #[n(3)]
+        role: Option<String>,
+        #[n(4)]
+        until: Option<u64>,
+    },
+    /// Requests asked before `before` go.
+    #[n(22)]
+    PurgeRequests(#[n(0)] u64),
 }
 
 /// Device records one user may have, tombstones and signed-out ones included; past it the
@@ -222,6 +379,12 @@ pub struct UserDb {
     /// Device keys by id (ADR 0050).
     #[serde(default)]
     pub devices: BTreeMap<String, Device>,
+    /// Company sign-in methods and the local-account mode (ADR 0059 §2).
+    #[serde(default)]
+    pub sign_in: SignIn,
+    /// Access requests by id (ADR 0059 §3.3).
+    #[serde(default)]
+    pub requests: BTreeMap<String, AccessRequest>,
 }
 
 impl UserDb {
@@ -234,6 +397,34 @@ impl UserDb {
         self.users
             .get_mut(name)
             .ok_or_else(|| format!("no user {name}"))
+    }
+
+    fn company_mut(&mut self, name: &str) -> Result<&mut Company, String> {
+        self.get_mut(name)?
+            .company
+            .as_mut()
+            .ok_or_else(|| format!("{name} is a local account"))
+    }
+
+    /// The name of the company user `(source, subject)`.
+    pub fn company_name(&self, source: &str, subject: &str) -> Option<&str> {
+        self.users
+            .iter()
+            .find(|(_, u)| {
+                u.company
+                    .as_ref()
+                    .is_some_and(|c| c.source == source && c.subject == subject)
+            })
+            .map(|(n, _)| n.as_str())
+    }
+
+    /// New generation for `name` when it has no role left at `now` and had one.
+    fn end_if_no_role(&mut self, name: &str, had: bool, now: u64) -> Result<(), String> {
+        if had && self.get_mut(name)?.roles_at(now).is_empty() {
+            let gen = self.bump();
+            self.get_mut(name)?.gen = gen;
+        }
+        Ok(())
     }
 
     fn device_mut(&mut self, id: &str) -> Result<&mut Device, String> {
@@ -274,7 +465,8 @@ impl UserDb {
 impl wyrm_state::State for UserDb {
     // 4: grant keys renamed by spec 0.2.0 (`SetRole` replays them renamed)
     // 5: device keys (ADR 0050)
-    const SCHEMA: u32 = 5;
+    // 6: company sign-in (ADR 0059): methods, company records, roles by hand, requests
+    const SCHEMA: u32 = 6;
     type Op = Op;
 
     fn apply(&mut self, op: &Op) -> Result<(), String> {
@@ -291,17 +483,30 @@ impl wyrm_state::State for UserDb {
                         roles: roles.clone(),
                         disabled: false,
                         gen,
+                        company: None,
                     },
                 );
             }
             Op::SetPassword { name, hash } => {
+                if self.get_mut(name)?.company.is_some() {
+                    return Err(format!(
+                        "{name} signs in with a company account: no password"
+                    ));
+                }
                 let gen = self.bump();
                 let u = self.get_mut(name)?;
                 u.hash = hash.clone();
                 u.gen = gen;
             }
             Op::SetRoles { name, roles } => {
-                self.get_mut(name)?.roles = roles.clone();
+                let u = self.get_mut(name)?;
+                if u.company.is_some() {
+                    return Err(format!(
+                        "{name} signs in with a company account: its roles come from its \
+                         groups, add a role by hand instead"
+                    ));
+                }
+                u.roles = roles.clone();
             }
             Op::Disable { name, disabled } => {
                 let was = self.get_mut(name)?.disabled;
@@ -317,6 +522,7 @@ impl wyrm_state::State for UserDb {
                     .remove(name)
                     .ok_or_else(|| format!("no user {name}"))?;
                 self.devices.retain(|_, d| &d.user != name);
+                self.requests.retain(|_, r| &r.name != name);
             }
             Op::AddDevice {
                 id,
@@ -369,6 +575,17 @@ impl wyrm_state::State for UserDb {
                 let gen = self.bump();
                 self.get_mut(name)?.gen = gen;
             }
+            Op::PutMethod(_)
+            | Op::RemoveMethod(_)
+            | Op::SetLocal(_)
+            | Op::Company { .. }
+            | Op::SetRefresh { .. } => self.apply_company(op)?,
+            Op::HandRole { .. }
+            | Op::DropHandRole { .. }
+            | Op::ExpireHandRoles { .. }
+            | Op::AskAccess { .. }
+            | Op::AnswerAccess { .. }
+            | Op::PurgeRequests(_) => self.apply_access(op)?,
             Op::SetRole { role, grants } => {
                 if !valid_name(role) {
                     return Err(format!("bad role name {role:?}"));
@@ -383,6 +600,195 @@ impl wyrm_state::State for UserDb {
                     .collect();
                 self.roles.insert(role.clone(), grants);
             }
+        }
+        Ok(())
+    }
+}
+
+impl UserDb {
+    /// The changes of sign-in methods and of company records (ADR 0059).
+    fn apply_company(&mut self, op: &Op) -> Result<(), String> {
+        match op {
+            Op::PutMethod(m) => {
+                m.check().map_err(|e| e.0)?;
+                self.sign_in.put(m.clone());
+            }
+            Op::RemoveMethod(id) => {
+                if !self.sign_in.remove(id) {
+                    return Err(format!("no sign-in method {id}"));
+                }
+            }
+            Op::SetLocal(mode) => self.sign_in.local = *mode,
+            Op::Company {
+                name,
+                source,
+                subject,
+                roles,
+                groups,
+                at,
+                sign_in,
+            } => {
+                if !valid_name(name) {
+                    return Err(format!("invalid user name {name:?}"));
+                }
+                // the same person under another name: the record moves, with its devices
+                let known = self.company_name(source, subject).map(str::to_owned);
+                if let Some(old) = known.filter(|old| old != name) {
+                    if self.users.contains_key(name) {
+                        return Err(format!("user {name} exists"));
+                    }
+                    if let Some(u) = self.users.remove(&old) {
+                        self.users.insert(name.clone(), u);
+                    }
+                    for d in self.devices.values_mut().filter(|d| d.user == old) {
+                        d.user.clone_from(name);
+                    }
+                    for r in self.requests.values_mut().filter(|r| r.name == old) {
+                        r.name.clone_from(name);
+                    }
+                }
+                match self.users.get_mut(name) {
+                    Some(u) => {
+                        let had = !u.roles_at(*at).is_empty();
+                        let Some(c) = u
+                            .company
+                            .as_mut()
+                            .filter(|c| &c.source == source && &c.subject == subject)
+                        else {
+                            return Err(format!("user {name} exists"));
+                        };
+                        c.groups.clone_from(groups);
+                        c.checked = *at;
+                        if *sign_in {
+                            c.signed_in = *at;
+                        }
+                        u.roles.clone_from(roles);
+                        self.end_if_no_role(name, had, *at)?;
+                    }
+                    None => {
+                        if !*sign_in {
+                            return Err(format!("no user {name}"));
+                        }
+                        let gen = self.bump();
+                        self.users.insert(
+                            name.clone(),
+                            User {
+                                hash: String::new(),
+                                roles: roles.clone(),
+                                disabled: false,
+                                gen,
+                                company: Some(Company {
+                                    source: source.clone(),
+                                    subject: subject.clone(),
+                                    by_hand: Vec::new(),
+                                    groups: groups.clone(),
+                                    refresh: None,
+                                    signed_in: *at,
+                                    checked: *at,
+                                }),
+                            },
+                        );
+                    }
+                }
+            }
+            Op::SetRefresh { name, refresh } => {
+                self.company_mut(name)?.refresh.clone_from(refresh);
+            }
+            _ => return Err("not a change of this kind".into()),
+        }
+        Ok(())
+    }
+
+    /// The changes of roles by hand and of access requests (ADR 0059).
+    fn apply_access(&mut self, op: &Op) -> Result<(), String> {
+        match op {
+            Op::HandRole {
+                name,
+                role,
+                until,
+                by,
+                at,
+            } => {
+                let c = self.company_mut(name)?;
+                c.by_hand.retain(|h| &h.role != role);
+                c.by_hand.push(HandRole {
+                    role: role.clone(),
+                    until: *until,
+                    by: by.clone(),
+                    at: *at,
+                });
+            }
+            Op::DropHandRole { name, role } => {
+                let c = self.company_mut(name)?;
+                let n = c.by_hand.len();
+                c.by_hand.retain(|h| &h.role != role);
+                if c.by_hand.len() == n {
+                    return Err(format!("{name} has no role {role} by hand"));
+                }
+                // the role counted until now whatever its end: `had` is true
+                self.end_if_no_role(name, true, u64::MAX)?;
+            }
+            Op::ExpireHandRoles { name, now } => {
+                let c = self.company_mut(name)?;
+                let n = c.by_hand.len();
+                c.by_hand.retain(|h| h.until.is_none_or(|u| u > *now));
+                if c.by_hand.len() != n {
+                    let gen = self.bump();
+                    self.get_mut(name)?.gen = gen;
+                }
+            }
+            Op::AskAccess {
+                id,
+                name,
+                message,
+                at,
+            } => {
+                self.get_mut(name)?;
+                self.requests.retain(|_, r| &r.name != name);
+                self.requests.insert(
+                    id.clone(),
+                    AccessRequest {
+                        name: name.clone(),
+                        message: message.clone(),
+                        at: *at,
+                        answer: None,
+                    },
+                );
+            }
+            Op::AnswerAccess {
+                id,
+                by,
+                at,
+                role,
+                until,
+            } => {
+                let r = self
+                    .requests
+                    .get_mut(id)
+                    .ok_or_else(|| format!("no request {id}"))?;
+                if r.answer.is_some() {
+                    return Err(format!("request {id} is answered"));
+                }
+                r.answer = Some(Answer {
+                    by: by.clone(),
+                    at: *at,
+                    role: role.clone(),
+                    until: *until,
+                });
+                let name = r.name.clone();
+                if let Some(role) = role {
+                    let c = self.company_mut(&name)?;
+                    c.by_hand.retain(|h| &h.role != role);
+                    c.by_hand.push(HandRole {
+                        role: role.clone(),
+                        until: *until,
+                        by: by.clone(),
+                        at: *at,
+                    });
+                }
+            }
+            Op::PurgeRequests(before) => self.requests.retain(|_, r| r.at >= *before),
+            _ => return Err("not a change of this kind".into()),
         }
         Ok(())
     }
@@ -549,6 +955,7 @@ mod tests {
                             roles: roles.clone(),
                             disabled: false,
                             gen: self.next_gen,
+                            company: None,
                         };
                         self.users.insert(name.clone(), user);
                     }
@@ -760,20 +1167,21 @@ mod tests {
             minicbor::to_vec(&g).unwrap(),
             minicbor::to_vec(&tuple).unwrap()
         );
-        // and a SCHEMA 5 snapshot body decodes as today's state (else the store would
-        // rebuild from the WAL without a word), unless a code is unknown
+        // and the roles of a SCHEMA 5 snapshot decode as today's (the snapshot itself is of
+        // another SCHEMA now, so the store rebuilds from the WAL), unless a code is unknown
         let snapshot = |grants: &[(String, u8)]| {
             let mut db = old::Db::default();
             db.roles.insert("ops".into(), grants.to_vec());
-            postcard::to_stdvec(&db).unwrap()
+            postcard::to_stdvec(&db.roles).unwrap()
         };
-        let db: UserDb = postcard::from_bytes(&snapshot(&grants)).unwrap();
+        type Roles = BTreeMap<String, Vec<RoleGrant>>;
+        let roles: Roles = postcard::from_bytes(&snapshot(&grants)).unwrap();
         assert_eq!(
-            db.roles["ops"][0],
+            roles["ops"][0],
             grant("wy/s/downstream/plc/secret", Perm::None)
         );
         let unknown = [("wy/s/**".to_string(), 9)];
-        assert!(postcard::from_bytes::<UserDb>(&snapshot(&unknown)).is_err());
+        assert!(postcard::from_bytes::<Roles>(&snapshot(&unknown)).is_err());
     }
 
     #[test]

@@ -88,6 +88,18 @@ pub(crate) async fn serve(
         gw.cfg.site.clone(),
         gw.sites.clone(),
     )));
+    // company sign-in's periodic work (ADR 0059 §3.5): re-checks, ends of roles by hand
+    let _recheck = AbortOnDrop(tokio::spawn({
+        let gw = gw.clone();
+        async move {
+            let mut tick = tokio::time::interval(Duration::from_secs(60));
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                tick.tick().await;
+                gw.recheck_company().await;
+            }
+        }
+    }));
     let app = router(AppState {
         gw: gw.clone(),
         session,
@@ -177,6 +189,7 @@ fn router(st: AppState) -> Router {
         .route("/api/users/{name}/password", post(set_password))
         .route("/api/users/{name}/roles", post(set_roles))
         .route("/api/users/{name}/disabled", post(set_disabled))
+        .merge(crate::signin::api::routes())
         .route("/api/ws-ticket", post(ws_ticket))
         .route("/api/ws", get(crate::ws::upgrade))
         // The body is read in the handler after the checks, with its own limit.
@@ -200,6 +213,7 @@ fn router(st: AppState) -> Router {
             get(crate::oauth::authorize_page).post(crate::oauth::authorize_submit),
         )
         .route("/oauth/token", post(crate::oauth::token))
+        .route("/oauth/sso/{id}", post(crate::oauth::sso_begin))
         .layer(DefaultBodyLimit::max(MAX_BODY));
     #[cfg(feature = "mcp")]
     let r = match crate::mcp::router(st.clone()) {
@@ -216,7 +230,7 @@ pub(crate) struct ApiError {
     http: StatusCode,
     status: Status,
     message: String,
-    extra: Vec<(&'static str, Value)>,
+    pub(crate) extra: Vec<(&'static str, Value)>,
 }
 
 impl ApiError {
@@ -249,7 +263,7 @@ impl ApiError {
         e
     }
 
-    fn forbidden() -> Self {
+    pub(crate) fn forbidden() -> Self {
         Self::new(
             StatusCode::FORBIDDEN,
             Status::PermissionDenied,
@@ -257,8 +271,20 @@ impl ApiError {
         )
     }
 
-    fn bad(message: impl Into<String>) -> Self {
+    pub(crate) fn bad(message: impl Into<String>) -> Self {
         Self::new(StatusCode::BAD_REQUEST, Status::InvalidParameter, message)
+    }
+
+    /// A refusal a client acts on by its `code`.
+    pub(crate) fn coded(
+        http: StatusCode,
+        status: Status,
+        code: &'static str,
+        message: &str,
+    ) -> Self {
+        let mut e = Self::new(http, status, message);
+        e.extra.push(("code", Value::from(code)));
+        e
     }
 }
 
@@ -266,6 +292,12 @@ impl From<Error> for ApiError {
     fn from(e: Error) -> Self {
         match e {
             Error::Rejected(m) => Self::bad(m),
+            Error::NotFound(m) => Self::new(StatusCode::NOT_FOUND, Status::NotFound, m),
+            Error::Conflict(code) => {
+                let mut e = Self::new(StatusCode::CONFLICT, Status::InvalidParameter, code);
+                e.extra.push(("code", Value::from(code)));
+                e
+            }
             Error::State(wyrm_state::StateError::Rejected(m)) if m.starts_with("no user") => {
                 Self::new(StatusCode::NOT_FOUND, Status::NotFound, m)
             }
@@ -348,6 +380,84 @@ impl From<LoginError> for ApiError {
                 Status::Busy,
                 "the gateway cannot start a session now: try again",
             ),
+            LoginError::LocalNotAllowed => Self::coded(
+                StatusCode::FORBIDDEN,
+                Status::PermissionDenied,
+                "local_not_allowed",
+                "local accounts are for administrators on this gateway",
+            ),
+            // the servers the admin configured, for the person to tell them (spec §2.4)
+            LoginError::DirectoryUnreachable {
+                label,
+                hosts,
+                timeout_s,
+            } => {
+                let mut e = Self::coded(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    Status::Busy,
+                    "directory_unreachable",
+                    "the directory did not answer: nothing was checked",
+                );
+                e.extra.push(("label", Value::Str(label)));
+                e.extra.push((
+                    "hosts",
+                    Value::Array(hosts.into_iter().map(Value::Str).collect()),
+                ));
+                e.extra.push(("timeout_s", Value::UInt(timeout_s.into())));
+                e
+            }
+            LoginError::IdpUnreachable { label, host } => {
+                let mut e = Self::coded(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    Status::Busy,
+                    "idp_unreachable",
+                    "the identity provider did not answer",
+                );
+                e.extra.push(("label", Value::Str(label)));
+                e.extra.push(("host", Value::Str(host)));
+                e
+            }
+            LoginError::AccountDisabled => Self::coded(
+                StatusCode::FORBIDDEN,
+                Status::PermissionDenied,
+                "account_disabled",
+                "this account is disabled on this gateway",
+            ),
+            LoginError::NameClash(name) => {
+                let mut e = Self::coded(
+                    StatusCode::CONFLICT,
+                    Status::PermissionDenied,
+                    "name_clash",
+                    "the name belongs to another account on this gateway",
+                );
+                e.extra.push(("name", Value::Str(name)));
+                e
+            }
+            LoginError::NoMethod => Self::new(
+                StatusCode::NOT_FOUND,
+                Status::NotFound,
+                "no such sign-in method",
+            ),
+            LoginError::SsoCancelled(error) => {
+                let mut e = Self::coded(
+                    StatusCode::FORBIDDEN,
+                    Status::PermissionDenied,
+                    "sso_cancelled",
+                    "the sign-in was not completed",
+                );
+                e.extra.push(("error", Value::Str(error)));
+                e
+            }
+            LoginError::SsoRefused(why) => {
+                let mut e = Self::coded(
+                    StatusCode::FORBIDDEN,
+                    Status::PermissionDenied,
+                    "sso_refused",
+                    "the company sign-in was not accepted",
+                );
+                e.extra.push(("detail", Value::Str(why)));
+                e
+            }
         }
     }
 }
@@ -420,24 +530,24 @@ impl IntoResponse for ApiError {
     }
 }
 
-fn cbor(http: StatusCode, v: &Value) -> Response {
+pub(crate) fn cbor(http: StatusCode, v: &Value) -> Response {
     match wyrm_core::codec::to_vec(v) {
         Ok(b) => (http, [(CONTENT_TYPE, "application/cbor")], b).into_response(),
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
 }
 
-fn map<const N: usize>(fields: [(&str, Value); N]) -> Value {
+pub(crate) fn map<const N: usize>(fields: [(&str, Value); N]) -> Value {
     Value::Map(fields.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
 }
 
-fn ok() -> Response {
+pub(crate) fn ok() -> Response {
     cbor(StatusCode::OK, &map([("ok", Value::Bool(true))]))
 }
 
-type ApiResult = Result<Response, ApiError>;
+pub(crate) type ApiResult = Result<Response, ApiError>;
 
-fn body_map(body: &[u8]) -> Result<BTreeMap<String, Value>, ApiError> {
+pub(crate) fn body_map(body: &[u8]) -> Result<BTreeMap<String, Value>, ApiError> {
     match wyrm_core::codec::from_slice::<Value>(body) {
         Ok(Value::Map(m)) => Ok(m),
         Ok(_) => Err(ApiError::bad("body must be a CBOR map")),
@@ -449,14 +559,17 @@ fn body_map(body: &[u8]) -> Result<BTreeMap<String, Value>, ApiError> {
     }
 }
 
-fn text(m: &mut BTreeMap<String, Value>, k: &str) -> Result<String, ApiError> {
+pub(crate) fn text(m: &mut BTreeMap<String, Value>, k: &str) -> Result<String, ApiError> {
     match m.remove(k) {
         Some(Value::Str(s)) => Ok(s),
         _ => Err(ApiError::bad(format!("{k}: text required"))),
     }
 }
 
-fn opt_text(m: &mut BTreeMap<String, Value>, k: &str) -> Result<Option<String>, ApiError> {
+pub(crate) fn opt_text(
+    m: &mut BTreeMap<String, Value>,
+    k: &str,
+) -> Result<Option<String>, ApiError> {
     match m.remove(k) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::Str(s)) => Ok(Some(s)),
@@ -483,7 +596,7 @@ fn bytes(m: &mut BTreeMap<String, Value>, k: &str) -> Result<Vec<u8>, ApiError> 
 
 /// The request a step-up names, for HTTP: `{method, path, body}` with the body as its
 /// CBOR value, so the hash leaves its secret fields out (a new password).
-fn http_request(method: &str, path: &str, body: &[u8]) -> Value {
+pub(crate) fn http_request(method: &str, path: &str, body: &[u8]) -> Value {
     let body = wyrm_core::codec::from_slice::<Value>(body).unwrap_or(Value::Null);
     map([
         ("method", Value::from(method)),
@@ -493,7 +606,7 @@ fn http_request(method: &str, path: &str, body: &[u8]) -> Value {
 }
 
 /// Refuse a `config`-level change of a session that is not confirmed (`step_up: config`).
-fn step_up(gw: &Gateway, p: &Principal, request: Value) -> Result<(), ApiError> {
+pub(crate) fn step_up(gw: &Gateway, p: &Principal, request: Value) -> Result<(), ApiError> {
     gw.step_up(p, &request).map_err(|r| {
         gw.audit(AuditEvent::Denied {
             user: p.name.clone(),
@@ -522,22 +635,49 @@ pub(crate) fn bearer(h: &HeaderMap) -> Option<String> {
     v.strip_prefix("Bearer ").map(|t| t.trim().to_owned())
 }
 
+wyrm_core::name_enum! {
+    /// What a session without a role may call.
+    enum NoRolePath as "path open without a role" without codec {
+        Me => "/api/me",
+        SignOut => "/api/me/sign-out",
+        AccessRequest => "/api/access-request",
+    }
+}
+
+/// Refuse `no_role`: a company account signed in with no role (ADR 0059 §3.3).
+pub(crate) fn has_role(gw: &Gateway, p: &Principal) -> Result<(), ApiError> {
+    if p.roles.is_empty() && gw.user(&p.name).is_some_and(|u| u.company.is_some()) {
+        return Err(ApiError::coded(
+            StatusCode::FORBIDDEN,
+            Status::PermissionDenied,
+            "no_role",
+            "this account has no role yet: ask for access",
+        ));
+    }
+    Ok(())
+}
+
 /// An authenticated request.
-pub(crate) struct Auth(Principal);
+pub(crate) struct Auth(pub(crate) Principal);
 
 impl FromRequestParts<AppState> for Auth {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, st: &AppState) -> Result<Self, ApiError> {
-        bearer(&parts.headers)
+        let p = bearer(&parts.headers)
             .and_then(|t| st.gw.authenticate(&t))
-            .map(Auth)
-            .ok_or_else(ApiError::unauthenticated)
+            .ok_or_else(ApiError::unauthenticated)?;
+        // a company account signed in with no role can only ask for access and look at
+        // itself (ADR 0059 §3.3)
+        if NoRolePath::from_name(parts.uri.path()).is_none() {
+            has_role(&st.gw, &p)?;
+        }
+        Ok(Auth(p))
     }
 }
 
 /// An authenticated request by a user who may manage users.
-pub(crate) struct Admin(Principal);
+pub(crate) struct Admin(pub(crate) Principal);
 
 impl FromRequestParts<AppState> for Admin {
     type Rejection = ApiError;
@@ -568,22 +708,21 @@ async fn login(
     {
         return Err(ApiError::bad("user or password too long"));
     }
-    // A locked caller never waits for (or holds) a hashing permit.
-    let r = match st.gw.check_limit(&user, peer.ip()) {
-        Err(e) => Err(e),
-        Ok(()) => {
-            let _permit = st.gw.hashing.acquire().await?;
-            let gw = st.gw.clone();
-            tokio::task::spawn_blocking(move || {
-                gw.login(&user, password, device.as_deref(), peer.ip())
-            })
-            .await?
-        }
-    };
-    let (session, exp) = r?;
+    // which check the password goes to (ADR 0059 §4): `local`, an LDAP method's id, or
+    // by the name
+    let method = opt_text(&mut m, "method")?.filter(|m| m.len() <= 64);
+    let who = st
+        .gw
+        .password_sign_in(&user, password, method.as_deref(), peer.ip())
+        .await?;
+    if let Some(d) = device.as_deref() {
+        // the device saw the password: its `password_due` starts again (ADR 0050)
+        st.gw.password_seen(&who.name, d)?;
+    }
+    let (session, exp) = st.gw.mint_session(&who)?;
     Ok(cbor(
         StatusCode::OK,
-        &map([("session", Value::Str(session)), ("exp", Value::UInt(exp))]),
+        &crate::signin::api::session_body(session, exp, &who),
     ))
 }
 
@@ -627,6 +766,7 @@ async fn ws_ticket(State(st): State<AppState>, headers: HeaderMap) -> ApiResult 
     if !p.is_person() {
         return Err(ApiError::not_a_person());
     }
+    has_role(&st.gw, &p)?;
     let (ticket, exp) = st
         .gw
         .ticket_for(p, &session)
@@ -905,7 +1045,7 @@ async fn list_users(State(st): State<AppState>, _: Admin) -> ApiResult {
     Ok(cbor(StatusCode::OK, &Value::Array(users)))
 }
 
-fn changed(gw: &Gateway, by: &Principal, user: &str, change: &'static str) {
+pub(crate) fn changed(gw: &Gateway, by: &Principal, user: &str, change: &'static str) {
     gw.audit(AuditEvent::UserChanged {
         by: format!("user:{}", by.name),
         user: user.to_owned(),
@@ -1159,9 +1299,7 @@ async fn confirm_password(
     if password.len() > MAX_PASSWORD {
         return Err(ApiError::bad("password too long"));
     }
-    let _permit = st.gw.hashing.acquire().await?;
-    let gw = st.gw.clone();
-    tokio::task::spawn_blocking(move || gw.confirm_password(&p, password, peer.ip())).await??;
+    st.gw.confirm_password_any(&p, password, peer.ip()).await?;
     Ok(ok())
 }
 
