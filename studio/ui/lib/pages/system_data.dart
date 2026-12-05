@@ -646,7 +646,10 @@ enum SysElsewhere {
   history,
 
   /// The design system's gallery (development builds).
-  gallery;
+  gallery,
+
+  /// The GenUI views prototype (docs/design/specs/genui-views.md).
+  viewsLab;
 
   String get label => switch (this) {
     quarantine => S.current.sysElsewhereLinks,
@@ -654,6 +657,7 @@ enum SysElsewhere {
     access => S.current.sysElsewhereAccess,
     history => S.current.sysElsewhereHistory,
     gallery => S.current.designGallery,
+    viewsLab => S.current.viewsLab,
   };
 }
 

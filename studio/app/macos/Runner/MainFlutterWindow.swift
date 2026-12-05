@@ -1,5 +1,6 @@
 import Cocoa
 import FlutterMacOS
+import desktop_multi_window
 
 class MainFlutterWindow: NSWindow {
   override func awakeFromNib() {
@@ -12,22 +13,7 @@ class MainFlutterWindow: NSWindow {
     // a transparent one and the native close, minimize and zoom buttons
     // stay. Set here, before the first frame, so the window never shows a
     // title; `window_manager` asks for the same once Dart runs.
-    self.titlebarAppearsTransparent = true
-    self.titleVisibility = .hidden
-    self.styleMask.insert(.fullSizeContentView)
-
-    // An empty unified toolbar makes the title bar 52 pt high, which puts
-    // the three buttons on the centre line of the app's own top bar
-    // (52 to 56 high) with no frame arithmetic to redo on every resize.
-    // Mouse events in that region still reach the Flutter view (it is the
-    // hit view there and does not move the window), so the app's top bar
-    // stays clickable and Dart starts the window drag (`WindowBar`).
-    let toolbar = NSToolbar(identifier: "main")
-    toolbar.showsBaselineSeparator = false
-    self.toolbar = toolbar
-    if #available(macOS 11.0, *) {
-      self.toolbarStyle = .unified
-    }
+    MainFlutterWindow.frameless(self)
 
     // Closing the window hides it and keeps it: Studio stays in the Dock and
     // the Dock icon brings this same window and Flutter view back
@@ -36,6 +22,36 @@ class MainFlutterWindow: NSWindow {
 
     RegisterGeneratedPlugins(registry: flutterViewController)
 
+    // A project's preview window (docs/studio.md §7.9) runs an engine of
+    // its own; it gets the same plugins, and the same title bar as this
+    // window: transparent, 52 pt high, the buttons on the centre line of
+    // the project's header.
+    FlutterMultiWindowPlugin.setOnWindowCreatedCallback { controller in
+      RegisterGeneratedPlugins(registry: controller)
+      if let window = controller.view.window {
+        MainFlutterWindow.frameless(window)
+      }
+    }
+
     super.awakeFromNib()
+  }
+
+  /// No title of its own: the content runs under a transparent title bar.
+  /// An empty unified toolbar makes that bar 52 pt high, which puts the
+  /// three buttons on the centre line of the app's own top bar (52 to 56
+  /// high) with no frame arithmetic to redo on every resize. Mouse events
+  /// in that region still reach the Flutter view (it is the hit view there
+  /// and does not move the window), so the top bar stays clickable and Dart
+  /// starts the window drag (`WindowBar`).
+  static func frameless(_ window: NSWindow) {
+    window.titlebarAppearsTransparent = true
+    window.titleVisibility = .hidden
+    window.styleMask.insert(.fullSizeContentView)
+    let toolbar = NSToolbar(identifier: "main")
+    toolbar.showsBaselineSeparator = false
+    window.toolbar = toolbar
+    if #available(macOS 11.0, *) {
+      window.toolbarStyle = .unified
+    }
   }
 }

@@ -132,13 +132,21 @@ class Button extends StatelessWidget {
         if (icon case final name?)
           AppIconView(name, size: IconSizes.md, color: fg),
         if (label.isNotEmpty)
-          Text(
-            label,
-            style: TextStyle(
-              fontFamily: AppFonts.sans,
-              fontSize: fontSize,
-              fontWeight: fontWeight ?? (_variant == .primary ? .w600 : .w500),
-              color: fg,
+          // A label wider than the room it is given is cut with an
+          // ellipsis, never drawn over the button's edge.
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              softWrap: false,
+              overflow: .ellipsis,
+              style: TextStyle(
+                fontFamily: AppFonts.sans,
+                fontSize: fontSize,
+                fontWeight:
+                    fontWeight ?? (_variant == .primary ? .w600 : .w500),
+                color: fg,
+              ),
             ),
           ),
       ],

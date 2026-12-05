@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:async_redux/async_redux.dart';
 import 'package:logging/logging.dart';
+import 'package:material_ui/material_ui.dart' show ThemeMode;
 import 'package:storage/storage.dart';
 
 import '../dependencies.dart';
@@ -11,6 +12,8 @@ import '../persistor.dart';
 import '../wyrm/device_keys.dart';
 import '../wyrm/failures.dart';
 import 'app_state.dart';
+import 'language/models/language_state.dart';
+import 'theme/models/theme_state.dart';
 
 late Store<AppState>? _store;
 
@@ -35,6 +38,25 @@ Store<AppState> newStore({
 
   return _store!;
 }
+
+/// The store of a project's preview window (docs/studio.md §7.9): an
+/// engine of its own beside Studio's. It opens no settings file (the main
+/// engine owns it); its settings are in memory and gone with the window,
+/// and it starts in the theme and language it was handed.
+Store<AppState> newPreviewStore(
+  Environment environment, {
+  required DevicePrompts prompts,
+  required ThemeMode mode,
+  required String locale,
+}) => newStore(
+  prompts: prompts,
+  environment: environment,
+  initialState: AppState.initial().copyWith(
+    theme: ThemeState(mode: mode),
+    language: LanguageState(locale: locale),
+  ),
+  settings: InMemoryKeyValueStorage(),
+);
 
 /// The file Studio keeps its own settings in, in the documents directory.
 const settingsFile = 'settings.db';
@@ -231,12 +253,14 @@ class _StateChangeObserver implements StateObserver<AppState> {
       if (prev.panels != next.panels) 'panels',
       if (prev.window != next.window) 'window',
       if (prev.problems != next.problems) 'problems',
+      if (prev.views != next.views) 'views',
       if (prev.updates != next.updates) 'updates',
       if (prev.backups != next.backups) 'backups',
       if (prev.brokerUpdate != next.brokerUpdate) 'brokerUpdate',
       if (prev.device != next.device) 'device',
       if (prev.discovery != next.discovery) 'discovery',
       if (prev.clock != next.clock) 'clock',
+      if (prev.viewEditor != next.viewEditor) 'viewEditor',
     ];
   }
 }

@@ -868,8 +868,10 @@ class SystemScreen extends StatelessWidget {
       elsewhereLabel: S.current.sysElsewhere,
       elsewhere: [
         for (final e in SysElsewhere.values)
-          // the gallery of the design system, in development builds only
-          if (e != SysElsewhere.gallery || kDebugMode)
+          // the gallery of the design system and the views lab (a GenUI
+          // prototype), in development builds only
+          if ((e != SysElsewhere.gallery && e != SysElsewhere.viewsLab) ||
+              kDebugMode)
             ElsewhereVm(id: e.name, label: e.label),
       ],
     );

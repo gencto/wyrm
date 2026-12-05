@@ -142,6 +142,7 @@ extension SysElsewherePlace on SysElsewhere {
     SysElsewhere.access => SystemPlace.access,
     SysElsewhere.history => SystemPlace.history,
     SysElsewhere.gallery => SystemPlace.gallery,
+    SysElsewhere.viewsLab => SystemPlace.viewsLab,
   };
 }
 

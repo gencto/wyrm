@@ -11,8 +11,10 @@ import 'redux/language/models/language_state.dart';
 import 'redux/login/models/login_state.dart';
 import 'redux/panels/models/panels_state.dart';
 import 'redux/theme/models/theme_state.dart';
+import 'redux/views/models/views_state.dart';
 import 'redux/window/models/window_state.dart';
 import 'wyrm/session.dart';
+import 'wyrm/views/view_projects.dart';
 
 /// AsyncRedux [Persistor] backed by the `storage` package ([KeyValueStorage]).
 ///
@@ -83,6 +85,9 @@ class AppPersistor extends Persistor<AppState> {
     final recent = await _cleaned(_recentKey);
     final remember = await _storage.get<bool>(_rememberKey);
     final pins = await PinnedCas(_storage).read();
+    // The projects are written where they are saved (`SaveViewProjectAction`),
+    // never by the persistor; it only reads their list at the start.
+    final projects = await ViewProjects(_storage).list();
     await _storage.delete(_legacyTokenKey);
     final widths = <PanelSlot, double>{};
     for (final MapEntry(key: slot, value: key) in _panelKeys.entries) {
@@ -104,6 +109,7 @@ class AppPersistor extends Persistor<AppState> {
         recent == null &&
         remember == null &&
         pins.isEmpty &&
+        projects.isEmpty &&
         widths.isEmpty &&
         !framed) {
       return null;
@@ -133,6 +139,7 @@ class AppPersistor extends Persistor<AppState> {
         }.lock,
       ),
       panels: PanelsState(widths: widths.lock),
+      views: ViewsState(projects: projectEntriesOf(projects)),
       window: framed
           ? WindowState(
               left: frame[0],

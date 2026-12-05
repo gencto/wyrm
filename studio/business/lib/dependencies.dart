@@ -34,14 +34,18 @@ import 'redux/services/traffic/traffic.dart';
 import 'redux/services/traffic/traffic_dispatcher.dart';
 import 'redux/services/tree_watch/tree_watch.dart';
 import 'redux/services/tree_watch/tree_watch_dispatcher.dart';
+import 'redux/services/view_bridge/view_bridge.dart';
+import 'redux/services/view_bridge/view_bridge_dispatcher.dart';
 import 'redux/services/wyrm_connection/wyrm_connection.dart';
 import 'redux/services/wyrm_connection/wyrm_connection_dispatcher.dart';
 import 'redux/site/actions/reload_shown_action.dart';
+import 'wyrm/decode/preview_handoff.dart';
 import 'wyrm/device_keys.dart';
 import 'wyrm/discovery.dart';
 import 'wyrm/failures.dart';
 import 'wyrm/session.dart';
 import 'wyrm/step_up.dart';
+import 'wyrm/views/view_projects.dart';
 
 /// The time now, as [AppDependencies.clock] gives it.
 typedef Clock = DateTime Function();
@@ -118,6 +122,34 @@ class AppDependencies {
   /// Which device key is whose on this computer, and their choices.
   late final deviceRecords = DeviceRecords(settings);
 
+  /// The view projects Studio keeps on this computer (docs/studio.md §7.9).
+  late final viewProjects = ViewProjects(settings);
+
+  /// What a preview window of the kept project [id] is handed
+  /// (docs/studio.md §7.9): the project (as the views lab holds it when
+  /// the lab has it, unsaved edits included), the session in use, the CA
+  /// pinned for its gateway, the theme and language on screen. Null when
+  /// nobody is logged in, the session is not a gateway's, or no project
+  /// [id] is kept.
+  Future<PreviewHandoff?> previewHandoff(String id) async {
+    final session = _session;
+    final gateway = session == null ? null : handoffOf(session);
+    final kept = await viewProjects.read(id);
+    if (gateway == null || kept == null) {
+      return null;
+    }
+    final state = _store.state;
+    final lab = SelectViews(state).labProject;
+    return PreviewHandoff(
+      project: lab != null && lab.id == id ? lab : contentOf(kept),
+      gateway: gateway,
+      pin: state.discovery.pins[gateway.base.origin],
+      mode: state.theme.mode,
+      locale: state.language.locale,
+      writes: state.views.projects.any((p) => p.id == id && p.writes),
+    );
+  }
+
   WyrmSession? _session;
   StepUpSession? _guarded;
 
@@ -153,6 +185,7 @@ class AppDependencies {
     agentTasks.attach(session.api);
     flowWatch.attach(session.api);
     flowPreview.attach(session.api);
+    viewBridge.attach(session.api);
     if (old != null && !identical(old, session)) {
       await old.close();
     }
@@ -172,6 +205,7 @@ class AppDependencies {
     agentTasks.detach();
     flowWatch.detach();
     flowPreview.detach();
+    viewBridge.detach();
     await old?.close();
   }
 
@@ -289,6 +323,12 @@ class AppDependencies {
   );
 
   /// *Find on this network*: the `_wyrm._tcp` browse (ADR 0050 §2.3).
+  /// The values, lists and meta of the view on screen in the views lab
+  /// (docs/design/specs/genui-views.md).
+  late final viewBridge = ViewBridgeService(
+    listener: ViewBridgeDispatcher(store: _store),
+  );
+
   late final gatewayBrowser = GatewayBrowserService(
     listener: GatewayBrowserDispatcher(store: _store),
     backend: _browser,
@@ -320,6 +360,7 @@ class AppDependencies {
     await flowWatch.start();
     await flowPreview.start();
     await traffic.start();
+    await viewBridge.start();
     await idleLock.start();
     await gatewayBrowser.start();
   }
