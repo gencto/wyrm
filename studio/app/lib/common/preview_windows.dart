@@ -78,7 +78,9 @@ final class PreviewWindows {
     if (PreviewCall.fromWire(call.method) != .handoff || id == null) {
       throw MissingPluginException('preview: ${call.method}');
     }
-    final handoff = await _deps.previewHandoff(id);
+    final handoff = (await _deps.previewHandoff(id))?.inWindow(
+      _open[id]?.window?.id,
+    );
     _log.fine('preview $id: handoff ${handoff == null ? 'refused' : 'given'}');
     return handoff?.toWire();
   }

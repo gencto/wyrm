@@ -117,6 +117,11 @@ abstract final class AppSizes {
   /// The flow editor's top bar, at its least.
   static const double flowTopBar = 52;
 
+  /// The top bar of a window without a title bar of its own, where macOS
+  /// draws its buttons on the centre line (`MainFlutterWindow.frameless`:
+  /// a 52 pt title bar): a preview window's header.
+  static const double windowBar = 52;
+
   /// The width the block palette opens with.
   static const double flowPalette = 220;
 

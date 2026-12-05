@@ -21,6 +21,7 @@ final class PreviewHandoff {
     required this.mode,
     required this.locale,
     this.pin,
+    this.window,
   });
 
   final ViewProjectContent project;
@@ -30,6 +31,21 @@ final class PreviewHandoff {
 
   /// `en`, `uk`.
   final String locale;
+
+  /// The native window the preview draws in, as the main engine found it:
+  /// the preview has no title bar of its own and moves that window when
+  /// its top bar is dragged. Null when it was not found.
+  final int? window;
+
+  /// This handoff for the native window [id].
+  PreviewHandoff inWindow(int? id) => PreviewHandoff(
+    project: project,
+    gateway: gateway,
+    pin: pin,
+    mode: mode,
+    locale: locale,
+    window: id,
+  );
 
   Map<String, Object?> toWire() => {
     'project': projectWireOf(project),
@@ -48,6 +64,7 @@ final class PreviewHandoff {
     },
     'mode': mode.name,
     'locale': locale,
+    'window': window,
   };
 
   @override
@@ -121,6 +138,10 @@ Decoded<PreviewHandoff> previewHandoffOf(Object? v) {
       pin: _pinOf(v['pin']),
       mode: mode,
       locale: locale,
+      window: switch (v['window']) {
+        final int id => id,
+        _ => null,
+      },
     ),
   );
 }

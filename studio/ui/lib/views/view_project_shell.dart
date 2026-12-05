@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../buttons/button.dart';
 import '../indicators/app_icon.dart';
 import '../indicators/app_icon_view.dart';
+import '../shell/window_bar.dart';
 import '../theme/extensions/colors.dart';
 import '../theme/radii.dart';
 import '../theme/sizes.dart';
@@ -100,10 +101,17 @@ class ViewProjectShell extends StatelessWidget {
     required this.onCrumb,
     this.onBack,
     this.onAcknowledge,
+    this.window = const WindowBarVm(),
     super.key,
   });
 
   final ViewProjectVm vm;
+
+  /// The window's own bar, when the shell fills a window without a title
+  /// bar (a preview window): the header runs across the whole window, keeps
+  /// the room for the window buttons and moves the window. The default: a
+  /// shell inside a page (the lab), the header beside the menu.
+  final WindowBarVm window;
   final ViewDensity density;
   final Widget child;
   final ValueChanged<String> onItem;
@@ -125,10 +133,12 @@ class ViewProjectShell extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.colors;
     final d = density;
+    final bar = window != const WindowBarVm();
+    final header = _Header(vm: vm, density: d, bar: bar);
     final page = Column(
       crossAxisAlignment: .stretch,
       children: [
-        _Header(vm: vm, density: d),
+        if (!bar) header,
         if (d == .panel) _Tabs(items: _flat, onItem: onItem),
         if (vm.alarms > 0)
           _Banner(vm: vm, density: d, onAcknowledge: onAcknowledge),
@@ -145,37 +155,56 @@ class ViewProjectShell extends StatelessWidget {
           _Dots(count: vm.rotation, at: vm.rotationAt),
       ],
     );
+    final body = d == .desktop
+        ? Row(
+            crossAxisAlignment: .stretch,
+            children: [
+              _Sidebar(items: vm.items, onItem: onItem),
+              Expanded(child: page),
+            ],
+          )
+        : page;
     return ColoredBox(
       color: c.ground0,
-      child: d == .desktop
-          ? Row(
+      child: bar
+          ? Column(
               crossAxisAlignment: .stretch,
               children: [
-                _Sidebar(items: vm.items, onItem: onItem),
-                Expanded(child: page),
+                // The header's fill under the window buttons too.
+                DecoratedBox(
+                  decoration: _Header.fill(c),
+                  child: WindowBar(vm: window, child: header),
+                ),
+                Expanded(child: body),
               ],
             )
-          : page,
+          : body,
     );
   }
 }
 
 class _Header extends StatelessWidget {
-  const _Header({required this.vm, required this.density});
+  const _Header({required this.vm, required this.density, this.bar = false});
 
   final ViewProjectVm vm;
   final ViewDensity density;
+
+  /// The header is the window's bar: [AppSizes.windowBar] high, filled by
+  /// the shell across the whole width (under the window buttons too).
+  final bool bar;
+
+  static BoxDecoration fill(AppColors c) => BoxDecoration(
+    color: c.ground1,
+    border: Border(bottom: BorderSide(color: c.line1)),
+  );
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
     return Container(
-      height: density.header,
+      height: bar ? AppSizes.windowBar : density.header,
       padding: EdgeInsets.symmetric(horizontal: density.pad),
-      decoration: BoxDecoration(
-        color: c.ground1,
-        border: Border(bottom: BorderSide(color: c.line1)),
-      ),
+      decoration: bar ? null : fill(c),
       child: Row(
         children: [
           Expanded(

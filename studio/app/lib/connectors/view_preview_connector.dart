@@ -12,6 +12,7 @@ import 'package:ui/views/view_surface.dart';
 
 import '../common/every.dart';
 import '../common/trend.dart';
+import '../common/window.dart';
 import '../mappers/views_mappers.dart';
 
 /// A kept project in its own preview window (docs/studio.md §7.9): the
@@ -32,12 +33,12 @@ class ViewPreviewConnector extends StatelessWidget {
         onItem: vm.onItem,
         onCrumb: vm.onCrumb,
         onPageBack: vm.onPageBack,
+        window: previewWindowBar(fullScreen: false),
       ),
     ),
   );
 }
 
-/// Factory that creates a view-model for the StoreConnector.
 class _Factory extends VmFactory<AppState, ViewPreviewConnector, _Vm>
     with Selectors {
   _Factory(super._connector);
@@ -55,7 +56,6 @@ class _Factory extends VmFactory<AppState, ViewPreviewConnector, _Vm>
   );
 }
 
-/// The view-model holds the part of the Store state the dumb-widget needs.
 class _Vm extends Vm {
   _Vm({
     required this.stage,

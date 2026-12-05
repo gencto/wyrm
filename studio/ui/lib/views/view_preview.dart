@@ -1,7 +1,9 @@
 import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../shell/window_bar.dart';
 import '../theme/extensions/colors.dart';
+import '../theme/sizes.dart';
 import '../theme/spacing.dart';
 import '../theme/typography.dart';
 import 'view_project_shell.dart';
@@ -20,6 +22,7 @@ class ViewPreview extends StatelessWidget {
     required this.onItem,
     required this.onCrumb,
     required this.onPageBack,
+    this.window = const WindowBarVm(),
     super.key,
   });
 
@@ -30,6 +33,10 @@ class ViewPreview extends StatelessWidget {
   final ValueChanged<String> onItem;
   final ValueChanged<int> onCrumb;
   final VoidCallback? onPageBack;
+
+  /// The window's bar: the window has no title bar of its own (macOS), so
+  /// the project's header keeps the room for its buttons and moves it.
+  final WindowBarVm window;
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -55,9 +62,20 @@ class ViewPreview extends StatelessWidget {
             onItem: onItem,
             onCrumb: onCrumb,
             onBack: onPageBack,
+            window: window,
             child: surface,
           ),
-          null => surface,
+          // Not read yet: a bar of the window's height, to move it by.
+          null => Column(
+            crossAxisAlignment: .stretch,
+            children: [
+              WindowBar(
+                vm: window,
+                child: const SizedBox(height: AppSizes.windowBar),
+              ),
+              Expanded(child: surface),
+            ],
+          ),
         };
       },
     ),

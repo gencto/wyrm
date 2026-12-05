@@ -18,7 +18,9 @@ import 'package:models/preview_call.dart';
 import 'package:ui/theme/common.dart';
 import 'package:ui/views/catalog/wyrm_catalog.dart';
 import 'package:ui/views/view_preview.dart';
+import 'package:window_manager/window_manager.dart';
 
+import 'common/window.dart';
 import 'connectors/step_up_dialog_connector.dart';
 import 'connectors/view_preview_connector.dart';
 import 'run_env.dart';
@@ -55,6 +57,12 @@ Future<void> runPreview(Environment env, String projectId) async {
   if (handoff == null) {
     runApp(const _NoPreview());
     return;
+  }
+  // The window has no title bar (macOS): its top bar moves it.
+  if (handoff.window case final id?) {
+    if (WindowManager.instance.get(id) case final window?) {
+      attachPreviewWindow(window);
+    }
   }
 
   final store = newPreviewStore(

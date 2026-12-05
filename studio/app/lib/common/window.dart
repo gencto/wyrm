@@ -236,11 +236,30 @@ const previewWindowSize = Size(900, 600);
 /// Gives the new preview [window] its title and frame: [previewWindowSize]
 /// in the middle of the screen the pointer is on, over other windows.
 void placePreviewWindow(Window window, String title) {
+  if (windowFrame == .macos) {
+    // No title bar, as Studio's own window: the project's header is the
+    // bar, and macOS keeps its three buttons over it.
+    window
+      ..titleBarStyle = .hidden
+      ..isWindowControlButtonsVisible = true;
+  }
   window
     ..title = title
     ..isAlwaysOnTop = true
     ..bounds = _centred(previewWindowSize).toNative();
 }
+
+/// What a preview window's top bar keeps free and does: the room for the
+/// macOS buttons and the drag of the window, as Studio's own window. On
+/// Windows and Linux a preview keeps the system's title bar.
+WindowBarVm previewWindowBar({required bool fullScreen}) =>
+    windowFrame == .macos
+    ? windowBar(fullScreen: fullScreen)
+    : const WindowBarVm();
+
+/// In a preview window's engine: [window] is the native window its top bar
+/// moves (the main engine names it in the handoff).
+void attachPreviewWindow(Window window) => _native.attach(window);
 
 /// Opens the desktop window for the start screen shown when the settings do
 /// not open (docs/design/specs/errors.md §6): centred, with the system's
