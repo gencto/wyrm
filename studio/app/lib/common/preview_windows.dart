@@ -37,8 +37,8 @@ final class PreviewWindows {
   static final _log = Logger('studio.preview');
 
   /// The preview windows of the running Studio, once installed: the tray
-  /// opens them; a live test opens them the same way.
-  @visibleForTesting
+  /// and *Open* in Views open them; null where there are none (the web, a
+  /// test).
   static PreviewWindows? get running => _running;
   static PreviewWindows? _running;
 

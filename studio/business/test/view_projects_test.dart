@@ -4,16 +4,23 @@
 import 'package:async_redux/async_redux.dart';
 import 'package:business/persistor.dart';
 import 'package:business/redux/app_state.dart';
+import 'package:business/redux/views/actions/close_views_lab_action.dart';
+import 'package:business/redux/views/actions/create_view_project_action.dart';
+import 'package:business/redux/views/actions/edit_view_project_action.dart';
 import 'package:business/redux/views/actions/open_views_lab_action.dart';
 import 'package:business/redux/views/actions/pick_view_sample_action.dart';
 import 'package:business/redux/views/actions/publish_view_project_action.dart';
 import 'package:business/redux/views/actions/remove_view_project_action.dart';
 import 'package:business/redux/views/actions/save_view_project_action.dart';
+import 'package:business/redux/views/actions/set_selected_view_project_action.dart';
 import 'package:business/redux/views/actions/set_view_project_action.dart';
 import 'package:business/redux/views/actions/set_view_project_meta_action.dart';
+import 'package:business/redux/views/actions/set_view_projects_filter_action.dart';
 import 'package:business/redux/views/actions/show_view_project_action.dart';
 import 'package:business/wyrm/decode/decoded.dart';
 import 'package:business/wyrm/decode/preview_handoff.dart';
+import 'package:business/wyrm/decode/view_doc.dart';
+import 'package:business/wyrm/decode/view_project.dart';
 import 'package:business/wyrm/session.dart';
 import 'package:business/wyrm/views/view_now.dart';
 import 'package:business/wyrm/views/view_projects.dart';
@@ -22,9 +29,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart' show ThemeMode;
 import 'package:models/ca_pin.dart';
 import 'package:models/grant.dart';
+import 'package:models/view_origin.dart';
 import 'package:models/view_project_content.dart';
 import 'package:models/view_project_meta.dart';
 import 'package:models/view_project_status.dart';
+import 'package:models/view_project_template.dart';
 import 'package:models/view_sample.dart';
 import 'package:storage/storage.dart';
 import 'package:wyrm_client/wyrm_client.dart' hide Grant;
@@ -120,6 +129,101 @@ void main() {
       await store.dispatchAndWait(RemoveViewProjectAction('demo-plant'));
       expect(store.state.views.projects, isEmpty);
       expect(await ViewProjects(settings).read('demo-plant'), isNull);
+    });
+  });
+
+  group('new view, the list, edit', () {
+    Future<Store<AppState>> made(
+      String name, {
+      ViewProjectTemplate t = .empty,
+    }) async {
+      final store = await lab();
+      await store.dispatchAndWait(
+        CreateViewProjectAction(
+          ViewProjectMeta(title: name, tags: ['line2'].lock),
+          template: t,
+          bundle: SampleBundle(),
+        ),
+      );
+      return store;
+    }
+
+    test('an empty project has one page and reads as a project', () async {
+      final store = await made('Pump station');
+      final p = store.state.views.projects.single;
+      expect((p.id, p.title), ('pump-station', 'Pump station'));
+      expect(p.tags, ['line2']);
+      expect(p.pages, ['Overview']);
+      expect(store.state.views.selectedProject, 'pump-station');
+      final kept = (await ViewProjects(settings).read('pump-station'))!;
+      final read = viewProjectOf(kept.docs[kept.manifest]!);
+      expect(read.id, 'pump-station');
+      expect(parseViewDoc(kept.docs[read.pages.single.doc]!).faults, isEmpty);
+    });
+
+    test('the same name again gets the next id', () async {
+      final store = await made('Pump station');
+      await store.dispatchAndWait(
+        CreateViewProjectAction(const ViewProjectMeta(title: 'Pump station')),
+      );
+      expect(
+        store.state.views.projects.map((p) => p.id),
+        ['pump-station', 'pump-station-2'],
+      );
+    });
+
+    test('a name with no letter or digit makes nothing', () async {
+      final store = await made(' — ');
+      expect(store.state.views.projects, isEmpty);
+    });
+
+    test('from the demo template: its pages under the new id', () async {
+      final store = await made('North plant', t: ViewProjectTemplate.demoPlant);
+      final p = store.state.views.projects.single;
+      expect(p.id, 'north-plant');
+      expect(p.pages, hasLength(2));
+    });
+
+    test('the filter lists drafts and published apart', () async {
+      final store = await made('A');
+      now = now.add(const Duration(minutes: 1));
+      await store.dispatchAndWait(
+        CreateViewProjectAction(const ViewProjectMeta(title: 'B')),
+      );
+      await store.dispatchAndWait(PublishViewProjectAction('a'));
+      List<String> listed() => [
+        for (final p in SelectViews(store.state).listedProjects) p.id,
+      ];
+
+      expect(listed(), ['b', 'a']);
+      store.dispatchSync(SetViewProjectsFilterAction(.published));
+      expect(listed(), ['a']);
+      store.dispatchSync(SetViewProjectsFilterAction(.drafts));
+      expect(listed(), ['b']);
+    });
+
+    test('edit puts the draft into the lab; leaving lets it go', () async {
+      final store = await made('Pump station');
+      await store.dispatchAndWait(EditViewProjectAction('pump-station'));
+      expect(store.state.views.sample, const ViewOrigin.kept('pump-station'));
+
+      await store.dispatchAndWait(
+        OpenViewsLabAction(catalog: const {}, bundle: SampleBundle()),
+      );
+      expect(viewNow(store.state.views).project?.id, 'pump-station');
+      expect(labProjectOf(store.state.views)?.id, 'pump-station');
+
+      store.dispatchSync(CloseViewsLabAction());
+      expect(
+        store.state.views.sample,
+        const ViewOrigin.sample(ViewSample.demoPlant),
+      );
+    });
+
+    test('a pick again lets the project go', () async {
+      final store = await made('A');
+      store.dispatchSync(SetSelectedViewProjectAction('a'));
+      expect(store.state.views.selectedProject, isNull);
     });
   });
 

@@ -310,3 +310,19 @@ class ViewsLabRoute extends PageRouteInfo<void> {
     },
   );
 }
+
+/// generated route for
+/// [ViewsPageConnector]
+class ViewsRoute extends PageRouteInfo<void> {
+  const ViewsRoute({List<PageRouteInfo>? children})
+    : super(ViewsRoute.name, initialChildren: children);
+
+  static const String name = 'ViewsRoute';
+
+  static PageInfo page = PageInfo(
+    name,
+    builder: (data) {
+      return const ViewsPageConnector();
+    },
+  );
+}

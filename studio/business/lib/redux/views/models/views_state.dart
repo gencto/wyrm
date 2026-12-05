@@ -8,6 +8,7 @@ import 'package:models/view_key_state.dart';
 import 'package:models/view_origin.dart';
 import 'package:models/view_place.dart';
 import 'package:models/view_project_entry.dart';
+import 'package:models/view_projects_filter.dart';
 import 'package:models/view_result.dart';
 import 'package:models/view_sample.dart';
 import 'package:models/views_density.dart';
@@ -46,5 +47,11 @@ abstract class ViewsState with _$ViewsState {
     /// The file of the manifest of a kept project on screen (a preview
     /// window); null: the manifest of the sample on screen.
     String? manifest,
+
+    /// The project picked in the Views workspace, by its id.
+    String? selectedProject,
+
+    /// Which projects the Views workspace lists.
+    @Default(ViewProjectsFilter.all) ViewProjectsFilter projectsFilter,
   }) = _ViewsState;
 }

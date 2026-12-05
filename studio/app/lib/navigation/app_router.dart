@@ -18,6 +18,7 @@ import '../connectors/splash_page_connector.dart';
 import '../connectors/studio_page_connector.dart';
 import '../connectors/system_page_connector.dart';
 import '../connectors/views_lab_page_connector.dart';
+import '../connectors/views_page_connector.dart';
 
 part 'app_router.gr.dart';
 
@@ -56,6 +57,7 @@ class AppRouter extends RootStackRouter {
         AutoRoute(page: ExplorerRoute.page, path: 'explorer'),
         AutoRoute(page: LinksRoute.page, path: 'links'),
         AutoRoute(page: FlowsRoute.page, path: 'flows'),
+        AutoRoute(page: ViewsRoute.page, path: 'views'),
         AutoRoute(page: HistoryRoute.page, path: 'history'),
         AutoRoute(page: AccessRoute.page, path: 'access'),
         AutoRoute(page: SitesRoute.page, path: 'sites'),

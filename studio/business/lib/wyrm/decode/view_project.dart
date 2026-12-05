@@ -30,6 +30,24 @@ bool readsAsViewProject(String text) {
 /// §3.3, `wyrm_views: 1`, our own JSON) into a [ViewProject]; throws a
 /// [FormatException] that says what is wrong.
 ///
+/// The manifest [text] under another [id] and [title] (a project made from
+/// a template). A text that is no JSON object is returned as it is.
+String renamedViewManifest(
+  String text, {
+  required String id,
+  required String title,
+}) {
+  final Object? json;
+  try {
+    json = jsonDecode(text);
+  } on FormatException {
+    return text;
+  }
+  return json is Map<String, Object?>
+      ? jsonEncode({...json, 'id': id, 'title': title})
+      : text;
+}
+
 /// A field of another type than the manifest's (`"pages": "x"`) reads as
 /// missing, never as a cast error.
 ViewProject viewProjectOf(String text) {

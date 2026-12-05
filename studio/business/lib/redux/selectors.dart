@@ -118,6 +118,8 @@ import 'package:models/view_origin.dart';
 import 'package:models/view_place.dart';
 import 'package:models/view_project_content.dart';
 import 'package:models/view_project_entry.dart';
+import 'package:models/view_project_status.dart';
+import 'package:models/view_projects_filter.dart';
 import 'package:models/view_result.dart';
 import 'package:models/views_density.dart';
 import 'package:models/views_tab.dart';
@@ -1179,6 +1181,8 @@ extension WaitingComposites on Selectors {
                 w.on<RetrieveQuarantineAction>() ||
                 w.on<RetrievePackagesAction>()),
       .flows => state.flows.table.isNotEmpty && w.on<RetrieveFlowsAction>(),
+      // The projects are Studio's own: nothing is read from the broker.
+      .views => false,
       .history =>
         state.historian.groups.isNotEmpty &&
             (w.on<RetrieveHistorianAction>() || w.on<RetrieveSeriesAction>()),
@@ -3435,6 +3439,36 @@ extension type SelectViews(AppState _state) {
   /// The document on screen: the page of the project, or the sample or
   /// pasted text alone.
   ViewDoc get doc => viewNow(_state.views).doc;
+
+  /// The filter of the Views workspace.
+  ViewProjectsFilter get projectsFilter => _state.views.projectsFilter;
+
+  /// The projects the Views workspace lists: by its filter, the one
+  /// changed last first.
+  IList<ViewProjectEntry> get listedProjects {
+    final shown =
+        [
+          for (final p in _state.views.projects)
+            if (switch (projectsFilter) {
+              .all => true,
+              .published => p.status != ViewProjectStatus.neverPublished,
+              .drafts => p.status != ViewProjectStatus.published,
+            })
+              p,
+        ]..sort(
+          (a, b) => (b.changed ?? b.created).compareTo(a.changed ?? a.created),
+        );
+    return shown.lock;
+  }
+
+  /// The id of the project picked in the Views workspace.
+  String? get selectedProject => _state.views.selectedProject;
+
+  /// The project picked in the Views workspace; null when none is, or it
+  /// is no longer kept.
+  ViewProjectEntry? get pickedProject => _state.views.projects
+      .where((p) => p.id == _state.views.selectedProject)
+      .firstOrNull;
 }
 
 /// How many projects the tray's menu names (owner, 2026-12-02).

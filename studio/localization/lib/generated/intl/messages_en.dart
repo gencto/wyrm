@@ -1294,41 +1294,57 @@ class MessageLookup extends MessageLookupByLibrary {
 
   static String m552(n) => "${n} active";
 
-  static String m553(action, key) => "Run ${action} on ${key}?";
+  static String m553(who, when) => "${who} · ${when}";
 
-  static String m554(value, key) => "Write ${value} to ${key}?";
+  static String m554(action, key) => "Run ${action} on ${key}?";
 
-  static String m555(page) => "There is no page ${page} to open.";
+  static String m555(value, key) => "Write ${value} to ${key}?";
 
-  static String m556(action, key) => "Ran ${action} on ${key}";
+  static String m556(n) => "v${n} · draft changed";
 
-  static String m557(action, key, answer) =>
+  static String m557(id) => "Its id will be ${id}";
+
+  static String m558(n) =>
+      "${Intl.plural(n, zero: 'no pages', one: '1 page', other: '${n} pages')}";
+
+  static String m559(n) => "v${n} published";
+
+  static String m560(name) =>
+      "${name} with its draft and every version is removed from this computer. This cannot be undone.";
+
+  static String m561(page) => "There is no page ${page} to open.";
+
+  static String m562(action, key) => "Ran ${action} on ${key}";
+
+  static String m563(action, key, answer) =>
       "Ran ${action} on ${key}: ${answer}";
 
-  static String m558(value, key) => "Wrote ${value} to ${key}";
+  static String m564(value, key) => "Wrote ${value} to ${key}";
 
-  static String m559(part) => "${part} is not in the catalog";
+  static String m565(part) => "${part} is not in the catalog";
 
-  static String m560(n, who) => "${n} waiting to be let in: ${who}";
+  static String m566(n, who, when) => "v${n} · ${who} · ${when}";
 
-  static String m561(value) => "was ${value}";
+  static String m567(n, who) => "${n} waiting to be let in: ${who}";
 
-  static String m562(n) => "Watch groups · ${n}";
+  static String m568(value) => "was ${value}";
 
-  static String m563(mode) =>
+  static String m569(n) => "Watch groups · ${n}";
+
+  static String m570(mode) =>
       "With require_approval “${mode}”, the plan of a pick runs its write steps without a person. The tag is the assistant\'s guess, not a check. Read a tile before you pick it.";
 
-  static String m564(user) => "Welcome, ${user}";
+  static String m571(user) => "Welcome, ${user}";
 
-  static String m565(value) => "would run on ${value}";
+  static String m572(value) => "would run on ${value}";
 
-  static String m566(value) => "would send ${value}";
+  static String m573(value) => "would send ${value}";
 
-  static String m567(value) => "would write ${value}";
+  static String m574(value) => "would write ${value}";
 
-  static String m568(level) => "Turning this on needs ${level} level";
+  static String m575(level) => "Turning this on needs ${level} level";
 
-  static String m569(site) => "wyrmd on ${site}";
+  static String m576(site) => "wyrmd on ${site}";
 
   final messages = _notInlinedMessages(_notInlinedMessages);
   static Map<String, Function> _notInlinedMessages(_) => <String, Function>{
@@ -5111,62 +5127,139 @@ class MessageLookup extends MessageLookupByLibrary {
     "viewerTabText": MessageLookupByLibrary.simpleMessage("Text"),
     "viewerTableHint": m551,
     "viewsAcknowledge": MessageLookupByLibrary.simpleMessage("Acknowledge"),
+    "viewsActEdit": MessageLookupByLibrary.simpleMessage("Edit"),
+    "viewsActEditNote": MessageLookupByLibrary.simpleMessage(
+      "Opens the draft; viewers keep the published version.",
+    ),
+    "viewsActOpen": MessageLookupByLibrary.simpleMessage("Open"),
+    "viewsActOpenNote": MessageLookupByLibrary.simpleMessage(
+      "In a window of its own, on live values.",
+    ),
+    "viewsActPublish": MessageLookupByLibrary.simpleMessage("Publish"),
+    "viewsActPublishNote": MessageLookupByLibrary.simpleMessage(
+      "The draft becomes the next version.",
+    ),
+    "viewsActPublishNothing": MessageLookupByLibrary.simpleMessage(
+      "The draft is the published version.",
+    ),
+    "viewsActRemove": MessageLookupByLibrary.simpleMessage("Remove…"),
+    "viewsActRemoveNote": MessageLookupByLibrary.simpleMessage(
+      "The draft and every version leave this computer.",
+    ),
     "viewsAlarmsActive": m552,
     "viewsAlarmsNone": MessageLookupByLibrary.simpleMessage("No active alarms"),
     "viewsBack": MessageLookupByLibrary.simpleMessage("Back"),
     "viewsBadQuality": MessageLookupByLibrary.simpleMessage("bad quality"),
     "viewsCancel": MessageLookupByLibrary.simpleMessage("Cancel"),
-    "viewsConfirmRun": m553,
+    "viewsChangedBy": m553,
+    "viewsColChanged": MessageLookupByLibrary.simpleMessage("Changed"),
+    "viewsColPages": MessageLookupByLibrary.simpleMessage("Pages"),
+    "viewsColState": MessageLookupByLibrary.simpleMessage("State"),
+    "viewsColView": MessageLookupByLibrary.simpleMessage("View"),
+    "viewsConfirmRun": m554,
     "viewsConfirmRunTitle": MessageLookupByLibrary.simpleMessage(
       "Run this action?",
     ),
-    "viewsConfirmSet": m554,
+    "viewsConfirmSet": m555,
     "viewsConfirmSetTitle": MessageLookupByLibrary.simpleMessage(
       "Write this value?",
     ),
+    "viewsCreate": MessageLookupByLibrary.simpleMessage("Create"),
     "viewsDensity": MessageLookupByLibrary.simpleMessage("Density"),
     "viewsDensityAuto": MessageLookupByLibrary.simpleMessage("By width"),
     "viewsDensityKiosk": MessageLookupByLibrary.simpleMessage("Kiosk"),
     "viewsDensityPanel": MessageLookupByLibrary.simpleMessage("Panel"),
+    "viewsDraftChanged": m556,
     "viewsEmpty": MessageLookupByLibrary.simpleMessage(
       "The document draws nothing.",
     ),
+    "viewsEveryone": MessageLookupByLibrary.simpleMessage(
+      "everyone who logs in",
+    ),
+    "viewsEyebrow": MessageLookupByLibrary.simpleMessage("View"),
+    "viewsFactChanged": MessageLookupByLibrary.simpleMessage("Changed"),
+    "viewsFactOpens": MessageLookupByLibrary.simpleMessage("Who may open"),
+    "viewsFactPages": MessageLookupByLibrary.simpleMessage("Pages"),
+    "viewsFactStyle": MessageLookupByLibrary.simpleMessage("Style guide"),
+    "viewsFactTags": MessageLookupByLibrary.simpleMessage("Tags"),
+    "viewsFactVersions": MessageLookupByLibrary.simpleMessage("Versions"),
     "viewsFault": MessageLookupByLibrary.simpleMessage("fault"),
+    "viewsFilterAll": MessageLookupByLibrary.simpleMessage("All"),
+    "viewsFilterDrafts": MessageLookupByLibrary.simpleMessage("Drafts"),
+    "viewsFilterPublished": MessageLookupByLibrary.simpleMessage("Published"),
+    "viewsFooter": MessageLookupByLibrary.simpleMessage(
+      "Views are kept in Studio on this computer. The broker holds the data they show.",
+    ),
     "viewsLab": MessageLookupByLibrary.simpleMessage("Views lab"),
     "viewsLabNote": MessageLookupByLibrary.simpleMessage(
       "GenUI prototype: a stored A2UI document drawn with live values.",
     ),
     "viewsLive": MessageLookupByLibrary.simpleMessage("live"),
     "viewsMore": MessageLookupByLibrary.simpleMessage("More"),
+    "viewsNeverPublished": MessageLookupByLibrary.simpleMessage(
+      "never published",
+    ),
+    "viewsNew": MessageLookupByLibrary.simpleMessage("New view"),
+    "viewsNewDescription": MessageLookupByLibrary.simpleMessage("Description"),
+    "viewsNewId": m557,
+    "viewsNewIdNone": MessageLookupByLibrary.simpleMessage(
+      "Type a name with a letter or a digit.",
+    ),
+    "viewsNewName": MessageLookupByLibrary.simpleMessage("Name"),
+    "viewsNewNameHint": MessageLookupByLibrary.simpleMessage("Pump station"),
+    "viewsNewStart": MessageLookupByLibrary.simpleMessage("Start from"),
+    "viewsNewTags": MessageLookupByLibrary.simpleMessage("Tags"),
+    "viewsNewTagsHint": MessageLookupByLibrary.simpleMessage("line2, water"),
+    "viewsNewTitle": MessageLookupByLibrary.simpleMessage("New view"),
     "viewsNoChecks": MessageLookupByLibrary.simpleMessage(
       "Nothing is checked yet.",
     ),
     "viewsNoData": MessageLookupByLibrary.simpleMessage("no data"),
+    "viewsNone": MessageLookupByLibrary.simpleMessage(
+      "No views yet. New view starts one.",
+    ),
+    "viewsNoneFiltered": MessageLookupByLibrary.simpleMessage(
+      "No view matches this filter.",
+    ),
     "viewsOpening": MessageLookupByLibrary.simpleMessage(
       "Opening the views lab…",
     ),
+    "viewsPagesCount": m558,
     "viewsPaste": MessageLookupByLibrary.simpleMessage("Paste JSONL"),
     "viewsPasted": MessageLookupByLibrary.simpleMessage("Pasted"),
     "viewsProject": MessageLookupByLibrary.simpleMessage("Project"),
+    "viewsPublished": m559,
     "viewsRefine": MessageLookupByLibrary.simpleMessage(
       "Apply the refine turn",
     ),
+    "viewsRemoveMessage": m560,
+    "viewsRemoveTitle": MessageLookupByLibrary.simpleMessage(
+      "Remove this view?",
+    ),
     "viewsResult": MessageLookupByLibrary.simpleMessage("Last action"),
-    "viewsResultNoPage": m555,
-    "viewsResultRan": m556,
-    "viewsResultRanAnswer": m557,
-    "viewsResultWrote": m558,
+    "viewsResultNoPage": m561,
+    "viewsResultRan": m562,
+    "viewsResultRanAnswer": m563,
+    "viewsResultWrote": m564,
     "viewsRun": MessageLookupByLibrary.simpleMessage("Run"),
     "viewsRunning": MessageLookupByLibrary.simpleMessage("running"),
     "viewsSample": MessageLookupByLibrary.simpleMessage("Sample"),
     "viewsSaveProject": MessageLookupByLibrary.simpleMessage("Save to Studio"),
     "viewsShow": MessageLookupByLibrary.simpleMessage("Show"),
     "viewsStopped": MessageLookupByLibrary.simpleMessage("stopped"),
+    "viewsStudioStyle": MessageLookupByLibrary.simpleMessage("Studio\'s"),
+    "viewsSubtitle": MessageLookupByLibrary.simpleMessage(
+      "Screens you build for the people who run the plant: dashboards and mimic diagrams on live values.",
+    ),
     "viewsTabChecks": MessageLookupByLibrary.simpleMessage("Checks"),
     "viewsTabData": MessageLookupByLibrary.simpleMessage("Data"),
     "viewsTabMessages": MessageLookupByLibrary.simpleMessage("A2UI"),
+    "viewsTemplateDemo": MessageLookupByLibrary.simpleMessage("Demo plant"),
+    "viewsTemplateEmpty": MessageLookupByLibrary.simpleMessage("Empty"),
+    "viewsTitle": MessageLookupByLibrary.simpleMessage("Views"),
     "viewsUncertain": MessageLookupByLibrary.simpleMessage("uncertain"),
-    "viewsUnknownPart": m559,
+    "viewsUnknownPart": m565,
+    "viewsVersionLine": m566,
     "viewsWidthDesktop": MessageLookupByLibrary.simpleMessage("Desktop"),
     "viewsWidthPanel": MessageLookupByLibrary.simpleMessage("Panel 10\""),
     "viewsWidthPhone": MessageLookupByLibrary.simpleMessage("Phone"),
@@ -5180,17 +5273,17 @@ class MessageLookup extends MessageLookupByLibrary {
     "waitingInQuarantine": MessageLookupByLibrary.simpleMessage(
       "Waiting in quarantine",
     ),
-    "waitingToBeLetIn": m560,
-    "wasValue": m561,
+    "waitingToBeLetIn": m567,
+    "wasValue": m568,
     "wasWord": MessageLookupByLibrary.simpleMessage("was"),
     "watchGroup": MessageLookupByLibrary.simpleMessage("Watch group"),
-    "watchGroups": m562,
-    "waysCaution": m563,
+    "watchGroups": m569,
+    "waysCaution": m570,
     "waysNote": MessageLookupByLibrary.simpleMessage(
       "A pick is a new ask. Its plan is checked and waits for your approval, step by step.",
     ),
     "waysOut": MessageLookupByLibrary.simpleMessage("Ways out"),
-    "welcomeUser": m564,
+    "welcomeUser": m571,
     "whatItRead": MessageLookupByLibrary.simpleMessage("What it read"),
     "whyAnnounce": MessageLookupByLibrary.simpleMessage(
       "The broker may have gateway.announce off (hardened sites), or its gateway listens on loopback only.",
@@ -5251,10 +5344,10 @@ class MessageLookup extends MessageLookupByLibrary {
     "wordOrderReason": MessageLookupByLibrary.simpleMessage(
       "Set by the data type: its _wswap, _bswap or _wbswap suffix.",
     ),
-    "wouldRun": m565,
-    "wouldSend": m566,
-    "wouldWrite": m567,
-    "writableNeeds": m568,
+    "wouldRun": m572,
+    "wouldSend": m573,
+    "wouldWrite": m574,
+    "writableNeeds": m575,
     "wrongPassword": MessageLookupByLibrary.simpleMessage(
       "User or password is wrong. Ask an administrator to reset it; the gateway never sends it by mail.",
     ),
@@ -5266,7 +5359,8 @@ class MessageLookup extends MessageLookupByLibrary {
     "wsLinks": MessageLookupByLibrary.simpleMessage("Links"),
     "wsSites": MessageLookupByLibrary.simpleMessage("Sites"),
     "wsSystem": MessageLookupByLibrary.simpleMessage("System"),
-    "wyrmdOn": m569,
+    "wsViews": MessageLookupByLibrary.simpleMessage("Views"),
+    "wyrmdOn": m576,
     "yes": MessageLookupByLibrary.simpleMessage("yes"),
     "youTag": MessageLookupByLibrary.simpleMessage("YOU"),
     "yourAnswers": MessageLookupByLibrary.simpleMessage("Your answers"),

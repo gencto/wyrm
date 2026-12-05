@@ -1,6 +1,7 @@
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:flutter/services.dart';
 import 'package:models/grant.dart';
+import 'package:models/view_origin.dart';
 
 import '../../../wyrm/decode/view_schema.dart';
 import '../../../wyrm/views/view_now.dart';
@@ -38,7 +39,10 @@ class OpenViewsLabAction extends Action with WaitingAction, SyncsView {
         .copyWith(clock: state.clock.copyWith(now: deps.clock()))
         .copyWith
         .views(
-          docs: docs.lock,
+          // a kept project being edited keeps its own documents
+          docs: views.sample is ViewOriginKept
+              ? docs.lock.addAll(views.docs)
+              : docs.lock,
           catalog: viewCatalogOf(catalog),
           grants: grants.lock,
           open: true,
