@@ -1,0 +1,26 @@
+import 'package:fast_immutable_collections/fast_immutable_collections.dart';
+import 'package:freezed_annotation/freezed_annotation.dart';
+
+part 'view_project_meta.freezed.dart';
+
+/// What a person sets of a view project without touching its documents
+/// (docs/design/specs/views-builder.md): the form of *New view* and of a
+/// project's details.
+@freezed
+abstract class ViewProjectMeta with _$ViewProjectMeta {
+  const factory ViewProjectMeta({
+    /// The project's name.
+    required String title,
+
+    /// Free labels the list filters by.
+    @Default(IListConst([])) IList<String> tags,
+    @Default('') String description,
+
+    /// The style guide the project names; null: Studio's.
+    String? style,
+
+    /// The gateway roles that may open the published project; empty:
+    /// everyone who logs in.
+    @Default(IListConst([])) IList<String> access,
+  }) = _ViewProjectMeta;
+}

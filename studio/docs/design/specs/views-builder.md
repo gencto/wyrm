@@ -17,11 +17,15 @@ The boards were drawn before 2026-12-02/05. The decisions win:
 
 The builder and the assistant (GenUI) write the same document: A2UI messages over the catalog `wyrm:views`. The builder is an editor of that document, not a second format. The catalog grows to `wyrm:views/0.2`: `Grid` (12 columns; a child has a span per width: desktop, tablet, phone), `Canvas` (fixed size, children at x, y, w, h, drawn in list order), the parts of the board's palette that are missing (Gauge, Table, Input, Select, Tabs, Link, Repeat, Shape, Pipe, Image, Tank, Valve, Motor, Fan), `rules` (colour by state, first true wins), `showWhen`, a value's `convert` (scale, decimals, unit, value map). Bindings, page variables (`{pump}`), `confirm`, `enabledWhen` and the three actions are already there (`genui-views.md` §3).
 
+## Style guides (owner, 2026-12-05)
+
+Customization is not written into each project. A **style guide** is a set of tokens of its own (colours, type, radii, spacing, density, the look of each catalog part) that replaces the default guidelines. Studio has one (it also styles what the assistant generates); a project names a guide instead of carrying styles, so projects stay light and one change restyles the platform and every project that uses the guide. A project never stores colours or sizes in its documents: parts name roles (`variant`, `emphasis`, state), the guide resolves them. Later: an element that gives customization for everything through the same tokens. In the model from phase 1: `ViewProject.style` (the id of a guide; none = Studio's). The guide editor is a phase of its own (12).
+
 ## Phases
 
 Each phase ends usable and merged into the branch with its tests; the lab stays under System as the tool for raw documents.
 
-1. **Project model and store.** `ViewProject`: id, name, tags, description, pages, draft, versions `v1…` (each: number, who, when, documents), who may open, created/changed. `ViewProjects` keeps drafts and versions; kept projects of today are read as a draft with no version. Export/import as one file (`wyrm-view-project/1`).
+1. **Project model and store.** `ViewProject`: id, name, tags (free labels, the list filters by them), description, style, pages, draft, versions `v1…` (each: number, who, when, documents), who may open, created/changed. `ViewProjects` keeps drafts and versions; kept projects of today are read as a draft with no version. Export/import as one file (`wyrm-view-project/1`).
 2. **Views workspace** (rail item *Views*, board `Views`): the list with *All / Published / Drafts*, a card per project (thumbnail, state `v4 published` / `v4 · draft changed` / `never published`, pages, who and when, tags), the detail panel (Open, Edit, the draft's note, the link, who may open, versions with *publish again*, Duplicate, Export, Remove…). The tray's menu and the preview windows read the same store.
 3. **New view flow**: name → id (proposed from the name, checked unique), tags, description; start *empty*, *from a template* (the lab's samples) or *from a device* (a node: one page with a part per point by its type); first page *grid* or *canvas*. Ends in the editor on the draft.
 4. **Open in Studio** (board `ViewRun`): the running view inside Studio: page tabs, `live · <site>`, the user, the version, *Full screen* (the preview window), *Edit*; "You may not read this" in place of a part; the write confirm of `ViewConfirm`.
@@ -32,5 +36,6 @@ Each phase ends usable and merged into the branch with its tests; the lab stays 
 9. **Canvas page** (board `ViewEditorMimic`): fixed-size page scaled to fit, absolute placement, snap guides, layers as drawing order, the symbols and pipes.
 10. **Publish** (board `ViewEditorPublish`): the checks (every binding reads, action targets, pages reachable), who may open, version n+1; then Studio's server and the viewer build (ADR 0057 steps 1–4), the kiosk (`ViewKiosk`).
 11. **Assistant and artifacts**: the assistant composes into the project's draft (the GenUI boards); the `Artifact` part (ADR 0058).
+12. **Style guides**: a guide as data (tokens → the theme extensions of `ui` and `ViewDensity`), Studio's guide, a project's `style`, the editor of a guide.
 
 Order of work: 1 → 2 → 3 → 4 give the overview and the creation flow the owner asked for first; 5–9 are the builder; 10 needs ADR 0057 step 1 (the web run), which can go in parallel.

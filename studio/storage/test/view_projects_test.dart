@@ -32,10 +32,13 @@ void main() {
       _project('a', title: 'Plant 2'),
       nowUs: 99,
     );
-    expect([for (final e in list) (e.id, e.title, e.createdUs)], [
-      ('a', 'Plant 2', 10),
-      ('b', 'Plant', 20),
-    ]);
+    expect(
+      [for (final e in list) (e.id, e.title, e.createdUs)],
+      [
+        ('a', 'Plant 2', 10),
+        ('b', 'Plant', 20),
+      ],
+    );
   });
 
   test('a project is read back with its documents', () async {
@@ -69,5 +72,95 @@ void main() {
     final storage = InMemoryKeyValueStorage();
     await storage.put(ViewProjects.focusedKey, '{');
     expect(await ViewProjects(storage).focused(), isEmpty);
+  });
+
+  group('versions', () {
+    test('a publish copies the draft; an edit after it marks it', () async {
+      final projects = ViewProjects(InMemoryKeyValueStorage());
+      await projects.save(_project('a'), nowUs: 10, who: 'admin');
+      var list = await projects.publish('a', who: 'admin', nowUs: 20);
+      expect(list.single.versions.single.number, 1);
+      expect(list.single.draftChanged, isFalse);
+
+      final edited = _project('a', title: 'Plant 2');
+      edited.docs['page.a2ui.jsonl'] = '{"x":1}';
+      list = await projects.save(
+        edited,
+        nowUs: 30,
+        who: 'olena',
+        pages: ['Overview'],
+      );
+      expect(list.single.draftChanged, isTrue);
+      expect(list.single.changedBy, 'olena');
+      expect(list.single.pages, ['Overview']);
+      expect(
+        (await projects.readVersion('a', 1))?.docs['page.a2ui.jsonl'],
+        '{}',
+      );
+
+      list = await projects.publish('a', who: 'olena', nowUs: 40);
+      expect([for (final v in list.single.versions) v.number], [1, 2]);
+      expect(list.single.draftChanged, isFalse);
+    });
+
+    test('the same documents again leave the draft as published', () async {
+      final projects = ViewProjects(InMemoryKeyValueStorage());
+      await projects.save(_project('a'), nowUs: 10);
+      await projects.publish('a', who: 'admin', nowUs: 20);
+      final list = await projects.save(_project('a'), nowUs: 30);
+      expect(list.single.draftChanged, isFalse);
+    });
+
+    test('nothing is published of a project that is not kept', () async {
+      final projects = ViewProjects(InMemoryKeyValueStorage());
+      expect(await projects.publish('x', who: 'admin', nowUs: 1), isEmpty);
+    });
+  });
+
+  test('labels change without the documents and survive a save', () async {
+    final projects = ViewProjects(InMemoryKeyValueStorage());
+    await projects.save(_project('a'), nowUs: 10);
+    await projects.setMeta(
+      'a',
+      const StoredProjectMeta(
+        title: 'Pump station',
+        tags: ['line2', 'water'],
+        description: 'North',
+        style: 'night',
+        access: ['operator'],
+      ),
+    );
+    final e = (await projects.save(_project('a'), nowUs: 20)).single;
+    expect(e.tags, ['line2', 'water']);
+    expect((e.description, e.style), ('North', 'night'));
+    expect(e.access, ['operator']);
+    expect(e.createdUs, 10);
+  });
+
+  test('an entry written before the builder still reads', () async {
+    final storage = InMemoryKeyValueStorage();
+    await storage.put(
+      ViewProjects.listKey,
+      '[{"id":"a","title":"Plant","created":5}]',
+    );
+    final e = (await ViewProjects(storage).list()).single;
+    expect(e.id, 'a');
+    expect(e.tags, isEmpty);
+    expect(e.versions, isEmpty);
+    expect(e.draftChanged, isFalse);
+  });
+
+  test('a removed project leaves nothing behind', () async {
+    final projects = ViewProjects(InMemoryKeyValueStorage());
+    await projects.save(_project('a'), nowUs: 10);
+    await projects.save(_project('b'), nowUs: 11);
+    await projects.publish('a', who: 'admin', nowUs: 20);
+    await projects.setFocused('a', on: true);
+
+    final list = await projects.remove('a');
+    expect([for (final e in list) e.id], ['b']);
+    expect(await projects.read('a'), isNull);
+    expect(await projects.readVersion('a', 1), isNull);
+    expect(await projects.focused(), isEmpty);
   });
 }

@@ -6,8 +6,11 @@ import 'package:business/persistor.dart';
 import 'package:business/redux/app_state.dart';
 import 'package:business/redux/views/actions/open_views_lab_action.dart';
 import 'package:business/redux/views/actions/pick_view_sample_action.dart';
+import 'package:business/redux/views/actions/publish_view_project_action.dart';
+import 'package:business/redux/views/actions/remove_view_project_action.dart';
 import 'package:business/redux/views/actions/save_view_project_action.dart';
 import 'package:business/redux/views/actions/set_view_project_action.dart';
+import 'package:business/redux/views/actions/set_view_project_meta_action.dart';
 import 'package:business/redux/views/actions/show_view_project_action.dart';
 import 'package:business/wyrm/decode/decoded.dart';
 import 'package:business/wyrm/decode/preview_handoff.dart';
@@ -20,6 +23,8 @@ import 'package:material_ui/material_ui.dart' show ThemeMode;
 import 'package:models/ca_pin.dart';
 import 'package:models/grant.dart';
 import 'package:models/view_project_content.dart';
+import 'package:models/view_project_meta.dart';
+import 'package:models/view_project_status.dart';
 import 'package:models/view_sample.dart';
 import 'package:storage/storage.dart';
 import 'package:wyrm_client/wyrm_client.dart' hide Grant;
@@ -57,6 +62,65 @@ void main() {
   setUp(() {
     settings = InMemoryKeyValueStorage();
     now = DateTime.utc(2026, 12, 2, 10);
+  });
+
+  group('a project kept: publish, labels, remove', () {
+    Future<Store<AppState>> kept() async {
+      final store = await lab();
+      store.dispatchSync(SetViewProjectAction(on: true));
+      await store.dispatchAndWait(SaveViewProjectAction());
+      return store;
+    }
+
+    test('the list names its pages and who saved it', () async {
+      final p = (await kept()).state.views.projects.single;
+      expect(p.pages, isNotEmpty);
+      expect(p.status, ViewProjectStatus.neverPublished);
+      expect(p.changed, now);
+    });
+
+    test('publish makes version 1, the next one version 2', () async {
+      final store = await kept();
+      await store.dispatchAndWait(PublishViewProjectAction('demo-plant'));
+      var p = store.state.views.projects.single;
+      expect(p.status, ViewProjectStatus.published);
+      expect(p.published?.number, 1);
+      expect(p.published?.published, now);
+
+      await store.dispatchAndWait(PublishViewProjectAction('demo-plant'));
+      p = store.state.views.projects.single;
+      expect([for (final v in p.versions) v.number], [1, 2]);
+      expect(
+        (await ViewProjects(settings).readVersion('demo-plant', 2))?.manifest,
+        'demo-plant.project.json',
+      );
+    });
+
+    test('labels are trimmed and none is kept twice', () async {
+      final store = await kept();
+      await store.dispatchAndWait(
+        SetViewProjectMetaAction(
+          'demo-plant',
+          ViewProjectMeta(
+            title: ' Pump station ',
+            tags: [' line2', 'line2', '', 'water'].lock,
+            access: ['operator'].lock,
+          ),
+        ),
+      );
+      final p = store.state.views.projects.single;
+      expect(p.title, 'Pump station');
+      expect(p.tags, ['line2', 'water']);
+      expect(p.access, ['operator']);
+    });
+
+    test('a removed project is gone from the list and the store', () async {
+      final store = await kept();
+      await store.dispatchAndWait(PublishViewProjectAction('demo-plant'));
+      await store.dispatchAndWait(RemoveViewProjectAction('demo-plant'));
+      expect(store.state.views.projects, isEmpty);
+      expect(await ViewProjects(settings).read('demo-plant'), isNull);
+    });
   });
 
   group('save to Studio', () {

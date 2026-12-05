@@ -2,38 +2,185 @@ import 'dart:convert';
 
 import 'base_key_value_storage.dart';
 
-/// A view project as it is listed (docs/studio.md §7.9): no documents.
+/// One published version of a project, as the list names it.
+final class StoredVersionEntry {
+  const StoredVersionEntry({
+    required this.number,
+    required this.who,
+    required this.whenUs,
+  });
+
+  /// 1, 2, …: it grows by one with each publish.
+  final int number;
+
+  /// Who published it (the gateway user's name).
+  final String who;
+
+  /// When, µs since the Unix epoch (UTC).
+  final int whenUs;
+
+  Map<String, Object?> _toMap() => {'n': number, 'who': who, 'when': whenUs};
+
+  static StoredVersionEntry? _of(Object? v) => switch (v) {
+    {'n': final int n, 'who': final String who, 'when': final int at} =>
+      StoredVersionEntry(number: n, who: who, whenUs: at),
+    _ => null,
+  };
+}
+
+/// A view project as it is listed (docs/studio.md §7.9,
+/// docs/design/specs/views-builder.md): no documents.
 final class StoredProjectEntry {
   const StoredProjectEntry({
     required this.id,
     required this.title,
     required this.createdUs,
+    this.tags = const [],
+    this.description = '',
+    this.style,
+    this.access = const [],
+    this.pages = const [],
+    this.changedUs,
+    this.changedBy = '',
+    this.versions = const [],
+    this.draftChanged = false,
   });
 
   /// The manifest's `id`.
   final String id;
 
-  /// The manifest's `title`.
+  /// The manifest's `title`: the project's name.
   final String title;
 
   /// When Studio first kept it, µs since the Unix epoch (UTC).
   final int createdUs;
 
+  /// Free labels the list filters by.
+  final List<String> tags;
+  final String description;
+
+  /// The style guide the project names; null: Studio's.
+  final String? style;
+
+  /// The gateway roles that may open the published project; empty:
+  /// everyone who logs in.
+  final List<String> access;
+
+  /// The titles of the draft's pages, in the manifest's order.
+  final List<String> pages;
+
+  /// When the draft was saved last (null: as [createdUs]) and by whom.
+  final int? changedUs;
+  final String changedBy;
+
+  /// The published versions, the first one first.
+  final List<StoredVersionEntry> versions;
+
+  /// The draft differs from the last version (false with no version).
+  final bool draftChanged;
+
+  StoredProjectEntry _with({
+    String? title,
+    List<String>? tags,
+    String? description,
+    String? Function()? style,
+    List<String>? access,
+    List<String>? pages,
+    int? changedUs,
+    String? changedBy,
+    List<StoredVersionEntry>? versions,
+    bool? draftChanged,
+  }) => StoredProjectEntry(
+    id: id,
+    title: title ?? this.title,
+    createdUs: createdUs,
+    tags: tags ?? this.tags,
+    description: description ?? this.description,
+    style: style == null ? this.style : style(),
+    access: access ?? this.access,
+    pages: pages ?? this.pages,
+    changedUs: changedUs ?? this.changedUs,
+    changedBy: changedBy ?? this.changedBy,
+    versions: versions ?? this.versions,
+    draftChanged: draftChanged ?? this.draftChanged,
+  );
+
   Map<String, Object?> _toMap() => {
     'id': id,
     'title': title,
     'created': createdUs,
+    'tags': tags,
+    'description': description,
+    'style': style,
+    'access': access,
+    'pages': pages,
+    'changed': changedUs,
+    'changedBy': changedBy,
+    'versions': [for (final v in versions) v._toMap()],
+    'draftChanged': draftChanged,
   };
 
+  static List<String> _texts(Object? v) => [
+    if (v is List<Object?>)
+      for (final t in v)
+        if (t is String) t,
+  ];
+
+  /// An entry written before the builder has only the first three fields.
   static StoredProjectEntry? _of(Object? v) => switch (v) {
     {
       'id': final String id,
       'title': final String title,
       'created': final int created,
     } =>
-      StoredProjectEntry(id: id, title: title, createdUs: created),
+      StoredProjectEntry(
+        id: id,
+        title: title,
+        createdUs: created,
+        tags: _texts(v['tags']),
+        description: switch (v['description']) {
+          final String d => d,
+          _ => '',
+        },
+        style: switch (v['style']) {
+          final String s => s,
+          _ => null,
+        },
+        access: _texts(v['access']),
+        pages: _texts(v['pages']),
+        changedUs: switch (v['changed']) {
+          final int t => t,
+          _ => null,
+        },
+        changedBy: switch (v['changedBy']) {
+          final String w => w,
+          _ => '',
+        },
+        versions: [
+          if (v['versions'] case final List<Object?> all)
+            for (final e in all) ?StoredVersionEntry._of(e),
+        ],
+        draftChanged: v['draftChanged'] == true,
+      ),
     _ => null,
   };
+}
+
+/// What a person may change of a project without touching its documents.
+final class StoredProjectMeta {
+  const StoredProjectMeta({
+    required this.title,
+    this.tags = const [],
+    this.description = '',
+    this.style,
+    this.access = const [],
+  });
+
+  final String title;
+  final List<String> tags;
+  final String description;
+  final String? style;
+  final List<String> access;
 }
 
 /// A view project with its documents: the manifest's file name and every
@@ -131,30 +278,149 @@ final class ViewProjects {
     }
   }
 
-  /// Keeps [project] (its documents replace the ones kept under its id) and
-  /// returns the list. A project kept before keeps its created time; a new
-  /// one is created at [nowUs] (µs since the epoch, UTC).
+  /// The key of the documents of version [n] of the project [id].
+  static String versionKey(String id, int n) => 'viewProject/$id/v/$n';
+
+  Future<void> _putList(List<StoredProjectEntry> all) => _storage.put(
+    listKey,
+    jsonEncode([for (final e in all) e._toMap()]),
+  );
+
+  static List<StoredProjectEntry> _put(
+    List<StoredProjectEntry> all,
+    StoredProjectEntry entry,
+  ) => [
+    for (final e in all)
+      if (e.id != entry.id) e,
+    entry,
+  ]..sort((a, b) => a.createdUs.compareTo(b.createdUs));
+
+  static bool _same(Map<String, String> a, Map<String, String> b) =>
+      a.length == b.length && a.entries.every((e) => b[e.key] == e.value);
+
+  /// Keeps [project] as the draft (its documents replace the ones kept
+  /// under its id) and returns the list. A project kept before keeps its
+  /// created time, its labels and its versions; a new one is created at
+  /// [nowUs] (µs since the epoch, UTC). [who] saved it; [pages] are the
+  /// titles of its pages (null: as they were).
   Future<List<StoredProjectEntry>> save(
     StoredProject project, {
     required int nowUs,
+    String who = '',
+    List<String>? pages,
   }) async {
     final all = await list();
     final was = all.where((e) => e.id == project.id).firstOrNull;
-    final entry = StoredProjectEntry(
-      id: project.id,
-      title: project.title,
-      createdUs: was?.createdUs ?? nowUs,
+    final last = was?.versions.lastOrNull;
+    final published = last == null
+        ? null
+        : await readVersion(project.id, last.number);
+    final entry =
+        (was ??
+                StoredProjectEntry(
+                  id: project.id,
+                  title: project.title,
+                  createdUs: nowUs,
+                ))
+            ._with(
+              title: project.title,
+              pages: pages,
+              changedUs: nowUs,
+              changedBy: who,
+              draftChanged:
+                  published != null && !_same(published.docs, project.docs),
+            );
+    final next = _put(all, entry);
+    await _storage.put(docsKey(project.id), jsonEncode(project._toMap()));
+    await _putList(next);
+    return next;
+  }
+
+  /// Changes what names and labels the project [id]; its documents stay.
+  /// The list as it is when no such project is kept.
+  Future<List<StoredProjectEntry>> setMeta(
+    String id,
+    StoredProjectMeta meta,
+  ) async {
+    final all = await list();
+    final was = all.where((e) => e.id == id).firstOrNull;
+    if (was == null) {
+      return all;
+    }
+    final next = _put(
+      all,
+      was._with(
+        title: meta.title,
+        tags: meta.tags,
+        description: meta.description,
+        style: () => meta.style,
+        access: meta.access,
+      ),
     );
+    await _putList(next);
+    return next;
+  }
+
+  /// Publishes the draft of the project [id] as its next version (a copy of
+  /// its documents, kept for good) and returns the list. The list as it is
+  /// when there is no such project or its draft does not read.
+  Future<List<StoredProjectEntry>> publish(
+    String id, {
+    required String who,
+    required int nowUs,
+  }) async {
+    final all = await list();
+    final was = all.where((e) => e.id == id).firstOrNull;
+    final draft = await read(id);
+    if (was == null || draft == null) {
+      return all;
+    }
+    final n = (was.versions.lastOrNull?.number ?? 0) + 1;
+    await _storage.put(versionKey(id, n), jsonEncode(draft._toMap()));
+    final next = _put(
+      all,
+      was._with(
+        versions: [
+          ...was.versions,
+          StoredVersionEntry(number: n, who: who, whenUs: nowUs),
+        ],
+        draftChanged: false,
+      ),
+    );
+    await _putList(next);
+    return next;
+  }
+
+  /// Version [n] of the project [id] with its documents, or null.
+  Future<StoredProject?> readVersion(String id, int n) async {
+    final text = await _storage.get<String>(versionKey(id, n));
+    if (text == null) {
+      return null;
+    }
+    try {
+      return StoredProject._of(jsonDecode(text));
+    } on Object {
+      return null;
+    }
+  }
+
+  /// Removes the project [id]: its draft, its versions, its focus.
+  Future<List<StoredProjectEntry>> remove(String id) async {
+    final all = await list();
+    final was = all.where((e) => e.id == id).firstOrNull;
+    if (was == null) {
+      return all;
+    }
+    for (final v in was.versions) {
+      await _storage.delete(versionKey(id, v.number));
+    }
+    await _storage.delete(docsKey(id));
+    await setFocused(id, on: false);
     final next = [
       for (final e in all)
-        if (e.id != project.id) e,
-      entry,
-    ]..sort((a, b) => a.createdUs.compareTo(b.createdUs));
-    await _storage.put(docsKey(project.id), jsonEncode(project._toMap()));
-    await _storage.put(
-      listKey,
-      jsonEncode([for (final e in next) e._toMap()]),
-    );
+        if (e.id != id) e,
+    ];
+    await _putList(next);
     return next;
   }
 

@@ -1,6 +1,8 @@
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:models/view_project_content.dart';
 import 'package:models/view_project_entry.dart';
+import 'package:models/view_project_meta.dart';
+import 'package:models/view_version_entry.dart';
 import 'package:storage/storage.dart';
 
 import '../../common/memo.dart';
@@ -16,9 +18,55 @@ IList<ViewProjectEntry> projectEntriesOf(List<StoredProjectEntry> stored) => [
     ViewProjectEntry(
       id: e.id,
       title: e.title,
-      created: DateTime.fromMicrosecondsSinceEpoch(e.createdUs, isUtc: true),
+      created: _utc(e.createdUs),
+      tags: e.tags.lock,
+      description: e.description,
+      style: e.style,
+      access: e.access.lock,
+      pages: e.pages.lock,
+      changed: switch (e.changedUs) {
+        final t? => _utc(t),
+        null => null,
+      },
+      changedBy: e.changedBy,
+      versions: [
+        for (final v in e.versions)
+          ViewVersionEntry(
+            number: v.number,
+            who: v.who,
+            published: _utc(v.whenUs),
+          ),
+      ].lock,
+      draftChanged: e.draftChanged,
     ),
 ].lock;
+
+DateTime _utc(int us) => DateTime.fromMicrosecondsSinceEpoch(us, isUtc: true);
+
+/// [m] as the storage takes it: tags and roles trimmed, none twice.
+StoredProjectMeta storedMetaOf(ViewProjectMeta m) => StoredProjectMeta(
+  title: m.title.trim(),
+  tags: _labels(m.tags),
+  description: m.description.trim(),
+  style: m.style,
+  access: _labels(m.access),
+);
+
+List<String> _labels(Iterable<String> all) => {
+  for (final t in all)
+    if (t.trim().isNotEmpty) t.trim(),
+}.toList();
+
+/// The titles of the pages of [c]'s manifest; none when it does not read.
+List<String> pageTitlesOf(ViewProjectContent c) {
+  try {
+    return [
+      for (final p in viewProjectOf(c.docs[c.manifest] ?? '').pages) p.title,
+    ];
+  } on FormatException {
+    return const [];
+  }
+}
 
 /// The project the lab shows ([v]): its manifest and every document its
 /// pages name. Null when the sample on screen has no project, or its

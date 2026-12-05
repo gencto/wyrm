@@ -19,6 +19,8 @@ class SaveViewProjectAction extends Action with NonReentrant {
     final list = await deps.viewProjects.save(
       storedOf(content),
       nowUs: deps.clock().toUtc().microsecondsSinceEpoch,
+      who: site.userName,
+      pages: pageTitlesOf(content),
     );
     return state.copyWith.views(projects: projectEntriesOf(list));
   }
