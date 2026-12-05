@@ -2,7 +2,7 @@
 
 The `mbus` link reads wired M-Bus meters (EN 13757-2/-3): heat, water,
 gas, electricity meters and heat cost allocators on an M-Bus line, through
-a serial level converter or a transparent TCP gateway. It is the bus
+a serial level converter, an RS-485 bus or a transparent TCP gateway. It is the bus
 master. It runs on the driver framework (ADR 0004), so connections, devices
 and points have the same actions, states and quality as every framework
 link ([`docs/links.md`](links.md)). Design: ADR 0059 parts 2 and 5.
@@ -23,7 +23,7 @@ cycles and scans (`src/bus.rs`) and the register book (`src/book.rs`).
 ## 2. Tree
 
 ```
-<connection>            one M-Bus line: a serial port or a TCP gateway
+<connection>            one M-Bus line: a serial port, an RS-485 bus or a TCP gateway
   status, error, diagnostics
   scan_primary, scan_secondary
   <meter>               a device: one meter, by primary or secondary address
@@ -47,6 +47,40 @@ cycles and scans (`src/bus.rs`) and the register book (`src/book.rs`).
 | `stop_bits` | 1 | 1 or 2. |
 | `timeout_ms` | 1500 | Bound on each answer (50–30 000). |
 | `retries` | 2 | Requests again after a broken answer (0–5). Silence is not repeated. |
+
+### RS-485 connection (`add_rs485_connection`)
+
+M-Bus telegrams on an RS-485 bus: meters with an RS-485 interface (many
+heat and electricity meters offer one beside or instead of the M-Bus
+two-wire line), or an M-Bus level converter that speaks RS-485 to the
+host. Frames, addressing, scans and the register book are those of M-Bus;
+only the line differs. RS-485 is half duplex: the master sends, then turns
+the line around to listen.
+
+| Param | Default | Meaning |
+|---|---|---|
+| `port` | — | Serial device of the RS-485 adapter (`/dev/ttyUSB0`, `/dev/ttyAMA0`, `COM3`). |
+| `baud` | 2400 | 300–115 200. Meters on RS-485 often speak 2400 or 9600 Bd. |
+| `parity` | `even` | `none`, `odd`, `even`. |
+| `data_bits` | 8 | 7 or 8. |
+| `stop_bits` | 1 | 1 or 2. |
+| `direction` | `auto` | Who switches the transceiver between send and listen. `auto`: the adapter does (most USB adapters, and UARTs with the kernel's RS-485 mode set up by the system); `rts`: the link drives RTS high while it sends, low while it listens (a transceiver whose DE/RE is wired to RTS); `rts_inverted`: the other way round. |
+| `echo` | false | The adapter hears its own request (two-wire adapters whose receiver stays on). The link reads those bytes back and drops them before it looks for the answer; an echo that differs from the request is reported as another sender on the line. Without it, the echo would be taken for a broken answer. |
+| `before_ms` | 0 | With `rts`: wait between RTS to send and the first byte (0–100), for slow transceivers. |
+| `after_ms` | 0 | With `rts`: wait after the last byte has left before RTS back to listen (0–100). |
+| `timeout_ms` | 1500 | Bound on each answer, counted after the request has left the line. |
+| `retries` | 2 | As for a serial line. |
+
+With `rts` the link holds the line in send for the time the request takes
+on the wire (bytes × (start + data + parity + stop bits) / baud) and then
+`after_ms`: a flush only hands bytes to the driver, so RTS is not dropped
+at the flush. The timing is the process's own (a sleep, not the UART's
+transmitter-empty interrupt), so a meter that answers within a few
+milliseconds may lose the first bytes on a loaded host: use an adapter with
+automatic direction control (`auto`) there, or the kernel's RS-485 mode of
+the UART (`TIOCSRS485`, set up outside the link, e.g. by a device-tree
+overlay), which also is `auto` here. Opening a port with `rts` on a stream
+without RTS fails the connection with the reason.
 
 ### TCP connection (`add_tcp_connection`)
 
@@ -208,7 +242,11 @@ by 1 kWh every 10 s.
 - M-Bus slave mode (serving the tree to another master) is not supported.
 - No writes of records (SND_UD with data) other than the primary address.
 - Fixed data structure answers (CI 73/77) are not read.
-- Serial ports are not listed in the add form (`port` is a name of both
-  connection kinds, and the form's list of found values goes by the name).
+- Serial ports are not listed in the add form (`port` is a name of every
+  connection kind, and the form's list of found values goes by the name).
+- RS-485 direction control by RTS is timed by the process; the link does
+  not set the kernel's RS-485 mode itself (no `ioctl`: the workspace has no
+  `unsafe` code). Tested with a stand-in line that records RTS and echoes
+  requests, not yet on a real RS-485 adapter.
 - Tested against the simulator and the example telegram of the M-Bus
   documentation; not yet against a real meter or gateway.

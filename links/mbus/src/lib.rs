@@ -3,7 +3,9 @@
 //!
 //! Tree: `<connection>/<meter>/[<folder>/…]<point>`. A connection is one
 //! M-Bus line: a serial port with a level converter
-//! ([`SerialConn`]) or a transparent TCP gateway ([`TcpConn`]). A device
+//! ([`SerialConn`]), an RS-485 bus of meters with an RS-485 interface
+//! ([`Rs485Conn`]: half duplex, RTS direction control, echo dropped) or a
+//! transparent TCP gateway ([`TcpConn`]). A device
 //! is one meter, reached by its primary address or selected by its
 //! secondary address ([`Dev`]). A point is one record of the meter's
 //! answer, named by its DIB+VIB in hex, or a field of the fixed data
@@ -43,7 +45,7 @@ pub mod sim;
 pub mod units;
 
 use book::{Book, HdrField};
-use bus::{Bus, BusError, Cycle, Found, Meter, Secondary, Start, Wire};
+use bus::{Bus, BusError, Cycle, Direction, Found, HalfDuplex, Meter, Secondary, Start, Wire};
 use records::Address;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -135,6 +137,73 @@ pub struct SerialConn {
     pub retries: u8,
 }
 
+/// M-Bus telegrams on an RS-485 bus: meters with an RS-485 interface, or
+/// an M-Bus level converter that speaks RS-485 to the host. The line is
+/// half duplex: the master sends, then turns the line around to listen.
+#[derive(Debug, Clone, PartialEq, Params)]
+pub struct Rs485Conn {
+    #[param(display = "Serial port", placeholder = "/dev/ttyUSB0", dest)]
+    pub port: String,
+    #[param(default = 2400, min = 300, max = 115200, display = "Baud rate")]
+    pub baud: u32,
+    #[param(enum, default = "even", display = "Parity")]
+    pub parity: Parity,
+    #[param(default = 8, min = 7, max = 8, display = "Data bits")]
+    pub data_bits: u8,
+    #[param(default = 1, min = 1, max = 2, display = "Stop bits")]
+    pub stop_bits: u8,
+    /// `auto`: the adapter switches by itself (most USB adapters);
+    /// `rts` / `rts_inverted`: the master drives the transceiver's
+    /// driver enable through RTS.
+    #[param(enum, default = "auto", display = "Direction control")]
+    pub direction: Direction,
+    /// The adapter hears its own request (two-wire adapters with the
+    /// receiver always on): those bytes are dropped before the answer.
+    #[param(default = false, display = "Adapter echoes requests")]
+    pub echo: bool,
+    /// Between RTS to send and the first byte.
+    #[param(default = 0, min = 0, max = 100, display = "Delay before send (ms)")]
+    pub before_ms: u32,
+    /// After the last byte has left, before RTS back to listen.
+    #[param(default = 0, min = 0, max = 100, display = "Delay after send (ms)")]
+    pub after_ms: u32,
+    /// Bound on each answer.
+    #[param(default = 1500, min = 50, max = 30000, display = "Timeout (ms)")]
+    pub timeout_ms: u32,
+    /// Requests again after a broken answer (not after silence).
+    #[param(default = 2, min = 0, max = 5, display = "Retries")]
+    pub retries: u8,
+}
+
+impl Rs485Conn {
+    fn half_duplex(&self) -> HalfDuplex {
+        HalfDuplex {
+            direction: self.direction,
+            echo: self.echo,
+            before: Duration::from_millis(self.before_ms.into()),
+            after: Duration::from_millis(self.after_ms.into()),
+            char_time: bus::char_time(
+                self.baud,
+                self.data_bits,
+                self.parity != Parity::None,
+                self.stop_bits,
+            ),
+        }
+    }
+
+    fn serial(&self) -> SerialConn {
+        SerialConn {
+            port: self.port.clone(),
+            baud: self.baud,
+            parity: self.parity,
+            data_bits: self.data_bits,
+            stop_bits: self.stop_bits,
+            timeout_ms: self.timeout_ms,
+            retries: self.retries,
+        }
+    }
+}
+
 /// An M-Bus line behind a transparent TCP gateway.
 #[derive(Debug, Clone, PartialEq, Params)]
 pub struct TcpConn {
@@ -155,6 +224,8 @@ pub struct TcpConn {
 pub enum Conn {
     #[param(name = "serial_connection", display = "Serial connection")]
     Serial(SerialConn),
+    #[param(name = "rs485_connection", display = "RS-485 connection")]
+    Rs485(Rs485Conn),
     #[param(name = "tcp_connection", display = "TCP connection")]
     Tcp(TcpConn),
 }
@@ -163,6 +234,7 @@ impl Conn {
     fn timeout(&self) -> Duration {
         let ms = match self {
             Conn::Serial(c) => c.timeout_ms,
+            Conn::Rs485(c) => c.timeout_ms,
             Conn::Tcp(c) => c.timeout_ms,
         };
         Duration::from_millis(ms.into())
@@ -171,6 +243,7 @@ impl Conn {
     fn retries(&self) -> u8 {
         match self {
             Conn::Serial(c) => c.retries,
+            Conn::Rs485(c) => c.retries,
             Conn::Tcp(c) => c.retries,
         }
     }
@@ -788,10 +861,17 @@ impl Driver for MbusDriver {
                 Box::new(stream)
             }
             Conn::Serial(c) => Box::new(open_serial(c)?),
+            Conn::Rs485(c) => Box::new(open_serial(&c.serial())?),
         };
+        let mut bus = Bus::new(io, timeout, conn.retries());
+        if let Conn::Rs485(c) = conn {
+            bus = bus.half_duplex(c.half_duplex()).map_err(|e| {
+                DriverError::Transport(format!("direction control on {}: {e}", c.port))
+            })?;
+        }
         let (found_tx, found_rx) = mpsc::channel(ARRIVALS);
         Ok(Transport {
-            bus: Bus::new(io, timeout, conn.retries()),
+            bus,
             books: HashMap::new(),
             last: None,
             found_tx,
@@ -1069,4 +1149,42 @@ fn open_serial(c: &SerialConn) -> Result<tokio_serial::SerialStream, DriverError
         .timeout(Duration::from_millis(c.timeout_ms.into()));
     tokio_serial::SerialStream::open(&builder)
         .map_err(|e| DriverError::Transport(format!("open {}: {e}", c.port)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rs485_is_a_connection_kind_with_half_duplex_defaults() {
+        let kinds: Vec<&str> = Conn::kinds().iter().map(|k| k.id).collect();
+        assert_eq!(
+            kinds,
+            vec!["serial_connection", "rs485_connection", "tcp_connection"]
+        );
+        let mut m = BTreeMap::new();
+        m.insert("port".to_string(), Value::Str("/dev/ttyUSB1".into()));
+        let c = Conn::from_kind_value("rs485_connection", &Value::Map(m)).unwrap();
+        let Conn::Rs485(r) = &c else { panic!("{c:?}") };
+        assert_eq!(r.baud, 2400);
+        assert_eq!(r.parity, Parity::Even);
+        assert_eq!(r.direction, Direction::Auto);
+        assert!(!r.echo);
+        let h = r.half_duplex();
+        assert_eq!(h.char_time, bus::char_time(2400, 8, true, 1));
+        assert_eq!(c.timeout(), Duration::from_millis(1500));
+
+        let mut m = BTreeMap::new();
+        m.insert("port".to_string(), Value::Str("/dev/ttyUSB1".into()));
+        m.insert("direction".to_string(), Value::Str("rts_inverted".into()));
+        m.insert("echo".to_string(), Value::Bool(true));
+        m.insert("baud".to_string(), Value::UInt(9600));
+        let Conn::Rs485(r) = Conn::from_kind_value("rs485_connection", &Value::Map(m)).unwrap()
+        else {
+            panic!("kind")
+        };
+        assert_eq!(r.direction, Direction::RtsInverted);
+        assert!(r.echo);
+        assert_eq!(r.serial().baud, 9600);
+    }
 }

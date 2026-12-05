@@ -27,8 +27,77 @@ use tokio::time::Instant;
 use wyrm_link_sdk::driver::Outcome;
 
 /// A byte stream to the bus.
-pub trait Wire: AsyncRead + AsyncWrite + Send + Unpin {}
-impl<T: AsyncRead + AsyncWrite + Send + Unpin> Wire for T {}
+pub trait Wire: AsyncRead + AsyncWrite + Send + Unpin {
+    /// Set the RTS line of a serial port (RS-485 direction control).
+    /// A stream without one refuses it.
+    fn set_rts(&mut self, _level: bool) -> std::io::Result<()> {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "this line has no RTS",
+        ))
+    }
+}
+
+impl Wire for tokio::net::TcpStream {}
+
+impl Wire for tokio_serial::SerialStream {
+    fn set_rts(&mut self, level: bool) -> std::io::Result<()> {
+        use tokio_serial::SerialPort;
+        self.write_request_to_send(level)
+            .map_err(std::io::Error::other)
+    }
+}
+
+/// How the master turns an RS-485 line around (half duplex: one
+/// transceiver sends or listens).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, wyrm_link_sdk::ParamEnum)]
+pub enum Direction {
+    /// The adapter switches by itself (automatic direction control).
+    Auto,
+    /// RTS high while sending, low while listening.
+    Rts,
+    /// RTS low while sending, high while listening.
+    RtsInverted,
+}
+
+/// A half-duplex (RS-485) line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HalfDuplex {
+    pub direction: Direction,
+    /// The adapter hears its own frame: those bytes are read and dropped
+    /// before the answer is looked for.
+    pub echo: bool,
+    /// Wait between switching to send and the first byte.
+    pub before: Duration,
+    /// Wait after the last byte has left before switching to listen.
+    pub after: Duration,
+    /// Time of one character on the line (start, data, parity, stop).
+    pub char_time: Duration,
+}
+
+impl HalfDuplex {
+    /// The RTS level while sending, if the master drives RTS.
+    fn sending(&self) -> Option<bool> {
+        match self.direction {
+            Direction::Auto => None,
+            Direction::Rts => Some(true),
+            Direction::RtsInverted => Some(false),
+        }
+    }
+
+    /// How long `n` bytes take on the line.
+    pub fn on_line(&self, n: usize) -> Duration {
+        self.char_time * u32::try_from(n).unwrap_or(u32::MAX)
+    }
+}
+
+/// The time of one character: a start bit, the data bits, a parity bit
+/// unless none, the stop bits.
+pub fn char_time(baud: u32, data_bits: u8, parity: bool, stop_bits: u8) -> Duration {
+    let bits = 1 + u32::from(data_bits) + u32::from(parity) + u32::from(stop_bits);
+    let nanos = u64::from(bits) * 1_000_000_000 / u64::from(baud.max(1));
+    Duration::from_nanos(nanos)
+}
 
 /// How long a selection waits for a second answer after the first
 /// acknowledge (a collision), at most.
@@ -265,6 +334,8 @@ pub struct Bus {
     buf: Vec<u8>,
     timeout: Duration,
     retries: u8,
+    /// RS-485: direction control and echo.
+    half: Option<HalfDuplex>,
     /// Requests and their fate since the last [`Bus::take_outcomes`].
     outcomes: Vec<Outcome>,
 }
@@ -280,8 +351,19 @@ impl Bus {
             buf: Vec::new(),
             timeout,
             retries,
+            half: None,
             outcomes: Vec::new(),
         }
+    }
+
+    /// The line is half duplex (RS-485). With RTS direction control the
+    /// line is put to listen at once.
+    pub fn half_duplex(mut self, half: HalfDuplex) -> Result<Bus, BusError> {
+        if let Some(sending) = half.sending() {
+            self.io.set_rts(!sending).map_err(io_error)?;
+        }
+        self.half = Some(half);
+        Ok(self)
     }
 
     /// The outcomes since the last call.
@@ -308,8 +390,64 @@ impl Bus {
         let bytes = f
             .encode()
             .ok_or_else(|| BusError::Unexpected("request too long".into()))?;
-        self.io.write_all(&bytes).await.map_err(io_error)?;
-        self.io.flush().await.map_err(io_error)
+        let Some(half) = self.half else {
+            self.io.write_all(&bytes).await.map_err(io_error)?;
+            return self.io.flush().await.map_err(io_error);
+        };
+        let sending = half.sending();
+        if let Some(level) = sending {
+            self.io.set_rts(level).map_err(io_error)?;
+            if !half.before.is_zero() {
+                tokio::time::sleep(half.before).await;
+            }
+        }
+        let started = Instant::now();
+        let written = async {
+            self.io.write_all(&bytes).await?;
+            self.io.flush().await
+        }
+        .await;
+        if let Some(level) = sending {
+            // A flush hands the bytes to the driver, not to the wire: the
+            // line stays in send until the last character has left.
+            tokio::time::sleep_until(started + half.on_line(bytes.len()) + half.after).await;
+            self.io.set_rts(!level).map_err(io_error)?;
+        }
+        written.map_err(io_error)?;
+        if half.echo {
+            self.skip_echo(&bytes, half).await?;
+        }
+        Ok(())
+    }
+
+    /// Read back our own frame from an adapter that echoes it. Bytes that
+    /// differ are a second sender on the line.
+    async fn skip_echo(&mut self, sent: &[u8], half: HalfDuplex) -> Result<(), BusError> {
+        let deadline = Instant::now() + half.on_line(sent.len()) + self.timeout;
+        let mut tmp = [0u8; 512];
+        while self.buf.len() < sent.len() {
+            match tokio::time::timeout_at(deadline, self.io.read(&mut tmp)).await {
+                Ok(Ok(0)) => return Err(BusError::Io("connection closed".into())),
+                Ok(Ok(n)) => self.buf.extend_from_slice(tmp.get(..n).unwrap_or_default()),
+                Ok(Err(e)) => return Err(io_error(e)),
+                Err(_elapsed) => {
+                    self.buf.clear();
+                    return Err(BusError::Io(
+                        "no echo of the request (is echo on for this adapter?)".into(),
+                    ));
+                }
+            }
+        }
+        let same = self.buf.get(..sent.len()) == Some(sent);
+        self.buf.drain(..sent.len());
+        if same {
+            Ok(())
+        } else {
+            self.buf.clear();
+            Err(BusError::Io(
+                "the echo differs from the request: another sender on the line".into(),
+            ))
+        }
     }
 
     /// Read until one frame is there or `wait` is over. Bytes before a
@@ -684,5 +822,169 @@ mod tests {
         ] {
             assert!(Secondary::parse(bad).is_err(), "{bad}");
         }
+    }
+
+    /// A line that records its RTS levels with their times.
+    struct Line {
+        io: tokio::io::DuplexStream,
+        rts: std::sync::Arc<std::sync::Mutex<Vec<(bool, Instant)>>>,
+    }
+
+    impl AsyncRead for Line {
+        fn poll_read(
+            mut self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+            buf: &mut tokio::io::ReadBuf<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::pin::Pin::new(&mut self.io).poll_read(cx, buf)
+        }
+    }
+
+    impl AsyncWrite for Line {
+        fn poll_write(
+            mut self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+            buf: &[u8],
+        ) -> std::task::Poll<std::io::Result<usize>> {
+            std::pin::Pin::new(&mut self.io).poll_write(cx, buf)
+        }
+        fn poll_flush(
+            mut self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::pin::Pin::new(&mut self.io).poll_flush(cx)
+        }
+        fn poll_shutdown(
+            mut self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::pin::Pin::new(&mut self.io).poll_shutdown(cx)
+        }
+    }
+
+    impl Wire for Line {
+        fn set_rts(&mut self, level: bool) -> std::io::Result<()> {
+            self.rts.lock().unwrap().push((level, Instant::now()));
+            Ok(())
+        }
+    }
+
+    type Levels = std::sync::Arc<std::sync::Mutex<Vec<(bool, Instant)>>>;
+
+    /// A meter that answers every request of `n` bytes with an
+    /// acknowledge, after echoing the request (or `echo`, if given).
+    fn line(n: usize, echo: Option<Vec<u8>>, mirror: bool) -> (Line, Levels) {
+        let (a, mut b) = tokio::io::duplex(1024);
+        tokio::spawn(async move {
+            let mut req = vec![0u8; n];
+            while b.read_exact(&mut req).await.is_ok() {
+                let mut out = Vec::new();
+                if mirror {
+                    out.extend(echo.clone().unwrap_or_else(|| req.clone()));
+                }
+                out.push(0xE5);
+                if b.write_all(&out).await.is_err() {
+                    return;
+                }
+            }
+        });
+        let rts = Levels::default();
+        (
+            Line {
+                io: a,
+                rts: rts.clone(),
+            },
+            rts,
+        )
+    }
+
+    fn half(direction: Direction, echo: bool) -> HalfDuplex {
+        HalfDuplex {
+            direction,
+            echo,
+            before: Duration::from_millis(2),
+            after: Duration::from_millis(1),
+            char_time: char_time(2400, 8, true, 1),
+        }
+    }
+
+    #[test]
+    fn character_times() {
+        // 8E1: 11 bits.
+        assert_eq!(char_time(2400, 8, true, 1), Duration::from_nanos(4_583_333));
+        // 8N1: 10 bits.
+        assert_eq!(
+            char_time(9600, 8, false, 1),
+            Duration::from_nanos(1_041_666)
+        );
+        let h = half(Direction::Rts, false);
+        assert_eq!(h.on_line(5), Duration::from_nanos(22_916_665));
+    }
+
+    #[tokio::test]
+    async fn rs485_turns_the_line_around_after_the_last_byte() {
+        // SND_NKE to 5 is a short frame of five bytes.
+        let (io, rts) = line(5, None, false);
+        let h = half(Direction::Rts, false);
+        let mut bus = Bus::new(Box::new(io), Duration::from_millis(500), 0)
+            .half_duplex(h)
+            .unwrap();
+        bus.snd_nke(5).await.unwrap();
+        let levels = rts.lock().unwrap().clone();
+        let seen: Vec<bool> = levels.iter().map(|(l, _)| *l).collect();
+        assert_eq!(seen, vec![false, true, false]);
+        let held = levels[2].1 - levels[1].1;
+        assert!(held >= h.before + h.on_line(5) + h.after, "{held:?}");
+    }
+
+    #[tokio::test]
+    async fn rs485_inverted_rts() {
+        let (io, rts) = line(5, None, false);
+        let mut bus = Bus::new(Box::new(io), Duration::from_millis(500), 0)
+            .half_duplex(half(Direction::RtsInverted, false))
+            .unwrap();
+        bus.snd_nke(5).await.unwrap();
+        let seen: Vec<bool> = rts.lock().unwrap().iter().map(|(l, _)| *l).collect();
+        assert_eq!(seen, vec![true, false, true]);
+    }
+
+    #[tokio::test]
+    async fn rs485_drops_the_echo_of_its_request() {
+        let (io, rts) = line(5, None, true);
+        let mut bus = Bus::new(Box::new(io), Duration::from_millis(500), 0)
+            .half_duplex(half(Direction::Auto, true))
+            .unwrap();
+        // Without the echo dropped, the request's own bytes would be taken
+        // for a broken answer.
+        bus.snd_nke(5).await.unwrap();
+        bus.snd_nke(5).await.unwrap();
+        assert!(rts.lock().unwrap().is_empty(), "auto never drives RTS");
+    }
+
+    #[tokio::test]
+    async fn rs485_an_echo_that_differs_is_another_sender() {
+        let (io, _) = line(5, Some(vec![0x10, 0x40, 0x07, 0x47, 0x16]), true);
+        let mut bus = Bus::new(Box::new(io), Duration::from_millis(500), 0)
+            .half_duplex(half(Direction::Auto, true))
+            .unwrap();
+        let e = bus.snd_nke(5).await.unwrap_err();
+        assert!(
+            matches!(e, BusError::Io(ref m) if m.contains("another sender")),
+            "{e:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn rs485_missing_echo_is_named() {
+        let (io, _) = line(5, None, false);
+        let mut bus = Bus::new(Box::new(io), Duration::from_millis(100), 0)
+            .half_duplex(half(Direction::Auto, true))
+            .unwrap();
+        // The acknowledge alone is too short to be the echo.
+        let e = bus.snd_nke(5).await.unwrap_err();
+        assert!(
+            matches!(e, BusError::Io(ref m) if m.contains("no echo")),
+            "{e:?}"
+        );
     }
 }
