@@ -1,96 +1,837 @@
-//! Device simulator (feature `sim`) for the placeholder line protocol in
-//! the crate docs: `SIZE` numeric registers per station, all zero at start.
-//! Addresses outside the table answer `ERR illegal address`; `silent`
-//! makes the simulator stop answering (device timeout). Replace it with a
-//! simulator of the real protocol.
+//! A DNP3 outstation simulator (feature `sim`) for tests and demos.
+//!
+//! It serves `points` points of every type (binary and double-bit inputs,
+//! binary outputs, counters, frozen counters, analog inputs and outputs)
+//! over TCP, either listening for a master ([`listen`]) or dialling out to
+//! a master's listener ([`dial`]). It answers link status, integrity and
+//! event reads (static g1 v2, g3 v2, g10 v2, g20 v1, g21 v1, g30 v5, g40 v3;
+//! events g2 v2, g4 v2, g11 v2, g22 v1, g23 v1, g32 v7, g42 v7, all class 1,
+//! dropped once a confirm comes), ranges of one type, device attributes,
+//! CROB and analog output commands (select-before-operate or direct),
+//! writes of the time and of IIN1.7, restarts, delay measurement and
+//! enable/disable unsolicited; with unsolicited responses enabled, events
+//! go out by themselves. At the start of every session it sends a null
+//! unsolicited response (IIN1.7 DEVICE_RESTART until the master clears it).
+//!
+//! Faults: `silent` (answers nothing), `wrong_seq` (answers with the next
+//! sequence number), `command_status` (every command answers that status),
+//! [`Outstation::drop_sessions`] and [`Outstation::stop`].
 
-use std::collections::HashMap;
+use crate::app::{self, Function, Iin};
+use crate::link::{Control, Decoder, Frame, Primary, Secondary};
+use crate::objects::{self, flag, time_octets, Crob, Data, PointType};
+use crate::transport::{self, Reassembly, Segment};
+use std::collections::VecDeque;
 use std::net::SocketAddr;
-use std::sync::{Arc, Mutex};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::{watch, Notify};
+use tokio::task::JoinSet;
+use tracing::debug;
 
-pub const SIZE: u16 = 1000;
+/// Events kept at most (the oldest go, IIN2.3 EVENT_BUFFER_OVERFLOW).
+const MAX_EVENTS: usize = 1000;
 
-#[derive(Debug, Default)]
-pub struct Registers {
-    /// `(station, addr)` → value.
-    pub values: HashMap<(u8, u16), f64>,
-    /// Requests served.
-    pub requests: u64,
-    /// Do not answer at all.
+/// What the outstation is.
+#[derive(Debug, Clone)]
+pub struct Config {
+    pub address: u16,
+    pub master: u16,
+    /// Points of every type.
+    pub points: u16,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Config {
+            address: 1024,
+            master: 1,
+            points: 10,
+        }
+    }
+}
+
+/// One event of class 1.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Event {
+    ty: PointType,
+    index: u16,
+    value: f64,
+    flags: u8,
+    time: u64,
+}
+
+/// The outstation's points and behaviour.
+#[derive(Debug)]
+pub struct State {
+    pub address: u16,
+    pub master: u16,
+    /// Values by type, index: the value as a number (states 0/1, double
+    /// bits 0–3) and the flags.
+    pub values: Vec<(PointType, Vec<(f64, u8)>)>,
+    /// Unsolicited responses enabled by the master.
+    pub unsolicited: bool,
+    /// IIN1.7 DEVICE_RESTART is set.
+    pub restart: bool,
+    /// IIN1.4 NEED_TIME is set.
+    pub need_time: bool,
+    /// The last time the master wrote (ms since 1970).
+    pub time_ms: Option<u64>,
+    /// Answer nothing.
     pub silent: bool,
+    /// Answer with the next sequence number.
+    pub wrong_seq: bool,
+    /// Every command answers this status (`None`: SUCCESS when it can).
+    pub command_status: Option<u8>,
+    /// Application requests taken.
+    pub requests: u64,
+    /// The commands operated, as text (`crob 0 0x03`, `ao 1 12.5`).
+    pub operated: Vec<String>,
+    /// Restarts asked for.
+    pub restarts: u32,
+    /// The product name (attribute 250).
+    pub name: String,
+    events: VecDeque<Event>,
+    overflow: bool,
 }
 
-pub type Device = Arc<Mutex<Registers>>;
-
-/// Listen on `addr` (`127.0.0.1:0` for a free port).
-pub async fn spawn(
-    addr: &str,
-) -> std::io::Result<(SocketAddr, Device, tokio::task::JoinHandle<()>)> {
-    let listener = TcpListener::bind(addr).await?;
-    let local = listener.local_addr()?;
-    let device = Device::default();
-    let dev = device.clone();
-    let task = tokio::spawn(async move {
-        while let Ok((stream, _)) = listener.accept().await {
-            tokio::spawn(serve(stream, dev.clone()));
+impl State {
+    fn new(cfg: &Config) -> Self {
+        let n = usize::from(cfg.points);
+        let values = PointType::ALL
+            .iter()
+            .map(|ty| {
+                let start = match ty {
+                    PointType::DoubleBitInput => 1.0, // off
+                    _ => 0.0,
+                };
+                (*ty, vec![(start, flag::ONLINE); n])
+            })
+            .collect();
+        State {
+            address: cfg.address,
+            master: cfg.master,
+            values,
+            unsolicited: false,
+            restart: true,
+            need_time: false,
+            time_ms: None,
+            silent: false,
+            wrong_seq: false,
+            command_status: None,
+            requests: 0,
+            operated: Vec::new(),
+            restarts: 0,
+            name: "WYRM DNP3 simulator".into(),
+            events: VecDeque::new(),
+            overflow: false,
         }
-    });
-    Ok((local, device, task))
-}
+    }
 
-async fn serve(stream: TcpStream, dev: Device) {
-    let mut io = BufReader::new(stream);
-    let mut line = String::new();
-    loop {
-        line.clear();
-        match io.read_line(&mut line).await {
-            Ok(0) | Err(_) => return,
-            Ok(_) => {}
-        }
-        let Some(reply) = answer(&dev, line.trim_end()) else {
-            continue;
+    fn points(&self, ty: PointType) -> &[(f64, u8)] {
+        self.values
+            .iter()
+            .find(|(t, _)| *t == ty)
+            .map_or(&[][..], |(_, v)| v.as_slice())
+    }
+
+    fn point_mut(&mut self, ty: PointType, index: u16) -> Option<&mut (f64, u8)> {
+        self.values
+            .iter_mut()
+            .find(|(t, _)| *t == ty)
+            .and_then(|(_, v)| v.get_mut(usize::from(index)))
+    }
+
+    /// Set a value (and flags), with an event when either changed.
+    pub fn set(&mut self, ty: PointType, index: u16, value: f64, flags: u8) {
+        let Some(p) = self.point_mut(ty, index) else {
+            return;
         };
-        if io.write_all(reply.as_bytes()).await.is_err() {
+        if *p == (value, flags) {
             return;
         }
+        *p = (value, flags);
+        if self.events.len() >= MAX_EVENTS {
+            self.events.pop_front();
+            self.overflow = true;
+        }
+        self.events.push_back(Event {
+            ty,
+            index,
+            value,
+            flags,
+            time: wyrm_core::clock::now_ms(),
+        });
+    }
+
+    pub fn value(&self, ty: PointType, index: u16) -> Option<f64> {
+        self.points(ty).get(usize::from(index)).map(|p| p.0)
+    }
+
+    pub fn events(&self) -> usize {
+        self.events.len()
+    }
+
+    fn iin(&self) -> Iin {
+        let mut bits = 0u16;
+        if self.restart {
+            bits |= Iin::DEVICE_RESTART;
+        }
+        if self.need_time {
+            bits |= Iin::NEED_TIME;
+        }
+        if !self.events.is_empty() {
+            bits |= 0x0002; // CLASS_1_EVENTS
+        }
+        if self.overflow {
+            bits |= 0x0800;
+        }
+        Iin(bits)
     }
 }
 
-fn answer(dev: &Device, req: &str) -> Option<String> {
-    let mut t = dev.lock().unwrap_or_else(|p| p.into_inner());
-    t.requests += 1;
-    if t.silent {
-        return None;
+/// A running outstation.
+pub struct Outstation {
+    state: Arc<Mutex<State>>,
+    changed: Arc<Notify>,
+    kick: watch::Sender<u64>,
+    addr: Option<SocketAddr>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for Outstation {
+    fn drop(&mut self) {
+        self.task.abort();
     }
-    let words: Vec<&str> = req.split(' ').collect();
-    let seq = words.first()?;
-    let num = |i: usize| words.get(i).and_then(|w| w.parse::<f64>().ok());
-    let slot = |i: usize, j: usize| -> Result<(u8, u16), &'static str> {
-        let st = words.get(i).and_then(|w| w.parse::<u8>().ok());
-        let a = words.get(j).and_then(|w| w.parse::<u16>().ok());
-        match (st, a) {
-            (Some(st), Some(a)) if a < SIZE => Ok((st, a)),
-            (Some(_), Some(_)) => Err("illegal address"),
-            _ => Err("bad request"),
+}
+
+fn lock(s: &Mutex<State>) -> MutexGuard<'_, State> {
+    s.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+impl Outstation {
+    /// The address it listens on ([`listen`]).
+    pub fn addr(&self) -> Option<SocketAddr> {
+        self.addr
+    }
+
+    /// Look at or change the state; events go out unsolicited afterwards
+    /// when enabled.
+    pub fn with<T>(&self, f: impl FnOnce(&mut State) -> T) -> T {
+        let r = f(&mut lock(&self.state));
+        self.changed.notify_waiters();
+        r
+    }
+
+    pub fn set(&self, ty: PointType, index: u16, value: f64) {
+        self.with(|s| {
+            let flags = s
+                .points(ty)
+                .get(usize::from(index))
+                .map_or(flag::ONLINE, |p| p.1);
+            s.set(ty, index, value, flags);
+        });
+    }
+
+    pub fn set_flags(&self, ty: PointType, index: u16, flags: u8) {
+        self.with(|s| {
+            if let Some(v) = s.value(ty, index) {
+                s.set(ty, index, v, flags);
+            }
+        });
+    }
+
+    pub fn value(&self, ty: PointType, index: u16) -> Option<f64> {
+        lock(&self.state).value(ty, index)
+    }
+
+    pub fn set_silent(&self, on: bool) {
+        self.with(|s| s.silent = on);
+    }
+
+    pub fn set_wrong_seq(&self, on: bool) {
+        self.with(|s| s.wrong_seq = on);
+    }
+
+    /// Close every session (a listening outstation keeps listening, one
+    /// that dials out dials again).
+    pub fn drop_sessions(&self) {
+        self.kick.send_modify(|g| *g += 1);
+    }
+
+    /// Stop: close the listener and every session.
+    pub fn stop(&self) {
+        self.task.abort();
+    }
+}
+
+fn new_outstation(cfg: &Config) -> (Arc<Mutex<State>>, Arc<Notify>, watch::Sender<u64>) {
+    let (kick, _) = watch::channel(0);
+    (
+        Arc::new(Mutex::new(State::new(cfg))),
+        Arc::new(Notify::new()),
+        kick,
+    )
+}
+
+/// An outstation that listens on `addr` (`127.0.0.1:0` for a free port).
+pub async fn listen(addr: &str, cfg: Config) -> std::io::Result<Outstation> {
+    let listener = TcpListener::bind(addr).await?;
+    let local = listener.local_addr()?;
+    let (state, changed, kick) = new_outstation(&cfg);
+    let (s, c, k) = (state.clone(), changed.clone(), kick.subscribe());
+    let task = tokio::spawn(async move {
+        let mut sessions = JoinSet::new();
+        loop {
+            tokio::select! {
+                r = listener.accept() => match r {
+                    Ok((stream, _)) => {
+                        sessions.spawn(serve(stream, s.clone(), c.clone(), k.clone()));
+                    }
+                    Err(e) => {
+                        debug!("sim accept: {e}");
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                    }
+                },
+                Some(_) = sessions.join_next(), if !sessions.is_empty() => {}
+            }
+        }
+    });
+    Ok(Outstation {
+        state,
+        changed,
+        kick,
+        addr: Some(local),
+        task,
+    })
+}
+
+/// An outstation that dials out to a master's listener at `to`, again
+/// whenever its session ends.
+pub fn dial(to: SocketAddr, cfg: Config) -> Outstation {
+    let (state, changed, kick) = new_outstation(&cfg);
+    let (s, c, k) = (state.clone(), changed.clone(), kick.subscribe());
+    let task = tokio::spawn(async move {
+        loop {
+            if let Ok(Ok(stream)) =
+                tokio::time::timeout(Duration::from_secs(2), TcpStream::connect(to)).await
+            {
+                serve(stream, s.clone(), c.clone(), k.clone()).await;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    });
+    Outstation {
+        state,
+        changed,
+        kick,
+        addr: None,
+        task,
+    }
+}
+
+/// One session with a master.
+struct Session {
+    stream: TcpStream,
+    state: Arc<Mutex<State>>,
+    tseq: u8,
+    /// The sequence of our next unsolicited response.
+    useq: u8,
+    /// Events sent and not confirmed: (sequence, unsolicited, how many).
+    sent: Option<(u8, bool, usize, tokio::time::Instant)>,
+    /// The objects of the last SELECT.
+    selected: Option<Vec<u8>>,
+}
+
+async fn serve(
+    stream: TcpStream,
+    state: Arc<Mutex<State>>,
+    changed: Arc<Notify>,
+    mut kick: watch::Receiver<u64>,
+) {
+    kick.mark_unchanged();
+    let mut s = Session {
+        stream,
+        state,
+        tseq: 0,
+        useq: 0,
+        sent: None,
+        selected: None,
+    };
+    let mut decoder = Decoder::default();
+    let mut reasm = Reassembly::default();
+    let mut buf = [0u8; 1024];
+    // the null unsolicited response of a start
+    if s.unsolicited(true).await.is_err() {
+        return;
+    }
+    let mut tick = tokio::time::interval(Duration::from_millis(500));
+    loop {
+        let read = tokio::select! {
+            r = s.stream.read(&mut buf) => r,
+            () = changed.notified() => {
+                if s.unsolicited(false).await.is_err() {
+                    return;
+                }
+                continue;
+            }
+            _ = tick.tick() => {
+                if s.unsolicited(false).await.is_err() {
+                    return;
+                }
+                continue;
+            }
+            _ = kick.changed() => return,
+        };
+        let n = match read {
+            Ok(0) | Err(_) => return,
+            Ok(n) => n,
+        };
+        if let Some(bytes) = buf.get(..n) {
+            decoder.push(bytes);
+        }
+        while let Some(f) = decoder.next_frame() {
+            let Ok(frame) = f else { continue };
+            if s.on_frame(frame, &mut reasm).await.is_err() {
+                return;
+            }
+        }
+    }
+}
+
+impl Session {
+    fn lock(&self) -> MutexGuard<'_, State> {
+        lock(&self.state)
+    }
+
+    async fn send_frame(&mut self, f: Frame) -> std::io::Result<()> {
+        let bytes = f
+            .encode()
+            .map_err(|e| std::io::Error::other(e.to_string()))?;
+        self.stream.write_all(&bytes).await
+    }
+
+    async fn send_apdu(&mut self, apdu: &[u8]) -> std::io::Result<()> {
+        let (address, master) = {
+            let st = self.lock();
+            (st.address, st.master)
+        };
+        for seg in transport::segments(apdu, &mut self.tseq) {
+            let c = Control::primary(false, Primary::UnconfirmedUserData);
+            self.send_frame(Frame::new(c, master, address, seg)).await?;
+        }
+        Ok(())
+    }
+
+    /// An unsolicited response: the null one of a start, or the events
+    /// waiting while unsolicited responses are enabled.
+    async fn unsolicited(&mut self, null: bool) -> std::io::Result<()> {
+        if let Some((_, true, _, at)) = self.sent {
+            if at.elapsed() < Duration::from_secs(2) {
+                return Ok(());
+            }
+            self.sent = None; // not confirmed: send again
+        }
+        let (objects, n, iin) = {
+            let st = self.lock();
+            if st.silent || (!null && (!st.unsolicited || st.events.is_empty())) {
+                return Ok(());
+            }
+            let (objects, n) = if null { (Vec::new(), 0) } else { events(&st) };
+            (objects, n, st.iin())
+        };
+        let seq = self.useq;
+        self.useq = (seq + 1) & 0x0F;
+        let c = app::Control {
+            fir: true,
+            fin: true,
+            con: true,
+            uns: true,
+            seq,
+        };
+        if n > 0 {
+            self.sent = Some((seq, true, n, tokio::time::Instant::now()));
+        }
+        self.send_apdu(&app::response(
+            c,
+            Function::UnsolicitedResponse,
+            iin,
+            &objects,
+        ))
+        .await
+    }
+
+    async fn on_frame(&mut self, f: Frame, reasm: &mut Reassembly) -> std::io::Result<()> {
+        let (address, master, silent) = {
+            let st = self.lock();
+            (st.address, st.master, st.silent)
+        };
+        if f.dest != address || !f.control.dir || silent {
+            return Ok(());
+        }
+        let Some(func) = f.control.primary_func() else {
+            return Ok(());
+        };
+        let answer = match func {
+            Primary::RequestLinkStatus => Some(Secondary::LinkStatus),
+            Primary::ResetLinkStates | Primary::TestLinkStates | Primary::ConfirmedUserData => {
+                Some(Secondary::Ack)
+            }
+            Primary::UnconfirmedUserData => None,
+        };
+        if let Some(a) = answer {
+            self.send_frame(Frame::new(
+                Control::secondary(false, a),
+                master,
+                address,
+                Vec::new(),
+            ))
+            .await?;
+        }
+        if matches!(
+            func,
+            Primary::ConfirmedUserData | Primary::UnconfirmedUserData
+        ) {
+            if let Segment::Done(apdu) = reasm.push(&f.data) {
+                self.on_request(&apdu).await?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn on_request(&mut self, apdu: &[u8]) -> std::io::Result<()> {
+        let Ok(req) = app::parse_request(apdu) else {
+            return Ok(());
+        };
+        self.lock().requests += 1;
+        let Ok(function) = Function::try_from(req.function) else {
+            return self
+                .respond(
+                    req.control.seq,
+                    Vec::new(),
+                    Iin::NO_FUNC_CODE_SUPPORT,
+                    false,
+                )
+                .await;
+        };
+        if function == Function::Confirm {
+            if let Some((seq, uns, n, _)) = self.sent {
+                if seq == req.control.seq && uns == req.control.uns {
+                    {
+                        let mut st = self.lock();
+                        for _ in 0..n {
+                            st.events.pop_front();
+                        }
+                        st.overflow = false;
+                    }
+                    self.sent = None;
+                }
+            }
+            return Ok(());
+        }
+        let (objects, errors, with_events) = match function {
+            Function::Read => self.read(req.objects),
+            Function::Write => (Vec::new(), self.write(req.objects), 0),
+            Function::Select | Function::Operate | Function::DirectOperate => {
+                let (o, e) = self.command(function, req.objects);
+                (o, e, 0)
+            }
+            Function::EnableUnsolicited | Function::DisableUnsolicited => {
+                self.lock().unsolicited = function == Function::EnableUnsolicited;
+                (Vec::new(), 0, 0)
+            }
+            Function::ColdRestart | Function::WarmRestart => {
+                let mut st = self.lock();
+                st.restarts += 1;
+                st.restart = true;
+                (vec![52, 2, 0x07, 1, 100, 0], 0, 0)
+            }
+            Function::DelayMeasure => (vec![52, 2, 0x07, 1, 0, 0], 0, 0),
+            Function::RecordCurrentTime => (Vec::new(), 0, 0),
+            _ => (Vec::new(), Iin::NO_FUNC_CODE_SUPPORT, 0),
+        };
+        let mut seq = req.control.seq;
+        if with_events > 0 {
+            self.sent = Some((seq, false, with_events, tokio::time::Instant::now()));
+        }
+        if self.lock().wrong_seq {
+            seq = (seq + 1) & 0x0F;
+        }
+        self.respond(seq, objects, errors, with_events > 0).await
+    }
+
+    async fn respond(
+        &mut self,
+        seq: u8,
+        objects: Vec<u8>,
+        errors: u16,
+        con: bool,
+    ) -> std::io::Result<()> {
+        let iin = Iin(self.lock().iin().0 | errors);
+        let c = app::Control {
+            fir: true,
+            fin: true,
+            con,
+            uns: false,
+            seq,
+        };
+        self.send_apdu(&app::response(c, Function::Response, iin, &objects))
+            .await
+    }
+
+    /// The objects a READ asks for, the IIN2 bits of what it cannot give,
+    /// and the events it holds.
+    fn read(&mut self, req: &[u8]) -> (Vec<u8>, u16, usize) {
+        let st = self.lock();
+        let mut out = Vec::new();
+        let mut errors = 0;
+        let mut n_events = 0;
+        let mut rest = req;
+        while let [g, v, q, tail @ ..] = rest {
+            let (range, tail) = match (q, tail) {
+                (0x06, t) => (None, t),
+                (0x00, [a, b, t @ ..]) => (Some((u16::from(*a), u16::from(*b))), t),
+                (0x01, [a0, a1, b0, b1, t @ ..]) => (
+                    Some((
+                        u16::from_le_bytes([*a0, *a1]),
+                        u16::from_le_bytes([*b0, *b1]),
+                    )),
+                    t,
+                ),
+                _ => {
+                    errors |= Iin::PARAMETER_ERROR;
+                    break;
+                }
+            };
+            rest = tail;
+            match (*g, *v) {
+                (60, 1) => {
+                    for ty in PointType::ALL {
+                        static_objects(&st, ty, None, &mut out);
+                    }
+                }
+                (60, 2) => {
+                    let (o, n) = events(&st);
+                    out.extend(o);
+                    n_events = n;
+                }
+                (60, 3 | 4) => {}
+                (0, 254) => attributes(&st, &mut out),
+                (g, 0) => match PointType::ALL.iter().find(|t| t.static_group() == g) {
+                    Some(ty) => static_objects(&st, *ty, range, &mut out),
+                    None => errors |= Iin::OBJECT_UNKNOWN,
+                },
+                _ => errors |= Iin::OBJECT_UNKNOWN,
+            }
+        }
+        (out, errors, n_events)
+    }
+
+    /// WRITE of the time (g50 v1, v3) or of IIN1.7 (g80 v1).
+    fn write(&mut self, req: &[u8]) -> u16 {
+        let p = objects::parse(req);
+        let mut st = self.lock();
+        let mut errors = if p.error.is_some() {
+            Iin::PARAMETER_ERROR
+        } else {
+            0
+        };
+        for i in p.items {
+            match (i.group, i.data) {
+                (80, Data::Bit(false)) if i.index == 7 => st.restart = false,
+                (50, Data::Time(t)) => {
+                    st.time_ms = Some(t);
+                    st.need_time = false;
+                }
+                _ => errors |= Iin::OBJECT_UNKNOWN,
+            }
+        }
+        errors
+    }
+
+    /// SELECT, OPERATE or DIRECT_OPERATE of CROBs and analog outputs: the
+    /// echo with each command's status.
+    fn command(&mut self, f: Function, req: &[u8]) -> (Vec<u8>, u16) {
+        let p = objects::parse(req);
+        if p.error.is_some() {
+            return (Vec::new(), Iin::PARAMETER_ERROR);
+        }
+        let no_select = f == Function::Operate && self.selected.as_deref() != Some(req);
+        if f == Function::Select {
+            self.selected = Some(req.to_vec());
+        } else {
+            self.selected = None;
+        }
+        let mut st = self.lock();
+        let mut out = Vec::new();
+        for i in p.items {
+            let Ok(index) = u16::try_from(i.index) else {
+                continue;
+            };
+            let (ty, value) = match i.data {
+                Data::Crob(c) => (PointType::BinaryOutput, Some(crob_state(&c))),
+                Data::Analog { command, .. } => (PointType::AnalogOutput, Some(command.number())),
+                _ => continue,
+            };
+            let exists = st.value(ty, index).is_some();
+            let status = match (st.command_status, exists, value) {
+                (Some(s), _, _) => s,
+                (None, false, _) | (None, _, None) => 4, // NOT_SUPPORTED
+                (None, true, Some(_)) if no_select => 2, // NO_SELECT
+                (None, true, Some(_)) => 0,
+            };
+            if status == 0 && f != Function::Select {
+                if let Some(v) = value {
+                    let flags = st
+                        .points(ty)
+                        .get(usize::from(index))
+                        .map_or(flag::ONLINE, |p| p.1);
+                    st.set(ty, index, v, flags);
+                    st.operated.push(match i.data {
+                        Data::Crob(c) => format!("crob {index} {:#04x}", c.code),
+                        _ => format!("ao {index} {v}"),
+                    });
+                }
+            }
+            match i.data {
+                Data::Crob(c) => out.extend(objects::crob(index, &Crob { status, ..c })),
+                Data::Analog { command, .. } => {
+                    out.extend(objects::analog_echo(index, command, status))
+                }
+                _ => {}
+            }
+        }
+        (out, 0)
+    }
+}
+
+/// The state a CROB sets: on for LATCH_ON, PULSE_ON and CLOSE, off for the
+/// rest.
+fn crob_state(c: &Crob) -> f64 {
+    let on = match c.code & 0xC0 {
+        Crob::CLOSE => true,
+        Crob::TRIP => false,
+        _ => matches!(c.code & 0x0F, Crob::LATCH_ON | Crob::PULSE_ON),
+    };
+    if on {
+        1.0
+    } else {
+        0.0
+    }
+}
+
+/// The value octets of a point of `ty` after its flags.
+fn value_octets(ty: PointType, value: f64, out: &mut Vec<u8>) {
+    match ty {
+        PointType::Counter | PointType::FrozenCounter => {
+            let v = wyrm_core::value::whole(value.max(0.0))
+                .ok()
+                .and_then(|v| u32::try_from(v).ok())
+                .unwrap_or(u32::MAX);
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        PointType::AnalogInput | PointType::AnalogOutput => {
+            out.extend_from_slice(&objects::single(value).unwrap_or(f32::NAN).to_le_bytes());
+        }
+        _ => {}
+    }
+}
+
+/// The flags octet of a point, with the state bits of binary types.
+fn flags_octet(ty: PointType, value: f64, flags: u8) -> u8 {
+    match ty {
+        PointType::BinaryInput | PointType::BinaryOutput => {
+            (flags & 0x7F) | if value != 0.0 { 0x80 } else { 0 }
+        }
+        PointType::DoubleBitInput => {
+            let state = wyrm_core::value::whole(value)
+                .ok()
+                .and_then(|v| u8::try_from(v & 0x03).ok())
+                .unwrap_or(0);
+            (flags & 0x3F) | (state << 6)
+        }
+        _ => flags,
+    }
+}
+
+fn static_variation(ty: PointType) -> u8 {
+    match ty {
+        PointType::Counter | PointType::FrozenCounter => 1,
+        PointType::AnalogInput => 5,
+        PointType::AnalogOutput => 3,
+        _ => 2,
+    }
+}
+
+/// Static objects of `ty`, every index or `range`.
+fn static_objects(st: &State, ty: PointType, range: Option<(u16, u16)>, out: &mut Vec<u8>) {
+    let points = st.points(ty);
+    let Some(last) = points
+        .len()
+        .checked_sub(1)
+        .and_then(|l| u16::try_from(l).ok())
+    else {
+        return;
+    };
+    let (start, stop) = range.unwrap_or((0, last));
+    let stop = stop.min(last);
+    if start > stop {
+        return;
+    }
+    out.extend(objects::range_header(
+        ty.static_group(),
+        static_variation(ty),
+        start,
+        stop,
+    ));
+    for (value, flags) in points
+        .iter()
+        .skip(usize::from(start))
+        .take(usize::from(stop - start) + 1)
+    {
+        out.push(flags_octet(ty, *value, *flags));
+        value_octets(ty, *value, out);
+    }
+}
+
+/// Every event, one object header each (qualifier 0x28), and how many.
+fn events(st: &State) -> (Vec<u8>, usize) {
+    let mut out = Vec::new();
+    for e in &st.events {
+        let (g, v, time) = match e.ty {
+            PointType::BinaryInput => (2, 2, true),
+            PointType::DoubleBitInput => (4, 2, true),
+            PointType::BinaryOutput => (11, 2, true),
+            PointType::Counter => (22, 1, false),
+            PointType::FrozenCounter => (23, 1, false),
+            PointType::AnalogInput => (32, 7, true),
+            PointType::AnalogOutput => (42, 7, true),
+        };
+        out.extend_from_slice(&[g, v, 0x28, 1, 0]);
+        out.extend_from_slice(&e.index.to_le_bytes());
+        out.push(flags_octet(e.ty, e.value, e.flags));
+        value_octets(e.ty, e.value, &mut out);
+        if time {
+            out.extend_from_slice(&time_octets(e.time));
+        }
+    }
+    (out, st.events.len())
+}
+
+/// Device attributes: v250 the product name, v252 the manufacturer, v240
+/// the largest fragment it sends.
+fn attributes(st: &State, out: &mut Vec<u8>) {
+    let text = |out: &mut Vec<u8>, v: u8, s: &str| {
+        let b = s.as_bytes();
+        let len = u8::try_from(b.len()).unwrap_or(u8::MAX);
+        out.extend_from_slice(&[0, v, 0x00, 0, 0, 1, len]);
+        if let Some(b) = b.get(..usize::from(len)) {
+            out.extend_from_slice(b);
         }
     };
-    let body = match words.get(1).copied() {
-        Some("PING") => Ok(String::new()),
-        Some("READ") => slot(2, 3).map(|k| {
-            let v = t.values.get(&k).copied().unwrap_or(0.0);
-            format!(" {v}")
-        }),
-        Some("WRITE") => slot(2, 3).and_then(|k| {
-            let v = num(4).ok_or("bad value")?;
-            t.values.insert(k, v);
-            Ok(String::new())
-        }),
-        _ => Err("unknown command"),
-    };
-    Some(match body {
-        Ok(rest) => format!("{seq} OK{rest}\n"),
-        Err(e) => format!("{seq} ERR {e}\n"),
-    })
+    text(out, 250, &st.name);
+    text(out, 252, "WYRM");
+    out.extend_from_slice(&[0, 240, 0x00, 0, 0, 2, 2, 0x00, 0x08]);
 }
