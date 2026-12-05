@@ -1,6 +1,6 @@
 # ADR 0059 — Metering and SCADA links: DNP3, DLMS/COSEM, M-Bus; devices that dial in; register books
 
-**Status:** proposed · 2026-12-05. Asked by the owner on 2026-12-05 ("лінки для роботи з комерційними приладами обліку та SCADA: DNP3, DLMS/COSEM (IEC 62056), M-Bus … якщо сервер — клієнт і його вузол з'являється сам; якщо клієнт — як у Modbus вказуємо, куди стукаємо … дія «вичитати книгу регістрів», отримуємо її в платформі і з неї створюємо чи наповнюємо девайс вузлами … в реальному часі, без перезапусків чи перепідключень"). The framework hooks (part 1) are built; the links (part 2) follow this design. Touches ADR 0004 (driver framework), ADR 0024 (server kinds), ADR 0043 (official links), `docs/links.md`.
+**Status:** proposed, built · 2026-12-05. Asked by the owner on 2026-12-05 ("лінки для роботи з комерційними приладами обліку та SCADA: DNP3, DLMS/COSEM (IEC 62056), M-Bus … якщо сервер — клієнт і його вузол з'являється сам; якщо клієнт — як у Modbus вказуємо, куди стукаємо … дія «вичитати книгу регістрів», отримуємо її в платформі і з неї створюємо чи наповнюємо девайс вузлами … в реальному часі, без перезапусків чи перепідключень"). The framework hooks (part 1) are built; the links (part 2) follow this design. Touches ADR 0004 (driver framework), ADR 0024 (server kinds), ADR 0043 (official links), `docs/links.md`.
 
 ## Context
 
@@ -150,6 +150,16 @@ Simulator `wyrm-mbus-sim`: a bus on TCP with several meters (heat, water, electr
 - Every link: driver framework, `FOLDERS = true`, `DIAGNOSTICS = true`, in-crate codec with fixed vectors from the standards or well-known captures, all I/O under timeouts, sequence or frame-count checks so a late reply is never taken for the next request, nothing logged above `trace` of values or secrets.
 - Run from `wyrmd` as builtins (`crates/wyrmd/src/embedded.rs`) and as process binaries (`wyrm-link-<name>`, feature `bin`), entries in `links/official.json`, guides `docs/dnp3.md`, `docs/dlms.md`, `docs/mbus.md`.
 - A listener that serves beyond loopback says so (`attr.warning`); listeners refuse peers outside `allowed_peers` when it is set.
+
+## As built (2026-12-05)
+
+Where the links differ from the design above, and why:
+
+- **Serial port param.** DNP3 and DLMS name it `serial_port`: `Driver::choices` goes by param name across all connection kinds, and the TCP kinds have a numeric `port`; they list the host's ports and offer `rescan`. M-Bus keeps `port` and offers no port list, for the same reason.
+- **Points from a book are read only** (`writable = false`) until the operator edits them: no output becomes commandable by a book import.
+- **DNP3**: a device of a listener identified by `peer_ip` is `ip_<a>_<b>_<c>_<d>`, talked to at 1024 when no frame tells its address within `identify_s`; the ping is a link-layer REQUEST_LINK_STATUS; event timestamps are not carried into values (the last value of a point wins); no freeze commands, file transfer or data sets.
+- **DLMS**: the listener also has `server_address` (the association that reads the identity); class 5 takes its scaler from attribute 4 (Blue Book); `write_object` and point writes read the attribute first and write with its A-XDR type; `read_register_book {refresh = false, with_values = 200}` answers the kept book unless `refresh`; `invoke_method` takes `args_type`; no short-name referencing, push or Set/Action in blocks.
+- **M-Bus**: `read_register_book` reads again by default (`refresh = true`); book and scan tables carry extra columns (`telegram`, `occurrence`; `primary`, `error`); `set_primary_address` does not change the device's params (its answer says to edit `primary`); no CI 73/77 answers; no driver counters beyond the standard diagnostics (a counter table would be a counted C6 hit).
 
 ## Consequences
 
