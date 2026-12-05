@@ -99,12 +99,11 @@ void main() {
     expect(vm(tester).picked?.id, 'value1');
     expect(vm(tester).picked?.type, 'Value');
 
-    // The Bind button at a field's end is a small square (seen live
-    // 2026-12-05: the field stretched its icon to the field's height).
-    expect(
-      tester.getSize(find.byKey(const ValueKey('bind-label'))),
-      const Size(28, 28),
-    );
+    // The Bind button stands beside its field, as in the flow inspector
+    // (seen live 2026-12-05: inside the field it was stretched).
+    final bind = tester.getSize(find.byKey(const ValueKey('bind-label')));
+    expect(bind.width, 28);
+    expect(bind.height, lessThanOrEqualTo(40));
 
     // A key typed into a property binds it.
     final label = find.widgetWithText(TextField, 'label');

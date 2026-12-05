@@ -1203,11 +1203,34 @@ class _ViewEditorPageState extends State<ViewEditorPage> {
                   _label(context, s.viewEdProperties),
                   Gaps.sm,
                   for (final f in p.fields) ...[
-                    _PropField(
-                      key: ValueKey('${p.id}/${f.name}'),
-                      vm: f,
-                      onDone: (text) => widget.onProp(f.name, text),
-                      onBind: () => widget.onBind(f.name),
+                    // As a field of the flow inspector: the field, then
+                    // the link button beside it.
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _PropField(
+                            key: ValueKey('${p.id}/${f.name}'),
+                            vm: f,
+                            onDone: (text) => widget.onProp(f.name, text),
+                          ),
+                        ),
+                        Gaps.hFlowInspectorButtons,
+                        SizedBox(
+                          width: AppSizes.flowInspectorButton,
+                          height: AppSizes.flowControl,
+                          child: IconButton(
+                            key: ValueKey('bind-${f.name}'),
+                            tooltip: s.viewEdBind,
+                            padding: EdgeInsets.zero,
+                            onPressed: () => widget.onBind(f.name),
+                            icon: AppIconView(
+                              AppIcon.uiBind,
+                              size: AppSizes.flowInspectorIcon,
+                              color: f.bound ? c.emberSoft : c.text3,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                     Gaps.sm,
                   ],
@@ -1245,18 +1268,10 @@ class _ViewEditorPageState extends State<ViewEditorPage> {
 /// One property of the picked part: its text is written when the field is
 /// left or Enter is pressed, not on every key.
 class _PropField extends StatefulWidget {
-  const _PropField({
-    required this.vm,
-    required this.onDone,
-    this.onBind,
-    super.key,
-  });
+  const _PropField({required this.vm, required this.onDone, super.key});
 
   final EditorPropVm vm;
   final ValueChanged<String> onDone;
-
-  /// *Bind…*: a button at the field's end; none when null.
-  final VoidCallback? onBind;
 
   @override
   State<_PropField> createState() => _PropFieldState();
@@ -1312,36 +1327,6 @@ class _PropFieldState extends State<_PropField> {
       decoration: InputDecoration(
         labelText: widget.vm.name,
         contentPadding: Insets.formField,
-        // The field would stretch the icon to its own height: the
-        // button is a square of its own size.
-        suffixIconConstraints: const BoxConstraints(),
-        suffixIcon: switch (widget.onBind) {
-          null => null,
-          final bind => Padding(
-            padding: Insets.viewEditorSuffix,
-            child: Tooltip(
-              message: S.current.viewEdBind,
-              child: InkWell(
-                key: ValueKey('bind-${widget.vm.name}'),
-                borderRadius: Radii.segment,
-                onTap: bind,
-                child: SizedBox.square(
-                  dimension: AppSizes.flowInspectorButton,
-                  child: Center(
-                    child: SizedBox.square(
-                      dimension: AppSizes.viewEditorGlyph,
-                      child: AppIconView(
-                        AppIcon.uiBind,
-                        size: IconSizes.md,
-                        color: widget.vm.bound ? c.emberSoft : c.text3,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        },
       ),
     );
   }
