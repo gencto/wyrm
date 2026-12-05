@@ -578,6 +578,9 @@ abstract final class Insets {
   /// A page of a group, in the builder's *Menu*: set in under its group.
   static const viewEditorNested = EdgeInsets.only(left: AppSpacing.lg);
 
+  /// Around the button at the end of a field of the builder's forms.
+  static const viewEditorSuffix = EdgeInsets.only(right: AppSpacing.sm);
+
   /// Under a field of the builder's forms.
   static const viewEditorField = EdgeInsets.only(bottom: AppSpacing.sm);
 

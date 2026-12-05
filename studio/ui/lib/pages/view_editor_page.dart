@@ -1312,17 +1312,32 @@ class _PropFieldState extends State<_PropField> {
       decoration: InputDecoration(
         labelText: widget.vm.name,
         contentPadding: Insets.formField,
+        // The field would stretch the icon to its own height: the
+        // button is a square of its own size.
+        suffixIconConstraints: const BoxConstraints(),
         suffixIcon: switch (widget.onBind) {
           null => null,
-          final bind => Tooltip(
-            message: S.current.viewEdBind,
-            child: InkWell(
-              key: ValueKey('bind-${widget.vm.name}'),
-              onTap: bind,
-              child: AppIconView(
-                AppIcon.uiBind,
-                size: IconSizes.md,
-                color: widget.vm.bound ? c.emberSoft : c.text3,
+          final bind => Padding(
+            padding: Insets.viewEditorSuffix,
+            child: Tooltip(
+              message: S.current.viewEdBind,
+              child: InkWell(
+                key: ValueKey('bind-${widget.vm.name}'),
+                borderRadius: Radii.segment,
+                onTap: bind,
+                child: SizedBox.square(
+                  dimension: AppSizes.flowInspectorButton,
+                  child: Center(
+                    child: SizedBox.square(
+                      dimension: AppSizes.viewEditorGlyph,
+                      child: AppIconView(
+                        AppIcon.uiBind,
+                        size: IconSizes.md,
+                        color: widget.vm.bound ? c.emberSoft : c.text3,
+                      ),
+                    ),
+                  ),
+                ),
               ),
             ),
           ),
