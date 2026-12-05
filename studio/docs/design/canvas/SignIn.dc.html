@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>WYRM Studio — Company sign-in</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&amp;family=IBM+Plex+Sans:wght@400;500;600&amp;family=Unbounded:wght@600;700&amp;display=swap">
+<style>
+body{margin:0;background:#0E1113}
+a:hover{color:#F3A766}
+*{scrollbar-width:thin;scrollbar-color:#2F373D transparent}
+::-webkit-scrollbar{width:8px;height:8px}::-webkit-scrollbar-thumb{background:#2F373D;border-radius:8px}::-webkit-scrollbar-thumb:hover{background:#4A535A}::-webkit-scrollbar-track{background:transparent}
+@keyframes wy-crawl{0%,100%{transform:translateY(0) scale(1);opacity:.4}35%{transform:translateY(-6px) scale(1.28);opacity:1}70%{transform:translateY(0) scale(1);opacity:.7}}
+@keyframes wy-breathe{0%,100%{transform:scale(1);opacity:.9}50%{transform:scale(1.18);opacity:1}}
+@keyframes wy-flow{to{stroke-dashoffset:-160}}
+@keyframes wy-draw{from{stroke-dashoffset:420}to{stroke-dashoffset:0}}
+@keyframes wy-twinkle{0%,100%{opacity:.25}50%{opacity:.9}}
+@keyframes wy-rise{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+@keyframes wy-spin{to{transform:rotate(360deg)}}
+@keyframes wy-shake{10%,90%{transform:translateX(-1px)}20%,80%{transform:translateX(2px)}30%,50%,70%{transform:translateX(-4px)}40%,60%{transform:translateX(4px)}}
+@keyframes wy-bar{0%{transform:translateX(-100%)}100%{transform:translateX(250%)}}
+.wy-crawl>span{display:block;border-radius:50%;animation:wy-crawl 1.1s ease-in-out infinite}
+.wy-crawl>span:nth-child(2){animation-delay:.11s}.wy-crawl>span:nth-child(3){animation-delay:.22s}.wy-crawl>span:nth-child(4){animation-delay:.33s}.wy-crawl>span:nth-child(5){animation-delay:.44s}
+.wy-mark circle{transform-box:fill-box;transform-origin:center;animation:wy-breathe 3.2s ease-in-out infinite}
+.wy-mark circle:nth-of-type(2){animation-delay:.25s}.wy-mark circle:nth-of-type(3){animation-delay:.5s}.wy-mark circle:nth-of-type(4){animation-delay:.75s}.wy-mark circle:nth-of-type(5){animation-delay:1s}
+.wy-spine{stroke-dasharray:420;animation:wy-draw 1.6s ease-out both}
+.wy-packet{stroke-dasharray:3 157;animation:wy-flow 4.8s linear infinite}
+.wy-packet.slow{animation-duration:7.5s}.wy-packet.late{animation-delay:-2.4s}
+.wy-star{animation:wy-twinkle 3.6s ease-in-out infinite}
+.wy-rise{animation:wy-rise .6s cubic-bezier(.2,.7,.2,1) both}
+.wy-rise.d1{animation-delay:.08s}.wy-rise.d2{animation-delay:.16s}.wy-rise.d3{animation-delay:.24s}.wy-rise.d4{animation-delay:.32s}
+.wy-shake{animation:wy-shake .45s both}
+.wy-spinner{animation:wy-spin .9s linear infinite;transform-origin:center}
+.wy-bar{animation:wy-bar 1.4s ease-in-out infinite}
+@media (prefers-reduced-motion:reduce){.wy-crawl>span,.wy-mark circle,.wy-spine,.wy-packet,.wy-star,.wy-rise,.wy-shake,.wy-spinner,.wy-bar{animation:none!important}}
+</style>
+</helmet>
+<div style="position: relative; min-height: 100vh; background: #0E1113; color: #ECE9E1; font-family: 'IBM Plex Sans', system-ui, sans-serif; font-size: 14px; display: flex; flex-wrap: wrap; overflow: hidden; -webkit-font-smoothing: antialiased">
+<!-- Hero: the network, alive -->
+<section aria-label="WYRM Studio" style="position: relative; flex: 1 1 560px; min-width: 0; min-height: 420px; display: flex; flex-direction: column; justify-content: space-between; padding: 40px 48px; box-sizing: border-box; background: radial-gradient(120% 90% at 20% 30%, #1A1511 0%, #0E1113 60%); border-right: 1px solid #1D2226; overflow: hidden">
+<svg aria-hidden="true" viewBox="0 0 900 900" preserveAspectRatio="xMidYMid slice" style="position: absolute; inset: 0; width: 100%; height: 100%">
+<g fill="#252B30"><sc-for list="{{stars}}" as="s" hint-placeholder-count="30"><circle class="wy-star" cx="{{s.x}}" cy="{{s.y}}" r="{{s.r}}" style="animation-delay: {{s.d}}"></circle></sc-for></g>
+<g fill="none" stroke="#2A2F33" stroke-width="1.2"><sc-for list="{{edges}}" as="e" hint-placeholder-count="10"><path d="{{e.d}}"></path></sc-for></g>
+<g fill="none" stroke-width="2.4" stroke-linecap="round"><sc-for list="{{edges}}" as="e" hint-placeholder-count="10"><path class="{{e.cls}}" d="{{e.d}}" stroke="{{e.c}}"></path></sc-for></g>
+<g><sc-for list="{{nodes}}" as="n" hint-placeholder-count="9"><circle cx="{{n.x}}" cy="{{n.y}}" r="{{n.r}}" fill="#13171A" stroke="{{n.c}}" stroke-width="1.6"></circle><circle cx="{{n.x}}" cy="{{n.y}}" r="{{n.core}}" fill="{{n.c}}" opacity="0.9"></circle></sc-for></g>
+</svg>
+
+<a href="#form" style="position: relative; display: flex; align-items: center; gap: 12px; color: #ECE9E1; text-decoration: none" class="wy-rise">
+<svg width="44" height="26" viewBox="0 0 44 26" aria-hidden="true"><circle cx="4" cy="17" r="3" fill="none" stroke="#E8893A" stroke-width="2"></circle><circle cx="13" cy="9" r="3.5" fill="none" stroke="#E8893A" stroke-width="2"></circle><circle cx="23" cy="6" r="4" fill="#E8893A"></circle><circle cx="33" cy="11" r="3.5" fill="none" stroke="#E8893A" stroke-width="2"></circle><circle cx="40" cy="20" r="3" fill="none" stroke="#E8893A" stroke-width="2"></circle></svg>
+<span style="font-family: 'Unbounded', sans-serif; font-weight: 700; font-size: 18px; letter-spacing: 0.08em">WYRM</span>
+<span style="font-size: 15px; color: #A3ABAF">Studio</span>
+</a>
+
+<div style="position: relative; display: flex; flex-direction: column; gap: 22px; max-width: 520px">
+<svg class="wy-mark" width="220" height="130" viewBox="0 0 220 130" aria-hidden="true">
+<path class="wy-spine" d="M20 85 C 45 50, 65 45, 70 45 S 105 25, 115 30 S 155 40, 165 55 S 190 95, 200 100" fill="none" stroke="#5A3E25" stroke-width="2" stroke-linecap="round"></path>
+<circle cx="20" cy="85" r="14" fill="#0E1113" stroke="#E8893A" stroke-width="5"></circle>
+<circle cx="65" cy="45" r="17" fill="#0E1113" stroke="#E8893A" stroke-width="5"></circle>
+<circle cx="115" cy="30" r="20" fill="#E8893A"></circle>
+<circle cx="165" cy="55" r="17" fill="#0E1113" stroke="#E8893A" stroke-width="5"></circle>
+<circle cx="200" cy="100" r="14" fill="#0E1113" stroke="#E8893A" stroke-width="5"></circle>
+</svg>
+<h1 class="wy-rise d1" style="margin: 0; font-size: 40px; line-height: 1.12; font-weight: 600; letter-spacing: -0.02em">Every device, link and site<br><span style="color: #F3A766">in one living tree.</span></h1>
+<p class="wy-rise d2" style="margin: 0; font-size: 16px; line-height: 1.6; color: #A3ABAF">Browse what your brokers hold, add links, let devices in, connect sites and build flows. Nothing changes until you apply it.</p>
+</div>
+
+<div class="wy-rise d3" style="position: relative; display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 12px; color: #8E979C">
+<span style="display: flex; align-items: center; gap: 6px"><span style="width: 14px; height: 2px; background: #6CC4B0"></span>values flowing</span>
+<span style="display: flex; align-items: center; gap: 6px"><span style="width: 14px; height: 2px; background: #E8893A"></span>commands</span>
+<span>The animation is decoration; it stops when the system asks for less motion.</span>
+</div>
+</section>
+
+<!-- Form panel: company sign-in -->
+<main id="form" style="position: relative; flex: 0 1 540px; min-width: 0; display: flex; align-items: center; justify-content: center; padding: 40px 32px; box-sizing: border-box; background: #0E1113">
+<div style="width: 100%; max-width: 440px; display: flex; flex-direction: column; gap: 20px">
+
+<sc-if value="{{showHead}}" hint-placeholder-val="{{true}}">
+<div class="wy-rise" style="display: flex; flex-direction: column; gap: 6px">
+<h2 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.01em">Log in</h2>
+<p style="margin: 0; color: #A3ABAF">to a broker’s gateway. Your role there decides what you can change.</p>
+</div>
+<div class="wy-rise d1" style="display: flex; flex-direction: column; gap: 6px">
+<div style="display: flex; align-items: center; gap: 10px; height: 42px; padding: 0 12px; border-radius: 10px; border: 1px solid #2F373D; background: #161A1D; box-sizing: border-box">
+<span style="width: 8px; height: 8px; flex: none; border-radius: 50%; background: #6CC4B0; box-shadow: 0 0 0 4px rgba(108,196,176,0.15)"></span>
+<code style="flex: 1; min-width: 0; font-size: 13px; color: #ECE9E1">https://plant.corp.example:8446</code>
+<span style="font-size: 12px; color: #8E979C">change</span>
+</div>
+<span style="font-size: 12px; color: #8E979C">{{gwNote}}</span>
+</div>
+</sc-if>
+
+<!-- Methods -->
+<sc-if value="{{showMethods}}" hint-placeholder-val="{{true}}">
+<div class="wy-rise d2" style="display: flex; flex-direction: column; gap: 10px">
+<sc-for list="{{sso}}" as="s" hint-placeholder-count="1">
+<button type="button" onClick="{{s.go}}" disabled="{{s.off}}" style="height: {{s.h}}; border-radius: 10px; border: 1px solid {{s.border}}; background: {{s.bg}}; color: {{s.ink}}; font-family: inherit; font-size: 15px; font-weight: 600; display: flex; align-items: center; justify-content: center; gap: 12px; cursor: pointer; opacity: {{s.op}}">
+<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="2" width="9.5" height="9.5" fill="{{s.c1}}"></rect><rect x="12.5" y="2" width="9.5" height="9.5" fill="{{s.c2}}"></rect><rect x="2" y="12.5" width="9.5" height="9.5" fill="{{s.c3}}"></rect><rect x="12.5" y="12.5" width="9.5" height="9.5" fill="{{s.c4}}"></rect></svg>
+{{s.label}}</button>
+<sc-if value="{{s.hasNote}}" hint-placeholder-val="{{false}}"><span role="status" style="font-size: 12px; color: {{s.noteInk}}; line-height: 1.5">{{s.note}}</span></sc-if>
+</sc-for>
+</div>
+
+<sc-if value="{{showPwArea}}" hint-placeholder-val="{{true}}">
+<div class="wy-rise d2" style="display: flex; align-items: center; gap: 12px; font-size: 12px; color: #8E979C"><span style="flex: 1; height: 1px; background: #252B30"></span>or with a password<span style="flex: 1; height: 1px; background: #252B30"></span></div>
+
+<div role="tablist" aria-label="Account kind" class="wy-rise d3" style="display: grid; grid-template-columns: {{kindCols}}; gap: 2px; padding: 3px; border-radius: 10px; background: #161A1D; border: 1px solid #252B30">
+<sc-for list="{{kinds}}" as="k" hint-placeholder-count="2"><button type="button" role="tab" aria-selected="{{k.on}}" onClick="{{k.pick}}" style="height: 34px; border: 0; border-radius: 8px; background: {{k.bg}}; color: {{k.ink}}; font-family: inherit; font-size: 13px; font-weight: {{k.w}}; cursor: pointer">{{k.t}}</button></sc-for>
+</div>
+
+<sc-if value="{{hasDirNotice}}" hint-placeholder-val="{{false}}">
+<div role="alert" style="display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border-radius: 10px; border: 1px solid #5A3328; background: #1C1513">
+<span style="font-size: 14px; color: #F0A28D">{{dirTitle}}</span>
+<span style="font-size: 13px; color: #A3ABAF; line-height: 1.5">{{dirText}}</span>
+</div>
+</sc-if>
+
+<form onSubmit="{{submit}}" class="wy-rise d3" style="display: flex; flex-direction: column; gap: 14px">
+<div style="display: flex; gap: 12px">
+<div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px"><label for="user" style="font-size: 13px; color: #C5CBCE">{{userLabel}}</label><input id="user" type="text" value="{{userVal}}" style="width: 100%; min-width: 0; height: 46px; padding: 0 14px; border-radius: 10px; border: 1px solid #2F373D; background: #161A1D; color: #ECE9E1; font-family: inherit; font-size: 15px; outline: none; box-sizing: border-box"></div>
+<div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px"><label for="pw" style="font-size: 13px; color: #C5CBCE">Password</label><input id="pw" type="password" value="correct-horse" style="width: 100%; min-width: 0; height: 46px; padding: 0 14px; border-radius: 10px; border: 1px solid #2F373D; background: #161A1D; color: #ECE9E1; font-family: inherit; font-size: 15px; letter-spacing: 0.2em; outline: none; box-sizing: border-box"></div>
+</div>
+<span style="font-size: 12px; color: #8E979C; line-height: 1.5">{{kindHint}}</span>
+<button type="submit" style="height: 50px; border-radius: 10px; border: 1px solid {{pwBtnBorder}}; background: {{pwBtnBg}}; color: {{pwBtnInk}}; font-family: inherit; font-size: 16px; font-weight: 600; cursor: pointer">Log in</button>
+</form>
+</sc-if>
+
+<sc-if value="{{showLocalLink}}" hint-placeholder-val="{{false}}">
+<button type="button" onClick="{{openLocal}}" style="align-self: center; border: 0; background: transparent; padding: 0; color: #C5CBCE; font-family: inherit; font-size: 13px; text-decoration: underline; cursor: pointer">Local administrator account</button>
+</sc-if>
+</sc-if>
+
+<!-- Waiting for the browser -->
+<sc-if value="{{isWaiting}}" hint-placeholder-val="{{false}}">
+<section aria-label="Finish in the browser" class="wy-rise" style="display: flex; flex-direction: column; gap: 16px; padding: 20px; border-radius: 14px; border: 1px solid #252B30; background: #13171A">
+<div style="display: flex; align-items: center; gap: 12px">
+<svg class="wy-spinner" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#E8893A" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9"></path></svg>
+<span style="font-size: 18px; font-weight: 600">Finish signing in in your browser</span>
+</div>
+<ol style="list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; font-size: 13px">
+<sc-for list="{{wsteps}}" as="w" hint-placeholder-count="3"><li style="display: flex; gap: 10px; color: {{w.ink}}"><span style="width: 16px; text-align: center; color: {{w.mark}}">{{w.m}}</span>{{w.t}}</li></sc-for>
+</ol>
+<span style="font-size: 12px; color: #8E979C; line-height: 1.5">Studio never sees your Microsoft password. The browser comes back to plant’s gateway, and the gateway hands Studio a one-time code for this login only.</span>
+<div style="display: flex; gap: 10px">
+<button type="button" onClick="{{finish}}" style="flex: 1; height: 40px; border-radius: 10px; border: 1px solid #3A4249; background: transparent; color: #ECE9E1; font-family: inherit; font-size: 14px; cursor: pointer">Open the browser again</button>
+<button type="button" onClick="{{cancel}}" style="height: 40px; padding: 0 16px; border-radius: 10px; border: 1px solid #252B30; background: transparent; color: #A3ABAF; font-family: inherit; font-size: 14px; cursor: pointer">Cancel</button>
+</div>
+</section>
+</sc-if>
+
+<!-- Signed in, no role yet -->
+<sc-if value="{{isNoRole}}" hint-placeholder-val="{{false}}">
+<section aria-label="No role yet" class="wy-rise" style="display: flex; flex-direction: column; gap: 16px">
+<div style="display: flex; align-items: center; gap: 14px; padding: 14px 16px; border-radius: 12px; border: 1px solid #252B30; background: #13171A">
+<span style="flex: none; width: 44px; height: 44px; border-radius: 50%; background: #22282D; color: #C5CBCE; display: flex; align-items: center; justify-content: center; font-weight: 600">OK</span>
+<div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px"><span style="font-size: 15px; font-weight: 600">olena.k@corp.example</span><span style="font-size: 12px; color: #8E979C">signed in with Entra ID · groups: All-Staff, OT-Viewers-Lviv</span></div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 6px">
+<h2 style="margin: 0; font-size: 22px; font-weight: 600">{{nrTitle}}</h2>
+<p style="margin: 0; color: #A3ABAF; line-height: 1.55">{{nrText}}</p>
+</div>
+<sc-if value="{{notAsked}}" hint-placeholder-val="{{true}}">
+<label style="display: flex; flex-direction: column; gap: 8px"><span style="font-size: 13px; color: #C5CBCE">Why you need it (shown to the administrators)</span><textarea rows="3" style="padding: 10px 12px; border-radius: 10px; border: 1px solid #2F373D; background: #161A1D; color: #ECE9E1; font-family: inherit; font-size: 14px; resize: none; outline: none">Commissioning line 2 this week with Taras.</textarea></label>
+<div style="display: flex; gap: 10px">
+<button type="button" onClick="{{ask}}" style="flex: 1; height: 46px; border-radius: 10px; border: 0; background: #E8893A; color: #0E1113; font-family: inherit; font-size: 15px; font-weight: 600; cursor: pointer">Ask for access</button>
+<button type="button" onClick="{{cancel}}" style="height: 46px; padding: 0 16px; border-radius: 10px; border: 1px solid #3A4249; background: transparent; color: #ECE9E1; font-family: inherit; font-size: 14px; cursor: pointer">Sign out</button>
+</div>
+</sc-if>
+<sc-if value="{{asked}}" hint-placeholder-val="{{false}}">
+<div style="display: flex; flex-direction: column; gap: 6px; padding: 14px 16px; border-radius: 10px; border: 1px solid #36705F; background: #15302A">
+<span style="font-size: 14px; color: #C4EBE1">✓ Asked at 05:22</span>
+<span style="font-size: 13px; color: #A3ABAF; line-height: 1.5">The administrators of plant see it in Access › Sign-in › Requests. Leave this open: Studio lets you in as soon as a role is given, or tells you if it is declined.</span>
+</div>
+<div style="display: flex; gap: 10px">
+<button type="button" onClick="{{granted}}" style="flex: 1; height: 42px; border-radius: 10px; border: 1px solid #3A4249; background: transparent; color: #ECE9E1; font-family: inherit; font-size: 14px; cursor: pointer">Check again (prototype: granted)</button>
+<button type="button" onClick="{{cancel}}" style="height: 42px; padding: 0 16px; border-radius: 10px; border: 1px solid #252B30; background: transparent; color: #A3ABAF; font-family: inherit; font-size: 14px; cursor: pointer">Sign out</button>
+</div>
+</sc-if>
+</section>
+</sc-if>
+
+<!-- Welcome -->
+<sc-if value="{{isWelcome}}" hint-placeholder-val="{{false}}">
+<div class="wy-rise" style="display: flex; flex-direction: column; align-items: center; gap: 24px; text-align: center; padding: 40px 0">
+<span class="wy-crawl" role="progressbar" aria-label="Opening the tree" style="display: flex; align-items: flex-end; gap: 10px; height: 48px"><span style="width: 14px; height: 14px; border: 3px solid #E8893A; box-sizing: border-box"></span><span style="width: 17px; height: 17px; border: 3px solid #E8893A; box-sizing: border-box"></span><span style="width: 20px; height: 20px; background: #E8893A"></span><span style="width: 17px; height: 17px; border: 3px solid #E8893A; box-sizing: border-box"></span><span style="width: 14px; height: 14px; border: 3px solid #E8893A; box-sizing: border-box"></span></span>
+<div style="display: flex; flex-direction: column; gap: 8px"><h2 style="margin: 0; font-size: 26px; font-weight: 600">Welcome, olena.k</h2><p style="margin: 0; color: #A3ABAF">Opening the tree of <code style="color: #ECE9E1">plant</code>…</p></div>
+<div style="display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: #8E979C">
+<sc-for list="{{welcome}}" as="l" hint-placeholder-count="3"><span><span style="color: #6CC4B0">✓</span> {{l}}</span></sc-for>
+</div>
+<button type="button" onClick="{{cancel}}" style="border: 0; background: transparent; color: #8E979C; font-family: inherit; font-size: 12px; text-decoration: underline; cursor: pointer">Back to the form (prototype)</button>
+</div>
+</sc-if>
+
+<sc-if value="{{showHead}}" hint-placeholder-val="{{true}}">
+<div class="wy-rise d4" style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding-top: 14px; border-top: 1px solid #1D2226; font-size: 12px; color: #8E979C">
+<span style="display: flex; align-items: center; gap: 6px"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#6CC4B0" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 11h12v9H6zM8 11V7a4 4 0 0 1 8 0v4"></path></svg>TLS · certificate of the plant CA</span>
+<span style="margin-left: auto">Studio 1.0 · English</span>
+</div>
+</sc-if>
+</div>
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"stage":{"editor":"enum","default":"methods","options":["methods","ldapdown","idpdown","ssoonly","waiting","norole","asked","welcome"]},"$preview":{"width":1440,"height":1000}}'>
+class Component extends DCLogic {
+  componentWillUnmount() { (this._t || []).forEach((t) => clearTimeout(t)); }
+  renderVals() {
+    const st = this.state || {};
+    const pr = this.props;
+    const set = (o) => this.setState(o);
+    const TEAL = '#6CC4B0', AMBER = '#E2C15A', CORAL = '#E07A5F', ACC = '#E8893A';
+    const stage = st.stage || pr.stage || 'methods';
+    const kind = st.kind || (stage === 'ssoonly' ? 'local' : 'corp');
+    this._t = this._t || [];
+
+    // Hero network: decorative, seeded so it is the same every time
+    let seed = 7; const rnd = () => { seed = (seed * 9301 + 49297) % 233280; return seed / 233280; };
+    const stars = Array.from({ length: 34 }, () => ({ x: Math.round(rnd() * 900), y: Math.round(rnd() * 900), r: (0.8 + rnd() * 1.4).toFixed(1), d: (rnd() * 3.6).toFixed(2) + 's' }));
+    const N = [[150, 640], [300, 560], [470, 610], [620, 520], [770, 600], [380, 740], [560, 760], [700, 720], [240, 780]];
+    const nodes = N.map((p, i) => ({ x: p[0], y: p[1], r: i === 2 ? 11 : 8, core: i === 2 ? 4 : 3, c: i === 2 ? ACC : (i % 3 === 0 ? '#3A4249' : TEAL) }));
+    const E = [[0, 1], [1, 2], [2, 3], [3, 4], [1, 5], [5, 6], [6, 7], [2, 6], [0, 8], [8, 5], [4, 7]];
+    const edges = E.map((e, i) => { const a = N[e[0]], b = N[e[1]], mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2 - 40;
+      return { d: 'M' + a[0] + ' ' + a[1] + ' Q ' + mx + ' ' + my + ' ' + b[0] + ' ' + b[1], c: i % 4 === 3 ? ACC : TEAL, cls: 'wy-packet' + (i % 2 ? ' slow' : '') + (i % 3 === 0 ? ' late' : '') }; });
+
+    const ssoOnly = stage === 'ssoonly' && !st.localOpen;
+    const idpDown = stage === 'idpdown';
+    const go = () => { set({ stage: 'waiting' }); this._t.push(setTimeout(() => this.setState({ step: 1 }), 900)); this._t.push(setTimeout(() => this.setState({ stage: 'welcome', step: 0 }), 1900)); };
+    const sso = [{
+      label: 'Continue with Microsoft Entra ID', go: idpDown ? () => {} : go, off: idpDown,
+      h: ssoOnly ? '56px' : '50px', border: idpDown ? '#252B30' : '#3A4249', bg: idpDown ? 'transparent' : '#ECE9E1', ink: idpDown ? '#8E979C' : '#0E1113', op: idpDown ? '0.7' : '1',
+      c1: '#F25022', c2: '#7FBA00', c3: '#00A4EF', c4: '#FFB900',
+      hasNote: idpDown, noteInk: '#F0A28D',
+      note: 'plant cannot reach login.microsoftonline.com (no route out for 4 min). Use your CORP password below, or a local administrator account.'
+    }];
+    const kinds = (stage === 'ssoonly' ? [['local', 'Local administrator']] : [['corp', 'CORP directory'], ['local', 'Local administrator']]).map((k) => { const on = k[0] === kind;
+      return { t: k[1], on: on ? 'true' : 'false', bg: on ? '#2F373D' : 'transparent', ink: on ? '#ECE9E1' : '#8E979C', w: on ? 600 : 400, pick: () => set({ kind: k[0] }) }; });
+    const dirDown = stage === 'ldapdown';
+    const hintFor = {
+      corp: 'Your Windows sign-in: olena.k or olena.k@corp.example. plant checks it against dc1.corp.local.',
+      local: 'Only administrators of plant have local accounts (sign-in: local admins only). Use it when the directory or Entra cannot be reached.'
+    };
+    const wsteps = [
+      { m: '✓', t: 'Opened login.microsoftonline.com in your browser', ink: '#C5CBCE', mark: TEAL },
+      { m: st.step ? '✓' : '◌', t: st.step ? 'Entra ID accepted you · back on plant’s gateway' : 'Waiting for Entra ID (password, MFA as your company asks)…', ink: st.step ? '#C5CBCE' : '#ECE9E1', mark: st.step ? TEAL : ACC },
+      { m: '◌', t: 'Studio gets its session from plant', ink: '#8E979C', mark: '#5A6168' }
+    ];
+    const isNoRole = stage === 'norole' || stage === 'asked';
+    const asked = stage === 'asked';
+    const showMethods = ['methods', 'ldapdown', 'idpdown', 'ssoonly'].includes(stage);
+    const pwPrimary = idpDown || dirDown || (stage === 'ssoonly' && st.localOpen);
+    return {
+      stars, nodes, edges, sso, kinds, wsteps,
+      showHead: !['welcome'].includes(stage), showMethods,
+      gwNote: 'plant · answered in 12 ms · sign-in: ' + (stage === 'ssoonly' ? 'Entra ID, local administrators' : 'Entra ID, CORP directory, local administrators'), kindCols: stage === 'ssoonly' ? '1fr' : '1fr 1fr',
+      showPwArea: !ssoOnly, showLocalLink: ssoOnly, openLocal: () => set({ localOpen: true, kind: 'local' }),
+      hasDirNotice: dirDown && kind === 'corp',
+      dirTitle: 'The CORP directory does not answer',
+      dirText: 'plant could not reach dc1.corp.local:636 or dc2 in 5 s. Your password was not checked. Use Entra ID, or a local administrator account.',
+      userLabel: kind === 'corp' ? 'CORP user' : 'Local user', userVal: kind === 'corp' ? 'olena.k' : 'admin', kindHint: hintFor[kind],
+      pwBtnBg: pwPrimary ? ACC : 'transparent', pwBtnInk: pwPrimary ? '#0E1113' : '#ECE9E1', pwBtnBorder: pwPrimary ? ACC : '#3A4249',
+      isWaiting: stage === 'waiting', isNoRole, notAsked: !asked, asked,
+      nrTitle: asked ? 'Waiting for an administrator' : 'You have no role on plant yet',
+      nrText: asked ? 'Nothing on plant is open to you until then.' : 'Entra ID knows you, but none of your groups is mapped to a role on this gateway, and no one added one for you. Ask the administrators of plant; they choose the role.',
+      welcome: ['engineer · from the group OT-Engineers (Entra ID)', 'operator-line2 · added by admin on 3 Dec', 'signed in with Entra ID · checked again every 4 h'],
+      isWelcome: stage === 'welcome',
+      submit: (e) => { if (e && e.preventDefault) e.preventDefault(); set({ stage: 'welcome' }); },
+      finish: () => set({ step: 0 }), cancel: () => set({ stage: 'methods', step: 0, localOpen: false }),
+      ask: () => set({ stage: 'asked' }), granted: () => set({ stage: 'welcome' })
+    };
+  }
+}
+</script>
+</body>
+</html>

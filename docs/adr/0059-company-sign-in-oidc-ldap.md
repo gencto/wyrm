@@ -1,0 +1,143 @@
+# ADR 0059 — Company sign-in: OpenID Connect and LDAP in the gateway
+
+Status: proposed (2026-12-05; owner decisions in "Decision" marked *owner*). Design: canvas row *Log in, part 3* (`SignIn*`, `SignInMethods`, `SignInLdap`, `SignInLocal`, `SignInRequests`). Studio side: `studio/docs/design/specs/company-signin.md`. Takes the OIDC item out of `docs/backlog.md` ("Platform: … the cloud profile (OIDC, …)").
+
+## Context
+
+The gateway knows only its own users: a name, an argon2id hash, roles, `disabled` and a generation (users store, SCHEMA 5). Sites that run a company directory want people to sign in with the account they already have, and want the person removed from the directory to lose access to the broker too. The owner asks (2026-12-05) for OpenID Connect and LDAP, and how the Studio log-in page behaves with them.
+
+Two other gateway pieces stay as they are:
+- **The gateway's own OAuth server** (`oauth.rs`, ADR 0041 stage B) serves `/mcp` clients. Here the gateway becomes an OIDC *client* of a company IdP. That sign-in page gets the same buttons (§5).
+- **Device keys** (ADR 0050) still unlock a session after any first sign-in.
+
+## Decision
+
+### 1. Where: the gateway, nowhere else
+
+Identity is turned into roles in one place, the gateway, which already mints a `ptok` per request from the user's roles (ADR 0009). The decisions below apply to every gateway client: Studio, the MCP connector, `wyrm-agent`, published views (ADR 0057) and the Dart/FFI clients.
+- Studio and the other clients never talk to the IdP's token endpoint and never hold its tokens, the client secret or the LDAP service password.
+- Downstream sites are unchanged. People sign in at the gateway they log in to; a downstream site sees `user:<n>@<site>` with grants rewritten (ADR 0018). SSO is configured only where people log in.
+
+### 2. Methods
+
+`gateway.sign_in` (runtime, in the users store, replicated to the standby; `wyrmd.json5` can seed it, §6). It holds a list of methods and the local-account mode.
+
+**OIDC** `{id, kind: "oidc", label, issuer, client_id, client_secret (sealed), scopes, name_claim, groups_claim, recheck_h: 4, reauth_days: 30, role_map}`.
+- The gateway is a confidential client: authorization code with PKCE S256, `state` and `nonce`. ID token checked against the issuer's discovered keys (RS256/ES256 only), plus `iss`, `aud`, `exp`, `nonce`.
+- Discovery is read at start and every 24 h; the keys are read again when a `kid` is not known.
+- Redirect URI: `<public_url>/api/sso/<id>/callback`. `gateway.public_url` is new, and falls back to `mcp.public_url`.
+- `offline_access` gives a refresh token. The gateway keeps it sealed per user and calls the token endpoint every `recheck_h` hours: a refused refresh, or groups that no longer map to a role, end the person's sessions. Without a refresh token the person signs in again every `recheck_h`.
+
+**LDAP** `{id, kind: "ldap", label, urls[], tls: "ldaps" | "starttls", ca_pem, bind_dn, bind_password (sealed), user_base, user_filter, groups: "memberOf" | "member", nested, timeout_s: 5, reauth_days: 30, role_map}`.
+- Plain `ldap://` without StartTLS is refused off loopback (as `insecure_plaintext`).
+- A sign-in goes through these steps:
+  1. Search the user under the service account. The `{user}` in the filter is escaped per RFC 4515, and the name may be `olena.k` or `olena.k@<upn suffix>`.
+  2. Bind as the found DN with the given password. An empty password is refused before any bind: an empty password is an unauthenticated bind, which many servers accept.
+  3. Read the user's groups. With `nested`, Active Directory's `LDAP_MATCHING_RULE_IN_CHAIN` is used.
+- Servers are tried in order, and each gets `timeout_s`.
+- `ldap3` (Rust, rustls) is the client. The bind password is never logged, and the audit stores no password at all.
+
+**Local accounts.** The users store's own records, unchanged. Mode `local: "on" | "admins_only" | "off"`:
+- *owner:* the default is `admins_only` as soon as one company method exists, and `on` while there is none.
+- With `admins_only`, a local account logs in only if it has the `admin` role.
+- `off` is refused unless an LDAP method is configured. Entra or any IdP on the internet alone would lock everyone out of a plant with no internet; the error says so.
+
+### 3. People and roles
+
+1. **Records.** The first company sign-in creates a record `{name, source: "<method id>", subject, hash: none, roles_by_hand: [], gen}` (users SCHEMA 6). The name comes from `name_claim` / the LDAP user name, and must be unique across sources: a clash with a local name is refused with a message for the admin. `subject` is the IdP's `sub` or the LDAP entry's `objectGUID` / DN, so a renamed account stays the same person.
+2. **Roles at every sign-in** = the roles from groups (`role_map`, read each time) ∪ the roles given by hand.
+   - *owner:* an admin may add roles by hand on top of the groups. They stay when the groups change, have an optional end date, and are removed in Users.
+   - Mapping a group to `admin` is allowed; Studio marks it *reaches sys*.
+   - A role that does not exist is refused when the map is saved.
+3. **No role.** A person whose groups map to nothing and who has no role by hand is signed in (their identity is known) and gets a session with no grants, which can do one thing: `POST /api/access-request {message ≤ 500}`.
+   - *owner:* access requests exist.
+   - A request lives 7 days, one at a time per person. Admins see it in Access › Sign-in › Requests and in the System attention panel, and answer `give {role, until?}` or `decline`.
+   - The person's waiting screen is told the answer over its open session, so they get in without signing in again.
+   - Audit: `access_requested`, `access_given`, `access_declined`.
+4. **Disabled.** An admin can disable a company user like any user; the record keeps them out whatever the IdP says. Removing the record lets them come back as a new person with no roles by hand.
+5. **Ending sessions.**
+   - Every way out of the directory or the roles bumps the user's generation, which ends sessions, MCP tokens and device logins (`device_removed` is not used; device logins answer `password_changed` → in Studio *sign in again*). The triggers are:
+     - a failed OIDC re-check;
+     - an LDAP account that is not found or is disabled at the next sign-in;
+     - a group change that leaves no role;
+     - a role by hand reaching its end;
+     - Disable;
+     - Sign out everywhere.
+   - `reauth_days` replaces `password_every_days` for company users: their device keys need a company sign-in that often.
+
+### 4. Sign-in flows
+
+- **OIDC from a native app** (RFC 8252):
+  1. Studio calls `POST /api/sso/<id>/start {client: "studio", return: "wyrm-studio://sso" | "http://127.0.0.1:<port>/sso"}` and gets `{url, attempt}`. Only these two return forms are accepted, a loopback port being chosen by Studio.
+  2. Studio opens `url` in the system browser. On iOS and Android it uses ASWebAuthenticationSession or Custom Tabs; never an embedded web view.
+  3. The IdP returns to `/api/sso/<id>/callback`. The gateway checks `state` and trades the code, then redirects to the return address with a one-time `code` (60 s, single use, bound to `attempt` and to Studio's PKCE verifier).
+  4. Studio calls `POST /api/sso/exchange {attempt, code, verifier}` and gets the same session as `/api/login`.
+  5. The IdP's tokens never leave the gateway.
+- **LDAP.** `POST /api/login {user, password, method: "<ldap id>"}`. Without `method`, the name decides: a local record first, then the LDAP methods in order. A failure answers one code for "wrong user or password" whichever check failed, plus distinct codes when nothing was checked: `directory_unreachable` and `idp_unreachable`.
+- **Errors**, each with its own code so clients can say what happened:
+  - `no_role` — signed in, no grants: the session can only ask;
+  - `local_not_allowed` — a local account that is not an admin while the mode is `admins_only`;
+  - `directory_unreachable`;
+  - `idp_unreachable` — discovery or the token endpoint failed;
+  - `account_disabled`;
+  - `name_clash`.
+- **Step-up** (ADR 0050 §1.3) for a company user is a device-key confirm, or a fresh company sign-in: OIDC with `prompt=login&max_age=0`, LDAP with the password again.
+
+### 5. What clients are told
+
+`GET /api/info` gains `sign_in: [{id, kind, label, icon: "microsoft" | "google" | "keycloak" | "generic" | "directory"}], local: "on" | "admins_only" | "off"`. No issuer, client id or server address is shown before login. The gateway's own OAuth sign-in page (`/oauth/authorize`, used by `/mcp` clients) shows the same buttons. A connector user signs in with the company account, and the consent page that follows is unchanged.
+
+### 6. Configuration
+
+- **Studio.** Access › Sign-in (admin, `config`; every change audited, with step-up when it is on). Studio:
+  - adds and edits methods;
+  - shows the redirect URI to register with the IdP;
+  - sets secrets that are never shown again, only *set on <date>*;
+  - maps groups to roles;
+  - runs **Test** (§7);
+  - chooses the local mode;
+  - answers requests.
+
+  Calls: `GET/POST/PUT/DELETE /api/sign-in/methods[/<id>]`, `POST /api/sign-in/methods/<id>/test`, `PUT /api/sign-in/local`, `GET /api/access-requests`, `POST /api/access-requests/<id>/{give,decline}`.
+- **Seeding from `wyrmd.json5`** (automated installs): `gateway.sign_in.methods[]`, with secrets only as `client_secret_file` / `bind_password_file` (read once, then sealed in the store). Methods seeded this way are marked *from the config file*. Studio edits them like any other; a changed file wins at the next start and Studio says so.
+- **Secrets** are sealed in the users store with a key derived from the state key, as the OAuth sealer does (`wyrm-gateway/sign-in/v1`), so the standby has them. They are never returned by any call.
+
+### 7. Test
+
+- **OIDC test:**
+  1. read the discovery document and the keys;
+  2. call the token endpoint with the client credentials to prove the secret: a `client_credentials` grant, or an `invalid_grant` answer to a dummy code, which still proves the client authenticated;
+  3. report what only a real sign-in proves, the redirect URI. *Sign in as you to test* finishes it in the browser and shows the claims and groups that came back, with the roles they would give, without starting a session.
+- **LDAP test** with a user name and an optional password. It connects to each server and checks the TLS chain, binds as the service account, finds the user and lists the groups with the roles they map to. With a password, it also binds as the user.
+- Every step has its time. Nothing from a test is stored.
+
+## Consequences
+
+- Gateway:
+  - `signin/{oidc,ldap,store,requests}.rs`, routes in `http.rs`, `/api/info` fields, `/oauth/authorize` buttons;
+  - users SCHEMA 6: `source`, `subject`, `roles_by_hand` with ends, sealed refresh tokens;
+  - re-check task, audit records.
+- Dependencies:
+  - `ldap3` with rustls;
+  - an OIDC client without OpenSSL: `openidconnect` with `reqwest` + rustls, or a small in-crate client on the gateway's existing `hyper` + `ring` (JWS verify of RS256/ES256), chosen in the PR by size.
+- `docs/security/threats.md` gains:
+  - IdP mix-up (one issuer per method, `iss` checked);
+  - open redirect (two return forms only);
+  - LDAP injection (RFC 4515 escape);
+  - empty-password bind;
+  - replay of the one-time code.
+- Tests:
+  - OIDC against a mock IdP in process: discovery, keys rotation, code + PKCE, `nonce` reuse refused, refresh refused → sessions end;
+  - LDAP against an in-process LDAP test server: search, bind, nested groups, empty password refused, injection in the name escaped, server down → `directory_unreachable`;
+  - `local: admins_only` refuses a local operator;
+  - `off` refused without LDAP;
+  - `no_role` session can only ask;
+  - give → the waiting session gets in;
+  - a standby accepts a company sign-in configured on the active.
+
+## Not decided here
+
+- SAML (sites that have only SAML put an IdP that speaks OIDC in front of it).
+- SCIM provisioning of users before their first sign-in.
+- Kerberos / Windows integrated sign-in.
+- Group-to-site mapping across many sites from a central broker (each gateway has its own map).
