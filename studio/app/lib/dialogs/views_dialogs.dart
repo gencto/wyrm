@@ -1,16 +1,19 @@
 import 'package:async_redux/async_redux.dart';
 import 'package:business/redux/app_state.dart';
+import 'package:business/redux/view_editor/actions/edit_view_draft_action.dart';
 import 'package:business/redux/views/actions/create_view_project_action.dart';
 import 'package:business/redux/views/actions/publish_view_project_action.dart';
 import 'package:business/redux/views/actions/remove_view_project_action.dart';
 import 'package:business/redux/views/actions/set_view_project_meta_action.dart';
 import 'package:business/redux/views/actions/unpublish_view_project_action.dart';
 import 'package:business/wyrm/views/new_view_project.dart';
+import 'package:business/wyrm/views/view_editor.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:models/view_project_meta.dart';
 import 'package:ui/overlays/confirm_dialog.dart';
+import 'package:ui/overlays/name_dialog.dart';
 import 'package:ui/overlays/new_view_dialog.dart';
 import 'package:ui/pages/views_page.dart';
 
@@ -81,6 +84,25 @@ Future<void> runViewsAction(BuildContext context, ViewsAction a) async {
         context,
         UnpublishViewProjectAction(p.id),
       );
+  }
+}
+
+/// *+ Page* in the builder: asks the page's name, then adds a dashboard
+/// page to the draft.
+Future<void> addViewPage(BuildContext context) async {
+  final name = await NameDialog.ask(
+    context,
+    title: S.current.viewEdNewPageTitle,
+    message: S.current.viewEdNewPageNote,
+    label: S.current.viewEdPageName,
+    confirm: S.current.viewEdAdd,
+    cancel: S.current.cancel,
+  );
+  if (name != null && context.mounted) {
+    await StoreProvider.dispatchAndWait<AppState>(
+      context,
+      EditViewDraftAction(ViewEditAddPage(name)),
+    );
   }
 }
 

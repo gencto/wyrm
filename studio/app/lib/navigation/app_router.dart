@@ -17,6 +17,7 @@ import '../connectors/sites_page_connector.dart';
 import '../connectors/splash_page_connector.dart';
 import '../connectors/studio_page_connector.dart';
 import '../connectors/system_page_connector.dart';
+import '../connectors/view_editor_page_connector.dart';
 import '../connectors/view_run_page_connector.dart';
 import '../connectors/views_lab_page_connector.dart';
 import '../connectors/views_page_connector.dart';
@@ -70,6 +71,7 @@ class AppRouter extends RootStackRouter {
     AutoRoute(page: FlowEditorRoute.page, path: '/flow-editor/:id'),
     AutoRoute(page: ViewsLabRoute.page, path: '/views-lab'),
     AutoRoute(page: ViewRunRoute.page, path: '/view-run'),
+    AutoRoute(page: ViewEditorRoute.page, path: '/view-editor/:id'),
   ];
 }
 

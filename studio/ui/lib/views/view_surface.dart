@@ -18,6 +18,7 @@ import '../theme/typography.dart';
 import 'catalog/bind.dart';
 import 'catalog/part_data.dart' show ViewAsk, a2uiMessageOf;
 import 'catalog/wyrm_catalog.dart';
+import 'view_edit_scope.dart';
 import 'view_style.dart';
 
 /// The actions of a WYRM view (docs/design/specs/genui-views.md §3.1), by
@@ -84,6 +85,8 @@ class ViewSurface extends StatefulWidget {
     this.padding,
     this.confirm,
     this.busy = false,
+    this.picked,
+    this.onPick,
     super.key,
   });
 
@@ -105,6 +108,12 @@ class ViewSurface extends StatefulWidget {
   /// and the surface starts no other action until it ended, so a second
   /// tap does not send the same write again.
   final bool busy;
+
+  /// With [onPick] the surface is in the builder: a press picks a part (a
+  /// press on none, the root), the one named by [picked] is outlined, and
+  /// no part acts.
+  final String? picked;
+  final ValueChanged<String>? onPick;
 
   @override
   State<ViewSurface> createState() => ViewSurfaceState();
@@ -251,7 +260,7 @@ class ViewSurfaceState extends State<ViewSurface> implements ActionDelegate {
     Widget Function(SurfaceDefinition, Catalog, String, DataContext)
     buildWidget,
   ) {
-    if (event.isUserAction && !widget.busy) {
+    if (event.isUserAction && !widget.busy && widget.onPick == null) {
       final action = UserActionEvent.fromMap(event.toMap());
       unawaited(
         _run(
@@ -307,16 +316,36 @@ class ViewSurfaceState extends State<ViewSurface> implements ActionDelegate {
     );
   }
 
+  final _picker = ViewPicker((_) {});
+
+  Widget _scroll(Widget child) => SingleChildScrollView(
+    padding: widget.padding ?? EdgeInsets.all(widget.density.pad),
+    child: child,
+  );
+
   @override
   Widget build(BuildContext context) => ViewScope(
     density: widget.density,
     format: widget.format,
     child: Stack(
       children: [
-        SingleChildScrollView(
-          padding: widget.padding ?? EdgeInsets.all(widget.density.pad),
-          child: _surface,
-        ),
+        switch (widget.onPick) {
+          null => _scroll(_surface),
+          final onPick => Listener(
+            behavior: .opaque,
+            onPointerDown: (e) => (_picker..onPick = onPick).pick(
+              ViewPickable.root,
+              e,
+            ),
+            child: _scroll(
+              ViewEditScope(
+                picker: _picker..onPick = onPick,
+                picked: widget.picked,
+                child: _surface,
+              ),
+            ),
+          ),
+        },
         if (widget.busy)
           Positioned(
             top: 0,

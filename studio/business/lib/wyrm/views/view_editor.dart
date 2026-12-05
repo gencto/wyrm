@@ -3,6 +3,7 @@ import 'package:models/json_value.dart';
 
 import '../../common/memo.dart';
 import '../../redux/view_editor/models/view_editor_state.dart';
+import '../decode/view_doc.dart';
 import '../decode/view_draft.dart';
 import '../decode/view_project.dart';
 import 'view_project.dart';
@@ -179,5 +180,49 @@ ViewEdited? _addPage(ViewEditorState e, String title) {
         .add(manifest, next)
         .add(doc, pageDraftText(emptyGridPage('${e.project}-$id'))),
     page: id,
+  );
+}
+
+final _lines = Memo<List<String>>();
+
+/// The page on the stage of [e] as the surface takes it; none when its
+/// document does not read. Kept while the draft is the same.
+List<String> stageLinesOf(ViewEditorState e) {
+  final draft = stageDraftOf(e);
+  return _lines.of([
+    draft,
+  ], () => draft == null ? const [] : parseViewDoc(pageDraftText(draft)).lines);
+}
+
+/// Where the picked part sits on its grid, at one width of the stage.
+final class ViewCellPlace {
+  const ViewCellPlace({required this.columns, required this.rows});
+
+  final int columns;
+
+  /// 0: as high as its content.
+  final int rows;
+}
+
+/// The cell of the part [id] of [d] at the width [at]: a panel takes
+/// `tablet` (the desktop's width without it), a phone `phone` (the whole
+/// row without it). Null when the part is not on a grid.
+ViewCellPlace? cellPlaceOf(ViewPageDraft d, String id, ViewCellWidth at) {
+  final cell = cellOf(d, id);
+  if (cell == null) {
+    return null;
+  }
+  int? n(String name) => switch (cell.fields[name]) {
+    JsonNumber(:final value) => value.round(),
+    _ => null,
+  };
+  final w = n('w') ?? 12;
+  return ViewCellPlace(
+    columns: switch (at) {
+      .desktop => w,
+      .tablet => n('tablet') ?? w,
+      .phone => n('phone') ?? 12,
+    },
+    rows: n('h') ?? 0,
   );
 }

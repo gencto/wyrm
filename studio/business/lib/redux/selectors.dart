@@ -3526,6 +3526,9 @@ extension type SelectViewEditor(AppState _state) {
         : null;
   }
 
+  /// The page on the stage as the surface takes it.
+  List<String> get lines => stageLinesOf(_e);
+
   ViewCellWidth get width => _e.width;
   bool get canUndo => _e.undo.isNotEmpty;
   bool get canRedo => _e.redo.isNotEmpty;

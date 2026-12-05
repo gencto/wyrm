@@ -296,6 +296,50 @@ class SystemRoute extends PageRouteInfo<void> {
 }
 
 /// generated route for
+/// [ViewEditorPageConnector]
+class ViewEditorRoute extends PageRouteInfo<ViewEditorRouteArgs> {
+  ViewEditorRoute({required String id, Key? key, List<PageRouteInfo>? children})
+    : super(
+        ViewEditorRoute.name,
+        args: ViewEditorRouteArgs(id: id, key: key),
+        initialChildren: children,
+      );
+
+  static const String name = 'ViewEditorRoute';
+
+  static PageInfo page = PageInfo(
+    name,
+    builder: (data) {
+      final args = data.argsAs<ViewEditorRouteArgs>();
+      return ViewEditorPageConnector(id: args.id, key: args.key);
+    },
+  );
+}
+
+class ViewEditorRouteArgs {
+  const ViewEditorRouteArgs({required this.id, this.key});
+
+  final String id;
+
+  final Key? key;
+
+  @override
+  String toString() {
+    return 'ViewEditorRouteArgs{id: $id, key: $key}';
+  }
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    if (other is! ViewEditorRouteArgs) return false;
+    return id == other.id && key == other.key;
+  }
+
+  @override
+  int get hashCode => id.hashCode ^ key.hashCode;
+}
+
+/// generated route for
 /// [ViewRunPageConnector]
 class ViewRunRoute extends PageRouteInfo<void> {
   const ViewRunRoute({List<PageRouteInfo>? children})

@@ -1,0 +1,109 @@
+import 'package:async_redux/async_redux.dart';
+import 'package:auto_route/auto_route.dart';
+import 'package:business/redux/app_state.dart';
+import 'package:business/redux/view_editor/actions/close_view_editor_action.dart';
+import 'package:business/redux/view_editor/actions/edit_view_draft_action.dart';
+import 'package:business/redux/view_editor/actions/open_view_editor_action.dart';
+import 'package:business/redux/view_editor/actions/select_view_part_action.dart';
+import 'package:business/redux/view_editor/actions/set_view_editor_page_action.dart';
+import 'package:business/redux/view_editor/actions/set_view_editor_width_action.dart';
+import 'package:business/redux/view_editor/actions/undo_view_edit_action.dart';
+import 'package:business/redux/views/actions/publish_view_project_action.dart';
+import 'package:business/wyrm/decode/view_props.dart';
+import 'package:business/wyrm/views/view_editor.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:ui/pages/view_editor_page.dart';
+import 'package:ui/shell/window_bar.dart';
+
+import '../common/trend.dart';
+import '../common/window.dart';
+import '../dialogs/views_dialogs.dart';
+import '../mappers/view_editor_mappers.dart';
+import '../navigation/go_action.dart';
+import '../navigation/view_project_actions.dart';
+
+/// The views builder (board *Editor · grid page*,
+/// docs/design/specs/views-builder.md): the draft of the kept project
+/// [id]. One action per intent; every edit is one `EditViewDraftAction`.
+@RoutePage()
+class ViewEditorPageConnector extends StatelessWidget {
+  const ViewEditorPageConnector({required this.id, super.key});
+
+  final String id;
+
+  @override
+  Widget build(BuildContext context) => StoreConnector<AppState, _Vm>(
+    debug: this,
+    vm: () => _Factory(this),
+    onInit: (store) => store.dispatch(OpenViewEditorAction(id)),
+    onDispose: (store) => store.dispatchSync(CloseViewEditorAction()),
+    builder: (context, vm) => ViewEditorPage(
+      vm: vm.page,
+      window: vm.window,
+      onBack: vm.onBack,
+      onPage: vm.onPage,
+      onAddPage: () => addViewPage(context),
+      onWidth: vm.onWidth,
+      onUndo: vm.onUndo,
+      onRedo: vm.onRedo,
+      onPreview: vm.onPreview,
+      onPublish: vm.onPublish,
+      onAdd: (type) => vm.onEdit(ViewEditAdd(type)),
+      onPick: vm.onPick,
+      onCell: (n) => vm.onEdit(ViewEditCell(columns: n)),
+      onRows: (n) => vm.onEdit(ViewEditCell(rows: n)),
+      onMove: (by) => vm.onEdit(ViewEditMove(by)),
+      onRemove: () => vm.onEdit(const ViewEditRemove()),
+      onProp: (name, text) =>
+          vm.onEdit(ViewEditProp(name, propValueOf(name, text))),
+    ),
+  );
+}
+
+class _Factory extends VmFactory<AppState, ViewEditorPageConnector, _Vm>
+    with Selectors {
+  _Factory(super._connector);
+
+  @override
+  _Vm fromStore() => _Vm(
+    page: viewEditorVmOf(this, format: trendFormat()),
+    window: windowBar(fullScreen: window.fullScreen),
+    onBack: () => dispatch(GoAction.pop()),
+    onPage: (id) => dispatchSync(SetViewEditorPageAction(id)),
+    onWidth: (w) => dispatchSync(SetViewEditorWidthAction(w.domain)),
+    onUndo: () => dispatch(UndoViewEditAction()),
+    onRedo: () => dispatch(UndoViewEditAction(redo: true)),
+    onPreview: () => dispatch(RunViewInStudioAction(connector.id)),
+    onPublish: () => dispatch(PublishViewProjectAction(connector.id)),
+    onPick: (id) => dispatchSync(SelectViewPartAction(id)),
+    onEdit: (edit) => dispatch(EditViewDraftAction(edit)),
+  );
+}
+
+class _Vm extends Vm {
+  _Vm({
+    required this.page,
+    required this.window,
+    required this.onBack,
+    required this.onPage,
+    required this.onWidth,
+    required this.onUndo,
+    required this.onRedo,
+    required this.onPreview,
+    required this.onPublish,
+    required this.onPick,
+    required this.onEdit,
+  }) : super(equals: [page, window]);
+
+  final ViewEditorVm page;
+  final WindowBarVm window;
+  final VoidCallback onBack;
+  final ValueChanged<String> onPage;
+  final ValueChanged<EditorWidth> onWidth;
+  final VoidCallback onUndo;
+  final VoidCallback onRedo;
+  final VoidCallback onPreview;
+  final VoidCallback onPublish;
+  final ValueChanged<String> onPick;
+  final ValueChanged<ViewEdit> onEdit;
+}

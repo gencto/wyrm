@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 import 'package:genui/genui.dart';
 
 import '../../models/view_callbacks.dart';
+import '../view_edit_scope.dart';
 import '../view_placeholder.dart';
 import 'part_data.dart';
 
@@ -225,7 +226,7 @@ Widget partOf(CatalogItemContext item, String id, [DataContext? context]) {
   if (item.getCatalogItem(component.type) == null) {
     return ViewPlaceholder(part: component.type, id: id);
   }
-  return item.buildChild(id, context);
+  return ViewPickable(id: id, child: item.buildChild(id, context));
 }
 
 /// The children of a container: a list of ids, or a template

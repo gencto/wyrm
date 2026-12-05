@@ -21128,6 +21128,248 @@ class S {
   String get viewRunDraft {
     return Intl.message('draft', name: 'viewRunDraft', desc: '', args: []);
   }
+
+  /// `Elements`
+  String get viewEdElements {
+    return Intl.message('Elements', name: 'viewEdElements', desc: '', args: []);
+  }
+
+  /// `Layers`
+  String get viewEdLayers {
+    return Intl.message('Layers', name: 'viewEdLayers', desc: '', args: []);
+  }
+
+  /// `Pages`
+  String get viewEdPages {
+    return Intl.message('Pages', name: 'viewEdPages', desc: '', args: []);
+  }
+
+  /// `Properties`
+  String get viewEdProperties {
+    return Intl.message(
+      'Properties',
+      name: 'viewEdProperties',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Desktop`
+  String get viewEdDesktop {
+    return Intl.message('Desktop', name: 'viewEdDesktop', desc: '', args: []);
+  }
+
+  /// `Tablet`
+  String get viewEdTablet {
+    return Intl.message('Tablet', name: 'viewEdTablet', desc: '', args: []);
+  }
+
+  /// `Phone`
+  String get viewEdPhone {
+    return Intl.message('Phone', name: 'viewEdPhone', desc: '', args: []);
+  }
+
+  /// `Undo`
+  String get viewEdUndo {
+    return Intl.message('Undo', name: 'viewEdUndo', desc: '', args: []);
+  }
+
+  /// `Redo`
+  String get viewEdRedo {
+    return Intl.message('Redo', name: 'viewEdRedo', desc: '', args: []);
+  }
+
+  /// `Preview`
+  String get viewEdPreview {
+    return Intl.message('Preview', name: 'viewEdPreview', desc: '', args: []);
+  }
+
+  /// `Publish`
+  String get viewEdPublish {
+    return Intl.message('Publish', name: 'viewEdPublish', desc: '', args: []);
+  }
+
+  /// `+ Page`
+  String get viewEdAddPage {
+    return Intl.message('+ Page', name: 'viewEdAddPage', desc: '', args: []);
+  }
+
+  /// `New page`
+  String get viewEdNewPageTitle {
+    return Intl.message(
+      'New page',
+      name: 'viewEdNewPageTitle',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `A dashboard page: a grid of 12 columns.`
+  String get viewEdNewPageNote {
+    return Intl.message(
+      'A dashboard page: a grid of 12 columns.',
+      name: 'viewEdNewPageNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Page name`
+  String get viewEdPageName {
+    return Intl.message(
+      'Page name',
+      name: 'viewEdPageName',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Add`
+  String get viewEdAdd {
+    return Intl.message('Add', name: 'viewEdAdd', desc: '', args: []);
+  }
+
+  /// `Pick an element on the page, or add one from Elements.`
+  String get viewEdNothingPicked {
+    return Intl.message(
+      'Pick an element on the page, or add one from Elements.',
+      name: 'viewEdNothingPicked',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Place on the grid`
+  String get viewEdPlace {
+    return Intl.message(
+      'Place on the grid',
+      name: 'viewEdPlace',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Width`
+  String get viewEdWidth {
+    return Intl.message('Width', name: 'viewEdWidth', desc: '', args: []);
+  }
+
+  /// `Height`
+  String get viewEdHeight {
+    return Intl.message('Height', name: 'viewEdHeight', desc: '', args: []);
+  }
+
+  /// `{n} col`
+  String viewEdCols(int n) {
+    return Intl.message('$n col', name: 'viewEdCols', desc: '', args: [n]);
+  }
+
+  /// `{n, plural, one{1 row} other{{n} rows}}`
+  String viewEdRows(int n) {
+    return Intl.plural(
+      n,
+      one: '1 row',
+      other: '$n rows',
+      name: 'viewEdRows',
+      desc: '',
+      args: [n],
+    );
+  }
+
+  /// `auto`
+  String get viewEdAuto {
+    return Intl.message('auto', name: 'viewEdAuto', desc: '', args: []);
+  }
+
+  /// `Earlier`
+  String get viewEdEarlier {
+    return Intl.message('Earlier', name: 'viewEdEarlier', desc: '', args: []);
+  }
+
+  /// `Later`
+  String get viewEdLater {
+    return Intl.message('Later', name: 'viewEdLater', desc: '', args: []);
+  }
+
+  /// `Remove element`
+  String get viewEdRemove {
+    return Intl.message(
+      'Remove element',
+      name: 'viewEdRemove',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `A key (wy/…) binds a value to live data; anything else is the value itself.`
+  String get viewEdBindHint {
+    return Intl.message(
+      'A key (wy/…) binds a value to live data; anything else is the value itself.',
+      name: 'viewEdBindHint',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `This page's document does not read as a page. Open it in the views lab.`
+  String get viewEdNoDraft {
+    return Intl.message(
+      'This page\'s document does not read as a page. Open it in the views lab.',
+      name: 'viewEdNoDraft',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Show`
+  String get viewEdGroupShow {
+    return Intl.message('Show', name: 'viewEdGroupShow', desc: '', args: []);
+  }
+
+  /// `Control`
+  String get viewEdGroupControl {
+    return Intl.message(
+      'Control',
+      name: 'viewEdGroupControl',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Layout`
+  String get viewEdGroupLayout {
+    return Intl.message(
+      'Layout',
+      name: 'viewEdGroupLayout',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `A new element goes into the picked container, or onto the page.`
+  String get viewEdElementsNote {
+    return Intl.message(
+      'A new element goes into the picked container, or onto the page.',
+      name: 'viewEdElementsNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Order here is the drawing order.`
+  String get viewEdLayersNote {
+    return Intl.message(
+      'Order here is the drawing order.',
+      name: 'viewEdLayersNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Order`
+  String get viewEdOrder {
+    return Intl.message('Order', name: 'viewEdOrder', desc: '', args: []);
+  }
 }
 
 class AppLocalizationDelegate extends LocalizationsDelegate<S> {

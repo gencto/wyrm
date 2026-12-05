@@ -1,0 +1,140 @@
+// The views builder (board *Editor · grid page*): add from the palette,
+// pick on the stage and in Layers, the grid cell, a property, undo, a page.
+import 'package:app/connectors/view_editor_page_connector.dart';
+import 'package:async_redux/async_redux.dart';
+import 'package:business/redux/app_state.dart';
+import 'package:business/redux/views/actions/create_view_project_action.dart';
+import 'package:business/wyrm/decode/view_draft.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:localization/localization.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:models/view_project_meta.dart';
+import 'package:storage/storage.dart';
+import 'package:ui/pages/view_editor_page.dart';
+import 'package:ui/theme/common.dart';
+import 'package:ui/views/view_grid.dart';
+
+import '../../business/test/support/fake_wyrm.dart';
+
+void main() {
+  setUpAll(() => S.load(const Locale('en')));
+
+  Future<Store<AppState>> pump(WidgetTester tester) async {
+    final store = fakeStore(
+      settings: InMemoryKeyValueStorage(),
+      clock: () => DateTime.utc(2026, 12, 5, 10),
+    );
+    await tester.runAsync(
+      () => store.dispatchAndWait(
+        CreateViewProjectAction(const ViewProjectMeta(title: 'Pump station')),
+      ),
+    );
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(1600, 1000);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      StoreProvider(
+        store: store,
+        child: MaterialApp(
+          theme: darkTheme(),
+          home: const ViewEditorPageConnector(id: 'pump-station'),
+        ),
+      ),
+    );
+    await settle(tester);
+    return store;
+  }
+
+  ViewEditorVm vm(WidgetTester tester) =>
+      tester.widget<ViewEditorPage>(find.byType(ViewEditorPage)).vm;
+
+  testWidgets('a page, parts from the palette, a cell and a property', (
+    tester,
+  ) async {
+    final store = await pump(tester);
+    expect(vm(tester).name, 'Pump station');
+    expect(vm(tester).pages.single.title, 'Overview');
+
+    // A dashboard page: the grid is its root.
+    await tester.tap(find.text('Pages'));
+    await tester.pump();
+    await tester.tap(find.text('+ Page'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('name-dialog-field')),
+      'Trends',
+    );
+    await tester.pump();
+    await tester.tap(find.text('Add'));
+    await settle(tester);
+    expect(vm(tester).page, 'trends');
+    expect(find.byType(ViewGrid), findsOneWidget);
+
+    await tester.tap(find.text('Elements'));
+    await tester.pump();
+    await tester.tap(find.text('Value'));
+    await settle(tester);
+    await tester.tap(find.text('Trend'));
+    await settle(tester);
+    expect(vm(tester).picked?.id, 'trend1');
+    expect(vm(tester).picked?.columns, 8);
+    expect(find.byKey(const ValueKey('cell-1')), findsOneWidget);
+
+    // The stepper widens the cell; Undo takes it back.
+    await tester.tap(find.text('+').first);
+    await settle(tester);
+    expect(vm(tester).picked?.columns, 9);
+    await tester.tap(find.text('Undo'));
+    await settle(tester);
+    expect(vm(tester).picked?.columns, 8);
+
+    // A press on the stage picks the part under it.
+    await tester.tapAt(
+      tester.getCenter(find.byKey(const ValueKey('cell-0'))),
+    );
+    await settle(tester);
+    expect(vm(tester).picked?.id, 'value1');
+    expect(vm(tester).picked?.type, 'Value');
+
+    // A key typed into a property binds it.
+    final label = find.widgetWithText(TextField, 'label');
+    await tester.enterText(label, 'Flow');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await settle(tester);
+    final value = find.widgetWithText(TextField, 'value');
+    await tester.enterText(value, 'wy/plant/downstream/s7/plc1/cpu/temp');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await settle(tester);
+    final part = SelectViewEditor(store.state).draft!.parts['value1']!.raw;
+    expect(part['label'], 'Flow');
+    expect(part['value'], {'path': '/wy/plant/downstream/s7/plc1/cpu/temp'});
+    expect(
+      vm(tester).picked!.fields.firstWhere((f) => f.name == 'value').bound,
+      isTrue,
+    );
+
+    // Layers picks too; Remove takes the part away.
+    await tester.tap(find.text('Layers'));
+    await tester.pump();
+    await tester.tap(find.text('trend1'));
+    await settle(tester);
+    expect(vm(tester).picked?.id, 'trend1');
+    await tester.tap(find.text('Remove element'));
+    await settle(tester);
+    expect(
+      [for (final l in layersOf(SelectViewEditor(store.state).draft!)) l.id],
+      ['root', 'value1'],
+    );
+  });
+}
+
+/// The edits save through async storage: real time for it, then frames.
+Future<void> settle(WidgetTester tester) async {
+  for (var i = 0; i < 3; i++) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 5)),
+    );
+    await tester.pump();
+  }
+}

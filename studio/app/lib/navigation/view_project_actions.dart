@@ -1,6 +1,5 @@
 import 'package:business/redux/app_state.dart';
 import 'package:business/redux/common/action.dart';
-import 'package:business/redux/views/actions/edit_view_project_action.dart';
 import 'package:business/redux/views/actions/show_view_project_action.dart';
 import 'package:business/wyrm/views/view_projects.dart';
 import 'package:ui/views/catalog/wyrm_catalog.dart';
@@ -9,26 +8,23 @@ import '../common/preview_windows.dart';
 import 'app_router.dart';
 import 'go_action.dart';
 
-/// *Edit* of a kept project in Views: its draft becomes what the views lab
-/// holds, then the lab opens on it. One intent, one dispatch
-/// (studio-rules §9); the lab's own opening tells the screen.
+/// *Edit* of a kept project: the builder opens on its draft
+/// (docs/design/specs/views-builder.md, phase 5). [fromRun]: started from
+/// the project's run in Studio, whose page the builder takes the place of,
+/// so Back returns to Views.
 class EditViewAction extends Action {
   EditViewAction(this.id, {this.fromRun = false});
 
   final String id;
-
-  /// Started from the project's run in Studio: the lab takes that page's
-  /// place, so Back returns to Views.
   final bool fromRun;
 
   @override
-  Future<AppState?> reduce() async {
-    await dispatchAndWait(EditViewProjectAction(id), notify: false);
+  AppState? reduce() {
     // the route changes, the state does not: nothing to tell
     dispatchSync(
       fromRun
-          ? GoAction.replace(const ViewsLabRoute())
-          : GoAction.push(const ViewsLabRoute()),
+          ? GoAction.replace(ViewEditorRoute(id: id))
+          : GoAction.push(ViewEditorRoute(id: id)),
       notify: false,
     );
     return null;

@@ -117,6 +117,13 @@ abstract final class AppSizes {
   /// The flow editor's top bar, at its least.
   static const double flowTopBar = 52;
 
+  /// The views builder: its left side, the frames of its stage at the
+  /// tablet and phone widths, the value between a stepper's buttons.
+  static const double viewEditorSide = 240;
+  static const double viewEditorTablet = 820;
+  static const double viewEditorPhone = 390;
+  static const double viewEditorStep = 64;
+
   /// The top bar of a window without a title bar of its own, where macOS
   /// draws its buttons on the centre line (`MainFlutterWindow.frameless`:
   /// a 52 pt title bar): a preview window's header.
