@@ -86,7 +86,11 @@ Future<void> runPreview(Environment env, String projectId) async {
     return;
   }
   await store.dispatchAndWait(
-    ShowViewProjectAction(handoff.project, catalog: wyrmCatalogSchemas()),
+    ShowViewProjectAction(
+      handoff.project,
+      catalog: wyrmCatalogSchemas(),
+      writes: handoff.writes,
+    ),
   );
 
   final window = await WindowController.fromCurrentEngine();

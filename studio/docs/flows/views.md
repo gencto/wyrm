@@ -12,9 +12,6 @@ sequenceDiagram
     participant VM as ViewsPageConnector
     participant A1 as SetViewProjectsFilterAction
     participant A2 as SetSelectedViewProjectAction
-    participant A3 as OpenViewPreviewAction
-    participant A4 as EditViewAction
-    participant A5 as PublishViewProjectAction
     participant ST as AppState
 
     User->>UI: onFilter
@@ -26,21 +23,12 @@ sequenceDiagram
     UI->>VM: onRow()
     VM->>A2: dispatchSync
     A2->>ST: copyWith(views.selectedProject)
-
-    User->>UI: onAction
-    UI->>VM: onAction()
-    VM->>A3: dispatch
-    VM->>A4: dispatch
-    VM->>A5: dispatch
-    Note over A5: NonReentrant · async
-    A5->>ST: copyWith(views.projects)
 ```
 
 | Interaction | Dispatches | Writes |
 | --- | --- | --- |
 | `onFilter` | `SetViewProjectsFilterAction` | `views.projectsFilter` |
 | `onRow` | `SetSelectedViewProjectAction` | `views.selectedProject` |
-| `onAction` | `OpenViewPreviewAction`, `EditViewAction`, `PublishViewProjectAction` | `views.projects` |
 
 `?` marks a dispatch that only runs under a condition.
 

@@ -22,5 +22,8 @@ abstract class ViewProjectMeta with _$ViewProjectMeta {
     /// The gateway roles that may open the published project; empty:
     /// everyone who logs in.
     @Default(IListConst([])) IList<String> access,
+
+    /// The project may set values and run actions; off: it only shows.
+    @Default(false) bool writes,
   }) = _ViewProjectMeta;
 }

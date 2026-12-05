@@ -31,7 +31,8 @@ enum ViewsFilterTab {
 enum ViewStatusTag {
   neverPublished(Tone.neutral),
   published(Tone.good),
-  draftChanged(Tone.ember);
+  draftChanged(Tone.ember),
+  withdrawn(Tone.warn);
 
   const ViewStatusTag(this.tone);
 
@@ -42,6 +43,7 @@ enum ViewStatusTag {
     neverPublished => S.current.viewsNeverPublished,
     published => S.current.viewsPublished(version ?? 0),
     draftChanged => S.current.viewsDraftChanged(version ?? 0),
+    withdrawn => S.current.viewsWithdrawn(version ?? 0),
   };
 
   StatusPillVm pill(int? version) =>
@@ -49,7 +51,7 @@ enum ViewStatusTag {
 }
 
 /// What the inspector of a project starts.
-enum ViewsAction { open, edit, publish, remove }
+enum ViewsAction { open, edit, details, publish, unpublish, remove }
 
 /// One published version, as the inspector lists it.
 final class ViewVersionVm extends Equatable {
@@ -82,6 +84,7 @@ final class ViewProjectRowVm extends Equatable {
     this.access = const [],
     this.style,
     this.versions = const [],
+    this.writes = false,
   });
 
   final String id;
@@ -107,6 +110,9 @@ final class ViewProjectRowVm extends Equatable {
   /// The newest first.
   final List<ViewVersionVm> versions;
 
+  /// The view may set values and run actions; off: it only shows.
+  final bool writes;
+
   @override
   List<Object?> get props => [
     id,
@@ -121,6 +127,7 @@ final class ViewProjectRowVm extends Equatable {
     access,
     style,
     versions,
+    writes,
   ];
 }
 
@@ -219,6 +226,10 @@ class ViewsPage extends StatelessWidget {
           label: s.viewsFactOpens,
           value: p.access.isEmpty ? s.viewsEveryone : p.access.join(', '),
         ),
+        FactVm(
+          label: s.viewsFactWrites,
+          value: p.writes ? s.viewsYes : s.viewsNo,
+        ),
         FactVm(label: s.viewsFactStyle, value: p.style ?? s.viewsStudioStyle),
         if (p.versions.isNotEmpty)
           FactVm(
@@ -247,12 +258,28 @@ class ViewsPage extends StatelessWidget {
               tone: Tone.ember,
             ),
             ActionRowVm(
+              id: ViewsAction.details,
+              icon: AppIcon.uiProfile,
+              title: s.viewsActDetails,
+              description: s.viewsActDetailsNote,
+            ),
+            ActionRowVm(
               id: ViewsAction.publish,
               icon: AppIcon.actionUp,
               title: s.viewsActPublish,
               description: s.viewsActPublishNote,
               disabledReason: p.status == .published
                   ? s.viewsActPublishNothing
+                  : null,
+            ),
+            ActionRowVm(
+              id: ViewsAction.unpublish,
+              icon: AppIcon.actionBlock,
+              title: s.viewsActUnpublish,
+              description: s.viewsActUnpublishNote,
+              disabledReason:
+                  p.status == .neverPublished || p.status == .withdrawn
+                  ? s.viewsActUnpublishNothing
                   : null,
             ),
             ActionRowVm(

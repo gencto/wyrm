@@ -23,6 +23,7 @@ final class PreviewHandoff {
     this.pin,
     this.window,
     this.focused = false,
+    this.writes = false,
   });
 
   final ViewProjectContent project;
@@ -42,6 +43,9 @@ final class PreviewHandoff {
   /// it opens); its header's menu shows it and turns it.
   final bool focused;
 
+  /// The project may set values and run actions (its *May set values*).
+  final bool writes;
+
   /// This handoff for the native window [window], which keeps the focus
   /// when [focused].
   PreviewHandoff placed({required int? window, required bool focused}) =>
@@ -53,6 +57,7 @@ final class PreviewHandoff {
         locale: locale,
         window: window,
         focused: focused,
+        writes: writes,
       );
 
   Map<String, Object?> toWire() => {
@@ -74,6 +79,7 @@ final class PreviewHandoff {
     'locale': locale,
     'window': window,
     'focused': focused,
+    'writes': writes,
   };
 
   @override
@@ -170,6 +176,7 @@ Decoded<PreviewHandoff> previewHandoffOf(Object? v) {
         _ => null,
       },
       focused: v['focused'] == true,
+      writes: v['writes'] == true,
     ),
   );
 }

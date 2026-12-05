@@ -38,6 +38,8 @@ IList<ViewProjectEntry> projectEntriesOf(List<StoredProjectEntry> stored) => [
           ),
       ].lock,
       draftChanged: e.draftChanged,
+      writes: e.writes,
+      withdrawn: e.withdrawn,
     ),
 ].lock;
 
@@ -50,6 +52,7 @@ StoredProjectMeta storedMetaOf(ViewProjectMeta m) => StoredProjectMeta(
   description: m.description.trim(),
   style: m.style,
   access: _labels(m.access),
+  writes: m.writes,
 );
 
 List<String> _labels(Iterable<String> all) => {

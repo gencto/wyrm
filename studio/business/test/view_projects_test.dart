@@ -11,16 +11,19 @@ import 'package:business/redux/views/actions/open_views_lab_action.dart';
 import 'package:business/redux/views/actions/pick_view_sample_action.dart';
 import 'package:business/redux/views/actions/publish_view_project_action.dart';
 import 'package:business/redux/views/actions/remove_view_project_action.dart';
+import 'package:business/redux/views/actions/run_view_action.dart';
 import 'package:business/redux/views/actions/save_view_project_action.dart';
 import 'package:business/redux/views/actions/set_selected_view_project_action.dart';
 import 'package:business/redux/views/actions/set_view_project_action.dart';
 import 'package:business/redux/views/actions/set_view_project_meta_action.dart';
 import 'package:business/redux/views/actions/set_view_projects_filter_action.dart';
 import 'package:business/redux/views/actions/show_view_project_action.dart';
+import 'package:business/redux/views/actions/unpublish_view_project_action.dart';
 import 'package:business/wyrm/decode/decoded.dart';
 import 'package:business/wyrm/decode/preview_handoff.dart';
 import 'package:business/wyrm/decode/view_doc.dart';
 import 'package:business/wyrm/decode/view_project.dart';
+import 'package:business/wyrm/failures.dart';
 import 'package:business/wyrm/session.dart';
 import 'package:business/wyrm/views/view_now.dart';
 import 'package:business/wyrm/views/view_projects.dart';
@@ -121,6 +124,42 @@ void main() {
       expect(p.title, 'Pump station');
       expect(p.tags, ['line2', 'water']);
       expect(p.access, ['operator']);
+    });
+
+    test('unpublish takes it back; publish gives it again', () async {
+      final store = await kept();
+      await store.dispatchAndWait(PublishViewProjectAction('demo-plant'));
+      await store.dispatchAndWait(UnpublishViewProjectAction('demo-plant'));
+      var p = store.state.views.projects.single;
+      expect(p.status, ViewProjectStatus.withdrawn);
+      expect(p.versions, hasLength(1));
+      expect(
+        [for (final e in SelectViews(store.state).listedProjects) e.id],
+        ['demo-plant'],
+      );
+
+      await store.dispatchAndWait(PublishViewProjectAction('demo-plant'));
+      p = store.state.views.projects.single;
+      expect(p.status, ViewProjectStatus.published);
+      expect(p.published?.number, 2);
+    });
+
+    test('a project that only shows sets nothing in its preview', () async {
+      final store = await kept();
+      final content = SelectViews(store.state).labProject!;
+      await store.dispatchAndWait(
+        ShowViewProjectAction(content, catalog: const {}),
+      );
+      expect(store.state.views.readOnly, isTrue);
+      final status = await store.dispatchAndWait(
+        RunViewAction('wyrm.set', const {'key': 'wy/plant/x', 'value': 1}),
+      );
+      expect(status.originalError, isA<StudioException>());
+
+      await store.dispatchAndWait(
+        ShowViewProjectAction(content, catalog: const {}, writes: true),
+      );
+      expect(store.state.views.readOnly, isFalse);
     });
 
     test('a removed project is gone from the list and the store', () async {

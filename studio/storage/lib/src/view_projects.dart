@@ -44,6 +44,8 @@ final class StoredProjectEntry {
     this.changedBy = '',
     this.versions = const [],
     this.draftChanged = false,
+    this.writes = false,
+    this.withdrawn = false,
   });
 
   /// The manifest's `id`.
@@ -79,6 +81,13 @@ final class StoredProjectEntry {
   /// The draft differs from the last version (false with no version).
   final bool draftChanged;
 
+  /// The project may set values and run actions; off: it only shows.
+  final bool writes;
+
+  /// The publication was taken back: the versions stay, no viewer opens
+  /// them until it is published again.
+  final bool withdrawn;
+
   StoredProjectEntry _with({
     String? title,
     List<String>? tags,
@@ -90,6 +99,8 @@ final class StoredProjectEntry {
     String? changedBy,
     List<StoredVersionEntry>? versions,
     bool? draftChanged,
+    bool? writes,
+    bool? withdrawn,
   }) => StoredProjectEntry(
     id: id,
     title: title ?? this.title,
@@ -103,6 +114,8 @@ final class StoredProjectEntry {
     changedBy: changedBy ?? this.changedBy,
     versions: versions ?? this.versions,
     draftChanged: draftChanged ?? this.draftChanged,
+    writes: writes ?? this.writes,
+    withdrawn: withdrawn ?? this.withdrawn,
   );
 
   Map<String, Object?> _toMap() => {
@@ -118,6 +131,8 @@ final class StoredProjectEntry {
     'changedBy': changedBy,
     'versions': [for (final v in versions) v._toMap()],
     'draftChanged': draftChanged,
+    'writes': writes,
+    'withdrawn': withdrawn,
   };
 
   static List<String> _texts(Object? v) => [
@@ -161,6 +176,8 @@ final class StoredProjectEntry {
             for (final e in all) ?StoredVersionEntry._of(e),
         ],
         draftChanged: v['draftChanged'] == true,
+        writes: v['writes'] == true,
+        withdrawn: v['withdrawn'] == true,
       ),
     _ => null,
   };
@@ -174,6 +191,7 @@ final class StoredProjectMeta {
     this.description = '',
     this.style,
     this.access = const [],
+    this.writes = false,
   });
 
   final String title;
@@ -181,6 +199,9 @@ final class StoredProjectMeta {
   final String description;
   final String? style;
   final List<String> access;
+
+  /// The project may set values and run actions.
+  final bool writes;
 }
 
 /// A view project with its documents: the manifest's file name and every
@@ -355,6 +376,7 @@ final class ViewProjects {
         description: meta.description,
         style: () => meta.style,
         access: meta.access,
+        writes: meta.writes,
       ),
     );
     await _putList(next);
@@ -385,8 +407,23 @@ final class ViewProjects {
           StoredVersionEntry(number: n, who: who, whenUs: nowUs),
         ],
         draftChanged: false,
+        withdrawn: false,
       ),
     );
+    await _putList(next);
+    return next;
+  }
+
+  /// Takes the publication of the project [id] back: its versions stay,
+  /// no viewer opens them until it is published again. The list as it is
+  /// when the project has no version.
+  Future<List<StoredProjectEntry>> unpublish(String id) async {
+    final all = await list();
+    final was = all.where((e) => e.id == id).firstOrNull;
+    if (was == null || was.versions.isEmpty || was.withdrawn) {
+      return all;
+    }
+    final next = _put(all, was._with(withdrawn: true));
     await _putList(next);
     return next;
   }

@@ -29,7 +29,15 @@ class RunViewAction extends Action with WaitingAction, NonReentrant {
 
   @override
   Future<AppState?> reduce() async {
-    switch (viewCommandOf(name, context)) {
+    final command = viewCommandOf(name, context);
+    if (views.readOnly && command is! ViewOpenCommand) {
+      throw StudioException.said(
+        ErrorKind.studio,
+        'This view may not set values or run actions.',
+        write: true,
+      );
+    }
+    switch (command) {
       case ViewCommandIncomplete(kind: ViewActionKind.set):
         throw StudioException.said(
           ErrorKind.studio,

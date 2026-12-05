@@ -76,6 +76,7 @@
     "app/lib/connectors/top_level_page_connector.dart": 46,
     "app/lib/connectors/view_preview_connector.dart": 77,
     "app/lib/connectors/views_lab_page_connector.dart": 219,
+    "app/lib/connectors/views_page_connector.dart": 66,
     "app/lib/connectors/window_controls_connector.dart": 75
   },
   "context-in-connector": {

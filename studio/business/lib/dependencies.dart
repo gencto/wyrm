@@ -146,6 +146,7 @@ class AppDependencies {
       pin: state.discovery.pins[gateway.base.origin],
       mode: state.theme.mode,
       locale: state.language.locale,
+      writes: state.views.projects.any((p) => p.id == id && p.writes),
     );
   }
 

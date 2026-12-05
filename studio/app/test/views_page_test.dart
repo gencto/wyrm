@@ -8,6 +8,7 @@ import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:models/view_project_status.dart';
 import 'package:storage/storage.dart';
+import 'package:ui/inputs/switch_row.dart';
 import 'package:ui/pages/views_page.dart';
 import 'package:ui/theme/common.dart';
 
@@ -45,6 +46,13 @@ void main() {
     await tester.pump();
     await tester.tap(find.text('Create'));
     await tester.pumpAndSettle();
+  }
+
+  /// Scrolls [what] into the screen, then taps it.
+  Future<void> tapShown(WidgetTester tester, Finder what) async {
+    await tester.ensureVisible(what);
+    await tester.pumpAndSettle();
+    await tester.tap(what);
   }
 
   ViewsPage page(WidgetTester tester) =>
@@ -110,18 +118,64 @@ void main() {
     final store = await pump(tester);
     await create(tester, 'Pump station', '');
 
-    await tester.tap(find.text('Remove…'));
+    await tapShown(tester, find.text('Remove…'));
     await tester.pumpAndSettle();
     expect(find.text('Remove this view?'), findsOneWidget);
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
     expect(store.state.views.projects, hasLength(1));
 
-    await tester.tap(find.text('Remove…'));
+    await tapShown(tester, find.text('Remove…'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Remove'));
     await tester.pumpAndSettle();
     expect(store.state.views.projects, isEmpty);
     expect(find.text('No views yet. New view starts one.'), findsOneWidget);
+  });
+
+  testWidgets('Details… changes the labels and lets it set values', (
+    tester,
+  ) async {
+    final store = await pump(tester);
+    await create(tester, 'Pump station', 'line2');
+    expect(store.state.views.projects.single.writes, isFalse);
+
+    await tapShown(tester, find.text('Details…'));
+    await tester.pumpAndSettle();
+    expect(find.text('View details'), findsOneWidget);
+    expect(find.textContaining('Its id will be'), findsNothing);
+    await tester.enterText(
+      find.byKey(const ValueKey('new-view-description')),
+      'North\nstation',
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('new-view-access')),
+      'operator, engineer',
+    );
+    await tapShown(tester, find.byType(AppSwitch));
+    await tester.pump();
+    await tapShown(tester, find.text('Save'));
+    await tester.pumpAndSettle();
+
+    final p = store.state.views.projects.single;
+    expect(p.description, 'North\nstation');
+    expect(p.access, ['operator', 'engineer']);
+    expect(p.writes, isTrue);
+    expect(p.tags, ['line2']);
+  });
+
+  testWidgets('Unpublish takes a published view back', (tester) async {
+    final store = await pump(tester);
+    await create(tester, 'Pump station', '');
+    await tapShown(tester, find.text('Publish'));
+    await tester.pumpAndSettle();
+
+    await tapShown(tester, find.text('Unpublish'));
+    await tester.pumpAndSettle();
+    expect(
+      store.state.views.projects.single.status,
+      ViewProjectStatus.withdrawn,
+    );
+    expect(find.text('v1 withdrawn'), findsWidgets);
   });
 }

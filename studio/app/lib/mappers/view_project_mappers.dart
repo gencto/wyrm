@@ -24,6 +24,7 @@ extension ViewProjectRow on ViewProjectEntry {
       ViewProjectStatus.neverPublished => .neverPublished,
       ViewProjectStatus.published => .published,
       ViewProjectStatus.draftChanged => .draftChanged,
+      ViewProjectStatus.withdrawn => .withdrawn,
     },
     version: published?.number,
     description: description,
@@ -33,6 +34,7 @@ extension ViewProjectRow on ViewProjectEntry {
     changedBy: changedBy,
     access: access.unlockView,
     style: style,
+    writes: writes,
     versions: [
       for (final v in versions.reversed)
         ViewVersionVm(number: v.number, who: v.who, when: v.published),

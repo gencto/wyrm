@@ -20,7 +20,8 @@ mixin _$ViewProjectMeta {
  IList<String> get tags; String get description;/// The style guide the project names; null: Studio's.
  String? get style;/// The gateway roles that may open the published project; empty:
 /// everyone who logs in.
- IList<String> get access;
+ IList<String> get access;/// The project may set values and run actions; off: it only shows.
+ bool get writes;
 /// Create a copy of ViewProjectMeta
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -32,20 +33,20 @@ $ViewProjectMetaCopyWith<ViewProjectMeta> get copyWith => _$ViewProjectMetaCopyW
 @override
 bool operator ==(Object other) {
   final _this = this as ViewProjectMeta;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is ViewProjectMeta&&(identical(other.title, _this.title) || other.title == _this.title)&&const DeepCollectionEquality().equals(other.tags, _this.tags)&&(identical(other.description, _this.description) || other.description == _this.description)&&(identical(other.style, _this.style) || other.style == _this.style)&&const DeepCollectionEquality().equals(other.access, _this.access));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is ViewProjectMeta&&(identical(other.title, _this.title) || other.title == _this.title)&&const DeepCollectionEquality().equals(other.tags, _this.tags)&&(identical(other.description, _this.description) || other.description == _this.description)&&(identical(other.style, _this.style) || other.style == _this.style)&&const DeepCollectionEquality().equals(other.access, _this.access)&&(identical(other.writes, _this.writes) || other.writes == _this.writes));
 }
 
 
 @override
 int get hashCode {
   final _this = this as ViewProjectMeta;
-  return Object.hash(runtimeType,_this.title,const DeepCollectionEquality().hash(_this.tags),_this.description,_this.style,const DeepCollectionEquality().hash(_this.access));
+  return Object.hash(runtimeType,_this.title,const DeepCollectionEquality().hash(_this.tags),_this.description,_this.style,const DeepCollectionEquality().hash(_this.access),_this.writes);
 }
 
 @override
 String toString() {
   final _this = this as ViewProjectMeta;
-  return 'ViewProjectMeta(title: ${_this.title}, tags: ${_this.tags}, description: ${_this.description}, style: ${_this.style}, access: ${_this.access})';
+  return 'ViewProjectMeta(title: ${_this.title}, tags: ${_this.tags}, description: ${_this.description}, style: ${_this.style}, access: ${_this.access}, writes: ${_this.writes})';
 }
 
 
@@ -56,7 +57,7 @@ abstract mixin class $ViewProjectMetaCopyWith<$Res>  {
   factory $ViewProjectMetaCopyWith(ViewProjectMeta value, $Res Function(ViewProjectMeta) _then) = _$ViewProjectMetaCopyWithImpl;
 @useResult
 $Res call({
- String title, IList<String> tags, String description, String? style, IList<String> access
+ String title, IList<String> tags, String description, String? style, IList<String> access, bool writes
 });
 
 
@@ -73,14 +74,15 @@ class _$ViewProjectMetaCopyWithImpl<$Res>
 
 /// Create a copy of ViewProjectMeta
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? title = null,Object? tags = null,Object? description = null,Object? style = freezed,Object? access = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? title = null,Object? tags = null,Object? description = null,Object? style = freezed,Object? access = null,Object? writes = null,}) {
   return _then(ViewProjectMeta(
 title: null == title ? _self.title : title // ignore: cast_nullable_to_non_nullable
 as String,tags: null == tags ? _self.tags : tags // ignore: cast_nullable_to_non_nullable
 as IList<String>,description: null == description ? _self.description : description // ignore: cast_nullable_to_non_nullable
 as String,style: freezed == style ? _self.style : style // ignore: cast_nullable_to_non_nullable
 as String?,access: null == access ? _self.access : access // ignore: cast_nullable_to_non_nullable
-as IList<String>,
+as IList<String>,writes: null == writes ? _self.writes : writes // ignore: cast_nullable_to_non_nullable
+as bool,
   ));
 }
 
@@ -92,7 +94,7 @@ as IList<String>,
 
 
 class _ViewProjectMeta implements ViewProjectMeta {
-  const _ViewProjectMeta({required this.title, this.tags = const IListConst([]), this.description = '', this.style, this.access = const IListConst([])});
+  const _ViewProjectMeta({required this.title, this.tags = const IListConst([]), this.description = '', this.style, this.access = const IListConst([]), this.writes = false});
   
 
 /// The project's name.
@@ -105,6 +107,8 @@ class _ViewProjectMeta implements ViewProjectMeta {
 /// The gateway roles that may open the published project; empty:
 /// everyone who logs in.
 @override@JsonKey() final  IList<String> access;
+/// The project may set values and run actions; off: it only shows.
+@override@JsonKey() final  bool writes;
 
 /// Create a copy of ViewProjectMeta
 /// with the given fields replaced by the non-null parameter values.
@@ -116,18 +120,18 @@ _$ViewProjectMetaCopyWith<_ViewProjectMeta> get copyWith => __$ViewProjectMetaCo
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _ViewProjectMeta&&(identical(other.title, title) || other.title == title)&&const DeepCollectionEquality().equals(other.tags, tags)&&(identical(other.description, description) || other.description == description)&&(identical(other.style, style) || other.style == style)&&const DeepCollectionEquality().equals(other.access, access));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _ViewProjectMeta&&(identical(other.title, title) || other.title == title)&&const DeepCollectionEquality().equals(other.tags, tags)&&(identical(other.description, description) || other.description == description)&&(identical(other.style, style) || other.style == style)&&const DeepCollectionEquality().equals(other.access, access)&&(identical(other.writes, writes) || other.writes == writes));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,title,const DeepCollectionEquality().hash(tags),description,style,const DeepCollectionEquality().hash(access));
+    return Object.hash(runtimeType,title,const DeepCollectionEquality().hash(tags),description,style,const DeepCollectionEquality().hash(access),writes);
 }
 
 @override
 String toString() {
-    return 'ViewProjectMeta(title: $title, tags: $tags, description: $description, style: $style, access: $access)';
+    return 'ViewProjectMeta(title: $title, tags: $tags, description: $description, style: $style, access: $access, writes: $writes)';
 }
 
 
@@ -138,7 +142,7 @@ abstract mixin class _$ViewProjectMetaCopyWith<$Res> implements $ViewProjectMeta
   factory _$ViewProjectMetaCopyWith(_ViewProjectMeta value, $Res Function(_ViewProjectMeta) _then) = __$ViewProjectMetaCopyWithImpl;
 @override @useResult
 $Res call({
- String title, IList<String> tags, String description, String? style, IList<String> access
+ String title, IList<String> tags, String description, String? style, IList<String> access, bool writes
 });
 
 
@@ -155,14 +159,15 @@ class __$ViewProjectMetaCopyWithImpl<$Res>
 
 /// Create a copy of ViewProjectMeta
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? title = null,Object? tags = null,Object? description = null,Object? style = freezed,Object? access = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? title = null,Object? tags = null,Object? description = null,Object? style = freezed,Object? access = null,Object? writes = null,}) {
   return _then(_ViewProjectMeta(
 title: null == title ? _self.title : title // ignore: cast_nullable_to_non_nullable
 as String,tags: null == tags ? _self.tags : tags // ignore: cast_nullable_to_non_nullable
 as IList<String>,description: null == description ? _self.description : description // ignore: cast_nullable_to_non_nullable
 as String,style: freezed == style ? _self.style : style // ignore: cast_nullable_to_non_nullable
 as String?,access: null == access ? _self.access : access // ignore: cast_nullable_to_non_nullable
-as IList<String>,
+as IList<String>,writes: null == writes ? _self.writes : writes // ignore: cast_nullable_to_non_nullable
+as bool,
   ));
 }
 

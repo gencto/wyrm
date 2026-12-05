@@ -163,4 +163,33 @@ void main() {
     expect(await projects.readVersion('a', 1), isNull);
     expect(await projects.focused(), isEmpty);
   });
+
+  test('a publication is taken back and given again', () async {
+    final projects = ViewProjects(InMemoryKeyValueStorage());
+    await projects.save(_project('a'), nowUs: 10);
+    expect((await projects.unpublish('a')).single.withdrawn, isFalse);
+
+    await projects.publish('a', who: 'admin', nowUs: 20);
+    var e = (await projects.unpublish('a')).single;
+    expect(e.withdrawn, isTrue);
+    expect(e.versions, hasLength(1));
+    expect(await projects.readVersion('a', 1), isNotNull);
+
+    e = (await projects.publish('a', who: 'admin', nowUs: 30)).single;
+    expect(e.withdrawn, isFalse);
+    expect([for (final v in e.versions) v.number], [1, 2]);
+  });
+
+  test('a project only shows until it is let set values', () async {
+    final projects = ViewProjects(InMemoryKeyValueStorage());
+    expect(
+      (await projects.save(_project('a'), nowUs: 10)).single.writes,
+      isFalse,
+    );
+    final e = (await projects.setMeta(
+      'a',
+      const StoredProjectMeta(title: 'Plant', writes: true),
+    )).single;
+    expect(e.writes, isTrue);
+  });
 }

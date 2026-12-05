@@ -1322,26 +1322,28 @@ class MessageLookup extends MessageLookupByLibrary {
 
   static String m566(n, who, when) => "v${n} · ${who} · ${when}";
 
-  static String m567(n, who) => "${n} чекають на допуск: ${who}";
+  static String m567(n) => "v${n} відкликано";
 
-  static String m568(value) => "було ${value}";
+  static String m568(n, who) => "${n} чекають на допуск: ${who}";
 
-  static String m569(n) => "Групи спостереження · ${n}";
+  static String m569(value) => "було ${value}";
 
-  static String m570(mode) =>
+  static String m570(n) => "Групи спостереження · ${n}";
+
+  static String m571(mode) =>
       "З require_approval «${mode}» план вибраного варіанта виконує кроки запису без людини. Мітка — здогад асистента, а не перевірка. Прочитайте плитку, перш ніж вибрати її.";
 
-  static String m571(user) => "Вітаємо, ${user}";
+  static String m572(user) => "Вітаємо, ${user}";
 
-  static String m572(value) => "запустив би на ${value}";
+  static String m573(value) => "запустив би на ${value}";
 
-  static String m573(value) => "надіслав би ${value}";
+  static String m574(value) => "надіслав би ${value}";
 
-  static String m574(value) => "записав би ${value}";
+  static String m575(value) => "записав би ${value}";
 
-  static String m575(level) => "Щоб увімкнути, потрібен рівень ${level}";
+  static String m576(level) => "Щоб увімкнути, потрібен рівень ${level}";
 
-  static String m576(site) => "wyrmd на ${site}";
+  static String m577(site) => "wyrmd на ${site}";
 
   final messages = _notInlinedMessages(_notInlinedMessages);
   static Map<String, Function> _notInlinedMessages(_) => <String, Function>{
@@ -5210,6 +5212,10 @@ class MessageLookup extends MessageLookupByLibrary {
     "viewerTabText": MessageLookupByLibrary.simpleMessage("Текст"),
     "viewerTableHint": m551,
     "viewsAcknowledge": MessageLookupByLibrary.simpleMessage("Підтвердити"),
+    "viewsActDetails": MessageLookupByLibrary.simpleMessage("Деталі…"),
+    "viewsActDetailsNote": MessageLookupByLibrary.simpleMessage(
+      "Назва, теги, опис і що екрану дозволено.",
+    ),
     "viewsActEdit": MessageLookupByLibrary.simpleMessage("Редагувати"),
     "viewsActEditNote": MessageLookupByLibrary.simpleMessage(
       "Відкриває чернетку; глядачі бачать опубліковану версію.",
@@ -5228,6 +5234,15 @@ class MessageLookup extends MessageLookupByLibrary {
     "viewsActRemove": MessageLookupByLibrary.simpleMessage("Видалити…"),
     "viewsActRemoveNote": MessageLookupByLibrary.simpleMessage(
       "Чернетка і всі версії зникнуть із цього комп\'ютера.",
+    ),
+    "viewsActUnpublish": MessageLookupByLibrary.simpleMessage(
+      "Відкликати публікацію",
+    ),
+    "viewsActUnpublishNote": MessageLookupByLibrary.simpleMessage(
+      "Глядачі й кіоски перестають його відкривати; версії лишаються.",
+    ),
+    "viewsActUnpublishNothing": MessageLookupByLibrary.simpleMessage(
+      "Його не опубліковано.",
     ),
     "viewsAlarmsActive": m552,
     "viewsAlarmsNone": MessageLookupByLibrary.simpleMessage(
@@ -5254,6 +5269,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "viewsDensityAuto": MessageLookupByLibrary.simpleMessage("За шириною"),
     "viewsDensityKiosk": MessageLookupByLibrary.simpleMessage("Кіоск"),
     "viewsDensityPanel": MessageLookupByLibrary.simpleMessage("Панель"),
+    "viewsDetailsTitle": MessageLookupByLibrary.simpleMessage("Деталі екрана"),
     "viewsDraftChanged": m556,
     "viewsEmpty": MessageLookupByLibrary.simpleMessage(
       "Документ нічого не малює.",
@@ -5266,6 +5282,9 @@ class MessageLookup extends MessageLookupByLibrary {
     "viewsFactStyle": MessageLookupByLibrary.simpleMessage("Стиль"),
     "viewsFactTags": MessageLookupByLibrary.simpleMessage("Теги"),
     "viewsFactVersions": MessageLookupByLibrary.simpleMessage("Версії"),
+    "viewsFactWrites": MessageLookupByLibrary.simpleMessage(
+      "Встановлює значення",
+    ),
     "viewsFault": MessageLookupByLibrary.simpleMessage("несправність"),
     "viewsFilterAll": MessageLookupByLibrary.simpleMessage("Усі"),
     "viewsFilterDrafts": MessageLookupByLibrary.simpleMessage("Чернетки"),
@@ -5280,6 +5299,12 @@ class MessageLookup extends MessageLookupByLibrary {
       "Прототип GenUI: збережений документ A2UI з живими значеннями.",
     ),
     "viewsLive": MessageLookupByLibrary.simpleMessage("наживо"),
+    "viewsMayWrite": MessageLookupByLibrary.simpleMessage(
+      "Може встановлювати значення",
+    ),
+    "viewsMayWriteNote": MessageLookupByLibrary.simpleMessage(
+      "Вимкнено: екран тільки показує. Увімкнено: його елементи керування встановлюють значення і запускають дії, кожну після підтвердження і в межах прав глядача.",
+    ),
     "viewsMore": MessageLookupByLibrary.simpleMessage("Ще"),
     "viewsNeverPublished": MessageLookupByLibrary.simpleMessage(
       "не опубліковано",
@@ -5296,6 +5321,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "viewsNewTags": MessageLookupByLibrary.simpleMessage("Теги"),
     "viewsNewTagsHint": MessageLookupByLibrary.simpleMessage("line2, water"),
     "viewsNewTitle": MessageLookupByLibrary.simpleMessage("Новий екран"),
+    "viewsNo": MessageLookupByLibrary.simpleMessage("ні, тільки показує"),
     "viewsNoChecks": MessageLookupByLibrary.simpleMessage(
       "Ще нічого не перевірено.",
     ),
@@ -5308,6 +5334,10 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "viewsOpening": MessageLookupByLibrary.simpleMessage(
       "Views lab відкривається…",
+    ),
+    "viewsOpens": MessageLookupByLibrary.simpleMessage("Хто може відкрити"),
+    "viewsOpensHint": MessageLookupByLibrary.simpleMessage(
+      "operator, engineer — порожньо: усі, хто увійшов",
     ),
     "viewsPagesCount": m558,
     "viewsPaste": MessageLookupByLibrary.simpleMessage("Вставити JSONL"),
@@ -5329,6 +5359,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "viewsRun": MessageLookupByLibrary.simpleMessage("Виконати"),
     "viewsRunning": MessageLookupByLibrary.simpleMessage("працює"),
     "viewsSample": MessageLookupByLibrary.simpleMessage("Зразок"),
+    "viewsSave": MessageLookupByLibrary.simpleMessage("Зберегти"),
     "viewsSaveProject": MessageLookupByLibrary.simpleMessage(
       "Зберегти в Studio",
     ),
@@ -5350,7 +5381,9 @@ class MessageLookup extends MessageLookupByLibrary {
     "viewsWidthDesktop": MessageLookupByLibrary.simpleMessage("Стіл"),
     "viewsWidthPanel": MessageLookupByLibrary.simpleMessage("Панель 10\""),
     "viewsWidthPhone": MessageLookupByLibrary.simpleMessage("Телефон"),
+    "viewsWithdrawn": m567,
     "viewsWrite": MessageLookupByLibrary.simpleMessage("Записати"),
+    "viewsYes": MessageLookupByLibrary.simpleMessage("так"),
     "waitNotRead": MessageLookupByLibrary.simpleMessage(
       "ця Studio не прочитала",
     ),
@@ -5360,17 +5393,17 @@ class MessageLookup extends MessageLookupByLibrary {
     "waitingInQuarantine": MessageLookupByLibrary.simpleMessage(
       "Чекає в карантині",
     ),
-    "waitingToBeLetIn": m567,
-    "wasValue": m568,
+    "waitingToBeLetIn": m568,
+    "wasValue": m569,
     "wasWord": MessageLookupByLibrary.simpleMessage("було"),
     "watchGroup": MessageLookupByLibrary.simpleMessage("Група спостереження"),
-    "watchGroups": m569,
-    "waysCaution": m570,
+    "watchGroups": m570,
+    "waysCaution": m571,
     "waysNote": MessageLookupByLibrary.simpleMessage(
       "Вибір — це нове прохання. Його план перевіряють, і він чекає на ваше схвалення крок за кроком.",
     ),
     "waysOut": MessageLookupByLibrary.simpleMessage("Що далі"),
-    "welcomeUser": m571,
+    "welcomeUser": m572,
     "whatItRead": MessageLookupByLibrary.simpleMessage("Що прочитано"),
     "whyAnnounce": MessageLookupByLibrary.simpleMessage(
       "На брокері може бути вимкнено gateway.announce (захищені сайти), або його gateway слухає лише loopback.",
@@ -5431,10 +5464,10 @@ class MessageLookup extends MessageLookupByLibrary {
     "wordOrderReason": MessageLookupByLibrary.simpleMessage(
       "Задається типом даних: суфіксом _wswap, _bswap або _wbswap.",
     ),
-    "wouldRun": m572,
-    "wouldSend": m573,
-    "wouldWrite": m574,
-    "writableNeeds": m575,
+    "wouldRun": m573,
+    "wouldSend": m574,
+    "wouldWrite": m575,
+    "writableNeeds": m576,
     "wrongPassword": MessageLookupByLibrary.simpleMessage(
       "Неправильний користувач або пароль. Попросіть адміністратора скинути пароль; gateway ніколи не надсилає його поштою.",
     ),
@@ -5447,7 +5480,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "wsSites": MessageLookupByLibrary.simpleMessage("Сайти"),
     "wsSystem": MessageLookupByLibrary.simpleMessage("Система"),
     "wsViews": MessageLookupByLibrary.simpleMessage("Екрани"),
-    "wyrmdOn": m576,
+    "wyrmdOn": m577,
     "yes": MessageLookupByLibrary.simpleMessage("так"),
     "youTag": MessageLookupByLibrary.simpleMessage("ВИ"),
     "yourAnswers": MessageLookupByLibrary.simpleMessage("Ваші відповіді"),

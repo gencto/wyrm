@@ -48,6 +48,10 @@ abstract class ViewsState with _$ViewsState {
     /// window); null: the manifest of the sample on screen.
     String? manifest,
 
+    /// The project on screen may not set values or run actions (a kept
+    /// project whose *May set values* is off, in its preview window).
+    @Default(false) bool readOnly,
+
     /// The project picked in the Views workspace, by its id.
     String? selectedProject,
 

@@ -14,10 +14,17 @@ import 'sync_view_action.dart';
 /// schemas, as the catalog in `ui` writes them; the viewer's grants decide
 /// which pages the menu shows.
 class ShowViewProjectAction extends Action with SyncsView {
-  ShowViewProjectAction(this.project, {required this.catalog});
+  ShowViewProjectAction(
+    this.project, {
+    required this.catalog,
+    this.writes = false,
+  });
 
   final ViewProjectContent project;
   final Map<String, Object> catalog;
+
+  /// The project may set values and run actions; off: it only shows.
+  final bool writes;
 
   @override
   Future<AppState?> reduce() async {
@@ -38,6 +45,7 @@ class ShowViewProjectAction extends Action with SyncsView {
               for (final g in me.grants) Grant(key: g.k, level: g.p),
           ].lock,
           project: true,
+          readOnly: !writes,
           open: true,
           stack: const .empty(),
           result: null,

@@ -3451,7 +3451,9 @@ extension type SelectViews(AppState _state) {
           for (final p in _state.views.projects)
             if (switch (projectsFilter) {
               .all => true,
-              .published => p.status != ViewProjectStatus.neverPublished,
+              .published =>
+                p.status == ViewProjectStatus.published ||
+                    p.status == ViewProjectStatus.draftChanged,
               .drafts => p.status != ViewProjectStatus.published,
             })
               p,
@@ -3460,6 +3462,9 @@ extension type SelectViews(AppState _state) {
         );
     return shown.lock;
   }
+
+  /// The project on screen may not set values or run actions.
+  bool get readOnly => _state.views.readOnly;
 
   /// The id of the project picked in the Views workspace.
   String? get selectedProject => _state.views.selectedProject;

@@ -21,6 +21,12 @@ The builder and the assistant (GenUI) write the same document: A2UI messages ove
 
 Customization is not written into each project. A **style guide** is a set of tokens of its own (colours, type, radii, spacing, density, the look of each catalog part) that replaces the default guidelines. Studio has one (it also styles what the assistant generates); a project names a guide instead of carrying styles, so projects stay light and one change restyles the platform and every project that uses the guide. A project never stores colours or sizes in its documents: parts name roles (`variant`, `emphasis`, state), the guide resolves them. Later: an element that gives customization for everything through the same tokens. In the model from phase 1: `ViewProject.style` (the id of a guide; none = Studio's). The guide editor is a phase of its own (12).
 
+## What a project may do, and taking a publication back (owner, 2026-12-05)
+
+- **Project permissions** are set in *New view* and *Details…*, kept with the project (not in its documents). The first one: **May set values** (`writes`, off by default): off, the project only shows, and `wyrm.set` / `wyrm.invoke` are refused by the host (preview window, viewer) whatever a page asks; on, each write still passes the confirm and the viewer's own rights. More permissions go to the same place when they are named. An artifact's own switch (ADR 0058 §6) and the site's switch (§7) can only narrow this.
+- **Unpublish** takes the publication back: the versions stay in Studio, the state reads `vN withdrawn`, and no viewer or kiosk opens the project until it is published again (which makes the next version).
+- **One page for "not there"**: the viewer answers an id that is unknown, never published, withdrawn, or not open to the viewer's role with the same page, *This view is not available* (HTTP 404 on the web), and names no reason: a link must not tell a stranger which projects exist. The author sees the reason in Studio (the state in Views). On the desktop, a preview window is the author's tool and shows the draft; when its project is removed while it is open it shows *This preview is no longer available* (`PreviewGone`).
+
 ## Phases
 
 Each phase ends usable and merged into the branch with its tests; the lab stays under System as the tool for raw documents.

@@ -55,7 +55,7 @@ Solid arrow: `push`. Dashed: `pop` (drawn back to the only screen that pushes it
 | `ExplorerPage` | `/studio/explorer` | no | 58 | [explorer](explorer.md) |
 | `LinksPage` | `/studio/links` | no | 21 | [links](links.md) |
 | `FlowsPage` | `/studio/flows` | no | 5 | [flows](flows.md) |
-| `ViewsPage` | `/studio/views` | no | 3 | [views](views.md) |
+| `ViewsPage` | `/studio/views` | no | 2 | [views](views.md) |
 | `HistoryPage` | `/studio/history` | no | 10 | [history](history.md) |
 | `AccessPage` | `/studio/access` | no | 5 | [access](access.md) |
 | `SitesPage` | `/studio/sites` | no | 4 | [sites](sites.md) |

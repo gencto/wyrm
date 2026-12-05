@@ -1,7 +1,10 @@
 import 'package:async_redux/async_redux.dart';
 import 'package:business/redux/app_state.dart';
 import 'package:business/redux/views/actions/create_view_project_action.dart';
+import 'package:business/redux/views/actions/publish_view_project_action.dart';
 import 'package:business/redux/views/actions/remove_view_project_action.dart';
+import 'package:business/redux/views/actions/set_view_project_meta_action.dart';
+import 'package:business/redux/views/actions/unpublish_view_project_action.dart';
 import 'package:business/wyrm/views/new_view_project.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:localization/localization.dart';
@@ -9,8 +12,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:models/view_project_meta.dart';
 import 'package:ui/overlays/confirm_dialog.dart';
 import 'package:ui/overlays/new_view_dialog.dart';
+import 'package:ui/pages/views_page.dart';
 
 import '../mappers/view_project_mappers.dart';
+import '../navigation/view_project_actions.dart';
 
 // The dialogs Views opens over [BuildContext] (studio-rules §4: a connector
 // takes no context): each asks the person, then starts one action through
@@ -34,8 +39,82 @@ Future<void> newView(BuildContext context) async {
           title: asked.name,
           tags: asked.tags.lock,
           description: asked.description,
+          access: asked.access.lock,
+          writes: asked.writes,
         ),
         template: asked.template.domain,
+      ),
+    );
+  }
+}
+
+/// An action of the inspector of the project picked in Views: what asks
+/// first asks here; the rest starts its one action. The project is read
+/// when the action runs.
+Future<void> runViewsAction(BuildContext context, ViewsAction a) async {
+  final p = SelectViews(StoreProvider.state<AppState>(context)).pickedProject;
+  if (p == null) {
+    return;
+  }
+  switch (a) {
+    case .remove:
+      await removeView(context);
+    case .details:
+      await editViewDetails(context);
+    case .open:
+      await StoreProvider.dispatchAndWait<AppState>(
+        context,
+        OpenViewPreviewAction(p.id, p.title),
+      );
+    case .edit:
+      await StoreProvider.dispatchAndWait<AppState>(
+        context,
+        EditViewAction(p.id),
+      );
+    case .publish:
+      await StoreProvider.dispatchAndWait<AppState>(
+        context,
+        PublishViewProjectAction(p.id),
+      );
+    case .unpublish:
+      await StoreProvider.dispatchAndWait<AppState>(
+        context,
+        UnpublishViewProjectAction(p.id),
+      );
+  }
+}
+
+/// *Details…* of the project picked in Views: its name, tags, description,
+/// who may open it and whether it may set values.
+Future<void> editViewDetails(BuildContext context) async {
+  final p = SelectViews(StoreProvider.state<AppState>(context)).pickedProject;
+  if (p == null) {
+    return;
+  }
+  final asked = await NewViewDialog.ask(
+    context,
+    idOf: (_) => p.id,
+    editing: NewViewVm(
+      name: p.title,
+      tags: p.tags.unlockView,
+      description: p.description,
+      access: p.access.unlockView,
+      writes: p.writes,
+    ),
+  );
+  if (asked != null && context.mounted) {
+    await StoreProvider.dispatchAndWait<AppState>(
+      context,
+      SetViewProjectMetaAction(
+        p.id,
+        ViewProjectMeta(
+          title: asked.name,
+          tags: asked.tags.lock,
+          description: asked.description,
+          style: p.style,
+          access: asked.access.lock,
+          writes: asked.writes,
+        ),
       ),
     );
   }

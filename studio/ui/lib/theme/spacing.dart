@@ -568,6 +568,10 @@ abstract final class Insets {
   /// Inside a small dialog: a confirmation, a reason, a panel of fields.
   static const dialog = EdgeInsets.all(22);
 
+  /// Inside a text field of a form dialog: room above and below the text,
+  /// so the caret does not fill the field's height.
+  static const formField = EdgeInsets.symmetric(horizontal: 12, vertical: 14);
+
   /// Inside a one-line box of a fixed height that holds what is typed or
   /// picked, and a pill button of the same build: the top bar's site and
   /// search boxes, Explorer's filter, the value viewer's editor, a field of

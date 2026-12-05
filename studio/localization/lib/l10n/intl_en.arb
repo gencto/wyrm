@@ -2677,5 +2677,21 @@
     "viewsNewStart": "Start from",
     "viewsTemplateEmpty": "Empty",
     "viewsTemplateDemo": "Demo plant",
-    "viewsCreate": "Create"
+    "viewsCreate": "Create",
+    "viewsWithdrawn": "v{n} withdrawn",
+    "@viewsWithdrawn": {"placeholders": {"n": {"type": "int"}}},
+    "viewsActDetails": "Details…",
+    "viewsActDetailsNote": "Name, tags, description and what the view may do.",
+    "viewsActUnpublish": "Unpublish",
+    "viewsActUnpublishNote": "Viewers and kiosks stop opening it; the versions stay.",
+    "viewsActUnpublishNothing": "It is not published.",
+    "viewsDetailsTitle": "View details",
+    "viewsSave": "Save",
+    "viewsMayWrite": "May set values",
+    "viewsMayWriteNote": "Off: the view only shows. On: its controls set values and run actions, each after a confirm and within the viewer's own rights.",
+    "viewsFactWrites": "Sets values",
+    "viewsYes": "yes",
+    "viewsNo": "no, it only shows",
+    "viewsOpens": "Who may open",
+    "viewsOpensHint": "operator, engineer — empty: everyone who logs in"
 }

@@ -20968,6 +20968,141 @@ class S {
   String get viewsCreate {
     return Intl.message('Create', name: 'viewsCreate', desc: '', args: []);
   }
+
+  /// `v{n} withdrawn`
+  String viewsWithdrawn(int n) {
+    return Intl.message(
+      'v$n withdrawn',
+      name: 'viewsWithdrawn',
+      desc: '',
+      args: [n],
+    );
+  }
+
+  /// `Details…`
+  String get viewsActDetails {
+    return Intl.message(
+      'Details…',
+      name: 'viewsActDetails',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Name, tags, description and what the view may do.`
+  String get viewsActDetailsNote {
+    return Intl.message(
+      'Name, tags, description and what the view may do.',
+      name: 'viewsActDetailsNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Unpublish`
+  String get viewsActUnpublish {
+    return Intl.message(
+      'Unpublish',
+      name: 'viewsActUnpublish',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Viewers and kiosks stop opening it; the versions stay.`
+  String get viewsActUnpublishNote {
+    return Intl.message(
+      'Viewers and kiosks stop opening it; the versions stay.',
+      name: 'viewsActUnpublishNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `It is not published.`
+  String get viewsActUnpublishNothing {
+    return Intl.message(
+      'It is not published.',
+      name: 'viewsActUnpublishNothing',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `View details`
+  String get viewsDetailsTitle {
+    return Intl.message(
+      'View details',
+      name: 'viewsDetailsTitle',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Save`
+  String get viewsSave {
+    return Intl.message('Save', name: 'viewsSave', desc: '', args: []);
+  }
+
+  /// `May set values`
+  String get viewsMayWrite {
+    return Intl.message(
+      'May set values',
+      name: 'viewsMayWrite',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Off: the view only shows. On: its controls set values and run actions, each after a confirm and within the viewer's own rights.`
+  String get viewsMayWriteNote {
+    return Intl.message(
+      'Off: the view only shows. On: its controls set values and run actions, each after a confirm and within the viewer\'s own rights.',
+      name: 'viewsMayWriteNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Sets values`
+  String get viewsFactWrites {
+    return Intl.message(
+      'Sets values',
+      name: 'viewsFactWrites',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `yes`
+  String get viewsYes {
+    return Intl.message('yes', name: 'viewsYes', desc: '', args: []);
+  }
+
+  /// `no, it only shows`
+  String get viewsNo {
+    return Intl.message(
+      'no, it only shows',
+      name: 'viewsNo',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Who may open`
+  String get viewsOpens {
+    return Intl.message('Who may open', name: 'viewsOpens', desc: '', args: []);
+  }
+
+  /// `operator, engineer — empty: everyone who logs in`
+  String get viewsOpensHint {
+    return Intl.message(
+      'operator, engineer — empty: everyone who logs in',
+      name: 'viewsOpensHint',
+      desc: '',
+      args: [],
+    );
+  }
 }
 
 class AppLocalizationDelegate extends LocalizationsDelegate<S> {

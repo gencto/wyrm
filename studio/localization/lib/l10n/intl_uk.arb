@@ -2608,5 +2608,20 @@
     "viewsNewStart": "Почати з",
     "viewsTemplateEmpty": "Порожній",
     "viewsTemplateDemo": "Демо-завод",
-    "viewsCreate": "Створити"
+    "viewsCreate": "Створити",
+    "viewsWithdrawn": "v{n} відкликано",
+    "viewsActDetails": "Деталі…",
+    "viewsActDetailsNote": "Назва, теги, опис і що екрану дозволено.",
+    "viewsActUnpublish": "Відкликати публікацію",
+    "viewsActUnpublishNote": "Глядачі й кіоски перестають його відкривати; версії лишаються.",
+    "viewsActUnpublishNothing": "Його не опубліковано.",
+    "viewsDetailsTitle": "Деталі екрана",
+    "viewsSave": "Зберегти",
+    "viewsMayWrite": "Може встановлювати значення",
+    "viewsMayWriteNote": "Вимкнено: екран тільки показує. Увімкнено: його елементи керування встановлюють значення і запускають дії, кожну після підтвердження і в межах прав глядача.",
+    "viewsFactWrites": "Встановлює значення",
+    "viewsYes": "так",
+    "viewsNo": "ні, тільки показує",
+    "viewsOpens": "Хто може відкрити",
+    "viewsOpensHint": "operator, engineer — порожньо: усі, хто увійшов"
 }

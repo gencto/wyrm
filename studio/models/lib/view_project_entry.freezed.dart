@@ -26,7 +26,10 @@ mixin _$ViewProjectEntry {
  IList<String> get pages;/// When the draft was saved last (null: at [created]) and by whom.
  DateTime? get changed; String get changedBy;/// The published versions, the first one first.
  IList<ViewVersionEntry> get versions;/// The draft differs from the last version (false with no version).
- bool get draftChanged;
+ bool get draftChanged;/// The project may set values and run actions; off: it only shows.
+ bool get writes;/// The publication was taken back: the versions stay, no viewer opens
+/// them until it is published again.
+ bool get withdrawn;
 /// Create a copy of ViewProjectEntry
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -38,20 +41,20 @@ $ViewProjectEntryCopyWith<ViewProjectEntry> get copyWith => _$ViewProjectEntryCo
 @override
 bool operator ==(Object other) {
   final _this = this as ViewProjectEntry;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is ViewProjectEntry&&(identical(other.id, _this.id) || other.id == _this.id)&&(identical(other.title, _this.title) || other.title == _this.title)&&(identical(other.created, _this.created) || other.created == _this.created)&&const DeepCollectionEquality().equals(other.tags, _this.tags)&&(identical(other.description, _this.description) || other.description == _this.description)&&(identical(other.style, _this.style) || other.style == _this.style)&&const DeepCollectionEquality().equals(other.access, _this.access)&&const DeepCollectionEquality().equals(other.pages, _this.pages)&&(identical(other.changed, _this.changed) || other.changed == _this.changed)&&(identical(other.changedBy, _this.changedBy) || other.changedBy == _this.changedBy)&&const DeepCollectionEquality().equals(other.versions, _this.versions)&&(identical(other.draftChanged, _this.draftChanged) || other.draftChanged == _this.draftChanged));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is ViewProjectEntry&&(identical(other.id, _this.id) || other.id == _this.id)&&(identical(other.title, _this.title) || other.title == _this.title)&&(identical(other.created, _this.created) || other.created == _this.created)&&const DeepCollectionEquality().equals(other.tags, _this.tags)&&(identical(other.description, _this.description) || other.description == _this.description)&&(identical(other.style, _this.style) || other.style == _this.style)&&const DeepCollectionEquality().equals(other.access, _this.access)&&const DeepCollectionEquality().equals(other.pages, _this.pages)&&(identical(other.changed, _this.changed) || other.changed == _this.changed)&&(identical(other.changedBy, _this.changedBy) || other.changedBy == _this.changedBy)&&const DeepCollectionEquality().equals(other.versions, _this.versions)&&(identical(other.draftChanged, _this.draftChanged) || other.draftChanged == _this.draftChanged)&&(identical(other.writes, _this.writes) || other.writes == _this.writes)&&(identical(other.withdrawn, _this.withdrawn) || other.withdrawn == _this.withdrawn));
 }
 
 
 @override
 int get hashCode {
   final _this = this as ViewProjectEntry;
-  return Object.hash(runtimeType,_this.id,_this.title,_this.created,const DeepCollectionEquality().hash(_this.tags),_this.description,_this.style,const DeepCollectionEquality().hash(_this.access),const DeepCollectionEquality().hash(_this.pages),_this.changed,_this.changedBy,const DeepCollectionEquality().hash(_this.versions),_this.draftChanged);
+  return Object.hash(runtimeType,_this.id,_this.title,_this.created,const DeepCollectionEquality().hash(_this.tags),_this.description,_this.style,const DeepCollectionEquality().hash(_this.access),const DeepCollectionEquality().hash(_this.pages),_this.changed,_this.changedBy,const DeepCollectionEquality().hash(_this.versions),_this.draftChanged,_this.writes,_this.withdrawn);
 }
 
 @override
 String toString() {
   final _this = this as ViewProjectEntry;
-  return 'ViewProjectEntry(id: ${_this.id}, title: ${_this.title}, created: ${_this.created}, tags: ${_this.tags}, description: ${_this.description}, style: ${_this.style}, access: ${_this.access}, pages: ${_this.pages}, changed: ${_this.changed}, changedBy: ${_this.changedBy}, versions: ${_this.versions}, draftChanged: ${_this.draftChanged})';
+  return 'ViewProjectEntry(id: ${_this.id}, title: ${_this.title}, created: ${_this.created}, tags: ${_this.tags}, description: ${_this.description}, style: ${_this.style}, access: ${_this.access}, pages: ${_this.pages}, changed: ${_this.changed}, changedBy: ${_this.changedBy}, versions: ${_this.versions}, draftChanged: ${_this.draftChanged}, writes: ${_this.writes}, withdrawn: ${_this.withdrawn})';
 }
 
 
@@ -62,7 +65,7 @@ abstract mixin class $ViewProjectEntryCopyWith<$Res>  {
   factory $ViewProjectEntryCopyWith(ViewProjectEntry value, $Res Function(ViewProjectEntry) _then) = _$ViewProjectEntryCopyWithImpl;
 @useResult
 $Res call({
- String id, String title, DateTime created, IList<String> tags, String description, String? style, IList<String> access, IList<String> pages, DateTime? changed, String changedBy, IList<ViewVersionEntry> versions, bool draftChanged
+ String id, String title, DateTime created, IList<String> tags, String description, String? style, IList<String> access, IList<String> pages, DateTime? changed, String changedBy, IList<ViewVersionEntry> versions, bool draftChanged, bool writes, bool withdrawn
 });
 
 
@@ -79,7 +82,7 @@ class _$ViewProjectEntryCopyWithImpl<$Res>
 
 /// Create a copy of ViewProjectEntry
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? title = null,Object? created = null,Object? tags = null,Object? description = null,Object? style = freezed,Object? access = null,Object? pages = null,Object? changed = freezed,Object? changedBy = null,Object? versions = null,Object? draftChanged = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? title = null,Object? created = null,Object? tags = null,Object? description = null,Object? style = freezed,Object? access = null,Object? pages = null,Object? changed = freezed,Object? changedBy = null,Object? versions = null,Object? draftChanged = null,Object? writes = null,Object? withdrawn = null,}) {
   return _then(ViewProjectEntry(
 id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
 as String,title: null == title ? _self.title : title // ignore: cast_nullable_to_non_nullable
@@ -93,6 +96,8 @@ as IList<String>,changed: freezed == changed ? _self.changed : changed // ignore
 as DateTime?,changedBy: null == changedBy ? _self.changedBy : changedBy // ignore: cast_nullable_to_non_nullable
 as String,versions: null == versions ? _self.versions : versions // ignore: cast_nullable_to_non_nullable
 as IList<ViewVersionEntry>,draftChanged: null == draftChanged ? _self.draftChanged : draftChanged // ignore: cast_nullable_to_non_nullable
+as bool,writes: null == writes ? _self.writes : writes // ignore: cast_nullable_to_non_nullable
+as bool,withdrawn: null == withdrawn ? _self.withdrawn : withdrawn // ignore: cast_nullable_to_non_nullable
 as bool,
   ));
 }
@@ -105,7 +110,7 @@ as bool,
 
 
 class _ViewProjectEntry extends ViewProjectEntry {
-  const _ViewProjectEntry({required this.id, required this.title, required this.created, this.tags = const IListConst([]), this.description = '', this.style, this.access = const IListConst([]), this.pages = const IListConst([]), this.changed, this.changedBy = '', this.versions = const IListConst([]), this.draftChanged = false}): super._();
+  const _ViewProjectEntry({required this.id, required this.title, required this.created, this.tags = const IListConst([]), this.description = '', this.style, this.access = const IListConst([]), this.pages = const IListConst([]), this.changed, this.changedBy = '', this.versions = const IListConst([]), this.draftChanged = false, this.writes = false, this.withdrawn = false}): super._();
   
 
 /// The manifest's `id`.
@@ -131,6 +136,11 @@ class _ViewProjectEntry extends ViewProjectEntry {
 @override@JsonKey() final  IList<ViewVersionEntry> versions;
 /// The draft differs from the last version (false with no version).
 @override@JsonKey() final  bool draftChanged;
+/// The project may set values and run actions; off: it only shows.
+@override@JsonKey() final  bool writes;
+/// The publication was taken back: the versions stay, no viewer opens
+/// them until it is published again.
+@override@JsonKey() final  bool withdrawn;
 
 /// Create a copy of ViewProjectEntry
 /// with the given fields replaced by the non-null parameter values.
@@ -142,18 +152,18 @@ _$ViewProjectEntryCopyWith<_ViewProjectEntry> get copyWith => __$ViewProjectEntr
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _ViewProjectEntry&&(identical(other.id, id) || other.id == id)&&(identical(other.title, title) || other.title == title)&&(identical(other.created, created) || other.created == created)&&const DeepCollectionEquality().equals(other.tags, tags)&&(identical(other.description, description) || other.description == description)&&(identical(other.style, style) || other.style == style)&&const DeepCollectionEquality().equals(other.access, access)&&const DeepCollectionEquality().equals(other.pages, pages)&&(identical(other.changed, changed) || other.changed == changed)&&(identical(other.changedBy, changedBy) || other.changedBy == changedBy)&&const DeepCollectionEquality().equals(other.versions, versions)&&(identical(other.draftChanged, draftChanged) || other.draftChanged == draftChanged));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _ViewProjectEntry&&(identical(other.id, id) || other.id == id)&&(identical(other.title, title) || other.title == title)&&(identical(other.created, created) || other.created == created)&&const DeepCollectionEquality().equals(other.tags, tags)&&(identical(other.description, description) || other.description == description)&&(identical(other.style, style) || other.style == style)&&const DeepCollectionEquality().equals(other.access, access)&&const DeepCollectionEquality().equals(other.pages, pages)&&(identical(other.changed, changed) || other.changed == changed)&&(identical(other.changedBy, changedBy) || other.changedBy == changedBy)&&const DeepCollectionEquality().equals(other.versions, versions)&&(identical(other.draftChanged, draftChanged) || other.draftChanged == draftChanged)&&(identical(other.writes, writes) || other.writes == writes)&&(identical(other.withdrawn, withdrawn) || other.withdrawn == withdrawn));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,id,title,created,const DeepCollectionEquality().hash(tags),description,style,const DeepCollectionEquality().hash(access),const DeepCollectionEquality().hash(pages),changed,changedBy,const DeepCollectionEquality().hash(versions),draftChanged);
+    return Object.hash(runtimeType,id,title,created,const DeepCollectionEquality().hash(tags),description,style,const DeepCollectionEquality().hash(access),const DeepCollectionEquality().hash(pages),changed,changedBy,const DeepCollectionEquality().hash(versions),draftChanged,writes,withdrawn);
 }
 
 @override
 String toString() {
-    return 'ViewProjectEntry(id: $id, title: $title, created: $created, tags: $tags, description: $description, style: $style, access: $access, pages: $pages, changed: $changed, changedBy: $changedBy, versions: $versions, draftChanged: $draftChanged)';
+    return 'ViewProjectEntry(id: $id, title: $title, created: $created, tags: $tags, description: $description, style: $style, access: $access, pages: $pages, changed: $changed, changedBy: $changedBy, versions: $versions, draftChanged: $draftChanged, writes: $writes, withdrawn: $withdrawn)';
 }
 
 
@@ -164,7 +174,7 @@ abstract mixin class _$ViewProjectEntryCopyWith<$Res> implements $ViewProjectEnt
   factory _$ViewProjectEntryCopyWith(_ViewProjectEntry value, $Res Function(_ViewProjectEntry) _then) = __$ViewProjectEntryCopyWithImpl;
 @override @useResult
 $Res call({
- String id, String title, DateTime created, IList<String> tags, String description, String? style, IList<String> access, IList<String> pages, DateTime? changed, String changedBy, IList<ViewVersionEntry> versions, bool draftChanged
+ String id, String title, DateTime created, IList<String> tags, String description, String? style, IList<String> access, IList<String> pages, DateTime? changed, String changedBy, IList<ViewVersionEntry> versions, bool draftChanged, bool writes, bool withdrawn
 });
 
 
@@ -181,7 +191,7 @@ class __$ViewProjectEntryCopyWithImpl<$Res>
 
 /// Create a copy of ViewProjectEntry
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? title = null,Object? created = null,Object? tags = null,Object? description = null,Object? style = freezed,Object? access = null,Object? pages = null,Object? changed = freezed,Object? changedBy = null,Object? versions = null,Object? draftChanged = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? title = null,Object? created = null,Object? tags = null,Object? description = null,Object? style = freezed,Object? access = null,Object? pages = null,Object? changed = freezed,Object? changedBy = null,Object? versions = null,Object? draftChanged = null,Object? writes = null,Object? withdrawn = null,}) {
   return _then(_ViewProjectEntry(
 id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
 as String,title: null == title ? _self.title : title // ignore: cast_nullable_to_non_nullable
@@ -195,6 +205,8 @@ as IList<String>,changed: freezed == changed ? _self.changed : changed // ignore
 as DateTime?,changedBy: null == changedBy ? _self.changedBy : changedBy // ignore: cast_nullable_to_non_nullable
 as String,versions: null == versions ? _self.versions : versions // ignore: cast_nullable_to_non_nullable
 as IList<ViewVersionEntry>,draftChanged: null == draftChanged ? _self.draftChanged : draftChanged // ignore: cast_nullable_to_non_nullable
+as bool,writes: null == writes ? _self.writes : writes // ignore: cast_nullable_to_non_nullable
+as bool,withdrawn: null == withdrawn ? _self.withdrawn : withdrawn // ignore: cast_nullable_to_non_nullable
 as bool,
   ));
 }

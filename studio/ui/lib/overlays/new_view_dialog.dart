@@ -4,6 +4,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../buttons/button.dart';
 import '../buttons/pill_tabs.dart';
+import '../inputs/switch_row.dart';
+import '../models/value_changed.dart';
 import '../theme/extensions/colors.dart';
 import '../theme/radii.dart';
 import '../theme/sizes.dart';
@@ -28,6 +30,8 @@ final class NewViewVm extends Equatable {
     this.tags = const [],
     this.description = '',
     this.template = ViewTemplateChoice.empty,
+    this.access = const [],
+    this.writes = false,
   });
 
   final String name;
@@ -35,27 +39,47 @@ final class NewViewVm extends Equatable {
   final String description;
   final ViewTemplateChoice template;
 
+  /// The roles that may open it; empty: everyone who logs in.
+  final List<String> access;
+
+  /// The view may set values and run actions; off: it only shows.
+  final bool writes;
+
   @override
-  List<Object?> get props => [name, tags, description, template];
+  List<Object?> get props => [
+    name,
+    tags,
+    description,
+    template,
+    access,
+    writes,
+  ];
 }
 
 /// The id a project named so would get; null when the name gives none.
 typedef ViewIdOf = String? Function(String name);
 
-/// *New view* (docs/design/specs/views-builder.md): the name (its id is
-/// shown as it would be), tags, a description and what to start from.
+/// *New view* and *Details…* (docs/design/specs/views-builder.md): the
+/// name (a new view's id is shown as it would be), tags, a description,
+/// who may open it and whether it may set values; a new view also picks
+/// what to start from.
 class NewViewDialog extends StatefulWidget {
-  const NewViewDialog({required this.idOf, super.key});
+  const NewViewDialog({required this.idOf, this.editing, super.key});
 
   final ViewIdOf idOf;
 
-  /// Shows it; what was asked for, or null when cancelled.
+  /// The view whose details are edited; null: a new view.
+  final NewViewVm? editing;
+
+  /// Shows it; what was asked for, or null when cancelled. With [editing]
+  /// it is that view's details, and nothing is started from.
   static Future<NewViewVm?> ask(
     BuildContext context, {
     required ViewIdOf idOf,
+    NewViewVm? editing,
   }) => showDialog<NewViewVm>(
     context: context,
-    builder: (_) => NewViewDialog(idOf: idOf),
+    builder: (_) => NewViewDialog(idOf: idOf, editing: editing),
   );
 
   @override
@@ -63,10 +87,20 @@ class NewViewDialog extends StatefulWidget {
 }
 
 class _NewViewDialogState extends State<NewViewDialog> {
-  final _name = TextEditingController();
-  final _tags = TextEditingController();
-  final _description = TextEditingController();
+  late final _name = TextEditingController(text: widget.editing?.name);
+  late final _tags = TextEditingController(
+    text: widget.editing?.tags.join(', '),
+  );
+  late final _description = TextEditingController(
+    text: widget.editing?.description,
+  );
+  late final _access = TextEditingController(
+    text: widget.editing?.access.join(', '),
+  );
+  late bool _writes = widget.editing?.writes ?? false;
   ViewTemplateChoice _template = .empty;
+
+  bool get _new => widget.editing == null;
 
   @override
   void initState() {
@@ -79,10 +113,21 @@ class _NewViewDialogState extends State<NewViewDialog> {
     _name.dispose();
     _tags.dispose();
     _description.dispose();
+    _access.dispose();
     super.dispose();
   }
 
-  String? get _id => widget.idOf(_name.text);
+  /// A new view needs a name that gives an id; an edited one any name.
+  String? get _id => _new
+      ? widget.idOf(_name.text)
+      : _name.text.trim().isEmpty
+      ? null
+      : '';
+
+  static List<String> _list(String text) => [
+    for (final t in text.split(','))
+      if (t.trim().isNotEmpty) t.trim(),
+  ];
 
   void _done() {
     if (_id == null) {
@@ -91,12 +136,11 @@ class _NewViewDialogState extends State<NewViewDialog> {
     Navigator.of(context).pop(
       NewViewVm(
         name: _name.text.trim(),
-        tags: [
-          for (final t in _tags.text.split(','))
-            if (t.trim().isNotEmpty) t.trim(),
-        ],
+        tags: _list(_tags.text),
         description: _description.text.trim(),
         template: _template,
+        access: _list(_access.text),
+        writes: _writes,
       ),
     );
   }
@@ -106,8 +150,13 @@ class _NewViewDialogState extends State<NewViewDialog> {
     final c = context.colors;
     final s = S.current;
     final id = _id;
-    InputDecoration field(String label, [String? hint]) =>
-        InputDecoration(labelText: label, hintText: hint, isDense: true);
+    // Room above and below the text: the caret does not fill the field.
+    InputDecoration field(String label, [String? hint]) => InputDecoration(
+      labelText: label,
+      hintText: hint,
+      alignLabelWithHint: true,
+      contentPadding: Insets.formField,
+    );
     final text = TextStyle(fontSize: FontSizes.lg, color: c.text1);
     return Dialog(
       backgroundColor: c.ground1,
@@ -125,7 +174,7 @@ class _NewViewDialogState extends State<NewViewDialog> {
             spacing: 12,
             children: [
               Text(
-                s.viewsNewTitle,
+                _new ? s.viewsNewTitle : s.viewsDetailsTitle,
                 style: Theme.of(context).textTheme.titleLarge,
               ),
               TextField(
@@ -136,10 +185,11 @@ class _NewViewDialogState extends State<NewViewDialog> {
                 style: text,
                 decoration: field(s.viewsNewName, s.viewsNewNameHint),
               ),
-              Text(
-                id == null ? s.viewsNewIdNone : s.viewsNewId(id),
-                style: TextStyle(fontSize: FontSizes.md, color: c.text3),
-              ),
+              if (_new)
+                Text(
+                  id == null ? s.viewsNewIdNone : s.viewsNewId(id),
+                  style: TextStyle(fontSize: FontSizes.md, color: c.text3),
+                ),
               TextField(
                 key: const ValueKey('new-view-tags'),
                 controller: _tags,
@@ -149,22 +199,39 @@ class _NewViewDialogState extends State<NewViewDialog> {
               TextField(
                 key: const ValueKey('new-view-description'),
                 controller: _description,
-                minLines: 1,
-                maxLines: 3,
+                // a memo: several lines, Enter makes a new one
+                minLines: 3,
+                maxLines: 6,
+                keyboardType: TextInputType.multiline,
                 style: text,
                 decoration: field(s.viewsNewDescription),
               ),
-              PillTabs(
-                label: s.viewsNewStart,
-                tabs: [
-                  for (final t in ViewTemplateChoice.values)
-                    PillTabVm(id: t.name, label: t.label),
-                ],
-                selected: _template.name,
-                onSelect: (t) => setState(
-                  () => _template = ViewTemplateChoice.values.byName(t),
+              TextField(
+                key: const ValueKey('new-view-access'),
+                controller: _access,
+                style: text,
+                decoration: field(s.viewsOpens, s.viewsOpensHint),
+              ),
+              SwitchRow(
+                title: s.viewsMayWrite,
+                description: s.viewsMayWriteNote,
+                vm: FieldVm(
+                  value: _writes,
+                  onChanged: (on) => setState(() => _writes = on),
                 ),
               ),
+              if (_new)
+                PillTabs(
+                  label: s.viewsNewStart,
+                  tabs: [
+                    for (final t in ViewTemplateChoice.values)
+                      PillTabVm(id: t.name, label: t.label),
+                  ],
+                  selected: _template.name,
+                  onSelect: (t) => setState(
+                    () => _template = ViewTemplateChoice.values.byName(t),
+                  ),
+                ),
               Gaps.sm,
               Row(
                 mainAxisAlignment: .end,
@@ -175,7 +242,7 @@ class _NewViewDialogState extends State<NewViewDialog> {
                     onPressed: () => Navigator.of(context).pop(),
                   ),
                   Button.primary(
-                    label: s.viewsCreate,
+                    label: _new ? s.viewsCreate : s.viewsSave,
                     onPressed: id == null ? null : _done,
                   ),
                 ],

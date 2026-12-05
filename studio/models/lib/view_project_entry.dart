@@ -44,6 +44,13 @@ abstract class ViewProjectEntry with _$ViewProjectEntry {
 
     /// The draft differs from the last version (false with no version).
     @Default(false) bool draftChanged,
+
+    /// The project may set values and run actions; off: it only shows.
+    @Default(false) bool writes,
+
+    /// The publication was taken back: the versions stay, no viewer opens
+    /// them until it is published again.
+    @Default(false) bool withdrawn,
   }) = _ViewProjectEntry;
 
   const ViewProjectEntry._();
@@ -53,6 +60,7 @@ abstract class ViewProjectEntry with _$ViewProjectEntry {
 
   ViewProjectStatus get status => switch (published) {
     null => .neverPublished,
+    _ when withdrawn => .withdrawn,
     _ when draftChanged => .draftChanged,
     _ => .published,
   };
