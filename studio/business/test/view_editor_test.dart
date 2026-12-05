@@ -1,0 +1,166 @@
+// The views builder's draft (docs/design/specs/views-builder.md, phase 5):
+// edits, undo and redo, pages, and the save that follows each edit.
+import 'package:async_redux/async_redux.dart';
+import 'package:business/redux/app_state.dart';
+import 'package:business/redux/view_editor/actions/close_view_editor_action.dart';
+import 'package:business/redux/view_editor/actions/edit_view_draft_action.dart';
+import 'package:business/redux/view_editor/actions/open_view_editor_action.dart';
+import 'package:business/redux/view_editor/actions/select_view_part_action.dart';
+import 'package:business/redux/view_editor/actions/set_view_editor_page_action.dart';
+import 'package:business/redux/view_editor/actions/set_view_editor_width_action.dart';
+import 'package:business/redux/view_editor/actions/undo_view_edit_action.dart';
+import 'package:business/redux/views/actions/create_view_project_action.dart';
+import 'package:business/redux/views/actions/publish_view_project_action.dart';
+import 'package:business/wyrm/decode/view_doc.dart';
+import 'package:business/wyrm/decode/view_draft.dart';
+import 'package:business/wyrm/views/view_editor.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:models/json_value.dart';
+import 'package:models/view_project_meta.dart';
+import 'package:models/view_project_status.dart';
+import 'package:storage/storage.dart';
+
+import 'support/fake_wyrm.dart';
+
+void main() {
+  late InMemoryKeyValueStorage settings;
+
+  Future<Store<AppState>> editor() async {
+    settings = InMemoryKeyValueStorage();
+    final store = fakeStore(
+      settings: settings,
+      clock: () => DateTime.utc(2026, 12, 5, 10),
+    );
+    await store.dispatchAndWait(
+      CreateViewProjectAction(const ViewProjectMeta(title: 'Pump station')),
+    );
+    await store.dispatchAndWait(OpenViewEditorAction('pump-station'));
+    return store;
+  }
+
+  Future<void> edit(Store<AppState> store, ViewEdit e) =>
+      store.dispatchAndWait(EditViewDraftAction(e));
+
+  SelectViewEditor of(Store<AppState> store) => SelectViewEditor(store.state);
+
+  List<String> onPage(Store<AppState> store) => [
+    for (final l in layersOf(of(store).draft!)) l.id,
+  ];
+
+  test('opens on the home page of the draft', () async {
+    final store = await editor();
+    expect(of(store).project, 'pump-station');
+    expect(of(store).pages.map((p) => p.id), ['overview']);
+    expect(of(store).page, 'overview');
+    expect(onPage(store), ['root', 'title']);
+
+    await store.dispatchAndWait(OpenViewEditorAction('gone'));
+    expect(of(store).project, 'pump-station');
+  });
+
+  test('a part is added to the picked container, picked, and saved', () async {
+    final store = await editor();
+    await edit(store, const ViewEditAdd('Card'));
+    expect(of(store).selected, 'card1');
+    await edit(store, const ViewEditAdd('Lamp'));
+    expect(onPage(store), ['root', 'title', 'card1', 'lamp1']);
+    expect(of(store).selected, 'lamp1');
+
+    final kept = (await ViewProjects(settings).read('pump-station'))!;
+    final doc = parseViewDoc(kept.docs['overview.a2ui.jsonl']!);
+    expect(doc.components.keys, containsAll(['card1', 'lamp1']));
+    expect(doc.faults, isEmpty);
+  });
+
+  test('undo and redo walk the edits; a new edit ends redo', () async {
+    final store = await editor();
+    await edit(store, const ViewEditAdd('Value'));
+    await edit(store, const ViewEditAdd('Lamp'));
+    expect(onPage(store), ['root', 'title', 'value1', 'lamp1']);
+
+    await store.dispatchAndWait(UndoViewEditAction());
+    expect(onPage(store), ['root', 'title', 'value1']);
+    expect(of(store).selected, isNull);
+    expect((of(store).canUndo, of(store).canRedo), (true, true));
+
+    await store.dispatchAndWait(UndoViewEditAction(redo: true));
+    expect(onPage(store), ['root', 'title', 'value1', 'lamp1']);
+
+    await store.dispatchAndWait(UndoViewEditAction());
+    await edit(store, const ViewEditAdd('Button'));
+    expect(of(store).canRedo, isFalse);
+    expect(onPage(store), ['root', 'title', 'value1', 'button1']);
+
+    final kept = (await ViewProjects(settings).read('pump-station'))!;
+    expect(
+      parseViewDoc(kept.docs['overview.a2ui.jsonl']!).components.keys,
+      isNot(contains('lamp1')),
+    );
+  });
+
+  test('move, property and remove act on the picked part', () async {
+    final store = await editor();
+    await edit(store, const ViewEditAdd('Value'));
+    await edit(store, const ViewEditMove(-1));
+    expect(onPage(store), ['root', 'value1', 'title']);
+
+    await edit(store, const ViewEditProp('label', JsonText('Flow')));
+    expect(of(store).draft!.parts['value1']!.raw['label'], 'Flow');
+    final same = store.state;
+    await edit(store, const ViewEditProp('label', JsonText('Flow')));
+    expect(identical(store.state.viewEditor, same.viewEditor), isTrue);
+
+    await edit(store, const ViewEditRemove());
+    expect(onPage(store), ['root', 'title']);
+    expect(of(store).selected, isNull);
+    final before = store.state.viewEditor;
+    await edit(store, const ViewEditRemove());
+    expect(identical(store.state.viewEditor, before), isTrue);
+  });
+
+  test('a new page is a grid; its cells are set at the stage width', () async {
+    final store = await editor();
+    await edit(store, const ViewEditAddPage('Trends'));
+    expect(of(store).pages.map((p) => p.id), ['overview', 'trends']);
+    expect(of(store).page, 'trends');
+    expect(onPage(store), ['root']);
+
+    await edit(store, const ViewEditAdd('Trend'));
+    store.dispatchSync(SetViewEditorWidthAction(.tablet));
+    await edit(store, const ViewEditCell(columns: 12, rows: 3));
+    expect(cellOf(of(store).draft!, 'trend1')!.raw, {
+      'w': 8,
+      'tablet': 12,
+      'h': 3,
+    });
+
+    await edit(store, const ViewEditAddPage('Trends'));
+    expect(of(store).pages.map((p) => p.id).last, 'trends-2');
+
+    store.dispatchSync(SetViewEditorPageAction('overview'));
+    expect(of(store).page, 'overview');
+    expect(of(store).selected, isNull);
+
+    final entry = store.state.views.projects.single;
+    expect(entry.pages, ['Overview', 'Trends', 'Trends']);
+  });
+
+  test('an edit after a publish marks the draft changed', () async {
+    final store = await editor();
+    await store.dispatchAndWait(PublishViewProjectAction('pump-station'));
+    await edit(store, const ViewEditAdd('Value'));
+    expect(
+      store.state.views.projects.single.status,
+      ViewProjectStatus.draftChanged,
+    );
+  });
+
+  test('a pick and leaving the builder', () async {
+    final store = await editor();
+    store.dispatchSync(SelectViewPartAction('title'));
+    expect(of(store).selected, 'title');
+    store.dispatchSync(CloseViewEditorAction());
+    expect(of(store).project, isNull);
+    expect(of(store).draft, isNull);
+  });
+}

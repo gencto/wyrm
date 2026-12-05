@@ -124,6 +124,9 @@ List<ViewLayer> layersOf(ViewPageDraft d) {
   return out;
 }
 
+/// The ids of the parts [part] holds, in order.
+List<String> childIdsOfPart(JsonMap part) => childIdsOf(part).toList();
+
 /// The part that holds [id]; null for the root and for what nothing holds.
 String? parentOf(ViewPageDraft d, String id) {
   for (final MapEntry(:key, :value) in d.parts.entries) {

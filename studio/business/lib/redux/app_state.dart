@@ -29,6 +29,7 @@ import 'system/models/system_state.dart';
 import 'tasks/models/tasks_state.dart';
 import 'theme/models/theme_state.dart';
 import 'updates/models/updates_state.dart';
+import 'view_editor/models/view_editor_state.dart';
 import 'views/models/views_state.dart';
 import 'window/models/window_state.dart';
 
@@ -71,6 +72,7 @@ abstract class AppState with _$AppState {
     required DeviceState device,
     required DiscoveryState discovery,
     required ClockState clock,
+    required ViewEditorState viewEditor,
   }) = _AppState;
 
   factory AppState.initial() => const AppState(
@@ -105,5 +107,6 @@ abstract class AppState with _$AppState {
     device: DeviceState(),
     discovery: DiscoveryState(),
     clock: ClockState(),
+    viewEditor: ViewEditorState(),
   );
 }

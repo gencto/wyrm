@@ -260,6 +260,7 @@ class _StateChangeObserver implements StateObserver<AppState> {
       if (prev.device != next.device) 'device',
       if (prev.discovery != next.discovery) 'discovery',
       if (prev.clock != next.clock) 'clock',
+      if (prev.viewEditor != next.viewEditor) 'viewEditor',
     ];
   }
 }

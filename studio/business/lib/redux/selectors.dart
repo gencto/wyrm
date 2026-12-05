@@ -141,6 +141,7 @@ import '../wyrm/decode/live_values.dart';
 import '../wyrm/decode/package_info.dart';
 import '../wyrm/decode/sys_status.dart';
 import '../wyrm/decode/view_doc.dart';
+import '../wyrm/decode/view_draft.dart';
 import '../wyrm/device_keys.dart';
 import '../wyrm/discovery.dart' show RangeFault, codeGroups;
 import '../wyrm/explorer.dart';
@@ -165,7 +166,9 @@ import '../wyrm/shell.dart';
 import '../wyrm/sites.dart';
 import '../wyrm/task_facts.dart';
 import '../wyrm/trend_window.dart';
+import '../wyrm/views/view_editor.dart';
 import '../wyrm/views/view_now.dart' show shownChecksOf, viewNow;
+import '../wyrm/views/view_project.dart' show ViewPageDef;
 import '../wyrm/views/view_projects.dart' show labProjectOf;
 import '../wyrm/views/view_shell.dart';
 import 'access/actions/retrieve_access_action.dart';
@@ -218,6 +221,7 @@ import 'tasks/actions/approve_task_action.dart';
 import 'tasks/actions/retrieve_tasks_action.dart';
 import 'updates/actions/rollback_package_action.dart';
 import 'updates/actions/update_package_action.dart';
+import 'view_editor/models/view_editor_state.dart';
 import 'views/actions/open_views_lab_action.dart';
 import 'views/actions/run_view_action.dart';
 
@@ -275,6 +279,7 @@ mixin Selectors {
   SelectDevice get device => SelectDevice(state);
   SelectDiscovery get discovery => SelectDiscovery(state);
   SelectClock get clock => SelectClock(state);
+  SelectViewEditor get viewEditor => SelectViewEditor(state);
 }
 
 /// [Selectors] over a state and the [Waiting] its maker handed it: a view
@@ -3489,3 +3494,39 @@ extension type SelectViews(AppState _state) {
 
 /// How many projects the tray's menu names (owner, 2026-12-02).
 const trayProjectCount = 5;
+
+extension type SelectViewEditor(AppState _state) {
+  ViewEditorState get _e => _state.viewEditor;
+
+  /// The id of the project being edited; null: the builder is closed.
+  String? get project => _e.project;
+
+  /// The project being edited, as the list names it.
+  ViewProjectEntry? get entry =>
+      _state.views.projects.where((p) => p.id == _e.project).firstOrNull;
+
+  /// The draft's pages, in the manifest's order.
+  List<ViewPageDef> get pages => editorPagesOf(_e.docs, _e.manifest);
+
+  /// The id of the page on the stage.
+  String? get page => _e.page;
+
+  /// The page on the stage as a draft; null when its document does not
+  /// read.
+  ViewPageDraft? get draft => stageDraftOf(_e);
+
+  /// The id of the part picked.
+  String? get selected => _e.selected;
+
+  /// [selected] when the draft [docs] still has that part on the page.
+  String? selectedIn(IMap<String, String> docs) {
+    final draft = stageDraftOf(_e.copyWith(docs: docs));
+    return draft != null && draft.parts.containsKey(_e.selected)
+        ? _e.selected
+        : null;
+  }
+
+  ViewCellWidth get width => _e.width;
+  bool get canUndo => _e.undo.isNotEmpty;
+  bool get canRedo => _e.redo.isNotEmpty;
+}
