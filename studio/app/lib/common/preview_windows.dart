@@ -6,6 +6,7 @@ import 'package:business/redux/app_state.dart';
 import 'package:business/wyrm/decode/preview_handoff.dart';
 import 'package:business/wyrm/views/preview_push.dart';
 import 'package:desktop_multi_window/desktop_multi_window.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:logging/logging.dart';
 import 'package:models/preview_call.dart';
@@ -35,11 +36,18 @@ final class PreviewWindows {
 
   static final _log = Logger('studio.preview');
 
+  /// The preview windows of the running Studio, once installed: the tray
+  /// opens them; a live test opens them the same way.
+  @visibleForTesting
+  static PreviewWindows? get running => _running;
+  static PreviewWindows? _running;
+
   AppDependencies get _deps => _store.dependencies! as AppDependencies;
 
   /// Answers the preview windows, and closes them all when the session
   /// ends (a log-out, an expiry).
   Future<void> install() async {
+    _running = this;
     await _channel.setMethodCallHandler(_answer);
     _ended = _store.onChange
         .map((s) => SelectSession(s).isAvailable)
@@ -54,6 +62,9 @@ final class PreviewWindows {
   }
 
   Future<void> dispose() async {
+    if (_running == this) {
+      _running = null;
+    }
     await _ended?.cancel();
     await _push?.cancel();
     await _channel.setMethodCallHandler(null);
@@ -67,7 +78,9 @@ final class PreviewWindows {
     if (PreviewCall.fromWire(call.method) != .handoff || id == null) {
       throw MissingPluginException('preview: ${call.method}');
     }
-    return (await _deps.previewHandoff(id))?.toWire();
+    final handoff = await _deps.previewHandoff(id);
+    _log.fine('preview $id: handoff ${handoff == null ? 'refused' : 'given'}');
+    return handoff?.toWire();
   }
 
   /// Hands [project], as the views lab holds it now, to its preview window
@@ -121,6 +134,10 @@ final class PreviewWindows {
       _log.warning('preview $id: its native window was not found');
     }
     await controller.show();
+    // Opened from the tray's menu, Studio is not the active app: the new
+    // window comes to the front as the key window (seen live 2026-12-05:
+    // it opened behind the focus, its title bar grey).
+    window?.focus();
   }
 
   /// Closes every preview window.

@@ -54,6 +54,9 @@ dev_dependencies:
   archive: ^4.7.1
   auto_route_generator: ^10.6.0
   build_runner: ^2.16.1
+  # The preview windows' live test starts the real entrypoint (test_driver/).
+  flutter_driver:
+    sdk: flutter
   flutter_test:
     sdk: flutter
   integration_test:
@@ -62,6 +65,8 @@ dev_dependencies:
   # The error tests build a store over in-memory storage.
   storage:
     path: ../storage
+  # The live driver of the preview windows (test_driver/) runs on the VM.
+  test: ^1.32.0
   # The log-in tests open the settings link through a fake launcher.
   url_launcher_platform_interface: ^2.3.2
 

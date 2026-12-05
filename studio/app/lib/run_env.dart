@@ -47,7 +47,12 @@ final class _UiPrompts implements DevicePrompts {
   String confirm(String site) => promptConfirm(site);
 }
 
-Future<void> runEnv(Environment env) async {
+/// Starts Studio on [env]. [onStore] is handed the store once it is made:
+/// the live driver of the preview windows (test_driver/) steps through it.
+Future<void> runEnv(
+  Environment env, {
+  @visibleForTesting void Function(Store<AppState> store)? onStore,
+}) async {
   WidgetsFlutterBinding.ensureInitialized();
 
   SystemChrome.setSystemUIOverlayStyle(
@@ -80,6 +85,7 @@ Future<void> runEnv(Environment env) async {
   }
 
   installFaultHooks(store);
+  onStore?.call(store);
 
   await (store.dependencies! as AppDependencies).warmUp();
 
