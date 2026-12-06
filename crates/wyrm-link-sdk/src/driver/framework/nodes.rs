@@ -537,8 +537,9 @@ impl<D: Driver> Framework<D> {
                     );
                     (task, nudge)
                 });
+                let gen = run_token();
                 let view = Arc::new(tokio::sync::RwLock::new(View {
-                    gen: 0,
+                    gen,
                     devs: devs.clone(),
                     names: self.dev_names(name),
                     since: tokio::time::Instant::now(),
@@ -556,13 +557,13 @@ impl<D: Driver> Framework<D> {
                     )
                     .in_current_span(),
                 );
-                let (tickers, tick_stop) = self.start_tickers(&devs, &tx, &view, 0, server).await;
+                let (tickers, tick_stop) = self.start_tickers(&devs, &tx, &view, gen, server).await;
                 let run = ConnRun {
                     tx,
                     acting,
                     note,
                     view,
-                    gen: 0,
+                    gen,
                     stop,
                     owner,
                     tickers,
@@ -698,6 +699,7 @@ impl<D: Driver> Framework<D> {
             tx: Some(tx),
             slot: run.acting.clone(),
         };
+        let gen = run.gen;
         let bound = timeout_ms.map(|ms| Duration::from_millis(ms.into()));
         // The SDK's bound on this call, counted from the request.
         let deadline = out.since() + bound.unwrap_or_else(|| self.ctx.driver_timeout());
@@ -710,7 +712,7 @@ impl<D: Driver> Framework<D> {
                 point,
                 action: action.to_owned(),
                 args,
-                gen: run.gen,
+                gen,
                 bound,
                 deadline,
                 reply,
@@ -730,6 +732,7 @@ impl<D: Driver> Framework<D> {
                         Some((ctx, conn, dev, action)) => {
                             let ev = FwEvent::<D>::Import {
                                 conn,
+                                gen,
                                 dev,
                                 action,
                                 answer: v,
@@ -776,7 +779,7 @@ impl<D: Driver> Framework<D> {
         }
         let gen = {
             let mut v = run.view.write().await;
-            v.gen += 1;
+            v.gen = run_token();
             v.devs = devs.clone();
             v.names = names;
             v.since = tokio::time::Instant::now();

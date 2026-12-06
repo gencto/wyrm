@@ -20,6 +20,27 @@ use wyrm_link_sdk::TestHarness;
 
 type H = TestHarness<Mbus>;
 
+#[tokio::test]
+async fn primary_reads_without_reset_advance_the_frame_count_bit() {
+    use wyrm_link_mbus::bus::{Bus, Meter, Start};
+
+    let meter = sim::Meter::new(1, "12345678", 0x2C2D, 0x1B, 0x04)
+        .telegram("04 06 01 00 00 00")
+        .telegram("04 06 02 00 00 00")
+        .telegram("04 06 03 00 00 00");
+    let sim = sim::spawn_with("127.0.0.1:0", vec![meter]).await.unwrap();
+    let stream = tokio::net::TcpStream::connect(sim.addr()).await.unwrap();
+    let mut bus = Bus::new(Box::new(stream), Duration::from_secs(1), 0);
+    for _ in 0..2 {
+        let cycle = bus
+            .cycle(&Meter::Primary(1), Start::Nothing, 3)
+            .await
+            .unwrap();
+        assert_eq!(cycle.telegrams.len(), 3);
+        assert!(!cycle.truncated);
+    }
+}
+
 fn map(kv: &[(&str, Value)]) -> Value {
     Value::Map(
         kv.iter()

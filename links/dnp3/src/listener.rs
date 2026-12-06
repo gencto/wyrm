@@ -139,7 +139,8 @@ fn open(
         debug!(%peer, "closed: not in allowed_peers");
         return;
     }
-    if sessions.len() >= cfg.max_sessions {
+    // One extra socket may identify itself and replace an existing session.
+    if sessions.len() > cfg.max_sessions {
         warn!(%peer, "closed: {} sessions are open", sessions.len());
         return;
     }
@@ -152,6 +153,7 @@ fn open(
         identify: cfg.identify,
         default_address: cfg.default_address,
         arrivals: cfg.arrivals.clone(),
+        max_sessions: cfg.max_sessions,
     });
     let ch = channel::Cfg {
         master: cfg.master,

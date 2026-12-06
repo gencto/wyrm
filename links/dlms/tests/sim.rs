@@ -360,6 +360,37 @@ async fn a_wrong_password_fails_the_device() {
     h.stop().await;
 }
 
+#[tokio::test]
+async fn changing_credentials_reopens_the_association() {
+    use wyrm_link_dlms::acse::Auth;
+    use wyrm_link_dlms::session::{Key, Login, Session};
+
+    let sim = start(
+        Meter::standard().with_password("12345678"),
+        Framing::Wrapper,
+    )
+    .await;
+    let stream = tokio::net::TcpStream::connect(sim.addr()).await.unwrap();
+    let mut session = Session::new(Box::new(stream), Framing::Wrapper, Duration::from_secs(2));
+    let login = Login {
+        key: Key {
+            client: 16,
+            server: 1,
+            physical: 0,
+        },
+        auth: Auth::low(b"12345678".to_vec()),
+        max_pdu: 1024,
+    };
+    session.associate(&login).await.unwrap();
+    let wrong = Login {
+        auth: Auth::low(b"wrong".to_vec()),
+        ..login.clone()
+    };
+    let err = session.associate(&wrong).await.unwrap_err();
+    assert!(err.to_string().contains("authentication-failure"), "{err}");
+    session.associate(&login).await.unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn object_clock_and_profile_actions() {
     let sim = start(Meter::standard(), Framing::Hdlc).await;

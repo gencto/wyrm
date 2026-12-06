@@ -122,6 +122,7 @@ pub(super) enum FwEvent<D: Driver> {
     /// it and answer the caller.
     Import {
         conn: String,
+        gen: u64,
         dev: String,
         action: String,
         answer: Value,

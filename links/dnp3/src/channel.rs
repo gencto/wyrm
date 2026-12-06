@@ -264,6 +264,8 @@ pub enum End {
     Replaced,
     #[error("no frame from the outstation to identify it")]
     NotIdentified,
+    #[error("the listener has no room for another outstation")]
+    ListenerFull,
     /// Seen by a caller whose channel is gone without a word.
     #[error("the session ended")]
     Gone,
@@ -374,6 +376,7 @@ pub struct Listened {
     /// The outstation address of a session identified by IP that sent no
     /// frame in time.
     pub default_address: u16,
+    pub max_sessions: usize,
     /// Where the identified outstations go (`None`: `auto_add` is off).
     pub arrivals: Option<mpsc::Sender<Arrival<crate::Dev>>>,
 }
@@ -684,7 +687,7 @@ impl Task {
             match &self.role {
                 Role::Listened(l) if l.identify_by == IdentifyBy::PeerIp => {
                     let address = l.default_address;
-                    self.identify(address);
+                    self.identify(address)?;
                 }
                 _ => return Err(End::NotIdentified),
             }
@@ -693,17 +696,16 @@ impl Task {
     }
 
     /// Register the session under its identity and report the outstation.
-    fn identify(&mut self, address: u16) {
+    fn identify(&mut self, address: u16) -> Result<(), End> {
         let Role::Listened(l) = &self.role else {
-            return;
+            return Ok(());
         };
         let identity = match l.identify_by {
             IdentifyBy::PeerIp => Identity::Ip(l.peer.ip()),
             IdentifyBy::LinkAddress => Identity::Address(address),
         };
-        self.identity = Some((identity, address));
         let Some(chan) = self.chan.take() else {
-            return;
+            return Ok(());
         };
         let info = SessionInfo {
             id: self.cfg.id,
@@ -714,7 +716,14 @@ impl Task {
             counters: self.counters.clone(),
             kill: self.kill.clone(),
         };
-        let old = self.shared.lock().sessions.insert(identity, info);
+        let old = {
+            let mut state = self.shared.lock();
+            if state.sessions.len() >= l.max_sessions && !state.sessions.contains_key(&identity) {
+                return Err(End::ListenerFull);
+            }
+            state.sessions.insert(identity, info)
+        };
+        self.identity = Some((identity, address));
         if let Some(old) = old {
             debug!(peer = %l.peer, "a new session of {identity:?} replaces session {}", old.id);
             old.kill.notify_one();
@@ -735,7 +744,7 @@ impl Task {
                 Ok(dev) => dev,
                 Err(e) => {
                     debug!(peer = %l.peer, "arrival not reported: {e}");
-                    return;
+                    return Ok(());
                 }
             };
             let arrival = Arrival {
@@ -747,6 +756,7 @@ impl Task {
                 debug!(peer = %l.peer, "arrival not reported: the queue is full");
             }
         }
+        Ok(())
     }
 
     /// A source this channel takes frames from: an outstation the link
@@ -789,7 +799,7 @@ impl Task {
             return Ok(());
         }
         if self.identity.is_none() && matches!(self.role, Role::Listened(_)) {
-            self.identify(frame.src);
+            self.identify(frame.src)?;
         }
         if !self.accepts(frame.src) {
             debug!(
@@ -1112,6 +1122,7 @@ mod tests {
             identify_by: IdentifyBy::PeerIp,
             identify: Duration::from_secs(5),
             default_address: 1024,
+            max_sessions: 2,
             arrivals: None,
         })
     }
@@ -1161,8 +1172,48 @@ mod tests {
         })
         .await;
         assert_eq!(value(&shared.lock(), a, 1), None);
-        // the session ends: its image goes, the other stays
-        drop(fars.remove(0));
+        // A new identity cannot take a full listener's slot.
+        let (io, mut far) = tokio::io::duplex(4096);
+        let (_chan, task) = start(
+            Box::new(io),
+            cfg(13),
+            shared.clone(),
+            listened("10.0.0.3:2000"),
+        );
+        let rejected = tokio::spawn(task);
+        far.write_all(&frames(1024, Function::UnsolicitedResponse, 0, &ai(0, 3)))
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(2), rejected)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(shared.lock().sessions.len(), 2);
+
+        // A reconnect of an existing identity can replace it at capacity.
+        let (io, mut far) = tokio::io::duplex(4096);
+        let (_chan, task) = start(
+            Box::new(io),
+            cfg(14),
+            shared.clone(),
+            listened("10.0.0.1:2001"),
+        );
+        tasks.push(tokio::spawn(task));
+        far.write_all(&frames(1024, Function::UnsolicitedResponse, 0, &ai(0, 4)))
+            .await
+            .unwrap();
+        until("replacement image", || {
+            let state = shared.lock();
+            state
+                .sessions
+                .get(&a)
+                .is_some_and(|session| session.id == 14)
+                && value(&state, a, 0) == Some(Raw::Int(4))
+        })
+        .await;
+
+        // the replacement ends: its image goes, the other stays
+        drop(far);
         until("the image gone", || !shared.lock().outs.contains_key(&a)).await;
         assert!(shared.lock().outs.contains_key(&b));
         for t in tasks {

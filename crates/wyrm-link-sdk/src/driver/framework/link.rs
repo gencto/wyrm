@@ -161,12 +161,27 @@ impl<D: Driver> Link for Framework<D> {
                 },
                 FwEvent::Import {
                     conn,
+                    gen,
                     dev,
                     action,
                     answer,
                     out,
                 } => {
                     self.settle_arrivals(&mut came).await;
+                    let current = self
+                        .conns
+                        .get(&conn)
+                        .and_then(|c| c.run.as_ref())
+                        .is_some_and(|run| run.gen == gen);
+                    if !current {
+                        let _ = out
+                            .error(LinkError::new(
+                                Status::Busy,
+                                "connection plan changed: try again",
+                            ))
+                            .await;
+                        continue;
+                    }
                     let parts = [conn, dev];
                     let r = match self.device_import(&parts, &action, &answer).await {
                         Ok(v) => out.reply(v).await,

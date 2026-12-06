@@ -425,6 +425,8 @@ pub struct Bus {
     buf: Vec<u8>,
     timeout: Duration,
     retries: u8,
+    /// The next class-2 frame count bit, indexed by primary or selection address.
+    next_fcb: [bool; 256],
     /// RS-485: direction control and echo.
     half: Option<HalfDuplex>,
     /// Requests and their fate since the last [`Bus::take_outcomes`].
@@ -442,6 +444,7 @@ impl Bus {
             buf: Vec::new(),
             timeout,
             retries,
+            next_fcb: [true; 256],
             half: None,
             outcomes: Vec::new(),
         }
@@ -626,7 +629,9 @@ impl Bus {
 
     /// `SND_NKE` to `a`: the meter resets its link layer.
     pub async fn snd_nke(&mut self, a: u8) -> Result<(), BusError> {
-        self.acknowledged(&Frame::short(Control::SndNke, a)).await
+        self.acknowledged(&Frame::short(Control::SndNke, a)).await?;
+        self.next_fcb[usize::from(a)] = true;
+        Ok(())
     }
 
     /// `SND_UD` to `a` with `ci` and `data`.
@@ -637,11 +642,16 @@ impl Bus {
             ci,
             data,
         };
-        self.acknowledged(&f).await
+        self.acknowledged(&f).await?;
+        if ci == Ci::Reset {
+            self.next_fcb[usize::from(a)] = true;
+        }
+        Ok(())
     }
 
     /// `REQ_UD2` to `a`: one telegram.
-    pub async fn req_ud2(&mut self, a: u8, fcb: bool) -> Result<Telegram, BusError> {
+    async fn req_ud2(&mut self, a: u8) -> Result<Telegram, BusError> {
+        let fcb = self.next_fcb[usize::from(a)];
         match self
             .exchange(&Frame::short(Control::ReqUd2 { fcb }, a))
             .await?
@@ -658,6 +668,7 @@ impl Bus {
                         wanted: a,
                     });
                 }
+                self.next_fcb[usize::from(a)] = !fcb;
                 Ok(records::parse_telegram(from, ci, data)?)
             }
             other => Err(BusError::Unexpected {
@@ -694,6 +705,9 @@ impl Bus {
                 self.buf.clear();
             }
             self.buf.clear();
+        }
+        if answer == Select::One {
+            self.next_fcb[usize::from(ADDR_NETWORK)] = true;
         }
         Ok(answer)
     }
@@ -754,11 +768,9 @@ impl Bus {
     ) -> Result<Cycle, BusError> {
         let a = self.reach(target, start).await?;
         let mut telegrams = Vec::new();
-        let mut fcb = true;
         let mut more = true;
         while more && telegrams.len() < usize::from(max.max(1)) {
-            let t = self.req_ud2(a, fcb).await?;
-            fcb = !fcb;
+            let t = self.req_ud2(a).await?;
             more = t.more;
             telegrams.push(t);
         }
@@ -792,7 +804,7 @@ impl Bus {
 
     /// The header of a meter that answered, for a scan.
     async fn read_found(&mut self, target: Meter, a: u8) -> Result<Found, BusError> {
-        let state = match self.req_ud2(a, true).await {
+        let state = match self.req_ud2(a).await {
             Ok(t) => FoundState::Read {
                 header: t.header,
                 primary: t.address,

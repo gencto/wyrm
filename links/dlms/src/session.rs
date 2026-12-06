@@ -214,8 +214,9 @@ fn broken(e: std::io::Error) -> SessionError {
 }
 
 /// An open association.
-#[derive(Debug, Clone, Copy)]
 struct Assoc {
+    auth: Auth,
+    proposed_max_pdu: u16,
     conformance: Conformance,
     /// The longest APDU the server takes.
     max_pdu: u16,
@@ -709,8 +710,11 @@ impl Session {
     /// Open the association of `login` unless it is open.
     pub async fn associate(&mut self, login: &Login) -> Result<()> {
         let key = login.key;
-        if self.assocs.contains_key(&key) {
-            return Ok(());
+        if let Some(assoc) = self.assocs.get(&key) {
+            if assoc.auth == login.auth && assoc.proposed_max_pdu == login.max_pdu {
+                return Ok(());
+            }
+            self.release(&key).await?;
         }
         let aarq = acse::aarq(&login.auth, acse::PROPOSED, login.max_pdu);
         let started = Instant::now();
@@ -733,6 +737,8 @@ impl Session {
                 self.assocs.insert(
                     key,
                     Assoc {
+                        auth: login.auth.clone(),
+                        proposed_max_pdu: login.max_pdu,
                         conformance,
                         max_pdu,
                         no_lists: false,
