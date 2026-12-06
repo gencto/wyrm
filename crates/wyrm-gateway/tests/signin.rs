@@ -17,11 +17,12 @@
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
+use ring::rand::{SecureRandom, SystemRandom};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -31,8 +32,38 @@ use wyrm_core::Value;
 use wyrm_gateway::{AuditEvent, Gateway, GatewayConfig};
 use wyrm_link_sdk::harness::{isolated_config, SITE};
 
-const ADMIN_PW: &str = "admin password";
 const KEY: &[u8] = b"test state key";
+
+/// Generate each fixture's credentials once per integration-test process.
+struct Passwords {
+    admin: String,
+    service: String,
+    olena: String,
+    boss: String,
+    guest: String,
+    ops: String,
+    local_boss: String,
+    wrong: String,
+}
+
+static PASSWORDS: LazyLock<Passwords> = LazyLock::new(|| {
+    let random = SystemRandom::new();
+    let password = || {
+        let mut bytes = [0; 24];
+        random.fill(&mut bytes).unwrap();
+        URL_SAFE_NO_PAD.encode(bytes)
+    };
+    Passwords {
+        admin: password(),
+        service: password(),
+        olena: password(),
+        boss: password(),
+        guest: password(),
+        ops: password(),
+        local_boss: password(),
+        wrong: password(),
+    }
+});
 
 fn temp_dir(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("wyrm-signin-{name}-{}", std::process::id()));
@@ -119,7 +150,7 @@ impl Env {
         let audit = Arc::new(Mutex::new(Vec::new()));
         let sink = audit.clone();
         gw.set_audit(move |e| sink.lock().unwrap().push(e));
-        gw.ensure_admin("root", ADMIN_PW).unwrap();
+        gw.ensure_admin("root", PASSWORDS.admin.as_str()).unwrap();
         let session = zenoh::open(isolated_config()).await.unwrap();
         let (stop, rx) = oneshot::channel::<()>();
         tokio::spawn(gw.clone().serve(session.clone(), async {
@@ -198,7 +229,7 @@ impl Env {
     }
 
     async fn admin(&self) -> String {
-        let r = self.login("root", ADMIN_PW, None).await;
+        let r = self.login("root", PASSWORDS.admin.as_str(), None).await;
         assert_eq!(r.status, 200, "{:?}", r.body);
         text(&r.body, "session")
     }
@@ -281,7 +312,6 @@ mod ber {
 
 const IN_CHAIN: &str = "1.2.840.113556.1.4.1941";
 const SVC_DN: &str = "cn=svc,dc=corp,dc=example";
-const SVC_PW: &str = "service password";
 const USERS: &str = "ou=people,dc=corp,dc=example";
 
 #[derive(Clone, Default)]
@@ -424,7 +454,7 @@ async fn ldap_conn(mut s: TcpStream, dir: Arc<Mutex<Dir>>) {
                 let (dn, pw) = (k[1].text(), k[2].text());
                 let mut d = dir.lock().unwrap();
                 d.binds.push((dn.clone(), pw.is_empty()));
-                let ok = (dn == SVC_DN && pw == SVC_PW)
+                let ok = (dn == SVC_DN && pw == PASSWORDS.service.as_str())
                     || (!pw.is_empty()
                         && d.entries.iter().any(|e| {
                             e.dn.eq_ignore_ascii_case(&dn) && e.password.as_deref() == Some(&pw)
@@ -498,9 +528,9 @@ fn corp() -> (Arc<Mutex<Dir>>, String) {
     let shift = d.group("shift-a", &[&olena]);
     let operators = d.group("OT-Operators", &[&shift]);
     let admins = d.group("OT-Admins", &[&format!("uid=boss,{USERS}")]);
-    d.person("olena.k", "olena password", &[&shift]);
-    d.person("boss", "boss password", &[&admins]);
-    d.person("guest", "guest password", &[]);
+    d.person("olena.k", PASSWORDS.olena.as_str(), &[&shift]);
+    d.person("boss", PASSWORDS.boss.as_str(), &[&admins]);
+    d.person("guest", PASSWORDS.guest.as_str(), &[]);
     (Arc::new(Mutex::new(d)), operators)
 }
 
@@ -512,7 +542,7 @@ fn ldap_method(port: u16, operators: &str) -> Value {
         ("urls", list(&[&format!("ldap://127.0.0.1:{port}")])),
         ("tls", Value::from("plain")),
         ("bind_dn", Value::from(SVC_DN)),
-        ("secret", Value::from(SVC_PW)),
+        ("secret", Value::from(PASSWORDS.service.as_str())),
         ("user_base", Value::from(USERS)),
         ("group_base", Value::from("ou=groups,dc=corp,dc=example")),
         ("nested", Value::Bool(true)),
@@ -565,21 +595,25 @@ async fn ldap_signs_people_in_by_their_groups() {
         .call("GET", "/api/sign-in/methods", Some(&admin), None)
         .await
         .body;
-    assert!(!format!("{listed:?}").contains(SVC_PW));
+    assert!(!format!("{listed:?}").contains(PASSWORDS.service.as_str()));
     let Value::Array(ms) = get(&listed, "methods") else {
         panic!()
     };
     assert_eq!(get(&ms[0], "secret_set"), &Value::Bool(true));
 
     // nested groups: shift-a is inside OT-Operators
-    let r = env.login("olena.k", "olena password", None).await;
+    let r = env.login("olena.k", PASSWORDS.olena.as_str(), None).await;
     assert_eq!(r.status, 200, "{:?}", r.body);
     let session = text(&r.body, "session");
     let me = env.call("GET", "/api/me", Some(&session), None).await.body;
     assert_eq!(strs(&me, "roles"), ["operator"]);
     // both forms of the name are one account
     let r = env
-        .login("olena.k@corp.example", "olena password", Some("corp"))
+        .login(
+            "olena.k@corp.example",
+            PASSWORDS.olena.as_str(),
+            Some("corp"),
+        )
         .await;
     assert_eq!(r.status, 200, "{:?}", r.body);
     assert_eq!(
@@ -592,30 +626,36 @@ async fn ldap_signs_people_in_by_their_groups() {
     );
 
     // a wrong password and an unknown name answer the same
-    let wrong = env.login("olena.k", "not it", None).await;
-    let unknown = env.login("nobody", "not it", None).await;
+    let wrong = env.login("olena.k", PASSWORDS.wrong.as_str(), None).await;
+    let unknown = env.login("nobody", PASSWORDS.wrong.as_str(), None).await;
     assert_eq!((wrong.status, wrong.code()), (401, String::new()));
     assert_eq!((unknown.status, unknown.code()), (401, String::new()));
 
     // the empty password never reaches the directory (an unauthenticated bind would pass)
-    let r = env.login("olena.k", "", Some("corp")).await;
+    let r = env
+        .login("olena.k", String::new().as_str(), Some("corp"))
+        .await;
     assert_ne!(r.status, 200);
     assert!(dir.lock().unwrap().binds.iter().all(|(_, empty)| !empty));
 
     // a name that is a filter stays a value (RFC 4515): nobody is found
-    let r = env.login("*)(uid=*", "olena password", Some("corp")).await;
+    let r = env
+        .login("*)(uid=*", PASSWORDS.olena.as_str(), Some("corp"))
+        .await;
     assert_eq!(r.status, 401);
     assert!(
         dir.lock().unwrap().asserted.iter().any(|v| v == "*)(uid=*"),
         "the name reached the server as one assertion value"
     );
     let r = env
-        .login("olena.k)(|(uid=*", "olena password", Some("corp"))
+        .login("olena.k)(|(uid=*", PASSWORDS.olena.as_str(), Some("corp"))
         .await;
     assert_eq!(r.status, 401);
 
     // a company account has no password here: `local` never signs it in
-    let r = env.login("olena.k", "olena password", Some("local")).await;
+    let r = env
+        .login("olena.k", PASSWORDS.olena.as_str(), Some("local"))
+        .await;
     assert_eq!(r.status, 401);
     // and its roles are not edited as a local user's
     let r = env
@@ -650,7 +690,7 @@ async fn ldap_signs_people_in_by_their_groups() {
     // the server down: nothing was checked, and the answer says so
     server.abort();
     let _ = server.await;
-    let r = env.login("olena.k", "olena password", None).await;
+    let r = env.login("olena.k", PASSWORDS.olena.as_str(), None).await;
     assert_eq!(
         (r.status, r.code().as_str()),
         (503, "directory_unreachable"),
@@ -663,7 +703,12 @@ async fn ldap_signs_people_in_by_their_groups() {
     let me = env.call("GET", "/api/me", Some(&session), None).await;
     assert_eq!(me.status, 200);
     // a local administrator still gets in
-    assert_eq!(env.login("root", ADMIN_PW, None).await.status, 200);
+    assert_eq!(
+        env.login("root", PASSWORDS.admin.as_str(), None)
+            .await
+            .status,
+        200
+    );
     assert!(env.audited(|e| matches!(e, AuditEvent::SignInChanged { change: "add", .. })));
     env.stop();
 }
@@ -675,9 +720,12 @@ async fn local_modes_keep_local_accounts_out() {
     let (port, _server) = directory(dir).await;
     let admin = env.admin().await;
     env.gw
-        .add_user("ops", "ops password 1", vec!["operator".into()])
+        .add_user("ops", PASSWORDS.ops.as_str(), vec!["operator".into()])
         .unwrap();
-    assert_eq!(env.login("ops", "ops password 1", None).await.status, 200);
+    assert_eq!(
+        env.login("ops", PASSWORDS.ops.as_str(), None).await.status,
+        200
+    );
 
     // off without a directory would lock everyone out with the internet
     let off = map([("mode", Value::from("off"))]);
@@ -702,7 +750,7 @@ async fn local_modes_keep_local_accounts_out() {
             map([("mode", Value::from("on"))]),
         )
         .await;
-        let r = env.login("ops", "ops password 1", None).await;
+        let r = env.login("ops", PASSWORDS.ops.as_str(), None).await;
         assert_eq!(r.status, 200);
         text(&r.body, "session")
     };
@@ -714,9 +762,9 @@ async fn local_modes_keep_local_accounts_out() {
     )
     .await;
     // the right password, and the answer says why; a wrong one says nothing
-    let r = env.login("ops", "ops password 1", None).await;
+    let r = env.login("ops", PASSWORDS.ops.as_str(), None).await;
     assert_eq!((r.status, r.code().as_str()), (403, "local_not_allowed"));
-    let r = env.login("ops", "wrong", None).await;
+    let r = env.login("ops", PASSWORDS.wrong.as_str(), None).await;
     assert_eq!((r.status, r.code()), (401, String::new()));
     // the session made before the mode ends with it
     let r = env.call("GET", "/api/me", Some(&ops_session), None).await;
@@ -730,14 +778,16 @@ async fn local_modes_keep_local_accounts_out() {
     // off: with an LDAP method that reaches an administrator role
     env.ok("PUT", "/api/sign-in/local", &admin, off).await;
     assert_eq!(
-        env.login("root", ADMIN_PW, None).await.code(),
+        env.login("root", PASSWORDS.admin.as_str(), None)
+            .await
+            .code(),
         "local_not_allowed"
     );
     assert_eq!(
         env.call("GET", "/api/me", Some(&admin), None).await.status,
         401
     );
-    let boss = env.login("boss", "boss password", None).await;
+    let boss = env.login("boss", PASSWORDS.boss.as_str(), None).await;
     assert_eq!(boss.status, 200, "{:?}", boss.body);
     let boss = text(&boss.body, "session");
     // the method that carries `off` cannot be removed under it
@@ -752,7 +802,12 @@ async fn local_modes_keep_local_accounts_out() {
         map([("mode", Value::from("on"))]),
     )
     .await;
-    assert_eq!(env.login("root", ADMIN_PW, None).await.status, 200);
+    assert_eq!(
+        env.login("root", PASSWORDS.admin.as_str(), None)
+            .await
+            .status,
+        200
+    );
     env.stop();
 }
 
@@ -770,7 +825,7 @@ async fn a_person_without_a_role_can_only_ask() {
     )
     .await;
 
-    let r = env.login("guest", "guest password", None).await;
+    let r = env.login("guest", PASSWORDS.guest.as_str(), None).await;
     assert_eq!(
         (r.status, r.code().as_str()),
         (200, "no_role"),
@@ -918,7 +973,7 @@ async fn a_person_without_a_role_can_only_ask() {
     )));
 
     // a declined request: the screen is told, the session stays without a role
-    let r = env.login("guest", "guest password", None).await;
+    let r = env.login("guest", PASSWORDS.guest.as_str(), None).await;
     let guest = text(&r.body, "session");
     let r = env
         .call(
@@ -948,15 +1003,22 @@ async fn a_person_without_a_role_can_only_ask() {
     // disabled here keeps them out whatever the directory says, and says so only after
     // the password was right
     env.gw.set_disabled("guest", true).unwrap();
-    let r = env.login("guest", "guest password", None).await;
+    let r = env.login("guest", PASSWORDS.guest.as_str(), None).await;
     assert_eq!((r.status, r.code().as_str()), (403, "account_disabled"));
-    assert_eq!(env.login("guest", "wrong", None).await.code(), "");
+    assert_eq!(
+        env.login("guest", PASSWORDS.wrong.as_str(), None)
+            .await
+            .code(),
+        ""
+    );
 
     // a local account of the same name as a directory person: refused, with the name
     env.gw
-        .add_user("boss", "local boss password", vec!["viewer".into()])
+        .add_user("boss", PASSWORDS.local_boss.as_str(), vec!["viewer".into()])
         .unwrap();
-    let r = env.login("boss", "boss password", Some("corp")).await;
+    let r = env
+        .login("boss", PASSWORDS.boss.as_str(), Some("corp"))
+        .await;
     assert_eq!(
         (r.status, r.code().as_str()),
         (409, "name_clash"),
@@ -979,7 +1041,7 @@ async fn a_standby_takes_company_sign_in() {
         ldap_method(port, &operators),
     )
     .await;
-    let r = env.login("olena.k", "olena password", None).await;
+    let r = env.login("olena.k", PASSWORDS.olena.as_str(), None).await;
     assert_eq!(r.status, 200);
     env.stop();
 
@@ -993,7 +1055,9 @@ async fn a_standby_takes_company_sign_in() {
     };
     assert_eq!(rows.len(), 1, "the methods are replicated");
     // the sealed service password opens with the same key: a sign-in goes through
-    let r = standby.login("olena.k", "olena password", None).await;
+    let r = standby
+        .login("olena.k", PASSWORDS.olena.as_str(), None)
+        .await;
     assert_eq!(r.status, 200, "{:?}", r.body);
     let me = standby
         .call("GET", "/api/me", Some(&text(&r.body, "session")), None)
