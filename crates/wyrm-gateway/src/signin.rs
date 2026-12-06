@@ -598,14 +598,13 @@ impl Gateway {
         password: Zeroizing<String>,
     ) -> Result<Option<SignedIn>, LoginError> {
         let method = Method::Ldap(m.clone());
-        let unreachable = |hosts: Vec<String>| LoginError::DirectoryUnreachable {
+        let unreachable = || LoginError::DirectoryUnreachable {
             label: m.label.clone(),
-            hosts,
             timeout_s: m.timeout_s,
         };
         let Some(secret) = self.method_secret(&method) else {
             warn!(method = %m.id, "ldap: no service password is set");
-            return Err(unreachable(Vec::new()));
+            return Err(unreachable());
         };
         let gone = |why: &'static str| {
             // an account that left the directory loses what it holds here
@@ -640,12 +639,7 @@ impl Gateway {
             Err(ldap::LdapFail::WrongPassword) => Err(LoginError::Invalid),
             Err(ldap::LdapFail::Unreachable(tried)) => {
                 warn!(method = %m.id, tried = ?tried, "ldap: no server did the search");
-                let hosts = m
-                    .urls
-                    .iter()
-                    .filter_map(|u| store::ldap_url(u).ok().map(|(_, h, _)| h))
-                    .collect();
-                Err(unreachable(hosts))
+                Err(unreachable())
             }
         }
     }
@@ -782,7 +776,6 @@ impl Gateway {
         warn!(method = %m.id, why, "oidc: the IdP did not answer");
         LoginError::IdpUnreachable {
             label: m.label.clone(),
-            host: web::host_of(&m.issuer),
         }
     }
 
@@ -926,10 +919,7 @@ impl Gateway {
             sso::Failure::Cancelled(e) => LoginError::SsoCancelled(e),
             sso::Failure::Refused(e) => LoginError::SsoRefused(e),
             sso::Failure::Unreachable(_) => match self.oidc_method(method) {
-                Ok(m) => LoginError::IdpUnreachable {
-                    label: m.label,
-                    host: web::host_of(&m.issuer),
-                },
+                Ok(m) => LoginError::IdpUnreachable { label: m.label },
                 Err(e) => e,
             },
         }

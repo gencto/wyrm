@@ -49,7 +49,7 @@ pub(crate) enum Send<'a> {
 }
 
 /// The host of `url`, for messages.
-pub(crate) fn host_of(url: &str) -> String {
+fn host_of(url: &str) -> String {
     HttpUrl::parse(url, SchemeCase::Lower)
         .map_or_else(|_| "?".to_owned(), |u| u.url.host.url_form())
 }

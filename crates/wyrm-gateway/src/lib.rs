@@ -1571,13 +1571,11 @@ pub(crate) enum LoginError {
     /// No server of the directory did the search: nothing was checked.
     DirectoryUnreachable {
         label: String,
-        hosts: Vec<String>,
         timeout_s: u32,
     },
     /// The IdP did not answer (discovery, the token endpoint).
     IdpUnreachable {
         label: String,
-        host: String,
     },
     /// The person proved who they are; an admin disabled the record here.
     AccountDisabled,

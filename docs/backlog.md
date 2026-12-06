@@ -436,8 +436,8 @@ Work that is known and not done. The decisions around it are in ADR 0029.
   `docs/security/threats.md`.
 - Platform: a TPM-backed `SecretStore`; the cloud profile (ClickHouse, Postgres; OIDC and LDAP
   sign-in: ADR 0059, the gateway built 2026-12-05 and tested against in-process mocks only;
-  open: Studio's side, a run against Entra ID / Keycloak / Active Directory / OpenLDAP, the
-  owner's choice on server names in `directory_unreachable`); the flow node `llm`; history watches on a whole
+  open: Studio's side and a run against Entra ID / Keycloak / Active Directory / OpenLDAP);
+  the flow node `llm`; history watches on a whole
   subtree; an MCP `history` tool.
 - Framework hooks that links asked for: per-point quality, a
   `poll_period` that sees connection and device params, the sample time

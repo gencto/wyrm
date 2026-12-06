@@ -386,12 +386,7 @@ impl From<LoginError> for ApiError {
                 "local_not_allowed",
                 "local accounts are for administrators on this gateway",
             ),
-            // the servers the admin configured, for the person to tell them (spec §2.4)
-            LoginError::DirectoryUnreachable {
-                label,
-                hosts,
-                timeout_s,
-            } => {
+            LoginError::DirectoryUnreachable { label, timeout_s } => {
                 let mut e = Self::coded(
                     StatusCode::SERVICE_UNAVAILABLE,
                     Status::Busy,
@@ -399,14 +394,10 @@ impl From<LoginError> for ApiError {
                     "the directory did not answer: nothing was checked",
                 );
                 e.extra.push(("label", Value::Str(label)));
-                e.extra.push((
-                    "hosts",
-                    Value::Array(hosts.into_iter().map(Value::Str).collect()),
-                ));
                 e.extra.push(("timeout_s", Value::UInt(timeout_s.into())));
                 e
             }
-            LoginError::IdpUnreachable { label, host } => {
+            LoginError::IdpUnreachable { label } => {
                 let mut e = Self::coded(
                     StatusCode::SERVICE_UNAVAILABLE,
                     Status::Busy,
@@ -414,7 +405,6 @@ impl From<LoginError> for ApiError {
                     "the identity provider did not answer",
                 );
                 e.extra.push(("label", Value::Str(label)));
-                e.extra.push(("host", Value::Str(host)));
                 e
             }
             LoginError::AccountDisabled => Self::coded(

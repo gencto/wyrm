@@ -658,6 +658,7 @@ async fn ldap_signs_people_in_by_their_groups() {
         r.body
     );
     assert_eq!(text(&r.body, "label"), "CORP");
+    assert!(matches!(&r.body, Value::Map(fields) if !fields.contains_key("hosts")));
     // the open session stays: LDAP has no re-check
     let me = env.call("GET", "/api/me", Some(&session), None).await;
     assert_eq!(me.status, 200);
@@ -1643,5 +1644,6 @@ async fn oidc_signs_in_through_the_browser() {
         "{:?}",
         r.body
     );
+    assert!(matches!(&r.body, Value::Map(fields) if !fields.contains_key("host")));
     env.stop();
 }

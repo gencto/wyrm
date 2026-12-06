@@ -26,8 +26,8 @@ The page is built from `/api/info` `sign_in[]` and `local`, read by the probe (`
 | Gateway code | Screen |
 |---|---|
 | wrong user or password | as `login.md` (shake, one line, no hint of which part was wrong) |
-| `directory_unreachable` | coral notice over the form `The <LDAP label> directory does not answer`, `plant could not reach <host> or <host2> in 5 s. Your password was not checked.` and the ways left; the switch stays (`SignInLdapDown`) |
-| `idp_unreachable` | the OIDC button disabled with a coral line under it: `plant cannot reach <IdP host> …`; `Log in` becomes primary (`SignInIdpDown`) |
+| `directory_unreachable` | coral notice over the form `The <LDAP label> directory does not answer`, `plant could not reach the directory in 5 s. Your password was not checked.` and the ways left; the switch stays (`SignInLdapDown`) |
+| `idp_unreachable` | the OIDC button disabled with a coral line under it: `plant cannot reach <OIDC label>.`; `Log in` becomes primary (`SignInIdpDown`) |
 | `local_not_allowed` | under the password: `Only administrators of <site> log in with a local account here. Use <method labels>.` |
 | `account_disabled` | `An administrator of <site> turned this account off.` |
 | `name_clash` | `<name> is already a local account on <site>. Ask an administrator.` |

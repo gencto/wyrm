@@ -162,6 +162,6 @@ Built in `crates/wyrm-gateway/src/signin` (`store`, `seal`, `ldap`, `oidc` with 
 - **Audit**: `sign_in` (add, edit, secret, remove, local, test), `access_requested`, `access_given`, `access_declined`, `sessions_ended` (with the reason).
 - **The gateway's sign-in page** (`/oauth/authorize`): one button per OIDC method; an LDAP account types its name and password into the same form as a local one. After the IdP the consent page follows, unchanged in what it asks.
 
-**For the owner to decide:** §5 says no server address is shown before login, and the Studio spec shows the directory's servers in the `directory_unreachable` message. As built, `directory_unreachable` carries `{label, hosts, timeout_s}` and `idp_unreachable` `{label, host}` to a caller without a session. Dropping `hosts`/`host` from the answers is one line each in `http.rs` if §5 wins.
+**Before sign-in**, `directory_unreachable` returns the method label and timeout, and `idp_unreachable` returns the method label. Server names stay in administrator diagnostics.
 
 Not built here: the Studio side (spec §4); a run against a real IdP or directory.
