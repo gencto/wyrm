@@ -534,18 +534,110 @@ impl<D: Driver> Framework<D> {
         let FolderImport {
             folder,
             overwrite,
+            merge,
             mut report,
         } = D::convert_folder(action, args)?;
         // The checks of `import` text: levels, nesting and bounds.
         let text = branch::to_text(D::NAME, &folder)?;
-        let node = branch::parse(&text, D::NAME, D::FOLDERS, &[branch::Level::Folder])?;
+        let mut node = branch::parse(&text, D::NAME, D::FOLDERS, &[branch::Level::Folder])?;
         let name = node.name.clone();
         let mut created = Vec::new();
+        if merge && !overwrite {
+            // Fill (ADR 0059): what the device has stays as it is.
+            let d = self.dev_mut(conn, dev)?;
+            let mut skipped = Vec::new();
+            drop_known(&mut node, &|id| d.points.contains_key(id), &mut skipped);
+            report.insert(
+                "skipped".into(),
+                Value::Array(skipped.into_iter().map(Value::Str).collect()),
+            );
+            let into: Folder = vec![name.clone()];
+            if d.folders.contains(&into) {
+                self.fill_folder(conn, dev, into, node, &mut created)
+                    .await?;
+                report.insert("name".into(), Value::Str(name));
+                report.insert("created".into(), Value::Array(created));
+                return Ok(Value::Map(report));
+            }
+        }
         node_keys(&node, &parts.join("/"), &mut created);
         self.import_node(&at, node, None, overwrite).await?;
         report.insert("name".into(), Value::Str(name));
         report.insert("created".into(), Value::Array(created));
         Ok(Value::Map(report))
+    }
+
+    /// Add the points of `node` into the device's `folder`, which is there
+    /// (a merge, ADR 0059): all checked first, then saved, declared and
+    /// planned once. Points only: a folder below is refused.
+    async fn fill_folder(
+        &mut self,
+        conn: &str,
+        dev: &str,
+        folder: Folder,
+        node: Node,
+        created: &mut Vec<Value>,
+    ) -> Result<()> {
+        {
+            // Names first, without a copy of any: none twice, none taken.
+            let d = &*self.dev_mut(conn, dev)?;
+            let mut seen: std::collections::HashSet<&str> = d.subfolders(&folder).collect();
+            for c in &node.children {
+                if c.level != branch::Level::Point {
+                    return Err(LinkError::invalid_parameter(format!(
+                        "{}: a merge into a folder that is there takes points only",
+                        c.name
+                    )));
+                }
+                valid_name(&c.name)?;
+                diag_reserved::<D>(&c.name)?;
+                let in_folder = d.points.get(&c.name).is_some_and(|p| p.folder == folder);
+                if in_folder || !seen.insert(c.name.as_str()) {
+                    return Err(exists_err(&c.name));
+                }
+            }
+        }
+        let mut names = Vec::with_capacity(node.children.len());
+        let mut new = Vec::with_capacity(node.children.len());
+        for c in node.children {
+            // Checked like an imported point (secrets never taken).
+            let here = format!("{conn}/{dev}/{}", c.name);
+            let tree = import_params::<D::Point>(&here, &c.params, &mut Vec::new())?;
+            let slot = Slot::parse(tree);
+            if slot.cfg.is_none() {
+                return Err(LinkError::invalid_parameter(format!(
+                    "{here}: {}",
+                    slot.error.unwrap_or_default()
+                )));
+            }
+            names.push(c.name);
+            new.push(slot);
+        }
+        if new.is_empty() {
+            return Ok(());
+        }
+        let base = below(&format!("{conn}/{dev}"), &folder);
+        // Each point keeps its folder: the last one takes it.
+        let folders =
+            std::iter::repeat_n(folder.clone(), new.len() - 1).chain(std::iter::once(folder));
+        let d = self.dev_mut(conn, dev)?;
+        for ((n, slot), folder) in names.iter().zip(new).zip(folders) {
+            d.points.insert(n.clone(), PointEntry { slot, folder });
+        }
+        let undo = &names;
+        self.save_or_undo(|fw| {
+            if let Some(d) = fw.conns.get_mut(conn).and_then(|c| c.devices.get_mut(dev)) {
+                for n in undo {
+                    d.points.remove(n);
+                }
+            }
+        })?;
+        for n in &names {
+            self.declare_point(conn, dev, n).await?;
+            created.push(Value::Str(format!("{base}/{n}")));
+        }
+        self.replan(conn).await;
+        Ok(())
     }
 
     /// Import `node` (its kind already fits `at`) under `name` (default:
@@ -749,4 +841,20 @@ impl<D: Driver> DevEntry<D> {
             }
         }
     }
+}
+
+/// Take out of `node` (a folder of an import) every point whose id `known`
+/// says the device has, at any depth, and name them in `skipped`.
+fn drop_known(node: &mut Node, known: &dyn Fn(&str) -> bool, skipped: &mut Vec<String>) {
+    node.children.retain_mut(|c| {
+        if c.level == branch::Level::Point {
+            if known(&c.name) {
+                skipped.push(c.name.clone());
+                return false;
+            }
+            return true;
+        }
+        drop_known(c, known, skipped);
+        true
+    });
 }

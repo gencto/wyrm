@@ -472,6 +472,8 @@
     "links/agent/src/bin/wyrm-agent.rs": 1,
     "links/alarm/src/lib.rs": 2,
     "links/bacnet/src/bin/wyrm-bacnet-sim.rs": 1,
+    "links/dnp3/src/lib.rs": 1,
+    "links/dnp3/src/objects.rs": 1,
     "links/gdrive/src/bin/wyrm-gdrive-sim.rs": 1,
     "links/http/src/bin/wyrm-http-sim.rs": 1,
     "links/modbus/src/bin/wyrm-modbus-sim.rs": 1,

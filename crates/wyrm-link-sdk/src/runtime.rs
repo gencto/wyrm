@@ -441,7 +441,9 @@ pub async fn spawn<L: Link>(
             return Err(LinkError::internal("driver panicked in start"));
         }
     };
-    let actor = tokio::spawn(run_driver(ctx.clone(), link, rx).instrument(span.clone()));
+    let (etx, erx) = mpsc::channel(crate::ctx::EVENT_DEPTH);
+    ctx.set_events(etx);
+    let actor = tokio::spawn(run_driver(ctx.clone(), link, rx, erx).instrument(span.clone()));
     let token = session
         .liveliness()
         .declare_token(ctx.0.prefix.clone())
@@ -583,7 +585,12 @@ fn panicked() -> LinkError {
     LinkError::internal("driver panicked; the link stopped")
 }
 
-async fn run_driver<L: Link>(ctx: LinkCtx, mut link: L, mut rx: mpsc::Receiver<Cmd<L::Config>>) {
+async fn run_driver<L: Link>(
+    ctx: LinkCtx,
+    mut link: L,
+    mut rx: mpsc::Receiver<Cmd<L::Config>>,
+    mut events: mpsc::Receiver<crate::ctx::LinkEvent>,
+) {
     // A panic leaves the driver in an unknown state: answer, mark every
     // value bad, close the link (no new requests) and stop the actor.
     let fail = |what: &str| {
@@ -596,7 +603,34 @@ async fn run_driver<L: Link>(ctx: LinkCtx, mut link: L, mut rx: mpsc::Receiver<C
             ctx.close();
         }
     };
-    while let Some(cmd) = rx.recv().await {
+    loop {
+        let cmd = tokio::select! {
+            c = rx.recv() => match c {
+                Some(c) => c,
+                None => return,
+            },
+            Some(ev) = events.recv() => {
+                // with the events that wait behind it, each with its own bound
+                let mut batch = vec![ev];
+                while batch.len() < crate::ctx::EVENT_DEPTH {
+                    match events.try_recv() {
+                        Ok(ev) => batch.push(ev),
+                        Err(_) => break,
+                    }
+                }
+                let n = u32::try_from(batch.len()).unwrap_or(u32::MAX);
+                let bound = ctx.driver_timeout().saturating_mul(n);
+                match guarded(tokio::time::timeout(bound, link.on_events(batch))).await {
+                    Ok(Ok(())) => {}
+                    Ok(Err(_)) => warn!("link event not handled in time"),
+                    Err(()) => {
+                        fail("on_event").await;
+                        return;
+                    }
+                }
+                continue;
+            }
+        };
         match cmd {
             Cmd::Set {
                 path,

@@ -138,6 +138,62 @@ impl<D: Driver> Link for Framework<D> {
         Ok(())
     }
 
+    async fn on_event(&mut self, ev: crate::ctx::LinkEvent) {
+        self.on_events(vec![ev]).await;
+    }
+
+    async fn on_events(&mut self, evs: Vec<crate::ctx::LinkEvent>) {
+        // Devices that came, added one by one, re-planned and saved once
+        // (per connection, the whole tree) before the next import and at
+        // the end: a burst of dial-ins costs one re-plan, not one each.
+        let mut came = BTreeSet::new();
+        for ev in evs {
+            let Some(ev) = fw_event::<D>(ev) else {
+                continue;
+            };
+            match ev {
+                FwEvent::Arrive { conn, arrival } => match self.arrive(&conn, arrival).await {
+                    Ok(true) => {
+                        came.insert(conn);
+                    }
+                    Ok(false) => {}
+                    Err(e) => warn!(%conn, "device came, not added: {e}"),
+                },
+                FwEvent::Import {
+                    conn,
+                    gen,
+                    dev,
+                    action,
+                    answer,
+                    out,
+                } => {
+                    self.settle_arrivals(&mut came).await;
+                    let current = self
+                        .conns
+                        .get(&conn)
+                        .and_then(|c| c.run.as_ref())
+                        .is_some_and(|run| run.gen == gen);
+                    let result = if current {
+                        self.device_import(&[conn, dev], &action, &answer).await
+                    } else {
+                        Err(LinkError::new(
+                            Status::Busy,
+                            "connection plan changed: try again",
+                        ))
+                    };
+                    let r = match result {
+                        Ok(v) => out.reply(v).await,
+                        Err(e) => out.error(e).await,
+                    };
+                    if r.is_err() {
+                        debug!(%action, "folder import finished after its caller stopped waiting");
+                    }
+                }
+            }
+        }
+        self.settle_arrivals(&mut came).await;
+    }
+
     async fn stop(&mut self) {
         let names: Vec<String> = self.conns.keys().cloned().collect();
         for n in names {
@@ -147,6 +203,51 @@ impl<D: Driver> Link for Framework<D> {
 }
 
 impl<D: Driver> Framework<D> {
+    /// Add a device that came to a listening connection (ADR 0059), like
+    /// `add_<kind>` there, but not yet re-planned or saved
+    /// ([`Framework::settle_arrivals`]): `true` = added. One that is there
+    /// is left as it is; a connection that no longer listens adds nothing,
+    /// a full one refuses.
+    async fn arrive(&mut self, conn: &str, a: super::super::Arrival<D::Dev>) -> Result<bool> {
+        let c = self
+            .conns
+            .get(conn)
+            .ok_or_else(|| LinkError::not_found(conn.to_owned()))?;
+        let Some(cfg) = c.slot.cfg.as_ref().filter(|c| D::listens(c)) else {
+            return Ok(false);
+        };
+        if c.devices.contains_key(&a.name) || c.run.is_none() {
+            return Ok(false);
+        }
+        if c.devices.len() >= D::max_devices(cfg) {
+            return Err(LinkError::new(
+                Status::Busy,
+                format!("{} devices at most", D::max_devices(cfg)),
+            ));
+        }
+        // the checks of `add_<kind>`: the kind's schema and bounds
+        normalize(&D::Dev::kind_schema(a.dev.kind())?, &a.dev.to_value())?;
+        let name = a.name;
+        self.insert_dev(conn, name.clone(), a.dev, a.display)
+            .await?;
+        tracing::info!(%conn, device = %name, "device came: added");
+        Ok(true)
+    }
+
+    /// Re-plan every connection in `came` (devices came to it) and save
+    /// the tree once.
+    async fn settle_arrivals(&mut self, came: &mut BTreeSet<String>) {
+        if came.is_empty() {
+            return;
+        }
+        for conn in std::mem::take(came) {
+            self.replan(&conn).await;
+        }
+        if let Err(e) = self.save() {
+            warn!("devices came: {e}");
+        }
+    }
+
     /// Keep the tree for a restart (with a `data_dir`).
     pub(super) fn save(&self) -> Result<()> {
         if let Some(p) = &self.persist {

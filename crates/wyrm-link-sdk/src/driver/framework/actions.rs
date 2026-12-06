@@ -3,9 +3,39 @@
 use super::*;
 
 impl<D: Driver> Framework<D> {
+    /// Add device `name` of `cfg` (checked) to `conn` and declare it; the
+    /// caller re-plans the connection (once for many: arrivals).
+    pub(super) async fn insert_dev(
+        &mut self,
+        conn: &str,
+        name: String,
+        cfg: D::Dev,
+        display: Option<String>,
+    ) -> Result<()> {
+        diag_reserved::<D>(&name)?;
+        let c = self.conn_mut(conn)?;
+        if c.devices.contains_key(&name) {
+            return Err(LinkError::invalid_parameter(format!("{name} exists")));
+        }
+        c.devices.insert(
+            name.clone(),
+            DevEntry {
+                slot: Slot::valid(cfg).named(display),
+                enabled: true,
+                token: run_token(),
+                points: BTreeMap::new(),
+                folders: BTreeSet::new(),
+            },
+        );
+        self.declare_dev(conn, &name).await?;
+        set_status(&self.ctx, &format!("{conn}/{name}"), NodeState::New, None).await;
+        self.reset_diag(conn, &name);
+        Ok(())
+    }
+
     /// `add_*`: a connection (below the root), device (below a connection)
     /// or point (below a device or folder) of `kind`.
-    async fn add_child(&mut self, at: &At<'_>, kind: &str, args: &Value) -> Result<()> {
+    pub(super) async fn add_child(&mut self, at: &At<'_>, kind: &str, args: &Value) -> Result<()> {
         let (name, params) = split_name(args)?;
         let mut params = map_of(&params);
         let display = take_display(&mut params)?.flatten();
@@ -31,23 +61,7 @@ impl<D: Driver> Framework<D> {
             At::Conn(conn) => {
                 diag_reserved::<D>(&name)?;
                 let cfg = D::Dev::from_kind_value(kind, &params)?;
-                let c = self.conn_mut(conn)?;
-                if c.devices.contains_key(&name) {
-                    return Err(LinkError::invalid_parameter(format!("{name} exists")));
-                }
-                c.devices.insert(
-                    name.clone(),
-                    DevEntry {
-                        slot: Slot::valid(cfg).named(display),
-                        enabled: true,
-                        token: run_token(),
-                        points: BTreeMap::new(),
-                        folders: BTreeSet::new(),
-                    },
-                );
-                self.declare_dev(conn, &name).await?;
-                set_status(&self.ctx, &format!("{conn}/{name}"), NodeState::New, None).await;
-                self.reset_diag(conn, &name);
+                self.insert_dev(conn, name, cfg, display).await?;
                 self.replan(conn).await;
             }
             At::Dev(conn, dev) | At::Folder(conn, dev, _) => {
