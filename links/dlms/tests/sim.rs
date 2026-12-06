@@ -325,14 +325,20 @@ async fn the_book_makes_points_and_a_merge_adds_only_new_ones() {
     h.stop().await;
 }
 
+fn test_passwords() -> (String, String) {
+    let password = wyrm_core::hex::encode_upper(wyrm_core::rand::bytes::<4>().unwrap());
+    let wrong = format!("X{}", password.get(1..).unwrap());
+    (password, wrong)
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_wrong_password_fails_the_device() {
-    let sim = start(
-        Meter::standard().with_password("12345678"),
-        Framing::Wrapper,
-    )
-    .await;
-    let dev = [("auth", Value::from("low")), ("password", "nope".into())];
+    let (password, wrong) = test_passwords();
+    let sim = start(Meter::standard().with_password(&password), Framing::Wrapper).await;
+    let dev = [
+        ("auth", Value::from("low")),
+        ("password", Value::from(wrong.as_str())),
+    ];
     let h = H::start(tree(&sim, "wrapper", &dev, points())).await;
     wait("device failed", || {
         state(&h, "c1/d1").as_deref() == Some("failed")
@@ -350,7 +356,7 @@ async fn a_wrong_password_fails_the_device() {
     // the right one
     let dev = [
         ("auth", Value::from("low")),
-        ("password", "12345678".into()),
+        ("password", Value::from(password.as_str())),
     ];
     let h = H::start(tree(&sim, "wrapper", &dev, points())).await;
     wait("voltage", || {
@@ -365,11 +371,8 @@ async fn changing_credentials_reopens_the_association() {
     use wyrm_link_dlms::acse::Auth;
     use wyrm_link_dlms::session::{Key, Login, Session};
 
-    let sim = start(
-        Meter::standard().with_password("12345678"),
-        Framing::Wrapper,
-    )
-    .await;
+    let (password, wrong) = test_passwords();
+    let sim = start(Meter::standard().with_password(&password), Framing::Wrapper).await;
     let stream = tokio::net::TcpStream::connect(sim.addr()).await.unwrap();
     let mut session = Session::new(Box::new(stream), Framing::Wrapper, Duration::from_secs(2));
     let login = Login {
@@ -378,12 +381,12 @@ async fn changing_credentials_reopens_the_association() {
             server: 1,
             physical: 0,
         },
-        auth: Auth::low(b"12345678".to_vec()),
+        auth: Auth::low(password.into_bytes()),
         max_pdu: 1024,
     };
     session.associate(&login).await.unwrap();
     let wrong = Login {
-        auth: Auth::low(b"wrong".to_vec()),
+        auth: Auth::low(wrong.into_bytes()),
         ..login.clone()
     };
     let err = session.associate(&wrong).await.unwrap_err();
