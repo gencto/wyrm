@@ -92,7 +92,7 @@ Identity is turned into roles in one place, the gateway, which already mints a `
 - **Studio.** Access › Sign-in (admin, `config`; every change audited, with step-up when it is on). Studio:
   - adds and edits methods;
   - shows the redirect URI to register with the IdP;
-  - sets secrets that are never shown again, only *set on <date>*;
+  - sets secrets that are never shown again, only *set on* followed by the date;
   - maps groups to roles;
   - runs **Test** (§7);
   - chooses the local mode;
