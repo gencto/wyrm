@@ -173,22 +173,20 @@ impl<D: Driver> Link for Framework<D> {
                         .get(&conn)
                         .and_then(|c| c.run.as_ref())
                         .is_some_and(|run| run.gen == gen);
-                    if !current {
-                        let _ = out
-                            .error(LinkError::new(
-                                Status::Busy,
-                                "connection plan changed: try again",
-                            ))
-                            .await;
-                        continue;
-                    }
-                    let parts = [conn, dev];
-                    let r = match self.device_import(&parts, &action, &answer).await {
+                    let result = if current {
+                        self.device_import(&[conn, dev], &action, &answer).await
+                    } else {
+                        Err(LinkError::new(
+                            Status::Busy,
+                            "connection plan changed: try again",
+                        ))
+                    };
+                    let r = match result {
                         Ok(v) => out.reply(v).await,
                         Err(e) => out.error(e).await,
                     };
                     if r.is_err() {
-                        debug!(%action, "folder imported after its caller stopped waiting");
+                        debug!(%action, "folder import finished after its caller stopped waiting");
                     }
                 }
             }
