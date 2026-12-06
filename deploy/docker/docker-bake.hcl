@@ -20,7 +20,7 @@ variable "TAG" {
 }
 # The links built as their own images (package suffix of wyrm-link-<name>), and the simulators.
 variable "LINKS" {
-  default = "modbus snmp mikrotik s7 bacnet knx opcua http prometheus mqtt postgres mysql mongodb influxdb dynamodb s3 gdrive webdav localfs uplink alarm dql scheduler"
+  default = "modbus snmp mikrotik s7 bacnet knx opcua dnp3 dlms mbus http prometheus mqtt postgres mysql mongodb influxdb dynamodb s3 gdrive webdav localfs uplink alarm dql scheduler"
 }
 variable "SIMS" {
   default = "modbus snmp mikrotik"
