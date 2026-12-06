@@ -13,6 +13,279 @@ part of 'gateway_types.dart';
 // dart format off
 T _$identity<T>(T value) => value;
 /// @nodoc
+mixin _$GatewaySignInMethod {
+
+ String get id; SignInKind get kind; String get label; String get icon;
+/// Create a copy of GatewaySignInMethod
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$GatewaySignInMethodCopyWith<GatewaySignInMethod> get copyWith => _$GatewaySignInMethodCopyWithImpl<GatewaySignInMethod>(this as GatewaySignInMethod, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+  final _this = this as GatewaySignInMethod;
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is GatewaySignInMethod&&(identical(other.id, _this.id) || other.id == _this.id)&&(identical(other.kind, _this.kind) || other.kind == _this.kind)&&(identical(other.label, _this.label) || other.label == _this.label)&&(identical(other.icon, _this.icon) || other.icon == _this.icon));
+}
+
+
+@override
+int get hashCode {
+  final _this = this as GatewaySignInMethod;
+  return Object.hash(runtimeType,_this.id,_this.kind,_this.label,_this.icon);
+}
+
+@override
+String toString() {
+  final _this = this as GatewaySignInMethod;
+  return 'GatewaySignInMethod(id: ${_this.id}, kind: ${_this.kind}, label: ${_this.label}, icon: ${_this.icon})';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $GatewaySignInMethodCopyWith<$Res>  {
+  factory $GatewaySignInMethodCopyWith(GatewaySignInMethod value, $Res Function(GatewaySignInMethod) _then) = _$GatewaySignInMethodCopyWithImpl;
+@useResult
+$Res call({
+ String id, SignInKind kind, String label, String icon
+});
+
+
+
+
+}
+/// @nodoc
+class _$GatewaySignInMethodCopyWithImpl<$Res>
+    implements $GatewaySignInMethodCopyWith<$Res> {
+  _$GatewaySignInMethodCopyWithImpl(this._self, this._then);
+
+  final GatewaySignInMethod _self;
+  final $Res Function(GatewaySignInMethod) _then;
+
+/// Create a copy of GatewaySignInMethod
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? kind = null,Object? label = null,Object? icon = null,}) {
+  return _then(GatewaySignInMethod(
+id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
+as String,kind: null == kind ? _self.kind : kind // ignore: cast_nullable_to_non_nullable
+as SignInKind,label: null == label ? _self.label : label // ignore: cast_nullable_to_non_nullable
+as String,icon: null == icon ? _self.icon : icon // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+}
+
+
+/// Adds pattern-matching-related methods to [GatewaySignInMethod].
+extension GatewaySignInMethodPatterns on GatewaySignInMethod {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>(TResult Function( _GatewaySignInMethod value)?  $default,{required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case _GatewaySignInMethod() when $default != null:
+return $default(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>(TResult Function( _GatewaySignInMethod value)  $default,){
+final _that = this;
+switch (_that) {
+case _GatewaySignInMethod():
+return $default(_that);case _:
+  throw StateError('Unexpected subclass');
+
+}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>(TResult? Function( _GatewaySignInMethod value)?  $default,){
+final _that = this;
+switch (_that) {
+case _GatewaySignInMethod() when $default != null:
+return $default(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id,  SignInKind kind,  String label,  String icon)?  $default,{required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case _GatewaySignInMethod() when $default != null:
+return $default(_that.id,_that.kind,_that.label,_that.icon);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id,  SignInKind kind,  String label,  String icon)  $default,) {final _that = this;
+switch (_that) {
+case _GatewaySignInMethod():
+return $default(_that.id,_that.kind,_that.label,_that.icon);case _:
+  throw StateError('Unexpected subclass');
+
+}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id,  SignInKind kind,  String label,  String icon)?  $default,) {final _that = this;
+switch (_that) {
+case _GatewaySignInMethod() when $default != null:
+return $default(_that.id,_that.kind,_that.label,_that.icon);case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+
+
+class _GatewaySignInMethod implements GatewaySignInMethod {
+  const _GatewaySignInMethod({required this.id, required this.kind, required this.label, required this.icon});
+  
+
+@override final  String id;
+@override final  SignInKind kind;
+@override final  String label;
+@override final  String icon;
+
+/// Create a copy of GatewaySignInMethod
+/// with the given fields replaced by the non-null parameter values.
+@override @JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+_$GatewaySignInMethodCopyWith<_GatewaySignInMethod> get copyWith => __$GatewaySignInMethodCopyWithImpl<_GatewaySignInMethod>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _GatewaySignInMethod&&(identical(other.id, id) || other.id == id)&&(identical(other.kind, kind) || other.kind == kind)&&(identical(other.label, label) || other.label == label)&&(identical(other.icon, icon) || other.icon == icon));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,id,kind,label,icon);
+}
+
+@override
+String toString() {
+    return 'GatewaySignInMethod(id: $id, kind: $kind, label: $label, icon: $icon)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class _$GatewaySignInMethodCopyWith<$Res> implements $GatewaySignInMethodCopyWith<$Res> {
+  factory _$GatewaySignInMethodCopyWith(_GatewaySignInMethod value, $Res Function(_GatewaySignInMethod) _then) = __$GatewaySignInMethodCopyWithImpl;
+@override @useResult
+$Res call({
+ String id, SignInKind kind, String label, String icon
+});
+
+
+
+
+}
+/// @nodoc
+class __$GatewaySignInMethodCopyWithImpl<$Res>
+    implements _$GatewaySignInMethodCopyWith<$Res> {
+  __$GatewaySignInMethodCopyWithImpl(this._self, this._then);
+
+  final _GatewaySignInMethod _self;
+  final $Res Function(_GatewaySignInMethod) _then;
+
+/// Create a copy of GatewaySignInMethod
+/// with the given fields replaced by the non-null parameter values.
+@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? kind = null,Object? label = null,Object? icon = null,}) {
+  return _then(_GatewaySignInMethod(
+id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
+as String,kind: null == kind ? _self.kind : kind // ignore: cast_nullable_to_non_nullable
+as SignInKind,label: null == label ? _self.label : label // ignore: cast_nullable_to_non_nullable
+as String,icon: null == icon ? _self.icon : icon // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
 mixin _$GatewayInfo {
 
  String get site; String get version; bool get tls; GatewayRole get role;/// The standby's `host:port`, when the active announces one.
@@ -22,7 +295,8 @@ mixin _$GatewayInfo {
 /// Sent by an untrusted server: a client computes its own from [ca].
  String? get caFp;/// The CA certificate (DER).
  Uint8List? get ca;/// The DNS and IP names of the gateway's certificate.
- List<String> get names; DevicePolicy get devices;
+ List<String> get names; DevicePolicy get devices;/// An older gateway offers only local accounts.
+ List<GatewaySignInMethod> get signInMethods; LocalSignInMode get localSignInMode;
 /// Create a copy of GatewayInfo
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -34,20 +308,20 @@ $GatewayInfoCopyWith<GatewayInfo> get copyWith => _$GatewayInfoCopyWithImpl<Gate
 @override
 bool operator ==(Object other) {
   final _this = this as GatewayInfo;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is GatewayInfo&&(identical(other.site, _this.site) || other.site == _this.site)&&(identical(other.version, _this.version) || other.version == _this.version)&&(identical(other.tls, _this.tls) || other.tls == _this.tls)&&(identical(other.role, _this.role) || other.role == _this.role)&&(identical(other.pair, _this.pair) || other.pair == _this.pair)&&const DeepCollectionEquality().equals(other.up, _this.up)&&(identical(other.minStudio, _this.minStudio) || other.minStudio == _this.minStudio)&&(identical(other.caFp, _this.caFp) || other.caFp == _this.caFp)&&const DeepCollectionEquality().equals(other.ca, _this.ca)&&const DeepCollectionEquality().equals(other.names, _this.names)&&(identical(other.devices, _this.devices) || other.devices == _this.devices));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is GatewayInfo&&(identical(other.site, _this.site) || other.site == _this.site)&&(identical(other.version, _this.version) || other.version == _this.version)&&(identical(other.tls, _this.tls) || other.tls == _this.tls)&&(identical(other.role, _this.role) || other.role == _this.role)&&(identical(other.pair, _this.pair) || other.pair == _this.pair)&&const DeepCollectionEquality().equals(other.up, _this.up)&&(identical(other.minStudio, _this.minStudio) || other.minStudio == _this.minStudio)&&(identical(other.caFp, _this.caFp) || other.caFp == _this.caFp)&&const DeepCollectionEquality().equals(other.ca, _this.ca)&&const DeepCollectionEquality().equals(other.names, _this.names)&&(identical(other.devices, _this.devices) || other.devices == _this.devices)&&const DeepCollectionEquality().equals(other.signInMethods, _this.signInMethods)&&(identical(other.localSignInMode, _this.localSignInMode) || other.localSignInMode == _this.localSignInMode));
 }
 
 
 @override
 int get hashCode {
   final _this = this as GatewayInfo;
-  return Object.hash(runtimeType,_this.site,_this.version,_this.tls,_this.role,_this.pair,const DeepCollectionEquality().hash(_this.up),_this.minStudio,_this.caFp,const DeepCollectionEquality().hash(_this.ca),const DeepCollectionEquality().hash(_this.names),_this.devices);
+  return Object.hash(runtimeType,_this.site,_this.version,_this.tls,_this.role,_this.pair,const DeepCollectionEquality().hash(_this.up),_this.minStudio,_this.caFp,const DeepCollectionEquality().hash(_this.ca),const DeepCollectionEquality().hash(_this.names),_this.devices,const DeepCollectionEquality().hash(_this.signInMethods),_this.localSignInMode);
 }
 
 @override
 String toString() {
   final _this = this as GatewayInfo;
-  return 'GatewayInfo(site: ${_this.site}, version: ${_this.version}, tls: ${_this.tls}, role: ${_this.role}, pair: ${_this.pair}, up: ${_this.up}, minStudio: ${_this.minStudio}, caFp: ${_this.caFp}, ca: ${_this.ca}, names: ${_this.names}, devices: ${_this.devices})';
+  return 'GatewayInfo(site: ${_this.site}, version: ${_this.version}, tls: ${_this.tls}, role: ${_this.role}, pair: ${_this.pair}, up: ${_this.up}, minStudio: ${_this.minStudio}, caFp: ${_this.caFp}, ca: ${_this.ca}, names: ${_this.names}, devices: ${_this.devices}, signInMethods: ${_this.signInMethods}, localSignInMode: ${_this.localSignInMode})';
 }
 
 
@@ -58,7 +332,7 @@ abstract mixin class $GatewayInfoCopyWith<$Res>  {
   factory $GatewayInfoCopyWith(GatewayInfo value, $Res Function(GatewayInfo) _then) = _$GatewayInfoCopyWithImpl;
 @useResult
 $Res call({
- String site, String version, bool tls, GatewayRole role, String? pair, List<String> up, String minStudio, String? caFp, Uint8List? ca, List<String> names, DevicePolicy devices
+ String site, String version, bool tls, GatewayRole role, String? pair, List<String> up, String minStudio, String? caFp, Uint8List? ca, List<String> names, DevicePolicy devices, List<GatewaySignInMethod> signInMethods, LocalSignInMode localSignInMode
 });
 
 
@@ -75,7 +349,7 @@ class _$GatewayInfoCopyWithImpl<$Res>
 
 /// Create a copy of GatewayInfo
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? site = null,Object? version = null,Object? tls = null,Object? role = null,Object? pair = freezed,Object? up = null,Object? minStudio = null,Object? caFp = freezed,Object? ca = freezed,Object? names = null,Object? devices = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? site = null,Object? version = null,Object? tls = null,Object? role = null,Object? pair = freezed,Object? up = null,Object? minStudio = null,Object? caFp = freezed,Object? ca = freezed,Object? names = null,Object? devices = null,Object? signInMethods = null,Object? localSignInMode = null,}) {
   return _then(GatewayInfo(
 site: null == site ? _self.site : site // ignore: cast_nullable_to_non_nullable
 as String,version: null == version ? _self.version : version // ignore: cast_nullable_to_non_nullable
@@ -88,7 +362,9 @@ as String,caFp: freezed == caFp ? _self.caFp : caFp // ignore: cast_nullable_to_
 as String?,ca: freezed == ca ? _self.ca : ca // ignore: cast_nullable_to_non_nullable
 as Uint8List?,names: null == names ? _self.names : names // ignore: cast_nullable_to_non_nullable
 as List<String>,devices: null == devices ? _self.devices : devices // ignore: cast_nullable_to_non_nullable
-as DevicePolicy,
+as DevicePolicy,signInMethods: null == signInMethods ? _self.signInMethods : signInMethods // ignore: cast_nullable_to_non_nullable
+as List<GatewaySignInMethod>,localSignInMode: null == localSignInMode ? _self.localSignInMode : localSignInMode // ignore: cast_nullable_to_non_nullable
+as LocalSignInMode,
   ));
 }
 /// Create a copy of GatewayInfo
@@ -182,10 +458,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String site,  String version,  bool tls,  GatewayRole role,  String? pair,  List<String> up,  String minStudio,  String? caFp,  Uint8List? ca,  List<String> names,  DevicePolicy devices)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String site,  String version,  bool tls,  GatewayRole role,  String? pair,  List<String> up,  String minStudio,  String? caFp,  Uint8List? ca,  List<String> names,  DevicePolicy devices,  List<GatewaySignInMethod> signInMethods,  LocalSignInMode localSignInMode)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _GatewayInfo() when $default != null:
-return $default(_that.site,_that.version,_that.tls,_that.role,_that.pair,_that.up,_that.minStudio,_that.caFp,_that.ca,_that.names,_that.devices);case _:
+return $default(_that.site,_that.version,_that.tls,_that.role,_that.pair,_that.up,_that.minStudio,_that.caFp,_that.ca,_that.names,_that.devices,_that.signInMethods,_that.localSignInMode);case _:
   return orElse();
 
 }
@@ -203,10 +479,10 @@ return $default(_that.site,_that.version,_that.tls,_that.role,_that.pair,_that.u
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String site,  String version,  bool tls,  GatewayRole role,  String? pair,  List<String> up,  String minStudio,  String? caFp,  Uint8List? ca,  List<String> names,  DevicePolicy devices)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String site,  String version,  bool tls,  GatewayRole role,  String? pair,  List<String> up,  String minStudio,  String? caFp,  Uint8List? ca,  List<String> names,  DevicePolicy devices,  List<GatewaySignInMethod> signInMethods,  LocalSignInMode localSignInMode)  $default,) {final _that = this;
 switch (_that) {
 case _GatewayInfo():
-return $default(_that.site,_that.version,_that.tls,_that.role,_that.pair,_that.up,_that.minStudio,_that.caFp,_that.ca,_that.names,_that.devices);case _:
+return $default(_that.site,_that.version,_that.tls,_that.role,_that.pair,_that.up,_that.minStudio,_that.caFp,_that.ca,_that.names,_that.devices,_that.signInMethods,_that.localSignInMode);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -223,10 +499,10 @@ return $default(_that.site,_that.version,_that.tls,_that.role,_that.pair,_that.u
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String site,  String version,  bool tls,  GatewayRole role,  String? pair,  List<String> up,  String minStudio,  String? caFp,  Uint8List? ca,  List<String> names,  DevicePolicy devices)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String site,  String version,  bool tls,  GatewayRole role,  String? pair,  List<String> up,  String minStudio,  String? caFp,  Uint8List? ca,  List<String> names,  DevicePolicy devices,  List<GatewaySignInMethod> signInMethods,  LocalSignInMode localSignInMode)?  $default,) {final _that = this;
 switch (_that) {
 case _GatewayInfo() when $default != null:
-return $default(_that.site,_that.version,_that.tls,_that.role,_that.pair,_that.up,_that.minStudio,_that.caFp,_that.ca,_that.names,_that.devices);case _:
+return $default(_that.site,_that.version,_that.tls,_that.role,_that.pair,_that.up,_that.minStudio,_that.caFp,_that.ca,_that.names,_that.devices,_that.signInMethods,_that.localSignInMode);case _:
   return null;
 
 }
@@ -238,7 +514,7 @@ return $default(_that.site,_that.version,_that.tls,_that.role,_that.pair,_that.u
 
 
 class _GatewayInfo extends GatewayInfo {
-  const _GatewayInfo({required this.site, required this.version, required this.tls, this.role = GatewayRole.active, this.pair,  List<String> up = const <String>[], this.minStudio = '0', this.caFp, this.ca,  List<String> names = const <String>[], this.devices = const DevicePolicy()}): _up = up,_names = names,super._();
+  const _GatewayInfo({required this.site, required this.version, required this.tls, this.role = GatewayRole.active, this.pair,  List<String> up = const <String>[], this.minStudio = '0', this.caFp, this.ca,  List<String> names = const <String>[], this.devices = const DevicePolicy(),  List<GatewaySignInMethod> signInMethods = const <GatewaySignInMethod>[], this.localSignInMode = LocalSignInMode.on}): _up = up,_names = names,_signInMethods = signInMethods,super._();
   
 
 @override final  String site;
@@ -273,6 +549,16 @@ class _GatewayInfo extends GatewayInfo {
 }
 
 @override@JsonKey() final  DevicePolicy devices;
+/// An older gateway offers only local accounts.
+ final  List<GatewaySignInMethod> _signInMethods;
+/// An older gateway offers only local accounts.
+@override@JsonKey() List<GatewaySignInMethod> get signInMethods {
+  if (_signInMethods is EqualUnmodifiableListView) return _signInMethods;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_signInMethods);
+}
+
+@override@JsonKey() final  LocalSignInMode localSignInMode;
 
 /// Create a copy of GatewayInfo
 /// with the given fields replaced by the non-null parameter values.
@@ -284,18 +570,18 @@ _$GatewayInfoCopyWith<_GatewayInfo> get copyWith => __$GatewayInfoCopyWithImpl<_
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _GatewayInfo&&(identical(other.site, site) || other.site == site)&&(identical(other.version, version) || other.version == version)&&(identical(other.tls, tls) || other.tls == tls)&&(identical(other.role, role) || other.role == role)&&(identical(other.pair, pair) || other.pair == pair)&&const DeepCollectionEquality().equals(other.up, _up)&&(identical(other.minStudio, minStudio) || other.minStudio == minStudio)&&(identical(other.caFp, caFp) || other.caFp == caFp)&&const DeepCollectionEquality().equals(other.ca, ca)&&const DeepCollectionEquality().equals(other.names, _names)&&(identical(other.devices, devices) || other.devices == devices));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _GatewayInfo&&(identical(other.site, site) || other.site == site)&&(identical(other.version, version) || other.version == version)&&(identical(other.tls, tls) || other.tls == tls)&&(identical(other.role, role) || other.role == role)&&(identical(other.pair, pair) || other.pair == pair)&&const DeepCollectionEquality().equals(other.up, _up)&&(identical(other.minStudio, minStudio) || other.minStudio == minStudio)&&(identical(other.caFp, caFp) || other.caFp == caFp)&&const DeepCollectionEquality().equals(other.ca, ca)&&const DeepCollectionEquality().equals(other.names, _names)&&(identical(other.devices, devices) || other.devices == devices)&&const DeepCollectionEquality().equals(other.signInMethods, _signInMethods)&&(identical(other.localSignInMode, localSignInMode) || other.localSignInMode == localSignInMode));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,site,version,tls,role,pair,const DeepCollectionEquality().hash(_up),minStudio,caFp,const DeepCollectionEquality().hash(ca),const DeepCollectionEquality().hash(_names),devices);
+    return Object.hash(runtimeType,site,version,tls,role,pair,const DeepCollectionEquality().hash(_up),minStudio,caFp,const DeepCollectionEquality().hash(ca),const DeepCollectionEquality().hash(_names),devices,const DeepCollectionEquality().hash(_signInMethods),localSignInMode);
 }
 
 @override
 String toString() {
-    return 'GatewayInfo(site: $site, version: $version, tls: $tls, role: $role, pair: $pair, up: $up, minStudio: $minStudio, caFp: $caFp, ca: $ca, names: $names, devices: $devices)';
+    return 'GatewayInfo(site: $site, version: $version, tls: $tls, role: $role, pair: $pair, up: $up, minStudio: $minStudio, caFp: $caFp, ca: $ca, names: $names, devices: $devices, signInMethods: $signInMethods, localSignInMode: $localSignInMode)';
 }
 
 
@@ -306,7 +592,7 @@ abstract mixin class _$GatewayInfoCopyWith<$Res> implements $GatewayInfoCopyWith
   factory _$GatewayInfoCopyWith(_GatewayInfo value, $Res Function(_GatewayInfo) _then) = __$GatewayInfoCopyWithImpl;
 @override @useResult
 $Res call({
- String site, String version, bool tls, GatewayRole role, String? pair, List<String> up, String minStudio, String? caFp, Uint8List? ca, List<String> names, DevicePolicy devices
+ String site, String version, bool tls, GatewayRole role, String? pair, List<String> up, String minStudio, String? caFp, Uint8List? ca, List<String> names, DevicePolicy devices, List<GatewaySignInMethod> signInMethods, LocalSignInMode localSignInMode
 });
 
 
@@ -323,7 +609,7 @@ class __$GatewayInfoCopyWithImpl<$Res>
 
 /// Create a copy of GatewayInfo
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? site = null,Object? version = null,Object? tls = null,Object? role = null,Object? pair = freezed,Object? up = null,Object? minStudio = null,Object? caFp = freezed,Object? ca = freezed,Object? names = null,Object? devices = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? site = null,Object? version = null,Object? tls = null,Object? role = null,Object? pair = freezed,Object? up = null,Object? minStudio = null,Object? caFp = freezed,Object? ca = freezed,Object? names = null,Object? devices = null,Object? signInMethods = null,Object? localSignInMode = null,}) {
   return _then(_GatewayInfo(
 site: null == site ? _self.site : site // ignore: cast_nullable_to_non_nullable
 as String,version: null == version ? _self.version : version // ignore: cast_nullable_to_non_nullable
@@ -336,7 +622,9 @@ as String,caFp: freezed == caFp ? _self.caFp : caFp // ignore: cast_nullable_to_
 as String?,ca: freezed == ca ? _self.ca : ca // ignore: cast_nullable_to_non_nullable
 as Uint8List?,names: null == names ? _self._names : names // ignore: cast_nullable_to_non_nullable
 as List<String>,devices: null == devices ? _self.devices : devices // ignore: cast_nullable_to_non_nullable
-as DevicePolicy,
+as DevicePolicy,signInMethods: null == signInMethods ? _self._signInMethods : signInMethods // ignore: cast_nullable_to_non_nullable
+as List<GatewaySignInMethod>,localSignInMode: null == localSignInMode ? _self.localSignInMode : localSignInMode // ignore: cast_nullable_to_non_nullable
+as LocalSignInMode,
   ));
 }
 

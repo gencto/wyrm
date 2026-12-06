@@ -116,6 +116,48 @@ enum GatewayRefusal implements WireName {
   static GatewayRefusal? fromWire(String s) => wireByName(values, s);
 }
 
+/// The password and browser methods a gateway advertises before login (ADR 0060).
+enum SignInKind implements WireName {
+  oidc('oidc'),
+  ldap('ldap');
+
+  @override
+  final String wire;
+  const SignInKind(this.wire);
+}
+
+/// Who can use a local account at the gateway.
+enum LocalSignInMode implements WireName {
+  on('on'),
+  adminsOnly('admins_only'),
+  off('off');
+
+  @override
+  final String wire;
+  const LocalSignInMode(this.wire);
+}
+
+/// The public metadata for one company sign-in method.
+@freezed
+abstract class GatewaySignInMethod with _$GatewaySignInMethod {
+  const factory GatewaySignInMethod({
+    required String id,
+    required SignInKind kind,
+    required String label,
+    required String icon,
+  }) = _GatewaySignInMethod;
+
+  factory GatewaySignInMethod.fromValue(Value value, String path) {
+    final m = WireMap.of(value, path);
+    return GatewaySignInMethod(
+      id: m.str('id'),
+      kind: m.name('kind', SignInKind.values),
+      label: m.str('label'),
+      icon: m.str('icon'),
+    );
+  }
+}
+
 /// `GET /api/info` (ADR 0050 §2.2, decision 10).
 @freezed
 abstract class GatewayInfo with _$GatewayInfo {
@@ -146,6 +188,10 @@ abstract class GatewayInfo with _$GatewayInfo {
     /// The DNS and IP names of the gateway's certificate.
     @Default(<String>[]) List<String> names,
     @Default(DevicePolicy()) DevicePolicy devices,
+
+    /// An older gateway offers only local accounts.
+    @Default(<GatewaySignInMethod>[]) List<GatewaySignInMethod> signInMethods,
+    @Default(LocalSignInMode.on) LocalSignInMode localSignInMode,
   }) = _GatewayInfo;
 
   /// ADR 0050 decision 10: `site`, `version`, `tls`, `role`, `devices`,
@@ -164,6 +210,8 @@ abstract class GatewayInfo with _$GatewayInfo {
       caFp: m.strOrNull('ca_fp'),
       ca: m.bytesOrNull('ca'),
       names: m.stringsOr('names'),
+      signInMethods: m.listOr('sign_in', GatewaySignInMethod.fromValue),
+      localSignInMode: m.nameOr('local', LocalSignInMode.values, LocalSignInMode.on),
       devices: DevicePolicy.fromValue(
         VMap(m.map('devices').fields),
         'GatewayInfo.devices',
