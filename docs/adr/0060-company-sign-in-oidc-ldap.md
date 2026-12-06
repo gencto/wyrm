@@ -164,4 +164,6 @@ Built in `crates/wyrm-gateway/src/signin` (`store`, `seal`, `ldap`, `oidc` with 
 
 **Before sign-in**, `directory_unreachable` returns the method label and timeout, and `idp_unreachable` returns the method label. Server names stay in administrator diagnostics.
 
-Not built here: the Studio side (spec §4); a run against a real IdP or directory.
+Live verification on 2026-12-06 used the gateway at `d983edd0` with Keycloak 26.3.3 and OpenLDAP from `osixia/openldap:1.5.0` on loopback. Keycloak completed the authorization-code flow with PKCE and a group claim mapped to `viewer`. The client read that role from `/api/me`. Replaying the exchange returned 401. The imported Keycloak user needed the `offline_access` realm role for the gateway's default scopes.
+
+For OpenLDAP groups stored as `groupOfNames`, the method used `groups: "member"` and `nested: false`. A Raspberry Pi client signed in through an SSH tunnel and read its `viewer` role from the gateway. A wrong password returned 401. Stopping the directory returned 503 with `directory_unreachable` and no server address. The run covered the gateway API on loopback. The Studio screens, directory TLS and deployments with Entra ID or Active Directory still need verification.
