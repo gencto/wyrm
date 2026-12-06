@@ -152,7 +152,7 @@ wyrm-link-agent = { path = "links/agent" }
 # use: a build without `gc` still takes typed function references, subtypes and casts by
 # default. `wyrm_wasm_host::GUEST_FEATURES` names the accepted WebAssembly features and
 # `Host::new` turns every other one off.
-wasmtime = { version = "=51.0.0", default-features = false, features = ["runtime", "cranelift", "component-model", "std"] }
+wasmtime = { version = "=51.0.1", default-features = false, features = ["runtime", "cranelift", "component-model", "std"] }
 wat = "1"
 # The `wasm-tools` crates of the version this wasmtime is built on: one copy in the binary.
 wasmparser = { version = "0.263", default-features = false, features = ["std"] }
