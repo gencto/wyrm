@@ -1,4 +1,4 @@
-//! What the users store keeps of company sign-in (ADR 0059 §2, §3): the methods with
+//! What the users store keeps of company sign-in (ADR 0060 §2, §3): the methods with
 //! their sealed secrets, the local-account mode and the access requests. The types are
 //! written into the WAL (minicbor) and the snapshot (serde), so the standby has them.
 
@@ -6,7 +6,7 @@ use minicbor::{Decode, Encode};
 use serde::{Deserialize, Serialize};
 use wyrm_core::weburl::{HttpUrl, SchemeCase, Url};
 
-/// An access request lives this long (ADR 0059 §3.3).
+/// An access request lives this long (ADR 0060 §3.3).
 pub const REQUEST_TTL_S: u64 = 7 * 86_400;
 /// Longest message of an access request, in characters.
 pub const MAX_MESSAGE: usize = 500;
@@ -18,7 +18,7 @@ pub const MAX_ROLE_MAP: usize = 256;
 pub const LOCAL: &str = "local";
 
 wyrm_core::name_enum! {
-    /// Who may log in with a local account (ADR 0059 §2).
+    /// Who may log in with a local account (ADR 0060 §2).
     pub enum LocalMode as "local account mode" {
         On => "on",
         AdminsOnly => "admins_only",
@@ -109,7 +109,7 @@ pub struct Oidc {
     /// Extra roots for an IdP with a private CA (PEM), beside the public ones.
     #[n(12)]
     pub ca_pem: Option<String>,
-    /// Seeded from `wyrmd.json5` (ADR 0059 §6): the mark of the file's method as it was
+    /// Seeded from `wyrmd.json5` (ADR 0060 §6): the mark of the file's method as it was
     /// last applied, so only a changed file wins over an edit made in Studio.
     #[n(13)]
     pub seed: Option<Vec<u8>>,
@@ -499,7 +499,7 @@ impl SignIn {
     }
 
     /// The mode in force: the admin's choice, else `admins_only` as soon as one company
-    /// method exists and `on` while there is none (owner, ADR 0059 §2).
+    /// method exists and `on` while there is none (owner, ADR 0060 §2).
     pub fn local_mode(&self) -> LocalMode {
         self.local.unwrap_or(if self.methods.is_empty() {
             LocalMode::On
@@ -509,7 +509,7 @@ impl SignIn {
     }
 }
 
-/// A person without a role asked for access (ADR 0059 §3.3).
+/// A person without a role asked for access (ADR 0060 §3.3).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AccessRequest {
     pub name: String,

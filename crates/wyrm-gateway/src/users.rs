@@ -27,12 +27,12 @@ pub struct User {
     /// disable: older sessions stop, also those of an earlier user with the
     /// same name (the counter never goes back).
     pub gen: u64,
-    /// The record of a company sign-in (ADR 0059 §3); `None` for a local account.
+    /// The record of a company sign-in (ADR 0060 §3); `None` for a local account.
     #[serde(default)]
     pub company: Option<Company>,
 }
 
-/// What the gateway keeps of a person who signs in with a company account (ADR 0059 §3).
+/// What the gateway keeps of a person who signs in with a company account (ADR 0060 §3).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Company {
     /// The id of the sign-in method.
@@ -52,7 +52,7 @@ pub struct Company {
     pub checked: u64,
 }
 
-/// A role an admin gave by hand (ADR 0059 §3.2).
+/// A role an admin gave by hand (ADR 0060 §3.2).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HandRole {
     pub role: String,
@@ -187,7 +187,7 @@ pub enum Op {
     /// out, as a password change does.
     #[n(11)]
     EndSessions(#[n(0)] String),
-    /// Add or replace a sign-in method (ADR 0059 §2), its secret sealed.
+    /// Add or replace a sign-in method (ADR 0060 §2), its secret sealed.
     #[n(12)]
     PutMethod(#[n(0)] Method),
     #[n(13)]
@@ -195,7 +195,7 @@ pub enum Op {
     /// The local-account mode an admin chose; `None` = the default by rule.
     #[n(14)]
     SetLocal(#[n(0)] Option<LocalMode>),
-    /// A company sign-in or re-check of `name` (ADR 0059 §3): the record is made at the
+    /// A company sign-in or re-check of `name` (ADR 0060 §3): the record is made at the
     /// first one, found again by `(source, subject)` under a new name, and its roles from
     /// groups replaced. Roles that end with none left end the person's sessions.
     #[n(15)]
@@ -379,10 +379,10 @@ pub struct UserDb {
     /// Device keys by id (ADR 0050).
     #[serde(default)]
     pub devices: BTreeMap<String, Device>,
-    /// Company sign-in methods and the local-account mode (ADR 0059 §2).
+    /// Company sign-in methods and the local-account mode (ADR 0060 §2).
     #[serde(default)]
     pub sign_in: SignIn,
-    /// Access requests by id (ADR 0059 §3.3).
+    /// Access requests by id (ADR 0060 §3.3).
     #[serde(default)]
     pub requests: BTreeMap<String, AccessRequest>,
 }
@@ -465,7 +465,7 @@ impl UserDb {
 impl wyrm_state::State for UserDb {
     // 4: grant keys renamed by spec 0.2.0 (`SetRole` replays them renamed)
     // 5: device keys (ADR 0050)
-    // 6: company sign-in (ADR 0059): methods, company records, roles by hand, requests
+    // 6: company sign-in (ADR 0060): methods, company records, roles by hand, requests
     const SCHEMA: u32 = 6;
     type Op = Op;
 
@@ -606,7 +606,7 @@ impl wyrm_state::State for UserDb {
 }
 
 impl UserDb {
-    /// The changes of sign-in methods and of company records (ADR 0059).
+    /// The changes of sign-in methods and of company records (ADR 0060).
     fn apply_company(&mut self, op: &Op) -> Result<(), String> {
         match op {
             Op::PutMethod(m) => {
@@ -699,7 +699,7 @@ impl UserDb {
         Ok(())
     }
 
-    /// The changes of roles by hand and of access requests (ADR 0059).
+    /// The changes of roles by hand and of access requests (ADR 0060).
     fn apply_access(&mut self, op: &Op) -> Result<(), String> {
         match op {
             Op::HandRole {

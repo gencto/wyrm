@@ -1,4 +1,4 @@
-//! LDAP sign-in (ADR 0059 §2): find the person under the service account, bind as the
+//! LDAP sign-in (ADR 0060 §2): find the person under the service account, bind as the
 //! entry found with the password given, read the groups. `ldap3` over rustls (ring).
 //!
 //! * The name goes into the filter escaped per RFC 4515 ([`escape`]): a `*` or a `)` a
@@ -392,7 +392,7 @@ where
     }
 }
 
-/// Sign `typed` in with `password` (ADR 0059 §2, steps 1–3). The empty password is
+/// Sign `typed` in with `password` (ADR 0060 §2, steps 1–3). The empty password is
 /// refused here, before any connection.
 pub async fn sign_in(
     m: &Ldap,
@@ -570,7 +570,7 @@ async fn test_inner(
     out
 }
 
-/// Test the method with a user name and an optional password (ADR 0059 §7): every server
+/// Test the method with a user name and an optional password (ADR 0060 §7): every server
 /// (connection, TLS chain, service bind), then the person, the groups and, with a
 /// password, the person's bind. Nothing is stored.
 pub async fn test(

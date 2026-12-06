@@ -1,4 +1,4 @@
-//! Sign-ins through the browser in progress (ADR 0059 §4, RFC 8252). An attempt is made
+//! Sign-ins through the browser in progress (ADR 0060 §4, RFC 8252). An attempt is made
 //! by `start`, found again by the `state` the IdP returns, and ended by `exchange`:
 //!
 //! * the return address is one of two forms only ([`Return::parse`]): no open redirect;

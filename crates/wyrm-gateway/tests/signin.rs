@@ -1,4 +1,4 @@
-//! Company sign-in end to end (ADR 0059, "Consequences"): a gateway on loopback, a mock
+//! Company sign-in end to end (ADR 0060, "Consequences"): a gateway on loopback, a mock
 //! IdP and a mock LDAP server in the test process, raw HTTP with CBOR bodies.
 //!
 //! The mock IdP speaks discovery, keys, the code grant with PKCE and the refresh grant;

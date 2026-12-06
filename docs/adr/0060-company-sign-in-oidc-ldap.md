@@ -1,4 +1,4 @@
-# ADR 0059 — Company sign-in: OpenID Connect and LDAP in the gateway
+# ADR 0060 — Company sign-in: OpenID Connect and LDAP in the gateway
 
 Status: proposed; the gateway side is built (2026-12-05, "Amendment 1"), Studio is not (2026-12-05; owner decisions in "Decision" marked *owner*). Design: canvas row *Log in, part 3* (`SignIn*`, `SignInMethods`, `SignInLdap`, `SignInLocal`, `SignInRequests`). Studio side: `studio/docs/design/specs/company-signin.md`. Takes the OIDC item out of `docs/backlog.md` ("Platform: … the cloud profile (OIDC, …)").
 

@@ -1,4 +1,4 @@
-//! The one place that reads sign-in values by hand (ADR 0059): the bodies of the Access API
+//! The one place that reads sign-in values by hand (ADR 0060): the bodies of the Access API
 //! (CBOR maps) and the JSON an IdP answers with. Everything past here is typed.
 
 use super::store::{

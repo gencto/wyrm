@@ -558,7 +558,7 @@ pub(crate) struct AuthorizeForm {
     user: String,
     #[serde(default)]
     password: String,
-    /// After a company sign-in in the browser (ADR 0059 §5): the attempt and its one-time
+    /// After a company sign-in in the browser (ADR 0060 §5): the attempt and its one-time
     /// code stand for user and password.
     sso_attempt: Option<String>,
     sso_code: Option<String>,
@@ -647,7 +647,7 @@ fn hidden_fields(q: &AuthorizeQuery) -> String {
 const CONSENT_BOXES: &str = "<div class=\"c\"><input id=\"w\" type=\"checkbox\" name=\"write\" value=\"on\" checked><label for=\"w\">Allow changes: write values, run actions (after a dry run you approve in the chat)</label></div>\
 <div class=\"c\"><input id=\"g\" type=\"checkbox\" name=\"config\" value=\"on\"><label for=\"g\">Allow config-level changes: devices, anything under <code>sys</code>, dataflow deploys</label></div>";
 
-/// The company sign-in buttons of the page (ADR 0059 §5): one form per OIDC method, which
+/// The company sign-in buttons of the page (ADR 0060 §5): one form per OIDC method, which
 /// carries the request to the IdP and back.
 fn sso_buttons(st: &AppState, hidden: &str) -> String {
     st.gw

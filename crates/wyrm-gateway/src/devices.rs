@@ -1002,7 +1002,7 @@ impl Gateway {
     }
 
     /// How often a device of `user` must see a full sign-in: the policy's days, or for a
-    /// company account its method's `reauth_days` (ADR 0059 §3.5).
+    /// company account its method's `reauth_days` (ADR 0060 §3.5).
     pub(crate) fn password_every_days(&self, user: Option<&crate::users::User>) -> u64 {
         user.and_then(|u| u.company.as_ref())
             .and_then(|c| self.sign_in_method(&c.source))
@@ -1022,7 +1022,7 @@ impl Gateway {
         });
     }
 
-    /// The session `jti` signed in again at the IdP (a step-up by OIDC, ADR 0059 §4).
+    /// The session `jti` signed in again at the IdP (a step-up by OIDC, ADR 0060 §4).
     pub(crate) fn note_fresh(&self, jti: [u8; 16]) {
         self.fresh
             .note(jti, wyrm_core::clock::now_s(), Proof::Password);

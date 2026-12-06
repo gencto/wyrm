@@ -1,4 +1,4 @@
-//! The signature of an ID token (ADR 0059 §2): a compact JWS checked against the issuer's
+//! The signature of an ID token (ADR 0060 §2): a compact JWS checked against the issuer's
 //! keys (JWKS) with ring. RS256 and ES256 only: `none`, the HMAC algorithms (the client
 //! secret as a key) and everything else are refused by name before any key is looked at.
 

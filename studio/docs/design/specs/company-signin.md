@@ -4,7 +4,7 @@ Boards (canvas row *Log in, part 3*, y 24880):
 - `SignIn` (clickable: Entra → browser → in), `SignInWaiting`, `SignInWelcome`, `SignInNoRole`, `SignInAsked`, `SignInLdapDown`, `SignInIdpDown`, `SignInSsoOnly`;
 - `SignInMethods` (Access › Sign-in, clickable: methods, Test, requests), `SignInLdap`, `SignInLocal`, `SignInRequests`.
 
-Broker side: **ADR 0059** (proposed). This spec adds to `login.md` and `unlock-discover.md`; the hero, motion, probe and device unlock stay as they are there.
+Broker side: **ADR 0060** (proposed). This spec adds to `login.md` and `unlock-discover.md`; the hero, motion, probe and device unlock stay as they are there.
 
 ## 1. Log-in page
 

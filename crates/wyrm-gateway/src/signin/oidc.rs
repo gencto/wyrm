@@ -1,4 +1,4 @@
-//! The OpenID Connect client (ADR 0059 §2): the gateway is a confidential client of one
+//! The OpenID Connect client (ADR 0060 §2): the gateway is a confidential client of one
 //! issuer per method. Authorization code with PKCE S256, `state` and `nonce`; the ID token
 //! checked against the issuer's discovered keys (RS256/ES256, [`super::jws`]) with `iss`,
 //! `aud`, `exp` and `nonce`. Discovery is read at first use and every 24 h; the keys are
@@ -350,7 +350,7 @@ pub(crate) async fn redeem(
     }
 }
 
-/// Ask the IdP whether the person is still there (ADR 0059 §2, `recheck_h`).
+/// Ask the IdP whether the person is still there (ADR 0060 §2, `recheck_h`).
 pub(crate) async fn refresh(
     p: &Provider,
     m: &Oidc,
@@ -451,7 +451,7 @@ fn step(step: &'static str, at: Instant, r: Result<String, String>) -> Step {
     }
 }
 
-/// Does the token endpoint know this client and its secret (ADR 0059 §7, step 2)? A
+/// Does the token endpoint know this client and its secret (ADR 0060 §7, step 2)? A
 /// `client_credentials` grant, or the answer to a code that does not exist: `invalid_grant`
 /// (and `unauthorized_client`) come only after the client authenticated.
 async fn prove_secret(p: &Provider, m: &Oidc, secret: &str) -> Result<String, String> {
@@ -490,7 +490,7 @@ async fn prove_secret(p: &Provider, m: &Oidc, secret: &str) -> Result<String, St
     }
 }
 
-/// Test the method (ADR 0059 §7): discovery and keys, the client secret at the token
+/// Test the method (ADR 0060 §7): discovery and keys, the client secret at the token
 /// endpoint, and the step only a real sign-in proves. Nothing is stored.
 pub(crate) async fn test(
     providers: &Providers,
