@@ -17,7 +17,6 @@
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
-use ring::rand::{SecureRandom, SystemRandom};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
 use std::net::SocketAddr;
@@ -47,12 +46,7 @@ struct Passwords {
 }
 
 static PASSWORDS: LazyLock<Passwords> = LazyLock::new(|| {
-    let random = SystemRandom::new();
-    let password = || {
-        let mut bytes = [0; 24];
-        random.fill(&mut bytes).unwrap();
-        URL_SAFE_NO_PAD.encode(bytes)
-    };
+    let password = || URL_SAFE_NO_PAD.encode(wyrm_core::rand::bytes::<24>().unwrap());
     Passwords {
         admin: password(),
         service: password(),
