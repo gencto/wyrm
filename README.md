@@ -89,7 +89,7 @@ examples/demo/run.sh          # build, then start plant → edge → central; Ct
 
 ### WYRM Studio
 
-Studio needs Flutter 3.50.0 (pinned in `studio/pubspec.yaml`) and [`frx`](docs/studio.md#3-toolchain).
+Studio needs Flutter 3.50.2 (pinned in `studio/pubspec.yaml`) and [`frx`](docs/studio.md#3-toolchain).
 
 ```sh
 cd studio && flutter pub get
