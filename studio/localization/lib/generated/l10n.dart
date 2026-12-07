@@ -20130,6 +20130,591 @@ class S {
       args: [key],
     );
   }
+
+  /// `{first} or {last}`
+  String listOr(Object first, Object last) {
+    return Intl.message(
+      '$first or $last',
+      name: 'listOr',
+      desc: '',
+      args: [first, last],
+    );
+  }
+
+  /// `sign-in: {methods}`
+  String signInNote(Object methods) {
+    return Intl.message(
+      'sign-in: $methods',
+      name: 'signInNote',
+      desc: '',
+      args: [methods],
+    );
+  }
+
+  /// `local accounts`
+  String get signInNoteLocal {
+    return Intl.message(
+      'local accounts',
+      name: 'signInNoteLocal',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `local administrators`
+  String get signInNoteLocalAdmins {
+    return Intl.message(
+      'local administrators',
+      name: 'signInNoteLocalAdmins',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Continue with {label}`
+  String signInContinueWith(Object label) {
+    return Intl.message(
+      'Continue with $label',
+      name: 'signInContinueWith',
+      desc: '',
+      args: [label],
+    );
+  }
+
+  /// `or with a password`
+  String get signInOrPassword {
+    return Intl.message(
+      'or with a password',
+      name: 'signInOrPassword',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Local account`
+  String get signInKindLocal {
+    return Intl.message(
+      'Local account',
+      name: 'signInKindLocal',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Local administrator`
+  String get signInKindLocalAdmin {
+    return Intl.message(
+      'Local administrator',
+      name: 'signInKindLocalAdmin',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{label} user`
+  String signInUserOf(Object label) {
+    return Intl.message(
+      '$label user',
+      name: 'signInUserOf',
+      desc: '',
+      args: [label],
+    );
+  }
+
+  /// `Local user`
+  String get signInLocalUser {
+    return Intl.message(
+      'Local user',
+      name: 'signInLocalUser',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Your Windows sign-in name, with or without the domain.`
+  String get signInHintDirectory {
+    return Intl.message(
+      'Your Windows sign-in name, with or without the domain.',
+      name: 'signInHintDirectory',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `An account that an administrator of {site} made on this gateway.`
+  String signInHintLocal(Object site) {
+    return Intl.message(
+      'An account that an administrator of $site made on this gateway.',
+      name: 'signInHintLocal',
+      desc: '',
+      args: [site],
+    );
+  }
+
+  /// `Only administrators of {site} have local accounts (sign-in: local admins only). Use it when the company sign-in cannot be reached.`
+  String signInHintLocalAdmins(Object site) {
+    return Intl.message(
+      'Only administrators of $site have local accounts (sign-in: local admins only). Use it when the company sign-in cannot be reached.',
+      name: 'signInHintLocalAdmins',
+      desc: '',
+      args: [site],
+    );
+  }
+
+  /// `Local account`
+  String get signInLocalLink {
+    return Intl.message(
+      'Local account',
+      name: 'signInLocalLink',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Local administrator account`
+  String get signInLocalLinkAdmin {
+    return Intl.message(
+      'Local administrator account',
+      name: 'signInLocalLinkAdmin',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The {label} directory does not answer`
+  String signInDirectoryDownTitle(Object label) {
+    return Intl.message(
+      'The $label directory does not answer',
+      name: 'signInDirectoryDownTitle',
+      desc: '',
+      args: [label],
+    );
+  }
+
+  /// `{site} could not reach the directory. Your password was not checked.`
+  String signInDirectoryDown(Object site) {
+    return Intl.message(
+      '$site could not reach the directory. Your password was not checked.',
+      name: 'signInDirectoryDown',
+      desc: '',
+      args: [site],
+    );
+  }
+
+  /// `{site} could not reach the directory in {seconds} s. Your password was not checked.`
+  String signInDirectoryDownIn(Object site, Object seconds) {
+    return Intl.message(
+      '$site could not reach the directory in $seconds s. Your password was not checked.',
+      name: 'signInDirectoryDownIn',
+      desc: '',
+      args: [site, seconds],
+    );
+  }
+
+  /// `Use {ways}.`
+  String signInUse(Object ways) {
+    return Intl.message(
+      'Use $ways.',
+      name: 'signInUse',
+      desc: '',
+      args: [ways],
+    );
+  }
+
+  /// `your {label} password below`
+  String signInWayPassword(Object label) {
+    return Intl.message(
+      'your $label password below',
+      name: 'signInWayPassword',
+      desc: '',
+      args: [label],
+    );
+  }
+
+  /// `a local account`
+  String get signInWayLocal {
+    return Intl.message(
+      'a local account',
+      name: 'signInWayLocal',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `a local administrator account`
+  String get signInWayLocalAdmin {
+    return Intl.message(
+      'a local administrator account',
+      name: 'signInWayLocalAdmin',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{site} cannot reach {label}.`
+  String signInIdpDown(Object site, Object label) {
+    return Intl.message(
+      '$site cannot reach $label.',
+      name: 'signInIdpDown',
+      desc: '',
+      args: [site, label],
+    );
+  }
+
+  /// `Only administrators of {site} log in with a local account here.`
+  String signInLocalNotAllowed(Object site) {
+    return Intl.message(
+      'Only administrators of $site log in with a local account here.',
+      name: 'signInLocalNotAllowed',
+      desc: '',
+      args: [site],
+    );
+  }
+
+  /// `An administrator of {site} turned this account off.`
+  String signInAccountDisabled(Object site) {
+    return Intl.message(
+      'An administrator of $site turned this account off.',
+      name: 'signInAccountDisabled',
+      desc: '',
+      args: [site],
+    );
+  }
+
+  /// `{name} is already a local account on {site}. Ask an administrator.`
+  String signInNameClash(Object name, Object site) {
+    return Intl.message(
+      '$name is already a local account on $site. Ask an administrator.',
+      name: 'signInNameClash',
+      desc: '',
+      args: [name, site],
+    );
+  }
+
+  /// `The sign-in in the browser was cancelled. Nothing was opened.`
+  String get signInSsoCancelled {
+    return Intl.message(
+      'The sign-in in the browser was cancelled. Nothing was opened.',
+      name: 'signInSsoCancelled',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{site} did not accept the answer of {label}. Try again, or ask an administrator.`
+  String signInSsoRefused(Object site, Object label) {
+    return Intl.message(
+      '$site did not accept the answer of $label. Try again, or ask an administrator.',
+      name: 'signInSsoRefused',
+      desc: '',
+      args: [site, label],
+    );
+  }
+
+  /// `{site} did not answer. Try again.`
+  String signInSsoNoAnswer(Object site) {
+    return Intl.message(
+      '$site did not answer. Try again.',
+      name: 'signInSsoNoAnswer',
+      desc: '',
+      args: [site],
+    );
+  }
+
+  /// `Finish signing in in your browser`
+  String get signInWaitTitle {
+    return Intl.message(
+      'Finish signing in in your browser',
+      name: 'signInWaitTitle',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Opened {label} in your browser`
+  String signInWaitOpened(Object label) {
+    return Intl.message(
+      'Opened $label in your browser',
+      name: 'signInWaitOpened',
+      desc: '',
+      args: [label],
+    );
+  }
+
+  /// `Waiting for {label} (password, MFA as your company asks)…`
+  String signInWaitIdp(Object label) {
+    return Intl.message(
+      'Waiting for $label (password, MFA as your company asks)…',
+      name: 'signInWaitIdp',
+      desc: '',
+      args: [label],
+    );
+  }
+
+  /// `{label} accepted you · back on {site}’s gateway`
+  String signInWaitAccepted(Object label, Object site) {
+    return Intl.message(
+      '$label accepted you · back on $site’s gateway',
+      name: 'signInWaitAccepted',
+      desc: '',
+      args: [label, site],
+    );
+  }
+
+  /// `Studio gets its session from {site}`
+  String signInWaitSession(Object site) {
+    return Intl.message(
+      'Studio gets its session from $site',
+      name: 'signInWaitSession',
+      desc: '',
+      args: [site],
+    );
+  }
+
+  /// `Studio never sees your company password. The browser comes back to {site}’s gateway, and the gateway hands Studio a one-time code for this login only.`
+  String signInWaitNote(Object site) {
+    return Intl.message(
+      'Studio never sees your company password. The browser comes back to $site’s gateway, and the gateway hands Studio a one-time code for this login only.',
+      name: 'signInWaitNote',
+      desc: '',
+      args: [site],
+    );
+  }
+
+  /// `Open the browser again`
+  String get signInOpenAgain {
+    return Intl.message(
+      'Open the browser again',
+      name: 'signInOpenAgain',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Sign out`
+  String get signOut {
+    return Intl.message('Sign out', name: 'signOut', desc: '', args: []);
+  }
+
+  /// `signed in with {method}`
+  String noRoleSignedInWith(Object method) {
+    return Intl.message(
+      'signed in with $method',
+      name: 'noRoleSignedInWith',
+      desc: '',
+      args: [method],
+    );
+  }
+
+  /// `a local account`
+  String get noRoleSignedInLocal {
+    return Intl.message(
+      'a local account',
+      name: 'noRoleSignedInLocal',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `groups: {groups}`
+  String noRoleGroups(Object groups) {
+    return Intl.message(
+      'groups: $groups',
+      name: 'noRoleGroups',
+      desc: '',
+      args: [groups],
+    );
+  }
+
+  /// `You have no role on {site} yet`
+  String noRoleTitle(Object site) {
+    return Intl.message(
+      'You have no role on $site yet',
+      name: 'noRoleTitle',
+      desc: '',
+      args: [site],
+    );
+  }
+
+  /// `{method} knows you, but none of your groups is mapped to a role on this gateway, and no one added one for you. Ask the administrators of {site}; they choose the role.`
+  String noRoleText(Object method, Object site) {
+    return Intl.message(
+      '$method knows you, but none of your groups is mapped to a role on this gateway, and no one added one for you. Ask the administrators of $site; they choose the role.',
+      name: 'noRoleText',
+      desc: '',
+      args: [method, site],
+    );
+  }
+
+  /// `This account has no role on this gateway. Ask the administrators of {site}; they choose the role.`
+  String noRoleTextLocal(Object site) {
+    return Intl.message(
+      'This account has no role on this gateway. Ask the administrators of $site; they choose the role.',
+      name: 'noRoleTextLocal',
+      desc: '',
+      args: [site],
+    );
+  }
+
+  /// `Why you need it (shown to the administrators)`
+  String get noRoleWhy {
+    return Intl.message(
+      'Why you need it (shown to the administrators)',
+      name: 'noRoleWhy',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Ask for access`
+  String get noRoleAsk {
+    return Intl.message(
+      'Ask for access',
+      name: 'noRoleAsk',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Ask again`
+  String get noRoleAskAgain {
+    return Intl.message(
+      'Ask again',
+      name: 'noRoleAskAgain',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Waiting for an administrator`
+  String get noRoleWaitingTitle {
+    return Intl.message(
+      'Waiting for an administrator',
+      name: 'noRoleWaitingTitle',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Nothing on {site} is open to you until then.`
+  String noRoleWaitingText(Object site) {
+    return Intl.message(
+      'Nothing on $site is open to you until then.',
+      name: 'noRoleWaitingText',
+      desc: '',
+      args: [site],
+    );
+  }
+
+  /// `✓ Asked at {time}`
+  String noRoleAskedAt(Object time) {
+    return Intl.message(
+      '✓ Asked at $time',
+      name: 'noRoleAskedAt',
+      desc: '',
+      args: [time],
+    );
+  }
+
+  /// `The administrators of {site} see it in Access › Sign-in › Requests. Leave this open: Studio lets you in as soon as a role is given, or tells you if it is declined.`
+  String noRoleAskedNext(Object site) {
+    return Intl.message(
+      'The administrators of $site see it in Access › Sign-in › Requests. Leave this open: Studio lets you in as soon as a role is given, or tells you if it is declined.',
+      name: 'noRoleAskedNext',
+      desc: '',
+      args: [site],
+    );
+  }
+
+  /// `Asked at {time}, and no answer in 7 days`
+  String noRoleOldTitle(Object time) {
+    return Intl.message(
+      'Asked at $time, and no answer in 7 days',
+      name: 'noRoleOldTitle',
+      desc: '',
+      args: [time],
+    );
+  }
+
+  /// `You can ask the administrators of {site} again.`
+  String noRoleOldText(Object site) {
+    return Intl.message(
+      'You can ask the administrators of $site again.',
+      name: 'noRoleOldText',
+      desc: '',
+      args: [site],
+    );
+  }
+
+  /// `Your request was declined`
+  String get noRoleDeclinedTitle {
+    return Intl.message(
+      'Your request was declined',
+      name: 'noRoleDeclinedTitle',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Declined by {admin}`
+  String noRoleDeclinedBy(Object admin) {
+    return Intl.message(
+      'Declined by $admin',
+      name: 'noRoleDeclinedBy',
+      desc: '',
+      args: [admin],
+    );
+  }
+
+  /// `Declined`
+  String get noRoleDeclined {
+    return Intl.message('Declined', name: 'noRoleDeclined', desc: '', args: []);
+  }
+
+  /// `The administrators of {site} gave you no role. Ask one of them why, then sign out.`
+  String noRoleDeclinedText(Object site) {
+    return Intl.message(
+      'The administrators of $site gave you no role. Ask one of them why, then sign out.',
+      name: 'noRoleDeclinedText',
+      desc: '',
+      args: [site],
+    );
+  }
+
+  /// `Studio cannot read the answer now`
+  String get noRoleLostTitle {
+    return Intl.message(
+      'Studio cannot read the answer now',
+      name: 'noRoleLostTitle',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{site} did not answer several times in a row. Ask again to go on waiting; your request stays with the administrators.`
+  String noRoleLostText(Object site) {
+    return Intl.message(
+      '$site did not answer several times in a row. Ask again to go on waiting; your request stays with the administrators.',
+      name: 'noRoleLostText',
+      desc: '',
+      args: [site],
+    );
+  }
+
+  /// `{label} directory`
+  String signInDirectoryOf(Object label) {
+    return Intl.message(
+      '$label directory',
+      name: 'signInDirectoryOf',
+      desc: '',
+      args: [label],
+    );
+  }
+
+  /// `✓ Asked`
+  String get noRoleAsked {
+    return Intl.message('✓ Asked', name: 'noRoleAsked', desc: '', args: []);
+  }
 }
 
 class AppLocalizationDelegate extends LocalizationsDelegate<S> {

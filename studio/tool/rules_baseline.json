@@ -65,7 +65,7 @@
     "app/lib/connectors/link_install_page_connector.dart": 205,
     "app/lib/connectors/links_page_connector.dart": 246,
     "app/lib/connectors/lock_overlay_connector.dart": 86,
-    "app/lib/connectors/log_in_page_connector.dart": 310,
+    "app/lib/connectors/log_in_page_connector.dart": 307,
     "app/lib/connectors/security_dialog_connector.dart": 103,
     "app/lib/connectors/sites_page_connector.dart": 89,
     "app/lib/connectors/splash_page_connector.dart": 15,
@@ -161,6 +161,7 @@
     "business/lib/redux/flow_editor/actions/run_block_action.dart": 1,
     "business/lib/redux/login/actions/start_preload_reads_action.dart": 1
   },
+  "action-states": {},
   "dispatch-cascade": {},
   "raw-type": {},
   "icon-id": {}

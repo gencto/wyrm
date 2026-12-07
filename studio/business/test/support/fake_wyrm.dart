@@ -1009,7 +1009,9 @@ class FakeLogin implements WyrmLogin {
   }) : session = session ?? FakeSession();
 
   final FakeSession session;
-  final Object? error;
+
+  /// What every log-in by password throws; a test may set it between two.
+  Object? error;
 
   /// What every [probe] finds.
   final GatewayProbe answer;

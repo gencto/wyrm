@@ -156,19 +156,26 @@ class LogInAction extends Action with WaitingAction {
 
 /// The method a password log-in names: the switch's choice while the
 /// gateway still offers it, else the one used last on this gateway, else
-/// `local`; null when the gateway offers no company sign-in.
-String? signInMethodFor(Action a) {
+/// the first directory (the board `SignIn` opens on it); null when the
+/// gateway offers no company directory.
+String? signInMethodFor(Action a) => signInKindOf(a.state);
+
+/// [signInMethodFor] of [state]: also the kind the log-in page shows as
+/// chosen, so the form and the request never name two methods. `local` is
+/// no choice where the gateway turned local accounts off.
+String? signInKindOf(AppState state) {
   final ldap = [
-    for (final m in a.state.session.signInMethods)
+    for (final m in state.session.signInMethods)
       if (m.kind == SignInMethodKind.ldap) m.id,
   ];
   if (ldap.isEmpty) {
     return null;
   }
-  bool offered(String? id) => id == localMethod || ldap.contains(id);
-  final origin = parseGateways(a.state.login.gateway ?? '').firstOrNull?.origin;
-  final last = origin == null ? null : a.state.session.lastKind[origin];
-  return [a.state.login.method, last].where(offered).firstOrNull ?? localMethod;
+  final local = state.session.localMode != LocalMode.off;
+  bool offered(String? id) => (id == localMethod && local) || ldap.contains(id);
+  final origin = parseGateways(state.login.gateway ?? '').firstOrNull?.origin;
+  final last = origin == null ? null : state.session.lastKind[origin];
+  return [state.login.method, last].where(offered).firstOrNull ?? ldap.first;
 }
 
 /// The state after a sign-in by password or by the browser: with a role,

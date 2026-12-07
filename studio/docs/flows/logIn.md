@@ -4,7 +4,7 @@
 
 `app/lib/connectors/log_in_page_connector.dart`
 
-## screen.onChanged
+## screen
 
 ```mermaid
 sequenceDiagram
@@ -22,7 +22,7 @@ sequenceDiagram
     participant A8 as SetRangePortAction
     participant ST as AppState
 
-    User->>UI: screen.onChanged
+    User->>UI: screen
     UI->>VM: screen()
     VM->>A1: dispatchSync
     A1->>ST: copyWith(login.gateway)
@@ -57,7 +57,7 @@ sequenceDiagram
     UI->>VM: onLogIn()
     VM->>A1: dispatch
     Note over A1: async
-    A1->>ST: dispatchAndWait(inner)
+    A1->>ST: dispatchAndWait(first)
     A1->>ST: dispatchAndWait(OpenTreeAction)
     A1->>ST: dispatchSync(GoAction.replace)
 ```
@@ -115,7 +115,7 @@ sequenceDiagram
     UI->>VM: onUseStandby()
     VM->>A1: dispatch
     Note over A1: async
-    A1->>ST: dispatchAndWait(inner)
+    A1->>ST: dispatchAndWait(first)
     A1->>ST: dispatchAndWait(OpenTreeAction)
     A1->>ST: dispatchSync(GoAction.replace)
 ```
@@ -262,7 +262,7 @@ sequenceDiagram
     UI->>VM: onOfferUse()
     VM->>A1: dispatch
     Note over A1: async
-    A1->>ST: dispatchAndWait(inner)
+    A1->>ST: dispatchAndWait(first)
     A1->>ST: dispatchAndWait(OpenTreeAction)
     A1->>ST: dispatchSync(GoAction.replace)
 ```
@@ -282,7 +282,7 @@ sequenceDiagram
     UI->>VM: onOfferNotNow()
     VM->>A1: dispatch
     Note over A1: async
-    A1->>ST: dispatchAndWait(inner)
+    A1->>ST: dispatchAndWait(first)
     A1->>ST: dispatchAndWait(OpenTreeAction)
     A1->>ST: dispatchSync(GoAction.replace)
 ```
@@ -302,7 +302,7 @@ sequenceDiagram
     UI->>VM: onOfferDontAsk()
     VM->>A1: dispatch
     Note over A1: async
-    A1->>ST: dispatchAndWait(inner)
+    A1->>ST: dispatchAndWait(first)
     A1->>ST: dispatchAndWait(OpenTreeAction)
     A1->>ST: dispatchSync(GoAction.replace)
 ```
@@ -322,7 +322,7 @@ sequenceDiagram
     UI->>VM: onUnlock()
     VM->>A1: dispatch
     Note over A1: async
-    A1->>ST: dispatchAndWait(inner)
+    A1->>ST: dispatchAndWait(first)
     A1->>ST: dispatchAndWait(OpenTreeAction)
     A1->>ST: dispatchSync(GoAction.replace)
 ```
@@ -342,7 +342,7 @@ sequenceDiagram
     UI->>VM: onAutoUnlock()
     VM->>A1: dispatch
     Note over A1: async
-    A1->>ST: dispatchAndWait(inner)
+    A1->>ST: dispatchAndWait(first)
     A1->>ST: dispatchAndWait(OpenTreeAction)
     A1->>ST: dispatchSync(GoAction.replace)
 ```
@@ -398,13 +398,141 @@ sequenceDiagram
     A1->>ST: copyWith(clock.now)
 ```
 
+## onSso
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as LogInPage
+    participant VM as LogInPageConnector
+    participant A1 as StartSsoAction
+    participant ST as AppState
+
+    User->>UI: onSso
+    UI->>VM: onSso()
+    VM->>A1: dispatch
+    Note over A1: WaitingAction · async
+    A1->>ST: copyWith(ssoAttempt)
+    A1->>ST: dispatchSync(SetSsoProgressAction)
+    A1->>ST: dispatchSync(SetSsoProgressAction)
+    A1->>ST: dispatchSync(SetSsoProgressAction)
+```
+
+## onKind
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as LogInPage
+    participant VM as LogInPageConnector
+    participant A1 as SetMethodAction
+    participant ST as AppState
+
+    User->>UI: onKind
+    UI->>VM: onKind()
+    VM->>A1: dispatchSync
+    A1->>ST: copyWith(login.method, login.failure, login.reason, login.refusal)
+```
+
+## onSsoAgain
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as LogInPage
+    participant VM as LogInPageConnector
+    participant A1 as OpenSsoAgainAction
+
+    User->>UI: onSsoAgain
+    UI->>VM: onSsoAgain()
+    VM->>A1: dispatch
+    Note over A1: async
+```
+
+## onSsoCancel
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as LogInPage
+    participant VM as LogInPageConnector
+    participant A1 as CancelSsoAction
+    participant ST as AppState
+
+    User->>UI: onSsoCancel
+    UI->>VM: onSsoCancel()
+    VM->>A1: dispatch
+    Note over A1: async
+    A1->>ST: copyWith(ssoAttempt)
+```
+
+## onAskAccess
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as LogInPage
+    participant VM as LogInPageConnector
+    participant A1 as AskAccessAction
+    participant ST as AppState
+
+    User->>UI: onAskAccess
+    UI->>VM: onAskAccess()
+    VM->>A1: dispatch
+    Note over A1: WaitingAction · async
+    A1->>ST: copyWith(session.access, session.accessFailed)
+```
+
+## onArrived
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as LogInPage
+    participant VM as LogInPageConnector
+    participant A1 as EnterStudioAction.arrived
+    participant ST as AppState
+
+    User->>UI: onArrived
+    UI->>VM: onArrived()
+    VM->>A1: dispatch
+    Note over A1: async
+    A1->>ST: dispatchAndWait(first)
+    A1->>ST: dispatchAndWait(OpenTreeAction)
+    A1->>ST: dispatchSync(GoAction.replace)
+```
+
+## onSignOut
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as LogInPage
+    participant VM as LogInPageConnector
+    participant A1 as LeaveNoRoleAction
+    participant ST as AppState
+
+    User->>UI: onSignOut
+    UI->>VM: onSignOut()
+    VM->>A1: dispatch
+    Note over A1: async
+    A1->>ST: copyWith(session.noRole, session.account, session.accountMethod, session.groups, session.access, session.accessFailed)
+```
+
 _Not drawn — these files dispatch outside any interaction:_
 
 - `LogInPageConnector` — 1 dispatch
 
 | Interaction | Dispatches | Writes |
 | --- | --- | --- |
-| `screen.onChanged` | `SetMainGatewayAction`, `SetStandbyGatewayAction`, `SetUserAction`, `SetPasswordAction`, `SetRememberAction`, `SetReEnableAction`, `SetRangeAction`, `SetRangePortAction` | `login.gateway`, `login.user`, `login.password`, `login.remember`, `device.reEnable`, `discovery.range`, `discovery.rangePort` |
+| `screen` | `SetMainGatewayAction`, `SetStandbyGatewayAction`, `SetUserAction`, `SetPasswordAction`, `SetRememberAction`, `SetReEnableAction`, `SetRangeAction`, `SetRangePortAction` | `login.gateway`, `login.user`, `login.password`, `login.remember`, `device.reEnable`, `discovery.range`, `discovery.rangePort` |
 | `onLogIn` | `EnterStudioAction` | — |
 | `onGatewayLeave` | `ProbeGatewayAction` | `login.probes` |
 | `onRecent` | `PickRecentGatewayAction` | — |
@@ -424,6 +552,13 @@ _Not drawn — these files dispatch outside any interaction:_
 | `onUsePassword` | `UsePasswordAction` | `device.stage, device.fallback, device.autoPrompted` |
 | `onAnotherAccount` | `ForgetAccountAction` | `device, login` |
 | `onTick` | `TickClockAction` | `clock.now` |
+| `onSso` | `StartSsoAction` | `ssoAttempt` |
+| `onKind` | `SetMethodAction` | `login.method, login.failure, login.reason, login.refusal` |
+| `onSsoAgain` | `OpenSsoAgainAction` | — |
+| `onSsoCancel` | `CancelSsoAction` | `ssoAttempt` |
+| `onAskAccess` | `AskAccessAction` | `session.access, session.accessFailed` |
+| `onArrived` | `EnterStudioAction.arrived` | — |
+| `onSignOut` | `LeaveNoRoleAction` | `session.noRole, session.account, session.accountMethod, session.groups, session.access, session.accessFailed` |
 
 `?` marks a dispatch that only runs under a condition.
 

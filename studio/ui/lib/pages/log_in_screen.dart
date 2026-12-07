@@ -1,4 +1,5 @@
 import 'package:equatable/equatable.dart';
+import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -7,7 +8,10 @@ import '../alerts/unlock_notice.dart';
 import '../alerts/unreachable_alert.dart';
 import '../buttons/found_gateway_row.dart';
 import '../buttons/recent_chip.dart';
+import '../buttons/sso_button.dart';
 import '../containers/discover_panel.dart';
+import '../containers/no_role_panel.dart';
+import '../containers/sso_waiting_card.dart';
 import '../containers/unlock_offer.dart';
 import '../containers/unlock_panel.dart';
 import '../containers/welcome_panel.dart';
@@ -47,6 +51,9 @@ final class LogInScreenVm extends Equatable {
     this.unlock,
     this.discover,
     this.trust,
+    this.signIn,
+    this.ssoWait,
+    this.noRole,
   });
 
   final WindowBarVm window;
@@ -93,6 +100,16 @@ final class LogInScreenVm extends Equatable {
   final DiscoverData? discover;
   final TrustData? trust;
 
+  /// The company sign-in the gateway offers (company-signin.md §1); null:
+  /// the form of `login.md`.
+  final SignInData? signIn;
+
+  /// A sign-in that goes on in the browser.
+  final SsoWaitData? ssoWait;
+
+  /// The account signed in and has no role yet.
+  final NoRoleData? noRole;
+
   @override
   List<Object?> get props => [
     window,
@@ -119,6 +136,9 @@ final class LogInScreenVm extends Equatable {
     unlock,
     discover,
     trust,
+    signIn,
+    ssoWait,
+    noRole,
   ];
 }
 
@@ -140,6 +160,12 @@ class LogInScreen extends StatelessWidget {
     required this.onOfferDontAsk,
     required this.onUsePassword,
     required this.onAnotherAccount,
+    required this.onSso,
+    required this.onKind,
+    required this.onSsoCancel,
+    required this.onAskAccess,
+    required this.onSignOut,
+    this.onSsoAgain,
     this.onUseStandby,
     this.onFind,
     this.onOpenSettings,
@@ -181,10 +207,29 @@ class LogInScreen extends StatelessWidget {
   final VoidCallback onUsePassword;
   final VoidCallback onAnotherAccount;
 
+  /// A company sign-in button: its method's id.
+  final ValueChanged<String> onSso;
+
+  /// A kind of account was picked: a directory's id, or null for the
+  /// gateway's own local accounts.
+  final ValueChanged<String?> onKind;
+
+  /// `Open the browser again`; null while there is no address yet.
+  final VoidCallback? onSsoAgain;
+  final VoidCallback onSsoCancel;
+
+  /// `Ask for access`: the message as typed.
+  final ValueChanged<String> onAskAccess;
+  final VoidCallback onSignOut;
+
   @override
   Widget build(BuildContext context) {
     final s = S.current;
     final p = vm.password;
+    final signIn = switch (vm.signIn) {
+      final d? => _signIn(d),
+      null => null,
+    };
     return LogInPage(
       window: vm.window,
       gateway: vm.gateway,
@@ -193,9 +238,26 @@ class LogInScreen extends StatelessWidget {
         value: p.value,
         onChanged: p.onChanged,
         validator: p.validator,
-        error: vm.wrong ? s.wrongPassword : null,
+        // Beside the user field there is no room under the password: the
+        // sign-in form says it under both.
+        error: vm.wrong && signIn == null ? s.wrongPassword : null,
         enabled: p.enabled,
       ),
+      signIn: signIn,
+      onSso: onSso,
+      onLocalAccount: () => onKind(null),
+      ssoWait: switch (vm.ssoWait) {
+        final w? => _ssoWait(w),
+        null => null,
+      },
+      onSsoAgain: onSsoAgain,
+      onSsoCancel: onSsoCancel,
+      noRole: switch (vm.noRole) {
+        final n? => _noRole(n),
+        null => null,
+      },
+      onAskAccess: onAskAccess,
+      onSignOut: onSignOut,
       isWaiting: vm.busy,
       onPressedLogIn: onLogIn,
       // The board shows the language in use, not a switcher (owner decision
@@ -289,6 +351,222 @@ class LogInScreen extends StatelessWidget {
     [...final head, final last] => S.current.listAnd(head.join(', '), last),
   };
 
+  /// `a`, `a or b`, `a, b or c`.
+  static String _either(List<String> items) => switch (items) {
+    [] => '',
+    [final one] => one,
+    [...final head, final last] => S.current.listOr(head.join(', '), last),
+  };
+
+  /// ` Use a or b.` after a refusal, or nothing when no way is left.
+  static String _use(List<String> ways) =>
+      ways.isEmpty ? '' : ' ${S.current.signInUse(_either(ways))}';
+
+  /// The company sign-in of the form (company-signin.md §1).
+  SignInFormVm _signIn(SignInData d) {
+    final s = S.current;
+    final admins = d.local == LocalAccounts.adminsOnly;
+    final local = d.local != LocalAccounts.off;
+    final chosen = d.directories.where((x) => x.id == d.directory).firstOrNull;
+    final form = chosen != null || (d.localOpen && local);
+    final down = d.refusal is DirectoryDown;
+    final usable = [
+      for (final m in d.sso)
+        if (m.problem != SsoProblem.idpDown) m.label,
+    ];
+    final localWay = admins ? s.signInWayLocalAdmin : s.signInWayLocal;
+    final kinds = [
+      for (final x in d.directories)
+        ChoiceItemVm<String?>(
+          value: x.id,
+          label: s.signInDirectoryOf(x.label),
+        ),
+      if (local)
+        ChoiceItemVm<String?>(
+          value: null,
+          label: admins ? s.signInKindLocalAdmin : s.signInKindLocal,
+        ),
+    ];
+    return SignInFormVm(
+      sso: [
+        for (final m in d.sso)
+          SsoButtonVm(
+            id: m.id,
+            label: s.signInContinueWith(m.label),
+            icon: m.icon,
+            down: m.problem == SsoProblem.idpDown,
+            busy: m.busy,
+            tall: !form,
+            note: switch (m.problem) {
+              null => null,
+              SsoProblem.idpDown =>
+                s.signInIdpDown(d.site, m.label) +
+                    _use([
+                      if (d.directories.firstOrNull case final x?)
+                        s.signInWayPassword((chosen ?? x).label),
+                      if (local) localWay,
+                    ]),
+              SsoProblem.cancelled => s.signInSsoCancelled,
+              SsoProblem.refused => s.signInSsoRefused(d.site, m.label),
+              SsoProblem.noAnswer => s.signInSsoNoAnswer(d.site),
+            },
+          ),
+      ].lock,
+      form: form,
+      note: vm.note is GatewayAnswered
+          ? s.signInNote(
+              [
+                for (final m in d.sso) m.label,
+                for (final x in d.directories) s.signInDirectoryOf(x.label),
+                if (local && admins) s.signInNoteLocalAdmins,
+                if (local && !admins) s.signInNoteLocal,
+              ].join(', '),
+            )
+          : null,
+      divider: form && d.sso.isNotEmpty ? s.signInOrPassword : null,
+      kinds: form && (d.sso.isNotEmpty || kinds.length > 1)
+          ? ChoiceVm<String?>(
+              value: chosen?.id,
+              items: kinds,
+              onChanged: onKind,
+              enabled: !vm.busy,
+            )
+          : null,
+      notice: switch (d.refusal) {
+        DirectoryDown(:final label, :final seconds) => UnlockNoticeVm(
+          title: s.signInDirectoryDownTitle(label),
+          text:
+              (seconds == null
+                  ? s.signInDirectoryDown(d.site)
+                  : s.signInDirectoryDownIn(d.site, seconds)) +
+              _use([...usable, if (local) localWay]),
+          tone: Tone.bad,
+        ),
+        _ => null,
+      },
+      userLabel: chosen == null
+          ? s.signInLocalUser
+          : s.signInUserOf(chosen.label),
+      hint: chosen != null
+          ? s.signInHintDirectory
+          : admins
+          ? s.signInHintLocalAdmins(d.site)
+          : s.signInHintLocal(d.site),
+      refusal: switch (d.refusal) {
+        LocalNotAllowed() =>
+          s.signInLocalNotAllowed(d.site) +
+              _use([
+                for (final m in d.sso) m.label,
+                for (final x in d.directories) s.signInDirectoryOf(x.label),
+              ]),
+        AccountDisabled() => s.signInAccountDisabled(d.site),
+        NameClash(:final name) => s.signInNameClash(name, d.site),
+        DirectoryDown() => null,
+        null => vm.wrong ? s.wrongPassword : null,
+      },
+      // The board: `Log in` is the main way once no browser sign-in can be
+      // used, a directory did not answer, or the form was opened by the
+      // link under the only button.
+      outlined: usable.isNotEmpty && !down && d.directories.isNotEmpty,
+      localLink: !form && local && d.sso.isNotEmpty
+          ? (admins ? s.signInLocalLinkAdmin : s.signInLocalLink)
+          : null,
+    );
+  }
+
+  /// The card of a sign-in that goes on in the browser (board
+  /// `SignInWaiting`).
+  static SsoWaitingCardVm _ssoWait(SsoWaitData w) {
+    final s = S.current;
+    return SsoWaitingCardVm(
+      title: s.signInWaitTitle,
+      steps: [
+        s.signInWaitOpened(w.label),
+        if (w.step == SsoWaitStep.session)
+          s.signInWaitAccepted(w.label, w.site)
+        else
+          s.signInWaitIdp(w.label),
+        s.signInWaitSession(w.site),
+      ].lock,
+      current: w.step.index,
+      note: s.signInWaitNote(w.site),
+      again: s.signInOpenAgain,
+      cancel: s.cancel,
+    );
+  }
+
+  /// An account without a role (boards `SignInNoRole`, `SignInAsked`).
+  static NoRolePanelVm _noRole(NoRoleData n) {
+    final s = S.current;
+    final at = n.askedAt;
+    final when = at == null
+        ? ''
+        : n.sameDay
+        ? Formats.clock(at)
+        : Formats.dateTime(at);
+    final asking =
+        n.stage == NoRoleStage.ask ||
+        n.stage == NoRoleStage.old ||
+        n.stage == NoRoleStage.lost;
+    final method = n.method;
+    return NoRolePanelVm(
+      initials: _initials(n.account),
+      account: n.account,
+      facts: [
+        s.noRoleSignedInWith(method ?? s.noRoleSignedInLocal),
+        if (n.groups.isNotEmpty) s.noRoleGroups(n.groups.join(', ')),
+      ].join(' · '),
+      title: switch (n.stage) {
+        NoRoleStage.asked => s.noRoleWaitingTitle,
+        NoRoleStage.declined => s.noRoleDeclinedTitle,
+        NoRoleStage.ask ||
+        NoRoleStage.old ||
+        NoRoleStage.lost => s.noRoleTitle(n.site),
+      },
+      text: switch (n.stage) {
+        NoRoleStage.asked => s.noRoleWaitingText(n.site),
+        NoRoleStage.declined => s.noRoleDeclinedText(n.site),
+        NoRoleStage.ask || NoRoleStage.old || NoRoleStage.lost =>
+          method == null
+              ? s.noRoleTextLocal(n.site)
+              : s.noRoleText(method, n.site),
+      },
+      card: switch (n.stage) {
+        NoRoleStage.ask => null,
+        NoRoleStage.asked => NoRoleCardVm(
+          title: at == null ? s.noRoleAsked : s.noRoleAskedAt(when),
+          text: s.noRoleAskedNext(n.site),
+        ),
+        NoRoleStage.old => NoRoleCardVm(
+          title: s.noRoleOldTitle(when),
+          text: s.noRoleOldText(n.site),
+          tone: Tone.neutral,
+        ),
+        NoRoleStage.declined => NoRoleCardVm(
+          title: switch (n.declinedBy) {
+            final admin? => s.noRoleDeclinedBy(admin),
+            null => s.noRoleDeclined,
+          },
+          text: s.noRoleDeclinedText(n.site),
+          tone: Tone.neutral,
+        ),
+        NoRoleStage.lost => NoRoleCardVm(
+          title: s.noRoleLostTitle,
+          text: s.noRoleLostText(n.site),
+          tone: Tone.bad,
+        ),
+      },
+      messageLabel: asking ? s.noRoleWhy : null,
+      ask: switch (n.stage) {
+        NoRoleStage.ask => s.noRoleAsk,
+        NoRoleStage.old || NoRoleStage.lost => s.noRoleAskAgain,
+        NoRoleStage.asked || NoRoleStage.declined => null,
+      },
+      signOut: s.signOut,
+      busy: n.busy,
+    );
+  }
+
   /// Two letters of a user: `olena` → `OL`.
   static String _initials(String user) {
     final u = user.trim();
@@ -330,6 +608,7 @@ class LogInScreen extends StatelessWidget {
             if (w.otherSites.isNotEmpty) s.reachesSites(_list(w.otherSites)),
           ].join(' · '),
         if (w.links > 0) s.linksCount(w.links),
+        if (w.via case final via?) s.noRoleSignedInWith(via),
       ],
     );
   }

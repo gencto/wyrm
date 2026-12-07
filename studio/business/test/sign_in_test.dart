@@ -139,7 +139,7 @@ void main() {
 
       expect(s.state.session.token, isNull);
       expect(s.state.session.signInMethods, hasLength(1));
-      expect(s.state.session.lastKind[gw], 'local');
+      expect(s.state.session.lastKind[gw], 'ad');
     });
   });
 
@@ -161,7 +161,10 @@ void main() {
       await fill(s);
       await s.dispatchAndWait(ProbeGatewayAction());
 
-      // Nothing chosen and nothing remembered: the local accounts.
+      // Nothing chosen and nothing remembered: the directory.
+      expect(signInMethodFor(LogInAction()..setStore(s)), 'ad');
+
+      await s.dispatchAndWait(SetMethodAction(localMethod));
       expect(signInMethodFor(LogInAction()..setStore(s)), localMethod);
 
       await s.dispatchAndWait(SetMethodAction('ad'));
@@ -186,7 +189,7 @@ void main() {
 
       await s.dispatchAndWait(LogInAction());
 
-      expect(login.method, localMethod);
+      expect(login.method, 'ad');
     });
 
     final typed = {

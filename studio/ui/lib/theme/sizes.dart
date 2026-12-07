@@ -31,6 +31,24 @@ abstract final class AppSizes {
   /// The height of the log-in and unlock buttons.
   static const double tallButton = 50;
 
+  /// The company sign-in button where it is the only way in (board
+  /// `SignInSsoOnly`).
+  static const double ssoButtonTall = 56;
+
+  /// The buttons of the card *Finish signing in in your browser* (board
+  /// `SignInWaiting`).
+  static const double cardButton = 40;
+
+  /// The spinner beside that card's title.
+  static const double waitingSpinner = 22;
+
+  /// One kind of account in the log-in form's switch (board `SignIn`).
+  static const double kindSegment = 34;
+
+  /// The message of a request for access: three lines (board
+  /// `SignInNoRole`).
+  static const messageLines = 3;
+
   /// A button beside a boxed field, as tall as the field.
   static const double fieldButton = 46;
 

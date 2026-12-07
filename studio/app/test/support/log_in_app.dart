@@ -137,6 +137,9 @@ class LogInApp {
         browser: browser,
         browseDuration: Duration.zero,
         prompts: devicePrompts,
+        webBrowser: web,
+        ssoChannel: ssoReturn,
+        accessRetry: Duration.zero,
       ),
     );
   }
@@ -146,6 +149,10 @@ class LogInApp {
   final FakeInfo net;
   final FakeBrowser browser;
   final InMemoryKeyValueStorage settings;
+
+  /// The system browser and the return of a company sign-in (ADR 0060).
+  final web = FakeWebBrowser();
+  final ssoReturn = FakeSsoReturn();
 
   /// A [HeldStore]: a test of the page at one step of a log-in says the
   /// log-in is in flight (`store.hold(LogInAction)`).

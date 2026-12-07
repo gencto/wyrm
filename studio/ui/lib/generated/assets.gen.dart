@@ -141,6 +141,26 @@ class $AssetsSvgIconsGen {
   /// File path: assets/svg/icons/key_up.svg
   SvgGenImage get keyUp => const SvgGenImage('assets/svg/icons/key_up.svg');
 
+  /// File path: assets/svg/icons/mark_directory.svg
+  SvgGenImage get markDirectory =>
+      const SvgGenImage('assets/svg/icons/mark_directory.svg');
+
+  /// File path: assets/svg/icons/mark_generic.svg
+  SvgGenImage get markGeneric =>
+      const SvgGenImage('assets/svg/icons/mark_generic.svg');
+
+  /// File path: assets/svg/icons/mark_google.svg
+  SvgGenImage get markGoogle =>
+      const SvgGenImage('assets/svg/icons/mark_google.svg');
+
+  /// File path: assets/svg/icons/mark_keycloak.svg
+  SvgGenImage get markKeycloak =>
+      const SvgGenImage('assets/svg/icons/mark_keycloak.svg');
+
+  /// File path: assets/svg/icons/mark_microsoft.svg
+  SvgGenImage get markMicrosoft =>
+      const SvgGenImage('assets/svg/icons/mark_microsoft.svg');
+
   /// File path: assets/svg/icons/mode_embedded.svg
   SvgGenImage get modeEmbedded =>
       const SvgGenImage('assets/svg/icons/mode_embedded.svg');
@@ -353,6 +373,11 @@ class $AssetsSvgIconsGen {
     keyRight,
     keyShift,
     keyUp,
+    markDirectory,
+    markGeneric,
+    markGoogle,
+    markKeycloak,
+    markMicrosoft,
     modeEmbedded,
     modeExternal,
     modeProcess,
