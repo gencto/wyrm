@@ -13,6 +13,7 @@ import 'package:business/redux/discovery/actions/find_gateways_action.dart';
 import 'package:business/redux/discovery/actions/pick_found_gateway_action.dart';
 import 'package:business/redux/discovery/actions/probe_range_action.dart';
 import 'package:business/redux/discovery/actions/trust_gateway_action.dart';
+import 'package:business/redux/session/actions/log_out_action.dart';
 import 'package:business/wyrm/device_keys.dart';
 import 'package:business/wyrm/discovery.dart';
 import 'package:business/wyrm/session.dart';
@@ -603,6 +604,30 @@ void main() {
 
       expect(back!.discovery.pins, pins);
       expect(back.login.gateway, isNull);
+    });
+
+    test('a log out keeps the pins, in the state and in the store', () async {
+      final storage = InMemoryKeyValueStorage();
+      final persistor = AppPersistor(storage);
+      final pins = {
+        'https://gw.test:8446': const CaPin(
+          origin: 'https://gw.test:8446',
+          ca: 'AAEC',
+          code: '00112233445566778899aabbccddeeff',
+          site: 'lab',
+        ),
+      }.lock;
+      final before = AppState.initial().copyWith.discovery(pins: pins);
+      await persistor.persistDifference(newState: before);
+
+      final after = loggedOut(before);
+      await persistor.persistDifference(
+        lastPersistedState: before,
+        newState: after,
+      );
+
+      expect(after.discovery.pins, pins);
+      expect((await persistor.readState())!.discovery.pins, pins);
     });
   });
 
