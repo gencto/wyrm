@@ -1798,6 +1798,13 @@ async fn a_method_turned_off_is_offered_to_nobody() {
     assert_eq!(r.status, 200, "{:?}", r.body);
     assert!(format!("{:?}", r.body).contains("operator"), "{:?}", r.body);
 
+    // an edit without `enabled` keeps it off
+    let relabelled = with(ldap.clone(), "label", Value::from("CORP AD"));
+    env.ok("PUT", "/api/sign-in/methods/corp", &admin, relabelled)
+        .await;
+    let info = env.call("GET", "/api/info", None, None).await.body;
+    assert!(!format!("{info:?}").contains("CORP AD"), "{info:?}");
+
     // every method off: local accounts follow the rule of a gateway with none
     let oidc_off = with(oidc_method(&issuer), "enabled", Value::Bool(false));
     env.ok("PUT", "/api/sign-in/methods/entra", &admin, oidc_off)
@@ -1829,8 +1836,8 @@ async fn a_method_turned_off_is_offered_to_nobody() {
         .await;
     assert_eq!(r.status, 200, "an administrator's test: {:?}", r.body);
 
-    env.ok("PUT", "/api/sign-in/methods/corp", &admin, ldap.clone())
-        .await;
+    let on = with(ldap.clone(), "enabled", Value::Bool(true));
+    env.ok("PUT", "/api/sign-in/methods/corp", &admin, on).await;
     let info = env.call("GET", "/api/info", None, None).await.body;
     assert_eq!(text(&info, "local"), "admins_only");
 

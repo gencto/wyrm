@@ -1,7 +1,7 @@
 //! The HTTP routes of company sign-in (ADR 0060 §4, §6, §7). CBOR bodies like the rest of
 //! `/api`; the one page a browser sees is the end of a callback that has nowhere to return.
 
-use super::decode::{method_from, opt_until};
+use super::decode::{method_from, opt_bool, opt_until};
 use super::store::{LocalMode, Method, RoleMap};
 use super::{ldap, oidc, sso, CallbackEnd, Exchanged, SignedIn, Step};
 use crate::http::{
@@ -373,7 +373,8 @@ async fn add_method(State(st): State<AppState>, Admin(p): Admin, body: Bytes) ->
     Ok(ok())
 }
 
-/// `PUT /api/sign-in/methods/<id> {…, secret?}`: without `secret` the one set stays.
+/// `PUT /api/sign-in/methods/<id> {…, secret?, enabled?}`: without `secret` the one set
+/// stays, without `enabled` the method stays on or off.
 async fn edit_method(
     State(st): State<AppState>,
     Admin(p): Admin,
@@ -386,7 +387,10 @@ async fn edit_method(
     let Some(old) = st.gw.sign_in_method(&id) else {
         return Err(crate::Error::NotFound(format!("no sign-in method {id}")).into());
     };
-    let (method, secret) = method_from(id.clone(), old.kind().name(), &mut m)?;
+    // without `enabled` the method stays as it is, as with `secret`
+    let enabled = opt_bool(&mut m, "enabled")?;
+    let (mut method, secret) = method_from(id.clone(), old.kind().name(), &mut m)?;
+    method.set_off(enabled.map_or(old.off(), |on| !on));
     let new_secret = secret.as_ref().is_some_and(|s| !s.is_empty());
     let switched = (method.off() != old.off()).then_some(if method.off() { "off" } else { "on" });
     if method.off() && st.gw.method_of_user(&p.name).as_deref() == Some(id.as_str()) {

@@ -78,6 +78,33 @@ pub struct RoleMap {
 }
 
 /// An OpenID Connect method: the gateway is a confidential client of one issuer.
+/// `off` of a method: `false` (on) is the nil value, so it is not written at the end of
+/// the array and is read back when absent.
+mod off_cbor {
+    use minicbor::{Decoder, Encoder};
+
+    pub fn encode<C, W: minicbor::encode::Write>(
+        v: &bool,
+        e: &mut Encoder<W>,
+        _: &mut C,
+    ) -> Result<(), minicbor::encode::Error<W::Error>> {
+        e.bool(*v)?;
+        Ok(())
+    }
+
+    pub fn decode<C>(d: &mut Decoder<'_>, _: &mut C) -> Result<bool, minicbor::decode::Error> {
+        d.bool()
+    }
+
+    pub fn is_nil(v: &bool) -> bool {
+        !*v
+    }
+
+    pub fn nil() -> Option<bool> {
+        Some(false)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Encode, Decode, Serialize, Deserialize)]
 pub struct Oidc {
     #[n(0)]
@@ -114,8 +141,10 @@ pub struct Oidc {
     #[n(13)]
     pub seed: Option<Vec<u8>>,
     /// Turned off (ADR 0060 §2.6): kept with its map and secret, offered to nobody.
+    /// On writes nothing, so a method's bytes (and the seed mark of a file's method)
+    /// stay those of before the field.
     #[n(14)]
-    #[cbor(default)]
+    #[cbor(with = "off_cbor", has_nil)]
     pub off: bool,
 }
 
@@ -165,7 +194,7 @@ pub struct Ldap {
     pub group_base: Option<String>,
     /// As [`Oidc::off`].
     #[n(17)]
-    #[cbor(default)]
+    #[cbor(with = "off_cbor", has_nil)]
     pub off: bool,
 }
 
@@ -609,6 +638,8 @@ mod tests {
         let mut on = m.clone();
         on.off = false;
         assert_eq!(back, on);
+        // on writes nothing: the bytes (and a file method's seed mark) of before
+        assert_eq!(minicbor::to_vec(&on).unwrap(), old);
     }
 
     #[test]
