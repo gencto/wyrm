@@ -6,7 +6,7 @@ import 'sign_in_method_kind.dart';
 part 'sign_in_method.freezed.dart';
 
 /// One company sign-in method a gateway offers on its log-in page
-/// (`/api/info` `sign_in`, ADR 0059): a browser button ([kind] `oidc`) or
+/// (`/api/info` `sign_in`, ADR 0060): a browser button ([kind] `oidc`) or
 /// a directory beside the local accounts in the switch (`ldap`).
 @freezed
 abstract class SignInMethod with _$SignInMethod {

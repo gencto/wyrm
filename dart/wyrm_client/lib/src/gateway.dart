@@ -38,7 +38,7 @@ class WyrmGateway {
   final String? _password;
   final String? _method;
 
-  /// The account signed in with no role (ADR 0059 §3.3): the session can
+  /// The account signed in with no role (ADR 0060 §3.3): the session can
   /// ask for access ([askAccess], [accessAsk]), read [identity] and sign
   /// out, and nothing else until an admin gives it a role.
   final bool noRole;
@@ -88,7 +88,7 @@ class WyrmGateway {
 
   /// Log in with [user] and [password]. Pass [http] for a custom
   /// `SecurityContext` (a private CA for the gateway certificate).
-  /// [method] says which kind of account (ADR 0059): `local`, or the id of
+  /// [method] says which kind of account (ADR 0060): `local`, or the id of
   /// an LDAP method; without it the gateway tries the local record, then
   /// its LDAP methods in order. A refusal throws a [WyrmException] with its
   /// [WyrmException.signInRefusal].
@@ -150,7 +150,7 @@ class WyrmGateway {
         );
       } on WyrmException catch (e) {
         // A refused password ends the search, and so does an answer about
-        // the account or its directory (ADR 0059): the standby would say
+        // the account or its directory (ADR 0060): the standby would say
         // the same, and the page shows this gateway's words.
         if (e.status == StatusCode.of(Status.permissionDenied) ||
             e.signInRefusal != null) {
@@ -571,7 +571,7 @@ class WyrmGateway {
     body: const {},
   );
 
-  // ---- ADR 0059: company sign-in ----
+  // ---- ADR 0060: company sign-in ----
 
   /// `POST /api/sso/<id>/start` without a session: the IdP's address for
   /// the system browser and the attempt's name. [returnTo] is

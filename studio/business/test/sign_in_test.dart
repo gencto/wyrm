@@ -39,7 +39,7 @@ import 'package:wyrm_client/wyrm_client.dart';
 
 import 'support/fake_wyrm.dart';
 
-/// Company sign-in (ADR 0059, docs/design/specs/company-signin.md): the
+/// Company sign-in (ADR 0060, docs/design/specs/company-signin.md): the
 /// methods of `/api/info`, the password log-in with its method and typed
 /// refusals, the browser sign-in and its return, the account without a
 /// role, and Access › Sign-in.

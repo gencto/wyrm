@@ -1,4 +1,4 @@
-// The decoders of company sign-in (ADR 0059): shapes as
+// The decoders of company sign-in (ADR 0060): shapes as
 // `crates/wyrm-gateway/src/signin/api.rs` sends them, then malformed ones,
 // and the calls against a fake gateway.
 

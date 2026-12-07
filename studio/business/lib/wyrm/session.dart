@@ -93,7 +93,7 @@ abstract interface class WyrmSession {
   /// Ends every session of the user and signs out every device.
   Future<void> signOutEverywhere();
 
-  /// Access › Sign-in (ADR 0059): the company sign-in methods, the access
+  /// Access › Sign-in (ADR 0060): the company sign-in methods, the access
   /// requests and a person's company account. Admin only.
   SignInCalls get signIn;
 
@@ -101,7 +101,7 @@ abstract interface class WyrmSession {
   Future<void> close();
 }
 
-/// The calls of Access › Sign-in (ADR 0059), all for an administrator of
+/// The calls of Access › Sign-in (ADR 0060), all for an administrator of
 /// the gateway.
 abstract interface class SignInCalls {
   /// The methods as stored (never a secret) and the local accounts' mode.
@@ -166,7 +166,7 @@ abstract interface class SignInCalls {
   Future<void> signOutUser(String name);
 }
 
-/// A session of an account that has no role on the site yet (ADR 0059
+/// A session of an account that has no role on the site yet (ADR 0060
 /// decision 5): it reaches `/api/me` and its own access request only, and
 /// has no broker client until a role is given.
 abstract interface class RolelessSession {
@@ -258,7 +258,7 @@ final class GatewayProbe {
 abstract interface class WyrmLogin {
   /// A password login. [device] names this computer's device key, so the
   /// gateway notes that it saw the password (`password_due` clears).
-  /// [method] is `local` or the id of an LDAP method (ADR 0059); null
+  /// [method] is `local` or the id of an LDAP method (ADR 0060); null
   /// lets the gateway pick by the name. A refusal throws a
   /// [WyrmException] with its `signInRefusal` and `facts`.
   Future<SignedIn> open(

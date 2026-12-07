@@ -54,7 +54,7 @@ LoginFailure? loginFailureOf(SignInRefusal r) => switch (r) {
 final class LoginRefused {
   const LoginRefused(this.failure, [this.facts]);
 
-  /// Of the refusal [e]: a typed one of ADR 0059, else a wrong user or
+  /// Of the refusal [e]: a typed one of ADR 0060, else a wrong user or
   /// password (`permission_denied`), else no usable answer.
   factory LoginRefused.of(WyrmException e) {
     if (e.signInRefusal case final r?) {

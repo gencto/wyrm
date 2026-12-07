@@ -89,7 +89,7 @@ class LogInAction extends Action with WaitingAction {
     // decision 6: `password_due` clears without a new key).
     dispatchSync(SetLoginProgressAction(step: 1, probes: probes));
     final record = await deps.deviceRecords.read(gateways.first.origin, user);
-    // The switch's choice (ADR 0059): `local`, or an LDAP method's id;
+    // The switch's choice (ADR 0060): `local`, or an LDAP method's id;
     // none on a gateway without company sign-in, which picks by the name.
     final method = signInMethodFor(this);
     final SignedIn signedIn;

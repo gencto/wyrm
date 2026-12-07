@@ -276,7 +276,7 @@ final class StepUpSession implements WyrmSession {
 }
 
 /// Access › Sign-in behind the step-up: who may sign in and with which
-/// role is config level (ADR 0059, ADR 0050 decision 9). Reads and tests
+/// role is config level (ADR 0060, ADR 0050 decision 9). Reads and tests
 /// go straight through.
 final class _StepUpSignIn implements SignInCalls {
   const _StepUpSignIn(this._inner, this._guard);

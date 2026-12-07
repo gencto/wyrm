@@ -98,7 +98,7 @@ class AppDependencies {
   /// a fake.
   final TextClipboard clipboard;
 
-  /// Opens the company's sign-in page in the system browser (ADR 0059);
+  /// Opens the company's sign-in page in the system browser (ADR 0060);
   /// tests pass a fake.
   final BrowserOpener webBrowser;
 
@@ -128,7 +128,7 @@ class AppDependencies {
 
   RolelessSession? _roleless;
 
-  /// The session of an account that has no role yet (ADR 0059 decision
+  /// The session of an account that has no role yet (ADR 0060 decision
   /// 5), kept while the no-role screen shows; null otherwise.
   RolelessSession? get roleless => _roleless;
 
@@ -369,7 +369,7 @@ class AppDependencies {
     listener: ConnectivityDispatcher(store: _store),
   );
 
-  /// The return of a browser sign-in (ADR 0059): the `wyrm-studio://`
+  /// The return of a browser sign-in (ADR 0060): the `wyrm-studio://`
   /// link, or the loopback server on Windows and Linux.
   late final ssoReturn = SsoReturnService(
     listener: SsoReturnDispatcher(store: _store),

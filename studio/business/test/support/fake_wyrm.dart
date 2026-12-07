@@ -478,7 +478,7 @@ class FakeSession implements WyrmSession {
   Future<void> close() async => closed = true;
 }
 
-/// Access › Sign-in in memory (ADR 0059): what a test put in, and every
+/// Access › Sign-in in memory (ADR 0060): what a test put in, and every
 /// call in [calls] as `<call> <id>`.
 class FakeSignIn implements SignInCalls {
   FakeSignIn(this._api);
@@ -652,7 +652,7 @@ class FakeSignIn implements SignInCalls {
   Future<void> signOutUser(String name) async => _run('sign-out $name');
 }
 
-/// A session without a role (ADR 0059): the test answers its request's
+/// A session without a role (ADR 0060): the test answers its request's
 /// reads (a read that waits for a change stays held until [answer]), and
 /// [enter] gives [full].
 class FakeRoleless implements RolelessSession {
@@ -1023,7 +1023,7 @@ class FakeLogin implements WyrmLogin {
   /// The device the last password login named.
   String? device;
 
-  /// The method the last password login named (ADR 0059).
+  /// The method the last password login named (ADR 0060).
   String? method;
 
   /// A log-in (by password or by the browser) opens this session without

@@ -149,7 +149,7 @@ abstract class GatewayInfo with _$GatewayInfo {
     @Default(<String>[]) List<String> names,
     @Default(DevicePolicy()) DevicePolicy devices,
 
-    /// The company sign-in methods in the order to offer them (ADR 0059).
+    /// The company sign-in methods in the order to offer them (ADR 0060).
     @Default(<SignInOption>[]) List<SignInOption> signIn,
 
     /// Who may log in with a local account.
@@ -159,7 +159,7 @@ abstract class GatewayInfo with _$GatewayInfo {
   /// ADR 0050 decision 10: `site`, `version`, `tls`, `role`, `devices`,
   /// `min_studio` and `up` are required (all came with the endpoint);
   /// `pair`, `ca_fp`, `ca` and `names` are optional, and so are `sign_in`
-  /// and `local` (ADR 0059): a gateway older than them has no method and
+  /// and `local` (ADR 0060): a gateway older than them has no method and
   /// local accounts for everyone.
   factory GatewayInfo.fromValue(Value v) {
     final m = WireMap.of(v, 'GatewayInfo');
@@ -355,7 +355,7 @@ abstract class GatewaySession with _$GatewaySession {
     /// Seconds since the Unix epoch; 0 when the gateway did not say.
     @Default(0) int exp,
 
-    /// `code: "no_role"` (ADR 0059 §3.3): a company account signed in with
+    /// `code: "no_role"` (ADR 0060 §3.3): a company account signed in with
     /// no role. The session reaches `/api/me`, the access request and the
     /// sign-out, nothing else.
     @Default(false) bool noRole,

@@ -47,7 +47,7 @@ class AppPersistor extends Persistor<AppState> {
   static const _recentKey = 'recentGateways';
   static const _rememberKey = 'remember';
 
-  /// The kind of account used last on each gateway (ADR 0059): one line
+  /// The kind of account used last on each gateway (ADR 0060): one line
   /// per gateway, its origin, a space, the sign-in method's id.
   static const _lastKindKey = 'lastKind';
 

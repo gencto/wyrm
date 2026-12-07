@@ -27,7 +27,7 @@ AppState loggedOut(AppState s) => AppState.initial().copyWith(
   connectivity: s.connectivity,
   login: s.login.copyWith(password: null),
   // what the log-in page read of the gateway, and the kind of account
-  // used last on each (ADR 0059)
+  // used last on each (ADR 0060)
   session: SessionState(
     signInMethods: s.session.signInMethods,
     localMode: s.session.localMode,

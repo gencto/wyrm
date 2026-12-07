@@ -24,7 +24,7 @@ class WyrmException implements Exception {
     return c == null ? null : GatewayRefusal.fromWire(c);
   }
 
-  /// The refusal as a [SignInRefusal] (ADR 0059); null for any other code.
+  /// The refusal as a [SignInRefusal] (ADR 0060); null for any other code.
   SignInRefusal? get signInRefusal {
     final c = code;
     return c == null ? null : SignInRefusal.fromWire(c);

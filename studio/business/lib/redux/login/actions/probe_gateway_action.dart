@@ -13,7 +13,7 @@ import '../../common/action.dart';
 ///
 /// A probe of the field's gateways also reads `/api/info` of its first gateway that
 /// answers: the company sign-in methods and who may use a local account
-/// (ADR 0059) go to `session.signInMethods` and `session.localMode`, so the
+/// (ADR 0060) go to `session.signInMethods` and `session.localMode`, so the
 /// form shows the buttons and the switch of the gateway it names. A gateway
 /// that does not answer `/api/info` offers none.
 class ProbeGatewayAction extends Action with WaitingAction {

@@ -15,7 +15,7 @@ import '../models/sso_attempt_state.dart';
 import 'set_sso_progress_action.dart';
 
 /// A company sign-in in the system browser with the OIDC method
-/// [methodId] (ADR 0059, RFC 8252; board `SignInSso`):
+/// [methodId] (ADR 0060, RFC 8252; board `SignInSso`):
 ///
 /// 1. a PKCE pair from the system's secure random source; the verifier
 ///    stays in `deps.sso`, never in the state;

@@ -113,7 +113,7 @@ void main() {
     });
   });
 
-  group('crates/wyrm-gateway signin (ADR 0059)', () {
+  group('crates/wyrm-gateway signin (ADR 0060)', () {
     final store = _src('crates/wyrm-gateway/src/signin/store.rs');
     final signin = _src('crates/wyrm-gateway/src/signin.rs');
     final api = _src('crates/wyrm-gateway/src/signin/api.rs');

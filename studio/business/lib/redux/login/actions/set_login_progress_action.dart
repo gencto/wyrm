@@ -24,7 +24,7 @@ class SetLoginProgressAction extends Action {
   /// What the gateway or the network said, for the unreachable alert.
   final AnswerFault? reason;
 
-  /// What a typed refusal of ADR 0059 names (the directory's label and
+  /// What a typed refusal of ADR 0060 names (the directory's label and
   /// hosts, the IdP's host, the clashing name).
   final RefusalFacts? facts;
 

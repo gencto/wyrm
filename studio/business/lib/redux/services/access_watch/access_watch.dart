@@ -13,7 +13,7 @@ abstract class AccessWatchServiceListener {
   void onLost();
 }
 
-/// Follows the access request of an account without a role (ADR 0059
+/// Follows the access request of an account without a role (ADR 0060
 /// decision 5): `GET /api/access-request?wait=&have=`, which the gateway
 /// holds until its answer differs from the one this side has. Each answer
 /// goes to the listener.

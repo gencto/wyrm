@@ -12,7 +12,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'session.dart';
 
 /// The id of the gateway's own accounts among the sign-in methods
-/// (`POST /api/login {method}`, ADR 0059).
+/// (`POST /api/login {method}`, ADR 0060).
 const localMethod = 'local';
 
 /// The custom scheme address a finished sign-in returns to on macOS, iOS
@@ -103,7 +103,7 @@ final class SystemBrowser implements BrowserOpener {
   }
 }
 
-/// How a finished company sign-in comes back to Studio (ADR 0059,
+/// How a finished company sign-in comes back to Studio (ADR 0060,
 /// RFC 8252). Tests pass a fake.
 abstract interface class SsoReturnChannel {
   /// Starts listening and gives the return address to name at

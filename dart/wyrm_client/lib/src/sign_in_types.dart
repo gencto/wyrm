@@ -1,5 +1,5 @@
 // The typed shapes of company sign-in (crates/wyrm-gateway `signin`,
-// ADR 0059): the closed sets as enums and each reply as a model with one
+// ADR 0060): the closed sets as enums and each reply as a model with one
 // decoder, `fromValue`. A reply that does not have its shape throws a
 // `DecodeError` naming the field.
 //

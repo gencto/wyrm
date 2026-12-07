@@ -6,7 +6,7 @@ abstract class SsoReturnServiceListener {
   void onReturn(SsoReturned returned);
 }
 
-/// The return of a company sign-in from the system browser (ADR 0059,
+/// The return of a company sign-in from the system browser (ADR 0060,
 /// RFC 8252): listens on the platform's [SsoReturnChannel] only while a
 /// sign-in is in flight ([listen] … [stop]) and hands each return to the
 /// listener. Whether a return is the one waited for is the action's to
