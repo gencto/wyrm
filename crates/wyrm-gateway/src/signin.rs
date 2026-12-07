@@ -188,6 +188,7 @@ impl Gateway {
         let rows = s
             .methods
             .iter()
+            .filter(|x| !x.off())
             .map(|x| {
                 Value::Map(std::collections::BTreeMap::from([
                     ("id".to_owned(), Value::from(x.id())),
@@ -307,9 +308,51 @@ impl Gateway {
         }
         m.set_seed(old.as_ref().and_then(|o| o.seed().map(<[u8]>::to_vec)));
         let id = m.id().to_owned();
+        let turned_off = m.off() && old.as_ref().is_some_and(|o| !o.off());
+        if turned_off {
+            let store = self.store();
+            let db = store.state();
+            if db.sign_in.local == Some(LocalMode::Off) && !self.ldap_reaches_admin(db, Some(&id)) {
+                return Err(Error::Rejected(format!(
+                    "{}; turn local accounts on first",
+                    Self::OFF_NEEDS_LDAP
+                )));
+            }
+        }
         self.store().apply(Op::PutMethod(m))?;
         self.signin.providers.forget(&id);
+        if turned_off {
+            self.end_sessions_of_method(&id);
+        }
         Ok(())
+    }
+
+    /// The people who signed in with `id`: their sessions end (a new generation), so a
+    /// method turned off and on again brings none back (ADR 0060 §2.6).
+    fn end_sessions_of_method(&self, id: &str) {
+        let names: Vec<String> = {
+            let store = self.store();
+            store
+                .state()
+                .users
+                .iter()
+                .filter(|(_, u)| u.company.as_ref().is_some_and(|c| c.source == id))
+                .map(|(n, _)| n.clone())
+                .collect()
+        };
+        for name in names {
+            self.end_company_sessions(&name, "method_off");
+        }
+    }
+
+    /// The company method `name` signed in with, if any.
+    pub(crate) fn method_of_user(&self, name: &str) -> Option<String> {
+        let store = self.store();
+        let db = store.state();
+        db.users
+            .get(name)
+            .and_then(|u| u.company.as_ref())
+            .map(|c| c.source.clone())
     }
 
     /// Does some LDAP method map a group to a role that manages the gateway?
@@ -319,7 +362,7 @@ impl Gateway {
         db.sign_in
             .methods
             .iter()
-            .filter(|m| m.kind() == MethodKind::Ldap && Some(m.id()) != without)
+            .filter(|m| m.kind() == MethodKind::Ldap && !m.off() && Some(m.id()) != without)
             .flat_map(|m| m.role_map())
             .any(|r| {
                 table
@@ -434,6 +477,7 @@ impl Gateway {
             None => self.local_allowed(db, &u.roles),
             Some(c) => match db.sign_in.get(&c.source) {
                 None => false,
+                Some(m) if m.off() => false,
                 Some(Method::Ldap(_)) => true,
                 Some(Method::Oidc(m)) => {
                     c.refresh.is_some()
@@ -665,8 +709,8 @@ impl Gateway {
                 .methods
                 .iter()
                 .filter_map(|m| match m {
-                    Method::Ldap(l) => Some(l.clone()),
-                    Method::Oidc(_) => None,
+                    Method::Ldap(l) if !l.off => Some(l.clone()),
+                    _ => None,
                 })
                 .collect();
             let local = db.users.get(user).is_some_and(|u| u.company.is_none());
@@ -765,7 +809,20 @@ impl Gateway {
 
     // ---------- OIDC ----------
 
+    /// The OIDC method `id` while it is on: what a sign-in goes through.
     fn oidc_method(&self, id: &str) -> Result<store::Oidc, LoginError> {
+        self.oidc_any(id).and_then(|m| {
+            if m.off {
+                Err(LoginError::NoMethod)
+            } else {
+                Ok(m)
+            }
+        })
+    }
+
+    /// The OIDC method `id`, on or off: an administrator tests one that is off before
+    /// turning it on (ADR 0060 §2.6).
+    fn oidc_any(&self, id: &str) -> Result<store::Oidc, LoginError> {
         match self.sign_in_method(id) {
             Some(Method::Oidc(m)) => Ok(m),
             _ => Err(LoginError::NoMethod),
@@ -788,7 +845,11 @@ impl Gateway {
         ret: sso::Return,
         challenge: &str,
     ) -> Result<(String, String), LoginError> {
-        let m = self.oidc_method(id)?;
+        let m = if matches!(purpose, sso::Purpose::Test { .. }) {
+            self.oidc_any(id)?
+        } else {
+            self.oidc_method(id)?
+        };
         let Some(redirect_uri) = self.redirect_uri(id) else {
             warn!("oidc: gateway.public_url is not set: no redirect URI");
             return Err(Self::idp_down(&m, "no gateway.public_url".into()));
@@ -838,7 +899,8 @@ impl Gateway {
         let Some(code) = code.filter(|c| !c.is_empty() && c.len() <= 4096) else {
             return Err(Failure::Refused("the IdP returned no code".into()));
         };
-        let Ok(m) = self.oidc_method(&r.method) else {
+        // on or off: the exchange decides what the answer may do
+        let Ok(m) = self.oidc_any(&r.method) else {
             return Err(Failure::Refused("the sign-in method is gone".into()));
         };
         // RFC 9207: an IdP that names itself must be this method's issuer
@@ -918,7 +980,7 @@ impl Gateway {
         match f {
             sso::Failure::Cancelled(e) => LoginError::SsoCancelled(e),
             sso::Failure::Refused(e) => LoginError::SsoRefused(e),
-            sso::Failure::Unreachable(_) => match self.oidc_method(method) {
+            sso::Failure::Unreachable(_) => match self.oidc_any(method) {
                 Ok(m) => LoginError::IdpUnreachable { label: m.label },
                 Err(e) => e,
             },
@@ -997,7 +1059,7 @@ impl Gateway {
                 Ok(Exchanged::Session { session, exp, who })
             }
             sso::Purpose::Test { .. } => {
-                let m = Method::Oidc(self.oidc_method(&t.method)?);
+                let m = Method::Oidc(self.oidc_any(&t.method)?);
                 let roles = self.known_roles(m.roles_for(&person.groups));
                 Ok(Exchanged::Test { person, roles })
             }
@@ -1164,7 +1226,7 @@ impl Gateway {
                     ended.push(name.clone());
                 }
                 let Some(c) = &u.company else { continue };
-                if let Some(Method::Oidc(m)) = db.sign_in.get(&c.source) {
+                if let Some(Method::Oidc(m)) = db.sign_in.get(&c.source).filter(|m| !m.off()) {
                     let every = u64::from(m.recheck_h) * 3600;
                     if !u.disabled && c.refresh.is_some() && now.saturating_sub(c.checked) >= every
                     {

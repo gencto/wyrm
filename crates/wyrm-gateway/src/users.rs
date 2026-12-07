@@ -466,7 +466,8 @@ impl wyrm_state::State for UserDb {
     // 4: grant keys renamed by spec 0.2.0 (`SetRole` replays them renamed)
     // 5: device keys (ADR 0050)
     // 6: company sign-in (ADR 0060): methods, company records, roles by hand, requests
-    const SCHEMA: u32 = 6;
+    // 7: a sign-in method can be off (ADR 0060 §2.6)
+    const SCHEMA: u32 = 7;
     type Op = Op;
 
     fn apply(&mut self, op: &Op) -> Result<(), String> {

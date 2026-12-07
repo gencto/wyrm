@@ -1705,3 +1705,142 @@ async fn oidc_signs_in_through_the_browser() {
     assert!(matches!(&r.body, Value::Map(fields) if !fields.contains_key("host")));
     env.stop();
 }
+
+/// `v` (a method's body) with `k` set to `val`.
+fn with(v: Value, k: &str, val: Value) -> Value {
+    let Value::Map(mut m) = v else { panic!() };
+    m.insert(k.to_owned(), val);
+    Value::Map(m)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_method_turned_off_is_offered_to_nobody() {
+    let mut env = Env::start("method-off").await;
+    let (dir, operators) = corp();
+    let (port, server) = directory(dir.clone()).await;
+    let (idp, idp_server) = idp().await;
+    let issuer = idp.lock().unwrap().issuer.clone();
+    let admin = env.admin().await;
+    let ldap = ldap_method(port, &operators);
+    env.ok("POST", "/api/sign-in/methods", &admin, ldap.clone())
+        .await;
+    env.ok("POST", "/api/sign-in/methods", &admin, oidc_method(&issuer))
+        .await;
+    let r = env.login("olena.k", PASSWORDS.olena.as_str(), None).await;
+    assert_eq!(r.status, 200, "{:?}", r.body);
+    let olena = text(&r.body, "session");
+    let listed = env
+        .call("GET", "/api/sign-in/methods", Some(&admin), None)
+        .await
+        .body;
+    let Value::Array(ms) = get(&listed, "methods") else {
+        panic!()
+    };
+    assert!(ms.iter().all(|m| get(m, "enabled") == &Value::Bool(true)));
+
+    // a boss of the directory cannot turn off the method of their own session
+    let r = env
+        .login("boss", PASSWORDS.boss.as_str(), Some("corp"))
+        .await;
+    assert_eq!(r.status, 200, "{:?}", r.body);
+    let boss = text(&r.body, "session");
+    let off = with(ldap.clone(), "enabled", Value::Bool(false));
+    let r = env
+        .call(
+            "PUT",
+            "/api/sign-in/methods/corp",
+            Some(&boss),
+            Some(off.clone()),
+        )
+        .await;
+    assert!(
+        format!("{:?}", r.body).contains("you signed in with CORP"),
+        "{} {:?}",
+        r.status,
+        r.body
+    );
+
+    // off: kept, offered to nobody, its sessions ended
+    env.ok("PUT", "/api/sign-in/methods/corp", &admin, off.clone())
+        .await;
+    let info = env.call("GET", "/api/info", None, None).await.body;
+    let Value::Array(rows) = get(&info, "sign_in") else {
+        panic!()
+    };
+    assert_eq!(
+        rows.iter().map(|r| text(r, "id")).collect::<Vec<_>>(),
+        ["entra"]
+    );
+    let me = env.call("GET", "/api/me", Some(&olena), None).await;
+    assert_eq!(me.status, 401);
+    assert!(env.audited(
+        |e| matches!(e, AuditEvent::SessionsEnded { user, why: "method_off" } if user == "olena.k")
+    ));
+    assert!(env.audited(
+        |e| matches!(e, AuditEvent::SignInChanged { method, change: "off", .. } if method == "corp")
+    ));
+    for m in [Some("corp"), None] {
+        let r = env.login("olena.k", PASSWORDS.olena.as_str(), m).await;
+        assert_eq!(r.status, 401, "{m:?}: {:?}", r.body);
+    }
+    // the administrator still tests it, to turn it on when it works
+    let r = env
+        .call(
+            "POST",
+            "/api/sign-in/methods/corp/test",
+            Some(&admin),
+            Some(map([
+                ("user", Value::from("olena.k")),
+                ("password", Value::from(PASSWORDS.olena.as_str())),
+            ])),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{:?}", r.body);
+    assert!(format!("{:?}", r.body).contains("operator"), "{:?}", r.body);
+
+    // every method off: local accounts follow the rule of a gateway with none
+    let oidc_off = with(oidc_method(&issuer), "enabled", Value::Bool(false));
+    env.ok("PUT", "/api/sign-in/methods/entra", &admin, oidc_off)
+        .await;
+    let info = env.call("GET", "/api/info", None, None).await.body;
+    assert_eq!(get(&info, "sign_in"), &Value::Array(vec![]));
+    assert_eq!(text(&info, "local"), "on");
+    let start = |purpose: Option<&str>| {
+        let mut m = BTreeMap::from([
+            ("return".to_owned(), Value::from(RETURN)),
+            ("challenge".to_owned(), Value::from(s256(VERIFIER).as_str())),
+        ]);
+        if let Some(p) = purpose {
+            m.insert("purpose".into(), Value::from(p));
+        }
+        Value::Map(m)
+    };
+    let r = env
+        .call("POST", "/api/sso/entra/start", None, Some(start(None)))
+        .await;
+    assert_ne!(r.status, 200, "a sign-in through a method that is off");
+    let r = env
+        .call(
+            "POST",
+            "/api/sso/entra/start",
+            Some(&admin),
+            Some(start(Some("test"))),
+        )
+        .await;
+    assert_eq!(r.status, 200, "an administrator's test: {:?}", r.body);
+
+    env.ok("PUT", "/api/sign-in/methods/corp", &admin, ldap.clone())
+        .await;
+    let info = env.call("GET", "/api/info", None, None).await.body;
+    assert_eq!(text(&info, "local"), "admins_only");
+
+    // on again: offered, but the sessions it had stay ended
+    let me = env.call("GET", "/api/me", Some(&olena), None).await;
+    assert_eq!(me.status, 401);
+    let r = env.login("olena.k", PASSWORDS.olena.as_str(), None).await;
+    assert_eq!(r.status, 200, "{:?}", r.body);
+
+    server.abort();
+    idp_server.abort();
+    env.stop();
+}

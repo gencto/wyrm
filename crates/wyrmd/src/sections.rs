@@ -360,6 +360,9 @@ pub struct SignInMethodSection {
     pub nested: Option<bool>,
     #[serde(default)]
     pub timeout_s: Option<u32>,
+    /// `false`: kept, offered to nobody (ADR 0060 §2.6); absent: on.
+    #[serde(default)]
+    pub enabled: Option<bool>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -435,6 +438,7 @@ impl SignInMethodSection {
                     role_map,
                     ca_pem,
                     seed: None,
+                    off: !self.enabled.unwrap_or(true),
                 }),
                 secret_of(&self.client_secret_file, "client_secret_file")?,
             ),
@@ -470,6 +474,7 @@ impl SignInMethodSection {
                     role_map,
                     seed: None,
                     group_base: self.group_base.clone(),
+                    off: !self.enabled.unwrap_or(true),
                 }),
                 secret_of(&self.bind_password_file, "bind_password_file")?,
             ),

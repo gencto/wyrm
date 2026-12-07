@@ -555,6 +555,7 @@ mod tests {
             role_map: vec![],
             ca_pem: None,
             seed: None,
+            off: false,
         }
     }
 

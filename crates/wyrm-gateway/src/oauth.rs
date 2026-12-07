@@ -653,7 +653,7 @@ fn sso_buttons(st: &AppState, hidden: &str) -> String {
     st.gw
         .sign_in_methods()
         .iter()
-        .filter(|m| m.kind() == crate::signin::store::MethodKind::Oidc)
+        .filter(|m| m.kind() == crate::signin::store::MethodKind::Oidc && !m.off())
         .map(|m| {
             format!(
                 "<form method=\"post\" action=\"/oauth/sso/{id}\">{hidden}\

@@ -284,6 +284,7 @@ fn method_value(gw: &Gateway, m: &Method) -> Value {
         ("role_map".to_owned(), role_map_value(m.role_map())),
         ("secret_set".to_owned(), Value::Bool(!sealed.is_empty())),
         ("from_file".to_owned(), Value::Bool(m.seed().is_some())),
+        ("enabled".to_owned(), Value::Bool(!m.off())),
     ]);
     if !sealed.is_empty() {
         v.insert("secret_at".into(), Value::UInt(at));
@@ -387,8 +388,16 @@ async fn edit_method(
     };
     let (method, secret) = method_from(id.clone(), old.kind().name(), &mut m)?;
     let new_secret = secret.as_ref().is_some_and(|s| !s.is_empty());
+    let switched = (method.off() != old.off()).then_some(if method.off() { "off" } else { "on" });
+    if method.off() && st.gw.method_of_user(&p.name).as_deref() == Some(id.as_str()) {
+        return Err(crate::Error::Rejected(format!(
+            "you signed in with {}: turn it off from another account",
+            old.label()
+        ))
+        .into());
+    }
     st.gw.put_method(method, secret, false)?;
-    sign_in_changed(&st.gw, &p, &id, "edit");
+    sign_in_changed(&st.gw, &p, &id, switched.unwrap_or("edit"));
     if new_secret {
         sign_in_changed(&st.gw, &p, &id, "secret");
     }

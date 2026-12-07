@@ -113,6 +113,10 @@ pub struct Oidc {
     /// last applied, so only a changed file wins over an edit made in Studio.
     #[n(13)]
     pub seed: Option<Vec<u8>>,
+    /// Turned off (ADR 0060 §2.6): kept with its map and secret, offered to nobody.
+    #[n(14)]
+    #[cbor(default)]
+    pub off: bool,
 }
 
 /// An LDAP method: search under a service account, bind as the person, read the groups.
@@ -159,6 +163,10 @@ pub struct Ldap {
     /// The base DN group entries are searched under; the users base when absent.
     #[n(16)]
     pub group_base: Option<String>,
+    /// As [`Oidc::off`].
+    #[n(17)]
+    #[cbor(default)]
+    pub off: bool,
 }
 
 /// The filter of an LDAP method that names none.
@@ -371,6 +379,21 @@ impl Method {
         }
     }
 
+    /// Turned off: no sign-in, no re-check, not offered (ADR 0060 §2.6).
+    pub fn off(&self) -> bool {
+        match self {
+            Method::Oidc(m) => m.off,
+            Method::Ldap(m) => m.off,
+        }
+    }
+
+    pub fn set_off(&mut self, off: bool) {
+        match self {
+            Method::Oidc(m) => m.off = off,
+            Method::Ldap(m) => m.off = off,
+        }
+    }
+
     pub fn set_seed(&mut self, seed: Option<Vec<u8>>) {
         match self {
             Method::Oidc(m) => m.seed = seed,
@@ -500,12 +523,15 @@ impl SignIn {
 
     /// The mode in force: the admin's choice, else `admins_only` as soon as one company
     /// method exists and `on` while there is none (owner, ADR 0060 §2).
+    /// The mode in force: the chosen one, else by rule — admins only while some company
+    /// method is on (one turned off does not count).
     pub fn local_mode(&self) -> LocalMode {
-        self.local.unwrap_or(if self.methods.is_empty() {
-            LocalMode::On
-        } else {
-            LocalMode::AdminsOnly
-        })
+        self.local
+            .unwrap_or(if self.methods.iter().all(Method::off) {
+                LocalMode::On
+            } else {
+                LocalMode::AdminsOnly
+            })
     }
 }
 
@@ -558,7 +584,43 @@ mod tests {
             role_map: vec![],
             seed: None,
             group_base: None,
+            off: false,
         }
+    }
+
+    /// A method written before SCHEMA 7 (no `off`) reads back as on.
+    #[test]
+    fn a_method_from_before_off_is_on() {
+        use wyrm_core::Value;
+        let mut m = ldap("corp");
+        m.group_base = Some("OU=groups,DC=corp".into());
+        m.off = true;
+        let bytes = minicbor::to_vec(&m).unwrap();
+        let Value::Array(mut fields) = wyrm_core::codec::from_slice::<Value>(&bytes).unwrap()
+        else {
+            panic!("an array")
+        };
+        assert_eq!(fields.len(), 18);
+        fields.truncate(17);
+        let old = minicbor::to_vec(Value::Array(fields)).unwrap();
+        let back: Ldap = minicbor::decode(&old).unwrap();
+        assert!(!back.off);
+        assert_eq!(back.group_base, m.group_base);
+        let mut on = m.clone();
+        on.off = false;
+        assert_eq!(back, on);
+    }
+
+    #[test]
+    fn only_methods_that_are_on_set_the_default_local_mode() {
+        let mut s = SignIn::default();
+        assert_eq!(s.local_mode(), LocalMode::On);
+        let mut m = ldap("corp");
+        m.off = true;
+        s.methods.push(Method::Ldap(m));
+        assert_eq!(s.local_mode(), LocalMode::On);
+        s.methods[0].set_off(false);
+        assert_eq!(s.local_mode(), LocalMode::AdminsOnly);
     }
 
     #[test]
@@ -643,6 +705,7 @@ mod tests {
             role_map: vec![],
             ca_pem: None,
             seed: None,
+            off: false,
         };
         assert_eq!(
             o("https://login.microsoftonline.com/t/v2.0").icon(),

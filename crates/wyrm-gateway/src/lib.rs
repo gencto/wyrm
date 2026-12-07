@@ -368,7 +368,8 @@ pub enum AuditEvent {
     },
     /// A company user's sessions ended: `why` is `recheck_refused` (the IdP refused the
     /// refresh), `not_in_directory`, `disabled_in_directory`, `no_role_left`,
-    /// `hand_role_ended` or `admin` (signed out by an admin).
+    /// `hand_role_ended`, `admin` (signed out by an admin) or `method_off` (its sign-in
+    /// method was turned off).
     SessionsEnded {
         user: String,
         why: &'static str,

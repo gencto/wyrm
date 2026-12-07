@@ -90,6 +90,8 @@ pub(crate) fn method_from(
     let reauth_days = opt_u32(m, "reauth_days")?.unwrap_or(super::store::DEFAULT_REAUTH_DAYS);
     let role_map = role_map(m)?;
     let ca_pem = opt_text(m, "ca_pem")?.filter(|c| !c.trim().is_empty());
+    // absent: on (ADR 0060 §2.6)
+    let off = !opt_bool(m, "enabled")?.unwrap_or(true);
     let method = match kind {
         "oidc" => Method::Oidc(Oidc {
             id,
@@ -107,6 +109,7 @@ pub(crate) fn method_from(
             role_map,
             ca_pem,
             seed: None,
+            off,
         }),
         "ldap" => Method::Ldap(Ldap {
             id,
@@ -136,6 +139,7 @@ pub(crate) fn method_from(
             role_map,
             seed: None,
             group_base: opt_text(m, "group_base")?.filter(|b| !b.trim().is_empty()),
+            off,
         }),
         _ => return Err(ApiError::bad("kind: oidc or ldap")),
     };
