@@ -22,7 +22,7 @@ mixin _$GatewayInfo {
 /// Sent by an untrusted server: a client computes its own from [ca].
  String? get caFp;/// The CA certificate (DER).
  Uint8List? get ca;/// The DNS and IP names of the gateway's certificate.
- List<String> get names; DevicePolicy get devices;/// The company sign-in methods in the order to offer them (ADR 0059).
+ List<String> get names; DevicePolicy get devices;/// The company sign-in methods in the order to offer them (ADR 0060).
  List<SignInOption> get signIn;/// Who may log in with a local account.
  LocalMode get local;
 /// Create a copy of GatewayInfo
@@ -277,9 +277,9 @@ class _GatewayInfo extends GatewayInfo {
 }
 
 @override@JsonKey() final  DevicePolicy devices;
-/// The company sign-in methods in the order to offer them (ADR 0059).
+/// The company sign-in methods in the order to offer them (ADR 0060).
  final  List<SignInOption> _signIn;
-/// The company sign-in methods in the order to offer them (ADR 0059).
+/// The company sign-in methods in the order to offer them (ADR 0060).
 @override@JsonKey() List<SignInOption> get signIn {
   if (_signIn is EqualUnmodifiableListView) return _signIn;
   // ignore: implicit_dynamic_type
@@ -1535,7 +1535,7 @@ as String,
 mixin _$GatewaySession {
 
  String get session;/// Seconds since the Unix epoch; 0 when the gateway did not say.
- int get exp;/// `code: "no_role"` (ADR 0059 §3.3): a company account signed in with
+ int get exp;/// `code: "no_role"` (ADR 0060 §3.3): a company account signed in with
 /// no role. The session reaches `/api/me`, the access request and the
 /// sign-out, nothing else.
  bool get noRole;/// The groups the IdP or the directory sent, with [noRole].
@@ -1740,7 +1740,7 @@ class _GatewaySession extends GatewaySession {
 @override final  String session;
 /// Seconds since the Unix epoch; 0 when the gateway did not say.
 @override@JsonKey() final  int exp;
-/// `code: "no_role"` (ADR 0059 §3.3): a company account signed in with
+/// `code: "no_role"` (ADR 0060 §3.3): a company account signed in with
 /// no role. The session reaches `/api/me`, the access request and the
 /// sign-out, nothing else.
 @override@JsonKey() final  bool noRole;
