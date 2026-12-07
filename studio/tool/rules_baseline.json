@@ -55,7 +55,7 @@
     "ui/lib/trees/node_tree.dart": 2
   },
   "connector-lines": {
-    "app/lib/connectors/access_page_connector.dart": 115,
+    "app/lib/connectors/access_page_connector.dart": 94,
     "app/lib/connectors/assistant_page_connector.dart": 397,
     "app/lib/connectors/explorer_page_connector.dart": 311,
     "app/lib/connectors/flow_editor_page_connector.dart": 347,

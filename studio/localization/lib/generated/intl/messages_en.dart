@@ -894,513 +894,570 @@ class MessageLookup extends MessageLookupByLibrary {
   static String m377(site) =>
       "An administrator of ${site} turned this account off.";
 
-  static String m378(label) => "Continue with ${label}";
+  static String m378(site) =>
+      "The gateway checks who someone is; the roles decide what they may do. Secrets stay sealed on ${site} and are never shown again. Every change here is config and goes to the audit.";
 
-  static String m379(site) =>
+  static String m379(time) => "checked again ${time}";
+
+  static String m380(name, groups) => "name: ${name} · groups: ${groups}";
+
+  static String m381(label) => "Continue with ${label}";
+
+  static String m382(site) =>
       "${site} could not reach the directory. Your password was not checked.";
 
-  static String m380(site, seconds) =>
+  static String m383(site, seconds) =>
       "${site} could not reach the directory in ${seconds} s. Your password was not checked.";
 
-  static String m381(label) => "The ${label} directory does not answer";
+  static String m384(label) => "The ${label} directory does not answer";
 
-  static String m382(label) => "${label} directory";
+  static String m385(label) => "${label} directory";
 
-  static String m383(site) =>
+  static String m386(time, n) => "discovery read ${time} · ${n} signing keys";
+
+  static String m387(role) => "Remove ${role}";
+
+  static String m388(groups) => "groups ${groups}";
+
+  static String m389(role, by, date, end) =>
+      "${role} · by ${by}, ${date} · ${end}";
+
+  static String m390(site) =>
       "An account that an administrator of ${site} made on this gateway.";
 
-  static String m384(site) =>
+  static String m391(site) =>
       "Only administrators of ${site} have local accounts (sign-in: local admins only). Use it when the company sign-in cannot be reached.";
 
-  static String m385(site, label) => "${site} cannot reach ${label}.";
+  static String m392(site, label) => "${site} cannot reach ${label}.";
 
-  static String m386(site) =>
-      "Only administrators of ${site} log in with a local account here.";
+  static String m393(time) => "last sign-in ${time}";
 
-  static String m387(name, site) =>
-      "${name} is already a local account on ${site}. Ask an administrator.";
-
-  static String m388(methods) => "sign-in: ${methods}";
-
-  static String m389(site) => "${site} did not answer. Try again.";
-
-  static String m390(site, label) =>
-      "${site} did not accept the answer of ${label}. Try again, or ask an administrator.";
-
-  static String m391(ways) => "Use ${ways}.";
-
-  static String m392(label) => "${label} user";
-
-  static String m393(label, site) =>
-      "${label} accepted you · back on ${site}’s gateway";
-
-  static String m394(label) =>
-      "Waiting for ${label} (password, MFA as your company asks)…";
+  static String m394(directory, site) =>
+      "${directory} answers on the plant network. A browser sign-in alone would lock everyone out when ${site} has no internet.";
 
   static String m395(site) =>
+      "Only administrators of ${site} log in with a local account here.";
+
+  static String m396(group) => "Change the role of ${group}";
+
+  static String m397(group, role) => "${group} → ${role}";
+
+  static String m398(name, site) =>
+      "${name} is already a local account on ${site}. Ask an administrator.";
+
+  static String m399(methods) => "sign-in: ${methods}";
+
+  static String m400(text) => "“${text}”";
+
+  static String m401(hours, days) =>
+      "every ${hours} h · sign in again every ${days} days";
+
+  static String m402(label) => "Remove ${label}?";
+
+  static String m403(by) => "Declined by ${by} · they were told";
+
+  static String m404(role, end, by) =>
+      "✓ Given ${role} (${end}) by ${by} · they are in";
+
+  static String m405(n) => "Access requests · ${n}";
+
+  static String m406(date) => "set ${date}";
+
+  static String m407(name) => "Sign ${name} out everywhere?";
+
+  static String m408(site) => "${site} did not answer. Try again.";
+
+  static String m409(site, label) =>
+      "${site} did not accept the answer of ${label}. Try again, or ask an administrator.";
+
+  static String m410(step, ms) => "${step} · ${ms} ms";
+
+  static String m411(label) => "Test of ${label}";
+
+  static String m412(ok, all) =>
+      "${ok} of ${all} checked · finish with a real sign-in";
+
+  static String m413(seconds, days) =>
+      "${seconds} s per server · sign in again every ${days} days";
+
+  static String m414(date) => "until ${date}";
+
+  static String m415(ways) => "Use ${ways}.";
+
+  static String m416(label) => "${label} user";
+
+  static String m417(label, site) =>
+      "${label} accepted you · back on ${site}’s gateway";
+
+  static String m418(label) =>
+      "Waiting for ${label} (password, MFA as your company asks)…";
+
+  static String m419(site) =>
       "Studio never sees your company password. The browser comes back to ${site}’s gateway, and the gateway hands Studio a one-time code for this login only.";
 
-  static String m396(label) => "Opened ${label} in your browser";
+  static String m420(label) => "Opened ${label} in your browser";
 
-  static String m397(site) => "Studio gets its session from ${site}";
+  static String m421(site) => "Studio gets its session from ${site}";
 
-  static String m398(label) => "your ${label} password below";
+  static String m422(label) => "your ${label} password below";
 
-  static String m399(site) => "Sites around ${site}";
+  static String m423(name, roles) => "${name} would get ${roles}";
 
-  static String m400(site) =>
+  static String m424(site) => "Sites around ${site}";
+
+  static String m425(site) =>
       "What ${site} connects to and what connects to it: brokers above and below, the outputs its data leaves by, and devices whose links run outside any broker.";
 
-  static String m401(count) =>
+  static String m426(count) =>
       "${Intl.plural(count, one: '1 byte', other: '${count} bytes')}";
 
-  static String m402(count) =>
+  static String m427(count) =>
       "${Intl.plural(count, one: '1 char', other: '${count} chars')}";
 
-  static String m403(count) =>
+  static String m428(count) =>
       "${Intl.plural(count, one: '1 column', other: '${count} columns')}";
 
-  static String m404(count) =>
+  static String m429(count) =>
       "${Intl.plural(count, one: '1 item', other: '${count} items')}";
 
-  static String m405(count) =>
+  static String m430(count) =>
       "${Intl.plural(count, one: '1 key', other: '${count} keys')}";
 
-  static String m406(count) =>
+  static String m431(count) =>
       "${Intl.plural(count, one: '1 line', other: '${count} lines')}";
 
-  static String m407(count) =>
+  static String m432(count) =>
       "${Intl.plural(count, one: '1 row', other: '${count} rows')}";
 
-  static String m408(count) =>
+  static String m433(count) =>
       "${Intl.plural(count, zero: 'No staged changes', one: '1 staged change', other: '${count} staged changes')}";
 
-  static String m409(was) => "staged · was ${was}";
+  static String m434(was) => "staged · was ${was}";
 
-  static String m410(host) => "Standby: ${host}";
+  static String m435(host) => "Standby: ${host}";
 
-  static String m411(n, total) => "Step ${n} of ${total}";
+  static String m436(n, total) => "Step ${n} of ${total}";
 
-  static String m412(host) => "Reaching ${host}";
+  static String m437(host) => "Reaching ${host}";
 
-  static String m413(n) => "skipped: needs step ${n}";
+  static String m438(n) => "skipped: needs step ${n}";
 
-  static String m414(name) => "add user ${name}";
+  static String m439(name) => "add user ${name}";
 
-  static String m415(op, field, to) => "${op} ${field} = ${to}";
+  static String m440(op, field, to) => "${op} ${field} = ${to}";
 
-  static String m416(name) => "Confirm with ${name}";
+  static String m441(name) => "Confirm with ${name}";
 
-  static String m417(name, site, device) =>
+  static String m442(name, site, device) =>
       "${name} signs this one request: ${site} gets a proof bound to these changes, and stays confirmed on ${device} for 5 minutes.";
 
-  static String m418(name) => "disable user ${name}";
+  static String m443(name) => "disable user ${name}";
 
-  static String m419(name) => "enable user ${name}";
+  static String m444(name) => "enable user ${name}";
 
-  static String m420(site) =>
+  static String m445(site) =>
       "${site} did not take the confirmation: the key no longer opens";
 
-  static String m421(n, site) =>
+  static String m446(n, site) =>
       "${Intl.plural(n, one: 'Apply 1 change on ${site}.', other: 'Apply ${n} changes on ${site}.')} ${site} asks for a fresh confirmation before config changes.";
 
-  static String m422(site) =>
+  static String m447(site) =>
       "Enter your password: ${site} stays confirmed for 5 minutes.";
 
-  static String m423(site, reason) =>
+  static String m448(site, reason) =>
       "${site} did not take the confirmation: ${reason}";
 
-  static String m424(name) => "remove user ${name}";
+  static String m449(name) => "remove user ${name}";
 
-  static String m425(name) => "set ${name}";
+  static String m450(name) => "set ${name}";
 
-  static String m426(name) => "set password of ${name}";
+  static String m451(name) => "set password of ${name}";
 
-  static String m427(name) => "set roles of ${name}";
+  static String m452(name) => "set roles of ${name}";
 
-  static String m428(name) =>
+  static String m453(name) =>
       "${name} did not confirm. Try again or use the password.";
 
-  static String m429(name) => "Waiting for ${name}…";
+  static String m454(name) => "Waiting for ${name}…";
 
-  static String m430(n) => "Stopped at step ${n}";
+  static String m455(n) => "Stopped at step ${n}";
 
-  static String m431(n, code) => "Stopped at step ${n} · ${code}";
+  static String m456(n, code) => "Stopped at step ${n} · ${code}";
 
-  static String m432(why) =>
+  static String m457(why) =>
       "${why}\nWhat was done before it stays done; nothing is reversed by itself.";
 
-  static String m433(version, os) => "${version} (${os})";
+  static String m458(version, os) => "${version} (${os})";
 
-  static String m434(version, language) => "Studio ${version} · ${language}";
+  static String m459(version, language) => "Studio ${version} · ${language}";
 
-  static String m435(n) => "ACL denials grew by ${n}";
+  static String m460(n) => "ACL denials grew by ${n}";
 
-  static String m436(from) =>
+  static String m461(from) =>
       "acl_denied was ${from} when this screen was last shown";
 
-  static String m437(n) => "Standby is ${n} records behind";
+  static String m462(n) => "Standby is ${n} records behind";
 
-  static String m438(n) => "Forks moved aside after a split: ${n}";
+  static String m463(n) => "Forks moved aside after a split: ${n}";
 
-  static String m439(site) => "${site} waits for Authorize";
+  static String m464(site) => "${site} waits for Authorize";
 
-  static String m440(n) => "A downstream broker that relays sites: ${n}";
+  static String m465(n) => "A downstream broker that relays sites: ${n}";
 
-  static String m441(id) => "sys/links/${id}/state is failed; its log says why";
+  static String m466(id) => "sys/links/${id}/state is failed; its log says why";
 
-  static String m442(id) => "${id} failed";
-
-  static String m443(name) =>
-      "${name} waits in quarantine, not read by this Studio";
-
-  static String m444(cn) => "${cn} waits in quarantine";
-
-  static String m445(cn) => "Unknown certificate CN ${cn}";
-
-  static String m446(cn, t) => "Unknown certificate CN ${cn} since ${t}";
-
-  static String m447(size) =>
-      "Everything the broker owns is in its `data_dir` (here ${size}). Studio does not take backups: they hold the site\'s keys and are made on the host. The steps, ready to copy:";
-
-  static String m448(n) =>
-      "Sets of records moved aside after both brokers were active (a healed split): ${n}. The audit record `standby_forked` says which.";
-
-  static String m449(n) =>
-      "${n} registry records are not on the standby yet: a takeover now would lose them.";
-
-  static String m450(n) => "Clear disconnected links (${n})…";
-
-  static String m451(ids) =>
-      "${ids}\n\nTheir ids are retired and cannot be used again.";
-
-  static String m452(n) => "Clear ${n} disconnected links…";
-
-  static String m453(ids) => "Removed: ${ids}";
-
-  static String m454(title) => "Copy: ${title}";
-
-  static String m455(url) => "Link to the guide copied: ${url}";
-
-  static String m456(id) => "link: ${id}";
-
-  static String m457(n) => "Lines copied: ${n}";
-
-  static String m458(detail) => "The answer is not a log (${detail}).";
-
-  static String m459(path) => "Saved ${path}";
-
-  static String m460(n) =>
-      "${n} lines from the broker\'s ring · newest first · `sys/~act/get_log`";
-
-  static String m461(n, m, time) =>
-      "${n} of ${m} lines within 2 min of ${time} UTC · newest first · `sys/~act/get_log`";
-
-  static String m462(t) => "started ${t}";
-
-  static String m463(n) => "Needs a look · ${n}";
-
-  static String m464(m, time) =>
-      "None of the newest ${m} lines is within 2 min of ${time} UTC. Ask for more lines, or clear the time.";
-
-  static String m465(standby) =>
-      "2. In `wyrmd.json5` on both hosts: `${standby}` and `peers.listen`; a lease `arbiter` on a third host is recommended.";
-
-  static String m466(t) => "${t} · now";
-
-  static String m467(n) => "of ${n}";
+  static String m467(id) => "${id} failed";
 
   static String m468(name) =>
+      "${name} waits in quarantine, not read by this Studio";
+
+  static String m469(cn) => "${cn} waits in quarantine";
+
+  static String m470(cn) => "Unknown certificate CN ${cn}";
+
+  static String m471(cn, t) => "Unknown certificate CN ${cn} since ${t}";
+
+  static String m472(size) =>
+      "Everything the broker owns is in its `data_dir` (here ${size}). Studio does not take backups: they hold the site\'s keys and are made on the host. The steps, ready to copy:";
+
+  static String m473(n) =>
+      "Sets of records moved aside after both brokers were active (a healed split): ${n}. The audit record `standby_forked` says which.";
+
+  static String m474(n) =>
+      "${n} registry records are not on the standby yet: a takeover now would lose them.";
+
+  static String m475(n) => "Clear disconnected links (${n})…";
+
+  static String m476(ids) =>
+      "${ids}\n\nTheir ids are retired and cannot be used again.";
+
+  static String m477(n) => "Clear ${n} disconnected links…";
+
+  static String m478(ids) => "Removed: ${ids}";
+
+  static String m479(title) => "Copy: ${title}";
+
+  static String m480(url) => "Link to the guide copied: ${url}";
+
+  static String m481(id) => "link: ${id}";
+
+  static String m482(n) => "Lines copied: ${n}";
+
+  static String m483(detail) => "The answer is not a log (${detail}).";
+
+  static String m484(path) => "Saved ${path}";
+
+  static String m485(n) =>
+      "${n} lines from the broker\'s ring · newest first · `sys/~act/get_log`";
+
+  static String m486(n, m, time) =>
+      "${n} of ${m} lines within 2 min of ${time} UTC · newest first · `sys/~act/get_log`";
+
+  static String m487(t) => "started ${t}";
+
+  static String m488(n) => "Needs a look · ${n}";
+
+  static String m489(m, time) =>
+      "None of the newest ${m} lines is within 2 min of ${time} UTC. Ask for more lines, or clear the time.";
+
+  static String m490(standby) =>
+      "2. In `wyrmd.json5` on both hosts: `${standby}` and `peers.listen`; a lease `arbiter` on a third host is recommended.";
+
+  static String m491(t) => "${t} · now";
+
+  static String m492(n) => "of ${n}";
+
+  static String m493(name) =>
       "File ${name}. A .cbor file is sent as it is; a JSON file is encoded first.";
 
-  static String m469(name) => "Profile ${name} put";
+  static String m494(name) => "Profile ${name} put";
 
-  static String m470(name) => "Profile ${name} removed";
+  static String m495(name) => "Profile ${name} removed";
 
-  static String m471(reason) =>
+  static String m496(reason) =>
       "This broker does not list its profiles through the gateway (${reason}). You can still put one; it is then served at pub/<name>.";
 
-  static String m472(name) => "Remove profile ${name}";
+  static String m497(name) => "Remove profile ${name}";
 
-  static String m473(name) =>
+  static String m498(name) =>
       "The broker stops serving pub/${name} and records it in the audit journal (profile_remove).";
 
-  static String m474(cn) => "external · CN ${cn}";
+  static String m499(cn) => "external · CN ${cn}";
 
-  static String m475(size) => "history ${size} · open History";
+  static String m500(size) => "history ${size} · open History";
 
-  static String m476(id) => "${id} failed · open Links";
+  static String m501(id) => "${id} failed · open Links";
 
-  static String m477(site) => "${site} · open Sites";
+  static String m502(site) => "${site} · open Sites";
 
-  static String m478(cn) => "${cn} waits · open Quarantine";
+  static String m503(cn) => "${cn} waits · open Quarantine";
 
-  static String m479(measure, from, to) =>
+  static String m504(measure, from, to) =>
       "${measure} in and out per second from ${from} to ${to}";
 
-  static String m480(shown, total) => "${shown} of ${total} rows";
+  static String m505(shown, total) => "${shown} of ${total} rows";
 
-  static String m481(up) => "downstream of ${up}";
+  static String m506(up) => "downstream of ${up}";
 
-  static String m482(level) => "needs ${level}";
+  static String m507(level) => "needs ${level}";
 
-  static String m483(who) => "by ${who}";
+  static String m508(who) => "by ${who}";
 
-  static String m484(n) => "failed at step ${n}";
+  static String m509(n) => "failed at step ${n}";
 
-  static String m485(agent) => "Each task is a node: ${agent}/tasks/<id>";
+  static String m510(agent) => "Each task is a node: ${agent}/tasks/<id>";
 
-  static String m486(id) => "replaced by ${id}";
+  static String m511(id) => "replaced by ${id}";
 
-  static String m487(who, op, key) => "${who} · ${op} ${key}";
+  static String m512(who, op, key) => "${who} · ${op} ${key}";
 
-  static String m488(point, range) => "${point} · last ${range}";
+  static String m513(point, range) => "${point} · last ${range}";
 
-  static String m489(site) => "TLS · certificate of the ${site} CA";
+  static String m514(site) => "TLS · certificate of the ${site} CA";
 
-  static String m490(site) => "TLS · ${site} CA, not trusted yet";
+  static String m515(site) => "TLS · ${site} CA, not trusted yet";
 
-  static String m491(site) => "TLS · ${site} CA, pinned on this computer";
+  static String m516(site) => "TLS · ${site} CA, pinned on this computer";
 
-  static String m492(seconds) => "hides in ${seconds} s";
+  static String m517(seconds) => "hides in ${seconds} s";
 
-  static String m493(site) => "stays until ${site} is back";
+  static String m518(site) => "stays until ${site} is back";
 
-  static String m494(used, budget) => "${used} of ${budget} tokens";
+  static String m519(used, budget) => "${used} of ${budget} tokens";
 
-  static String m495(site) => "Tree · ${site}";
+  static String m520(site) => "Tree · ${site}";
 
-  static String m496(step) => "${step} avg";
+  static String m521(step) => "${step} avg";
 
-  static String m497(rollup, from, to) => "${rollup} · ${from}–${to}";
+  static String m522(rollup, from, to) => "${rollup} · ${from}–${to}";
 
-  static String m498(at, delta, key, over) =>
+  static String m523(at, delta, key, over) =>
       "Δ from A (${at}): ${delta} ${key} over ${over}";
 
-  static String m499(what, range) =>
+  static String m524(what, range) =>
       "${what}, ${range}. Use the window below to choose the range.";
 
-  static String m500(h, m) => "${h} h ${m} min";
+  static String m525(h, m) => "${h} h ${m} min";
 
-  static String m501(key) => "You may not read ${key}";
+  static String m526(key) => "You may not read ${key}";
 
-  static String m502(t) => "A · ${t}";
+  static String m527(t) => "A · ${t}";
 
-  static String m503(min, max) => "min ${min} · max ${max}";
+  static String m528(min, max) => "min ${min} · max ${max}";
 
-  static String m504(m) => "${m} min";
+  static String m529(m) => "${m} min";
 
-  static String m505(point) => "Trend ${point}";
+  static String m530(point) => "Trend ${point}";
 
-  static String m506(t) => "raw · ${t}";
+  static String m531(t) => "raw · ${t}";
 
-  static String m507(s) => "${s} s";
+  static String m532(s) => "${s} s";
 
-  static String m508(name) => "Show or hide ${name}";
+  static String m533(name) => "Show or hide ${name}";
 
-  static String m509(n) => "${n} d";
+  static String m534(n) => "${n} d";
 
-  static String m510(n) => "${n} h";
+  static String m535(n) => "${n} h";
 
-  static String m511(n) => "${n} min";
+  static String m536(n) => "${n} min";
 
-  static String m512(site) => "It matches · trust ${site}";
+  static String m537(site) => "It matches · trust ${site}";
 
-  static String m513(host) =>
+  static String m538(host) =>
       "The gateway’s certificate is not signed by this CA, or does not name ${host}. Nothing was trusted.";
 
-  static String m514(site) => "First time on ${site} · check its certificate";
+  static String m539(site) => "First time on ${site} · check its certificate";
 
-  static String m515(command) =>
+  static String m540(command) =>
       "On the broker: System › Gateway › Certificate code, or ${command} on its host.";
 
-  static String m516(site) =>
+  static String m541(site) =>
       "${site}’s gateway uses its own CA, which this computer does not know. Compare the code with the one on the broker before you trust it; anyone on this network can announce a name.";
 
-  static String m517(unit) => "unit ${unit}";
+  static String m542(unit) => "unit ${unit}";
 
-  static String m518(name) => "${name} did not open the key";
+  static String m543(name) => "${name} did not open the key";
 
-  static String m519(device) =>
+  static String m544(device) =>
       "The faces on ${device} changed, so the key Studio kept no longer opens. Someone with the new face cannot sign in as you.";
 
-  static String m520(device) =>
+  static String m545(device) =>
       "The fingerprints on ${device} changed, so the key Studio kept no longer opens. Someone with the new finger cannot sign in as you.";
 
-  static String m521(name) => "${name} was turned off for this account";
+  static String m546(name) => "${name} was turned off for this account";
 
-  static String m522(site) => "Checking the key with ${site}…";
+  static String m547(site) => "Checking the key with ${site}…";
 
-  static String m523(site) => "confirm changes on ${site}";
+  static String m548(site) => "confirm changes on ${site}";
 
-  static String m524(days, name) =>
+  static String m549(days, name) =>
       "It was ${days} days since the last password here. ${name} works again after this login.";
 
-  static String m525(site, days) =>
+  static String m550(site, days) =>
       "${site} asks for the password every ${days} days";
 
-  static String m526(site, user) => "turn on unlocking ${site} as ${user}";
+  static String m551(site, user) => "turn on unlocking ${site} as ${user}";
 
-  static String m527(site, days) =>
+  static String m552(site, days) =>
       "${site} asks for the password once every ${days} days.";
 
-  static String m528(site) =>
+  static String m553(site) =>
       "Works with ${site}. Other gateways ask for their own.";
 
-  static String m529(site, standby) =>
+  static String m554(site, standby) =>
       "Works with ${site} and its standby ${standby}. Other gateways ask for their own.";
 
-  static String m530(user, site, store) =>
+  static String m555(user, site, store) =>
       "One key for ${user} on ${site}, made inside ${store}. It never leaves it; Studio never keeps your password.";
 
-  static String m531(name) =>
+  static String m556(name) =>
       "Log in with the password. ${name} stays on for the next time.";
 
-  static String m532(store, date) => "Key in ${store} · added ${date}";
+  static String m557(store, date) => "Key in ${store} · added ${date}";
 
-  static String m533(name, when) => "${name} · ${when}";
+  static String m558(name, when) => "${name} · ${when}";
 
-  static String m534(name) => "${name} did not match 3 times";
+  static String m559(name) => "${name} did not match 3 times";
 
-  static String m535(site) => "to ${site}’s gateway.";
+  static String m560(site) => "to ${site}’s gateway.";
 
-  static String m536(site) =>
+  static String m561(site) =>
       "${site} no longer allows unlocking with biometrics";
 
-  static String m537(name) => "${name} could not be turned on";
+  static String m562(name) => "${name} could not be turned on";
 
-  static String m538(site, user, role) =>
+  static String m563(site, user, role) =>
       "Logged in to ${site} as ${user} · ${role}";
 
-  static String m539(name, site, device) =>
+  static String m564(name, site, device) =>
       "Instead of the password, ${name} opens a key that proves to ${site} it is you on ${device}.";
 
-  static String m540(name) => "Unlock with ${name} next time?";
+  static String m565(name) => "Unlock with ${name} next time?";
 
-  static String m541(user) => "Password for ${user}";
+  static String m566(user) => "Password for ${user}";
 
-  static String m542(host) => "${host} + standby";
+  static String m567(host) => "${host} + standby";
 
-  static String m543(site, max) =>
+  static String m568(site, max) =>
       "${site} allows it: biometric devices on, up to ${max} per user (gateway.devices). You can turn it off in the account menu › Security.";
 
-  static String m544(site, user) => "sign in to ${site} as ${user}";
+  static String m569(site, user) => "sign in to ${site} as ${user}";
 
-  static String m545(name) => "Turn ${name} on again after I log in";
+  static String m570(name) => "Turn ${name} on again after I log in";
 
-  static String m546(device, name) =>
+  static String m571(device, name) =>
       "An administrator removed ${device} from your devices. Log in with the password; you can turn ${name} on again after.";
 
-  static String m547(role, site) => "· ${role} on ${site}";
+  static String m572(role, site) => "· ${role} on ${site}";
 
-  static String m548(site) => "Unlock to open the tree of ${site}.";
+  static String m573(site) => "Unlock to open the tree of ${site}.";
 
-  static String m549(device, name) =>
+  static String m574(device, name) =>
       "The gateway has no record of ${device} any more. Log in with the password; you can turn ${name} on again after.";
 
-  static String m550(site) => "${site} does not know this key";
+  static String m575(site) => "${site} does not know this key";
 
-  static String m551(name) => "Use ${name}";
+  static String m576(name) => "Use ${name}";
 
-  static String m552(name) => "Unlock with ${name}";
+  static String m577(name) => "Unlock with ${name}";
 
-  static String m553(d) => "up ${d}";
+  static String m578(d) => "up ${d}";
 
-  static String m554(n) => "Update links: ${n}";
+  static String m579(n) => "Update links: ${n}";
 
-  static String m555(version) => "${version} stays, a link did not answer";
+  static String m580(version) => "${version} stays, a link did not answer";
 
-  static String m556(package) =>
+  static String m581(package) =>
       "Bring a zip of the package ${package} with a higher version. The broker checks it as any install and updates every link of the package.";
 
-  static String m557(links) => "Hot start, no restart: ${links}";
+  static String m582(links) => "Hot start, no restart: ${links}";
 
-  static String m558(version, when) =>
+  static String m583(version, when) =>
       "${version} stays installed until ${when}. A restore point is sealed for this broker and stays on it.";
 
-  static String m559(n) => "links: ${n}";
+  static String m584(n) => "links: ${n}";
 
-  static String m560(n, links) => "Links that restart (${n}): ${links}";
+  static String m585(n, links) => "Links that restart (${n}): ${links}";
 
-  static String m561(link) => "Open ${link}";
+  static String m586(link) => "Open ${link}";
 
-  static String m562(link) => "${link} · before a restore from a backup";
+  static String m587(link) => "${link} · before a restore from a backup";
 
-  static String m563(link, version) => "${link} · ${version} · before update";
+  static String m588(link, version) => "${link} · ${version} · before update";
 
-  static String m564(version, links) =>
+  static String m589(version, links) =>
       "These links stop and start on ${version}: ${links}. The broker puts their private data back to the restore point of the update when the update changed the store format or did not end well; after an update that ended well they keep the data they have. After it no version is kept: there is no second rollback.";
 
-  static String m565(package, version) => "Roll back ${package} to ${version}?";
+  static String m590(package, version) => "Roll back ${package} to ${version}?";
 
-  static String m566(version) => "Roll back to ${version}…";
+  static String m591(version) => "Roll back to ${version}…";
 
-  static String m567(version) => "Rolled back to ${version}";
+  static String m592(version) => "Rolled back to ${version}";
 
-  static String m568(version) => "The links run ${version}";
+  static String m593(version) => "The links run ${version}";
 
-  static String m569(links) => "${links}: back with all their nodes.";
+  static String m594(links) => "${links}: back with all their nodes.";
 
-  static String m570(state) =>
+  static String m595(state) =>
       "It changes the store format (from state ${state})";
 
-  static String m571(state) => "Store format: same (state ${state})";
+  static String m596(state) => "Store format: same (state ${state})";
 
-  static String m572(back, gone) =>
+  static String m597(back, gone) =>
       "declared again: ${back} · not back yet or gone: ${gone}";
 
-  static String m573(n) => "Custom package · links that run it: ${n}";
+  static String m598(n) => "Custom package · links that run it: ${n}";
 
-  static String m574(n) =>
+  static String m599(n) =>
       "Package of the repository · links that run it: ${n}";
 
-  static String m575(package, from, to) => "Update ${package} ${from} → ${to}";
+  static String m600(package, from, to) => "Update ${package} ${from} → ${to}";
 
-  static String m576(package, from) => "Update ${package} ${from} from a file";
+  static String m601(package, from) => "Update ${package} ${from} from a file";
 
-  static String m577(package) => "${package} updated";
+  static String m602(package) => "${package} updated";
 
-  static String m578(package) => "${package} update rolled back";
+  static String m603(package) => "${package} update rolled back";
 
-  static String m579(result) => "The broker ended it as “${result}”";
+  static String m604(result) => "The broker ended it as “${result}”";
 
-  static String m580(package) => "Updating ${package}";
+  static String m605(package) => "Updating ${package}";
 
-  static String m581(package) => "Versions of ${package}";
+  static String m606(package) => "Versions of ${package}";
 
-  static String m582(version) => "What is new in ${version}";
+  static String m607(version) => "What is new in ${version}";
 
-  static String m583(v) => "Version ${v} · deployed";
+  static String m608(v) => "Version ${v} · deployed";
 
-  static String m584(site) => "via ${site}";
+  static String m609(site) => "via ${site}";
 
-  static String m585(delimiter, header) =>
+  static String m610(delimiter, header) =>
       "Read as the block reads it: delimiter ${delimiter}, ${header}";
 
-  static String m586(keys) => "${keys} saves · Esc cancels";
+  static String m611(keys) => "${keys} saves · Esc cancels";
 
-  static String m587(keys) => "${keys} saves · Esc discards the changes";
+  static String m612(keys) => "${keys} saves · Esc discards the changes";
 
-  static String m588(n, who) => "${n} waiting to be let in: ${who}";
+  static String m613(n, who) => "${n} waiting to be let in: ${who}";
 
-  static String m589(value) => "was ${value}";
+  static String m614(value) => "was ${value}";
 
-  static String m590(n) => "Watch groups · ${n}";
+  static String m615(n) => "Watch groups · ${n}";
 
-  static String m591(mode) =>
+  static String m616(mode) =>
       "With require_approval “${mode}”, the plan of a pick runs its write steps without a person. The tag is the assistant\'s guess, not a check. Read a tile before you pick it.";
 
-  static String m592(user) => "Welcome, ${user}";
+  static String m617(user) => "Welcome, ${user}";
 
-  static String m593(value) => "would run on ${value}";
+  static String m618(value) => "would run on ${value}";
 
-  static String m594(value) => "would send ${value}";
+  static String m619(value) => "would send ${value}";
 
-  static String m595(value) => "would write ${value}";
+  static String m620(value) => "would write ${value}";
 
-  static String m596(level) => "Turning this on needs ${level} level";
+  static String m621(level) => "Turning this on needs ${level} level";
 
-  static String m597(site) => "wyrmd on ${site}";
+  static String m622(site) => "wyrmd on ${site}";
 
   final messages = _notInlinedMessages(_notInlinedMessages);
   static Map<String, Function> _notInlinedMessages(_) => <String, Function>{
@@ -4234,29 +4291,165 @@ class MessageLookup extends MessageLookupByLibrary {
     "showPassword": MessageLookupByLibrary.simpleMessage("Show password"),
     "showSteps": MessageLookupByLibrary.simpleMessage("Show steps"),
     "signInAccountDisabled": m377,
-    "signInContinueWith": m378,
-    "signInDirectoryDown": m379,
-    "signInDirectoryDownIn": m380,
-    "signInDirectoryDownTitle": m381,
-    "signInDirectoryOf": m382,
+    "signInAddHandRole": MessageLookupByLibrary.simpleMessage(
+      "Add a role by hand",
+    ),
+    "signInAddLdap": MessageLookupByLibrary.simpleMessage("Add LDAP"),
+    "signInAddOidc": MessageLookupByLibrary.simpleMessage("Add OpenID Connect"),
+    "signInAdminNote": m378,
+    "signInAdminsOnly": MessageLookupByLibrary.simpleMessage(
+      "Sign-in is managed by the gateway\'s administrators.",
+    ),
+    "signInBusy": MessageLookupByLibrary.simpleMessage(
+      "A change is on its way.",
+    ),
+    "signInCaSet": MessageLookupByLibrary.simpleMessage("its own CA is pinned"),
+    "signInCaSystem": MessageLookupByLibrary.simpleMessage(
+      "the system\'s roots",
+    ),
+    "signInCheck": MessageLookupByLibrary.simpleMessage("Check"),
+    "signInCheckPerson": MessageLookupByLibrary.simpleMessage("Check a person"),
+    "signInCheckPersonFooter": MessageLookupByLibrary.simpleMessage(
+      "Turned off in the company directory? Their sessions end at the next check, or at once with Sign out everywhere.",
+    ),
+    "signInCheckPersonNote": MessageLookupByLibrary.simpleMessage(
+      "Where their roles come from, as of their last sign-in.",
+    ),
+    "signInCheckedAgain": m379,
+    "signInClaims": m380,
+    "signInColGroups": MessageLookupByLibrary.simpleMessage("Mapped groups"),
+    "signInColKind": MessageLookupByLibrary.simpleMessage("Kind"),
+    "signInColSecret": MessageLookupByLibrary.simpleMessage("Secret"),
+    "signInContinueWith": m381,
+    "signInCopyRedirect": MessageLookupByLibrary.simpleMessage(
+      "Copy the redirect URI",
+    ),
+    "signInCopyRedirectNote": MessageLookupByLibrary.simpleMessage(
+      "Add it in the IdP\'s app registration.",
+    ),
+    "signInDecline": MessageLookupByLibrary.simpleMessage("Decline"),
+    "signInDirectoryDown": m382,
+    "signInDirectoryDownIn": m383,
+    "signInDirectoryDownTitle": m384,
+    "signInDirectoryOf": m385,
+    "signInDiscovery": m386,
+    "signInDropHandRole": m387,
+    "signInEdit": MessageLookupByLibrary.simpleMessage("Edit the method"),
+    "signInEditNote": MessageLookupByLibrary.simpleMessage(
+      "Every row but the secret. Saved at once; config, in the audit.",
+    ),
+    "signInFieldFor": MessageLookupByLibrary.simpleMessage("For"),
+    "signInFieldRole": MessageLookupByLibrary.simpleMessage("Role"),
+    "signInFilterDefault": MessageLookupByLibrary.simpleMessage(
+      "the gateway\'s default (short name or name@domain)",
+    ),
+    "signInFilterHint": MessageLookupByLibrary.simpleMessage(
+      "Empty: the default, which finds olena.k and olena.k@corp.example.",
+    ),
+    "signInFor1Day": MessageLookupByLibrary.simpleMessage("1 day"),
+    "signInFor30Days": MessageLookupByLibrary.simpleMessage("30 days"),
+    "signInFor7Days": MessageLookupByLibrary.simpleMessage("7 days"),
+    "signInFromFile": MessageLookupByLibrary.simpleMessage(
+      "This method comes from wyrmd.json5; change it there.",
+    ),
+    "signInFromFilePill": MessageLookupByLibrary.simpleMessage(
+      "from wyrmd.json5",
+    ),
+    "signInGive": MessageLookupByLibrary.simpleMessage("Give"),
+    "signInGiveFor": MessageLookupByLibrary.simpleMessage("for"),
+    "signInGiveRole": MessageLookupByLibrary.simpleMessage("Give the role"),
+    "signInGroupConnection": MessageLookupByLibrary.simpleMessage("Connection"),
+    "signInGroupMap": MessageLookupByLibrary.simpleMessage(
+      "Groups → roles · read at every sign-in",
+    ),
+    "signInGroupTest": MessageLookupByLibrary.simpleMessage("Test"),
+    "signInGroupsMember": MessageLookupByLibrary.simpleMessage(
+      "groups that list the person as member",
+    ),
+    "signInGroupsMemberOf": MessageLookupByLibrary.simpleMessage(
+      "from memberOf of the person",
+    ),
+    "signInGroupsNested": MessageLookupByLibrary.simpleMessage(
+      "nested groups too",
+    ),
+    "signInGroupsOf": m388,
+    "signInHandRole": m389,
     "signInHintDirectory": MessageLookupByLibrary.simpleMessage(
       "Your Windows sign-in name, with or without the domain.",
     ),
-    "signInHintLocal": m383,
-    "signInHintLocalAdmins": m384,
-    "signInIdpDown": m385,
+    "signInHintLocal": m390,
+    "signInHintLocalAdmins": m391,
+    "signInIdpDown": m392,
+    "signInKindLdap": MessageLookupByLibrary.simpleMessage("LDAP"),
     "signInKindLocal": MessageLookupByLibrary.simpleMessage("Local account"),
     "signInKindLocalAdmin": MessageLookupByLibrary.simpleMessage(
       "Local administrator",
+    ),
+    "signInKindOidc": MessageLookupByLibrary.simpleMessage("OpenID Connect"),
+    "signInLastSignIn": m393,
+    "signInLoading": MessageLookupByLibrary.simpleMessage(
+      "Reading the sign-in methods…",
+    ),
+    "signInLocalAdmins": MessageLookupByLibrary.simpleMessage(
+      "Administrators only (default with a company method)",
+    ),
+    "signInLocalAdminsNote": MessageLookupByLibrary.simpleMessage(
+      "Local accounts with the admin role still log in; everyone else uses the company sign-in. Keep it for when the internet or the directory is down.",
+    ),
+    "signInLocalEveryone": MessageLookupByLibrary.simpleMessage(
+      "Everyone with a local account",
+    ),
+    "signInLocalEveryoneNote": MessageLookupByLibrary.simpleMessage(
+      "Local accounts work beside the company sign-in. Use while moving people over.",
     ),
     "signInLocalLink": MessageLookupByLibrary.simpleMessage("Local account"),
     "signInLocalLinkAdmin": MessageLookupByLibrary.simpleMessage(
       "Local administrator account",
     ),
-    "signInLocalNotAllowed": m386,
+    "signInLocalNobody": MessageLookupByLibrary.simpleMessage("Nobody"),
+    "signInLocalNobodyNote": MessageLookupByLibrary.simpleMessage(
+      "Needs a directory on the plant network that answers.",
+    ),
+    "signInLocalNobodyRefused": MessageLookupByLibrary.simpleMessage(
+      "Add an LDAP method first: a browser sign-in alone would lock everyone out without internet.",
+    ),
+    "signInLocalNobodyWarning": m394,
+    "signInLocalNotAllowed": m395,
+    "signInLocalTitle": MessageLookupByLibrary.simpleMessage(
+      "Who may use a local account",
+    ),
     "signInLocalUser": MessageLookupByLibrary.simpleMessage("Local user"),
-    "signInNameClash": m387,
-    "signInNote": m388,
+    "signInMapEdit": m396,
+    "signInMapGroup": MessageLookupByLibrary.simpleMessage("Map a group"),
+    "signInMapGroupField": MessageLookupByLibrary.simpleMessage(
+      "Group (name or id)",
+    ),
+    "signInMapNote": MessageLookupByLibrary.simpleMessage(
+      "No mapped group → no role; the person can ask (Requests).",
+    ),
+    "signInMapRemoveChoice": MessageLookupByLibrary.simpleMessage(
+      "no role (remove the row)",
+    ),
+    "signInMapRow": m397,
+    "signInMethodsNote": MessageLookupByLibrary.simpleMessage(
+      "Pick a method to see its rows, test it and map its groups.",
+    ),
+    "signInMethodsTitle": MessageLookupByLibrary.simpleMessage(
+      "Sign-in methods",
+    ),
+    "signInNameClash": m398,
+    "signInNoEnd": MessageLookupByLibrary.simpleMessage("no end"),
+    "signInNoMethods": MessageLookupByLibrary.simpleMessage(
+      "No company sign-in yet. Add OpenID Connect or LDAP.",
+    ),
+    "signInNoPublicUrl": MessageLookupByLibrary.simpleMessage(
+      "The gateway has no public URL yet (gateway.public_url).",
+    ),
+    "signInNoRequests": MessageLookupByLibrary.simpleMessage(
+      "Nobody asks for access.",
+    ),
+    "signInNoRoles": MessageLookupByLibrary.simpleMessage("no role"),
+    "signInNote": m399,
     "signInNoteLocal": MessageLookupByLibrary.simpleMessage("local accounts"),
     "signInNoteLocalAdmins": MessageLookupByLibrary.simpleMessage(
       "local administrators",
@@ -4267,18 +4460,153 @@ class MessageLookup extends MessageLookupByLibrary {
     "signInOrPassword": MessageLookupByLibrary.simpleMessage(
       "or with a password",
     ),
+    "signInPersonByHand": MessageLookupByLibrary.simpleMessage("Added by hand"),
+    "signInPersonEffective": MessageLookupByLibrary.simpleMessage("Effective"),
+    "signInPersonFromGroups": MessageLookupByLibrary.simpleMessage(
+      "From groups",
+    ),
+    "signInPersonGroups": MessageLookupByLibrary.simpleMessage("Groups"),
+    "signInPersonName": MessageLookupByLibrary.simpleMessage("Name"),
+    "signInPersonSource": MessageLookupByLibrary.simpleMessage("Source"),
+    "signInQuoted": m400,
+    "signInReachesSys": MessageLookupByLibrary.simpleMessage("reaches sys"),
+    "signInRecheck": m401,
+    "signInRemove": MessageLookupByLibrary.simpleMessage("Remove the method"),
+    "signInRemoveNote": MessageLookupByLibrary.simpleMessage(
+      "Who signed in with it keeps the account record and can no longer sign in.",
+    ),
+    "signInRemoveTitle": m402,
+    "signInReplaceNote": MessageLookupByLibrary.simpleMessage(
+      "Set at once and sealed on the gateway; never shown again.",
+    ),
+    "signInReplacePassword": MessageLookupByLibrary.simpleMessage(
+      "Replace the password",
+    ),
+    "signInReplaceSecret": MessageLookupByLibrary.simpleMessage(
+      "Replace the client secret",
+    ),
+    "signInRequestDeclined": m403,
+    "signInRequestExpired": MessageLookupByLibrary.simpleMessage(
+      "Nobody answered in 7 days",
+    ),
+    "signInRequestGiven": m404,
+    "signInRequestsNote": MessageLookupByLibrary.simpleMessage(
+      "A role given here is added by hand: it stays when the person’s groups change, until the date you chose or until you remove it. A request nobody answers ends after 7 days; the person may ask again.",
+    ),
+    "signInRequestsTitle": m405,
+    "signInRowBindDn": MessageLookupByLibrary.simpleMessage("Service account"),
+    "signInRowBindPassword": MessageLookupByLibrary.simpleMessage(
+      "Its password",
+    ),
+    "signInRowCa": MessageLookupByLibrary.simpleMessage("CA"),
+    "signInRowCaPem": MessageLookupByLibrary.simpleMessage(
+      "CA certificate (PEM)",
+    ),
+    "signInRowClaims": MessageLookupByLibrary.simpleMessage("Claims"),
+    "signInRowClientId": MessageLookupByLibrary.simpleMessage("Client ID"),
+    "signInRowGroupBase": MessageLookupByLibrary.simpleMessage("Groups base"),
+    "signInRowGroups": MessageLookupByLibrary.simpleMessage("Groups"),
+    "signInRowGroupsBy": MessageLookupByLibrary.simpleMessage(
+      "How groups are read",
+    ),
+    "signInRowGroupsClaim": MessageLookupByLibrary.simpleMessage(
+      "Claim of the groups",
+    ),
+    "signInRowId": MessageLookupByLibrary.simpleMessage("Id"),
+    "signInRowIssuer": MessageLookupByLibrary.simpleMessage("Issuer"),
+    "signInRowLabel": MessageLookupByLibrary.simpleMessage("Label"),
+    "signInRowNameClaim": MessageLookupByLibrary.simpleMessage(
+      "Claim of the name",
+    ),
+    "signInRowNested": MessageLookupByLibrary.simpleMessage("Nested groups"),
+    "signInRowReauthDays": MessageLookupByLibrary.simpleMessage(
+      "Sign in again every, days",
+    ),
+    "signInRowRecheck": MessageLookupByLibrary.simpleMessage("Check again"),
+    "signInRowRecheckH": MessageLookupByLibrary.simpleMessage(
+      "Check again every, hours",
+    ),
+    "signInRowRedirect": MessageLookupByLibrary.simpleMessage("Redirect URI"),
+    "signInRowScopes": MessageLookupByLibrary.simpleMessage("Scopes"),
+    "signInRowSecret": MessageLookupByLibrary.simpleMessage("Client secret"),
+    "signInRowServers": MessageLookupByLibrary.simpleMessage(
+      "Servers, in order",
+    ),
+    "signInRowTimeout": MessageLookupByLibrary.simpleMessage("Time-out"),
+    "signInRowTimeoutS": MessageLookupByLibrary.simpleMessage(
+      "Time-out per server, seconds",
+    ),
+    "signInRowTls": MessageLookupByLibrary.simpleMessage("TLS"),
+    "signInRowUserBase": MessageLookupByLibrary.simpleMessage("Users base"),
+    "signInRowUserFilter": MessageLookupByLibrary.simpleMessage("Find filter"),
+    "signInSecretNotSet": MessageLookupByLibrary.simpleMessage("not set"),
+    "signInSecretSet": m406,
+    "signInSecretSetNoDate": MessageLookupByLibrary.simpleMessage("set"),
+    "signInServersHint": MessageLookupByLibrary.simpleMessage(
+      "One per line: ldaps://dc1.corp.example",
+    ),
+    "signInSignOutConfirm": MessageLookupByLibrary.simpleMessage("Sign out"),
+    "signInSignOutEverywhere": MessageLookupByLibrary.simpleMessage(
+      "Sign out everywhere",
+    ),
+    "signInSignOutNote": MessageLookupByLibrary.simpleMessage(
+      "Every session of this person ends now, on every device.",
+    ),
+    "signInSignOutTitle": m407,
+    "signInSourceLocal": MessageLookupByLibrary.simpleMessage("local account"),
     "signInSsoCancelled": MessageLookupByLibrary.simpleMessage(
       "The sign-in in the browser was cancelled. Nothing was opened.",
     ),
-    "signInSsoNoAnswer": m389,
-    "signInSsoRefused": m390,
-    "signInUse": m391,
-    "signInUserOf": m392,
-    "signInWaitAccepted": m393,
-    "signInWaitIdp": m394,
-    "signInWaitNote": m395,
-    "signInWaitOpened": m396,
-    "signInWaitSession": m397,
+    "signInSsoNoAnswer": m408,
+    "signInSsoRefused": m409,
+    "signInStepBind": MessageLookupByLibrary.simpleMessage(
+      "Service account bind",
+    ),
+    "signInStepClientSecret": MessageLookupByLibrary.simpleMessage(
+      "Client secret",
+    ),
+    "signInStepConnect": MessageLookupByLibrary.simpleMessage("Connect"),
+    "signInStepDiscovery": MessageLookupByLibrary.simpleMessage("Discovery"),
+    "signInStepFind": MessageLookupByLibrary.simpleMessage("Find the user"),
+    "signInStepGroups": MessageLookupByLibrary.simpleMessage("Read the groups"),
+    "signInStepKeys": MessageLookupByLibrary.simpleMessage("Signing keys"),
+    "signInStepRedirectUri": MessageLookupByLibrary.simpleMessage(
+      "Redirect URI",
+    ),
+    "signInStepTime": m410,
+    "signInStepUserBind": MessageLookupByLibrary.simpleMessage(
+      "Bind as the user",
+    ),
+    "signInTestAsYou": MessageLookupByLibrary.simpleMessage(
+      "Sign in as you to test",
+    ),
+    "signInTestAsYouNote": MessageLookupByLibrary.simpleMessage(
+      "Opens the browser; nothing about your session changes.",
+    ),
+    "signInTestConnection": MessageLookupByLibrary.simpleMessage(
+      "Test the connection",
+    ),
+    "signInTestConnectionNote": MessageLookupByLibrary.simpleMessage(
+      "Checks every step the gateway can without a person.",
+    ),
+    "signInTestOf": m411,
+    "signInTestPartly": m412,
+    "signInTestPassword": MessageLookupByLibrary.simpleMessage(
+      "Password (optional)",
+    ),
+    "signInTestUser": MessageLookupByLibrary.simpleMessage("Test with a user"),
+    "signInTestUserNote": MessageLookupByLibrary.simpleMessage(
+      "A name, and a password if you want the bind checked too.",
+    ),
+    "signInTimeout": m413,
+    "signInUntil": m414,
+    "signInUse": m415,
+    "signInUserOf": m416,
+    "signInWaitAccepted": m417,
+    "signInWaitIdp": m418,
+    "signInWaitNote": m419,
+    "signInWaitOpened": m420,
+    "signInWaitSession": m421,
     "signInWaitTitle": MessageLookupByLibrary.simpleMessage(
       "Finish signing in in your browser",
     ),
@@ -4286,36 +4614,37 @@ class MessageLookup extends MessageLookupByLibrary {
     "signInWayLocalAdmin": MessageLookupByLibrary.simpleMessage(
       "a local administrator account",
     ),
-    "signInWayPassword": m398,
+    "signInWayPassword": m422,
+    "signInWouldGet": m423,
     "signOut": MessageLookupByLibrary.simpleMessage("Sign out"),
     "signingIn": MessageLookupByLibrary.simpleMessage("Signing in…"),
     "siteRelayedBelow": MessageLookupByLibrary.simpleMessage(
       "Site relayed below",
     ),
-    "sitesAround": m399,
-    "sitesSubtitle": m400,
-    "sizeBytes": m401,
-    "sizeChars": m402,
-    "sizeColumns": m403,
-    "sizeItems": m404,
-    "sizeKeys": m405,
-    "sizeLines": m406,
-    "sizeRows": m407,
+    "sitesAround": m424,
+    "sitesSubtitle": m425,
+    "sizeBytes": m426,
+    "sizeChars": m427,
+    "sizeColumns": m428,
+    "sizeItems": m429,
+    "sizeKeys": m430,
+    "sizeLines": m431,
+    "sizeRows": m432,
     "stage": MessageLookupByLibrary.simpleMessage("Stage"),
     "stagedActionNote": MessageLookupByLibrary.simpleMessage(
       "Stage puts it into Review and apply with your other edits.",
     ),
-    "stagedChanges": m408,
+    "stagedChanges": m433,
     "stagedNote": MessageLookupByLibrary.simpleMessage(
       "Nothing is written until you apply. Each change runs with your own rights.",
     ),
-    "stagedWas": m409,
+    "stagedWas": m434,
     "stale": MessageLookupByLibrary.simpleMessage("stale"),
     "standbyAnswersAt": MessageLookupByLibrary.simpleMessage(
       "Its standby answers at",
     ),
     "standbyGateway": MessageLookupByLibrary.simpleMessage("Standby gateway"),
-    "standbyIs": m410,
+    "standbyIs": m435,
     "stateConnected": MessageLookupByLibrary.simpleMessage("Connected"),
     "stateFailed": MessageLookupByLibrary.simpleMessage("Failed"),
     "stateInstalled": MessageLookupByLibrary.simpleMessage("Installed"),
@@ -4337,41 +4666,41 @@ class MessageLookup extends MessageLookupByLibrary {
     "stepLeftOut": MessageLookupByLibrary.simpleMessage(
       "left out: it will not run",
     ),
-    "stepOf": m411,
-    "stepReaching": m412,
+    "stepOf": m436,
+    "stepReaching": m437,
     "stepReading": MessageLookupByLibrary.simpleMessage(
       "Reading your role and sites",
     ),
-    "stepSkippedNeeds": m413,
-    "stepUpAddUser": m414,
-    "stepUpChange": m415,
+    "stepSkippedNeeds": m438,
+    "stepUpAddUser": m439,
+    "stepUpChange": m440,
     "stepUpConfirm": MessageLookupByLibrary.simpleMessage("Confirm"),
-    "stepUpConfirmWith": m416,
-    "stepUpDevice": m417,
-    "stepUpDisableUser": m418,
-    "stepUpEnableUser": m419,
-    "stepUpKeyGone": m420,
-    "stepUpLead": m421,
-    "stepUpPasswordOnly": m422,
-    "stepUpRefused": m423,
+    "stepUpConfirmWith": m441,
+    "stepUpDevice": m442,
+    "stepUpDisableUser": m443,
+    "stepUpEnableUser": m444,
+    "stepUpKeyGone": m445,
+    "stepUpLead": m446,
+    "stepUpPasswordOnly": m447,
+    "stepUpRefused": m448,
     "stepUpRemoveDevice": MessageLookupByLibrary.simpleMessage("remove device"),
-    "stepUpRemoveUser": m424,
-    "stepUpSet": m425,
-    "stepUpSetPassword": m426,
-    "stepUpSetRoles": m427,
-    "stepUpStopped": m428,
+    "stepUpRemoveUser": m449,
+    "stepUpSet": m450,
+    "stepUpSetPassword": m451,
+    "stepUpSetRoles": m452,
+    "stepUpStopped": m453,
     "stepUpTitle": MessageLookupByLibrary.simpleMessage("Confirm it is you"),
-    "stepUpWaiting": m429,
+    "stepUpWaiting": m454,
     "stepWhere": MessageLookupByLibrary.simpleMessage("Where it runs"),
     "stopRecording": MessageLookupByLibrary.simpleMessage("Stop recording"),
-    "stoppedAt": m430,
-    "stoppedAtCode": m431,
-    "stoppedNote": m432,
-    "studioAbout": m433,
+    "stoppedAt": m455,
+    "stoppedAtCode": m456,
+    "stoppedNote": m457,
+    "studioAbout": m458,
     "studioSignedInHere": MessageLookupByLibrary.simpleMessage(
       "Studio is signed in here",
     ),
-    "studioVersion": m434,
+    "studioVersion": m459,
     "suggestPick": MessageLookupByLibrary.simpleMessage("Choose a value"),
     "sysActiveNote": MessageLookupByLibrary.simpleMessage(
       "Serves links, flows, the gateway and peers. Answers `sys/replication/**` for its standby.",
@@ -4384,30 +4713,30 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "sysAroundClear": MessageLookupByLibrary.simpleMessage("Show every time"),
     "sysAroundHint": MessageLookupByLibrary.simpleMessage("hh:mm:ss"),
-    "sysAttnAcl": m435,
-    "sysAttnAclDetail": m436,
-    "sysAttnBehind": m437,
-    "sysAttnBehindDetail": m438,
+    "sysAttnAcl": m460,
+    "sysAttnAclDetail": m461,
+    "sysAttnBehind": m462,
+    "sysAttnBehindDetail": m463,
     "sysAttnBehindPlain": MessageLookupByLibrary.simpleMessage(
       "standby_lag is above 0: a takeover now loses records",
     ),
-    "sysAttnBroker": m439,
+    "sysAttnBroker": m464,
     "sysAttnBrokerPlain": MessageLookupByLibrary.simpleMessage(
       "A downstream broker",
     ),
-    "sysAttnBrokerRelays": m440,
+    "sysAttnBrokerRelays": m465,
     "sysAttnFork": MessageLookupByLibrary.simpleMessage(
       "The standby moved a fork aside",
     ),
-    "sysAttnLinkDetail": m441,
-    "sysAttnLinkFailed": m442,
+    "sysAttnLinkDetail": m466,
+    "sysAttnLinkFailed": m467,
     "sysAttnNoStandby": MessageLookupByLibrary.simpleMessage(
       "No standby follows this broker",
     ),
     "sysAttnNoStandbyDetail": MessageLookupByLibrary.simpleMessage(
       "standby_connected is 0",
     ),
-    "sysAttnNotRead": m443,
+    "sysAttnNotRead": m468,
     "sysAttnOpenAudit": MessageLookupByLibrary.simpleMessage("Open Audit ›"),
     "sysAttnOpenAvail": MessageLookupByLibrary.simpleMessage(
       "Open Availability ›",
@@ -4417,11 +4746,11 @@ class MessageLookup extends MessageLookupByLibrary {
       "Open Quarantine ›",
     ),
     "sysAttnOpenSites": MessageLookupByLibrary.simpleMessage("Open in Sites ›"),
-    "sysAttnQuarantine": m444,
-    "sysAttnQuarantineDetail": m445,
-    "sysAttnQuarantineSince": m446,
+    "sysAttnQuarantine": m469,
+    "sysAttnQuarantineDetail": m470,
+    "sysAttnQuarantineSince": m471,
     "sysBackup": MessageLookupByLibrary.simpleMessage("Back up and restore"),
-    "sysBackupNote": m447,
+    "sysBackupNote": m472,
     "sysBackupNoteNoSize": MessageLookupByLibrary.simpleMessage(
       "Everything the broker owns is in its `data_dir`. Studio does not take backups: they hold the site\'s keys and are made on the host. The steps, ready to copy:",
     ),
@@ -4437,19 +4766,19 @@ class MessageLookup extends MessageLookupByLibrary {
     "sysBannerFork": MessageLookupByLibrary.simpleMessage(
       "The standby moved a fork aside",
     ),
-    "sysBannerForks": m448,
-    "sysBannerLag": m449,
+    "sysBannerForks": m473,
+    "sysBannerLag": m474,
     "sysBrokerAll": MessageLookupByLibrary.simpleMessage("broker (all)"),
     "sysBrokerLogLevel": MessageLookupByLibrary.simpleMessage(
       "Broker log level",
     ),
     "sysBytes": MessageLookupByLibrary.simpleMessage("Bytes"),
-    "sysClear": m450,
+    "sysClear": m475,
     "sysClearAsk": MessageLookupByLibrary.simpleMessage(
       "Clear these disconnected links?",
     ),
-    "sysClearAskBody": m451,
-    "sysClearBoard": m452,
+    "sysClearAskBody": m476,
+    "sysClearBoard": m477,
     "sysClearConfirm": MessageLookupByLibrary.simpleMessage("Clear"),
     "sysClearFooter": MessageLookupByLibrary.simpleMessage(
       "`sys/~act/clear_conns` · config · asks before it runs",
@@ -4460,7 +4789,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "sysClearOne": MessageLookupByLibrary.simpleMessage(
       "Clear 1 disconnected link…",
     ),
-    "sysCleared": m453,
+    "sysCleared": m478,
     "sysClearedNone": MessageLookupByLibrary.simpleMessage(
       "The broker removed no link.",
     ),
@@ -4483,7 +4812,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "sysCollecting": MessageLookupByLibrary.simpleMessage("Collecting…"),
     "sysCommandCopied": MessageLookupByLibrary.simpleMessage("Commands copied"),
     "sysCopy": MessageLookupByLibrary.simpleMessage("Copy"),
-    "sysCopyCommand": m454,
+    "sysCopyCommand": m479,
     "sysDownstream": MessageLookupByLibrary.simpleMessage("Downstream"),
     "sysElsewhere": MessageLookupByLibrary.simpleMessage(
       "Also broker settings, kept where they are used:",
@@ -4515,7 +4844,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "sysGetLog": MessageLookupByLibrary.simpleMessage("Get log"),
     "sysGroupLinks": MessageLookupByLibrary.simpleMessage("Links and sites"),
     "sysGroupProcess": MessageLookupByLibrary.simpleMessage("Process and disk"),
-    "sysGuideCopied": m455,
+    "sysGuideCopied": m480,
     "sysGuideLink": MessageLookupByLibrary.simpleMessage(
       "Guide: docs/operations.md › Warm standby ›",
     ),
@@ -4544,9 +4873,9 @@ class MessageLookup extends MessageLookupByLibrary {
       "Level and more severe",
     ),
     "sysLines": MessageLookupByLibrary.simpleMessage("Lines"),
-    "sysLinkSource": m456,
-    "sysLogCopied": m457,
-    "sysLogInvalid": m458,
+    "sysLinkSource": m481,
+    "sysLogCopied": m482,
+    "sysLogInvalid": m483,
     "sysLogLevelNote": MessageLookupByLibrary.simpleMessage(
       "Staged in Review and apply; once applied it takes effect at once, no restart, and replaces `RUST_LOG`. Zenoh stays at warn below trace. Values and tokens are never logged below trace. A link\'s own level: Links › the link › Log.",
     ),
@@ -4556,22 +4885,22 @@ class MessageLookup extends MessageLookupByLibrary {
     "sysLogNotSaved": MessageLookupByLibrary.simpleMessage(
       "Cannot save the log",
     ),
-    "sysLogSaved": m459,
-    "sysLogSummary": m460,
-    "sysLogSummaryAround": m461,
+    "sysLogSaved": m484,
+    "sysLogSummary": m485,
+    "sysLogSummaryAround": m486,
     "sysLogSummaryNone": MessageLookupByLibrary.simpleMessage(
       "`sys/~act/get_log` · config",
     ),
     "sysMessages": MessageLookupByLibrary.simpleMessage("Messages"),
-    "sysMetaStarted": m462,
-    "sysNeedsLook": m463,
+    "sysMetaStarted": m487,
+    "sysNeedsLook": m488,
     "sysNeedsLookNote": MessageLookupByLibrary.simpleMessage(
       "From the broker\'s own values. Each opens the screen where it is fixed.",
     ),
     "sysNoLines": MessageLookupByLibrary.simpleMessage(
       "No lines at this level.",
     ),
-    "sysNoLinesAround": m464,
+    "sysNoLinesAround": m489,
     "sysNoProfiles": MessageLookupByLibrary.simpleMessage("No profiles."),
     "sysNoStale": MessageLookupByLibrary.simpleMessage(
       "No disconnected links.",
@@ -4582,7 +4911,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "sysNoStandbyStep1": MessageLookupByLibrary.simpleMessage(
       "1. Copy the keys to the second host: `wyrmd keys export` here, `wyrmd keys import` there.",
     ),
-    "sysNoStandbyStep2": m465,
+    "sysNoStandbyStep2": m490,
     "sysNoStandbyStep3": MessageLookupByLibrary.simpleMessage(
       "3. Start the second host; this tab shows it within a second.",
     ),
@@ -4597,20 +4926,20 @@ class MessageLookup extends MessageLookupByLibrary {
     "sysNothingToClear": MessageLookupByLibrary.simpleMessage(
       "No disconnected links to clear",
     ),
-    "sysNow": m466,
-    "sysOfTotal": m467,
+    "sysNow": m491,
+    "sysOfTotal": m492,
     "sysOpenAuditRecord": MessageLookupByLibrary.simpleMessage(
       "Open the audit record ›",
     ),
     "sysOut": MessageLookupByLibrary.simpleMessage("out"),
     "sysPackages": MessageLookupByLibrary.simpleMessage("Packages"),
-    "sysProfileFile": m468,
+    "sysProfileFile": m493,
     "sysProfileName": MessageLookupByLibrary.simpleMessage("Name"),
     "sysProfileNameHint": MessageLookupByLibrary.simpleMessage(
       "<vendor>:<model>",
     ),
-    "sysProfilePut": m469,
-    "sysProfileRemoved": m470,
+    "sysProfilePut": m494,
+    "sysProfileRemoved": m495,
     "sysProfiles": MessageLookupByLibrary.simpleMessage("Device profiles"),
     "sysProfilesFooter": MessageLookupByLibrary.simpleMessage(
       "`sys/profiles` › Put Profile, Remove Profile · config",
@@ -4618,14 +4947,14 @@ class MessageLookup extends MessageLookupByLibrary {
     "sysProfilesNote": MessageLookupByLibrary.simpleMessage(
       "Models served as `pub/<vendor>:<model>`: points, units and ranges that links and the assistant inherit.",
     ),
-    "sysProfilesUnlisted": m471,
+    "sysProfilesUnlisted": m496,
     "sysPulled": MessageLookupByLibrary.simpleMessage("pulled every 1 s"),
     "sysPut": MessageLookupByLibrary.simpleMessage("Put profile"),
     "sysPutProfile": MessageLookupByLibrary.simpleMessage("Put profile…"),
     "sysRecords": MessageLookupByLibrary.simpleMessage("records"),
     "sysRemove": MessageLookupByLibrary.simpleMessage("Remove"),
-    "sysRemoveProfile": m472,
-    "sysRemoveProfileAsk": m473,
+    "sysRemoveProfile": m497,
+    "sysRemoveProfileAsk": m498,
     "sysRunningActive": MessageLookupByLibrary.simpleMessage(
       "Running · active",
     ),
@@ -4637,7 +4966,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "sysStaleNote": MessageLookupByLibrary.simpleMessage(
       "Links admitted at runtime that run on other machines and are not connected now. Clearing removes them from the registry; their ids are retired and cannot be used again.",
     ),
-    "sysStaleRow": m474,
+    "sysStaleRow": m499,
     "sysStandbyBehind": MessageLookupByLibrary.simpleMessage(
       "Standby · behind",
     ),
@@ -4657,7 +4986,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "who did what · open Audit",
     ),
     "sysSubCpu": MessageLookupByLibrary.simpleMessage("100 = one core"),
-    "sysSubData": m475,
+    "sysSubData": m500,
     "sysSubDisk": MessageLookupByLibrary.simpleMessage(
       "on the data_dir file system",
     ),
@@ -4682,7 +5011,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "sysSubLeaseLate": MessageLookupByLibrary.simpleMessage(
       "renewing late: check the arbiter host",
     ),
-    "sysSubLinkFailed": m476,
+    "sysSubLinkFailed": m501,
     "sysSubMemory": MessageLookupByLibrary.simpleMessage("resident"),
     "sysSubNoArbiter": MessageLookupByLibrary.simpleMessage(
       "no arbiter configured",
@@ -4696,11 +5025,11 @@ class MessageLookup extends MessageLookupByLibrary {
     "sysSubPackages": MessageLookupByLibrary.simpleMessage(
       "installed link packages",
     ),
-    "sysSubPeer": m477,
+    "sysSubPeer": m502,
     "sysSubSessions": MessageLookupByLibrary.simpleMessage(
       "network sessions; gateway users not counted",
     ),
-    "sysSubWaits": m478,
+    "sysSubWaits": m503,
     "sysTabAvailability": MessageLookupByLibrary.simpleMessage("Availability"),
     "sysTabLog": MessageLookupByLibrary.simpleMessage("Log"),
     "sysTabMaintenance": MessageLookupByLibrary.simpleMessage("Maintenance"),
@@ -4711,7 +5040,7 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "sysThisBroker": MessageLookupByLibrary.simpleMessage("This broker"),
     "sysTraffic": MessageLookupByLibrary.simpleMessage("Router traffic"),
-    "sysTrafficDescribe": m479,
+    "sysTrafficDescribe": m504,
     "sysTrafficNote": MessageLookupByLibrary.simpleMessage(
       "Sampled from the `sys` rates while Studio is open (the broker keeps no history of them). Network sessions only: embedded links and gateway users talk in-process and are not counted.",
     ),
@@ -4735,11 +5064,12 @@ class MessageLookup extends MessageLookupByLibrary {
     "tabHistory": MessageLookupByLibrary.simpleMessage("History"),
     "tabParameters": MessageLookupByLibrary.simpleMessage("Parameters"),
     "tabPoints": MessageLookupByLibrary.simpleMessage("Points"),
+    "tabSignIn": MessageLookupByLibrary.simpleMessage("Sign-in"),
     "tabUsers": MessageLookupByLibrary.simpleMessage("Users"),
     "tableAddColumn": MessageLookupByLibrary.simpleMessage("Add column"),
     "tableAddRow": MessageLookupByLibrary.simpleMessage("Add row"),
     "tableFilter": MessageLookupByLibrary.simpleMessage("Filter rows"),
-    "tableFiltered": m480,
+    "tableFiltered": m505,
     "tableMore": MessageLookupByLibrary.simpleMessage("More"),
     "tableNoColumns": MessageLookupByLibrary.simpleMessage(
       "a table with no columns",
@@ -4769,8 +5099,8 @@ class MessageLookup extends MessageLookupByLibrary {
     "tagActiveStandby": MessageLookupByLibrary.simpleMessage(
       "active + standby",
     ),
-    "tagDownstreamOf": m481,
-    "tagNeeds": m482,
+    "tagDownstreamOf": m506,
+    "tagNeeds": m507,
     "tagNew": MessageLookupByLibrary.simpleMessage("new"),
     "tagPlainHttp": MessageLookupByLibrary.simpleMessage("plain http"),
     "tagRunsNow": MessageLookupByLibrary.simpleMessage("runs now"),
@@ -4780,35 +5110,35 @@ class MessageLookup extends MessageLookupByLibrary {
     "taskAwaitingAnswer": MessageLookupByLibrary.simpleMessage(
       "awaiting your answer",
     ),
-    "taskBy": m483,
+    "taskBy": m508,
     "taskDone": MessageLookupByLibrary.simpleMessage("done"),
     "taskFailed": MessageLookupByLibrary.simpleMessage("failed or stopped"),
-    "taskFailedAt": m484,
-    "taskListNote": m485,
+    "taskFailedAt": m509,
+    "taskListNote": m510,
     "taskNoChanges": MessageLookupByLibrary.simpleMessage("nothing changed"),
     "taskPlanning": MessageLookupByLibrary.simpleMessage("planning"),
-    "taskReplaced": m486,
+    "taskReplaced": m511,
     "taskRunning": MessageLookupByLibrary.simpleMessage("running"),
     "thisBroker": MessageLookupByLibrary.simpleMessage("this broker"),
     "thisNetwork": MessageLookupByLibrary.simpleMessage("this network"),
     "timelineAudit": MessageLookupByLibrary.simpleMessage("From sys/audit"),
-    "timelineAuditLine": m487,
+    "timelineAuditLine": m512,
     "timelineAuditNone": MessageLookupByLibrary.simpleMessage(
       "No changes of this point in the last 500 records of sys/audit.",
     ),
-    "timelineLabel": m488,
-    "tlsCertificateOf": m489,
-    "tlsNotTrusted": m490,
-    "tlsPinned": m491,
+    "timelineLabel": m513,
+    "tlsCertificateOf": m514,
+    "tlsNotTrusted": m515,
+    "tlsPinned": m516,
     "toAccept": MessageLookupByLibrary.simpleMessage("to accept"),
     "toastDismiss": MessageLookupByLibrary.simpleMessage("Dismiss"),
-    "toastHidesIn": m492,
+    "toastHidesIn": m517,
     "toastNotifications": MessageLookupByLibrary.simpleMessage("Notifications"),
-    "toastStays": m493,
+    "toastStays": m518,
     "toastStream": MessageLookupByLibrary.simpleMessage(
       "Studio reopens the streams when it is back.",
     ),
-    "todayUsed": m494,
+    "todayUsed": m519,
     "tokenForBelow": MessageLookupByLibrary.simpleMessage(
       "Token for a site below",
     ),
@@ -4831,7 +5161,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "The tree shows data only.",
     ),
     "treeNoteMiddle": MessageLookupByLibrary.simpleMessage("is edited in"),
-    "treeOf": m495,
+    "treeOf": m520,
     "treePoint": MessageLookupByLibrary.simpleMessage("Point"),
     "treePointNote": MessageLookupByLibrary.simpleMessage(
       "on a block: adds it as a field. On the canvas: a new block of that node.",
@@ -4843,25 +5173,25 @@ class MessageLookup extends MessageLookupByLibrary {
     "trendAllHidden": MessageLookupByLibrary.simpleMessage(
       "All series are hidden.",
     ),
-    "trendAvg": m496,
+    "trendAvg": m521,
     "trendBadRecorded": MessageLookupByLibrary.simpleMessage(
       "bad quality recorded",
     ),
-    "trendBucket": m497,
+    "trendBucket": m522,
     "trendClearMarker": MessageLookupByLibrary.simpleMessage(
       "Click A again to clear it",
     ),
-    "trendDelta": m498,
-    "trendDescribe": m499,
+    "trendDelta": m523,
+    "trendDescribe": m524,
     "trendFollowNow": MessageLookupByLibrary.simpleMessage("Follow now"),
     "trendHint": MessageLookupByLibrary.simpleMessage(
       "Hover for values · drag on the chart to zoom · click to set marker A · drag or resize the window below · double-click resets · ← → move the focused handle",
     ),
-    "trendHoursMinutes": m500,
-    "trendLocked": m501,
-    "trendMarker": m502,
-    "trendMinMax": m503,
-    "trendMinutes": m504,
+    "trendHoursMinutes": m525,
+    "trendLocked": m526,
+    "trendMarker": m527,
+    "trendMinMax": m528,
+    "trendMinutes": m529,
     "trendMonths": MessageLookupByLibrary.simpleMessage(
       "Jan,Feb,Mar,Apr,May,Jun,Jul,Aug,Sep,Oct,Nov,Dec",
     ),
@@ -4876,18 +5206,18 @@ class MessageLookup extends MessageLookupByLibrary {
       "No values recorded in this range.",
     ),
     "trendNow": MessageLookupByLibrary.simpleMessage("now"),
-    "trendPoint": m505,
+    "trendPoint": m530,
     "trendRaw": MessageLookupByLibrary.simpleMessage("raw"),
-    "trendRawAt": m506,
+    "trendRawAt": m531,
     "trendResetZoom": MessageLookupByLibrary.simpleMessage("Reset zoom"),
-    "trendSeconds": m507,
+    "trendSeconds": m532,
     "trendSetMarker": MessageLookupByLibrary.simpleMessage(
       "Click to set marker A",
     ),
-    "trendShowHide": m508,
-    "trendStepDays": m509,
-    "trendStepHours": m510,
-    "trendStepMinutes": m511,
+    "trendShowHide": m533,
+    "trendStepDays": m534,
+    "trendStepHours": m535,
+    "trendStepMinutes": m536,
     "trendUncertain": MessageLookupByLibrary.simpleMessage(
       "uncertain · stale reads in this bucket",
     ),
@@ -4899,8 +5229,8 @@ class MessageLookup extends MessageLookupByLibrary {
       "Start of the window",
     ),
     "trustCode": MessageLookupByLibrary.simpleMessage("CA code"),
-    "trustMatches": m512,
-    "trustRefusedChain": m513,
+    "trustMatches": m537,
+    "trustRefusedChain": m538,
     "trustRefusedChanged": MessageLookupByLibrary.simpleMessage(
       "The gateway now sends another CA than the one shown. Nothing was trusted.",
     ),
@@ -4910,26 +5240,26 @@ class MessageLookup extends MessageLookupByLibrary {
     "trustRefusedNoAnswer": MessageLookupByLibrary.simpleMessage(
       "The gateway did not answer again. Nothing was trusted.",
     ),
-    "trustTitle": m514,
-    "trustWhere": m515,
-    "trustWhy": m516,
+    "trustTitle": m539,
+    "trustWhere": m540,
+    "trustWhy": m541,
     "tryAgain": MessageLookupByLibrary.simpleMessage("Try again"),
     "turnOn": MessageLookupByLibrary.simpleMessage("Turn on"),
     "typeOrFind": MessageLookupByLibrary.simpleMessage(
       "Type the address, or find one on this network.",
     ),
     "unbind": MessageLookupByLibrary.simpleMessage("Unbind"),
-    "unitNumber": m517,
+    "unitNumber": m542,
     "unlockAgoNow": MessageLookupByLibrary.simpleMessage("now"),
     "unlockAnother": MessageLookupByLibrary.simpleMessage(
       "Another account or gateway",
     ),
-    "unlockCancelTitle": m518,
-    "unlockChangedFaces": m519,
-    "unlockChangedFingers": m520,
-    "unlockChangedTitle": m521,
-    "unlockChecking": m522,
-    "unlockConfirmPrompt": m523,
+    "unlockCancelTitle": m543,
+    "unlockChangedFaces": m544,
+    "unlockChangedFingers": m545,
+    "unlockChangedTitle": m546,
+    "unlockChecking": m547,
+    "unlockConfirmPrompt": m548,
     "unlockDeviceComputer": MessageLookupByLibrary.simpleMessage(
       "this computer",
     ),
@@ -4940,25 +5270,25 @@ class MessageLookup extends MessageLookupByLibrary {
     "unlockDontAsk": MessageLookupByLibrary.simpleMessage(
       "Don’t ask on this computer",
     ),
-    "unlockDueText": m524,
-    "unlockDueTitle": m525,
-    "unlockEnablePrompt": m526,
+    "unlockDueText": m549,
+    "unlockDueTitle": m550,
+    "unlockEnablePrompt": m551,
     "unlockFactEndsFaces": MessageLookupByLibrary.simpleMessage(
       "It ends when the faces here change, when your password changes, or when an administrator removes this device.",
     ),
     "unlockFactEndsFingers": MessageLookupByLibrary.simpleMessage(
       "It ends when the fingerprints here change, when your password changes, or when an administrator removes this device.",
     ),
-    "unlockFactPassword": m527,
-    "unlockFactSite": m528,
-    "unlockFactStandby": m529,
-    "unlockFactStore": m530,
-    "unlockFallbackText": m531,
-    "unlockKeyIn": m532,
+    "unlockFactPassword": m552,
+    "unlockFactSite": m553,
+    "unlockFactStandby": m554,
+    "unlockFactStore": m555,
+    "unlockFallbackText": m556,
+    "unlockKeyIn": m557,
     "unlockLastPassword": MessageLookupByLibrary.simpleMessage("password"),
-    "unlockLastUsed": m533,
-    "unlockLockoutTitle": m534,
-    "unlockLogInTo": m535,
+    "unlockLastUsed": m558,
+    "unlockLockoutTitle": m559,
+    "unlockLogInTo": m560,
     "unlockNameBiometric": MessageLookupByLibrary.simpleMessage("biometrics"),
     "unlockNameFace": MessageLookupByLibrary.simpleMessage("face unlock"),
     "unlockNameFingerprint": MessageLookupByLibrary.simpleMessage(
@@ -4990,11 +5320,11 @@ class MessageLookup extends MessageLookupByLibrary {
     "unlockOffText": MessageLookupByLibrary.simpleMessage(
       "An administrator turned devices off on this gateway. Studio removed its key; log in with the password.",
     ),
-    "unlockOffTitle": m536,
-    "unlockOffToast": m537,
-    "unlockOfferChecked": m538,
-    "unlockOfferText": m539,
-    "unlockOfferTitle": m540,
+    "unlockOffTitle": m561,
+    "unlockOffToast": m562,
+    "unlockOfferChecked": m563,
+    "unlockOfferText": m564,
+    "unlockOfferTitle": m565,
     "unlockOpenStudio": MessageLookupByLibrary.simpleMessage("Open Studio"),
     "unlockOrEnter": MessageLookupByLibrary.simpleMessage("Or press Enter"),
     "unlockPasswordChangedText": MessageLookupByLibrary.simpleMessage(
@@ -5003,16 +5333,16 @@ class MessageLookup extends MessageLookupByLibrary {
     "unlockPasswordChangedTitle": MessageLookupByLibrary.simpleMessage(
       "Your password changed",
     ),
-    "unlockPasswordFor": m541,
-    "unlockPlusStandby": m542,
-    "unlockPolicyLine": m543,
-    "unlockPrompt": m544,
-    "unlockReEnable": m545,
-    "unlockRemovedText": m546,
+    "unlockPasswordFor": m566,
+    "unlockPlusStandby": m567,
+    "unlockPolicyLine": m568,
+    "unlockPrompt": m569,
+    "unlockReEnable": m570,
+    "unlockRemovedText": m571,
     "unlockRemovedTitle": MessageLookupByLibrary.simpleMessage(
       "Removed by an administrator",
     ),
-    "unlockRoleOn": m547,
+    "unlockRoleOn": m572,
     "unlockStoreAndroid": MessageLookupByLibrary.simpleMessage(
       "this phone’s hardware keystore",
     ),
@@ -5023,15 +5353,15 @@ class MessageLookup extends MessageLookupByLibrary {
       "this Mac’s Secure Enclave",
     ),
     "unlockStoreWindows": MessageLookupByLibrary.simpleMessage("this PC’s TPM"),
-    "unlockToOpen": m548,
-    "unlockUnknownText": m549,
-    "unlockUnknownTitle": m550,
-    "unlockUse": m551,
+    "unlockToOpen": m573,
+    "unlockUnknownText": m574,
+    "unlockUnknownTitle": m575,
+    "unlockUse": m576,
     "unlockUsePassword": MessageLookupByLibrary.simpleMessage(
       "Use the password",
     ),
     "unlockWelcomeBack": MessageLookupByLibrary.simpleMessage("Welcome back"),
-    "unlockWith": m552,
+    "unlockWith": m577,
     "unpinField": MessageLookupByLibrary.simpleMessage("Unpin from block"),
     "unreachableAdvice": MessageLookupByLibrary.simpleMessage(
       "The broker may be restarting or this computer is on another network.",
@@ -5039,7 +5369,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "unsubscribeNote": MessageLookupByLibrary.simpleMessage(
       "The point stops being recorded; its rows stay.",
     ),
-    "upFor": m553,
+    "upFor": m578,
     "updAllOfficial": MessageLookupByLibrary.simpleMessage(
       "Update all official…",
     ),
@@ -5061,16 +5391,16 @@ class MessageLookup extends MessageLookupByLibrary {
     "updColPackage": MessageLookupByLibrary.simpleMessage("Package"),
     "updColVersion": MessageLookupByLibrary.simpleMessage("Version"),
     "updCustom": MessageLookupByLibrary.simpleMessage("custom"),
-    "updDo": m554,
-    "updFailed": m555,
+    "updDo": m579,
+    "updFailed": m580,
     "updFailedNote": MessageLookupByLibrary.simpleMessage(
       "The health check ended without an answer from every link.",
     ),
     "updFromFile": MessageLookupByLibrary.simpleMessage("A newer archive"),
-    "updFromFileNote": m556,
+    "updFromFileNote": m581,
     "updFromFileRow": MessageLookupByLibrary.simpleMessage("Update from file…"),
     "updGoneTile": MessageLookupByLibrary.simpleMessage("gone"),
-    "updHotStart": m557,
+    "updHotStart": m582,
     "updHotStartNote": MessageLookupByLibrary.simpleMessage(
       "The running app gets the new code in place.",
     ),
@@ -5081,12 +5411,12 @@ class MessageLookup extends MessageLookupByLibrary {
       "Each link keeps its private data; the new version reads it.",
     ),
     "updKeptTile": MessageLookupByLibrary.simpleMessage("kept"),
-    "updKeptUntil": m558,
+    "updKeptUntil": m583,
     "updLeave": MessageLookupByLibrary.simpleMessage(
       "You can leave this screen; it goes on.",
     ),
-    "updLinksCount": m559,
-    "updLinksRestart": m560,
+    "updLinksCount": m584,
+    "updLinksRestart": m585,
     "updLinksRestartNote": MessageLookupByLibrary.simpleMessage(
       "Their values pause while each restarts; their nodes are declared again from the settings they keep.",
     ),
@@ -5108,7 +5438,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "Every package is up to date.",
     ),
     "updOfficial": MessageLookupByLibrary.simpleMessage("official"),
-    "updOpenLink": m561,
+    "updOpenLink": m586,
     "updOpenLog": MessageLookupByLibrary.simpleMessage("Open the log"),
     "updOptAccept": MessageLookupByLibrary.simpleMessage(
       "Accept the new rights it asks for",
@@ -5126,25 +5456,25 @@ class MessageLookup extends MessageLookupByLibrary {
     "updPillFailed": MessageLookupByLibrary.simpleMessage("failed"),
     "updPillRolledBack": MessageLookupByLibrary.simpleMessage("rolled back"),
     "updPillUnknown": MessageLookupByLibrary.simpleMessage("unknown"),
-    "updPointBeforeRestore": m562,
-    "updPointBeforeUpdate": m563,
+    "updPointBeforeRestore": m587,
+    "updPointBeforeUpdate": m588,
     "updPoints": MessageLookupByLibrary.simpleMessage("Restore points"),
     "updRights": MessageLookupByLibrary.simpleMessage("Rights and network"),
     "updRightsNote": MessageLookupByLibrary.simpleMessage(
       "If the new version asks for more than the links have, the broker installs nothing and lists them here for you to accept.",
     ),
     "updRollBack": MessageLookupByLibrary.simpleMessage("Roll back"),
-    "updRollBackNote": m564,
-    "updRollBackTitle": m565,
-    "updRollBackTo": m566,
+    "updRollBackNote": m589,
+    "updRollBackTitle": m590,
+    "updRollBackTo": m591,
     "updRolledBackNote": MessageLookupByLibrary.simpleMessage(
       "The links run the kept version again.",
     ),
-    "updRolledBackTo": m567,
+    "updRolledBackTo": m592,
     "updRowChecking": MessageLookupByLibrary.simpleMessage("being checked"),
-    "updRuns": m568,
-    "updRunsNote": m569,
-    "updStateChanges": m570,
+    "updRuns": m593,
+    "updRunsNote": m594,
+    "updStateChanges": m595,
     "updStateChangesNote": MessageLookupByLibrary.simpleMessage(
       "The old version cannot read the new store: a rollback restores the store of the restore point.",
     ),
@@ -5154,14 +5484,14 @@ class MessageLookup extends MessageLookupByLibrary {
     "updStateCustomNote": MessageLookupByLibrary.simpleMessage(
       "If the archive does not read the installed store format, the broker refuses an update without a restore point.",
     ),
-    "updStateSame": m571,
+    "updStateSame": m596,
     "updStateSameNote": MessageLookupByLibrary.simpleMessage(
       "The new version reads the store of the installed one.",
     ),
     "updStepNodes": MessageLookupByLibrary.simpleMessage(
       "Health: every link back with its nodes",
     ),
-    "updStepNodesCount": m572,
+    "updStepNodesCount": m597,
     "updStepPackage": MessageLookupByLibrary.simpleMessage(
       "Package fetched, checked and unpacked beside the old version",
     ),
@@ -5175,32 +5505,32 @@ class MessageLookup extends MessageLookupByLibrary {
     "updStopAndRollBack": MessageLookupByLibrary.simpleMessage(
       "Stop and roll back",
     ),
-    "updSubCustom": m573,
-    "updSubOfficial": m574,
+    "updSubCustom": m598,
+    "updSubOfficial": m599,
     "updTab": MessageLookupByLibrary.simpleMessage("Updates"),
     "updTabNote": MessageLookupByLibrary.simpleMessage(
       "Links whose package has a newer version. Every link of a package is updated together, and the broker keeps what it needs to go back.",
     ),
     "updThen": MessageLookupByLibrary.simpleMessage("Then"),
-    "updTitle": m575,
-    "updTitleCustom": m576,
-    "updTitleDone": m577,
-    "updTitleRolledBack": m578,
+    "updTitle": m600,
+    "updTitleCustom": m601,
+    "updTitleDone": m602,
+    "updTitleRolledBack": m603,
     "updTogether": MessageLookupByLibrary.simpleMessage("updated together"),
-    "updUnknownResult": m579,
+    "updUnknownResult": m604,
     "updUnknownResultNote": MessageLookupByLibrary.simpleMessage(
       "Studio does not know this result. The broker\'s log says more.",
     ),
-    "updUpdating": m580,
+    "updUpdating": m605,
     "updUpdatingButton": MessageLookupByLibrary.simpleMessage("Updating…"),
     "updUpdatingSub": MessageLookupByLibrary.simpleMessage(
       "Values of its links pause while each restarts.",
     ),
-    "updVersionsOf": m581,
+    "updVersionsOf": m606,
     "updWhatChanges": MessageLookupByLibrary.simpleMessage(
       "What changes for the broker",
     ),
-    "updWhatIsNew": m582,
+    "updWhatIsNew": m607,
     "updWorking": MessageLookupByLibrary.simpleMessage("installing"),
     "updating": MessageLookupByLibrary.simpleMessage("Updating…"),
     "upstream": MessageLookupByLibrary.simpleMessage("upstream"),
@@ -5220,8 +5550,8 @@ class MessageLookup extends MessageLookupByLibrary {
     "valuesPreview": MessageLookupByLibrary.simpleMessage(
       "a preview of the draft; nothing is written",
     ),
-    "versionDeployed": m583,
-    "viaSite": m584,
+    "versionDeployed": m608,
+    "viaSite": m609,
     "viewValue": MessageLookupByLibrary.simpleMessage("View value"),
     "viewerBadBool": MessageLookupByLibrary.simpleMessage("true or false"),
     "viewerBadJson": MessageLookupByLibrary.simpleMessage(
@@ -5237,7 +5567,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "viewerCsvRefused": MessageLookupByLibrary.simpleMessage(
       "The block refuses this text (parse_error): it has no row, or it passes a bound of a table.",
     ),
-    "viewerCsvRules": m585,
+    "viewerCsvRules": m610,
     "viewerCsvWired": MessageLookupByLibrary.simpleMessage(
       "A wire feeds the delimiter or the header: the table uses the values they hold now.",
     ),
@@ -5257,10 +5587,10 @@ class MessageLookup extends MessageLookupByLibrary {
       "Read only: the block computes this output.",
     ),
     "viewerSave": MessageLookupByLibrary.simpleMessage("Save"),
-    "viewerSaveHint": m586,
+    "viewerSaveHint": m611,
     "viewerTabTable": MessageLookupByLibrary.simpleMessage("As table"),
     "viewerTabText": MessageLookupByLibrary.simpleMessage("Text"),
-    "viewerTableHint": m587,
+    "viewerTableHint": m612,
     "waitNotRead": MessageLookupByLibrary.simpleMessage(
       "not read by this Studio",
     ),
@@ -5270,17 +5600,17 @@ class MessageLookup extends MessageLookupByLibrary {
     "waitingInQuarantine": MessageLookupByLibrary.simpleMessage(
       "Waiting in quarantine",
     ),
-    "waitingToBeLetIn": m588,
-    "wasValue": m589,
+    "waitingToBeLetIn": m613,
+    "wasValue": m614,
     "wasWord": MessageLookupByLibrary.simpleMessage("was"),
     "watchGroup": MessageLookupByLibrary.simpleMessage("Watch group"),
-    "watchGroups": m590,
-    "waysCaution": m591,
+    "watchGroups": m615,
+    "waysCaution": m616,
     "waysNote": MessageLookupByLibrary.simpleMessage(
       "A pick is a new ask. Its plan is checked and waits for your approval, step by step.",
     ),
     "waysOut": MessageLookupByLibrary.simpleMessage("Ways out"),
-    "welcomeUser": m592,
+    "welcomeUser": m617,
     "whatItRead": MessageLookupByLibrary.simpleMessage("What it read"),
     "whyAnnounce": MessageLookupByLibrary.simpleMessage(
       "The broker may have gateway.announce off (hardened sites), or its gateway listens on loopback only.",
@@ -5341,10 +5671,10 @@ class MessageLookup extends MessageLookupByLibrary {
     "wordOrderReason": MessageLookupByLibrary.simpleMessage(
       "Set by the data type: its _wswap, _bswap or _wbswap suffix.",
     ),
-    "wouldRun": m593,
-    "wouldSend": m594,
-    "wouldWrite": m595,
-    "writableNeeds": m596,
+    "wouldRun": m618,
+    "wouldSend": m619,
+    "wouldWrite": m620,
+    "writableNeeds": m621,
     "wrongPassword": MessageLookupByLibrary.simpleMessage(
       "User or password is wrong. Ask an administrator to reset it; the gateway never sends it by mail.",
     ),
@@ -5356,7 +5686,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "wsLinks": MessageLookupByLibrary.simpleMessage("Links"),
     "wsSites": MessageLookupByLibrary.simpleMessage("Sites"),
     "wsSystem": MessageLookupByLibrary.simpleMessage("System"),
-    "wyrmdOn": m597,
+    "wyrmdOn": m622,
     "yes": MessageLookupByLibrary.simpleMessage("yes"),
     "youTag": MessageLookupByLibrary.simpleMessage("YOU"),
     "yourAnswers": MessageLookupByLibrary.simpleMessage("Your answers"),

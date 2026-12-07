@@ -2,23 +2,23 @@ import 'dart:async';
 
 import 'package:async_redux/async_redux.dart';
 import 'package:auto_route/auto_route.dart';
+import 'package:business/redux/access/actions/open_access_tab_action.dart';
 import 'package:business/redux/access/actions/pick_user_action.dart';
 import 'package:business/redux/access/actions/poll_access_action.dart';
 import 'package:business/redux/access/actions/set_shown_action.dart';
-import 'package:business/redux/access/actions/set_tab_action.dart';
 import 'package:business/redux/access/actions/show_access_action.dart';
 import 'package:business/redux/app_state.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ui/pages/access_page.dart';
-import 'package:wyrm_client/wyrm_client.dart' show Perm;
 
 import '../common/every.dart';
 import '../common/tab_visibility.dart';
 import '../dialogs/access_dialogs.dart';
+import '../dialogs/sign_in_admin_dialogs.dart';
 import '../mappers/access_mappers.dart';
-import '../mappers/rights_mappers.dart';
 
-/// Access: the gateway's users, the grants and the audit tail, mapped
+/// Access: the gateway's users, company sign-in (ADR 0060), the grants and
+/// the audit tail, mapped
 /// through `app/lib/mappers/access_mappers.dart`; `AccessPage` words them.
 /// One action per intent; its forms and confirmations open from the
 /// widget, with the widget's context (`app/lib/dialogs/access_dialogs.dart`).
@@ -45,6 +45,7 @@ class AccessPageConnector extends StatelessWidget {
           onAddUser: () => unawaited(addUser(context)),
           onAddGrant: () => unawaited(addGrant(context)),
           onPick: (pick) => unawaited(changeUser(context, pick)),
+          onSignIn: (pick) => unawaited(signInPick(context, pick)),
         ),
       ),
     ),
@@ -57,37 +58,15 @@ class _Factory extends VmFactory<AppState, AccessPageConnector, _Vm>
   _Factory(super._connector);
 
   @override
-  _Vm fromStore() {
-    final sys = '${site.home}/sys';
-    final u = access.pickedUser;
-    return _Vm(
-      page: AccessVm(
-        site: site.name ?? '',
-        tab: access.tab.view,
-        users: [for (final x in access.users) x.row],
-        grants: [for (final g in access.grants) g.row],
-        audit: [for (final l in access.audit) l.row],
-        picked: u == null
-            ? null
-            : PickedUserVm(
-                user: u.row,
-                grants: [for (final g in access.grantsOf(u)) g.row],
-                devices: [
-                  for (final r in device.userRowsAt(u.name, clock.now))
-                    r.accessRow,
-                ],
-              ),
-        usersLocked: site.lacks(Perm.config, sys) != null,
-        grantsDisabled: site.lacks(Perm.config, sys)?.disabled,
-      ),
-      polling: access.shown,
-      onShow: () => dispatch(ShowAccessAction()),
-      onHide: () => dispatchSync(SetShownAction(false)),
-      onPoll: () => dispatch(PollAccessAction()),
-      onTab: (t) => dispatchSync(SetTabAction(t.tab)),
-      onUser: (name) => dispatch(PickUserAction(name)),
-    );
-  }
+  _Vm fromStore() => _Vm(
+    page: accessVmOf(this),
+    polling: access.shown,
+    onShow: () => dispatch(ShowAccessAction()),
+    onHide: () => dispatchSync(SetShownAction(false)),
+    onPoll: () => dispatch(PollAccessAction()),
+    onTab: (t) => dispatch(OpenAccessTabAction(t.tab)),
+    onUser: (name) => dispatch(PickUserAction(name)),
+  );
 }
 
 /// What Access draws ([page] and [polling], compared) and what it starts

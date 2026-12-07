@@ -1,5 +1,7 @@
 import '../../app_state.dart';
 import '../../common/action.dart';
+import '../../sign_in_admin/actions/load_sign_in_methods_action.dart';
+import 'open_access_tab_action.dart';
 import 'retrieve_access_action.dart';
 import 'set_shown_action.dart';
 
@@ -11,6 +13,10 @@ class ShowAccessAction extends Action {
   Future<AppState?> reduce() async {
     dispatchSync(SetShownAction(true), notify: false);
     await dispatchAndWait(RetrieveAccessAction());
+    // Sign-in, when Access comes back on that tab.
+    if (signInShown(this)) {
+      await dispatchAndWait(LoadSignInMethodsAction(quiet: true));
+    }
     return null;
   }
 }

@@ -318,6 +318,12 @@ abstract final class AppSizes {
   /// A row of Access's users and grants: one line, roomier than a point's.
   static const double accessRow = 48;
 
+  /// A picker of a request for access: the role, how long it lasts.
+  static const double requestPicker = 240;
+
+  /// The name field of Access › Sign-in's *Check a person*.
+  static const double personField = 320;
+
   /// A dialog with a form of a few fields (Access's users and grants).
   static const double formDialog = 520;
 

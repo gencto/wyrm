@@ -31,6 +31,7 @@ import 'package:models/flow_problem.dart';
 import 'package:models/flow_summary.dart';
 import 'package:models/found_gateway.dart';
 import 'package:models/grant.dart';
+import 'package:models/grant_level.dart';
 import 'package:models/grant_source.dart';
 import 'package:models/hist_detail.dart';
 import 'package:models/hist_point.dart';
@@ -2895,6 +2896,20 @@ extension type SelectAccess(AppState _state) {
     return roles.isEmpty
         ? const ['admin', 'engineer', 'operator', 'viewer']
         : roles.toList();
+  }
+
+  /// The roles that reach `sys`: those the gateway gives `config` on a
+  /// pattern that covers it (the whole site, or a key under `sys`). `admin`
+  /// while the grants are not read: the role every gateway starts with.
+  List<String> get sysRoles {
+    final roles = {
+      for (final g in _state.access.grants)
+        if (g.source == GrantSource.gateway &&
+            g.level == const GrantLevel.perm(Perm.config) &&
+            (g.path.endsWith('{site}/**') || g.path.contains('/sys')))
+          g.subject,
+    };
+    return roles.isEmpty ? const ['admin'] : roles.toList();
   }
 }
 

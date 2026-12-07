@@ -20715,6 +20715,1366 @@ class S {
   String get noRoleAsked {
     return Intl.message('✓ Asked', name: 'noRoleAsked', desc: '', args: []);
   }
+
+  /// `Sign-in`
+  String get tabSignIn {
+    return Intl.message('Sign-in', name: 'tabSignIn', desc: '', args: []);
+  }
+
+  /// `Add OpenID Connect`
+  String get signInAddOidc {
+    return Intl.message(
+      'Add OpenID Connect',
+      name: 'signInAddOidc',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Add LDAP`
+  String get signInAddLdap {
+    return Intl.message('Add LDAP', name: 'signInAddLdap', desc: '', args: []);
+  }
+
+  /// `OpenID Connect`
+  String get signInKindOidc {
+    return Intl.message(
+      'OpenID Connect',
+      name: 'signInKindOidc',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `LDAP`
+  String get signInKindLdap {
+    return Intl.message('LDAP', name: 'signInKindLdap', desc: '', args: []);
+  }
+
+  /// `from memberOf of the person`
+  String get signInGroupsMemberOf {
+    return Intl.message(
+      'from memberOf of the person',
+      name: 'signInGroupsMemberOf',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `groups that list the person as member`
+  String get signInGroupsMember {
+    return Intl.message(
+      'groups that list the person as member',
+      name: 'signInGroupsMember',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `nested groups too`
+  String get signInGroupsNested {
+    return Intl.message(
+      'nested groups too',
+      name: 'signInGroupsNested',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `not set`
+  String get signInSecretNotSet {
+    return Intl.message(
+      'not set',
+      name: 'signInSecretNotSet',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `set {date}`
+  String signInSecretSet(Object date) {
+    return Intl.message(
+      'set $date',
+      name: 'signInSecretSet',
+      desc: '',
+      args: [date],
+    );
+  }
+
+  /// `set`
+  String get signInSecretSetNoDate {
+    return Intl.message(
+      'set',
+      name: 'signInSecretSetNoDate',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `A change is on its way.`
+  String get signInBusy {
+    return Intl.message(
+      'A change is on its way.',
+      name: 'signInBusy',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `This method comes from wyrmd.json5; change it there.`
+  String get signInFromFile {
+    return Intl.message(
+      'This method comes from wyrmd.json5; change it there.',
+      name: 'signInFromFile',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `from wyrmd.json5`
+  String get signInFromFilePill {
+    return Intl.message(
+      'from wyrmd.json5',
+      name: 'signInFromFilePill',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Label`
+  String get signInRowLabel {
+    return Intl.message('Label', name: 'signInRowLabel', desc: '', args: []);
+  }
+
+  /// `Id`
+  String get signInRowId {
+    return Intl.message('Id', name: 'signInRowId', desc: '', args: []);
+  }
+
+  /// `Issuer`
+  String get signInRowIssuer {
+    return Intl.message('Issuer', name: 'signInRowIssuer', desc: '', args: []);
+  }
+
+  /// `discovery read {time} · {n} signing keys`
+  String signInDiscovery(Object time, Object n) {
+    return Intl.message(
+      'discovery read $time · $n signing keys',
+      name: 'signInDiscovery',
+      desc: '',
+      args: [time, n],
+    );
+  }
+
+  /// `Client ID`
+  String get signInRowClientId {
+    return Intl.message(
+      'Client ID',
+      name: 'signInRowClientId',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Client secret`
+  String get signInRowSecret {
+    return Intl.message(
+      'Client secret',
+      name: 'signInRowSecret',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Redirect URI`
+  String get signInRowRedirect {
+    return Intl.message(
+      'Redirect URI',
+      name: 'signInRowRedirect',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The gateway has no public URL yet (gateway.public_url).`
+  String get signInNoPublicUrl {
+    return Intl.message(
+      'The gateway has no public URL yet (gateway.public_url).',
+      name: 'signInNoPublicUrl',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Scopes`
+  String get signInRowScopes {
+    return Intl.message('Scopes', name: 'signInRowScopes', desc: '', args: []);
+  }
+
+  /// `Claims`
+  String get signInRowClaims {
+    return Intl.message('Claims', name: 'signInRowClaims', desc: '', args: []);
+  }
+
+  /// `name: {name} · groups: {groups}`
+  String signInClaims(Object name, Object groups) {
+    return Intl.message(
+      'name: $name · groups: $groups',
+      name: 'signInClaims',
+      desc: '',
+      args: [name, groups],
+    );
+  }
+
+  /// `Claim of the name`
+  String get signInRowNameClaim {
+    return Intl.message(
+      'Claim of the name',
+      name: 'signInRowNameClaim',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Claim of the groups`
+  String get signInRowGroupsClaim {
+    return Intl.message(
+      'Claim of the groups',
+      name: 'signInRowGroupsClaim',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Check again`
+  String get signInRowRecheck {
+    return Intl.message(
+      'Check again',
+      name: 'signInRowRecheck',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `every {hours} h · sign in again every {days} days`
+  String signInRecheck(Object hours, Object days) {
+    return Intl.message(
+      'every $hours h · sign in again every $days days',
+      name: 'signInRecheck',
+      desc: '',
+      args: [hours, days],
+    );
+  }
+
+  /// `Check again every, hours`
+  String get signInRowRecheckH {
+    return Intl.message(
+      'Check again every, hours',
+      name: 'signInRowRecheckH',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Sign in again every, days`
+  String get signInRowReauthDays {
+    return Intl.message(
+      'Sign in again every, days',
+      name: 'signInRowReauthDays',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `CA`
+  String get signInRowCa {
+    return Intl.message('CA', name: 'signInRowCa', desc: '', args: []);
+  }
+
+  /// `CA certificate (PEM)`
+  String get signInRowCaPem {
+    return Intl.message(
+      'CA certificate (PEM)',
+      name: 'signInRowCaPem',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `its own CA is pinned`
+  String get signInCaSet {
+    return Intl.message(
+      'its own CA is pinned',
+      name: 'signInCaSet',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `the system's roots`
+  String get signInCaSystem {
+    return Intl.message(
+      'the system\'s roots',
+      name: 'signInCaSystem',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Servers, in order`
+  String get signInRowServers {
+    return Intl.message(
+      'Servers, in order',
+      name: 'signInRowServers',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `One per line: ldaps://dc1.corp.example`
+  String get signInServersHint {
+    return Intl.message(
+      'One per line: ldaps://dc1.corp.example',
+      name: 'signInServersHint',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `TLS`
+  String get signInRowTls {
+    return Intl.message('TLS', name: 'signInRowTls', desc: '', args: []);
+  }
+
+  /// `Service account`
+  String get signInRowBindDn {
+    return Intl.message(
+      'Service account',
+      name: 'signInRowBindDn',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Its password`
+  String get signInRowBindPassword {
+    return Intl.message(
+      'Its password',
+      name: 'signInRowBindPassword',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Users base`
+  String get signInRowUserBase {
+    return Intl.message(
+      'Users base',
+      name: 'signInRowUserBase',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Find filter`
+  String get signInRowUserFilter {
+    return Intl.message(
+      'Find filter',
+      name: 'signInRowUserFilter',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Empty: the default, which finds olena.k and olena.k@corp.example.`
+  String get signInFilterHint {
+    return Intl.message(
+      'Empty: the default, which finds olena.k and olena.k@corp.example.',
+      name: 'signInFilterHint',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `the gateway's default (short name or name@domain)`
+  String get signInFilterDefault {
+    return Intl.message(
+      'the gateway\'s default (short name or name@domain)',
+      name: 'signInFilterDefault',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Groups`
+  String get signInRowGroups {
+    return Intl.message('Groups', name: 'signInRowGroups', desc: '', args: []);
+  }
+
+  /// `How groups are read`
+  String get signInRowGroupsBy {
+    return Intl.message(
+      'How groups are read',
+      name: 'signInRowGroupsBy',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Nested groups`
+  String get signInRowNested {
+    return Intl.message(
+      'Nested groups',
+      name: 'signInRowNested',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Groups base`
+  String get signInRowGroupBase {
+    return Intl.message(
+      'Groups base',
+      name: 'signInRowGroupBase',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Time-out`
+  String get signInRowTimeout {
+    return Intl.message(
+      'Time-out',
+      name: 'signInRowTimeout',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{seconds} s per server · sign in again every {days} days`
+  String signInTimeout(Object seconds, Object days) {
+    return Intl.message(
+      '$seconds s per server · sign in again every $days days',
+      name: 'signInTimeout',
+      desc: '',
+      args: [seconds, days],
+    );
+  }
+
+  /// `Time-out per server, seconds`
+  String get signInRowTimeoutS {
+    return Intl.message(
+      'Time-out per server, seconds',
+      name: 'signInRowTimeoutS',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Connection`
+  String get signInGroupConnection {
+    return Intl.message(
+      'Connection',
+      name: 'signInGroupConnection',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Edit the method`
+  String get signInEdit {
+    return Intl.message(
+      'Edit the method',
+      name: 'signInEdit',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Every row but the secret. Saved at once; config, in the audit.`
+  String get signInEditNote {
+    return Intl.message(
+      'Every row but the secret. Saved at once; config, in the audit.',
+      name: 'signInEditNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Replace the client secret`
+  String get signInReplaceSecret {
+    return Intl.message(
+      'Replace the client secret',
+      name: 'signInReplaceSecret',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Replace the password`
+  String get signInReplacePassword {
+    return Intl.message(
+      'Replace the password',
+      name: 'signInReplacePassword',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Set at once and sealed on the gateway; never shown again.`
+  String get signInReplaceNote {
+    return Intl.message(
+      'Set at once and sealed on the gateway; never shown again.',
+      name: 'signInReplaceNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Copy the redirect URI`
+  String get signInCopyRedirect {
+    return Intl.message(
+      'Copy the redirect URI',
+      name: 'signInCopyRedirect',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Add it in the IdP's app registration.`
+  String get signInCopyRedirectNote {
+    return Intl.message(
+      'Add it in the IdP\'s app registration.',
+      name: 'signInCopyRedirectNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Test`
+  String get signInGroupTest {
+    return Intl.message('Test', name: 'signInGroupTest', desc: '', args: []);
+  }
+
+  /// `Test the connection`
+  String get signInTestConnection {
+    return Intl.message(
+      'Test the connection',
+      name: 'signInTestConnection',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Checks every step the gateway can without a person.`
+  String get signInTestConnectionNote {
+    return Intl.message(
+      'Checks every step the gateway can without a person.',
+      name: 'signInTestConnectionNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Test with a user`
+  String get signInTestUser {
+    return Intl.message(
+      'Test with a user',
+      name: 'signInTestUser',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `A name, and a password if you want the bind checked too.`
+  String get signInTestUserNote {
+    return Intl.message(
+      'A name, and a password if you want the bind checked too.',
+      name: 'signInTestUserNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Sign in as you to test`
+  String get signInTestAsYou {
+    return Intl.message(
+      'Sign in as you to test',
+      name: 'signInTestAsYou',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Opens the browser; nothing about your session changes.`
+  String get signInTestAsYouNote {
+    return Intl.message(
+      'Opens the browser; nothing about your session changes.',
+      name: 'signInTestAsYouNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Groups → roles · read at every sign-in`
+  String get signInGroupMap {
+    return Intl.message(
+      'Groups → roles · read at every sign-in',
+      name: 'signInGroupMap',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{group} → {role}`
+  String signInMapRow(Object group, Object role) {
+    return Intl.message(
+      '$group → $role',
+      name: 'signInMapRow',
+      desc: '',
+      args: [group, role],
+    );
+  }
+
+  /// `reaches sys`
+  String get signInReachesSys {
+    return Intl.message(
+      'reaches sys',
+      name: 'signInReachesSys',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Map a group`
+  String get signInMapGroup {
+    return Intl.message(
+      'Map a group',
+      name: 'signInMapGroup',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `No mapped group → no role; the person can ask (Requests).`
+  String get signInMapNote {
+    return Intl.message(
+      'No mapped group → no role; the person can ask (Requests).',
+      name: 'signInMapNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Change the role of {group}`
+  String signInMapEdit(Object group) {
+    return Intl.message(
+      'Change the role of $group',
+      name: 'signInMapEdit',
+      desc: '',
+      args: [group],
+    );
+  }
+
+  /// `Group (name or id)`
+  String get signInMapGroupField {
+    return Intl.message(
+      'Group (name or id)',
+      name: 'signInMapGroupField',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `no role (remove the row)`
+  String get signInMapRemoveChoice {
+    return Intl.message(
+      'no role (remove the row)',
+      name: 'signInMapRemoveChoice',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Remove the method`
+  String get signInRemove {
+    return Intl.message(
+      'Remove the method',
+      name: 'signInRemove',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Who signed in with it keeps the account record and can no longer sign in.`
+  String get signInRemoveNote {
+    return Intl.message(
+      'Who signed in with it keeps the account record and can no longer sign in.',
+      name: 'signInRemoveNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Remove {label}?`
+  String signInRemoveTitle(Object label) {
+    return Intl.message(
+      'Remove $label?',
+      name: 'signInRemoveTitle',
+      desc: '',
+      args: [label],
+    );
+  }
+
+  /// `Kind`
+  String get signInColKind {
+    return Intl.message('Kind', name: 'signInColKind', desc: '', args: []);
+  }
+
+  /// `Mapped groups`
+  String get signInColGroups {
+    return Intl.message(
+      'Mapped groups',
+      name: 'signInColGroups',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Secret`
+  String get signInColSecret {
+    return Intl.message('Secret', name: 'signInColSecret', desc: '', args: []);
+  }
+
+  /// `Reading the sign-in methods…`
+  String get signInLoading {
+    return Intl.message(
+      'Reading the sign-in methods…',
+      name: 'signInLoading',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `No company sign-in yet. Add OpenID Connect or LDAP.`
+  String get signInNoMethods {
+    return Intl.message(
+      'No company sign-in yet. Add OpenID Connect or LDAP.',
+      name: 'signInNoMethods',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Sign-in is managed by the gateway's administrators.`
+  String get signInAdminsOnly {
+    return Intl.message(
+      'Sign-in is managed by the gateway\'s administrators.',
+      name: 'signInAdminsOnly',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The gateway checks who someone is; the roles decide what they may do. Secrets stay sealed on {site} and are never shown again. Every change here is config and goes to the audit.`
+  String signInAdminNote(Object site) {
+    return Intl.message(
+      'The gateway checks who someone is; the roles decide what they may do. Secrets stay sealed on $site and are never shown again. Every change here is config and goes to the audit.',
+      name: 'signInAdminNote',
+      desc: '',
+      args: [site],
+    );
+  }
+
+  /// `Sign-in methods`
+  String get signInMethodsTitle {
+    return Intl.message(
+      'Sign-in methods',
+      name: 'signInMethodsTitle',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Pick a method to see its rows, test it and map its groups.`
+  String get signInMethodsNote {
+    return Intl.message(
+      'Pick a method to see its rows, test it and map its groups.',
+      name: 'signInMethodsNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Test of {label}`
+  String signInTestOf(Object label) {
+    return Intl.message(
+      'Test of $label',
+      name: 'signInTestOf',
+      desc: '',
+      args: [label],
+    );
+  }
+
+  /// `Connect`
+  String get signInStepConnect {
+    return Intl.message(
+      'Connect',
+      name: 'signInStepConnect',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Service account bind`
+  String get signInStepBind {
+    return Intl.message(
+      'Service account bind',
+      name: 'signInStepBind',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Find the user`
+  String get signInStepFind {
+    return Intl.message(
+      'Find the user',
+      name: 'signInStepFind',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Read the groups`
+  String get signInStepGroups {
+    return Intl.message(
+      'Read the groups',
+      name: 'signInStepGroups',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Bind as the user`
+  String get signInStepUserBind {
+    return Intl.message(
+      'Bind as the user',
+      name: 'signInStepUserBind',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Discovery`
+  String get signInStepDiscovery {
+    return Intl.message(
+      'Discovery',
+      name: 'signInStepDiscovery',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Signing keys`
+  String get signInStepKeys {
+    return Intl.message(
+      'Signing keys',
+      name: 'signInStepKeys',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Client secret`
+  String get signInStepClientSecret {
+    return Intl.message(
+      'Client secret',
+      name: 'signInStepClientSecret',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Redirect URI`
+  String get signInStepRedirectUri {
+    return Intl.message(
+      'Redirect URI',
+      name: 'signInStepRedirectUri',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{step} · {ms} ms`
+  String signInStepTime(Object step, Object ms) {
+    return Intl.message(
+      '$step · $ms ms',
+      name: 'signInStepTime',
+      desc: '',
+      args: [step, ms],
+    );
+  }
+
+  /// `no role`
+  String get signInNoRoles {
+    return Intl.message('no role', name: 'signInNoRoles', desc: '', args: []);
+  }
+
+  /// `{name} would get {roles}`
+  String signInWouldGet(Object name, Object roles) {
+    return Intl.message(
+      '$name would get $roles',
+      name: 'signInWouldGet',
+      desc: '',
+      args: [name, roles],
+    );
+  }
+
+  /// `groups {groups}`
+  String signInGroupsOf(Object groups) {
+    return Intl.message(
+      'groups $groups',
+      name: 'signInGroupsOf',
+      desc: '',
+      args: [groups],
+    );
+  }
+
+  /// `{ok} of {all} checked · finish with a real sign-in`
+  String signInTestPartly(Object ok, Object all) {
+    return Intl.message(
+      '$ok of $all checked · finish with a real sign-in',
+      name: 'signInTestPartly',
+      desc: '',
+      args: [ok, all],
+    );
+  }
+
+  /// `Who may use a local account`
+  String get signInLocalTitle {
+    return Intl.message(
+      'Who may use a local account',
+      name: 'signInLocalTitle',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Everyone with a local account`
+  String get signInLocalEveryone {
+    return Intl.message(
+      'Everyone with a local account',
+      name: 'signInLocalEveryone',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Local accounts work beside the company sign-in. Use while moving people over.`
+  String get signInLocalEveryoneNote {
+    return Intl.message(
+      'Local accounts work beside the company sign-in. Use while moving people over.',
+      name: 'signInLocalEveryoneNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Administrators only (default with a company method)`
+  String get signInLocalAdmins {
+    return Intl.message(
+      'Administrators only (default with a company method)',
+      name: 'signInLocalAdmins',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Local accounts with the admin role still log in; everyone else uses the company sign-in. Keep it for when the internet or the directory is down.`
+  String get signInLocalAdminsNote {
+    return Intl.message(
+      'Local accounts with the admin role still log in; everyone else uses the company sign-in. Keep it for when the internet or the directory is down.',
+      name: 'signInLocalAdminsNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Nobody`
+  String get signInLocalNobody {
+    return Intl.message(
+      'Nobody',
+      name: 'signInLocalNobody',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Needs a directory on the plant network that answers.`
+  String get signInLocalNobodyNote {
+    return Intl.message(
+      'Needs a directory on the plant network that answers.',
+      name: 'signInLocalNobodyNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Add an LDAP method first: a browser sign-in alone would lock everyone out without internet.`
+  String get signInLocalNobodyRefused {
+    return Intl.message(
+      'Add an LDAP method first: a browser sign-in alone would lock everyone out without internet.',
+      name: 'signInLocalNobodyRefused',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{directory} answers on the plant network. A browser sign-in alone would lock everyone out when {site} has no internet.`
+  String signInLocalNobodyWarning(Object directory, Object site) {
+    return Intl.message(
+      '$directory answers on the plant network. A browser sign-in alone would lock everyone out when $site has no internet.',
+      name: 'signInLocalNobodyWarning',
+      desc: '',
+      args: [directory, site],
+    );
+  }
+
+  /// `Access requests · {n}`
+  String signInRequestsTitle(Object n) {
+    return Intl.message(
+      'Access requests · $n',
+      name: 'signInRequestsTitle',
+      desc: '',
+      args: [n],
+    );
+  }
+
+  /// `A role given here is added by hand: it stays when the person’s groups change, until the date you chose or until you remove it. A request nobody answers ends after 7 days; the person may ask again.`
+  String get signInRequestsNote {
+    return Intl.message(
+      'A role given here is added by hand: it stays when the person’s groups change, until the date you chose or until you remove it. A request nobody answers ends after 7 days; the person may ask again.',
+      name: 'signInRequestsNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Nobody asks for access.`
+  String get signInNoRequests {
+    return Intl.message(
+      'Nobody asks for access.',
+      name: 'signInNoRequests',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `1 day`
+  String get signInFor1Day {
+    return Intl.message('1 day', name: 'signInFor1Day', desc: '', args: []);
+  }
+
+  /// `7 days`
+  String get signInFor7Days {
+    return Intl.message('7 days', name: 'signInFor7Days', desc: '', args: []);
+  }
+
+  /// `30 days`
+  String get signInFor30Days {
+    return Intl.message('30 days', name: 'signInFor30Days', desc: '', args: []);
+  }
+
+  /// `no end`
+  String get signInNoEnd {
+    return Intl.message('no end', name: 'signInNoEnd', desc: '', args: []);
+  }
+
+  /// `until {date}`
+  String signInUntil(Object date) {
+    return Intl.message(
+      'until $date',
+      name: 'signInUntil',
+      desc: '',
+      args: [date],
+    );
+  }
+
+  /// `✓ Given {role} ({end}) by {by} · they are in`
+  String signInRequestGiven(Object role, Object end, Object by) {
+    return Intl.message(
+      '✓ Given $role ($end) by $by · they are in',
+      name: 'signInRequestGiven',
+      desc: '',
+      args: [role, end, by],
+    );
+  }
+
+  /// `Declined by {by} · they were told`
+  String signInRequestDeclined(Object by) {
+    return Intl.message(
+      'Declined by $by · they were told',
+      name: 'signInRequestDeclined',
+      desc: '',
+      args: [by],
+    );
+  }
+
+  /// `Nobody answered in 7 days`
+  String get signInRequestExpired {
+    return Intl.message(
+      'Nobody answered in 7 days',
+      name: 'signInRequestExpired',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `“{text}”`
+  String signInQuoted(Object text) {
+    return Intl.message(
+      '“$text”',
+      name: 'signInQuoted',
+      desc: '',
+      args: [text],
+    );
+  }
+
+  /// `Give`
+  String get signInGive {
+    return Intl.message('Give', name: 'signInGive', desc: '', args: []);
+  }
+
+  /// `for`
+  String get signInGiveFor {
+    return Intl.message('for', name: 'signInGiveFor', desc: '', args: []);
+  }
+
+  /// `Decline`
+  String get signInDecline {
+    return Intl.message('Decline', name: 'signInDecline', desc: '', args: []);
+  }
+
+  /// `Give the role`
+  String get signInGiveRole {
+    return Intl.message(
+      'Give the role',
+      name: 'signInGiveRole',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Check a person`
+  String get signInCheckPerson {
+    return Intl.message(
+      'Check a person',
+      name: 'signInCheckPerson',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Where their roles come from, as of their last sign-in.`
+  String get signInCheckPersonNote {
+    return Intl.message(
+      'Where their roles come from, as of their last sign-in.',
+      name: 'signInCheckPersonNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Turned off in the company directory? Their sessions end at the next check, or at once with Sign out everywhere.`
+  String get signInCheckPersonFooter {
+    return Intl.message(
+      'Turned off in the company directory? Their sessions end at the next check, or at once with Sign out everywhere.',
+      name: 'signInCheckPersonFooter',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Name`
+  String get signInPersonName {
+    return Intl.message('Name', name: 'signInPersonName', desc: '', args: []);
+  }
+
+  /// `Check`
+  String get signInCheck {
+    return Intl.message('Check', name: 'signInCheck', desc: '', args: []);
+  }
+
+  /// `Source`
+  String get signInPersonSource {
+    return Intl.message(
+      'Source',
+      name: 'signInPersonSource',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `local account`
+  String get signInSourceLocal {
+    return Intl.message(
+      'local account',
+      name: 'signInSourceLocal',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `last sign-in {time}`
+  String signInLastSignIn(Object time) {
+    return Intl.message(
+      'last sign-in $time',
+      name: 'signInLastSignIn',
+      desc: '',
+      args: [time],
+    );
+  }
+
+  /// `checked again {time}`
+  String signInCheckedAgain(Object time) {
+    return Intl.message(
+      'checked again $time',
+      name: 'signInCheckedAgain',
+      desc: '',
+      args: [time],
+    );
+  }
+
+  /// `Groups`
+  String get signInPersonGroups {
+    return Intl.message(
+      'Groups',
+      name: 'signInPersonGroups',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `From groups`
+  String get signInPersonFromGroups {
+    return Intl.message(
+      'From groups',
+      name: 'signInPersonFromGroups',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Added by hand`
+  String get signInPersonByHand {
+    return Intl.message(
+      'Added by hand',
+      name: 'signInPersonByHand',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{role} · by {by}, {date} · {end}`
+  String signInHandRole(Object role, Object by, Object date, Object end) {
+    return Intl.message(
+      '$role · by $by, $date · $end',
+      name: 'signInHandRole',
+      desc: '',
+      args: [role, by, date, end],
+    );
+  }
+
+  /// `Effective`
+  String get signInPersonEffective {
+    return Intl.message(
+      'Effective',
+      name: 'signInPersonEffective',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Add a role by hand`
+  String get signInAddHandRole {
+    return Intl.message(
+      'Add a role by hand',
+      name: 'signInAddHandRole',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Remove {role}`
+  String signInDropHandRole(Object role) {
+    return Intl.message(
+      'Remove $role',
+      name: 'signInDropHandRole',
+      desc: '',
+      args: [role],
+    );
+  }
+
+  /// `Sign out everywhere`
+  String get signInSignOutEverywhere {
+    return Intl.message(
+      'Sign out everywhere',
+      name: 'signInSignOutEverywhere',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Sign {name} out everywhere?`
+  String signInSignOutTitle(Object name) {
+    return Intl.message(
+      'Sign $name out everywhere?',
+      name: 'signInSignOutTitle',
+      desc: '',
+      args: [name],
+    );
+  }
+
+  /// `Every session of this person ends now, on every device.`
+  String get signInSignOutNote {
+    return Intl.message(
+      'Every session of this person ends now, on every device.',
+      name: 'signInSignOutNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Password (optional)`
+  String get signInTestPassword {
+    return Intl.message(
+      'Password (optional)',
+      name: 'signInTestPassword',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Role`
+  String get signInFieldRole {
+    return Intl.message('Role', name: 'signInFieldRole', desc: '', args: []);
+  }
+
+  /// `For`
+  String get signInFieldFor {
+    return Intl.message('For', name: 'signInFieldFor', desc: '', args: []);
+  }
+
+  /// `Sign out`
+  String get signInSignOutConfirm {
+    return Intl.message(
+      'Sign out',
+      name: 'signInSignOutConfirm',
+      desc: '',
+      args: [],
+    );
+  }
 }
 
 class AppLocalizationDelegate extends LocalizationsDelegate<S> {

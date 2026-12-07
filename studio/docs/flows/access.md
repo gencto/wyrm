@@ -13,7 +13,7 @@ sequenceDiagram
     participant A1 as ShowAccessAction
     participant A2 as SetShownAction
     participant A3 as PollAccessAction
-    participant A4 as SetTabAction
+    participant A4 as OpenAccessTabAction
     participant A5 as PickUserAction
     participant ST as AppState
 
@@ -23,6 +23,7 @@ sequenceDiagram
     Note over A1: async
     A1->>A2: dispatchSync
     A1->>ST: dispatchAndWait(RetrieveAccessAction)
+    A1->>ST: dispatchAndWait(LoadSignInMethodsAction)
 
     User->>UI: onHide
     UI->>VM: onHide()
@@ -36,8 +37,10 @@ sequenceDiagram
 
     User->>UI: onTab
     UI->>VM: onTab()
-    VM->>A4: dispatchSync
-    A4->>ST: copyWith(access.tab)
+    VM->>A4: dispatch
+    Note over A4: async
+    A4->>ST: dispatchSync(SetTabAction)
+    A4->>ST: dispatchAndWait(LoadSignInMethodsAction)
 
     User->>UI: onUser
     UI->>VM: onUser()
@@ -52,7 +55,7 @@ sequenceDiagram
 | `onShow` | `ShowAccessAction` | — |
 | `onHide` | `SetShownAction` | `access.shown` |
 | `onPoll` | `PollAccessAction` | — |
-| `onTab` | `SetTabAction` | `access.tab` |
+| `onTab` | `OpenAccessTabAction` | — |
 | `onUser` | `PickUserAction` | — |
 
 `?` marks a dispatch that only runs under a condition.

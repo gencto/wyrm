@@ -1,0 +1,51 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:localization/localization.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../frames/harness.dart';
+import '../frames/sign_in_admin.dart';
+
+/// The boards of Access › Sign-in (company-signin.md §2), one golden each,
+/// at the canvas's 1440 × 1000 and 2×, as the log-in goldens. The
+/// references are drawn on macOS:
+/// `flutter test --update-goldens test/goldens/sign_in_admin_test.dart`.
+void main() {
+  if (!Platform.isMacOS) {
+    test('goldens', () {}, skip: 'goldens are compared on macOS');
+    return;
+  }
+
+  setUpAll(() => S.load(const Locale('en')));
+
+  Future<void> shoot(WidgetTester tester, String name, Widget page) async {
+    tester.view.physicalSize = const Size(2880, 2000);
+    tester.view.devicePixelRatio = 2;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(frame(page));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 80)),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 4000));
+    await expectLater(find.byType(MaterialApp), matchesGoldenFile('$name.png'));
+  }
+
+  testWidgets(
+    'SignInMethods',
+    (t) => shoot(t, 'sign_in_methods', signInAdmin(.methods)),
+  );
+  testWidgets(
+    'SignInLdap',
+    (t) => shoot(t, 'sign_in_ldap', signInAdmin(.ldap)),
+  );
+  testWidgets(
+    'SignInLocal',
+    (t) => shoot(t, 'sign_in_local', signInAdmin(.local)),
+  );
+  testWidgets(
+    'SignInRequests',
+    (t) => shoot(t, 'sign_in_requests', signInAdmin(.requests, answered: true)),
+  );
+}

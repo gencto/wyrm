@@ -8,6 +8,7 @@ import '../buttons/segmented_tabs.dart';
 import '../containers/detail_inspector.dart';
 import '../containers/fact_grid.dart';
 import '../containers/page_header.dart';
+import '../containers/sign_in_admin.dart';
 import '../indicators/app_icon.dart';
 import '../indicators/device_os.dart';
 import '../indicators/level_badge.dart';
@@ -22,11 +23,13 @@ import '../theme/spacing.dart';
 /// A tab of Access.
 enum AccessView {
   users,
+  signIn,
   grants,
   audit;
 
   String get label => switch (this) {
     users => S.current.tabUsers,
+    signIn => S.current.tabSignIn,
     grants => S.current.tabGrants,
     audit => S.current.tabAudit,
   };
@@ -228,6 +231,7 @@ final class AccessVm extends Equatable {
     this.picked,
     this.usersLocked = false,
     this.grantsDisabled,
+    this.signIn = const SignInAdminVm(),
   });
 
   final String site;
@@ -245,6 +249,9 @@ final class AccessVm extends Equatable {
   /// What the user lacks to change grants.
   final Disabled? grantsDisabled;
 
+  /// Company sign-in (ADR 0060), the tab between Users and Grants.
+  final SignInAdminVm signIn;
+
   @override
   List<Object?> get props => [
     site,
@@ -255,6 +262,7 @@ final class AccessVm extends Equatable {
     picked,
     usersLocked,
     grantsDisabled,
+    signIn,
   ];
 }
 
@@ -268,6 +276,7 @@ class AccessPage extends StatelessWidget {
     required this.onAddUser,
     required this.onAddGrant,
     required this.onPick,
+    required this.onSignIn,
     super.key,
   });
 
@@ -282,10 +291,14 @@ class AccessPage extends StatelessWidget {
   /// A row of the inspector.
   final ValueChanged<AccessPick> onPick;
 
+  /// What Access › Sign-in asks for.
+  final ValueChanged<SignInPick> onSignIn;
+
   String _state(bool disabled) =>
       disabled ? S.current.userDisabled : S.current.userActive;
 
   Widget _table() => switch (vm.tab) {
+    AccessView.signIn => SignInAdmin(vm: vm.signIn, onPick: onSignIn),
     AccessView.audit => SizedBox(
       height: AppSizes.auditTail,
       child: LogView(
@@ -463,16 +476,38 @@ class AccessPage extends StatelessWidget {
         PageHeader(
           title: S.current.accessOn(vm.site),
           subtitle: S.current.accessSubtitle,
-          trailing: vm.tab == AccessView.audit
-              ? null
-              : Button.primary(
-                  label: grants ? S.current.addGrant : S.current.addUser,
-                  icon: AppIcon.uiAdd,
-                  disabledReason: reason,
-                  onPressed: reason != null
-                      ? null
-                      : (grants ? onAddGrant : onAddUser),
-                ),
+          trailing: switch (vm.tab) {
+            AccessView.audit => null,
+            // `+ Add ▾` of the board, as its two kinds.
+            AccessView.signIn => Row(
+              mainAxisSize: .min,
+              spacing: AppSpacing.sm,
+              children: [
+                for (final k in CompanyMethodKind.values)
+                  Button.secondary(
+                    label: switch (k) {
+                      .oidc => S.current.signInAddOidc,
+                      .ldap => S.current.signInAddLdap,
+                    },
+                    icon: AppIcon.uiAdd,
+                    disabledReason: vm.usersLocked
+                        ? S.current.signInAdminsOnly
+                        : null,
+                    onPressed: vm.usersLocked || vm.signIn.busy
+                        ? null
+                        : () => onSignIn(AddMethod(k)),
+                  ),
+              ],
+            ),
+            AccessView.users || AccessView.grants => Button.primary(
+              label: grants ? S.current.addGrant : S.current.addUser,
+              icon: AppIcon.uiAdd,
+              disabledReason: reason,
+              onPressed: reason != null
+                  ? null
+                  : (grants ? onAddGrant : onAddUser),
+            ),
+          },
         ),
         Gaps.underHeader,
         SegmentedTabs(
@@ -481,6 +516,13 @@ class AccessPage extends StatelessWidget {
               id: AccessView.users,
               label: AccessView.users.label,
               count: '${vm.users.length}',
+            ),
+            TabItemVm(
+              id: AccessView.signIn,
+              label: AccessView.signIn.label,
+              count: vm.signIn.openRequests == 0
+                  ? null
+                  : '${vm.signIn.openRequests}',
             ),
             TabItemVm(
               id: AccessView.grants,
@@ -497,13 +539,18 @@ class AccessPage extends StatelessWidget {
       ],
     );
     final ins = _inspector;
+    final method = vm.tab == AccessView.signIn && !vm.usersLocked
+        ? signInInspector(vm.signIn)
+        : null;
     return LayoutBuilder(
       builder: (context, box) => Row(
         crossAxisAlignment: .stretch,
         children: [
           Expanded(child: body),
           if (ins != null && box.maxWidth >= 1000)
-            DetailInspector(vm: ins, onAction: onPick),
+            DetailInspector(vm: ins, onAction: onPick)
+          else if (method != null && box.maxWidth >= 1000)
+            DetailInspector(vm: method, onAction: onSignIn),
         ],
       ),
     );
