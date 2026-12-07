@@ -21,7 +21,9 @@
 // (`kc`) first, then adds both through the forms, tests them, maps the
 // groups OT-Engineers → engineer and OT-Operators → operator, and checks
 // that the log-in page offers both. Phase `change` edits the LDAP label,
-// removes Keycloak and checks the log-in page again. The directory needs
+// removes Keycloak and checks the log-in page again. Phase `switch` turns
+// Keycloak off (its button goes, a sign-in through it is refused, CORP
+// stays) and on again; it needs both methods (after `add`). The directory needs
 // the people of sign_in_live_test.dart; WYRM_PASSWORD is theirs. The test
 // runs in the app's own container (saved gateway, user, pins).
 import 'dart:convert';
@@ -314,6 +316,58 @@ void main() {
       await until(tester, find.text('Continue with Keycloak'));
       expect(find.text('CORP directory'), findsWidgets);
       await shot(tester, 'add_10_log_in_page');
+    } else if (phase == 'switch') {
+      // Keycloak off: offered to nobody, a start refused; then on again.
+      Future<bool> starts() async {
+        final http = loose();
+        try {
+          await WyrmGateway.ssoStart(
+            Uri.parse(gateway),
+            'kc',
+            returnTo: 'wyrm-studio://sso',
+            challenge: base64Url
+                .encode(List<int>.generate(32, (i) => i))
+                .replaceAll('=', ''),
+            http: http,
+          );
+          return true;
+        } on WyrmException catch (e) {
+          debugPrint('live: kc start refused: $e');
+          return false;
+        } finally {
+          http.close(force: true);
+        }
+      }
+
+      expect(await starts(), isTrue, reason: 'on before the test');
+      await until(tester, find.text('Keycloak'));
+      await tester.tap(find.text('Keycloak').first);
+      await settle(tester, 2000);
+      await deed(tester, 'Turn the method off');
+      await until(tester, find.text('Turn Keycloak off?'));
+      await shot(tester, 'switch_01_ask');
+      await tester.tap(find.text('Turn off').last);
+      await settle(tester, 3000);
+      await until(tester, find.text('Turn the method on'));
+      await shot(tester, 'switch_02_off');
+      expect([for (final o in await offered()) o.id], ['corp']);
+      expect(await starts(), isFalse, reason: 'a method that is off');
+
+      await logOut();
+      await until(tester, find.text('CORP directory'));
+      expect(find.text('Continue with Keycloak'), findsNothing);
+      await shot(tester, 'switch_03_log_in_page');
+
+      // On again through the API: the button comes back.
+      final gw = await adminOf(gateway, adminPassword);
+      final kc = (await gw.signInSettings()).methods.firstWhere(
+        (m) => m.id == 'kc',
+      );
+      await gw.editSignInMethod(
+        (kc as OidcMethodRecord).copyWith(enabled: true),
+      );
+      expect([for (final o in await offered()) o.id], ['corp', 'kc']);
+      expect(await starts(), isTrue, reason: 'on again');
     } else {
       // Edit the LDAP label and remove Keycloak.
       await until(tester, find.text('CORP'));
