@@ -394,7 +394,9 @@ gateway: {
         bind_dn: "CN=wyrm,OU=Service,DC=corp,DC=example",
         bind_password_file: "/etc/wyrm/corp.secret",
         user_base: "OU=People,DC=corp,DC=example",
-        // nested: true (default) reads groups in groups (Active Directory)
+        // nested: true (default) reads groups in groups (Active Directory
+        // only: on OpenLDAP set groups: "member", nested: false)
+        // enabled: false keeps the method and offers it to nobody
         role_map: [{ group: "OT-Engineers", role: "engineer" },
                    { group: "OT-Admins", role: "admin" }] },
     ],
@@ -423,15 +425,20 @@ gateway: {
   day the IdP or the internet is away. `off` is accepted only with an LDAP
   method that maps a group to an administrator role, because a directory on
   the plant network keeps working without the internet.
+- **Turn a method off** (Studio: the method › *Turn the method off*, or
+  `enabled: false`) to stop it without losing its map and secret: its button
+  goes, its people's sessions end, and an administrator can still test it.
+  Turning it on again brings no session back.
 - **Standby.** Nothing to set: the methods, the sealed secrets and the people
   are in the replicated users store, and both hosts hold the state key. Give
   the IdP the redirect URIs of both hosts if they have different public names.
 - **Audit**: `sign_in` (every change and test, never a secret),
   `access_requested`, `access_given`, `access_declined`, `sessions_ended`.
 
-Tested against an IdP and a directory simulated in the test process only
-(`crates/wyrm-gateway/tests/signin.rs`); not yet run against Entra ID, Google,
-Keycloak, Active Directory or OpenLDAP.
+Tested against an IdP and a directory simulated in the test process
+(`crates/wyrm-gateway/tests/signin.rs`), and live (2026-12-07) against Keycloak
+26 and OpenLDAP over LDAPS with methods set up in Studio, on a Raspberry Pi
+gateway. Not yet run against Entra ID, Google or Active Directory.
 
 ### Seed packages (ADR 0051 §1)
 

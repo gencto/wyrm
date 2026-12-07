@@ -167,3 +167,16 @@ Built in `crates/wyrm-gateway/src/signin` (`store`, `seal`, `ldap`, `oidc` with 
 Live verification on 2026-12-06 used the gateway at `d983edd0` with Keycloak 26.3.3 and OpenLDAP from `osixia/openldap:1.5.0` on loopback. Keycloak completed the authorization-code flow with PKCE and a group claim mapped to `viewer`. The client read that role from `/api/me`. Replaying the exchange returned 401. The imported Keycloak user needed the `offline_access` realm role for the gateway's default scopes.
 
 For OpenLDAP groups stored as `groupOfNames`, the method used `groups: "member"` and `nested: false`. A Raspberry Pi client signed in through an SSH tunnel and read its `viewer` role from the gateway. A wrong password returned 401. Stopping the directory returned 503 with `directory_unreachable` and no server address. The run covered the gateway API on loopback. The Studio screens, directory TLS and deployments with Entra ID or Active Directory still need verification.
+
+## Amendment 2 (2026-12-08): a method can be turned off
+
+The owner asked for a switch per method (2026-12-07). A method has `enabled` (absent: `true`) in `/api/sign-in/methods` and in `wyrmd.json5`; the users store keeps it as `off` (SCHEMA 7).
+
+- **Off means offered to nobody.** The method is not in `/api/info` `sign_in`, not tried by `/api/login` (named or by the name), not started by `/api/sso/<id>/start` for `login` or `confirm`, not on the OAuth sign-in page, and not re-checked. Its map, its secret and its people's records stay.
+- **Its sessions end** when it is turned off (`sessions_ended`, reason `method_off`), and a session of a method that is off is refused (`Gateway::resolve`). Turning it on again brings none back: people sign in again.
+- **Tests still run.** *Test the connection*, *Test with a user* and *Sign in as you to test* work on a method that is off, so an administrator checks it before turning it on.
+- **Local accounts count only methods that are on.** With no method on, the default mode is `on` again. With `local: "off"`, the last LDAP method that maps a group to an administrator role cannot be turned off, as it cannot be removed.
+- **Nobody turns off the method of their own session**: the gateway refuses it, so an administrator cannot sign themselves and everyone of that method out by one click.
+- **Audit**: `sign_in` with change `off` or `on`.
+- **From the file**: `enabled: false` in `wyrmd.json5` is part of the method, so changing it in the file wins over Studio as any other row does.
+- **Studio**: a *Run* group in the method's inspector, *Turn the method off* (asks first) and *Turn the method on*; an `off` tag in the table and an `off` pill in the inspector.

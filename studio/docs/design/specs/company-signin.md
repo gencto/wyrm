@@ -55,6 +55,7 @@ A fifth tab in Access, between Users and Tokens (Roles · Users · **Sign-in** �
     - how often it is checked again and signed in again.
   - *Groups → roles*: rows of group (name, id), people count, `→`, a role picker. `admin` gets a coral picker and a `reaches sys` tag. `+ Map a group` adds a row.
 - **LDAP editor** (`SignInLdap`): the servers in order with TLS and CA, the service account and its password, the users base, the find filter (with a hint of the two name forms), how groups are read, the time-outs. `Test with a user` takes a name and an optional password.
+- **Turn off / on** (ADR 0060 amendment 2): a *Run* group in the method's inspector. *Turn the method off* asks first (its button goes, its people are signed out, the method stays); *Turn the method on* asks nothing. An off method has an `off` tag in the table and an `off` pill (amber) in the inspector; its tests still run.
 - **Test** results show in a card under *Connection*: one row per step with a mark and its time.
   - OIDC: amber `3 of 4 checked · finish with a real sign-in` until *Sign in as you to test* has run in the browser.
   - LDAP: teal `<name> would get <roles>`.
