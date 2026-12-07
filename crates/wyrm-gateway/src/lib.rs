@@ -123,7 +123,7 @@ pub struct GatewayConfig {
     pub devices: DevicePolicy,
     /// What `GET /api/info` tells beyond the site (ADR 0050 §2.2).
     pub info: InfoConfig,
-    /// Company sign-in (ADR 0059): methods seeded from the file, the public address.
+    /// Company sign-in (ADR 0060): methods seeded from the file, the public address.
     pub sign_in: SignInConfig,
 }
 
@@ -343,7 +343,7 @@ pub enum AuditEvent {
         device: String,
         by: String,
     },
-    /// The sign-in methods or the local mode changed (ADR 0059): `change` is `add`,
+    /// The sign-in methods or the local mode changed (ADR 0060): `change` is `add`,
     /// `edit`, `remove`, `secret`, `local`, `test`; `method` the method's id (the mode's
     /// name for `local`). Never a secret.
     SignInChanged {
@@ -451,7 +451,7 @@ pub struct Gateway {
     /// The setup file could not be read at the last look: told once, not at every
     /// `/api/info`, until it is read again.
     setup_unreadable: AtomicBool,
-    /// Company sign-in (ADR 0059): the key of its sealed secrets, IdP documents, browser
+    /// Company sign-in (ADR 0060): the key of its sealed secrets, IdP documents, browser
     /// sign-ins in progress.
     pub(crate) signin: signin::State,
 }
@@ -1429,7 +1429,7 @@ impl Gateway {
             let store = self.store();
             let db = store.state();
             let u = db.users.get(&claims.sub)?;
-            // the local mode and a company account's method and re-check (ADR 0059)
+            // the local mode and a company account's method and re-check (ADR 0060)
             if !self.account_holds(db, u, now) {
                 return None;
             }
@@ -1447,7 +1447,7 @@ impl Gateway {
                 return None;
             }
         }
-        // roles by hand count until their end (ADR 0059 §3.2)
+        // roles by hand count until their end (ADR 0060 §3.2)
         let roles = u.roles_at(now);
         Some(Principal {
             name: claims.sub.clone(),
@@ -1566,18 +1566,16 @@ pub(crate) enum LoginError {
     RateLimited,
     /// No randomness for the session id, or the user store refused a write.
     Unavailable,
-    /// The password was right, and local accounts are off for this one (ADR 0059 §5).
+    /// The password was right, and local accounts are off for this one (ADR 0060 §5).
     LocalNotAllowed,
     /// No server of the directory did the search: nothing was checked.
     DirectoryUnreachable {
         label: String,
-        hosts: Vec<String>,
         timeout_s: u32,
     },
     /// The IdP did not answer (discovery, the token endpoint).
     IdpUnreachable {
         label: String,
-        host: String,
     },
     /// The person proved who they are; an admin disabled the record here.
     AccountDisabled,

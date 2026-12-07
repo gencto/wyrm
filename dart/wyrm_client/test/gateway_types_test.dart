@@ -72,6 +72,33 @@ void main() {
       expect(i.devices.stepUp, StepUp.config);
     });
 
+    test('decodes advertised methods and the local account policy', () {
+      final i = GatewayInfo.fromValue(
+        VMap({
+          ..._info.v,
+          'sign_in': VArray([
+            VMap({
+              'id': const VStr('corp'),
+              'kind': const VStr('ldap'),
+              'label': const VStr('Company directory'),
+              'icon': const VStr('directory'),
+            }),
+          ]),
+          'local': const VStr('admins_only'),
+        }),
+      );
+      expect(i.local, LocalMode.adminsOnly);
+      expect(
+        i.signIn.single,
+        const SignInOption(
+          id: 'corp',
+          kind: SignInKind.ldap,
+          label: 'Company directory',
+          icon: SignInIcon.directory,
+        ),
+      );
+    });
+
     test('optional fields may be absent; required ones may not', () {
       final minimal = VMap({..._info.v})
         ..v.remove('ca_fp')
@@ -81,6 +108,8 @@ void main() {
       final i = GatewayInfo.fromValue(minimal);
       expect((i.caFp, i.ca, i.pair), (null, null, null));
       expect(i.names, isEmpty);
+      expect(i.signIn, isEmpty);
+      expect(i.local, LocalMode.on);
       for (final k in [
         'site',
         'version',

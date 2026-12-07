@@ -1,4 +1,4 @@
-//! The HTTP routes of company sign-in (ADR 0059 §4, §6, §7). CBOR bodies like the rest of
+//! The HTTP routes of company sign-in (ADR 0060 §4, §6, §7). CBOR bodies like the rest of
 //! `/api`; the one page a browser sees is the end of a callback that has nowhere to return.
 
 use super::decode::{method_from, opt_until};
@@ -65,7 +65,7 @@ pub(crate) fn session_body(session: String, exp: u64, who: &SignedIn) -> Value {
         ("exp".to_owned(), Value::UInt(exp)),
     ]);
     if who.no_role() {
-        // signed in, no grants: the session can only ask (ADR 0059 §3.3)
+        // signed in, no grants: the session can only ask (ADR 0060 §3.3)
         m.insert("code".into(), Value::from("no_role"));
         m.insert("groups".into(), strs(&who.groups));
     }
@@ -440,7 +440,7 @@ fn steps_value(steps: &[Step]) -> Value {
     )
 }
 
-/// `POST /api/sign-in/methods/<id>/test {user?, password?}` (ADR 0059 §7) → `{steps,
+/// `POST /api/sign-in/methods/<id>/test {user?, password?}` (ADR 0060 §7) → `{steps,
 /// found?}`. LDAP: every server, the service account, then `user` looked up (and bound
 /// when a password came), with the groups and the roles they give. OIDC: discovery, keys
 /// and the secret; the sign-in itself is *Sign in as you to test* (`start` with `purpose:

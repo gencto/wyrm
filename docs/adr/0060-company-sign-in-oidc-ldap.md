@@ -1,4 +1,4 @@
-# ADR 0059 — Company sign-in: OpenID Connect and LDAP in the gateway
+# ADR 0060 — Company sign-in: OpenID Connect and LDAP in the gateway
 
 Status: proposed; the gateway side is built (2026-12-05, "Amendment 1"), Studio is not (2026-12-05; owner decisions in "Decision" marked *owner*). Design: canvas row *Log in, part 3* (`SignIn*`, `SignInMethods`, `SignInLdap`, `SignInLocal`, `SignInRequests`). Studio side: `studio/docs/design/specs/company-signin.md`. Takes the OIDC item out of `docs/backlog.md` ("Platform: … the cloud profile (OIDC, …)").
 
@@ -92,7 +92,7 @@ Identity is turned into roles in one place, the gateway, which already mints a `
 - **Studio.** Access › Sign-in (admin, `config`; every change audited, with step-up when it is on). Studio:
   - adds and edits methods;
   - shows the redirect URI to register with the IdP;
-  - sets secrets that are never shown again, only *set on <date>*;
+  - sets secrets that are never shown again, only *set on* followed by the date;
   - maps groups to roles;
   - runs **Test** (§7);
   - chooses the local mode;
@@ -162,6 +162,8 @@ Built in `crates/wyrm-gateway/src/signin` (`store`, `seal`, `ldap`, `oidc` with 
 - **Audit**: `sign_in` (add, edit, secret, remove, local, test), `access_requested`, `access_given`, `access_declined`, `sessions_ended` (with the reason).
 - **The gateway's sign-in page** (`/oauth/authorize`): one button per OIDC method; an LDAP account types its name and password into the same form as a local one. After the IdP the consent page follows, unchanged in what it asks.
 
-**For the owner to decide:** §5 says no server address is shown before login, and the Studio spec shows the directory's servers in the `directory_unreachable` message. As built, `directory_unreachable` carries `{label, hosts, timeout_s}` and `idp_unreachable` `{label, host}` to a caller without a session. Dropping `hosts`/`host` from the answers is one line each in `http.rs` if §5 wins.
+**Before sign-in**, `directory_unreachable` returns the method label and timeout, and `idp_unreachable` returns the method label. Server names stay in administrator diagnostics.
 
-Not built here: the Studio side (spec §4); a run against a real IdP or directory.
+Live verification on 2026-12-06 used the gateway at `d983edd0` with Keycloak 26.3.3 and OpenLDAP from `osixia/openldap:1.5.0` on loopback. Keycloak completed the authorization-code flow with PKCE and a group claim mapped to `viewer`. The client read that role from `/api/me`. Replaying the exchange returned 401. The imported Keycloak user needed the `offline_access` realm role for the gateway's default scopes.
+
+For OpenLDAP groups stored as `groupOfNames`, the method used `groups: "member"` and `nested: false`. A Raspberry Pi client signed in through an SSH tunnel and read its `viewer` role from the gateway. A wrong password returned 401. Stopping the directory returned 503 with `directory_unreachable` and no server address. The run covered the gateway API on loopback. The Studio screens, directory TLS and deployments with Entra ID or Active Directory still need verification.

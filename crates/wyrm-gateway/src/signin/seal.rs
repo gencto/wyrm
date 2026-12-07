@@ -1,4 +1,4 @@
-//! Secrets of the sign-in methods in the users store (ADR 0059 §6): the OIDC client
+//! Secrets of the sign-in methods in the users store (ADR 0060 §6): the OIDC client
 //! secret, the LDAP service password and the refresh tokens, sealed with
 //! ChaCha20-Poly1305 under a key derived from the state key
 //! (`HMAC(state_key, "wyrm-gateway/sign-in/v1")`). The standby holds the same state key,

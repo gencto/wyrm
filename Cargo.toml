@@ -149,7 +149,7 @@ wyrm-link-agent = { path = "links/agent" }
 # use: a build without `gc` still takes typed function references, subtypes and casts by
 # default. `wyrm_wasm_host::GUEST_FEATURES` names the accepted WebAssembly features and
 # `Host::new` turns every other one off.
-wasmtime = { version = "=51.0.0", default-features = false, features = ["runtime", "cranelift", "component-model", "std"] }
+wasmtime = { version = "=51.0.1", default-features = false, features = ["runtime", "cranelift", "component-model", "std"] }
 wat = "1"
 # The `wasm-tools` crates of the version this wasmtime is built on: one copy in the binary.
 wasmparser = { version = "0.263", default-features = false, features = ["std"] }
@@ -167,7 +167,7 @@ hyper-util = { version = "0.1", default-features = false }
 http-body-util = "0.1"
 bytes = "1"
 webpki-roots = "1"
-# LDAP sign-in of the gateway (ADR 0059): rustls with ring, no native-tls, no sync API.
+# LDAP sign-in of the gateway (ADR 0060): rustls with ring, no native-tls, no sync API.
 ldap3 = { version = "0.12.1", default-features = false, features = ["tls-rustls-ring"] }
 wyrm-link-prometheus = { path = "links/prometheus" }
 wyrm-filestore = { path = "crates/wyrm-filestore" }

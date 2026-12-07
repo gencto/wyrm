@@ -287,17 +287,17 @@ pub struct GatewaySection {
     #[serde(default)]
     pub announce: Option<GatewayAnnounceSection>,
     /// The address people's browsers reach the gateway at (`https://plant.example:8445`):
-    /// the base of the redirect URI of an OIDC sign-in method (ADR 0059 §1). Default:
+    /// the base of the redirect URI of an OIDC sign-in method (ADR 0060 §1). Default:
     /// `mcp.public_url`.
     #[serde(default)]
     pub public_url: Option<String>,
-    /// Company sign-in seeded from this file (ADR 0059 §6). The methods live in the users
+    /// Company sign-in seeded from this file (ADR 0060 §6). The methods live in the users
     /// store; one named here is applied when the file adds or changes it.
     #[serde(default)]
     pub sign_in: Option<GatewaySignInSection>,
 }
 
-/// `gateway.sign_in` (ADR 0059 §6).
+/// `gateway.sign_in` (ADR 0060 §6).
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GatewaySignInSection {

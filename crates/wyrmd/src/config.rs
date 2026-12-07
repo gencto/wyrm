@@ -138,7 +138,7 @@ pub(super) const CONFIG_SHOWN: &[&str] = &[
     "gateway.devices.origins",
     "gateway.announce.interfaces",
     "gateway.announce.pair",
-    // company sign-in (ADR 0059): secrets are files, only their paths are here
+    // company sign-in (ADR 0060): secrets are files, only their paths are here
     "gateway.public_url",
     "gateway.sign_in.local",
     "gateway.sign_in.methods.id",

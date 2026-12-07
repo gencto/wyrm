@@ -235,17 +235,17 @@ class Component extends DCLogic {
       h: ssoOnly ? '56px' : '50px', border: idpDown ? '#252B30' : '#3A4249', bg: idpDown ? 'transparent' : '#ECE9E1', ink: idpDown ? '#8E979C' : '#0E1113', op: idpDown ? '0.7' : '1',
       c1: '#F25022', c2: '#7FBA00', c3: '#00A4EF', c4: '#FFB900',
       hasNote: idpDown, noteInk: '#F0A28D',
-      note: 'plant cannot reach login.microsoftonline.com (no route out for 4 min). Use your CORP password below, or a local administrator account.'
+      note: 'plant cannot reach Microsoft Entra ID. Use your CORP password below, or a local administrator account.'
     }];
     const kinds = (stage === 'ssoonly' ? [['local', 'Local administrator']] : [['corp', 'CORP directory'], ['local', 'Local administrator']]).map((k) => { const on = k[0] === kind;
       return { t: k[1], on: on ? 'true' : 'false', bg: on ? '#2F373D' : 'transparent', ink: on ? '#ECE9E1' : '#8E979C', w: on ? 600 : 400, pick: () => set({ kind: k[0] }) }; });
     const dirDown = stage === 'ldapdown';
     const hintFor = {
-      corp: 'Your Windows sign-in: olena.k or olena.k@corp.example. plant checks it against dc1.corp.local.',
+      corp: 'Your Windows sign-in: olena.k or olena.k@corp.example.',
       local: 'Only administrators of plant have local accounts (sign-in: local admins only). Use it when the directory or Entra cannot be reached.'
     };
     const wsteps = [
-      { m: '✓', t: 'Opened login.microsoftonline.com in your browser', ink: '#C5CBCE', mark: TEAL },
+      { m: '✓', t: 'Opened Microsoft Entra ID in your browser', ink: '#C5CBCE', mark: TEAL },
       { m: st.step ? '✓' : '◌', t: st.step ? 'Entra ID accepted you · back on plant’s gateway' : 'Waiting for Entra ID (password, MFA as your company asks)…', ink: st.step ? '#C5CBCE' : '#ECE9E1', mark: st.step ? TEAL : ACC },
       { m: '◌', t: 'Studio gets its session from plant', ink: '#8E979C', mark: '#5A6168' }
     ];
@@ -260,7 +260,7 @@ class Component extends DCLogic {
       showPwArea: !ssoOnly, showLocalLink: ssoOnly, openLocal: () => set({ localOpen: true, kind: 'local' }),
       hasDirNotice: dirDown && kind === 'corp',
       dirTitle: 'The CORP directory does not answer',
-      dirText: 'plant could not reach dc1.corp.local:636 or dc2 in 5 s. Your password was not checked. Use Entra ID, or a local administrator account.',
+      dirText: 'plant could not reach the directory in 5 s. Your password was not checked. Use Entra ID, or a local administrator account.',
       userLabel: kind === 'corp' ? 'CORP user' : 'Local user', userVal: kind === 'corp' ? 'olena.k' : 'admin', kindHint: hintFor[kind],
       pwBtnBg: pwPrimary ? ACC : 'transparent', pwBtnInk: pwPrimary ? '#0E1113' : '#ECE9E1', pwBtnBorder: pwPrimary ? ACC : '#3A4249',
       isWaiting: stage === 'waiting', isNoRole, notAsked: !asked, asked,

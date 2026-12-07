@@ -435,9 +435,9 @@ Work that is known and not done. The decisions around it are in ADR 0029.
   (`diagslave` for Modbus); the pentest checklist T1–T12 of
   `docs/security/threats.md`.
 - Platform: a TPM-backed `SecretStore`; the cloud profile (ClickHouse, Postgres; OIDC and LDAP
-  sign-in: ADR 0059, the gateway built 2026-12-05 and tested against in-process mocks only;
-  open: Studio's side, a run against Entra ID / Keycloak / Active Directory / OpenLDAP, the
-  owner's choice on server names in `directory_unreachable`); the flow node `llm`; history watches on a whole
+  sign-in: ADR 0060, the gateway verified with Keycloak and OpenLDAP on 2026-12-06;
+  open: Studio integration and verification with Entra ID / Active Directory);
+  the flow node `llm`; history watches on a whole
   subtree; an MCP `history` tool.
 - Framework hooks that links asked for: per-point quality, a
   `poll_period` that sees connection and device params, the sample time

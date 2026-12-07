@@ -409,7 +409,7 @@ pub(super) fn gateway_audit(ctl: &Control, e: AuditEvent) {
             Status::Ok,
             &format!("user:{user}"),
         ),
-        // company sign-in (ADR 0059): never a secret in these
+        // company sign-in (ADR 0060): never a secret in these
         AuditEvent::SignInChanged { by, method, change } => {
             ctl.record(&by, AuditOp::SignIn, &method, Status::Ok, change)
         }

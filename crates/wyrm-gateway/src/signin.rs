@@ -1,4 +1,4 @@
-//! Company sign-in (ADR 0059): OpenID Connect and LDAP beside the gateway's own accounts.
+//! Company sign-in (ADR 0060): OpenID Connect and LDAP beside the gateway's own accounts.
 //!
 //! Identity becomes roles here and nowhere else: a client never talks to the IdP's token
 //! endpoint and never holds its tokens, the client secret or the LDAP service password.
@@ -35,7 +35,7 @@ use wyrm_core::Perm;
 use zeroize::Zeroizing;
 
 wyrm_core::name_enum! {
-    /// How a step of a test ended (ADR 0059 §7).
+    /// How a step of a test ended (ADR 0060 §7).
     pub enum StepState as "test step state" without codec {
         Ok => "ok",
         Failed => "failed",
@@ -63,7 +63,7 @@ impl std::fmt::Debug for Secret {
     }
 }
 
-/// A method seeded from `wyrmd.json5` (ADR 0059 §6): its secret comes from a file.
+/// A method seeded from `wyrmd.json5` (ADR 0060 §6): its secret comes from a file.
 #[derive(Debug, Clone)]
 pub struct SeedMethod {
     /// The secret fields of the method are not read.
@@ -134,7 +134,7 @@ pub(crate) struct SignedIn {
 }
 
 impl SignedIn {
-    /// Signed in with no role: the session can only ask for access (ADR 0059 §3.3).
+    /// Signed in with no role: the session can only ask for access (ADR 0060 §3.3).
     pub(crate) fn no_role(&self) -> bool {
         self.roles.is_empty()
     }
@@ -176,7 +176,7 @@ fn account_name(raw: &str) -> Option<String> {
 }
 
 impl Gateway {
-    /// `sign_in` and `local` of `GET /api/info` (ADR 0059 §5): the buttons and the mode,
+    /// `sign_in` and `local` of `GET /api/info` (ADR 0060 §5): the buttons and the mode,
     /// no issuer, client id or server address.
     pub(crate) fn insert_sign_in(
         &self,
@@ -362,7 +362,7 @@ impl Gateway {
         Ok(())
     }
 
-    /// Apply the methods of the configuration file (ADR 0059 §6): a method the file adds
+    /// Apply the methods of the configuration file (ADR 0060 §6): a method the file adds
     /// or changed since it was last applied replaces the stored one, secret included; an
     /// unchanged file leaves what Studio edited. At open, before the gateway serves.
     pub(crate) fn seed_sign_in(&self) -> Result<()> {
@@ -454,7 +454,7 @@ impl Gateway {
         }
     }
 
-    /// The record of a person who proved who they are with method `m` (ADR 0059 §3):
+    /// The record of a person who proved who they are with method `m` (ADR 0060 §3):
     /// made at the first sign-in, its roles from the groups replaced at every one.
     fn company_signed_in(
         &self,
@@ -598,14 +598,13 @@ impl Gateway {
         password: Zeroizing<String>,
     ) -> Result<Option<SignedIn>, LoginError> {
         let method = Method::Ldap(m.clone());
-        let unreachable = |hosts: Vec<String>| LoginError::DirectoryUnreachable {
+        let unreachable = || LoginError::DirectoryUnreachable {
             label: m.label.clone(),
-            hosts,
             timeout_s: m.timeout_s,
         };
         let Some(secret) = self.method_secret(&method) else {
             warn!(method = %m.id, "ldap: no service password is set");
-            return Err(unreachable(Vec::new()));
+            return Err(unreachable());
         };
         let gone = |why: &'static str| {
             // an account that left the directory loses what it holds here
@@ -640,17 +639,12 @@ impl Gateway {
             Err(ldap::LdapFail::WrongPassword) => Err(LoginError::Invalid),
             Err(ldap::LdapFail::Unreachable(tried)) => {
                 warn!(method = %m.id, tried = ?tried, "ldap: no server did the search");
-                let hosts = m
-                    .urls
-                    .iter()
-                    .filter_map(|u| store::ldap_url(u).ok().map(|(_, h, _)| h))
-                    .collect();
-                Err(unreachable(hosts))
+                Err(unreachable())
             }
         }
     }
 
-    /// `POST /api/login {user, password, method?}` (ADR 0059 §4). `method` names the
+    /// `POST /api/login {user, password, method?}` (ADR 0060 §4). `method` names the
     /// check: [`store::LOCAL`] or an LDAP method's id. Without one the name decides: a
     /// local record first, then the LDAP methods in order. One answer ([`LoginError::Invalid`])
     /// whichever check failed; other answers only when nothing was checked or the
@@ -782,11 +776,10 @@ impl Gateway {
         warn!(method = %m.id, why, "oidc: the IdP did not answer");
         LoginError::IdpUnreachable {
             label: m.label.clone(),
-            host: web::host_of(&m.issuer),
         }
     }
 
-    /// `POST /api/sso/<id>/start` (ADR 0059 §4, RFC 8252): the URL for the system browser
+    /// `POST /api/sso/<id>/start` (ADR 0060 §4, RFC 8252): the URL for the system browser
     /// and the attempt. `challenge` is S256 of the client's PKCE verifier.
     pub(crate) async fn sso_start(
         &self,
@@ -926,10 +919,7 @@ impl Gateway {
             sso::Failure::Cancelled(e) => LoginError::SsoCancelled(e),
             sso::Failure::Refused(e) => LoginError::SsoRefused(e),
             sso::Failure::Unreachable(_) => match self.oidc_method(method) {
-                Ok(m) => LoginError::IdpUnreachable {
-                    label: m.label,
-                    host: web::host_of(&m.issuer),
-                },
+                Ok(m) => LoginError::IdpUnreachable { label: m.label },
                 Err(e) => e,
             },
         }
@@ -1149,7 +1139,7 @@ impl Gateway {
         }
     }
 
-    /// The periodic work of company sign-in (ADR 0059 §3.5): the OIDC re-check of people
+    /// The periodic work of company sign-in (ADR 0060 §3.5): the OIDC re-check of people
     /// whose `recheck_h` is due, roles by hand that reached their end, and requests past
     /// their 7 days. Run every minute while the gateway serves.
     pub async fn recheck_company(&self) {
@@ -1336,7 +1326,7 @@ impl Gateway {
         Ok(())
     }
 
-    /// Add a role by hand to the company user `name` (ADR 0059 §3.2).
+    /// Add a role by hand to the company user `name` (ADR 0060 §3.2).
     pub fn add_hand_role(
         &self,
         by: &Principal,

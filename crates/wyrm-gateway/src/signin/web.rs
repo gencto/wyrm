@@ -1,4 +1,4 @@
-//! The HTTP/1.1 exchange of the OIDC client (ADR 0059 §2): one request, one JSON answer,
+//! The HTTP/1.1 exchange of the OIDC client (ADR 0060 §2): one request, one JSON answer,
 //! over tokio-rustls with the ring provider (as `wyrm_admin::fetch`). HTTPS with the
 //! public roots and the method's own CA; plain HTTP only to a loopback address (a test
 //! IdP). No redirect is followed, the body is bounded and the whole exchange has one
@@ -168,7 +168,7 @@ async fn call_inner(
     let name =
         ServerName::try_from(u.url.host.text()).map_err(|e| fail(format!("server name: {e}")))?;
     let tls = connector(ca_pem)
-        .map_err(&fail)?
+        .map_err(fail)?
         .connect(name, tcp)
         .await
         .map_err(|e| fail(format!("tls: {e}")))?;

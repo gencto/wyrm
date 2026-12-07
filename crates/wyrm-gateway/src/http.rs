@@ -88,7 +88,7 @@ pub(crate) async fn serve(
         gw.cfg.site.clone(),
         gw.sites.clone(),
     )));
-    // company sign-in's periodic work (ADR 0059 §3.5): re-checks, ends of roles by hand
+    // company sign-in's periodic work (ADR 0060 §3.5): re-checks, ends of roles by hand
     let _recheck = AbortOnDrop(tokio::spawn({
         let gw = gw.clone();
         async move {
@@ -386,12 +386,7 @@ impl From<LoginError> for ApiError {
                 "local_not_allowed",
                 "local accounts are for administrators on this gateway",
             ),
-            // the servers the admin configured, for the person to tell them (spec §2.4)
-            LoginError::DirectoryUnreachable {
-                label,
-                hosts,
-                timeout_s,
-            } => {
+            LoginError::DirectoryUnreachable { label, timeout_s } => {
                 let mut e = Self::coded(
                     StatusCode::SERVICE_UNAVAILABLE,
                     Status::Busy,
@@ -399,14 +394,10 @@ impl From<LoginError> for ApiError {
                     "the directory did not answer: nothing was checked",
                 );
                 e.extra.push(("label", Value::Str(label)));
-                e.extra.push((
-                    "hosts",
-                    Value::Array(hosts.into_iter().map(Value::Str).collect()),
-                ));
                 e.extra.push(("timeout_s", Value::UInt(timeout_s.into())));
                 e
             }
-            LoginError::IdpUnreachable { label, host } => {
+            LoginError::IdpUnreachable { label } => {
                 let mut e = Self::coded(
                     StatusCode::SERVICE_UNAVAILABLE,
                     Status::Busy,
@@ -414,7 +405,6 @@ impl From<LoginError> for ApiError {
                     "the identity provider did not answer",
                 );
                 e.extra.push(("label", Value::Str(label)));
-                e.extra.push(("host", Value::Str(host)));
                 e
             }
             LoginError::AccountDisabled => Self::coded(
@@ -644,7 +634,7 @@ wyrm_core::name_enum! {
     }
 }
 
-/// Refuse `no_role`: a company account signed in with no role (ADR 0059 §3.3).
+/// Refuse `no_role`: a company account signed in with no role (ADR 0060 §3.3).
 pub(crate) fn has_role(gw: &Gateway, p: &Principal) -> Result<(), ApiError> {
     if p.roles.is_empty() && gw.user(&p.name).is_some_and(|u| u.company.is_some()) {
         return Err(ApiError::coded(
@@ -668,7 +658,7 @@ impl FromRequestParts<AppState> for Auth {
             .and_then(|t| st.gw.authenticate(&t))
             .ok_or_else(ApiError::unauthenticated)?;
         // a company account signed in with no role can only ask for access and look at
-        // itself (ADR 0059 §3.3)
+        // itself (ADR 0060 §3.3)
         if NoRolePath::from_name(parts.uri.path()).is_none() {
             has_role(&st.gw, &p)?;
         }
@@ -708,7 +698,7 @@ async fn login(
     {
         return Err(ApiError::bad("user or password too long"));
     }
-    // which check the password goes to (ADR 0059 §4): `local`, an LDAP method's id, or
+    // which check the password goes to (ADR 0060 §4): `local`, an LDAP method's id, or
     // by the name
     let method = opt_text(&mut m, "method")?.filter(|m| m.len() <= 64);
     let who = st

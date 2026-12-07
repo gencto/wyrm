@@ -363,7 +363,7 @@ in `wyrmd.json5` (a board image keeps it) is only a warning in the log.
   standby does not read its `setup_file`; the file is dropped when that
   host's broker opens as an active (at its promotion), as above.
 
-### Company sign-in: OpenID Connect and LDAP (ADR 0059)
+### Company sign-in: OpenID Connect and LDAP (ADR 0060)
 
 People can sign in to the gateway with a company account. The methods live in
 the gateway's users store (so a standby has them) and are edited in Studio
