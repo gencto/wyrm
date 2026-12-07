@@ -10,6 +10,7 @@ import 'redux/discovery/models/discovery_state.dart';
 import 'redux/language/models/language_state.dart';
 import 'redux/login/models/login_state.dart';
 import 'redux/panels/models/panels_state.dart';
+import 'redux/session/models/session_state.dart';
 import 'redux/theme/models/theme_state.dart';
 import 'redux/window/models/window_state.dart';
 import 'wyrm/session.dart';
@@ -45,6 +46,10 @@ class AppPersistor extends Persistor<AppState> {
   static const _userKey = 'user';
   static const _recentKey = 'recentGateways';
   static const _rememberKey = 'remember';
+
+  /// The kind of account used last on each gateway (ADR 0059): one line
+  /// per gateway, its origin, a space, the sign-in method's id.
+  static const _lastKindKey = 'lastKind';
 
   /// One storage key per side panel. Spelled out rather than taken from
   /// `PanelSlot.name`, so renaming a slot does not drop what users stored.
@@ -82,6 +87,7 @@ class AppPersistor extends Persistor<AppState> {
     final gateway = await _cleaned(_gatewayKey);
     final recent = await _cleaned(_recentKey);
     final remember = await _storage.get<bool>(_rememberKey);
+    final lastKind = _kinds(await _storage.get<String>(_lastKindKey));
     final pins = await PinnedCas(_storage).read();
     await _storage.delete(_legacyTokenKey);
     final widths = <PanelSlot, double>{};
@@ -103,6 +109,7 @@ class AppPersistor extends Persistor<AppState> {
         user == null &&
         recent == null &&
         remember == null &&
+        lastKind.isEmpty &&
         pins.isEmpty &&
         widths.isEmpty &&
         !framed) {
@@ -120,6 +127,7 @@ class AppPersistor extends Persistor<AppState> {
         recent: _lines(recent),
         remember: remember ?? true,
       ),
+      session: SessionState(lastKind: lastKind),
       discovery: DiscoveryState(
         pins: {
           for (final p in pins)
@@ -196,6 +204,12 @@ class AppPersistor extends Persistor<AppState> {
       kept ? _clean(_joined(before?.recent)) : null,
       now.remember ? _clean(_joined(now.recent)) : null,
     );
+    // Kept with the gateways it names: gone with Remember off.
+    await _putOrDelete(
+      _lastKindKey,
+      kept ? _kindLines(lastPersistedState?.session.lastKind) : null,
+      now.remember ? _kindLines(newState.session.lastKind) : null,
+    );
 
     final pins = newState.discovery.pins;
     if (lastPersistedState?.discovery.pins != pins) {
@@ -266,6 +280,18 @@ class AppPersistor extends Persistor<AppState> {
             if (l.trim().isNotEmpty) l.trim(),
         ].lock;
 
+  static String? _kindLines(IMap<String, String>? kinds) =>
+      kinds == null || kinds.isEmpty
+      ? null
+      : [
+          for (final MapEntry(:key, :value) in kinds.entries) '$key $value',
+        ].join('\n');
+
+  static IMap<String, String> _kinds(String? text) => {
+    for (final l in _lines(text))
+      if (l.split(' ') case [final origin, final method]) origin: method,
+  }.lock;
+
   Future<void> _putOrDelete(String key, String? before, String? now) async {
     if (before == now) {
       return;
@@ -281,6 +307,7 @@ class AppPersistor extends Persistor<AppState> {
     _storage.delete(_userKey),
     _storage.delete(_recentKey),
     _storage.delete(_rememberKey),
+    _storage.delete(_lastKindKey),
     _storage.delete(_legacyTokenKey),
     _storage.delete(PinnedCas.key),
     for (final key in _panelKeys.values) _storage.delete(key),

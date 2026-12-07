@@ -1,6 +1,7 @@
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:models/answer_fault.dart';
 import 'package:models/login_failure.dart';
+import 'package:wyrm_client/wyrm_client.dart';
 
 import '../../app_state.dart';
 import '../../common/action.dart';
@@ -13,6 +14,7 @@ class SetLoginProgressAction extends Action {
     this.step = 0,
     this.failure,
     this.reason,
+    this.facts,
     this.probes = const {},
   });
 
@@ -22,6 +24,10 @@ class SetLoginProgressAction extends Action {
   /// What the gateway or the network said, for the unreachable alert.
   final AnswerFault? reason;
 
+  /// What a typed refusal of ADR 0059 names (the directory's label and
+  /// hosts, the IdP's host, the clashing name).
+  final RefusalFacts? facts;
+
   /// Probe results to add to `login.probes` (milliseconds, -1 no answer).
   final Map<String, int> probes;
 
@@ -30,6 +36,7 @@ class SetLoginProgressAction extends Action {
     step: step,
     failure: failure,
     reason: reason,
+    refusal: facts,
     probes: state.login.probes.addAll(probes.lock),
   );
 }

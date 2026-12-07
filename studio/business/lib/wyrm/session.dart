@@ -93,8 +93,123 @@ abstract interface class WyrmSession {
   /// Ends every session of the user and signs out every device.
   Future<void> signOutEverywhere();
 
+  /// Access › Sign-in (ADR 0059): the company sign-in methods, the access
+  /// requests and a person's company account. Admin only.
+  SignInCalls get signIn;
+
   /// Close the client and the HTTP connection.
   Future<void> close();
+}
+
+/// The calls of Access › Sign-in (ADR 0059), all for an administrator of
+/// the gateway.
+abstract interface class SignInCalls {
+  /// The methods as stored (never a secret) and the local accounts' mode.
+  Future<SignInSettings> settings();
+
+  /// Adds [method]; [secret] is its client secret or bind password.
+  Future<void> addMethod(SignInMethodRecord method, {String? secret});
+
+  /// Changes [method]; a null [secret] keeps the stored one.
+  Future<void> editMethod(SignInMethodRecord method, {String? secret});
+
+  /// Removes the method [id].
+  Future<void> removeMethod(String id);
+
+  /// Tests the method [id] step by step; with [user] and [password] an
+  /// LDAP test also finds and binds that person.
+  Future<SignInTestResult> testMethod(
+    String id, {
+    String? user,
+    String? password,
+  });
+
+  /// Starts a browser sign-in of this session's user with the OIDC method
+  /// [id]: *Sign in as you to test*, or a step-up.
+  Future<SsoStarted> ssoStart(
+    String id, {
+    required SsoPurpose purpose,
+    required Uri returnTo,
+    required String challenge,
+  });
+
+  /// What the IdP said of the admin in a test sign-in; no session starts.
+  Future<SsoTest> ssoTestResult({
+    required String attempt,
+    required String code,
+    required String verifier,
+  });
+
+  /// Who may log in with a local account; null goes back to the file's.
+  Future<void> setLocalMode(LocalMode? mode);
+
+  /// The access requests, newest first.
+  Future<List<AccessRequest>> requests();
+
+  /// Gives the asker of request [id] ([user]) the [role], until [until]
+  /// (seconds since the epoch) when given.
+  Future<void> give(String id, String role, {required String user, int? until});
+
+  /// Declines the request [id].
+  Future<void> decline(String id);
+
+  /// One person: where the account comes from, groups, roles by hand.
+  Future<GatewayUserDetail> user(String name);
+
+  /// Adds [role] by hand to the company account [name].
+  Future<void> addHandRole(String name, String role, {int? until});
+
+  /// Drops the by-hand [role] of [name].
+  Future<void> dropHandRole(String name, String role);
+
+  /// Ends every session of [name].
+  Future<void> signOutUser(String name);
+}
+
+/// A session of an account that has no role on the site yet (ADR 0059
+/// decision 5): it reaches `/api/me` and its own access request only, and
+/// has no broker client until a role is given.
+abstract interface class RolelessSession {
+  /// The gateway in use.
+  GatewayAddress get base;
+
+  /// The groups the IdP or the directory sent.
+  List<String> get groups;
+
+  /// Who the account is (`GET /api/me`): its name, and no role.
+  Future<GatewayIdentity> identity();
+
+  /// Asks the administrators for access; returns the request's id.
+  Future<String> askAccess(String message);
+
+  /// The state of this account's request and its roles now. With [wait]
+  /// the gateway holds the answer until it differs from [have].
+  Future<AccessAsk> accessAsk({Duration? wait, AccessAskState? have});
+
+  /// The full session, once a role was given.
+  Future<WyrmSession> enter();
+
+  /// Drops the session.
+  Future<void> close();
+}
+
+/// What a sign-in opened.
+sealed class SignedIn {
+  const SignedIn();
+}
+
+/// A session with a role: Studio goes in.
+final class SignedInSession extends SignedIn {
+  const SignedInSession(this.session);
+
+  final WyrmSession session;
+}
+
+/// A session without a role: the no-role screen.
+final class SignedInNoRole extends SignedIn {
+  const SignedInNoRole(this.session);
+
+  final RolelessSession session;
 }
 
 /// A gateway's address: its URL, which never holds `user:password@`. It is
@@ -143,11 +258,34 @@ final class GatewayProbe {
 abstract interface class WyrmLogin {
   /// A password login. [device] names this computer's device key, so the
   /// gateway notes that it saw the password (`password_due` clears).
-  Future<WyrmSession> open(
+  /// [method] is `local` or the id of an LDAP method (ADR 0059); null
+  /// lets the gateway pick by the name. A refusal throws a
+  /// [WyrmException] with its `signInRefusal` and `facts`.
+  Future<SignedIn> open(
     List<GatewayAddress> gateways, {
     required String user,
     required String password,
     String? device,
+    String? method,
+  });
+
+  /// Starts a company sign-in with the OIDC method [id] on [gateway]:
+  /// the URL to open in the browser and the attempt (RFC 8252).
+  Future<SsoStarted> ssoStart(
+    GatewayAddress gateway,
+    String id, {
+    required Uri returnTo,
+    required String challenge,
+    String? device,
+  });
+
+  /// The session of a finished company sign-in: the one-time [code] the
+  /// browser brought back, and the [verifier] of the challenge.
+  Future<SignedIn> ssoOpen(
+    GatewayAddress gateway, {
+    required String attempt,
+    required String code,
+    required String verifier,
   });
 
   /// A device login on [gateway] (ADR 0050 §1.2): a challenge, the bytes
@@ -191,20 +329,79 @@ final class GatewayLogin implements WyrmLogin {
       (trust?.call() ?? const GatewayTrust()).client(timeout: timeout);
 
   @override
-  Future<WyrmSession> open(
+  Future<SignedIn> open(
     List<GatewayAddress> gateways, {
     required String user,
     required String password,
     String? device,
+    String? method,
   }) async {
     final gw = await WyrmGateway.loginAny(
       [for (final g in gateways) g.uri],
       user: user,
       password: password,
       device: device,
+      method: method,
       http: _client(),
     );
-    return _session(gw, gateways);
+    return _signedIn(gw, gateways);
+  }
+
+  @override
+  Future<SsoStarted> ssoStart(
+    GatewayAddress gateway,
+    String id, {
+    required Uri returnTo,
+    required String challenge,
+    String? device,
+  }) async {
+    final http = _client();
+    try {
+      return await WyrmGateway.ssoStart(
+        gateway.uri,
+        id,
+        returnTo: returnTo.toString(),
+        challenge: challenge,
+        device: device,
+        http: http,
+      );
+    } finally {
+      http.close(force: true);
+    }
+  }
+
+  @override
+  Future<SignedIn> ssoOpen(
+    GatewayAddress gateway, {
+    required String attempt,
+    required String code,
+    required String verifier,
+  }) async {
+    final http = _client();
+    final WyrmGateway gw;
+    try {
+      gw = await WyrmGateway.ssoLogin(
+        gateway.uri,
+        attempt: attempt,
+        code: code,
+        verifier: verifier,
+        http: http,
+      );
+    } catch (_) {
+      http.close(force: true);
+      rethrow;
+    }
+    return _signedIn(gw, [gateway]);
+  }
+
+  /// What [gw] opened: a session, or one without a role (no broker client
+  /// yet: the gateway refuses its socket).
+  Future<SignedIn> _signedIn(WyrmGateway gw, List<GatewayAddress> asked) async {
+    if (gw.noRole) {
+      final base = asked.where((g) => g.origin == gw.base.origin).firstOrNull;
+      return SignedInNoRole(_GatewayRoleless(gw, base ?? asked.first));
+    }
+    return SignedInSession(await _session(gw, asked));
   }
 
   @override
@@ -423,10 +620,120 @@ final class _GatewaySession implements WyrmSession {
   Future<void> signOutEverywhere() => _gw.signOutEverywhere();
 
   @override
+  late final SignInCalls signIn = _GatewaySignIn(_gw);
+
+  @override
   Future<void> close() async {
     await _client.close();
     _gw.dispose();
   }
+}
+
+final class _GatewayRoleless implements RolelessSession {
+  _GatewayRoleless(this._gw, this.base);
+
+  final WyrmGateway _gw;
+
+  @override
+  final GatewayAddress base;
+
+  @override
+  List<String> get groups => _gw.groups;
+
+  @override
+  Future<GatewayIdentity> identity() => _gw.identity();
+
+  @override
+  Future<String> askAccess(String message) => _gw.askAccess(message);
+
+  @override
+  Future<AccessAsk> accessAsk({Duration? wait, AccessAskState? have}) =>
+      _gw.accessAsk(wait: wait, have: have);
+
+  @override
+  Future<WyrmSession> enter() async =>
+      _GatewaySession(_gw, await _gw.client(), base);
+
+  @override
+  Future<void> close() async => _gw.dispose();
+}
+
+final class _GatewaySignIn implements SignInCalls {
+  const _GatewaySignIn(this._gw);
+
+  final WyrmGateway _gw;
+
+  @override
+  Future<SignInSettings> settings() => _gw.signInSettings();
+
+  @override
+  Future<void> addMethod(SignInMethodRecord method, {String? secret}) =>
+      _gw.addSignInMethod(method, secret: secret);
+
+  @override
+  Future<void> editMethod(SignInMethodRecord method, {String? secret}) =>
+      _gw.editSignInMethod(method, secret: secret);
+
+  @override
+  Future<void> removeMethod(String id) => _gw.removeSignInMethod(id);
+
+  @override
+  Future<SignInTestResult> testMethod(
+    String id, {
+    String? user,
+    String? password,
+  }) => _gw.testSignInMethod(id, user: user, password: password);
+
+  @override
+  Future<SsoStarted> ssoStart(
+    String id, {
+    required SsoPurpose purpose,
+    required Uri returnTo,
+    required String challenge,
+  }) => _gw.ssoStartAs(
+    id,
+    purpose: purpose,
+    returnTo: returnTo.toString(),
+    challenge: challenge,
+  );
+
+  @override
+  Future<SsoTest> ssoTestResult({
+    required String attempt,
+    required String code,
+    required String verifier,
+  }) => _gw.ssoTestResult(attempt: attempt, code: code, verifier: verifier);
+
+  @override
+  Future<void> setLocalMode(LocalMode? mode) => _gw.setLocalMode(mode);
+
+  @override
+  Future<List<AccessRequest>> requests() => _gw.accessRequests();
+
+  @override
+  Future<void> give(
+    String id,
+    String role, {
+    required String user,
+    int? until,
+  }) => _gw.giveAccess(id, role, until: until);
+
+  @override
+  Future<void> decline(String id) => _gw.declineAccess(id);
+
+  @override
+  Future<GatewayUserDetail> user(String name) => _gw.userDetail(name);
+
+  @override
+  Future<void> addHandRole(String name, String role, {int? until}) =>
+      _gw.addHandRole(name, role, until: until);
+
+  @override
+  Future<void> dropHandRole(String name, String role) =>
+      _gw.dropHandRole(name, role);
+
+  @override
+  Future<void> signOutUser(String name) => _gw.signOutUser(name);
 }
 
 /// One part of the gateway field as a URL: a URL without a scheme gets

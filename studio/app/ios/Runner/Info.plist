@@ -74,5 +74,18 @@
 	<array>
 		<string>_wyrm._tcp</string>
 	</array>
+	<!-- The return of a company sign-in from the browser (ADR 0059,
+	     RFC 8252 §7.1): wyrm-studio://sso -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>wyrm-studio.sso</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>wyrm-studio</string>
+			</array>
+		</dict>
+	</array>
 </dict>
 </plist>

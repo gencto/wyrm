@@ -2,6 +2,7 @@ import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:freezed_annotation/freezed_annotation.dart';
 import 'package:models/answer_fault.dart';
 import 'package:models/login_failure.dart';
+import 'package:wyrm_client/wyrm_client.dart';
 
 part 'login_state.freezed.dart';
 
@@ -19,5 +20,7 @@ abstract class LoginState with _$LoginState {
     AnswerFault? reason,
     @Default(0) int preload,
     @Default(IListConst([])) IList<int> preloadLate,
+    RefusalFacts? refusal,
+    String? method,
   }) = _LoginState;
 }

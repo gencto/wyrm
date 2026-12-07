@@ -7,6 +7,7 @@ import 'package:business/dependencies.dart';
 import 'package:business/redux/app_state.dart';
 import 'package:business/wyrm/device_keys.dart';
 import 'package:business/wyrm/session.dart';
+import 'package:business/wyrm/sso.dart';
 import 'package:device_key/testing.dart';
 import 'package:storage/storage.dart';
 import 'package:wyrm_client/wyrm_client.dart';
@@ -467,8 +468,308 @@ class FakeSession implements WyrmSession {
     }
   }
 
+  /// Access › Sign-in of this gateway.
+  @override
+  // The fake's own type, not the interface's: tests reach its tables.
+  // ignore: omit_obvious_property_types
+  late final FakeSignIn signIn = FakeSignIn(api);
+
   @override
   Future<void> close() async => closed = true;
+}
+
+/// Access › Sign-in in memory (ADR 0059): what a test put in, and every
+/// call in [calls] as `<call> <id>`.
+class FakeSignIn implements SignInCalls {
+  FakeSignIn(this._api);
+
+  final FakeWyrmApi _api;
+  final calls = <String>[];
+
+  /// The secret each method was saved with last; absent when none came.
+  final secrets = <String, String?>{};
+  final methods = <String, SignInMethodRecord>{};
+  LocalMode? local;
+  final requests_ = <AccessRequest>[];
+  final people = <String, GatewayUserDetail>{};
+  var testResult = const SignInTestResult(steps: []);
+  var ssoTest = const SsoTest(
+    subject: 'sub-1',
+    name: 'Olena',
+    groups: [],
+    roles: [],
+    claims: [],
+  );
+
+  /// The next call throws this, once.
+  Object? fails;
+
+  /// What the last test sign-in was started and finished with.
+  ({Uri returnTo, String challenge, SsoPurpose purpose})? started;
+  String? verifier;
+
+  void _run(String call, [String? guard]) {
+    calls.add(call);
+    if (guard != null) {
+      _api.guard(guard);
+    }
+    if (fails case final e?) {
+      fails = null;
+      // ignore: only_throw_errors, the test's own exception, as given.
+      throw e;
+    }
+  }
+
+  @override
+  Future<SignInSettings> settings() async {
+    _run('settings');
+    return SignInSettings(
+      methods: methods.values.toList(),
+      local: local ?? LocalMode.on,
+      localSet: local != null,
+    );
+  }
+
+  @override
+  Future<void> addMethod(SignInMethodRecord method, {String? secret}) async {
+    _run('add ${method.id}', 'sign-in:${method.id}');
+    methods[method.id] = method;
+    secrets[method.id] = secret;
+  }
+
+  @override
+  Future<void> editMethod(SignInMethodRecord method, {String? secret}) async {
+    _run('edit ${method.id}', 'sign-in:${method.id}');
+    methods[method.id] = method;
+    if (secret != null) {
+      secrets[method.id] = secret;
+    }
+  }
+
+  @override
+  Future<void> removeMethod(String id) async {
+    _run('remove $id', 'sign-in:$id');
+    methods.remove(id);
+  }
+
+  @override
+  Future<SignInTestResult> testMethod(
+    String id, {
+    String? user,
+    String? password,
+  }) async {
+    _run('test $id${user == null ? '' : ' as $user'}');
+    return testResult;
+  }
+
+  @override
+  Future<SsoStarted> ssoStart(
+    String id, {
+    required SsoPurpose purpose,
+    required Uri returnTo,
+    required String challenge,
+  }) async {
+    _run('sso start $id');
+    started = (returnTo: returnTo, challenge: challenge, purpose: purpose);
+    return const SsoStarted(
+      url: 'https://idp.example/authorize?t',
+      attempt: 't1',
+    );
+  }
+
+  @override
+  Future<SsoTest> ssoTestResult({
+    required String attempt,
+    required String code,
+    required String verifier,
+  }) async {
+    _run('sso result $attempt');
+    this.verifier = verifier;
+    return ssoTest;
+  }
+
+  @override
+  Future<void> setLocalMode(LocalMode? mode) async {
+    _run('local ${mode?.wire}', 'sign-in:local');
+    local = mode;
+  }
+
+  @override
+  Future<List<AccessRequest>> requests() async {
+    _run('requests');
+    return requests_.toList();
+  }
+
+  @override
+  Future<void> give(
+    String id,
+    String role, {
+    required String user,
+    int? until,
+  }) async {
+    _run('give $id $role${until == null ? '' : ' until $until'}', 'user:$user');
+    requests_.removeWhere((r) => r.id == id);
+  }
+
+  @override
+  Future<void> decline(String id) async {
+    _run('decline $id');
+    requests_.removeWhere((r) => r.id == id);
+  }
+
+  @override
+  Future<GatewayUserDetail> user(String name) async {
+    _run('user $name');
+    return people[name] ??
+        (throw WyrmException.of(Status.notFound, 'no user $name'));
+  }
+
+  @override
+  Future<void> addHandRole(String name, String role, {int? until}) async {
+    _run('hand $name +$role', 'user:$name');
+    final p = people[name]!;
+    people[name] = p.copyWith(
+      byHand: [
+        ...p.byHand,
+        HandRole(role: role, by: 'admin', at: 1, until: until),
+      ],
+    );
+  }
+
+  @override
+  Future<void> dropHandRole(String name, String role) async {
+    _run('hand $name -$role', 'user:$name');
+    final p = people[name]!;
+    people[name] = p.copyWith(
+      byHand: [
+        for (final h in p.byHand)
+          if (h.role != role) h,
+      ],
+    );
+  }
+
+  @override
+  Future<void> signOutUser(String name) async => _run('sign-out $name');
+}
+
+/// A session without a role (ADR 0059): the test answers its request's
+/// reads (a read that waits for a change stays held until [answer]), and
+/// [enter] gives [full].
+class FakeRoleless implements RolelessSession {
+  FakeRoleless({FakeSession? full, this.groups = const [], this.name = 'olena'})
+    : full = full ?? FakeSession();
+
+  final FakeSession full;
+  final String name;
+
+  @override
+  final List<String> groups;
+
+  @override
+  GatewayAddress get base => full.base;
+
+  /// The messages asked with, in order.
+  final asked = <String>[];
+
+  /// Each read as `(wait, have)`.
+  final reads = <(Duration?, AccessAskState?)>[];
+
+  /// What the request is now: a read without `have` answers it at once.
+  var now = const AccessAsk(state: AccessAskState.none);
+  final _held = <Completer<AccessAsk>>[];
+
+  /// The next reads throw, one error each.
+  final failures = <Object>[];
+  var closed = false;
+  var entered = false;
+
+  /// The gateway's answer changes: held reads get it.
+  void answer(AccessAsk ask) {
+    now = ask;
+    for (final c in _held.toList()) {
+      c.complete(ask);
+    }
+    _held.clear();
+  }
+
+  @override
+  Future<GatewayIdentity> identity() async => identityOf(
+    subject: 'user:$name',
+    site: 'central',
+    roles: const [],
+    max: 'none',
+    grants: const [],
+  );
+
+  @override
+  Future<String> askAccess(String message) async {
+    asked.add(message);
+    answer(const AccessAsk(state: AccessAskState.open));
+    return 'r1';
+  }
+
+  @override
+  Future<AccessAsk> accessAsk({Duration? wait, AccessAskState? have}) {
+    reads.add((wait, have));
+    if (failures.isNotEmpty) {
+      return Future.error(failures.removeAt(0));
+    }
+    if (have == null || have != now.state) {
+      return Future.value(now);
+    }
+    final c = Completer<AccessAsk>();
+    _held.add(c);
+    return c.future;
+  }
+
+  @override
+  Future<WyrmSession> enter() async {
+    entered = true;
+    return full;
+  }
+
+  @override
+  Future<void> close() async => closed = true;
+}
+
+/// A browser that opens nothing and keeps what it was asked to open.
+class FakeWebBrowser implements BrowserOpener {
+  final opened = <Uri>[];
+  var opens = true;
+
+  @override
+  Future<bool> open(Uri url) async {
+    opened.add(url);
+    return opens;
+  }
+}
+
+/// The return channel of a browser sign-in, driven by the test:
+/// [comeBack] is the browser returning.
+class FakeSsoReturn implements SsoReturnChannel {
+  void Function(SsoReturned returned)? _onReturn;
+  var opens = 0;
+  var closes = 0;
+
+  bool get listening => _onReturn != null;
+
+  @override
+  Future<Uri> open(void Function(SsoReturned returned) onReturn) async {
+    opens++;
+    _onReturn = onReturn;
+    return Uri.parse('http://127.0.0.1:49152/sso');
+  }
+
+  @override
+  Future<void> close() async {
+    closes++;
+    _onReturn = null;
+  }
+
+  /// The browser returns with [attempt] and [code]; nothing happens when
+  /// nobody listens.
+  void comeBack(String attempt, [String code = 'c1']) =>
+      _onReturn?.call(SsoReturned(attempt: attempt, code: code));
 }
 
 /// One device record of [FakeDevices].
@@ -722,6 +1023,65 @@ class FakeLogin implements WyrmLogin {
   /// The device the last password login named.
   String? device;
 
+  /// The method the last password login named (ADR 0059).
+  String? method;
+
+  /// A log-in (by password or by the browser) opens this session without
+  /// a role instead of [session].
+  FakeRoleless? roleless;
+
+  /// What the last browser sign-in was started and finished with.
+  ({String id, Uri returnTo, String challenge})? ssoStarted;
+  ({String attempt, String code, String verifier})? ssoOpened;
+
+  /// The next `ssoStart` / `ssoOpen` throws this.
+  Object? ssoStartFails;
+  Object? ssoOpenFails;
+
+  /// When set, `ssoOpen` waits for it before it answers.
+  Completer<void>? ssoOpenHold;
+
+  SignedIn get _opened => switch (roleless) {
+    final r? => SignedInNoRole(r),
+    null => SignedInSession(session),
+  };
+
+  @override
+  Future<SsoStarted> ssoStart(
+    GatewayAddress gateway,
+    String id, {
+    required Uri returnTo,
+    required String challenge,
+    String? device,
+  }) async {
+    ssoStarted = (id: id, returnTo: returnTo, challenge: challenge);
+    if (ssoStartFails case final e?) {
+      // ignore: only_throw_errors, the test's own exception, as given.
+      throw e;
+    }
+    return const SsoStarted(
+      url: 'https://idp.example/authorize?state=s1',
+      attempt: 'a1',
+    );
+  }
+
+  @override
+  Future<SignedIn> ssoOpen(
+    GatewayAddress gateway, {
+    required String attempt,
+    required String code,
+    required String verifier,
+  }) async {
+    ssoOpened = (attempt: attempt, code: code, verifier: verifier);
+    await ssoOpenHold?.future;
+    if (ssoOpenFails case final e?) {
+      // ignore: only_throw_errors, the test's own exception, as given.
+      throw e;
+    }
+    gateways = [gateway.uri];
+    return _opened;
+  }
+
   /// What `/api/info` answers; null is a gateway that does not.
   GatewayInfo? info_ = const GatewayInfo(
     site: 'central',
@@ -731,16 +1091,18 @@ class FakeLogin implements WyrmLogin {
   );
 
   @override
-  Future<WyrmSession> open(
+  Future<SignedIn> open(
     List<GatewayAddress> gateways, {
     required String user,
     required String password,
     String? device,
+    String? method,
   }) async {
     this.gateways = [for (final g in gateways) g.uri];
     this.user = user;
     this.password = password;
     this.device = device;
+    this.method = method;
     if (error case final Exception e) {
       throw e;
     }
@@ -748,7 +1110,7 @@ class FakeLogin implements WyrmLogin {
       ..confirmed = true
       ..passwordFresh = true
       ..passwordSeen = device;
-    return session;
+    return _opened;
   }
 
   @override
@@ -797,6 +1159,10 @@ Store<AppState> fakeStore({
   BaseKeyValueStorage? settings,
   TextClipboard? clipboard,
   DateTime Function()? clock,
+  BrowserOpener? webBrowser,
+  SsoReturnChannel? ssoReturn,
+  SsoPkce Function()? newPkce,
+  Duration accessRetry = Duration.zero,
 }) => Store<AppState>(
   initialState: initial ?? AppState.initial(),
   dependencies: (s) => AppDependencies(
@@ -809,6 +1175,10 @@ Store<AppState> fakeStore({
     // answers the platform channel itself.
     clipboard: clipboard ?? const SystemClipboard(),
     clock: clock ?? DateTime.now,
+    webBrowser: webBrowser ?? FakeWebBrowser(),
+    ssoChannel: ssoReturn ?? FakeSsoReturn(),
+    newPkce: newPkce ?? SsoPkce.random,
+    accessRetry: accessRetry,
   ),
 );
 

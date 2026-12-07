@@ -4,13 +4,15 @@ import 'package:models/error_hint.dart';
 import 'package:models/error_kind.dart';
 import 'package:models/grant.dart';
 import 'package:models/login_failure.dart';
+import 'package:models/sign_in_method_kind.dart';
 import 'package:wyrm_client/wyrm_client.dart' hide Grant;
 
 import '../../../wyrm/failures.dart';
 import '../../../wyrm/session.dart';
+import '../../../wyrm/sign_in.dart';
+import '../../../wyrm/sso.dart';
 import '../../app_state.dart';
 import '../../common/action.dart';
-import '../../session/models/session_state.dart';
 import '../../site/models/site_state.dart';
 import 'probe_gateway_action.dart';
 import 'set_login_progress_action.dart';
@@ -87,21 +89,26 @@ class LogInAction extends Action with WaitingAction {
     // decision 6: `password_due` clears without a new key).
     dispatchSync(SetLoginProgressAction(step: 1, probes: probes));
     final record = await deps.deviceRecords.read(gateways.first.origin, user);
-    final WyrmSession session;
+    // The switch's choice (ADR 0059): `local`, or an LDAP method's id;
+    // none on a gateway without company sign-in, which picks by the name.
+    final method = signInMethodFor(this);
+    final SignedIn signedIn;
     try {
-      session = await deps.login.open(
+      signedIn = await deps.login.open(
         gateways,
         user: user,
         password: password,
         device: record.usable ? record.deviceId : null,
+        method: method,
       );
     } on WyrmException catch (e) {
-      final wrong = e.status == StatusCode.of(Status.permissionDenied);
+      final refused = LoginRefused.of(e);
       dispatchSync(
         SetLoginProgressAction(
           step: 1,
-          failure: wrong ? LoginFailure.wrong : LoginFailure.unreachable,
+          failure: refused.failure,
           reason: AnswerFault.said(e.message),
+          facts: refused.facts,
         ),
       );
       // The page shows both inline (spec §5), so no dialog.
@@ -121,21 +128,87 @@ class LogInAction extends Action with WaitingAction {
       throw _unreachable(e, gateways.first).withDialog(false);
     }
 
-    // 3. Reading the role and the sites.
+    // 3. Reading the role and the sites; an account without a role stays
+    // on the page with its session (company-signin.md §1, `SignInNoRole`).
     dispatchSync(SetLoginProgressAction(step: 2));
-    final opened = await openedSession(this, session, user, gateways.first);
+    final opened = await signedInState(
+      this,
+      signedIn,
+      user: user,
+      gateway: gateways.first,
+      method: method ?? localMethod,
+    );
     return opened.copyWith(
       login: opened.login.copyWith(
         password: null,
         step: 0,
         failure: null,
         reason: null,
+        refusal: null,
         recent: remembered(state.login.recent, login.gateway!),
         // The welcome's preload starts from its first step.
         preload: 0,
         preloadLate: const IListConst([]),
       ),
     );
+  }
+}
+
+/// The method a password log-in names: the switch's choice while the
+/// gateway still offers it, else the one used last on this gateway, else
+/// `local`; null when the gateway offers no company sign-in.
+String? signInMethodFor(Action a) {
+  final ldap = [
+    for (final m in a.state.session.signInMethods)
+      if (m.kind == SignInMethodKind.ldap) m.id,
+  ];
+  if (ldap.isEmpty) {
+    return null;
+  }
+  bool offered(String? id) => id == localMethod || ldap.contains(id);
+  final origin = parseGateways(a.state.login.gateway ?? '').firstOrNull?.origin;
+  final last = origin == null ? null : a.state.session.lastKind[origin];
+  return [a.state.login.method, last].where(offered).firstOrNull ?? localMethod;
+}
+
+/// The state after a sign-in by password or by the browser: with a role,
+/// as [openedSession]; without one, the session is kept aside
+/// (`deps.roleless`) and `session.noRole` shows the no-role screen. Both
+/// remember [method] as the kind of account last used on [gateway].
+Future<AppState> signedInState(
+  Action a,
+  SignedIn signedIn, {
+  required String user,
+  required GatewayAddress gateway,
+  required String method,
+}) async {
+  final lastKind = a.state.session.lastKind.add(gateway.origin, method);
+  switch (signedIn) {
+    case SignedInSession(:final session):
+      final opened = await openedSession(a, session, user, gateway);
+      return opened.copyWith.session(lastKind: lastKind);
+    case SignedInNoRole(:final session):
+      // A browser sign-in does not know the name until the gateway says
+      // it; a gateway that does not leaves the card without one.
+      var name = user;
+      if (name.isEmpty) {
+        try {
+          name = (await session.identity()).sub.replaceFirst('user:', '');
+        } on Object {
+          // The card shows the method and the groups.
+        }
+      }
+      await a.deps.keepRoleless(session);
+      return a.state.copyWith.session(
+        token: null,
+        noRole: true,
+        account: name.isEmpty ? null : name,
+        accountMethod: method,
+        groups: session.groups.lock,
+        access: null,
+        accessFailed: false,
+        lastKind: lastKind,
+      );
   }
 }
 
@@ -171,8 +244,19 @@ Future<AppState> openedSession(
   // The idle lock's clock starts with the session (ADR 0050 §1.4).
   a.deps.idleLock.arm(Duration(minutes: a.state.device.lockAfter));
   final subject = me.sub.isEmpty ? user : me.sub;
+  await a.deps.dropRoleless();
   return a.state.copyWith(
-    session: SessionState(token: subject),
+    // what the log-in page read of the gateway (its sign-in methods, the
+    // kinds of account used last) stays; an account without a role has one
+    session: a.state.session.copyWith(
+      token: subject,
+      noRole: false,
+      account: null,
+      accountMethod: null,
+      groups: const IListConst([]),
+      access: null,
+      accessFailed: false,
+    ),
     site: SiteState(
       gateway: session.base,
       user: subject,

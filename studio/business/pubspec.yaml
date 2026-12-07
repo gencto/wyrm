@@ -9,6 +9,7 @@ environment:
 resolution: workspace
 
 dependencies:
+  app_links: ^7.2.2
   archive: ^4.7.1
   async_redux: ^30.0.0
   bonsoir: ^7.1.6
@@ -32,6 +33,7 @@ dependencies:
     path: ../storage
   # The broker protocol: gateway login, WebSocket CBOR frames, reconnects
   # (ADR 0009, 0037). Outside this workspace, so dart/ keeps its own CI.
+  url_launcher: ^6.3.3
   wyrm_client:
     path: ../../dart/wyrm_client
 

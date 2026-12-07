@@ -12,3 +12,4 @@ export 'src/frames.dart';
 export 'src/gateway.dart';
 export 'src/gateway_types.dart';
 export 'src/reconnect.dart';
+export 'src/sign_in_types.dart';

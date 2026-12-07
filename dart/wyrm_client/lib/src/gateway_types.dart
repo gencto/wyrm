@@ -13,6 +13,8 @@ import 'dart:typed_data';
 import 'package:freezed_annotation/freezed_annotation.dart';
 import 'package:wyrm_core/wyrm_core.dart';
 
+import 'sign_in_types.dart';
+
 part 'gateway_types.freezed.dart';
 
 /// The platform of a device record (`devices.rs` `PLATFORMS`).
@@ -146,11 +148,19 @@ abstract class GatewayInfo with _$GatewayInfo {
     /// The DNS and IP names of the gateway's certificate.
     @Default(<String>[]) List<String> names,
     @Default(DevicePolicy()) DevicePolicy devices,
+
+    /// The company sign-in methods in the order to offer them (ADR 0059).
+    @Default(<SignInOption>[]) List<SignInOption> signIn,
+
+    /// Who may log in with a local account.
+    @Default(LocalMode.on) LocalMode local,
   }) = _GatewayInfo;
 
   /// ADR 0050 decision 10: `site`, `version`, `tls`, `role`, `devices`,
   /// `min_studio` and `up` are required (all came with the endpoint);
-  /// `pair`, `ca_fp`, `ca` and `names` are optional.
+  /// `pair`, `ca_fp`, `ca` and `names` are optional, and so are `sign_in`
+  /// and `local` (ADR 0059): a gateway older than them has no method and
+  /// local accounts for everyone.
   factory GatewayInfo.fromValue(Value v) {
     final m = WireMap.of(v, 'GatewayInfo');
     return GatewayInfo(
@@ -168,6 +178,8 @@ abstract class GatewayInfo with _$GatewayInfo {
         VMap(m.map('devices').fields),
         'GatewayInfo.devices',
       ),
+      signIn: m.listOr('sign_in', SignInOption.fromValue),
+      local: m.nameOr('local', LocalMode.values, LocalMode.on),
     );
   }
 }
@@ -342,6 +354,14 @@ abstract class GatewaySession with _$GatewaySession {
 
     /// Seconds since the Unix epoch; 0 when the gateway did not say.
     @Default(0) int exp,
+
+    /// `code: "no_role"` (ADR 0059 §3.3): a company account signed in with
+    /// no role. The session reaches `/api/me`, the access request and the
+    /// sign-out, nothing else.
+    @Default(false) bool noRole,
+
+    /// The groups the IdP or the directory sent, with [noRole].
+    @Default(<String>[]) List<String> groups,
   }) = _GatewaySession;
 
   factory GatewaySession.fromValue(Value v) {
@@ -349,9 +369,11 @@ abstract class GatewaySession with _$GatewaySession {
     return GatewaySession(
       session: m.str('session'),
       exp: m.integerOr('exp', 0),
+      noRole: m.strOrNull('code') == SignInRefusal.noRole.wire,
+      groups: m.stringsOr('groups'),
     );
   }
 
   @override
-  String toString() => 'GatewaySession(exp: $exp)';
+  String toString() => 'GatewaySession(exp: $exp, noRole: $noRole)';
 }
