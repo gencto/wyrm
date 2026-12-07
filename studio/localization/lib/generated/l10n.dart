@@ -21426,6 +21426,76 @@ class S {
     );
   }
 
+  /// `Turn the method off`
+  String get signInTurnOff {
+    return Intl.message(
+      'Turn the method off',
+      name: 'signInTurnOff',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Its button goes from the log-in page and the people who signed in with it are signed out. The method, its groups and its secret stay.`
+  String get signInTurnOffNote {
+    return Intl.message(
+      'Its button goes from the log-in page and the people who signed in with it are signed out. The method, its groups and its secret stay.',
+      name: 'signInTurnOffNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Turn {label} off?`
+  String signInTurnOffTitle(Object label) {
+    return Intl.message(
+      'Turn $label off?',
+      name: 'signInTurnOffTitle',
+      desc: '',
+      args: [label],
+    );
+  }
+
+  /// `Turn off`
+  String get signInTurnOffConfirm {
+    return Intl.message(
+      'Turn off',
+      name: 'signInTurnOffConfirm',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Turn the method on`
+  String get signInTurnOn {
+    return Intl.message(
+      'Turn the method on',
+      name: 'signInTurnOn',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Its button comes back on the log-in page.`
+  String get signInTurnOnNote {
+    return Intl.message(
+      'Its button comes back on the log-in page.',
+      name: 'signInTurnOnNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `off`
+  String get signInOffPill {
+    return Intl.message('off', name: 'signInOffPill', desc: '', args: []);
+  }
+
+  /// `off`
+  String get signInOffTag {
+    return Intl.message('off', name: 'signInOffTag', desc: '', args: []);
+  }
+
   /// `Kind`
   String get signInColKind {
     return Intl.message('Kind', name: 'signInColKind', desc: '', args: []);

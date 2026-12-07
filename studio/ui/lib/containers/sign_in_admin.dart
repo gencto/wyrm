@@ -80,6 +80,7 @@ sealed class CompanyMethodVm extends Equatable {
     required this.id,
     required this.label,
     this.fromFile = false,
+    this.enabled = true,
     this.secretSet = false,
     this.secretAt,
     this.caSet = false,
@@ -92,6 +93,9 @@ sealed class CompanyMethodVm extends Equatable {
 
   /// The method comes from `wyrmd.json5`.
   final bool fromFile;
+
+  /// Off: kept, offered to nobody (ADR 0060 §2.6).
+  final bool enabled;
   final bool secretSet;
   final DateTime? secretAt;
 
@@ -115,6 +119,7 @@ sealed class CompanyMethodVm extends Equatable {
     id,
     label,
     fromFile,
+    enabled,
     secretSet,
     secretAt,
     caSet,
@@ -131,6 +136,7 @@ final class OidcMethodVm extends CompanyMethodVm {
     required this.issuer,
     required this.clientId,
     super.fromFile,
+    super.enabled,
     super.secretSet,
     super.secretAt,
     super.caSet,
@@ -183,6 +189,7 @@ final class LdapMethodVm extends CompanyMethodVm {
     required this.bindDn,
     required this.userBase,
     super.fromFile,
+    super.enabled,
     super.secretSet,
     super.secretAt,
     super.caSet,
@@ -380,6 +387,9 @@ enum MethodDeed {
   testUser,
   testAsYou,
   mapGroup,
+
+  /// Turn the method off, or on again.
+  switchOnOff,
   remove,
 }
 
@@ -508,7 +518,9 @@ DetailInspectorVm<SignInPick>? signInInspector(SignInAdminVm vm) {
     eyebrow: m.kind.label,
     title: m.label,
     keyName: m.id,
-    pill: m.fromFile
+    pill: !m.enabled
+        ? StatusPillVm(label: s.signInOffPill, tone: Tone.warn)
+        : m.fromFile
         ? StatusPillVm(label: s.signInFromFilePill, tone: Tone.neutral)
         : null,
     facts: [
@@ -658,6 +670,19 @@ DetailInspectorVm<SignInPick>? signInInspector(SignInAdminVm vm) {
         ],
       ),
       ActionGroupVm(
+        label: S.current.groupRun,
+        actions: [
+          ActionRowVm(
+            id: const DoMethod(.switchOnOff),
+            icon: m.enabled ? AppIcon.actionStop : AppIcon.actionPlay,
+            title: m.enabled ? s.signInTurnOff : s.signInTurnOn,
+            description: m.enabled ? s.signInTurnOffNote : s.signInTurnOnNote,
+            tone: m.enabled ? Tone.warn : Tone.neutral,
+            disabledReason: held,
+          ),
+        ],
+      ),
+      ActionGroupVm(
         label: S.current.groupRemove,
         actions: [
           ActionRowVm(
@@ -701,7 +726,11 @@ class SignInAdmin extends StatelessWidget {
           selected: m.id == vm.picked,
           cells: [
             CellVm(title: m.kind.tile, monospace: true),
-            CellVm(title: m.label, strong: true),
+            CellVm(
+              title: m.label,
+              strong: true,
+              tag: m.enabled ? null : S.current.signInOffTag,
+            ),
             CellVm(title: '${m.roleMap.length}', monospace: true),
             CellVm(
               title: m.secretLine,

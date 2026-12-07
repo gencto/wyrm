@@ -343,6 +343,9 @@ sealed class SignInMethodRecord with _$SignInMethodRecord {
 
     /// The method comes from `wyrmd.json5` (a changed file wins).
     @Default(false) bool fromFile,
+
+    /// Off: kept with its map and secret, offered to nobody (ADR 0060 §2.6).
+    @Default(true) bool enabled,
     String? caPem,
     required String issuer,
     required String clientId,
@@ -368,6 +371,7 @@ sealed class SignInMethodRecord with _$SignInMethodRecord {
     @Default(false) bool secretSet,
     int? secretAt,
     @Default(false) bool fromFile,
+    @Default(true) bool enabled,
     String? caPem,
     @Default(<String>[]) List<String> urls,
     @Default(LdapTls.ldaps) LdapTls tls,
@@ -403,6 +407,7 @@ sealed class SignInMethodRecord with _$SignInMethodRecord {
     final secretSet = m.boolean('secret_set');
     final secretAt = m.integerOrNull('secret_at');
     final fromFile = m.boolean('from_file');
+    final enabled = m.booleanOr('enabled', true);
     final caPem = m.strOrNull('ca_pem');
     return switch (m.name('kind', SignInKind.values)) {
       SignInKind.oidc => SignInMethodRecord.oidc(
@@ -414,6 +419,7 @@ sealed class SignInMethodRecord with _$SignInMethodRecord {
         secretSet: secretSet,
         secretAt: secretAt,
         fromFile: fromFile,
+        enabled: enabled,
         caPem: caPem,
         issuer: m.str('issuer'),
         clientId: m.str('client_id'),
@@ -434,6 +440,7 @@ sealed class SignInMethodRecord with _$SignInMethodRecord {
         secretSet: secretSet,
         secretAt: secretAt,
         fromFile: fromFile,
+        enabled: enabled,
         caPem: caPem,
         urls: m.strings('urls'),
         tls: m.name('tls', LdapTls.values),
@@ -459,6 +466,7 @@ sealed class SignInMethodRecord with _$SignInMethodRecord {
       'label': VStr(label),
       'reauth_days': VInt(reauthDays),
       'role_map': VArray([for (final r in roleMap) r.toValue()]),
+      'enabled': VBool(enabled),
       if (ca != null && ca.trim().isNotEmpty) 'ca_pem': VStr(ca),
       if (secret != null && secret.isNotEmpty) 'secret': VStr(secret),
       ...switch (this) {

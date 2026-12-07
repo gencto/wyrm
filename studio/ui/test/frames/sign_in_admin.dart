@@ -40,8 +40,9 @@ final _entra = OidcMethodVm(
   ],
 );
 
-final _corp = LdapMethodVm(
+LdapMethodVm _corp({bool enabled = true}) => LdapMethodVm(
   id: 'corp',
+  enabled: enabled,
   label: 'CORP',
   urls: const ['ldaps://dc1.corp.example', 'ldaps://dc2.corp.example'],
   caSet: true,
@@ -165,9 +166,10 @@ SignInAdminVm signInAdminData(
   bool answered = false,
   bool busy = false,
   bool locked = false,
+  bool corpOff = false,
 }) => SignInAdminVm(
   site: 'plant',
-  methods: [_entra, if (directory) _corp],
+  methods: [_entra, if (directory) _corp(enabled: !corpOff)],
   picked: switch (frame) {
     .methods => 'entra',
     .ldap => 'corp',
@@ -200,6 +202,7 @@ Widget signInAdmin(
   bool answered = false,
   bool busy = false,
   bool locked = false,
+  bool corpOff = false,
 }) => AccessPage(
   vm: AccessVm(
     site: 'plant',
@@ -215,6 +218,7 @@ Widget signInAdmin(
       answered: answered,
       busy: busy,
       locked: locked,
+      corpOff: corpOff,
     ),
   ),
   onTab: (_) {},

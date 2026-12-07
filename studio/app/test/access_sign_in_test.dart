@@ -255,6 +255,32 @@ void main() {
     await app.leave(t);
   });
 
+  testWidgets('Turn the method off, after a confirmation, and on again', (
+    t,
+  ) async {
+    final app = await shown(t);
+    await open(t, app);
+    await tap(t, app, onPage('Entra ID'));
+
+    await tap(t, app, onPage('Turn the method off'));
+    words.check('turn off dialog', app.words(t, find.byType(Dialog)));
+    await tap(t, app, inDialog.first);
+    expect(gw(app).methods['entra']!.enabled, isTrue, reason: 'cancelled');
+
+    await tap(t, app, onPage('Turn the method off'));
+    await tap(t, app, inDialog.last);
+    expect(find.byType(Dialog), findsNothing);
+    expect(gw(app).methods['entra']!.enabled, isFalse);
+    expect(gw(app).methods['entra']!.roleMap, entra.roleMap, reason: 'kept');
+    expect(gw(app).secrets.containsKey('entra'), isFalse, reason: 'kept');
+    words.check('off', on(t, app));
+
+    await tap(t, app, onPage('Turn the method on'));
+    expect(find.byType(Dialog), findsNothing, reason: 'on asks nothing');
+    expect(gw(app).methods['entra']!.enabled, isTrue);
+    await app.leave(t);
+  });
+
   testWidgets('Map a group, change its role, take the row out', (t) async {
     final app = await shown(t);
     await open(t, app);

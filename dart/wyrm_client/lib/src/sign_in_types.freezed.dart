@@ -1674,7 +1674,8 @@ mixin _$SignInMethodRecord {
 
  String get id; String get label; SignInIcon get icon; int get reauthDays; List<RoleMapRow> get roleMap; bool get secretSet;/// Seconds since the Unix epoch; null while no secret is set.
  int? get secretAt;/// The method comes from `wyrmd.json5` (a changed file wins).
- bool get fromFile; String? get caPem;
+ bool get fromFile;/// Off: kept with its map and secret, offered to nobody (ADR 0060 §2.6).
+ bool get enabled; String? get caPem;
 /// Create a copy of SignInMethodRecord
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -1686,20 +1687,20 @@ $SignInMethodRecordCopyWith<SignInMethodRecord> get copyWith => _$SignInMethodRe
 @override
 bool operator ==(Object other) {
   final _this = this as SignInMethodRecord;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is SignInMethodRecord&&(identical(other.id, _this.id) || other.id == _this.id)&&(identical(other.label, _this.label) || other.label == _this.label)&&(identical(other.icon, _this.icon) || other.icon == _this.icon)&&(identical(other.reauthDays, _this.reauthDays) || other.reauthDays == _this.reauthDays)&&const DeepCollectionEquality().equals(other.roleMap, _this.roleMap)&&(identical(other.secretSet, _this.secretSet) || other.secretSet == _this.secretSet)&&(identical(other.secretAt, _this.secretAt) || other.secretAt == _this.secretAt)&&(identical(other.fromFile, _this.fromFile) || other.fromFile == _this.fromFile)&&(identical(other.caPem, _this.caPem) || other.caPem == _this.caPem));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is SignInMethodRecord&&(identical(other.id, _this.id) || other.id == _this.id)&&(identical(other.label, _this.label) || other.label == _this.label)&&(identical(other.icon, _this.icon) || other.icon == _this.icon)&&(identical(other.reauthDays, _this.reauthDays) || other.reauthDays == _this.reauthDays)&&const DeepCollectionEquality().equals(other.roleMap, _this.roleMap)&&(identical(other.secretSet, _this.secretSet) || other.secretSet == _this.secretSet)&&(identical(other.secretAt, _this.secretAt) || other.secretAt == _this.secretAt)&&(identical(other.fromFile, _this.fromFile) || other.fromFile == _this.fromFile)&&(identical(other.enabled, _this.enabled) || other.enabled == _this.enabled)&&(identical(other.caPem, _this.caPem) || other.caPem == _this.caPem));
 }
 
 
 @override
 int get hashCode {
   final _this = this as SignInMethodRecord;
-  return Object.hash(runtimeType,_this.id,_this.label,_this.icon,_this.reauthDays,const DeepCollectionEquality().hash(_this.roleMap),_this.secretSet,_this.secretAt,_this.fromFile,_this.caPem);
+  return Object.hash(runtimeType,_this.id,_this.label,_this.icon,_this.reauthDays,const DeepCollectionEquality().hash(_this.roleMap),_this.secretSet,_this.secretAt,_this.fromFile,_this.enabled,_this.caPem);
 }
 
 @override
 String toString() {
   final _this = this as SignInMethodRecord;
-  return 'SignInMethodRecord(id: ${_this.id}, label: ${_this.label}, icon: ${_this.icon}, reauthDays: ${_this.reauthDays}, roleMap: ${_this.roleMap}, secretSet: ${_this.secretSet}, secretAt: ${_this.secretAt}, fromFile: ${_this.fromFile}, caPem: ${_this.caPem})';
+  return 'SignInMethodRecord(id: ${_this.id}, label: ${_this.label}, icon: ${_this.icon}, reauthDays: ${_this.reauthDays}, roleMap: ${_this.roleMap}, secretSet: ${_this.secretSet}, secretAt: ${_this.secretAt}, fromFile: ${_this.fromFile}, enabled: ${_this.enabled}, caPem: ${_this.caPem})';
 }
 
 
@@ -1710,7 +1711,7 @@ abstract mixin class $SignInMethodRecordCopyWith<$Res>  {
   factory $SignInMethodRecordCopyWith(SignInMethodRecord value, $Res Function(SignInMethodRecord) _then) = _$SignInMethodRecordCopyWithImpl;
 @useResult
 $Res call({
- String id, String label, SignInIcon icon, int reauthDays, List<RoleMapRow> roleMap, bool secretSet, int? secretAt, bool fromFile, String? caPem
+ String id, String label, SignInIcon icon, int reauthDays, List<RoleMapRow> roleMap, bool secretSet, int? secretAt, bool fromFile, bool enabled, String? caPem
 });
 
 
@@ -1727,7 +1728,7 @@ class _$SignInMethodRecordCopyWithImpl<$Res>
 
 /// Create a copy of SignInMethodRecord
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? label = null,Object? icon = null,Object? reauthDays = null,Object? roleMap = null,Object? secretSet = null,Object? secretAt = freezed,Object? fromFile = null,Object? caPem = freezed,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? label = null,Object? icon = null,Object? reauthDays = null,Object? roleMap = null,Object? secretSet = null,Object? secretAt = freezed,Object? fromFile = null,Object? enabled = null,Object? caPem = freezed,}) {
   return _then(_self.copyWith(
 id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
 as String,label: null == label ? _self.label : label // ignore: cast_nullable_to_non_nullable
@@ -1737,6 +1738,7 @@ as int,roleMap: null == roleMap ? _self.roleMap : roleMap // ignore: cast_nullab
 as List<RoleMapRow>,secretSet: null == secretSet ? _self.secretSet : secretSet // ignore: cast_nullable_to_non_nullable
 as bool,secretAt: freezed == secretAt ? _self.secretAt : secretAt // ignore: cast_nullable_to_non_nullable
 as int?,fromFile: null == fromFile ? _self.fromFile : fromFile // ignore: cast_nullable_to_non_nullable
+as bool,enabled: null == enabled ? _self.enabled : enabled // ignore: cast_nullable_to_non_nullable
 as bool,caPem: freezed == caPem ? _self.caPem : caPem // ignore: cast_nullable_to_non_nullable
 as String?,
   ));
@@ -1823,11 +1825,11 @@ return ldap(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String id,  String label,  SignInIcon icon,  int reauthDays,  List<RoleMapRow> roleMap,  bool secretSet,  int? secretAt,  bool fromFile,  String? caPem,  String issuer,  String clientId,  List<String> scopes,  String nameClaim,  String groupsClaim,  int recheckH,  String? redirectUri,  int? discoveredAt,  int? keys)?  oidc,TResult Function( String id,  String label,  SignInIcon icon,  int reauthDays,  List<RoleMapRow> roleMap,  bool secretSet,  int? secretAt,  bool fromFile,  String? caPem,  List<String> urls,  LdapTls tls,  String bindDn,  String userBase,  String userFilter,  LdapGroupsBy groups,  bool nested,  int timeoutS,  String? groupBase)?  ldap,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String id,  String label,  SignInIcon icon,  int reauthDays,  List<RoleMapRow> roleMap,  bool secretSet,  int? secretAt,  bool fromFile,  bool enabled,  String? caPem,  String issuer,  String clientId,  List<String> scopes,  String nameClaim,  String groupsClaim,  int recheckH,  String? redirectUri,  int? discoveredAt,  int? keys)?  oidc,TResult Function( String id,  String label,  SignInIcon icon,  int reauthDays,  List<RoleMapRow> roleMap,  bool secretSet,  int? secretAt,  bool fromFile,  bool enabled,  String? caPem,  List<String> urls,  LdapTls tls,  String bindDn,  String userBase,  String userFilter,  LdapGroupsBy groups,  bool nested,  int timeoutS,  String? groupBase)?  ldap,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case OidcMethodRecord() when oidc != null:
-return oidc(_that.id,_that.label,_that.icon,_that.reauthDays,_that.roleMap,_that.secretSet,_that.secretAt,_that.fromFile,_that.caPem,_that.issuer,_that.clientId,_that.scopes,_that.nameClaim,_that.groupsClaim,_that.recheckH,_that.redirectUri,_that.discoveredAt,_that.keys);case LdapMethodRecord() when ldap != null:
-return ldap(_that.id,_that.label,_that.icon,_that.reauthDays,_that.roleMap,_that.secretSet,_that.secretAt,_that.fromFile,_that.caPem,_that.urls,_that.tls,_that.bindDn,_that.userBase,_that.userFilter,_that.groups,_that.nested,_that.timeoutS,_that.groupBase);case _:
+return oidc(_that.id,_that.label,_that.icon,_that.reauthDays,_that.roleMap,_that.secretSet,_that.secretAt,_that.fromFile,_that.enabled,_that.caPem,_that.issuer,_that.clientId,_that.scopes,_that.nameClaim,_that.groupsClaim,_that.recheckH,_that.redirectUri,_that.discoveredAt,_that.keys);case LdapMethodRecord() when ldap != null:
+return ldap(_that.id,_that.label,_that.icon,_that.reauthDays,_that.roleMap,_that.secretSet,_that.secretAt,_that.fromFile,_that.enabled,_that.caPem,_that.urls,_that.tls,_that.bindDn,_that.userBase,_that.userFilter,_that.groups,_that.nested,_that.timeoutS,_that.groupBase);case _:
   return orElse();
 
 }
@@ -1845,11 +1847,11 @@ return ldap(_that.id,_that.label,_that.icon,_that.reauthDays,_that.roleMap,_that
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String id,  String label,  SignInIcon icon,  int reauthDays,  List<RoleMapRow> roleMap,  bool secretSet,  int? secretAt,  bool fromFile,  String? caPem,  String issuer,  String clientId,  List<String> scopes,  String nameClaim,  String groupsClaim,  int recheckH,  String? redirectUri,  int? discoveredAt,  int? keys)  oidc,required TResult Function( String id,  String label,  SignInIcon icon,  int reauthDays,  List<RoleMapRow> roleMap,  bool secretSet,  int? secretAt,  bool fromFile,  String? caPem,  List<String> urls,  LdapTls tls,  String bindDn,  String userBase,  String userFilter,  LdapGroupsBy groups,  bool nested,  int timeoutS,  String? groupBase)  ldap,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String id,  String label,  SignInIcon icon,  int reauthDays,  List<RoleMapRow> roleMap,  bool secretSet,  int? secretAt,  bool fromFile,  bool enabled,  String? caPem,  String issuer,  String clientId,  List<String> scopes,  String nameClaim,  String groupsClaim,  int recheckH,  String? redirectUri,  int? discoveredAt,  int? keys)  oidc,required TResult Function( String id,  String label,  SignInIcon icon,  int reauthDays,  List<RoleMapRow> roleMap,  bool secretSet,  int? secretAt,  bool fromFile,  bool enabled,  String? caPem,  List<String> urls,  LdapTls tls,  String bindDn,  String userBase,  String userFilter,  LdapGroupsBy groups,  bool nested,  int timeoutS,  String? groupBase)  ldap,}) {final _that = this;
 switch (_that) {
 case OidcMethodRecord():
-return oidc(_that.id,_that.label,_that.icon,_that.reauthDays,_that.roleMap,_that.secretSet,_that.secretAt,_that.fromFile,_that.caPem,_that.issuer,_that.clientId,_that.scopes,_that.nameClaim,_that.groupsClaim,_that.recheckH,_that.redirectUri,_that.discoveredAt,_that.keys);case LdapMethodRecord():
-return ldap(_that.id,_that.label,_that.icon,_that.reauthDays,_that.roleMap,_that.secretSet,_that.secretAt,_that.fromFile,_that.caPem,_that.urls,_that.tls,_that.bindDn,_that.userBase,_that.userFilter,_that.groups,_that.nested,_that.timeoutS,_that.groupBase);}
+return oidc(_that.id,_that.label,_that.icon,_that.reauthDays,_that.roleMap,_that.secretSet,_that.secretAt,_that.fromFile,_that.enabled,_that.caPem,_that.issuer,_that.clientId,_that.scopes,_that.nameClaim,_that.groupsClaim,_that.recheckH,_that.redirectUri,_that.discoveredAt,_that.keys);case LdapMethodRecord():
+return ldap(_that.id,_that.label,_that.icon,_that.reauthDays,_that.roleMap,_that.secretSet,_that.secretAt,_that.fromFile,_that.enabled,_that.caPem,_that.urls,_that.tls,_that.bindDn,_that.userBase,_that.userFilter,_that.groups,_that.nested,_that.timeoutS,_that.groupBase);}
 }
 /// A variant of `when` that fallback to returning `null`
 ///
@@ -1863,11 +1865,11 @@ return ldap(_that.id,_that.label,_that.icon,_that.reauthDays,_that.roleMap,_that
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String id,  String label,  SignInIcon icon,  int reauthDays,  List<RoleMapRow> roleMap,  bool secretSet,  int? secretAt,  bool fromFile,  String? caPem,  String issuer,  String clientId,  List<String> scopes,  String nameClaim,  String groupsClaim,  int recheckH,  String? redirectUri,  int? discoveredAt,  int? keys)?  oidc,TResult? Function( String id,  String label,  SignInIcon icon,  int reauthDays,  List<RoleMapRow> roleMap,  bool secretSet,  int? secretAt,  bool fromFile,  String? caPem,  List<String> urls,  LdapTls tls,  String bindDn,  String userBase,  String userFilter,  LdapGroupsBy groups,  bool nested,  int timeoutS,  String? groupBase)?  ldap,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String id,  String label,  SignInIcon icon,  int reauthDays,  List<RoleMapRow> roleMap,  bool secretSet,  int? secretAt,  bool fromFile,  bool enabled,  String? caPem,  String issuer,  String clientId,  List<String> scopes,  String nameClaim,  String groupsClaim,  int recheckH,  String? redirectUri,  int? discoveredAt,  int? keys)?  oidc,TResult? Function( String id,  String label,  SignInIcon icon,  int reauthDays,  List<RoleMapRow> roleMap,  bool secretSet,  int? secretAt,  bool fromFile,  bool enabled,  String? caPem,  List<String> urls,  LdapTls tls,  String bindDn,  String userBase,  String userFilter,  LdapGroupsBy groups,  bool nested,  int timeoutS,  String? groupBase)?  ldap,}) {final _that = this;
 switch (_that) {
 case OidcMethodRecord() when oidc != null:
-return oidc(_that.id,_that.label,_that.icon,_that.reauthDays,_that.roleMap,_that.secretSet,_that.secretAt,_that.fromFile,_that.caPem,_that.issuer,_that.clientId,_that.scopes,_that.nameClaim,_that.groupsClaim,_that.recheckH,_that.redirectUri,_that.discoveredAt,_that.keys);case LdapMethodRecord() when ldap != null:
-return ldap(_that.id,_that.label,_that.icon,_that.reauthDays,_that.roleMap,_that.secretSet,_that.secretAt,_that.fromFile,_that.caPem,_that.urls,_that.tls,_that.bindDn,_that.userBase,_that.userFilter,_that.groups,_that.nested,_that.timeoutS,_that.groupBase);case _:
+return oidc(_that.id,_that.label,_that.icon,_that.reauthDays,_that.roleMap,_that.secretSet,_that.secretAt,_that.fromFile,_that.enabled,_that.caPem,_that.issuer,_that.clientId,_that.scopes,_that.nameClaim,_that.groupsClaim,_that.recheckH,_that.redirectUri,_that.discoveredAt,_that.keys);case LdapMethodRecord() when ldap != null:
+return ldap(_that.id,_that.label,_that.icon,_that.reauthDays,_that.roleMap,_that.secretSet,_that.secretAt,_that.fromFile,_that.enabled,_that.caPem,_that.urls,_that.tls,_that.bindDn,_that.userBase,_that.userFilter,_that.groups,_that.nested,_that.timeoutS,_that.groupBase);case _:
   return null;
 
 }
@@ -1879,7 +1881,7 @@ return ldap(_that.id,_that.label,_that.icon,_that.reauthDays,_that.roleMap,_that
 
 
 class OidcMethodRecord extends SignInMethodRecord {
-  const OidcMethodRecord({required this.id, required this.label, this.icon = SignInIcon.generic, this.reauthDays = 30,  List<RoleMapRow> roleMap = const <RoleMapRow>[], this.secretSet = false, this.secretAt, this.fromFile = false, this.caPem, required this.issuer, required this.clientId,  List<String> scopes = const <String>[], this.nameClaim = 'preferred_username', this.groupsClaim = 'groups', this.recheckH = 4, this.redirectUri, this.discoveredAt, this.keys}): _roleMap = roleMap,_scopes = scopes,super._();
+  const OidcMethodRecord({required this.id, required this.label, this.icon = SignInIcon.generic, this.reauthDays = 30,  List<RoleMapRow> roleMap = const <RoleMapRow>[], this.secretSet = false, this.secretAt, this.fromFile = false, this.enabled = true, this.caPem, required this.issuer, required this.clientId,  List<String> scopes = const <String>[], this.nameClaim = 'preferred_username', this.groupsClaim = 'groups', this.recheckH = 4, this.redirectUri, this.discoveredAt, this.keys}): _roleMap = roleMap,_scopes = scopes,super._();
   
 
 @override final  String id;
@@ -1898,6 +1900,8 @@ class OidcMethodRecord extends SignInMethodRecord {
 @override final  int? secretAt;
 /// The method comes from `wyrmd.json5` (a changed file wins).
 @override@JsonKey() final  bool fromFile;
+/// Off: kept with its map and secret, offered to nobody (ADR 0060 §2.6).
+@override@JsonKey() final  bool enabled;
 @override final  String? caPem;
  final  String issuer;
  final  String clientId;
@@ -1927,18 +1931,18 @@ $OidcMethodRecordCopyWith<OidcMethodRecord> get copyWith => _$OidcMethodRecordCo
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is OidcMethodRecord&&(identical(other.id, id) || other.id == id)&&(identical(other.label, label) || other.label == label)&&(identical(other.icon, icon) || other.icon == icon)&&(identical(other.reauthDays, reauthDays) || other.reauthDays == reauthDays)&&const DeepCollectionEquality().equals(other.roleMap, _roleMap)&&(identical(other.secretSet, secretSet) || other.secretSet == secretSet)&&(identical(other.secretAt, secretAt) || other.secretAt == secretAt)&&(identical(other.fromFile, fromFile) || other.fromFile == fromFile)&&(identical(other.caPem, caPem) || other.caPem == caPem)&&(identical(other.issuer, issuer) || other.issuer == issuer)&&(identical(other.clientId, clientId) || other.clientId == clientId)&&const DeepCollectionEquality().equals(other.scopes, _scopes)&&(identical(other.nameClaim, nameClaim) || other.nameClaim == nameClaim)&&(identical(other.groupsClaim, groupsClaim) || other.groupsClaim == groupsClaim)&&(identical(other.recheckH, recheckH) || other.recheckH == recheckH)&&(identical(other.redirectUri, redirectUri) || other.redirectUri == redirectUri)&&(identical(other.discoveredAt, discoveredAt) || other.discoveredAt == discoveredAt)&&(identical(other.keys, keys) || other.keys == keys));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is OidcMethodRecord&&(identical(other.id, id) || other.id == id)&&(identical(other.label, label) || other.label == label)&&(identical(other.icon, icon) || other.icon == icon)&&(identical(other.reauthDays, reauthDays) || other.reauthDays == reauthDays)&&const DeepCollectionEquality().equals(other.roleMap, _roleMap)&&(identical(other.secretSet, secretSet) || other.secretSet == secretSet)&&(identical(other.secretAt, secretAt) || other.secretAt == secretAt)&&(identical(other.fromFile, fromFile) || other.fromFile == fromFile)&&(identical(other.enabled, enabled) || other.enabled == enabled)&&(identical(other.caPem, caPem) || other.caPem == caPem)&&(identical(other.issuer, issuer) || other.issuer == issuer)&&(identical(other.clientId, clientId) || other.clientId == clientId)&&const DeepCollectionEquality().equals(other.scopes, _scopes)&&(identical(other.nameClaim, nameClaim) || other.nameClaim == nameClaim)&&(identical(other.groupsClaim, groupsClaim) || other.groupsClaim == groupsClaim)&&(identical(other.recheckH, recheckH) || other.recheckH == recheckH)&&(identical(other.redirectUri, redirectUri) || other.redirectUri == redirectUri)&&(identical(other.discoveredAt, discoveredAt) || other.discoveredAt == discoveredAt)&&(identical(other.keys, keys) || other.keys == keys));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,id,label,icon,reauthDays,const DeepCollectionEquality().hash(_roleMap),secretSet,secretAt,fromFile,caPem,issuer,clientId,const DeepCollectionEquality().hash(_scopes),nameClaim,groupsClaim,recheckH,redirectUri,discoveredAt,keys);
+    return Object.hashAll([runtimeType,id,label,icon,reauthDays,const DeepCollectionEquality().hash(_roleMap),secretSet,secretAt,fromFile,enabled,caPem,issuer,clientId,const DeepCollectionEquality().hash(_scopes),nameClaim,groupsClaim,recheckH,redirectUri,discoveredAt,keys]);
 }
 
 @override
 String toString() {
-    return 'SignInMethodRecord.oidc(id: $id, label: $label, icon: $icon, reauthDays: $reauthDays, roleMap: $roleMap, secretSet: $secretSet, secretAt: $secretAt, fromFile: $fromFile, caPem: $caPem, issuer: $issuer, clientId: $clientId, scopes: $scopes, nameClaim: $nameClaim, groupsClaim: $groupsClaim, recheckH: $recheckH, redirectUri: $redirectUri, discoveredAt: $discoveredAt, keys: $keys)';
+    return 'SignInMethodRecord.oidc(id: $id, label: $label, icon: $icon, reauthDays: $reauthDays, roleMap: $roleMap, secretSet: $secretSet, secretAt: $secretAt, fromFile: $fromFile, enabled: $enabled, caPem: $caPem, issuer: $issuer, clientId: $clientId, scopes: $scopes, nameClaim: $nameClaim, groupsClaim: $groupsClaim, recheckH: $recheckH, redirectUri: $redirectUri, discoveredAt: $discoveredAt, keys: $keys)';
 }
 
 
@@ -1949,7 +1953,7 @@ abstract mixin class $OidcMethodRecordCopyWith<$Res> implements $SignInMethodRec
   factory $OidcMethodRecordCopyWith(OidcMethodRecord value, $Res Function(OidcMethodRecord) _then) = _$OidcMethodRecordCopyWithImpl;
 @override @useResult
 $Res call({
- String id, String label, SignInIcon icon, int reauthDays, List<RoleMapRow> roleMap, bool secretSet, int? secretAt, bool fromFile, String? caPem, String issuer, String clientId, List<String> scopes, String nameClaim, String groupsClaim, int recheckH, String? redirectUri, int? discoveredAt, int? keys
+ String id, String label, SignInIcon icon, int reauthDays, List<RoleMapRow> roleMap, bool secretSet, int? secretAt, bool fromFile, bool enabled, String? caPem, String issuer, String clientId, List<String> scopes, String nameClaim, String groupsClaim, int recheckH, String? redirectUri, int? discoveredAt, int? keys
 });
 
 
@@ -1966,7 +1970,7 @@ class _$OidcMethodRecordCopyWithImpl<$Res>
 
 /// Create a copy of SignInMethodRecord
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? label = null,Object? icon = null,Object? reauthDays = null,Object? roleMap = null,Object? secretSet = null,Object? secretAt = freezed,Object? fromFile = null,Object? caPem = freezed,Object? issuer = null,Object? clientId = null,Object? scopes = null,Object? nameClaim = null,Object? groupsClaim = null,Object? recheckH = null,Object? redirectUri = freezed,Object? discoveredAt = freezed,Object? keys = freezed,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? label = null,Object? icon = null,Object? reauthDays = null,Object? roleMap = null,Object? secretSet = null,Object? secretAt = freezed,Object? fromFile = null,Object? enabled = null,Object? caPem = freezed,Object? issuer = null,Object? clientId = null,Object? scopes = null,Object? nameClaim = null,Object? groupsClaim = null,Object? recheckH = null,Object? redirectUri = freezed,Object? discoveredAt = freezed,Object? keys = freezed,}) {
   return _then(OidcMethodRecord(
 id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
 as String,label: null == label ? _self.label : label // ignore: cast_nullable_to_non_nullable
@@ -1976,6 +1980,7 @@ as int,roleMap: null == roleMap ? _self._roleMap : roleMap // ignore: cast_nulla
 as List<RoleMapRow>,secretSet: null == secretSet ? _self.secretSet : secretSet // ignore: cast_nullable_to_non_nullable
 as bool,secretAt: freezed == secretAt ? _self.secretAt : secretAt // ignore: cast_nullable_to_non_nullable
 as int?,fromFile: null == fromFile ? _self.fromFile : fromFile // ignore: cast_nullable_to_non_nullable
+as bool,enabled: null == enabled ? _self.enabled : enabled // ignore: cast_nullable_to_non_nullable
 as bool,caPem: freezed == caPem ? _self.caPem : caPem // ignore: cast_nullable_to_non_nullable
 as String?,issuer: null == issuer ? _self.issuer : issuer // ignore: cast_nullable_to_non_nullable
 as String,clientId: null == clientId ? _self.clientId : clientId // ignore: cast_nullable_to_non_nullable
@@ -1997,7 +2002,7 @@ as int?,
 
 
 class LdapMethodRecord extends SignInMethodRecord {
-  const LdapMethodRecord({required this.id, required this.label, this.icon = SignInIcon.directory, this.reauthDays = 30,  List<RoleMapRow> roleMap = const <RoleMapRow>[], this.secretSet = false, this.secretAt, this.fromFile = false, this.caPem,  List<String> urls = const <String>[], this.tls = LdapTls.ldaps, required this.bindDn, required this.userBase, this.userFilter = '', this.groups = LdapGroupsBy.memberOf, this.nested = true, this.timeoutS = 5, this.groupBase}): _roleMap = roleMap,_urls = urls,super._();
+  const LdapMethodRecord({required this.id, required this.label, this.icon = SignInIcon.directory, this.reauthDays = 30,  List<RoleMapRow> roleMap = const <RoleMapRow>[], this.secretSet = false, this.secretAt, this.fromFile = false, this.enabled = true, this.caPem,  List<String> urls = const <String>[], this.tls = LdapTls.ldaps, required this.bindDn, required this.userBase, this.userFilter = '', this.groups = LdapGroupsBy.memberOf, this.nested = true, this.timeoutS = 5, this.groupBase}): _roleMap = roleMap,_urls = urls,super._();
   
 
 @override final  String id;
@@ -2014,6 +2019,7 @@ class LdapMethodRecord extends SignInMethodRecord {
 @override@JsonKey() final  bool secretSet;
 @override final  int? secretAt;
 @override@JsonKey() final  bool fromFile;
+@override@JsonKey() final  bool enabled;
 @override final  String? caPem;
  final  List<String> _urls;
 @JsonKey() List<String> get urls {
@@ -2042,18 +2048,18 @@ $LdapMethodRecordCopyWith<LdapMethodRecord> get copyWith => _$LdapMethodRecordCo
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is LdapMethodRecord&&(identical(other.id, id) || other.id == id)&&(identical(other.label, label) || other.label == label)&&(identical(other.icon, icon) || other.icon == icon)&&(identical(other.reauthDays, reauthDays) || other.reauthDays == reauthDays)&&const DeepCollectionEquality().equals(other.roleMap, _roleMap)&&(identical(other.secretSet, secretSet) || other.secretSet == secretSet)&&(identical(other.secretAt, secretAt) || other.secretAt == secretAt)&&(identical(other.fromFile, fromFile) || other.fromFile == fromFile)&&(identical(other.caPem, caPem) || other.caPem == caPem)&&const DeepCollectionEquality().equals(other.urls, _urls)&&(identical(other.tls, tls) || other.tls == tls)&&(identical(other.bindDn, bindDn) || other.bindDn == bindDn)&&(identical(other.userBase, userBase) || other.userBase == userBase)&&(identical(other.userFilter, userFilter) || other.userFilter == userFilter)&&(identical(other.groups, groups) || other.groups == groups)&&(identical(other.nested, nested) || other.nested == nested)&&(identical(other.timeoutS, timeoutS) || other.timeoutS == timeoutS)&&(identical(other.groupBase, groupBase) || other.groupBase == groupBase));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is LdapMethodRecord&&(identical(other.id, id) || other.id == id)&&(identical(other.label, label) || other.label == label)&&(identical(other.icon, icon) || other.icon == icon)&&(identical(other.reauthDays, reauthDays) || other.reauthDays == reauthDays)&&const DeepCollectionEquality().equals(other.roleMap, _roleMap)&&(identical(other.secretSet, secretSet) || other.secretSet == secretSet)&&(identical(other.secretAt, secretAt) || other.secretAt == secretAt)&&(identical(other.fromFile, fromFile) || other.fromFile == fromFile)&&(identical(other.enabled, enabled) || other.enabled == enabled)&&(identical(other.caPem, caPem) || other.caPem == caPem)&&const DeepCollectionEquality().equals(other.urls, _urls)&&(identical(other.tls, tls) || other.tls == tls)&&(identical(other.bindDn, bindDn) || other.bindDn == bindDn)&&(identical(other.userBase, userBase) || other.userBase == userBase)&&(identical(other.userFilter, userFilter) || other.userFilter == userFilter)&&(identical(other.groups, groups) || other.groups == groups)&&(identical(other.nested, nested) || other.nested == nested)&&(identical(other.timeoutS, timeoutS) || other.timeoutS == timeoutS)&&(identical(other.groupBase, groupBase) || other.groupBase == groupBase));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,id,label,icon,reauthDays,const DeepCollectionEquality().hash(_roleMap),secretSet,secretAt,fromFile,caPem,const DeepCollectionEquality().hash(_urls),tls,bindDn,userBase,userFilter,groups,nested,timeoutS,groupBase);
+    return Object.hashAll([runtimeType,id,label,icon,reauthDays,const DeepCollectionEquality().hash(_roleMap),secretSet,secretAt,fromFile,enabled,caPem,const DeepCollectionEquality().hash(_urls),tls,bindDn,userBase,userFilter,groups,nested,timeoutS,groupBase]);
 }
 
 @override
 String toString() {
-    return 'SignInMethodRecord.ldap(id: $id, label: $label, icon: $icon, reauthDays: $reauthDays, roleMap: $roleMap, secretSet: $secretSet, secretAt: $secretAt, fromFile: $fromFile, caPem: $caPem, urls: $urls, tls: $tls, bindDn: $bindDn, userBase: $userBase, userFilter: $userFilter, groups: $groups, nested: $nested, timeoutS: $timeoutS, groupBase: $groupBase)';
+    return 'SignInMethodRecord.ldap(id: $id, label: $label, icon: $icon, reauthDays: $reauthDays, roleMap: $roleMap, secretSet: $secretSet, secretAt: $secretAt, fromFile: $fromFile, enabled: $enabled, caPem: $caPem, urls: $urls, tls: $tls, bindDn: $bindDn, userBase: $userBase, userFilter: $userFilter, groups: $groups, nested: $nested, timeoutS: $timeoutS, groupBase: $groupBase)';
 }
 
 
@@ -2064,7 +2070,7 @@ abstract mixin class $LdapMethodRecordCopyWith<$Res> implements $SignInMethodRec
   factory $LdapMethodRecordCopyWith(LdapMethodRecord value, $Res Function(LdapMethodRecord) _then) = _$LdapMethodRecordCopyWithImpl;
 @override @useResult
 $Res call({
- String id, String label, SignInIcon icon, int reauthDays, List<RoleMapRow> roleMap, bool secretSet, int? secretAt, bool fromFile, String? caPem, List<String> urls, LdapTls tls, String bindDn, String userBase, String userFilter, LdapGroupsBy groups, bool nested, int timeoutS, String? groupBase
+ String id, String label, SignInIcon icon, int reauthDays, List<RoleMapRow> roleMap, bool secretSet, int? secretAt, bool fromFile, bool enabled, String? caPem, List<String> urls, LdapTls tls, String bindDn, String userBase, String userFilter, LdapGroupsBy groups, bool nested, int timeoutS, String? groupBase
 });
 
 
@@ -2081,7 +2087,7 @@ class _$LdapMethodRecordCopyWithImpl<$Res>
 
 /// Create a copy of SignInMethodRecord
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? label = null,Object? icon = null,Object? reauthDays = null,Object? roleMap = null,Object? secretSet = null,Object? secretAt = freezed,Object? fromFile = null,Object? caPem = freezed,Object? urls = null,Object? tls = null,Object? bindDn = null,Object? userBase = null,Object? userFilter = null,Object? groups = null,Object? nested = null,Object? timeoutS = null,Object? groupBase = freezed,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? label = null,Object? icon = null,Object? reauthDays = null,Object? roleMap = null,Object? secretSet = null,Object? secretAt = freezed,Object? fromFile = null,Object? enabled = null,Object? caPem = freezed,Object? urls = null,Object? tls = null,Object? bindDn = null,Object? userBase = null,Object? userFilter = null,Object? groups = null,Object? nested = null,Object? timeoutS = null,Object? groupBase = freezed,}) {
   return _then(LdapMethodRecord(
 id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
 as String,label: null == label ? _self.label : label // ignore: cast_nullable_to_non_nullable
@@ -2091,6 +2097,7 @@ as int,roleMap: null == roleMap ? _self._roleMap : roleMap // ignore: cast_nulla
 as List<RoleMapRow>,secretSet: null == secretSet ? _self.secretSet : secretSet // ignore: cast_nullable_to_non_nullable
 as bool,secretAt: freezed == secretAt ? _self.secretAt : secretAt // ignore: cast_nullable_to_non_nullable
 as int?,fromFile: null == fromFile ? _self.fromFile : fromFile // ignore: cast_nullable_to_non_nullable
+as bool,enabled: null == enabled ? _self.enabled : enabled // ignore: cast_nullable_to_non_nullable
 as bool,caPem: freezed == caPem ? _self.caPem : caPem // ignore: cast_nullable_to_non_nullable
 as String?,urls: null == urls ? _self._urls : urls // ignore: cast_nullable_to_non_nullable
 as List<String>,tls: null == tls ? _self.tls : tls // ignore: cast_nullable_to_non_nullable

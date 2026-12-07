@@ -465,6 +465,23 @@ Future<void> _method(
           ]),
         ),
       );
+    case MethodDeed.switchOnOff:
+      final on = !m.enabled;
+      if (on ||
+          await ConfirmDialog.ask(
+            context,
+            title: S.current.signInTurnOffTitle(m.label),
+            message: S.current.signInTurnOffNote,
+            confirm: S.current.signInTurnOffConfirm,
+            cancel: S.current.cancel,
+          )) {
+        await store.dispatchAndWait(
+          SaveSignInMethodAction.edit(switch (m) {
+            final OidcMethodRecord o => o.copyWith(enabled: on),
+            final LdapMethodRecord l => l.copyWith(enabled: on),
+          }),
+        );
+      }
     case MethodDeed.remove:
       if (await ConfirmDialog.ask(
         context,

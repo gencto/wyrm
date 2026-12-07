@@ -192,6 +192,17 @@ void main() {
       expect(m.fromFile, isTrue);
     });
 
+    test('a method without enabled is on; the body says which', () {
+      final m = SignInMethodRecord.fromValue(_oidc());
+      expect(m.enabled, isTrue);
+      expect(m.toBody(create: false)['enabled'], const VBool(true));
+      final off = SignInMethodRecord.fromValue(
+        VMap({..._ldap().v, 'enabled': const VBool(false)}),
+      );
+      expect(off.enabled, isFalse);
+      expect(off.toBody(create: false)['enabled'], const VBool(false));
+    });
+
     test('a body carries what the gateway reads, the secret only when set', () {
       final m = SignInMethodRecord.fromValue(_oidc());
       final create = m.toBody(create: true, secret: 's3cret');
