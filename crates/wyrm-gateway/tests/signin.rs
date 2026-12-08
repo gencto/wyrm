@@ -312,6 +312,8 @@ const USERS: &str = "ou=people,dc=corp,dc=example";
 struct Entry {
     dn: String,
     attrs: Vec<(String, Vec<String>)>,
+    /// Values that are not UTF-8 (a photo): `ldap3` puts them in `bin_attrs`.
+    bins: Vec<(String, Vec<Vec<u8>>)>,
     /// A person's password.
     password: Option<String>,
 }
@@ -335,6 +337,8 @@ struct Dir {
     asserted: Vec<String>,
     /// As OpenLDAP: `LDAP_MATCHING_RULE_IN_CHAIN` matches nothing.
     no_chain: bool,
+    /// `(base, attributes asked for)` of every search.
+    searches: Vec<(String, Vec<String>)>,
 }
 
 impl Dir {
@@ -351,6 +355,7 @@ impl Dir {
                 ),
             ],
             password: Some(password.into()),
+            ..Entry::default()
         });
     }
 
@@ -367,6 +372,7 @@ impl Dir {
                 ),
             ],
             password: None,
+            ..Entry::default()
         });
         dn
     }
@@ -465,7 +471,12 @@ async fn ldap_conn(mut s: TcpStream, dir: Arc<Mutex<Dir>>) {
                 let k = op.kids();
                 let base = k[0].text().to_lowercase();
                 let filter = &k[6];
+                let asked: Vec<String> = k
+                    .get(7)
+                    .map(|a| a.kids().iter().map(ber::Tlv::text).collect())
+                    .unwrap_or_default();
                 let mut d = dir.lock().unwrap();
+                d.searches.push((base.clone(), asked));
                 let all = d.entries.clone();
                 for e in all
                     .iter()
@@ -474,12 +485,14 @@ async fn ldap_conn(mut s: TcpStream, dir: Arc<Mutex<Dir>>) {
                     if !d.matches(filter, e) {
                         continue;
                     }
-                    let attrs: Vec<Vec<u8>> = e
-                        .attrs
-                        .iter()
-                        .map(|(name, vals)| {
+                    let bytes = e.attrs.iter().map(|(n, v)| {
+                        (n.clone(), v.iter().map(|s| s.as_bytes().to_vec()).collect())
+                    });
+                    let attrs: Vec<Vec<u8>> = bytes
+                        .chain(e.bins.iter().cloned())
+                        .map(|(name, vals): (String, Vec<Vec<u8>>)| {
                             let vals: Vec<Vec<u8>> =
-                                vals.iter().map(|v| ber::tlv(0x04, v.as_bytes())).collect();
+                                vals.iter().map(|v| ber::tlv(0x04, v)).collect();
                             ber::seq(
                                 0x30,
                                 &[ber::tlv(0x04, name.as_bytes()), ber::seq(0x31, &vals)],
@@ -1148,6 +1161,14 @@ struct Idp {
     force_nonce: Option<String>,
     refreshes: u32,
     key_reads: u32,
+    /// More claims of every ID token (ADR 0061).
+    extra: serde_json::Map<String, serde_json::Value>,
+    /// The UserInfo answer and its media type; `None` = HTTP 404.
+    userinfo: Option<(serde_json::Value, &'static str)>,
+    /// A refresh answer carries an ID token.
+    refresh_id_token: bool,
+    /// Refresh tokens already used: a second use is refused, as an IdP that rotates them.
+    used: std::collections::HashSet<String>,
 }
 
 type Shared = Arc<Mutex<Idp>>;
@@ -1159,6 +1180,9 @@ fn id_token(idp: &Idp, nonce: Option<&str>) -> String {
         "exp": now + 300, "iat": now, "auth_time": now,
         "preferred_username": idp.name, "groups": idp.groups,
     });
+    for (k, v) in &idp.extra {
+        claims[k] = v.clone();
+    }
     if let Some(n) = nonce {
         claims["nonce"] = serde_json::Value::from(n);
     }
@@ -1222,17 +1246,18 @@ async fn idp_token(
         }
         "refresh_token" => {
             idp.refreshes += 1;
-            if idp.refuse_refresh || !field("refresh_token").starts_with("rt-") {
+            let rt = field("refresh_token");
+            if idp.refuse_refresh || !rt.starts_with("rt-") || !idp.used.insert(rt) {
                 return refuse("invalid_grant");
             }
-            let token = id_token(&idp, None);
-            json(
-                StatusCode::OK,
-                serde_json::json!({
-                    "access_token": "at", "token_type": "Bearer", "id_token": token,
-                    "refresh_token": format!("rt-{}", idp.refreshes + 1),
-                }),
-            )
+            let mut answer = serde_json::json!({
+                "access_token": "at", "token_type": "Bearer",
+                "refresh_token": format!("rt-{}", idp.refreshes + 1),
+            });
+            if idp.refresh_id_token {
+                answer["id_token"] = serde_json::Value::from(id_token(&idp, None));
+            }
+            json(StatusCode::OK, answer)
         }
         _ => refuse("unsupported_grant_type"),
     }
@@ -1254,6 +1279,10 @@ async fn idp() -> (Shared, tokio::task::JoinHandle<()>) {
         force_nonce: None,
         refreshes: 0,
         key_reads: 0,
+        extra: serde_json::Map::new(),
+        userinfo: None,
+        refresh_id_token: true,
+        used: std::collections::HashSet::new(),
     }));
     let app = axum::Router::new()
         .route(
@@ -1267,6 +1296,7 @@ async fn idp() -> (Shared, tokio::task::JoinHandle<()>) {
                         "authorization_endpoint": format!("{i}/authorize"),
                         "token_endpoint": format!("{i}/token"),
                         "jwks_uri": format!("{i}/keys"),
+                        "userinfo_endpoint": format!("{i}/userinfo"),
                     }),
                 )
             }),
@@ -1283,6 +1313,27 @@ async fn idp() -> (Shared, tokio::task::JoinHandle<()>) {
             }),
         )
         .route("/token", post(idp_token))
+        .route(
+            "/userinfo",
+            get(
+                |State(idp): State<Shared>, headers: axum::http::HeaderMap| async move {
+                    use axum::response::IntoResponse;
+                    let bearer = headers.get("authorization").and_then(|v| v.to_str().ok());
+                    if bearer != Some("Bearer at") {
+                        return axum::http::StatusCode::UNAUTHORIZED.into_response();
+                    }
+                    match idp.lock().unwrap().userinfo.clone() {
+                        Some((v, media)) => (
+                            axum::http::StatusCode::OK,
+                            [(axum::http::header::CONTENT_TYPE, media)],
+                            v.to_string(),
+                        )
+                            .into_response(),
+                        None => axum::http::StatusCode::NOT_FOUND.into_response(),
+                    }
+                },
+            ),
+        )
         .with_state(shared.clone());
     let task = tokio::spawn(async move {
         axum::serve(l, app).await.unwrap();
@@ -1350,16 +1401,30 @@ const RETURN: &str = "http://127.0.0.1:47123/sso";
 /// What Studio and the browser do: start, the IdP's code, the callback, the redirect.
 /// The attempt, the one-time code and the answer of the callback.
 async fn browser(env: &Env, idp: &Shared, verifier: &str) -> (String, Option<String>, Reply) {
+    browser_as(env, idp, verifier, None).await
+}
+
+/// [`browser`] for *Sign in as you to test*: `admin` is the session that asks.
+async fn browser_as(
+    env: &Env,
+    idp: &Shared,
+    verifier: &str,
+    test_by: Option<&str>,
+) -> (String, Option<String>, Reply) {
+    let mut body = BTreeMap::from([
+        ("client".to_owned(), Value::from("studio")),
+        ("return".to_owned(), Value::from(RETURN)),
+        ("challenge".to_owned(), Value::from(s256(verifier).as_str())),
+    ]);
+    if test_by.is_some() {
+        body.insert("purpose".into(), Value::from("test"));
+    }
     let r = env
         .call(
             "POST",
             "/api/sso/entra/start",
-            None,
-            Some(map([
-                ("client", Value::from("studio")),
-                ("return", Value::from(RETURN)),
-                ("challenge", Value::from(s256(verifier).as_str())),
-            ])),
+            test_by,
+            Some(Value::Map(body)),
         )
         .await;
     assert_eq!(r.status, 200, "{:?}", r.body);
@@ -1954,4 +2019,582 @@ async fn a_directory_without_nested_groups_is_read_directly() {
 
     server.abort();
     env.stop();
+}
+
+// ---------- identity attributes (ADR 0061) ----------
+
+/// One row of a method's `attributes`.
+fn attr(name: &str, from: &str, kind: &str) -> Value {
+    map([
+        ("name", Value::from(name)),
+        ("from", Value::from(from)),
+        ("type", Value::from(kind)),
+    ])
+}
+
+fn attrs_of(me: &Value) -> BTreeMap<String, Value> {
+    match get(me, "attrs") {
+        Value::Map(m) => m.clone(),
+        other => panic!("attrs: {other:?} in {me:?}"),
+    }
+}
+
+/// Do the bytes of any file under `dir` hold `needle`?
+fn on_disk(dir: &std::path::Path, needle: &[u8]) -> bool {
+    std::fs::read_dir(dir).unwrap().any(|e| {
+        let e = e.unwrap();
+        if e.file_type().unwrap().is_dir() {
+            on_disk(&e.path(), needle)
+        } else {
+            let b = std::fs::read(e.path()).unwrap();
+            b.windows(needle.len()).any(|w| w == needle)
+        }
+    })
+}
+
+/// The same users store and state key in a new gateway: what a restart (or a promoted
+/// standby) starts with. The memory table is empty.
+async fn restart(env: &mut Env, name: &str) -> Env {
+    env.stop();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let copy = temp_dir(name);
+    copy_dir(&env.dir, &copy);
+    Env::start_in(copy).await
+}
+
+const DEPARTMENT: &str = "Packaging-4417";
+const PHONE: &str = "+380441230077";
+
+async fn oidc_session(env: &Env, idp: &Shared) -> String {
+    let (attempt, code, _) = browser(env, idp, VERIFIER).await;
+    let r = exchange(env, &attempt, &code.unwrap(), VERIFIER).await;
+    assert_eq!(r.status, 200, "{:?}", r.body);
+    text(&r.body, "session")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn oidc_attributes_live_in_memory_only() {
+    let mut env = Env::start("attrs-oidc").await;
+    let (idp, server) = idp().await;
+    let issuer = {
+        let mut i = idp.lock().unwrap();
+        i.extra.insert("department".into(), DEPARTMENT.into());
+        i.extra.insert("phone_number".into(), PHONE.into());
+        i.extra
+            .insert("address".into(), serde_json::json!({"country": "UA"}));
+        i.issuer.clone()
+    };
+    let admin = env.admin().await;
+    let mut country = attr("country", "address", "text");
+    if let Value::Map(m) = &mut country {
+        m.insert("field".into(), Value::from("country"));
+    }
+    let rows = Value::Array(vec![
+        attr("department", "department", "text"),
+        attr("phone", "phone_number", "text"),
+        country,
+    ]);
+    let method = with(oidc_method(&issuer), "attributes", rows);
+    env.ok("POST", "/api/sign-in/methods", &admin, method).await;
+    // a protocol claim is refused, in any case
+    let bad = with(
+        oidc_method(&issuer),
+        "attributes",
+        Value::Array(vec![attr("who", "SUB", "text")]),
+    );
+    let r = env
+        .call("PUT", "/api/sign-in/methods/entra", Some(&admin), Some(bad))
+        .await;
+    assert_eq!(r.status, 400, "{:?}", r.body);
+
+    let session = oidc_session(&env, &idp).await;
+    let me = env.call("GET", "/api/me", Some(&session), None).await.body;
+    assert_eq!(text(&me, "attrs_state"), "fresh");
+    let a = attrs_of(&me);
+    assert_eq!(a["department"], Value::from(DEPARTMENT));
+    assert_eq!(a["phone"], Value::from(PHONE));
+    assert_eq!(a["country"], Value::from("UA"));
+    assert!(matches!(get(&me, "attrs_at"), Value::UInt(_)));
+    // the admin's page shows them, and starts no read
+    let u = env
+        .call("GET", "/api/users/olena.k", Some(&admin), None)
+        .await
+        .body;
+    assert_eq!(attrs_of(&u)["department"], Value::from(DEPARTMENT));
+    // a local account maps nothing
+    let me_admin = env.call("GET", "/api/me", Some(&admin), None).await.body;
+    assert_eq!(text(&me_admin, "attrs_state"), "none");
+    assert_eq!(text(&me_admin, "source"), "local");
+
+    // never in the users store (WAL, snapshot) nor in the audit
+    for v in [DEPARTMENT, PHONE] {
+        assert!(!on_disk(&env.dir, v.as_bytes()), "{v} on disk");
+        assert!(!env.audited(|e| format!("{e:?}").contains(v)));
+    }
+    assert!(env.audited(|e| matches!(
+        e,
+        AuditEvent::SignInAttributes { names, .. } if names.len() == 3
+    )));
+
+    // a re-check whose ID token lacks a claim removes it
+    idp.lock().unwrap().extra.remove("department");
+    env.gw.recheck_company_after(7200).await;
+    let me = env.call("GET", "/api/me", Some(&session), None).await.body;
+    let a = attrs_of(&me);
+    assert!(!a.contains_key("department"), "{a:?}");
+    assert_eq!(a["phone"], Value::from(PHONE));
+    // a refresh answer without an ID token keeps the values as they are
+    {
+        let mut i = idp.lock().unwrap();
+        i.refresh_id_token = false;
+        i.extra.insert("department".into(), DEPARTMENT.into());
+    }
+    env.gw.recheck_company_after(7200).await;
+    let me = env.call("GET", "/api/me", Some(&session), None).await.body;
+    assert!(!attrs_of(&me).contains_key("department"));
+    assert_eq!(text(&me, "attrs_state"), "fresh");
+
+    // the IdP cannot be reached: the old values stay, stale
+    server.abort();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    env.gw.recheck_company_after(7200).await;
+    let me = env.call("GET", "/api/me", Some(&session), None).await.body;
+    assert_eq!(text(&me, "attrs_state"), "stale");
+    assert_eq!(attrs_of(&me)["phone"], Value::from(PHONE));
+
+    // an edit that does not name the mapping keeps it; `attributes: []` clears it and
+    // drops the values at once
+    let r = env
+        .call(
+            "PUT",
+            "/api/sign-in/methods/entra",
+            Some(&admin),
+            Some(oidc_method(&issuer)),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{:?}", r.body);
+    let listed = env
+        .call("GET", "/api/sign-in/methods", Some(&admin), None)
+        .await
+        .body;
+    let Value::Array(ms) = get(&listed, "methods") else {
+        panic!()
+    };
+    let Value::Array(rows) = get(&ms[0], "attributes") else {
+        panic!("{:?}", ms[0])
+    };
+    assert_eq!(rows.len(), 3);
+    let cleared = with(oidc_method(&issuer), "attributes", Value::Array(vec![]));
+    env.ok("PUT", "/api/sign-in/methods/entra", &admin, cleared)
+        .await;
+    let me = env.call("GET", "/api/me", Some(&session), None).await.body;
+    assert_eq!(text(&me, "attrs_state"), "none");
+    assert!(attrs_of(&me).is_empty());
+    env.stop();
+}
+
+/// After a restart the values come back through the refresh token, and a refill and a
+/// due re-check at once never use one refresh token twice (the mock IdP refuses that).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_refill_and_the_timer_share_one_refresh() {
+    let mut env = Env::start("attrs-refill").await;
+    let (idp, _server) = idp().await;
+    let issuer = {
+        let mut i = idp.lock().unwrap();
+        i.extra.insert("department".into(), DEPARTMENT.into());
+        i.issuer.clone()
+    };
+    let admin = env.admin().await;
+    let rows = Value::Array(vec![attr("department", "department", "text")]);
+    env.ok(
+        "POST",
+        "/api/sign-in/methods",
+        &admin,
+        with(oidc_method(&issuer), "attributes", rows),
+    )
+    .await;
+    let session = oidc_session(&env, &idp).await;
+
+    let env2 = restart(&mut env, "attrs-refill-2").await;
+    let (calls_before, used_before) = {
+        let i = idp.lock().unwrap();
+        (i.refreshes, i.used.len())
+    };
+    let gets = (0..6).map(|_| env2.call("GET", "/api/me", Some(&session), None));
+    let (answers, ()) = tokio::join!(
+        futures_util::future::join_all(gets),
+        env2.gw.recheck_company_after(7200)
+    );
+    for a in &answers {
+        assert_eq!(a.status, 200, "{:?}", a.body);
+    }
+    let (calls, used) = {
+        let i = idp.lock().unwrap();
+        (i.refreshes - calls_before, i.used.len() - used_before)
+    };
+    assert!(calls >= 1, "the refill or the timer refreshed");
+    assert_eq!(calls as usize, used, "no refresh token was sent twice");
+    assert!(!env2.audited(|e| matches!(
+        e,
+        AuditEvent::SessionsEnded {
+            why: "recheck_refused",
+            ..
+        }
+    )));
+    let me = env2.call("GET", "/api/me", Some(&session), None).await;
+    assert_eq!(me.status, 200);
+    assert_eq!(text(&me.body, "attrs_state"), "fresh");
+    assert_eq!(attrs_of(&me.body)["department"], Value::from(DEPARTMENT));
+}
+
+const DISPLAY: &str = "Ivanna Displayname-7731";
+const JPEG: [u8; 8] = [0xFF, 0xD8, 0xFF, 0xE0, 0, 16, b'J', b'F'];
+
+/// The directory with attributes on olena's entry, and a person whose entry has no
+/// `entryUUID` (their subject is the DN).
+fn corp_with_attrs() -> (Arc<Mutex<Dir>>, String) {
+    let (dir, operators) = corp();
+    {
+        let mut d = dir.lock().unwrap();
+        let e = d
+            .entries
+            .iter_mut()
+            .find(|e| e.dn.starts_with("uid=olena.k"))
+            .unwrap();
+        e.attrs.push(("displayName".into(), vec![DISPLAY.into()]));
+        e.attrs.push(("telephoneNumber".into(), vec![PHONE.into()]));
+        e.attrs
+            .push(("manager".into(), vec![format!("cn=Boss Man,{USERS}")]));
+        e.attrs
+            .push(("userPassword".into(), vec!["{SSHA}not-a-value".into()]));
+        e.bins.push(("jpegPhoto".into(), vec![JPEG.to_vec()]));
+        d.entries.push(Entry {
+            dn: format!("cn=dn.only,{USERS}"),
+            attrs: vec![
+                ("objectClass".into(), vec!["person".into()]),
+                ("uid".into(), vec!["dn.only".into()]),
+                ("displayName".into(), vec!["Dn Only".into()]),
+            ],
+            password: Some(PASSWORDS.guest.clone()),
+            ..Entry::default()
+        });
+    }
+    (dir, operators)
+}
+
+fn ldap_attrs_method(port: u16, operators: &str) -> Value {
+    let mut manager = attr("manager", "manager", "text");
+    if let Value::Map(m) = &mut manager {
+        m.insert("transform".into(), Value::from("rdn"));
+    }
+    let m = with(
+        ldap_method(port, operators),
+        "attributes",
+        Value::Array(vec![
+            attr("display_name", "displayName", "text"),
+            attr("phone", "telephoneNumber", "text"),
+            manager,
+            attr("photo", "jpegPhoto", "image"),
+            // a binary attribute as text gives no value
+            attr("badge", "jpegPhoto", "text"),
+        ]),
+    );
+    // the filter matches only the name as typed: a refill cannot search by it
+    with(
+        m,
+        "user_filter",
+        Value::from("(&(objectClass=person)(uid={login}))"),
+    )
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn ldap_attributes_refill_by_subject_and_the_gone_rule() {
+    let mut env = Env::start("attrs-ldap").await;
+    let (dir, operators) = corp_with_attrs();
+    let (port, server) = directory(dir.clone()).await;
+    let admin = env.admin().await;
+    env.ok(
+        "POST",
+        "/api/sign-in/methods",
+        &admin,
+        ldap_attrs_method(port, &operators),
+    )
+    .await;
+    // a secret-holding attribute is refused
+    let bad = with(
+        ldap_method(port, &operators),
+        "attributes",
+        Value::Array(vec![attr("pw", "userPassword", "text")]),
+    );
+    let r = env
+        .call("PUT", "/api/sign-in/methods/corp", Some(&admin), Some(bad))
+        .await;
+    assert_eq!(r.status, 400);
+
+    // the test: the mapped rows with their values or problems, and the names on the entry
+    let t = env
+        .call(
+            "POST",
+            "/api/sign-in/methods/corp/test",
+            Some(&admin),
+            Some(map([("user", Value::from("olena.k"))])),
+        )
+        .await;
+    assert_eq!(t.status, 200, "{:?}", t.body);
+    let found = get(&t.body, "found");
+    let names = strs(found, "names");
+    assert!(names.iter().any(|n| n == "displayName"), "{names:?}");
+    assert!(!names.iter().any(|n| n.eq_ignore_ascii_case("userPassword")));
+    let Value::Array(rows) = get(found, "attributes") else {
+        panic!("{found:?}")
+    };
+    let row = |n: &str| rows.iter().find(|r| text(r, "name") == n).unwrap().clone();
+    assert_eq!(text(&row("badge"), "problem"), "binary");
+    assert_eq!(text(&row("display_name"), "value"), DISPLAY);
+    // no search ever asked for a secret
+    assert!(!dir
+        .lock()
+        .unwrap()
+        .searches
+        .iter()
+        .any(|(_, a)| a.iter().any(|n| n.eq_ignore_ascii_case("userPassword"))));
+
+    let r = env.login("olena.k", PASSWORDS.olena.as_str(), None).await;
+    assert_eq!(r.status, 200, "{:?}", r.body);
+    let olena = text(&r.body, "session");
+    let me = env.call("GET", "/api/me", Some(&olena), None).await.body;
+    let a = attrs_of(&me);
+    assert_eq!(a["display_name"], Value::from(DISPLAY));
+    assert_eq!(a["manager"], Value::from("Boss Man"));
+    let Value::Str(photo) = &a["photo"] else {
+        panic!("{a:?}")
+    };
+    assert!(photo.starts_with("data:image/jpeg;base64,"), "{photo}");
+    assert!(!a.contains_key("badge"));
+    let r = env.login("dn.only", PASSWORDS.guest.as_str(), None).await;
+    assert_eq!(r.status, 200, "{:?}", r.body);
+    let dn_only = text(&r.body, "session");
+    assert!(!on_disk(&env.dir, DISPLAY.as_bytes()));
+
+    // after a restart: one search by subject for ten calls at once, with a filter that
+    // matches only the typed name
+    let mut env2 = restart(&mut env, "attrs-ldap-2").await;
+    dir.lock().unwrap().searches.clear();
+    let gets = (0..10).map(|_| env2.call("GET", "/api/me", Some(&olena), None));
+    for r in futures_util::future::join_all(gets).await {
+        assert_eq!(r.status, 200);
+    }
+    let me = env2.call("GET", "/api/me", Some(&olena), None).await.body;
+    assert_eq!(attrs_of(&me)["display_name"], Value::from(DISPLAY));
+    let searches = dir.lock().unwrap().searches.len();
+    assert_eq!(searches, 1, "one refill");
+    // the DN subject: a base read of the entry
+    let me = env2.call("GET", "/api/me", Some(&dn_only), None).await.body;
+    assert_eq!(attrs_of(&me)["display_name"], Value::from("Dn Only"));
+
+    // both people leave the directory
+    dir.lock()
+        .unwrap()
+        .entries
+        .retain(|e| !e.dn.starts_with("uid=olena.k") && !e.dn.starts_with("cn=dn.only"));
+    let mut env3 = restart(&mut env2, "attrs-ldap-3").await;
+    // a stable id the directory no longer has: the person is gone, the sessions end
+    let me = env3.call("GET", "/api/me", Some(&olena), None).await;
+    assert_eq!(me.status, 200);
+    assert_eq!(text(&me.body, "attrs_state"), "unavailable");
+    assert!(env3.audited(|e| matches!(
+        e,
+        AuditEvent::SessionsEnded { user, why: "not_in_directory" } if user == "olena.k"
+    )));
+    assert_eq!(
+        env3.call("GET", "/api/me", Some(&olena), None).await.status,
+        401
+    );
+    // a DN: a renamed entry looks gone, so only the values go
+    let me = env3.call("GET", "/api/me", Some(&dn_only), None).await;
+    assert_eq!(text(&me.body, "attrs_state"), "unavailable");
+    assert_eq!(
+        env3.call("GET", "/api/me", Some(&dn_only), None)
+            .await
+            .status,
+        200
+    );
+
+    // the directory is down: no values, no session ended
+    server.abort();
+    let env4 = restart(&mut env3, "attrs-ldap-4").await;
+    let me = env4.call("GET", "/api/me", Some(&dn_only), None).await;
+    assert_eq!(me.status, 200);
+    assert_eq!(text(&me.body, "attrs_state"), "unavailable");
+    assert_eq!(
+        env4.call("GET", "/api/me", Some(&dn_only), None)
+            .await
+            .status,
+        200
+    );
+}
+
+/// An https server on `localhost` that serves `/p.jpg` (a small JPEG) and `/big.jpg`
+/// (over 64 KiB); its self-signed certificate as PEM.
+async fn picture_server() -> (u16, String, tokio::task::JoinHandle<()>) {
+    use axum::routing::get;
+    let ck = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+    let key = rustls::pki_types::PrivateKeyDer::Pkcs8(ck.signing_key.serialize_der().into());
+    let cfg = rustls::ServerConfig::builder_with_provider(Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .unwrap()
+    .with_no_client_auth()
+    .with_single_cert(vec![ck.cert.der().clone()], key)
+    .unwrap();
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    l.set_nonblocking(true).unwrap();
+    let port = l.local_addr().unwrap().port();
+    let jpeg = |n: usize| [&JPEG[..], &vec![0u8; n][..]].concat();
+    let app = axum::Router::new()
+        .route("/p.jpg", get(move || async move { jpeg(32) }))
+        .route("/big.jpg", get(move || async move { jpeg(70 * 1024) }));
+    let rustls_cfg = axum_server::tls_rustls::RustlsConfig::from_config(Arc::new(cfg));
+    let server = axum_server::from_tcp_rustls(l, rustls_cfg).unwrap();
+    let task = tokio::spawn(async move {
+        server.serve(app.into_make_service()).await.unwrap();
+    });
+    (port, ck.cert.pem(), task)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn userinfo_and_a_picture_from_a_listed_host() {
+    let mut env = Env::start("attrs-userinfo").await;
+    let (idp, _server) = idp().await;
+    let (pport, ca, _pictures) = picture_server().await;
+    let issuer = idp.lock().unwrap().issuer.clone();
+    let info = |sub: &str, pic: &str| {
+        serde_json::json!({
+            "sub": sub, "department": DEPARTMENT,
+            "picture": format!("https://localhost:{pport}/{pic}"),
+        })
+    };
+    idp.lock().unwrap().userinfo = Some((info("sub-olena", "p.jpg"), "application/json"));
+    let admin = env.admin().await;
+    let rows = Value::Array(vec![
+        attr("department", "department", "text"),
+        attr("photo", "picture", "image"),
+    ]);
+    let hosts = list(&[&format!("localhost:{pport}")]);
+    let method = with(
+        with(
+            with(
+                with(oidc_method(&issuer), "attributes", rows.clone()),
+                "attributes_from",
+                Value::from("userinfo"),
+            ),
+            "picture_hosts",
+            hosts,
+        ),
+        "ca_pem",
+        Value::from(ca.as_str()),
+    );
+    env.ok("POST", "/api/sign-in/methods", &admin, method.clone())
+        .await;
+
+    let session = oidc_session(&env, &idp).await;
+    let me = env.call("GET", "/api/me", Some(&session), None).await.body;
+    let a = attrs_of(&me);
+    assert_eq!(a["department"], Value::from(DEPARTMENT), "{me:?}");
+    let Value::Str(photo) = &a["photo"] else {
+        panic!("{a:?}")
+    };
+    assert!(photo.starts_with("data:image/jpeg;base64,"));
+
+    // an answer about another person is dropped: the values stay, stale
+    idp.lock().unwrap().userinfo = Some((info("someone-else", "p.jpg"), "application/json"));
+    env.gw.recheck_company_after(7200).await;
+    let me = env.call("GET", "/api/me", Some(&session), None).await.body;
+    assert_eq!(text(&me, "attrs_state"), "stale");
+    assert_eq!(attrs_of(&me)["department"], Value::from(DEPARTMENT));
+
+    // the test shows what is wrong: a signed answer is not read
+    idp.lock().unwrap().userinfo = Some((info("sub-olena", "p.jpg"), "application/jwt"));
+    let (attempt, code, _) = browser_as(&env, &idp, VERIFIER, Some(&admin)).await;
+    let t = exchange(&env, &attempt, &code.unwrap(), VERIFIER).await;
+    let Value::Array(rows_t) = get(get(&t.body, "test"), "attributes") else {
+        panic!("{:?}", t.body)
+    };
+    assert!(rows_t.iter().all(|r| text(r, "problem") == "not_json"));
+
+    // a picture over 64 KiB, and one from a host that is not listed
+    idp.lock().unwrap().userinfo = Some((info("sub-olena", "big.jpg"), "application/json"));
+    let (attempt, code, _) = browser_as(&env, &idp, VERIFIER, Some(&admin)).await;
+    let t = exchange(&env, &attempt, &code.unwrap(), VERIFIER).await;
+    let Value::Array(rows_t) = get(get(&t.body, "test"), "attributes") else {
+        panic!()
+    };
+    let photo = rows_t.iter().find(|r| text(r, "name") == "photo").unwrap();
+    assert_eq!(text(photo, "problem"), "too_large");
+    idp.lock().unwrap().userinfo = Some((info("sub-olena", "p.jpg"), "application/json"));
+    let unlisted = with(method, "picture_hosts", list(&[]));
+    env.ok("PUT", "/api/sign-in/methods/entra", &admin, unlisted)
+        .await;
+    let (attempt, code, _) = browser_as(&env, &idp, VERIFIER, Some(&admin)).await;
+    let t = exchange(&env, &attempt, &code.unwrap(), VERIFIER).await;
+    let Value::Array(rows_t) = get(get(&t.body, "test"), "attributes") else {
+        panic!()
+    };
+    let photo = rows_t.iter().find(|r| text(r, "name") == "photo").unwrap();
+    assert_eq!(text(photo, "problem"), "host_not_listed");
+    env.stop();
+}
+
+/// A writer that keeps every log line in memory.
+#[derive(Clone, Default)]
+struct Captured(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for Captured {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(b);
+        Ok(b.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// No attribute value reaches a log line of the gateway, at any level (ADR 0061 §2.8).
+/// The subscriber is the process's: it also hears the other tests of this file, which use
+/// the same values.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn no_attribute_value_in_any_log_line() {
+    let out = Captured::default();
+    let w = out.clone();
+    let sub = tracing_subscriber::fmt()
+        .with_env_filter("wyrm_gateway=trace")
+        .with_writer(move || w.clone())
+        .finish();
+    tracing::subscriber::set_global_default(sub).unwrap();
+
+    let mut env = Env::start("attrs-log").await;
+    let (dir, operators) = corp_with_attrs();
+    let (port, _server) = directory(dir).await;
+    let admin = env.admin().await;
+    env.ok(
+        "POST",
+        "/api/sign-in/methods",
+        &admin,
+        ldap_attrs_method(port, &operators),
+    )
+    .await;
+    let r = env.login("olena.k", PASSWORDS.olena.as_str(), None).await;
+    let olena = text(&r.body, "session");
+    let me = env.call("GET", "/api/me", Some(&olena), None).await.body;
+    assert_eq!(attrs_of(&me)["display_name"], Value::from(DISPLAY));
+    let env2 = restart(&mut env, "attrs-log-2").await;
+    let me = env2.call("GET", "/api/me", Some(&olena), None).await.body;
+    assert_eq!(attrs_of(&me)["display_name"], Value::from(DISPLAY));
+
+    let logged = String::from_utf8_lossy(&out.0.lock().unwrap()).to_string();
+    assert!(!logged.is_empty(), "the subscriber saw the gateway");
+    for v in [DISPLAY, PHONE, "Boss Man"] {
+        assert!(!logged.contains(v), "{v} in the log");
+    }
 }

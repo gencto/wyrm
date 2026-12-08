@@ -328,6 +328,9 @@ fn method_value(gw: &Gateway, m: &Method) -> Value {
     if !sealed.is_empty() {
         v.insert("secret_at".into(), Value::UInt(at));
     }
+    if let Some(a) = m.attributes() {
+        v.extend(mapping_value(a));
+    }
     let mut put = |k: &str, val: Value| {
         v.insert(k.to_owned(), val);
     };
@@ -368,6 +371,34 @@ fn method_value(gw: &Gateway, m: &Method) -> Value {
         }
     }
     Value::Map(v)
+}
+
+/// `attributes`, `attributes_from` and `picture_hosts` of a method (ADR 0061 §2.1): the
+/// names and claims it maps, never a value.
+fn mapping_value(a: &attrs::AttrMapping) -> [(String, Value); 3] {
+    let rows = a
+        .rows
+        .iter()
+        .map(|r| {
+            let mut m = BTreeMap::from([
+                ("name".to_owned(), Value::from(r.name.as_str())),
+                ("from".to_owned(), Value::from(r.from.as_str())),
+                ("type".to_owned(), Value::from(r.kind.name())),
+            ]);
+            if let Some(f) = &r.field {
+                m.insert("field".into(), Value::from(f.as_str()));
+            }
+            if let Some(t) = r.transform {
+                m.insert("transform".into(), Value::from(t.name()));
+            }
+            Value::Map(m)
+        })
+        .collect();
+    [
+        ("attributes".to_owned(), Value::Array(rows)),
+        ("attributes_from".to_owned(), Value::from(a.from.name())),
+        ("picture_hosts".to_owned(), strs(&a.picture_hosts)),
+    ]
 }
 
 /// `GET /api/sign-in/methods` → `{methods, local, local_set, roles}`.
