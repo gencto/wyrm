@@ -22,6 +22,7 @@ wyrm_core::name_enum! {
         Check => "check",
         History => "history",
         Doc => "doc",
+        Me => "me",
     }
 }
 
@@ -39,6 +40,7 @@ impl From<OpName> for crate::DeniedFor {
             OpName::Check => Self::Check,
             OpName::History => Self::History,
             OpName::Doc => Self::Doc,
+            OpName::Me => Self::Me,
         }
     }
 }
@@ -91,6 +93,9 @@ pub(crate) enum Op {
     Doc {
         suffix: DocSuffix,
     },
+    /// The user's own document (`GET /api/me`) as a stream: now, then on every change
+    /// (ADR 0062). It takes no key.
+    Me,
 }
 
 /// What an op needs on its key before it runs.
@@ -116,6 +121,8 @@ pub(crate) enum Run {
     Subscribe,
     /// Ends the stream `sub`.
     Close(u64),
+    /// A `me` stream.
+    Me,
     /// One request, one answer (`invoke` streams values before it).
     Once(Once),
 }
@@ -165,6 +172,7 @@ impl Op {
             Op::Check(_) => OpName::Check,
             Op::History { .. } => OpName::History,
             Op::Doc { .. } => OpName::Doc,
+            Op::Me => OpName::Me,
         }
     }
 
@@ -196,6 +204,8 @@ impl Op {
                 ]),
                 Run::Once(Once::Doc(suffix)),
             ),
+            // the user's own grants: nothing to check, nothing on a key
+            Op::Me => (Right::OwnStream, Run::Me),
         }
     }
 }
@@ -254,6 +264,7 @@ mod tests {
             OpName::Doc => Op::Doc {
                 suffix: DocSuffix::State,
             },
+            OpName::Me => Op::Me,
         }
     }
 
@@ -269,7 +280,7 @@ mod tests {
             let want = match name {
                 OpName::Meta | OpName::Children | OpName::List => list.clone(),
                 OpName::Subscribe => Right::Any("~val", Perm::Read),
-                OpName::Unsubscribe => Right::OwnStream,
+                OpName::Unsubscribe | OpName::Me => Right::OwnStream,
                 OpName::Set => on("~set", Perm::Write),
                 OpName::Invoke | OpName::Check => act.clone(),
                 OpName::History => Right::History,
@@ -280,10 +291,13 @@ mod tests {
             };
             let (right, run) = op.route();
             assert_eq!(right, want, "{}", name.name());
-            let streams = matches!(run, Run::List | Run::Subscribe | Run::Close(_));
+            let streams = matches!(run, Run::List | Run::Subscribe | Run::Close(_) | Run::Me);
             assert_eq!(
                 streams,
-                matches!(name, OpName::List | OpName::Subscribe | OpName::Unsubscribe),
+                matches!(
+                    name,
+                    OpName::List | OpName::Subscribe | OpName::Unsubscribe | OpName::Me
+                ),
                 "{}",
                 name.name()
             );

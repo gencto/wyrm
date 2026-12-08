@@ -102,6 +102,7 @@ wyrm_core::name_enum! {
         Unsubscribe => "unsubscribe",
         History => "history",
         Doc => "doc",
+        Me => "me",
         ConfirmRequired => "confirm_required",
         Rollback => "rollback",
         AutoInstall => "auto_install",

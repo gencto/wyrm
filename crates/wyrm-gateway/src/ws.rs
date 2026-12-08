@@ -3,8 +3,12 @@
 //! Client → gateway:
 //! `{id: uint, op: tstr, key: tstr, value?, action?: tstr, args?, sub?: uint, suffix?: tstr}`
 //! with `op` one of `meta`, `children`, `list`, `subscribe`, `unsubscribe`,
-//! `set`, `invoke`, `check`, `history`, `doc`. `key` is a full node
+//! `set`, `invoke`, `check`, `history`, `doc`, `me`. `key` is a full node
 //! key (`wy/<site>/…`, no suffix); `subscribe` takes a pattern (`*`, `**`).
+//! `me` takes no key: it streams the user's own document (`GET /api/me`, with
+//! `reach` and `admin`), first as it is, then once each time the socket's
+//! recheck finds it changed (ADR 0062); its id must not be 0. `/api/info`
+//! names it in `features.me_stream`.
 //! `unsubscribe` ends the `list` or `subscribe` stream whose request id is
 //! `sub`. `history` takes `args {from, to?, agg?, window?, limit?}` (spec 01
 //! `~val?history=`) and answers `result: [[t, v, q] | [t_start, v], …]`.
@@ -26,6 +30,7 @@
 //!   * `list`: `refreshed {children: [{name, meta}]}`, `added|changed {name,
 //!     meta}`, `removed|connected {name}`, `disconnected {name?}`;
 //!   * `subscribe`: `sample {key, v, q, t, qual?}`, `removed {key}`;
+//!   * `me`: `me {me: <the document>}`;
 //!   * `invoke`: `value {v}` for every result but the last, which is the
 //!     `result` of the final `ok`;
 //!   * `closed {}` when a stream ends on the Zenoh side; a `subscribe` that
@@ -79,8 +84,6 @@ pub const MAX_STREAMS: usize = 64;
 /// One-shot requests in flight per connection.
 pub const MAX_INFLIGHT: usize = 32;
 const OUT_QUEUE: usize = 1024;
-/// How often an open socket re-reads the user (revocation, role changes).
-const RECHECK: Duration = Duration::from_secs(15);
 
 enum Out {
     Frame(Value),
@@ -272,6 +275,16 @@ struct Conn {
     inflight: Arc<Semaphore>,
     /// A person's own login over a person's transport (see [`serve_frames`]).
     human: bool,
+    /// The user's document (`GET /api/me`) as the last recheck found it, for the `me`
+    /// streams (ADR 0062); `None` until one opens.
+    me: watch::Sender<Option<Arc<Value>>>,
+}
+
+/// The kind of a stream a request opens.
+enum Stream {
+    List,
+    Subscribe,
+    Me,
 }
 
 /// One request frame, decoded: its op carries the fields it needs ([`op`]).
@@ -394,12 +407,13 @@ pub(crate) async fn serve_frames<St, Si>(
         grants: watch::channel(Arc::new(p.grants.clone())).0,
         inflight: Arc::new(Semaphore::new(MAX_INFLIGHT)),
         human: transport_human && p.is_person(),
+        me: watch::channel(None).0,
     });
     let claims = p.claims.clone();
     let left = Duration::from_secs(claims.exp.saturating_sub(wyrm_core::clock::now_s()));
     let expiry = tokio::time::sleep(left);
     tokio::pin!(expiry);
-    let mut recheck = tokio::time::interval(RECHECK);
+    let mut recheck = tokio::time::interval(st.gw.cfg.recheck);
     recheck.tick().await;
     let mut stop = st.stop.clone();
     let mut streams: HashMap<u64, JoinHandle<()>> = HashMap::new();
@@ -419,7 +433,10 @@ pub(crate) async fn serve_frames<St, Si>(
             },
             _ = &mut expiry => break Some((4001, "session expired")),
             _ = recheck.tick() => match conn.gw.resolve(claims.clone()) {
-                Some(np) => conn.update_grants(np.grants),
+                Some(np) => {
+                    conn.update_me(&np);
+                    conn.update_grants(np.grants);
+                }
                 None => break Some((4001, "session revoked")),
             },
             _ = stop.changed() => break Some((1001, "gateway stopping")),
@@ -503,6 +520,8 @@ impl Conn {
         let (right, run) = op.route();
         // closing one of the caller's own streams needs no key, no right and no budget
         let closing = matches!(run, Run::Close(_));
+        // the user's own document is on no key
+        let keyless = closing || run == Run::Me;
         // one budget for all of the user's sockets (review GW-2)
         if !closing && !self.gw.request_allowed(&p.name) {
             self.send(err_frame(
@@ -516,7 +535,7 @@ impl Conn {
         // A downstream site is checked as the own site (ADR 0007); a write
         // carries a token for it, and it decides too (ADR 0018).
         let own = self.gw.as_own(&key);
-        if !closing {
+        if !keyless {
             if let Err(msg) = check_key(self.gw.site(), &own, run == Run::Subscribe) {
                 self.send(err_frame(id, Status::InvalidParameter.code(), &msg))
                     .await;
@@ -541,7 +560,7 @@ impl Conn {
             self.send(self.deny(&p, id, name, &key)).await;
             return true;
         }
-        let subscribe = match run {
+        let kind = match run {
             Run::Close(sub) => {
                 let reply = match streams.remove(&sub) {
                     Some(h) => {
@@ -566,8 +585,19 @@ impl Conn {
                 });
                 return true;
             }
-            Run::List => false,
-            Run::Subscribe => true,
+            Run::List => Stream::List,
+            Run::Subscribe => Stream::Subscribe,
+            // the client drops events of id 0 (no request has it)
+            Run::Me if id == 0 => {
+                self.send(err_frame(
+                    id,
+                    Status::InvalidParameter.code(),
+                    "a stream needs an id other than 0",
+                ))
+                .await;
+                return true;
+            }
+            Run::Me => Stream::Me,
         };
         if streams.contains_key(&id) {
             self.send(err_frame(
@@ -583,14 +613,60 @@ impl Conn {
                 .await;
             return true;
         }
-        let me = self.clone();
-        let h = if subscribe {
-            tokio::spawn(async move { me.subscribe(p, id, key).await })
-        } else {
-            tokio::spawn(async move { me.list(p, id, key).await })
+        let conn = self.clone();
+        let h = match kind {
+            Stream::Subscribe => tokio::spawn(async move { conn.subscribe(p, id, key).await }),
+            Stream::List => tokio::spawn(async move { conn.list(p, id, key).await }),
+            Stream::Me => tokio::spawn(async move { conn.me_stream(p, id).await }),
         };
         streams.insert(id, h);
         true
+    }
+
+    /// The `me` stream (ADR 0062): the user's document now, then once each time a recheck
+    /// finds it changed ([`Conn::update_me`]); a recheck that finds it the same sends
+    /// nothing.
+    async fn me_stream(&self, p: Principal, id: u64) {
+        let mut rx = self.me.subscribe();
+        let now = Arc::new(crate::http::me_value(&self.gw, &p));
+        self.me.send_if_modified(|cur| {
+            if cur.as_deref() == Some(&*now) {
+                false
+            } else {
+                *cur = Some(now.clone());
+                true
+            }
+        });
+        rx.borrow_and_update();
+        let mut doc = now;
+        loop {
+            self.send(event_frame(id, "me", [("me", (*doc).clone())]))
+                .await;
+            if rx.changed().await.is_err() {
+                return;
+            }
+            match rx.borrow_and_update().clone() {
+                Some(d) => doc = d,
+                None => return,
+            }
+        }
+    }
+
+    /// The user's document as a recheck found it, for the `me` streams of this socket;
+    /// built only while one is open.
+    fn update_me(&self, p: &Principal) {
+        if self.me.receiver_count() == 0 {
+            return;
+        }
+        let doc = crate::http::me_value(&self.gw, p);
+        self.me.send_if_modified(|cur| {
+            if cur.as_deref() == Some(&doc) {
+                false
+            } else {
+                *cur = Some(Arc::new(doc));
+                true
+            }
+        });
     }
 
     /// `step_up: config` (ADR 0050 §1.3): a `set` on a point writable at `config`, or an

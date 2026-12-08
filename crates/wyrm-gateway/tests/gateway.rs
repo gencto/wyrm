@@ -58,13 +58,19 @@ impl Env {
     }
 
     async fn start_with(name: &str, ttl: Duration, devices: wyrm_gateway::DevicePolicy) -> Self {
-        Self::start_opts(name, ttl, devices, true).await
+        Self::start_opts(name, ttl, devices, true, |_| {}).await
+    }
+
+    /// A gateway whose config `tweak` changes first.
+    async fn start_cfg(name: &str, tweak: impl FnOnce(&mut GatewayConfig)) -> Self {
+        let devices = wyrm_gateway::DevicePolicy::default();
+        Self::start_opts(name, wyrm_gateway::SESSION_TTL, devices, true, tweak).await
     }
 
     /// A gateway with no user yet (a new broker: ADR 0051 §3).
     async fn start_empty(name: &str) -> Self {
         let devices = wyrm_gateway::DevicePolicy::default();
-        Self::start_opts(name, wyrm_gateway::SESSION_TTL, devices, false).await
+        Self::start_opts(name, wyrm_gateway::SESSION_TTL, devices, false, |_| {}).await
     }
 
     async fn start_opts(
@@ -72,6 +78,7 @@ impl Env {
         ttl: Duration,
         devices: wyrm_gateway::DevicePolicy,
         admin: bool,
+        tweak: impl FnOnce(&mut GatewayConfig),
     ) -> Self {
         let mut roles = RoleTable::default();
         roles.insert(
@@ -100,6 +107,7 @@ impl Env {
         cfg.session_ttl = ttl;
         cfg.roles = roles;
         cfg.devices = devices;
+        tweak(&mut cfg);
         let gw = Gateway::open(cfg, b"test state key").unwrap();
         let audit = Arc::new(Mutex::new(Vec::new()));
         let sink = audit.clone();
@@ -2520,5 +2528,167 @@ async fn approving_a_config_step_needs_the_step_up() {
     );
     agent.stop().await;
     engine.stop().await;
+    env.stop().await;
+}
+
+/// The level name of `reach.<section>.<which>` in a `/api/me` document.
+fn reach_of(me: &Value, section: &str, which: &str) -> String {
+    match get(get(get(me, "reach"), section), which) {
+        Value::Str(s) => s.clone(),
+        v => panic!("reach.{section}.{which}: {v:?} in {me:?}"),
+    }
+}
+
+const SECTIONS: [&str; 6] = [
+    "downstream",
+    "dataflows",
+    "storage",
+    "upstream",
+    "pub",
+    "sys",
+];
+
+/// ADR 0062: `reach` in `GET /api/me` is the proxy's own answer. For every section and
+/// for the own site and a downstream site, `any` is above `none` exactly when a
+/// `children` of the section's root is not refused by the gateway.
+#[tokio::test(flavor = "multi_thread")]
+async fn reach_in_me_agrees_with_the_proxy() {
+    let env = Env::start_cfg("reach", |cfg| {
+        cfg.downstream_sites = vec!["edge".into()];
+        // a grant written with the downstream site's name: the proxy checks a key of
+        // that site as the own site's, so it reaches nothing
+        cfg.roles.insert(
+            "edge_only",
+            vec![("wy/edge/downstream/**".into(), Perm::Read)],
+        );
+        // read on all of sys: no admin, but the system screens are readable
+        cfg.roles.insert(
+            "sys_reader",
+            vec![
+                ("wy/{site}/sys/**".into(), Perm::Read),
+                ("wy/{site}/downstream/**".into(), Perm::Read),
+            ],
+        );
+    })
+    .await;
+    let admin = env.session("root", ADMIN_PW).await;
+    let cases = [
+        ("vera", "viewer"),
+        ("oleh", "operator"),
+        ("ed", "edge_only"),
+        ("sam", "sys_reader"),
+    ];
+    let mut docs = BTreeMap::new();
+    for (user, role) in cases {
+        let tok = env.add_user(&admin, user, &[role]).await;
+        let (st, me) = env.http("GET", "/api/me", Some(&tok), None).await;
+        assert_eq!(st, 200, "{me:?}");
+        let mut ws = env.ws(&tok).await;
+        for section in SECTIONS {
+            let any = reach_of(&me, section, "any");
+            for site in [SITE, "edge"] {
+                let r = ws
+                    .call("children", &format!("wy/{site}/{section}"), vec![])
+                    .await;
+                let refused = err_status(&r) == Some(Status::PermissionDenied);
+                assert_eq!(
+                    refused,
+                    any == "none",
+                    "{role}: {section} on {site}: reach {any}, reply {r:?}"
+                );
+            }
+        }
+        let admin_flag = get(&me, "admin") == &Value::Bool(true);
+        let (users, _) = env.http("GET", "/api/users", Some(&tok), None).await;
+        assert_eq!(admin_flag, users == 200, "{role}");
+        docs.insert(user, me);
+    }
+    // the cases by name
+    for section in SECTIONS {
+        assert_eq!(reach_of(&docs["ed"], section, "any"), "none", "{section}");
+    }
+    let sam = &docs["sam"];
+    assert_eq!(reach_of(sam, "sys", "any"), "read");
+    assert_eq!(reach_of(sam, "sys", "all"), "read");
+    assert_eq!(get(sam, "admin"), &Value::Bool(false));
+    let vera = &docs["vera"];
+    assert_eq!(reach_of(vera, "downstream", "all"), "read");
+    assert_eq!(reach_of(vera, "dataflows", "any"), "none");
+    let (_, root) = env.http("GET", "/api/me", Some(&admin), None).await;
+    assert_eq!(reach_of(&root, "sys", "all"), "config");
+    assert_eq!(get(&root, "admin"), &Value::Bool(true));
+    env.stop().await;
+}
+
+/// ADR 0062: the WebSocket `me` stream sends the document at once, nothing while it is
+/// the same, and the new one within one recheck of a role change.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_me_stream_follows_a_role_change_within_one_recheck() {
+    let recheck = Duration::from_millis(300);
+    let env = Env::start_cfg("me-stream", |cfg| cfg.recheck = recheck).await;
+    let admin = env.session("root", ADMIN_PW).await;
+    let tok = env.add_user(&admin, "olena", &["viewer"]).await;
+    let mut ws = env.ws(&tok).await;
+    let id = ws.send("me", "", vec![]).await;
+    let ev = ws.event(id).await;
+    assert_eq!(get(&ev, "type"), &Value::from("me"));
+    let me = get(&ev, "me").clone();
+    assert_eq!(
+        get(&me, "roles"),
+        &Value::Array(vec![Value::from("viewer")])
+    );
+    assert_eq!(reach_of(&me, "dataflows", "any"), "none");
+    // the same as `GET /api/me`
+    let (_, doc) = env.http("GET", "/api/me", Some(&tok), None).await;
+    assert_eq!(me, doc);
+    // several rechecks with no change: nothing on the stream
+    let quiet = tokio::time::timeout(recheck * 4, ws.frame()).await;
+    assert!(quiet.is_err(), "no frame while nothing changed: {quiet:?}");
+    // a role given now shows within one recheck
+    let (st, v) = env
+        .http(
+            "POST",
+            "/api/users/olena/roles",
+            Some(&admin),
+            Some(map([(
+                "roles",
+                Value::Array(vec![Value::from("viewer"), Value::from("operator")]),
+            )])),
+        )
+        .await;
+    assert_eq!(st, 200, "{v:?}");
+    let given = std::time::Instant::now();
+    let ev = ws.event(id).await;
+    assert!(given.elapsed() < recheck * 3, "{:?}", given.elapsed());
+    let me = get(&ev, "me");
+    assert_eq!(reach_of(me, "dataflows", "any"), "read");
+    assert_eq!(
+        get(me, "roles"),
+        &Value::Array(vec![Value::from("viewer"), Value::from("operator")])
+    );
+    // the stream ends like any other
+    let r = ws
+        .call("unsubscribe", "", vec![("sub", Value::UInt(id))])
+        .await;
+    assert!(is_ok(&r), "{r:?}");
+    // a stream needs an id the client reads
+    ws.next_id = 0;
+    let r = ws.call("me", "", vec![]).await;
+    assert_eq!(err_status(&r), Some(Status::InvalidParameter), "{r:?}");
+    env.stop().await;
+}
+
+/// ADR 0062: the public `/api/info` names what a client may ask for, and nothing of a
+/// user.
+#[tokio::test(flavor = "multi_thread")]
+async fn info_names_the_me_stream() {
+    let env = Env::start("info-features", wyrm_gateway::SESSION_TTL).await;
+    let (st, info) = env.http("GET", "/api/info", None, None).await;
+    assert_eq!(st, 200);
+    assert_eq!(
+        get(&info, "features"),
+        &map([("me_stream", Value::Bool(true))])
+    );
+    assert_eq!(get(&info, "reach"), &Value::Null);
     env.stop().await;
 }

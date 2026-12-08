@@ -301,6 +301,7 @@ fn denied_op(op: wyrm_gateway::DeniedFor) -> AuditOp {
         D::Check => AuditOp::Check,
         D::History => AuditOp::History,
         D::Doc => AuditOp::Doc,
+        D::Me => AuditOp::Me,
         D::Approve => AuditOp::Approve,
         D::ConfirmRequired => AuditOp::ConfirmRequired,
     }

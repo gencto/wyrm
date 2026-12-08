@@ -6,7 +6,8 @@
 //! Bodies and frames are canonical CBOR (`wyrm_core::Value`), never JSON.
 //!
 //! * `POST /api/login` `{user, password}` → `{session, exp}`
-//! * `GET /api/me` → `{sub, roles, grants}`
+//! * `GET /api/me` → `{sub, roles, grants, max, exp, site, reach, admin}` (`reach`:
+//!   [`reach`], ADR 0062); the WebSocket op `me` streams the same document
 //! * `POST /api/ws-ticket` (bearer session) → `{ticket, exp}`: single use,
 //!   30 s, so the long-lived session never appears in a URL
 //! * `GET /api/ws?ticket=…` (or `Authorization: Bearer`) — binary CBOR
@@ -31,6 +32,7 @@ mod limit;
 mod mcp;
 pub mod oauth;
 mod overlay;
+pub mod reach;
 pub mod rng;
 pub mod roles;
 pub mod session;
@@ -73,6 +75,9 @@ pub const LOGIN_WINDOW: Duration = Duration::from_secs(60);
 pub const INFO_PER_MIN: u32 = 60;
 /// `POST /api/device/challenge` requests per address and minute.
 pub const CHALLENGES_PER_MIN: u32 = 30;
+/// How often an open socket reads its user again (the default of
+/// [`GatewayConfig::recheck`]).
+pub const RECHECK: Duration = Duration::from_secs(15);
 /// The oldest Studio this gateway serves (`min_studio` of `/api/info`).
 pub const MIN_STUDIO: &str = "1.0.0";
 
@@ -125,6 +130,9 @@ pub struct GatewayConfig {
     pub info: InfoConfig,
     /// Company sign-in (ADR 0060): methods seeded from the file, the public address.
     pub sign_in: SignInConfig,
+    /// How often an open socket reads its user again (revocation, role changes, the
+    /// `me` stream): [`RECHECK`].
+    pub recheck: Duration,
 }
 
 /// The parts of `GET /api/info` the broker knows (ADR 0050 §2).
@@ -156,6 +164,7 @@ impl GatewayConfig {
             devices: DevicePolicy::default(),
             info: InfoConfig::default(),
             sign_in: SignInConfig::default(),
+            recheck: RECHECK,
         }
     }
 }
@@ -260,6 +269,7 @@ wyrm_core::name_enum! {
         Check => "check",
         History => "history",
         Doc => "doc",
+        Me => "me",
         Approve => "approve",
         ConfirmRequired => "confirm_required",
     }
@@ -771,6 +781,14 @@ impl Gateway {
             ("role".to_owned(), Value::from("active")),
             ("devices".to_owned(), self.cfg.devices.to_value()),
             ("min_studio".to_owned(), Value::from(MIN_STUDIO)),
+            // what this gateway serves that a client asks for only when told (ADR 0062)
+            (
+                "features".to_owned(),
+                Value::Map(std::collections::BTreeMap::from([(
+                    "me_stream".to_owned(),
+                    Value::Bool(true),
+                )])),
+            ),
             (
                 "up".to_owned(),
                 Value::Array(

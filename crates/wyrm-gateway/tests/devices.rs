@@ -1021,6 +1021,7 @@ async fn info_answers_without_a_session() {
         keys,
         [
             "devices",
+            "features",
             "local",
             "min_studio",
             "pair",
