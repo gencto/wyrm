@@ -181,4 +181,42 @@ mod tests {
         assert_eq!(d.get("any"), Some(&Value::from("read")));
         assert_eq!(d.get("all"), Some(&Value::from("read")));
     }
+
+    /// The cases Studio's fallback is checked against too
+    /// (`tests/fixtures/reach_cases.json`, `studio/business/test/reach_cases_test.dart`).
+    #[test]
+    fn the_shared_cases() {
+        let perm = |v: &serde_json::Value| {
+            v.as_str()
+                .and_then(Perm::from_name)
+                .unwrap_or_else(|| panic!("a level: {v}"))
+        };
+        let doc: serde_json::Value =
+            serde_json::from_str(include_str!("../tests/fixtures/reach_cases.json")).unwrap();
+        let site = doc["site"].as_str().unwrap();
+        for case in doc["cases"].as_array().unwrap() {
+            let name = case["name"].as_str().unwrap();
+            let list = case["grants"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|g| Grant {
+                    k: g[0].as_str().unwrap().to_owned(),
+                    p: perm(&g[1]),
+                })
+                .collect();
+            let mut grants = Grants::new(list);
+            if let Some(max) = case.get("max") {
+                grants.max = perm(max);
+            }
+            let r = Reach::of(&grants, site, str::to_owned);
+            for s in Section::ALL {
+                let want = match case["reach"].get(s.name()) {
+                    Some(w) => at(perm(&w[0]), perm(&w[1])),
+                    None => at(Perm::None, Perm::None),
+                };
+                assert_eq!(r.get(*s), want, "{name}: {}", s.name());
+            }
+        }
+    }
 }
