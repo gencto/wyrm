@@ -1,7 +1,7 @@
 import 'package:equatable/equatable.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../models/group_names.dart';
+import '../indicators/groups_tip.dart';
 import '../theme/extensions/colors.dart';
 import '../theme/typography.dart';
 

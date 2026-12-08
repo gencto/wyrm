@@ -3,6 +3,7 @@ import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../buttons/button.dart';
+import '../indicators/groups_tip.dart';
 import '../indicators/tag_chip.dart';
 import '../inputs/choice_form_field.dart';
 import '../models/group_names.dart';

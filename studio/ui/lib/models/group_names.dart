@@ -1,7 +1,5 @@
 import 'dart:convert';
 
-import 'package:material_ui/material_ui.dart';
-
 /// A company group as a person reads it (company-signin.md §3): an LDAP
 /// group is its DN, `cn=OT-Engineers,ou=Groups,dc=corp,dc=example`, and
 /// a list shows the value of its first part, `OT-Engineers`; the full DN
@@ -56,13 +54,3 @@ String? _firstValue(String dn) {
 }
 
 bool _isHex(String s, int i) => i < s.length && _hex.contains(s[i]);
-
-/// [child] with [tip] as its tooltip, or [child] alone when [tip] is null.
-Widget withGroupsTip(String? tip, Widget child) => switch (tip) {
-  final t? => Tooltip(
-    message: t,
-    waitDuration: const Duration(milliseconds: 600),
-    child: child,
-  ),
-  null => child,
-};

@@ -174,6 +174,7 @@ sequenceDiagram
     VM->>A1: dispatch
     Note over A1: async
     A1->>ST: dispatchAndWait(PickFoundGatewayAction)
+    A1->>ST: dispatchSync(CloseDiscoveryAction)
     A1->>ST: dispatchAndWait(ProbeGatewayAction)
 ```
 
@@ -227,6 +228,7 @@ sequenceDiagram
     VM->>A1: dispatch
     Note over A1: async
     A1->>ST: dispatchAndWait(TrustGatewayAction)
+    A1->>ST: dispatchSync(CloseDiscoveryAction)
     A1->>ST: dispatchAndWait(ProbeGatewayAction)
 ```
 
