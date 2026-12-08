@@ -17,14 +17,24 @@ import 'go_action.dart';
 ///
 /// It changes no state itself (`null`): [inner] and the preload notify for
 /// what they change, and the route change is the router's.
+///
+/// [EnterStudioAction.arrived] is for a session nobody on the page asked
+/// for at that moment: the browser came back from a company sign-in, or an
+/// administrator gave the waiting account a role (company-signin.md §1).
+/// The services that hear of it live in `business`; the page starts this
+/// once when it sees the session.
 class EnterStudioAction extends Action {
-  EnterStudioAction(this.inner);
+  EnterStudioAction(ReduxAction<AppState> this.inner);
 
-  final ReduxAction<AppState> inner;
+  EnterStudioAction.arrived() : inner = null;
+
+  final ReduxAction<AppState>? inner;
 
   @override
   Future<AppState?> reduce() async {
-    await dispatchAndWait(inner);
+    if (inner case final first?) {
+      await dispatchAndWait(first);
+    }
     // A failed log-in or unlock left no session; the offer waits for the
     // person.
     if (state.session.token == null ||

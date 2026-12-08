@@ -82,6 +82,15 @@ final class ToastVm extends Equatable {
     },
   );
 
+  /// The session's rights changed (ADR 0062): a toast in `good` for 5 s.
+  factory ToastVm.rightsChanged(int id) => ToastVm(
+    id: id,
+    tone: Tone.good,
+    seconds: 5,
+    title: S.current.rightsChanged,
+    line: S.current.rightsChangedLine,
+  );
+
   /// A task's plan was saved as the file [path], without the arguments in
   /// [leftOut] (secret ones are never written): a toast in `good` for 3 s.
   factory ToastVm.planSaved(

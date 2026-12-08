@@ -1,4 +1,8 @@
+import 'package:fast_immutable_collections/fast_immutable_collections.dart';
+import 'package:wyrm_client/wyrm_client.dart';
+
 import '../../../wyrm/session.dart';
+import '../../../wyrm/sign_in.dart';
 import '../../app_state.dart';
 import '../../common/action.dart';
 
@@ -6,6 +10,12 @@ import '../../common/action.dart';
 /// it is there, and keeps how long it took in `login.probes`: milliseconds,
 /// or -1 for no answer within 5 s (docs/design/specs/login.md §6). Runs on
 /// open, on a recent chip and on leaving the URL field.
+///
+/// A probe of the field's gateways also reads `/api/info` of its first gateway that
+/// answers: the company sign-in methods and who may use a local account
+/// (ADR 0060) go to `session.signInMethods` and `session.localMode`, so the
+/// form shows the buttons and the switch of the gateway it names. A gateway
+/// that does not answer `/api/info` offers none.
 class ProbeGatewayAction extends Action with WaitingAction {
   ProbeGatewayAction([this.text]);
 
@@ -25,7 +35,28 @@ class ProbeGatewayAction extends Action with WaitingAction {
     for (final (i, p) in found.indexed) {
       probes = probes.add(gatewayKey(gateways[i]), p.ms ?? -1);
     }
-    return state.copyWith.login(probes: probes);
+    GatewayInfo? info;
+    for (final (i, p) in found.indexed) {
+      if (p.answered) {
+        info = await deps.login.info(gateways[i]);
+        break;
+      }
+    }
+    // The field moved on while this read ran: its answer is of another
+    // gateway.
+    if (parseGateways(login.gateway ?? '').firstOrNull != gateways.first) {
+      return state.copyWith.login(probes: probes);
+    }
+    return state.copyWith(
+      login: state.login.copyWith(probes: probes),
+      session: state.session.copyWith(
+        signInMethods: [
+          for (final o in info?.signIn ?? const <SignInOption>[])
+            signInMethodOf(o),
+        ].lock,
+        localMode: info?.local ?? LocalMode.on,
+      ),
+    );
   }
 }
 

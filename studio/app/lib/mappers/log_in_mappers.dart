@@ -1,12 +1,15 @@
 import 'package:business/redux/app_state.dart';
 import 'package:business/redux/login/models/login_state.dart';
+import 'package:business/redux/selectors.dart';
 import 'package:business/wyrm/discovery.dart' show FoundTag, RangeFault;
 import 'package:business/wyrm/log_in_page.dart';
+import 'package:flutter/foundation.dart' show ValueChanged;
 import 'package:models/answer_fault.dart';
 import 'package:models/found_problem.dart';
 import 'package:models/gateway_field_problem.dart';
 import 'package:models/host_platform.dart';
 import 'package:models/lock_error.dart';
+import 'package:models/preload_step.dart';
 import 'package:models/refusal_code.dart';
 import 'package:models/step_up_error.dart';
 import 'package:models/step_up_line.dart';
@@ -17,6 +20,7 @@ import 'package:models/unlock_stage.dart';
 import 'package:ui/indicators/refusal_reason.dart';
 import 'package:ui/models/gateway_note.dart';
 import 'package:ui/models/tone.dart';
+import 'package:ui/models/value_changed.dart';
 import 'package:ui/overlays/lock_screen.dart';
 import 'package:ui/overlays/step_up_dialog.dart';
 import 'package:ui/overlays/step_up_screen.dart';
@@ -26,11 +30,23 @@ import 'package:wyrm_client/wyrm_client.dart' show Perm;
 import '../common/studio_version.dart';
 import 'device_mappers.dart';
 import 'shell_mappers.dart';
+import 'sign_in_mappers.dart';
 
 // The log-in page's, the lock's and the step-up's domain values as `ui`
 // draws them: one exhaustive switch per enum or union (studio-rules §3). A
 // new domain value is a compile error here, not a silent default on a
 // screen.
+
+/// A step of the preload as the welcome lists it.
+extension PreloadStepWelcome on PreloadStep {
+  WelcomeStep get welcome => switch (this) {
+    PreloadStep.tree => .tree,
+    PreloadStep.flows => .flows,
+    PreloadStep.blocks => .blocks,
+    PreloadStep.links => .links,
+    PreloadStep.sites => .sites,
+  };
+}
 
 extension GatewayReachLogIn on GatewayReach {
   LogInReach get reach => switch (this) {
@@ -301,4 +317,97 @@ extension GatewayFieldProblemUi on GatewayFieldProblem {
     GatewayFieldProblem.invalid => .invalid,
     GatewayFieldProblem.credentials => .credentials,
   };
+}
+
+/// What is known while the tree opens (login.md §5), once a session is
+/// there and the offer of a device key is not in its place.
+WelcomeData? welcomeDataOf(Selectors r) =>
+    r.session.isAvailable && r.device.stage != .offer
+    ? WelcomeData(
+        user: r.site.userName,
+        site: r.site.name ?? '',
+        otherSites: r.site.otherSites,
+        role: r.site.role,
+        links: r.nodes.linkCount,
+        step: r.login.preload,
+        late: r.login.preloadLate.toSet(),
+        steps: [for (final p in r.login.preloadSteps) p.welcome],
+        via: r.site.source ?? signedInViaOf(r),
+        groupRoles: r.site.groupRoles.unlock,
+        handRoles: [
+          for (final h in r.site.handRoles)
+            WelcomeHandRole(
+              role: h.role,
+              by: h.by,
+              until: h.until == null
+                  ? null
+                  : DateTime.fromMillisecondsSinceEpoch(
+                      h.until! * Duration.millisecondsPerSecond,
+                    ),
+            ),
+        ],
+      )
+    : null;
+
+/// The offer of a device key after a log-in (board `UnlockOffer`).
+OfferData? offerDataOf(Selectors r, HostPlatform platform) =>
+    r.session.isAvailable && r.device.stage == .offer
+    ? OfferData(
+        method: r.device.kind.method,
+        os: platform.os,
+        biometric: r.device.available,
+        site: r.device.offerSite,
+        user: r.site.userName,
+        role: r.site.role ?? '',
+        maxPerUser: r.device.maxPerUser,
+        passwordEveryDays: r.device.passwordEveryDays,
+        standbyHost: r.login.field.standbyUri?.host,
+        busy: r.waiting.enableDevice,
+      )
+    : null;
+
+/// The certificate check of a found gateway (unlock-discover.md §4).
+TrustData? trustDataOf(Selectors r) => switch (r.discovery.pendingRow) {
+  final row? => TrustData(
+    site: row.site,
+    code: r.discovery.pendingCode,
+    host: r.discovery.pendingHost,
+    refused: r.discovery.trustRefused?.refused,
+    busy: r.waiting.trustGateway,
+  ),
+  null => null,
+};
+
+/// The unlock form while a device key is in play and no session is open.
+UnlockData? unlockOf(Selectors r, HostPlatform platform) =>
+    switch (r.device.stage.form) {
+      final f? when !r.session.isAvailable => unlockDataOf(r, f, platform),
+      _ => null,
+    };
+
+/// *Find on this network* (unlock-discover.md §4): what the search found
+/// at `clock.now`; [onRange] and [onPort] take what is typed in the probe,
+/// and [settings] says the system's network settings can be opened.
+DiscoverData discoverDataOf(
+  Selectors r,
+  HostPlatform platform, {
+  required ValueChanged<String?> onRange,
+  required ValueChanged<String?> onPort,
+  required bool settings,
+}) {
+  final discovery = r.discovery;
+  return DiscoverData(
+    rows: [for (final row in discovery.rowsAt(r.clock.now)) row.line],
+    scanning: discovery.scanning,
+    probing: discovery.probing,
+    ended: discovery.ended,
+    network: discovery.network,
+    subnet: discovery.subnet,
+    range: FieldVm(value: discovery.rangeText, onChanged: onRange),
+    port: FieldVm(value: discovery.portText, onChanged: onPort),
+    rangeProblem: discovery.rangeFault?.problem,
+    portBad: discovery.probePort == null,
+    permission: platform.permission,
+    settings: settings,
+  );
 }

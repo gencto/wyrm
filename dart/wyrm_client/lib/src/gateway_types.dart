@@ -13,6 +13,9 @@ import 'dart:typed_data';
 import 'package:freezed_annotation/freezed_annotation.dart';
 import 'package:wyrm_core/wyrm_core.dart';
 
+import 'attr_types.dart';
+import 'sign_in_types.dart';
+
 part 'gateway_types.freezed.dart';
 
 /// The platform of a device record (`devices.rs` `PLATFORMS`).
@@ -146,11 +149,22 @@ abstract class GatewayInfo with _$GatewayInfo {
     /// The DNS and IP names of the gateway's certificate.
     @Default(<String>[]) List<String> names,
     @Default(DevicePolicy()) DevicePolicy devices,
+
+    /// The company sign-in methods in the order to offer them (ADR 0060).
+    @Default(<SignInOption>[]) List<SignInOption> signIn,
+
+    /// Who may log in with a local account.
+    @Default(LocalMode.on) LocalMode local,
+
+    /// What the gateway serves that a client asks for only when told.
+    @Default(GatewayFeatures()) GatewayFeatures features,
   }) = _GatewayInfo;
 
   /// ADR 0050 decision 10: `site`, `version`, `tls`, `role`, `devices`,
   /// `min_studio` and `up` are required (all came with the endpoint);
-  /// `pair`, `ca_fp`, `ca` and `names` are optional.
+  /// `pair`, `ca_fp`, `ca` and `names` are optional, and so are `sign_in`
+  /// and `local` (ADR 0060): a gateway older than them has no method and
+  /// local accounts for everyone.
   factory GatewayInfo.fromValue(Value v) {
     final m = WireMap.of(v, 'GatewayInfo');
     return GatewayInfo(
@@ -168,6 +182,14 @@ abstract class GatewayInfo with _$GatewayInfo {
         VMap(m.map('devices').fields),
         'GatewayInfo.devices',
       ),
+      signIn: m.listOr('sign_in', SignInOption.fromValue),
+      local: m.nameOr('local', LocalMode.values, LocalMode.on),
+      features: m.has('features')
+          ? GatewayFeatures.fromValue(
+              VMap(m.map('features').fields),
+              'GatewayInfo.features',
+            )
+          : const GatewayFeatures(),
     );
   }
 }
@@ -294,8 +316,100 @@ abstract class GatewayUser with _$GatewayUser {
   };
 }
 
+/// A section of a site (spec 01) that `/api/me` tells a reach for
+/// (`reach.rs` `Section`). The set may grow: a section this client does not
+/// know is skipped.
+enum SiteSection implements WireName {
+  downstream('downstream'),
+  dataflows('dataflows'),
+  storage('storage'),
+  upstream('upstream'),
+  pub('pub'),
+  sys('sys');
+
+  @override
+  final String wire;
+  const SiteSection(this.wire);
+
+  static SiteSection? fromWire(String s) => wireByName(values, s);
+}
+
+/// What the grants reach in one section (`reach.rs` `SectionReach`): [any]
+/// is the highest level at which some part of it is reachable, [all] the
+/// level that covers all of it.
+@freezed
+abstract class SectionReach with _$SectionReach {
+  const SectionReach._();
+
+  const factory SectionReach({
+    @Default(Perm.none) Perm any,
+    @Default(Perm.none) Perm all,
+  }) = _SectionReach;
+
+  factory SectionReach.fromValue(Value v, String path) {
+    final m = WireMap.of(v, path);
+    return SectionReach(any: m.perm('any'), all: m.perm('all'));
+  }
+}
+
+/// What the grants reach, per section (`reach` of `GET /api/me`, ADR 0062),
+/// computed by the gateway with the check it applies to every request. A
+/// key of a downstream site is checked as the own site's, so one answer
+/// per section holds for every site the gateway reaches.
+@freezed
+abstract class SessionReach with _$SessionReach {
+  const SessionReach._();
+
+  const factory SessionReach({
+    @Default(<SiteSection, SectionReach>{})
+    Map<SiteSection, SectionReach> sections,
+  }) = _SessionReach;
+
+  /// The reach of [section]; `none` when it is not told.
+  SectionReach of(SiteSection section) =>
+      sections[section] ?? const SectionReach();
+
+  /// Some part of [section] is reachable at [need].
+  bool reaches(SiteSection section, Perm need) => of(section).any >= need;
+
+  factory SessionReach.fromValue(Value v, String path) {
+    final m = WireMap.of(v, path);
+    return SessionReach(
+      sections: {
+        // a section this client does not know is skipped
+        for (final MapEntry(:key, :value) in m.fields.entries)
+          ?SiteSection.fromWire(key): SectionReach.fromValue(
+            value,
+            '$path.$key',
+          ),
+      },
+    );
+  }
+}
+
+/// What a gateway serves that a client asks for only when told (`features`
+/// of `/api/info`, ADR 0062). A gateway older than the field serves none.
+@freezed
+abstract class GatewayFeatures with _$GatewayFeatures {
+  const GatewayFeatures._();
+
+  const factory GatewayFeatures({
+    /// The WebSocket op `me` ([WyrmApi.me]).
+    @Default(false) bool meStream,
+  }) = _GatewayFeatures;
+
+  factory GatewayFeatures.fromValue(Value v, String path) {
+    final m = WireMap.of(v, path);
+    return GatewayFeatures(meStream: m.booleanOr('me_stream', false));
+  }
+}
+
 /// Who the session is (`GET /api/me`): `{sub, roles, grants, max, exp,
-/// site}`. Levels come as names; codes are read too.
+/// site}`, and for a company account where its roles come from (`source`,
+/// `source_label`, `groups`, `group_roles`, `by_hand`; ADR 0060 §3.2).
+/// Levels come as names; codes are read too. Since ADR 0062 also `reach`
+/// and `admin` (null from an older gateway). The WebSocket `me` stream
+/// sends the same document.
 @freezed
 abstract class GatewayIdentity with _$GatewayIdentity {
   const GatewayIdentity._();
@@ -314,6 +428,36 @@ abstract class GatewayIdentity with _$GatewayIdentity {
 
     /// The site this gateway serves.
     required String site,
+
+    /// The sign-in method of a company account, by id and as it is named;
+    /// null for a local account.
+    String? source,
+    String? sourceLabel,
+
+    /// The groups the company sent at the last sign-in or re-check.
+    @Default(<String>[]) List<String> groups,
+
+    /// The roles those groups gave.
+    @Default(<String>[]) List<String> groupRoles,
+
+    /// The roles an admin gave by hand, with their ends.
+    @Default(<HandRole>[]) List<HandRole> byHand,
+
+    /// What the grants reach per section; null from a gateway older than
+    /// ADR 0062.
+    SessionReach? reach,
+
+    /// The user management endpoints answer this user (`config` on all of
+    /// `sys`); null from a gateway older than ADR 0062.
+    bool? admin,
+
+    /// The person's own identity attributes (ADR 0061): in the gateway's
+    /// memory only, never a right. Empty for a local account.
+    @Default(<String, IdentityAttr>{}) Map<String, IdentityAttr> attrs,
+
+    /// When they were read, seconds since the Unix epoch.
+    int? attrsAt,
+    @Default(AttrState.none) AttrState attrsState,
   }) = _GatewayIdentity;
 
   factory GatewayIdentity.fromValue(Value v) {
@@ -328,6 +472,21 @@ abstract class GatewayIdentity with _$GatewayIdentity {
       max: m.perm('max'),
       exp: m.integer('exp'),
       site: m.str('site'),
+      source: m.strOrNull('source'),
+      sourceLabel: m.strOrNull('source_label'),
+      groups: m.stringsOr('groups'),
+      groupRoles: m.stringsOr('group_roles'),
+      byHand: m.listOr('by_hand', HandRole.fromValue),
+      reach: m.has('reach')
+          ? SessionReach.fromValue(
+              VMap(m.map('reach').fields),
+              'GatewayIdentity.reach',
+            )
+          : null,
+      admin: m.booleanOrNull('admin'),
+      attrs: IdentityAttr.mapOf(m['attrs']),
+      attrsAt: m.integerOrNull('attrs_at'),
+      attrsState: AttrState.fromWire(m.strOr('attrs_state', '')),
     );
   }
 }
@@ -342,6 +501,14 @@ abstract class GatewaySession with _$GatewaySession {
 
     /// Seconds since the Unix epoch; 0 when the gateway did not say.
     @Default(0) int exp,
+
+    /// `code: "no_role"` (ADR 0060 §3.3): a company account signed in with
+    /// no role. The session reaches `/api/me`, the access request and the
+    /// sign-out, nothing else.
+    @Default(false) bool noRole,
+
+    /// The groups the IdP or the directory sent, with [noRole].
+    @Default(<String>[]) List<String> groups,
   }) = _GatewaySession;
 
   factory GatewaySession.fromValue(Value v) {
@@ -349,9 +516,11 @@ abstract class GatewaySession with _$GatewaySession {
     return GatewaySession(
       session: m.str('session'),
       exp: m.integerOr('exp', 0),
+      noRole: m.strOrNull('code') == SignInRefusal.noRole.wire,
+      groups: m.stringsOr('groups'),
     );
   }
 
   @override
-  String toString() => 'GatewaySession(exp: $exp)';
+  String toString() => 'GatewaySession(exp: $exp, noRole: $noRole)';
 }

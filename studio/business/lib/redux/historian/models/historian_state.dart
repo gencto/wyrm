@@ -26,5 +26,7 @@ abstract class HistorianState with _$HistorianState {
     @Default(ISetConst({})) ISet<String> hidden,
     @Default(0) int trendGen,
     DateTime? seriesAt,
+    @Default(IListConst([])) IList<String> readable,
+    @Default(false) bool readableCapped,
   }) = _HistorianState;
 }

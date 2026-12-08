@@ -8,7 +8,9 @@ import 'package:business/dependencies.dart';
 import 'package:business/persistor.dart';
 import 'package:business/redux/app_state.dart';
 import 'package:business/redux/clock/actions/tick_clock_action.dart';
+import 'package:business/redux/discovery/actions/choose_found_gateway_action.dart';
 import 'package:business/redux/discovery/actions/close_discovery_action.dart';
+import 'package:business/redux/discovery/actions/confirm_trust_action.dart';
 import 'package:business/redux/discovery/actions/find_gateways_action.dart';
 import 'package:business/redux/discovery/actions/pick_found_gateway_action.dart';
 import 'package:business/redux/discovery/actions/probe_range_action.dart';
@@ -493,6 +495,31 @@ void main() {
       final trust = GatewayTrust(pins);
       expect(trust.pinOf(Uri.parse('https://10.0.7.20:8446')), isNotNull);
       expect(trust.pinOf(Uri.parse('https://10.0.7.20:9999')), isNull);
+    });
+
+    test('the panel closes once a pick or a trust leaves nothing to check '
+        '(unlock-discover.md §4)', () async {
+      final s = await found(lab());
+      expect(s.state.discovery.open, isTrue);
+
+      // A new CA: the trust card waits, the panel stays.
+      await s.dispatchAndWait(ChooseFoundGatewayAction('lab'));
+      expect(s.state.discovery.trustPending, 'lab');
+      expect(s.state.discovery.open, isTrue);
+
+      // The trust holds: the panel closes, the field keeps the pick.
+      await s.dispatchAndWait(ConfirmTrustAction());
+      expect(s.state.discovery.open, isFalse);
+      expect(s.state.discovery.scanning, isFalse);
+      expect(s.state.login.gateway, startsWith('https://10.0.7.20:8446'));
+
+      // A known CA: the pick alone closes it.
+      await s.dispatchAndWait(FindGatewaysAction());
+      await s.waitAllActions([], completeImmediately: true);
+      expect(s.state.discovery.open, isTrue);
+      await s.dispatchAndWait(ChooseFoundGatewayAction('lab'));
+      expect(s.state.discovery.trustPending, isNull);
+      expect(s.state.discovery.open, isFalse);
     });
 
     test('a ca_fp that changed before the trust is refused', () async {

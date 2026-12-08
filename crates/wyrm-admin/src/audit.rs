@@ -19,6 +19,9 @@ wyrm_core::name_enum! {
     /// name of what was refused) and the three a link reports for itself (`set`,
     /// `invoke`, `check`).
     pub enum AuditOp as "audit op" {
+        AccessDeclined => "access_declined",
+        AccessGiven => "access_given",
+        AccessRequested => "access_requested",
         AclDenied => "acl_denied",
         Approve => "approve",
         AuditDropped => "audit_dropped",
@@ -72,7 +75,9 @@ wyrm_core::name_enum! {
         RestorePoint => "restore_point",
         SecretDropped => "secret_dropped",
         SetOption => "set_option",
+        SessionsEnded => "sessions_ended",
         SetSecret => "set_secret",
+        SignIn => "sign_in",
         Signers => "signers",
         StandbyForked => "standby_forked",
         Start => "start",
@@ -97,6 +102,7 @@ wyrm_core::name_enum! {
         Unsubscribe => "unsubscribe",
         History => "history",
         Doc => "doc",
+        Me => "me",
         ConfirmRequired => "confirm_required",
         Rollback => "rollback",
         AutoInstall => "auto_install",

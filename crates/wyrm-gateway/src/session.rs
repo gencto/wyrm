@@ -52,6 +52,9 @@ wyrm_core::name_enum! {
         /// An access token of the MCP endpoint (ADR 0041): never registers a device or passes a
         /// step-up.
         OAuth => "oauth",
+        /// A company sign-in in the browser (OIDC, ADR 0060). A company LDAP sign-in is a
+        /// password login.
+        Sso => "sso",
     }
 }
 
@@ -66,7 +69,7 @@ impl Amr {
     )]
     pub fn is_person(self) -> bool {
         match self {
-            Amr::Password | Amr::Device => true,
+            Amr::Password | Amr::Device | Amr::Sso => true,
             Amr::OAuth => false,
         }
     }

@@ -1,7 +1,7 @@
 // The user gateway (crates/wyrm-gateway): CBOR over HTTP for the login,
 // a single-use ticket, then a WebSocket with binary CBOR frames.
 //
-//   POST /api/login {user, password}   → {session, exp}
+//   POST /api/login {user, password, method?} → {session, exp, code?}
 //   POST /api/ws-ticket (Bearer)       → {ticket, exp}   (single use, 30 s)
 //   GET  /api/ws?ticket=…              → WebSocket
 //   POST /api/invoke?key=…&action=… (Bearer), body = args → {result}
@@ -18,6 +18,7 @@ import 'api.dart';
 import 'frames.dart';
 import 'gateway_types.dart';
 import 'reconnect.dart';
+import 'sign_in_types.dart';
 
 /// A logged-in gateway session. [connect] opens a WebSocket with a fresh
 /// ticket each time (also for a reconnect).
@@ -35,6 +36,15 @@ class WyrmGateway {
   final HttpClient _http;
   final String? _user;
   final String? _password;
+  final String? _method;
+
+  /// The account signed in with no role (ADR 0060 §3.3): the session can
+  /// ask for access ([askAccess], [accessAsk]), read [identity] and sign
+  /// out, and nothing else until an admin gives it a role.
+  final bool noRole;
+
+  /// The groups the IdP or the directory sent, with [noRole].
+  final List<String> groups;
 
   WyrmGateway._(
     this.bases,
@@ -44,7 +54,31 @@ class WyrmGateway {
     this._http,
     this._user,
     this._password,
-  );
+    this._method, {
+    this.noRole = false,
+    this.groups = const [],
+  });
+
+  WyrmGateway._of(
+    List<Uri> bases,
+    int current,
+    GatewaySession s,
+    HttpClient http, {
+    String? user,
+    String? password,
+    String? method,
+  }) : this._(
+         bases,
+         current,
+         s.session,
+         s.exp,
+         http,
+         user,
+         password,
+         method,
+         noRole: s.noRole,
+         groups: s.groups,
+       );
 
   /// `http://host:port` or `https://host:port` of the gateway in use.
   Uri get base => bases[_current];
@@ -54,22 +88,28 @@ class WyrmGateway {
 
   /// Log in with [user] and [password]. Pass [http] for a custom
   /// `SecurityContext` (a private CA for the gateway certificate).
+  /// [method] says which kind of account (ADR 0060): `local`, or the id of
+  /// an LDAP method; without it the gateway tries the local record, then
+  /// its LDAP methods in order. A refusal throws a [WyrmException] with its
+  /// [WyrmException.signInRefusal].
   static Future<WyrmGateway> login(
     Uri base, {
     required String user,
     required String password,
     String? device,
+    String? method,
     HttpClient? http,
   }) async {
     final client = http ?? HttpClient();
-    final (session, exp) = await _login(
+    final s = await _login(
       client,
       base,
       user,
       password,
       device: device,
+      method: method,
     );
-    return WyrmGateway._([base], 0, session, exp, client, null, null);
+    return WyrmGateway._of([base], 0, s, client);
   }
 
   /// Log in on the first of [bases] that answers; the credentials are kept
@@ -83,6 +123,7 @@ class WyrmGateway {
     required String user,
     required String password,
     String? device,
+    String? method,
     HttpClient? http,
   }) async {
     if (bases.isEmpty) throw ArgumentError.value(bases, 'bases', 'no gateway');
@@ -90,24 +131,31 @@ class WyrmGateway {
     Object last = StateError('no gateway');
     for (var i = 0; i < bases.length; i++) {
       try {
-        final (session, exp) = await _login(
+        final s = await _login(
           client,
           bases[i],
           user,
           password,
           device: device,
+          method: method,
         );
-        return WyrmGateway._(
+        return WyrmGateway._of(
           List.unmodifiable(bases),
           i,
-          session,
-          exp,
+          s,
           client,
-          user,
-          password,
+          user: user,
+          password: password,
+          method: method,
         );
       } on WyrmException catch (e) {
-        if (e.status == StatusCode.of(Status.permissionDenied)) rethrow;
+        // A refused password ends the search, and so does an answer about
+        // the account or its directory (ADR 0060): the standby would say
+        // the same, and the page shows this gateway's words.
+        if (e.status == StatusCode.of(Status.permissionDenied) ||
+            e.signInRefusal != null) {
+          rethrow;
+        }
         last = e;
       } catch (e) {
         last = e;
@@ -116,12 +164,13 @@ class WyrmGateway {
     throw last;
   }
 
-  static Future<(String, int)> _login(
+  static Future<GatewaySession> _login(
     HttpClient c,
     Uri base,
     String user,
     String password, {
     String? device,
+    String? method,
   }) async {
     final r = await _post(
       c,
@@ -130,10 +179,10 @@ class WyrmGateway {
         'user': VStr(user),
         'password': VStr(password),
         'device': ?(device == null ? null : VStr(device)),
+        'method': ?(method == null ? null : VStr(method)),
       },
     );
-    final s = decodeReply(r, GatewaySession.fromValue);
-    return (s.session, s.exp);
+    return decodeReply(r, GatewaySession.fromValue);
   }
 
   /// Log in again on `bases[at]` with the kept credentials and use it.
@@ -145,9 +194,9 @@ class WyrmGateway {
         'session unknown; log in again',
       );
     }
-    final (session, exp) = await _login(_http, bases[at], user, password);
-    _session = session;
-    _expires = exp;
+    final s = await _login(_http, bases[at], user, password, method: _method);
+    _session = s.session;
+    _expires = s.exp;
     _current = at;
   }
 
@@ -198,7 +247,10 @@ class WyrmGateway {
       base.resolve('/api/ws-ticket'),
       bearer: _session,
     );
-    final ticket = decodeReply(t, (v) => WireMap.of(v, 'ws-ticket').str('ticket'));
+    final ticket = decodeReply(
+      t,
+      (v) => WireMap.of(v, 'ws-ticket').str('ticket'),
+    );
     final ws = base.replace(
       scheme: base.scheme == 'https' ? 'wss' : 'ws',
       path: '/api/ws',
@@ -336,7 +388,7 @@ class WyrmGateway {
       sign,
       null,
     );
-    return WyrmGateway._([base], 0, session, exp, client, null, null);
+    return WyrmGateway._([base], 0, session, exp, client, null, null, null);
   }
 
   static Future<(String, int)> _deviceLogin(
@@ -441,7 +493,10 @@ class WyrmGateway {
         'signature': VBytes(sig),
       },
     );
-    return decodeReply(r, (v) => WireMap.of(v, 'POST /api/devices').str('device'));
+    return decodeReply(
+      r,
+      (v) => WireMap.of(v, 'POST /api/devices').str('device'),
+    );
   }
 
   /// A step-up with the device key, for a `confirm_required` refusal [e].
@@ -515,6 +570,288 @@ class WyrmGateway {
     bearer: _session,
     body: const {},
   );
+
+  // ---- ADR 0060: company sign-in ----
+
+  /// `POST /api/sso/<id>/start` without a session: the IdP's address for
+  /// the system browser and the attempt's name. [returnTo] is
+  /// `wyrm-studio://sso` or `http://127.0.0.1:<port>/sso`; [challenge] is
+  /// the S256 challenge of a verifier the caller keeps for [ssoExchange].
+  /// [device] names this computer's device key (as a password login does).
+  static Future<SsoStarted> ssoStart(
+    Uri base,
+    String id, {
+    required String returnTo,
+    required String challenge,
+    String? device,
+    HttpClient? http,
+  }) async {
+    final c = http ?? HttpClient();
+    try {
+      return decodeReply<SsoStarted>(
+        await _post(
+          c,
+          _ssoStartUrl(base, id),
+          body: {
+            'return': VStr(returnTo),
+            'challenge': VStr(challenge),
+            'device': ?(device == null ? null : VStr(device)),
+          },
+        ),
+        SsoStarted.fromValue,
+      );
+    } finally {
+      if (http == null) c.close();
+    }
+  }
+
+  static Uri _ssoStartUrl(Uri base, String id) =>
+      base.replace(pathSegments: ['api', 'sso', id, 'start']);
+
+  /// `POST /api/sso/exchange {attempt, code, verifier}` of a log-in: the
+  /// session the browser sign-in made. `sso_cancelled` and `sso_refused`
+  /// throw a [WyrmException] with their [WyrmException.signInRefusal].
+  static Future<WyrmGateway> ssoLogin(
+    Uri base, {
+    required String attempt,
+    required String code,
+    required String verifier,
+    HttpClient? http,
+  }) async {
+    final client = http ?? HttpClient();
+    final r = await _exchange(client, base, attempt, code, verifier);
+    return WyrmGateway._of(
+      [base],
+      0,
+      decodeReply(r, GatewaySession.fromValue),
+      client,
+    );
+  }
+
+  static Future<Value> _exchange(
+    HttpClient c,
+    Uri base,
+    String attempt,
+    String code,
+    String verifier,
+  ) => _post(
+    c,
+    base.resolve('/api/sso/exchange'),
+    body: {
+      'attempt': VStr(attempt),
+      'code': VStr(code),
+      'verifier': VStr(verifier),
+    },
+  );
+
+  /// `POST /api/sso/<id>/start` of this session: [SsoPurpose.test] (an
+  /// admin's *Sign in as you to test*) or [SsoPurpose.confirm] (a step-up).
+  Future<SsoStarted> ssoStartAs(
+    String id, {
+    required SsoPurpose purpose,
+    required String returnTo,
+    required String challenge,
+  }) async => decodeReply(
+    await _post(
+      _http,
+      _ssoStartUrl(base, id),
+      bearer: _session,
+      body: {
+        'return': VStr(returnTo),
+        'challenge': VStr(challenge),
+        'purpose': VStr(purpose.wire),
+      },
+    ),
+    SsoStarted.fromValue,
+  );
+
+  /// The exchange of a [SsoPurpose.test] attempt: what the IdP said of the
+  /// admin who signed in.
+  Future<SsoTest> ssoTestResult({
+    required String attempt,
+    required String code,
+    required String verifier,
+  }) async => decodeReply(
+    await _exchange(_http, base, attempt, code, verifier),
+    (v) => SsoTest.fromValue(
+      VMap(WireMap.of(v, 'exchange').map('test').fields),
+      'exchange.test',
+    ),
+  );
+
+  /// The exchange of a [SsoPurpose.confirm] attempt: the session is
+  /// confirmed (as [confirmWithPassword] does).
+  Future<void> ssoConfirm({
+    required String attempt,
+    required String code,
+    required String verifier,
+  }) async {
+    final r = await _exchange(_http, base, attempt, code, verifier);
+    decodeReply(r, (v) {
+      final m = WireMap.of(v, 'exchange');
+      if (!m.boolean('confirmed')) {
+        throw DecodeError.of('exchange.confirmed', 'true', m['confirmed']);
+      }
+    });
+  }
+
+  /// `POST /api/access-request {message}` by a session without a role;
+  /// returns the request's id.
+  Future<String> askAccess(String message) async => decodeReply(
+    await _post(
+      _http,
+      base.resolve('/api/access-request'),
+      bearer: _session,
+      body: {'message': VStr(message)},
+    ),
+    (v) => WireMap.of(v, 'access-request').str('id'),
+  );
+
+  /// `GET /api/access-request[?wait=<s>&have=<state>]`: the caller's request
+  /// and whether the account has a role now. With [wait] and [have] the
+  /// gateway holds the call (25 s at most) while the state stays [have].
+  Future<AccessAsk> accessAsk({Duration? wait, AccessAskState? have}) async =>
+      decodeReply(
+        await _get(
+          _http,
+          base.replace(
+            path: '/api/access-request',
+            queryParameters: {
+              if (wait != null) 'wait': '${wait.inSeconds}',
+              if (have != null) 'have': have.wire,
+            },
+          ),
+          bearer: _session,
+        ),
+        AccessAsk.fromValue,
+      );
+
+  /// `GET /api/sign-in/methods` (admin).
+  Future<SignInSettings> signInSettings() async => decodeReply(
+    await _get(_http, base.resolve('/api/sign-in/methods'), bearer: _session),
+    SignInSettings.fromValue,
+  );
+
+  /// `POST /api/sign-in/methods` (admin): a new method, with its secret.
+  Future<void> addSignInMethod(SignInMethodRecord method, {String? secret}) =>
+      _post(
+        _http,
+        base.resolve('/api/sign-in/methods'),
+        bearer: _session,
+        body: method.toBody(create: true, secret: secret),
+      );
+
+  /// `PUT /api/sign-in/methods/<id>` (admin); without [secret] the one set
+  /// stays.
+  Future<void> editSignInMethod(SignInMethodRecord method, {String? secret}) =>
+      _send(
+        'PUT',
+        _methodUrl(method.id),
+        body: method.toBody(create: false, secret: secret),
+      );
+
+  /// `DELETE /api/sign-in/methods/<id>` (admin).
+  Future<void> removeSignInMethod(String id) => _send('DELETE', _methodUrl(id));
+
+  /// `POST /api/sign-in/methods/<id>/test {user?, password?}` (admin).
+  Future<SignInTestResult> testSignInMethod(
+    String id, {
+    String? user,
+    String? password,
+  }) async => decodeReply(
+    await _post(
+      _http,
+      _methodUrl(id, 'test'),
+      bearer: _session,
+      body: {
+        'user': ?(user == null || user.isEmpty ? null : VStr(user)),
+        'password': ?(password == null || password.isEmpty
+            ? null
+            : VStr(password)),
+      },
+    ),
+    SignInTestResult.fromValue,
+  );
+
+  /// `PUT /api/sign-in/local {mode}` (admin); null: the mode follows the
+  /// rule again.
+  Future<void> setLocalMode(LocalMode? mode) => _send(
+    'PUT',
+    base.resolve('/api/sign-in/local'),
+    body: {'mode': mode == null ? const VNull() : VStr(mode.wire)},
+  );
+
+  /// `GET /api/access-requests` (admin), the newest first.
+  Future<List<AccessRequest>> accessRequests() async => decodeReply(
+    await _get(_http, base.resolve('/api/access-requests'), bearer: _session),
+    AccessRequest.listFromValue,
+  );
+
+  /// `POST /api/access-requests/<id>/give {role, until?}` (admin).
+  Future<void> giveAccess(String id, String role, {int? until}) => _post(
+    _http,
+    base.replace(pathSegments: ['api', 'access-requests', id, 'give']),
+    bearer: _session,
+    body: {'role': VStr(role), 'until': ?(until == null ? null : VInt(until))},
+  );
+
+  /// `POST /api/access-requests/<id>/decline` (admin).
+  Future<void> declineAccess(String id) => _post(
+    _http,
+    base.replace(pathSegments: ['api', 'access-requests', id, 'decline']),
+    bearer: _session,
+    body: const {},
+  );
+
+  /// `GET /api/users/<name>` (admin).
+  Future<GatewayUserDetail> userDetail(String name) async => decodeReply(
+    await _get(_http, _userUrl(name), bearer: _session),
+    GatewayUserDetail.fromValue,
+  );
+
+  /// `POST /api/users/<name>/hand-roles {role, until?}` (admin): a role by
+  /// hand on a company user.
+  Future<void> addHandRole(String name, String role, {int? until}) => _post(
+    _http,
+    _userUrl(name, 'hand-roles'),
+    bearer: _session,
+    body: {'role': VStr(role), 'until': ?(until == null ? null : VInt(until))},
+  );
+
+  /// `DELETE /api/users/<name>/hand-roles/<role>` (admin).
+  Future<void> dropHandRole(String name, String role) => _send(
+    'DELETE',
+    base.replace(pathSegments: ['api', 'users', name, 'hand-roles', role]),
+  );
+
+  /// `POST /api/users/<name>/sign-out` (admin): every session of the user
+  /// ends.
+  Future<void> signOutUser(String name) => _post(
+    _http,
+    _userUrl(name, 'sign-out'),
+    bearer: _session,
+    body: const {},
+  );
+
+  Uri _methodUrl(String id, [String? what]) =>
+      base.replace(pathSegments: ['api', 'sign-in', 'methods', id, ?what]);
+
+  /// A request of this session with another method than GET and POST.
+  Future<Value> _send(
+    String method,
+    Uri url, {
+    Map<String, Value>? body,
+  }) async {
+    final req = await _http.openUrl(method, url);
+    req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $_session');
+    if (body != null) {
+      final bytes = VMap(body).toCbor();
+      req.headers.contentType = ContentType('application', 'cbor');
+      req.contentLength = bytes.length;
+      req.add(bytes);
+    }
+    return _read(await req.close());
+  }
 
   static List<GatewayDevice> _deviceList(Value v) =>
       decodeReply(v, GatewayDevice.listFromValue);

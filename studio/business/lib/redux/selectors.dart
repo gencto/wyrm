@@ -31,6 +31,7 @@ import 'package:models/flow_problem.dart';
 import 'package:models/flow_summary.dart';
 import 'package:models/found_gateway.dart';
 import 'package:models/grant.dart';
+import 'package:models/grant_level.dart';
 import 'package:models/grant_source.dart';
 import 'package:models/hist_detail.dart';
 import 'package:models/hist_point.dart';
@@ -76,6 +77,7 @@ import 'package:models/peer.dart';
 import 'package:models/peer_kind.dart';
 import 'package:models/plain_value.dart';
 import 'package:models/plan_step.dart';
+import 'package:models/preload_step.dart';
 import 'package:models/profile_info.dart';
 import 'package:models/quarantine_entry.dart';
 import 'package:models/requested_right.dart';
@@ -84,9 +86,12 @@ import 'package:models/restore_mode.dart';
 import 'package:models/restore_point.dart';
 import 'package:models/role_grant.dart';
 import 'package:models/send_link.dart';
+import 'package:models/sign_in_method.dart';
 import 'package:models/site_choice.dart';
 import 'package:models/site_output.dart';
 import 'package:models/site_pick.dart';
+import 'package:models/site_relation.dart';
+import 'package:models/sso_step.dart';
 import 'package:models/staged_change.dart';
 import 'package:models/standby_state.dart';
 import 'package:models/step_up_request.dart';
@@ -113,7 +118,26 @@ import 'package:models/user_info.dart';
 import 'package:models/watch_group.dart';
 import 'package:models/workspace.dart';
 import 'package:wyrm_client/wyrm_client.dart'
-    show DevicePolicy, GatewayDevice, Perm, Status, StepUp;
+    show
+        AccessAsk,
+        AccessRequest,
+        AttrState,
+        DevicePolicy,
+        GatewayDevice,
+        GatewayUserDetail,
+        HandRole,
+        IdentityAttr,
+        LocalMode,
+        Perm,
+        RefusalFacts,
+        SessionReach,
+        SignInMethodRecord,
+        SignInTestResult,
+        SiteSection,
+        SsoPurpose,
+        SsoTest,
+        Status,
+        StepUp;
 
 import '../wyrm/approval.dart';
 import '../wyrm/assistant_view.dart';
@@ -165,6 +189,7 @@ import 'device/actions/unlock_with_password_action.dart';
 import 'discovery/actions/trust_gateway_action.dart';
 import 'flow_editor/actions/deploy_flow_action.dart';
 import 'flows/actions/retrieve_flows_action.dart';
+import 'historian/actions/find_readable_points_action.dart';
 import 'historian/actions/load_trend_window_action.dart';
 import 'historian/actions/retrieve_historian_action.dart';
 import 'historian/actions/retrieve_series_action.dart';
@@ -188,8 +213,19 @@ import 'nodes/actions/retrieve_nodes_action.dart';
 import 'packages/actions/retrieve_packages_action.dart';
 import 'peers/actions/retrieve_peers_action.dart';
 import 'quarantine/actions/retrieve_quarantine_action.dart';
+import 'session/actions/ask_access_action.dart';
 import 'session/actions/log_out_action.dart';
+import 'sign_in_admin/actions/answer_access_request_action.dart';
+import 'sign_in_admin/actions/check_person_action.dart';
+import 'sign_in_admin/actions/load_sign_in_methods_action.dart';
+import 'sign_in_admin/actions/save_sign_in_method_action.dart';
+import 'sign_in_admin/actions/set_hand_role_action.dart';
+import 'sign_in_admin/actions/set_local_mode_action.dart';
+import 'sign_in_admin/actions/sign_out_person_action.dart';
+import 'sign_in_admin/actions/test_sign_in_method_action.dart';
 import 'site/actions/retrieve_sites_action.dart';
+import 'sso_attempt/actions/finish_sso_action.dart';
+import 'sso_attempt/actions/start_sso_action.dart';
 import 'system/actions/clear_conns_action.dart';
 import 'system/actions/put_profile_action.dart';
 import 'system/actions/remove_profile_action.dart';
@@ -254,6 +290,8 @@ mixin Selectors {
   SelectDevice get device => SelectDevice(state);
   SelectDiscovery get discovery => SelectDiscovery(state);
   SelectClock get clock => SelectClock(state);
+  SelectSsoAttempt get ssoAttempt => SelectSsoAttempt(state);
+  SelectSignInAdmin get signInAdmin => SelectSignInAdmin(state);
 }
 
 /// [Selectors] over a state and the [Waiting] its maker handed it: a view
@@ -290,6 +328,46 @@ mixin NothingInFlight on Selectors {
 /// writes a getter over `_state.wait` into a slice; it is moved here as
 /// `on<MyAction>()` (studio/CLAUDE.md, "Waiting").
 extension WaitingFor on Waiting {
+  /// History looks for the recorded points the session reads (ADR 0062).
+  bool get findReadablePoints => on<FindReadablePointsAction>();
+
+  /// A browser sign-in is starting or its return is being exchanged
+  /// (`StartSsoAction`, `FinishSsoAction`).
+  bool get sso => any(const [StartSsoAction, FinishSsoAction]);
+
+  /// `StartSsoAction` is in flight.
+  bool get startSso => on<StartSsoAction>();
+
+  /// `FinishSsoAction` is in flight.
+  bool get finishSso => on<FinishSsoAction>();
+
+  /// `AskAccessAction` is in flight.
+  bool get askAccess => on<AskAccessAction>();
+
+  /// `LoadSignInMethodsAction` is in flight.
+  bool get signInMethods => on<LoadSignInMethodsAction>();
+
+  /// `SaveSignInMethodAction` is in flight.
+  bool get saveSignInMethod => on<SaveSignInMethodAction>();
+
+  /// `TestSignInMethodAction` is in flight.
+  bool get testSignInMethod => on<TestSignInMethodAction>();
+
+  /// `SetLocalModeAction` is in flight.
+  bool get setLocalMode => on<SetLocalModeAction>();
+
+  /// `AnswerAccessRequestAction` is in flight.
+  bool get answerAccessRequest => on<AnswerAccessRequestAction>();
+
+  /// `CheckPersonAction` is in flight.
+  bool get checkPerson => on<CheckPersonAction>();
+
+  /// `SetHandRoleAction` is in flight.
+  bool get setHandRole => on<SetHandRoleAction>();
+
+  /// `SignOutPersonAction` is in flight.
+  bool get signOutPerson => on<SignOutPersonAction>();
+
   /// `LogInAction` is in flight.
   bool get logIn => on<LogInAction>();
 
@@ -1999,6 +2077,15 @@ extension type SelectLogin(AppState _state) {
       (null, null, false) => null,
     };
   }
+
+  /// Returns refusal
+  RefusalFacts? get refusal => _state.login.refusal;
+
+  /// Returns method
+  String? get method => _state.login.method;
+
+  /// Returns preloadSteps
+  IList<PreloadStep> get preloadSteps => _state.login.preloadSteps;
 }
 
 extension type SelectSession(AppState _state) {
@@ -2007,6 +2094,33 @@ extension type SelectSession(AppState _state) {
 
   /// Returns true if session is available
   bool get isAvailable => token != null;
+
+  /// Returns signInMethods
+  IList<SignInMethod> get signInMethods => _state.session.signInMethods;
+
+  /// Returns localMode
+  LocalMode get localMode => _state.session.localMode;
+
+  /// Returns lastKind
+  IMap<String, String> get lastKind => _state.session.lastKind;
+
+  /// Returns noRole
+  bool get noRole => _state.session.noRole;
+
+  /// Returns account
+  String? get account => _state.session.account;
+
+  /// Returns accountMethod
+  String? get accountMethod => _state.session.accountMethod;
+
+  /// Returns groups
+  IList<String> get groups => _state.session.groups;
+
+  /// Returns access
+  AccessAsk? get access => _state.session.access;
+
+  /// Returns accessFailed
+  bool get accessFailed => _state.session.accessFailed;
 }
 
 extension type SelectTheme(AppState _state) {
@@ -2035,6 +2149,19 @@ extension type SelectSite(AppState _state) {
   /// Returns connected
   bool get connected => _state.site.connected;
 
+  /// The sign-in method of a company account, as it is named; null for a
+  /// local account (`/api/me` `source_label`).
+  String? get source => _state.site.source;
+
+  /// The groups the company sent at the last sign-in or re-check.
+  IList<String> get groups => _state.site.groups;
+
+  /// The roles those groups gave.
+  IList<String> get groupRoles => _state.site.groupRoles;
+
+  /// The roles an admin gave by hand, with their ends.
+  IList<HandRole> get handRoles => _state.site.handRoles;
+
   /// The site on screen: the one picked in the switcher, else the one
   /// logged into.
   String? get viewed => _state.site.current ?? _state.site.name;
@@ -2062,11 +2189,14 @@ extension type SelectSite(AppState _state) {
   /// roles.rs) and the link reads it (spec 04, `wyrm_core::ptok::level_on`):
   /// the FIRST grant whose pattern matches decides, so a narrower grant
   /// before a wider one (a `read`, or a `none`) wins over it; no match is
-  /// `none`. Capped by `max`. Grants below an upstream are rewritten for the
-  /// downstream site by the gateway, so the patterns are full keys.
+  /// `none`. Capped by `max`. `/api/me` gives the keys of the site logged
+  /// into; the gateway checks a key of a downstream site as the same key of
+  /// that site (`Gateway::as_own`), so [key] is read that way first
+  /// ([asOwn]).
   Perm levelOn(String key) {
+    final own = asOwn(key, home: _state.site.name, downstream: _downstream);
     for (final g in _state.site.grants) {
-      if (keyMatches(g.key, key)) {
+      if (keyMatches(g.key, own)) {
         return _capped(g.level);
       }
     }
@@ -2082,8 +2212,28 @@ extension type SelectSite(AppState _state) {
     null => Perm.none,
   };
 
+  /// The sites below the one logged into that the switcher offers: the
+  /// gateway reaches them (`downstream_sites`) and checks their keys as its
+  /// own.
+  Iterable<String> get _downstream => [
+    for (final c in _state.site.choices)
+      if (c.relation == SiteRelation.downstream) c.site,
+  ];
+
   /// The user has at least [level] on [key].
   bool can(Perm level, String key) => levelOn(key) >= level;
+
+  /// Some part of [section] is reachable at [need] (ADR 0062): the
+  /// gateway's own answer (`/api/me` `reach`), or for an older gateway the
+  /// grants read the same way, leaning to "reaches". Gates what Studio asks
+  /// by itself (preloads, watches, polls, the rail); a control the user
+  /// starts is still sent.
+  bool reaches(SiteSection section, Perm need) =>
+      effectiveReach.reaches(section, need);
+
+  /// [w] is in the rail (ADR 0062: a workspace the role cannot reach at all
+  /// leaves it; "My access" says why).
+  bool showsWorkspace(Workspace w) => shows(w, effectiveReach);
 
   /// The user's level under `downstream` of the site on screen (the
   /// shell's rights line).
@@ -2121,6 +2271,51 @@ extension type SelectSite(AppState _state) {
     for (final c in _state.site.choices)
       if (c.site != (_state.site.name ?? '')) c.site,
   ];
+
+  /// What the grants reach per section, as the gateway told it (`/api/me`
+  /// `reach`, ADR 0062); null from an older gateway.
+  SessionReach? get reach => _state.site.reach;
+
+  /// The gateway's user management answers this user (`/api/me` `admin`);
+  /// null from an older gateway.
+  bool? get admin => _state.site.admin;
+
+  /// [reach], or for an older gateway the grants read as the gateway does
+  /// ([reachOfGrants]).
+  SessionReach get effectiveReach =>
+      _state.site.reach ??
+      reachOfGrants(
+        _state.site.grants,
+        _state.site.max,
+        _state.site.name ?? '',
+      );
+
+  /// The session manages users (Access in full, History's watch groups):
+  /// `admin` of `/api/me`, else `config` on all of `sys`.
+  bool get isAdmin =>
+      _state.site.admin ??
+      effectiveReach.of(SiteSection.sys).all >= Perm.config;
+
+  /// The workspaces of the rail, in rail order ([showsWorkspace]).
+  IList<Workspace> get shownWorkspaces => [
+    for (final w in Workspace.values)
+      if (shows(w, effectiveReach)) w,
+  ].lock;
+
+  /// Returns hiddenWorkspaces
+  IList<Workspace> get hiddenWorkspaces => [
+    for (final w in Workspace.values)
+      if (!shows(w, effectiveReach)) w,
+  ].lock;
+
+  /// The person's own identity attributes (ADR 0061).
+  IMap<String, IdentityAttr> get attrs => _state.site.attrs;
+
+  /// When the gateway read them, seconds since the epoch.
+  int? get attrsAt => _state.site.attrsAt;
+
+  /// How they stand.
+  AttrState get attrsState => _state.site.attrsState;
 }
 
 extension type SelectNodes(AppState _state) {
@@ -2754,6 +2949,12 @@ extension type SelectHistorian(AppState _state) {
 
   /// The key of [node] for History's calls.
   String keyOf(HistoryNode node) => historyKeyOf(_state, node);
+
+  /// Returns readable
+  IList<String> get readable => _state.historian.readable;
+
+  /// Returns readableCapped
+  bool get readableCapped => _state.historian.readableCapped;
 }
 
 extension type SelectAccess(AppState _state) {
@@ -2796,6 +2997,20 @@ extension type SelectAccess(AppState _state) {
     return roles.isEmpty
         ? const ['admin', 'engineer', 'operator', 'viewer']
         : roles.toList();
+  }
+
+  /// The roles that reach `sys`: those the gateway gives `config` on a
+  /// pattern that covers it (the whole site, or a key under `sys`). `admin`
+  /// while the grants are not read: the role every gateway starts with.
+  List<String> get sysRoles {
+    final roles = {
+      for (final g in _state.access.grants)
+        if (g.source == GrantSource.gateway &&
+            g.level == const GrantLevel.perm(Perm.config) &&
+            (g.path.endsWith('{site}/**') || g.path.contains('/sys')))
+          g.subject,
+    };
+    return roles.isEmpty ? const ['admin'] : roles.toList();
   }
 }
 
@@ -3321,3 +3536,58 @@ extension type SelectClock(AppState _state) {
 }
 
 final _epoch = DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
+
+extension type SelectSsoAttempt(AppState _state) {
+  /// Returns attempt
+  String? get attempt => _state.ssoAttempt.attempt;
+
+  /// Returns methodId
+  String? get methodId => _state.ssoAttempt.methodId;
+
+  /// Returns step
+  SsoStep? get step => _state.ssoAttempt.step;
+
+  /// Returns url
+  String? get url => _state.ssoAttempt.url;
+
+  /// Returns purpose
+  SsoPurpose get purpose => _state.ssoAttempt.purpose;
+
+  /// Returns failure
+  LoginFailure? get failure => _state.ssoAttempt.failure;
+
+  /// Returns facts
+  RefusalFacts? get facts => _state.ssoAttempt.facts;
+}
+
+extension type SelectSignInAdmin(AppState _state) {
+  /// Returns methods
+  IList<SignInMethodRecord> get methods => _state.signInAdmin.methods;
+
+  /// Returns selected
+  String? get selected => _state.signInAdmin.selected;
+
+  /// Returns local
+  LocalMode get local => _state.signInAdmin.local;
+
+  /// Returns localSet
+  bool get localSet => _state.signInAdmin.localSet;
+
+  /// Returns test
+  SignInTestResult? get test => _state.signInAdmin.test;
+
+  /// Returns testOf
+  String? get testOf => _state.signInAdmin.testOf;
+
+  /// Returns ssoTest
+  SsoTest? get ssoTest => _state.signInAdmin.ssoTest;
+
+  /// Returns requests
+  IList<AccessRequest> get requests => _state.signInAdmin.requests;
+
+  /// Returns person
+  GatewayUserDetail? get person => _state.signInAdmin.person;
+
+  /// Returns loaded
+  bool get loaded => _state.signInAdmin.loaded;
+}

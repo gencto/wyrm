@@ -298,10 +298,8 @@ async fn gateway_in_wyrmd() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let port = free_port();
     let env_lock = GATEWAY_ENV.lock().await;
-    std::env::set_var(
-        wyrmd::GATEWAY_ADMIN_PASSWORD_ENV,
-        "correct-horse-battery-staple",
-    );
+    let admin_pw = test_password();
+    std::env::set_var(wyrmd::GATEWAY_ADMIN_PASSWORD_ENV, &admin_pw);
     let env = Env::start(
         "gateway",
         &format!(r#"{MOCK} gateway: {{ listen: "127.0.0.1:{port}", admin_user: "root" }},"#),
@@ -314,10 +312,7 @@ async fn gateway_in_wyrmd() {
 
     let mut body = BTreeMap::new();
     body.insert("user".to_owned(), Value::from("root"));
-    body.insert(
-        "password".to_owned(),
-        Value::from("correct-horse-battery-staple"),
-    );
+    body.insert("password".to_owned(), Value::from(admin_pw.as_str()));
     let body = wyrm_core::codec::to_vec(&Value::Map(body)).unwrap();
     let req = format!(
         "POST /api/login HTTP/1.1\r\nHost: gw\r\nConnection: close\r\nContent-Type: application/cbor\r\nContent-Length: {}\r\n\r\n",
@@ -332,7 +327,11 @@ async fn gateway_in_wyrmd() {
         .unwrap()
         .unwrap();
     let split = resp.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
-    assert!(resp.starts_with(b"HTTP/1.1 200"), "login ok");
+    assert!(
+        resp.starts_with(b"HTTP/1.1 200"),
+        "login ok: {}",
+        String::from_utf8_lossy(&resp)
+    );
     let Value::Map(m) = wyrm_core::codec::from_slice::<Value>(&resp[split + 4..]).unwrap() else {
         panic!("login body is a map")
     };
@@ -343,13 +342,10 @@ async fn gateway_in_wyrmd() {
     let p = gw.authenticate(session).expect("session verifies");
     // The probe's scenarios through this gateway, as the explorer works:
     // actions, the list callbacks they cause and values (links/probe).
-    let probe_gw = wyrm_gateway_client::Gateway::login(
-        &format!("http://{addr}"),
-        "root",
-        "correct-horse-battery-staple",
-    )
-    .await
-    .expect("probe login");
+    let probe_gw =
+        wyrm_gateway_client::Gateway::login(&format!("http://{addr}"), "root", &admin_pw)
+            .await
+            .expect("probe login");
     for (name, text) in wyrm_link_probe::BUILTIN {
         let sc = wyrm_link_probe::Scenario::parse(text).unwrap();
         let conn = probe_gw.connect().await.unwrap();
@@ -1037,4 +1033,104 @@ async fn a_new_api_base_drops_the_agent_api_key() {
         .await;
     assert!(!names(left.ok().flatten()).contains("anthropic_api_key"));
     env.stop().await;
+}
+
+/// ADR 0062: the same gateway refusal again within its window is counted, and the count
+/// reaches the journal as one record when the gateway writes its open windows (as it
+/// stops serving, or here by hand).
+/// A password made for one test run: none is written in the source.
+fn test_password() -> String {
+    wyrm_core::hex::encode(wyrm_core::rand::bytes::<16>().unwrap())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn repeated_refusals_are_one_record_with_a_count() {
+    let port = free_port();
+    let env_lock = GATEWAY_ENV.lock().await;
+    let admin_pw = test_password();
+    let ann_pw = test_password();
+    std::env::set_var(wyrmd::GATEWAY_ADMIN_PASSWORD_ENV, &admin_pw);
+    let env = Env::start(
+        "gateway-refusals",
+        &format!(r#"{MOCK} gateway: {{ listen: "127.0.0.1:{port}", admin_user: "root" }},"#),
+    )
+    .await;
+    drop(env_lock);
+    let gw = env.gateway.clone().expect("gateway configured");
+    let addr = gw.local_addr().await;
+    gw.add_user("ann", &ann_pw, vec!["viewer".into()]).unwrap();
+    let login = wyrm_core::codec::to_vec(&Value::Map(BTreeMap::from([
+        ("user".to_owned(), Value::from("ann")),
+        ("password".to_owned(), Value::from(ann_pw.as_str())),
+    ])))
+    .unwrap();
+    let (st, v) = http_post_open(addr, "/api/login", &login).await;
+    assert_eq!(st, 200, "{v:?}");
+    let Value::Map(m) = v else {
+        panic!("login body")
+    };
+    let Some(Value::Str(session)) = m.get("session") else {
+        panic!("session")
+    };
+    let path = format!("/api/invoke?key=wy/{SITE}/sys&action=install");
+    for _ in 0..3 {
+        let (st, _) = http_post(addr, &path, session, Vec::new()).await;
+        assert_eq!(st, 403);
+    }
+    let key = format!("wy/{SITE}/sys");
+    let ann = |r: &&wyrm_admin::audit::AuditRecord| r.sub == "user:ann" && r.key == key;
+    let before: Vec<_> = env
+        .ctl
+        .audit_tail(200)
+        .iter()
+        .filter(ann)
+        .cloned()
+        .collect();
+    assert_eq!(before.len(), 1, "the first one only: {before:?}");
+    assert_eq!(before[0].detail, "gateway");
+    gw.flush_refusals();
+    let after: Vec<_> = env
+        .ctl
+        .audit_tail(200)
+        .iter()
+        .filter(ann)
+        .cloned()
+        .collect();
+    assert_eq!(after.len(), 2, "{after:?}");
+    assert!(
+        after
+            .iter()
+            .any(|r| r.detail == "gateway repeats=2 window_s=60"),
+        "{after:?}"
+    );
+    gw.flush_refusals();
+    assert_eq!(
+        env.ctl.audit_tail(200).iter().filter(ann).count(),
+        2,
+        "nothing is written twice"
+    );
+    env.stop().await;
+}
+
+/// A POST without a session.
+async fn http_post_open(addr: std::net::SocketAddr, path: &str, body: &[u8]) -> (u16, Value) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut msg = format!(
+        "POST {path} HTTP/1.1\r\nHost: gw\r\nConnection: close\r\nContent-Type: application/cbor\r\nContent-Length: {}\r\n\r\n",
+        body.len()
+    )
+    .into_bytes();
+    msg.extend_from_slice(body);
+    let mut s = tokio::net::TcpStream::connect(addr).await.unwrap();
+    s.write_all(&msg).await.unwrap();
+    let mut resp = Vec::new();
+    tokio::time::timeout(Duration::from_secs(10), s.read_to_end(&mut resp))
+        .await
+        .unwrap()
+        .unwrap();
+    let split = resp.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+    let head = String::from_utf8_lossy(&resp[..split]).to_string();
+    let status = head.split(' ').nth(1).unwrap().parse().unwrap();
+    let v = wyrm_core::codec::from_slice(&resp[split + 4..]).unwrap_or(Value::Null);
+    (status, v)
 }

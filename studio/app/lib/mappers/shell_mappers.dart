@@ -1,3 +1,4 @@
+import 'package:business/redux/selectors.dart';
 import 'package:business/wyrm/shell.dart';
 import 'package:models/change_op.dart';
 import 'package:models/change_side.dart';
@@ -105,6 +106,12 @@ extension ReviewCardDataOf on ReviewCard {
     allowed: allowed,
   );
 }
+
+/// The links the top bar's search offers.
+List<SearchLinkVm> searchLinksOf(Selectors r) => [
+  for (final id in r.links.view)
+    SearchLinkVm(id: id, driver: r.links.table[id]?.driver),
+];
 
 extension SearchNodeVmOf on SearchNode {
   SearchNodeVm get vm => SearchNodeVm(key: key, title: title, icon: glyph.icon);

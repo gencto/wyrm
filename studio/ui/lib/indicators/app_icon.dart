@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 /// Cases by prefix (docs/studio.md §6.4): `ws` workspaces of the rail,
 /// `node` tree node kinds, `mode` link run modes, `action` link actions,
 /// `ui` controls, `err` the error surfaces, `key` keys of a shortcut,
+/// `mark` the marks of sign-in providers (one ink, like every icon),
 /// `material` the glyphs not drawn in the set.
 enum AppIcon {
   // Actions on a link, a site, a row.
@@ -47,6 +48,14 @@ enum AppIcon {
   keyRight('key_right'),
   keyShift('key_shift'),
   keyUp('key_up'),
+
+  // Who a company sign-in goes to (company-signin.md §1): the provider's
+  // mark in one ink, a directory, or a provider Studio has no mark for.
+  markDirectory('mark_directory'),
+  markGeneric('mark_generic'),
+  markGoogle('mark_google'),
+  markKeycloak('mark_keycloak'),
+  markMicrosoft('mark_microsoft'),
 
   // How a link runs.
   modeEmbedded('mode_embedded'),

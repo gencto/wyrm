@@ -17,4 +17,8 @@ enum NoticeKind {
   /// A task's plan was saved as a file (`StudioNotice.path`), without the
   /// arguments in `StudioNotice.leftOut`.
   planSaved,
+
+  /// The gateway says the session's rights changed (ADR 0062): the rail
+  /// and the screens follow them.
+  rightsChanged,
 }

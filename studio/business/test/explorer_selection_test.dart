@@ -99,7 +99,9 @@ void main() {
   });
 
   group('selection', () {
-    setUp(logIn);
+    // a role that reaches the devices: a section it reaches nowhere is not
+    // in the tree (ADR 0062)
+    setUp(() => logIn(grants: const [('wy/central/downstream/**', 'write')]));
 
     test('a point row shows in the inspector; the device stays', () async {
       await s.dispatchAndWait(SelectNodeAction(dev));

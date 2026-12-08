@@ -21,7 +21,8 @@ class PollAccessAction extends Action with NonReentrant {
 
   @override
   Future<AppState?> reduce() async {
-    if (!access.shown || waiting.access) {
+    // the users and the audit are the admin's (ADR 0062)
+    if (!access.shown || waiting.access || !site.isAdmin) {
       return null;
     }
     try {

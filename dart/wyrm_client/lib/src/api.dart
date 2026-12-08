@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:wyrm_core/wyrm_core.dart';
 
 import 'gateway_types.dart';
+import 'sign_in_types.dart';
 
 /// A failed request: a spec-04 status and a message.
 class WyrmException implements Exception {
@@ -23,6 +24,16 @@ class WyrmException implements Exception {
     return c == null ? null : GatewayRefusal.fromWire(c);
   }
 
+  /// The refusal as a [SignInRefusal] (ADR 0060); null for any other code.
+  SignInRefusal? get signInRefusal {
+    final c = code;
+    return c == null ? null : SignInRefusal.fromWire(c);
+  }
+
+  /// What a sign-in refusal says beside its code (the servers that did not
+  /// answer, the name that clashes); empty for any other error.
+  final RefusalFacts facts;
+
   /// What a `confirm_required` refusal carries to sign: `nonce` (absent for
   /// a session that cannot confirm) and `request` (the request's hash).
   final Uint8List? nonce;
@@ -34,6 +45,7 @@ class WyrmException implements Exception {
     this.code,
     this.nonce,
     this.request,
+    this.facts = const RefusalFacts(),
   });
   WyrmException.of(
     Status s,
@@ -41,6 +53,7 @@ class WyrmException implements Exception {
     this.code,
     this.nonce,
     this.request,
+    this.facts = const RefusalFacts(),
   }) : status = StatusCode.of(s);
 
   /// The exception an error map `{status, message, code?, nonce?, request?}`
@@ -67,15 +80,18 @@ class WyrmException implements Exception {
           VBytes(:final v) => v,
           _ => null,
         },
+        facts: RefusalFacts.fromError(e),
       );
 
   /// A reply that does not have the shape its decoder reads.
   WyrmException.malformed(DecodeError e)
     : status = StatusCode.of(Status.invalidMessage),
-      message = 'malformed reply: ${e.path}: expected ${e.expected}, got ${e.got}',
+      message =
+          'malformed reply: ${e.path}: expected ${e.expected}, got ${e.got}',
       code = null,
       nonce = null,
-      request = null;
+      request = null,
+      facts = const RefusalFacts();
 
   @override
   String toString() => 'WyrmException(${status.name}): $message';
@@ -209,6 +225,12 @@ abstract interface class WyrmApi {
   /// decides by the caller's own rights. A gateway older than the op answers
   /// `invalid_parameter` ([isUnknownOp]).
   Future<Value> doc(String key, String suffix);
+
+  /// The session's own document (`GET /api/me`) as the gateway's `me`
+  /// stream (ADR 0062): as it is now, then again each time the gateway's
+  /// recheck of the socket finds it changed. Open it only when
+  /// [GatewayFeatures.meStream] says the gateway serves it.
+  Stream<GatewayIdentity> me();
 
   /// End every stream and the connection.
   Future<void> close();

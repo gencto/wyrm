@@ -1,3 +1,5 @@
+import 'package:models/workspace.dart';
+
 import '../../app_state.dart';
 import '../../common/action.dart';
 import '../../links/actions/retrieve_links_action.dart';
@@ -15,6 +17,11 @@ import 'retrieve_peers_action.dart';
 class ShowSitesAction extends Action {
   @override
   Future<AppState?> reduce() async {
+    // a workspace the role does not reach is not in the rail and asks
+    // nothing (ADR 0062)
+    if (!site.showsWorkspace(Workspace.sites)) {
+      return null;
+    }
     dispatchSync(WatchKeysAction(peers.sitesKeys), notify: false);
     await dispatchAndWait(RetrieveLinksAction());
     await dispatchAndWait(RetrieveQuarantineAction());

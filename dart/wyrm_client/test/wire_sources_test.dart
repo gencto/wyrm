@@ -113,6 +113,89 @@ void main() {
     });
   });
 
+  group('crates/wyrm-gateway signin (ADR 0060)', () {
+    final store = _src('crates/wyrm-gateway/src/signin/store.rs');
+    final signin = _src('crates/wyrm-gateway/src/signin.rs');
+    final api = _src('crates/wyrm-gateway/src/signin/api.rs');
+    final http = _src('crates/wyrm-gateway/src/http.rs');
+
+    test('LocalMode, SignInKind, SignInIcon, LdapTls = their name_enum!', () {
+      expect(_wires(LocalMode.values), _nameEnum(store, 'LocalMode'));
+      expect(_wires(SignInKind.values), _nameEnum(store, 'MethodKind'));
+      expect(_wires(SignInIcon.values), _nameEnum(store, 'Icon'));
+      expect(_wires(LdapTls.values), _nameEnum(store, 'LdapTls'));
+    });
+
+    test('LdapGroupsBy = name_enum! GroupsBy', () {
+      final e = _block(store, 'enum GroupsBy as ', '\n    }\n');
+      expect(
+        _wires(LdapGroupsBy.values),
+        _all(e, RegExp(r'=> "([A-Za-z]+)"'), 'GroupsBy'),
+      );
+    });
+
+    test('the attribute sets = their name_enum! (ADR 0061)', () {
+      final attrs = _src('crates/wyrm-gateway/src/signin/attrs.rs');
+      final people = _src('crates/wyrm-gateway/src/signin/people.rs');
+      expect(_wires(AttrType.values), _nameEnum(attrs, 'AttrType'));
+      expect(_wires(AttrTransform.values), _nameEnum(attrs, 'AttrTransform'));
+      expect(_wires(AttrSource.values), _nameEnum(attrs, 'AttrSource'));
+      expect(_wires(AttrProblem.values), _nameEnum(attrs, 'Problem'));
+      expect(_wires(AttrState.values), _nameEnum(people, 'AttrState'));
+    });
+
+    test('SignInStepState = name_enum! StepState', () {
+      expect(_wires(SignInStepState.values), _nameEnum(signin, 'StepState'));
+    });
+
+    test('SignInStepKind = the steps the tests report', () {
+      final steps = <String>{};
+      for (final f in ['ldap.rs', 'oidc.rs', 'api.rs']) {
+        final text = _src('crates/wyrm-gateway/src/signin/$f');
+        steps.addAll([
+          for (final m in RegExp(
+            r'(?:\bstep\(|no_secret\(|step: )"([a-z_]+)"',
+          ).allMatches(text))
+            m.group(1)!,
+        ]);
+      }
+      expect(_wires(SignInStepKind.values), steps);
+    });
+
+    test('AccessRequestState, AccessAskState = the states of api.rs', () {
+      final r = _block(api, 'fn request_value', '};');
+      expect(
+        _wires(AccessRequestState.values),
+        _all(r, RegExp(r'=> "([a-z]+)"'), 'request states'),
+      );
+      final mine = _block(api, 'let state = match &req', '};');
+      expect(
+        _wires(AccessAskState.values),
+        _all(mine, RegExp(r'=> "([a-z]+)"'), 'ask states'),
+      );
+    });
+
+    test('SsoPurpose = the purposes of start', () {
+      final f = _block(api, 'let purpose = match purpose.as_deref()', '};');
+      expect(
+        _wires(SsoPurpose.values),
+        _all(f, RegExp(r'Some\("([a-z]+)"\)'), 'purposes'),
+      );
+    });
+
+    test('SignInRefusal = the codes of From<LoginError>, and no_role', () {
+      final f = _block(http, 'impl From<LoginError> for ApiError', '\n}\n');
+      final role = _block(http, 'pub(crate) fn has_role', '\n}\n');
+      final coded = RegExp(
+        r'coded\(\s*StatusCode::\w+,\s*Status::\w+,\s*"([a-z_]+)"',
+      );
+      expect(_wires(SignInRefusal.values), {
+        ..._all(f, coded, 'LoginError codes'),
+        ..._all(role, coded, 'has_role code'),
+      });
+    });
+  });
+
   group('links/agent', () {
     final lib = _src('links/agent/src/lib.rs');
     final tools = _src('links/agent/src/tools.rs');

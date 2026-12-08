@@ -3,6 +3,7 @@ import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import '../../app_state.dart';
 import '../../common/action.dart';
 import '../../discovery/models/discovery_state.dart';
+import '../models/session_state.dart';
 
 /// Ends the session (docs/studio.md §5.1): closes every subscription and the
 /// client, and empties every slice the broker filled. Theme, language and the
@@ -12,6 +13,7 @@ class LogOutAction extends Action with WaitingAction {
   @override
   Future<AppState> reduce() async {
     await deps.detach();
+    await deps.dropRoleless();
     return loggedOut(state);
   }
 }
@@ -29,6 +31,13 @@ AppState loggedOut(AppState s) => AppState.initial().copyWith(
   language: s.language,
   connectivity: s.connectivity,
   login: s.login.copyWith(password: null),
+  // what the log-in page read of the gateway, and the kind of account
+  // used last on each (ADR 0060)
+  session: SessionState(
+    signInMethods: s.session.signInMethods,
+    localMode: s.session.localMode,
+    lastKind: s.session.lastKind,
+  ),
   device: s.device.copyWith(
     locked: false,
     lockError: null,

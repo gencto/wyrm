@@ -14,6 +14,8 @@ import 'common/latest.dart';
 import 'common/text_clipboard.dart';
 import 'redux/app_state.dart';
 import 'redux/device/actions/show_step_up_action.dart';
+import 'redux/services/access_watch/access_watch.dart';
+import 'redux/services/access_watch/access_watch_dispatcher.dart';
 import 'redux/services/agent_tasks/agent_tasks.dart';
 import 'redux/services/agent_tasks/agent_tasks_dispatcher.dart';
 import 'redux/services/connectivity/connectivity.dart';
@@ -30,6 +32,10 @@ import 'redux/services/live_lists/live_lists.dart';
 import 'redux/services/live_lists/live_lists_dispatcher.dart';
 import 'redux/services/live_values/live_values.dart';
 import 'redux/services/live_values/live_values_dispatcher.dart';
+import 'redux/services/rights/rights.dart';
+import 'redux/services/rights/rights_dispatcher.dart';
+import 'redux/services/sso_return/sso_return.dart';
+import 'redux/services/sso_return/sso_return_dispatcher.dart';
 import 'redux/services/traffic/traffic.dart';
 import 'redux/services/traffic/traffic_dispatcher.dart';
 import 'redux/services/tree_watch/tree_watch.dart';
@@ -41,6 +47,7 @@ import 'wyrm/device_keys.dart';
 import 'wyrm/discovery.dart';
 import 'wyrm/failures.dart';
 import 'wyrm/session.dart';
+import 'wyrm/sso.dart';
 import 'wyrm/step_up.dart';
 
 /// The time now, as [AppDependencies.clock] gives it.
@@ -66,6 +73,11 @@ class AppDependencies {
     this.browseDuration = browseFor,
     this.clock = DateTime.now,
     this.clipboard = const SystemClipboard(),
+    this.webBrowser = const SystemBrowser(),
+    this._ssoChannel,
+    this.newPkce = SsoPkce.random,
+    this.accessWait = const Duration(seconds: 25),
+    this.accessRetry = const Duration(seconds: 5),
   }) : login =
            login ??
            GatewayLogin(trust: () => GatewayTrust(_store.state.discovery.pins)),
@@ -87,6 +99,62 @@ class AppDependencies {
   /// The system clipboard (the flow editor's copy and paste); tests pass
   /// a fake.
   final TextClipboard clipboard;
+
+  /// Opens the company's sign-in page in the system browser (ADR 0060);
+  /// tests pass a fake.
+  final BrowserOpener webBrowser;
+
+  /// How a finished browser sign-in comes back; the platform's when null.
+  final SsoReturnChannel? _ssoChannel;
+
+  /// A new PKCE pair for a browser sign-in, from the system's secure
+  /// random source; a test gives a fixed one.
+  final SsoPkce Function() newPkce;
+
+  /// The browser sign-in in flight, or null: none, or cancelled. Kept
+  /// here and not in the state: the verifier is a secret until the
+  /// exchange.
+  SsoFlight? sso;
+
+  /// How long the gateway may hold one read of an access request (its own
+  /// bound is 25 s), and the pause after a read that failed.
+  final Duration accessWait;
+  final Duration accessRetry;
+
+  /// The long poll of the access request of an account without a role.
+  late final accessWatch = AccessWatchService(
+    listener: AccessWatchDispatcher(store: _store),
+    wait: accessWait,
+    retry: accessRetry,
+  );
+
+  RolelessSession? _roleless;
+
+  /// The session of an account that has no role yet (ADR 0060 decision
+  /// 5), kept while the no-role screen shows; null otherwise.
+  RolelessSession? get roleless => _roleless;
+
+  /// Keeps [session] as the one without a role and follows its access
+  /// request; closes the one it replaces.
+  Future<void> keepRoleless(RolelessSession session) async {
+    final old = _roleless;
+    _roleless = session;
+    accessWatch.watch(session);
+    if (old != null && !identical(old, session)) {
+      await old.close();
+    }
+  }
+
+  /// Forgets the session without a role and closes it unless it [entered]
+  /// (its gateway session then lives on as the one attached).
+  Future<void> dropRoleless({bool entered = false}) async {
+    final old = _roleless;
+    _roleless = null;
+    accessWatch.stop();
+    if (!entered) {
+      await old?.close();
+    }
+  }
 
   /// The time now: when a history is read and from when (a test sets its
   /// own, so a range drawn from it is the same on every machine).
@@ -153,6 +221,11 @@ class AppDependencies {
     agentTasks.attach(session.api);
     flowWatch.attach(session.api);
     flowPreview.attach(session.api);
+    // the gateway's `me` stream, when it serves one (ADR 0062)
+    rights.attach(
+      session.api,
+      () async => (await login.info(session.base))?.features.meStream ?? false,
+    );
     if (old != null && !identical(old, session)) {
       await old.close();
     }
@@ -172,6 +245,7 @@ class AppDependencies {
     agentTasks.detach();
     flowWatch.detach();
     flowPreview.detach();
+    rights.detach();
     await old?.close();
   }
 
@@ -295,12 +369,25 @@ class AppDependencies {
     duration: browseDuration,
   );
 
+  /// The session's rights as the gateway's `me` stream tells them
+  /// (ADR 0062).
+  late final rights = RightsService(
+    listener: RightsDispatcher(store: _store),
+  );
+
   late final traffic = TrafficService(
     listener: TrafficDispatcher(store: _store),
   );
 
   late final connectivity = ConnectivityService(
     listener: ConnectivityDispatcher(store: _store),
+  );
+
+  /// The return of a browser sign-in (ADR 0060): the `wyrm-studio://`
+  /// link, or the loopback server on Windows and Linux.
+  late final ssoReturn = SsoReturnService(
+    listener: SsoReturnDispatcher(store: _store),
+    channel: _ssoChannel,
   );
 
   /// The idle lock's clock (ADR 0050 §1.4).
@@ -320,7 +407,10 @@ class AppDependencies {
     await flowWatch.start();
     await flowPreview.start();
     await traffic.start();
+    await rights.start();
     await idleLock.start();
+    await ssoReturn.start();
+    await accessWatch.start();
     await gatewayBrowser.start();
   }
 }

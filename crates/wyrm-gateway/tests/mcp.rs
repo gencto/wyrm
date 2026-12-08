@@ -458,6 +458,23 @@ async fn claude_signs_in_and_works_through_the_mcp_endpoint() {
         who["connector"],
         json!({ "read_only": false, "allow_config": false })
     );
+    // whoami tells the grants alone (ADR 0062): not where the roles come from (ADR 0060
+    // §3.2) and not the reach that `GET /api/me` adds for Studio
+    let Json::Object(fields) = &who else {
+        panic!("whoami: an object: {who}")
+    };
+    for key in [
+        "source",
+        "source_label",
+        "source_kind",
+        "groups",
+        "group_roles",
+        "by_hand",
+        "reach",
+        "admin",
+    ] {
+        assert!(!fields.contains_key(key), "whoami carries {key}: {who}");
+    }
 
     // approving an agent's plan is for a person (ADR 0049): refused before anything is
     // read or sent, a dry run too

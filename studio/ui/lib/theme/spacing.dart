@@ -62,6 +62,25 @@ abstract final class AppSpacing {
   /// Sites' map: the room around it, above it and between its legend and
   /// its nodes.
   static const double map = 18;
+
+  /// Between the provider's mark and the label of a company sign-in
+  /// button, and between the parts of a row of the sign-in cards.
+  static const double signInMark = 12;
+
+  /// Between the company sign-in buttons, and a button and its note; also
+  /// between the two buttons of a sign-in card.
+  static const double signInWays = 10;
+
+  /// Between the kinds of account in the log-in form's switch.
+  static const double kinds = 2;
+
+  /// Between the blocks of the log-in form (board `Login`: 22) and its
+  /// fields (16), the lines of a sign-in card (6), the account card's
+  /// lines (3) and the form's fields and hint (14).
+  static const double logInBlocks = 22;
+  static const double logInFields = 14;
+  static const double cardLines = 6;
+  static const double accountLines = 3;
 }
 
 /// Ready-made gaps, so a layout reads as rhythm rather than arithmetic.
@@ -503,6 +522,19 @@ abstract final class Insets {
   /// Beside the label of a button of a fixed height (the alert's buttons,
   /// *Find on this network*, *Probe*).
   static const button = EdgeInsets.symmetric(horizontal: 14);
+
+  /// Inside the card *Finish signing in in your browser* (board
+  /// `SignInWaiting`).
+  static const signInCard = EdgeInsets.all(20);
+
+  /// Around the kinds of account in the log-in form's switch.
+  static const kindTrack = EdgeInsets.all(3);
+
+  /// Inside the message box of a request for access.
+  static const messageBox = EdgeInsets.symmetric(horizontal: 12, vertical: 10);
+
+  /// Beside the label of a quiet button of a card (`Cancel`, `Sign out`).
+  static const cardButton = EdgeInsets.symmetric(horizontal: AppSpacing.md);
 
   /// Inside the box of the CA code on the trust card.
   static const caCode = EdgeInsets.all(12);

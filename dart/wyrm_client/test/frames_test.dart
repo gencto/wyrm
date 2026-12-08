@@ -144,6 +144,44 @@ void main() {
     await c.close();
   });
 
+  test('me: the session document as a stream, asked with no key (ADR 0062)', () async {
+    final conn = _Conn();
+    final c = FrameClient(conn);
+    final got = <GatewayIdentity>[];
+    final sub = c.me().listen(got.add);
+    await Future<void>.delayed(Duration.zero);
+    expect(conn.sent.single.op, FrameOp.me);
+    expect(conn.sent.single.toValue(), VMap({
+      'id': VInt(conn.sent.single.id),
+      'op': const VStr('me'),
+    }));
+    final id = conn.sent.single.id;
+    VMap doc(String role) => VMap({
+      'sub': const VStr('vera'),
+      'roles': VArray([VStr(role)]),
+      'grants': VArray([]),
+      'max': const VStr('read'),
+      'exp': const VInt(1000),
+      'site': const VStr('plant'),
+      'reach': VMap({
+        'downstream': VMap({'any': const VStr('read'), 'all': const VStr('read')}),
+      }),
+      'admin': const VBool(false),
+    });
+    conn.event(id, 'me', {'me': doc('viewer')});
+    conn.event(id, 'me', {'me': doc('operator')});
+    await Future<void>.delayed(Duration.zero);
+    expect(got.map((m) => m.roles.single), ['viewer', 'operator']);
+    expect(
+      got.first.reach!.reaches(SiteSection.downstream, Perm.read),
+      isTrue,
+    );
+    await sub.cancel();
+    expect(conn.sent.last.op, FrameOp.unsubscribe);
+    expect(conn.sent.last.sub, id);
+    await c.close();
+  });
+
   test('doc refuses a suffix that is not a document before sending', () async {
     final conn = _Conn();
     final c = FrameClient(conn);

@@ -6,7 +6,8 @@
 //! Bodies and frames are canonical CBOR (`wyrm_core::Value`), never JSON.
 //!
 //! * `POST /api/login` `{user, password}` → `{session, exp}`
-//! * `GET /api/me` → `{sub, roles, grants}`
+//! * `GET /api/me` → `{sub, roles, grants, max, exp, site, reach, admin}` (`reach`:
+//!   [`reach`], ADR 0062); the WebSocket op `me` streams the same document
 //! * `POST /api/ws-ticket` (bearer session) → `{ticket, exp}`: single use,
 //!   30 s, so the long-lived session never appears in a URL
 //! * `GET /api/ws?ticket=…` (or `Authorization: Bearer`) — binary CBOR
@@ -31,10 +32,13 @@ mod limit;
 mod mcp;
 pub mod oauth;
 mod overlay;
+pub mod reach;
+pub mod refusals;
 pub mod rng;
 pub mod roles;
 pub mod session;
 pub mod setup;
+pub mod signin;
 pub mod users;
 pub mod ws;
 
@@ -43,6 +47,8 @@ pub use oauth::McpConfig;
 pub use roles::{with_grant, Grants, RoleTable};
 pub use session::{Amr, SessionClaims};
 pub use setup::SetupError;
+pub use signin::store::{LocalMode, Method};
+pub use signin::{SeedMethod, SignInConfig};
 
 use ed25519_dalek::{SigningKey, VerifyingKey};
 use session::SessionKey;
@@ -70,6 +76,9 @@ pub const LOGIN_WINDOW: Duration = Duration::from_secs(60);
 pub const INFO_PER_MIN: u32 = 60;
 /// `POST /api/device/challenge` requests per address and minute.
 pub const CHALLENGES_PER_MIN: u32 = 30;
+/// How often an open socket reads its user again (the default of
+/// [`GatewayConfig::recheck`]).
+pub const RECHECK: Duration = Duration::from_secs(15);
 /// The oldest Studio this gateway serves (`min_studio` of `/api/info`).
 pub const MIN_STUDIO: &str = "1.0.0";
 
@@ -83,6 +92,11 @@ pub enum Error {
     Config(String),
     #[error("{0}")]
     Rejected(String),
+    #[error("{0}")]
+    NotFound(String),
+    /// A refusal a client acts on by its code (`already_asked`).
+    #[error("{0}")]
+    Conflict(&'static str),
 }
 
 pub type Result<T, E = Error> = core::result::Result<T, E>;
@@ -115,6 +129,11 @@ pub struct GatewayConfig {
     pub devices: DevicePolicy,
     /// What `GET /api/info` tells beyond the site (ADR 0050 §2.2).
     pub info: InfoConfig,
+    /// Company sign-in (ADR 0060): methods seeded from the file, the public address.
+    pub sign_in: SignInConfig,
+    /// How often an open socket reads its user again (revocation, role changes, the
+    /// `me` stream): [`RECHECK`].
+    pub recheck: Duration,
 }
 
 /// The parts of `GET /api/info` the broker knows (ADR 0050 §2).
@@ -145,6 +164,8 @@ impl GatewayConfig {
             mcp: None,
             devices: DevicePolicy::default(),
             info: InfoConfig::default(),
+            sign_in: SignInConfig::default(),
+            recheck: RECHECK,
         }
     }
 }
@@ -249,6 +270,7 @@ wyrm_core::name_enum! {
         Check => "check",
         History => "history",
         Doc => "doc",
+        Me => "me",
         Approve => "approve",
         ConfirmRequired => "confirm_required",
     }
@@ -276,11 +298,14 @@ pub enum AuditEvent {
         user: String,
         change: &'static str,
     },
-    /// Refused by the gateway's own grant check (before Zenoh).
+    /// Refused by the gateway's own grant check (before Zenoh). `repeats` is 0 for a
+    /// refusal as it happened; above 0, the record counts the same refusals (user, op,
+    /// key) after the first one of a window ([`refusals`], ADR 0062).
     Denied {
         user: String,
         op: DeniedFor,
         key: String,
+        repeats: u64,
     },
     /// The user signed an MCP client in (ADR 0041): its name as it registered
     /// and what the person allowed.
@@ -332,6 +357,44 @@ pub enum AuditEvent {
         device: String,
         by: String,
     },
+    /// The sign-in methods or the local mode changed (ADR 0060): `change` is `add`,
+    /// `edit`, `remove`, `secret`, `local`, `test`; `method` the method's id (the mode's
+    /// name for `local`). Never a secret.
+    SignInChanged {
+        by: String,
+        method: String,
+        change: &'static str,
+    },
+    /// A method's attribute mapping changed (ADR 0061): the names it maps now, never a
+    /// value (empty: it maps nothing any more).
+    SignInAttributes {
+        by: String,
+        method: String,
+        names: Vec<String>,
+    },
+    /// A person without a role asked for access.
+    AccessRequested {
+        user: String,
+    },
+    /// An admin gave a role by hand (answering a request or on the user's page).
+    AccessGiven {
+        user: String,
+        role: String,
+        until: Option<u64>,
+        by: String,
+    },
+    AccessDeclined {
+        user: String,
+        by: String,
+    },
+    /// A company user's sessions ended: `why` is `recheck_refused` (the IdP refused the
+    /// refresh), `not_in_directory`, `disabled_in_directory`, `no_role_left`,
+    /// `hand_role_ended`, `admin` (signed out by an admin) or `method_off` (its sign-in
+    /// method was turned off).
+    SessionsEnded {
+        user: String,
+        why: &'static str,
+    },
 }
 
 type AuditHook = Arc<dyn Fn(AuditEvent) + Send + Sync>;
@@ -370,6 +433,8 @@ pub struct Gateway {
     /// [`Gateway::upload_slot`]).
     uploading: Mutex<std::collections::HashSet<String>>,
     audit: RwLock<Option<AuditHook>>,
+    /// Identical refusals counted in a window ([`refusals`]).
+    refusals: Mutex<refusals::Refusals>,
     addr: watch::Sender<Option<SocketAddr>>,
     /// WebSocket tickets: hex(16 random bytes) → ticket.
     tickets: Mutex<std::collections::HashMap<String, Ticket>>,
@@ -410,6 +475,9 @@ pub struct Gateway {
     /// The setup file could not be read at the last look: told once, not at every
     /// `/api/info`, until it is read again.
     setup_unreadable: AtomicBool,
+    /// Company sign-in (ADR 0060): the key of its sealed secrets, IdP documents, browser
+    /// sign-ins in progress.
+    pub(crate) signin: signin::State,
 }
 
 /// What the gateway reads from the certificate it serves.
@@ -552,7 +620,8 @@ impl Gateway {
             }
             None => (None, Served::default()),
         };
-        Ok(Arc::new(Self {
+        let gw = Arc::new(Self {
+            signin: signin::State::new(hmac_key)?,
             session_key: SessionKey::derive(hmac_key),
             oauth: match &cfg.mcp {
                 Some(m) => Some(oauth::OAuth::new(m.clone(), hmac_key).map_err(Error::Config)?),
@@ -566,6 +635,7 @@ impl Gateway {
             drains: Semaphore::new(http::MAX_DRAINS),
             uploading: Mutex::new(Default::default()),
             audit: RwLock::new(None),
+            refusals: Mutex::new(Default::default()),
             addr: watch::channel(None).0,
             tickets: Mutex::new(Default::default()),
             downstream_sites: RwLock::new(cfg.downstream_sites.clone()),
@@ -583,7 +653,9 @@ impl Gateway {
             setup: Mutex::new(()),
             setup_unreadable: AtomicBool::new(false),
             cfg,
-        }))
+        });
+        gw.seed_sign_in()?;
+        Ok(gw)
     }
 
     /// A place for one more WebSocket of `user`; `None` at [`SOCKETS_PER_USER`].
@@ -723,6 +795,14 @@ impl Gateway {
             ("role".to_owned(), Value::from("active")),
             ("devices".to_owned(), self.cfg.devices.to_value()),
             ("min_studio".to_owned(), Value::from(MIN_STUDIO)),
+            // what this gateway serves that a client asks for only when told (ADR 0062)
+            (
+                "features".to_owned(),
+                Value::Map(std::collections::BTreeMap::from([(
+                    "me_stream".to_owned(),
+                    Value::Bool(true),
+                )])),
+            ),
             (
                 "up".to_owned(),
                 Value::Array(
@@ -757,6 +837,7 @@ impl Gateway {
             );
         }
         self.insert_setup(&mut m, ca);
+        self.insert_sign_in(&mut m);
         Value::Map(m)
     }
 
@@ -907,9 +988,65 @@ impl Gateway {
     }
 
     pub(crate) fn audit(&self, ev: AuditEvent) {
+        // the sessions of a person ended: their attributes go at once (ADR 0061 §2.4)
+        if let AuditEvent::SessionsEnded { user, .. } = &ev {
+            self.drop_attrs(user);
+        }
+        let ev = match ev {
+            AuditEvent::Denied {
+                user,
+                op,
+                key,
+                repeats: 0,
+            } => {
+                let same = refusals::Same { user, op, key };
+                let noted = self
+                    .refusals_lock()
+                    .note(same.clone(), std::time::Instant::now());
+                if let Some(c) = noted.ended {
+                    self.write_audit(counted(c));
+                }
+                if !noted.write {
+                    return;
+                }
+                AuditEvent::Denied {
+                    user: same.user,
+                    op: same.op,
+                    key: same.key,
+                    repeats: 0,
+                }
+            }
+            ev => ev,
+        };
+        self.write_audit(ev);
+    }
+
+    fn write_audit(&self, ev: AuditEvent) {
         let hook = self.audit.read().unwrap_or_else(|p| p.into_inner()).clone();
         if let Some(h) = hook {
             h(ev);
+        }
+    }
+
+    fn refusals_lock(&self) -> std::sync::MutexGuard<'_, refusals::Refusals> {
+        self.refusals.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Write the counts of the refusal windows that have ended ([`refusals`]); the
+    /// server calls it every [`refusals::SWEEP`].
+    pub fn flush_due_refusals(&self) {
+        let due = self.refusals_lock().due(std::time::Instant::now());
+        for c in due {
+            self.write_audit(counted(c));
+        }
+    }
+
+    /// Close every refusal window now and write its count: the server calls it when it
+    /// stops, so no refusal is left uncounted. Calling it again writes nothing more.
+    pub fn flush_refusals(&self) {
+        let all = self.refusals_lock().drain();
+        for c in all {
+            self.write_audit(counted(c));
         }
     }
 
@@ -941,11 +1078,12 @@ impl Gateway {
 
     /// `(name, roles, disabled)` of every user.
     pub fn list_users(&self) -> Vec<(String, Vec<String>, bool)> {
+        let now = wyrm_core::clock::now_s();
         self.store()
             .state()
             .users
             .iter()
-            .map(|(n, u)| (n.clone(), u.roles.clone(), u.disabled))
+            .map(|(n, u)| (n.clone(), u.roles_at(now), u.disabled))
             .collect()
     }
 
@@ -1259,6 +1397,7 @@ impl Gateway {
 
     pub fn remove_user(&self, name: &str) -> Result<()> {
         self.store().apply(Op::RemoveUser(name.into()))?;
+        self.drop_attrs(name);
         Ok(())
     }
 
@@ -1375,8 +1514,18 @@ impl Gateway {
     }
 
     pub(crate) fn resolve(&self, claims: SessionClaims) -> Option<Principal> {
-        let u = self.user(&claims.sub)?;
-        if u.disabled || u.gen != claims.gen || wyrm_core::clock::now_s() >= claims.exp {
+        let now = wyrm_core::clock::now_s();
+        let u = {
+            let store = self.store();
+            let db = store.state();
+            let u = db.users.get(&claims.sub)?;
+            // the local mode and a company account's method and re-check (ADR 0060)
+            if !self.account_holds(db, u, now) {
+                return None;
+            }
+            u.clone()
+        };
+        if u.disabled || u.gen != claims.gen || now >= claims.exp {
             return None;
         }
         // a device login ends with its device (removed, forgotten, signed out)
@@ -1388,10 +1537,12 @@ impl Gateway {
                 return None;
             }
         }
+        // roles by hand count until their end (ADR 0060 §3.2)
+        let roles = u.roles_at(now);
         Some(Principal {
             name: claims.sub.clone(),
-            grants: self.grants_of(&u.roles),
-            roles: u.roles,
+            grants: self.grants_of(&roles),
+            roles,
             claims,
         })
     }
@@ -1411,43 +1562,6 @@ impl Gateway {
             });
         }
         Err(LoginError::RateLimited)
-    }
-
-    /// Check `user`/`password` (rate limited per user and address) and mint
-    /// a session. The caller runs this on a blocking thread.
-    fn login(
-        &self,
-        user: &str,
-        password: Zeroizing<String>,
-        device: Option<&str>,
-        ip: IpAddr,
-    ) -> Result<(String, u64), LoginError> {
-        let (roles, gen) = self.verify_login(user, password, ip)?;
-        // the device saw the password: its `password_due` starts again (ADR 0050)
-        if let Some(d) = device {
-            self.password_seen(user, d).map_err(|e| {
-                tracing::error!(
-                    user,
-                    device = d,
-                    "login: the device's password time not saved: {e}"
-                );
-                LoginError::Unavailable
-            })?;
-        }
-        let iat = wyrm_core::clock::now_s();
-        let exp = iat + self.cfg.session_ttl.as_secs().max(1);
-        let claims = SessionClaims {
-            sub: user.into(),
-            roles,
-            exp,
-            iat,
-            jti: session::new_jti()?,
-            gen,
-            amr: session::Amr::Password,
-            auth_at: iat,
-            dev: None,
-        };
-        Ok((self.session_key.mint(&claims), exp))
     }
 
     /// Check `user`/`password` (rate limited per user and address, audited);
@@ -1528,6 +1642,16 @@ impl Gateway {
     }
 }
 
+/// The record of a refusal window that ended with repeats.
+fn counted(c: refusals::Counted) -> AuditEvent {
+    AuditEvent::Denied {
+        user: c.same.user,
+        op: c.same.op,
+        key: c.same.key,
+        repeats: c.repeats,
+    }
+}
+
 /// Why `POST /api/setup` was refused: the login limiter, or the setup step itself.
 #[derive(Debug)]
 pub(crate) enum SetupRefused {
@@ -1537,11 +1661,32 @@ pub(crate) enum SetupRefused {
 }
 
 #[derive(Debug)]
-enum LoginError {
+pub(crate) enum LoginError {
     Invalid,
     RateLimited,
     /// No randomness for the session id, or the user store refused a write.
     Unavailable,
+    /// The password was right, and local accounts are off for this one (ADR 0060 §5).
+    LocalNotAllowed,
+    /// No server of the directory did the search: nothing was checked.
+    DirectoryUnreachable {
+        label: String,
+        timeout_s: u32,
+    },
+    /// The IdP did not answer (discovery, the token endpoint).
+    IdpUnreachable {
+        label: String,
+    },
+    /// The person proved who they are; an admin disabled the record here.
+    AccountDisabled,
+    /// The name the directory or the IdP gives belongs to another account here.
+    NameClash(String),
+    /// No such OIDC method.
+    NoMethod,
+    /// The person closed the IdP's page or it refused them (`error` of the callback).
+    SsoCancelled(String),
+    /// The IdP's answer did not pass a check.
+    SsoRefused(String),
 }
 
 impl From<rng::NoRandomness> for LoginError {

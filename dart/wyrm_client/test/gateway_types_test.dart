@@ -57,6 +57,20 @@ VMap _device({
 
 void main() {
   group('GatewayInfo', () {
+    test('features: what the gateway serves when told (ADR 0062)', () {
+      expect(GatewayInfo.fromValue(_info).features.meStream, isFalse);
+      final i = GatewayInfo.fromValue(
+        VMap({
+          ..._info.v,
+          'features': VMap({
+            'me_stream': const VBool(true),
+            'later': const VBool(true),
+          }),
+        }),
+      );
+      expect(i.features, const GatewayFeatures(meStream: true));
+    });
+
     test('decodes what the gateway sends', () {
       final i = GatewayInfo.fromValue(_info);
       expect(i.site, 'plant');
@@ -72,6 +86,33 @@ void main() {
       expect(i.devices.stepUp, StepUp.config);
     });
 
+    test('decodes advertised methods and the local account policy', () {
+      final i = GatewayInfo.fromValue(
+        VMap({
+          ..._info.v,
+          'sign_in': VArray([
+            VMap({
+              'id': const VStr('corp'),
+              'kind': const VStr('ldap'),
+              'label': const VStr('Company directory'),
+              'icon': const VStr('directory'),
+            }),
+          ]),
+          'local': const VStr('admins_only'),
+        }),
+      );
+      expect(i.local, LocalMode.adminsOnly);
+      expect(
+        i.signIn.single,
+        const SignInOption(
+          id: 'corp',
+          kind: SignInKind.ldap,
+          label: 'Company directory',
+          icon: SignInIcon.directory,
+        ),
+      );
+    });
+
     test('optional fields may be absent; required ones may not', () {
       final minimal = VMap({..._info.v})
         ..v.remove('ca_fp')
@@ -81,6 +122,8 @@ void main() {
       final i = GatewayInfo.fromValue(minimal);
       expect((i.caFp, i.ca, i.pair), (null, null, null));
       expect(i.names, isEmpty);
+      expect(i.signIn, isEmpty);
+      expect(i.local, LocalMode.on);
       for (final k in [
         'site',
         'version',
@@ -247,6 +290,45 @@ void main() {
       );
     });
 
+    test('identity: a company account says where its roles come from', () {
+      VMap base(Map<String, Value> more) => VMap({
+        'sub': const VStr('olena.k'),
+        'roles': VArray([const VStr('operator'), const VStr('engineer')]),
+        'grants': VArray([]),
+        'max': const VStr('write'),
+        'exp': const VInt(1000),
+        'site': const VStr('plant'),
+        ...more,
+      });
+      final local = GatewayIdentity.fromValue(base({}));
+      expect(local.source, isNull);
+      expect(local.groups, isEmpty);
+      expect(local.byHand, isEmpty);
+
+      final me = GatewayIdentity.fromValue(
+        base({
+          'source': const VStr('corp'),
+          'source_label': const VStr('CORP'),
+          'groups': VArray([const VStr('cn=OT-Operators,dc=corp')]),
+          'group_roles': VArray([const VStr('operator')]),
+          'by_hand': VArray([
+            VMap({
+              'role': const VStr('engineer'),
+              'by': const VStr('user:admin'),
+              'at': const VInt(10),
+              'until': const VInt(99),
+            }),
+          ]),
+        }),
+      );
+      expect(me.sourceLabel, 'CORP');
+      expect(me.groups, ['cn=OT-Operators,dc=corp']);
+      expect(me.groupRoles, ['operator']);
+      expect(me.byHand, [
+        const HandRole(role: 'engineer', by: 'user:admin', at: 10, until: 99),
+      ]);
+    });
+
     test('identity: levels by name (the gateway) or by code', () {
       final me = GatewayIdentity.fromValue(
         VMap({
@@ -283,6 +365,56 @@ void main() {
           }),
         ),
         throwsA(_decodeError('GatewayIdentity.grants[0].p')),
+      );
+    });
+
+    test('identity: reach and admin (ADR 0062); an older gateway sends none', () {
+      VMap base(Map<String, Value> more) => VMap({
+        'sub': const VStr('vera'),
+        'roles': VArray([const VStr('viewer')]),
+        'grants': VArray([]),
+        'max': const VStr('read'),
+        'exp': const VInt(1000),
+        'site': const VStr('plant'),
+        ...more,
+      });
+      final old = GatewayIdentity.fromValue(base({}));
+      expect(old.reach, isNull);
+      expect(old.admin, isNull);
+      VMap levels(String any, String all) =>
+          VMap({'any': VStr(any), 'all': VStr(all)});
+      final me = GatewayIdentity.fromValue(
+        base({
+          'reach': VMap({
+            'downstream': levels('read', 'read'),
+            'dataflows': levels('read', 'none'),
+            'sys': levels('none', 'none'),
+            // a section of a newer gateway: skipped
+            'views': levels('read', 'read'),
+          }),
+          'admin': const VBool(false),
+        }),
+      );
+      final reach = me.reach!;
+      expect(reach.sections.keys, {
+        SiteSection.downstream,
+        SiteSection.dataflows,
+        SiteSection.sys,
+      });
+      expect(reach.reaches(SiteSection.downstream, Perm.read), isTrue);
+      expect(reach.reaches(SiteSection.downstream, Perm.write), isFalse);
+      expect(reach.of(SiteSection.dataflows).all, Perm.none);
+      expect(reach.reaches(SiteSection.sys, Perm.list), isFalse);
+      // a section not told reaches nothing
+      expect(reach.of(SiteSection.pub), const SectionReach());
+      expect(me.admin, isFalse);
+      expect(
+        () => GatewayIdentity.fromValue(
+          base({
+            'reach': VMap({'sys': levels('root', 'none')}),
+          }),
+        ),
+        throwsA(_decodeError('GatewayIdentity.reach.sys.any')),
       );
     });
 

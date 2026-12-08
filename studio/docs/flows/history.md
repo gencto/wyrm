@@ -39,6 +39,7 @@ sequenceDiagram
     UI->>VM: onShow()
     VM->>A1: dispatch
     Note over A1: async
+    A1->>ST: dispatchAndWait(FindReadablePointsAction)
     A1->>ST: dispatchSync(FollowHistoryAction)
 ```
 

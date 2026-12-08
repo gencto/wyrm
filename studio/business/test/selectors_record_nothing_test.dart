@@ -204,8 +204,7 @@ void main() {
       live: s.live.copyWith(values: bad.lock),
     );
     final facts = {
-      for (final n in siteMapOf(st))
-        n.name: ?n.output,
+      for (final n in siteMapOf(st)) n.name: ?n.output,
     };
     expect((facts['pg']!.lastSent, facts['pg']!.backlog), (null, null));
     expect((facts['uns']!.status, facts['uns']!.backlog), (null, null));

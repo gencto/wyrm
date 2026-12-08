@@ -1,6 +1,8 @@
 import 'package:equatable/equatable.dart';
+import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:localization/localization.dart';
 
+import '../indicators/app_icon.dart';
 import '../indicators/device_os.dart';
 import '../indicators/unlock_method.dart';
 import '../models/tone.dart';
@@ -101,6 +103,10 @@ final class UnreachableData extends Equatable {
   List<Object?> get props => [gateway, reason, standby];
 }
 
+/// A step of the welcome's preload (login.md §5); the welcome lists only
+/// those the role reaches (ADR 0062).
+enum WelcomeStep { tree, flows, blocks, links, sites }
+
 /// Logged in, the tree opening (login.md §5).
 final class WelcomeData extends Equatable {
   const WelcomeData({
@@ -111,10 +117,27 @@ final class WelcomeData extends Equatable {
     required this.step,
     required this.late,
     this.role,
+    this.via,
+    this.groupRoles = const [],
+    this.handRoles = const [],
+    this.steps = WelcomeStep.values,
   });
 
   final String user;
   final String site;
+
+  /// The steps of the preload, in order.
+  final List<WelcomeStep> steps;
+
+  /// The roles the company groups gave (ADR 0060 §3.2).
+  final List<String> groupRoles;
+
+  /// The roles an admin gave by hand.
+  final List<WelcomeHandRole> handRoles;
+
+  /// The company sign-in the session came from, as the gateway names it;
+  /// null for a local account.
+  final String? via;
 
   /// The other sites the user reaches.
   final List<String> otherSites;
@@ -132,7 +155,35 @@ final class WelcomeData extends Equatable {
   final Set<int> late;
 
   @override
-  List<Object?> get props => [user, site, otherSites, role, links, step, late];
+  List<Object?> get props => [
+    user,
+    site,
+    otherSites,
+    role,
+    links,
+    step,
+    late,
+    via,
+    groupRoles,
+    handRoles,
+    steps,
+  ];
+}
+
+/// A role an admin gave by hand, as the Welcome names it.
+final class WelcomeHandRole extends Equatable {
+  const WelcomeHandRole({required this.role, required this.by, this.until});
+
+  final String role;
+
+  /// `user:<admin>`.
+  final String by;
+
+  /// When it ends; null: no end.
+  final DateTime? until;
+
+  @override
+  List<Object?> get props => [role, by, until];
 }
 
 /// After a password log-in: `Unlock with <name> next time?` (board
@@ -663,4 +714,242 @@ enum GatewayFieldError {
     invalid => S.current.invalidGatewayUrl,
     credentials => S.current.gatewayHasCredentials,
   };
+}
+
+/// Who may log in with a local account of the gateway (`/api/info`
+/// `local`, company-signin.md §1).
+enum LocalAccounts { everyone, adminsOnly, off }
+
+/// One company sign-in in the browser (an OIDC method of the gateway).
+final class SsoMethodData extends Equatable {
+  const SsoMethodData({
+    required this.id,
+    required this.label,
+    required this.icon,
+    this.problem,
+    this.busy = false,
+  });
+
+  final String id;
+
+  /// As the gateway names it (`Microsoft Entra ID`).
+  final String label;
+  final AppIcon icon;
+
+  /// Why its last sign-in did not open a session.
+  final SsoProblem? problem;
+
+  /// It is starting.
+  final bool busy;
+
+  @override
+  List<Object?> get props => [id, label, icon, problem, busy];
+}
+
+/// Why a browser sign-in ended without a session.
+enum SsoProblem {
+  /// `idp_unreachable`: the gateway cannot reach the provider; its button
+  /// is off.
+  idpDown,
+
+  /// `sso_cancelled`.
+  cancelled,
+
+  /// `sso_refused`.
+  refused,
+
+  /// The gateway did not answer.
+  noAnswer,
+}
+
+/// One company directory a password log-in can name (an LDAP method).
+final class DirectoryData extends Equatable {
+  const DirectoryData({required this.id, required this.label});
+
+  final String id;
+
+  /// As the gateway names it (`CORP`).
+  final String label;
+
+  @override
+  List<Object?> get props => [id, label];
+}
+
+/// What the gateway said of a password it did not check or take, beyond
+/// *wrong user or password* (company-signin.md §1, *Answers and their
+/// screens*).
+sealed class PasswordRefusal extends Equatable {
+  const PasswordRefusal();
+}
+
+/// `directory_unreachable`: the notice over the form.
+final class DirectoryDown extends PasswordRefusal {
+  const DirectoryDown({required this.label, this.seconds});
+
+  /// The directory, as the gateway names it.
+  final String label;
+
+  /// How long the gateway waited; null when it did not say.
+  final int? seconds;
+
+  @override
+  List<Object?> get props => [label, seconds];
+}
+
+/// `local_not_allowed`.
+final class LocalNotAllowed extends PasswordRefusal {
+  const LocalNotAllowed();
+
+  @override
+  List<Object?> get props => [];
+}
+
+/// `account_disabled`.
+final class AccountDisabled extends PasswordRefusal {
+  const AccountDisabled();
+
+  @override
+  List<Object?> get props => [];
+}
+
+/// `name_clash`: [name] is a local account already.
+final class NameClash extends PasswordRefusal {
+  const NameClash(this.name);
+
+  final String name;
+
+  @override
+  List<Object?> get props => [name];
+}
+
+/// The company sign-in of the gateway in the field (company-signin.md §1):
+/// what `/api/info` offers and what the form shows of it. Null on the page
+/// when the gateway offers none, and the form is that of `login.md`.
+final class SignInData extends Equatable {
+  const SignInData({
+    required this.site,
+    required this.sso,
+    required this.directories,
+    required this.local,
+    this.directory,
+    this.localOpen = false,
+    this.refusal,
+  });
+
+  /// The gateway as the page names it (`plant`).
+  final String site;
+  final IList<SsoMethodData> sso;
+  final IList<DirectoryData> directories;
+  final LocalAccounts local;
+
+  /// The directory the form is open on: its id.
+  final String? directory;
+
+  /// The form is open on the gateway's own accounts. With neither, only
+  /// the browser sign-in shows (board `SignInSsoOnly`).
+  final bool localOpen;
+  final PasswordRefusal? refusal;
+
+  @override
+  List<Object?> get props => [
+    site,
+    sso,
+    directories,
+    local,
+    directory,
+    localOpen,
+    refusal,
+  ];
+}
+
+/// A step of the browser sign-in (board `SignInWaiting`).
+enum SsoWaitStep { browser, provider, session }
+
+/// A sign-in that goes on in the system browser.
+final class SsoWaitData extends Equatable {
+  const SsoWaitData({
+    required this.label,
+    required this.site,
+    required this.step,
+    this.canReopen = true,
+  });
+
+  /// The provider, as the gateway names it.
+  final String label;
+  final String site;
+  final SsoWaitStep step;
+
+  /// There is an address to open again.
+  final bool canReopen;
+
+  @override
+  List<Object?> get props => [label, site, step, canReopen];
+}
+
+/// Where the request for access of an account without a role stands.
+enum NoRoleStage {
+  /// Not asked yet.
+  ask,
+
+  /// Asked, and the answer is followed.
+  asked,
+
+  /// Asked seven days ago or more: *Ask again*.
+  old,
+
+  /// An administrator declined.
+  declined,
+
+  /// The answer could not be read several times: *Ask again* follows it
+  /// again.
+  lost,
+}
+
+/// An account the gateway knows and gave no role (boards `SignInNoRole`,
+/// `SignInAsked`).
+final class NoRoleData extends Equatable {
+  const NoRoleData({
+    required this.site,
+    required this.account,
+    required this.groups,
+    required this.stage,
+    this.method,
+    this.askedAt,
+    this.sameDay = true,
+    this.declinedBy,
+    this.busy = false,
+  });
+
+  final String site;
+
+  /// The account's name; empty when the gateway did not say it.
+  final String account;
+
+  /// The label of the company sign-in used; null for a local account.
+  final String? method;
+  final IList<String> groups;
+  final NoRoleStage stage;
+
+  /// When the request was made, local time.
+  final DateTime? askedAt;
+
+  /// The request is of today: its time says enough.
+  final bool sameDay;
+  final String? declinedBy;
+
+  /// A request is being sent.
+  final bool busy;
+
+  @override
+  List<Object?> get props => [
+    site,
+    account,
+    method,
+    groups,
+    stage,
+    askedAt,
+    sameDay,
+    declinedBy,
+    busy,
+  ];
 }

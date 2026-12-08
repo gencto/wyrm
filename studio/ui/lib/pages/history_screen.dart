@@ -9,6 +9,7 @@ import '../charts/trend_format.dart';
 import '../containers/detail_inspector.dart';
 import '../containers/fact_grid.dart';
 import '../containers/side_panels.dart';
+import '../history/readable_history.dart';
 import '../indicators/app_icon.dart';
 import '../models/disabled.dart';
 import '../models/panels.dart';
@@ -228,6 +229,7 @@ final class HistoryScreenVm extends Equatable {
     this.watch,
     this.disabled,
     this.panels = const SidePanelWidths(),
+    this.readable,
   });
 
   final List<WatchGroupVm> groups;
@@ -250,6 +252,11 @@ final class HistoryScreenVm extends Equatable {
   /// The groups and inspector widths the viewer chose.
   final SidePanelWidths panels;
 
+  /// The recorded points a session that does not manage the watch groups
+  /// reads (ADR 0062): set, History lists them in place of the groups, and
+  /// a pick shows the point on the trend.
+  final ReadableHistoryVm? readable;
+
   @override
   List<Object?> get props => [
     groups,
@@ -261,6 +268,7 @@ final class HistoryScreenVm extends Equatable {
     watch,
     disabled,
     panels,
+    readable,
   ];
 }
 
@@ -441,8 +449,67 @@ class HistoryScreen extends StatelessWidget {
     );
   }
 
+  /// History of a session that does not manage the watch groups (ADR
+  /// 0062): one list of the recorded points it reads, in place of the
+  /// groups; a pick shows the point on the trend.
+  Widget _readable(ReadableHistoryVm r) {
+    final s = S.current;
+    return HistoryPage<HistorySpan, HistoryAct>(
+      groupsLabel: s.readableHistoryTitle,
+      groups: [
+        GroupItemVm(
+          id: r.site,
+          title: s.readableHistoryPoints,
+          sub: r.searching
+              ? s.readableHistorySearching
+              : s.pointsCount(r.points.length),
+          selected: true,
+        ),
+      ],
+      onGroup: (_) {},
+      onAddGroup: () {},
+      addReason: s.readableHistoryNote,
+      title: s.readableHistoryPoints,
+      subtitle: s.readableHistorySubtitle(r.site),
+      ranges: [
+        for (final x in HistorySpan.values) TabItemVm(id: x, label: x.label),
+      ],
+      range: vm.span,
+      onRange: onSpan,
+      trend: _trend,
+      trendEmpty: S.current.pickPointTrend,
+      onTrendWindow: onTrendWindow,
+      onTrendToggle: onTrendToggle,
+      onTrendReset: onTrendReset,
+      pointsLabel: s.pointsCount(r.points.length),
+      pointsHint: s.readableHistoryNote,
+      columns: [ColumnVm(s.colPoint, flex: 4)],
+      points: [
+        for (final p in r.points)
+          RowVm(
+            id: p.key,
+            selected: vm.picked.contains(p.key),
+            cells: [CellVm(title: p.path, monospace: true)],
+          ),
+      ],
+      picked: vm.picked,
+      onPick: onPick,
+      pointsEmpty: r.searching
+          ? s.readableHistorySearching
+          : r.capped
+          ? s.readableHistoryCapped
+          : s.readableHistoryEmpty,
+      onAction: onAct,
+      panels: vm.panels,
+      onPanelWidth: onPanelWidth,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (vm.readable case final r?) {
+      return _readable(r);
+    }
     final g = vm.groups.where((g) => g.name == vm.selected).firstOrNull;
     return HistoryPage<HistorySpan, HistoryAct>(
       groupsLabel: S.current.watchGroups(vm.groups.length),

@@ -245,7 +245,8 @@ class FfiTransport implements FrameTransport {
             return _l.invoke(_h, id, s(key), s(frame.action ?? ''), buf(a), a.length);
           }(),
         // not in the C ABI (crates/wyrm-ffi/include/wyrm.h)
-        FrameOp.doc || FrameOp.check => _errUnsupported,
+        // the `me` stream is the gateway's own; a direct session has no gateway
+        FrameOp.doc || FrameOp.check || FrameOp.me => _errUnsupported,
       };
     });
     if (rc != _ok) {

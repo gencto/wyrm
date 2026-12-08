@@ -1013,6 +1013,104 @@
    "h": 1000,
    "title": "Find · nothing found: why, and probe a range",
    "expand": "fill"
+  },
+  "SignIn.dc.html": {
+   "x": 0,
+   "y": 25140,
+   "w": 1440,
+   "h": 1000,
+   "title": "Sign-in · 1 · Entra ID, CORP, local admins (clickable: Entra → browser → in)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "SignInWaiting.dc.html": {
+   "x": 1520,
+   "y": 25140,
+   "w": 1440,
+   "h": 1000,
+   "title": "Sign-in · 2 · Finish in the browser",
+   "expand": "fill"
+  },
+  "SignInWelcome.dc.html": {
+   "x": 3040,
+   "y": 25140,
+   "w": 1440,
+   "h": 1000,
+   "title": "Sign-in · 3 · Welcome: where the roles came from",
+   "expand": "fill"
+  },
+  "SignInNoRole.dc.html": {
+   "x": 4560,
+   "y": 25140,
+   "w": 1440,
+   "h": 1000,
+   "title": "Sign-in · No role on plant yet → ask",
+   "expand": "fill"
+  },
+  "SignInAsked.dc.html": {
+   "x": 6080,
+   "y": 25140,
+   "w": 1440,
+   "h": 1000,
+   "title": "Sign-in · Asked, waiting for an admin",
+   "expand": "fill"
+  },
+  "SignInLdapDown.dc.html": {
+   "x": 7600,
+   "y": 25140,
+   "w": 1440,
+   "h": 1000,
+   "title": "Sign-in · CORP directory does not answer",
+   "expand": "fill"
+  },
+  "SignInIdpDown.dc.html": {
+   "x": 9120,
+   "y": 25140,
+   "w": 1440,
+   "h": 1000,
+   "title": "Sign-in · Entra ID unreachable from plant",
+   "expand": "fill"
+  },
+  "SignInSsoOnly.dc.html": {
+   "x": 10640,
+   "y": 25140,
+   "w": 1440,
+   "h": 1000,
+   "title": "Sign-in · Entra only, local admins behind a link",
+   "expand": "fill"
+  },
+  "SignInMethods.dc.html": {
+   "x": 0,
+   "y": 26240,
+   "w": 1440,
+   "h": 1240,
+   "title": "Access › Sign-in · Entra ID (OIDC): connection, test, groups → roles (clickable)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "SignInLdap.dc.html": {
+   "x": 1520,
+   "y": 26240,
+   "w": 1440,
+   "h": 1240,
+   "title": "Access › Sign-in · CORP directory (LDAP): test with a user",
+   "expand": "fill"
+  },
+  "SignInLocal.dc.html": {
+   "x": 3040,
+   "y": 26240,
+   "w": 1440,
+   "h": 1240,
+   "title": "Access › Sign-in · Local accounts: who may use them",
+   "expand": "fill"
+  },
+  "SignInRequests.dc.html": {
+   "x": 4560,
+   "y": 26240,
+   "w": 1440,
+   "h": 1240,
+   "title": "Access › Sign-in · Access requests (clickable in the main board)",
+   "expand": "fill"
   }
  },
  "order": [
@@ -1132,7 +1230,19 @@
   "Discover.dc.html",
   "DiscoverScan.dc.html",
   "DiscoverTrust.dc.html",
-  "DiscoverNone.dc.html"
+  "DiscoverNone.dc.html",
+  "SignIn.dc.html",
+  "SignInWaiting.dc.html",
+  "SignInWelcome.dc.html",
+  "SignInNoRole.dc.html",
+  "SignInAsked.dc.html",
+  "SignInLdapDown.dc.html",
+  "SignInIdpDown.dc.html",
+  "SignInSsoOnly.dc.html",
+  "SignInMethods.dc.html",
+  "SignInLdap.dc.html",
+  "SignInLocal.dc.html",
+  "SignInRequests.dc.html"
  ],
  "notes": {
   "t-screens": {
@@ -1467,6 +1577,20 @@
    "w": 560,
    "fill": "orange",
    "text": "What this decides\n\n• Biometrics never replace the gateway's check: a key made in secure hardware (Secure Enclave, TPM, Android Keystore) signs a gateway challenge; the gateway keeps only its public half per user and device.\n• The gateway's policy (gateway.devices) says if it is allowed, how many devices, password every N days, idle lock, step-up for config.\n• Every way it can end has its own message and a way back to the password.\n• Linux and the kiosk never offer it.\n\nFind on this network: wyrmd announces its gateway by DNS-SD (_wyrm._tcp); Studio lists sites, pairs active + standby, pins a new CA only after the person compares its code."
+  },
+  "t-sso": {
+   "x": 0,
+   "y": 24880,
+   "text": "Log in, part 3: company sign-in — OpenID Connect and LDAP in the gateway, groups → roles, access requests",
+   "kind": "title1",
+   "maxW": 12000
+  },
+  "n-sso": {
+   "x": 12160,
+   "y": 25140,
+   "w": 560,
+   "fill": "orange",
+   "text": "What this decides (owner 2026-12-05)\n\n• SSO lives in the gateway, not in Studio: one place turns identity into roles for Studio, the MCP connector, wyrm-agent and published views. Secrets stay sealed on the broker.\n• OIDC: the gateway is the relying party (code + PKCE); Studio opens the system browser and gets a one-time code back. LDAP: the gateway binds, reads groups; Studio keeps its password form.\n• Roles = groups → roles at every sign-in, plus roles an admin adds by hand (kept when groups change).\n• No mapped role → the person asks for access; admins answer in Access › Sign-in › Requests.\n• Local accounts default to admins only once a company method exists; never fully off without a directory on the plant network."
   }
  },
  "designSystems": []
