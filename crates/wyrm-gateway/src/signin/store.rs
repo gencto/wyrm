@@ -2,6 +2,7 @@
 //! their sealed secrets, the local-account mode and the access requests. The types are
 //! written into the WAL (minicbor) and the snapshot (serde), so the standby has them.
 
+use super::attrs::{self, AttrMapping};
 use minicbor::{Decode, Encode};
 use serde::{Deserialize, Serialize};
 use wyrm_core::weburl::{HttpUrl, SchemeCase, Url};
@@ -146,6 +147,10 @@ pub struct Oidc {
     #[n(14)]
     #[cbor(with = "off_cbor", has_nil)]
     pub off: bool,
+    /// The identity attributes it reads (ADR 0061); `None` maps nothing and writes
+    /// nothing, so the bytes of a method without one stay those of SCHEMA 7.
+    #[n(15)]
+    pub attributes: Option<Box<AttrMapping>>,
 }
 
 /// An LDAP method: search under a service account, bind as the person, read the groups.
@@ -196,6 +201,9 @@ pub struct Ldap {
     #[n(17)]
     #[cbor(with = "off_cbor", has_nil)]
     pub off: bool,
+    /// As [`Oidc::attributes`].
+    #[n(18)]
+    pub attributes: Option<Box<AttrMapping>>,
 }
 
 /// The filter of an LDAP method that names none.
@@ -423,6 +431,23 @@ impl Method {
         }
     }
 
+    /// The identity attributes the method reads (ADR 0061).
+    pub fn attributes(&self) -> Option<&AttrMapping> {
+        match self {
+            Method::Oidc(m) => m.attributes.as_deref(),
+            Method::Ldap(m) => m.attributes.as_deref(),
+        }
+    }
+
+    /// Set the mapping; one with no row is kept as none.
+    pub fn set_attributes(&mut self, a: Option<AttrMapping>) {
+        let a = a.and_then(AttrMapping::normalized).map(Box::new);
+        match self {
+            Method::Oidc(m) => m.attributes = a,
+            Method::Ldap(m) => m.attributes = a,
+        }
+    }
+
     pub fn set_seed(&mut self, seed: Option<Vec<u8>>) {
         match self {
             Method::Oidc(m) => m.seed = seed,
@@ -468,6 +493,9 @@ impl Method {
             if !crate::users::valid_name(&r.role) {
                 return Err(format!("role_map: invalid role name {:?}", r.role));
             }
+        }
+        if let Some(a) = self.attributes() {
+            attrs::check(self.kind(), a).map_err(|e| e.0)?;
         }
         match self {
             Method::Oidc(m) => m.check(),
@@ -614,6 +642,7 @@ pub(crate) mod tests {
             seed: None,
             group_base: None,
             off: false,
+            attributes: None,
         }
     }
 
@@ -673,6 +702,7 @@ pub(crate) mod tests {
             ca_pem: Some("PEM".into()),
             seed: Some(vec![9]),
             off: false,
+            attributes: None,
         };
         [Method::Oidc(o), Method::Ldap(l), Method::Ldap(off)]
     }
@@ -714,6 +744,40 @@ pub(crate) mod tests {
             assert_eq!(wyrm_core::hex::encode(&bytes), want, "{}", m.id());
             let back: Method = minicbor::decode(&bytes).unwrap();
             assert_eq!(&back, m);
+        }
+    }
+
+    /// A mapping after `off`: `off` on and off in the middle of the array reads back.
+    #[test]
+    fn a_method_with_a_mapping_reads_back() {
+        let mapping = attrs::AttrMapping {
+            rows: vec![attrs::AttrRow {
+                name: "department".into(),
+                from: "department".into(),
+                kind: attrs::AttrType::Text,
+                field: None,
+                transform: None,
+            }],
+            from: attrs::AttrSource::IdToken,
+            picture_hosts: vec![],
+        };
+        for mut m in golden_methods() {
+            for off in [false, true] {
+                m.set_off(off);
+                m.set_attributes(Some(mapping.clone()));
+                let bytes = minicbor::to_vec(&m).unwrap();
+                let back: Method = minicbor::decode(&bytes).unwrap();
+                assert_eq!(back, m, "{} off {off}", m.id());
+                let snap = postcard::to_allocvec(&m).unwrap();
+                assert_eq!(postcard::from_bytes::<Method>(&snap).unwrap(), m);
+            }
+            // an empty mapping is none: the bytes of before
+            m.set_off(false);
+            m.set_attributes(Some(attrs::AttrMapping {
+                rows: vec![],
+                ..mapping.clone()
+            }));
+            assert_eq!(m.attributes(), None);
         }
     }
 
@@ -812,6 +876,7 @@ pub(crate) mod tests {
             ca_pem: None,
             seed: None,
             off: false,
+            attributes: None,
         };
         assert_eq!(
             o("https://login.microsoftonline.com/t/v2.0").icon(),

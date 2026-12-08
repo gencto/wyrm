@@ -1,6 +1,7 @@
 //! The HTTP routes of company sign-in (ADR 0060 §4, §6, §7). CBOR bodies like the rest of
 //! `/api`; the one page a browser sees is the end of a callback that has nowhere to return.
 
+use super::attrs;
 use super::decode::{method_from, opt_bool, opt_until};
 use super::store::{LocalMode, Method, RoleMap};
 use super::{ldap, oidc, sso, CallbackEnd, Exchanged, SignedIn, Step};
@@ -205,8 +206,38 @@ async fn callback(
     }
 }
 
-fn claims_value(person: &oidc::Person, roles: &[String]) -> Value {
-    map([
+/// The rows of a mapping as a test read them (ADR 0061 §2.9): each with its value or the
+/// reason it has none, and how many values a list left out. Only the admin who ran the
+/// test sees them; nothing is kept.
+fn attr_rows(r: &attrs::Read) -> Value {
+    Value::Array(
+        r.rows
+            .iter()
+            .map(|row| {
+                let mut m = BTreeMap::from([
+                    ("name".to_owned(), Value::from(row.name.as_str())),
+                    ("from".to_owned(), Value::from(row.from.as_str())),
+                ]);
+                match &row.value {
+                    Ok(v) => m.insert("value".into(), v.to_value()),
+                    Err(p) => m.insert("problem".into(), Value::from(p.name())),
+                };
+                if row.cut > 0 {
+                    m.insert("cut".into(), Value::UInt(row.cut as u64));
+                }
+                Value::Map(m)
+            })
+            .collect(),
+    )
+}
+
+fn claims_value(person: &oidc::Person, roles: &[String], m: Option<&Method>) -> Value {
+    let read = match (&person.attrs, m.and_then(Method::attributes)) {
+        (Some(Ok(r)), _) => Some(r.clone()),
+        (Some(Err(p)), Some(a)) => Some(attrs::Read::failed(a, *p)),
+        _ => None,
+    };
+    let mut v = map([
         ("subject", Value::from(person.subject.as_str())),
         ("name", Value::from(person.name.as_str())),
         ("groups", strs(&person.groups)),
@@ -226,7 +257,11 @@ fn claims_value(person: &oidc::Person, roles: &[String]) -> Value {
                     .collect(),
             ),
         ),
-    ])
+    ]);
+    if let (Value::Map(out), Some(r)) = (&mut v, read) {
+        out.insert("attributes".into(), attr_rows(&r));
+    }
+    v
 }
 
 /// `POST /api/sso/exchange {attempt, code, verifier}` → the session of `/api/login`; for a
@@ -248,7 +283,11 @@ async fn exchange(
     }
     let v = match st.gw.sso_exchange(&attempt, &code, &verifier, peer.ip())? {
         Exchanged::Session { session, exp, who } => session_body(session, exp, &who),
-        Exchanged::Test { person, roles } => map([("test", claims_value(&person, &roles))]),
+        Exchanged::Test {
+            person,
+            roles,
+            method,
+        } => map([("test", claims_value(&person, &roles, method.as_deref()))]),
         Exchanged::Confirmed => map([("confirmed", Value::Bool(true))]),
     };
     Ok(cbor(StatusCode::OK, &v))
@@ -349,6 +388,22 @@ async fn methods(State(st): State<AppState>, _: Admin) -> ApiResult {
     ))
 }
 
+/// The mapping of `method` changed from `old`: the audit gets the names it maps now.
+fn attrs_changed(gw: &Gateway, p: &Principal, method: &str, old: Option<&attrs::AttrMapping>) {
+    let now = gw.sign_in_method(method);
+    let now = now.as_ref().and_then(Method::attributes);
+    if now == old {
+        return;
+    }
+    gw.audit(AuditEvent::SignInAttributes {
+        by: by(p),
+        method: method.to_owned(),
+        names: now.map_or_else(Vec::new, |a| {
+            a.rows.iter().map(|r| r.name.clone()).collect()
+        }),
+    });
+}
+
 fn sign_in_changed(gw: &Gateway, p: &Principal, method: &str, change: &'static str) {
     gw.audit(AuditEvent::SignInChanged {
         by: by(p),
@@ -367,9 +422,10 @@ async fn add_method(State(st): State<AppState>, Admin(p): Admin, body: Bytes) ->
     let mut m = body_map(&body)?;
     let id = text(&mut m, "id")?;
     let kind = text(&mut m, "kind")?;
-    let (method, secret) = method_from(id.clone(), &kind, &mut m)?;
+    let (method, secret, _) = method_from(id.clone(), &kind, &mut m)?;
     st.gw.put_method(method, secret, true)?;
     sign_in_changed(&st.gw, &p, &id, "add");
+    attrs_changed(&st.gw, &p, &id, None);
     Ok(ok())
 }
 
@@ -389,8 +445,13 @@ async fn edit_method(
     };
     // without `enabled` the method stays as it is, as with `secret`
     let enabled = opt_bool(&mut m, "enabled")?;
-    let (mut method, secret) = method_from(id.clone(), old.kind().name(), &mut m)?;
+    let (mut method, secret, named_mapping) = method_from(id.clone(), old.kind().name(), &mut m)?;
     method.set_off(enabled.map_or(old.off(), |on| !on));
+    // without the mapping in the body the one stored stays, as the secret does (a Studio
+    // that does not know it cannot wipe it)
+    if !named_mapping {
+        method.set_attributes(old.attributes().cloned());
+    }
     let new_secret = secret.as_ref().is_some_and(|s| !s.is_empty());
     let switched = (method.off() != old.off()).then_some(if method.off() { "off" } else { "on" });
     if method.off() && st.gw.method_of_user(&p.name).as_deref() == Some(id.as_str()) {
@@ -402,6 +463,7 @@ async fn edit_method(
     }
     st.gw.put_method(method, secret, false)?;
     sign_in_changed(&st.gw, &p, &id, switched.unwrap_or("edit"));
+    attrs_changed(&st.gw, &p, &id, old.attributes());
     if new_secret {
         sign_in_changed(&st.gw, &p, &id, "secret");
     }
@@ -475,16 +537,22 @@ async fn test_method(
     sign_in_changed(&st.gw, &p, &id, "test");
     let (steps, found) = st.gw.test_method(&method, user.as_deref(), password).await;
     let mut out = BTreeMap::from([("steps".to_owned(), steps_value(&steps))]);
-    if let Some((found, roles)) = found {
-        out.insert(
-            "found".into(),
-            map([
-                ("name", Value::from(found.name.as_str())),
-                ("dn", Value::from(found.dn.as_str())),
-                ("groups", strs(&found.groups)),
-                ("roles", strs(&roles)),
-            ]),
-        );
+    if let Some((found, roles, names)) = found {
+        let mut f = BTreeMap::from([
+            ("name".to_owned(), Value::from(found.name.as_str())),
+            ("dn".to_owned(), Value::from(found.dn.as_str())),
+            ("groups".to_owned(), strs(&found.groups)),
+            ("roles".to_owned(), strs(&roles)),
+            // the names on the entry, to map from (ADR 0061 §2.9)
+            ("names".to_owned(), strs(&names)),
+        ]);
+        if let Some(a) = method.attributes() {
+            f.insert(
+                "attributes".into(),
+                attr_rows(&attrs::read_ldap(a, &found.attrs)),
+            );
+        }
+        out.insert("found".into(), Value::Map(f));
     }
     Ok(cbor(StatusCode::OK, &Value::Map(out)))
 }
@@ -497,7 +565,7 @@ impl Gateway {
         method: &Method,
         user: Option<&str>,
         password: Option<Zeroizing<String>>,
-    ) -> (Vec<Step>, Option<(ldap::Found, Vec<String>)>) {
+    ) -> (Vec<Step>, Option<(ldap::Found, Vec<String>, Vec<String>)>) {
         let secret = self.method_secret(method);
         match method {
             Method::Ldap(l) => {
@@ -505,9 +573,10 @@ impl Gateway {
                     return (vec![no_secret("bind")], None);
                 };
                 let t = ldap::test(l, secret, user.unwrap_or_default(), password).await;
+                let names = t.names;
                 let found = t.found.map(|f| {
                     let roles = self.known_roles(method.roles_for(&f.groups));
-                    (f, roles)
+                    (f, roles, names)
                 });
                 (t.steps, found)
             }
@@ -708,6 +777,8 @@ async fn user_detail(State(st): State<AppState>, _: Admin, Path(name): Path<Stri
             m.insert("checked".into(), Value::UInt(c.checked));
         }
     }
+    // what the memory table holds now; an admin's look starts no read (ADR 0061 §2.6)
+    st.gw.attrs_seen(&name).insert_into(&mut m);
     Ok(cbor(StatusCode::OK, &Value::Map(m)))
 }
 

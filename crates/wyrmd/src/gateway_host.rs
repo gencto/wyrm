@@ -413,6 +413,14 @@ pub(super) fn gateway_audit(ctl: &Control, e: AuditEvent) {
         AuditEvent::SignInChanged { by, method, change } => {
             ctl.record(&by, AuditOp::SignIn, &method, Status::Ok, change)
         }
+        // the names a method maps (ADR 0061), never a value
+        AuditEvent::SignInAttributes { by, method, names } => ctl.record(
+            &by,
+            AuditOp::SignIn,
+            &method,
+            Status::Ok,
+            &format!("attributes: {}", names.join(", ")),
+        ),
         AuditEvent::AccessRequested { user } => ctl.record(
             &format!("user:{user}"),
             AuditOp::AccessRequested,

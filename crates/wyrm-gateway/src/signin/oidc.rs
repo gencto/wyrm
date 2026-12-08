@@ -33,6 +33,8 @@ pub(crate) struct Provider {
     pub issuer: String,
     pub authorization_endpoint: String,
     pub token_endpoint: String,
+    /// Where the mapped claims of a method that reads UserInfo come from (ADR 0061).
+    pub userinfo_endpoint: Option<String>,
     jwks_uri: String,
     /// The IdP takes the client secret only in the form body.
     post_auth: bool,
@@ -54,6 +56,31 @@ impl From<web::Unreachable> for OidcError {
     }
 }
 
+/// The mapped claims of an ID token or a UserInfo answer (ADR 0061): only those a row of
+/// the method names. Never printed.
+#[derive(Clone, Default, PartialEq)]
+pub(crate) struct Mapped(pub serde_json::Map<String, serde_json::Value>);
+
+impl std::fmt::Debug for Mapped {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Mapped({} claims)", self.0.len())
+    }
+}
+
+impl Mapped {
+    /// The claims of `c` that a row of `m` names.
+    pub(crate) fn of(m: &Oidc, c: &serde_json::Map<String, serde_json::Value>) -> Self {
+        let Some(a) = &m.attributes else {
+            return Self::default();
+        };
+        Self(
+            a.sources()
+                .filter_map(|k| Some((k.to_owned(), c.get(k)?.clone())))
+                .collect(),
+        )
+    }
+}
+
 /// The person an ID token names.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Person {
@@ -65,11 +92,18 @@ pub(crate) struct Person {
     pub auth_time: Option<u64>,
     /// The claims a test shows (text, numbers and lists of text; nothing else).
     pub claims: Vec<(String, String)>,
+    /// The claims the method's attribute mapping names, as they came (ADR 0061).
+    pub mapped: Mapped,
+    /// The attributes as read at the callback: `None` without a mapping, `Err` when they
+    /// could not be read (the old values stay).
+    pub attrs: Option<Result<super::attrs::Read, super::attrs::Problem>>,
 }
 
 pub(crate) struct Tokens {
     pub id_token: Option<String>,
     pub refresh_token: Option<Zeroizing<String>>,
+    /// Used once, for UserInfo, then dropped (ADR 0061 §2.3).
+    pub access_token: Option<Zeroizing<String>>,
 }
 
 /// The answer to a refresh.
@@ -148,6 +182,7 @@ async fn discover(m: &Oidc) -> Result<Provider, OidcError> {
         issuer,
         authorization_endpoint: need(doc.authorization_endpoint, "authorization_endpoint")?,
         token_endpoint: need(doc.token_endpoint, "token_endpoint")?,
+        userinfo_endpoint: doc.userinfo_endpoint,
         keys: read_keys(&jwks_uri, ca).await?,
         jwks_uri,
         post_auth,
@@ -318,6 +353,7 @@ fn tokens_of(a: &web::Answer) -> Tokens {
     Tokens {
         id_token: t.id_token,
         refresh_token: t.refresh_token.map(Zeroizing::new),
+        access_token: t.access_token.map(Zeroizing::new),
     }
 }
 
@@ -429,12 +465,18 @@ pub(crate) fn check_claims(
         .map(str::to_owned)
         .collect();
     let claims = c.shown();
+    let mapped = match &m.attributes {
+        Some(a) if a.from == super::attrs::AttrSource::IdToken => Mapped::of(m, &c.0),
+        _ => Mapped::default(),
+    };
     Ok(Person {
         subject,
         name,
         groups,
         auth_time: c.num("auth_time"),
         claims,
+        mapped,
+        attrs: None,
     })
 }
 
@@ -556,6 +598,7 @@ mod tests {
             ca_pem: None,
             seed: None,
             off: false,
+            attributes: None,
         }
     }
 
@@ -630,6 +673,7 @@ mod tests {
             issuer: "https://idp.example/t".into(),
             authorization_endpoint: "https://idp.example/t/authorize".into(),
             token_endpoint: "https://idp.example/t/token".into(),
+            userinfo_endpoint: None,
             jwks_uri: String::new(),
             post_auth: false,
             keys: Jwks::default(),

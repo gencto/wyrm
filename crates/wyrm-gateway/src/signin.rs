@@ -13,10 +13,12 @@
 //! person and the roles of their groups, the re-check, the local modes and the requests.
 
 pub(crate) mod api;
+pub mod attrs;
 mod decode;
 mod jws;
 pub mod ldap;
 pub(crate) mod oidc;
+pub(crate) mod people;
 mod seal;
 pub(crate) mod sso;
 pub mod store;
@@ -94,6 +96,8 @@ pub(crate) struct State {
     pub(crate) attempts: sso::Attempts,
     /// Counts answers to access requests: a waiting screen's long poll wakes on it.
     pub(crate) answered: watch::Sender<u64>,
+    /// The identity attributes of people, in memory only (ADR 0061).
+    pub(crate) people: people::Table,
 }
 
 impl State {
@@ -107,6 +111,7 @@ impl State {
             providers: oidc::Providers::default(),
             attempts: sso::Attempts::default(),
             answered: watch::channel(0).0,
+            people: people::Table::default(),
         })
     }
 
@@ -151,10 +156,12 @@ pub(crate) enum Exchanged {
         exp: u64,
         who: SignedIn,
     },
-    /// *Sign in as you to test*: what came back and the roles it would give.
+    /// *Sign in as you to test*: what came back, the roles it would give, and the method
+    /// (its attribute mapping names the rows of the answer).
     Test {
-        person: oidc::Person,
+        person: Box<oidc::Person>,
         roles: Vec<String>,
+        method: Option<Box<Method>>,
     },
     /// A step-up: the session is confirmed.
     Confirmed,
@@ -311,7 +318,9 @@ impl Gateway {
             }
         }
         m.set_seed(old.as_ref().and_then(|o| o.seed().map(<[u8]>::to_vec)));
+        self.check_attr_types(&m)?;
         let id = m.id().to_owned();
+        let remapped = old.as_ref().map(Method::attributes) != Some(m.attributes());
         let turned_off = m.off() && old.as_ref().is_some_and(|o| !o.off());
         if turned_off {
             let store = self.store();
@@ -325,10 +334,33 @@ impl Gateway {
         }
         self.store().apply(Op::PutMethod(m))?;
         self.signin.providers.forget(&id);
+        if remapped {
+            // values read under another mapping are not given out (ADR 0061 §2.4)
+            self.signin.people.drop_method(&id);
+        }
         if turned_off {
             self.end_sessions_of_method(&id);
         }
         Ok(())
+    }
+
+    /// A name the other methods give another type is refused (ADR 0061 §2.1).
+    fn check_attr_types(&self, m: &Method) -> Result<()> {
+        let Some(a) = m.attributes() else {
+            return Ok(());
+        };
+        let store = self.store();
+        let others = store
+            .state()
+            .sign_in
+            .methods
+            .iter()
+            .filter(|o| o.id() != m.id())
+            .filter_map(Method::attributes);
+        match attrs::type_clash(a, others) {
+            Some(e) => Err(Error::Rejected(e.0)),
+            None => Ok(()),
+        }
     }
 
     /// The people who signed in with `id`: their sessions end (a new generation), so a
@@ -396,6 +428,7 @@ impl Gateway {
         store.apply(Op::RemoveMethod(id.to_owned()))?;
         drop(store);
         self.signin.providers.forget(id);
+        self.signin.people.drop_method(id);
         Ok(())
     }
 
@@ -419,6 +452,8 @@ impl Gateway {
             m.check()
                 .map_err(|e| Error::Config(format!("gateway.sign_in {}: {e}", m.id())))?;
             self.check_map_roles(&m)
+                .map_err(|e| Error::Config(format!("gateway.sign_in {}: {e}", m.id())))?;
+            self.check_attr_types(&m)
                 .map_err(|e| Error::Config(format!("gateway.sign_in {}: {e}", m.id())))?;
             let secret = s.secret.as_ref().map(|s| s.0.as_str());
             let mark = self.signin.seed_mark(&m, secret)?;
@@ -450,7 +485,9 @@ impl Gateway {
                 method = m.id(),
                 "gateway: sign-in method from the config file"
             );
+            let id = m.id().to_owned();
             self.store().apply(Op::PutMethod(m))?;
+            self.signin.people.drop_method(&id);
         }
         if let Some(mode) = seed.local {
             if self.store().state().sign_in.local != Some(mode) {
@@ -667,15 +704,24 @@ impl Gateway {
             }
         };
         match ldap::sign_in(m, secret, user, password).await {
-            Ok(found) => self
-                .company_signed_in(
+            Ok(found) => {
+                let read = m
+                    .attributes
+                    .as_ref()
+                    .map(|a| attrs::read_ldap(a, &found.attrs));
+                let who = self.company_signed_in(
                     &method,
                     &found.name,
                     &found.subject,
                     found.groups,
                     Amr::Password,
-                )
-                .map(Some),
+                )?;
+                // kept only now: after the person's bind and their record (ADR 0061 §2.3)
+                if let Some(r) = read {
+                    self.keep_attrs(&who.name, &Ok(r));
+                }
+                Ok(Some(who))
+            }
             Err(ldap::LdapFail::NotFound) => {
                 gone("not_in_directory");
                 Ok(None)
@@ -931,12 +977,17 @@ impl Gateway {
         let Some(id_token) = tokens.id_token else {
             return Err(Failure::Refused("the IdP sent no ID token".into()));
         };
-        let person = self
+        let mut person = self
             .signin
             .providers
             .person(&m, &p, &id_token, Some(&r.nonce))
             .await
             .map_err(of)?;
+        // a step-up proves presence and nothing else: no attribute is read for it
+        if !r.fresh {
+            let access = tokens.access_token.as_ref().map(|t| t.as_str());
+            person.attrs = people::read_oidc(&m, &p, &person.subject, &person.mapped, access).await;
+        }
         if r.fresh {
             let now = wyrm_core::clock::now_s();
             if !person
@@ -1031,6 +1082,9 @@ impl Gateway {
                 tracing::error!(error = %e, "sign-in: the refresh token was not saved");
                 LoginError::Unavailable
             })?;
+        if let Some(r) = &person.attrs {
+            self.keep_attrs(&who.name, r);
+        }
         self.audit(AuditEvent::LoginOk {
             user: who.name.clone(),
             ip,
@@ -1065,7 +1119,11 @@ impl Gateway {
             sso::Purpose::Test { .. } => {
                 let m = Method::Oidc(self.oidc_any(&t.method)?);
                 let roles = self.known_roles(m.roles_for(&person.groups));
-                Ok(Exchanged::Test { person, roles })
+                Ok(Exchanged::Test {
+                    person: Box::new(person),
+                    roles,
+                    method: Some(Box::new(m)),
+                })
             }
             sso::Purpose::StepUp { user, jti } => {
                 let known = {
@@ -1109,8 +1167,25 @@ impl Gateway {
         self.oidc_signed_in(&t.method, &person, refresh, ip)
     }
 
-    /// Ask the IdP about one person whose check is due.
-    async fn recheck_one(&self, name: &str, m: &store::Oidc, c: &users::Company) {
+    /// Ask the IdP about one person whose check is due, or whose attributes are read again
+    /// (ADR 0061 §2.5). One refresh at a time for each person: a caller that waited for
+    /// another one's refresh does not refresh again with the token that one replaced.
+    pub(crate) async fn recheck_one(&self, name: &str, m: &store::Oidc, c: &users::Company) {
+        let guard = self.signin.people.guard(&(m.id.clone(), c.subject.clone()));
+        let _held = guard.lock().await;
+        let now_c = self.user(name).and_then(|u| u.company).filter(|x| {
+            x.source == m.id
+                && x.subject == c.subject
+                && x.checked == c.checked
+                && x.refresh == c.refresh
+        });
+        let Some(c) = now_c else {
+            return;
+        };
+        self.recheck_held(name, m, &c).await;
+    }
+
+    async fn recheck_held(&self, name: &str, m: &store::Oidc, c: &users::Company) {
         let Some(sealed) = c.refresh.as_deref() else {
             return;
         };
@@ -1123,12 +1198,14 @@ impl Gateway {
                 user = name,
                 "oidc: the refresh token or the client secret does not open"
             );
+            self.attrs_failed(name);
             return;
         };
         let p = match self.signin.providers.get(m).await {
             Ok(p) => p,
             Err(e) => {
                 warn!(method = %m.id, why = ?e, "oidc: re-check waits for the IdP");
+                self.attrs_failed(name);
                 return;
             }
         };
@@ -1136,6 +1213,7 @@ impl Gateway {
             oidc::Refreshed::Tokens(t) => t,
             oidc::Refreshed::Unreachable(why) => {
                 warn!(method = %m.id, why, "oidc: re-check waits for the IdP");
+                self.attrs_failed(name);
                 return;
             }
             oidc::Refreshed::Refused => {
@@ -1154,19 +1232,51 @@ impl Gateway {
         };
         // the groups as now, when the IdP sends a new ID token; else as they were
         let mut groups = c.groups.clone();
+        let mut mapped = None;
         if let Some(id_token) = &tokens.id_token {
             match self.signin.providers.person(m, &p, id_token, None).await {
-                Ok(person) if person.subject == c.subject => groups = person.groups,
+                Ok(person) if person.subject == c.subject => {
+                    groups = person.groups;
+                    mapped = Some(person.mapped);
+                }
                 Ok(_) => {
                     self.end_company_sessions(name, "recheck_refused");
                     return;
                 }
                 Err(e) => {
                     warn!(method = %m.id, why = ?e, "oidc: the refreshed ID token is not read");
+                    self.attrs_failed(name);
                     return;
                 }
             }
         }
+        let Some(ended) = self.save_recheck(name, m, c, groups, tokens.refresh_token, &aad) else {
+            return;
+        };
+        if ended {
+            self.audit(AuditEvent::SessionsEnded {
+                user: name.to_owned(),
+                why: "no_role_left",
+            });
+            return;
+        }
+        let access = tokens.access_token.as_ref().map(|t| t.as_str());
+        self.recheck_attrs(name, m, &p, &c.subject, mapped.as_ref(), access)
+            .await;
+    }
+
+    /// The record after a re-check: the groups and their roles, and the new refresh token
+    /// when the IdP sent one. `Some(true)` when no role is left (the sessions ended);
+    /// `None` when the record was not saved.
+    fn save_recheck(
+        &self,
+        name: &str,
+        m: &store::Oidc,
+        c: &users::Company,
+        groups: Vec<String>,
+        refresh: Option<Zeroizing<String>>,
+        aad: &str,
+    ) -> Option<bool> {
         let roles = self.known_roles(Method::Oidc(m.clone()).roles_for(&groups));
         let now = wyrm_core::clock::now_s();
         let mut store = self.store();
@@ -1182,10 +1292,10 @@ impl Gateway {
         });
         if let Err(e) = applied {
             warn!(user = name, error = %e, "oidc: the re-check was not saved");
-            return;
+            return None;
         }
-        if let Some(t) = tokens.refresh_token {
-            if let Some(sealed) = self.signin.key.seal(&aad, t.as_bytes()) {
+        if let Some(t) = refresh {
+            if let Some(sealed) = self.signin.key.seal(aad, t.as_bytes()) {
                 let kept = store.apply(Op::SetRefresh {
                     name: name.to_owned(),
                     refresh: Some(sealed),
@@ -1196,12 +1306,32 @@ impl Gateway {
             }
         }
         let after = store.state().users.get(name).map(|u| u.gen);
-        drop(store);
-        if before != after {
-            self.audit(AuditEvent::SessionsEnded {
-                user: name.to_owned(),
-                why: "no_role_left",
-            });
+        Some(before != after)
+    }
+
+    /// The attributes after a refresh (ADR 0061 §2.5): from the new ID token, or from
+    /// UserInfo with the new access token. A refresh answer without an ID token is no
+    /// failure: the values stay as they are.
+    async fn recheck_attrs(
+        &self,
+        name: &str,
+        m: &store::Oidc,
+        p: &oidc::Provider,
+        subject: &str,
+        mapped: Option<&oidc::Mapped>,
+        access: Option<&str>,
+    ) {
+        let Some(a) = &m.attributes else {
+            return;
+        };
+        let none = oidc::Mapped::default();
+        let mapped = match (a.from, mapped) {
+            (attrs::AttrSource::IdToken, None) => return,
+            (_, Some(x)) => x,
+            (attrs::AttrSource::UserInfo, None) => &none,
+        };
+        if let Some(r) = people::read_oidc(m, p, subject, mapped, access).await {
+            self.keep_attrs(name, &r);
         }
     }
 
@@ -1269,6 +1399,7 @@ impl Gateway {
         for (name, m, c) in due {
             self.recheck_one(&name, &m, &c).await;
         }
+        self.sweep_attrs();
     }
 
     // ---------- requests and roles by hand ----------

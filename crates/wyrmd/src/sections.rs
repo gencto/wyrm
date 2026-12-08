@@ -363,6 +363,74 @@ pub struct SignInMethodSection {
     /// `false`: kept, offered to nobody (ADR 0060 §2.6); absent: on.
     #[serde(default)]
     pub enabled: Option<bool>,
+    /// The identity attributes the method reads (ADR 0061); absent: none.
+    #[serde(default)]
+    pub attributes: Vec<SignInAttrSection>,
+    /// OIDC: where the mapped claims are read (ADR 0061); absent: the ID token.
+    #[serde(default)]
+    pub attributes_from: Option<String>,
+    /// OIDC: the hosts a picture URL may be fetched from; absent: none, no fetch.
+    #[serde(default)]
+    pub picture_hosts: Vec<String>,
+}
+
+/// One row of a method's `attributes` (ADR 0061 §2.1).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SignInAttrSection {
+    pub name: String,
+    pub from: String,
+    /// The type's name; absent: text.
+    #[serde(default, rename = "type")]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub field: Option<String>,
+    #[serde(default)]
+    pub transform: Option<String>,
+}
+
+impl SignInMethodSection {
+    /// The attribute mapping of the file's method; `None` when it maps nothing.
+    fn mapping(&self, at: &str) -> Result<Option<wyrm_gateway::signin::attrs::AttrMapping>, Error> {
+        use wyrm_gateway::signin::attrs as a;
+        let rows = self
+            .attributes
+            .iter()
+            .map(|r| {
+                let kind = match r.kind.as_deref() {
+                    None => a::AttrType::Text,
+                    Some(t) => wyrm_core::named::parse(t)
+                        .map_err(|e| format!("{at}: attributes {}: type: {e}", r.name))?,
+                };
+                let transform = match r.transform.as_deref() {
+                    None => None,
+                    Some(t) => Some(
+                        wyrm_core::named::parse(t)
+                            .map_err(|e| format!("{at}: attributes {}: transform: {e}", r.name))?,
+                    ),
+                };
+                Ok(a::AttrRow {
+                    name: r.name.clone(),
+                    from: r.from.clone(),
+                    kind,
+                    field: r.field.clone(),
+                    transform,
+                })
+            })
+            .collect::<Result<Vec<_>, Error>>()?;
+        let from = match self.attributes_from.as_deref() {
+            None => a::AttrSource::IdToken,
+            Some(f) => {
+                wyrm_core::named::parse(f).map_err(|e| format!("{at}: attributes_from: {e}"))?
+            }
+        };
+        Ok(a::AttrMapping {
+            rows,
+            from,
+            picture_hosts: self.picture_hosts.clone(),
+        }
+        .normalized())
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -439,6 +507,7 @@ impl SignInMethodSection {
                     ca_pem,
                     seed: None,
                     off: !self.enabled.unwrap_or(true),
+                    attributes: self.mapping(&at)?.map(Box::new),
                 }),
                 secret_of(&self.client_secret_file, "client_secret_file")?,
             ),
@@ -475,6 +544,7 @@ impl SignInMethodSection {
                     seed: None,
                     group_base: self.group_base.clone(),
                     off: !self.enabled.unwrap_or(true),
+                    attributes: self.mapping(&at)?.map(Box::new),
                 }),
                 secret_of(&self.bind_password_file, "bind_password_file")?,
             ),

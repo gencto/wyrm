@@ -1008,6 +1008,12 @@ async fn me(State(st): State<AppState>, Auth(p): Auth) -> ApiResult {
         })
         .unwrap_or_default();
     let mut out = source;
+    // a person's own identity attributes (ADR 0061 §2.6); never to an MCP token
+    let attrs = if p.is_person() {
+        Some(st.gw.my_attrs(&p.name).await)
+    } else {
+        None
+    };
     out.extend([
         ("sub".to_owned(), Value::Str(p.name)),
         (
@@ -1021,6 +1027,9 @@ async fn me(State(st): State<AppState>, Auth(p): Auth) -> ApiResult {
         // `downstream` sections).
         ("site".to_owned(), Value::Str(st.gw.site().to_owned())),
     ]);
+    if let Some(a) = attrs {
+        a.insert_into(&mut out);
+    }
     Ok(cbor(StatusCode::OK, &Value::Map(out)))
 }
 

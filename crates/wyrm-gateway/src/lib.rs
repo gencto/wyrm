@@ -351,6 +351,13 @@ pub enum AuditEvent {
         method: String,
         change: &'static str,
     },
+    /// A method's attribute mapping changed (ADR 0061): the names it maps now, never a
+    /// value (empty: it maps nothing any more).
+    SignInAttributes {
+        by: String,
+        method: String,
+        names: Vec<String>,
+    },
     /// A person without a role asked for access.
     AccessRequested {
         user: String,
@@ -956,6 +963,10 @@ impl Gateway {
     }
 
     pub(crate) fn audit(&self, ev: AuditEvent) {
+        // the sessions of a person ended: their attributes go at once (ADR 0061 §2.4)
+        if let AuditEvent::SessionsEnded { user, .. } = &ev {
+            self.drop_attrs(user);
+        }
         let hook = self.audit.read().unwrap_or_else(|p| p.into_inner()).clone();
         if let Some(h) = hook {
             h(ev);
@@ -1309,6 +1320,7 @@ impl Gateway {
 
     pub fn remove_user(&self, name: &str) -> Result<()> {
         self.store().apply(Op::RemoveUser(name.into()))?;
+        self.drop_attrs(name);
         Ok(())
     }
 

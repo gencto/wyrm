@@ -14,6 +14,7 @@
 //! server therefore runs in a task of its own ([`guarded`]): such a server ends that task
 //! and is reported as not reachable.
 
+use super::attrs::{self, LdapAttrs};
 use super::store::{GroupsBy, Ldap, LdapTls};
 use ldap3::{LdapConnAsync, LdapConnSettings, Scope, SearchEntry, SearchOptions};
 use std::sync::Arc;
@@ -88,6 +89,9 @@ pub struct Found {
     pub subject: String,
     /// Group DNs.
     pub groups: Vec<String>,
+    /// The attributes the method maps, as the entry holds them (ADR 0061); read only from
+    /// a search of the service account, kept only after the person's bind.
+    pub attrs: LdapAttrs,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -244,6 +248,66 @@ wyrm_core::name_enum! {
     }
 }
 
+/// The attributes a search asks for: those a sign-in needs and those the method maps.
+fn wanted(m: &Ldap) -> Vec<String> {
+    let mut out: Vec<String> = UserAttr::NAMES.iter().map(|s| (*s).to_owned()).collect();
+    if let Some(a) = &m.attributes {
+        for s in a.sources() {
+            if !out.iter().any(|o| o.eq_ignore_ascii_case(s)) {
+                out.push(s.to_owned());
+            }
+        }
+    }
+    out
+}
+
+/// The mapped attributes of `e`, text and binary, and nothing else.
+fn mapped(m: &Ldap, e: &SearchEntry) -> LdapAttrs {
+    let Some(a) = &m.attributes else {
+        return LdapAttrs::default();
+    };
+    let named = |k: &str| a.rows.iter().any(|r| attrs::ldap_same(k, &r.from));
+    LdapAttrs {
+        texts: e
+            .attrs
+            .iter()
+            .filter(|(k, _)| named(k))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect(),
+        bins: e
+            .bin_attrs
+            .iter()
+            .filter(|(k, _)| named(k))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect(),
+    }
+}
+
+/// The person of entry `e`: account name, subject, `memberOf`, mapped attributes, and
+/// whether the directory has it disabled.
+fn entry_of(m: &Ldap, e: SearchEntry, typed: Option<&Names>) -> Entry {
+    let first = |a: &str| attr(&e, a).and_then(|v| v.first()).cloned();
+    let uid = first("uid");
+    let name = first("sAMAccountName")
+        .or_else(|| uid.clone())
+        .or_else(|| typed.map(|n| n.user.clone()))
+        .unwrap_or_default();
+    let disabled = first("userAccountControl")
+        .and_then(|v| v.parse::<u32>().ok())
+        .is_some_and(|uac| uac & 2 != 0);
+    Entry {
+        found: Found {
+            subject: subject_of(&e),
+            groups: attr(&e, "memberOf").cloned().unwrap_or_default(),
+            attrs: mapped(m, &e),
+            dn: e.dn,
+            name,
+        },
+        disabled,
+        uid,
+    }
+}
+
 struct Entry {
     found: Found,
     /// `userAccountControl` has the ACCOUNTDISABLE bit.
@@ -257,12 +321,7 @@ async fn find(m: &Ldap, ldap: &mut ldap3::Ldap, names: &Names) -> Result<Option<
     let (entries, _) = ldap
         .with_search_options(SearchOptions::new().sizelimit(2))
         .with_timeout(timeout(m))
-        .search(
-            &m.user_base,
-            Scope::Subtree,
-            &filter,
-            UserAttr::NAMES.to_vec(),
-        )
+        .search(&m.user_base, Scope::Subtree, &filter, wanted(m))
         .await
         .and_then(|r| r.non_error())
         .map_err(|e| e.to_string())?;
@@ -278,24 +337,157 @@ async fn find(m: &Ldap, ldap: &mut ldap3::Ldap, names: &Names) -> Result<Option<
     let Some(e) = entries.pop() else {
         return Ok(None);
     };
-    let first = |a: &str| attr(&e, a).and_then(|v| v.first()).cloned();
-    let uid = first("uid");
-    let name = first("sAMAccountName")
-        .or_else(|| uid.clone())
-        .unwrap_or_else(|| names.user.clone());
-    let disabled = first("userAccountControl")
-        .and_then(|v| v.parse::<u32>().ok())
-        .is_some_and(|uac| uac & 2 != 0);
-    Ok(Some(Entry {
-        found: Found {
-            subject: subject_of(&e),
-            groups: attr(&e, "memberOf").cloned().unwrap_or_default(),
-            dn: e.dn,
-            name,
+    Ok(Some(entry_of(m, e, Some(names))))
+}
+
+/// How a stored subject names a directory entry ([`subject_of`] made it).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SubjectKind {
+    /// Active Directory's `objectGUID`, 32 hex digits.
+    Guid,
+    /// `entryUUID` (any subject that is not a GUID and not a DN).
+    Uuid,
+    /// The entry had neither: its DN, which changes when it is renamed or moved.
+    Dn,
+}
+
+impl SubjectKind {
+    pub fn of(subject: &str) -> Self {
+        if subject.len() == 32 && subject.bytes().all(|b| b.is_ascii_hexdigit()) {
+            Self::Guid
+        } else if subject.contains('=') {
+            Self::Dn
+        } else {
+            Self::Uuid
+        }
+    }
+
+    /// A stable id: a person not found by it is gone (ADR 0061, owner decision
+    /// 2026-12-08). A DN is not: a renamed entry looks gone.
+    pub fn stable(self) -> bool {
+        self != Self::Dn
+    }
+}
+
+/// The search that finds the entry of a stored subject: `(base, scope, filter)`.
+fn subject_search(m: &Ldap, subject: &str) -> (String, Scope, String) {
+    match SubjectKind::of(subject) {
+        SubjectKind::Guid => {
+            let bytes = wyrm_core::hex::decode(subject).unwrap_or_default();
+            // RFC 4515: each byte as `\hh`
+            let mut escaped = String::new();
+            for (i, c) in wyrm_core::hex::encode(bytes).chars().enumerate() {
+                if i % 2 == 0 {
+                    escaped.push('\\');
+                }
+                escaped.push(c);
+            }
+            (
+                m.user_base.clone(),
+                Scope::Subtree,
+                format!("(objectGUID={escaped})"),
+            )
+        }
+        SubjectKind::Uuid => (
+            m.user_base.clone(),
+            Scope::Subtree,
+            format!("(entryUUID={})", escape(subject)),
+        ),
+        SubjectKind::Dn => (
+            subject.to_owned(),
+            Scope::Base,
+            "(objectClass=*)".to_owned(),
+        ),
+    }
+}
+
+async fn by_subject(m: &Ldap, ldap: &mut ldap3::Ldap, subject: &str) -> Result<Entry, LdapFail> {
+    let (base, scope, filter) = subject_search(m, subject);
+    let r = ldap
+        .with_search_options(SearchOptions::new().sizelimit(2))
+        .with_timeout(timeout(m))
+        .search(&base, scope, &filter, wanted(m))
+        .await
+        .and_then(|r| r.success());
+    let entries = match r {
+        Ok((entries, _)) => entries,
+        // a base read of a DN that is not there
+        Err(ldap3::LdapError::LdapResult { result }) if result.rc == 32 => {
+            return Err(LdapFail::NotFound)
+        }
+        Err(e) => return Err(LdapFail::Unreachable(vec![e.to_string()])),
+    };
+    let mut entries: Vec<SearchEntry> = entries
+        .into_iter()
+        .filter(|e| !e.is_ref() && !e.is_intermediate())
+        .map(SearchEntry::construct)
+        .collect();
+    match entries.len() {
+        0 => Err(LdapFail::NotFound),
+        1 => match entries.pop() {
+            Some(e) => Ok(entry_of(m, e, None)),
+            None => Err(LdapFail::NotFound),
         },
-        disabled,
-        uid,
-    }))
+        // two entries for one id is no answer about the person
+        _ => Err(LdapFail::Unreachable(vec![
+            "more than one entry for the subject".into(),
+        ])),
+    }
+}
+
+/// The entry of a stored subject (ADR 0061 §2.3): what a refill of the attributes reads,
+/// without the person's bind and without the groups. A search by subject, not by name:
+/// the method's filter may match only the name as typed, which the record does not keep.
+pub async fn look_up_subject(
+    m: &Ldap,
+    service_pw: Zeroizing<String>,
+    subject: &str,
+) -> Result<Found, LdapFail> {
+    let (m, subject) = (m.clone(), subject.to_owned());
+    guarded(
+        async move {
+            let (mut ldap, _) = service(&m, &service_pw).await?;
+            let r = match by_subject(&m, &mut ldap, &subject).await {
+                Ok(e) if e.disabled => Err(LdapFail::Disabled),
+                Ok(e) => Ok(e.found),
+                Err(e) => Err(e),
+            };
+            unbind(&mut ldap).await;
+            r
+        },
+        Err(LdapFail::Unreachable(vec![
+            "the directory's answer was not readable".into(),
+        ])),
+    )
+    .await
+}
+
+/// The names of the attributes the entry `dn` holds, the ones that can hold a secret
+/// left out (a test, ADR 0061 §2.9): a read of the types only.
+async fn attribute_names(m: &Ldap, ldap: &mut ldap3::Ldap, dn: &str) -> Vec<String> {
+    let r = ldap
+        .with_search_options(SearchOptions::new().sizelimit(1).typesonly(true))
+        .with_timeout(timeout(m))
+        .search(dn, Scope::Base, "(objectClass=*)", vec!["*"])
+        .await
+        .and_then(|r| r.success());
+    let Ok((entries, _)) = r else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = entries
+        .into_iter()
+        .map(SearchEntry::construct)
+        .flat_map(|e| {
+            e.attrs
+                .into_keys()
+                .chain(e.bin_attrs.into_keys())
+                .collect::<Vec<_>>()
+        })
+        .filter(|n| !attrs::secret_attr(n))
+        .collect();
+    names.sort_by_key(|n| n.to_ascii_lowercase());
+    names.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+    names
 }
 
 /// How the groups of an entry were read.
@@ -496,11 +688,13 @@ pub async fn look_up(
     .await
 }
 
-/// What a test found beyond its steps: the person and their groups.
+/// What a test found beyond its steps: the person and their groups, and the names of the
+/// attributes their entry holds (the ones that can hold a secret left out).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Tested {
     pub steps: Vec<Step>,
     pub found: Option<Found>,
+    pub names: Vec<String>,
 }
 
 fn step(step: &'static str, at: Instant, r: Result<String, String>) -> Step {
@@ -642,6 +836,7 @@ async fn test_inner(
         };
         out.steps.push(step("user_bind", at, r));
     }
+    out.names = attribute_names(&m, &mut ldap, &found.dn).await;
     unbind(&mut ldap).await;
     out.found = Some(found);
     out
@@ -664,6 +859,7 @@ pub async fn test(
             detail: "the directory's answer was not readable".into(),
         }],
         found: None,
+        names: Vec::new(),
     };
     guarded(
         test_inner(m.clone(), service_pw, user.to_owned(), password),
