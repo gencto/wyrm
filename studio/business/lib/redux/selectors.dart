@@ -3490,6 +3490,14 @@ extension type SelectViews(AppState _state) {
   ViewProjectEntry? get pickedProject => _state.views.projects
       .where((p) => p.id == _state.views.selectedProject)
       .firstOrNull;
+
+  /// The groups a project's *Who may open* offers, sorted, each once: the
+  /// company groups of the account logged in (`/api/me`) and the groups
+  /// the kept projects already name. Studio sees no other list of groups.
+  List<String> get groupSuggestions => ({
+    ..._state.site.groups,
+    for (final p in _state.views.projects) ...p.groups,
+  }.toList()..sort());
 }
 
 /// How many projects the tray's menu names (owner, 2026-12-02).

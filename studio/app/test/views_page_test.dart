@@ -3,6 +3,8 @@
 import 'package:app/connectors/views_page_connector.dart';
 import 'package:async_redux/async_redux.dart';
 import 'package:business/redux/app_state.dart';
+import 'package:business/wyrm/views/view_projects.dart';
+import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
@@ -17,9 +19,14 @@ import '../../business/test/support/fake_wyrm.dart';
 void main() {
   setUpAll(() => S.load(const Locale('en')));
 
-  Future<Store<AppState>> pump(WidgetTester tester) async {
+  Future<Store<AppState>> pump(
+    WidgetTester tester, {
+    AppState? initial,
+    BaseKeyValueStorage? settings,
+  }) async {
     final store = fakeStore(
-      settings: InMemoryKeyValueStorage(),
+      initial: initial,
+      settings: settings ?? InMemoryKeyValueStorage(),
       clock: () => DateTime.utc(2026, 12, 5, 10),
     );
     tester.view
@@ -149,8 +156,8 @@ void main() {
       'North\nstation',
     );
     await tester.enterText(
-      find.byKey(const ValueKey('new-view-access')),
-      'operator, engineer',
+      find.byKey(const ValueKey('new-view-groups')),
+      'OT-Engineers, Operators',
     );
     await tapShown(tester, find.byType(AppSwitch));
     await tester.pump();
@@ -159,9 +166,75 @@ void main() {
 
     final p = store.state.views.projects.single;
     expect(p.description, 'North\nstation');
-    expect(p.access, ['operator', 'engineer']);
+    expect(p.groups, ['OT-Engineers', 'Operators']);
     expect(p.writes, isTrue);
     expect(p.tags, ['line2']);
+  });
+
+  testWidgets('a view kept with roles opens for admins until Details… '
+      'names groups; the known groups are offered', (tester) async {
+    final settings = InMemoryKeyValueStorage();
+    await settings.put(
+      ViewProjects.listKey,
+      '[{"id":"pumps","title":"Pumps","created":5,"access":["operator"]},'
+      '{"id":"tanks","title":"Tanks","created":6,"groups":["Operators"]}]',
+    );
+    final kept = projectEntriesOf(await ViewProjects(settings).list());
+    final store = await pump(
+      tester,
+      settings: settings,
+      initial: AppState.initial().copyWith
+          .views(projects: kept, selectedProject: 'pumps')
+          .copyWith
+          .site(groups: ['OT-Engineers'].lock),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.text(
+        'admins only (it named the roles operator; pick groups in Details…)',
+      ),
+      findsOneWidget,
+    );
+
+    await tapShown(tester, find.text('Details…'));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('new-view-legacy-roles')),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('This view was limited to the roles operator'),
+      findsOneWidget,
+    );
+    // the account's own groups and those other views name
+    expect(
+      find.byKey(const ValueKey('new-view-group-Operators')),
+      findsOneWidget,
+    );
+    await tapShown(
+      tester,
+      find.byKey(const ValueKey('new-view-group-OT-Engineers')),
+    );
+    await tester.pump();
+    await tapShown(
+      tester,
+      find.byKey(const ValueKey('new-view-group-OT-Engineers')),
+    );
+    await tester.pump();
+    expect(
+      tester
+          .widget<TextField>(find.byKey(const ValueKey('new-view-groups')))
+          .controller
+          ?.text,
+      'OT-Engineers',
+    );
+    await tapShown(tester, find.text('Save'));
+    await tester.pumpAndSettle();
+
+    final p = store.state.views.projects.firstWhere((p) => p.id == 'pumps');
+    expect(p.groups, ['OT-Engineers']);
+    expect(p.legacyRoles, isEmpty);
+    expect(find.text('OT-Engineers'), findsOneWidget);
   });
 
   testWidgets('Unpublish takes a published view back', (tester) async {

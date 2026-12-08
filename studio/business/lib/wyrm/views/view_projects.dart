@@ -22,7 +22,8 @@ IList<ViewProjectEntry> projectEntriesOf(List<StoredProjectEntry> stored) => [
       tags: e.tags.lock,
       description: e.description,
       style: e.style,
-      access: e.access.lock,
+      groups: e.groups.lock,
+      legacyRoles: e.legacyRoles.lock,
       pages: e.pages.lock,
       changed: switch (e.changedUs) {
         final t? => _utc(t),
@@ -45,13 +46,13 @@ IList<ViewProjectEntry> projectEntriesOf(List<StoredProjectEntry> stored) => [
 
 DateTime _utc(int us) => DateTime.fromMicrosecondsSinceEpoch(us, isUtc: true);
 
-/// [m] as the storage takes it: tags and roles trimmed, none twice.
+/// [m] as the storage takes it: tags and groups trimmed, none twice.
 StoredProjectMeta storedMetaOf(ViewProjectMeta m) => StoredProjectMeta(
   title: m.title.trim(),
   tags: _labels(m.tags),
   description: m.description.trim(),
   style: m.style,
-  access: _labels(m.access),
+  groups: _labels(m.groups),
   writes: m.writes,
 );
 
