@@ -121,10 +121,12 @@ import 'package:wyrm_client/wyrm_client.dart'
     show
         AccessAsk,
         AccessRequest,
+        AttrState,
         DevicePolicy,
         GatewayDevice,
         GatewayUserDetail,
         HandRole,
+        IdentityAttr,
         LocalMode,
         Perm,
         RefusalFacts,
@@ -2305,6 +2307,15 @@ extension type SelectSite(AppState _state) {
     for (final w in Workspace.values)
       if (!shows(w, effectiveReach)) w,
   ].lock;
+
+  /// The person's own identity attributes (ADR 0061).
+  IMap<String, IdentityAttr> get attrs => _state.site.attrs;
+
+  /// When the gateway read them, seconds since the epoch.
+  int? get attrsAt => _state.site.attrsAt;
+
+  /// How they stand.
+  AttrState get attrsState => _state.site.attrsState;
 }
 
 extension type SelectNodes(AppState _state) {

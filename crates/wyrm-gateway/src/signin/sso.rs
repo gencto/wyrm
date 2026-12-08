@@ -263,6 +263,8 @@ mod tests {
             groups: vec![],
             auth_time: None,
             claims: vec![],
+            mapped: Default::default(),
+            attrs: None,
         }
     }
 

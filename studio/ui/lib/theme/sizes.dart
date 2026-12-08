@@ -94,6 +94,16 @@ abstract final class AppSizes {
   /// The initials of the unlock's account card.
   static const double avatar = 44;
 
+  /// A person's photo among their identity attributes (ADR 0061).
+  static const double attrPhoto = 64;
+
+  /// The label column of name and value pairs (a fact grid, the attributes).
+  static const double factLabel = 120;
+
+  /// The label column of the claims a test shows: claim names run long
+  /// (`preferred_username`).
+  static const double claimLabel = 180;
+
   /// A bullet's dot and a status dot on a line of text.
   static const double dot = 6;
 

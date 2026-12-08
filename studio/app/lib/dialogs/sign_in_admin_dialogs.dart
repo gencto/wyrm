@@ -9,10 +9,12 @@ import 'package:business/redux/sign_in_admin/actions/set_local_mode_action.dart'
 import 'package:business/redux/sign_in_admin/actions/sign_out_person_action.dart';
 import 'package:business/redux/sign_in_admin/actions/test_sign_in_method_action.dart';
 import 'package:business/redux/sso_attempt/actions/start_sso_action.dart';
+import 'package:business/wyrm/attr_presets.dart';
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ui/containers/access_request_card.dart';
+import 'package:ui/containers/attr_words.dart';
 import 'package:ui/containers/sign_in_admin.dart';
 import 'package:ui/forms/action_form.dart';
 import 'package:ui/forms/param_form.dart';
@@ -23,6 +25,7 @@ import 'package:wyrm_client/wyrm_client.dart';
 
 import '../common/app_store.dart';
 import '../common/forms.dart';
+import '../mappers/attr_mappers.dart';
 import '../mappers/sign_in_admin_mappers.dart';
 
 // The forms and confirmations of Access › Sign-in (company-signin.md §2).
@@ -56,7 +59,15 @@ enum SignInField {
   user,
   group,
   role,
-  period;
+  period,
+  attrName,
+  attrFrom,
+  attrType,
+  attrField,
+  attrTransform,
+  attrPreset,
+  attrSource,
+  pictureHosts;
 
   /// The text the form gave for this field, trimmed; empty for none.
   String textIn(Map<String, ParamValue> values) => switch (values[name]) {
@@ -377,6 +388,169 @@ SignInMethodRecord _mapped(SignInMethodRecord m, List<RoleMapRow> rows) =>
 /// No role in the role choice of a mapped group: the row goes.
 const _noRole = '-';
 
+/// The method with its attribute mapping as [a] (ADR 0061); a mapping with
+/// no row is none.
+SignInMethodRecord _withAttrs(SignInMethodRecord m, AttrMapping? a) {
+  final kept = a == null || a.rows.isEmpty ? null : a;
+  return switch (m) {
+    final OidcMethodRecord o => o.copyWith(attributes: kept),
+    final LdapMethodRecord l => l.copyWith(attributes: kept),
+  };
+}
+
+/// `Add an attribute`: a name, where it comes from, its type; for OIDC the
+/// key of an object claim; a transform.
+Future<void> _mapAttribute(BuildContext context, SignInMethodRecord m) => _form(
+  context,
+  S.current.signInAttrAdd,
+  [
+    _text(SignInField.attrName, S.current.signInFieldAttrName),
+    _text(SignInField.attrFrom, S.current.signInFieldAttrFrom),
+    _choice(
+      SignInField.attrType,
+      S.current.signInFieldAttrType,
+      [for (final k in AttrKind.values) k.name],
+      value: AttrKind.text.name,
+      labels: {for (final k in AttrKind.values) k.name: k.label},
+    ),
+    if (m.kind == SignInKind.oidc)
+      _text(
+        SignInField.attrField,
+        S.current.signInFieldAttrField,
+        required: false,
+      ),
+    _choice(
+      SignInField.attrTransform,
+      S.current.signInFieldAttrTransform,
+      [for (final c in AttrChange.values) c.name],
+      value: AttrChange.none.name,
+      labels: {for (final c in AttrChange.values) c.name: c.label},
+    ),
+  ],
+  (v) {
+    final row = AttrRow(
+      name: SignInField.attrName.textIn(v),
+      from: SignInField.attrFrom.textIn(v),
+      type: _named(
+        AttrKind.values,
+        SignInField.attrType.textIn(v),
+        AttrKind.text,
+      ).wire,
+      field: _orNull(SignInField.attrField.textIn(v)),
+      transform: _named(
+        AttrChange.values,
+        SignInField.attrTransform.textIn(v),
+        AttrChange.none,
+      ).wire,
+    );
+    final a = m.attributes ?? const AttrMapping();
+    return SaveSignInMethodAction.edit(
+      _withAttrs(m, a.copyWith(rows: [...a.rows, row])),
+    );
+  },
+);
+
+/// `Suggest for a provider`: the usual rows of a provider of this kind.
+Future<void> _suggestAttributes(BuildContext context, SignInMethodRecord m) {
+  final presets = AttrPreset.of(m.kind);
+  return _form(
+    context,
+    S.current.signInAttrSuggest,
+    [
+      _choice(
+        SignInField.attrPreset,
+        S.current.signInFieldAttrPreset,
+        [for (final p in presets) p.name],
+        value: presets.first.name,
+        labels: {for (final p in presets) p.name: p.ui.label},
+      ),
+    ],
+    (v) {
+      final p = _named(
+        presets,
+        SignInField.attrPreset.textIn(v),
+        presets.first,
+      );
+      return SaveSignInMethodAction.edit(_withAttrs(m, p.addTo(m.attributes)));
+    },
+  );
+}
+
+/// OIDC: `Where attributes come from`: the ID token or UserInfo, and the
+/// hosts a picture may be fetched from.
+Future<void> _attributeSource(BuildContext context, SignInMethodRecord m) {
+  final a = m.attributes ?? const AttrMapping();
+  return _form(
+    context,
+    S.current.signInAttrSource,
+    [
+      _choice(
+        SignInField.attrSource,
+        S.current.signInFieldAttrSource,
+        [for (final f in AttrFrom.values) f.name],
+        value: a.from.ui.name,
+        labels: {for (final f in AttrFrom.values) f.name: f.label},
+      ),
+      _text(
+        SignInField.pictureHosts,
+        S.current.signInFieldPictureHosts,
+        value: a.pictureHosts.join('\n'),
+        hint: S.current.signInPictureHostsHint,
+        required: false,
+        kind: ParamKind.textarea,
+      ),
+    ],
+    (v) => SaveSignInMethodAction.edit(
+      _withAttrs(
+        m,
+        a.copyWith(
+          from: _named(
+            AttrFrom.values,
+            SignInField.attrSource.textIn(v),
+            a.from.ui,
+          ).wire,
+          pictureHosts: SignInField.pictureHosts.wordsIn(v),
+        ),
+      ),
+    ),
+  );
+}
+
+/// The row [index] of the attribute mapping of [m] goes, once confirmed.
+Future<void> _removeAttribute(
+  BuildContext context,
+  SignInMethodRecord m,
+  int index,
+) async {
+  final a = m.attributes;
+  final row = a?.rows.elementAtOrNull(index);
+  if (a == null || row == null) {
+    return;
+  }
+  final store = AppStore.of(context);
+  if (await ConfirmDialog.ask(
+    context,
+    title: S.current.signInAttrRemoveTitle(row.name),
+    message: S.current.signInAttrRemoveNote,
+    confirm: S.current.remove,
+    cancel: S.current.cancel,
+  )) {
+    await store.dispatchAndWait(
+      SaveSignInMethodAction.edit(
+        _withAttrs(
+          m,
+          a.copyWith(
+            rows: [
+              for (final (i, r) in a.rows.indexed)
+                if (i != index) r,
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 Future<void> _method(
   BuildContext context,
   SignInMethodRecord m,
@@ -465,6 +639,12 @@ Future<void> _method(
           ]),
         ),
       );
+    case MethodDeed.mapAttribute:
+      await _mapAttribute(context, m);
+    case MethodDeed.suggestAttributes:
+      await _suggestAttributes(context, m);
+    case MethodDeed.attributeSource:
+      await _attributeSource(context, m);
     case MethodDeed.switchOnOff:
       final on = !m.enabled;
       if (on ||
@@ -559,6 +739,10 @@ Future<void> signInPick(BuildContext context, SignInPick pick) async {
     case ChangeMap(:final index):
       if (open != null) {
         await _changeMap(context, open, index, roles);
+      }
+    case ChangeAttr(:final index):
+      if (open != null) {
+        await _removeAttribute(context, open, index);
       }
     case SetLocal(:final choice):
       await store.dispatchAndWait(SetLocalModeAction(choice.mode));

@@ -2,6 +2,8 @@
 
 Status: proposed; the gateway side is built (2026-12-05, "Amendment 1"), Studio is not (2026-12-05; owner decisions in "Decision" marked *owner*). Design: canvas row *Log in, part 3* (`SignIn*`, `SignInMethods`, `SignInLdap`, `SignInLocal`, `SignInRequests`). Studio side: `studio/docs/design/specs/company-signin.md`. Takes the OIDC item out of `docs/backlog.md` ("Platform: … the cloud profile (OIDC, …)").
 
+Attributes beyond the name and the groups (display name, department, photo, …): ADR 0061.
+
 ## Context
 
 The gateway knows only its own users: a name, an argon2id hash, roles, `disabled` and a generation (users store, SCHEMA 5). Sites that run a company directory want people to sign in with the account they already have, and want the person removed from the directory to lose access to the broker too. The owner asks (2026-12-05) for OpenID Connect and LDAP, and how the Studio log-in page behaves with them.

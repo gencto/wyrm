@@ -281,6 +281,9 @@ Future<AppState> openedSession(
       // what the grants reach, by the gateway's own check (ADR 0062)
       reach: me.reach,
       admin: me.admin,
+      attrs: me.attrs.lock,
+      attrsAt: me.attrsAt,
+      attrsState: me.attrsState,
     ),
   );
 }

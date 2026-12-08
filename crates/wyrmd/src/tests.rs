@@ -601,6 +601,7 @@ const CONFIG_STRUCTS: &[(&str, &str)] = &[
     ("GatewaySignInSection", "gateway.sign_in"),
     ("SignInMethodSection", "gateway.sign_in.methods"),
     ("SignInRoleSection", "gateway.sign_in.methods.role_map"),
+    ("SignInAttrSection", "gateway.sign_in.methods.attributes"),
     ("PeersSection", "peers"),
     ("PackagesSection", "packages"),
     ("UpstreamPeer", "peers.upstream"),

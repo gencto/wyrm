@@ -11,6 +11,8 @@
 import 'package:freezed_annotation/freezed_annotation.dart';
 import 'package:wyrm_core/wyrm_core.dart';
 
+import 'attr_types.dart';
+
 part 'sign_in_types.freezed.dart';
 
 /// Who may log in with a local account (`store.rs` `LocalMode`). Closed.
@@ -302,6 +304,9 @@ abstract class SsoTest with _$SsoTest {
     /// The roles the groups give.
     required List<String> roles,
     required List<SsoClaim> claims,
+
+    /// The rows of the method's attribute mapping as read (ADR 0061).
+    @Default(<AttrRead>[]) List<AttrRead> attributes,
   }) = _SsoTest;
 
   factory SsoTest.fromValue(Value v, [String path = 'SsoTest']) {
@@ -315,6 +320,7 @@ abstract class SsoTest with _$SsoTest {
         final x = WireMap.of(c, path);
         return SsoClaim(name: x.str('name'), value: x.str('value'));
       }),
+      attributes: m.listOr('attributes', AttrRead.fromValue),
     );
   }
 }
@@ -366,6 +372,9 @@ sealed class SignInMethodRecord with _$SignInMethodRecord {
     /// When the discovery was last read, and the signing keys it gave.
     int? discoveredAt,
     int? keys,
+
+    /// The identity attributes it reads (ADR 0061); null maps nothing.
+    AttrMapping? attributes,
   }) = OidcMethodRecord;
 
   const factory SignInMethodRecord.ldap({
@@ -390,6 +399,9 @@ sealed class SignInMethodRecord with _$SignInMethodRecord {
     @Default(true) bool nested,
     @Default(5) int timeoutS,
     String? groupBase,
+
+    /// The identity attributes it reads (ADR 0061); null maps nothing.
+    AttrMapping? attributes,
   }) = LdapMethodRecord;
 
   SignInKind get kind => switch (this) {
@@ -415,6 +427,7 @@ sealed class SignInMethodRecord with _$SignInMethodRecord {
     final fromFile = m.boolean('from_file');
     final enabled = m.booleanOr('enabled', true);
     final caPem = m.strOrNull('ca_pem');
+    final attributes = AttrMapping.ofMethod(m);
     return switch (m.name('kind', SignInKind.values)) {
       SignInKind.oidc => SignInMethodRecord.oidc(
         id: id,
@@ -436,6 +449,7 @@ sealed class SignInMethodRecord with _$SignInMethodRecord {
         redirectUri: m.strOrNull('redirect_uri'),
         discoveredAt: m.integerOrNull('discovered_at'),
         keys: m.integerOrNull('keys'),
+        attributes: attributes,
       ),
       SignInKind.ldap => SignInMethodRecord.ldap(
         id: id,
@@ -457,6 +471,7 @@ sealed class SignInMethodRecord with _$SignInMethodRecord {
         nested: m.boolean('nested'),
         timeoutS: m.integer('timeout_s'),
         groupBase: m.strOrNull('group_base'),
+        attributes: attributes,
       ),
     };
   }
@@ -475,6 +490,8 @@ sealed class SignInMethodRecord with _$SignInMethodRecord {
       'enabled': VBool(enabled),
       if (ca != null && ca.trim().isNotEmpty) 'ca_pem': VStr(ca),
       if (secret != null && secret.isNotEmpty) 'secret': VStr(secret),
+      // always named: this client knows the mapping, so it sends it whole
+      ...AttrMapping.toBody(attributes),
       ...switch (this) {
         OidcMethodRecord(
           :final issuer,
@@ -580,6 +597,13 @@ abstract class SignInTestFound with _$SignInTestFound {
     required String dn,
     required List<String> groups,
     required List<String> roles,
+
+    /// The attribute names the entry holds (those that can hold a secret
+    /// left out), to map from (ADR 0061).
+    @Default(<String>[]) List<String> names,
+
+    /// The rows of the method's mapping as read for this person.
+    @Default(<AttrRead>[]) List<AttrRead> attributes,
   }) = _SignInTestFound;
 }
 
@@ -605,6 +629,8 @@ abstract class SignInTestResult with _$SignInTestResult {
               dn: f.str('dn'),
               groups: f.strings('groups'),
               roles: f.strings('roles'),
+              names: f.stringsOr('names'),
+              attributes: f.listOr('attributes', AttrRead.fromValue),
             ),
     );
   }
@@ -743,6 +769,12 @@ abstract class GatewayUserDetail with _$GatewayUserDetail {
     int? signedIn,
     int? checked,
     @Default(<HandRole>[]) List<HandRole> byHand,
+
+    /// The identity attributes the gateway holds for the person now
+    /// (ADR 0061), when they were read, and how they stand.
+    @Default(<String, IdentityAttr>{}) Map<String, IdentityAttr> attrs,
+    int? attrsAt,
+    @Default(AttrState.none) AttrState attrsState,
   }) = _GatewayUserDetail;
 
   /// The source of a local account.
@@ -766,6 +798,9 @@ abstract class GatewayUserDetail with _$GatewayUserDetail {
       signedIn: m.integerOrNull('signed_in'),
       checked: m.integerOrNull('checked'),
       byHand: m.listOr('by_hand', HandRole.fromValue),
+      attrs: IdentityAttr.mapOf(m['attrs']),
+      attrsAt: m.integerOrNull('attrs_at'),
+      attrsState: AttrState.fromWire(m.strOr('attrs_state', '')),
     );
   }
 }

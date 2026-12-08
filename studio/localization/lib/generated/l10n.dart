@@ -22380,6 +22380,651 @@ class S {
       args: [],
     );
   }
+
+  /// `The last read failed: these values are from the time below.`
+  String get attrsStale {
+    return Intl.message(
+      'The last read failed: these values are from the time below.',
+      name: 'attrsStale',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The values are being read from the provider.`
+  String get attrsLoading {
+    return Intl.message(
+      'The values are being read from the provider.',
+      name: 'attrsLoading',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `No values now: the provider cannot be asked. They come back at the next sign-in or read.`
+  String get attrsUnavailable {
+    return Intl.message(
+      'No values now: the provider cannot be asked. They come back at the next sign-in or read.',
+      name: 'attrsUnavailable',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `yes`
+  String get attrYes {
+    return Intl.message('yes', name: 'attrYes', desc: '', args: []);
+  }
+
+  /// `no`
+  String get attrNo {
+    return Intl.message('no', name: 'attrNo', desc: '', args: []);
+  }
+
+  /// `The photo cannot be shown.`
+  String get attrPhotoUnreadable {
+    return Intl.message(
+      'The photo cannot be shown.',
+      name: 'attrPhotoUnreadable',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `photo, {kib} KiB`
+  String attrPhotoSize(Object kib) {
+    return Intl.message(
+      'photo, $kib KiB',
+      name: 'attrPhotoSize',
+      desc: '',
+      args: [kib],
+    );
+  }
+
+  /// `From {from}, read {time}. Kept in memory only.`
+  String attrsReadFrom(Object from, Object time) {
+    return Intl.message(
+      'From $from, read $time. Kept in memory only.',
+      name: 'attrsReadFrom',
+      desc: '',
+      args: [from, time],
+    );
+  }
+
+  /// `Read {time}. Kept in memory only.`
+  String attrsRead(Object time) {
+    return Intl.message(
+      'Read $time. Kept in memory only.',
+      name: 'attrsRead',
+      desc: '',
+      args: [time],
+    );
+  }
+
+  /// `Kept in memory only. After a restart they are read again from the provider.`
+  String get attrsMemoryOnly {
+    return Intl.message(
+      'Kept in memory only. After a restart they are read again from the provider.',
+      name: 'attrsMemoryOnly',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Attributes`
+  String get attrsTitle {
+    return Intl.message('Attributes', name: 'attrsTitle', desc: '', args: []);
+  }
+
+  /// `About you`
+  String get attrsYoursTitle {
+    return Intl.message(
+      'About you',
+      name: 'attrsYoursTitle',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `What your company sign-in says about you. Pages can show it; it never gives a right.`
+  String get attrsYoursNote {
+    return Intl.message(
+      'What your company sign-in says about you. Pages can show it; it never gives a right.',
+      name: 'attrsYoursNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Attributes`
+  String get signInGroupAttrs {
+    return Intl.message(
+      'Attributes',
+      name: 'signInGroupAttrs',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{name} ← {from}`
+  String signInAttrRow(Object name, Object from) {
+    return Intl.message(
+      '$name ← $from',
+      name: 'signInAttrRow',
+      desc: '',
+      args: [name, from],
+    );
+  }
+
+  /// `{type} · Remove`
+  String signInAttrRowNote(Object type) {
+    return Intl.message(
+      '$type · Remove',
+      name: 'signInAttrRowNote',
+      desc: '',
+      args: [type],
+    );
+  }
+
+  /// `Add an attribute`
+  String get signInAttrAdd {
+    return Intl.message(
+      'Add an attribute',
+      name: 'signInAttrAdd',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Map a claim or a directory attribute to a name that pages can show. An attribute never gives a right.`
+  String get signInAttrAddNote {
+    return Intl.message(
+      'Map a claim or a directory attribute to a name that pages can show. An attribute never gives a right.',
+      name: 'signInAttrAddNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Suggest for a provider`
+  String get signInAttrSuggest {
+    return Intl.message(
+      'Suggest for a provider',
+      name: 'signInAttrSuggest',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Adds the usual rows of a provider. Remove the rows you do not want.`
+  String get signInAttrSuggestNote {
+    return Intl.message(
+      'Adds the usual rows of a provider. Remove the rows you do not want.',
+      name: 'signInAttrSuggestNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Where attributes come from`
+  String get signInAttrSource {
+    return Intl.message(
+      'Where attributes come from',
+      name: 'signInAttrSource',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The ID token or UserInfo, and the hosts a picture may be fetched from.`
+  String get signInAttrSourceNote {
+    return Intl.message(
+      'The ID token or UserInfo, and the hosts a picture may be fetched from.',
+      name: 'signInAttrSourceNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Values are kept in memory only. After a restart they are read again from the provider.`
+  String get signInAttrsMemory {
+    return Intl.message(
+      'Values are kept in memory only. After a restart they are read again from the provider.',
+      name: 'signInAttrsMemory',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Attributes`
+  String get signInRowAttrs {
+    return Intl.message(
+      'Attributes',
+      name: 'signInRowAttrs',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `none mapped`
+  String get signInAttrsNone {
+    return Intl.message(
+      'none mapped',
+      name: 'signInAttrsNone',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{count} mapped · from {source}`
+  String signInAttrsFrom(Object count, Object source) {
+    return Intl.message(
+      '$count mapped · from $source',
+      name: 'signInAttrsFrom',
+      desc: '',
+      args: [count, source],
+    );
+  }
+
+  /// `Picture hosts`
+  String get signInRowPictureHosts {
+    return Intl.message(
+      'Picture hosts',
+      name: 'signInRowPictureHosts',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `none: no picture is fetched`
+  String get signInPictureHostsNone {
+    return Intl.message(
+      'none: no picture is fetched',
+      name: 'signInPictureHostsNone',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Remove the attribute {name}?`
+  String signInAttrRemoveTitle(Object name) {
+    return Intl.message(
+      'Remove the attribute $name?',
+      name: 'signInAttrRemoveTitle',
+      desc: '',
+      args: [name],
+    );
+  }
+
+  /// `Pages that show it show nothing in its place. The values go from memory at once.`
+  String get signInAttrRemoveNote {
+    return Intl.message(
+      'Pages that show it show nothing in its place. The values go from memory at once.',
+      name: 'signInAttrRemoveNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Name (a-z, 0-9, _)`
+  String get signInFieldAttrName {
+    return Intl.message(
+      'Name (a-z, 0-9, _)',
+      name: 'signInFieldAttrName',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `From (claim or attribute)`
+  String get signInFieldAttrFrom {
+    return Intl.message(
+      'From (claim or attribute)',
+      name: 'signInFieldAttrFrom',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Type`
+  String get signInFieldAttrType {
+    return Intl.message(
+      'Type',
+      name: 'signInFieldAttrType',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Field of an object claim (OIDC)`
+  String get signInFieldAttrField {
+    return Intl.message(
+      'Field of an object claim (OIDC)',
+      name: 'signInFieldAttrField',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Transform`
+  String get signInFieldAttrTransform {
+    return Intl.message(
+      'Transform',
+      name: 'signInFieldAttrTransform',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Provider`
+  String get signInFieldAttrPreset {
+    return Intl.message(
+      'Provider',
+      name: 'signInFieldAttrPreset',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Read from`
+  String get signInFieldAttrSource {
+    return Intl.message(
+      'Read from',
+      name: 'signInFieldAttrSource',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Picture hosts`
+  String get signInFieldPictureHosts {
+    return Intl.message(
+      'Picture hosts',
+      name: 'signInFieldPictureHosts',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `One https host per line. None: no picture is fetched.`
+  String get signInPictureHostsHint {
+    return Intl.message(
+      'One https host per line. None: no picture is fetched.',
+      name: 'signInPictureHostsHint',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `text`
+  String get attrTypeText {
+    return Intl.message('text', name: 'attrTypeText', desc: '', args: []);
+  }
+
+  /// `list`
+  String get attrTypeList {
+    return Intl.message('list', name: 'attrTypeList', desc: '', args: []);
+  }
+
+  /// `yes or no`
+  String get attrTypeFlag {
+    return Intl.message('yes or no', name: 'attrTypeFlag', desc: '', args: []);
+  }
+
+  /// `number`
+  String get attrTypeNumber {
+    return Intl.message('number', name: 'attrTypeNumber', desc: '', args: []);
+  }
+
+  /// `photo`
+  String get attrTypeImage {
+    return Intl.message('photo', name: 'attrTypeImage', desc: '', args: []);
+  }
+
+  /// `none`
+  String get attrTransformNone {
+    return Intl.message('none', name: 'attrTransformNone', desc: '', args: []);
+  }
+
+  /// `first part of a DN`
+  String get attrTransformRdn {
+    return Intl.message(
+      'first part of a DN',
+      name: 'attrTransformRdn',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `ID token`
+  String get attrSourceIdToken {
+    return Intl.message(
+      'ID token',
+      name: 'attrSourceIdToken',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `UserInfo`
+  String get attrSourceUserInfo {
+    return Intl.message(
+      'UserInfo',
+      name: 'attrSourceUserInfo',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Microsoft Entra ID`
+  String get attrPresetEntra {
+    return Intl.message(
+      'Microsoft Entra ID',
+      name: 'attrPresetEntra',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Google`
+  String get attrPresetGoogle {
+    return Intl.message('Google', name: 'attrPresetGoogle', desc: '', args: []);
+  }
+
+  /// `Keycloak`
+  String get attrPresetKeycloak {
+    return Intl.message(
+      'Keycloak',
+      name: 'attrPresetKeycloak',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Okta`
+  String get attrPresetOkta {
+    return Intl.message('Okta', name: 'attrPresetOkta', desc: '', args: []);
+  }
+
+  /// `Active Directory`
+  String get attrPresetAd {
+    return Intl.message(
+      'Active Directory',
+      name: 'attrPresetAd',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `OpenLDAP (inetOrgPerson)`
+  String get attrPresetOpenLdap {
+    return Intl.message(
+      'OpenLDAP (inetOrgPerson)',
+      name: 'attrPresetOpenLdap',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Claims of the ID token`
+  String get signInTestClaims {
+    return Intl.message(
+      'Claims of the ID token',
+      name: 'signInTestClaims',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Attributes as mapped`
+  String get signInTestAttrs {
+    return Intl.message(
+      'Attributes as mapped',
+      name: 'signInTestAttrs',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Attributes on the entry`
+  String get signInTestNames {
+    return Intl.message(
+      'Attributes on the entry',
+      name: 'signInTestNames',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{value} ({count} more left out)`
+  String signInAttrCut(Object value, Object count) {
+    return Intl.message(
+      '$value ($count more left out)',
+      name: 'signInAttrCut',
+      desc: '',
+      args: [value, count],
+    );
+  }
+
+  /// `not there`
+  String get attrProblemMissing {
+    return Intl.message(
+      'not there',
+      name: 'attrProblemMissing',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `binary: map it as a photo, or not at all`
+  String get attrProblemBinary {
+    return Intl.message(
+      'binary: map it as a photo, or not at all',
+      name: 'attrProblemBinary',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `longer than 256 characters`
+  String get attrProblemTooLong {
+    return Intl.message(
+      'longer than 256 characters',
+      name: 'attrProblemTooLong',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `not of this type`
+  String get attrProblemWrongType {
+    return Intl.message(
+      'not of this type',
+      name: 'attrProblemWrongType',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `has control characters`
+  String get attrProblemControlChars {
+    return Intl.message(
+      'has control characters',
+      name: 'attrProblemControlChars',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `over 4 KiB for one person`
+  String get attrProblemOverBudget {
+    return Intl.message(
+      'over 4 KiB for one person',
+      name: 'attrProblemOverBudget',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `UserInfo is not JSON (a signed answer is not read)`
+  String get attrProblemNotJson {
+    return Intl.message(
+      'UserInfo is not JSON (a signed answer is not read)',
+      name: 'attrProblemNotJson',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `UserInfo names another person`
+  String get attrProblemSubMismatch {
+    return Intl.message(
+      'UserInfo names another person',
+      name: 'attrProblemSubMismatch',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `picture host not listed`
+  String get attrProblemHostNotListed {
+    return Intl.message(
+      'picture host not listed',
+      name: 'attrProblemHostNotListed',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `not a JPEG, PNG or WebP image`
+  String get attrProblemNotImage {
+    return Intl.message(
+      'not a JPEG, PNG or WebP image',
+      name: 'attrProblemNotImage',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `photo over 64 KiB`
+  String get attrProblemTooLarge {
+    return Intl.message(
+      'photo over 64 KiB',
+      name: 'attrProblemTooLarge',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `no answer`
+  String get attrProblemUnreachable {
+    return Intl.message(
+      'no answer',
+      name: 'attrProblemUnreachable',
+      desc: '',
+      args: [],
+    );
+  }
 }
 
 class AppLocalizationDelegate extends LocalizationsDelegate<S> {

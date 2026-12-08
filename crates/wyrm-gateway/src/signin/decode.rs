@@ -1,6 +1,7 @@
 //! The one place that reads sign-in values by hand (ADR 0060): the bodies of the Access API
 //! (CBOR maps) and the JSON an IdP answers with. Everything past here is typed.
 
+use super::attrs::{AttrMapping, AttrRow, AttrSource, AttrTransform, AttrType};
 use super::store::{
     GroupsBy, Ldap, LdapTls, Method, Oidc, RoleMap, DEFAULT_GROUPS_CLAIM, DEFAULT_NAME_CLAIM,
     DEFAULT_RECHECK_H, DEFAULT_USER_FILTER,
@@ -78,14 +79,82 @@ pub(crate) fn named<T>(
     }
 }
 
-/// A method from a request body, and the secret it sets (`secret`), if any. The checks of
-/// the values are the store's ([`Method::check`]).
+/// One row of `attributes`: `{name, from, type?, field?, transform?}`.
+fn attr_row(v: Value) -> Result<AttrRow, ApiError> {
+    let bad = || ApiError::bad("attributes: a list of {name, from, type?, field?, transform?}");
+    let Value::Map(mut r) = v else {
+        return Err(bad());
+    };
+    let name = text(&mut r, "name")?;
+    let at = |k: &str| format!("attributes {name}: {k}");
+    let kind = named(
+        &at("type"),
+        opt_text(&mut r, "type")?,
+        AttrType::from_name,
+        AttrType::Text,
+    )?;
+    let transform =
+        match opt_text(&mut r, "transform")? {
+            None => None,
+            Some(t) => Some(AttrTransform::from_name(&t).ok_or_else(|| {
+                ApiError::bad(format!("{}: unknown value {t:?}", at("transform")))
+            })?),
+        };
+    Ok(AttrRow {
+        from: text(&mut r, "from")?,
+        field: opt_text(&mut r, "field")?.filter(|f| !f.is_empty()),
+        name,
+        kind,
+        transform,
+    })
+}
+
+/// The attribute mapping of a body (ADR 0061 §2.1): `None` when it names none of
+/// `attributes`, `attributes_from` and `picture_hosts` (an edit keeps the mapping it has);
+/// `Some(None)` when it clears it (`attributes: []`).
+pub(crate) fn mapping_from(
+    m: &mut BTreeMap<String, Value>,
+) -> Result<Option<Option<AttrMapping>>, ApiError> {
+    let named_any = m.contains_key("attributes")
+        || m.contains_key("attributes_from")
+        || m.contains_key("picture_hosts");
+    if !named_any {
+        return Ok(None);
+    }
+    let rows = match m.remove("attributes") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(a)) if a.len() <= 64 => {
+            a.into_iter().map(attr_row).collect::<Result<_, _>>()?
+        }
+        Some(_) => return Err(ApiError::bad("attributes: a list of rows")),
+    };
+    let from = named(
+        "attributes_from",
+        opt_text(m, "attributes_from")?,
+        AttrSource::from_name,
+        AttrSource::IdToken,
+    )?;
+    let picture_hosts = opt_strs(m, "picture_hosts")?.unwrap_or_default();
+    Ok(Some(
+        AttrMapping {
+            rows,
+            from,
+            picture_hosts,
+        }
+        .normalized(),
+    ))
+}
+
+/// A method from a request body, the secret it sets (`secret`), if any, and whether the
+/// body named the attribute mapping (an edit without it keeps the one stored). The checks
+/// of the values are the store's ([`Method::check`]).
 pub(crate) fn method_from(
     id: String,
     kind: &str,
     m: &mut BTreeMap<String, Value>,
-) -> Result<(Method, Option<Zeroizing<String>>), ApiError> {
+) -> Result<(Method, Option<Zeroizing<String>>, bool), ApiError> {
     let secret = opt_text(m, "secret")?.map(Zeroizing::new);
+    let mapping = mapping_from(m)?;
     let label = text(m, "label")?;
     let reauth_days = opt_u32(m, "reauth_days")?.unwrap_or(super::store::DEFAULT_REAUTH_DAYS);
     let role_map = role_map(m)?;
@@ -110,6 +179,7 @@ pub(crate) fn method_from(
             ca_pem,
             seed: None,
             off,
+            attributes: None,
         }),
         "ldap" => Method::Ldap(Ldap {
             id,
@@ -140,10 +210,14 @@ pub(crate) fn method_from(
             seed: None,
             group_base: opt_text(m, "group_base")?.filter(|b| !b.trim().is_empty()),
             off,
+            attributes: None,
         }),
         _ => return Err(ApiError::bad("kind: oidc or ldap")),
     };
-    Ok((method, secret))
+    let mut method = method;
+    let named_mapping = mapping.is_some();
+    method.set_attributes(mapping.flatten());
+    Ok((method, secret, named_mapping))
 }
 
 pub(crate) fn opt_until(m: &mut BTreeMap<String, Value>) -> Result<Option<u64>, ApiError> {
@@ -201,14 +275,21 @@ pub(crate) struct Discovery {
     pub authorization_endpoint: Option<String>,
     pub token_endpoint: Option<String>,
     pub token_endpoint_auth_methods_supported: Option<Vec<String>>,
+    pub userinfo_endpoint: Option<String>,
 }
 
 /// What this client reads of a token endpoint's answer (RFC 6749 §5.1, §5.2).
 #[derive(Default, Deserialize)]
 pub(crate) struct TokenAnswer {
     pub id_token: Option<String>,
+    pub access_token: Option<String>,
     pub refresh_token: Option<String>,
     pub error: Option<String>,
+}
+
+/// The `sub` of a UserInfo answer (OpenID Connect Core §5.3.2).
+pub(crate) fn subject_claim(claims: &serde_json::Map<String, Json>) -> Option<&str> {
+    claims.get("sub").and_then(Json::as_str)
 }
 
 /// A document of an IdP as `T`; one of another shape reads as the empty `T`.

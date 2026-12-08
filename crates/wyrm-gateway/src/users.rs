@@ -467,7 +467,8 @@ impl wyrm_state::State for UserDb {
     // 5: device keys (ADR 0050)
     // 6: company sign-in (ADR 0060): methods, company records, roles by hand, requests
     // 7: a sign-in method can be off (ADR 0060 §2.6)
-    const SCHEMA: u32 = 7;
+    // 8: a sign-in method can map identity attributes (ADR 0061); the values are never here
+    const SCHEMA: u32 = 8;
     type Op = Op;
 
     fn apply(&mut self, op: &Op) -> Result<(), String> {

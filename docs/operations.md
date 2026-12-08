@@ -440,6 +440,63 @@ gateway: {
 - **Audit**: `sign_in` (every change and test, never a secret),
   `access_requested`, `access_given`, `access_declined`, `sessions_ended`.
 
+#### Identity attributes (ADR 0061)
+
+A method can also read attributes of the person (a display name, a
+department, a phone number, a photo) for pages to show. Nothing is read until
+a method maps it; the gateway has no default mapping. Studio suggests the
+usual rows of Entra ID, Google, Keycloak, Okta, Active Directory and OpenLDAP
+(the method › *Suggest for a provider*); remove the rows you do not want.
+
+```json5
+{ id: "entra", kind: "oidc", /* … */
+  // "id_token" (default) or "userinfo" (an Okta org server needs it)
+  attributes_from: "id_token",
+  // hosts a picture URL may be fetched from; none (default): no picture
+  picture_hosts: ["lh3.googleusercontent.com"],
+  attributes: [
+    { name: "display_name", from: "name" },
+    { name: "country", from: "address", field: "country" },
+    { name: "photo", from: "picture", type: "image" },
+  ] },
+{ id: "corp", kind: "ldap", /* … */
+  attributes: [
+    { name: "department", from: "department" },
+    { name: "manager", from: "manager", transform: "rdn" },  // the manager's cn
+    { name: "photo", from: "thumbnailPhoto", type: "image" },
+  ] },
+```
+
+- **Rows.** `name` is `[a-z][a-z0-9_]`, at most 32 characters; `type` is
+  `text` (default), `list`, `bool`, `number` or `image` (one per method);
+  at most 32 rows. Claims about the token (`sub`, `nonce`, …) and LDAP
+  attributes that can hold a secret (`userPassword`, `unicodePwd`, the LAPS
+  attributes, …) are refused when the method is saved.
+- **Values are kept in memory only**, never in the users store, the standby
+  or a backup, and never in a log or the audit (which names the mapped
+  attributes only). They are read at a sign-in and at the OIDC re-check, and
+  again on the person's next `/api/me` after a restart (LDAP: by the entry's
+  `objectGUID`/`entryUUID`/DN, with the service account; OIDC: with the
+  refresh token). LDAP values are read again after 24 h.
+- **A person gone from the directory.** When that read finds no entry for a
+  stable id (`objectGUID`, `entryUUID`), or a disabled one, the person's
+  sessions end. An entry known only by its DN loses its values and keeps its
+  sessions: a renamed entry has a new DN.
+- **Photos.** LDAP binary photos are read as bytes. An OIDC `picture` is a
+  URL: the gateway fetches it only from a host in `picture_hosts`, over
+  https, with no credentials and no redirect, within 5 s. Both must be a
+  JPEG, PNG or WebP of at most 64 KiB.
+- **Limits.** 256 characters per text, 32 values per list, 4 KiB per person
+  (photo aside), 32 MiB in all; the person read longest ago goes first and is
+  read again on use.
+- **Where they show.** `/api/me` (`attrs`, `attrs_at`, `attrs_state`) for the
+  person's own session; Studio shows them in Account › Security, and an
+  admin sees them in Access › Sign-in › Check a person. Local accounts have
+  none. The MCP connector's `whoami` never shows them. Attributes never give
+  a role or a right.
+- **Test.** The method's test shows each mapped row with its value or why it
+  has none; the LDAP test also lists the attribute names of the entry.
+
 Tested against an IdP and a directory simulated in the test process
 (`crates/wyrm-gateway/tests/signin.rs`), and live (2026-12-07) against Keycloak
 26 and OpenLDAP over LDAPS with methods set up in Studio, on a Raspberry Pi

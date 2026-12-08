@@ -20,10 +20,12 @@ import 'package:storage/storage.dart';
 import 'package:ui/theme/common.dart';
 import 'package:wyrm_client/wyrm_client.dart'
     show
+        AttrState,
         DevicePlatform,
         DevicePolicy,
         GatewayDevice,
         GatewayDeviceState,
+        IdentityAttr,
         StepUp;
 
 import '../../business/test/support/held_store.dart';
@@ -146,6 +148,38 @@ void main() {
     await S.load(const Locale('en'));
     final got = await words(t, stateAt(DateTime.now()));
     expect(got, _expected);
+  }, variant: mac);
+
+  testWidgets('a company account: its attributes, from /api/me (ADR 0061)', (
+    t,
+  ) async {
+    t.view.physicalSize = const Size(1400, 2400);
+    addTearDown(t.view.reset);
+    await S.load(const Locale('en'));
+    final s = stateAt(DateTime.now());
+    final got = await words(
+      t,
+      s.copyWith(
+        site: s.site.copyWith(
+          source: 'Entra ID',
+          attrs: const <String, IdentityAttr>{
+            'department': IdentityAttr.text('Packaging'),
+            'teams': IdentityAttr.list(['Line 2']),
+          }.lock,
+          attrsState: AttrState.stale,
+          attrsAt: 1796700000,
+        ),
+      ),
+    );
+    expect(got, containsAll(['ABOUT YOU', 'department', 'teams']));
+    // the values are selectable text
+    expect(find.text('Packaging'), findsOneWidget);
+    expect(find.text('Line 2'), findsOneWidget);
+    expect(
+      got,
+      contains('The last read failed: these values are from the time below.'),
+    );
+    expect(got.any((w) => w.startsWith('From Entra ID, read ')), isTrue);
   }, variant: mac);
 
   testWidgets('without the step-up and with a wrong password', (t) async {

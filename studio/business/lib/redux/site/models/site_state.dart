@@ -3,7 +3,13 @@ import 'package:freezed_annotation/freezed_annotation.dart';
 import 'package:models/grant.dart';
 import 'package:models/site_choice.dart';
 import 'package:wyrm_client/wyrm_client.dart'
-    show $SessionReachCopyWith, HandRole, Perm, SessionReach;
+    show
+        $SessionReachCopyWith,
+        AttrState,
+        HandRole,
+        IdentityAttr,
+        Perm,
+        SessionReach;
 
 import '../../../wyrm/session.dart';
 
@@ -41,5 +47,12 @@ abstract class SiteState with _$SiteState {
     /// The gateway's user management answers this user (`/api/me`
     /// `admin`); null from an older gateway.
     bool? admin,
+
+    /// The person's own identity attributes (`/api/me`, ADR 0061), when the
+    /// gateway read them (seconds since the epoch), and how they stand.
+    /// Held in memory for the session only; they never decide a right.
+    @Default(IMapConst({})) IMap<String, IdentityAttr> attrs,
+    int? attrsAt,
+    @Default(AttrState.none) AttrState attrsState,
   }) = _SiteState;
 }

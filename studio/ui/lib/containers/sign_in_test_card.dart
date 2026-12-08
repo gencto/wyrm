@@ -7,7 +7,13 @@ import '../buttons/button.dart';
 import '../indicators/check_list.dart';
 import '../models/group_names.dart';
 import '../models/tone.dart';
+import '../theme/extensions/colors.dart';
+import '../theme/sizes.dart';
 import '../theme/spacing.dart';
+import '../theme/typography.dart';
+import 'attr_words.dart';
+import 'fact_grid.dart';
+import 'identity_attrs.dart';
 
 /// A step of a test of a sign-in method, as the gateway names it
 /// (ADR 0060 §8).
@@ -80,6 +86,62 @@ final class SignInTestFoundVm extends Equatable {
   List<Object?> get props => [name, roles, groups];
 }
 
+/// One claim of an ID token, as a test shows it.
+final class ClaimVm extends Equatable {
+  const ClaimVm(this.name, this.value);
+
+  final String name;
+  final String value;
+
+  @override
+  List<Object?> get props => [name, value];
+}
+
+/// One mapped attribute as a test read it (ADR 0061 §2.9): its value, or
+/// why it has none.
+final class AttrReadVm extends Equatable {
+  const AttrReadVm({
+    required this.name,
+    required this.from,
+    this.value,
+    this.trouble,
+    this.troubleName = '',
+    this.cut = 0,
+  });
+
+  final String name;
+
+  /// The claim or directory attribute it comes from.
+  final String from;
+  final AttrShownVm? value;
+
+  /// Why there is no value; null for one this Studio does not know
+  /// ([troubleName] says which).
+  final AttrTrouble? trouble;
+  final String troubleName;
+
+  /// Values a list left out.
+  final int cut;
+
+  /// The value or the trouble, in words.
+  String get word {
+    final v = value;
+    if (v == null) {
+      return trouble?.label ?? troubleName;
+    }
+    final w = switch (v) {
+      AttrImageVm(:final bytes) => S.current.attrPhotoSize(
+        (bytes.length / 1024).ceil(),
+      ),
+      _ => IdentityAttrs.word(v),
+    };
+    return cut > 0 ? S.current.signInAttrCut(w, cut) : w;
+  }
+
+  @override
+  List<Object?> get props => [name, from, value, trouble, troubleName, cut];
+}
+
 /// The result of a test of a sign-in method (company-signin.md §2
 /// *Test*).
 final class SignInTestCardVm extends Equatable {
@@ -88,6 +150,9 @@ final class SignInTestCardVm extends Equatable {
     this.found,
     this.browser = false,
     this.busy = false,
+    this.claims = const [],
+    this.attributes = const [],
+    this.names = const [],
   });
 
   final List<SignInTestStepVm> steps;
@@ -103,8 +168,26 @@ final class SignInTestCardVm extends Equatable {
   /// A test or a test sign-in is running.
   final bool busy;
 
+  /// What the ID token said of who signed in to test (OIDC).
+  final List<ClaimVm> claims;
+
+  /// The rows of the method's attribute mapping as read for the person.
+  final List<AttrReadVm> attributes;
+
+  /// The attribute names on the person's directory entry (LDAP), to map
+  /// from.
+  final List<String> names;
+
   @override
-  List<Object?> get props => [steps, found, browser, busy];
+  List<Object?> get props => [
+    steps,
+    found,
+    browser,
+    busy,
+    claims,
+    attributes,
+    names,
+  ];
 }
 
 /// The steps of a test, each with its mark and time, and what they add up
@@ -121,6 +204,15 @@ class SignInTestCard extends StatelessWidget {
 
   static String _roles(List<String> roles) =>
       roles.isEmpty ? S.current.signInNoRoles : roles.join(', ');
+
+  static Widget _title(BuildContext context, String text) => Text(
+    text,
+    style: TextStyle(
+      fontSize: FontSizes.sm,
+      fontWeight: FontWeight.w600,
+      color: context.colors.text3,
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -170,6 +262,32 @@ class SignInTestCard extends StatelessWidget {
               tone: Tone.warn,
             ),
           ),
+        if (vm.attributes.isNotEmpty) ...[
+          _title(context, S.current.signInTestAttrs),
+          FactGrid(
+            facts: [
+              for (final a in vm.attributes)
+                FactVm(label: a.name, value: a.word, code: a.from),
+            ],
+          ),
+        ],
+        if (vm.claims.isNotEmpty) ...[
+          _title(context, S.current.signInTestClaims),
+          FactGrid(
+            labelWidth: AppSizes.claimLabel,
+            facts: [
+              for (final c in vm.claims)
+                FactVm(label: c.name, value: c.value, mono: true),
+            ],
+          ),
+        ],
+        if (vm.names.isNotEmpty) ...[
+          _title(context, S.current.signInTestNames),
+          SelectableText(
+            vm.names.join(', '),
+            style: mono(color: context.colors.text2),
+          ),
+        ],
         if (vm.browser && found == null && !failed)
           Align(
             alignment: .centerLeft,

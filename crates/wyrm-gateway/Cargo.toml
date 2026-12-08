@@ -75,6 +75,8 @@ tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "io
 tokio-tungstenite.workspace = true
 futures-util = { workspace = true, features = ["sink", "std"] }
 rcgen.workspace = true
+# no attribute value in any log line (ADR 0061): a capturing subscriber in tests/signin.rs
+tracing-subscriber.workspace = true
 
 [lints]
 workspace = true

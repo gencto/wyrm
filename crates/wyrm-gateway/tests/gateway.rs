@@ -2638,9 +2638,15 @@ async fn the_me_stream_follows_a_role_change_within_one_recheck() {
         &Value::Array(vec![Value::from("viewer")])
     );
     assert_eq!(reach_of(&me, "dataflows", "any"), "none");
-    // the same as `GET /api/me`
+    // the same as `GET /api/me`, which adds a person's identity attributes (ADR 0061)
     let (_, doc) = env.http("GET", "/api/me", Some(&tok), None).await;
-    assert_eq!(me, doc);
+    let Value::Map(mut doc) = doc else {
+        panic!("/api/me is a map")
+    };
+    for k in ["attrs", "attrs_at", "attrs_state"] {
+        assert!(doc.remove(k).is_some(), "/api/me has {k}");
+    }
+    assert_eq!(me, Value::Map(doc));
     // several rechecks with no change: nothing on the stream
     let quiet = tokio::time::timeout(recheck * 4, ws.frame()).await;
     assert!(quiet.is_err(), "no frame while nothing changed: {quiet:?}");

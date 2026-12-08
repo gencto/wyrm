@@ -13,6 +13,7 @@ import 'dart:typed_data';
 import 'package:freezed_annotation/freezed_annotation.dart';
 import 'package:wyrm_core/wyrm_core.dart';
 
+import 'attr_types.dart';
 import 'sign_in_types.dart';
 
 part 'gateway_types.freezed.dart';
@@ -449,6 +450,14 @@ abstract class GatewayIdentity with _$GatewayIdentity {
     /// The user management endpoints answer this user (`config` on all of
     /// `sys`); null from a gateway older than ADR 0062.
     bool? admin,
+
+    /// The person's own identity attributes (ADR 0061): in the gateway's
+    /// memory only, never a right. Empty for a local account.
+    @Default(<String, IdentityAttr>{}) Map<String, IdentityAttr> attrs,
+
+    /// When they were read, seconds since the Unix epoch.
+    int? attrsAt,
+    @Default(AttrState.none) AttrState attrsState,
   }) = _GatewayIdentity;
 
   factory GatewayIdentity.fromValue(Value v) {
@@ -475,6 +484,9 @@ abstract class GatewayIdentity with _$GatewayIdentity {
             )
           : null,
       admin: m.booleanOrNull('admin'),
+      attrs: IdentityAttr.mapOf(m['attrs']),
+      attrsAt: m.integerOrNull('attrs_at'),
+      attrsState: AttrState.fromWire(m.strOr('attrs_state', '')),
     );
   }
 }

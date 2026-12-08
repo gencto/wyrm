@@ -1005,12 +1005,24 @@ async fn check_invoke(
 }
 
 async fn me(State(st): State<AppState>, Auth(p): Auth) -> ApiResult {
-    Ok(cbor(StatusCode::OK, &me_value(&st.gw, &p)))
+    let mut doc = me_map(&st.gw, &p);
+    // a person's own identity attributes (ADR 0061 §2.6): `GET /api/me` only (they may be
+    // read from the directory on the way), never to an MCP token
+    if p.is_person() {
+        st.gw.my_attrs(&p.name).await.insert_into(&mut doc);
+    }
+    Ok(cbor(StatusCode::OK, &Value::Map(doc)))
 }
 
 /// The user's own document: `GET /api/me` and each event of the WebSocket `me` stream
-/// (ADR 0062). One builder for both, so they never differ.
+/// (ADR 0062). One builder for both, so they never differ; `GET /api/me` adds a person's
+/// identity attributes (ADR 0061).
 pub(crate) fn me_value(gw: &Gateway, p: &Principal) -> Value {
+    Value::Map(me_map(gw, p))
+}
+
+/// The fields of [`me_value`].
+fn me_map(gw: &Gateway, p: &Principal) -> BTreeMap<String, Value> {
     let grants = p
         .grants
         .list
@@ -1050,7 +1062,7 @@ pub(crate) fn me_value(gw: &Gateway, p: &Principal) -> Value {
         // the user management endpoints answer this user
         ("admin".to_owned(), Value::Bool(gw.is_admin(p))),
     ]);
-    Value::Map(out)
+    out
 }
 
 async fn list_users(State(st): State<AppState>, _: Admin) -> ApiResult {

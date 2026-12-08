@@ -4,6 +4,8 @@ import 'package:ui/containers/sign_in_admin.dart';
 import 'package:ui/containers/sign_in_test_card.dart';
 import 'package:wyrm_client/wyrm_client.dart';
 
+import 'attr_mappers.dart';
+
 // Access › Sign-in (company-signin.md §2) as `ui` draws it: one exhaustive
 // switch per enum (studio-rules §3); times leave here as `DateTime`s and
 // are worded in `ui`.
@@ -64,6 +66,11 @@ extension SignInMethodRecordUi on SignInMethodRecord {
       caSet: m.caPem != null,
       reauthDays: m.reauthDays,
       roleMap: _map,
+      attributes: [
+        for (final r in m.attributes?.rows ?? const <AttrRow>[]) r.ui,
+      ],
+      attrFrom: (m.attributes?.from ?? AttrSource.idToken).ui,
+      pictureHosts: m.attributes?.pictureHosts ?? const [],
       issuer: m.issuer,
       clientId: m.clientId,
       scopes: m.scopes,
@@ -87,6 +94,9 @@ extension SignInMethodRecordUi on SignInMethodRecord {
       caSet: m.caPem != null,
       reauthDays: m.reauthDays,
       roleMap: _map,
+      attributes: [
+        for (final r in m.attributes?.rows ?? const <AttrRow>[]) r.ui,
+      ],
       urls: m.urls,
       tls: m.tls.ui,
       bindDn: m.bindDn,
@@ -179,6 +189,12 @@ extension GatewayUserDetailUi on GatewayUserDetail {
     ],
     roles: roles,
     devices: devices,
+    attrs: identityAttrsVmOf(
+      attrs,
+      attrsState,
+      attrsAt,
+      from: sourceLabel ?? source,
+    ),
   );
 }
 
@@ -221,6 +237,18 @@ SignInAdminVm signInAdminVmOf(Selectors s, {required bool locked}) {
             },
             browser: tested.kind == SignInKind.oidc,
             busy: s.waiting.testSignInMethod || s.waiting.sso,
+            claims: [
+              for (final c in sso?.claims ?? const <SsoClaim>[])
+                ClaimVm(c.name, c.value),
+            ],
+            attributes: [
+              for (final a
+                  in sso?.attributes ??
+                      test?.found?.attributes ??
+                      const <AttrRead>[])
+                a.ui,
+            ],
+            names: test?.found?.names ?? const [],
           ),
     testOf: tested?.label ?? '',
     local: a.local.choice,
