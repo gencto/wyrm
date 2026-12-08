@@ -2124,7 +2124,6 @@ async fn oidc_attributes_live_in_memory_only() {
     // a local account maps nothing
     let me_admin = env.call("GET", "/api/me", Some(&admin), None).await.body;
     assert_eq!(text(&me_admin, "attrs_state"), "none");
-    assert_eq!(text(&me_admin, "source"), "local");
 
     // never in the users store (WAL, snapshot) nor in the audit
     for v in [DEPARTMENT, PHONE] {

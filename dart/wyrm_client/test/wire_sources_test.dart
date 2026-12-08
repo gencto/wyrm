@@ -134,6 +134,16 @@ void main() {
       );
     });
 
+    test('the attribute sets = their name_enum! (ADR 0061)', () {
+      final attrs = _src('crates/wyrm-gateway/src/signin/attrs.rs');
+      final people = _src('crates/wyrm-gateway/src/signin/people.rs');
+      expect(_wires(AttrType.values), _nameEnum(attrs, 'AttrType'));
+      expect(_wires(AttrTransform.values), _nameEnum(attrs, 'AttrTransform'));
+      expect(_wires(AttrSource.values), _nameEnum(attrs, 'AttrSource'));
+      expect(_wires(AttrProblem.values), _nameEnum(attrs, 'Problem'));
+      expect(_wires(AttrState.values), _nameEnum(people, 'AttrState'));
+    });
+
     test('SignInStepState = name_enum! StepState', () {
       expect(_wires(SignInStepState.values), _nameEnum(signin, 'StepState'));
     });

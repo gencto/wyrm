@@ -1109,7 +1109,8 @@ as String,
 mixin _$SsoTest {
 
  String get subject; String get name; List<String> get groups;/// The roles the groups give.
- List<String> get roles; List<SsoClaim> get claims;
+ List<String> get roles; List<SsoClaim> get claims;/// The rows of the method's attribute mapping as read (ADR 0061).
+ List<AttrRead> get attributes;
 /// Create a copy of SsoTest
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -1121,20 +1122,20 @@ $SsoTestCopyWith<SsoTest> get copyWith => _$SsoTestCopyWithImpl<SsoTest>(this as
 @override
 bool operator ==(Object other) {
   final _this = this as SsoTest;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is SsoTest&&(identical(other.subject, _this.subject) || other.subject == _this.subject)&&(identical(other.name, _this.name) || other.name == _this.name)&&const DeepCollectionEquality().equals(other.groups, _this.groups)&&const DeepCollectionEquality().equals(other.roles, _this.roles)&&const DeepCollectionEquality().equals(other.claims, _this.claims));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is SsoTest&&(identical(other.subject, _this.subject) || other.subject == _this.subject)&&(identical(other.name, _this.name) || other.name == _this.name)&&const DeepCollectionEquality().equals(other.groups, _this.groups)&&const DeepCollectionEquality().equals(other.roles, _this.roles)&&const DeepCollectionEquality().equals(other.claims, _this.claims)&&const DeepCollectionEquality().equals(other.attributes, _this.attributes));
 }
 
 
 @override
 int get hashCode {
   final _this = this as SsoTest;
-  return Object.hash(runtimeType,_this.subject,_this.name,const DeepCollectionEquality().hash(_this.groups),const DeepCollectionEquality().hash(_this.roles),const DeepCollectionEquality().hash(_this.claims));
+  return Object.hash(runtimeType,_this.subject,_this.name,const DeepCollectionEquality().hash(_this.groups),const DeepCollectionEquality().hash(_this.roles),const DeepCollectionEquality().hash(_this.claims),const DeepCollectionEquality().hash(_this.attributes));
 }
 
 @override
 String toString() {
   final _this = this as SsoTest;
-  return 'SsoTest(subject: ${_this.subject}, name: ${_this.name}, groups: ${_this.groups}, roles: ${_this.roles}, claims: ${_this.claims})';
+  return 'SsoTest(subject: ${_this.subject}, name: ${_this.name}, groups: ${_this.groups}, roles: ${_this.roles}, claims: ${_this.claims}, attributes: ${_this.attributes})';
 }
 
 
@@ -1145,7 +1146,7 @@ abstract mixin class $SsoTestCopyWith<$Res>  {
   factory $SsoTestCopyWith(SsoTest value, $Res Function(SsoTest) _then) = _$SsoTestCopyWithImpl;
 @useResult
 $Res call({
- String subject, String name, List<String> groups, List<String> roles, List<SsoClaim> claims
+ String subject, String name, List<String> groups, List<String> roles, List<SsoClaim> claims, List<AttrRead> attributes
 });
 
 
@@ -1162,14 +1163,15 @@ class _$SsoTestCopyWithImpl<$Res>
 
 /// Create a copy of SsoTest
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? subject = null,Object? name = null,Object? groups = null,Object? roles = null,Object? claims = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? subject = null,Object? name = null,Object? groups = null,Object? roles = null,Object? claims = null,Object? attributes = null,}) {
   return _then(SsoTest(
 subject: null == subject ? _self.subject : subject // ignore: cast_nullable_to_non_nullable
 as String,name: null == name ? _self.name : name // ignore: cast_nullable_to_non_nullable
 as String,groups: null == groups ? _self.groups : groups // ignore: cast_nullable_to_non_nullable
 as List<String>,roles: null == roles ? _self.roles : roles // ignore: cast_nullable_to_non_nullable
 as List<String>,claims: null == claims ? _self.claims : claims // ignore: cast_nullable_to_non_nullable
-as List<SsoClaim>,
+as List<SsoClaim>,attributes: null == attributes ? _self.attributes : attributes // ignore: cast_nullable_to_non_nullable
+as List<AttrRead>,
   ));
 }
 
@@ -1254,10 +1256,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String subject,  String name,  List<String> groups,  List<String> roles,  List<SsoClaim> claims)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String subject,  String name,  List<String> groups,  List<String> roles,  List<SsoClaim> claims,  List<AttrRead> attributes)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _SsoTest() when $default != null:
-return $default(_that.subject,_that.name,_that.groups,_that.roles,_that.claims);case _:
+return $default(_that.subject,_that.name,_that.groups,_that.roles,_that.claims,_that.attributes);case _:
   return orElse();
 
 }
@@ -1275,10 +1277,10 @@ return $default(_that.subject,_that.name,_that.groups,_that.roles,_that.claims);
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String subject,  String name,  List<String> groups,  List<String> roles,  List<SsoClaim> claims)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String subject,  String name,  List<String> groups,  List<String> roles,  List<SsoClaim> claims,  List<AttrRead> attributes)  $default,) {final _that = this;
 switch (_that) {
 case _SsoTest():
-return $default(_that.subject,_that.name,_that.groups,_that.roles,_that.claims);case _:
+return $default(_that.subject,_that.name,_that.groups,_that.roles,_that.claims,_that.attributes);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -1295,10 +1297,10 @@ return $default(_that.subject,_that.name,_that.groups,_that.roles,_that.claims);
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String subject,  String name,  List<String> groups,  List<String> roles,  List<SsoClaim> claims)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String subject,  String name,  List<String> groups,  List<String> roles,  List<SsoClaim> claims,  List<AttrRead> attributes)?  $default,) {final _that = this;
 switch (_that) {
 case _SsoTest() when $default != null:
-return $default(_that.subject,_that.name,_that.groups,_that.roles,_that.claims);case _:
+return $default(_that.subject,_that.name,_that.groups,_that.roles,_that.claims,_that.attributes);case _:
   return null;
 
 }
@@ -1310,7 +1312,7 @@ return $default(_that.subject,_that.name,_that.groups,_that.roles,_that.claims);
 
 
 class _SsoTest extends SsoTest {
-  const _SsoTest({required this.subject, required this.name, required  List<String> groups, required  List<String> roles, required  List<SsoClaim> claims}): _groups = groups,_roles = roles,_claims = claims,super._();
+  const _SsoTest({required this.subject, required this.name, required  List<String> groups, required  List<String> roles, required  List<SsoClaim> claims,  List<AttrRead> attributes = const <AttrRead>[]}): _groups = groups,_roles = roles,_claims = claims,_attributes = attributes,super._();
   
 
 @override final  String subject;
@@ -1338,6 +1340,15 @@ class _SsoTest extends SsoTest {
   return EqualUnmodifiableListView(_claims);
 }
 
+/// The rows of the method's attribute mapping as read (ADR 0061).
+ final  List<AttrRead> _attributes;
+/// The rows of the method's attribute mapping as read (ADR 0061).
+@override@JsonKey() List<AttrRead> get attributes {
+  if (_attributes is EqualUnmodifiableListView) return _attributes;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_attributes);
+}
+
 
 /// Create a copy of SsoTest
 /// with the given fields replaced by the non-null parameter values.
@@ -1349,18 +1360,18 @@ _$SsoTestCopyWith<_SsoTest> get copyWith => __$SsoTestCopyWithImpl<_SsoTest>(thi
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _SsoTest&&(identical(other.subject, subject) || other.subject == subject)&&(identical(other.name, name) || other.name == name)&&const DeepCollectionEquality().equals(other.groups, _groups)&&const DeepCollectionEquality().equals(other.roles, _roles)&&const DeepCollectionEquality().equals(other.claims, _claims));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _SsoTest&&(identical(other.subject, subject) || other.subject == subject)&&(identical(other.name, name) || other.name == name)&&const DeepCollectionEquality().equals(other.groups, _groups)&&const DeepCollectionEquality().equals(other.roles, _roles)&&const DeepCollectionEquality().equals(other.claims, _claims)&&const DeepCollectionEquality().equals(other.attributes, _attributes));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,subject,name,const DeepCollectionEquality().hash(_groups),const DeepCollectionEquality().hash(_roles),const DeepCollectionEquality().hash(_claims));
+    return Object.hash(runtimeType,subject,name,const DeepCollectionEquality().hash(_groups),const DeepCollectionEquality().hash(_roles),const DeepCollectionEquality().hash(_claims),const DeepCollectionEquality().hash(_attributes));
 }
 
 @override
 String toString() {
-    return 'SsoTest(subject: $subject, name: $name, groups: $groups, roles: $roles, claims: $claims)';
+    return 'SsoTest(subject: $subject, name: $name, groups: $groups, roles: $roles, claims: $claims, attributes: $attributes)';
 }
 
 
@@ -1371,7 +1382,7 @@ abstract mixin class _$SsoTestCopyWith<$Res> implements $SsoTestCopyWith<$Res> {
   factory _$SsoTestCopyWith(_SsoTest value, $Res Function(_SsoTest) _then) = __$SsoTestCopyWithImpl;
 @override @useResult
 $Res call({
- String subject, String name, List<String> groups, List<String> roles, List<SsoClaim> claims
+ String subject, String name, List<String> groups, List<String> roles, List<SsoClaim> claims, List<AttrRead> attributes
 });
 
 
@@ -1388,14 +1399,15 @@ class __$SsoTestCopyWithImpl<$Res>
 
 /// Create a copy of SsoTest
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? subject = null,Object? name = null,Object? groups = null,Object? roles = null,Object? claims = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? subject = null,Object? name = null,Object? groups = null,Object? roles = null,Object? claims = null,Object? attributes = null,}) {
   return _then(_SsoTest(
 subject: null == subject ? _self.subject : subject // ignore: cast_nullable_to_non_nullable
 as String,name: null == name ? _self.name : name // ignore: cast_nullable_to_non_nullable
 as String,groups: null == groups ? _self._groups : groups // ignore: cast_nullable_to_non_nullable
 as List<String>,roles: null == roles ? _self._roles : roles // ignore: cast_nullable_to_non_nullable
 as List<String>,claims: null == claims ? _self._claims : claims // ignore: cast_nullable_to_non_nullable
-as List<SsoClaim>,
+as List<SsoClaim>,attributes: null == attributes ? _self._attributes : attributes // ignore: cast_nullable_to_non_nullable
+as List<AttrRead>,
   ));
 }
 
@@ -1675,7 +1687,8 @@ mixin _$SignInMethodRecord {
  String get id; String get label; SignInIcon get icon; int get reauthDays; List<RoleMapRow> get roleMap; bool get secretSet;/// Seconds since the Unix epoch; null while no secret is set.
  int? get secretAt;/// The method comes from `wyrmd.json5` (a changed file wins).
  bool get fromFile;/// Off: kept with its map and secret, offered to nobody (ADR 0060 §2.6).
- bool get enabled; String? get caPem;
+ bool get enabled; String? get caPem;/// The identity attributes it reads (ADR 0061); null maps nothing.
+ AttrMapping? get attributes;
 /// Create a copy of SignInMethodRecord
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -1687,20 +1700,20 @@ $SignInMethodRecordCopyWith<SignInMethodRecord> get copyWith => _$SignInMethodRe
 @override
 bool operator ==(Object other) {
   final _this = this as SignInMethodRecord;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is SignInMethodRecord&&(identical(other.id, _this.id) || other.id == _this.id)&&(identical(other.label, _this.label) || other.label == _this.label)&&(identical(other.icon, _this.icon) || other.icon == _this.icon)&&(identical(other.reauthDays, _this.reauthDays) || other.reauthDays == _this.reauthDays)&&const DeepCollectionEquality().equals(other.roleMap, _this.roleMap)&&(identical(other.secretSet, _this.secretSet) || other.secretSet == _this.secretSet)&&(identical(other.secretAt, _this.secretAt) || other.secretAt == _this.secretAt)&&(identical(other.fromFile, _this.fromFile) || other.fromFile == _this.fromFile)&&(identical(other.enabled, _this.enabled) || other.enabled == _this.enabled)&&(identical(other.caPem, _this.caPem) || other.caPem == _this.caPem));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is SignInMethodRecord&&(identical(other.id, _this.id) || other.id == _this.id)&&(identical(other.label, _this.label) || other.label == _this.label)&&(identical(other.icon, _this.icon) || other.icon == _this.icon)&&(identical(other.reauthDays, _this.reauthDays) || other.reauthDays == _this.reauthDays)&&const DeepCollectionEquality().equals(other.roleMap, _this.roleMap)&&(identical(other.secretSet, _this.secretSet) || other.secretSet == _this.secretSet)&&(identical(other.secretAt, _this.secretAt) || other.secretAt == _this.secretAt)&&(identical(other.fromFile, _this.fromFile) || other.fromFile == _this.fromFile)&&(identical(other.enabled, _this.enabled) || other.enabled == _this.enabled)&&(identical(other.caPem, _this.caPem) || other.caPem == _this.caPem)&&(identical(other.attributes, _this.attributes) || other.attributes == _this.attributes));
 }
 
 
 @override
 int get hashCode {
   final _this = this as SignInMethodRecord;
-  return Object.hash(runtimeType,_this.id,_this.label,_this.icon,_this.reauthDays,const DeepCollectionEquality().hash(_this.roleMap),_this.secretSet,_this.secretAt,_this.fromFile,_this.enabled,_this.caPem);
+  return Object.hash(runtimeType,_this.id,_this.label,_this.icon,_this.reauthDays,const DeepCollectionEquality().hash(_this.roleMap),_this.secretSet,_this.secretAt,_this.fromFile,_this.enabled,_this.caPem,_this.attributes);
 }
 
 @override
 String toString() {
   final _this = this as SignInMethodRecord;
-  return 'SignInMethodRecord(id: ${_this.id}, label: ${_this.label}, icon: ${_this.icon}, reauthDays: ${_this.reauthDays}, roleMap: ${_this.roleMap}, secretSet: ${_this.secretSet}, secretAt: ${_this.secretAt}, fromFile: ${_this.fromFile}, enabled: ${_this.enabled}, caPem: ${_this.caPem})';
+  return 'SignInMethodRecord(id: ${_this.id}, label: ${_this.label}, icon: ${_this.icon}, reauthDays: ${_this.reauthDays}, roleMap: ${_this.roleMap}, secretSet: ${_this.secretSet}, secretAt: ${_this.secretAt}, fromFile: ${_this.fromFile}, enabled: ${_this.enabled}, caPem: ${_this.caPem}, attributes: ${_this.attributes})';
 }
 
 
@@ -1711,11 +1724,11 @@ abstract mixin class $SignInMethodRecordCopyWith<$Res>  {
   factory $SignInMethodRecordCopyWith(SignInMethodRecord value, $Res Function(SignInMethodRecord) _then) = _$SignInMethodRecordCopyWithImpl;
 @useResult
 $Res call({
- String id, String label, SignInIcon icon, int reauthDays, List<RoleMapRow> roleMap, bool secretSet, int? secretAt, bool fromFile, bool enabled, String? caPem
+ String id, String label, SignInIcon icon, int reauthDays, List<RoleMapRow> roleMap, bool secretSet, int? secretAt, bool fromFile, bool enabled, String? caPem, AttrMapping? attributes
 });
 
 
-
+$AttrMappingCopyWith<$Res>? get attributes;
 
 }
 /// @nodoc
@@ -1728,7 +1741,7 @@ class _$SignInMethodRecordCopyWithImpl<$Res>
 
 /// Create a copy of SignInMethodRecord
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? label = null,Object? icon = null,Object? reauthDays = null,Object? roleMap = null,Object? secretSet = null,Object? secretAt = freezed,Object? fromFile = null,Object? enabled = null,Object? caPem = freezed,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? label = null,Object? icon = null,Object? reauthDays = null,Object? roleMap = null,Object? secretSet = null,Object? secretAt = freezed,Object? fromFile = null,Object? enabled = null,Object? caPem = freezed,Object? attributes = freezed,}) {
   return _then(_self.copyWith(
 id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
 as String,label: null == label ? _self.label : label // ignore: cast_nullable_to_non_nullable
@@ -1740,10 +1753,23 @@ as bool,secretAt: freezed == secretAt ? _self.secretAt : secretAt // ignore: cas
 as int?,fromFile: null == fromFile ? _self.fromFile : fromFile // ignore: cast_nullable_to_non_nullable
 as bool,enabled: null == enabled ? _self.enabled : enabled // ignore: cast_nullable_to_non_nullable
 as bool,caPem: freezed == caPem ? _self.caPem : caPem // ignore: cast_nullable_to_non_nullable
-as String?,
+as String?,attributes: freezed == attributes ? _self.attributes : attributes // ignore: cast_nullable_to_non_nullable
+as AttrMapping?,
   ));
 }
+/// Create a copy of SignInMethodRecord
+/// with the given fields replaced by the non-null parameter values.
+@override
+@pragma('vm:prefer-inline')
+$AttrMappingCopyWith<$Res>? get attributes {
+    if (_self.attributes == null) {
+    return null;
+  }
 
+  return $AttrMappingCopyWith<$Res>(_self.attributes!, (value) {
+    return _then(_self.copyWith(attributes: value));
+  });
+}
 }
 
 
@@ -1825,11 +1851,11 @@ return ldap(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String id,  String label,  SignInIcon icon,  int reauthDays,  List<RoleMapRow> roleMap,  bool secretSet,  int? secretAt,  bool fromFile,  bool enabled,  String? caPem,  String issuer,  String clientId,  List<String> scopes,  String nameClaim,  String groupsClaim,  int recheckH,  String? redirectUri,  int? discoveredAt,  int? keys)?  oidc,TResult Function( String id,  String label,  SignInIcon icon,  int reauthDays,  List<RoleMapRow> roleMap,  bool secretSet,  int? secretAt,  bool fromFile,  bool enabled,  String? caPem,  List<String> urls,  LdapTls tls,  String bindDn,  String userBase,  String userFilter,  LdapGroupsBy groups,  bool nested,  int timeoutS,  String? groupBase)?  ldap,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String id,  String label,  SignInIcon icon,  int reauthDays,  List<RoleMapRow> roleMap,  bool secretSet,  int? secretAt,  bool fromFile,  bool enabled,  String? caPem,  String issuer,  String clientId,  List<String> scopes,  String nameClaim,  String groupsClaim,  int recheckH,  String? redirectUri,  int? discoveredAt,  int? keys,  AttrMapping? attributes)?  oidc,TResult Function( String id,  String label,  SignInIcon icon,  int reauthDays,  List<RoleMapRow> roleMap,  bool secretSet,  int? secretAt,  bool fromFile,  bool enabled,  String? caPem,  List<String> urls,  LdapTls tls,  String bindDn,  String userBase,  String userFilter,  LdapGroupsBy groups,  bool nested,  int timeoutS,  String? groupBase,  AttrMapping? attributes)?  ldap,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case OidcMethodRecord() when oidc != null:
-return oidc(_that.id,_that.label,_that.icon,_that.reauthDays,_that.roleMap,_that.secretSet,_that.secretAt,_that.fromFile,_that.enabled,_that.caPem,_that.issuer,_that.clientId,_that.scopes,_that.nameClaim,_that.groupsClaim,_that.recheckH,_that.redirectUri,_that.discoveredAt,_that.keys);case LdapMethodRecord() when ldap != null:
-return ldap(_that.id,_that.label,_that.icon,_that.reauthDays,_that.roleMap,_that.secretSet,_that.secretAt,_that.fromFile,_that.enabled,_that.caPem,_that.urls,_that.tls,_that.bindDn,_that.userBase,_that.userFilter,_that.groups,_that.nested,_that.timeoutS,_that.groupBase);case _:
+return oidc(_that.id,_that.label,_that.icon,_that.reauthDays,_that.roleMap,_that.secretSet,_that.secretAt,_that.fromFile,_that.enabled,_that.caPem,_that.issuer,_that.clientId,_that.scopes,_that.nameClaim,_that.groupsClaim,_that.recheckH,_that.redirectUri,_that.discoveredAt,_that.keys,_that.attributes);case LdapMethodRecord() when ldap != null:
+return ldap(_that.id,_that.label,_that.icon,_that.reauthDays,_that.roleMap,_that.secretSet,_that.secretAt,_that.fromFile,_that.enabled,_that.caPem,_that.urls,_that.tls,_that.bindDn,_that.userBase,_that.userFilter,_that.groups,_that.nested,_that.timeoutS,_that.groupBase,_that.attributes);case _:
   return orElse();
 
 }
@@ -1847,11 +1873,11 @@ return ldap(_that.id,_that.label,_that.icon,_that.reauthDays,_that.roleMap,_that
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String id,  String label,  SignInIcon icon,  int reauthDays,  List<RoleMapRow> roleMap,  bool secretSet,  int? secretAt,  bool fromFile,  bool enabled,  String? caPem,  String issuer,  String clientId,  List<String> scopes,  String nameClaim,  String groupsClaim,  int recheckH,  String? redirectUri,  int? discoveredAt,  int? keys)  oidc,required TResult Function( String id,  String label,  SignInIcon icon,  int reauthDays,  List<RoleMapRow> roleMap,  bool secretSet,  int? secretAt,  bool fromFile,  bool enabled,  String? caPem,  List<String> urls,  LdapTls tls,  String bindDn,  String userBase,  String userFilter,  LdapGroupsBy groups,  bool nested,  int timeoutS,  String? groupBase)  ldap,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String id,  String label,  SignInIcon icon,  int reauthDays,  List<RoleMapRow> roleMap,  bool secretSet,  int? secretAt,  bool fromFile,  bool enabled,  String? caPem,  String issuer,  String clientId,  List<String> scopes,  String nameClaim,  String groupsClaim,  int recheckH,  String? redirectUri,  int? discoveredAt,  int? keys,  AttrMapping? attributes)  oidc,required TResult Function( String id,  String label,  SignInIcon icon,  int reauthDays,  List<RoleMapRow> roleMap,  bool secretSet,  int? secretAt,  bool fromFile,  bool enabled,  String? caPem,  List<String> urls,  LdapTls tls,  String bindDn,  String userBase,  String userFilter,  LdapGroupsBy groups,  bool nested,  int timeoutS,  String? groupBase,  AttrMapping? attributes)  ldap,}) {final _that = this;
 switch (_that) {
 case OidcMethodRecord():
-return oidc(_that.id,_that.label,_that.icon,_that.reauthDays,_that.roleMap,_that.secretSet,_that.secretAt,_that.fromFile,_that.enabled,_that.caPem,_that.issuer,_that.clientId,_that.scopes,_that.nameClaim,_that.groupsClaim,_that.recheckH,_that.redirectUri,_that.discoveredAt,_that.keys);case LdapMethodRecord():
-return ldap(_that.id,_that.label,_that.icon,_that.reauthDays,_that.roleMap,_that.secretSet,_that.secretAt,_that.fromFile,_that.enabled,_that.caPem,_that.urls,_that.tls,_that.bindDn,_that.userBase,_that.userFilter,_that.groups,_that.nested,_that.timeoutS,_that.groupBase);}
+return oidc(_that.id,_that.label,_that.icon,_that.reauthDays,_that.roleMap,_that.secretSet,_that.secretAt,_that.fromFile,_that.enabled,_that.caPem,_that.issuer,_that.clientId,_that.scopes,_that.nameClaim,_that.groupsClaim,_that.recheckH,_that.redirectUri,_that.discoveredAt,_that.keys,_that.attributes);case LdapMethodRecord():
+return ldap(_that.id,_that.label,_that.icon,_that.reauthDays,_that.roleMap,_that.secretSet,_that.secretAt,_that.fromFile,_that.enabled,_that.caPem,_that.urls,_that.tls,_that.bindDn,_that.userBase,_that.userFilter,_that.groups,_that.nested,_that.timeoutS,_that.groupBase,_that.attributes);}
 }
 /// A variant of `when` that fallback to returning `null`
 ///
@@ -1865,11 +1891,11 @@ return ldap(_that.id,_that.label,_that.icon,_that.reauthDays,_that.roleMap,_that
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String id,  String label,  SignInIcon icon,  int reauthDays,  List<RoleMapRow> roleMap,  bool secretSet,  int? secretAt,  bool fromFile,  bool enabled,  String? caPem,  String issuer,  String clientId,  List<String> scopes,  String nameClaim,  String groupsClaim,  int recheckH,  String? redirectUri,  int? discoveredAt,  int? keys)?  oidc,TResult? Function( String id,  String label,  SignInIcon icon,  int reauthDays,  List<RoleMapRow> roleMap,  bool secretSet,  int? secretAt,  bool fromFile,  bool enabled,  String? caPem,  List<String> urls,  LdapTls tls,  String bindDn,  String userBase,  String userFilter,  LdapGroupsBy groups,  bool nested,  int timeoutS,  String? groupBase)?  ldap,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String id,  String label,  SignInIcon icon,  int reauthDays,  List<RoleMapRow> roleMap,  bool secretSet,  int? secretAt,  bool fromFile,  bool enabled,  String? caPem,  String issuer,  String clientId,  List<String> scopes,  String nameClaim,  String groupsClaim,  int recheckH,  String? redirectUri,  int? discoveredAt,  int? keys,  AttrMapping? attributes)?  oidc,TResult? Function( String id,  String label,  SignInIcon icon,  int reauthDays,  List<RoleMapRow> roleMap,  bool secretSet,  int? secretAt,  bool fromFile,  bool enabled,  String? caPem,  List<String> urls,  LdapTls tls,  String bindDn,  String userBase,  String userFilter,  LdapGroupsBy groups,  bool nested,  int timeoutS,  String? groupBase,  AttrMapping? attributes)?  ldap,}) {final _that = this;
 switch (_that) {
 case OidcMethodRecord() when oidc != null:
-return oidc(_that.id,_that.label,_that.icon,_that.reauthDays,_that.roleMap,_that.secretSet,_that.secretAt,_that.fromFile,_that.enabled,_that.caPem,_that.issuer,_that.clientId,_that.scopes,_that.nameClaim,_that.groupsClaim,_that.recheckH,_that.redirectUri,_that.discoveredAt,_that.keys);case LdapMethodRecord() when ldap != null:
-return ldap(_that.id,_that.label,_that.icon,_that.reauthDays,_that.roleMap,_that.secretSet,_that.secretAt,_that.fromFile,_that.enabled,_that.caPem,_that.urls,_that.tls,_that.bindDn,_that.userBase,_that.userFilter,_that.groups,_that.nested,_that.timeoutS,_that.groupBase);case _:
+return oidc(_that.id,_that.label,_that.icon,_that.reauthDays,_that.roleMap,_that.secretSet,_that.secretAt,_that.fromFile,_that.enabled,_that.caPem,_that.issuer,_that.clientId,_that.scopes,_that.nameClaim,_that.groupsClaim,_that.recheckH,_that.redirectUri,_that.discoveredAt,_that.keys,_that.attributes);case LdapMethodRecord() when ldap != null:
+return ldap(_that.id,_that.label,_that.icon,_that.reauthDays,_that.roleMap,_that.secretSet,_that.secretAt,_that.fromFile,_that.enabled,_that.caPem,_that.urls,_that.tls,_that.bindDn,_that.userBase,_that.userFilter,_that.groups,_that.nested,_that.timeoutS,_that.groupBase,_that.attributes);case _:
   return null;
 
 }
@@ -1881,7 +1907,7 @@ return ldap(_that.id,_that.label,_that.icon,_that.reauthDays,_that.roleMap,_that
 
 
 class OidcMethodRecord extends SignInMethodRecord {
-  const OidcMethodRecord({required this.id, required this.label, this.icon = SignInIcon.generic, this.reauthDays = 30,  List<RoleMapRow> roleMap = const <RoleMapRow>[], this.secretSet = false, this.secretAt, this.fromFile = false, this.enabled = true, this.caPem, required this.issuer, required this.clientId,  List<String> scopes = const <String>[], this.nameClaim = 'preferred_username', this.groupsClaim = 'groups', this.recheckH = 4, this.redirectUri, this.discoveredAt, this.keys}): _roleMap = roleMap,_scopes = scopes,super._();
+  const OidcMethodRecord({required this.id, required this.label, this.icon = SignInIcon.generic, this.reauthDays = 30,  List<RoleMapRow> roleMap = const <RoleMapRow>[], this.secretSet = false, this.secretAt, this.fromFile = false, this.enabled = true, this.caPem, required this.issuer, required this.clientId,  List<String> scopes = const <String>[], this.nameClaim = 'preferred_username', this.groupsClaim = 'groups', this.recheckH = 4, this.redirectUri, this.discoveredAt, this.keys, this.attributes}): _roleMap = roleMap,_scopes = scopes,super._();
   
 
 @override final  String id;
@@ -1920,6 +1946,8 @@ class OidcMethodRecord extends SignInMethodRecord {
 /// When the discovery was last read, and the signing keys it gave.
  final  int? discoveredAt;
  final  int? keys;
+/// The identity attributes it reads (ADR 0061); null maps nothing.
+@override final  AttrMapping? attributes;
 
 /// Create a copy of SignInMethodRecord
 /// with the given fields replaced by the non-null parameter values.
@@ -1931,18 +1959,18 @@ $OidcMethodRecordCopyWith<OidcMethodRecord> get copyWith => _$OidcMethodRecordCo
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is OidcMethodRecord&&(identical(other.id, id) || other.id == id)&&(identical(other.label, label) || other.label == label)&&(identical(other.icon, icon) || other.icon == icon)&&(identical(other.reauthDays, reauthDays) || other.reauthDays == reauthDays)&&const DeepCollectionEquality().equals(other.roleMap, _roleMap)&&(identical(other.secretSet, secretSet) || other.secretSet == secretSet)&&(identical(other.secretAt, secretAt) || other.secretAt == secretAt)&&(identical(other.fromFile, fromFile) || other.fromFile == fromFile)&&(identical(other.enabled, enabled) || other.enabled == enabled)&&(identical(other.caPem, caPem) || other.caPem == caPem)&&(identical(other.issuer, issuer) || other.issuer == issuer)&&(identical(other.clientId, clientId) || other.clientId == clientId)&&const DeepCollectionEquality().equals(other.scopes, _scopes)&&(identical(other.nameClaim, nameClaim) || other.nameClaim == nameClaim)&&(identical(other.groupsClaim, groupsClaim) || other.groupsClaim == groupsClaim)&&(identical(other.recheckH, recheckH) || other.recheckH == recheckH)&&(identical(other.redirectUri, redirectUri) || other.redirectUri == redirectUri)&&(identical(other.discoveredAt, discoveredAt) || other.discoveredAt == discoveredAt)&&(identical(other.keys, keys) || other.keys == keys));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is OidcMethodRecord&&(identical(other.id, id) || other.id == id)&&(identical(other.label, label) || other.label == label)&&(identical(other.icon, icon) || other.icon == icon)&&(identical(other.reauthDays, reauthDays) || other.reauthDays == reauthDays)&&const DeepCollectionEquality().equals(other.roleMap, _roleMap)&&(identical(other.secretSet, secretSet) || other.secretSet == secretSet)&&(identical(other.secretAt, secretAt) || other.secretAt == secretAt)&&(identical(other.fromFile, fromFile) || other.fromFile == fromFile)&&(identical(other.enabled, enabled) || other.enabled == enabled)&&(identical(other.caPem, caPem) || other.caPem == caPem)&&(identical(other.issuer, issuer) || other.issuer == issuer)&&(identical(other.clientId, clientId) || other.clientId == clientId)&&const DeepCollectionEquality().equals(other.scopes, _scopes)&&(identical(other.nameClaim, nameClaim) || other.nameClaim == nameClaim)&&(identical(other.groupsClaim, groupsClaim) || other.groupsClaim == groupsClaim)&&(identical(other.recheckH, recheckH) || other.recheckH == recheckH)&&(identical(other.redirectUri, redirectUri) || other.redirectUri == redirectUri)&&(identical(other.discoveredAt, discoveredAt) || other.discoveredAt == discoveredAt)&&(identical(other.keys, keys) || other.keys == keys)&&(identical(other.attributes, attributes) || other.attributes == attributes));
 }
 
 
 @override
 int get hashCode {
-    return Object.hashAll([runtimeType,id,label,icon,reauthDays,const DeepCollectionEquality().hash(_roleMap),secretSet,secretAt,fromFile,enabled,caPem,issuer,clientId,const DeepCollectionEquality().hash(_scopes),nameClaim,groupsClaim,recheckH,redirectUri,discoveredAt,keys]);
+    return Object.hashAll([runtimeType,id,label,icon,reauthDays,const DeepCollectionEquality().hash(_roleMap),secretSet,secretAt,fromFile,enabled,caPem,issuer,clientId,const DeepCollectionEquality().hash(_scopes),nameClaim,groupsClaim,recheckH,redirectUri,discoveredAt,keys,attributes]);
 }
 
 @override
 String toString() {
-    return 'SignInMethodRecord.oidc(id: $id, label: $label, icon: $icon, reauthDays: $reauthDays, roleMap: $roleMap, secretSet: $secretSet, secretAt: $secretAt, fromFile: $fromFile, enabled: $enabled, caPem: $caPem, issuer: $issuer, clientId: $clientId, scopes: $scopes, nameClaim: $nameClaim, groupsClaim: $groupsClaim, recheckH: $recheckH, redirectUri: $redirectUri, discoveredAt: $discoveredAt, keys: $keys)';
+    return 'SignInMethodRecord.oidc(id: $id, label: $label, icon: $icon, reauthDays: $reauthDays, roleMap: $roleMap, secretSet: $secretSet, secretAt: $secretAt, fromFile: $fromFile, enabled: $enabled, caPem: $caPem, issuer: $issuer, clientId: $clientId, scopes: $scopes, nameClaim: $nameClaim, groupsClaim: $groupsClaim, recheckH: $recheckH, redirectUri: $redirectUri, discoveredAt: $discoveredAt, keys: $keys, attributes: $attributes)';
 }
 
 
@@ -1953,11 +1981,11 @@ abstract mixin class $OidcMethodRecordCopyWith<$Res> implements $SignInMethodRec
   factory $OidcMethodRecordCopyWith(OidcMethodRecord value, $Res Function(OidcMethodRecord) _then) = _$OidcMethodRecordCopyWithImpl;
 @override @useResult
 $Res call({
- String id, String label, SignInIcon icon, int reauthDays, List<RoleMapRow> roleMap, bool secretSet, int? secretAt, bool fromFile, bool enabled, String? caPem, String issuer, String clientId, List<String> scopes, String nameClaim, String groupsClaim, int recheckH, String? redirectUri, int? discoveredAt, int? keys
+ String id, String label, SignInIcon icon, int reauthDays, List<RoleMapRow> roleMap, bool secretSet, int? secretAt, bool fromFile, bool enabled, String? caPem, String issuer, String clientId, List<String> scopes, String nameClaim, String groupsClaim, int recheckH, String? redirectUri, int? discoveredAt, int? keys, AttrMapping? attributes
 });
 
 
-
+@override $AttrMappingCopyWith<$Res>? get attributes;
 
 }
 /// @nodoc
@@ -1970,7 +1998,7 @@ class _$OidcMethodRecordCopyWithImpl<$Res>
 
 /// Create a copy of SignInMethodRecord
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? label = null,Object? icon = null,Object? reauthDays = null,Object? roleMap = null,Object? secretSet = null,Object? secretAt = freezed,Object? fromFile = null,Object? enabled = null,Object? caPem = freezed,Object? issuer = null,Object? clientId = null,Object? scopes = null,Object? nameClaim = null,Object? groupsClaim = null,Object? recheckH = null,Object? redirectUri = freezed,Object? discoveredAt = freezed,Object? keys = freezed,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? label = null,Object? icon = null,Object? reauthDays = null,Object? roleMap = null,Object? secretSet = null,Object? secretAt = freezed,Object? fromFile = null,Object? enabled = null,Object? caPem = freezed,Object? issuer = null,Object? clientId = null,Object? scopes = null,Object? nameClaim = null,Object? groupsClaim = null,Object? recheckH = null,Object? redirectUri = freezed,Object? discoveredAt = freezed,Object? keys = freezed,Object? attributes = freezed,}) {
   return _then(OidcMethodRecord(
 id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
 as String,label: null == label ? _self.label : label // ignore: cast_nullable_to_non_nullable
@@ -1991,18 +2019,31 @@ as String,recheckH: null == recheckH ? _self.recheckH : recheckH // ignore: cast
 as int,redirectUri: freezed == redirectUri ? _self.redirectUri : redirectUri // ignore: cast_nullable_to_non_nullable
 as String?,discoveredAt: freezed == discoveredAt ? _self.discoveredAt : discoveredAt // ignore: cast_nullable_to_non_nullable
 as int?,keys: freezed == keys ? _self.keys : keys // ignore: cast_nullable_to_non_nullable
-as int?,
+as int?,attributes: freezed == attributes ? _self.attributes : attributes // ignore: cast_nullable_to_non_nullable
+as AttrMapping?,
   ));
 }
 
+/// Create a copy of SignInMethodRecord
+/// with the given fields replaced by the non-null parameter values.
+@override
+@pragma('vm:prefer-inline')
+$AttrMappingCopyWith<$Res>? get attributes {
+    if (_self.attributes == null) {
+    return null;
+  }
 
+  return $AttrMappingCopyWith<$Res>(_self.attributes!, (value) {
+    return _then(_self.copyWith(attributes: value));
+  });
+}
 }
 
 /// @nodoc
 
 
 class LdapMethodRecord extends SignInMethodRecord {
-  const LdapMethodRecord({required this.id, required this.label, this.icon = SignInIcon.directory, this.reauthDays = 30,  List<RoleMapRow> roleMap = const <RoleMapRow>[], this.secretSet = false, this.secretAt, this.fromFile = false, this.enabled = true, this.caPem,  List<String> urls = const <String>[], this.tls = LdapTls.ldaps, required this.bindDn, required this.userBase, this.userFilter = '', this.groups = LdapGroupsBy.memberOf, this.nested = true, this.timeoutS = 5, this.groupBase}): _roleMap = roleMap,_urls = urls,super._();
+  const LdapMethodRecord({required this.id, required this.label, this.icon = SignInIcon.directory, this.reauthDays = 30,  List<RoleMapRow> roleMap = const <RoleMapRow>[], this.secretSet = false, this.secretAt, this.fromFile = false, this.enabled = true, this.caPem,  List<String> urls = const <String>[], this.tls = LdapTls.ldaps, required this.bindDn, required this.userBase, this.userFilter = '', this.groups = LdapGroupsBy.memberOf, this.nested = true, this.timeoutS = 5, this.groupBase, this.attributes}): _roleMap = roleMap,_urls = urls,super._();
   
 
 @override final  String id;
@@ -2037,6 +2078,8 @@ class LdapMethodRecord extends SignInMethodRecord {
 @JsonKey() final  bool nested;
 @JsonKey() final  int timeoutS;
  final  String? groupBase;
+/// The identity attributes it reads (ADR 0061); null maps nothing.
+@override final  AttrMapping? attributes;
 
 /// Create a copy of SignInMethodRecord
 /// with the given fields replaced by the non-null parameter values.
@@ -2048,18 +2091,18 @@ $LdapMethodRecordCopyWith<LdapMethodRecord> get copyWith => _$LdapMethodRecordCo
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is LdapMethodRecord&&(identical(other.id, id) || other.id == id)&&(identical(other.label, label) || other.label == label)&&(identical(other.icon, icon) || other.icon == icon)&&(identical(other.reauthDays, reauthDays) || other.reauthDays == reauthDays)&&const DeepCollectionEquality().equals(other.roleMap, _roleMap)&&(identical(other.secretSet, secretSet) || other.secretSet == secretSet)&&(identical(other.secretAt, secretAt) || other.secretAt == secretAt)&&(identical(other.fromFile, fromFile) || other.fromFile == fromFile)&&(identical(other.enabled, enabled) || other.enabled == enabled)&&(identical(other.caPem, caPem) || other.caPem == caPem)&&const DeepCollectionEquality().equals(other.urls, _urls)&&(identical(other.tls, tls) || other.tls == tls)&&(identical(other.bindDn, bindDn) || other.bindDn == bindDn)&&(identical(other.userBase, userBase) || other.userBase == userBase)&&(identical(other.userFilter, userFilter) || other.userFilter == userFilter)&&(identical(other.groups, groups) || other.groups == groups)&&(identical(other.nested, nested) || other.nested == nested)&&(identical(other.timeoutS, timeoutS) || other.timeoutS == timeoutS)&&(identical(other.groupBase, groupBase) || other.groupBase == groupBase));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is LdapMethodRecord&&(identical(other.id, id) || other.id == id)&&(identical(other.label, label) || other.label == label)&&(identical(other.icon, icon) || other.icon == icon)&&(identical(other.reauthDays, reauthDays) || other.reauthDays == reauthDays)&&const DeepCollectionEquality().equals(other.roleMap, _roleMap)&&(identical(other.secretSet, secretSet) || other.secretSet == secretSet)&&(identical(other.secretAt, secretAt) || other.secretAt == secretAt)&&(identical(other.fromFile, fromFile) || other.fromFile == fromFile)&&(identical(other.enabled, enabled) || other.enabled == enabled)&&(identical(other.caPem, caPem) || other.caPem == caPem)&&const DeepCollectionEquality().equals(other.urls, _urls)&&(identical(other.tls, tls) || other.tls == tls)&&(identical(other.bindDn, bindDn) || other.bindDn == bindDn)&&(identical(other.userBase, userBase) || other.userBase == userBase)&&(identical(other.userFilter, userFilter) || other.userFilter == userFilter)&&(identical(other.groups, groups) || other.groups == groups)&&(identical(other.nested, nested) || other.nested == nested)&&(identical(other.timeoutS, timeoutS) || other.timeoutS == timeoutS)&&(identical(other.groupBase, groupBase) || other.groupBase == groupBase)&&(identical(other.attributes, attributes) || other.attributes == attributes));
 }
 
 
 @override
 int get hashCode {
-    return Object.hashAll([runtimeType,id,label,icon,reauthDays,const DeepCollectionEquality().hash(_roleMap),secretSet,secretAt,fromFile,enabled,caPem,const DeepCollectionEquality().hash(_urls),tls,bindDn,userBase,userFilter,groups,nested,timeoutS,groupBase]);
+    return Object.hashAll([runtimeType,id,label,icon,reauthDays,const DeepCollectionEquality().hash(_roleMap),secretSet,secretAt,fromFile,enabled,caPem,const DeepCollectionEquality().hash(_urls),tls,bindDn,userBase,userFilter,groups,nested,timeoutS,groupBase,attributes]);
 }
 
 @override
 String toString() {
-    return 'SignInMethodRecord.ldap(id: $id, label: $label, icon: $icon, reauthDays: $reauthDays, roleMap: $roleMap, secretSet: $secretSet, secretAt: $secretAt, fromFile: $fromFile, enabled: $enabled, caPem: $caPem, urls: $urls, tls: $tls, bindDn: $bindDn, userBase: $userBase, userFilter: $userFilter, groups: $groups, nested: $nested, timeoutS: $timeoutS, groupBase: $groupBase)';
+    return 'SignInMethodRecord.ldap(id: $id, label: $label, icon: $icon, reauthDays: $reauthDays, roleMap: $roleMap, secretSet: $secretSet, secretAt: $secretAt, fromFile: $fromFile, enabled: $enabled, caPem: $caPem, urls: $urls, tls: $tls, bindDn: $bindDn, userBase: $userBase, userFilter: $userFilter, groups: $groups, nested: $nested, timeoutS: $timeoutS, groupBase: $groupBase, attributes: $attributes)';
 }
 
 
@@ -2070,11 +2113,11 @@ abstract mixin class $LdapMethodRecordCopyWith<$Res> implements $SignInMethodRec
   factory $LdapMethodRecordCopyWith(LdapMethodRecord value, $Res Function(LdapMethodRecord) _then) = _$LdapMethodRecordCopyWithImpl;
 @override @useResult
 $Res call({
- String id, String label, SignInIcon icon, int reauthDays, List<RoleMapRow> roleMap, bool secretSet, int? secretAt, bool fromFile, bool enabled, String? caPem, List<String> urls, LdapTls tls, String bindDn, String userBase, String userFilter, LdapGroupsBy groups, bool nested, int timeoutS, String? groupBase
+ String id, String label, SignInIcon icon, int reauthDays, List<RoleMapRow> roleMap, bool secretSet, int? secretAt, bool fromFile, bool enabled, String? caPem, List<String> urls, LdapTls tls, String bindDn, String userBase, String userFilter, LdapGroupsBy groups, bool nested, int timeoutS, String? groupBase, AttrMapping? attributes
 });
 
 
-
+@override $AttrMappingCopyWith<$Res>? get attributes;
 
 }
 /// @nodoc
@@ -2087,7 +2130,7 @@ class _$LdapMethodRecordCopyWithImpl<$Res>
 
 /// Create a copy of SignInMethodRecord
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? label = null,Object? icon = null,Object? reauthDays = null,Object? roleMap = null,Object? secretSet = null,Object? secretAt = freezed,Object? fromFile = null,Object? enabled = null,Object? caPem = freezed,Object? urls = null,Object? tls = null,Object? bindDn = null,Object? userBase = null,Object? userFilter = null,Object? groups = null,Object? nested = null,Object? timeoutS = null,Object? groupBase = freezed,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? label = null,Object? icon = null,Object? reauthDays = null,Object? roleMap = null,Object? secretSet = null,Object? secretAt = freezed,Object? fromFile = null,Object? enabled = null,Object? caPem = freezed,Object? urls = null,Object? tls = null,Object? bindDn = null,Object? userBase = null,Object? userFilter = null,Object? groups = null,Object? nested = null,Object? timeoutS = null,Object? groupBase = freezed,Object? attributes = freezed,}) {
   return _then(LdapMethodRecord(
 id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
 as String,label: null == label ? _self.label : label // ignore: cast_nullable_to_non_nullable
@@ -2108,11 +2151,24 @@ as String,groups: null == groups ? _self.groups : groups // ignore: cast_nullabl
 as LdapGroupsBy,nested: null == nested ? _self.nested : nested // ignore: cast_nullable_to_non_nullable
 as bool,timeoutS: null == timeoutS ? _self.timeoutS : timeoutS // ignore: cast_nullable_to_non_nullable
 as int,groupBase: freezed == groupBase ? _self.groupBase : groupBase // ignore: cast_nullable_to_non_nullable
-as String?,
+as String?,attributes: freezed == attributes ? _self.attributes : attributes // ignore: cast_nullable_to_non_nullable
+as AttrMapping?,
   ));
 }
 
+/// Create a copy of SignInMethodRecord
+/// with the given fields replaced by the non-null parameter values.
+@override
+@pragma('vm:prefer-inline')
+$AttrMappingCopyWith<$Res>? get attributes {
+    if (_self.attributes == null) {
+    return null;
+  }
 
+  return $AttrMappingCopyWith<$Res>(_self.attributes!, (value) {
+    return _then(_self.copyWith(attributes: value));
+  });
+}
 }
 
 /// @nodoc
@@ -2676,7 +2732,10 @@ as String,
 /// @nodoc
 mixin _$SignInTestFound {
 
- String get name; String get dn; List<String> get groups; List<String> get roles;
+ String get name; String get dn; List<String> get groups; List<String> get roles;/// The attribute names the entry holds (those that can hold a secret
+/// left out), to map from (ADR 0061).
+ List<String> get names;/// The rows of the method's mapping as read for this person.
+ List<AttrRead> get attributes;
 /// Create a copy of SignInTestFound
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -2688,20 +2747,20 @@ $SignInTestFoundCopyWith<SignInTestFound> get copyWith => _$SignInTestFoundCopyW
 @override
 bool operator ==(Object other) {
   final _this = this as SignInTestFound;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is SignInTestFound&&(identical(other.name, _this.name) || other.name == _this.name)&&(identical(other.dn, _this.dn) || other.dn == _this.dn)&&const DeepCollectionEquality().equals(other.groups, _this.groups)&&const DeepCollectionEquality().equals(other.roles, _this.roles));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is SignInTestFound&&(identical(other.name, _this.name) || other.name == _this.name)&&(identical(other.dn, _this.dn) || other.dn == _this.dn)&&const DeepCollectionEquality().equals(other.groups, _this.groups)&&const DeepCollectionEquality().equals(other.roles, _this.roles)&&const DeepCollectionEquality().equals(other.names, _this.names)&&const DeepCollectionEquality().equals(other.attributes, _this.attributes));
 }
 
 
 @override
 int get hashCode {
   final _this = this as SignInTestFound;
-  return Object.hash(runtimeType,_this.name,_this.dn,const DeepCollectionEquality().hash(_this.groups),const DeepCollectionEquality().hash(_this.roles));
+  return Object.hash(runtimeType,_this.name,_this.dn,const DeepCollectionEquality().hash(_this.groups),const DeepCollectionEquality().hash(_this.roles),const DeepCollectionEquality().hash(_this.names),const DeepCollectionEquality().hash(_this.attributes));
 }
 
 @override
 String toString() {
   final _this = this as SignInTestFound;
-  return 'SignInTestFound(name: ${_this.name}, dn: ${_this.dn}, groups: ${_this.groups}, roles: ${_this.roles})';
+  return 'SignInTestFound(name: ${_this.name}, dn: ${_this.dn}, groups: ${_this.groups}, roles: ${_this.roles}, names: ${_this.names}, attributes: ${_this.attributes})';
 }
 
 
@@ -2712,7 +2771,7 @@ abstract mixin class $SignInTestFoundCopyWith<$Res>  {
   factory $SignInTestFoundCopyWith(SignInTestFound value, $Res Function(SignInTestFound) _then) = _$SignInTestFoundCopyWithImpl;
 @useResult
 $Res call({
- String name, String dn, List<String> groups, List<String> roles
+ String name, String dn, List<String> groups, List<String> roles, List<String> names, List<AttrRead> attributes
 });
 
 
@@ -2729,13 +2788,15 @@ class _$SignInTestFoundCopyWithImpl<$Res>
 
 /// Create a copy of SignInTestFound
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? name = null,Object? dn = null,Object? groups = null,Object? roles = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? name = null,Object? dn = null,Object? groups = null,Object? roles = null,Object? names = null,Object? attributes = null,}) {
   return _then(SignInTestFound(
 name: null == name ? _self.name : name // ignore: cast_nullable_to_non_nullable
 as String,dn: null == dn ? _self.dn : dn // ignore: cast_nullable_to_non_nullable
 as String,groups: null == groups ? _self.groups : groups // ignore: cast_nullable_to_non_nullable
 as List<String>,roles: null == roles ? _self.roles : roles // ignore: cast_nullable_to_non_nullable
-as List<String>,
+as List<String>,names: null == names ? _self.names : names // ignore: cast_nullable_to_non_nullable
+as List<String>,attributes: null == attributes ? _self.attributes : attributes // ignore: cast_nullable_to_non_nullable
+as List<AttrRead>,
   ));
 }
 
@@ -2820,10 +2881,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String name,  String dn,  List<String> groups,  List<String> roles)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String name,  String dn,  List<String> groups,  List<String> roles,  List<String> names,  List<AttrRead> attributes)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _SignInTestFound() when $default != null:
-return $default(_that.name,_that.dn,_that.groups,_that.roles);case _:
+return $default(_that.name,_that.dn,_that.groups,_that.roles,_that.names,_that.attributes);case _:
   return orElse();
 
 }
@@ -2841,10 +2902,10 @@ return $default(_that.name,_that.dn,_that.groups,_that.roles);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String name,  String dn,  List<String> groups,  List<String> roles)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String name,  String dn,  List<String> groups,  List<String> roles,  List<String> names,  List<AttrRead> attributes)  $default,) {final _that = this;
 switch (_that) {
 case _SignInTestFound():
-return $default(_that.name,_that.dn,_that.groups,_that.roles);case _:
+return $default(_that.name,_that.dn,_that.groups,_that.roles,_that.names,_that.attributes);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -2861,10 +2922,10 @@ return $default(_that.name,_that.dn,_that.groups,_that.roles);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String name,  String dn,  List<String> groups,  List<String> roles)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String name,  String dn,  List<String> groups,  List<String> roles,  List<String> names,  List<AttrRead> attributes)?  $default,) {final _that = this;
 switch (_that) {
 case _SignInTestFound() when $default != null:
-return $default(_that.name,_that.dn,_that.groups,_that.roles);case _:
+return $default(_that.name,_that.dn,_that.groups,_that.roles,_that.names,_that.attributes);case _:
   return null;
 
 }
@@ -2876,7 +2937,7 @@ return $default(_that.name,_that.dn,_that.groups,_that.roles);case _:
 
 
 class _SignInTestFound implements SignInTestFound {
-  const _SignInTestFound({required this.name, required this.dn, required  List<String> groups, required  List<String> roles}): _groups = groups,_roles = roles;
+  const _SignInTestFound({required this.name, required this.dn, required  List<String> groups, required  List<String> roles,  List<String> names = const <String>[],  List<AttrRead> attributes = const <AttrRead>[]}): _groups = groups,_roles = roles,_names = names,_attributes = attributes;
   
 
 @override final  String name;
@@ -2895,6 +2956,26 @@ class _SignInTestFound implements SignInTestFound {
   return EqualUnmodifiableListView(_roles);
 }
 
+/// The attribute names the entry holds (those that can hold a secret
+/// left out), to map from (ADR 0061).
+ final  List<String> _names;
+/// The attribute names the entry holds (those that can hold a secret
+/// left out), to map from (ADR 0061).
+@override@JsonKey() List<String> get names {
+  if (_names is EqualUnmodifiableListView) return _names;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_names);
+}
+
+/// The rows of the method's mapping as read for this person.
+ final  List<AttrRead> _attributes;
+/// The rows of the method's mapping as read for this person.
+@override@JsonKey() List<AttrRead> get attributes {
+  if (_attributes is EqualUnmodifiableListView) return _attributes;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_attributes);
+}
+
 
 /// Create a copy of SignInTestFound
 /// with the given fields replaced by the non-null parameter values.
@@ -2906,18 +2987,18 @@ _$SignInTestFoundCopyWith<_SignInTestFound> get copyWith => __$SignInTestFoundCo
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _SignInTestFound&&(identical(other.name, name) || other.name == name)&&(identical(other.dn, dn) || other.dn == dn)&&const DeepCollectionEquality().equals(other.groups, _groups)&&const DeepCollectionEquality().equals(other.roles, _roles));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _SignInTestFound&&(identical(other.name, name) || other.name == name)&&(identical(other.dn, dn) || other.dn == dn)&&const DeepCollectionEquality().equals(other.groups, _groups)&&const DeepCollectionEquality().equals(other.roles, _roles)&&const DeepCollectionEquality().equals(other.names, _names)&&const DeepCollectionEquality().equals(other.attributes, _attributes));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,name,dn,const DeepCollectionEquality().hash(_groups),const DeepCollectionEquality().hash(_roles));
+    return Object.hash(runtimeType,name,dn,const DeepCollectionEquality().hash(_groups),const DeepCollectionEquality().hash(_roles),const DeepCollectionEquality().hash(_names),const DeepCollectionEquality().hash(_attributes));
 }
 
 @override
 String toString() {
-    return 'SignInTestFound(name: $name, dn: $dn, groups: $groups, roles: $roles)';
+    return 'SignInTestFound(name: $name, dn: $dn, groups: $groups, roles: $roles, names: $names, attributes: $attributes)';
 }
 
 
@@ -2928,7 +3009,7 @@ abstract mixin class _$SignInTestFoundCopyWith<$Res> implements $SignInTestFound
   factory _$SignInTestFoundCopyWith(_SignInTestFound value, $Res Function(_SignInTestFound) _then) = __$SignInTestFoundCopyWithImpl;
 @override @useResult
 $Res call({
- String name, String dn, List<String> groups, List<String> roles
+ String name, String dn, List<String> groups, List<String> roles, List<String> names, List<AttrRead> attributes
 });
 
 
@@ -2945,13 +3026,15 @@ class __$SignInTestFoundCopyWithImpl<$Res>
 
 /// Create a copy of SignInTestFound
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? name = null,Object? dn = null,Object? groups = null,Object? roles = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? name = null,Object? dn = null,Object? groups = null,Object? roles = null,Object? names = null,Object? attributes = null,}) {
   return _then(_SignInTestFound(
 name: null == name ? _self.name : name // ignore: cast_nullable_to_non_nullable
 as String,dn: null == dn ? _self.dn : dn // ignore: cast_nullable_to_non_nullable
 as String,groups: null == groups ? _self._groups : groups // ignore: cast_nullable_to_non_nullable
 as List<String>,roles: null == roles ? _self._roles : roles // ignore: cast_nullable_to_non_nullable
-as List<String>,
+as List<String>,names: null == names ? _self._names : names // ignore: cast_nullable_to_non_nullable
+as List<String>,attributes: null == attributes ? _self._attributes : attributes // ignore: cast_nullable_to_non_nullable
+as List<AttrRead>,
   ));
 }
 
@@ -4150,7 +4233,9 @@ mixin _$GatewayUserDetail {
  String get source; String? get sourceLabel;/// Null for a local account, and for a method that was removed.
  SignInKind? get sourceKind; String? get subject; List<String> get groups; List<String> get groupRoles;/// The last sign-in and the last re-check, seconds since the Unix
 /// epoch; null for a local account.
- int? get signedIn; int? get checked; List<HandRole> get byHand;
+ int? get signedIn; int? get checked; List<HandRole> get byHand;/// The identity attributes the gateway holds for the person now
+/// (ADR 0061), when they were read, and how they stand.
+ Map<String, IdentityAttr> get attrs; int? get attrsAt; AttrState get attrsState;
 /// Create a copy of GatewayUserDetail
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -4162,20 +4247,20 @@ $GatewayUserDetailCopyWith<GatewayUserDetail> get copyWith => _$GatewayUserDetai
 @override
 bool operator ==(Object other) {
   final _this = this as GatewayUserDetail;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is GatewayUserDetail&&(identical(other.name, _this.name) || other.name == _this.name)&&(identical(other.disabled, _this.disabled) || other.disabled == _this.disabled)&&const DeepCollectionEquality().equals(other.roles, _this.roles)&&(identical(other.devices, _this.devices) || other.devices == _this.devices)&&(identical(other.source, _this.source) || other.source == _this.source)&&(identical(other.sourceLabel, _this.sourceLabel) || other.sourceLabel == _this.sourceLabel)&&(identical(other.sourceKind, _this.sourceKind) || other.sourceKind == _this.sourceKind)&&(identical(other.subject, _this.subject) || other.subject == _this.subject)&&const DeepCollectionEquality().equals(other.groups, _this.groups)&&const DeepCollectionEquality().equals(other.groupRoles, _this.groupRoles)&&(identical(other.signedIn, _this.signedIn) || other.signedIn == _this.signedIn)&&(identical(other.checked, _this.checked) || other.checked == _this.checked)&&const DeepCollectionEquality().equals(other.byHand, _this.byHand));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is GatewayUserDetail&&(identical(other.name, _this.name) || other.name == _this.name)&&(identical(other.disabled, _this.disabled) || other.disabled == _this.disabled)&&const DeepCollectionEquality().equals(other.roles, _this.roles)&&(identical(other.devices, _this.devices) || other.devices == _this.devices)&&(identical(other.source, _this.source) || other.source == _this.source)&&(identical(other.sourceLabel, _this.sourceLabel) || other.sourceLabel == _this.sourceLabel)&&(identical(other.sourceKind, _this.sourceKind) || other.sourceKind == _this.sourceKind)&&(identical(other.subject, _this.subject) || other.subject == _this.subject)&&const DeepCollectionEquality().equals(other.groups, _this.groups)&&const DeepCollectionEquality().equals(other.groupRoles, _this.groupRoles)&&(identical(other.signedIn, _this.signedIn) || other.signedIn == _this.signedIn)&&(identical(other.checked, _this.checked) || other.checked == _this.checked)&&const DeepCollectionEquality().equals(other.byHand, _this.byHand)&&const DeepCollectionEquality().equals(other.attrs, _this.attrs)&&(identical(other.attrsAt, _this.attrsAt) || other.attrsAt == _this.attrsAt)&&(identical(other.attrsState, _this.attrsState) || other.attrsState == _this.attrsState));
 }
 
 
 @override
 int get hashCode {
   final _this = this as GatewayUserDetail;
-  return Object.hash(runtimeType,_this.name,_this.disabled,const DeepCollectionEquality().hash(_this.roles),_this.devices,_this.source,_this.sourceLabel,_this.sourceKind,_this.subject,const DeepCollectionEquality().hash(_this.groups),const DeepCollectionEquality().hash(_this.groupRoles),_this.signedIn,_this.checked,const DeepCollectionEquality().hash(_this.byHand));
+  return Object.hash(runtimeType,_this.name,_this.disabled,const DeepCollectionEquality().hash(_this.roles),_this.devices,_this.source,_this.sourceLabel,_this.sourceKind,_this.subject,const DeepCollectionEquality().hash(_this.groups),const DeepCollectionEquality().hash(_this.groupRoles),_this.signedIn,_this.checked,const DeepCollectionEquality().hash(_this.byHand),const DeepCollectionEquality().hash(_this.attrs),_this.attrsAt,_this.attrsState);
 }
 
 @override
 String toString() {
   final _this = this as GatewayUserDetail;
-  return 'GatewayUserDetail(name: ${_this.name}, disabled: ${_this.disabled}, roles: ${_this.roles}, devices: ${_this.devices}, source: ${_this.source}, sourceLabel: ${_this.sourceLabel}, sourceKind: ${_this.sourceKind}, subject: ${_this.subject}, groups: ${_this.groups}, groupRoles: ${_this.groupRoles}, signedIn: ${_this.signedIn}, checked: ${_this.checked}, byHand: ${_this.byHand})';
+  return 'GatewayUserDetail(name: ${_this.name}, disabled: ${_this.disabled}, roles: ${_this.roles}, devices: ${_this.devices}, source: ${_this.source}, sourceLabel: ${_this.sourceLabel}, sourceKind: ${_this.sourceKind}, subject: ${_this.subject}, groups: ${_this.groups}, groupRoles: ${_this.groupRoles}, signedIn: ${_this.signedIn}, checked: ${_this.checked}, byHand: ${_this.byHand}, attrs: ${_this.attrs}, attrsAt: ${_this.attrsAt}, attrsState: ${_this.attrsState})';
 }
 
 
@@ -4186,7 +4271,7 @@ abstract mixin class $GatewayUserDetailCopyWith<$Res>  {
   factory $GatewayUserDetailCopyWith(GatewayUserDetail value, $Res Function(GatewayUserDetail) _then) = _$GatewayUserDetailCopyWithImpl;
 @useResult
 $Res call({
- String name, bool disabled, List<String> roles, int devices, String source, String? sourceLabel, SignInKind? sourceKind, String? subject, List<String> groups, List<String> groupRoles, int? signedIn, int? checked, List<HandRole> byHand
+ String name, bool disabled, List<String> roles, int devices, String source, String? sourceLabel, SignInKind? sourceKind, String? subject, List<String> groups, List<String> groupRoles, int? signedIn, int? checked, List<HandRole> byHand, Map<String, IdentityAttr> attrs, int? attrsAt, AttrState attrsState
 });
 
 
@@ -4203,7 +4288,7 @@ class _$GatewayUserDetailCopyWithImpl<$Res>
 
 /// Create a copy of GatewayUserDetail
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? name = null,Object? disabled = null,Object? roles = null,Object? devices = null,Object? source = null,Object? sourceLabel = freezed,Object? sourceKind = freezed,Object? subject = freezed,Object? groups = null,Object? groupRoles = null,Object? signedIn = freezed,Object? checked = freezed,Object? byHand = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? name = null,Object? disabled = null,Object? roles = null,Object? devices = null,Object? source = null,Object? sourceLabel = freezed,Object? sourceKind = freezed,Object? subject = freezed,Object? groups = null,Object? groupRoles = null,Object? signedIn = freezed,Object? checked = freezed,Object? byHand = null,Object? attrs = null,Object? attrsAt = freezed,Object? attrsState = null,}) {
   return _then(GatewayUserDetail(
 name: null == name ? _self.name : name // ignore: cast_nullable_to_non_nullable
 as String,disabled: null == disabled ? _self.disabled : disabled // ignore: cast_nullable_to_non_nullable
@@ -4218,7 +4303,10 @@ as List<String>,groupRoles: null == groupRoles ? _self.groupRoles : groupRoles /
 as List<String>,signedIn: freezed == signedIn ? _self.signedIn : signedIn // ignore: cast_nullable_to_non_nullable
 as int?,checked: freezed == checked ? _self.checked : checked // ignore: cast_nullable_to_non_nullable
 as int?,byHand: null == byHand ? _self.byHand : byHand // ignore: cast_nullable_to_non_nullable
-as List<HandRole>,
+as List<HandRole>,attrs: null == attrs ? _self.attrs : attrs // ignore: cast_nullable_to_non_nullable
+as Map<String, IdentityAttr>,attrsAt: freezed == attrsAt ? _self.attrsAt : attrsAt // ignore: cast_nullable_to_non_nullable
+as int?,attrsState: null == attrsState ? _self.attrsState : attrsState // ignore: cast_nullable_to_non_nullable
+as AttrState,
   ));
 }
 
@@ -4303,10 +4391,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String name,  bool disabled,  List<String> roles,  int devices,  String source,  String? sourceLabel,  SignInKind? sourceKind,  String? subject,  List<String> groups,  List<String> groupRoles,  int? signedIn,  int? checked,  List<HandRole> byHand)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String name,  bool disabled,  List<String> roles,  int devices,  String source,  String? sourceLabel,  SignInKind? sourceKind,  String? subject,  List<String> groups,  List<String> groupRoles,  int? signedIn,  int? checked,  List<HandRole> byHand,  Map<String, IdentityAttr> attrs,  int? attrsAt,  AttrState attrsState)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _GatewayUserDetail() when $default != null:
-return $default(_that.name,_that.disabled,_that.roles,_that.devices,_that.source,_that.sourceLabel,_that.sourceKind,_that.subject,_that.groups,_that.groupRoles,_that.signedIn,_that.checked,_that.byHand);case _:
+return $default(_that.name,_that.disabled,_that.roles,_that.devices,_that.source,_that.sourceLabel,_that.sourceKind,_that.subject,_that.groups,_that.groupRoles,_that.signedIn,_that.checked,_that.byHand,_that.attrs,_that.attrsAt,_that.attrsState);case _:
   return orElse();
 
 }
@@ -4324,10 +4412,10 @@ return $default(_that.name,_that.disabled,_that.roles,_that.devices,_that.source
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String name,  bool disabled,  List<String> roles,  int devices,  String source,  String? sourceLabel,  SignInKind? sourceKind,  String? subject,  List<String> groups,  List<String> groupRoles,  int? signedIn,  int? checked,  List<HandRole> byHand)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String name,  bool disabled,  List<String> roles,  int devices,  String source,  String? sourceLabel,  SignInKind? sourceKind,  String? subject,  List<String> groups,  List<String> groupRoles,  int? signedIn,  int? checked,  List<HandRole> byHand,  Map<String, IdentityAttr> attrs,  int? attrsAt,  AttrState attrsState)  $default,) {final _that = this;
 switch (_that) {
 case _GatewayUserDetail():
-return $default(_that.name,_that.disabled,_that.roles,_that.devices,_that.source,_that.sourceLabel,_that.sourceKind,_that.subject,_that.groups,_that.groupRoles,_that.signedIn,_that.checked,_that.byHand);case _:
+return $default(_that.name,_that.disabled,_that.roles,_that.devices,_that.source,_that.sourceLabel,_that.sourceKind,_that.subject,_that.groups,_that.groupRoles,_that.signedIn,_that.checked,_that.byHand,_that.attrs,_that.attrsAt,_that.attrsState);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -4344,10 +4432,10 @@ return $default(_that.name,_that.disabled,_that.roles,_that.devices,_that.source
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String name,  bool disabled,  List<String> roles,  int devices,  String source,  String? sourceLabel,  SignInKind? sourceKind,  String? subject,  List<String> groups,  List<String> groupRoles,  int? signedIn,  int? checked,  List<HandRole> byHand)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String name,  bool disabled,  List<String> roles,  int devices,  String source,  String? sourceLabel,  SignInKind? sourceKind,  String? subject,  List<String> groups,  List<String> groupRoles,  int? signedIn,  int? checked,  List<HandRole> byHand,  Map<String, IdentityAttr> attrs,  int? attrsAt,  AttrState attrsState)?  $default,) {final _that = this;
 switch (_that) {
 case _GatewayUserDetail() when $default != null:
-return $default(_that.name,_that.disabled,_that.roles,_that.devices,_that.source,_that.sourceLabel,_that.sourceKind,_that.subject,_that.groups,_that.groupRoles,_that.signedIn,_that.checked,_that.byHand);case _:
+return $default(_that.name,_that.disabled,_that.roles,_that.devices,_that.source,_that.sourceLabel,_that.sourceKind,_that.subject,_that.groups,_that.groupRoles,_that.signedIn,_that.checked,_that.byHand,_that.attrs,_that.attrsAt,_that.attrsState);case _:
   return null;
 
 }
@@ -4359,7 +4447,7 @@ return $default(_that.name,_that.disabled,_that.roles,_that.devices,_that.source
 
 
 class _GatewayUserDetail extends GatewayUserDetail {
-  const _GatewayUserDetail({required this.name, this.disabled = false, required  List<String> roles, this.devices = 0, required this.source, this.sourceLabel, this.sourceKind, this.subject,  List<String> groups = const <String>[],  List<String> groupRoles = const <String>[], this.signedIn, this.checked,  List<HandRole> byHand = const <HandRole>[]}): _roles = roles,_groups = groups,_groupRoles = groupRoles,_byHand = byHand,super._();
+  const _GatewayUserDetail({required this.name, this.disabled = false, required  List<String> roles, this.devices = 0, required this.source, this.sourceLabel, this.sourceKind, this.subject,  List<String> groups = const <String>[],  List<String> groupRoles = const <String>[], this.signedIn, this.checked,  List<HandRole> byHand = const <HandRole>[],  Map<String, IdentityAttr> attrs = const <String, IdentityAttr>{}, this.attrsAt, this.attrsState = AttrState.none}): _roles = roles,_groups = groups,_groupRoles = groupRoles,_byHand = byHand,_attrs = attrs,super._();
   
 
 @override final  String name;
@@ -4405,6 +4493,19 @@ class _GatewayUserDetail extends GatewayUserDetail {
   return EqualUnmodifiableListView(_byHand);
 }
 
+/// The identity attributes the gateway holds for the person now
+/// (ADR 0061), when they were read, and how they stand.
+ final  Map<String, IdentityAttr> _attrs;
+/// The identity attributes the gateway holds for the person now
+/// (ADR 0061), when they were read, and how they stand.
+@override@JsonKey() Map<String, IdentityAttr> get attrs {
+  if (_attrs is EqualUnmodifiableMapView) return _attrs;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableMapView(_attrs);
+}
+
+@override final  int? attrsAt;
+@override@JsonKey() final  AttrState attrsState;
 
 /// Create a copy of GatewayUserDetail
 /// with the given fields replaced by the non-null parameter values.
@@ -4416,18 +4517,18 @@ _$GatewayUserDetailCopyWith<_GatewayUserDetail> get copyWith => __$GatewayUserDe
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _GatewayUserDetail&&(identical(other.name, name) || other.name == name)&&(identical(other.disabled, disabled) || other.disabled == disabled)&&const DeepCollectionEquality().equals(other.roles, _roles)&&(identical(other.devices, devices) || other.devices == devices)&&(identical(other.source, source) || other.source == source)&&(identical(other.sourceLabel, sourceLabel) || other.sourceLabel == sourceLabel)&&(identical(other.sourceKind, sourceKind) || other.sourceKind == sourceKind)&&(identical(other.subject, subject) || other.subject == subject)&&const DeepCollectionEquality().equals(other.groups, _groups)&&const DeepCollectionEquality().equals(other.groupRoles, _groupRoles)&&(identical(other.signedIn, signedIn) || other.signedIn == signedIn)&&(identical(other.checked, checked) || other.checked == checked)&&const DeepCollectionEquality().equals(other.byHand, _byHand));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _GatewayUserDetail&&(identical(other.name, name) || other.name == name)&&(identical(other.disabled, disabled) || other.disabled == disabled)&&const DeepCollectionEquality().equals(other.roles, _roles)&&(identical(other.devices, devices) || other.devices == devices)&&(identical(other.source, source) || other.source == source)&&(identical(other.sourceLabel, sourceLabel) || other.sourceLabel == sourceLabel)&&(identical(other.sourceKind, sourceKind) || other.sourceKind == sourceKind)&&(identical(other.subject, subject) || other.subject == subject)&&const DeepCollectionEquality().equals(other.groups, _groups)&&const DeepCollectionEquality().equals(other.groupRoles, _groupRoles)&&(identical(other.signedIn, signedIn) || other.signedIn == signedIn)&&(identical(other.checked, checked) || other.checked == checked)&&const DeepCollectionEquality().equals(other.byHand, _byHand)&&const DeepCollectionEquality().equals(other.attrs, _attrs)&&(identical(other.attrsAt, attrsAt) || other.attrsAt == attrsAt)&&(identical(other.attrsState, attrsState) || other.attrsState == attrsState));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,name,disabled,const DeepCollectionEquality().hash(_roles),devices,source,sourceLabel,sourceKind,subject,const DeepCollectionEquality().hash(_groups),const DeepCollectionEquality().hash(_groupRoles),signedIn,checked,const DeepCollectionEquality().hash(_byHand));
+    return Object.hash(runtimeType,name,disabled,const DeepCollectionEquality().hash(_roles),devices,source,sourceLabel,sourceKind,subject,const DeepCollectionEquality().hash(_groups),const DeepCollectionEquality().hash(_groupRoles),signedIn,checked,const DeepCollectionEquality().hash(_byHand),const DeepCollectionEquality().hash(_attrs),attrsAt,attrsState);
 }
 
 @override
 String toString() {
-    return 'GatewayUserDetail(name: $name, disabled: $disabled, roles: $roles, devices: $devices, source: $source, sourceLabel: $sourceLabel, sourceKind: $sourceKind, subject: $subject, groups: $groups, groupRoles: $groupRoles, signedIn: $signedIn, checked: $checked, byHand: $byHand)';
+    return 'GatewayUserDetail(name: $name, disabled: $disabled, roles: $roles, devices: $devices, source: $source, sourceLabel: $sourceLabel, sourceKind: $sourceKind, subject: $subject, groups: $groups, groupRoles: $groupRoles, signedIn: $signedIn, checked: $checked, byHand: $byHand, attrs: $attrs, attrsAt: $attrsAt, attrsState: $attrsState)';
 }
 
 
@@ -4438,7 +4539,7 @@ abstract mixin class _$GatewayUserDetailCopyWith<$Res> implements $GatewayUserDe
   factory _$GatewayUserDetailCopyWith(_GatewayUserDetail value, $Res Function(_GatewayUserDetail) _then) = __$GatewayUserDetailCopyWithImpl;
 @override @useResult
 $Res call({
- String name, bool disabled, List<String> roles, int devices, String source, String? sourceLabel, SignInKind? sourceKind, String? subject, List<String> groups, List<String> groupRoles, int? signedIn, int? checked, List<HandRole> byHand
+ String name, bool disabled, List<String> roles, int devices, String source, String? sourceLabel, SignInKind? sourceKind, String? subject, List<String> groups, List<String> groupRoles, int? signedIn, int? checked, List<HandRole> byHand, Map<String, IdentityAttr> attrs, int? attrsAt, AttrState attrsState
 });
 
 
@@ -4455,7 +4556,7 @@ class __$GatewayUserDetailCopyWithImpl<$Res>
 
 /// Create a copy of GatewayUserDetail
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? name = null,Object? disabled = null,Object? roles = null,Object? devices = null,Object? source = null,Object? sourceLabel = freezed,Object? sourceKind = freezed,Object? subject = freezed,Object? groups = null,Object? groupRoles = null,Object? signedIn = freezed,Object? checked = freezed,Object? byHand = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? name = null,Object? disabled = null,Object? roles = null,Object? devices = null,Object? source = null,Object? sourceLabel = freezed,Object? sourceKind = freezed,Object? subject = freezed,Object? groups = null,Object? groupRoles = null,Object? signedIn = freezed,Object? checked = freezed,Object? byHand = null,Object? attrs = null,Object? attrsAt = freezed,Object? attrsState = null,}) {
   return _then(_GatewayUserDetail(
 name: null == name ? _self.name : name // ignore: cast_nullable_to_non_nullable
 as String,disabled: null == disabled ? _self.disabled : disabled // ignore: cast_nullable_to_non_nullable
@@ -4470,7 +4571,10 @@ as List<String>,groupRoles: null == groupRoles ? _self._groupRoles : groupRoles 
 as List<String>,signedIn: freezed == signedIn ? _self.signedIn : signedIn // ignore: cast_nullable_to_non_nullable
 as int?,checked: freezed == checked ? _self.checked : checked // ignore: cast_nullable_to_non_nullable
 as int?,byHand: null == byHand ? _self._byHand : byHand // ignore: cast_nullable_to_non_nullable
-as List<HandRole>,
+as List<HandRole>,attrs: null == attrs ? _self._attrs : attrs // ignore: cast_nullable_to_non_nullable
+as Map<String, IdentityAttr>,attrsAt: freezed == attrsAt ? _self.attrsAt : attrsAt // ignore: cast_nullable_to_non_nullable
+as int?,attrsState: null == attrsState ? _self.attrsState : attrsState // ignore: cast_nullable_to_non_nullable
+as AttrState,
   ));
 }
 

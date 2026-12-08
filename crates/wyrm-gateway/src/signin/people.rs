@@ -367,35 +367,30 @@ impl Table {
 /// What `/api/me` and `/api/users/<name>` add about attributes.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Answer {
-    pub source: String,
     pub values: Vec<(String, AttrValue)>,
     pub at: Option<u64>,
     pub state: AttrState,
 }
 
 impl Answer {
-    fn none(source: &str) -> Self {
+    fn none() -> Self {
         Self {
-            source: source.to_owned(),
             values: Vec::new(),
             at: None,
             state: AttrState::None,
         }
     }
 
-    fn of(source: &str, s: Snapshot) -> Self {
+    fn of(s: Snapshot) -> Self {
         Self {
-            source: source.to_owned(),
             values: s.values,
             at: s.read_at,
             state: s.state,
         }
     }
 
-    /// `source` (when the map has none yet), `attrs`, `attrs_at`, `attrs_state`.
+    /// `attrs`, `attrs_at`, `attrs_state`.
     pub(crate) fn insert_into(self, m: &mut BTreeMap<String, Value>) {
-        m.entry("source".to_owned())
-            .or_insert_with(|| Value::Str(self.source));
         let attrs = self
             .values
             .iter()
@@ -571,20 +566,16 @@ impl Gateway {
             .retain(|k, gen, mark| live.get(k) == Some(&(gen, *mark)));
     }
 
-    /// `attrs`, `attrs_at`, `attrs_state` and `source` of an admin's user page: what the
+    /// `attrs`, `attrs_at` and `attrs_state` of an admin's user page: what the
     /// table holds; no refill starts.
     pub(crate) fn attrs_seen(&self, name: &str) -> Answer {
-        let source = self
-            .user(name)
-            .and_then(|u| u.company)
-            .map_or_else(|| super::store::LOCAL.to_owned(), |c| c.source);
         match self.attr_target(name) {
-            None => Answer::none(&source),
+            None => Answer::none(),
             Some(t) => match self.signin.people.get(&t.whom) {
-                Some(s) => Answer::of(&source, s),
+                Some(s) => Answer::of(s),
                 None => Answer {
                     state: AttrState::Unavailable,
-                    ..Answer::none(&source)
+                    ..Answer::none()
                 },
             },
         }
@@ -594,12 +585,8 @@ impl Gateway {
     /// are none, waited for at most [`WAIT`]; LDAP values older than [`LDAP_AGE_S`] read
     /// again in the background.
     pub(crate) async fn my_attrs(self: &Arc<Self>, name: &str) -> Answer {
-        let source = self
-            .user(name)
-            .and_then(|u| u.company)
-            .map_or_else(|| super::store::LOCAL.to_owned(), |c| c.source);
         let Some(t) = self.attr_target(name) else {
-            return Answer::none(&source);
+            return Answer::none();
         };
         let now = wyrm_core::clock::now_s();
         let snap = self.signin.people.get(&t.whom);
@@ -615,7 +602,7 @@ impl Gateway {
                 if matches!(t.method, Method::Ldap(_)) && old && now >= s.next_try {
                     self.start_refill(&t, now);
                 }
-                return Answer::of(&source, s.clone());
+                return Answer::of(s.clone());
             }
         };
         if due && !self.can_refill(&t) {
@@ -627,14 +614,14 @@ impl Gateway {
         let until = tokio::time::Instant::now() + WAIT;
         loop {
             match self.signin.people.get(&t.whom) {
-                Some(s) if s.state != AttrState::Loading => return Answer::of(&source, s),
+                Some(s) if s.state != AttrState::Loading => return Answer::of(s),
                 None => {
                     return Answer {
                         state: AttrState::Unavailable,
-                        ..Answer::none(&source)
+                        ..Answer::none()
                     }
                 }
-                Some(s) if tokio::time::Instant::now() >= until => return Answer::of(&source, s),
+                Some(s) if tokio::time::Instant::now() >= until => return Answer::of(s),
                 Some(_) => {}
             }
             if tokio::time::timeout_at(until, seen.changed())
