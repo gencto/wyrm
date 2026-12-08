@@ -39,6 +39,12 @@ class LiveValuesService extends DisposableServiceInterface {
   final _want = <String>{};
   final _retries = <String, Timer>{};
 
+  /// Keys whose subscription was refused (rights, a missing key): not
+  /// opened again while they stay watched (ADR 0062). Opened again by
+  /// [retry], when the key leaves the watched set and comes back, on a new
+  /// [attach], and by [forgetRefusals] when the grants change.
+  final _refused = <String>{};
+
   WyrmApi? _api;
   final _subs = <String, StreamSubscription<ValEvent>>{};
   final _pending = <String, LiveValue?>{};
@@ -47,11 +53,30 @@ class LiveValuesService extends DisposableServiceInterface {
   /// The keys and patterns subscribed now.
   Set<String> get watched => _subs.keys.toSet();
 
+  /// The watched keys whose subscription was refused.
+  Set<String> get refused => _refused.toSet();
+
   /// Uses [api] for the subscriptions and opens the ones in [watched].
   void attach(WyrmApi api, Iterable<String> watched) {
     _closeAll();
+    _refused.clear();
     _api = api;
     sync(watched);
+  }
+
+  /// The grants changed: every refused key that is still watched is opened
+  /// again.
+  void forgetRefusals() {
+    final again = _refused.where(_want.contains).toList();
+    _refused.clear();
+    if (_api == null) {
+      return;
+    }
+    for (final k in again) {
+      if (!_subs.containsKey(k) && !_retries.containsKey(k)) {
+        _open(k);
+      }
+    }
   }
 
   /// Opens a subscription for each key of [watched] not open yet and closes
@@ -71,11 +96,16 @@ class LiveValuesService extends DisposableServiceInterface {
         _retries.remove(k)!.cancel();
       }
     }
+    // a refused key that left the watched set is asked again when it
+    // comes back
+    _refused.removeWhere((k) => !want.contains(k));
     if (_api == null) {
       return;
     }
     for (final k in want) {
-      if (!_subs.containsKey(k) && !_retries.containsKey(k)) {
+      if (!_subs.containsKey(k) &&
+          !_retries.containsKey(k) &&
+          !_refused.contains(k)) {
         _open(k);
       }
     }
@@ -86,6 +116,7 @@ class LiveValuesService extends DisposableServiceInterface {
   /// refusal is not opened again by itself.
   void retry(String k) {
     _retries.remove(k)?.cancel();
+    _refused.remove(k);
     if (_want.contains(k) && !_subs.containsKey(k)) {
       _open(k);
     }
@@ -114,6 +145,8 @@ class LiveValuesService extends DisposableServiceInterface {
                   _open(k);
                 }
               });
+            } else {
+              _refused.add(k);
             }
           },
         );
