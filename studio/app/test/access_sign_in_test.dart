@@ -312,6 +312,68 @@ void main() {
     await app.leave(t);
   });
 
+  testWidgets('attributes: suggest, add, the source, remove (ADR 0061)', (
+    t,
+  ) async {
+    final app = await shown(t);
+    await open(t, app);
+
+    await tap(t, app, onPage('Entra ID'));
+
+    // OIDC: the rows of a provider, then a row of one's own
+    await tap(t, app, onPage('Suggest for a provider'));
+    await choose(t, app, 'attrPreset', 'Okta');
+    await tap(t, app, inDialog.last);
+    var a = gw(app).methods['entra']!.attributes!;
+    expect(a.from, AttrSource.userInfo, reason: 'an Okta org server');
+    expect(a.rows.first, const AttrRow(name: 'display_name', from: 'name'));
+    expect(a.rows.length, 6);
+
+    await tap(t, app, onPage('Add an attribute'));
+    await type(t, 0, 'country');
+    await type(t, 1, 'address');
+    await type(t, 2, 'country');
+    await tap(t, app, inDialog.last);
+    a = gw(app).methods['entra']!.attributes!;
+    expect(
+      a.rows.last,
+      const AttrRow(name: 'country', from: 'address', field: 'country'),
+    );
+
+    await tap(t, app, onPage('Where attributes come from'));
+    await choose(t, app, 'attrSource', 'ID token');
+    await type(t, 0, 'lh3.googleusercontent.com');
+    await tap(t, app, inDialog.last);
+    a = gw(app).methods['entra']!.attributes!;
+    expect(a.from, AttrSource.idToken);
+    expect(a.pictureHosts, ['lh3.googleusercontent.com']);
+
+    // a row goes once confirmed; the last row gone is no mapping at all
+    await tap(t, app, onPage('country ← address.country'));
+    await tap(t, app, inDialog.last);
+    expect(
+      gw(app).methods['entra']!.attributes!.rows.map((r) => r.name),
+      isNot(contains('country')),
+    );
+
+    // LDAP: Active Directory's rows, a DN shown by its first part
+    await tap(t, app, onPage('CORP'));
+    await tap(t, app, onPage('Suggest for a provider'));
+    await tap(t, app, inDialog.last);
+    final ad = gw(app).methods['corp']!.attributes!;
+    expect(
+      ad.rows.firstWhere((r) => r.name == 'manager').transform,
+      AttrTransform.rdn,
+    );
+    expect(
+      ad.rows.where((r) => r.type == AttrType.image).single.from,
+      'thumbnailPhoto',
+    );
+    // an LDAP method reads its entry: no choice of source
+    expect(onPage('Where attributes come from'), findsNothing);
+    await app.leave(t);
+  });
+
   testWidgets('Test the connection of an OIDC method: steps, then amber', (
     t,
   ) async {

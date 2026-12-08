@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:ui/buttons/button.dart';
 import 'package:ui/containers/access_request_card.dart';
 import 'package:ui/containers/choice_card.dart';
+import 'package:ui/containers/identity_attrs.dart';
 import 'package:ui/containers/sign_in_admin.dart';
 
 import 'frames/harness.dart';
@@ -133,6 +134,74 @@ void main() {
       DoPerson(PersonDeed.signOut),
       CheckPerson('taras'),
     ]);
+  });
+
+  testWidgets('attributes: the mapping, the test, the person (ADR 0061)', (
+    t,
+  ) async {
+    final taps = SignInAdminTaps();
+    t.view.physicalSize = const Size(2880, 6400);
+    t.view.devicePixelRatio = 2;
+    addTearDown(t.view.reset);
+    await t.pumpWidget(frame(signInAdmin(.methods, taps: taps, attrs: true)));
+    await t.pump(const Duration(seconds: 1));
+
+    // the inspector: the rows, where they come from, the picture hosts
+    expect(find.text('display_name ← name'), findsOneWidget);
+    expect(find.text('country ← address.country'), findsOneWidget);
+    expect(find.text('photo · Remove'), findsOneWidget);
+    expect(find.textContaining('4 mapped · from ID token'), findsOneWidget);
+    expect(find.textContaining('kept in memory only'), findsWidgets);
+    expect(find.text('lh3.googleusercontent.com'), findsOneWidget);
+    // the test: the mapped rows with a value or a problem, and the claims
+    expect(find.text('Attributes as mapped'), findsOneWidget);
+    expect(find.text('Claims of the ID token'), findsOneWidget);
+    expect(find.text('picture host not listed'), findsOneWidget);
+    expect(find.text('not there'), findsOneWidget);
+    // Check a person: the attributes the gateway holds, a photo, the time
+    expect(find.text('Packaging'), findsOneWidget);
+    expect(find.text('Line 2, Night shift'), findsOneWidget);
+    expect(find.text('yes'), findsOneWidget);
+    expect(find.byType(Image), findsOneWidget);
+    expect(find.textContaining('From Entra ID, read'), findsOneWidget);
+
+    await press(t, 'country ← address.country');
+    await press(t, 'Add an attribute');
+    await press(t, 'Suggest for a provider');
+    await press(t, 'Where attributes come from');
+    expect(taps.picks, const [
+      ChangeAttr(2),
+      DoMethod(MethodDeed.mapAttribute),
+      DoMethod(MethodDeed.suggestAttributes),
+      DoMethod(MethodDeed.attributeSource),
+    ]);
+  });
+
+  testWidgets('attributes: an LDAP test names what the entry holds', (t) async {
+    t.view.physicalSize = const Size(2880, 6400);
+    t.view.devicePixelRatio = 2;
+    addTearDown(t.view.reset);
+    await t.pumpWidget(frame(signInAdmin(.ldap, attrs: true)));
+    await t.pump(const Duration(seconds: 1));
+    expect(find.text('Attributes on the entry'), findsOneWidget);
+    expect(find.textContaining('displayName, mail'), findsOneWidget);
+    expect(find.text('manager ← manager'), findsOneWidget);
+    expect(find.text('Taras Bondar'), findsOneWidget);
+    // an LDAP method reads its own entry: no choice of source
+    expect(find.text('Where attributes come from'), findsNothing);
+  });
+
+  testWidgets('attributes that could not be read again say so', (t) async {
+    await t.pumpWidget(
+      frame(
+        IdentityAttrs(vm: olenaAttrs(standing: AttrStanding.stale)),
+      ),
+    );
+    await t.pump(const Duration(seconds: 1));
+    expect(
+      find.text('The last read failed: these values are from the time below.'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('SignInLdap: the directory rows, who would get what', (t) async {

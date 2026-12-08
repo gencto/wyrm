@@ -8,6 +8,7 @@ import '../indicators/check_list.dart';
 import '../models/group_names.dart';
 import '../models/tone.dart';
 import '../theme/extensions/colors.dart';
+import '../theme/sizes.dart';
 import '../theme/spacing.dart';
 import '../theme/typography.dart';
 import 'attr_words.dart';
@@ -273,6 +274,7 @@ class SignInTestCard extends StatelessWidget {
         if (vm.claims.isNotEmpty) ...[
           _title(context, S.current.signInTestClaims),
           FactGrid(
+            labelWidth: AppSizes.claimLabel,
             facts: [
               for (final c in vm.claims)
                 FactVm(label: c.name, value: c.value, mono: true),

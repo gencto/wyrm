@@ -19,8 +19,13 @@ void main() {
 
   setUpAll(() => S.load(const Locale('en')));
 
-  Future<void> shoot(WidgetTester tester, String name, Widget page) async {
-    tester.view.physicalSize = const Size(2880, 2000);
+  Future<void> shoot(
+    WidgetTester tester,
+    String name,
+    Widget page, {
+    double height = 2000,
+  }) async {
+    tester.view.physicalSize = Size(2880, height);
     tester.view.devicePixelRatio = 2;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(frame(page));
@@ -47,6 +52,20 @@ void main() {
   testWidgets(
     'SignInLdap, groups read directly',
     (t) => shoot(t, 'sign_in_ldap_warn', signInAdmin(.ldap, ldapWarn: true)),
+  );
+  testWidgets(
+    'SignInMethods, attributes',
+    // tall: the inspector's Attributes group and Check a person are drawn
+    (t) => shoot(
+      t,
+      'sign_in_attrs',
+      signInAdmin(.methods, attrs: true),
+      height: 4900,
+    ),
+  );
+  testWidgets(
+    'SignInLdap, attributes',
+    (t) => shoot(t, 'sign_in_ldap_attrs', signInAdmin(.ldap, attrs: true)),
   );
   testWidgets(
     'SignInLocal',

@@ -1,5 +1,10 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:ui/containers/access_request_card.dart';
+import 'package:ui/containers/attr_words.dart';
+import 'package:ui/containers/identity_attrs.dart';
 import 'package:ui/containers/sign_in_admin.dart';
 import 'package:ui/containers/sign_in_test_card.dart';
 import 'package:ui/pages/access_page.dart';
@@ -17,6 +22,52 @@ final class SignInAdminTaps {
 }
 
 final _secretAt = DateTime(2026, 12, 3, 12);
+
+/// A 1 × 1 green PNG: the photo of the frames.
+final Uint8List photo = base64Decode(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgG'
+  'AWjR9awAAAABJRU5ErkJggg==',
+);
+
+/// The attribute rows of the frames' Entra ID (ADR 0061).
+const entraAttrs = [
+  AttrRowVm(name: 'display_name', from: 'name'),
+  AttrRowVm(name: 'email', from: 'email'),
+  AttrRowVm(name: 'country', from: 'address', field: 'country'),
+  AttrRowVm(name: 'photo', from: 'picture', kind: AttrKind.image),
+];
+
+/// The attribute rows of the frames' CORP directory.
+const corpAttrs = [
+  AttrRowVm(name: 'display_name', from: 'displayName'),
+  AttrRowVm(name: 'department', from: 'department'),
+  AttrRowVm(name: 'manager', from: 'manager', change: AttrChange.rdn),
+  AttrRowVm(name: 'photo', from: 'thumbnailPhoto', kind: AttrKind.image),
+];
+
+/// What the gateway holds for olena.k (Check a person, Account › Security).
+IdentityAttrsVm olenaAttrs({AttrStanding standing = AttrStanding.fresh}) =>
+    IdentityAttrsVm(
+      standing: standing,
+      from: 'Entra ID',
+      readAt: DateTime(2026, 12, 8, 9, 14),
+      attrs: [
+        const IdentityAttrVm(
+          name: 'display_name',
+          value: AttrTextVm('Olena Kovalenko'),
+        ),
+        const IdentityAttrVm(
+          name: 'department',
+          value: AttrTextVm('Packaging'),
+        ),
+        const IdentityAttrVm(
+          name: 'teams',
+          value: AttrListVm(['Line 2', 'Night shift']),
+        ),
+        const IdentityAttrVm(name: 'email_ok', value: AttrFlagVm(on: true)),
+        IdentityAttrVm(name: 'photo', value: AttrImageVm(photo)),
+      ],
+    );
 
 final _entra = OidcMethodVm(
   id: 'entra',
@@ -190,7 +241,7 @@ List<AccessRequestVm> signInRequests({bool answered = false}) => [
   ),
 ];
 
-final _person = CheckedPersonVm(
+CheckedPersonVm _person({bool attrs = false}) => CheckedPersonVm(
   name: 'olena.k',
   local: false,
   source: 'Entra ID',
@@ -201,6 +252,82 @@ final _person = CheckedPersonVm(
   ],
   roles: const ['engineer', 'operator-line2'],
   devices: 1,
+  attrs: attrs ? olenaAttrs() : null,
+);
+
+/// An OIDC test that signed in: the claims and the mapped attributes.
+SignInTestCardVm _oidcAttrsTest() => SignInTestCardVm(
+  browser: true,
+  steps: _oidcTest.steps,
+  found: const SignInTestFoundVm(
+    name: 'olena.k',
+    roles: ['engineer'],
+    groups: ['OT-Engineers'],
+  ),
+  claims: const [
+    ClaimVm('name', 'Olena Kovalenko'),
+    ClaimVm('email', 'olena.k@corp.example'),
+    ClaimVm('preferred_username', 'olena.k@corp.example'),
+  ],
+  attributes: const [
+    AttrReadVm(
+      name: 'display_name',
+      from: 'name',
+      value: AttrTextVm('Olena Kovalenko'),
+    ),
+    AttrReadVm(
+      name: 'email',
+      from: 'email',
+      value: AttrTextVm('olena.k@corp.example'),
+    ),
+    AttrReadVm(
+      name: 'country',
+      from: 'address',
+      trouble: AttrTrouble.missing,
+    ),
+    AttrReadVm(
+      name: 'photo',
+      from: 'picture',
+      trouble: AttrTrouble.hostNotListed,
+    ),
+  ],
+);
+
+/// An LDAP test: the mapped rows and the names on the entry.
+SignInTestCardVm _ldapAttrsTest() => SignInTestCardVm(
+  steps: _ldapTest.steps,
+  found: _ldapTest.found,
+  names: const [
+    'cn',
+    'department',
+    'displayName',
+    'mail',
+    'manager',
+    'memberOf',
+    'thumbnailPhoto',
+  ],
+  attributes: [
+    const AttrReadVm(
+      name: 'display_name',
+      from: 'displayName',
+      value: AttrTextVm('Olena Kovalenko'),
+    ),
+    const AttrReadVm(
+      name: 'department',
+      from: 'department',
+      value: AttrTextVm('Packaging'),
+    ),
+    const AttrReadVm(
+      name: 'manager',
+      from: 'manager',
+      value: AttrTextVm('Taras Bondar'),
+    ),
+    AttrReadVm(
+      name: 'photo',
+      from: 'thumbnailPhoto',
+      value: AttrImageVm(photo),
+    ),
+  ],
 );
 
 /// Access › Sign-in as [frame] holds it.
@@ -212,11 +339,45 @@ SignInAdminVm signInAdminData(
   bool locked = false,
   bool corpOff = false,
   bool ldapWarn = false,
+  bool attrs = false,
 }) => SignInAdminVm(
   site: 'plant',
   methods: [
-    _entra,
-    if (directory) _corp(enabled: !corpOff),
+    if (attrs)
+      OidcMethodVm(
+        id: _entra.id,
+        label: _entra.label,
+        issuer: _entra.issuer,
+        clientId: _entra.clientId,
+        secretSet: true,
+        secretAt: _secretAt,
+        redirectUri: _entra.redirectUri,
+        scopes: _entra.scopes,
+        nameClaim: _entra.nameClaim,
+        groupsClaim: _entra.groupsClaim,
+        recheckH: 4,
+        reauthDays: 30,
+        roleMap: _entra.roleMap,
+        attributes: entraAttrs,
+        pictureHosts: const ['lh3.googleusercontent.com'],
+      )
+    else
+      _entra,
+    if (directory && attrs)
+      LdapMethodVm(
+        id: 'corp',
+        label: 'CORP',
+        urls: const ['ldaps://dc1.corp.example'],
+        bindDn: 'cn=wyrm-plant,ou=service,dc=corp,dc=example',
+        userBase: 'ou=people,dc=corp,dc=example',
+        secretSet: true,
+        secretAt: _secretAt,
+        timeoutS: 5,
+        reauthDays: 30,
+        attributes: corpAttrs,
+      )
+    else if (directory)
+      _corp(enabled: !corpOff),
   ],
   picked: switch (frame) {
     .methods => 'entra',
@@ -224,8 +385,13 @@ SignInAdminVm signInAdminData(
     .local || .requests => null,
   },
   test: switch (frame) {
-    .methods => _oidcTest,
-    .ldap => ldapWarn ? _ldapWarnTest : _ldapTest,
+    .methods => attrs ? _oidcAttrsTest() : _oidcTest,
+    .ldap =>
+      attrs
+          ? _ldapAttrsTest()
+          : ldapWarn
+          ? _ldapWarnTest
+          : _ldapTest,
     .local || .requests => null,
   },
   testOf: switch (frame) {
@@ -237,7 +403,7 @@ SignInAdminVm signInAdminData(
   requests: frame == .local ? const [] : signInRequests(answered: answered),
   roles: const ['admin', 'engineer', 'operator', 'viewer'],
   sysRoles: const ['admin'],
-  person: frame == .methods ? _person : null,
+  person: frame == .methods ? _person(attrs: attrs) : null,
   busy: busy,
   locked: locked,
 );
@@ -252,6 +418,7 @@ Widget signInAdmin(
   bool locked = false,
   bool corpOff = false,
   bool ldapWarn = false,
+  bool attrs = false,
 }) => AccessPage(
   vm: AccessVm(
     site: 'plant',
@@ -269,6 +436,7 @@ Widget signInAdmin(
       locked: locked,
       corpOff: corpOff,
       ldapWarn: ldapWarn,
+      attrs: attrs,
     ),
   ),
   onTab: (_) {},
