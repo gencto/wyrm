@@ -10,7 +10,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=wyrmd
-PKG_VERSION:=$(if $(WYRMD_VERSION),$(WYRMD_VERSION),0.2.0)
+PKG_VERSION:=$(if $(WYRMD_VERSION),$(WYRMD_VERSION),0.3.0)
 PKG_RELEASE:=1
 PKG_LICENSE:=Apache-2.0
 PKG_MAINTAINER:=WYRM <https://github.com/gencto/wyrm>

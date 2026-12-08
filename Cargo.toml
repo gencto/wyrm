@@ -4,7 +4,7 @@ members = ["crates/wyrm-core", "crates/wyrm-link-sdk", "links/mock", "crates/wyr
 exclude = ["crates/wyrm-link-guest/tests/fixture", "links/wasm/tests/app_fixture"]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 rust-version = "1.97"
 license = "Apache-2.0"
