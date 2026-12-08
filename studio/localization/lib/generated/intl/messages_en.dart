@@ -1449,17 +1449,21 @@ class MessageLookup extends MessageLookupByLibrary {
   static String m617(mode) =>
       "With require_approval “${mode}”, the plan of a pick runs its write steps without a person. The tag is the assistant\'s guess, not a check. Read a tile before you pick it.";
 
-  static String m618(user) => "Welcome, ${user}";
+  static String m618(role, by, end) => "${role} given by ${by} (${end})";
 
-  static String m619(value) => "would run on ${value}";
+  static String m619(roles, method) => "${roles} from your groups in ${method}";
 
-  static String m620(value) => "would send ${value}";
+  static String m620(user) => "Welcome, ${user}";
 
-  static String m621(value) => "would write ${value}";
+  static String m621(value) => "would run on ${value}";
 
-  static String m622(level) => "Turning this on needs ${level} level";
+  static String m622(value) => "would send ${value}";
 
-  static String m623(site) => "wyrmd on ${site}";
+  static String m623(value) => "would write ${value}";
+
+  static String m624(level) => "Turning this on needs ${level} level";
+
+  static String m625(site) => "wyrmd on ${site}";
 
   final messages = _notInlinedMessages(_notInlinedMessages);
   static Map<String, Function> _notInlinedMessages(_) => <String, Function>{
@@ -5626,7 +5630,9 @@ class MessageLookup extends MessageLookupByLibrary {
       "A pick is a new ask. Its plan is checked and waits for your approval, step by step.",
     ),
     "waysOut": MessageLookupByLibrary.simpleMessage("Ways out"),
-    "welcomeUser": m618,
+    "welcomeRoleByHand": m618,
+    "welcomeRolesFromGroups": m619,
+    "welcomeUser": m620,
     "whatItRead": MessageLookupByLibrary.simpleMessage("What it read"),
     "whyAnnounce": MessageLookupByLibrary.simpleMessage(
       "The broker may have gateway.announce off (hardened sites), or its gateway listens on loopback only.",
@@ -5687,10 +5693,10 @@ class MessageLookup extends MessageLookupByLibrary {
     "wordOrderReason": MessageLookupByLibrary.simpleMessage(
       "Set by the data type: its _wswap, _bswap or _wbswap suffix.",
     ),
-    "wouldRun": m619,
-    "wouldSend": m620,
-    "wouldWrite": m621,
-    "writableNeeds": m622,
+    "wouldRun": m621,
+    "wouldSend": m622,
+    "wouldWrite": m623,
+    "writableNeeds": m624,
     "wrongPassword": MessageLookupByLibrary.simpleMessage(
       "User or password is wrong. Ask an administrator to reset it; the gateway never sends it by mail.",
     ),
@@ -5702,7 +5708,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "wsLinks": MessageLookupByLibrary.simpleMessage("Links"),
     "wsSites": MessageLookupByLibrary.simpleMessage("Sites"),
     "wsSystem": MessageLookupByLibrary.simpleMessage("System"),
-    "wyrmdOn": m623,
+    "wyrmdOn": m625,
     "yes": MessageLookupByLibrary.simpleMessage("yes"),
     "youTag": MessageLookupByLibrary.simpleMessage("YOU"),
     "yourAnswers": MessageLookupByLibrary.simpleMessage("Your answers"),

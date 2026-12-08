@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../buttons/button.dart';
 import '../indicators/tag_chip.dart';
 import '../inputs/choice_form_field.dart';
+import '../models/group_names.dart';
 import '../models/tone.dart';
 import '../models/value_changed.dart';
 import '../theme/extensions/colors.dart';
@@ -137,7 +138,7 @@ class _AccessRequestCardState extends State<AccessRequestCard> {
     final vm = widget.vm;
     return [
       if (vm.source.isNotEmpty) vm.source,
-      if (vm.groups.isNotEmpty) S.current.signInGroupsOf(vm.groups.join(', ')),
+      if (vm.groups.isNotEmpty) S.current.signInGroupsOf(groupNames(vm.groups)),
       if (vm.at case final t?) Formats.ago(t, nowWord: S.current.unlockAgoNow),
     ].join(' · ');
   }
@@ -202,9 +203,12 @@ class _AccessRequestCardState extends State<AccessRequestCard> {
               children: [
                 who,
                 if (_via.isNotEmpty)
-                  Text(
-                    _via,
-                    style: TextStyle(fontSize: FontSizes.sm, color: c.text3),
+                  withGroupsTip(
+                    groupsTip(vm.groups),
+                    Text(
+                      _via,
+                      style: TextStyle(fontSize: FontSizes.sm, color: c.text3),
+                    ),
                   ),
                 if (vm.message.isNotEmpty)
                   Text(

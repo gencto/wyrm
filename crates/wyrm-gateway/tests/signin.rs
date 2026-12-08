@@ -333,6 +333,8 @@ struct Dir {
     binds: Vec<(String, bool)>,
     /// The assertion values of every equality match searched.
     asserted: Vec<String>,
+    /// As OpenLDAP: `LDAP_MATCHING_RULE_IN_CHAIN` matches nothing.
+    no_chain: bool,
 }
 
 impl Dir {
@@ -399,7 +401,8 @@ impl Dir {
             0xA9 => {
                 let k = f.kids();
                 let part = |tag: u8| k.iter().find(|x| x.tag == tag).map(ber::Tlv::text);
-                part(0x81).as_deref() == Some(IN_CHAIN)
+                !self.no_chain
+                    && part(0x81).as_deref() == Some(IN_CHAIN)
                     && part(0x82).as_deref() == Some("member")
                     && part(0x83).is_some_and(|dn| self.in_chain(e, &dn, 0))
             }
@@ -601,6 +604,12 @@ async fn ldap_signs_people_in_by_their_groups() {
     let session = text(&r.body, "session");
     let me = env.call("GET", "/api/me", Some(&session), None).await.body;
     assert_eq!(strs(&me, "roles"), ["operator"]);
+    // where the roles come from: the method, the groups, no role by hand
+    assert_eq!(text(&me, "source"), "corp");
+    assert_eq!(text(&me, "source_label"), "CORP");
+    assert_eq!(strs(&me, "group_roles"), ["operator"]);
+    assert!(!strs(&me, "groups").is_empty());
+    assert_eq!(get(&me, "by_hand"), &Value::Array(vec![]));
     // both forms of the name are one account
     let r = env
         .login(
@@ -1486,6 +1495,8 @@ async fn oidc_signs_in_through_the_browser() {
     let me = env.call("GET", "/api/me", Some(&session), None).await.body;
     assert_eq!(text(&me, "sub"), "olena.k");
     assert_eq!(strs(&me, "roles"), ["operator"]);
+    assert_eq!(text(&me, "source"), "entra");
+    assert_eq!(strs(&me, "groups"), ["ot-operators"]);
     // the one-time code is single use
     let r = exchange(&env, &attempt, &code, VERIFIER).await;
     assert_eq!(r.status, 401);
@@ -1849,5 +1860,98 @@ async fn a_method_turned_off_is_offered_to_nobody() {
 
     server.abort();
     idp_server.abort();
+    env.stop();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_directory_without_nested_groups_is_read_directly() {
+    let mut env = Env::start("ldap-flat").await;
+    let mut d = Dir {
+        no_chain: true,
+        ..Dir::default()
+    };
+    let olena = format!("uid=olena.k,{USERS}");
+    let operators = d.group("OT-Operators", &[&olena]);
+    d.person("olena.k", PASSWORDS.olena.as_str(), &[]);
+    let dir = Arc::new(Mutex::new(d));
+    let (port, server) = directory(dir.clone()).await;
+    let admin = env.admin().await;
+    // nested on (the default), groups by member: OpenLDAP's groupOfNames
+    let m = with(
+        ldap_method(port, &operators),
+        "groups",
+        Value::from("member"),
+    );
+    env.ok("POST", "/api/sign-in/methods", &admin, m).await;
+
+    // the sign-in still finds the group, read directly
+    let r = env.login("olena.k", PASSWORDS.olena.as_str(), None).await;
+    assert_eq!(r.status, 200, "{:?}", r.body);
+    let me = env
+        .call("GET", "/api/me", Some(&text(&r.body, "session")), None)
+        .await
+        .body;
+    assert_eq!(strs(&me, "roles"), ["operator"]);
+
+    // the test says so: groups found, but read directly
+    let step_of = |body: &Value, name: &str| {
+        let Value::Array(steps) = get(body, "steps") else {
+            panic!()
+        };
+        steps
+            .iter()
+            .find(|s| text(s, "step") == name)
+            .map(|s| (text(s, "state"), text(s, "detail")))
+            .unwrap_or_default()
+    };
+    let t = env
+        .call(
+            "POST",
+            "/api/sign-in/methods/corp/test",
+            Some(&admin),
+            Some(map([("user", Value::from("olena.k"))])),
+        )
+        .await;
+    assert_eq!(t.status, 200, "{:?}", t.body);
+    let (state, detail) = step_of(&t.body, "groups");
+    assert_eq!(state, "warning", "{detail}");
+    assert!(detail.contains("turn nested groups off"), "{detail}");
+    assert_eq!(strs(get(&t.body, "found"), "roles"), ["operator"]);
+
+    // the connection alone: the person's steps are skipped, not failed
+    let t = env
+        .call(
+            "POST",
+            "/api/sign-in/methods/corp/test",
+            Some(&admin),
+            Some(map([])),
+        )
+        .await;
+    assert_eq!(t.status, 200, "{:?}", t.body);
+    assert_eq!(step_of(&t.body, "find").0, "skipped");
+    assert_eq!(step_of(&t.body, "groups").0, "skipped");
+    let Value::Array(steps) = get(&t.body, "steps") else {
+        panic!()
+    };
+    assert!(
+        steps.iter().all(|s| text(s, "state") != "failed"),
+        "{steps:?}"
+    );
+
+    // a person in no group: a warning, not a pass
+    dir.lock()
+        .unwrap()
+        .person("guest", PASSWORDS.guest.as_str(), &[]);
+    let t = env
+        .call(
+            "POST",
+            "/api/sign-in/methods/corp/test",
+            Some(&admin),
+            Some(map([("user", Value::from("guest"))])),
+        )
+        .await;
+    assert_eq!(step_of(&t.body, "groups").0, "warning");
+
+    server.abort();
     env.stop();
 }

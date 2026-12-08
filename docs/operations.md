@@ -408,6 +408,11 @@ gateway: {
   are read at start and sealed in the users store; no call returns them. A
   method of the file is applied when the file adds it or changed it since the
   last start; otherwise what was edited in Studio stays.
+- **Taking a method out of the file does not remove it.** The file only adds
+  and replaces: the method stays in the users store, its button stays and its
+  people keep signing in. To stop it, remove it in Studio (the method ›
+  *Remove*), or first set `enabled: false` in the file and start `wyrmd`, then
+  take it out of the file.
 - **Register with the IdP** the redirect URI
   `<public_url>/api/sso/<id>/callback` as a confidential (web) client with the
   authorization-code grant. Ask for a refresh token (`offline_access`): the

@@ -85,7 +85,13 @@ enum SignInStepState implements WireName {
   failed('failed'),
 
   /// Only a real sign-in proves it.
-  pending('pending');
+  pending('pending'),
+
+  /// It answered, but what it found needs a look (no group read).
+  warning('warning'),
+
+  /// Not run: the test was not given what it needs (no person named).
+  skipped('skipped');
 
   @override
   final String wire;
@@ -695,6 +701,17 @@ abstract class HandRole with _$HandRole {
     /// When it ends; null: no end.
     int? until,
   }) = _HandRole;
+
+  /// One `by_hand` row of `/api/users/<name>` and `/api/me`.
+  static HandRole fromValue(Value v, String path) {
+    final x = WireMap.of(v, path);
+    return HandRole(
+      role: x.str('role'),
+      by: x.str('by'),
+      at: x.integer('at'),
+      until: x.integerOrNull('until'),
+    );
+  }
 }
 
 /// `GET /api/users/<name>`: where the account comes from, the roles from
@@ -748,15 +765,7 @@ abstract class GatewayUserDetail with _$GatewayUserDetail {
       groupRoles: m.stringsOr('group_roles'),
       signedIn: m.integerOrNull('signed_in'),
       checked: m.integerOrNull('checked'),
-      byHand: m.listOr('by_hand', (h, path) {
-        final x = WireMap.of(h, path);
-        return HandRole(
-          role: x.str('role'),
-          by: x.str('by'),
-          at: x.integer('at'),
-          until: x.integerOrNull('until'),
-        );
-      }),
+      byHand: m.listOr('by_hand', HandRole.fromValue),
     );
   }
 }

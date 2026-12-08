@@ -17,6 +17,7 @@ import '../containers/unlock_panel.dart';
 import '../containers/welcome_panel.dart';
 import '../indicators/biometric_icon.dart';
 import '../models/gateway_note.dart';
+import '../models/group_names.dart';
 import '../models/tone.dart';
 import '../models/value_changed.dart';
 import '../shell/window_bar.dart';
@@ -514,8 +515,9 @@ class LogInScreen extends StatelessWidget {
       account: n.account,
       facts: [
         s.noRoleSignedInWith(method ?? s.noRoleSignedInLocal),
-        if (n.groups.isNotEmpty) s.noRoleGroups(n.groups.join(', ')),
+        if (n.groups.isNotEmpty) s.noRoleGroups(groupNames(n.groups)),
       ].join(' · '),
+      factsTip: groupsTip(n.groups),
       title: switch (n.stage) {
         NoRoleStage.asked => s.noRoleWaitingTitle,
         NoRoleStage.declined => s.noRoleDeclinedTitle,
@@ -608,7 +610,22 @@ class LogInScreen extends StatelessWidget {
             if (w.otherSites.isNotEmpty) s.reachesSites(_list(w.otherSites)),
           ].join(' · '),
         if (w.links > 0) s.linksCount(w.links),
-        if (w.via case final via?) s.noRoleSignedInWith(via),
+        // Where the roles came from: the groups of the method (which also
+        // says how the person signed in), and each role by hand.
+        if (w.via case final via?)
+          if (w.groupRoles.isEmpty)
+            s.noRoleSignedInWith(via)
+          else
+            s.welcomeRolesFromGroups(_list(w.groupRoles), via),
+        for (final h in w.handRoles)
+          s.welcomeRoleByHand(
+            h.role,
+            h.by.replaceFirst('user:', ''),
+            switch (h.until) {
+              final t? => s.signInUntil(Formats.shortDate(t)),
+              null => s.signInNoEnd,
+            },
+          ),
       ],
     );
   }

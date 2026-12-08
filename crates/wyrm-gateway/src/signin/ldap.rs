@@ -298,13 +298,52 @@ async fn find(m: &Ldap, ldap: &mut ldap3::Ldap, names: &Names) -> Result<Option<
     }))
 }
 
-/// The groups of the entry, as the method reads them.
+/// How the groups of an entry were read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GroupsRead {
+    /// Groups in groups, by Active Directory's rule.
+    Nested,
+    /// The groups that name the person, without the groups around them.
+    Direct,
+    /// `nested` was asked, but the directory gave none by that rule (it is not Active
+    /// Directory, or the person is in no group): read directly instead.
+    DirectAfterNested,
+}
+
+/// The groups of the entry, as the method reads them. A directory that does not know
+/// `LDAP_MATCHING_RULE_IN_CHAIN` (OpenLDAP) answers it with no group or an error, so
+/// `nested` falls back to the direct read.
 async fn groups(m: &Ldap, ldap: &mut ldap3::Ldap, e: &Entry) -> Result<Vec<String>, String> {
+    groups_read(m, ldap, e).await.map(|(g, _)| g)
+}
+
+async fn groups_read(
+    m: &Ldap,
+    ldap: &mut ldap3::Ldap,
+    e: &Entry,
+) -> Result<(Vec<String>, GroupsRead), String> {
+    if m.nested {
+        let dn = escape(&e.found.dn);
+        match search_groups(m, ldap, &format!("(member:{IN_CHAIN}:={dn})")).await {
+            Ok(g) if !g.is_empty() => return Ok((g, GroupsRead::Nested)),
+            Ok(_) | Err(_) => {
+                return direct_groups(m, ldap, e)
+                    .await
+                    .map(|g| (g, GroupsRead::DirectAfterNested))
+            }
+        }
+    }
+    direct_groups(m, ldap, e)
+        .await
+        .map(|g| (g, GroupsRead::Direct))
+}
+
+/// The groups that name the person: `memberOf` of the entry, or a search of `member`.
+async fn direct_groups(m: &Ldap, ldap: &mut ldap3::Ldap, e: &Entry) -> Result<Vec<String>, String> {
     let dn = escape(&e.found.dn);
-    let filter = match (m.nested, m.groups) {
-        (false, GroupsBy::MemberOf) => return Ok(e.found.groups.clone()),
-        (true, _) => format!("(member:{IN_CHAIN}:={dn})"),
-        (false, GroupsBy::Member) => {
+    let filter = match m.groups {
+        GroupsBy::MemberOf => return Ok(e.found.groups.clone()),
+        GroupsBy::Member => {
             let by_uid = e
                 .uid
                 .as_deref()
@@ -313,11 +352,20 @@ async fn groups(m: &Ldap, ldap: &mut ldap3::Ldap, e: &Entry) -> Result<Vec<Strin
             format!("(|(member={dn})(uniqueMember={dn}){by_uid})")
         }
     };
+    search_groups(m, ldap, &filter).await
+}
+
+/// The DNs of the group entries `filter` finds under the group base.
+async fn search_groups(
+    m: &Ldap,
+    ldap: &mut ldap3::Ldap,
+    filter: &str,
+) -> Result<Vec<String>, String> {
     let base = m.group_base.as_deref().unwrap_or(&m.user_base);
     let (entries, _) = ldap
         .with_search_options(SearchOptions::new().sizelimit(MAX_GROUPS))
         .with_timeout(timeout(m))
-        .search(base, Scope::Subtree, &filter, vec!["1.1"])
+        .search(base, Scope::Subtree, filter, vec!["1.1"])
         .await
         .and_then(|r| r.non_error())
         .map_err(|e| e.to_string())?;
@@ -460,6 +508,10 @@ fn step(step: &'static str, at: Instant, r: Result<String, String>) -> Step {
         Ok(d) => (StepState::Ok, d),
         Err(d) => (StepState::Failed, d),
     };
+    step_as(step, at, state, detail)
+}
+
+fn step_as(step: &'static str, at: Instant, state: StepState, detail: String) -> Step {
     Step {
         step,
         state,
@@ -522,6 +574,14 @@ async fn test_inner(
         return out;
     };
     let at = Instant::now();
+    if user.trim().is_empty() {
+        // a test of the connection alone: the person's steps are not run
+        let skipped = |s| step_as(s, at, StepState::Skipped, "name a person to run it".into());
+        out.steps.push(skipped("find"));
+        out.steps.push(skipped("groups"));
+        unbind(&mut ldap).await;
+        return out;
+    }
     let Some(names) = Names::of(&user) else {
         out.steps.push(step("find", at, Err("a user name".into())));
         return out;
@@ -548,10 +608,27 @@ async fn test_inner(
     };
     let at = Instant::now();
     let mut found = entry.found.clone();
-    match groups(&m, &mut ldap, &entry).await {
-        Ok(g) => {
-            out.steps
-                .push(step("groups", at, Ok(format!("{} groups", g.len()))));
+    match groups_read(&m, &mut ldap, &entry).await {
+        Ok((g, how)) => {
+            let n = g.len();
+            let (state, detail) = match (n, how) {
+                (0, _) => (
+                    StepState::Warning,
+                    format!(
+                        "no group: check how groups are read ({}) and the group base",
+                        m.groups.name()
+                    ),
+                ),
+                (_, GroupsRead::Nested) => (StepState::Ok, format!("{n} groups, groups in groups too")),
+                (_, GroupsRead::Direct) => (StepState::Ok, format!("{n} groups")),
+                (_, GroupsRead::DirectAfterNested) => (
+                    StepState::Warning,
+                    format!(
+                        "{n} groups, read directly: the directory does not resolve groups in groups (not Active Directory); turn nested groups off"
+                    ),
+                ),
+            };
+            out.steps.push(step_as("groups", at, state, detail));
             found.groups = g;
         }
         Err(e) => out.steps.push(step("groups", at, Err(e))),

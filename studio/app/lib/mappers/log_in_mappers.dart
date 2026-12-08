@@ -319,7 +319,20 @@ WelcomeData? welcomeDataOf(Selectors r) =>
         links: r.nodes.linkCount,
         step: r.login.preload,
         late: r.login.preloadLate.toSet(),
-        via: signedInViaOf(r),
+        via: r.site.source ?? signedInViaOf(r),
+        groupRoles: r.site.groupRoles.unlock,
+        handRoles: [
+          for (final h in r.site.handRoles)
+            WelcomeHandRole(
+              role: h.role,
+              by: h.by,
+              until: h.until == null
+                  ? null
+                  : DateTime.fromMillisecondsSinceEpoch(
+                      h.until! * Duration.millisecondsPerSecond,
+                    ),
+            ),
+        ],
       )
     : null;
 

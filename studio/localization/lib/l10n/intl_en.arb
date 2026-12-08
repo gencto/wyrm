@@ -722,6 +722,8 @@
     "openingTree": "Opening the tree",
     "roleOnSite": "{role} on {site}",
     "reachesSites": "reaches {sites}",
+    "welcomeRolesFromGroups": "{roles} from your groups in {method}",
+    "welcomeRoleByHand": "{role} given by {by} ({end})",
     "listAnd": "{first} and {last}",
     "linksCount": "{n, plural, =1{1 link} other{{n} links}}",
     "showPassword": "Show password",

@@ -122,6 +122,7 @@ import 'package:wyrm_client/wyrm_client.dart'
         DevicePolicy,
         GatewayDevice,
         GatewayUserDetail,
+        HandRole,
         LocalMode,
         Perm,
         RefusalFacts,
@@ -2134,6 +2135,19 @@ extension type SelectSite(AppState _state) {
 
   /// Returns connected
   bool get connected => _state.site.connected;
+
+  /// The sign-in method of a company account, as it is named; null for a
+  /// local account (`/api/me` `source_label`).
+  String? get source => _state.site.source;
+
+  /// The groups the company sent at the last sign-in or re-check.
+  IList<String> get groups => _state.site.groups;
+
+  /// The roles those groups gave.
+  IList<String> get groupRoles => _state.site.groupRoles;
+
+  /// The roles an admin gave by hand, with their ends.
+  IList<HandRole> get handRoles => _state.site.handRoles;
 
   /// The site on screen: the one picked in the switcher, else the one
   /// logged into.

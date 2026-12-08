@@ -9,7 +9,14 @@ import '../theme/typography.dart';
 import 'quality_mark.dart';
 
 /// The result of one check.
-enum CheckResult { ok, failed, skipped }
+enum CheckResult {
+  ok,
+  failed,
+  skipped,
+
+  /// Passed, but what it found needs a look.
+  warning,
+}
 
 /// One check of a package: a title, its result, a mono detail.
 final class CheckRowVm extends Equatable {
@@ -61,11 +68,13 @@ class CheckList extends StatelessWidget {
                         .ok => Mark.check,
                         .failed => Mark.cross,
                         .skipped => Mark.dashed,
+                        .warning => Mark.ring,
                       },
                       color: switch (rows[i].result) {
                         .ok => c.good,
                         .failed => c.bad,
                         .skipped => c.muted,
+                        .warning => c.warn,
                       },
                     ),
                   ),
@@ -86,9 +95,11 @@ class CheckList extends StatelessWidget {
                             rows[i].detail,
                             style: mono(
                               size: FontSizes.sm,
-                              color: rows[i].result == .failed
-                                  ? c.badText
-                                  : c.text3,
+                              color: switch (rows[i].result) {
+                                .failed => c.badText,
+                                .warning => c.warn,
+                                _ => c.text3,
+                              },
                             ),
                           ),
                       ],

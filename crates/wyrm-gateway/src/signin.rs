@@ -41,6 +41,10 @@ wyrm_core::name_enum! {
         Failed => "failed",
         /// Only a real sign-in proves it.
         Pending => "pending",
+        /// It answered, but what it found needs a look (no group read).
+        Warning => "warning",
+        /// Not run: the test was not given what it needs (no person named).
+        Skipped => "skipped",
     }
 }
 

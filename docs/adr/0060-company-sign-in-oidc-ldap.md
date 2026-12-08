@@ -180,5 +180,17 @@ The owner asked for a switch per method (2026-12-07). A method has `enabled` (ab
 - **Audit**: `sign_in` with change `off` or `on`.
 - **An edit keeps the state.** `PUT /api/sign-in/methods/<id>` without `enabled` leaves the method on or off, as it leaves the secret; only `POST` and the file read a missing `enabled` as on.
 - **Stored bytes.** On is the nil value of the field and is not written, so a method that is on keeps the bytes (and a file method keeps the seed mark) it had before the field. A later field of a method follows the same rule, or the next start lets every file method win over Studio once.
+- **A method taken out of the file stays** (decided 2026-12-08): the file adds and replaces methods, it never removes one, so a line deleted by mistake cannot lock people out at the next start. Removal is an explicit act: *Remove* in Studio, or `enabled: false` in the file before the line goes. `docs/operations.md` says so.
 - **From the file**: `enabled: false` in `wyrmd.json5` is part of the method, so changing it in the file wins over Studio as any other row does. The file is not held by the turn-off guard (whoever edits it can also fix it), but `local: "off"` in the file is checked against the methods that are on, so a file that turns off the last LDAP method reaching an admin while asking for `off` stops `wyrmd` with `gateway.sign_in.local: …`.
 - **Studio**: a *Run* group in the method's inspector, *Turn the method off* (asks first) and *Turn the method on*; an `off` tag in the table and an `off` pill in the inspector.
+
+## Amendment 3 (2026-12-08): what the live run found
+
+The live run of 2026-12-07 (Keycloak and OpenLDAP) found five gaps; the owner asked for all of them to be fixed at once.
+
+- **Nested groups on a directory that is not Active Directory.** `LDAP_MATCHING_RULE_IN_CHAIN` exists only in Active Directory. With `nested: true`, a search for nested groups that finds nothing or is refused falls back to the direct groups (`memberOf`, else a `member` / `uniqueMember` / `memberUid` search). *Test with a user* marks the groups step `warning` when the groups were read that way ("turn nested groups off") and when the person has no group at all.
+- **Steps the test cannot run.** *Test the connection* without a person marks *Find the user* and *Read the groups* `skipped` ("name a person to run it"), not failed. Step states are `ok`, `failed`, `pending`, `warning`, `skipped`; Studio draws `warning` as an amber ring.
+- **A method taken out of the file stays** (Amendment 2).
+- **Group names.** Studio shows an LDAP group by the value of its first RDN (`cn=OT-Engineers,ou=Groups,…` → `OT-Engineers`) in *Test with a user*, *Check a person*, the access requests and the no-role panel; the full DNs are in the tooltip. Names that are not DNs are shown as they are.
+- **Where the roles come from.** `GET /api/me` of a company account adds `source`, `source_label`, `groups`, `group_roles` and `by_hand` (`role`, `by`, `at`, `until`), as `GET /api/users/<name>` gives them; a local account gets none of them. The Welcome says "`<roles>` from your groups in `<method>`" and one line per role by hand. MCP `whoami` does not carry them.
+- **Find on this network.** Picking a found gateway (or trusting its CA) closes the list, so the full form with the company buttons shows (`unlock-discover.md` §4).

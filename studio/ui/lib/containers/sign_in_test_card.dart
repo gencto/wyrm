@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../alerts/notice.dart';
 import '../buttons/button.dart';
 import '../indicators/check_list.dart';
+import '../models/group_names.dart';
 import '../models/tone.dart';
 import '../theme/spacing.dart';
 
@@ -35,8 +36,9 @@ enum SignInTestStepKind {
 }
 
 /// How a step of a test ended; [pending] is one only a real sign-in can
-/// finish.
-enum SignInTestStepState { ok, failed, pending }
+/// finish, [warning] passed but needs a look, [skipped] was not run (no
+/// person named).
+enum SignInTestStepState { ok, failed, pending, warning, skipped }
 
 /// One step of a test: what was checked, how it ended, how long it took.
 final class SignInTestStepVm extends Equatable {
@@ -134,13 +136,14 @@ class SignInTestCard extends StatelessWidget {
           rows: [
             for (final s in vm.steps)
               CheckRowVm(
-                title: s.state == .pending
+                title: s.state == .pending || s.state == .skipped
                     ? s.kind?.label ?? s.name
                     : S.current.signInStepTime(s.kind?.label ?? s.name, s.ms),
                 result: switch (s.state) {
                   .ok => .ok,
                   .failed => .failed,
-                  .pending => .skipped,
+                  .pending || .skipped => .skipped,
+                  .warning => .warning,
                 },
                 detail: s.detail,
               ),
@@ -156,7 +159,8 @@ class SignInTestCard extends StatelessWidget {
               tone: found.roles.isEmpty ? Tone.warn : Tone.good,
               detail: found.groups.isEmpty
                   ? null
-                  : S.current.signInGroupsOf(found.groups.join(', ')),
+                  : S.current.signInGroupsOf(groupNames(found.groups)),
+              detailTip: groupsTip(found.groups),
             ),
           )
         else if (!failed && vm.browser && pending)

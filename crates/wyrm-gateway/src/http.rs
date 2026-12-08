@@ -996,22 +996,32 @@ async fn me(State(st): State<AppState>, Auth(p): Auth) -> ApiResult {
             ])
         })
         .collect();
-    Ok(cbor(
-        StatusCode::OK,
-        &map([
-            ("sub", Value::Str(p.name)),
-            (
-                "roles",
-                Value::Array(p.roles.into_iter().map(Value::Str).collect()),
-            ),
-            ("grants", Value::Array(grants)),
-            ("max", Value::from(p.grants.max.name())),
-            ("exp", Value::UInt(p.claims.exp)),
-            // The site the gateway serves (peer sites: its `upstream` and
-            // `downstream` sections).
-            ("site", Value::Str(st.gw.site().to_owned())),
-        ]),
-    ))
+    // A company user also learns where its roles come from (ADR 0060 §3.2): the Welcome
+    // names them, and screens limited to company groups read the groups.
+    let source: BTreeMap<String, Value> = st
+        .gw
+        .user(&p.name)
+        .and_then(|u| {
+            u.company
+                .as_ref()
+                .map(|c| crate::signin::api::role_source(&st.gw, c, &u.roles))
+        })
+        .unwrap_or_default();
+    let mut out = source;
+    out.extend([
+        ("sub".to_owned(), Value::Str(p.name)),
+        (
+            "roles".to_owned(),
+            Value::Array(p.roles.into_iter().map(Value::Str).collect()),
+        ),
+        ("grants".to_owned(), Value::Array(grants)),
+        ("max".to_owned(), Value::from(p.grants.max.name())),
+        ("exp".to_owned(), Value::UInt(p.claims.exp)),
+        // The site the gateway serves (peer sites: its `upstream` and
+        // `downstream` sections).
+        ("site".to_owned(), Value::Str(st.gw.site().to_owned())),
+    ]);
+    Ok(cbor(StatusCode::OK, &Value::Map(out)))
 }
 
 async fn list_users(State(st): State<AppState>, _: Admin) -> ApiResult {

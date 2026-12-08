@@ -119,6 +119,8 @@ extension on SignInStepState {
     SignInStepState.ok => .ok,
     SignInStepState.failed => .failed,
     SignInStepState.pending => .pending,
+    SignInStepState.warning => .warning,
+    SignInStepState.skipped => .skipped,
   };
 }
 

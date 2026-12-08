@@ -276,6 +276,45 @@ void main() {
       );
     });
 
+    test('identity: a company account says where its roles come from', () {
+      VMap base(Map<String, Value> more) => VMap({
+        'sub': const VStr('olena.k'),
+        'roles': VArray([const VStr('operator'), const VStr('engineer')]),
+        'grants': VArray([]),
+        'max': const VStr('write'),
+        'exp': const VInt(1000),
+        'site': const VStr('plant'),
+        ...more,
+      });
+      final local = GatewayIdentity.fromValue(base({}));
+      expect(local.source, isNull);
+      expect(local.groups, isEmpty);
+      expect(local.byHand, isEmpty);
+
+      final me = GatewayIdentity.fromValue(
+        base({
+          'source': const VStr('corp'),
+          'source_label': const VStr('CORP'),
+          'groups': VArray([const VStr('cn=OT-Operators,dc=corp')]),
+          'group_roles': VArray([const VStr('operator')]),
+          'by_hand': VArray([
+            VMap({
+              'role': const VStr('engineer'),
+              'by': const VStr('user:admin'),
+              'at': const VInt(10),
+              'until': const VInt(99),
+            }),
+          ]),
+        }),
+      );
+      expect(me.sourceLabel, 'CORP');
+      expect(me.groups, ['cn=OT-Operators,dc=corp']);
+      expect(me.groupRoles, ['operator']);
+      expect(me.byHand, [
+        const HandRole(role: 'engineer', by: 'user:admin', at: 10, until: 99),
+      ]);
+    });
+
     test('identity: levels by name (the gateway) or by code', () {
       final me = GatewayIdentity.fromValue(
         VMap({

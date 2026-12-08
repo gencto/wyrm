@@ -1448,17 +1448,21 @@ class MessageLookup extends MessageLookupByLibrary {
   static String m617(mode) =>
       "З require_approval «${mode}» план вибраного варіанта виконує кроки запису без людини. Мітка — здогад асистента, а не перевірка. Прочитайте плитку, перш ніж вибрати її.";
 
-  static String m618(user) => "Вітаємо, ${user}";
+  static String m618(role, by, end) => "${role} — надано, ${by} (${end})";
 
-  static String m619(value) => "запустив би на ${value}";
+  static String m619(roles, method) => "${roles} — з ваших груп у ${method}";
 
-  static String m620(value) => "надіслав би ${value}";
+  static String m620(user) => "Вітаємо, ${user}";
 
-  static String m621(value) => "записав би ${value}";
+  static String m621(value) => "запустив би на ${value}";
 
-  static String m622(level) => "Щоб увімкнути, потрібен рівень ${level}";
+  static String m622(value) => "надіслав би ${value}";
 
-  static String m623(site) => "wyrmd на ${site}";
+  static String m623(value) => "записав би ${value}";
+
+  static String m624(level) => "Щоб увімкнути, потрібен рівень ${level}";
+
+  static String m625(site) => "wyrmd на ${site}";
 
   final messages = _notInlinedMessages(_notInlinedMessages);
   static Map<String, Function> _notInlinedMessages(_) => <String, Function>{
@@ -5719,7 +5723,9 @@ class MessageLookup extends MessageLookupByLibrary {
       "Вибір — це нове прохання. Його план перевіряють, і він чекає на ваше схвалення крок за кроком.",
     ),
     "waysOut": MessageLookupByLibrary.simpleMessage("Що далі"),
-    "welcomeUser": m618,
+    "welcomeRoleByHand": m618,
+    "welcomeRolesFromGroups": m619,
+    "welcomeUser": m620,
     "whatItRead": MessageLookupByLibrary.simpleMessage("Що прочитано"),
     "whyAnnounce": MessageLookupByLibrary.simpleMessage(
       "На брокері може бути вимкнено gateway.announce (захищені сайти), або його gateway слухає лише loopback.",
@@ -5780,10 +5786,10 @@ class MessageLookup extends MessageLookupByLibrary {
     "wordOrderReason": MessageLookupByLibrary.simpleMessage(
       "Задається типом даних: суфіксом _wswap, _bswap або _wbswap.",
     ),
-    "wouldRun": m619,
-    "wouldSend": m620,
-    "wouldWrite": m621,
-    "writableNeeds": m622,
+    "wouldRun": m621,
+    "wouldSend": m622,
+    "wouldWrite": m623,
+    "writableNeeds": m624,
     "wrongPassword": MessageLookupByLibrary.simpleMessage(
       "Неправильний користувач або пароль. Попросіть адміністратора скинути пароль; gateway ніколи не надсилає його поштою.",
     ),
@@ -5795,7 +5801,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "wsLinks": MessageLookupByLibrary.simpleMessage("Лінки"),
     "wsSites": MessageLookupByLibrary.simpleMessage("Сайти"),
     "wsSystem": MessageLookupByLibrary.simpleMessage("Система"),
-    "wyrmdOn": m623,
+    "wyrmdOn": m625,
     "yes": MessageLookupByLibrary.simpleMessage("так"),
     "youTag": MessageLookupByLibrary.simpleMessage("ВИ"),
     "yourAnswers": MessageLookupByLibrary.simpleMessage("Ваші відповіді"),

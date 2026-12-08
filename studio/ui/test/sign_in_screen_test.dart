@@ -293,10 +293,18 @@ void main() {
     expect(taps.asked, ['']);
   });
 
-  testWidgets('the welcome says which company sign-in it was', (t) async {
+  testWidgets('the welcome says which company sign-in it was and where '
+      'the roles came from', (t) async {
     await show(t, signIn(stage: .welcome));
 
     expect(find.text('Welcome, olena.k'), findsOneWidget);
-    expect(find.text('signed in with Microsoft Entra ID'), findsOneWidget);
+    expect(
+      find.text('engineer from your groups in Microsoft Entra ID'),
+      findsOneWidget,
+    );
+    expect(
+      find.text('operator-line2 given by admin (no end)'),
+      findsOneWidget,
+    );
   });
 }

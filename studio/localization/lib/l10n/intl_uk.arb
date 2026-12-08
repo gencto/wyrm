@@ -719,6 +719,8 @@
     "openingTree": "Відкриваємо дерево",
     "roleOnSite": "{role} на {site}",
     "reachesSites": "досягає {sites}",
+    "welcomeRolesFromGroups": "{roles} — з ваших груп у {method}",
+    "welcomeRoleByHand": "{role} — надано, {by} ({end})",
     "listAnd": "{first} і {last}",
     "linksCount": "{n, plural, one{{n} лінк} few{{n} лінки} other{{n} лінків}}",
     "showPassword": "Показати пароль",

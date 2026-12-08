@@ -114,10 +114,18 @@ final class WelcomeData extends Equatable {
     required this.late,
     this.role,
     this.via,
+    this.groupRoles = const [],
+    this.handRoles = const [],
   });
 
   final String user;
   final String site;
+
+  /// The roles the company groups gave (ADR 0060 §3.2).
+  final List<String> groupRoles;
+
+  /// The roles an admin gave by hand.
+  final List<WelcomeHandRole> handRoles;
 
   /// The company sign-in the session came from, as the gateway names it;
   /// null for a local account.
@@ -148,7 +156,25 @@ final class WelcomeData extends Equatable {
     step,
     late,
     via,
+    groupRoles,
+    handRoles,
   ];
+}
+
+/// A role an admin gave by hand, as the Welcome names it.
+final class WelcomeHandRole extends Equatable {
+  const WelcomeHandRole({required this.role, required this.by, this.until});
+
+  final String role;
+
+  /// `user:<admin>`.
+  final String by;
+
+  /// When it ends; null: no end.
+  final DateTime? until;
+
+  @override
+  List<Object?> get props => [role, by, until];
 }
 
 /// After a password log-in: `Unlock with <name> next time?` (board

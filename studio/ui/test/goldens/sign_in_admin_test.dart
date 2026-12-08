@@ -45,6 +45,10 @@ void main() {
     (t) => shoot(t, 'sign_in_off', signInAdmin(.ldap, corpOff: true)),
   );
   testWidgets(
+    'SignInLdap, groups read directly',
+    (t) => shoot(t, 'sign_in_ldap_warn', signInAdmin(.ldap, ldapWarn: true)),
+  );
+  testWidgets(
     'SignInLocal',
     (t) => shoot(t, 'sign_in_local', signInAdmin(.local)),
   );

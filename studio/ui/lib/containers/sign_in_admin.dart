@@ -8,6 +8,7 @@ import '../buttons/button.dart';
 import '../indicators/app_icon.dart';
 import '../indicators/status_pill.dart';
 import '../inputs/input_form_field.dart';
+import '../models/group_names.dart';
 import '../models/tone.dart';
 import '../models/value_changed.dart';
 import '../tables/row_table.dart';
@@ -857,7 +858,11 @@ class SignInAdmin extends StatelessWidget {
                 ].join(' · '),
               ),
               if (!p.local) ...[
-                FactVm(label: s.signInPersonGroups, value: _list(p.groups)),
+                FactVm(
+                  label: s.signInPersonGroups,
+                  value: groupNames(p.groups),
+                  tip: groupsTip(p.groups),
+                ),
                 FactVm(
                   label: s.signInPersonFromGroups,
                   value: _list(p.groupRoles),

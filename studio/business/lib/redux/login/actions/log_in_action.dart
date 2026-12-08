@@ -274,6 +274,10 @@ Future<AppState> openedSession(
       max: me.max,
       connected: true,
       grants: [for (final g in me.grants) Grant(key: g.k, level: g.p)].lock,
+      source: me.sourceLabel ?? me.source,
+      groups: me.groups.lock,
+      groupRoles: me.groupRoles.lock,
+      handRoles: me.byHand.lock,
     ),
   );
 }

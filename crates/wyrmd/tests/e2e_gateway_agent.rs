@@ -332,7 +332,11 @@ async fn gateway_in_wyrmd() {
         .unwrap()
         .unwrap();
     let split = resp.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
-    assert!(resp.starts_with(b"HTTP/1.1 200"), "login ok: {}", String::from_utf8_lossy(&resp));
+    assert!(
+        resp.starts_with(b"HTTP/1.1 200"),
+        "login ok: {}",
+        String::from_utf8_lossy(&resp)
+    );
     let Value::Map(m) = wyrm_core::codec::from_slice::<Value>(&resp[split + 4..]).unwrap() else {
         panic!("login body is a map")
     };

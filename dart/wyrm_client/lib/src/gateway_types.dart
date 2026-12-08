@@ -307,7 +307,9 @@ abstract class GatewayUser with _$GatewayUser {
 }
 
 /// Who the session is (`GET /api/me`): `{sub, roles, grants, max, exp,
-/// site}`. Levels come as names; codes are read too.
+/// site}`, and for a company account where its roles come from (`source`,
+/// `source_label`, `groups`, `group_roles`, `by_hand`; ADR 0060 §3.2).
+/// Levels come as names; codes are read too.
 @freezed
 abstract class GatewayIdentity with _$GatewayIdentity {
   const GatewayIdentity._();
@@ -326,6 +328,20 @@ abstract class GatewayIdentity with _$GatewayIdentity {
 
     /// The site this gateway serves.
     required String site,
+
+    /// The sign-in method of a company account, by id and as it is named;
+    /// null for a local account.
+    String? source,
+    String? sourceLabel,
+
+    /// The groups the company sent at the last sign-in or re-check.
+    @Default(<String>[]) List<String> groups,
+
+    /// The roles those groups gave.
+    @Default(<String>[]) List<String> groupRoles,
+
+    /// The roles an admin gave by hand, with their ends.
+    @Default(<HandRole>[]) List<HandRole> byHand,
   }) = _GatewayIdentity;
 
   factory GatewayIdentity.fromValue(Value v) {
@@ -340,6 +356,11 @@ abstract class GatewayIdentity with _$GatewayIdentity {
       max: m.perm('max'),
       exp: m.integer('exp'),
       site: m.str('site'),
+      source: m.strOrNull('source'),
+      sourceLabel: m.strOrNull('source_label'),
+      groups: m.stringsOr('groups'),
+      groupRoles: m.stringsOr('group_roles'),
+      byHand: m.listOr('by_hand', HandRole.fromValue),
     );
   }
 }

@@ -702,35 +702,49 @@ async fn user_detail(State(st): State<AppState>, _: Admin, Path(name): Path<Stri
             m.insert("source".into(), Value::from(super::store::LOCAL));
         }
         Some(c) => {
-            m.insert("source".into(), Value::from(c.source.as_str()));
-            if let Some(method) = st.gw.sign_in_method(&c.source) {
-                m.insert("source_label".into(), Value::from(method.label()));
-                m.insert("source_kind".into(), Value::from(method.kind().name()));
-            }
+            m.extend(role_source(&st.gw, c, &u.roles));
             m.insert("subject".into(), Value::from(c.subject.as_str()));
-            m.insert("groups".into(), strs(&c.groups));
-            m.insert("group_roles".into(), strs(&u.roles));
             m.insert("signed_in".into(), Value::UInt(c.signed_in));
             m.insert("checked".into(), Value::UInt(c.checked));
-            let hand = c
-                .by_hand
-                .iter()
-                .map(|h| {
-                    let mut r = BTreeMap::from([
-                        ("role".to_owned(), Value::from(h.role.as_str())),
-                        ("by".to_owned(), Value::from(h.by.as_str())),
-                        ("at".to_owned(), Value::UInt(h.at)),
-                    ]);
-                    if let Some(u) = h.until {
-                        r.insert("until".into(), Value::UInt(u));
-                    }
-                    Value::Map(r)
-                })
-                .collect();
-            m.insert("by_hand".into(), Value::Array(hand));
         }
     }
     Ok(cbor(StatusCode::OK, &Value::Map(m)))
+}
+
+/// Where a company user's roles come from, as `GET /api/users/<name>` and `GET /api/me`
+/// give it: the method (`source`, its `source_label` and `source_kind`), the `groups` as
+/// last read, the roles they gave (`group_roles`) and the roles `by_hand` with their ends.
+pub(crate) fn role_source(
+    gw: &Gateway,
+    c: &crate::users::Company,
+    group_roles: &[String],
+) -> BTreeMap<String, Value> {
+    let mut m = BTreeMap::from([
+        ("source".to_owned(), Value::from(c.source.as_str())),
+        ("groups".to_owned(), strs(&c.groups)),
+        ("group_roles".to_owned(), strs(group_roles)),
+    ]);
+    if let Some(method) = gw.sign_in_method(&c.source) {
+        m.insert("source_label".into(), Value::from(method.label()));
+        m.insert("source_kind".into(), Value::from(method.kind().name()));
+    }
+    let hand = c
+        .by_hand
+        .iter()
+        .map(|h| {
+            let mut r = BTreeMap::from([
+                ("role".to_owned(), Value::from(h.role.as_str())),
+                ("by".to_owned(), Value::from(h.by.as_str())),
+                ("at".to_owned(), Value::UInt(h.at)),
+            ]);
+            if let Some(u) = h.until {
+                r.insert("until".into(), Value::UInt(u));
+            }
+            Value::Map(r)
+        })
+        .collect();
+    m.insert("by_hand".into(), Value::Array(hand));
+    m
 }
 
 /// `POST /api/users/<name>/hand-roles {role, until?}`: a role by hand on a company user.

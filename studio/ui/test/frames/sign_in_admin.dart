@@ -122,6 +122,50 @@ const _ldapTest = SignInTestCardVm(
   ),
 );
 
+/// A directory that does not resolve groups in groups (OpenLDAP with
+/// nested groups on): the groups were read directly, with a warning, and
+/// the person's groups are DNs, shown by their first part.
+const _ldapWarnTest = SignInTestCardVm(
+  steps: [
+    SignInTestStepVm(
+      kind: SignInTestStepKind.connect,
+      name: 'connect',
+      state: SignInTestStepState.ok,
+      ms: 18,
+      detail: 'ldap.corp.example',
+    ),
+    SignInTestStepVm(
+      kind: SignInTestStepKind.bind,
+      name: 'bind',
+      state: SignInTestStepState.ok,
+      ms: 6,
+    ),
+    SignInTestStepVm(
+      kind: SignInTestStepKind.find,
+      name: 'find',
+      state: SignInTestStepState.ok,
+      ms: 4,
+    ),
+    SignInTestStepVm(
+      kind: SignInTestStepKind.groups,
+      name: 'groups',
+      state: SignInTestStepState.warning,
+      ms: 9,
+      detail:
+          '2 groups read directly: the directory does not resolve groups in '
+          'groups (not Active Directory); turn nested groups off',
+    ),
+  ],
+  found: SignInTestFoundVm(
+    name: 'olena.k',
+    roles: ['engineer'],
+    groups: [
+      'cn=OT-Engineers,ou=Groups,dc=corp,dc=example',
+      'cn=All-Staff,ou=Groups,dc=corp,dc=example',
+    ],
+  ),
+);
+
 /// The requests of board *SignInRequests*; [answered] folds the first.
 List<AccessRequestVm> signInRequests({bool answered = false}) => [
   AccessRequestVm(
@@ -167,9 +211,13 @@ SignInAdminVm signInAdminData(
   bool busy = false,
   bool locked = false,
   bool corpOff = false,
+  bool ldapWarn = false,
 }) => SignInAdminVm(
   site: 'plant',
-  methods: [_entra, if (directory) _corp(enabled: !corpOff)],
+  methods: [
+    _entra,
+    if (directory) _corp(enabled: !corpOff),
+  ],
   picked: switch (frame) {
     .methods => 'entra',
     .ldap => 'corp',
@@ -177,7 +225,7 @@ SignInAdminVm signInAdminData(
   },
   test: switch (frame) {
     .methods => _oidcTest,
-    .ldap => _ldapTest,
+    .ldap => ldapWarn ? _ldapWarnTest : _ldapTest,
     .local || .requests => null,
   },
   testOf: switch (frame) {
@@ -203,6 +251,7 @@ Widget signInAdmin(
   bool busy = false,
   bool locked = false,
   bool corpOff = false,
+  bool ldapWarn = false,
 }) => AccessPage(
   vm: AccessVm(
     site: 'plant',
@@ -219,6 +268,7 @@ Widget signInAdmin(
       busy: busy,
       locked: locked,
       corpOff: corpOff,
+      ldapWarn: ldapWarn,
     ),
   ),
   onTab: (_) {},

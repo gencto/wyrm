@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../buttons/button.dart';
+import '../models/group_names.dart';
 import '../models/tone.dart';
 import '../theme/extensions/colors.dart';
 import '../theme/radii.dart';
@@ -39,6 +40,7 @@ final class NoRolePanelVm extends Equatable {
     required this.title,
     required this.text,
     required this.signOut,
+    this.factsTip,
     this.card,
     this.messageLabel,
     this.ask,
@@ -50,6 +52,9 @@ final class NoRolePanelVm extends Equatable {
   final String initials;
   final String account;
   final String facts;
+
+  /// The tooltip of [facts]: the company's group names whole.
+  final String? factsTip;
 
   final String title;
   final String text;
@@ -72,6 +77,7 @@ final class NoRolePanelVm extends Equatable {
     initials,
     account,
     facts,
+    factsTip,
     title,
     text,
     card,
@@ -229,9 +235,12 @@ class _NoRolePanelState extends State<NoRolePanel> {
                   color: c.text1,
                 ),
               ),
-              Text(
-                widget.vm.facts,
-                style: TextStyle(fontSize: FontSizes.sm, color: c.text4),
+              withGroupsTip(
+                widget.vm.factsTip,
+                Text(
+                  widget.vm.facts,
+                  style: TextStyle(fontSize: FontSizes.sm, color: c.text4),
+                ),
               ),
             ],
           ),

@@ -141,10 +141,7 @@ void main() {
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await settle(tester, 5000);
     await shot(tester, 's01_gateway');
-    // The found list stays open after the pick, and while it is open the
-    // form is the compact one, without the company sign-in: close it.
-    await tester.tap(find.text('Find on this network'));
-    await settle(tester, 2000);
+    // The pick (or the trust) closed the found list: the full form shows.
     await until(tester, find.text('Continue with $oidcLabel'));
     await shot(tester, 's02_methods');
 

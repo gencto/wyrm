@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../indicators/app_icon.dart';
 import '../indicators/app_icon_view.dart';
+import '../models/group_names.dart';
 import '../models/tone.dart';
 import '../theme/extensions/colors.dart';
 import '../theme/radii.dart';
@@ -12,7 +13,12 @@ import '../theme/typography.dart';
 
 /// A notice: what happened, in the tone of the outcome.
 final class NoticeVm extends Equatable {
-  const NoticeVm({required this.message, required this.tone, this.detail});
+  const NoticeVm({
+    required this.message,
+    required this.tone,
+    this.detail,
+    this.detailTip,
+  });
 
   final String message;
   final Tone tone;
@@ -20,8 +26,11 @@ final class NoticeVm extends Equatable {
   /// The broker's own words or a key, in mono under the message.
   final String? detail;
 
+  /// The tooltip of [detail]: what it shows cut, whole.
+  final String? detailTip;
+
   @override
-  List<Object?> get props => [message, tone, detail];
+  List<Object?> get props => [message, tone, detail, detailTip];
 }
 
 /// Board *Design system* §06 notices: radius 8, the tone's tint and line.
@@ -78,11 +87,14 @@ class Notice extends StatelessWidget {
                   ),
                 ),
                 if (vm.detail case final d?)
-                  SelectableText(
-                    d,
-                    style: mono(
-                      size: FontSizes.sm,
-                      color: light ? c.text2 : fg,
+                  withGroupsTip(
+                    vm.detailTip,
+                    SelectableText(
+                      d,
+                      style: mono(
+                        size: FontSizes.sm,
+                        color: light ? c.text2 : fg,
+                      ),
                     ),
                   ),
               ],

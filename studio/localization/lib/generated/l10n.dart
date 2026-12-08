@@ -5665,6 +5665,26 @@ class S {
     );
   }
 
+  /// `{roles} from your groups in {method}`
+  String welcomeRolesFromGroups(Object roles, Object method) {
+    return Intl.message(
+      '$roles from your groups in $method',
+      name: 'welcomeRolesFromGroups',
+      desc: '',
+      args: [roles, method],
+    );
+  }
+
+  /// `{role} given by {by} ({end})`
+  String welcomeRoleByHand(Object role, Object by, Object end) {
+    return Intl.message(
+      '$role given by $by ($end)',
+      name: 'welcomeRoleByHand',
+      desc: '',
+      args: [role, by, end],
+    );
+  }
+
   /// `{first} and {last}`
   String listAnd(Object first, Object last) {
     return Intl.message(

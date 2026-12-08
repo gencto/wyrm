@@ -140,6 +140,10 @@ Widget signIn({
               step: 0,
               late: {},
               via: _entra,
+              groupRoles: ['engineer'],
+              handRoles: [
+                WelcomeHandRole(role: 'operator-line2', by: 'user:admin'),
+              ],
             )
           : null,
     ),
