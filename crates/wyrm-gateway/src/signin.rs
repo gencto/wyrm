@@ -1428,6 +1428,23 @@ impl Gateway {
 mod tests {
     use super::*;
 
+    /// The seed marks of methods without an attribute mapping as SCHEMA 7 made them (commit
+    /// 042e5f47): an upgrade leaves every file's method that did not change as it is, so
+    /// the file does not win over an edit made in Studio once (ADR 0061 §2.1).
+    #[test]
+    fn a_seed_mark_stays_what_it_was() {
+        const MARKS: [&str; 3] = [
+            "89af0a84340b04f172e4a83fa815417b1ec5ff7847dd055563599388ae6abe91",
+            "2de9312bbc44d0e355b9f4c9160fbc05b8873422da3bace23c4bdf078dacc14c",
+            "e686c46f03125d26931612136bb4069aa99210eddcb996e7bbac63230f578d03",
+        ];
+        let st = State::new(b"golden state key").unwrap();
+        for (m, want) in store::tests::golden_methods().iter().zip(MARKS) {
+            let mark = st.seed_mark(m, Some("file secret")).unwrap();
+            assert_eq!(wyrm_core::hex::encode(&mark), want, "{}", m.id());
+        }
+    }
+
     #[test]
     fn account_names_come_from_both_forms() {
         assert_eq!(

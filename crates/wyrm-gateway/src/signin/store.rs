@@ -591,7 +591,7 @@ impl AccessRequest {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     pub(crate) fn ldap(id: &str) -> Ldap {
@@ -640,6 +640,81 @@ mod tests {
         assert_eq!(back, on);
         // on writes nothing: the bytes (and a file method's seed mark) of before
         assert_eq!(minicbor::to_vec(&on).unwrap(), old);
+    }
+
+    /// The methods of [`a_method_keeps_its_bytes`] and of the seed-mark test in
+    /// `signin.rs`: every field set that a method of SCHEMA 7 had.
+    pub(crate) fn golden_methods() -> [Method; 3] {
+        let mut l = ldap("corp");
+        l.group_base = Some("OU=groups,DC=corp".into());
+        l.role_map = vec![RoleMap {
+            group: "OT-Engineers".into(),
+            role: "engineer".into(),
+        }];
+        let mut off = l.clone();
+        off.id = "corp-off".into();
+        off.off = true;
+        let o = Oidc {
+            id: "entra".into(),
+            label: "Microsoft".into(),
+            issuer: "https://login.microsoftonline.com/t/v2.0".into(),
+            client_id: "wyrm".into(),
+            secret: vec![1, 2, 3],
+            secret_at: 7,
+            scopes: default_scopes(),
+            name_claim: DEFAULT_NAME_CLAIM.into(),
+            groups_claim: DEFAULT_GROUPS_CLAIM.into(),
+            recheck_h: 4,
+            reauth_days: 30,
+            role_map: vec![RoleMap {
+                group: "g1".into(),
+                role: "operator".into(),
+            }],
+            ca_pem: Some("PEM".into()),
+            seed: Some(vec![9]),
+            off: false,
+        };
+        [Method::Oidc(o), Method::Ldap(l), Method::Ldap(off)]
+    }
+
+    /// The CBOR of each golden method as SCHEMA 7 wrote it (commit 042e5f47).
+    const GOLDEN_CBOR: [&str; 3] = [
+        concat!(
+            "8200818e65656e747261694d6963726f736f6674782868747470733a2f2f6c6f67696e2e6d696372",
+            "6f736f66746f6e6c696e652e636f6d2f742f76322e30647779726d830102030783666f70656e6964",
+            "6770726f66696c656e6f66666c696e655f616363657373727072656665727265645f757365726e61",
+            "6d656667726f75707304181e8182626731686f70657261746f726350454d8109",
+        ),
+        concat!(
+            "8201819164636f727064434f52508178186c646170733a2f2f6463312e636f72702e6578616d706c",
+            "65656c64617073f66e434e3d7376632c44433d636f727080006744433d636f7270786d2826287c28",
+            "6f626a656374436c6173733d706572736f6e29286f626a656374436c6173733d757365722929287c",
+            "2873414d4163636f756e744e616d653d7b757365727d29287569643d7b757365727d292875736572",
+            "5072696e636970616c4e616d653d7b6c6f67696e7d292929686d656d6265724f66f405181e81826c",
+            "4f542d456e67696e6565727368656e67696e656572f6714f553d67726f7570732c44433d636f7270",
+        ),
+        concat!(
+            "8201819268636f72702d6f666664434f52508178186c646170733a2f2f6463312e636f72702e6578",
+            "616d706c65656c64617073f66e434e3d7376632c44433d636f727080006744433d636f7270786d28",
+            "26287c286f626a656374436c6173733d706572736f6e29286f626a656374436c6173733d75736572",
+            "2929287c2873414d4163636f756e744e616d653d7b757365727d29287569643d7b757365727d2928",
+            "757365725072696e636970616c4e616d653d7b6c6f67696e7d292929686d656d6265724f66f40518",
+            "1e81826c4f542d456e67696e6565727368656e67696e656572f6714f553d67726f7570732c44433d",
+            "636f7270f5",
+        ),
+    ];
+
+    /// A method that maps no attribute keeps the bytes it had before the mapping existed
+    /// (ADR 0061 §2.1): the seed mark of a file's method is an HMAC over them, so a change
+    /// here would make every seeded method win over Studio's edits once.
+    #[test]
+    fn a_method_keeps_its_bytes() {
+        for (m, want) in golden_methods().iter().zip(GOLDEN_CBOR) {
+            let bytes = minicbor::to_vec(m).unwrap();
+            assert_eq!(wyrm_core::hex::encode(&bytes), want, "{}", m.id());
+            let back: Method = minicbor::decode(&bytes).unwrap();
+            assert_eq!(&back, m);
+        }
     }
 
     #[test]
