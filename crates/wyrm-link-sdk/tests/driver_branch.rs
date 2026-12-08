@@ -262,6 +262,7 @@ impl Driver for Br {
         Ok(FolderImport {
             folder: node(BranchLevel::Folder, "imp", None, children),
             overwrite,
+            merge: false,
             report: [
                 ("points".to_owned(), Value::UInt(1)),
                 ("name".to_owned(), Value::Null),

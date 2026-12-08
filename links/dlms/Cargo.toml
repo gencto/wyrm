@@ -1,0 +1,49 @@
+[package]
+name = "wyrm-link-dlms"
+description = "WYRM DLMS/COSEM (IEC 62056) client on the driver framework (ADR 0004, 0059): TCP wrapper or HDLC, serial and optical probe, meters that dial in, register books"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[features]
+# In-process DLMS/COSEM meter simulator for tests and demos.
+sim = []
+bin = ["sim", "dep:clap", "tokio/rt-multi-thread", "tokio/signal"]
+# The link as a package binary (ADR 0021).
+process = ["wyrm-link-sdk/process"]
+
+[[bin]]
+name = "wyrm-dlms-sim"
+required-features = ["bin"]
+
+[[bin]]
+name = "wyrm-link-dlms"
+required-features = ["process"]
+
+[dependencies]
+wyrm-core.workspace = true
+wyrm-link-sdk.workspace = true
+tokio = { workspace = true, features = ["rt", "time", "macros", "sync", "net", "io-util"] }
+tracing.workspace = true
+thiserror.workspace = true
+# HDLC on RS-485 and the optical probe; no libudev (port listing reads sysfs on Linux).
+tokio-serial = { version = "5.4", default-features = false }
+clap = { workspace = true, optional = true }
+
+[dev-dependencies]
+wyrm-link-dlms = { path = ".", features = ["sim"] }
+wyrm-link-sdk = { workspace = true, features = ["harness"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "test-util"] }
+
+# The package (ADR 0021): `wyr link pack`.
+[package.metadata.wyrm-link]
+name = "dlms"
+description = "DLMS/COSEM (IEC 62056) electricity, gas, water and heat meters: TCP wrapper or HDLC, RS-485 and optical probe, meters that dial in, register books"
+bin = "wyrm-link-dlms"
+features = ["process"]
+
+[lints]
+workspace = true

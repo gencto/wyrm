@@ -2,6 +2,7 @@ import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 
 import '../../app_state.dart';
 import '../../common/action.dart';
+import '../../discovery/models/discovery_state.dart';
 import '../models/session_state.dart';
 
 /// Ends the session (docs/studio.md §5.1): closes every subscription and the
@@ -20,9 +21,13 @@ class LogOutAction extends Action with WaitingAction {
 /// [s] after a log out: what the broker filled is gone. Theme, language,
 /// the log-in form without its password and the device unlock (what this
 /// computer offers, the key of the form's user and why it last stopped)
-/// stay, so the log-in page shows the same unlock again (ADR 0050).
+/// stay, so the log-in page shows the same unlock again (ADR 0050). The
+/// CAs pinned per gateway stay too (ADR 0050 §2.3): a pin is the person's
+/// trust decision, not the session's, and the log-in page reaches a
+/// gateway of a site CA only through it.
 AppState loggedOut(AppState s) => AppState.initial().copyWith(
   theme: s.theme,
+  discovery: DiscoveryState(pins: s.discovery.pins),
   language: s.language,
   connectivity: s.connectivity,
   login: s.login.copyWith(password: null),

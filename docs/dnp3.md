@@ -1,0 +1,266 @@
+# DNP3 link
+
+`links/dnp3` is a DNP3 master (IEEE 1815-2012) on the driver framework
+(ADR 0004, ADR 0059 part 3). The codec is in the crate: FT3 link frames with
+CRC-16/DNP, the transport function, the application layer and the objects a
+master reads and commands. No DNP3 library is used.
+
+It reads outstations over TCP or a serial line, takes outstations that dial
+in to a listener, writes binary and analog outputs, and reads an
+outstation's register book (ADR 0059 part 2).
+
+## 1. Run it
+
+* Embedded in `wyrmd` as the driver `dnp3`, or as a process link: binary
+  `wyrm-link-dnp3` (feature `process`).
+* Simulator: `wyrm-dnp3-sim` (feature `bin`), section 9.
+
+## 2. Tree
+
+```
+<connection>/                tcp_client | serial_connection | tcp_listener
+  <outstation>/              one outstation by its link address
+    [<folder>/…]<point>      one value: type + index
+```
+
+A connection is one channel. Over one `tcp_client` or `serial_connection`
+the master can talk to several outstations (a terminal server, a multidrop
+line), each a device by its `outstation_address`. A `tcp_listener` is a
+port that outstations dial in to; each TCP session is a channel of its own.
+
+## 3. Parameters
+
+### TCP client (`tcp_client`)
+
+| Param | Default | |
+|---|---|---|
+| `host` | | outstation or terminal server |
+| `port` | 20000 | |
+| `master_address` | 1 | 0–65519 |
+| `timeout_ms` | 3000 | per request (100–60 000) |
+
+### Serial connection (`serial_connection`)
+
+| Param | Default | |
+|---|---|---|
+| `serial_port` | | `/dev/ttyUSB0`, `COM3`; "Rescan for serial ports" lists them |
+| `baud` | 9600 | 300–1 000 000 |
+| `data_bits` | 8 | 5–8 |
+| `parity` | `none` | `none`, `odd`, `even` |
+| `stop_bits` | 1 | 1–2 |
+| `master_address` | 1 | |
+| `timeout_ms` | 3000 | |
+
+The serial port is named `serial_port`, not `port`: the framework offers
+choices by parameter name across connection kinds, and the TCP kinds have a
+numeric `port`.
+
+### TCP listener (`tcp_listener`)
+
+| Param | Default | |
+|---|---|---|
+| `listen_host` | `127.0.0.1` | see section 8 |
+| `listen_port` | 20000 | |
+| `master_address` | 1 | |
+| `identify_by` | `link_address` | `link_address` or `peer_ip` |
+| `identify_s` | 10 | 1–600 s |
+| `allowed_peers` | empty | IPs or networks, comma-separated (`10.0.0.0/8, 192.168.1.7`); empty = any |
+| `auto_add` | true | an outstation that dials in appears as a device by itself |
+| `max_devices` | 100 | 1–10 000 |
+| `timeout_ms` | 3000 | |
+
+`allowed_peers` is parsed when the connection is added or edited: a bad
+entry refuses the edit. An IPv4 peer seen on an IPv6 socket
+(`::ffff:a.b.c.d`) matches its IPv4 network. Sessions open at once are
+bounded by `max_devices` + 16; more are closed.
+
+### Outstation (device)
+
+| Param | Default | |
+|---|---|---|
+| `outstation_address` | 1024 | 0–65519 |
+| `peer_ip` | empty | on a listener that identifies by peer IP: the outstation's IP (checked as an IP address) |
+| `integrity_s` | 300 | class 0 read this often; 0 = only after a (re)connect or a restart |
+| `event_s` | 5 | classes 1–3 read this often; 0 = only when IIN says events wait |
+| `unsolicited` | false | enable unsolicited responses of classes 1–3 (else disabled at start) |
+| `time_sync` | `none` | `none`, `lan` (record current time + g50 v3), `non_lan` (delay measure + g50 v1) |
+| `select_before_operate` | true | false = direct operate |
+| `ping_s` | 30 | a REQUEST_LINK_STATUS this often; 0 = none |
+
+### Point
+
+| Param | Default | |
+|---|---|---|
+| `type` | `binary_input` | `binary_input`, `double_bit_input`, `binary_output`, `counter`, `frozen_counter`, `analog_input`, `analog_output` |
+| `index` | | the point index in the outstation |
+| `poll_s` | 1 | how often the framework reads it from the image |
+| `scale`, `offset` | 1, 0 | value = raw × scale + offset |
+| `unit` | | |
+| `writable` | false | binary and analog outputs only |
+| `command` | `latch` | binary outputs: `latch`, `pulse`, `close_trip` |
+| `on_ms`, `off_ms` | 1000, 0 | pulse times of the CROB |
+| `ao_variation` | `int32` | analog outputs: `int32`, `int16`, `float32`, `float64` (g41 v1–v4) |
+
+## 4. Values
+
+Values are events. Each channel's task keeps one measurement image per
+outstation, filled by:
+
+* the **integrity poll** (class 0, plus classes 1–3): at the start of each
+  session, after a restart, and every `integrity_s`;
+* the **event poll** (classes 1–3): every `event_s`, and at once when IIN
+  says class events wait;
+* **unsolicited responses**, confirmed when the outstation asks.
+
+A framework poll sends the read that is due and answers the planned points
+from the image; a point the outstation never reported after an integrity
+poll is an error ("the outstation reports no analog input 7").
+
+The image is per outstation and per session: a new session of an
+outstation (a reconnect, a new dial-in) starts it empty, with the register
+book, and the integrity poll fills it again; a listener's image goes when
+its session ends. One image holds 10 000 points at most (a register book's
+bound): a point beyond them is not kept (logged at debug), the points in it
+are still updated.
+
+| Type | Static group | Value |
+|---|---|---|
+| binary input / output | g1 / g10 | bool |
+| double-bit input | g3 | 0 intermediate, 1 off, 2 on, 3 indeterminate |
+| counter / frozen counter | g20 / g21 | uint (float when scaled) |
+| analog input / output | g30 / g40 | float |
+
+All variations a master meets are decoded (with and without flags, 16/32
+bit, float, double, events with and without time, packed binaries).
+
+## 5. Quality, IIN and restarts
+
+* A point whose flags lack ONLINE or carry COMM_LOST is a point error with
+  its flag names (`bad/device_error`, value kept), e.g. `flags COMM_LOST`.
+* No answer within `timeout_ms`: the device goes stale, then bad
+  (`comm_fail`); a closed session fails the connection and stops its
+  children.
+* A response with another application sequence than the request's is
+  dropped and counted (`dropped`).
+* A channel takes frames only from the outstations the link sent a
+  request or a link status to on it, and on a listener from the
+  outstation the session was identified with. Frames from any other
+  source address are dropped and counted (`dropped`) before they make any
+  state (no image, no reassembly), so a stranger on a shared line or a
+  dial-in session cannot fill the master's memory. An outstation's
+  unsolicited response that comes before the master's first request to it
+  is dropped too; the integrity poll reads what it said.
+* A transport segment out of sequence drops the fragment being joined and
+  is counted (`dropped`).
+* IIN DEVICE_RESTART: the restart bit is cleared (write g80 v1 index 7),
+  an integrity poll follows, and the time is set when the device asks.
+* IIN NEED_TIME: the time is set by `time_sync` (`lan` when `none`).
+* The connection's diagnostics count `unsolicited` responses and `dropped`
+  frames and fragments beside the framework's counts.
+
+## 6. Writes
+
+* **Binary output**: a CROB (g12 v1). `latch`: LATCH_ON for true, LATCH_OFF
+  for false; `pulse`: PULSE_ON for true (false refused); `close_trip`: CLOSE
+  for true, TRIP for false (pulse, `on_ms`/`off_ms`).
+* **Analog output**: g41 in `ao_variation`; a value that does not fit it
+  (a fraction for an integer variation, out of range) is refused.
+* By SELECT then OPERATE (`select_before_operate`), else DIRECT_OPERATE.
+* A command whose status is not SUCCESS is a point error with the status's
+  name (`NOT_SUPPORTED`, `LOCAL`, …). Nothing is shown before the
+  read-back: the output's static object is read at once, then the
+  framework reads the point.
+
+## 7. Actions
+
+| Where | Action | Level | |
+|---|---|---|---|
+| `tcp_listener` | `sessions` | read | the open sessions: identity, peer, outstation address, since, frames in/out |
+| device | `read_register_book {refresh}` | read | the book as a table (below) |
+| device | `create_from_book {select, folder, merge, overwrite, poll_s, refresh}` | config | a folder of points of the rows picked |
+| device | `integrity_poll` | read | IIN, object count, count per type |
+| device | `read_attributes` | read | device attributes (g0, all variations) by name |
+| device | `time_sync {method}` | write | `lan` or `non_lan`; empty = the device's `time_sync` |
+| device | `enable_unsolicited` / `disable_unsolicited` | write | classes 1–3 |
+| device | `cold_restart` / `warm_restart` | config | the outstation's answer (time to wait) |
+
+### Register book
+
+`read_register_book` runs an integrity poll and reads the device
+attributes (g0 v254) and answers a table value `{columns, rows}` with the
+columns `id, address, name, type, unit, access, value, flags, variation,
+point`:
+
+* one row per point: `id` = `<prefix>_<index>` (`bi`, `dbi`, `bo`, `cnt`,
+  `fcnt`, `ai`, `ao`), `address` = `g30v1:7`, `access` `r` or `rw`
+  (outputs);
+* one row per attribute: `id` = `attr_<variation>`, `point` false.
+
+The book read last is kept for the session; `refresh: false` answers it.
+At most 10 000 rows.
+
+`create_from_book` picks rows by `select` (ids, comma-separated, each may
+end in `*`: `ai_*`; `*` = every point row) and makes the points in
+`folder`. With `merge` only points the device lacks are added; with
+`overwrite` a folder of that name is replaced. Created points are read
+only: set `writable` on outputs to command them. Ids that match nothing
+are answered as `unmatched`.
+
+## 8. Dial-in and security
+
+A `tcp_listener` identifies each session:
+
+* `link_address`: by the source address of the first frame the
+  outstation sends (most send a null unsolicited response or a link status
+  request at once); no frame within `identify_s` closes the session.
+* `peer_ip`: by the peer's IP address, matched against devices'
+  `peer_ip`; the link address is taken from the first frame, or 1024 when
+  none came within `identify_s`. Two outstations with the same link
+  address behind two IPs are two devices, each with its own image and
+  schedule. A device of such a listener without `peer_ip` fails ("peer_ip
+  is empty"); on a listener by `link_address` a device's `peer_ip` is not
+  used.
+
+With `auto_add` the outstation is reported to the framework, which adds a
+device `outstation_<address>` (or `ip_<address>` by peer IP) with
+`outstation_address` / `peer_ip` set (ADR 0059). A device whose session is
+gone fails with "not connected" until it dials in again; a new session
+starts its schedule again (integrity poll first).
+
+DNP3 without Secure Authentication has no authentication. Therefore:
+
+* the listener binds to `127.0.0.1` by default;
+* bound elsewhere, the connection's status note (`attr.warning`) says so,
+  and names an empty `allowed_peers`;
+* `allowed_peers` closes every other peer before a byte is read;
+* run DNP3 over a VPN or a closed network; a `tcp_client` to an outstation
+  across an open network should go through a TLS tunnel.
+
+## 9. Simulator
+
+```sh
+cargo run -p wyrm-link-dnp3 --features bin --bin wyrm-dnp3-sim -- \
+  --listen 127.0.0.1:20000 --address 1024 --master 1 --points 10
+# or dial a master's listener:
+cargo run -p wyrm-link-dnp3 --features bin --bin wyrm-dnp3-sim -- --dial 127.0.0.1:20001
+```
+
+The outstation has `--points` points of every type. Analog input 0 moves
+between 18 and 26 once per second and binary input 0 turns every 10 s,
+each change an event of class 1 (sent unsolicited when enabled). It
+answers reads by class and by range, CROB and analog output commands
+(select/operate/direct), restarts (with the restart bit), time sync, and
+the device attributes. The test suite (`tests/sim.rs`) also uses it to
+make points go offline, to stay silent and to answer with a wrong sequence.
+
+## 10. Known limits
+
+* No Secure Authentication (SAv5), no DNP3 over TLS (use a tunnel).
+* Master only; no outstation side.
+* No file transfer, data sets, frozen counter commands (freeze), or
+  octet strings as points.
+* Events change the image (the last value per point); the framework reads
+  points at their `poll_s`, so an event burst between two reads shows only
+  its last value. Event times are not carried into the values.
+* Tested against the in-crate simulator only, not against a real
+  outstation or another implementation.

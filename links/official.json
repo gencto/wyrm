@@ -67,6 +67,48 @@
       }
     },
     {
+      "id": "dnp3",
+      "crate": "wyrm-link-dnp3",
+      "title": "DNP3",
+      "summary": "DNP3 outstations (IEEE 1815 master): TCP, serial and dial-in, integrity and event polls, unsolicited responses, CROB and analog output commands, register book",
+      "category": "Equipment",
+      "version": "0.2.0",
+      "wyrm_link": 1,
+      "min_broker": "0.1.0",
+      "forms": {
+        "builtin": "dnp3",
+        "process": "dnp3"
+      }
+    },
+    {
+      "id": "dlms",
+      "crate": "wyrm-link-dlms",
+      "title": "DLMS/COSEM",
+      "summary": "DLMS/COSEM (IEC 62056) electricity, gas, water and heat meters: TCP wrapper or HDLC, RS-485 and optical probe, meters that dial in, register books",
+      "category": "Equipment",
+      "version": "0.2.0",
+      "wyrm_link": 1,
+      "min_broker": "0.1.0",
+      "forms": {
+        "builtin": "dlms",
+        "process": "dlms"
+      }
+    },
+    {
+      "id": "mbus",
+      "crate": "wyrm-link-mbus",
+      "title": "M-Bus",
+      "summary": "Wired M-Bus meters (EN 13757) on a serial line or a TCP gateway: primary and secondary addressing, scans, register books",
+      "category": "Equipment",
+      "version": "0.2.0",
+      "wyrm_link": 1,
+      "min_broker": "0.1.0",
+      "forms": {
+        "builtin": "mbus",
+        "process": "mbus"
+      }
+    },
+    {
       "id": "s7",
       "crate": "wyrm-link-s7",
       "title": "Siemens S7",

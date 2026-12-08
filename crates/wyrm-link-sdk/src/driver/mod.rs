@@ -128,8 +128,15 @@ pub struct FolderImport {
     pub folder: branch::Node,
     /// Replace a folder of that name (with everything in it).
     pub overwrite: bool,
-    /// Keys of the reply beside the framework's `name` (the folder) and
-    /// `created` (the key of every new node), which win over these.
+    /// Fill the folder (ADR 0059): add only the points whose id the device
+    /// does not have yet, into the folder if it is there (it may then hold
+    /// points only) or into a new one, and keep every point the device has
+    /// as it is (its params, its value, its history). The ids left out are
+    /// replied as `skipped`. `overwrite` wins over it.
+    pub merge: bool,
+    /// Keys of the reply beside the framework's `name` (the folder),
+    /// `created` (the key of every new node) and, with `merge`, `skipped`,
+    /// which win over these.
     pub report: BTreeMap<String, Value>,
 }
 
@@ -154,6 +161,24 @@ pub struct Remote {
     /// Run once the framework published the values it changed (the reply
     /// to the remote side, so that it never sees a value before the tree).
     pub done: Option<Box<dyn FnOnce() + Send>>,
+}
+
+/// A device that came to a listening connection by itself (ADR 0059): an
+/// outstation or meter that dialled in. The framework adds it to the tree
+/// like `add_<kind>` on the connection (saved, declared, polled), unless a
+/// device of that name is there already (stopped or not: it is left as it
+/// is). The driver routes the device's polls to the session it came on by
+/// its params (the address it gave), so the name is the driver's stable id
+/// of it (`outstation_1024`, `meter_lgz12345678`).
+#[derive(Debug, Clone)]
+pub struct Arrival<Dev> {
+    /// The device's name in the tree (a key segment).
+    pub name: String,
+    /// Its params, typed: the tree keeps `dev.kind()` and `dev.to_map()`,
+    /// checked against the kind's schema like those of `add_<kind>`.
+    pub dev: Dev,
+    /// A name for people, if the device told one.
+    pub display: Option<String>,
 }
 
 /// A value a server connection changed: `(device, point id, value)`
@@ -484,6 +509,44 @@ pub trait Driver: Sized + Send + Sync + 'static {
     /// of [`Driver::actions`] (same rules).
     fn server_actions(_level: Level, _kind: &str) -> Vec<(&'static str, ActionMeta)> {
         Vec::new()
+    }
+
+    /// A connection of this kind listens for devices that dial in (ADR
+    /// 0059): it is polled like any other, and [`Driver::arrivals`] tells
+    /// the framework of the devices that came, which it adds to the tree.
+    /// Default `false`.
+    fn listens(_conn: &Self::Conn) -> bool {
+        false
+    }
+
+    /// Wait for the next device that came to a listening connection
+    /// ([`Driver::listens`]). It must be cancel-safe (the owner waits for
+    /// its own requests beside it): await only a receipt. A `Transport`
+    /// error (the listener stopped) makes the framework reopen; another
+    /// error is logged and skipped. A device that is in the tree already
+    /// is not added again, so a driver may report every session it opens.
+    fn arrivals(
+        _t: &mut Self::Transport,
+    ) -> impl Future<Output = Result<Arrival<Self::Dev>, DriverError>> + Send {
+        std::future::pending()
+    }
+
+    /// Devices a listening connection may have at most: an arrival beyond
+    /// is logged and not added (one that is in the tree already is never
+    /// refused). Default 1000.
+    fn max_devices(_conn: &Self::Conn) -> usize {
+        1000
+    }
+
+    /// A device action ([`Driver::actions`]) whose answer is a folder of
+    /// points to import into the device (ADR 0059: the points picked from
+    /// the device's register book): the framework hands the answer to
+    /// [`Driver::convert_folder`] with the action's name, imports the folder
+    /// like a device import ([`Driver::device_imports`], with
+    /// [`Driver::FOLDERS`]) on the link task, and replies the import's
+    /// report. The device's points are polled at once; nothing reconnects.
+    fn reads_folder(_action: &str) -> bool {
+        false
     }
 
     /// A note about an open connection (a server listening beyond

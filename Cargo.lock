@@ -6908,6 +6908,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "wyrm-link-dlms"
+version = "0.2.0"
+dependencies = [
+ "clap",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-serial",
+ "tracing",
+ "wyrm-core",
+ "wyrm-link-dlms",
+ "wyrm-link-sdk",
+]
+
+[[package]]
+name = "wyrm-link-dnp3"
+version = "0.2.0"
+dependencies = [
+ "clap",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-serial",
+ "tracing",
+ "wyrm-core",
+ "wyrm-link-dnp3",
+ "wyrm-link-sdk",
+]
+
+[[package]]
 name = "wyrm-link-dql"
 version = "0.2.0"
 dependencies = [
@@ -7023,6 +7051,20 @@ dependencies = [
  "tracing",
  "wyrm-core",
  "wyrm-filestore",
+ "wyrm-link-sdk",
+]
+
+[[package]]
+name = "wyrm-link-mbus"
+version = "0.2.0"
+dependencies = [
+ "clap",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-serial",
+ "tracing",
+ "wyrm-core",
+ "wyrm-link-mbus",
  "wyrm-link-sdk",
 ]
 
@@ -7519,11 +7561,14 @@ dependencies = [
  "wyrm-link-alarm",
  "wyrm-link-api",
  "wyrm-link-bacnet",
+ "wyrm-link-dlms",
+ "wyrm-link-dnp3",
  "wyrm-link-dql",
  "wyrm-link-gdrive",
  "wyrm-link-http",
  "wyrm-link-knx",
  "wyrm-link-localfs",
+ "wyrm-link-mbus",
  "wyrm-link-mikrotik",
  "wyrm-link-mock",
  "wyrm-link-modbus",

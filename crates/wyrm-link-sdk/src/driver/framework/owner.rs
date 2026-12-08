@@ -676,12 +676,14 @@ fn transport_error(results: &[(PointId, Result<Value, DriverError>)]) -> Option<
 /// What the owner serves next: one of its requests, or (a server) a
 /// request of the remote side that [`Driver::remote`] took and that
 /// [`Driver::apply_remote`] answers next.
-pub(super) enum Next {
+pub(super) enum Next<D: Driver> {
     Req(Req),
     /// [`Driver::remote`] took a request.
     Remote(std::result::Result<(), DriverError>),
     /// An action answered later ([`Driver::invoke_later`]) is done.
     Later(std::result::Result<LaterDone, tokio::task::JoinError>),
+    /// A device came to a listening connection ([`Driver::arrivals`]).
+    Arrival(std::result::Result<super::super::Arrival<D::Dev>, DriverError>),
 }
 
 /// Serve requests on an open transport. `None` = stopped; `Some(err)` =
@@ -698,10 +700,22 @@ async fn serve<D: Driver>(
 ) -> Option<String> {
     let timeout = D::io_timeout(cfg);
     let server = o.server;
+    let listens = !server && D::listens(cfg);
     loop {
+        // The far side: a server's remote requests or the devices that come
+        // to a listening connection (never both: a server does not listen).
+        let far = async {
+            if server {
+                Next::<D>::Remote(D::remote(t).await)
+            } else if listens {
+                Next::Arrival(D::arrivals(t).await)
+            } else {
+                std::future::pending().await
+            }
+        };
         let next = tokio::select! {
             r = rx.recv() => Next::Req(r?),
-            r = D::remote(t), if server => Next::Remote(r),
+            n = far => n,
             Some(r) = o.later.join_next(), if !o.later.is_empty() => Next::Later(r),
             _ = stop.changed() => return None,
         };
@@ -712,6 +726,31 @@ async fn serve<D: Driver>(
             }
             continue;
         }
+        let next = match next {
+            Next::Arrival(Err(DriverError::Transport(e))) => return Some(e),
+            Next::Arrival(Err(e)) => {
+                debug!(conn = %o.conn, "arrival skipped: {e}");
+                continue;
+            }
+            Next::Arrival(Ok(a)) => {
+                // Known already, running or not: nothing to add (the common
+                // case, a session that came again).
+                let known = o.view.read().await.names.contains(&a.name);
+                if !known {
+                    let ev = FwEvent::<D>::Arrive {
+                        conn: o.conn.clone(),
+                        arrival: a,
+                    };
+                    if let Err(e) = o.ctx.post(ev) {
+                        if let FwEvent::Arrive { arrival, .. } = &e.event {
+                            warn!(conn = %o.conn, device = %arrival.name, "device came, not added: {e}");
+                        }
+                    }
+                }
+                continue;
+            }
+            n => n,
+        };
         o.refresh().await;
         // Results are published under the plan's read lock, and only while
         // it is still the plan of the request (P19).
@@ -725,7 +764,7 @@ async fn serve<D: Driver>(
         }
         let req = match next {
             Next::Req(r) => r,
-            Next::Later(_) => continue,
+            Next::Later(_) | Next::Arrival(_) => continue,
             Next::Remote(Err(DriverError::Transport(e))) => return Some(e),
             Next::Remote(Err(e)) => {
                 debug!(conn = %o.conn, "remote request: {e}");
