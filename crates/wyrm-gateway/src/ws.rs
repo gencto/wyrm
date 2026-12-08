@@ -184,6 +184,7 @@ impl Conn {
                     user: p.name.clone(),
                     op: crate::DeniedFor::Approve,
                     key: key.to_owned(),
+                    repeats: 0,
                 });
             }
             ClientError::new(r.status, r.message)
@@ -226,6 +227,7 @@ impl Conn {
                     user: p.name.clone(),
                     op: crate::DeniedFor::ConfirmRequired,
                     key: key.to_owned(),
+                    repeats: 0,
                 });
                 return Err(Approve::StepUp(r));
             }
@@ -486,6 +488,7 @@ impl Conn {
             user: p.name.clone(),
             op: op.into(),
             key: key.to_owned(),
+            repeats: 0,
         });
         err_frame(id, Status::PermissionDenied.code(), "permission denied")
     }
@@ -731,6 +734,7 @@ impl Conn {
             user: p.name.clone(),
             op: crate::DeniedFor::ConfirmRequired,
             key: key.to_owned(),
+            repeats: 0,
         });
         Some(refused_frame(id, refused))
     }

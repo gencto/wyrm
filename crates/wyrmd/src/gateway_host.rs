@@ -307,6 +307,19 @@ fn denied_op(op: wyrm_gateway::DeniedFor) -> AuditOp {
     }
 }
 
+/// The detail of a gateway refusal: `gateway`, or for the count of the same refusals
+/// after the first in one window (ADR 0062) `gateway repeats=<n> window_s=<s>`.
+fn denied_detail(repeats: u64) -> String {
+    if repeats == 0 {
+        "gateway".to_owned()
+    } else {
+        format!(
+            "gateway repeats={repeats} window_s={}",
+            wyrm_gateway::refusals::WINDOW.as_secs()
+        )
+    }
+}
+
 /// Gateway events into the admin journal (no passwords or tokens in them).
 pub(super) fn gateway_audit(ctl: &Control, e: AuditEvent) {
     use wyrm_core::Status;
@@ -328,12 +341,17 @@ pub(super) fn gateway_audit(ctl: &Control, e: AuditEvent) {
         AuditEvent::UserChanged { by, user, change } => {
             ctl.record(&by, AuditOp::User, &user, Status::Ok, change)
         }
-        AuditEvent::Denied { user, op, key } => ctl.record(
+        AuditEvent::Denied {
+            user,
+            op,
+            key,
+            repeats,
+        } => ctl.record(
             &format!("user:{user}"),
             denied_op(op),
             &key,
             Status::PermissionDenied,
-            "gateway",
+            &denied_detail(repeats),
         ),
         AuditEvent::McpGranted {
             user,

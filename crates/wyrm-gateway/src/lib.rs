@@ -33,6 +33,7 @@ mod mcp;
 pub mod oauth;
 mod overlay;
 pub mod reach;
+pub mod refusals;
 pub mod rng;
 pub mod roles;
 pub mod session;
@@ -297,11 +298,14 @@ pub enum AuditEvent {
         user: String,
         change: &'static str,
     },
-    /// Refused by the gateway's own grant check (before Zenoh).
+    /// Refused by the gateway's own grant check (before Zenoh). `repeats` is 0 for a
+    /// refusal as it happened; above 0, the record counts the same refusals (user, op,
+    /// key) after the first one of a window ([`refusals`], ADR 0062).
     Denied {
         user: String,
         op: DeniedFor,
         key: String,
+        repeats: u64,
     },
     /// The user signed an MCP client in (ADR 0041): its name as it registered
     /// and what the person allowed.
@@ -422,6 +426,8 @@ pub struct Gateway {
     /// [`Gateway::upload_slot`]).
     uploading: Mutex<std::collections::HashSet<String>>,
     audit: RwLock<Option<AuditHook>>,
+    /// Identical refusals counted in a window ([`refusals`]).
+    refusals: Mutex<refusals::Refusals>,
     addr: watch::Sender<Option<SocketAddr>>,
     /// WebSocket tickets: hex(16 random bytes) → ticket.
     tickets: Mutex<std::collections::HashMap<String, Ticket>>,
@@ -622,6 +628,7 @@ impl Gateway {
             drains: Semaphore::new(http::MAX_DRAINS),
             uploading: Mutex::new(Default::default()),
             audit: RwLock::new(None),
+            refusals: Mutex::new(Default::default()),
             addr: watch::channel(None).0,
             tickets: Mutex::new(Default::default()),
             downstream_sites: RwLock::new(cfg.downstream_sites.clone()),
@@ -974,9 +981,61 @@ impl Gateway {
     }
 
     pub(crate) fn audit(&self, ev: AuditEvent) {
+        let ev = match ev {
+            AuditEvent::Denied {
+                user,
+                op,
+                key,
+                repeats: 0,
+            } => {
+                let same = refusals::Same { user, op, key };
+                let noted = self
+                    .refusals_lock()
+                    .note(same.clone(), std::time::Instant::now());
+                if let Some(c) = noted.ended {
+                    self.write_audit(counted(c));
+                }
+                if !noted.write {
+                    return;
+                }
+                AuditEvent::Denied {
+                    user: same.user,
+                    op: same.op,
+                    key: same.key,
+                    repeats: 0,
+                }
+            }
+            ev => ev,
+        };
+        self.write_audit(ev);
+    }
+
+    fn write_audit(&self, ev: AuditEvent) {
         let hook = self.audit.read().unwrap_or_else(|p| p.into_inner()).clone();
         if let Some(h) = hook {
             h(ev);
+        }
+    }
+
+    fn refusals_lock(&self) -> std::sync::MutexGuard<'_, refusals::Refusals> {
+        self.refusals.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Write the counts of the refusal windows that have ended ([`refusals`]); the
+    /// server calls it every [`refusals::SWEEP`].
+    pub fn flush_due_refusals(&self) {
+        let due = self.refusals_lock().due(std::time::Instant::now());
+        for c in due {
+            self.write_audit(counted(c));
+        }
+    }
+
+    /// Close every refusal window now and write its count: the server calls it when it
+    /// stops, so no refusal is left uncounted. Calling it again writes nothing more.
+    pub fn flush_refusals(&self) {
+        let all = self.refusals_lock().drain();
+        for c in all {
+            self.write_audit(counted(c));
         }
     }
 
@@ -1568,6 +1627,16 @@ impl Gateway {
         shutdown: impl Future + Send,
     ) -> Result<()> {
         http::serve(self, session, shutdown).await
+    }
+}
+
+/// The record of a refusal window that ended with repeats.
+fn counted(c: refusals::Counted) -> AuditEvent {
+    AuditEvent::Denied {
+        user: c.same.user,
+        op: c.same.op,
+        key: c.same.key,
+        repeats: c.repeats,
     }
 }
 

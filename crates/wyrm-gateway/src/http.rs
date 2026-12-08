@@ -100,6 +100,18 @@ pub(crate) async fn serve(
             }
         }
     }));
+    // the counts of identical refusals whose window ended (ADR 0062)
+    let _refusals = AbortOnDrop(tokio::spawn({
+        let gw = gw.clone();
+        async move {
+            let mut tick = tokio::time::interval(crate::refusals::SWEEP);
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                tick.tick().await;
+                gw.flush_due_refusals();
+            }
+        }
+    }));
     let app = router(AppState {
         gw: gw.clone(),
         session,
@@ -130,12 +142,18 @@ pub(crate) async fn serve(
     info!(%addr, tls = gw.cfg.tls.is_some(), "gateway: listening");
     let mut server = std::pin::pin!(server);
     tokio::select! {
-        r = &mut server => return r.map_err(Into::into),
+        r = &mut server => {
+            gw.flush_refusals();
+            return r.map_err(Into::into);
+        }
         _ = shutdown => {}
     }
     let _ = stop_tx.send(true);
     handle.graceful_shutdown(Some(Duration::from_secs(5)));
-    server.await.map_err(Into::into)
+    let r = server.await;
+    // after the last request: every count of an open refusal window is written
+    gw.flush_refusals();
+    r.map_err(Into::into)
 }
 
 struct AbortOnDrop(tokio::task::JoinHandle<()>);
@@ -602,6 +620,7 @@ pub(crate) fn step_up(gw: &Gateway, p: &Principal, request: Value) -> Result<(),
             user: p.name.clone(),
             op: crate::DeniedFor::ConfirmRequired,
             key: String::new(),
+            repeats: 0,
         });
         ApiError::from(r)
     })
@@ -941,6 +960,7 @@ async fn check_invoke(
             user: p.name.clone(),
             op: crate::DeniedFor::Invoke,
             key: key.clone(),
+            repeats: 0,
         });
         ApiError::forbidden()
     };

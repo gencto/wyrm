@@ -330,6 +330,11 @@ impl Daemon {
     pub async fn run_until(mut self, shutdown: impl Future<Output = ()>) -> Result<(), Error> {
         tokio::pin!(shutdown);
         let r = self.serve(shutdown).await;
+        // the gateway writes its open refusal counts when it stops serving; once more
+        // here (it writes nothing twice) while the journal still takes records
+        if let Some(gw) = &self.gateway {
+            gw.flush_refusals();
+        }
         // Also on errors: supervised link processes must not outlive us.
         self.ctl.shutdown().await;
         r
