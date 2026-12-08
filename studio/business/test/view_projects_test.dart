@@ -117,14 +117,14 @@ void main() {
           ViewProjectMeta(
             title: ' Pump station ',
             tags: [' line2', 'line2', '', 'water'].lock,
-            access: ['operator'].lock,
+            groups: [' OT-Engineers', 'OT-Engineers', ''].lock,
           ),
         ),
       );
       final p = store.state.views.projects.single;
       expect(p.title, 'Pump station');
       expect(p.tags, ['line2', 'water']);
-      expect(p.access, ['operator']);
+      expect(p.groups, ['OT-Engineers']);
     });
 
     test('unpublish takes it back; publish gives it again', () async {

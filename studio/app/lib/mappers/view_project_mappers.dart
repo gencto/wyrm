@@ -44,7 +44,8 @@ extension ViewProjectRow on ViewProjectEntry {
     pages: pages.unlockView,
     changed: changed ?? created,
     changedBy: changedBy,
-    access: access.unlockView,
+    groups: groups.unlockView,
+    legacyRoles: legacyRoles.unlockView,
     style: style,
     writes: writes,
     versions: [

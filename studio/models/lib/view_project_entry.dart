@@ -1,6 +1,7 @@
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:freezed_annotation/freezed_annotation.dart';
 
+import 'view_project_opening.dart';
 import 'view_project_status.dart';
 import 'view_version_entry.dart';
 
@@ -28,9 +29,15 @@ abstract class ViewProjectEntry with _$ViewProjectEntry {
     /// The style guide the project names; null: Studio's.
     String? style,
 
-    /// The gateway roles that may open the published project; empty:
-    /// everyone who logs in.
-    @Default(IListConst([])) IList<String> access,
+    /// The company groups whose people may open the published project
+    /// (docs/design/specs/views-builder.md, "Who may open"); empty:
+    /// everyone who may use the viewer. Admins always may.
+    @Default(IListConst([])) IList<String> groups,
+
+    /// The gateway roles a project kept before groups named (its old
+    /// `access`): while there are any, only admins open it, until its
+    /// details are saved with groups (or none, for everyone).
+    @Default(IListConst([])) IList<String> legacyRoles,
 
     /// The titles of the draft's pages, in the manifest's order.
     @Default(IListConst([])) IList<String> pages,
@@ -57,6 +64,13 @@ abstract class ViewProjectEntry with _$ViewProjectEntry {
 
   /// The last published version; null when it was never published.
   ViewVersionEntry? get published => versions.lastOrNull;
+
+  /// Who may open it, as the project names it.
+  ViewProjectOpening get opening => switch (this) {
+    _ when legacyRoles.isNotEmpty => .adminsOnly,
+    _ when groups.isEmpty => .everyone,
+    _ => .groups,
+  };
 
   ViewProjectStatus get status => switch (published) {
     null => .neverPublished,

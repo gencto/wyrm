@@ -38,7 +38,8 @@ final class StoredProjectEntry {
     this.tags = const [],
     this.description = '',
     this.style,
-    this.access = const [],
+    this.groups = const [],
+    this.legacyRoles = const [],
     this.pages = const [],
     this.changedUs,
     this.changedBy = '',
@@ -64,9 +65,15 @@ final class StoredProjectEntry {
   /// The style guide the project names; null: Studio's.
   final String? style;
 
-  /// The gateway roles that may open the published project; empty:
-  /// everyone who logs in.
-  final List<String> access;
+  /// The company groups whose people may open the published project
+  /// (key `groups`); empty: everyone who may use the viewer.
+  final List<String> groups;
+
+  /// The gateway roles an entry kept before groups named (key `access`,
+  /// read only while the entry names no group): while there are any, only
+  /// admins open the project. Saves and publishes keep them;
+  /// [ViewProjects.setMeta] drops them.
+  final List<String> legacyRoles;
 
   /// The titles of the draft's pages, in the manifest's order.
   final List<String> pages;
@@ -93,7 +100,8 @@ final class StoredProjectEntry {
     List<String>? tags,
     String? description,
     String? Function()? style,
-    List<String>? access,
+    List<String>? groups,
+    List<String>? legacyRoles,
     List<String>? pages,
     int? changedUs,
     String? changedBy,
@@ -108,7 +116,8 @@ final class StoredProjectEntry {
     tags: tags ?? this.tags,
     description: description ?? this.description,
     style: style == null ? this.style : style(),
-    access: access ?? this.access,
+    groups: groups ?? this.groups,
+    legacyRoles: legacyRoles ?? this.legacyRoles,
     pages: pages ?? this.pages,
     changedUs: changedUs ?? this.changedUs,
     changedBy: changedBy ?? this.changedBy,
@@ -125,7 +134,8 @@ final class StoredProjectEntry {
     'tags': tags,
     'description': description,
     'style': style,
-    'access': access,
+    'groups': groups,
+    if (legacyRoles.isNotEmpty) 'access': legacyRoles,
     'pages': pages,
     'changed': changedUs,
     'changedBy': changedBy,
@@ -161,7 +171,12 @@ final class StoredProjectEntry {
           final String s => s,
           _ => null,
         },
-        access: _texts(v['access']),
+        groups: _texts(v['groups']),
+        // A role list of an entry from before groups is never read as
+        // groups: role names and group names are not the same thing.
+        legacyRoles: _texts(v['groups']).isEmpty
+            ? _texts(v['access'])
+            : const [],
         pages: _texts(v['pages']),
         changedUs: switch (v['changed']) {
           final int t => t,
@@ -190,7 +205,7 @@ final class StoredProjectMeta {
     this.tags = const [],
     this.description = '',
     this.style,
-    this.access = const [],
+    this.groups = const [],
     this.writes = false,
   });
 
@@ -198,7 +213,9 @@ final class StoredProjectMeta {
   final List<String> tags;
   final String description;
   final String? style;
-  final List<String> access;
+
+  /// The company groups whose people may open it; empty: everyone.
+  final List<String> groups;
 
   /// The project may set values and run actions.
   final bool writes;
@@ -358,6 +375,7 @@ final class ViewProjects {
   }
 
   /// Changes what names and labels the project [id]; its documents stay.
+  /// The groups replace an old role list ([StoredProjectEntry.legacyRoles]).
   /// The list as it is when no such project is kept.
   Future<List<StoredProjectEntry>> setMeta(
     String id,
@@ -375,7 +393,8 @@ final class ViewProjects {
         tags: meta.tags,
         description: meta.description,
         style: () => meta.style,
-        access: meta.access,
+        groups: meta.groups,
+        legacyRoles: const [],
         writes: meta.writes,
       ),
     );

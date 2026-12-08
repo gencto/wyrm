@@ -19,9 +19,9 @@ abstract class ViewProjectMeta with _$ViewProjectMeta {
     /// The style guide the project names; null: Studio's.
     String? style,
 
-    /// The gateway roles that may open the published project; empty:
-    /// everyone who logs in.
-    @Default(IListConst([])) IList<String> access,
+    /// The company groups whose people may open the published project;
+    /// empty: everyone who may use the viewer. Admins always may.
+    @Default(IListConst([])) IList<String> groups,
 
     /// The project may set values and run actions; off: it only shows.
     @Default(false) bool writes,

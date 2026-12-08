@@ -21094,13 +21094,53 @@ class S {
     return Intl.message('Who may open', name: 'viewsOpens', desc: '', args: []);
   }
 
-  /// `operator, engineer — empty: everyone who logs in`
+  /// `Company groups: OT-Engineers, Operators — empty: everyone who logs in`
   String get viewsOpensHint {
     return Intl.message(
-      'operator, engineer — empty: everyone who logs in',
+      'Company groups: OT-Engineers, Operators — empty: everyone who logs in',
       name: 'viewsOpensHint',
       desc: '',
       args: [],
+    );
+  }
+
+  /// `Only people of these company groups (and admins) open the published view; a local account opens it only when no group is named. This decides who sees the screens, not the data: each value and action still needs the viewer's own rights.`
+  String get viewsOpensNote {
+    return Intl.message(
+      'Only people of these company groups (and admins) open the published view; a local account opens it only when no group is named. This decides who sees the screens, not the data: each value and action still needs the viewer\'s own rights.',
+      name: 'viewsOpensNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Groups Studio knows`
+  String get viewsOpensKnown {
+    return Intl.message(
+      'Groups Studio knows',
+      name: 'viewsOpensKnown',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `This view was limited to the roles {roles}. Views now open by company groups, so until you save it opens for admins only. Name groups here; saved with none, everyone who logs in may open it.`
+  String viewsOpensLegacy(String roles) {
+    return Intl.message(
+      'This view was limited to the roles $roles. Views now open by company groups, so until you save it opens for admins only. Name groups here; saved with none, everyone who logs in may open it.',
+      name: 'viewsOpensLegacy',
+      desc: '',
+      args: [roles],
+    );
+  }
+
+  /// `admins only (it named the roles {roles}; pick groups in Details…)`
+  String viewsAdminsOnly(String roles) {
+    return Intl.message(
+      'admins only (it named the roles $roles; pick groups in Details…)',
+      name: 'viewsAdminsOnly',
+      desc: '',
+      args: [roles],
     );
   }
 

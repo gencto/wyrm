@@ -29,8 +29,8 @@ import '../navigation/view_project_actions.dart';
 // takes no context): each asks the person, then starts one action through
 // the store above it.
 
-/// *New view*: asks the name, tags, description and what to start from,
-/// then keeps the new project.
+/// *New view*: asks the name, tags, description, who may open it and what
+/// to start from, then keeps the new project.
 Future<void> newView(BuildContext context) async {
   final taken = {
     for (final p in StoreProvider.state<AppState>(context).views.projects) p.id,
@@ -38,6 +38,9 @@ Future<void> newView(BuildContext context) async {
   final asked = await NewViewDialog.ask(
     context,
     idOf: (name) => newViewProjectId(name, taken),
+    knownGroups: SelectViews(
+      StoreProvider.state<AppState>(context),
+    ).groupSuggestions,
   );
   if (asked != null && context.mounted) {
     await StoreProvider.dispatchAndWait<AppState>(
@@ -47,7 +50,7 @@ Future<void> newView(BuildContext context) async {
           title: asked.name,
           tags: asked.tags.lock,
           description: asked.description,
-          access: asked.access.lock,
+          groups: asked.groups.lock,
           writes: asked.writes,
         ),
         template: asked.template.domain,
@@ -202,9 +205,13 @@ Future<void> editViewDetails(BuildContext context) async {
       name: p.title,
       tags: p.tags.unlockView,
       description: p.description,
-      access: p.access.unlockView,
+      groups: p.groups.unlockView,
+      legacyRoles: p.legacyRoles.unlockView,
       writes: p.writes,
     ),
+    knownGroups: SelectViews(
+      StoreProvider.state<AppState>(context),
+    ).groupSuggestions,
   );
   if (asked != null && context.mounted) {
     await StoreProvider.dispatchAndWait<AppState>(
@@ -216,7 +223,7 @@ Future<void> editViewDetails(BuildContext context) async {
           tags: asked.tags.lock,
           description: asked.description,
           style: p.style,
-          access: asked.access.lock,
+          groups: asked.groups.lock,
           writes: asked.writes,
         ),
       ),

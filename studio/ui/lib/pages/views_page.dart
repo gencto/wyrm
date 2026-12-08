@@ -81,7 +81,8 @@ final class ViewProjectRowVm extends Equatable {
     this.tags = const [],
     this.pages = const [],
     this.changedBy = '',
-    this.access = const [],
+    this.groups = const [],
+    this.legacyRoles = const [],
     this.style,
     this.versions = const [],
     this.writes = false,
@@ -101,8 +102,13 @@ final class ViewProjectRowVm extends Equatable {
   final DateTime changed;
   final String changedBy;
 
-  /// The roles that may open it; empty: everyone who logs in.
-  final List<String> access;
+  /// The company groups whose people may open it; empty: everyone who
+  /// logs in. Admins always may.
+  final List<String> groups;
+
+  /// The roles it named before groups: until its details are saved, only
+  /// admins open it.
+  final List<String> legacyRoles;
 
   /// The style guide it names; null: Studio's.
   final String? style;
@@ -124,7 +130,8 @@ final class ViewProjectRowVm extends Equatable {
     pages,
     changed,
     changedBy,
-    access,
+    groups,
+    legacyRoles,
     style,
     versions,
     writes,
@@ -224,7 +231,13 @@ class ViewsPage extends StatelessWidget {
         FactVm(label: s.viewsFactChanged, value: _changed(p)),
         FactVm(
           label: s.viewsFactOpens,
-          value: p.access.isEmpty ? s.viewsEveryone : p.access.join(', '),
+          value: switch (p) {
+            _ when p.legacyRoles.isNotEmpty => s.viewsAdminsOnly(
+              p.legacyRoles.join(', '),
+            ),
+            _ when p.groups.isEmpty => s.viewsEveryone,
+            _ => p.groups.join(', '),
+          },
         ),
         FactVm(
           label: s.viewsFactWrites,

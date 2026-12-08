@@ -2,8 +2,10 @@ import 'package:equatable/equatable.dart';
 import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../alerts/notice.dart';
 import '../buttons/button.dart';
 import '../buttons/pill_tabs.dart';
+import '../indicators/tag_chip.dart';
 import '../inputs/switch_row.dart';
 import '../models/value_changed.dart';
 import '../theme/extensions/colors.dart';
@@ -30,7 +32,8 @@ final class NewViewVm extends Equatable {
     this.tags = const [],
     this.description = '',
     this.template = ViewTemplateChoice.empty,
-    this.access = const [],
+    this.groups = const [],
+    this.legacyRoles = const [],
     this.writes = false,
   });
 
@@ -39,8 +42,13 @@ final class NewViewVm extends Equatable {
   final String description;
   final ViewTemplateChoice template;
 
-  /// The roles that may open it; empty: everyone who logs in.
-  final List<String> access;
+  /// The company groups whose people may open it; empty: everyone who
+  /// logs in. Admins always may.
+  final List<String> groups;
+
+  /// The roles a view kept before groups named: until it is saved, only
+  /// admins open it, and the dialog says so.
+  final List<String> legacyRoles;
 
   /// The view may set values and run actions; off: it only shows.
   final bool writes;
@@ -51,7 +59,8 @@ final class NewViewVm extends Equatable {
     tags,
     description,
     template,
-    access,
+    groups,
+    legacyRoles,
     writes,
   ];
 }
@@ -64,9 +73,18 @@ typedef ViewIdOf = String? Function(String name);
 /// who may open it and whether it may set values; a new view also picks
 /// what to start from.
 class NewViewDialog extends StatefulWidget {
-  const NewViewDialog({required this.idOf, this.editing, super.key});
+  const NewViewDialog({
+    required this.idOf,
+    this.editing,
+    this.knownGroups = const [],
+    super.key,
+  });
 
   final ViewIdOf idOf;
+
+  /// The groups *Who may open* offers under its field (a tap adds one):
+  /// the account's own company groups and those other views name.
+  final List<String> knownGroups;
 
   /// The view whose details are edited; null: a new view.
   final NewViewVm? editing;
@@ -77,9 +95,11 @@ class NewViewDialog extends StatefulWidget {
     BuildContext context, {
     required ViewIdOf idOf,
     NewViewVm? editing,
+    List<String> knownGroups = const [],
   }) => showDialog<NewViewVm>(
     context: context,
-    builder: (_) => NewViewDialog(idOf: idOf, editing: editing),
+    builder: (_) =>
+        NewViewDialog(idOf: idOf, editing: editing, knownGroups: knownGroups),
   );
 
   @override
@@ -94,8 +114,8 @@ class _NewViewDialogState extends State<NewViewDialog> {
   late final _description = TextEditingController(
     text: widget.editing?.description,
   );
-  late final _access = TextEditingController(
-    text: widget.editing?.access.join(', '),
+  late final _groups = TextEditingController(
+    text: widget.editing?.groups.join(', '),
   );
   late bool _writes = widget.editing?.writes ?? false;
   ViewTemplateChoice _template = .empty;
@@ -106,6 +126,7 @@ class _NewViewDialogState extends State<NewViewDialog> {
   void initState() {
     super.initState();
     _name.addListener(() => setState(() {}));
+    _groups.addListener(() => setState(() {}));
   }
 
   @override
@@ -113,7 +134,7 @@ class _NewViewDialogState extends State<NewViewDialog> {
     _name.dispose();
     _tags.dispose();
     _description.dispose();
-    _access.dispose();
+    _groups.dispose();
     super.dispose();
   }
 
@@ -129,6 +150,15 @@ class _NewViewDialogState extends State<NewViewDialog> {
       if (t.trim().isNotEmpty) t.trim(),
   ];
 
+  /// Adds [group] to the end of the groups field, once.
+  void _addGroup(String group) {
+    final now = _list(_groups.text);
+    if (now.contains(group)) {
+      return;
+    }
+    _groups.text = [...now, group].join(', ');
+  }
+
   void _done() {
     if (_id == null) {
       return;
@@ -139,7 +169,7 @@ class _NewViewDialogState extends State<NewViewDialog> {
         tags: _list(_tags.text),
         description: _description.text.trim(),
         template: _template,
-        access: _list(_access.text),
+        groups: _list(_groups.text),
         writes: _writes,
       ),
     );
@@ -166,7 +196,8 @@ class _NewViewDialogState extends State<NewViewDialog> {
       ),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: AppSizes.formDialog),
-        child: Padding(
+        // A short window scrolls the form; the buttons stay at its end.
+        child: SingleChildScrollView(
           padding: Insets.dialog,
           child: Column(
             mainAxisSize: .min,
@@ -206,11 +237,30 @@ class _NewViewDialogState extends State<NewViewDialog> {
                 style: text,
                 decoration: field(s.viewsNewDescription),
               ),
+              if (widget.editing?.legacyRoles case final roles?
+                  when roles.isNotEmpty)
+                Notice(
+                  key: const ValueKey('new-view-legacy-roles'),
+                  vm: NoticeVm(
+                    tone: .warn,
+                    message: s.viewsOpensLegacy(roles.join(', ')),
+                  ),
+                ),
               TextField(
-                key: const ValueKey('new-view-access'),
-                controller: _access,
+                key: const ValueKey('new-view-groups'),
+                controller: _groups,
                 style: text,
                 decoration: field(s.viewsOpens, s.viewsOpensHint),
+              ),
+              if (widget.knownGroups.isNotEmpty)
+                _KnownGroups(
+                  groups: widget.knownGroups,
+                  named: _list(_groups.text).toSet(),
+                  onAdd: _addGroup,
+                ),
+              Text(
+                s.viewsOpensNote,
+                style: TextStyle(fontSize: FontSizes.md, color: c.text3),
               ),
               SwitchRow(
                 title: s.viewsMayWrite,
@@ -251,6 +301,57 @@ class _NewViewDialogState extends State<NewViewDialog> {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// The groups Studio knows, under *Who may open*: a tap adds one to the
+/// field; one already named is marked.
+class _KnownGroups extends StatelessWidget {
+  const _KnownGroups({
+    required this.groups,
+    required this.named,
+    required this.onAdd,
+  });
+
+  final List<String> groups;
+  final Set<String> named;
+  final ValueChanged<String> onAdd;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Column(
+      crossAxisAlignment: .start,
+      spacing: AppSpacing.xs,
+      children: [
+        Text(
+          S.current.viewsOpensKnown,
+          style: TextStyle(fontSize: FontSizes.md, color: c.text3),
+        ),
+        Wrap(
+          spacing: AppSpacing.xs,
+          runSpacing: AppSpacing.xs,
+          children: [
+            for (final g in groups)
+              Semantics(
+                button: true,
+                selected: named.contains(g),
+                child: InkWell(
+                  key: ValueKey('new-view-group-$g'),
+                  onTap: () => onAdd(g),
+                  borderRadius: Radii.chip,
+                  child: TagChip(
+                    vm: TagChipVm(
+                      label: g,
+                      tone: named.contains(g) ? .ember : .neutral,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ],
     );
   }
 }

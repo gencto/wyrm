@@ -127,14 +127,63 @@ void main() {
         tags: ['line2', 'water'],
         description: 'North',
         style: 'night',
-        access: ['operator'],
+        groups: ['OT-Engineers'],
       ),
     );
     final e = (await projects.save(_project('a'), nowUs: 20)).single;
     expect(e.tags, ['line2', 'water']);
     expect((e.description, e.style), ('North', 'night'));
-    expect(e.access, ['operator']);
+    expect(e.groups, ['OT-Engineers']);
+    expect(e.legacyRoles, isEmpty);
     expect(e.createdUs, 10);
+  });
+
+  group('a role list kept before groups', () {
+    Future<ViewProjects> keptWithRoles(String access) async {
+      final storage = InMemoryKeyValueStorage();
+      await storage.put(
+        ViewProjects.listKey,
+        '[{"id":"a","title":"Plant","created":5,$access}]',
+      );
+      await storage.put(
+        ViewProjects.docsKey('a'),
+        '{"id":"a","title":"Plant","manifest":"a.project.json",'
+        '"docs":{"a.project.json":"{}"}}',
+      );
+      return ViewProjects(storage);
+    }
+
+    test('is never read as groups', () async {
+      final projects = await keptWithRoles('"access":["operator"]');
+      final e = (await projects.list()).single;
+      expect(e.groups, isEmpty);
+      expect(e.legacyRoles, ['operator']);
+    });
+
+    test('stays through a save and a publish', () async {
+      final projects = await keptWithRoles('"access":["operator"]');
+      await projects.save(_project('a'), nowUs: 10);
+      final list = await projects.publish('a', who: 'admin', nowUs: 20);
+      expect(list.single.legacyRoles, ['operator']);
+      expect((await projects.list()).single.legacyRoles, ['operator']);
+    });
+
+    test('is dropped when the details are saved', () async {
+      final projects = await keptWithRoles('"access":["operator"]');
+      await projects.setMeta('a', const StoredProjectMeta(title: 'Plant'));
+      final e = (await projects.list()).single;
+      expect(e.legacyRoles, isEmpty);
+      expect(e.groups, isEmpty);
+    });
+
+    test('is not read beside groups', () async {
+      final projects = await keptWithRoles(
+        '"groups":["OT-Engineers"],"access":["operator"]',
+      );
+      final e = (await projects.list()).single;
+      expect(e.groups, ['OT-Engineers']);
+      expect(e.legacyRoles, isEmpty);
+    });
   });
 
   test('an entry written before the builder still reads', () async {
