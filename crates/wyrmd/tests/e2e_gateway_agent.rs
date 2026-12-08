@@ -298,10 +298,8 @@ async fn gateway_in_wyrmd() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let port = free_port();
     let env_lock = GATEWAY_ENV.lock().await;
-    std::env::set_var(
-        wyrmd::GATEWAY_ADMIN_PASSWORD_ENV,
-        "correct-horse-battery-staple",
-    );
+    let admin_pw = test_password();
+    std::env::set_var(wyrmd::GATEWAY_ADMIN_PASSWORD_ENV, &admin_pw);
     let env = Env::start(
         "gateway",
         &format!(r#"{MOCK} gateway: {{ listen: "127.0.0.1:{port}", admin_user: "root" }},"#),
@@ -314,10 +312,7 @@ async fn gateway_in_wyrmd() {
 
     let mut body = BTreeMap::new();
     body.insert("user".to_owned(), Value::from("root"));
-    body.insert(
-        "password".to_owned(),
-        Value::from("correct-horse-battery-staple"),
-    );
+    body.insert("password".to_owned(), Value::from(admin_pw.as_str()));
     let body = wyrm_core::codec::to_vec(&Value::Map(body)).unwrap();
     let req = format!(
         "POST /api/login HTTP/1.1\r\nHost: gw\r\nConnection: close\r\nContent-Type: application/cbor\r\nContent-Length: {}\r\n\r\n",
@@ -347,13 +342,10 @@ async fn gateway_in_wyrmd() {
     let p = gw.authenticate(session).expect("session verifies");
     // The probe's scenarios through this gateway, as the explorer works:
     // actions, the list callbacks they cause and values (links/probe).
-    let probe_gw = wyrm_gateway_client::Gateway::login(
-        &format!("http://{addr}"),
-        "root",
-        "correct-horse-battery-staple",
-    )
-    .await
-    .expect("probe login");
+    let probe_gw =
+        wyrm_gateway_client::Gateway::login(&format!("http://{addr}"), "root", &admin_pw)
+            .await
+            .expect("probe login");
     for (name, text) in wyrm_link_probe::BUILTIN {
         let sc = wyrm_link_probe::Scenario::parse(text).unwrap();
         let conn = probe_gw.connect().await.unwrap();
@@ -1046,14 +1038,18 @@ async fn a_new_api_base_drops_the_agent_api_key() {
 /// ADR 0062: the same gateway refusal again within its window is counted, and the count
 /// reaches the journal as one record when the gateway writes its open windows (as it
 /// stops serving, or here by hand).
+/// A password made for one test run: none is written in the source.
+fn test_password() -> String {
+    wyrm_core::hex::encode(wyrm_core::rand::bytes::<16>().unwrap())
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn repeated_refusals_are_one_record_with_a_count() {
     let port = free_port();
     let env_lock = GATEWAY_ENV.lock().await;
-    std::env::set_var(
-        wyrmd::GATEWAY_ADMIN_PASSWORD_ENV,
-        "correct-horse-battery-staple",
-    );
+    let admin_pw = test_password();
+    let ann_pw = test_password();
+    std::env::set_var(wyrmd::GATEWAY_ADMIN_PASSWORD_ENV, &admin_pw);
     let env = Env::start(
         "gateway-refusals",
         &format!(r#"{MOCK} gateway: {{ listen: "127.0.0.1:{port}", admin_user: "root" }},"#),
@@ -1062,11 +1058,10 @@ async fn repeated_refusals_are_one_record_with_a_count() {
     drop(env_lock);
     let gw = env.gateway.clone().expect("gateway configured");
     let addr = gw.local_addr().await;
-    gw.add_user("ann", "ann's long password", vec!["viewer".into()])
-        .unwrap();
+    gw.add_user("ann", &ann_pw, vec!["viewer".into()]).unwrap();
     let login = wyrm_core::codec::to_vec(&Value::Map(BTreeMap::from([
         ("user".to_owned(), Value::from("ann")),
-        ("password".to_owned(), Value::from("ann's long password")),
+        ("password".to_owned(), Value::from(ann_pw.as_str())),
     ])))
     .unwrap();
     let (st, v) = http_post_open(addr, "/api/login", &login).await;
