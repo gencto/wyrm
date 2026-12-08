@@ -74,6 +74,16 @@ void main() {
     expect(me.site, 'test');
     expect(me.max, Perm.config);
     expect(me.grants, isNotEmpty);
+    // ADR 0062: the reach and the admin flag, from the gateway's own check
+    expect(me.admin, isTrue);
+    expect(me.reach!.of(SiteSection.sys).all, Perm.config);
+  });
+
+  test('the me stream: the same document, first at once', () async {
+    final info = await WyrmGateway.gatewayInfo(base);
+    expect(info.features.meStream, isTrue);
+    final first = await c.me().first.timeout(const Duration(seconds: 10));
+    expect(first, await gw.identity());
   });
 
   test('info and users decode', () async {

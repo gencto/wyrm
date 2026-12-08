@@ -154,6 +154,9 @@ abstract class GatewayInfo with _$GatewayInfo {
 
     /// Who may log in with a local account.
     @Default(LocalMode.on) LocalMode local,
+
+    /// What the gateway serves that a client asks for only when told.
+    @Default(GatewayFeatures()) GatewayFeatures features,
   }) = _GatewayInfo;
 
   /// ADR 0050 decision 10: `site`, `version`, `tls`, `role`, `devices`,
@@ -180,6 +183,12 @@ abstract class GatewayInfo with _$GatewayInfo {
       ),
       signIn: m.listOr('sign_in', SignInOption.fromValue),
       local: m.nameOr('local', LocalMode.values, LocalMode.on),
+      features: m.has('features')
+          ? GatewayFeatures.fromValue(
+              VMap(m.map('features').fields),
+              'GatewayInfo.features',
+            )
+          : const GatewayFeatures(),
     );
   }
 }
@@ -306,10 +315,100 @@ abstract class GatewayUser with _$GatewayUser {
   };
 }
 
+/// A section of a site (spec 01) that `/api/me` tells a reach for
+/// (`reach.rs` `Section`). The set may grow: a section this client does not
+/// know is skipped.
+enum SiteSection implements WireName {
+  downstream('downstream'),
+  dataflows('dataflows'),
+  storage('storage'),
+  upstream('upstream'),
+  pub('pub'),
+  sys('sys');
+
+  @override
+  final String wire;
+  const SiteSection(this.wire);
+
+  static SiteSection? fromWire(String s) => wireByName(values, s);
+}
+
+/// What the grants reach in one section (`reach.rs` `SectionReach`): [any]
+/// is the highest level at which some part of it is reachable, [all] the
+/// level that covers all of it.
+@freezed
+abstract class SectionReach with _$SectionReach {
+  const SectionReach._();
+
+  const factory SectionReach({
+    @Default(Perm.none) Perm any,
+    @Default(Perm.none) Perm all,
+  }) = _SectionReach;
+
+  factory SectionReach.fromValue(Value v, String path) {
+    final m = WireMap.of(v, path);
+    return SectionReach(any: m.perm('any'), all: m.perm('all'));
+  }
+}
+
+/// What the grants reach, per section (`reach` of `GET /api/me`, ADR 0062),
+/// computed by the gateway with the check it applies to every request. A
+/// key of a downstream site is checked as the own site's, so one answer
+/// per section holds for every site the gateway reaches.
+@freezed
+abstract class GatewayReach with _$GatewayReach {
+  const GatewayReach._();
+
+  const factory GatewayReach({
+    @Default(<SiteSection, SectionReach>{})
+    Map<SiteSection, SectionReach> sections,
+  }) = _GatewayReach;
+
+  /// The reach of [section]; `none` when it is not told.
+  SectionReach of(SiteSection section) =>
+      sections[section] ?? const SectionReach();
+
+  /// Some part of [section] is reachable at [need].
+  bool reaches(SiteSection section, Perm need) => of(section).any >= need;
+
+  factory GatewayReach.fromValue(Value v, String path) {
+    final m = WireMap.of(v, path);
+    return GatewayReach(
+      sections: {
+        // a section this client does not know is skipped
+        for (final MapEntry(:key, :value) in m.fields.entries)
+          ?SiteSection.fromWire(key): SectionReach.fromValue(
+            value,
+            '$path.$key',
+          ),
+      },
+    );
+  }
+}
+
+/// What a gateway serves that a client asks for only when told (`features`
+/// of `/api/info`, ADR 0062). A gateway older than the field serves none.
+@freezed
+abstract class GatewayFeatures with _$GatewayFeatures {
+  const GatewayFeatures._();
+
+  const factory GatewayFeatures({
+    /// The WebSocket op `me` ([WyrmApi.me]).
+    @Default(false) bool meStream,
+  }) = _GatewayFeatures;
+
+  factory GatewayFeatures.fromValue(Value v, String path) {
+    final m = WireMap.of(v, path);
+    return GatewayFeatures(meStream: m.booleanOr('me_stream', false));
+  }
+}
+
 /// Who the session is (`GET /api/me`): `{sub, roles, grants, max, exp,
 /// site}`, and for a company account where its roles come from (`source`,
 /// `source_label`, `groups`, `group_roles`, `by_hand`; ADR 0060 §3.2).
-/// Levels come as names; codes are read too.
+/// Levels come as names; codes are read too. Since ADR 0062 also `reach`
+/// and `admin` (null from an older gateway). The WebSocket `me` stream
+/// sends the same document.
 @freezed
 abstract class GatewayIdentity with _$GatewayIdentity {
   const GatewayIdentity._();
@@ -342,6 +441,14 @@ abstract class GatewayIdentity with _$GatewayIdentity {
 
     /// The roles an admin gave by hand, with their ends.
     @Default(<HandRole>[]) List<HandRole> byHand,
+
+    /// What the grants reach per section; null from a gateway older than
+    /// ADR 0062.
+    GatewayReach? reach,
+
+    /// The user management endpoints answer this user (`config` on all of
+    /// `sys`); null from a gateway older than ADR 0062.
+    bool? admin,
   }) = _GatewayIdentity;
 
   factory GatewayIdentity.fromValue(Value v) {
@@ -361,6 +468,13 @@ abstract class GatewayIdentity with _$GatewayIdentity {
       groups: m.stringsOr('groups'),
       groupRoles: m.stringsOr('group_roles'),
       byHand: m.listOr('by_hand', HandRole.fromValue),
+      reach: m.has('reach')
+          ? GatewayReach.fromValue(
+              VMap(m.map('reach').fields),
+              'GatewayIdentity.reach',
+            )
+          : null,
+      admin: m.booleanOrNull('admin'),
     );
   }
 }

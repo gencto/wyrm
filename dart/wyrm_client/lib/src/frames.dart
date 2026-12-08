@@ -14,6 +14,7 @@ import 'dart:typed_data';
 import 'package:wyrm_core/wyrm_core.dart';
 
 import 'api.dart';
+import 'gateway_types.dart';
 
 /// The `op` of a request frame (`ws.rs` `Req.op`). Closed: the gateway
 /// answers another op with `invalid_parameter` ([isUnknownOp]).
@@ -29,7 +30,10 @@ enum FrameOp implements WireName {
   doc('doc'),
 
   /// Check a call without running it (spec 05 0.2.33).
-  check('check');
+  check('check'),
+
+  /// The session's own document as a stream (ADR 0062); no key.
+  me('me');
 
   @override
   final String wire;
@@ -58,7 +62,10 @@ enum FrameEventKind implements WireName {
   value('value'),
 
   /// The stream ended.
-  closed('closed');
+  closed('closed'),
+
+  /// `me`: the session's own document.
+  me('me');
 
   @override
   final String wire;
@@ -338,6 +345,7 @@ class FrameClient implements WyrmApi {
         // not a list event: forward compatible
         FrameEventKind.sample ||
         FrameEventKind.value ||
+        FrameEventKind.me ||
         FrameEventKind.closed => null,
       });
 
@@ -361,7 +369,17 @@ class FrameClient implements WyrmApi {
         FrameEventKind.connected ||
         FrameEventKind.disconnected ||
         FrameEventKind.value ||
+        FrameEventKind.me ||
         FrameEventKind.closed => null,
+      });
+
+  @override
+  Stream<GatewayIdentity> me() =>
+      _stream(FrameOp.me, '', (kind, ev) => switch (kind) {
+        FrameEventKind.me => GatewayIdentity.fromValue(
+          ev['me'] ?? const VNull(),
+        ),
+        _ => null,
       });
 
   @override

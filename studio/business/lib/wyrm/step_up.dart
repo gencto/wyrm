@@ -102,6 +102,9 @@ final class StepUpApi implements WyrmApi {
   Stream<ValEvent> subscribe(String pattern) => _inner.subscribe(pattern);
 
   @override
+  Stream<GatewayIdentity> me() => _inner.me();
+
+  @override
   Future<NodeMeta> meta(String key) => _inner.meta(key);
 
   @override

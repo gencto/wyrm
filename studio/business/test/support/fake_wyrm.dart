@@ -70,6 +70,16 @@ class FakeWyrmApi implements WyrmApi {
     return (lists[key] ??= StreamController<ListUpdate>.broadcast()).stream;
   }
 
+  /// The gateway's `me` stream (ADR 0062): a test adds documents to it.
+  // ignore: close_sinks, a test's streams live as long as the test.
+  final meStream = StreamController<GatewayIdentity>.broadcast();
+
+  @override
+  Stream<GatewayIdentity> me() {
+    calls.add(const Call('me', ''));
+    return meStream.stream;
+  }
+
   /// What a new subscription of a pattern gets first (the broker answers a
   /// subscription with the stored values).
   final initial = <String, List<ValEvent>>{};

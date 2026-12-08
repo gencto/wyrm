@@ -226,6 +226,12 @@ abstract interface class WyrmApi {
   /// `invalid_parameter` ([isUnknownOp]).
   Future<Value> doc(String key, String suffix);
 
+  /// The session's own document (`GET /api/me`) as the gateway's `me`
+  /// stream (ADR 0062): as it is now, then again each time the gateway's
+  /// recheck of the socket finds it changed. Open it only when
+  /// [GatewayFeatures.meStream] says the gateway serves it.
+  Stream<GatewayIdentity> me();
+
   /// End every stream and the connection.
   Future<void> close();
 }

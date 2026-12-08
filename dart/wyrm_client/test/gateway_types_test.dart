@@ -57,6 +57,20 @@ VMap _device({
 
 void main() {
   group('GatewayInfo', () {
+    test('features: what the gateway serves when told (ADR 0062)', () {
+      expect(GatewayInfo.fromValue(_info).features.meStream, isFalse);
+      final i = GatewayInfo.fromValue(
+        VMap({
+          ..._info.v,
+          'features': VMap({
+            'me_stream': const VBool(true),
+            'later': const VBool(true),
+          }),
+        }),
+      );
+      expect(i.features, const GatewayFeatures(meStream: true));
+    });
+
     test('decodes what the gateway sends', () {
       final i = GatewayInfo.fromValue(_info);
       expect(i.site, 'plant');
@@ -351,6 +365,56 @@ void main() {
           }),
         ),
         throwsA(_decodeError('GatewayIdentity.grants[0].p')),
+      );
+    });
+
+    test('identity: reach and admin (ADR 0062); an older gateway sends none', () {
+      VMap base(Map<String, Value> more) => VMap({
+        'sub': const VStr('vera'),
+        'roles': VArray([const VStr('viewer')]),
+        'grants': VArray([]),
+        'max': const VStr('read'),
+        'exp': const VInt(1000),
+        'site': const VStr('plant'),
+        ...more,
+      });
+      final old = GatewayIdentity.fromValue(base({}));
+      expect(old.reach, isNull);
+      expect(old.admin, isNull);
+      VMap levels(String any, String all) =>
+          VMap({'any': VStr(any), 'all': VStr(all)});
+      final me = GatewayIdentity.fromValue(
+        base({
+          'reach': VMap({
+            'downstream': levels('read', 'read'),
+            'dataflows': levels('read', 'none'),
+            'sys': levels('none', 'none'),
+            // a section of a newer gateway: skipped
+            'views': levels('read', 'read'),
+          }),
+          'admin': const VBool(false),
+        }),
+      );
+      final reach = me.reach!;
+      expect(reach.sections.keys, {
+        SiteSection.downstream,
+        SiteSection.dataflows,
+        SiteSection.sys,
+      });
+      expect(reach.reaches(SiteSection.downstream, Perm.read), isTrue);
+      expect(reach.reaches(SiteSection.downstream, Perm.write), isFalse);
+      expect(reach.of(SiteSection.dataflows).all, Perm.none);
+      expect(reach.reaches(SiteSection.sys, Perm.list), isFalse);
+      // a section not told reaches nothing
+      expect(reach.of(SiteSection.pub), const SectionReach());
+      expect(me.admin, isFalse);
+      expect(
+        () => GatewayIdentity.fromValue(
+          base({
+            'reach': VMap({'sys': levels('root', 'none')}),
+          }),
+        ),
+        throwsA(_decodeError('GatewayIdentity.reach.sys.any')),
       );
     });
 
