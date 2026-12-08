@@ -22165,6 +22165,221 @@ class S {
       args: [],
     );
   }
+
+  /// `Your rights changed`
+  String get rightsChanged {
+    return Intl.message(
+      'Your rights changed',
+      name: 'rightsChanged',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The rail and the screens now follow your new rights.`
+  String get rightsChangedLine {
+    return Intl.message(
+      'The rail and the screens now follow your new rights.',
+      name: 'rightsChangedLine',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `My access`
+  String get myAccessTitle {
+    return Intl.message('My access', name: 'myAccessTitle', desc: '', args: []);
+  }
+
+  /// `What the roles of {user} reach on {site}`
+  String myAccessSubtitle(Object user, Object site) {
+    return Intl.message(
+      'What the roles of $user reach on $site',
+      name: 'myAccessSubtitle',
+      desc: '',
+      args: [user, site],
+    );
+  }
+
+  /// `Roles`
+  String get myAccessRoles {
+    return Intl.message('Roles', name: 'myAccessRoles', desc: '', args: []);
+  }
+
+  /// `An administrator gives roles in Access › Users.`
+  String get myAccessRolesNote {
+    return Intl.message(
+      'An administrator gives roles in Access › Users.',
+      name: 'myAccessRolesNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `No role`
+  String get myAccessNoRole {
+    return Intl.message('No role', name: 'myAccessNoRole', desc: '', args: []);
+  }
+
+  /// `Highest level`
+  String get myAccessMax {
+    return Intl.message(
+      'Highest level',
+      name: 'myAccessMax',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Sections`
+  String get myAccessReach {
+    return Intl.message('Sections', name: 'myAccessReach', desc: '', args: []);
+  }
+
+  /// `The gateway checks every request against these. A downstream site is checked as this one.`
+  String get myAccessReachNote {
+    return Intl.message(
+      'The gateway checks every request against these. A downstream site is checked as this one.',
+      name: 'myAccessReachNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `some at`
+  String get myAccessSome {
+    return Intl.message('some at', name: 'myAccessSome', desc: '', args: []);
+  }
+
+  /// `all at`
+  String get myAccessAll {
+    return Intl.message('all at', name: 'myAccessAll', desc: '', args: []);
+  }
+
+  /// `Grants`
+  String get myAccessGrants {
+    return Intl.message('Grants', name: 'myAccessGrants', desc: '', args: []);
+  }
+
+  /// `In order: the first grant that matches a key decides its level.`
+  String get myAccessGrantsNote {
+    return Intl.message(
+      'In order: the first grant that matches a key decides its level.',
+      name: 'myAccessGrantsNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Not in the rail`
+  String get myAccessHidden {
+    return Intl.message(
+      'Not in the rail',
+      name: 'myAccessHidden',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `These workspaces need rights your roles do not give. Ask an administrator for a role that has them.`
+  String get myAccessHiddenNote {
+    return Intl.message(
+      'These workspaces need rights your roles do not give. Ask an administrator for a role that has them.',
+      name: 'myAccessHiddenNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `needs {level} on {section}`
+  String myAccessNeeds(Object level, Object section) {
+    return Intl.message(
+      'needs $level on $section',
+      name: 'myAccessNeeds',
+      desc: '',
+      args: [level, section],
+    );
+  }
+
+  /// `History`
+  String get readableHistoryTitle {
+    return Intl.message(
+      'History',
+      name: 'readableHistoryTitle',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The recorded points you may read on {site}`
+  String readableHistorySubtitle(Object site) {
+    return Intl.message(
+      'The recorded points you may read on $site',
+      name: 'readableHistorySubtitle',
+      desc: '',
+      args: [site],
+    );
+  }
+
+  /// `Search again`
+  String get readableHistorySearch {
+    return Intl.message(
+      'Search again',
+      name: 'readableHistorySearch',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Recorded points`
+  String get readableHistoryPoints {
+    return Intl.message(
+      'Recorded points',
+      name: 'readableHistoryPoints',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Points whose values a watch records, in the sections your role reaches. Pick one to open its trend.`
+  String get readableHistoryNote {
+    return Intl.message(
+      'Points whose values a watch records, in the sections your role reaches. Pick one to open its trend.',
+      name: 'readableHistoryNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Searching the tree…`
+  String get readableHistorySearching {
+    return Intl.message(
+      'Searching the tree…',
+      name: 'readableHistorySearching',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `No recorded point you may read was found.`
+  String get readableHistoryEmpty {
+    return Intl.message(
+      'No recorded point you may read was found.',
+      name: 'readableHistoryEmpty',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The search stopped at its limit: open a branch in Explorer to find more.`
+  String get readableHistoryCapped {
+    return Intl.message(
+      'The search stopped at its limit: open a branch in Explorer to find more.',
+      name: 'readableHistoryCapped',
+      desc: '',
+      args: [],
+    );
+  }
 }
 
 class AppLocalizationDelegate extends LocalizationsDelegate<S> {

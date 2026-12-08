@@ -2,6 +2,7 @@ import 'package:equatable/equatable.dart';
 import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../access/my_access.dart';
 import '../buttons/action_row.dart';
 import '../buttons/button.dart';
 import '../buttons/segmented_tabs.dart';
@@ -232,6 +233,7 @@ final class AccessVm extends Equatable {
     this.usersLocked = false,
     this.grantsDisabled,
     this.signIn = const SignInAdminVm(),
+    this.mine,
   });
 
   final String site;
@@ -252,6 +254,10 @@ final class AccessVm extends Equatable {
   /// Company sign-in (ADR 0060), the tab between Users and Grants.
   final SignInAdminVm signIn;
 
+  /// "My access" (ADR 0062): set for a session that does not manage
+  /// users, which then sees it in place of the tabs.
+  final MyAccessVm? mine;
+
   @override
   List<Object?> get props => [
     site,
@@ -263,6 +269,7 @@ final class AccessVm extends Equatable {
     usersLocked,
     grantsDisabled,
     signIn,
+    mine,
   ];
 }
 
@@ -466,6 +473,9 @@ class AccessPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (vm.mine case final mine?) {
+      return MyAccess(vm: mine);
+    }
     final grants = vm.tab == AccessView.grants;
     final reason = grants
         ? vm.grantsDisabled?.text

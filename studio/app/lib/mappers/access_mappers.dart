@@ -10,6 +10,7 @@ import 'package:ui/pages/access_page.dart';
 import 'package:wyrm_client/wyrm_client.dart' show GatewayDeviceState, Perm;
 
 import 'device_mappers.dart';
+import 'my_access_mappers.dart';
 import 'rights_mappers.dart';
 import 'sign_in_admin_mappers.dart';
 
@@ -110,5 +111,7 @@ AccessVm accessVmOf(Selectors s) {
     usersLocked: lacks != null,
     grantsDisabled: lacks?.disabled,
     signIn: signInAdminVmOf(s, locked: lacks != null),
+    // a session that is no admin sees what its roles reach (ADR 0062)
+    mine: s.site.isAdmin ? null : myAccessVmOf(s),
   );
 }

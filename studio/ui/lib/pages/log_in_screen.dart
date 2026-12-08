@@ -593,11 +593,14 @@ class LogInScreen extends StatelessWidget {
       // goes on after Studio opens.
       steps: [
         for (final (i, label) in [
-          s.preloadTree(w.site),
-          s.preloadFlows,
-          s.preloadBlocks,
-          s.preloadLinks,
-          s.preloadSites,
+          for (final step in w.steps)
+            switch (step) {
+              WelcomeStep.tree => s.preloadTree(w.site),
+              WelcomeStep.flows => s.preloadFlows,
+              WelcomeStep.blocks => s.preloadBlocks,
+              WelcomeStep.links => s.preloadLinks,
+              WelcomeStep.sites => s.preloadSites,
+            },
         ].indexed)
           if (w.late.contains(i)) s.preloadLater(label) else label,
       ],

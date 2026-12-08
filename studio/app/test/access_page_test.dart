@@ -86,11 +86,10 @@ void main() {
       words.check('audit', on(t, app));
       await app.leave(t);
     });
+    // ADR 0062: a session that does not manage users sees My access
     testWidgets('without config on sys', (t) async {
       final app = await shown(t, config: false);
       words.check('no config', on(t, app));
-      await tap(t, app, onPage('Grants'));
-      words.check('no config grants', on(t, app));
       await app.leave(t);
     });
     testWidgets('in Ukrainian', (t) async {

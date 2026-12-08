@@ -2,7 +2,8 @@ import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:freezed_annotation/freezed_annotation.dart';
 import 'package:models/grant.dart';
 import 'package:models/site_choice.dart';
-import 'package:wyrm_client/wyrm_client.dart' show HandRole, Perm;
+import 'package:wyrm_client/wyrm_client.dart'
+    show $SessionReachCopyWith, HandRole, Perm, SessionReach;
 
 import '../../../wyrm/session.dart';
 
@@ -32,5 +33,13 @@ abstract class SiteState with _$SiteState {
     @Default(IListConst([])) IList<String> groups,
     @Default(IListConst([])) IList<String> groupRoles,
     @Default(IListConst([])) IList<HandRole> handRoles,
+
+    /// What the grants reach per section (`/api/me` `reach`, ADR 0062),
+    /// as the gateway computes it; null from an older gateway.
+    SessionReach? reach,
+
+    /// The gateway's user management answers this user (`/api/me`
+    /// `admin`); null from an older gateway.
+    bool? admin,
   }) = _SiteState;
 }

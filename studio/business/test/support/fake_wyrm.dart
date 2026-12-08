@@ -376,8 +376,14 @@ class FakeSession implements WyrmSession {
   /// The password each user was given last, as it was sent.
   final passwords = <String, String>{};
 
+  /// How many times `/api/users` was read.
+  var usersRead = 0;
+
   @override
-  Future<List<GatewayUser>> users() async => userTable.values.toList();
+  Future<List<GatewayUser>> users() async {
+    usersRead++;
+    return userTable.values.toList();
+  }
 
   @override
   Future<void> addUser(

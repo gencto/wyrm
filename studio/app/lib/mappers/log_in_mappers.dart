@@ -9,6 +9,7 @@ import 'package:models/found_problem.dart';
 import 'package:models/gateway_field_problem.dart';
 import 'package:models/host_platform.dart';
 import 'package:models/lock_error.dart';
+import 'package:models/preload_step.dart';
 import 'package:models/refusal_code.dart';
 import 'package:models/step_up_error.dart';
 import 'package:models/step_up_line.dart';
@@ -35,6 +36,17 @@ import 'sign_in_mappers.dart';
 // draws them: one exhaustive switch per enum or union (studio-rules §3). A
 // new domain value is a compile error here, not a silent default on a
 // screen.
+
+/// A step of the preload as the welcome lists it.
+extension PreloadStepWelcome on PreloadStep {
+  WelcomeStep get welcome => switch (this) {
+    PreloadStep.tree => .tree,
+    PreloadStep.flows => .flows,
+    PreloadStep.blocks => .blocks,
+    PreloadStep.links => .links,
+    PreloadStep.sites => .sites,
+  };
+}
 
 extension GatewayReachLogIn on GatewayReach {
   LogInReach get reach => switch (this) {
@@ -319,6 +331,7 @@ WelcomeData? welcomeDataOf(Selectors r) =>
         links: r.nodes.linkCount,
         step: r.login.preload,
         late: r.login.preloadLate.toSet(),
+        steps: [for (final p in r.login.preloadSteps) p.welcome],
         via: r.site.source ?? signedInViaOf(r),
         groupRoles: r.site.groupRoles.unlock,
         handRoles: [

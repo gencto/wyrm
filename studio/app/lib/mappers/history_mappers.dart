@@ -1,3 +1,4 @@
+import 'package:business/redux/selectors.dart';
 import 'package:business/wyrm/historian_stats.dart';
 import 'package:business/wyrm/history_trend.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
@@ -8,6 +9,7 @@ import 'package:models/logging_type.dart';
 import 'package:models/trend_range.dart';
 import 'package:models/watch_group.dart';
 import 'package:ui/charts/trend.dart';
+import 'package:ui/history/readable_history.dart';
 import 'package:ui/pages/history_screen.dart';
 
 import '../common/trend.dart';
@@ -39,6 +41,21 @@ extension LoggingTypeUi on LoggingType {
     LoggingType.allData => GroupLogging.allData,
     LoggingType.pointChange => GroupLogging.pointChange,
   };
+}
+
+/// History for a session that does not manage the watch groups (ADR 0062):
+/// the recorded points it reads, each with its key below the site.
+ReadableHistoryVm readableHistoryVmOf(Selectors r) {
+  final cut = (r.site.root?.length ?? -1) + 1;
+  return ReadableHistoryVm(
+    site: r.site.viewed ?? '',
+    points: [
+      for (final k in r.historian.readable)
+        ReadablePointVm(key: k, path: k.length > cut ? k.substring(cut) : k),
+    ].lock,
+    searching: r.waiting.findReadablePoints,
+    capped: r.historian.readableCapped,
+  );
 }
 
 /// A watch group as History draws it, with the rows read for each point

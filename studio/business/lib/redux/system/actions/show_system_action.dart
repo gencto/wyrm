@@ -1,4 +1,5 @@
 import 'package:models/system_tab.dart';
+import 'package:models/workspace.dart';
 
 import '../../app_state.dart';
 import '../../backups/actions/retrieve_backups_action.dart';
@@ -24,6 +25,11 @@ import 'set_shown_action.dart';
 class ShowSystemAction extends Action {
   @override
   Future<AppState?> reduce() async {
+    // a workspace the role does not reach is not in the rail and asks
+    // nothing (ADR 0062)
+    if (!site.showsWorkspace(Workspace.system)) {
+      return null;
+    }
     dispatchSync(SetShownAction(true), notify: false);
     dispatchSync(WatchKeysAction(systemKeys(site.root)), notify: false);
     await dispatchAndWaitAll([

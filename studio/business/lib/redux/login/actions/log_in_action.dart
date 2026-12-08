@@ -278,6 +278,9 @@ Future<AppState> openedSession(
       groups: me.groups.lock,
       groupRoles: me.groupRoles.lock,
       handRoles: me.byHand.lock,
+      // what the grants reach, by the gateway's own check (ADR 0062)
+      reach: me.reach,
+      admin: me.admin,
     ),
   );
 }

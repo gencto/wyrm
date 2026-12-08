@@ -1,5 +1,6 @@
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:models/live_set.dart';
+import 'package:models/workspace.dart';
 
 import '../../app_state.dart';
 import '../../common/action.dart';
@@ -24,7 +25,8 @@ class FollowFlowsAction extends Action {
     final LiveSet? after;
     if (!on) {
       after = null;
-    } else if (root == null) {
+    } else if (root == null || !site.showsWorkspace(Workspace.flows)) {
+      // a role that does not reach `dataflows` lists nothing (ADR 0062)
       after = const LiveSet();
     } else {
       final base = '$root/dataflows';

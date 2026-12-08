@@ -60,7 +60,7 @@ class _Factory extends VmFactory<AppState, AccessPageConnector, _Vm>
   @override
   _Vm fromStore() => _Vm(
     page: accessVmOf(this),
-    polling: access.shown,
+    polling: access.shown && site.isAdmin,
     onShow: () => dispatch(ShowAccessAction()),
     onHide: () => dispatchSync(SetShownAction(false)),
     onPoll: () => dispatch(PollAccessAction()),

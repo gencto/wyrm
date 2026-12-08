@@ -48,6 +48,7 @@ class StudioPageConnector extends StatelessWidget {
       debug: this,
       vm: () => _Factory(this),
       onInit: (store) => store.dispatch(RetrieveSitesAction()),
+      onDidChange: (context, _, vm) => leaveHidden(context, vm.frame.shown),
       builder: (context, vm) => StudioFrame(
         vm: vm.frame,
         active: Workspace.values[AutoTabsRouter.of(context).activeIndex].tab,
@@ -108,13 +109,11 @@ class _Factory extends VmFactory<AppState, StudioPageConnector, _Vm>
         cards: [for (final c in changes.reviewCards) c.data],
         level: site.downstreamLevel.access,
         audit: changes.reviewAudit,
-        links: [
-          for (final id in links.view)
-            SearchLinkVm(id: id, driver: links.table[id]?.driver),
-        ],
+        links: searchLinksOf(this),
         nodes: [for (final n in nodes.searchNodes) n.vm],
         refreshing: {for (final w in refreshingWorkspaces) w.tab}.lock,
         window: windowBar(fullScreen: window.fullScreen),
+        shown: [for (final w in site.shownWorkspaces) w.tab].lock,
       ),
       onTab: (t) => dispatch(GoAction.workspace(t.workspace)),
       onSite: (s) => dispatch(SwitchSiteAction(s)),

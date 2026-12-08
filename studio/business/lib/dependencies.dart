@@ -32,6 +32,8 @@ import 'redux/services/live_lists/live_lists.dart';
 import 'redux/services/live_lists/live_lists_dispatcher.dart';
 import 'redux/services/live_values/live_values.dart';
 import 'redux/services/live_values/live_values_dispatcher.dart';
+import 'redux/services/rights/rights.dart';
+import 'redux/services/rights/rights_dispatcher.dart';
 import 'redux/services/sso_return/sso_return.dart';
 import 'redux/services/sso_return/sso_return_dispatcher.dart';
 import 'redux/services/traffic/traffic.dart';
@@ -219,6 +221,11 @@ class AppDependencies {
     agentTasks.attach(session.api);
     flowWatch.attach(session.api);
     flowPreview.attach(session.api);
+    // the gateway's `me` stream, when it serves one (ADR 0062)
+    rights.attach(
+      session.api,
+      () async => (await login.info(session.base))?.features.meStream ?? false,
+    );
     if (old != null && !identical(old, session)) {
       await old.close();
     }
@@ -238,6 +245,7 @@ class AppDependencies {
     agentTasks.detach();
     flowWatch.detach();
     flowPreview.detach();
+    rights.detach();
     await old?.close();
   }
 
@@ -361,6 +369,12 @@ class AppDependencies {
     duration: browseDuration,
   );
 
+  /// The session's rights as the gateway's `me` stream tells them
+  /// (ADR 0062).
+  late final rights = RightsService(
+    listener: RightsDispatcher(store: _store),
+  );
+
   late final traffic = TrafficService(
     listener: TrafficDispatcher(store: _store),
   );
@@ -393,6 +407,7 @@ class AppDependencies {
     await flowWatch.start();
     await flowPreview.start();
     await traffic.start();
+    await rights.start();
     await idleLock.start();
     await ssoReturn.start();
     await accessWatch.start();

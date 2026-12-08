@@ -32,7 +32,9 @@ class RetrieveSitesAction extends Action with WaitingAction {
     final seen = {home};
     final unread = Unread();
     var frontier = [_Hop(home, null)];
-    for (var hop = 0; hop < depth && frontier.isNotEmpty; hop++) {
+    // what the role does not reach is not asked (ADR 0062)
+    final down = site.reaches(SiteSection.downstream, Perm.list);
+    for (var hop = 0; down && hop < depth && frontier.isNotEmpty; hop++) {
       final next = <_Hop>[];
       for (final _Hop(site: s, :via) in frontier) {
         final List<Child> below;
@@ -67,7 +69,10 @@ class RetrieveSitesAction extends Action with WaitingAction {
       frontier = next;
     }
     try {
-      for (final u in await api.children('wy/$home/sys/upstream')) {
+      final up = site.reaches(SiteSection.sys, Perm.list)
+          ? await api.children('wy/$home/sys/upstream')
+          : const <Child>[];
+      for (final u in up) {
         if (seen.add(u.name)) {
           choices.add(
             SiteChoice(site: u.name, relation: SiteRelation.upstream),

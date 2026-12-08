@@ -147,9 +147,9 @@ void main() {
       words.check('ldap', on(t, app));
       await app.leave(t);
     });
+    // ADR 0062: My access, and nothing of the gateway's users is read
     testWidgets('without config on sys', (t) async {
       final app = await shown(t, config: false);
-      await open(t, app);
       words.check('no config', on(t, app));
       expect(gw(app).calls, isEmpty, reason: 'only administrators read it');
       await app.leave(t);

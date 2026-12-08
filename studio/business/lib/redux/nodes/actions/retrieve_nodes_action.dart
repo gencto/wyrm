@@ -1,3 +1,5 @@
+import 'package:wyrm_client/wyrm_client.dart' show Perm, SiteSection;
+
 import '../../app_state.dart';
 import '../../common/action.dart';
 import 'toggle_node_action.dart';
@@ -21,7 +23,10 @@ class RetrieveNodesAction extends Action with WaitingAction {
   Future<AppState?> reduce() async {
     final root = site.root;
     if (root != null) {
-      dispatchSync(ToggleNodeAction('$root/downstream', open: true));
+      // a role that reaches no device opens no section by itself (ADR 0062)
+      if (site.reaches(SiteSection.downstream, Perm.list)) {
+        dispatchSync(ToggleNodeAction('$root/downstream', open: true));
+      }
       for (final s in preload) {
         deps.treeWatch.open('$root/$s');
       }

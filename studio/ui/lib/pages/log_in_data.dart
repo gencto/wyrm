@@ -103,6 +103,10 @@ final class UnreachableData extends Equatable {
   List<Object?> get props => [gateway, reason, standby];
 }
 
+/// A step of the welcome's preload (login.md §5); the welcome lists only
+/// those the role reaches (ADR 0062).
+enum WelcomeStep { tree, flows, blocks, links, sites }
+
 /// Logged in, the tree opening (login.md §5).
 final class WelcomeData extends Equatable {
   const WelcomeData({
@@ -116,10 +120,14 @@ final class WelcomeData extends Equatable {
     this.via,
     this.groupRoles = const [],
     this.handRoles = const [],
+    this.steps = WelcomeStep.values,
   });
 
   final String user;
   final String site;
+
+  /// The steps of the preload, in order.
+  final List<WelcomeStep> steps;
 
   /// The roles the company groups gave (ADR 0060 §3.2).
   final List<String> groupRoles;
@@ -158,6 +166,7 @@ final class WelcomeData extends Equatable {
     via,
     groupRoles,
     handRoles,
+    steps,
   ];
 }
 

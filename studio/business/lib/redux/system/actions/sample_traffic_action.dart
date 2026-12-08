@@ -1,4 +1,5 @@
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
+import 'package:wyrm_client/wyrm_client.dart' show Perm, SiteSection;
 
 import '../../../wyrm/decode/traffic_sample.dart';
 import '../../app_state.dart';
@@ -32,7 +33,11 @@ class SampleTrafficAction extends Action {
 
   @override
   AppState? reduce() {
-    final root = session.isAvailable ? site.root : null;
+    // the rates are in `sys`: a role that does not read it asks for none
+    // (ADR 0062)
+    final root = session.isAvailable && site.reaches(SiteSection.sys, Perm.read)
+        ? site.root
+        : null;
     final held = system.trafficRoot;
     if (root != held) {
       if (held != null) {

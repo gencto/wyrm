@@ -77,6 +77,7 @@ import 'package:models/peer.dart';
 import 'package:models/peer_kind.dart';
 import 'package:models/plain_value.dart';
 import 'package:models/plan_step.dart';
+import 'package:models/preload_step.dart';
 import 'package:models/profile_info.dart';
 import 'package:models/quarantine_entry.dart';
 import 'package:models/requested_right.dart';
@@ -89,6 +90,7 @@ import 'package:models/sign_in_method.dart';
 import 'package:models/site_choice.dart';
 import 'package:models/site_output.dart';
 import 'package:models/site_pick.dart';
+import 'package:models/site_relation.dart';
 import 'package:models/sso_step.dart';
 import 'package:models/staged_change.dart';
 import 'package:models/standby_state.dart';
@@ -126,8 +128,10 @@ import 'package:wyrm_client/wyrm_client.dart'
         LocalMode,
         Perm,
         RefusalFacts,
+        SessionReach,
         SignInMethodRecord,
         SignInTestResult,
+        SiteSection,
         SsoPurpose,
         SsoTest,
         Status,
@@ -183,6 +187,7 @@ import 'device/actions/unlock_with_password_action.dart';
 import 'discovery/actions/trust_gateway_action.dart';
 import 'flow_editor/actions/deploy_flow_action.dart';
 import 'flows/actions/retrieve_flows_action.dart';
+import 'historian/actions/find_readable_points_action.dart';
 import 'historian/actions/load_trend_window_action.dart';
 import 'historian/actions/retrieve_historian_action.dart';
 import 'historian/actions/retrieve_series_action.dart';
@@ -321,6 +326,9 @@ mixin NothingInFlight on Selectors {
 /// writes a getter over `_state.wait` into a slice; it is moved here as
 /// `on<MyAction>()` (studio/CLAUDE.md, "Waiting").
 extension WaitingFor on Waiting {
+  /// History looks for the recorded points the session reads (ADR 0062).
+  bool get findReadablePoints => on<FindReadablePointsAction>();
+
   /// A browser sign-in is starting or its return is being exchanged
   /// (`StartSsoAction`, `FinishSsoAction`).
   bool get sso => any(const [StartSsoAction, FinishSsoAction]);
@@ -2073,6 +2081,9 @@ extension type SelectLogin(AppState _state) {
 
   /// Returns method
   String? get method => _state.login.method;
+
+  /// Returns preloadSteps
+  IList<PreloadStep> get preloadSteps => _state.login.preloadSteps;
 }
 
 extension type SelectSession(AppState _state) {
@@ -2176,11 +2187,14 @@ extension type SelectSite(AppState _state) {
   /// roles.rs) and the link reads it (spec 04, `wyrm_core::ptok::level_on`):
   /// the FIRST grant whose pattern matches decides, so a narrower grant
   /// before a wider one (a `read`, or a `none`) wins over it; no match is
-  /// `none`. Capped by `max`. Grants below an upstream are rewritten for the
-  /// downstream site by the gateway, so the patterns are full keys.
+  /// `none`. Capped by `max`. `/api/me` gives the keys of the site logged
+  /// into; the gateway checks a key of a downstream site as the same key of
+  /// that site (`Gateway::as_own`), so [key] is read that way first
+  /// ([asOwn]).
   Perm levelOn(String key) {
+    final own = asOwn(key, home: _state.site.name, downstream: _downstream);
     for (final g in _state.site.grants) {
-      if (keyMatches(g.key, key)) {
+      if (keyMatches(g.key, own)) {
         return _capped(g.level);
       }
     }
@@ -2196,8 +2210,28 @@ extension type SelectSite(AppState _state) {
     null => Perm.none,
   };
 
+  /// The sites below the one logged into that the switcher offers: the
+  /// gateway reaches them (`downstream_sites`) and checks their keys as its
+  /// own.
+  Iterable<String> get _downstream => [
+    for (final c in _state.site.choices)
+      if (c.relation == SiteRelation.downstream) c.site,
+  ];
+
   /// The user has at least [level] on [key].
   bool can(Perm level, String key) => levelOn(key) >= level;
+
+  /// Some part of [section] is reachable at [need] (ADR 0062): the
+  /// gateway's own answer (`/api/me` `reach`), or for an older gateway the
+  /// grants read the same way, leaning to "reaches". Gates what Studio asks
+  /// by itself (preloads, watches, polls, the rail); a control the user
+  /// starts is still sent.
+  bool reaches(SiteSection section, Perm need) =>
+      effectiveReach.reaches(section, need);
+
+  /// [w] is in the rail (ADR 0062: a workspace the role cannot reach at all
+  /// leaves it; "My access" says why).
+  bool showsWorkspace(Workspace w) => shows(w, effectiveReach);
 
   /// The user's level under `downstream` of the site on screen (the
   /// shell's rights line).
@@ -2235,6 +2269,42 @@ extension type SelectSite(AppState _state) {
     for (final c in _state.site.choices)
       if (c.site != (_state.site.name ?? '')) c.site,
   ];
+
+  /// What the grants reach per section, as the gateway told it (`/api/me`
+  /// `reach`, ADR 0062); null from an older gateway.
+  SessionReach? get reach => _state.site.reach;
+
+  /// The gateway's user management answers this user (`/api/me` `admin`);
+  /// null from an older gateway.
+  bool? get admin => _state.site.admin;
+
+  /// [reach], or for an older gateway the grants read as the gateway does
+  /// ([reachOfGrants]).
+  SessionReach get effectiveReach =>
+      _state.site.reach ??
+      reachOfGrants(
+        _state.site.grants,
+        _state.site.max,
+        _state.site.name ?? '',
+      );
+
+  /// The session manages users (Access in full, History's watch groups):
+  /// `admin` of `/api/me`, else `config` on all of `sys`.
+  bool get isAdmin =>
+      _state.site.admin ??
+      effectiveReach.of(SiteSection.sys).all >= Perm.config;
+
+  /// The workspaces of the rail, in rail order ([showsWorkspace]).
+  IList<Workspace> get shownWorkspaces => [
+    for (final w in Workspace.values)
+      if (shows(w, effectiveReach)) w,
+  ].lock;
+
+  /// Returns hiddenWorkspaces
+  IList<Workspace> get hiddenWorkspaces => [
+    for (final w in Workspace.values)
+      if (!shows(w, effectiveReach)) w,
+  ].lock;
 }
 
 extension type SelectNodes(AppState _state) {
@@ -2868,6 +2938,12 @@ extension type SelectHistorian(AppState _state) {
 
   /// The key of [node] for History's calls.
   String keyOf(HistoryNode node) => historyKeyOf(_state, node);
+
+  /// Returns readable
+  IList<String> get readable => _state.historian.readable;
+
+  /// Returns readableCapped
+  bool get readableCapped => _state.historian.readableCapped;
 }
 
 extension type SelectAccess(AppState _state) {

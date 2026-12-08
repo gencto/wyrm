@@ -27,7 +27,9 @@ class FollowHistoryAction extends Action {
     final LiveSet? after;
     if (!on) {
       after = null;
-    } else if (root == null) {
+    } else if (root == null || !site.isAdmin) {
+      // the watch groups are the admin's; a session that is no admin sees
+      // the history of the points it reads (ADR 0062)
       after = const LiveSet();
     } else {
       final base = '$root/sys/history';
