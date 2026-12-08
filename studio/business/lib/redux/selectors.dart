@@ -45,6 +45,7 @@ import 'package:models/install_phase.dart';
 import 'package:models/install_source.dart';
 import 'package:models/install_step.dart';
 import 'package:models/install_target.dart';
+import 'package:models/json_value.dart';
 import 'package:models/key_kind.dart';
 import 'package:models/library_off.dart';
 import 'package:models/link_direction.dart';
@@ -110,6 +111,19 @@ import 'package:models/unlock_refusal.dart';
 import 'package:models/unlock_stage.dart';
 import 'package:models/update_view.dart';
 import 'package:models/user_info.dart';
+import 'package:models/view_alarm_level.dart';
+import 'package:models/view_check.dart';
+import 'package:models/view_key_state.dart';
+import 'package:models/view_origin.dart';
+import 'package:models/view_place.dart';
+import 'package:models/view_project_content.dart';
+import 'package:models/view_project_entry.dart';
+import 'package:models/view_project_status.dart';
+import 'package:models/view_projects_filter.dart';
+import 'package:models/view_result.dart';
+import 'package:models/views_density.dart';
+import 'package:models/views_tab.dart';
+import 'package:models/views_width.dart';
 import 'package:models/watch_group.dart';
 import 'package:models/workspace.dart';
 import 'package:wyrm_client/wyrm_client.dart'
@@ -126,6 +140,8 @@ import '../wyrm/decode/broker_self_update.dart';
 import '../wyrm/decode/live_values.dart';
 import '../wyrm/decode/package_info.dart';
 import '../wyrm/decode/sys_status.dart';
+import '../wyrm/decode/view_doc.dart';
+import '../wyrm/decode/view_draft.dart';
 import '../wyrm/device_keys.dart';
 import '../wyrm/discovery.dart' show RangeFault, codeGroups;
 import '../wyrm/explorer.dart';
@@ -150,6 +166,11 @@ import '../wyrm/shell.dart';
 import '../wyrm/sites.dart';
 import '../wyrm/task_facts.dart';
 import '../wyrm/trend_window.dart';
+import '../wyrm/views/view_editor.dart';
+import '../wyrm/views/view_now.dart' show shownChecksOf, viewNow;
+import '../wyrm/views/view_project.dart' show ViewPageDef;
+import '../wyrm/views/view_projects.dart' show labProjectOf;
+import '../wyrm/views/view_shell.dart';
 import 'access/actions/retrieve_access_action.dart';
 import 'app_state.dart';
 import 'assistant/actions/ask_agent_action.dart';
@@ -200,6 +221,9 @@ import 'tasks/actions/approve_task_action.dart';
 import 'tasks/actions/retrieve_tasks_action.dart';
 import 'updates/actions/rollback_package_action.dart';
 import 'updates/actions/update_package_action.dart';
+import 'view_editor/models/view_editor_state.dart';
+import 'views/actions/open_views_lab_action.dart';
+import 'views/actions/run_view_action.dart';
 
 /// The facade: mix it in and every substate's selectors are in scope.
 ///
@@ -248,12 +272,14 @@ mixin Selectors {
   SelectPanels get panels => SelectPanels(state);
   SelectWindow get window => SelectWindow(state);
   SelectProblems get problems => SelectProblems(state);
+  SelectViews get views => SelectViews(state);
   SelectUpdates get updates => SelectUpdates(state);
   SelectBackups get backups => SelectBackups(state);
   SelectBrokerUpdate get brokerUpdate => SelectBrokerUpdate(state);
   SelectDevice get device => SelectDevice(state);
   SelectDiscovery get discovery => SelectDiscovery(state);
   SelectClock get clock => SelectClock(state);
+  SelectViewEditor get viewEditor => SelectViewEditor(state);
 }
 
 /// [Selectors] over a state and the [Waiting] its maker handed it: a view
@@ -290,6 +316,12 @@ mixin NothingInFlight on Selectors {
 /// writes a getter over `_state.wait` into a slice; it is moved here as
 /// `on<MyAction>()` (studio/CLAUDE.md, "Waiting").
 extension WaitingFor on Waiting {
+  /// The views lab reads its catalog and samples.
+  bool get viewsLab => on<OpenViewsLabAction>();
+
+  /// An action of a view runs (`wyrm.set`, `wyrm.invoke`).
+  bool get runView => on<RunViewAction>();
+
   /// `LogInAction` is in flight.
   bool get logIn => on<LogInAction>();
 
@@ -1154,6 +1186,8 @@ extension WaitingComposites on Selectors {
                 w.on<RetrieveQuarantineAction>() ||
                 w.on<RetrievePackagesAction>()),
       .flows => state.flows.table.isNotEmpty && w.on<RetrieveFlowsAction>(),
+      // The projects are Studio's own: nothing is read from the broker.
+      .views => false,
       .history =>
         state.historian.groups.isNotEmpty &&
             (w.on<RetrieveHistorianAction>() || w.on<RetrieveSeriesAction>()),
@@ -3321,3 +3355,202 @@ extension type SelectClock(AppState _state) {
 }
 
 final _epoch = DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
+
+extension type SelectViews(AppState _state) {
+  /// Returns sample
+  ViewOrigin get sample => _state.views.sample;
+
+  /// Returns source
+  String get source => _state.views.source;
+
+  /// Returns refine
+  String get refine => _state.views.refine;
+
+  /// Returns docs
+  IMap<String, String> get docs => _state.views.docs;
+
+  /// Returns catalog
+  IMap<String, JsonMap> get catalog => _state.views.catalog;
+
+  /// Returns width
+  ViewsWidth get width => _state.views.width;
+
+  /// Returns density
+  ViewsDensity get density => _state.views.density;
+
+  /// Returns tab
+  ViewsTab get tab => _state.views.tab;
+
+  /// Returns project
+  bool get project => _state.views.project;
+
+  /// Returns stack
+  IList<ViewPlace> get stack => _state.views.stack;
+
+  /// Returns data
+  IMap<String, Object> get data => _state.views.data;
+
+  /// Returns children
+  IMap<String, IList<String>> get children => _state.views.children;
+
+  /// Returns checks
+  IList<ViewCheck> get checks => _state.views.checks;
+
+  /// Returns result
+  ViewResult? get result => _state.views.result;
+
+  /// Returns open
+  bool get open => _state.views.open;
+
+  /// Returns keys
+  IMap<String, ViewKeyState> get keys => _state.views.keys;
+
+  /// Returns alarms
+  IMap<String, ViewAlarmLevel> get alarms => _state.views.alarms;
+
+  /// Returns grants
+  IList<Grant> get grants => _state.views.grants;
+
+  /// Returns draft
+  String get draft => _state.views.draft;
+
+  /// Returns projects
+  IList<ViewProjectEntry> get projects => _state.views.projects;
+
+  /// Returns manifest
+  String? get manifest => _state.views.manifest;
+
+  /// The projects the tray's menu names: the first [trayProjectCount]
+  /// kept (docs/studio.md §7.9).
+  IList<ViewProjectEntry> get firstProjects =>
+      _state.views.projects.take(trayProjectCount).toIList();
+
+  /// The frame and menu of the project on screen; null with *Project*
+  /// off.
+  ViewShell? get shell => viewShellOf(_state.views);
+
+  /// The Checks tab: why the project is not shown, then the document's
+  /// checks.
+  IList<ViewCheck> get shownChecks => shownChecksOf(_state.views);
+
+  /// How many of [shownChecks] are not passed.
+  int get problems =>
+      shownChecksOf(_state.views).where((c) => c.level != .ok).length;
+
+  /// The project the lab holds, unsaved edits included
+  /// (docs/studio.md §7.9): what a preview of it is handed.
+  ViewProjectContent? get labProject => labProjectOf(_state.views);
+
+  /// The document on screen: the page of the project, or the sample or
+  /// pasted text alone.
+  ViewDoc get doc => viewNow(_state.views).doc;
+
+  /// The filter of the Views workspace.
+  ViewProjectsFilter get projectsFilter => _state.views.projectsFilter;
+
+  /// The projects the Views workspace lists: by its filter, the one
+  /// changed last first.
+  IList<ViewProjectEntry> get listedProjects {
+    final shown =
+        [
+          for (final p in _state.views.projects)
+            if (switch (projectsFilter) {
+              .all => true,
+              .published =>
+                p.status == ViewProjectStatus.published ||
+                    p.status == ViewProjectStatus.draftChanged,
+              .drafts => p.status != ViewProjectStatus.published,
+            })
+              p,
+        ]..sort(
+          (a, b) => (b.changed ?? b.created).compareTo(a.changed ?? a.created),
+        );
+    return shown.lock;
+  }
+
+  /// The project on screen may not set values or run actions.
+  bool get readOnly => _state.views.readOnly;
+
+  /// A kept project runs inside Studio.
+  bool get running => _state.views.running;
+
+  /// The kept project on screen (running, or edited in the lab); null for
+  /// a sample or pasted text.
+  ViewProjectEntry? get keptOnScreen => switch (_state.views.sample) {
+    ViewOriginKept(:final id) =>
+      _state.views.projects.where((p) => p.id == id).firstOrNull,
+    _ => null,
+  };
+
+  /// The id of the project picked in the Views workspace.
+  String? get selectedProject => _state.views.selectedProject;
+
+  /// The project picked in the Views workspace; null when none is, or it
+  /// is no longer kept.
+  ViewProjectEntry? get pickedProject => _state.views.projects
+      .where((p) => p.id == _state.views.selectedProject)
+      .firstOrNull;
+
+  /// The groups a project's *Who may open* offers, sorted, each once: the
+  /// company groups of the account logged in (`/api/me`) and the groups
+  /// the kept projects already name. Studio sees no other list of groups.
+  List<String> get groupSuggestions => ({
+    ..._state.site.groups,
+    for (final p in _state.views.projects) ...p.groups,
+  }.toList()..sort());
+}
+
+/// How many projects the tray's menu names (owner, 2026-12-02).
+const trayProjectCount = 5;
+
+extension type SelectViewEditor(AppState _state) {
+  ViewEditorState get _e => _state.viewEditor;
+
+  /// The id of the project being edited; null: the builder is closed.
+  String? get project => _e.project;
+
+  /// The project being edited, as the list names it.
+  ViewProjectEntry? get entry =>
+      _state.views.projects.where((p) => p.id == _e.project).firstOrNull;
+
+  /// The draft's pages, in the manifest's order.
+  List<ViewPageDef> get pages => editorPagesOf(_e.docs, _e.manifest);
+
+  /// The id of the page on the stage.
+  String? get page => _e.page;
+
+  /// The page on the stage as a draft; null when its document does not
+  /// read.
+  ViewPageDraft? get draft => stageDraftOf(_e);
+
+  /// The id of the part picked.
+  String? get selected => _e.selected;
+
+  /// [selected] when the draft [docs] still has that part on the page.
+  String? selectedIn(IMap<String, String> docs) {
+    final draft = stageDraftOf(_e.copyWith(docs: docs));
+    return draft != null && draft.parts.containsKey(_e.selected)
+        ? _e.selected
+        : null;
+  }
+
+  /// The page on the stage as the surface takes it.
+  List<String> get lines => stageLinesOf(_e);
+
+  /// The pages with what *Pages* says of each.
+  List<EditorPageInfo> get pageInfos => pageInfosOf(_e);
+
+  /// The rows of *Menu*, and the entry picked there.
+  List<EditorMenuRow> get menuRows => menuRowsOf(_e);
+  String? get menuPicked => _e.menuPicked;
+
+  /// The page on the stage has a parameter: a menu entry can show one
+  /// item per child of its node.
+  String? get stageParam => editorProjectOf(
+    _e,
+  )?.page(_e.page ?? '')?.params.keys.firstOrNull;
+
+  ViewCellWidth get width => _e.width;
+  bool get canUndo => _e.undo.isNotEmpty;
+  bool get canRedo => _e.redo.isNotEmpty;
+}

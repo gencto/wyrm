@@ -245,6 +245,11 @@ class S {
     return Intl.message('Flows', name: 'wsFlows', desc: '', args: []);
   }
 
+  /// `Views`
+  String get wsViews {
+    return Intl.message('Views', name: 'wsViews', desc: '', args: []);
+  }
+
   /// `History`
   String get wsHistory {
     return Intl.message('History', name: 'wsHistory', desc: '', args: []);
@@ -20128,6 +20133,2019 @@ class S {
       name: 'rowsKeyTwice',
       desc: '',
       args: [key],
+    );
+  }
+
+  /// `Views lab`
+  String get viewsLab {
+    return Intl.message('Views lab', name: 'viewsLab', desc: '', args: []);
+  }
+
+  /// `GenUI prototype: a stored A2UI document drawn with live values.`
+  String get viewsLabNote {
+    return Intl.message(
+      'GenUI prototype: a stored A2UI document drawn with live values.',
+      name: 'viewsLabNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Sample`
+  String get viewsSample {
+    return Intl.message('Sample', name: 'viewsSample', desc: '', args: []);
+  }
+
+  /// `Pasted`
+  String get viewsPasted {
+    return Intl.message('Pasted', name: 'viewsPasted', desc: '', args: []);
+  }
+
+  /// `Paste JSONL`
+  String get viewsPaste {
+    return Intl.message('Paste JSONL', name: 'viewsPaste', desc: '', args: []);
+  }
+
+  /// `Show`
+  String get viewsShow {
+    return Intl.message('Show', name: 'viewsShow', desc: '', args: []);
+  }
+
+  /// `Apply the refine turn`
+  String get viewsRefine {
+    return Intl.message(
+      'Apply the refine turn',
+      name: 'viewsRefine',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Project`
+  String get viewsProject {
+    return Intl.message('Project', name: 'viewsProject', desc: '', args: []);
+  }
+
+  /// `Last action`
+  String get viewsResult {
+    return Intl.message('Last action', name: 'viewsResult', desc: '', args: []);
+  }
+
+  /// `Desktop`
+  String get viewsWidthDesktop {
+    return Intl.message(
+      'Desktop',
+      name: 'viewsWidthDesktop',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Panel 10"`
+  String get viewsWidthPanel {
+    return Intl.message(
+      'Panel 10"',
+      name: 'viewsWidthPanel',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Phone`
+  String get viewsWidthPhone {
+    return Intl.message('Phone', name: 'viewsWidthPhone', desc: '', args: []);
+  }
+
+  /// `Density`
+  String get viewsDensity {
+    return Intl.message('Density', name: 'viewsDensity', desc: '', args: []);
+  }
+
+  /// `By width`
+  String get viewsDensityAuto {
+    return Intl.message(
+      'By width',
+      name: 'viewsDensityAuto',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Panel`
+  String get viewsDensityPanel {
+    return Intl.message('Panel', name: 'viewsDensityPanel', desc: '', args: []);
+  }
+
+  /// `Kiosk`
+  String get viewsDensityKiosk {
+    return Intl.message('Kiosk', name: 'viewsDensityKiosk', desc: '', args: []);
+  }
+
+  /// `Checks`
+  String get viewsTabChecks {
+    return Intl.message('Checks', name: 'viewsTabChecks', desc: '', args: []);
+  }
+
+  /// `A2UI`
+  String get viewsTabMessages {
+    return Intl.message('A2UI', name: 'viewsTabMessages', desc: '', args: []);
+  }
+
+  /// `Data`
+  String get viewsTabData {
+    return Intl.message('Data', name: 'viewsTabData', desc: '', args: []);
+  }
+
+  /// `Nothing is checked yet.`
+  String get viewsNoChecks {
+    return Intl.message(
+      'Nothing is checked yet.',
+      name: 'viewsNoChecks',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The document draws nothing.`
+  String get viewsEmpty {
+    return Intl.message(
+      'The document draws nothing.',
+      name: 'viewsEmpty',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Write this value?`
+  String get viewsConfirmSetTitle {
+    return Intl.message(
+      'Write this value?',
+      name: 'viewsConfirmSetTitle',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Run this action?`
+  String get viewsConfirmRunTitle {
+    return Intl.message(
+      'Run this action?',
+      name: 'viewsConfirmRunTitle',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Write {value} to {key}?`
+  String viewsConfirmSet(String value, String key) {
+    return Intl.message(
+      'Write $value to $key?',
+      name: 'viewsConfirmSet',
+      desc: '',
+      args: [value, key],
+    );
+  }
+
+  /// `Run {action} on {key}?`
+  String viewsConfirmRun(String action, String key) {
+    return Intl.message(
+      'Run $action on $key?',
+      name: 'viewsConfirmRun',
+      desc: '',
+      args: [action, key],
+    );
+  }
+
+  /// `Wrote {value} to {key}`
+  String viewsResultWrote(String value, String key) {
+    return Intl.message(
+      'Wrote $value to $key',
+      name: 'viewsResultWrote',
+      desc: '',
+      args: [value, key],
+    );
+  }
+
+  /// `Ran {action} on {key}`
+  String viewsResultRan(String action, String key) {
+    return Intl.message(
+      'Ran $action on $key',
+      name: 'viewsResultRan',
+      desc: '',
+      args: [action, key],
+    );
+  }
+
+  /// `Ran {action} on {key}: {answer}`
+  String viewsResultRanAnswer(String action, String key, String answer) {
+    return Intl.message(
+      'Ran $action on $key: $answer',
+      name: 'viewsResultRanAnswer',
+      desc: '',
+      args: [action, key, answer],
+    );
+  }
+
+  /// `There is no page {page} to open.`
+  String viewsResultNoPage(String page) {
+    return Intl.message(
+      'There is no page $page to open.',
+      name: 'viewsResultNoPage',
+      desc: '',
+      args: [page],
+    );
+  }
+
+  /// `running`
+  String get viewsRunning {
+    return Intl.message('running', name: 'viewsRunning', desc: '', args: []);
+  }
+
+  /// `Keep in focus`
+  String get previewKeepInFocus {
+    return Intl.message(
+      'Keep in focus',
+      name: 'previewKeepInFocus',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Opening the views lab…`
+  String get viewsOpening {
+    return Intl.message(
+      'Opening the views lab…',
+      name: 'viewsOpening',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Write`
+  String get viewsWrite {
+    return Intl.message('Write', name: 'viewsWrite', desc: '', args: []);
+  }
+
+  /// `Run`
+  String get viewsRun {
+    return Intl.message('Run', name: 'viewsRun', desc: '', args: []);
+  }
+
+  /// `Cancel`
+  String get viewsCancel {
+    return Intl.message('Cancel', name: 'viewsCancel', desc: '', args: []);
+  }
+
+  /// `{part} is not in the catalog`
+  String viewsUnknownPart(String part) {
+    return Intl.message(
+      '$part is not in the catalog',
+      name: 'viewsUnknownPart',
+      desc: '',
+      args: [part],
+    );
+  }
+
+  /// `no data`
+  String get viewsNoData {
+    return Intl.message('no data', name: 'viewsNoData', desc: '', args: []);
+  }
+
+  /// `bad quality`
+  String get viewsBadQuality {
+    return Intl.message(
+      'bad quality',
+      name: 'viewsBadQuality',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `uncertain`
+  String get viewsUncertain {
+    return Intl.message(
+      'uncertain',
+      name: 'viewsUncertain',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `stopped`
+  String get viewsStopped {
+    return Intl.message('stopped', name: 'viewsStopped', desc: '', args: []);
+  }
+
+  /// `fault`
+  String get viewsFault {
+    return Intl.message('fault', name: 'viewsFault', desc: '', args: []);
+  }
+
+  /// `live`
+  String get viewsLive {
+    return Intl.message('live', name: 'viewsLive', desc: '', args: []);
+  }
+
+  /// `No active alarms`
+  String get viewsAlarmsNone {
+    return Intl.message(
+      'No active alarms',
+      name: 'viewsAlarmsNone',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{n} active`
+  String viewsAlarmsActive(int n) {
+    return Intl.message(
+      '$n active',
+      name: 'viewsAlarmsActive',
+      desc: '',
+      args: [n],
+    );
+  }
+
+  /// `Acknowledge`
+  String get viewsAcknowledge {
+    return Intl.message(
+      'Acknowledge',
+      name: 'viewsAcknowledge',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Back`
+  String get viewsBack {
+    return Intl.message('Back', name: 'viewsBack', desc: '', args: []);
+  }
+
+  /// `More`
+  String get viewsMore {
+    return Intl.message('More', name: 'viewsMore', desc: '', args: []);
+  }
+
+  /// `Save to Studio`
+  String get viewsSaveProject {
+    return Intl.message(
+      'Save to Studio',
+      name: 'viewsSaveProject',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `WYRM Studio`
+  String get trayTooltip {
+    return Intl.message('WYRM Studio', name: 'trayTooltip', desc: '', args: []);
+  }
+
+  /// `Open WYRM Studio`
+  String get trayOpenStudio {
+    return Intl.message(
+      'Open WYRM Studio',
+      name: 'trayOpenStudio',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Projects`
+  String get trayProjects {
+    return Intl.message('Projects', name: 'trayProjects', desc: '', args: []);
+  }
+
+  /// `No projects yet`
+  String get trayNoProjects {
+    return Intl.message(
+      'No projects yet',
+      name: 'trayNoProjects',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Quit WYRM Studio`
+  String get trayQuit {
+    return Intl.message(
+      'Quit WYRM Studio',
+      name: 'trayQuit',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `This project cannot be shown here: open it again from Studio's icon in the tray once you are logged in.`
+  String get previewGone {
+    return Intl.message(
+      'This project cannot be shown here: open it again from Studio\'s icon in the tray once you are logged in.',
+      name: 'previewGone',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Views`
+  String get viewsTitle {
+    return Intl.message('Views', name: 'viewsTitle', desc: '', args: []);
+  }
+
+  /// `Screens you build for the people who run the plant: dashboards and mimic diagrams on live values.`
+  String get viewsSubtitle {
+    return Intl.message(
+      'Screens you build for the people who run the plant: dashboards and mimic diagrams on live values.',
+      name: 'viewsSubtitle',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `New view`
+  String get viewsNew {
+    return Intl.message('New view', name: 'viewsNew', desc: '', args: []);
+  }
+
+  /// `All`
+  String get viewsFilterAll {
+    return Intl.message('All', name: 'viewsFilterAll', desc: '', args: []);
+  }
+
+  /// `Published`
+  String get viewsFilterPublished {
+    return Intl.message(
+      'Published',
+      name: 'viewsFilterPublished',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Drafts`
+  String get viewsFilterDrafts {
+    return Intl.message(
+      'Drafts',
+      name: 'viewsFilterDrafts',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `View`
+  String get viewsColView {
+    return Intl.message('View', name: 'viewsColView', desc: '', args: []);
+  }
+
+  /// `State`
+  String get viewsColState {
+    return Intl.message('State', name: 'viewsColState', desc: '', args: []);
+  }
+
+  /// `Pages`
+  String get viewsColPages {
+    return Intl.message('Pages', name: 'viewsColPages', desc: '', args: []);
+  }
+
+  /// `Changed`
+  String get viewsColChanged {
+    return Intl.message('Changed', name: 'viewsColChanged', desc: '', args: []);
+  }
+
+  /// `No views yet. New view starts one.`
+  String get viewsNone {
+    return Intl.message(
+      'No views yet. New view starts one.',
+      name: 'viewsNone',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `No view matches this filter.`
+  String get viewsNoneFiltered {
+    return Intl.message(
+      'No view matches this filter.',
+      name: 'viewsNoneFiltered',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `never published`
+  String get viewsNeverPublished {
+    return Intl.message(
+      'never published',
+      name: 'viewsNeverPublished',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `v{n} published`
+  String viewsPublished(int n) {
+    return Intl.message(
+      'v$n published',
+      name: 'viewsPublished',
+      desc: '',
+      args: [n],
+    );
+  }
+
+  /// `v{n} · draft changed`
+  String viewsDraftChanged(int n) {
+    return Intl.message(
+      'v$n · draft changed',
+      name: 'viewsDraftChanged',
+      desc: '',
+      args: [n],
+    );
+  }
+
+  /// `{n, plural, =0{no pages} one{1 page} other{{n} pages}}`
+  String viewsPagesCount(int n) {
+    return Intl.plural(
+      n,
+      zero: 'no pages',
+      one: '1 page',
+      other: '$n pages',
+      name: 'viewsPagesCount',
+      desc: '',
+      args: [n],
+    );
+  }
+
+  /// `View`
+  String get viewsEyebrow {
+    return Intl.message('View', name: 'viewsEyebrow', desc: '', args: []);
+  }
+
+  /// `Tags`
+  String get viewsFactTags {
+    return Intl.message('Tags', name: 'viewsFactTags', desc: '', args: []);
+  }
+
+  /// `Pages`
+  String get viewsFactPages {
+    return Intl.message('Pages', name: 'viewsFactPages', desc: '', args: []);
+  }
+
+  /// `Changed`
+  String get viewsFactChanged {
+    return Intl.message(
+      'Changed',
+      name: 'viewsFactChanged',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Who may open`
+  String get viewsFactOpens {
+    return Intl.message(
+      'Who may open',
+      name: 'viewsFactOpens',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Versions`
+  String get viewsFactVersions {
+    return Intl.message(
+      'Versions',
+      name: 'viewsFactVersions',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Style guide`
+  String get viewsFactStyle {
+    return Intl.message(
+      'Style guide',
+      name: 'viewsFactStyle',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `everyone who logs in`
+  String get viewsEveryone {
+    return Intl.message(
+      'everyone who logs in',
+      name: 'viewsEveryone',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Studio's`
+  String get viewsStudioStyle {
+    return Intl.message(
+      'Studio\'s',
+      name: 'viewsStudioStyle',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{who} · {when}`
+  String viewsChangedBy(String who, String when) {
+    return Intl.message(
+      '$who · $when',
+      name: 'viewsChangedBy',
+      desc: '',
+      args: [who, when],
+    );
+  }
+
+  /// `v{n} · {who} · {when}`
+  String viewsVersionLine(int n, String who, String when) {
+    return Intl.message(
+      'v$n · $who · $when',
+      name: 'viewsVersionLine',
+      desc: '',
+      args: [n, who, when],
+    );
+  }
+
+  /// `Open`
+  String get viewsActOpen {
+    return Intl.message('Open', name: 'viewsActOpen', desc: '', args: []);
+  }
+
+  /// `In a window of its own, on live values.`
+  String get viewsActOpenNote {
+    return Intl.message(
+      'In a window of its own, on live values.',
+      name: 'viewsActOpenNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Edit`
+  String get viewsActEdit {
+    return Intl.message('Edit', name: 'viewsActEdit', desc: '', args: []);
+  }
+
+  /// `Opens the draft; viewers keep the published version.`
+  String get viewsActEditNote {
+    return Intl.message(
+      'Opens the draft; viewers keep the published version.',
+      name: 'viewsActEditNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Publish`
+  String get viewsActPublish {
+    return Intl.message('Publish', name: 'viewsActPublish', desc: '', args: []);
+  }
+
+  /// `The draft becomes the next version.`
+  String get viewsActPublishNote {
+    return Intl.message(
+      'The draft becomes the next version.',
+      name: 'viewsActPublishNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The draft is the published version.`
+  String get viewsActPublishNothing {
+    return Intl.message(
+      'The draft is the published version.',
+      name: 'viewsActPublishNothing',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Remove…`
+  String get viewsActRemove {
+    return Intl.message('Remove…', name: 'viewsActRemove', desc: '', args: []);
+  }
+
+  /// `The draft and every version leave this computer.`
+  String get viewsActRemoveNote {
+    return Intl.message(
+      'The draft and every version leave this computer.',
+      name: 'viewsActRemoveNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Remove this view?`
+  String get viewsRemoveTitle {
+    return Intl.message(
+      'Remove this view?',
+      name: 'viewsRemoveTitle',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{name} with its draft and every version is removed from this computer. This cannot be undone.`
+  String viewsRemoveMessage(String name) {
+    return Intl.message(
+      '$name with its draft and every version is removed from this computer. This cannot be undone.',
+      name: 'viewsRemoveMessage',
+      desc: '',
+      args: [name],
+    );
+  }
+
+  /// `Views are kept in Studio on this computer. The broker holds the data they show.`
+  String get viewsFooter {
+    return Intl.message(
+      'Views are kept in Studio on this computer. The broker holds the data they show.',
+      name: 'viewsFooter',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `New view`
+  String get viewsNewTitle {
+    return Intl.message('New view', name: 'viewsNewTitle', desc: '', args: []);
+  }
+
+  /// `Name`
+  String get viewsNewName {
+    return Intl.message('Name', name: 'viewsNewName', desc: '', args: []);
+  }
+
+  /// `Pump station`
+  String get viewsNewNameHint {
+    return Intl.message(
+      'Pump station',
+      name: 'viewsNewNameHint',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Its id will be {id}`
+  String viewsNewId(String id) {
+    return Intl.message(
+      'Its id will be $id',
+      name: 'viewsNewId',
+      desc: '',
+      args: [id],
+    );
+  }
+
+  /// `Type a name with a letter or a digit.`
+  String get viewsNewIdNone {
+    return Intl.message(
+      'Type a name with a letter or a digit.',
+      name: 'viewsNewIdNone',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Tags`
+  String get viewsNewTags {
+    return Intl.message('Tags', name: 'viewsNewTags', desc: '', args: []);
+  }
+
+  /// `line2, water`
+  String get viewsNewTagsHint {
+    return Intl.message(
+      'line2, water',
+      name: 'viewsNewTagsHint',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Description`
+  String get viewsNewDescription {
+    return Intl.message(
+      'Description',
+      name: 'viewsNewDescription',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Start from`
+  String get viewsNewStart {
+    return Intl.message(
+      'Start from',
+      name: 'viewsNewStart',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Empty`
+  String get viewsTemplateEmpty {
+    return Intl.message(
+      'Empty',
+      name: 'viewsTemplateEmpty',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Demo plant`
+  String get viewsTemplateDemo {
+    return Intl.message(
+      'Demo plant',
+      name: 'viewsTemplateDemo',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Create`
+  String get viewsCreate {
+    return Intl.message('Create', name: 'viewsCreate', desc: '', args: []);
+  }
+
+  /// `v{n} withdrawn`
+  String viewsWithdrawn(int n) {
+    return Intl.message(
+      'v$n withdrawn',
+      name: 'viewsWithdrawn',
+      desc: '',
+      args: [n],
+    );
+  }
+
+  /// `Details…`
+  String get viewsActDetails {
+    return Intl.message(
+      'Details…',
+      name: 'viewsActDetails',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Name, tags, description and what the view may do.`
+  String get viewsActDetailsNote {
+    return Intl.message(
+      'Name, tags, description and what the view may do.',
+      name: 'viewsActDetailsNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Unpublish`
+  String get viewsActUnpublish {
+    return Intl.message(
+      'Unpublish',
+      name: 'viewsActUnpublish',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Viewers and kiosks stop opening it; the versions stay.`
+  String get viewsActUnpublishNote {
+    return Intl.message(
+      'Viewers and kiosks stop opening it; the versions stay.',
+      name: 'viewsActUnpublishNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `It is not published.`
+  String get viewsActUnpublishNothing {
+    return Intl.message(
+      'It is not published.',
+      name: 'viewsActUnpublishNothing',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `View details`
+  String get viewsDetailsTitle {
+    return Intl.message(
+      'View details',
+      name: 'viewsDetailsTitle',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Save`
+  String get viewsSave {
+    return Intl.message('Save', name: 'viewsSave', desc: '', args: []);
+  }
+
+  /// `May set values`
+  String get viewsMayWrite {
+    return Intl.message(
+      'May set values',
+      name: 'viewsMayWrite',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Off: the view only shows. On: its controls set values and run actions, each after a confirm and within the viewer's own rights.`
+  String get viewsMayWriteNote {
+    return Intl.message(
+      'Off: the view only shows. On: its controls set values and run actions, each after a confirm and within the viewer\'s own rights.',
+      name: 'viewsMayWriteNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Sets values`
+  String get viewsFactWrites {
+    return Intl.message(
+      'Sets values',
+      name: 'viewsFactWrites',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `yes`
+  String get viewsYes {
+    return Intl.message('yes', name: 'viewsYes', desc: '', args: []);
+  }
+
+  /// `no, it only shows`
+  String get viewsNo {
+    return Intl.message(
+      'no, it only shows',
+      name: 'viewsNo',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Who may open`
+  String get viewsOpens {
+    return Intl.message('Who may open', name: 'viewsOpens', desc: '', args: []);
+  }
+
+  /// `Company groups: OT-Engineers, Operators — empty: everyone who logs in`
+  String get viewsOpensHint {
+    return Intl.message(
+      'Company groups: OT-Engineers, Operators — empty: everyone who logs in',
+      name: 'viewsOpensHint',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Only people of these company groups (and admins) open the published view; a local account opens it only when no group is named. This decides who sees the screens, not the data: each value and action still needs the viewer's own rights.`
+  String get viewsOpensNote {
+    return Intl.message(
+      'Only people of these company groups (and admins) open the published view; a local account opens it only when no group is named. This decides who sees the screens, not the data: each value and action still needs the viewer\'s own rights.',
+      name: 'viewsOpensNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Groups Studio knows`
+  String get viewsOpensKnown {
+    return Intl.message(
+      'Groups Studio knows',
+      name: 'viewsOpensKnown',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `This view was limited to the roles {roles}. Views now open by company groups, so until you save it opens for admins only. Name groups here; saved with none, everyone who logs in may open it.`
+  String viewsOpensLegacy(String roles) {
+    return Intl.message(
+      'This view was limited to the roles $roles. Views now open by company groups, so until you save it opens for admins only. Name groups here; saved with none, everyone who logs in may open it.',
+      name: 'viewsOpensLegacy',
+      desc: '',
+      args: [roles],
+    );
+  }
+
+  /// `admins only (it named the roles {roles}; pick groups in Details…)`
+  String viewsAdminsOnly(String roles) {
+    return Intl.message(
+      'admins only (it named the roles $roles; pick groups in Details…)',
+      name: 'viewsAdminsOnly',
+      desc: '',
+      args: [roles],
+    );
+  }
+
+  /// `live · {site}`
+  String viewRunLive(String site) {
+    return Intl.message(
+      'live · $site',
+      name: 'viewRunLive',
+      desc: '',
+      args: [site],
+    );
+  }
+
+  /// `Full screen`
+  String get viewRunFullScreen {
+    return Intl.message(
+      'Full screen',
+      name: 'viewRunFullScreen',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `draft`
+  String get viewRunDraft {
+    return Intl.message('draft', name: 'viewRunDraft', desc: '', args: []);
+  }
+
+  /// `Elements`
+  String get viewEdElements {
+    return Intl.message('Elements', name: 'viewEdElements', desc: '', args: []);
+  }
+
+  /// `Layers`
+  String get viewEdLayers {
+    return Intl.message('Layers', name: 'viewEdLayers', desc: '', args: []);
+  }
+
+  /// `Pages`
+  String get viewEdPages {
+    return Intl.message('Pages', name: 'viewEdPages', desc: '', args: []);
+  }
+
+  /// `Properties`
+  String get viewEdProperties {
+    return Intl.message(
+      'Properties',
+      name: 'viewEdProperties',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Desktop`
+  String get viewEdDesktop {
+    return Intl.message('Desktop', name: 'viewEdDesktop', desc: '', args: []);
+  }
+
+  /// `Tablet`
+  String get viewEdTablet {
+    return Intl.message('Tablet', name: 'viewEdTablet', desc: '', args: []);
+  }
+
+  /// `Phone`
+  String get viewEdPhone {
+    return Intl.message('Phone', name: 'viewEdPhone', desc: '', args: []);
+  }
+
+  /// `Undo`
+  String get viewEdUndo {
+    return Intl.message('Undo', name: 'viewEdUndo', desc: '', args: []);
+  }
+
+  /// `Redo`
+  String get viewEdRedo {
+    return Intl.message('Redo', name: 'viewEdRedo', desc: '', args: []);
+  }
+
+  /// `Preview`
+  String get viewEdPreview {
+    return Intl.message('Preview', name: 'viewEdPreview', desc: '', args: []);
+  }
+
+  /// `Publish`
+  String get viewEdPublish {
+    return Intl.message('Publish', name: 'viewEdPublish', desc: '', args: []);
+  }
+
+  /// `+ Page`
+  String get viewEdAddPage {
+    return Intl.message('+ Page', name: 'viewEdAddPage', desc: '', args: []);
+  }
+
+  /// `New page`
+  String get viewEdNewPageTitle {
+    return Intl.message(
+      'New page',
+      name: 'viewEdNewPageTitle',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `A dashboard page: a grid of 12 columns.`
+  String get viewEdNewPageNote {
+    return Intl.message(
+      'A dashboard page: a grid of 12 columns.',
+      name: 'viewEdNewPageNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Page name`
+  String get viewEdPageName {
+    return Intl.message(
+      'Page name',
+      name: 'viewEdPageName',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Add`
+  String get viewEdAdd {
+    return Intl.message('Add', name: 'viewEdAdd', desc: '', args: []);
+  }
+
+  /// `Pick an element on the page, or add one from Elements.`
+  String get viewEdNothingPicked {
+    return Intl.message(
+      'Pick an element on the page, or add one from Elements.',
+      name: 'viewEdNothingPicked',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Place on the grid`
+  String get viewEdPlace {
+    return Intl.message(
+      'Place on the grid',
+      name: 'viewEdPlace',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Width`
+  String get viewEdWidth {
+    return Intl.message('Width', name: 'viewEdWidth', desc: '', args: []);
+  }
+
+  /// `Height`
+  String get viewEdHeight {
+    return Intl.message('Height', name: 'viewEdHeight', desc: '', args: []);
+  }
+
+  /// `{n} col`
+  String viewEdCols(int n) {
+    return Intl.message('$n col', name: 'viewEdCols', desc: '', args: [n]);
+  }
+
+  /// `{n, plural, one{1 row} other{{n} rows}}`
+  String viewEdRows(int n) {
+    return Intl.plural(
+      n,
+      one: '1 row',
+      other: '$n rows',
+      name: 'viewEdRows',
+      desc: '',
+      args: [n],
+    );
+  }
+
+  /// `auto`
+  String get viewEdAuto {
+    return Intl.message('auto', name: 'viewEdAuto', desc: '', args: []);
+  }
+
+  /// `Earlier`
+  String get viewEdEarlier {
+    return Intl.message('Earlier', name: 'viewEdEarlier', desc: '', args: []);
+  }
+
+  /// `Later`
+  String get viewEdLater {
+    return Intl.message('Later', name: 'viewEdLater', desc: '', args: []);
+  }
+
+  /// `Remove element`
+  String get viewEdRemove {
+    return Intl.message(
+      'Remove element',
+      name: 'viewEdRemove',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `A key (wy/…) binds a value to live data; anything else is the value itself.`
+  String get viewEdBindHint {
+    return Intl.message(
+      'A key (wy/…) binds a value to live data; anything else is the value itself.',
+      name: 'viewEdBindHint',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `This page's document does not read as a page. Open it in the views lab.`
+  String get viewEdNoDraft {
+    return Intl.message(
+      'This page\'s document does not read as a page. Open it in the views lab.',
+      name: 'viewEdNoDraft',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Show`
+  String get viewEdGroupShow {
+    return Intl.message('Show', name: 'viewEdGroupShow', desc: '', args: []);
+  }
+
+  /// `Control`
+  String get viewEdGroupControl {
+    return Intl.message(
+      'Control',
+      name: 'viewEdGroupControl',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Layout`
+  String get viewEdGroupLayout {
+    return Intl.message(
+      'Layout',
+      name: 'viewEdGroupLayout',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `A new element goes into the picked container, or onto the page.`
+  String get viewEdElementsNote {
+    return Intl.message(
+      'A new element goes into the picked container, or onto the page.',
+      name: 'viewEdElementsNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Order here is the drawing order.`
+  String get viewEdLayersNote {
+    return Intl.message(
+      'Order here is the drawing order.',
+      name: 'viewEdLayersNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Order`
+  String get viewEdOrder {
+    return Intl.message('Order', name: 'viewEdOrder', desc: '', args: []);
+  }
+
+  /// `A number or text with its unit`
+  String get viewPartTipValue {
+    return Intl.message(
+      'A number or text with its unit',
+      name: 'viewPartTipValue',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `On/off or a state by colour`
+  String get viewPartTipLamp {
+    return Intl.message(
+      'On/off or a state by colour',
+      name: 'viewPartTipLamp',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Live and history lines`
+  String get viewPartTipTrend {
+    return Intl.message(
+      'Live and history lines',
+      name: 'viewPartTipTrend',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `A pump: running, fault`
+  String get viewPartTipSymbol {
+    return Intl.message(
+      'A pump: running, fault',
+      name: 'viewPartTipSymbol',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The alarm list of the alarm link`
+  String get viewPartTipAlarmList {
+    return Intl.message(
+      'The alarm list of the alarm link',
+      name: 'viewPartTipAlarmList',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Runs an action, sets a value or opens a page`
+  String get viewPartTipButton {
+    return Intl.message(
+      'Runs an action, sets a value or opens a page',
+      name: 'viewPartTipButton',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Writes true or false`
+  String get viewPartTipSwitch {
+    return Intl.message(
+      'Writes true or false',
+      name: 'viewPartTipSwitch',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Writes a number in a range`
+  String get viewPartTipSlider {
+    return Intl.message(
+      'Writes a number in a range',
+      name: 'viewPartTipSlider',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `A container with a title`
+  String get viewPartTipCard {
+    return Intl.message(
+      'A container with a title',
+      name: 'viewPartTipCard',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `A heading or a note`
+  String get viewPartTipText {
+    return Intl.message(
+      'A heading or a note',
+      name: 'viewPartTipText',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Its parts side by side`
+  String get viewPartTipRow {
+    return Intl.message(
+      'Its parts side by side',
+      name: 'viewPartTipRow',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Its parts one under another`
+  String get viewPartTipColumn {
+    return Intl.message(
+      'Its parts one under another',
+      name: 'viewPartTipColumn',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `A grid of 12 columns`
+  String get viewPartTipGrid {
+    return Intl.message(
+      'A grid of 12 columns',
+      name: 'viewPartTipGrid',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Menu`
+  String get viewEdMenu {
+    return Intl.message('Menu', name: 'viewEdMenu', desc: '', args: []);
+  }
+
+  /// `+ This page`
+  String get viewEdMenuAddPage {
+    return Intl.message(
+      '+ This page',
+      name: 'viewEdMenuAddPage',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `+ Group`
+  String get viewEdMenuAddGroup {
+    return Intl.message(
+      '+ Group',
+      name: 'viewEdMenuAddGroup',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Into the group above`
+  String get viewEdMenuNest {
+    return Intl.message(
+      'Into the group above',
+      name: 'viewEdMenuNest',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Out of its group`
+  String get viewEdMenuUnnest {
+    return Intl.message(
+      'Out of its group',
+      name: 'viewEdMenuUnnest',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `One item per {param}`
+  String viewEdMenuEach(String param) {
+    return Intl.message(
+      'One item per $param',
+      name: 'viewEdMenuEach',
+      desc: '',
+      args: [param],
+    );
+  }
+
+  /// `One item only`
+  String get viewEdMenuEachOff {
+    return Intl.message(
+      'One item only',
+      name: 'viewEdMenuEachOff',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `List its pages`
+  String get viewEdMenuGroupList {
+    return Intl.message(
+      'List its pages',
+      name: 'viewEdMenuGroupList',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The project's menu: pages, groups of pages, or one item per child of a node. A page not in the menu is still opened by a button or a card.`
+  String get viewEdMenuNote {
+    return Intl.message(
+      'The project\'s menu: pages, groups of pages, or one item per child of a node. A page not in the menu is still opened by a button or a card.',
+      name: 'viewEdMenuNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `group`
+  String get viewEdMenuGroup {
+    return Intl.message('group', name: 'viewEdMenuGroup', desc: '', args: []);
+  }
+
+  /// `one per {param}`
+  String viewEdMenuPerChild(String param) {
+    return Intl.message(
+      'one per $param',
+      name: 'viewEdMenuPerChild',
+      desc: '',
+      args: [param],
+    );
+  }
+
+  /// `The menu is empty.`
+  String get viewEdMenuEmpty {
+    return Intl.message(
+      'The menu is empty.',
+      name: 'viewEdMenuEmpty',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `New group`
+  String get viewEdNewGroupTitle {
+    return Intl.message(
+      'New group',
+      name: 'viewEdNewGroupTitle',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `A group of the menu holds pages.`
+  String get viewEdNewGroupNote {
+    return Intl.message(
+      'A group of the menu holds pages.',
+      name: 'viewEdNewGroupNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Group name`
+  String get viewEdGroupName {
+    return Intl.message(
+      'Group name',
+      name: 'viewEdGroupName',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `the first page`
+  String get viewEdPageHome {
+    return Intl.message(
+      'the first page',
+      name: 'viewEdPageHome',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{n, plural, =0{no elements} one{1 element} other{{n} elements}}`
+  String viewEdPageElements(int n) {
+    return Intl.plural(
+      n,
+      zero: 'no elements',
+      one: '1 element',
+      other: '$n elements',
+      name: 'viewEdPageElements',
+      desc: '',
+      args: [n],
+    );
+  }
+
+  /// `grid`
+  String get viewEdPageGrid {
+    return Intl.message('grid', name: 'viewEdPageGrid', desc: '', args: []);
+  }
+
+  /// `free`
+  String get viewEdPageFree {
+    return Intl.message('free', name: 'viewEdPageFree', desc: '', args: []);
+  }
+
+  /// `{name}: a child of {node}`
+  String viewEdPageParam(String name, String node) {
+    return Intl.message(
+      '$name: a child of $node',
+      name: 'viewEdPageParam',
+      desc: '',
+      args: [name, node],
+    );
+  }
+
+  /// `A page with a variable is one layout opened for many things: its keys are written relative to it.`
+  String get viewEdPagesNote {
+    return Intl.message(
+      'A page with a variable is one layout opened for many things: its keys are written relative to it.',
+      name: 'viewEdPagesNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Bind {prop} of {part}`
+  String bindTitle(String prop, String part) {
+    return Intl.message(
+      'Bind $prop of $part',
+      name: 'bindTitle',
+      desc: '',
+      args: [prop, part],
+    );
+  }
+
+  /// `Pick a value. You see what you may read.`
+  String get bindNote {
+    return Intl.message(
+      'Pick a value. You see what you may read.',
+      name: 'bindNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Key`
+  String get bindKey {
+    return Intl.message('Key', name: 'bindKey', desc: '', args: []);
+  }
+
+  /// `Write it relative to the page's variable`
+  String get bindRelative {
+    return Intl.message(
+      'Write it relative to the page\'s variable',
+      name: 'bindRelative',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Remove the binding`
+  String get bindRemove {
+    return Intl.message(
+      'Remove the binding',
+      name: 'bindRemove',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Bind`
+  String get bindDo {
+    return Intl.message('Bind', name: 'bindDo', desc: '', args: []);
+  }
+
+  /// `Reading…`
+  String get bindReading {
+    return Intl.message('Reading…', name: 'bindReading', desc: '', args: []);
+  }
+
+  /// `Nothing below it.`
+  String get bindNothing {
+    return Intl.message(
+      'Nothing below it.',
+      name: 'bindNothing',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `It did not answer.`
+  String get bindFailed {
+    return Intl.message(
+      'It did not answer.',
+      name: 'bindFailed',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `writable`
+  String get bindWritable {
+    return Intl.message('writable', name: 'bindWritable', desc: '', args: []);
+  }
+
+  /// `Bind…`
+  String get viewEdBind {
+    return Intl.message('Bind…', name: 'viewEdBind', desc: '', args: []);
+  }
+
+  /// `On press`
+  String get viewEdOnPress {
+    return Intl.message('On press', name: 'viewEdOnPress', desc: '', args: []);
+  }
+
+  /// `Nothing`
+  String get viewEdActNone {
+    return Intl.message('Nothing', name: 'viewEdActNone', desc: '', args: []);
+  }
+
+  /// `Set a value`
+  String get viewEdActSet {
+    return Intl.message(
+      'Set a value',
+      name: 'viewEdActSet',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Run an action`
+  String get viewEdActInvoke {
+    return Intl.message(
+      'Run an action',
+      name: 'viewEdActInvoke',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Open a page`
+  String get viewEdActOpen {
+    return Intl.message(
+      'Open a page',
+      name: 'viewEdActOpen',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Key`
+  String get viewEdActKey {
+    return Intl.message('Key', name: 'viewEdActKey', desc: '', args: []);
+  }
+
+  /// `Node`
+  String get viewEdActNode {
+    return Intl.message('Node', name: 'viewEdActNode', desc: '', args: []);
+  }
+
+  /// `Value`
+  String get viewEdActValue {
+    return Intl.message('Value', name: 'viewEdActValue', desc: '', args: []);
+  }
+
+  /// `Action`
+  String get viewEdActAction {
+    return Intl.message('Action', name: 'viewEdActAction', desc: '', args: []);
+  }
+
+  /// `Page`
+  String get viewEdActPage {
+    return Intl.message('Page', name: 'viewEdActPage', desc: '', args: []);
+  }
+
+  /// `Ask first`
+  String get viewEdActAsk {
+    return Intl.message('Ask first', name: 'viewEdActAsk', desc: '', args: []);
+  }
+
+  /// `Empty: no question. A write to a device should ask.`
+  String get viewEdActAskNote {
+    return Intl.message(
+      'Empty: no question. A write to a device should ask.',
+      name: 'viewEdActAskNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Enabled when`
+  String get viewEdActEnabled {
+    return Intl.message(
+      'Enabled when',
+      name: 'viewEdActEnabled',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `equals`
+  String get viewEdActEquals {
+    return Intl.message('equals', name: 'viewEdActEquals', desc: '', args: []);
+  }
+
+  /// `It runs with the rights of whoever presses it, never yours. $value is the control's own new value.`
+  String get viewEdActNote {
+    return Intl.message(
+      'It runs with the rights of whoever presses it, never yours. \$value is the control\'s own new value.',
+      name: 'viewEdActNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Rules`
+  String get viewEdRules {
+    return Intl.message('Rules', name: 'viewEdRules', desc: '', args: []);
+  }
+
+  /// `Show when`
+  String get viewEdShowWhen {
+    return Intl.message(
+      'Show when',
+      name: 'viewEdShowWhen',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Empty: always shown. A key, then how its value is compared.`
+  String get viewEdShowNote {
+    return Intl.message(
+      'Empty: always shown. A key, then how its value is compared.',
+      name: 'viewEdShowNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `State by rule`
+  String get viewEdStateRules {
+    return Intl.message(
+      'State by rule',
+      name: 'viewEdStateRules',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Rule {n}: when`
+  String viewEdRuleWhen(int n) {
+    return Intl.message(
+      'Rule $n: when',
+      name: 'viewEdRuleWhen',
+      desc: '',
+      args: [n],
+    );
+  }
+
+  /// `+ Rule`
+  String get viewEdAddRule {
+    return Intl.message('+ Rule', name: 'viewEdAddRule', desc: '', args: []);
+  }
+
+  /// `The first rule that holds gives the state; with none, the part's own. A state is a role: the style guide colours it.`
+  String get viewEdRulesNote {
+    return Intl.message(
+      'The first rule that holds gives the state; with none, the part\'s own. A state is a role: the style guide colours it.',
+      name: 'viewEdRulesNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `equals`
+  String get viewEdCmpEquals {
+    return Intl.message('equals', name: 'viewEdCmpEquals', desc: '', args: []);
+  }
+
+  /// `is not`
+  String get viewEdCmpNot {
+    return Intl.message('is not', name: 'viewEdCmpNot', desc: '', args: []);
+  }
+
+  /// `is above`
+  String get viewEdCmpAbove {
+    return Intl.message('is above', name: 'viewEdCmpAbove', desc: '', args: []);
+  }
+
+  /// `is below`
+  String get viewEdCmpBelow {
+    return Intl.message('is below', name: 'viewEdCmpBelow', desc: '', args: []);
+  }
+
+  /// `Normal`
+  String get viewEdStateNormal {
+    return Intl.message(
+      'Normal',
+      name: 'viewEdStateNormal',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `On`
+  String get viewEdStateOn {
+    return Intl.message('On', name: 'viewEdStateOn', desc: '', args: []);
+  }
+
+  /// `Warning`
+  String get viewEdStateWarn {
+    return Intl.message('Warning', name: 'viewEdStateWarn', desc: '', args: []);
+  }
+
+  /// `Alarm`
+  String get viewEdStateAlarm {
+    return Intl.message('Alarm', name: 'viewEdStateAlarm', desc: '', args: []);
+  }
+
+  /// `Off`
+  String get viewEdStateOff {
+    return Intl.message('Off', name: 'viewEdStateOff', desc: '', args: []);
+  }
+
+  /// `Remove rule`
+  String get viewEdRemoveRule {
+    return Intl.message(
+      'Remove rule',
+      name: 'viewEdRemoveRule',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `+ Mimic page`
+  String get viewEdAddMimic {
+    return Intl.message(
+      '+ Mimic page',
+      name: 'viewEdAddMimic',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `A mimic page: a sheet of a fixed size, its parts placed freely.`
+  String get viewEdNewMimicNote {
+    return Intl.message(
+      'A mimic page: a sheet of a fixed size, its parts placed freely.',
+      name: 'viewEdNewMimicNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Place on the canvas`
+  String get viewEdPlaceCanvas {
+    return Intl.message(
+      'Place on the canvas',
+      name: 'viewEdPlaceCanvas',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `X`
+  String get viewEdBoxX {
+    return Intl.message('X', name: 'viewEdBoxX', desc: '', args: []);
+  }
+
+  /// `Y`
+  String get viewEdBoxY {
+    return Intl.message('Y', name: 'viewEdBoxY', desc: '', args: []);
+  }
+
+  /// `In the sheet's own units, from its top left corner. A part later in Layers is drawn over an earlier one.`
+  String get viewEdBoxNote {
+    return Intl.message(
+      'In the sheet\'s own units, from its top left corner. A part later in Layers is drawn over an earlier one.',
+      name: 'viewEdBoxNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `A sheet of a fixed size: parts placed freely`
+  String get viewPartTipCanvas {
+    return Intl.message(
+      'A sheet of a fixed size: parts placed freely',
+      name: 'viewPartTipCanvas',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `no picture`
+  String get viewsNoImage {
+    return Intl.message('no picture', name: 'viewsNoImage', desc: '', args: []);
+  }
+
+  /// `Parts one over another, placed in percent of its area`
+  String get viewPartTipStack {
+    return Intl.message(
+      'Parts one over another, placed in percent of its area',
+      name: 'viewPartTipStack',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `A picture from an address, kept in a cache`
+  String get viewPartTipImage {
+    return Intl.message(
+      'A picture from an address, kept in a cache',
+      name: 'viewPartTipImage',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `In percent of the stack's area, from its top left corner. A part later in Layers is drawn over an earlier one.`
+  String get viewEdBoxNotePercent {
+    return Intl.message(
+      'In percent of the stack\'s area, from its top left corner. A part later in Layers is drawn over an earlier one.',
+      name: 'viewEdBoxNotePercent',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Place in the stack`
+  String get viewEdPlaceStack {
+    return Intl.message(
+      'Place in the stack',
+      name: 'viewEdPlaceStack',
+      desc: '',
+      args: [],
     );
   }
 }

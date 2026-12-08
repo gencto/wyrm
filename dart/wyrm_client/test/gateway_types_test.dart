@@ -284,6 +284,33 @@ void main() {
         ),
         throwsA(_decodeError('GatewayIdentity.grants[0].p')),
       );
+      // a local account: no source, no groups
+      expect(me.source, isNull);
+      expect(me.sourceKind, isNull);
+      expect(me.groups, isEmpty);
+    });
+
+    test('identity of a company account: its source and groups', () {
+      final me = GatewayIdentity.fromValue(
+        VMap({
+          'sub': const VStr('ivan'),
+          'roles': VArray([const VStr('engineer')]),
+          'grants': VArray(const []),
+          'max': const VStr('config'),
+          'exp': const VInt(1000),
+          'site': const VStr('plant'),
+          'source': const VStr('corp'),
+          'source_label': const VStr('Corp directory'),
+          'source_kind': const VStr('ldap'),
+          'groups': VArray([const VStr('CN=OT-Engineers,OU=Groups,DC=corp')]),
+          'group_roles': VArray([const VStr('engineer')]),
+        }),
+      );
+      expect(me.source, 'corp');
+      expect(me.sourceLabel, 'Corp directory');
+      expect(me.sourceKind, 'ldap');
+      expect(me.groups, ['CN=OT-Engineers,OU=Groups,DC=corp']);
+      expect(me.groupRoles, ['engineer']);
     });
 
     test('a session never prints its token', () {

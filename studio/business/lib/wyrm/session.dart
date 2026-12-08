@@ -123,6 +123,33 @@ final class GatewayAddress {
   String toString() => text;
 }
 
+/// What another engine of Studio needs to carry on a session (a preview
+/// window, docs/studio.md §7.9): the gateway in use and its session. Its
+/// [toString] leaves the session out; never log [held]`.session`.
+final class GatewayHandoff {
+  const GatewayHandoff({required this.base, required this.held});
+
+  final GatewayAddress base;
+  final GatewaySession held;
+
+  @override
+  String toString() => 'GatewayHandoff($base)';
+}
+
+/// The handoff of [session], or null for a session that is not a
+/// gateway's (a test's fake).
+GatewayHandoff? handoffOf(WyrmSession session) => switch (session) {
+  final _GatewaySession s => GatewayHandoff(base: s.base, held: s._gw.held),
+  _ => null,
+};
+
+/// The gateway [text] names, or null when it is no address of a gateway
+/// (one URL, no `user:password@`).
+GatewayAddress? gatewayOf(String text) => switch (parseGateways(text)) {
+  [final one] => one,
+  _ => null,
+};
+
 /// What a timed `GET <gateway>/api/me` without a session found
 /// (docs/design/specs/login.md §6).
 final class GatewayProbe {
@@ -232,6 +259,13 @@ final class GatewayLogin implements WyrmLogin {
     }
     return _session(gw, [gateway]);
   }
+
+  /// Carries on the session another engine of Studio logged in (a preview
+  /// window, docs/studio.md §7.9): no login of its own, the same bearer.
+  Future<WyrmSession> resume(GatewayHandoff handoff) => _session(
+    WyrmGateway.resume(handoff.base.uri, handoff.held, http: _client()),
+    [handoff.base],
+  );
 
   /// The session on [gw], whose base is the one of [asked] it opened on.
   Future<WyrmSession> _session(

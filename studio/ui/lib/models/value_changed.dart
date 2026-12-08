@@ -18,6 +18,9 @@ import 'package:flutter/widgets.dart';
 /// "Out of the model"). A single field takes a [FieldVm].
 typedef FieldEdited = void Function(String field, String text);
 
+/// A field of a closed set (an enum) edited: which one, and the text typed.
+typedef EnumFieldEdited<F extends Enum> = void Function(F field, String text);
+
 /// The field [field] was bound to [source] (a port, another block's
 /// output).
 typedef FieldBound<S> = void Function(String field, S source);

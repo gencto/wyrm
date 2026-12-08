@@ -104,6 +104,7 @@ enum AppIcon {
   wsLinks('ws_links'),
   wsSites('ws_sites'),
   wsSystem('ws_system'),
+  wsViews('ws_views'),
 
   // Material glyphs: not in the canvas set yet.
   materialCheck.glyph(Icons.check),

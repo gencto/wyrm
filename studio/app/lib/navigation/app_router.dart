@@ -17,6 +17,10 @@ import '../connectors/sites_page_connector.dart';
 import '../connectors/splash_page_connector.dart';
 import '../connectors/studio_page_connector.dart';
 import '../connectors/system_page_connector.dart';
+import '../connectors/view_editor_page_connector.dart';
+import '../connectors/view_run_page_connector.dart';
+import '../connectors/views_lab_page_connector.dart';
+import '../connectors/views_page_connector.dart';
 
 part 'app_router.gr.dart';
 
@@ -55,6 +59,7 @@ class AppRouter extends RootStackRouter {
         AutoRoute(page: ExplorerRoute.page, path: 'explorer'),
         AutoRoute(page: LinksRoute.page, path: 'links'),
         AutoRoute(page: FlowsRoute.page, path: 'flows'),
+        AutoRoute(page: ViewsRoute.page, path: 'views'),
         AutoRoute(page: HistoryRoute.page, path: 'history'),
         AutoRoute(page: AccessRoute.page, path: 'access'),
         AutoRoute(page: SitesRoute.page, path: 'sites'),
@@ -64,6 +69,9 @@ class AppRouter extends RootStackRouter {
     ),
     AutoRoute(page: LinkInstallRoute.page, path: '/link-install'),
     AutoRoute(page: FlowEditorRoute.page, path: '/flow-editor/:id'),
+    AutoRoute(page: ViewsLabRoute.page, path: '/views-lab'),
+    AutoRoute(page: ViewRunRoute.page, path: '/view-run'),
+    AutoRoute(page: ViewEditorRoute.page, path: '/view-editor/:id'),
   ];
 }
 

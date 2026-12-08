@@ -1,0 +1,61 @@
+import 'package:fast_immutable_collections/fast_immutable_collections.dart';
+import 'package:models/grant.dart';
+import 'package:models/view_origin.dart';
+import 'package:models/view_project_content.dart';
+
+import '../../../wyrm/decode/view_schema.dart';
+import '../../app_state.dart';
+import '../../common/action.dart';
+import 'sync_view_action.dart';
+
+/// Shows a kept project in a preview window (docs/studio.md §7.9): its
+/// documents replace the lab's samples, the project's manifest is the one
+/// read, and the bridge follows its home page. [catalog] is the catalog's
+/// schemas, as the catalog in `ui` writes them; the viewer's grants decide
+/// which pages the menu shows.
+class ShowViewProjectAction extends Action with SyncsView {
+  ShowViewProjectAction(
+    this.project, {
+    required this.catalog,
+    this.writes = false,
+    this.inStudio = false,
+  });
+
+  final ViewProjectContent project;
+  final Map<String, Object> catalog;
+
+  /// The project may set values and run actions; off: it only shows.
+  final bool writes;
+
+  /// It runs inside Studio (*Open* in Views), not in a preview window.
+  final bool inStudio;
+
+  @override
+  Future<AppState?> reduce() async {
+    final me = await deps.session?.identity();
+    // The project's frame shows the time from the first frame on.
+    final shown = state
+        .copyWith(clock: state.clock.copyWith(now: deps.clock()))
+        .copyWith
+        .views(
+          sample: ViewOrigin.kept(project.id),
+          manifest: project.manifest,
+          docs: project.docs,
+          source: '',
+          refine: '',
+          catalog: viewCatalogOf(catalog),
+          grants: [
+            if (me != null)
+              for (final g in me.grants) Grant(key: g.k, level: g.p),
+          ].lock,
+          project: true,
+          readOnly: !writes,
+          running: inStudio,
+          editing: null,
+          open: true,
+          stack: const .empty(),
+          result: null,
+        );
+    return synced(shown, reset: true);
+  }
+}

@@ -29,6 +29,9 @@ enum SystemPlace {
   /// The design system's gallery.
   gallery,
 
+  /// The GenUI views prototype (docs/design/specs/genui-views.md).
+  viewsLab,
+
   /// System › Availability.
   availability,
 }
@@ -52,7 +55,8 @@ class GoSystemPlaceAction extends Action {
     SystemPlace.sites ||
     SystemPlace.history ||
     SystemPlace.access ||
-    SystemPlace.gallery => null,
+    SystemPlace.gallery ||
+    SystemPlace.viewsLab => null,
   };
 
   @override
@@ -60,7 +64,10 @@ class GoSystemPlaceAction extends Action {
     super.after();
     afterSafely(() {
       if (_route(place) case final r?) {
-        _go(r, push: place == SystemPlace.gallery);
+        _go(
+          r,
+          push: place == SystemPlace.gallery || place == SystemPlace.viewsLab,
+        );
       }
     });
   }
@@ -71,6 +78,7 @@ class GoSystemPlaceAction extends Action {
     SystemPlace.history => const HistoryRoute(),
     SystemPlace.access || SystemPlace.audit => const AccessRoute(),
     SystemPlace.gallery => const GalleryRoute(),
+    SystemPlace.viewsLab => const ViewsLabRoute(),
     SystemPlace.availability => null,
   };
 }

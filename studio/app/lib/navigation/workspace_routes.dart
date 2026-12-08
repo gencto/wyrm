@@ -8,6 +8,7 @@ PageRouteInfo routeOf(Workspace w) => switch (w) {
   Workspace.explorer => const ExplorerRoute(),
   Workspace.links => const LinksRoute(),
   Workspace.flows => const FlowsRoute(),
+  Workspace.views => const ViewsRoute(),
   Workspace.history => const HistoryRoute(),
   Workspace.access => const AccessRoute(),
   Workspace.sites => const SitesRoute(),
@@ -15,7 +16,7 @@ PageRouteInfo routeOf(Workspace w) => switch (w) {
   Workspace.system => const SystemRoute(),
 };
 
-/// The eight workspaces' routes in rail order (docs/studio.md §7.1): made
+/// The workspaces' routes in rail order (docs/studio.md §7.1): made
 /// from [Workspace], so a tab's index is its workspace's, as
 /// `GoAction.workspace` reads it.
 final List<PageRouteInfo> workspaceRoutes = [

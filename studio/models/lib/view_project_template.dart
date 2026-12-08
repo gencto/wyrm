@@ -1,0 +1,4 @@
+enum ViewProjectTemplate {
+  empty,
+  demoPlant,
+}

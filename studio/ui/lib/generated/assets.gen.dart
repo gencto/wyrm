@@ -320,6 +320,9 @@ class $AssetsSvgIconsGen {
   SvgGenImage get wsSystem =>
       const SvgGenImage('assets/svg/icons/ws_system.svg');
 
+  /// File path: assets/svg/icons/ws_views.svg
+  SvgGenImage get wsViews => const SvgGenImage('assets/svg/icons/ws_views.svg');
+
   /// List of all assets
   List<SvgGenImage> get values => [
     actionBlock,
@@ -402,6 +405,7 @@ class $AssetsSvgIconsGen {
     wsLinks,
     wsSites,
     wsSystem,
+    wsViews,
   ];
 }
 

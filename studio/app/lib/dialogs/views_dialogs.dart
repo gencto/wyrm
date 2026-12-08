@@ -1,0 +1,256 @@
+import 'package:async_redux/async_redux.dart';
+import 'package:business/dependencies.dart';
+import 'package:business/redux/app_state.dart';
+import 'package:business/redux/view_editor/actions/edit_view_draft_action.dart';
+import 'package:business/redux/views/actions/create_view_project_action.dart';
+import 'package:business/redux/views/actions/publish_view_project_action.dart';
+import 'package:business/redux/views/actions/remove_view_project_action.dart';
+import 'package:business/redux/views/actions/set_view_project_meta_action.dart';
+import 'package:business/redux/views/actions/unpublish_view_project_action.dart';
+import 'package:business/wyrm/decode/view_props.dart';
+import 'package:business/wyrm/views/new_view_project.dart';
+import 'package:business/wyrm/views/view_bind.dart';
+import 'package:business/wyrm/views/view_editor.dart';
+import 'package:fast_immutable_collections/fast_immutable_collections.dart';
+import 'package:localization/localization.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:models/view_project_meta.dart';
+import 'package:ui/overlays/bind_dialog.dart';
+import 'package:ui/overlays/confirm_dialog.dart';
+import 'package:ui/overlays/name_dialog.dart';
+import 'package:ui/overlays/new_view_dialog.dart';
+import 'package:ui/pages/views_page.dart';
+
+import '../common/app_store.dart';
+import '../mappers/view_project_mappers.dart';
+import '../navigation/view_project_actions.dart';
+
+// The dialogs Views opens over [BuildContext] (studio-rules §4: a connector
+// takes no context): each asks the person, then starts one action through
+// the store above it.
+
+/// *New view*: asks the name, tags, description, who may open it and what
+/// to start from, then keeps the new project.
+Future<void> newView(BuildContext context) async {
+  final taken = {
+    for (final p in StoreProvider.state<AppState>(context).views.projects) p.id,
+  };
+  final asked = await NewViewDialog.ask(
+    context,
+    idOf: (name) => newViewProjectId(name, taken),
+    knownGroups: SelectViews(
+      StoreProvider.state<AppState>(context),
+    ).groupSuggestions,
+  );
+  if (asked != null && context.mounted) {
+    await StoreProvider.dispatchAndWait<AppState>(
+      context,
+      CreateViewProjectAction(
+        ViewProjectMeta(
+          title: asked.name,
+          tags: asked.tags.lock,
+          description: asked.description,
+          groups: asked.groups.lock,
+          writes: asked.writes,
+        ),
+        template: asked.template.domain,
+      ),
+    );
+  }
+}
+
+/// An action of the inspector of the project picked in Views: what asks
+/// first asks here; the rest starts its one action. The project is read
+/// when the action runs.
+Future<void> runViewsAction(BuildContext context, ViewsAction a) async {
+  final p = SelectViews(StoreProvider.state<AppState>(context)).pickedProject;
+  if (p == null) {
+    return;
+  }
+  switch (a) {
+    case .remove:
+      await removeView(context);
+    case .details:
+      await editViewDetails(context);
+    case .open:
+      await StoreProvider.dispatchAndWait<AppState>(
+        context,
+        RunViewInStudioAction(p.id),
+      );
+    case .edit:
+      await StoreProvider.dispatchAndWait<AppState>(
+        context,
+        EditViewAction(p.id),
+      );
+    case .publish:
+      await StoreProvider.dispatchAndWait<AppState>(
+        context,
+        PublishViewProjectAction(p.id),
+      );
+    case .unpublish:
+      await StoreProvider.dispatchAndWait<AppState>(
+        context,
+        UnpublishViewProjectAction(p.id),
+      );
+  }
+}
+
+/// *+ Page* in the builder: asks the page's name, then adds a dashboard
+/// page to the draft.
+Future<void> addViewPage(BuildContext context, {bool canvas = false}) async {
+  final name = await NameDialog.ask(
+    context,
+    title: S.current.viewEdNewPageTitle,
+    message: canvas
+        ? S.current.viewEdNewMimicNote
+        : S.current.viewEdNewPageNote,
+    label: S.current.viewEdPageName,
+    confirm: S.current.viewEdAdd,
+    cancel: S.current.cancel,
+  );
+  if (name != null && context.mounted) {
+    await StoreProvider.dispatchAndWait<AppState>(
+      context,
+      EditViewDraftAction(ViewEditAddPage(name, canvas: canvas)),
+    );
+  }
+}
+
+/// *+ Group* in the builder's *Menu*: asks the group's name, then adds it
+/// to the project's menu.
+Future<void> addViewMenuGroup(BuildContext context) async {
+  final name = await NameDialog.ask(
+    context,
+    title: S.current.viewEdNewGroupTitle,
+    message: S.current.viewEdNewGroupNote,
+    label: S.current.viewEdGroupName,
+    confirm: S.current.viewEdAdd,
+    cancel: S.current.cancel,
+  );
+  if (name != null && context.mounted) {
+    await StoreProvider.dispatchAndWait<AppState>(
+      context,
+      EditViewDraftAction(MenuEditAddGroup(name)),
+    );
+  }
+}
+
+/// *Bind…* of the property [name] of the part picked in the builder: the
+/// tree of the viewed site, read with the session; the value picked there
+/// is what the property reads (relative to the page's variable when it is
+/// under it).
+Future<void> bindViewProp(BuildContext context, String name) async {
+  final store = AppStore.of(context);
+  final editor = SelectViewEditor(store.state);
+  final (draft, part) = (editor.draft, editor.selected);
+  final root = SelectSite(store.state).root;
+  if (draft == null || part == null || root == null) {
+    return;
+  }
+  final api = (store.dependencies! as AppDependencies).wyrm;
+  final params = editor.pageInfos
+      .where((p) => p.id == editor.page)
+      .firstOrNull
+      ?.params;
+  final bound = propFieldsOf(
+    draft,
+    part,
+  ).where((f) => f.name == name && f.bound).firstOrNull;
+  final answer = await BindDialog.ask(
+    context,
+    title: S.current.bindTitle(name, part),
+    root: root,
+    load: (key) async => [
+      for (final n
+          in key == root
+              ? bindSectionsOf(root)
+              : await bindNodesUnder(api, key))
+        BindNodeVm(
+          key: n.key,
+          name: n.name,
+          type: n.type?.wire,
+          writable: n.writable,
+          opens: n.hasNodes,
+        ),
+    ],
+    relative: params == null || params.isEmpty
+        ? null
+        : (key) => relativeBindKey(key, params),
+    bound: bound?.text,
+  );
+  if (answer != null && context.mounted) {
+    await StoreProvider.dispatchAndWait<AppState>(
+      context,
+      EditViewDraftAction(
+        ViewEditProp(
+          name,
+          answer.remove ? null : propValueOf(name, answer.key ?? ''),
+        ),
+      ),
+    );
+  }
+}
+
+/// *Details…* of the project picked in Views: its name, tags, description,
+/// who may open it and whether it may set values.
+Future<void> editViewDetails(BuildContext context) async {
+  final p = SelectViews(StoreProvider.state<AppState>(context)).pickedProject;
+  if (p == null) {
+    return;
+  }
+  final asked = await NewViewDialog.ask(
+    context,
+    idOf: (_) => p.id,
+    editing: NewViewVm(
+      name: p.title,
+      tags: p.tags.unlockView,
+      description: p.description,
+      groups: p.groups.unlockView,
+      legacyRoles: p.legacyRoles.unlockView,
+      writes: p.writes,
+    ),
+    knownGroups: SelectViews(
+      StoreProvider.state<AppState>(context),
+    ).groupSuggestions,
+  );
+  if (asked != null && context.mounted) {
+    await StoreProvider.dispatchAndWait<AppState>(
+      context,
+      SetViewProjectMetaAction(
+        p.id,
+        ViewProjectMeta(
+          title: asked.name,
+          tags: asked.tags.lock,
+          description: asked.description,
+          style: p.style,
+          groups: asked.groups.lock,
+          writes: asked.writes,
+        ),
+      ),
+    );
+  }
+}
+
+/// *Remove…* asks first, then removes the project picked in Views.
+Future<void> removeView(BuildContext context) async {
+  final picked = SelectViews(
+    StoreProvider.state<AppState>(context),
+  ).pickedProject;
+  if (picked == null) {
+    return;
+  }
+  final (id, name) = (picked.id, picked.title);
+  final sure = await ConfirmDialog.ask(
+    context,
+    title: S.current.viewsRemoveTitle,
+    message: S.current.viewsRemoveMessage(name),
+    confirm: S.current.remove,
+    cancel: S.current.cancel,
+  );
+  if (sure && context.mounted) {
+    await StoreProvider.dispatchAndWait<AppState>(
+      context,
+      RemoveViewProjectAction(id),
+    );
+  }
+}
