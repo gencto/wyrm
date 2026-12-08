@@ -356,13 +356,13 @@ abstract class SectionReach with _$SectionReach {
 /// key of a downstream site is checked as the own site's, so one answer
 /// per section holds for every site the gateway reaches.
 @freezed
-abstract class GatewayReach with _$GatewayReach {
-  const GatewayReach._();
+abstract class SessionReach with _$SessionReach {
+  const SessionReach._();
 
-  const factory GatewayReach({
+  const factory SessionReach({
     @Default(<SiteSection, SectionReach>{})
     Map<SiteSection, SectionReach> sections,
-  }) = _GatewayReach;
+  }) = _SessionReach;
 
   /// The reach of [section]; `none` when it is not told.
   SectionReach of(SiteSection section) =>
@@ -371,9 +371,9 @@ abstract class GatewayReach with _$GatewayReach {
   /// Some part of [section] is reachable at [need].
   bool reaches(SiteSection section, Perm need) => of(section).any >= need;
 
-  factory GatewayReach.fromValue(Value v, String path) {
+  factory SessionReach.fromValue(Value v, String path) {
     final m = WireMap.of(v, path);
-    return GatewayReach(
+    return SessionReach(
       sections: {
         // a section this client does not know is skipped
         for (final MapEntry(:key, :value) in m.fields.entries)
@@ -444,7 +444,7 @@ abstract class GatewayIdentity with _$GatewayIdentity {
 
     /// What the grants reach per section; null from a gateway older than
     /// ADR 0062.
-    GatewayReach? reach,
+    SessionReach? reach,
 
     /// The user management endpoints answer this user (`config` on all of
     /// `sys`); null from a gateway older than ADR 0062.
@@ -469,7 +469,7 @@ abstract class GatewayIdentity with _$GatewayIdentity {
       groupRoles: m.stringsOr('group_roles'),
       byHand: m.listOr('by_hand', HandRole.fromValue),
       reach: m.has('reach')
-          ? GatewayReach.fromValue(
+          ? SessionReach.fromValue(
               VMap(m.map('reach').fields),
               'GatewayIdentity.reach',
             )

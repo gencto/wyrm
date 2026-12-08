@@ -1523,42 +1523,42 @@ as Perm,
 }
 
 /// @nodoc
-mixin _$GatewayReach {
+mixin _$SessionReach {
 
  Map<SiteSection, SectionReach> get sections;
-/// Create a copy of GatewayReach
+/// Create a copy of SessionReach
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
 @pragma('vm:prefer-inline')
-$GatewayReachCopyWith<GatewayReach> get copyWith => _$GatewayReachCopyWithImpl<GatewayReach>(this as GatewayReach, _$identity);
+$SessionReachCopyWith<SessionReach> get copyWith => _$SessionReachCopyWithImpl<SessionReach>(this as SessionReach, _$identity);
 
 
 
 @override
 bool operator ==(Object other) {
-  final _this = this as GatewayReach;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is GatewayReach&&const DeepCollectionEquality().equals(other.sections, _this.sections));
+  final _this = this as SessionReach;
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is SessionReach&&const DeepCollectionEquality().equals(other.sections, _this.sections));
 }
 
 
 @override
 int get hashCode {
-  final _this = this as GatewayReach;
+  final _this = this as SessionReach;
   return Object.hash(runtimeType,const DeepCollectionEquality().hash(_this.sections));
 }
 
 @override
 String toString() {
-  final _this = this as GatewayReach;
-  return 'GatewayReach(sections: ${_this.sections})';
+  final _this = this as SessionReach;
+  return 'SessionReach(sections: ${_this.sections})';
 }
 
 
 }
 
 /// @nodoc
-abstract mixin class $GatewayReachCopyWith<$Res>  {
-  factory $GatewayReachCopyWith(GatewayReach value, $Res Function(GatewayReach) _then) = _$GatewayReachCopyWithImpl;
+abstract mixin class $SessionReachCopyWith<$Res>  {
+  factory $SessionReachCopyWith(SessionReach value, $Res Function(SessionReach) _then) = _$SessionReachCopyWithImpl;
 @useResult
 $Res call({
  Map<SiteSection, SectionReach> sections
@@ -1569,17 +1569,17 @@ $Res call({
 
 }
 /// @nodoc
-class _$GatewayReachCopyWithImpl<$Res>
-    implements $GatewayReachCopyWith<$Res> {
-  _$GatewayReachCopyWithImpl(this._self, this._then);
+class _$SessionReachCopyWithImpl<$Res>
+    implements $SessionReachCopyWith<$Res> {
+  _$SessionReachCopyWithImpl(this._self, this._then);
 
-  final GatewayReach _self;
-  final $Res Function(GatewayReach) _then;
+  final SessionReach _self;
+  final $Res Function(SessionReach) _then;
 
-/// Create a copy of GatewayReach
+/// Create a copy of SessionReach
 /// with the given fields replaced by the non-null parameter values.
 @pragma('vm:prefer-inline') @override $Res call({Object? sections = null,}) {
-  return _then(GatewayReach(
+  return _then(SessionReach(
 sections: null == sections ? _self.sections : sections // ignore: cast_nullable_to_non_nullable
 as Map<SiteSection, SectionReach>,
   ));
@@ -1588,8 +1588,8 @@ as Map<SiteSection, SectionReach>,
 }
 
 
-/// Adds pattern-matching-related methods to [GatewayReach].
-extension GatewayReachPatterns on GatewayReach {
+/// Adds pattern-matching-related methods to [SessionReach].
+extension SessionReachPatterns on SessionReach {
 /// A variant of `map` that fallback to returning `orElse`.
 ///
 /// It is equivalent to doing:
@@ -1602,10 +1602,10 @@ extension GatewayReachPatterns on GatewayReach {
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>(TResult Function( _GatewayReach value)?  $default,{required TResult orElse(),}){
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>(TResult Function( _SessionReach value)?  $default,{required TResult orElse(),}){
 final _that = this;
 switch (_that) {
-case _GatewayReach() when $default != null:
+case _SessionReach() when $default != null:
 return $default(_that);case _:
   return orElse();
 
@@ -1624,10 +1624,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult map<TResult extends Object?>(TResult Function( _GatewayReach value)  $default,){
+@optionalTypeArgs TResult map<TResult extends Object?>(TResult Function( _SessionReach value)  $default,){
 final _that = this;
 switch (_that) {
-case _GatewayReach():
+case _SessionReach():
 return $default(_that);case _:
   throw StateError('Unexpected subclass');
 
@@ -1645,10 +1645,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>(TResult? Function( _GatewayReach value)?  $default,){
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>(TResult? Function( _SessionReach value)?  $default,){
 final _that = this;
 switch (_that) {
-case _GatewayReach() when $default != null:
+case _SessionReach() when $default != null:
 return $default(_that);case _:
   return null;
 
@@ -1668,7 +1668,7 @@ return $default(_that);case _:
 
 @optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( Map<SiteSection, SectionReach> sections)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
-case _GatewayReach() when $default != null:
+case _SessionReach() when $default != null:
 return $default(_that.sections);case _:
   return orElse();
 
@@ -1689,7 +1689,7 @@ return $default(_that.sections);case _:
 
 @optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( Map<SiteSection, SectionReach> sections)  $default,) {final _that = this;
 switch (_that) {
-case _GatewayReach():
+case _SessionReach():
 return $default(_that.sections);case _:
   throw StateError('Unexpected subclass');
 
@@ -1709,7 +1709,7 @@ return $default(_that.sections);case _:
 
 @optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( Map<SiteSection, SectionReach> sections)?  $default,) {final _that = this;
 switch (_that) {
-case _GatewayReach() when $default != null:
+case _SessionReach() when $default != null:
 return $default(_that.sections);case _:
   return null;
 
@@ -1721,8 +1721,8 @@ return $default(_that.sections);case _:
 /// @nodoc
 
 
-class _GatewayReach extends GatewayReach {
-  const _GatewayReach({ Map<SiteSection, SectionReach> sections = const <SiteSection, SectionReach>{}}): _sections = sections,super._();
+class _SessionReach extends SessionReach {
+  const _SessionReach({ Map<SiteSection, SectionReach> sections = const <SiteSection, SectionReach>{}}): _sections = sections,super._();
   
 
  final  Map<SiteSection, SectionReach> _sections;
@@ -1733,17 +1733,17 @@ class _GatewayReach extends GatewayReach {
 }
 
 
-/// Create a copy of GatewayReach
+/// Create a copy of SessionReach
 /// with the given fields replaced by the non-null parameter values.
 @override @JsonKey(includeFromJson: false, includeToJson: false)
 @pragma('vm:prefer-inline')
-_$GatewayReachCopyWith<_GatewayReach> get copyWith => __$GatewayReachCopyWithImpl<_GatewayReach>(this, _$identity);
+_$SessionReachCopyWith<_SessionReach> get copyWith => __$SessionReachCopyWithImpl<_SessionReach>(this, _$identity);
 
 
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _GatewayReach&&const DeepCollectionEquality().equals(other.sections, _sections));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _SessionReach&&const DeepCollectionEquality().equals(other.sections, _sections));
 }
 
 
@@ -1754,15 +1754,15 @@ int get hashCode {
 
 @override
 String toString() {
-    return 'GatewayReach(sections: $sections)';
+    return 'SessionReach(sections: $sections)';
 }
 
 
 }
 
 /// @nodoc
-abstract mixin class _$GatewayReachCopyWith<$Res> implements $GatewayReachCopyWith<$Res> {
-  factory _$GatewayReachCopyWith(_GatewayReach value, $Res Function(_GatewayReach) _then) = __$GatewayReachCopyWithImpl;
+abstract mixin class _$SessionReachCopyWith<$Res> implements $SessionReachCopyWith<$Res> {
+  factory _$SessionReachCopyWith(_SessionReach value, $Res Function(_SessionReach) _then) = __$SessionReachCopyWithImpl;
 @override @useResult
 $Res call({
  Map<SiteSection, SectionReach> sections
@@ -1773,17 +1773,17 @@ $Res call({
 
 }
 /// @nodoc
-class __$GatewayReachCopyWithImpl<$Res>
-    implements _$GatewayReachCopyWith<$Res> {
-  __$GatewayReachCopyWithImpl(this._self, this._then);
+class __$SessionReachCopyWithImpl<$Res>
+    implements _$SessionReachCopyWith<$Res> {
+  __$SessionReachCopyWithImpl(this._self, this._then);
 
-  final _GatewayReach _self;
-  final $Res Function(_GatewayReach) _then;
+  final _SessionReach _self;
+  final $Res Function(_SessionReach) _then;
 
-/// Create a copy of GatewayReach
+/// Create a copy of SessionReach
 /// with the given fields replaced by the non-null parameter values.
 @override @pragma('vm:prefer-inline') $Res call({Object? sections = null,}) {
-  return _then(_GatewayReach(
+  return _then(_SessionReach(
 sections: null == sections ? _self._sections : sections // ignore: cast_nullable_to_non_nullable
 as Map<SiteSection, SectionReach>,
   ));
@@ -2072,7 +2072,7 @@ mixin _$GatewayIdentity {
  List<String> get groupRoles;/// The roles an admin gave by hand, with their ends.
  List<HandRole> get byHand;/// What the grants reach per section; null from a gateway older than
 /// ADR 0062.
- GatewayReach? get reach;/// The user management endpoints answer this user (`config` on all of
+ SessionReach? get reach;/// The user management endpoints answer this user (`config` on all of
 /// `sys`); null from a gateway older than ADR 0062.
  bool? get admin;
 /// Create a copy of GatewayIdentity
@@ -2110,11 +2110,11 @@ abstract mixin class $GatewayIdentityCopyWith<$Res>  {
   factory $GatewayIdentityCopyWith(GatewayIdentity value, $Res Function(GatewayIdentity) _then) = _$GatewayIdentityCopyWithImpl;
 @useResult
 $Res call({
- String sub, List<String> roles, List<Grant> grants, Perm max, int exp, String site, String? source, String? sourceLabel, List<String> groups, List<String> groupRoles, List<HandRole> byHand, GatewayReach? reach, bool? admin
+ String sub, List<String> roles, List<Grant> grants, Perm max, int exp, String site, String? source, String? sourceLabel, List<String> groups, List<String> groupRoles, List<HandRole> byHand, SessionReach? reach, bool? admin
 });
 
 
-$GatewayReachCopyWith<$Res>? get reach;
+$SessionReachCopyWith<$Res>? get reach;
 
 }
 /// @nodoc
@@ -2141,7 +2141,7 @@ as String?,groups: null == groups ? _self.groups : groups // ignore: cast_nullab
 as List<String>,groupRoles: null == groupRoles ? _self.groupRoles : groupRoles // ignore: cast_nullable_to_non_nullable
 as List<String>,byHand: null == byHand ? _self.byHand : byHand // ignore: cast_nullable_to_non_nullable
 as List<HandRole>,reach: freezed == reach ? _self.reach : reach // ignore: cast_nullable_to_non_nullable
-as GatewayReach?,admin: freezed == admin ? _self.admin : admin // ignore: cast_nullable_to_non_nullable
+as SessionReach?,admin: freezed == admin ? _self.admin : admin // ignore: cast_nullable_to_non_nullable
 as bool?,
   ));
 }
@@ -2149,12 +2149,12 @@ as bool?,
 /// with the given fields replaced by the non-null parameter values.
 @override
 @pragma('vm:prefer-inline')
-$GatewayReachCopyWith<$Res>? get reach {
+$SessionReachCopyWith<$Res>? get reach {
     if (_self.reach == null) {
     return null;
   }
 
-  return $GatewayReachCopyWith<$Res>(_self.reach!, (value) {
+  return $SessionReachCopyWith<$Res>(_self.reach!, (value) {
     return _then(_self.copyWith(reach: value));
   });
 }
@@ -2239,7 +2239,7 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String sub,  List<String> roles,  List<Grant> grants,  Perm max,  int exp,  String site,  String? source,  String? sourceLabel,  List<String> groups,  List<String> groupRoles,  List<HandRole> byHand,  GatewayReach? reach,  bool? admin)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String sub,  List<String> roles,  List<Grant> grants,  Perm max,  int exp,  String site,  String? source,  String? sourceLabel,  List<String> groups,  List<String> groupRoles,  List<HandRole> byHand,  SessionReach? reach,  bool? admin)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _GatewayIdentity() when $default != null:
 return $default(_that.sub,_that.roles,_that.grants,_that.max,_that.exp,_that.site,_that.source,_that.sourceLabel,_that.groups,_that.groupRoles,_that.byHand,_that.reach,_that.admin);case _:
@@ -2260,7 +2260,7 @@ return $default(_that.sub,_that.roles,_that.grants,_that.max,_that.exp,_that.sit
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String sub,  List<String> roles,  List<Grant> grants,  Perm max,  int exp,  String site,  String? source,  String? sourceLabel,  List<String> groups,  List<String> groupRoles,  List<HandRole> byHand,  GatewayReach? reach,  bool? admin)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String sub,  List<String> roles,  List<Grant> grants,  Perm max,  int exp,  String site,  String? source,  String? sourceLabel,  List<String> groups,  List<String> groupRoles,  List<HandRole> byHand,  SessionReach? reach,  bool? admin)  $default,) {final _that = this;
 switch (_that) {
 case _GatewayIdentity():
 return $default(_that.sub,_that.roles,_that.grants,_that.max,_that.exp,_that.site,_that.source,_that.sourceLabel,_that.groups,_that.groupRoles,_that.byHand,_that.reach,_that.admin);case _:
@@ -2280,7 +2280,7 @@ return $default(_that.sub,_that.roles,_that.grants,_that.max,_that.exp,_that.sit
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String sub,  List<String> roles,  List<Grant> grants,  Perm max,  int exp,  String site,  String? source,  String? sourceLabel,  List<String> groups,  List<String> groupRoles,  List<HandRole> byHand,  GatewayReach? reach,  bool? admin)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String sub,  List<String> roles,  List<Grant> grants,  Perm max,  int exp,  String site,  String? source,  String? sourceLabel,  List<String> groups,  List<String> groupRoles,  List<HandRole> byHand,  SessionReach? reach,  bool? admin)?  $default,) {final _that = this;
 switch (_that) {
 case _GatewayIdentity() when $default != null:
 return $default(_that.sub,_that.roles,_that.grants,_that.max,_that.exp,_that.site,_that.source,_that.sourceLabel,_that.groups,_that.groupRoles,_that.byHand,_that.reach,_that.admin);case _:
@@ -2353,7 +2353,7 @@ class _GatewayIdentity extends GatewayIdentity {
 
 /// What the grants reach per section; null from a gateway older than
 /// ADR 0062.
-@override final  GatewayReach? reach;
+@override final  SessionReach? reach;
 /// The user management endpoints answer this user (`config` on all of
 /// `sys`); null from a gateway older than ADR 0062.
 @override final  bool? admin;
@@ -2390,11 +2390,11 @@ abstract mixin class _$GatewayIdentityCopyWith<$Res> implements $GatewayIdentity
   factory _$GatewayIdentityCopyWith(_GatewayIdentity value, $Res Function(_GatewayIdentity) _then) = __$GatewayIdentityCopyWithImpl;
 @override @useResult
 $Res call({
- String sub, List<String> roles, List<Grant> grants, Perm max, int exp, String site, String? source, String? sourceLabel, List<String> groups, List<String> groupRoles, List<HandRole> byHand, GatewayReach? reach, bool? admin
+ String sub, List<String> roles, List<Grant> grants, Perm max, int exp, String site, String? source, String? sourceLabel, List<String> groups, List<String> groupRoles, List<HandRole> byHand, SessionReach? reach, bool? admin
 });
 
 
-@override $GatewayReachCopyWith<$Res>? get reach;
+@override $SessionReachCopyWith<$Res>? get reach;
 
 }
 /// @nodoc
@@ -2421,7 +2421,7 @@ as String?,groups: null == groups ? _self._groups : groups // ignore: cast_nulla
 as List<String>,groupRoles: null == groupRoles ? _self._groupRoles : groupRoles // ignore: cast_nullable_to_non_nullable
 as List<String>,byHand: null == byHand ? _self._byHand : byHand // ignore: cast_nullable_to_non_nullable
 as List<HandRole>,reach: freezed == reach ? _self.reach : reach // ignore: cast_nullable_to_non_nullable
-as GatewayReach?,admin: freezed == admin ? _self.admin : admin // ignore: cast_nullable_to_non_nullable
+as SessionReach?,admin: freezed == admin ? _self.admin : admin // ignore: cast_nullable_to_non_nullable
 as bool?,
   ));
 }
@@ -2430,12 +2430,12 @@ as bool?,
 /// with the given fields replaced by the non-null parameter values.
 @override
 @pragma('vm:prefer-inline')
-$GatewayReachCopyWith<$Res>? get reach {
+$SessionReachCopyWith<$Res>? get reach {
     if (_self.reach == null) {
     return null;
   }
 
-  return $GatewayReachCopyWith<$Res>(_self.reach!, (value) {
+  return $SessionReachCopyWith<$Res>(_self.reach!, (value) {
     return _then(_self.copyWith(reach: value));
   });
 }
