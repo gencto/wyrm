@@ -278,6 +278,9 @@ Future<AppState> openedSession(
       groups: me.groups.lock,
       groupRoles: me.groupRoles.lock,
       handRoles: me.byHand.lock,
+      attrs: me.attrs.lock,
+      attrsAt: me.attrsAt,
+      attrsState: me.attrsState,
     ),
   );
 }

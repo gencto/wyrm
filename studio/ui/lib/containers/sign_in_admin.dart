@@ -17,9 +17,11 @@ import '../theme/sizes.dart';
 import '../theme/spacing.dart';
 import '../theme/typography.dart';
 import 'access_request_card.dart';
+import 'attr_words.dart';
 import 'choice_card.dart';
 import 'detail_inspector.dart';
 import 'fact_grid.dart';
+import 'identity_attrs.dart';
 import 'section_card.dart';
 import 'sign_in_test_card.dart';
 
@@ -75,6 +77,35 @@ final class RoleMapVm extends Equatable {
   List<Object?> get props => [group, role];
 }
 
+/// A row of a method's attribute mapping (ADR 0061): the WYRM name, the
+/// claim or directory attribute it comes from, and what it becomes.
+final class AttrRowVm extends Equatable {
+  const AttrRowVm({
+    required this.name,
+    required this.from,
+    this.kind = AttrKind.text,
+    this.field,
+    this.change = AttrChange.none,
+  });
+
+  final String name;
+  final String from;
+  final AttrKind kind;
+
+  /// OIDC: the key inside an object claim.
+  final String? field;
+  final AttrChange change;
+
+  /// `address.country`, or the claim alone.
+  String get source => switch (field) {
+    final f? => '$from.$f',
+    null => from,
+  };
+
+  @override
+  List<Object?> get props => [name, from, kind, field, change];
+}
+
 /// A company sign-in method as the gateway stores it; never its secret.
 sealed class CompanyMethodVm extends Equatable {
   const CompanyMethodVm({
@@ -87,6 +118,9 @@ sealed class CompanyMethodVm extends Equatable {
     this.caSet = false,
     this.reauthDays = 0,
     this.roleMap = const [],
+    this.attributes = const [],
+    this.attrFrom = AttrFrom.idToken,
+    this.pictureHosts = const [],
   });
 
   final String id;
@@ -104,6 +138,12 @@ sealed class CompanyMethodVm extends Equatable {
   final bool caSet;
   final int reauthDays;
   final List<RoleMapVm> roleMap;
+
+  /// The identity attributes it reads (ADR 0061), where an OIDC method
+  /// reads them, and the hosts a picture may come from.
+  final List<AttrRowVm> attributes;
+  final AttrFrom attrFrom;
+  final List<String> pictureHosts;
 
   CompanyMethodKind get kind;
 
@@ -126,6 +166,9 @@ sealed class CompanyMethodVm extends Equatable {
     caSet,
     reauthDays,
     roleMap,
+    attributes,
+    attrFrom,
+    pictureHosts,
   ];
 }
 
@@ -143,6 +186,9 @@ final class OidcMethodVm extends CompanyMethodVm {
     super.caSet,
     super.reauthDays,
     super.roleMap,
+    super.attributes,
+    super.attrFrom,
+    super.pictureHosts,
     this.scopes = const [],
     this.nameClaim = '',
     this.groupsClaim = '',
@@ -196,6 +242,7 @@ final class LdapMethodVm extends CompanyMethodVm {
     super.caSet,
     super.reauthDays,
     super.roleMap,
+    super.attributes,
     this.urls = const [],
     this.tls = LdapTlsMode.ldaps,
     this.userFilter = '',
@@ -270,6 +317,7 @@ final class CheckedPersonVm extends Equatable {
     this.byHand = const [],
     this.roles = const [],
     this.devices = 0,
+    this.attrs,
   });
 
   final String name;
@@ -292,6 +340,10 @@ final class CheckedPersonVm extends Equatable {
   final List<String> roles;
   final int devices;
 
+  /// The identity attributes the gateway holds for them now (ADR 0061);
+  /// null when their method maps none.
+  final IdentityAttrsVm? attrs;
+
   @override
   List<Object?> get props => [
     name,
@@ -305,6 +357,7 @@ final class CheckedPersonVm extends Equatable {
     byHand,
     roles,
     devices,
+    attrs,
   ];
 }
 
@@ -389,6 +442,15 @@ enum MethodDeed {
   testAsYou,
   mapGroup,
 
+  /// Map a claim or a directory attribute to a name (ADR 0061).
+  mapAttribute,
+
+  /// Add the usual rows of a provider.
+  suggestAttributes,
+
+  /// OIDC: the ID token or UserInfo, and the picture hosts.
+  attributeSource,
+
   /// Turn the method off, or on again.
   switchOnOff,
   remove,
@@ -436,6 +498,16 @@ final class DoMethod extends SignInPick {
 /// row goes.
 final class ChangeMap extends SignInPick {
   const ChangeMap(this.index);
+
+  final int index;
+
+  @override
+  List<Object?> get props => [index];
+}
+
+/// The row [index] of the open method's attribute mapping goes.
+final class ChangeAttr extends SignInPick {
+  const ChangeAttr(this.index);
 
   final int index;
 
@@ -554,6 +626,21 @@ DetailInspectorVm<SignInPick>? signInInspector(SignInAdminVm vm) {
             value: s.signInRecheck(m.recheckH, m.reauthDays),
           ),
           if (m.caSet) FactVm(label: s.signInRowCa, value: s.signInCaSet),
+          FactVm(
+            label: s.signInRowAttrs,
+            value: m.attributes.isEmpty
+                ? s.signInAttrsNone
+                : '${s.signInAttrsFrom(m.attributes.length, m.attrFrom.label)}'
+                      '\n${s.signInAttrsMemory}',
+          ),
+          if (m.attributes.any((a) => a.kind == .image))
+            FactVm(
+              label: s.signInRowPictureHosts,
+              value: m.pictureHosts.isEmpty
+                  ? s.signInPictureHostsNone
+                  : m.pictureHosts.join('\n'),
+              mono: m.pictureHosts.isNotEmpty,
+            ),
         ],
         LdapMethodVm() => [
           FactVm(
@@ -585,6 +672,12 @@ DetailInspectorVm<SignInPick>? signInInspector(SignInAdminVm vm) {
           FactVm(
             label: s.signInRowTimeout,
             value: s.signInTimeout(m.timeoutS, m.reauthDays),
+          ),
+          FactVm(
+            label: s.signInRowAttrs,
+            value: m.attributes.isEmpty
+                ? s.signInAttrsNone
+                : '${m.attributes.length}\n${s.signInAttrsMemory}',
           ),
         ],
       },
@@ -668,6 +761,46 @@ DetailInspectorVm<SignInPick>? signInInspector(SignInAdminVm vm) {
             description: s.signInMapNote,
             disabledReason: held,
           ),
+        ],
+      ),
+      ActionGroupVm(
+        label: s.signInGroupAttrs,
+        actions: [
+          for (final (i, a) in m.attributes.indexed)
+            ActionRowVm(
+              id: ChangeAttr(i),
+              icon: AppIcon.uiProfile,
+              title: s.signInAttrRow(a.name, a.source),
+              description: s.signInAttrRowNote(
+                [
+                  a.kind.label,
+                  if (a.change != .none) a.change.label,
+                ].join(', '),
+              ),
+              disabledReason: held,
+            ),
+          ActionRowVm(
+            id: const DoMethod(.mapAttribute),
+            icon: AppIcon.uiAdd,
+            title: s.signInAttrAdd,
+            description: s.signInAttrAddNote,
+            disabledReason: held,
+          ),
+          ActionRowVm(
+            id: const DoMethod(.suggestAttributes),
+            icon: AppIcon.uiFile,
+            title: s.signInAttrSuggest,
+            description: s.signInAttrSuggestNote,
+            disabledReason: held,
+          ),
+          if (m.kind == .oidc)
+            ActionRowVm(
+              id: const DoMethod(.attributeSource),
+              icon: AppIcon.actionEdit,
+              title: s.signInAttrSource,
+              description: s.signInAttrSourceNote,
+              disabledReason: held,
+            ),
         ],
       ),
       ActionGroupVm(
@@ -888,6 +1021,17 @@ class SignInAdmin extends StatelessWidget {
               ),
             ],
           ),
+          if (p.attrs case final a?) ...[
+            Text(
+              s.attrsTitle,
+              style: TextStyle(
+                fontSize: FontSizes.sm,
+                fontWeight: FontWeight.w600,
+                color: context.colors.text3,
+              ),
+            ),
+            IdentityAttrs(vm: a),
+          ],
           Wrap(
             spacing: AppSpacing.sm,
             runSpacing: AppSpacing.sm,

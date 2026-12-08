@@ -2,6 +2,7 @@ import 'package:equatable/equatable.dart';
 import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../containers/identity_attrs.dart';
 import '../containers/rise.dart';
 import '../indicators/device_os.dart';
 import '../indicators/unlock_method.dart';
@@ -142,10 +143,15 @@ final class SecurityDialogVm extends Equatable {
     this.busy = false,
     this.askPassword = false,
     this.passwordWrong = false,
+    this.attrs,
   });
 
   final String user;
   final String site;
+
+  /// The person's own identity attributes from their company sign-in
+  /// (ADR 0061); null when their method maps none.
+  final IdentityAttrsVm? attrs;
 
   /// This computer: `On this Mac`, where its key lives.
   final DeviceOs os;
@@ -207,6 +213,7 @@ final class SecurityDialogVm extends Equatable {
     busy,
     askPassword,
     passwordWrong,
+    attrs,
   ];
 }
 
@@ -350,7 +357,23 @@ class _SecurityDialogState extends State<SecurityDialog> {
                       crossAxisAlignment: .stretch,
                       spacing: 14,
                       children: [
-                        section(s.securityOn(vm.os.device)),
+                        if (vm.attrs case final a?) ...[
+                          section(s.attrsYoursTitle),
+                          Text(
+                            s.attrsYoursNote,
+                            style: TextStyle(
+                              fontSize: FontSizes.sm,
+                              color: c.text3,
+                            ),
+                          ),
+                          IdentityAttrs(vm: a),
+                        ],
+                        section(
+                          s.securityOn(vm.os.device),
+                          top: vm.attrs == null
+                              ? AppSpacing.none
+                              : AppSpacing.md,
+                        ),
                         _Option(
                           title: s.unlockWith(vm.method.label),
                           text: !vm.biometricHere

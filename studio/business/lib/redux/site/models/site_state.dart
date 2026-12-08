@@ -2,7 +2,8 @@ import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:freezed_annotation/freezed_annotation.dart';
 import 'package:models/grant.dart';
 import 'package:models/site_choice.dart';
-import 'package:wyrm_client/wyrm_client.dart' show HandRole, Perm;
+import 'package:wyrm_client/wyrm_client.dart'
+    show AttrState, HandRole, IdentityAttr, Perm;
 
 import '../../../wyrm/session.dart';
 
@@ -32,5 +33,12 @@ abstract class SiteState with _$SiteState {
     @Default(IListConst([])) IList<String> groups,
     @Default(IListConst([])) IList<String> groupRoles,
     @Default(IListConst([])) IList<HandRole> handRoles,
+
+    /// The person's own identity attributes (`/api/me`, ADR 0061), when the
+    /// gateway read them (seconds since the epoch), and how they stand.
+    /// Held in memory for the session only; they never decide a right.
+    @Default(IMapConst({})) IMap<String, IdentityAttr> attrs,
+    int? attrsAt,
+    @Default(AttrState.none) AttrState attrsState,
   }) = _SiteState;
 }
