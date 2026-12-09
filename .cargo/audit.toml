@@ -2,7 +2,8 @@
 # accepted; ADR 0031 holds the table. Remove an entry when the crate is upgraded.
 [advisories]
 ignore = [
-    # rsa 0.9 (async-opcua): Marvin timing side channel, no fixed release. Accepted: ADR 0029 item 8.
+    # rsa 0.9 (async-opcua 0.19): Marvin timing side channel, fixed in rsa 0.10 (2026-11-08); async-opcua
+    # has no release on rsa 0.10 yet. Accepted: ADR 0029 item 8. Remove when async-opcua moves.
     "RUSTSEC-2023-0071",
     # rustls =0.23.45 is pinned (zenoh-link-tls shares one session between tasks; ADR 0029 item 6).
     # 0346: `Debug` of session values is never formatted; 0347: no ECH; 0348: no brotli
