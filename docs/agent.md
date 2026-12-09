@@ -20,6 +20,10 @@ It logs in to a gateway as one of its users. The password comes from
 write. The gateway reaches the sites below its own, so central's gateway works on edge and
 plant too (ADR 0007, 0018).
 
+A gateway with a certificate from its site CA (`gateway.tls: "site_ca"`) or a self-signed
+one needs `--gateway-ca <pem>` (or `WYR_GATEWAY_CA`): the broker's `data_dir/pki/ca.pem`.
+Without it, `wyrm-agent` trusts the public web roots only.
+
 | Command | What it does |
 |---|---|
 | `tree <key> [--depth N]` | The nodes below a key: type, unit, writable. |
