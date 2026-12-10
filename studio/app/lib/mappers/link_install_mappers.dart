@@ -24,6 +24,7 @@ import 'package:ui/containers/catalog_card.dart';
 import 'package:ui/containers/catalog_words.dart';
 import 'package:ui/indicators/check_list.dart';
 import 'package:ui/models/broker_said.dart';
+import 'package:ui/models/disabled.dart';
 import 'package:ui/models/link_run_mode.dart';
 import 'package:ui/pages/install_checks.dart';
 import 'package:ui/pages/link_install_data.dart';
@@ -378,6 +379,17 @@ extension CatalogItemUi on CatalogItem {
     official: official,
     selected: selected,
   );
+}
+
+extension InstallOffDisabled on InstallOff {
+  /// As `ui` says it.
+  Disabled get disabled => switch (this) {
+    InstallNeeds(:final lack) => lack.disabled,
+    InstallClosed(:final closed) => UpstreamConfigOff(
+      closed.site,
+      closed.upstream,
+    ),
+  };
 }
 
 extension InstallBrokerUi on InstallBroker {

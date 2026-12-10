@@ -1410,13 +1410,23 @@ extension LinkInstallScreen on Selectors {
       linkInstall.path == InstallPath.backup || installNeedsRights;
 
   /// Why the user may not install on the broker: no config on its
-  /// `sys/links`; null when they may.
-  Lack? get installConfigReason => installTargetReason(installBroker);
+  /// `sys/links`, or a broker on the way that takes no config from above;
+  /// null when they may.
+  InstallOff? get installConfigReason => installTargetReason(installBroker);
 
   /// Why the user may not install on the broker of [site]: no config on
-  /// its `sys/links`; null when they may.
-  Lack? installTargetReason(String site) =>
-      this.site.lacks(Perm.config, 'wy/$site/sys/links');
+  /// its `sys/links`, or a broker on the way that takes no config from the
+  /// one above it (ADR 0018); null when they may.
+  InstallOff? installTargetReason(String site) {
+    if (this.site.lacks(Perm.config, 'wy/$site/sys/links') case final l?) {
+      return InstallNeeds(l);
+    }
+    final closed = linkInstall.targets
+        .where((t) => t.site == site)
+        .firstOrNull
+        ?.closed;
+    return closed == null ? null : InstallClosed(closed);
+  }
 
   /// The brokers a link can go to, each with whether it is the site on
   /// screen and why the user may not install there.

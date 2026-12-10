@@ -15,6 +15,7 @@ import '../indicators/app_icon.dart';
 import '../indicators/app_icon_view.dart';
 import '../indicators/check_list.dart';
 import '../indicators/step_rail.dart';
+import '../models/disabled.dart';
 import '../models/link_run_mode.dart';
 import '../models/tone.dart';
 import '../overlays/log_view.dart';
@@ -614,6 +615,8 @@ class _Center extends StatelessWidget {
             detail: b.host,
             note: b.here
                 ? S.current.studioSignedInHere
+                : b.refused is UpstreamConfigOff
+                ? null
                 : S.current.configAllowed,
             refused: b.refused?.text,
             selected: b.site == vm.broker,

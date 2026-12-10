@@ -1,8 +1,9 @@
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
+import 'package:models/config_closed.dart';
 import 'package:models/install_target.dart';
 import 'package:models/link_install_call.dart';
 import 'package:models/site_relation.dart';
-import 'package:wyrm_client/wyrm_client.dart' show NodeMeta;
+import 'package:wyrm_client/wyrm_client.dart' show NodeMeta, Perm, SiteSection;
 
 import '../../../wyrm/calls.dart';
 import '../../../wyrm/catalog.dart';
@@ -14,10 +15,12 @@ import '../../common/action.dart';
 /// broker hosts (`sys/links` ▸ `install` `driver` choices) and the packages
 /// its repository has for its host (`install_repo` `package` choices),
 /// described by the rows of `attr.catalog` where the broker has them; the
-/// brokers a link can go to (this one and the sites below it; which ones
-/// the user may install on is `installTargetReason`, read from the grants
-/// when drawn). As Add output (ADR 0056) the drivers and packages are the
-/// choices of `sys/upstream` ▸ `add_output`, described by the same rows.
+/// brokers a link can go to (this one and the sites below it, each with
+/// the broker on the way that does not take config from above, if any;
+/// which ones the user may install on is `installTargetReason`, read from
+/// the grants when drawn). As Add output (ADR 0056) the drivers and
+/// packages are the choices of `sys/upstream` ▸ `add_output`, described by
+/// the same rows.
 class RetrieveInstallCatalogAction extends Action {
   @override
   Action again() => RetrieveInstallCatalogAction();
@@ -72,18 +75,53 @@ class RetrieveInstallCatalogAction extends Action {
       for (final c in site.choices)
         if (c.relation == SiteRelation.downstream && c.site != viewed) c.site,
     ];
+    // ADR 0018: a broker below takes a config call from above only while
+    // its `sys/upstream/<the one above>/allow_config` is on; else its
+    // router drops the call and the install ends as `timeout: no reply`.
+    // Each hop on the way from the home site is read once.
+    // Read only by a user who reads `sys`: one who does not may not
+    // install anyway (`installTargetReason`), and the read would only wait.
+    final parents = {
+      if (site.reaches(SiteSection.sys, Perm.read))
+        for (final c in site.choices) c.site: ?c.parent,
+    };
+    final open = <String, Future<bool?>>{};
+    Future<ConfigClosed?> closedOn(String target) async {
+      final seen = <String>{};
+      for (var at = target; seen.add(at);) {
+        final up = parents[at];
+        if (up == null) {
+          return null;
+        }
+        final allows = await (open[at] ??=
+            readValue(api, 'wy/$at/sys/upstream/$up/allow_config').then(
+              (v) => brokerBoolOf(
+                v,
+                'sys/upstream',
+                'allow_config',
+              ).orWarn('sys/upstream/$up/allow_config of $at'),
+            ));
+        if (allows == false) {
+          return ConfigClosed(site: at, upstream: up);
+        }
+        at = up;
+      }
+      return null;
+    }
+
     final targets = await Future.wait([
       for (final s in sites)
-        readValue(api, 'wy/$s/sys/distribution').then(
-          (d) => InstallTarget(
+        (readValue(api, 'wy/$s/sys/distribution'), closedOn(s)).wait.then(
+          (r) => InstallTarget(
             site: s,
             host: hostOf(
               brokerTextOf(
-                d,
+                r.$1,
                 'sys',
                 'distribution',
               ).orWarn('sys/distribution of $s'),
             ),
+            closed: r.$2,
           ),
         ),
     ]);

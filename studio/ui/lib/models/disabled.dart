@@ -29,6 +29,21 @@ final class NeedsLevel extends Disabled {
   List<Object?> get props => [level, path];
 }
 
+/// [site] takes no config changes from [upstream], the broker above it
+/// (its `sys/upstream/<upstream>/allow_config` is off).
+final class UpstreamConfigOff extends Disabled {
+  const UpstreamConfigOff(this.site, this.upstream);
+
+  final String site;
+  final String upstream;
+
+  @override
+  String get text => S.current.upstreamConfigOff(site, upstream);
+
+  @override
+  List<Object?> get props => [site, upstream];
+}
+
 /// The node has no action [action].
 final class NoAction extends Disabled {
   const NoAction(this.action);

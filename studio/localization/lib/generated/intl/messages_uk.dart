@@ -1451,41 +1451,44 @@ class MessageLookup extends MessageLookupByLibrary {
 
   static String m619(version) => "Що нового у ${version}";
 
-  static String m620(v) => "Версія ${v} · розгорнута";
+  static String m620(site, upstream) =>
+      "${site} не приймає змін config від ${upstream}: увімкни allow_config для upstream ${upstream} на ${site} (sys/upstream) або встанови через gateway ${site}";
 
-  static String m621(site) => "через ${site}";
+  static String m621(v) => "Версія ${v} · розгорнута";
 
-  static String m622(delimiter, header) =>
+  static String m622(site) => "через ${site}";
+
+  static String m623(delimiter, header) =>
       "Так, як його читає блок: роздільник ${delimiter}, ${header}";
 
-  static String m623(keys) => "${keys} зберігає · Esc скасовує";
+  static String m624(keys) => "${keys} зберігає · Esc скасовує";
 
-  static String m624(keys) => "${keys} зберігає · Esc відкидає зміни";
+  static String m625(keys) => "${keys} зберігає · Esc відкидає зміни";
 
-  static String m625(n, who) => "${n} чекають на допуск: ${who}";
+  static String m626(n, who) => "${n} чекають на допуск: ${who}";
 
-  static String m626(value) => "було ${value}";
+  static String m627(value) => "було ${value}";
 
-  static String m627(n) => "Групи спостереження · ${n}";
+  static String m628(n) => "Групи спостереження · ${n}";
 
-  static String m628(mode) =>
+  static String m629(mode) =>
       "З require_approval «${mode}» план вибраного варіанта виконує кроки запису без людини. Мітка — здогад асистента, а не перевірка. Прочитайте плитку, перш ніж вибрати її.";
 
-  static String m629(role, by, end) => "${role} — надано, ${by} (${end})";
+  static String m630(role, by, end) => "${role} — надано, ${by} (${end})";
 
-  static String m630(roles, method) => "${roles} — з ваших груп у ${method}";
+  static String m631(roles, method) => "${roles} — з ваших груп у ${method}";
 
-  static String m631(user) => "Вітаємо, ${user}";
+  static String m632(user) => "Вітаємо, ${user}";
 
-  static String m632(value) => "запустив би на ${value}";
+  static String m633(value) => "запустив би на ${value}";
 
-  static String m633(value) => "надіслав би ${value}";
+  static String m634(value) => "надіслав би ${value}";
 
-  static String m634(value) => "записав би ${value}";
+  static String m635(value) => "записав би ${value}";
 
-  static String m635(level) => "Щоб увімкнути, потрібен рівень ${level}";
+  static String m636(level) => "Щоб увімкнути, потрібен рівень ${level}";
 
-  static String m636(site) => "wyrmd на ${site}";
+  static String m637(site) => "wyrmd на ${site}";
 
   final messages = _notInlinedMessages(_notInlinedMessages);
   static Map<String, Function> _notInlinedMessages(_) => <String, Function>{
@@ -5862,6 +5865,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "updating": MessageLookupByLibrary.simpleMessage("Оновлення…"),
     "upstream": MessageLookupByLibrary.simpleMessage("вище"),
     "upstreamBroker": MessageLookupByLibrary.simpleMessage("Верхній брокер"),
+    "upstreamConfigOff": m620,
     "upstreamFooter": MessageLookupByLibrary.simpleMessage(
       "Верхній із wyrmd.json5 змінюють там; доданий тут видаляють через sys/upstream/<name> ▸ Remove.",
     ),
@@ -5875,8 +5879,8 @@ class MessageLookup extends MessageLookupByLibrary {
     "valuesPreview": MessageLookupByLibrary.simpleMessage(
       "перегляд чернетки; нічого не записано",
     ),
-    "versionDeployed": m620,
-    "viaSite": m621,
+    "versionDeployed": m621,
+    "viaSite": m622,
     "viewValue": MessageLookupByLibrary.simpleMessage("Переглянути значення"),
     "viewerBadBool": MessageLookupByLibrary.simpleMessage("true або false"),
     "viewerBadJson": MessageLookupByLibrary.simpleMessage(
@@ -5894,7 +5898,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "viewerCsvRefused": MessageLookupByLibrary.simpleMessage(
       "Блок відмовляє цьому тексту (parse_error): у ньому немає рядка, або він перевищує межу таблиці.",
     ),
-    "viewerCsvRules": m622,
+    "viewerCsvRules": m623,
     "viewerCsvWired": MessageLookupByLibrary.simpleMessage(
       "Роздільник або заголовок надходить дротом: таблиця бере їхні поточні значення.",
     ),
@@ -5916,10 +5920,10 @@ class MessageLookup extends MessageLookupByLibrary {
       "Лише читання: цей вихід обчислює блок.",
     ),
     "viewerSave": MessageLookupByLibrary.simpleMessage("Зберегти"),
-    "viewerSaveHint": m623,
+    "viewerSaveHint": m624,
     "viewerTabTable": MessageLookupByLibrary.simpleMessage("Як таблиця"),
     "viewerTabText": MessageLookupByLibrary.simpleMessage("Текст"),
-    "viewerTableHint": m624,
+    "viewerTableHint": m625,
     "waitNotRead": MessageLookupByLibrary.simpleMessage(
       "ця Studio не прочитала",
     ),
@@ -5929,19 +5933,19 @@ class MessageLookup extends MessageLookupByLibrary {
     "waitingInQuarantine": MessageLookupByLibrary.simpleMessage(
       "Чекає в карантині",
     ),
-    "waitingToBeLetIn": m625,
-    "wasValue": m626,
+    "waitingToBeLetIn": m626,
+    "wasValue": m627,
     "wasWord": MessageLookupByLibrary.simpleMessage("було"),
     "watchGroup": MessageLookupByLibrary.simpleMessage("Група спостереження"),
-    "watchGroups": m627,
-    "waysCaution": m628,
+    "watchGroups": m628,
+    "waysCaution": m629,
     "waysNote": MessageLookupByLibrary.simpleMessage(
       "Вибір — це нове прохання. Його план перевіряють, і він чекає на ваше схвалення крок за кроком.",
     ),
     "waysOut": MessageLookupByLibrary.simpleMessage("Що далі"),
-    "welcomeRoleByHand": m629,
-    "welcomeRolesFromGroups": m630,
-    "welcomeUser": m631,
+    "welcomeRoleByHand": m630,
+    "welcomeRolesFromGroups": m631,
+    "welcomeUser": m632,
     "whatItRead": MessageLookupByLibrary.simpleMessage("Що прочитано"),
     "whyAnnounce": MessageLookupByLibrary.simpleMessage(
       "На брокері може бути вимкнено gateway.announce (захищені сайти), або його gateway слухає лише loopback.",
@@ -6002,10 +6006,10 @@ class MessageLookup extends MessageLookupByLibrary {
     "wordOrderReason": MessageLookupByLibrary.simpleMessage(
       "Задається типом даних: суфіксом _wswap, _bswap або _wbswap.",
     ),
-    "wouldRun": m632,
-    "wouldSend": m633,
-    "wouldWrite": m634,
-    "writableNeeds": m635,
+    "wouldRun": m633,
+    "wouldSend": m634,
+    "wouldWrite": m635,
+    "writableNeeds": m636,
     "wrongPassword": MessageLookupByLibrary.simpleMessage(
       "Неправильний користувач або пароль. Попросіть адміністратора скинути пароль; gateway ніколи не надсилає його поштою.",
     ),
@@ -6017,7 +6021,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "wsLinks": MessageLookupByLibrary.simpleMessage("Лінки"),
     "wsSites": MessageLookupByLibrary.simpleMessage("Сайти"),
     "wsSystem": MessageLookupByLibrary.simpleMessage("Система"),
-    "wyrmdOn": m636,
+    "wyrmdOn": m637,
     "yes": MessageLookupByLibrary.simpleMessage("так"),
     "youTag": MessageLookupByLibrary.simpleMessage("ВИ"),
     "yourAnswers": MessageLookupByLibrary.simpleMessage("Ваші відповіді"),

@@ -250,6 +250,10 @@ class LinkInstallApp {
       ..initial['wy/line2/sys/distribution'] = [
         stored('wy/line2/sys/distribution', const VStr('linux-aarch64')),
       ]
+      // line2 takes config from plant (ADR 0018)
+      ..initial['wy/line2/sys/upstream/plant/allow_config'] = [
+        stored('wy/line2/sys/upstream/plant/allow_config', const VBool(true)),
+      ]
       ..children_['$plant/downstream'] = [
         Child('line2', NodeMeta(is_: const TText('wy:broker'))),
       ]

@@ -2168,6 +2168,8 @@
     "areaInput": "IR",
     "areaCoil": "Coil",
     "areaDiscrete": "DI",
+    "upstreamConfigOff": "{site} не приймає змін config від {upstream}: увімкни allow_config для upstream {upstream} на {site} (sys/upstream) або встанови через gateway {site}",
+    "@upstreamConfigOff": {"placeholders": {"site": {"type": "String"}, "upstream": {"type": "String"}}},
     "needsLevelOn": "потрібен рівень {level} на {path}",
     "@needsLevelOn": {"placeholders": {"level": {"type": "String"}, "path": {"type": "String"}}},
     "pointRw": "RW",

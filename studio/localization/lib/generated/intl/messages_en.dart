@@ -1453,41 +1453,44 @@ class MessageLookup extends MessageLookupByLibrary {
 
   static String m619(version) => "What is new in ${version}";
 
-  static String m620(v) => "Version ${v} · deployed";
+  static String m620(site, upstream) =>
+      "${site} takes no config changes from ${upstream}: turn on allow_config of upstream ${upstream} on ${site} (sys/upstream), or install through the gateway of ${site}";
 
-  static String m621(site) => "via ${site}";
+  static String m621(v) => "Version ${v} · deployed";
 
-  static String m622(delimiter, header) =>
+  static String m622(site) => "via ${site}";
+
+  static String m623(delimiter, header) =>
       "Read as the block reads it: delimiter ${delimiter}, ${header}";
 
-  static String m623(keys) => "${keys} saves · Esc cancels";
+  static String m624(keys) => "${keys} saves · Esc cancels";
 
-  static String m624(keys) => "${keys} saves · Esc discards the changes";
+  static String m625(keys) => "${keys} saves · Esc discards the changes";
 
-  static String m625(n, who) => "${n} waiting to be let in: ${who}";
+  static String m626(n, who) => "${n} waiting to be let in: ${who}";
 
-  static String m626(value) => "was ${value}";
+  static String m627(value) => "was ${value}";
 
-  static String m627(n) => "Watch groups · ${n}";
+  static String m628(n) => "Watch groups · ${n}";
 
-  static String m628(mode) =>
+  static String m629(mode) =>
       "With require_approval “${mode}”, the plan of a pick runs its write steps without a person. The tag is the assistant\'s guess, not a check. Read a tile before you pick it.";
 
-  static String m629(role, by, end) => "${role} given by ${by} (${end})";
+  static String m630(role, by, end) => "${role} given by ${by} (${end})";
 
-  static String m630(roles, method) => "${roles} from your groups in ${method}";
+  static String m631(roles, method) => "${roles} from your groups in ${method}";
 
-  static String m631(user) => "Welcome, ${user}";
+  static String m632(user) => "Welcome, ${user}";
 
-  static String m632(value) => "would run on ${value}";
+  static String m633(value) => "would run on ${value}";
 
-  static String m633(value) => "would send ${value}";
+  static String m634(value) => "would send ${value}";
 
-  static String m634(value) => "would write ${value}";
+  static String m635(value) => "would write ${value}";
 
-  static String m635(level) => "Turning this on needs ${level} level";
+  static String m636(level) => "Turning this on needs ${level} level";
 
-  static String m636(site) => "wyrmd on ${site}";
+  static String m637(site) => "wyrmd on ${site}";
 
   final messages = _notInlinedMessages(_notInlinedMessages);
   static Map<String, Function> _notInlinedMessages(_) => <String, Function>{
@@ -5772,6 +5775,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "updating": MessageLookupByLibrary.simpleMessage("Updating…"),
     "upstream": MessageLookupByLibrary.simpleMessage("upstream"),
     "upstreamBroker": MessageLookupByLibrary.simpleMessage("Upstream broker"),
+    "upstreamConfigOff": m620,
     "upstreamFooter": MessageLookupByLibrary.simpleMessage(
       "An upstream configured in wyrmd.json5 is changed there; one added here is removed with sys/upstream/<name> ▸ Remove.",
     ),
@@ -5787,8 +5791,8 @@ class MessageLookup extends MessageLookupByLibrary {
     "valuesPreview": MessageLookupByLibrary.simpleMessage(
       "a preview of the draft; nothing is written",
     ),
-    "versionDeployed": m620,
-    "viaSite": m621,
+    "versionDeployed": m621,
+    "viaSite": m622,
     "viewValue": MessageLookupByLibrary.simpleMessage("View value"),
     "viewerBadBool": MessageLookupByLibrary.simpleMessage("true or false"),
     "viewerBadJson": MessageLookupByLibrary.simpleMessage(
@@ -5804,7 +5808,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "viewerCsvRefused": MessageLookupByLibrary.simpleMessage(
       "The block refuses this text (parse_error): it has no row, or it passes a bound of a table.",
     ),
-    "viewerCsvRules": m622,
+    "viewerCsvRules": m623,
     "viewerCsvWired": MessageLookupByLibrary.simpleMessage(
       "A wire feeds the delimiter or the header: the table uses the values they hold now.",
     ),
@@ -5824,10 +5828,10 @@ class MessageLookup extends MessageLookupByLibrary {
       "Read only: the block computes this output.",
     ),
     "viewerSave": MessageLookupByLibrary.simpleMessage("Save"),
-    "viewerSaveHint": m623,
+    "viewerSaveHint": m624,
     "viewerTabTable": MessageLookupByLibrary.simpleMessage("As table"),
     "viewerTabText": MessageLookupByLibrary.simpleMessage("Text"),
-    "viewerTableHint": m624,
+    "viewerTableHint": m625,
     "waitNotRead": MessageLookupByLibrary.simpleMessage(
       "not read by this Studio",
     ),
@@ -5837,19 +5841,19 @@ class MessageLookup extends MessageLookupByLibrary {
     "waitingInQuarantine": MessageLookupByLibrary.simpleMessage(
       "Waiting in quarantine",
     ),
-    "waitingToBeLetIn": m625,
-    "wasValue": m626,
+    "waitingToBeLetIn": m626,
+    "wasValue": m627,
     "wasWord": MessageLookupByLibrary.simpleMessage("was"),
     "watchGroup": MessageLookupByLibrary.simpleMessage("Watch group"),
-    "watchGroups": m627,
-    "waysCaution": m628,
+    "watchGroups": m628,
+    "waysCaution": m629,
     "waysNote": MessageLookupByLibrary.simpleMessage(
       "A pick is a new ask. Its plan is checked and waits for your approval, step by step.",
     ),
     "waysOut": MessageLookupByLibrary.simpleMessage("Ways out"),
-    "welcomeRoleByHand": m629,
-    "welcomeRolesFromGroups": m630,
-    "welcomeUser": m631,
+    "welcomeRoleByHand": m630,
+    "welcomeRolesFromGroups": m631,
+    "welcomeUser": m632,
     "whatItRead": MessageLookupByLibrary.simpleMessage("What it read"),
     "whyAnnounce": MessageLookupByLibrary.simpleMessage(
       "The broker may have gateway.announce off (hardened sites), or its gateway listens on loopback only.",
@@ -5910,10 +5914,10 @@ class MessageLookup extends MessageLookupByLibrary {
     "wordOrderReason": MessageLookupByLibrary.simpleMessage(
       "Set by the data type: its _wswap, _bswap or _wbswap suffix.",
     ),
-    "wouldRun": m632,
-    "wouldSend": m633,
-    "wouldWrite": m634,
-    "writableNeeds": m635,
+    "wouldRun": m633,
+    "wouldSend": m634,
+    "wouldWrite": m635,
+    "writableNeeds": m636,
     "wrongPassword": MessageLookupByLibrary.simpleMessage(
       "User or password is wrong. Ask an administrator to reset it; the gateway never sends it by mail.",
     ),
@@ -5925,7 +5929,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "wsLinks": MessageLookupByLibrary.simpleMessage("Links"),
     "wsSites": MessageLookupByLibrary.simpleMessage("Sites"),
     "wsSystem": MessageLookupByLibrary.simpleMessage("System"),
-    "wyrmdOn": m636,
+    "wyrmdOn": m637,
     "yes": MessageLookupByLibrary.simpleMessage("yes"),
     "youTag": MessageLookupByLibrary.simpleMessage("YOU"),
     "yourAnswers": MessageLookupByLibrary.simpleMessage("Your answers"),

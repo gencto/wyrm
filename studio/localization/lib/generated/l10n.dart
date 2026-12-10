@@ -17539,6 +17539,16 @@ class S {
     return Intl.message('DI', name: 'areaDiscrete', desc: '', args: []);
   }
 
+  /// `{site} takes no config changes from {upstream}: turn on allow_config of upstream {upstream} on {site} (sys/upstream), or install through the gateway of {site}`
+  String upstreamConfigOff(String site, String upstream) {
+    return Intl.message(
+      '$site takes no config changes from $upstream: turn on allow_config of upstream $upstream on $site (sys/upstream), or install through the gateway of $site',
+      name: 'upstreamConfigOff',
+      desc: '',
+      args: [site, upstream],
+    );
+  }
+
   /// `needs {level} on {path}`
   String needsLevelOn(String level, String path) {
     return Intl.message(

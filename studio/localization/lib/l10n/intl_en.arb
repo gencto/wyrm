@@ -2184,6 +2184,8 @@
     "areaInput": "IR",
     "areaCoil": "Coil",
     "areaDiscrete": "DI",
+    "upstreamConfigOff": "{site} takes no config changes from {upstream}: turn on allow_config of upstream {upstream} on {site} (sys/upstream), or install through the gateway of {site}",
+    "@upstreamConfigOff": {"placeholders": {"site": {"type": "String"}, "upstream": {"type": "String"}}},
     "needsLevelOn": "needs {level} on {path}",
     "@needsLevelOn": {"placeholders": {"level": {"type": "String"}, "path": {"type": "String"}}},
     "pointRw": "RW",
