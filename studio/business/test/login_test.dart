@@ -10,8 +10,10 @@ import 'package:business/redux/login/actions/log_in_action.dart';
 import 'package:business/redux/login/actions/open_tree_action.dart';
 import 'package:business/redux/login/actions/probe_gateway_action.dart';
 import 'package:business/redux/login/actions/set_gateway_action.dart';
+import 'package:business/redux/login/actions/set_main_gateway_action.dart';
 import 'package:business/redux/login/actions/set_password_action.dart';
 import 'package:business/redux/login/actions/set_remember_action.dart';
+import 'package:business/redux/login/actions/set_standby_gateway_action.dart';
 import 'package:business/redux/login/actions/set_user_action.dart';
 import 'package:business/wyrm/failures.dart';
 import 'package:business/wyrm/session.dart';
@@ -163,6 +165,45 @@ void main() {
       await s.dispatchAndWait(LogInAction());
 
       expect(s.state.login.failure, isNull);
+    });
+  });
+
+  // Owner report 2026-12-10: a log-in to edge failed (no answer), the field
+  // went back to operion, and its fingerprint button did nothing: the
+  // failure of edge still said "down", so the key was not ready.
+  group('another gateway', () {
+    AppState failedOn(String gateway) => AppState.initial().copyWith(
+      login: AppState.initial().login.copyWith(
+        gateway: gateway,
+        failure: LoginFailure.unreachable,
+        reason: const AnswerFault.timedOut(),
+      ),
+      device: AppState.initial().device.copyWith(keyId: 'k'),
+    );
+
+    for (final (name, change) in [
+      ('a chip', () => SetGatewayAction('https://operion:8445')),
+      ('the main field', () => SetMainGatewayAction('https://operion:8445')),
+      ('the standby field', () => SetStandbyGatewayAction('https://b:8445')),
+    ]) {
+      test('$name lets the failure of the last one go', () async {
+        final s = fakeStore(initial: failedOn('https://edge:8445'));
+        expect(SelectLogin(s.state).keyReady, isFalse);
+
+        await s.dispatchAndWait(change());
+
+        expect(s.state.login.failure, isNull);
+        expect(s.state.login.reason, isNull);
+        expect(SelectLogin(s.state).keyReady, isTrue);
+      });
+    }
+
+    test('the same gateway keeps its failure', () async {
+      final s = fakeStore(initial: failedOn('https://edge:8445'));
+
+      await s.dispatchAndWait(SetGatewayAction('https://edge:8445'));
+
+      expect(s.state.login.failure, LoginFailure.unreachable);
     });
   });
 
