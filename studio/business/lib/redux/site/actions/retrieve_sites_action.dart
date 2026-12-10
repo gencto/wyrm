@@ -60,6 +60,7 @@ class RetrieveSitesAction extends Action with WaitingAction {
                 site: d,
                 relation: SiteRelation.downstream,
                 via: via ?? s,
+                parent: s,
               ),
             );
             next.add(_Hop(d, s == home ? null : s));

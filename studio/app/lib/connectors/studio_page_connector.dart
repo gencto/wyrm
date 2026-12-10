@@ -12,7 +12,7 @@ import 'package:business/redux/problems/actions/clear_problems_action.dart';
 import 'package:business/redux/problems/actions/open_problems_action.dart';
 import 'package:business/redux/problems/actions/retry_problem_action.dart';
 import 'package:business/redux/session/actions/log_out_action.dart';
-import 'package:business/redux/site/actions/retrieve_sites_action.dart';
+import 'package:business/redux/site/actions/follow_sites_action.dart';
 import 'package:business/redux/site/actions/switch_site_action.dart';
 import 'package:business/redux/theme/actions/set_theme_mode_action.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
@@ -47,7 +47,7 @@ class StudioPageConnector extends StatelessWidget {
     builder: (context, child) => StoreConnector<AppState, _Vm>(
       debug: this,
       vm: () => _Factory(this),
-      onInit: (store) => store.dispatch(RetrieveSitesAction()),
+      onInit: (store) => store.dispatch(FollowSitesAction(show: true)),
       onDidChange: (context, _, vm) => leaveHidden(context, vm.frame.shown),
       builder: (context, vm) => StudioFrame(
         vm: vm.frame,

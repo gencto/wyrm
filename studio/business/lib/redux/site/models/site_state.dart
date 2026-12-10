@@ -1,6 +1,7 @@
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:freezed_annotation/freezed_annotation.dart';
 import 'package:models/grant.dart';
+import 'package:models/live_set.dart';
 import 'package:models/site_choice.dart';
 import 'package:wyrm_client/wyrm_client.dart'
     show
@@ -54,5 +55,11 @@ abstract class SiteState with _$SiteState {
     @Default(IMapConst({})) IMap<String, IdentityAttr> attrs,
     int? attrsAt,
     @Default(AttrState.none) AttrState attrsState,
+
+    /// What the shell keeps live for the switcher while it is on screen:
+    /// the list of the home site's `downstream`, so a broker authorized,
+    /// connected or removed there is in the choices without a new login
+    /// (`FollowSitesAction`). Null while the shell is not shown.
+    LiveSet? follow,
   }) = _SiteState;
 }

@@ -2316,6 +2316,9 @@ extension type SelectSite(AppState _state) {
 
   /// How they stand.
   AttrState get attrsState => _state.site.attrsState;
+
+  /// What the shell keeps live for the switcher (`FollowSitesAction`).
+  LiveSet? get follow => _state.site.follow;
 }
 
 extension type SelectNodes(AppState _state) {
