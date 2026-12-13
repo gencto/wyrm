@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:ui' show PlatformDispatcher;
 
 import 'package:async_redux/async_redux.dart';
 import 'package:business/dependencies.dart';
@@ -17,8 +19,9 @@ import 'package:ui/pages/viewer_log_in_page.dart';
 import 'package:ui/theme/common.dart';
 import 'package:ui/views/catalog/wyrm_catalog.dart';
 import 'package:wyrm_client/wyrm_client.dart'
-    show Status, StatusCode, WyrmException;
+    show GatewaySession, Status, StatusCode, WyrmException;
 
+import 'common/viewer_keep.dart';
 import 'connectors/step_up_dialog_connector.dart';
 import 'connectors/view_preview_connector.dart';
 import 'run_env.dart';
@@ -36,8 +39,12 @@ Future<void> main() async {
   final store = newPreviewStore(
     await Environment.prod(),
     prompts: devicePrompts,
-    mode: ThemeMode.dark,
-    locale: S.delegate.supportedLocales.first.languageCode,
+    // the browser's own: its colour scheme and its language
+    mode: ThemeMode.system,
+    locale: viewerLocaleOf(
+      PlatformDispatcher.instance.locale.languageCode,
+      [for (final l in S.delegate.supportedLocales) l.languageCode],
+    ),
   );
   await (store.dependencies! as AppDependencies).warmUp();
   runApp(
@@ -58,6 +65,33 @@ String? viewerProjectOf(Uri page) => switch (page.pathSegments) {
   ['viewer', final id, ...] when id.isNotEmpty => id,
   _ => null,
 };
+
+/// The language the viewer speaks: the browser's ([asked]) when Studio has
+/// it, else the first of [supported].
+String viewerLocaleOf(String asked, List<String> supported) =>
+    supported.contains(asked) ? asked : supported.first;
+
+/// The session the viewer keeps over a reload, as text; [heldSessionOf]
+/// reads it back.
+String heldSessionText(GatewaySession held) =>
+    jsonEncode({'session': held.session, 'exp': held.exp});
+
+/// [text] of [heldSessionText]; null when it does not read.
+GatewaySession? heldSessionOf(String? text) {
+  if (text == null) {
+    return null;
+  }
+  try {
+    return switch (jsonDecode(text)) {
+      {'session': final String session, 'exp': final int exp}
+          when session.isNotEmpty =>
+        GatewaySession(session: session, exp: exp),
+      _ => null,
+    };
+  } on FormatException {
+    return null;
+  }
+}
 
 /// Where the viewer is.
 enum _Stage { logIn, busy, shown, notAvailable }
@@ -92,47 +126,59 @@ class _ViewerAppState extends State<ViewerApp> {
       : _Stage.logIn;
   String? _error;
 
-  Future<void> _logIn(String user, String password) async {
-    final id = widget.project;
+  @override
+  void initState() {
+    super.initState();
+    // A reload of the page carries the session of this tab on.
+    final held = heldSessionOf(readViewerKeep());
+    if (held != null && widget.project != null) {
+      _stage = _Stage.busy;
+      unawaited(_resume(held));
+    }
+  }
+
+  Future<void> _resume(GatewaySession held) async {
     final gateway = gatewayOf(widget.base.origin);
-    if (id == null || gateway == null) {
+    if (gateway == null) {
+      return;
+    }
+    try {
+      final session = await const GatewayLogin().resume(
+        GatewayHandoff(base: gateway, held: held),
+      );
+      // The gateway still knows it; else the log-in, not "not available".
+      await session.identity();
+      await _open(session);
+    } on Object catch (e) {
+      _log.info('viewer: the kept session did not carry on: ${e.runtimeType}');
+      writeViewerKeep(null);
+      _show(_Stage.logIn);
+    }
+  }
+
+  Future<void> _logIn(String user, String password) async {
+    final gateway = gatewayOf(widget.base.origin);
+    if (widget.project == null || gateway == null) {
       return;
     }
     setState(() {
       _stage = _Stage.busy;
       _error = null;
     });
-    final store = widget.store;
-    final deps = store.dependencies! as AppDependencies;
     try {
       final signed = await const GatewayLogin().open(
         [gateway],
         user: user,
         password: password,
       );
-      final session = switch (signed) {
-        SignedInSession(:final session) => session,
+      switch (signed) {
+        case SignedInSession(:final session):
+          await _open(session);
         // An account without a role reads nothing: no project for it.
-        SignedInNoRole() => null,
-      };
-      final bearer = session == null ? null : handoffOf(session)?.held.session;
-      final served = bearer == null
-          ? null
-          : await fetchServedProject(widget.base, id, bearer: bearer);
-      if (session == null || served == null) {
-        await session?.close();
-        _show(_Stage.notAvailable);
-        return;
+        case SignedInNoRole(:final session):
+          await session.close();
+          _show(_Stage.notAvailable);
       }
-      await deps.attach(session);
-      await store.dispatchAndWait(
-        ShowViewProjectAction(
-          served.project,
-          catalog: wyrmCatalogSchemas(),
-          writes: served.writes,
-        ),
-      );
-      _show(_Stage.shown);
     } on WyrmException catch (e) {
       _show(
         _Stage.logIn,
@@ -147,6 +193,33 @@ class _ViewerAppState extends State<ViewerApp> {
     }
   }
 
+  /// Shows the project with [session], or *not available* when Studio
+  /// does not serve it to this session.
+  Future<void> _open(WyrmSession session) async {
+    final id = widget.project;
+    final held = handoffOf(session)?.held;
+    final served = id == null || held == null
+        ? null
+        : await fetchServedProject(widget.base, id, bearer: held.session);
+    if (held == null || served == null) {
+      writeViewerKeep(null);
+      await session.close();
+      _show(_Stage.notAvailable);
+      return;
+    }
+    final store = widget.store;
+    await (store.dependencies! as AppDependencies).attach(session);
+    await store.dispatchAndWait(
+      ShowViewProjectAction(
+        served.project,
+        catalog: wyrmCatalogSchemas(),
+        writes: served.writes,
+      ),
+    );
+    writeViewerKeep(heldSessionText(held));
+    _show(_Stage.shown);
+  }
+
   void _show(_Stage stage, {String? error}) {
     if (mounted) {
       setState(() {
@@ -159,7 +232,6 @@ class _ViewerAppState extends State<ViewerApp> {
   @override
   Widget build(BuildContext context) => MaterialApp(
     debugShowCheckedModeBanner: false,
-    themeMode: ThemeMode.dark,
     theme: lightTheme(),
     darkTheme: darkTheme(),
     localizationsDelegates: const [
@@ -168,6 +240,7 @@ class _ViewerAppState extends State<ViewerApp> {
       GlobalWidgetsLocalizations.delegate,
     ],
     supportedLocales: S.delegate.supportedLocales,
+    locale: Locale(widget.store.state.language.locale),
     home: switch (_stage) {
       _Stage.logIn || _Stage.busy => ViewerLogInPage(
         vm: ViewerLogInVm(

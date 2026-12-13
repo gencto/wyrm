@@ -42,6 +42,7 @@ dependencies:
   ui:
     path: ../ui
   url_launcher: ^6.3.3
+  web: ^1.1.2
   window_manager: ^0.7.2
   # The gateway's typed records and closed sets (GatewayDevice,
   # DevicePlatform, …): the domain the mappers in lib/mappers/ map from,
