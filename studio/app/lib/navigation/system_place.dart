@@ -105,6 +105,7 @@ class OpenAttentionAction extends Action {
       selectedPeer: SitePick(SiteNode.waiting, node),
     ),
     AttentionAclGrown() => state.copyWith.access(tab: AccessTab.audit),
+    AttentionAccessRequests() => state.copyWith.access(tab: AccessTab.signIn),
   };
 
   @override
@@ -120,7 +121,7 @@ class OpenAttentionAction extends Action {
           _go(const LinksRoute());
         case AttentionBrokerWaiting():
           _go(const SitesRoute());
-        case AttentionAclGrown():
+        case AttentionAclGrown() || AttentionAccessRequests():
           _go(const AccessRoute());
       }
     });

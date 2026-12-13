@@ -164,6 +164,7 @@ extension AttentionItemSys on AttentionItem {
       grown: grown,
       seen: seen,
     ),
+    AttentionAccessRequests(:final count) => SysAccessRequests(count),
     AttentionNoStandby() => const SysNoStandby(),
   };
 }

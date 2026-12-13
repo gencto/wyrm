@@ -102,6 +102,9 @@ final class StepUpApi implements WyrmApi {
   Stream<ValEvent> subscribe(String pattern) => _inner.subscribe(pattern);
 
   @override
+  Stream<GatewayIdentity> me() => _inner.me();
+
+  @override
   Future<NodeMeta> meta(String key) => _inner.meta(key);
 
   @override
@@ -269,5 +272,123 @@ final class StepUpSession implements WyrmSession {
   Future<void> signOutEverywhere() => inner.signOutEverywhere();
 
   @override
+  late final SignInCalls signIn = _StepUpSignIn(inner.signIn, _guard);
+
+  @override
   Future<void> close() => inner.close();
+}
+
+/// Access › Sign-in behind the step-up: who may sign in and with which
+/// role is config level (ADR 0060, ADR 0050 decision 9). Reads and tests
+/// go straight through.
+final class _StepUpSignIn implements SignInCalls {
+  const _StepUpSignIn(this._inner, this._guard);
+
+  final SignInCalls _inner;
+  final Future<T> Function<T>(
+    StepUpDeed deed,
+    String key,
+    Future<T> Function() call,
+  )
+  _guard;
+
+  @override
+  Future<SignInSettings> settings() => _inner.settings();
+
+  @override
+  Future<void> addMethod(SignInMethodRecord method, {String? secret}) => _guard(
+    StepUpDeed.set(method.id),
+    'sign-in:${method.id}',
+    () => _inner.addMethod(method, secret: secret),
+  );
+
+  @override
+  Future<void> editMethod(SignInMethodRecord method, {String? secret}) =>
+      _guard(
+        StepUpDeed.set(method.id),
+        'sign-in:${method.id}',
+        () => _inner.editMethod(method, secret: secret),
+      );
+
+  @override
+  Future<void> removeMethod(String id) => _guard(
+    StepUpDeed.set(id),
+    'sign-in:$id',
+    () => _inner.removeMethod(id),
+  );
+
+  @override
+  Future<SignInTestResult> testMethod(
+    String id, {
+    String? user,
+    String? password,
+  }) => _inner.testMethod(id, user: user, password: password);
+
+  @override
+  Future<SsoStarted> ssoStart(
+    String id, {
+    required SsoPurpose purpose,
+    required Uri returnTo,
+    required String challenge,
+  }) => _inner.ssoStart(
+    id,
+    purpose: purpose,
+    returnTo: returnTo,
+    challenge: challenge,
+  );
+
+  @override
+  Future<SsoTest> ssoTestResult({
+    required String attempt,
+    required String code,
+    required String verifier,
+  }) => _inner.ssoTestResult(attempt: attempt, code: code, verifier: verifier);
+
+  @override
+  Future<void> setLocalMode(LocalMode? mode) => _guard(
+    const StepUpDeed.set(_localKey),
+    'sign-in:$_localKey',
+    () => _inner.setLocalMode(mode),
+  );
+
+  @override
+  Future<List<AccessRequest>> requests() => _inner.requests();
+
+  @override
+  Future<void> give(
+    String id,
+    String role, {
+    required String user,
+    int? until,
+  }) => _guard(
+    StepUpDeed.setRoles(user),
+    'user:$user',
+    () => _inner.give(id, role, user: user, until: until),
+  );
+
+  @override
+  Future<void> decline(String id) => _inner.decline(id);
+
+  @override
+  Future<GatewayUserDetail> user(String name) => _inner.user(name);
+
+  @override
+  Future<void> addHandRole(String name, String role, {int? until}) => _guard(
+    StepUpDeed.setRoles(name),
+    'user:$name',
+    () => _inner.addHandRole(name, role, until: until),
+  );
+
+  @override
+  Future<void> dropHandRole(String name, String role) => _guard(
+    StepUpDeed.setRoles(name),
+    'user:$name',
+    () => _inner.dropHandRole(name, role),
+  );
+
+  @override
+  Future<void> signOutUser(String name) => _inner.signOutUser(name);
+
+  /// What the step-up names for the local accounts' mode.
+  static const _localKey = 'local';
 }

@@ -339,7 +339,9 @@ while the server still enforces it.
   library (a pin or trust on first use trusts one certificate).
 - The application certificate is not renewed before it expires (10 years).
 - **RUSTSEC-2023-0071 ("Marvin", `rsa` 0.9 under `async-opcua`)**: a
-  timing side channel in RSA decryption; no 0.9 release fixes it. Where
+  timing side channel in RSA decryption; no 0.9 release fixes it. `rsa`
+  0.10 (2026-11-08) fixes it, but `async-opcua` 0.19 has no release on
+  it yet. Where
   the link uses its private key:
   - Decryption (the exposed operation): the response to every
     OpenSecureChannel, on the first open and on every token renewal, in

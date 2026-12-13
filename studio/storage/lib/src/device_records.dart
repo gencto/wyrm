@@ -17,6 +17,7 @@ final class DeviceRecord {
     this.offered = false,
     this.dontAsk = false,
     this.lockAfter = 0,
+    this.method = '',
   });
 
   /// The gateway's site (it is in every message the key signs).
@@ -46,6 +47,12 @@ final class DeviceRecord {
   /// The idle lock delay in minutes; 0 is off.
   final int lockAfter;
 
+  /// How the account signed in at the last login (ADR 0060): `local`, the
+  /// id of a company method, or empty when not known. The *Welcome back*
+  /// card names it, and an OpenID Connect account signs in again with its
+  /// button instead of a password.
+  final String method;
+
   /// A key that can sign: made, registered and not stale.
   bool get usable => deviceId != null && alias != null && !stale;
 
@@ -60,6 +67,7 @@ final class DeviceRecord {
     bool? offered,
     bool? dontAsk,
     int? lockAfter,
+    String? method,
   }) => DeviceRecord(
     site: site ?? this.site,
     role: role ?? this.role,
@@ -71,6 +79,7 @@ final class DeviceRecord {
     offered: offered ?? this.offered,
     dontAsk: dontAsk ?? this.dontAsk,
     lockAfter: lockAfter ?? this.lockAfter,
+    method: method ?? this.method,
   );
 
   Map<String, Object?> _toMap() => {
@@ -84,6 +93,7 @@ final class DeviceRecord {
     if (offered) 'offered': true,
     if (dontAsk) 'dontAsk': true,
     if (lockAfter > 0) 'lockAfter': lockAfter,
+    if (method.isNotEmpty) 'method': method,
   };
 
   static DeviceRecord? _of(Object? v) {
@@ -104,6 +114,7 @@ final class DeviceRecord {
       offered: b('offered'),
       dontAsk: b('dontAsk'),
       lockAfter: n('lockAfter'),
+      method: s('method') ?? '',
     );
   }
 }

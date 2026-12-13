@@ -22,7 +22,7 @@ import 'package:models/quality.dart';
 import 'package:models/read_failure.dart';
 import 'package:models/staged_change.dart';
 import 'package:models/word_order.dart';
-import 'package:wyrm_client/wyrm_client.dart' show Perm, TypeCode;
+import 'package:wyrm_client/wyrm_client.dart' show Perm, SiteSection, TypeCode;
 
 import '../common/memo.dart';
 import '../redux/app_state.dart';
@@ -49,6 +49,10 @@ import 'trend_window.dart';
 /// The sections of a site the tree starts from (`sys/**` is not in the
 /// tree: it is in Links, Access, Sites and System, docs/studio.md §7.4).
 const explorerSections = ['downstream', 'dataflows', 'storage', 'upstream'];
+
+/// The [SiteSection] of one of [explorerSections].
+SiteSection sectionOf(String s) =>
+    SiteSection.fromWire(s) ?? SiteSection.downstream;
 
 /// The poll rates of the Polling segments and of Set poll, in seconds.
 const explorerPolls = [0.25, 0.5, 1.0, 5.0];
@@ -715,8 +719,11 @@ extension type ExplorerView(AppState _state) {
       }
     }
 
+    // a section the role reaches nowhere is not drawn (ADR 0062)
     for (final s in explorerSections) {
-      walk('$root/$s', s, 0, section: true);
+      if (_site.reaches(sectionOf(s), Perm.list)) {
+        walk('$root/$s', s, 0, section: true);
+      }
     }
     return out;
   }
@@ -730,7 +737,8 @@ extension type ExplorerView(AppState _state) {
   List<String> get watchKeys {
     final sel = _nodes.selectedNode;
     return [
-      '$root/sys/links/*/state',
+      // the dots of the links come from `sys` (ADR 0062)
+      if (_site.reaches(SiteSection.sys, Perm.read)) '$root/sys/links/*/state',
       if (sel != null) '$sel/*',
       // The point in the value viewer stays live when the tree moves on.
       ?_nodes.viewedPoint,

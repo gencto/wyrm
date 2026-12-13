@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../alerts/unlock_notice.dart';
 import '../alerts/unreachable_alert.dart';
 import '../buttons/log_in_button.dart';
+import '../buttons/sso_button.dart';
 import '../buttons/unlock_button.dart';
 import '../forms/base_form.dart';
 import '../indicators/biometric_icon.dart';
@@ -69,6 +70,7 @@ final class UnlockPanelVm extends Equatable {
     this.checking = false,
     this.usePassword,
     this.reEnable,
+    this.sso,
     this.footerTone = Tone.good,
   });
 
@@ -82,6 +84,11 @@ final class UnlockPanelVm extends Equatable {
 
   /// The password form instead of the round button.
   final bool password;
+
+  /// The company sign-in button instead of the round button, for an
+  /// account that signs in with OpenID Connect (ADR 0060): it has no
+  /// password here.
+  final SsoButtonVm? sso;
 
   final BiometricGlyph glyph;
 
@@ -116,6 +123,7 @@ final class UnlockPanelVm extends Equatable {
     notice,
     account,
     password,
+    sso,
     glyph,
     unlockLabel,
     note,
@@ -141,6 +149,7 @@ class UnlockPanel extends StatefulWidget {
     required this.onLogIn,
     required this.onAnother,
     this.onUsePassword,
+    this.onSso,
     this.reEnableField,
     this.busy = false,
     this.wrong = false,
@@ -159,6 +168,9 @@ class UnlockPanel extends StatefulWidget {
   final VoidCallback onLogIn;
   final VoidCallback onAnother;
   final VoidCallback? onUsePassword;
+
+  /// The company sign-in button: its method's id.
+  final ValueChanged<String>? onSso;
 
   /// A password log-in is in flight.
   final bool busy;
@@ -227,7 +239,18 @@ class _UnlockPanelState extends State<UnlockPanel> {
           ),
         if (vm.notice case final n?) Rise(child: UnlockNotice(vm: n)),
         Rise(order: 1, child: _AccountCard(vm: vm.account)),
-        if (vm.password)
+        if (vm.sso case final sso?)
+          Rise(
+            order: 2,
+            child: SsoButton(
+              vm: sso,
+              onPressed: switch (widget.onSso) {
+                final on? => () => on(sso.id),
+                null => null,
+              },
+            ),
+          )
+        else if (vm.password)
           Rise(order: 2, child: _password(context))
         else
           Rise(order: 2, child: _bio(context)),
@@ -238,7 +261,7 @@ class _UnlockPanelState extends State<UnlockPanel> {
             spacing: 20,
             runSpacing: 8,
             children: [
-              if (!vm.password && vm.usePassword != null)
+              if (!vm.password && vm.sso == null && vm.usePassword != null)
                 InkWell(
                   onTap: widget.onUsePassword,
                   child: Text(vm.usePassword!, style: link),
@@ -253,7 +276,7 @@ class _UnlockPanelState extends State<UnlockPanel> {
         Rise(order: 4, child: _footer(context)),
       ],
     );
-    if (vm.password) {
+    if (vm.password || vm.sso != null) {
       return body;
     }
     return CallbackShortcuts(

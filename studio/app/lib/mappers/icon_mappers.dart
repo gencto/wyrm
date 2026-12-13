@@ -1,5 +1,6 @@
 import 'package:models/error_kind.dart';
 import 'package:models/node_glyph.dart';
+import 'package:models/sign_in_mark.dart';
 import 'package:ui/indicators/app_icon.dart';
 
 /// The icon of what a node is (board *Icons* "What a node is"): the same
@@ -30,5 +31,16 @@ extension ErrorKindIcon on ErrorKind {
     .gone => .errGone,
     .broker => .errBroker,
     .studio => .errStudio,
+  };
+}
+
+/// The mark on a company sign-in's button (company-signin.md §1).
+extension SignInMarkIcon on SignInMark {
+  AppIcon get icon => switch (this) {
+    .microsoft => .markMicrosoft,
+    .google => .markGoogle,
+    .keycloak => .markKeycloak,
+    .generic => .markGeneric,
+    .directory => .markDirectory,
   };
 }

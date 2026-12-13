@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:ui/alerts/unlock_notice.dart';
+import 'package:ui/containers/identity_attrs.dart';
 import 'package:ui/containers/unlock_offer.dart';
 import 'package:ui/containers/unlock_panel.dart';
 import 'package:ui/indicators/biometric_icon.dart';
@@ -643,8 +644,9 @@ Widget stepUp() => _over(
   ),
 );
 
-/// Board `UnlockApp` (Account › Security).
-Widget security() {
+/// Board `UnlockApp` (Account › Security); with [attrs], the person's own
+/// identity attributes on top (ADR 0061).
+Widget security({IdentityAttrsVm? attrs}) {
   final now = DateTime.now();
   return _over(
     SecurityDialog(
@@ -658,6 +660,7 @@ Widget security() {
         lockAfter: 15,
         confirmOn: true,
         policyOn: true,
+        attrs: attrs,
         devices: [
           SecurityDeviceVm(
             id: 'd1',

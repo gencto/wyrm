@@ -1,3 +1,5 @@
+import 'package:models/workspace.dart';
+
 import '../../app_state.dart';
 import '../../backups/actions/retrieve_backups_action.dart';
 import '../../common/action.dart';
@@ -20,6 +22,11 @@ import 'retrieve_links_action.dart';
 class ShowLinksAction extends Action {
   @override
   Future<AppState?> reduce() async {
+    // a workspace the role does not reach is not in the rail and asks
+    // nothing (ADR 0062)
+    if (!site.showsWorkspace(Workspace.links)) {
+      return null;
+    }
     dispatchSync(_Shown(true), notify: false);
     dispatchSync(WatchKeysAction(linksKeys), notify: false);
     await dispatchAndWaitAll([

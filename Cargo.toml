@@ -4,7 +4,7 @@ members = ["crates/wyrm-core", "crates/wyrm-link-sdk", "links/mock", "crates/wyr
 exclude = ["crates/wyrm-link-guest/tests/fixture", "links/wasm/tests/app_fixture"]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 rust-version = "1.97"
 license = "Apache-2.0"
@@ -170,6 +170,8 @@ hyper-util = { version = "0.1", default-features = false }
 http-body-util = "0.1"
 bytes = "1"
 webpki-roots = "1"
+# LDAP sign-in of the gateway (ADR 0060): rustls with ring, no native-tls, no sync API.
+ldap3 = { version = "0.12.1", default-features = false, features = ["tls-rustls-ring"] }
 wyrm-link-prometheus = { path = "links/prometheus" }
 wyrm-filestore = { path = "crates/wyrm-filestore" }
 wyrm-link-s3 = { path = "links/s3" }

@@ -31,6 +31,24 @@ abstract final class AppSizes {
   /// The height of the log-in and unlock buttons.
   static const double tallButton = 50;
 
+  /// The company sign-in button where it is the only way in (board
+  /// `SignInSsoOnly`).
+  static const double ssoButtonTall = 56;
+
+  /// The buttons of the card *Finish signing in in your browser* (board
+  /// `SignInWaiting`).
+  static const double cardButton = 40;
+
+  /// The spinner beside that card's title.
+  static const double waitingSpinner = 22;
+
+  /// One kind of account in the log-in form's switch (board `SignIn`).
+  static const double kindSegment = 34;
+
+  /// The message of a request for access: three lines (board
+  /// `SignInNoRole`).
+  static const messageLines = 3;
+
   /// A button beside a boxed field, as tall as the field.
   static const double fieldButton = 46;
 
@@ -75,6 +93,16 @@ abstract final class AppSizes {
 
   /// The initials of the unlock's account card.
   static const double avatar = 44;
+
+  /// A person's photo among their identity attributes (ADR 0061).
+  static const double attrPhoto = 64;
+
+  /// The label column of name and value pairs (a fact grid, the attributes).
+  static const double factLabel = 120;
+
+  /// The label column of the claims a test shows: claim names run long
+  /// (`preferred_username`).
+  static const double claimLabel = 180;
 
   /// A bullet's dot and a status dot on a line of text.
   static const double dot = 6;
@@ -299,6 +327,12 @@ abstract final class AppSizes {
 
   /// A row of Access's users and grants: one line, roomier than a point's.
   static const double accessRow = 48;
+
+  /// A picker of a request for access: the role, how long it lasts.
+  static const double requestPicker = 240;
+
+  /// The name field of Access › Sign-in's *Check a person*.
+  static const double personField = 320;
 
   /// A dialog with a form of a few fields (Access's users and grants).
   static const double formDialog = 520;

@@ -44,6 +44,15 @@ subtle.workspace = true
 zeroize.workspace = true
 serde_json.workspace = true
 serde_urlencoded.workspace = true
+# company sign-in (ADR 0060): the LDAP client, and the OIDC client's HTTP/1.1 exchange
+# (hyper over tokio-rustls with the ring provider, as wyrm-admin's fetch)
+ldap3.workspace = true
+hyper = { workspace = true, features = ["client", "http1"] }
+hyper-util = { workspace = true, features = ["tokio"] }
+http-body-util.workspace = true
+bytes.workspace = true
+tokio-rustls = { workspace = true, features = ["ring"] }
+webpki-roots.workspace = true
 rmcp = { workspace = true, optional = true, features = ["server", "transport-streamable-http-server"] }
 wyrm-mcp = { workspace = true, optional = true, features = ["gateway"] }
 wyrm-gateway-client = { workspace = true, optional = true }
@@ -66,7 +75,8 @@ tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "io
 tokio-tungstenite.workspace = true
 futures-util = { workspace = true, features = ["sink", "std"] }
 rcgen.workspace = true
-tokio-rustls = { workspace = true, features = ["ring"] }
+# no attribute value in any log line (ADR 0061): a capturing subscriber in tests/signin.rs
+tracing-subscriber.workspace = true
 
 [lints]
 workspace = true

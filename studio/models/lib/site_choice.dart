@@ -15,5 +15,10 @@ abstract class SiteChoice with _$SiteChoice {
 
     /// The site it is reached through, when not directly.
     String? via,
+
+    /// The site whose `downstream` lists it: the broker right above it, on
+    /// the way from the site logged into. Null for that site and for a site
+    /// above it.
+    String? parent,
   }) = _SiteChoice;
 }

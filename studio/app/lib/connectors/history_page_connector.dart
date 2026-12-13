@@ -62,37 +62,35 @@ class _Factory extends VmFactory<AppState, HistoryPageConnector, _Vm>
   _Factory(super._connector);
 
   @override
-  _Vm fromStore() {
-    final series = historian.series;
-    return _Vm(
-      screen: HistoryScreenVm(
-        groups: [for (final g in historian.shownGroups) g.vm(series)],
-        selected: historian.selected,
-        stats: historian.historianStats.vm,
-        span: historian.range.tab,
-        picked: ToggleVm(
-          selected: historian.points.toISet(),
-          onToggle: (key, {required on}) =>
-              dispatch(PickTrendPointAction(key, add: true)),
-        ),
-        trend: historyTrend?.vm,
-        watch: historian.pickedWatch,
-        disabled: site.lacks(Perm.config, '${site.root}/sys/history')?.disabled,
-        panels: WorkspacePanels.history.widths(panels.widths),
+  _Vm fromStore() => _Vm(
+    screen: HistoryScreenVm(
+      readable: site.isAdmin ? null : readableHistoryVmOf(this),
+      groups: [for (final g in historian.shownGroups) g.vm(historian.series)],
+      selected: historian.selected,
+      stats: historian.historianStats.vm,
+      span: historian.range.tab,
+      picked: ToggleVm(
+        selected: historian.points.toISet(),
+        onToggle: (key, {required on}) =>
+            dispatch(PickTrendPointAction(key, add: true)),
       ),
-      onShow: () => dispatch(ShowHistoryAction()),
-      onHide: () => dispatchSync(FollowHistoryAction(show: false)),
-      onGroup: (name) => dispatchSync(SetSelectedAction(name)),
-      onSpan: (s) => dispatch(PickRangeAction(s.range)),
-      onPick: (key) => dispatch(PickTrendPointAction(key)),
-      onTrendWindow: (w) => dispatch(ZoomHistoryAction(w.start, w.end)),
-      onTrendToggle: (k) => dispatchSync(ToggleTrendSeriesAction(k)),
-      onTrendReset: () => dispatch(ZoomHistoryAction.reset()),
-      onPanelWidth: (p) => dispatchSync(
-        SetPanelWidthAction(WorkspacePanels.history.slot(p.side), p.width),
-      ),
-    );
-  }
+      trend: historyTrend?.vm,
+      watch: historian.pickedWatch,
+      disabled: site.lacks(Perm.config, '${site.root}/sys/history')?.disabled,
+      panels: WorkspacePanels.history.widths(panels.widths),
+    ),
+    onShow: () => dispatch(ShowHistoryAction()),
+    onHide: () => dispatchSync(FollowHistoryAction(show: false)),
+    onGroup: (name) => dispatchSync(SetSelectedAction(name)),
+    onSpan: (s) => dispatch(PickRangeAction(s.range)),
+    onPick: (key) => dispatch(PickTrendPointAction(key)),
+    onTrendWindow: (w) => dispatch(ZoomHistoryAction(w.start, w.end)),
+    onTrendToggle: (k) => dispatchSync(ToggleTrendSeriesAction(k)),
+    onTrendReset: () => dispatch(ZoomHistoryAction.reset()),
+    onPanelWidth: (p) => dispatchSync(
+      SetPanelWidthAction(WorkspacePanels.history.slot(p.side), p.width),
+    ),
+  );
 }
 
 /// What History draws ([screen], compared) and what it starts (not).

@@ -2,12 +2,14 @@ import 'package:equatable/equatable.dart';
 import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../access/my_access.dart';
 import '../buttons/action_row.dart';
 import '../buttons/button.dart';
 import '../buttons/segmented_tabs.dart';
 import '../containers/detail_inspector.dart';
 import '../containers/fact_grid.dart';
 import '../containers/page_header.dart';
+import '../containers/sign_in_admin.dart';
 import '../indicators/app_icon.dart';
 import '../indicators/device_os.dart';
 import '../indicators/level_badge.dart';
@@ -22,11 +24,13 @@ import '../theme/spacing.dart';
 /// A tab of Access.
 enum AccessView {
   users,
+  signIn,
   grants,
   audit;
 
   String get label => switch (this) {
     users => S.current.tabUsers,
+    signIn => S.current.tabSignIn,
     grants => S.current.tabGrants,
     audit => S.current.tabAudit,
   };
@@ -44,8 +48,10 @@ enum GrantFrom {
   final String word;
 }
 
-/// A change of the user picked, from the inspector.
-enum UserChange { roles, password, disabled, remove }
+/// A change of the user picked, from the inspector. [check] opens
+/// Access › Sign-in on a company account (*Check a person*), where its
+/// roles by hand are given and taken.
+enum UserChange { roles, password, check, disabled, remove }
 
 /// What a row of Access's inspector does: a change of the user, or the
 /// removal of one of their devices (by its id).
@@ -80,6 +86,7 @@ final class UserRowVm extends Equatable {
     this.roles = const [],
     this.devices = 0,
     this.disabled = false,
+    this.source,
   });
 
   final String name;
@@ -89,8 +96,14 @@ final class UserRowVm extends Equatable {
   final int devices;
   final bool disabled;
 
+  /// The company sign-in the account comes from (`Entra ID`, `CORP`);
+  /// null for a local account (ADR 0060).
+  final String? source;
+
+  bool get company => source != null;
+
   @override
-  List<Object?> get props => [name, roles, devices, disabled];
+  List<Object?> get props => [name, roles, devices, disabled, source];
 }
 
 /// The level column of a grant: an access level, or the messages and
@@ -228,6 +241,8 @@ final class AccessVm extends Equatable {
     this.picked,
     this.usersLocked = false,
     this.grantsDisabled,
+    this.signIn = const SignInAdminVm(),
+    this.mine,
   });
 
   final String site;
@@ -245,6 +260,13 @@ final class AccessVm extends Equatable {
   /// What the user lacks to change grants.
   final Disabled? grantsDisabled;
 
+  /// Company sign-in (ADR 0060), the tab between Users and Grants.
+  final SignInAdminVm signIn;
+
+  /// "My access" (ADR 0062): set for a session that does not manage
+  /// users, which then sees it in place of the tabs.
+  final MyAccessVm? mine;
+
   @override
   List<Object?> get props => [
     site,
@@ -255,6 +277,8 @@ final class AccessVm extends Equatable {
     picked,
     usersLocked,
     grantsDisabled,
+    signIn,
+    mine,
   ];
 }
 
@@ -268,6 +292,7 @@ class AccessPage extends StatelessWidget {
     required this.onAddUser,
     required this.onAddGrant,
     required this.onPick,
+    required this.onSignIn,
     super.key,
   });
 
@@ -282,10 +307,14 @@ class AccessPage extends StatelessWidget {
   /// A row of the inspector.
   final ValueChanged<AccessPick> onPick;
 
+  /// What Access › Sign-in asks for.
+  final ValueChanged<SignInPick> onSignIn;
+
   String _state(bool disabled) =>
       disabled ? S.current.userDisabled : S.current.userActive;
 
   Widget _table() => switch (vm.tab) {
+    AccessView.signIn => SignInAdmin(vm: vm.signIn, onPick: onSignIn),
     AccessView.audit => SizedBox(
       height: AppSizes.auditTail,
       child: LogView(
@@ -318,6 +347,7 @@ class AccessPage extends StatelessWidget {
     AccessView.users => RowTable<String>(
       columns: [
         ColumnVm(S.current.colUser, flex: 2),
+        ColumnVm(S.current.colAccountSource),
         ColumnVm(S.current.colRoles, flex: 3),
         ColumnVm(S.current.colDevices),
         ColumnVm(S.current.colState),
@@ -329,6 +359,7 @@ class AccessPage extends StatelessWidget {
             selected: u.name == vm.picked?.user.name,
             cells: [
               CellVm(title: u.name, strong: true),
+              CellVm(title: u.source ?? S.current.userSourceLocal),
               CellVm(title: u.roles.join(', ')),
               // Devices that can log in (ADR 0050 §1.5).
               CellVm(title: '${u.devices}', monospace: true),
@@ -370,6 +401,10 @@ class AccessPage extends StatelessWidget {
         tone: u.disabled ? Tone.neutral : Tone.good,
       ),
       facts: [
+        FactVm(
+          label: S.current.colAccountSource,
+          value: u.source ?? S.current.userSourceLocal,
+        ),
         FactVm(label: S.current.colRoles, value: u.roles.join(', ')),
         FactVm(
           label: S.current.factSubject,
@@ -387,20 +422,33 @@ class AccessPage extends StatelessWidget {
         ActionGroupVm(
           label: S.current.groupChange,
           actions: [
-            ActionRowVm(
-              id: const ChangeUser(UserChange.roles),
-              icon: AppIcon.actionGrant,
-              title: S.current.setRoles,
-              description: S.current.setRolesNote,
-              code: 'roles',
-            ),
-            ActionRowVm(
-              id: const ChangeUser(UserChange.password),
-              icon: AppIcon.actionKey,
-              title: S.current.setPassword,
-              description: S.current.setPasswordNote,
-              code: 'password',
-            ),
+            // A company account has no password here, and its roles come
+            // from its groups; roles by hand are given in Access › Sign-in
+            // (ADR 0060 §3.3).
+            if (u.source case final source?)
+              ActionRowVm(
+                id: const ChangeUser(UserChange.check),
+                icon: AppIcon.actionGrant,
+                title: S.current.userRolesByHand,
+                description: S.current.userRolesByHandNote(source),
+                code: 'sign-in',
+              )
+            else ...[
+              ActionRowVm(
+                id: const ChangeUser(UserChange.roles),
+                icon: AppIcon.actionGrant,
+                title: S.current.setRoles,
+                description: S.current.setRolesNote,
+                code: 'roles',
+              ),
+              ActionRowVm(
+                id: const ChangeUser(UserChange.password),
+                icon: AppIcon.actionKey,
+                title: S.current.setPassword,
+                description: S.current.setPasswordNote,
+                code: 'password',
+              ),
+            ],
             ActionRowVm(
               id: const ChangeUser(UserChange.disabled),
               icon: AppIcon.actionBlock,
@@ -453,6 +501,9 @@ class AccessPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (vm.mine case final mine?) {
+      return MyAccess(vm: mine);
+    }
     final grants = vm.tab == AccessView.grants;
     final reason = grants
         ? vm.grantsDisabled?.text
@@ -463,16 +514,38 @@ class AccessPage extends StatelessWidget {
         PageHeader(
           title: S.current.accessOn(vm.site),
           subtitle: S.current.accessSubtitle,
-          trailing: vm.tab == AccessView.audit
-              ? null
-              : Button.primary(
-                  label: grants ? S.current.addGrant : S.current.addUser,
-                  icon: AppIcon.uiAdd,
-                  disabledReason: reason,
-                  onPressed: reason != null
-                      ? null
-                      : (grants ? onAddGrant : onAddUser),
-                ),
+          trailing: switch (vm.tab) {
+            AccessView.audit => null,
+            // `+ Add ▾` of the board, as its two kinds.
+            AccessView.signIn => Row(
+              mainAxisSize: .min,
+              spacing: AppSpacing.sm,
+              children: [
+                for (final k in CompanyMethodKind.values)
+                  Button.secondary(
+                    label: switch (k) {
+                      .oidc => S.current.signInAddOidc,
+                      .ldap => S.current.signInAddLdap,
+                    },
+                    icon: AppIcon.uiAdd,
+                    disabledReason: vm.usersLocked
+                        ? S.current.signInAdminsOnly
+                        : null,
+                    onPressed: vm.usersLocked || vm.signIn.busy
+                        ? null
+                        : () => onSignIn(AddMethod(k)),
+                  ),
+              ],
+            ),
+            AccessView.users || AccessView.grants => Button.primary(
+              label: grants ? S.current.addGrant : S.current.addUser,
+              icon: AppIcon.uiAdd,
+              disabledReason: reason,
+              onPressed: reason != null
+                  ? null
+                  : (grants ? onAddGrant : onAddUser),
+            ),
+          },
         ),
         Gaps.underHeader,
         SegmentedTabs(
@@ -481,6 +554,13 @@ class AccessPage extends StatelessWidget {
               id: AccessView.users,
               label: AccessView.users.label,
               count: '${vm.users.length}',
+            ),
+            TabItemVm(
+              id: AccessView.signIn,
+              label: AccessView.signIn.label,
+              count: vm.signIn.openRequests == 0
+                  ? null
+                  : '${vm.signIn.openRequests}',
             ),
             TabItemVm(
               id: AccessView.grants,
@@ -497,13 +577,18 @@ class AccessPage extends StatelessWidget {
       ],
     );
     final ins = _inspector;
+    final method = vm.tab == AccessView.signIn && !vm.usersLocked
+        ? signInInspector(vm.signIn)
+        : null;
     return LayoutBuilder(
       builder: (context, box) => Row(
         crossAxisAlignment: .stretch,
         children: [
           Expanded(child: body),
           if (ins != null && box.maxWidth >= 1000)
-            DetailInspector(vm: ins, onAction: onPick),
+            DetailInspector(vm: ins, onAction: onPick)
+          else if (method != null && box.maxWidth >= 1000)
+            DetailInspector(vm: method, onAction: onSignIn),
         ],
       ),
     );

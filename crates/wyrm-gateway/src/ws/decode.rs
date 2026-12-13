@@ -29,7 +29,7 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Req, (u64, Status, String)> {
     let name = text("op")?.ok_or_else(|| malformed(id, "op required".to_owned()))?;
     let key = text("key")?.unwrap_or_default();
     let op = Op::decode(&name, &mut m).map_err(|(status, msg)| (id, status, msg))?;
-    if !matches!(op, Op::Unsubscribe { .. }) && key.is_empty() {
+    if !matches!(op, Op::Unsubscribe { .. } | Op::Me) && key.is_empty() {
         return Err(malformed(id, "key required".into()));
     }
     Ok(Req { id, key, op })
@@ -80,6 +80,7 @@ impl Op {
                 },
                 _ => return Err(bad("suffix: ~state or ~def required")),
             },
+            OpName::Me => Op::Me,
         })
     }
 }

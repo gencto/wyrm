@@ -286,6 +286,296 @@ pub struct GatewaySection {
     /// loopback.
     #[serde(default)]
     pub announce: Option<GatewayAnnounceSection>,
+    /// The address people's browsers reach the gateway at (`https://plant.example:8445`):
+    /// the base of the redirect URI of an OIDC sign-in method (ADR 0060 §1). Default:
+    /// `mcp.public_url`.
+    #[serde(default)]
+    pub public_url: Option<String>,
+    /// Company sign-in seeded from this file (ADR 0060 §6). The methods live in the users
+    /// store; one named here is applied when the file adds or changes it.
+    #[serde(default)]
+    pub sign_in: Option<GatewaySignInSection>,
+}
+
+/// `gateway.sign_in` (ADR 0060 §6).
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GatewaySignInSection {
+    #[serde(default)]
+    pub methods: Vec<SignInMethodSection>,
+    /// `"on"`, `"admins_only"` or `"off"`. Absent: on, and admins_only once a method
+    /// exists.
+    #[serde(default)]
+    pub local: Option<String>,
+}
+
+/// One of `gateway.sign_in.methods`. `kind` `"oidc"` reads `issuer`, `client_id`,
+/// `client_secret_file`, `scopes`, `name_claim`, `groups_claim`, `recheck_h`; `"ldap"`
+/// reads `urls`, `tls`, `bind_dn`, `bind_password_file`, `user_base`, `user_filter`,
+/// `groups`, `group_base`, `nested`, `timeout_s`. A secret is only ever a file.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SignInMethodSection {
+    pub id: String,
+    pub kind: String,
+    pub label: String,
+    #[serde(default)]
+    pub reauth_days: Option<u32>,
+    #[serde(default)]
+    pub role_map: Vec<SignInRoleSection>,
+    /// Roots of a private CA (PEM file) for the IdP or the directory.
+    #[serde(default)]
+    pub ca_file: Option<PathBuf>,
+    #[serde(default)]
+    pub issuer: Option<String>,
+    #[serde(default)]
+    pub client_id: Option<String>,
+    #[serde(default)]
+    pub client_secret_file: Option<PathBuf>,
+    #[serde(default)]
+    pub scopes: Option<Vec<String>>,
+    #[serde(default)]
+    pub name_claim: Option<String>,
+    #[serde(default)]
+    pub groups_claim: Option<String>,
+    #[serde(default)]
+    pub recheck_h: Option<u32>,
+    #[serde(default)]
+    pub urls: Option<Vec<String>>,
+    #[serde(default)]
+    pub tls: Option<String>,
+    #[serde(default)]
+    pub bind_dn: Option<String>,
+    #[serde(default)]
+    pub bind_password_file: Option<PathBuf>,
+    #[serde(default)]
+    pub user_base: Option<String>,
+    #[serde(default)]
+    pub user_filter: Option<String>,
+    #[serde(default)]
+    pub groups: Option<String>,
+    #[serde(default)]
+    pub group_base: Option<String>,
+    #[serde(default)]
+    pub nested: Option<bool>,
+    #[serde(default)]
+    pub timeout_s: Option<u32>,
+    /// `false`: kept, offered to nobody (ADR 0060 §2.6); absent: on.
+    #[serde(default)]
+    pub enabled: Option<bool>,
+    /// The identity attributes the method reads (ADR 0061); absent: none.
+    #[serde(default)]
+    pub attributes: Vec<SignInAttrSection>,
+    /// OIDC: where the mapped claims are read (ADR 0061); absent: the ID token.
+    #[serde(default)]
+    pub attributes_from: Option<String>,
+    /// OIDC: the hosts a picture URL may be fetched from; absent: none, no fetch.
+    #[serde(default)]
+    pub picture_hosts: Vec<String>,
+}
+
+/// One row of a method's `attributes` (ADR 0061 §2.1).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SignInAttrSection {
+    pub name: String,
+    pub from: String,
+    /// The type's name; absent: text.
+    #[serde(default, rename = "type")]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub field: Option<String>,
+    #[serde(default)]
+    pub transform: Option<String>,
+}
+
+impl SignInMethodSection {
+    /// The attribute mapping of the file's method; `None` when it maps nothing.
+    fn mapping(&self, at: &str) -> Result<Option<wyrm_gateway::signin::attrs::AttrMapping>, Error> {
+        use wyrm_gateway::signin::attrs as a;
+        let rows = self
+            .attributes
+            .iter()
+            .map(|r| {
+                let kind = match r.kind.as_deref() {
+                    None => a::AttrType::Text,
+                    Some(t) => wyrm_core::named::parse(t)
+                        .map_err(|e| format!("{at}: attributes {}: type: {e}", r.name))?,
+                };
+                let transform = match r.transform.as_deref() {
+                    None => None,
+                    Some(t) => Some(
+                        wyrm_core::named::parse(t)
+                            .map_err(|e| format!("{at}: attributes {}: transform: {e}", r.name))?,
+                    ),
+                };
+                Ok(a::AttrRow {
+                    name: r.name.clone(),
+                    from: r.from.clone(),
+                    kind,
+                    field: r.field.clone(),
+                    transform,
+                })
+            })
+            .collect::<Result<Vec<_>, Error>>()?;
+        let from = match self.attributes_from.as_deref() {
+            None => a::AttrSource::IdToken,
+            Some(f) => {
+                wyrm_core::named::parse(f).map_err(|e| format!("{at}: attributes_from: {e}"))?
+            }
+        };
+        Ok(a::AttrMapping {
+            rows,
+            from,
+            picture_hosts: self.picture_hosts.clone(),
+        }
+        .normalized())
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SignInRoleSection {
+    pub group: String,
+    pub role: String,
+}
+
+/// A secret file of a sign-in method: one line, at most 1024 bytes; never printed.
+fn sign_in_secret(
+    what: &str,
+    path: &std::path::Path,
+) -> Result<wyrm_gateway::signin::Secret, Error> {
+    let raw = zeroize::Zeroizing::new(
+        std::fs::read_to_string(path).map_err(|e| format!("{what} {}: {e}", path.display()))?,
+    );
+    let secret = raw.trim_end_matches(['\r', '\n']);
+    if secret.is_empty() || secret.len() > 1024 {
+        return Err(format!("{what} {}: 1 to 1024 bytes", path.display()).into());
+    }
+    Ok(wyrm_gateway::signin::Secret(zeroize::Zeroizing::new(
+        secret.to_owned(),
+    )))
+}
+
+impl SignInMethodSection {
+    fn seed(&self) -> Result<wyrm_gateway::SeedMethod, Error> {
+        use wyrm_gateway::signin::store as st;
+        let at = format!("gateway.sign_in.methods {}", self.id);
+        let need =
+            |v: &Option<String>, k: &str| v.clone().ok_or_else(|| format!("{at}: {k} is required"));
+        let ca_pem = match &self.ca_file {
+            Some(p) => Some(
+                std::fs::read_to_string(p)
+                    .map_err(|e| format!("{at}: ca_file {}: {e}", p.display()))?,
+            ),
+            None => None,
+        };
+        let role_map = self
+            .role_map
+            .iter()
+            .map(|r| st::RoleMap {
+                group: r.group.clone(),
+                role: r.role.clone(),
+            })
+            .collect();
+        let reauth_days = self.reauth_days.unwrap_or(st::DEFAULT_REAUTH_DAYS);
+        let secret_of = |file: &Option<PathBuf>, k: &str| match file {
+            Some(p) => sign_in_secret(&format!("{at}: {k}"), p).map(Some),
+            None => Ok(None),
+        };
+        let (method, secret) = match self.kind.as_str() {
+            "oidc" => (
+                st::Method::Oidc(st::Oidc {
+                    id: self.id.clone(),
+                    label: self.label.clone(),
+                    issuer: need(&self.issuer, "issuer")?,
+                    client_id: need(&self.client_id, "client_id")?,
+                    secret: Vec::new(),
+                    secret_at: 0,
+                    scopes: self.scopes.clone().unwrap_or_else(st::default_scopes),
+                    name_claim: self
+                        .name_claim
+                        .clone()
+                        .unwrap_or_else(|| st::DEFAULT_NAME_CLAIM.into()),
+                    groups_claim: self
+                        .groups_claim
+                        .clone()
+                        .unwrap_or_else(|| st::DEFAULT_GROUPS_CLAIM.into()),
+                    recheck_h: self.recheck_h.unwrap_or(st::DEFAULT_RECHECK_H),
+                    reauth_days,
+                    role_map,
+                    ca_pem,
+                    seed: None,
+                    off: !self.enabled.unwrap_or(true),
+                    attributes: self.mapping(&at)?.map(Box::new),
+                }),
+                secret_of(&self.client_secret_file, "client_secret_file")?,
+            ),
+            "ldap" => (
+                st::Method::Ldap(st::Ldap {
+                    id: self.id.clone(),
+                    label: self.label.clone(),
+                    urls: self.urls.clone().unwrap_or_default(),
+                    tls: match self.tls.as_deref() {
+                        None => st::LdapTls::Ldaps,
+                        Some(t) => {
+                            wyrm_core::named::parse(t).map_err(|e| format!("{at}: tls: {e}"))?
+                        }
+                    },
+                    ca_pem,
+                    bind_dn: need(&self.bind_dn, "bind_dn")?,
+                    secret: Vec::new(),
+                    secret_at: 0,
+                    user_base: need(&self.user_base, "user_base")?,
+                    user_filter: self
+                        .user_filter
+                        .clone()
+                        .unwrap_or_else(|| st::DEFAULT_USER_FILTER.into()),
+                    groups: match self.groups.as_deref() {
+                        None => st::GroupsBy::MemberOf,
+                        Some(g) => {
+                            wyrm_core::named::parse(g).map_err(|e| format!("{at}: groups: {e}"))?
+                        }
+                    },
+                    nested: self.nested.unwrap_or(true),
+                    timeout_s: self.timeout_s.unwrap_or(st::DEFAULT_TIMEOUT_S),
+                    reauth_days,
+                    role_map,
+                    seed: None,
+                    group_base: self.group_base.clone(),
+                    off: !self.enabled.unwrap_or(true),
+                    attributes: self.mapping(&at)?.map(Box::new),
+                }),
+                secret_of(&self.bind_password_file, "bind_password_file")?,
+            ),
+            other => return Err(format!("{at}: kind {other:?} is not oidc or ldap").into()),
+        };
+        method.check().map_err(|e| format!("{at}: {e}"))?;
+        Ok(wyrm_gateway::SeedMethod { method, secret })
+    }
+}
+
+impl GatewaySection {
+    /// `gateway.public_url` and `gateway.sign_in` as the gateway takes them; the secret
+    /// files are read here, once per start.
+    pub fn sign_in_config(&self) -> Result<wyrm_gateway::SignInConfig, Error> {
+        let s = self.sign_in.clone().unwrap_or_default();
+        Ok(wyrm_gateway::SignInConfig {
+            public_url: self.public_url.clone(),
+            methods: s
+                .methods
+                .iter()
+                .map(SignInMethodSection::seed)
+                .collect::<Result<_, _>>()?,
+            local: match s.local.as_deref() {
+                None => None,
+                Some(m) => Some(
+                    wyrm_core::named::parse(m)
+                        .map_err(|e| format!("gateway.sign_in.local: {e}"))?,
+                ),
+            },
+        })
+    }
 }
 
 /// `gateway.tls`: where the gateway's certificate comes from when no files are named.

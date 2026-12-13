@@ -13,7 +13,12 @@ import '../theme/typography.dart';
 /// disabled, the small crawl loader before `Signing in…`, and the bar along
 /// the bottom edge (3 high, `onEmber` at 45 %).
 class LogInButton extends StatelessWidget {
-  const LogInButton({required this.onPressed, this.busy = false, super.key});
+  const LogInButton({
+    required this.onPressed,
+    this.busy = false,
+    this.outlined = false,
+    super.key,
+  });
 
   /// Null disables the button.
   final VoidCallback? onPressed;
@@ -21,16 +26,27 @@ class LogInButton extends StatelessWidget {
   /// A log-in is in flight.
   final bool busy;
 
+  /// Not the main way in (company-signin.md §1: a company sign-in button
+  /// is): transparent, bordered `line3`, the label in `text1`. A busy
+  /// button is drawn filled as ever.
+  final bool outlined;
+
   /// The ember of a pressed, busy button (the board's `#C9772F`).
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final quiet = outlined && !busy;
     return Material(
-      color: busy ? c.emberBusy : c.ember,
+      color: busy
+          ? c.emberBusy
+          : quiet
+          ? Colors.transparent
+          : c.ember,
       clipBehavior: .antiAlias,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.all(Radius.circular(AppRadii.card)),
+      shape: RoundedRectangleBorder(
+        borderRadius: Radii.card,
+        side: quiet ? BorderSide(color: c.line3) : BorderSide.none,
       ),
       child: InkWell(
         onTap: busy ? null : onPressed,
@@ -50,7 +66,7 @@ class LogInButton extends StatelessWidget {
                         fontFamily: AppFonts.sans,
                         fontSize: FontSizes.tallButton,
                         fontWeight: .w600,
-                        color: c.onEmber,
+                        color: quiet ? c.text1 : c.onEmber,
                       ),
                     ),
                   ],

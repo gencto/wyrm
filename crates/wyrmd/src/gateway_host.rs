@@ -107,6 +107,7 @@ pub(super) fn open_gateway(
     if let Some(d) = &g.devices {
         gc.devices = d.policy()?;
     }
+    gc.sign_in = g.sign_in_config()?;
     gc.info = wyrm_gateway::InfoConfig {
         ca: gateway_ca(cfg),
         pair: announce::pair_of(cfg),
@@ -300,8 +301,22 @@ fn denied_op(op: wyrm_gateway::DeniedFor) -> AuditOp {
         D::Check => AuditOp::Check,
         D::History => AuditOp::History,
         D::Doc => AuditOp::Doc,
+        D::Me => AuditOp::Me,
         D::Approve => AuditOp::Approve,
         D::ConfirmRequired => AuditOp::ConfirmRequired,
+    }
+}
+
+/// The detail of a gateway refusal: `gateway`, or for the count of the same refusals
+/// after the first in one window (ADR 0062) `gateway repeats=<n> window_s=<s>`.
+fn denied_detail(repeats: u64) -> String {
+    if repeats == 0 {
+        "gateway".to_owned()
+    } else {
+        format!(
+            "gateway repeats={repeats} window_s={}",
+            wyrm_gateway::refusals::WINDOW.as_secs()
+        )
     }
 }
 
@@ -326,12 +341,17 @@ pub(super) fn gateway_audit(ctl: &Control, e: AuditEvent) {
         AuditEvent::UserChanged { by, user, change } => {
             ctl.record(&by, AuditOp::User, &user, Status::Ok, change)
         }
-        AuditEvent::Denied { user, op, key } => ctl.record(
+        AuditEvent::Denied {
+            user,
+            op,
+            key,
+            repeats,
+        } => ctl.record(
             &format!("user:{user}"),
             denied_op(op),
             &key,
             Status::PermissionDenied,
-            "gateway",
+            &denied_detail(repeats),
         ),
         AuditEvent::McpGranted {
             user,
@@ -408,6 +428,46 @@ pub(super) fn gateway_audit(ctl: &Control, e: AuditEvent) {
             Status::Ok,
             &format!("user:{user}"),
         ),
+        // company sign-in (ADR 0060): never a secret in these
+        AuditEvent::SignInChanged { by, method, change } => {
+            ctl.record(&by, AuditOp::SignIn, &method, Status::Ok, change)
+        }
+        // the names a method maps (ADR 0061), never a value
+        AuditEvent::SignInAttributes { by, method, names } => ctl.record(
+            &by,
+            AuditOp::SignIn,
+            &method,
+            Status::Ok,
+            &format!("attributes: {}", names.join(", ")),
+        ),
+        AuditEvent::AccessRequested { user } => ctl.record(
+            &format!("user:{user}"),
+            AuditOp::AccessRequested,
+            "",
+            Status::Ok,
+            "",
+        ),
+        AuditEvent::AccessGiven {
+            user,
+            role,
+            until,
+            by,
+        } => ctl.record(
+            &by,
+            AuditOp::AccessGiven,
+            &user,
+            Status::Ok,
+            &match until {
+                Some(u) => format!("{role} until {u}"),
+                None => role,
+            },
+        ),
+        AuditEvent::AccessDeclined { user, by } => {
+            ctl.record(&by, AuditOp::AccessDeclined, &user, Status::Ok, "")
+        }
+        AuditEvent::SessionsEnded { user, why } => {
+            ctl.record("gateway", AuditOp::SessionsEnded, &user, Status::Ok, why)
+        }
         e => ctl.record("gateway", AuditOp::Event, "", Status::Ok, &format!("{e:?}")),
     }
 }

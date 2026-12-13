@@ -363,6 +363,145 @@ in `wyrmd.json5` (a board image keeps it) is only a warning in the log.
   standby does not read its `setup_file`; the file is dropped when that
   host's broker opens as an active (at its promotion), as above.
 
+### Company sign-in: OpenID Connect and LDAP (ADR 0060)
+
+People can sign in to the gateway with a company account. The methods live in
+the gateway's users store (so a standby has them) and are edited in Studio
+(Access › Sign-in) or through `/api/sign-in/methods`; an automated install
+seeds them from `wyrmd.json5`:
+
+```json5
+gateway: {
+  listen: "0.0.0.0:8445", tls: "site_ca",
+  // the address people's browsers reach the gateway at (default: mcp.public_url)
+  public_url: "https://plant.example:8445",
+  sign_in: {
+    // "on" | "admins_only" | "off". Absent: on, and admins_only once a method exists
+    local: "admins_only",
+    methods: [
+      { id: "entra", kind: "oidc", label: "Microsoft",
+        issuer: "https://login.microsoftonline.com/<tenant>/v2.0",
+        client_id: "<application id>",
+        client_secret_file: "/etc/wyrm/entra.secret",
+        // defaults: scopes [openid, profile, offline_access],
+        // name_claim preferred_username, groups_claim groups,
+        // recheck_h 4, reauth_days 30
+        role_map: [{ group: "<group id>", role: "operator" }] },
+      { id: "corp", kind: "ldap", label: "CORP",
+        urls: ["ldaps://dc1.corp.example", "ldaps://dc2.corp.example"],
+        // tls: "ldaps" (default) | "starttls"; ca_file for a private CA
+        ca_file: "/etc/wyrm/corp-ca.pem",
+        bind_dn: "CN=wyrm,OU=Service,DC=corp,DC=example",
+        bind_password_file: "/etc/wyrm/corp.secret",
+        user_base: "OU=People,DC=corp,DC=example",
+        // nested: true (default) reads groups in groups (Active Directory
+        // only: on OpenLDAP set groups: "member", nested: false)
+        // enabled: false keeps the method and offers it to nobody
+        role_map: [{ group: "OT-Engineers", role: "engineer" },
+                   { group: "OT-Admins", role: "admin" }] },
+    ],
+  },
+},
+```
+
+- **Secrets are files** (one line, 0600, readable by the broker's user). They
+  are read at start and sealed in the users store; no call returns them. A
+  method of the file is applied when the file adds it or changed it since the
+  last start; otherwise what was edited in Studio stays.
+- **Taking a method out of the file does not remove it.** The file only adds
+  and replaces: the method stays in the users store, its button stays and its
+  people keep signing in. To stop it, remove it in Studio (the method ›
+  *Remove*), or first set `enabled: false` in the file and start `wyrmd`, then
+  take it out of the file.
+- **Register with the IdP** the redirect URI
+  `<public_url>/api/sso/<id>/callback` as a confidential (web) client with the
+  authorization-code grant. Ask for a refresh token (`offline_access`): the
+  gateway uses it every `recheck_h` hours to ask whether the person is still
+  there, and ends their sessions when the IdP says no. Without one, a session
+  ends `recheck_h` after the sign-in.
+- **Roles** come from the groups (`role_map`) at every sign-in, plus roles an
+  admin gives by hand (with an optional end). A person whose groups give no
+  role is signed in and can only ask for access; admins answer in Studio
+  (Access › Sign-in › Requests).
+- **LDAP** is checked when the person signs in: the service account searches
+  under `user_base`, then the gateway binds as the person. A group in
+  `role_map` is a DN or the group's name (its first RDN value).
+- **Local accounts.** `admins_only` keeps a break-glass administrator for the
+  day the IdP or the internet is away. `off` is accepted only with an LDAP
+  method that maps a group to an administrator role, because a directory on
+  the plant network keeps working without the internet.
+- **Turn a method off** (Studio: the method › *Turn the method off*, or
+  `enabled: false`) to stop it without losing its map and secret: its button
+  goes, its people's sessions end, and an administrator can still test it.
+  Turning it on again brings no session back.
+- **Standby.** Nothing to set: the methods, the sealed secrets and the people
+  are in the replicated users store, and both hosts hold the state key. Give
+  the IdP the redirect URIs of both hosts if they have different public names.
+- **Audit**: `sign_in` (every change and test, never a secret),
+  `access_requested`, `access_given`, `access_declined`, `sessions_ended`.
+
+#### Identity attributes (ADR 0061)
+
+A method can also read attributes of the person (a display name, a
+department, a phone number, a photo) for pages to show. Nothing is read until
+a method maps it; the gateway has no default mapping. Studio suggests the
+usual rows of Entra ID, Google, Keycloak, Okta, Active Directory and OpenLDAP
+(the method › *Suggest for a provider*); remove the rows you do not want.
+
+```json5
+{ id: "entra", kind: "oidc", /* … */
+  // "id_token" (default) or "userinfo" (an Okta org server needs it)
+  attributes_from: "id_token",
+  // hosts a picture URL may be fetched from; none (default): no picture
+  picture_hosts: ["lh3.googleusercontent.com"],
+  attributes: [
+    { name: "display_name", from: "name" },
+    { name: "country", from: "address", field: "country" },
+    { name: "photo", from: "picture", type: "image" },
+  ] },
+{ id: "corp", kind: "ldap", /* … */
+  attributes: [
+    { name: "department", from: "department" },
+    { name: "manager", from: "manager", transform: "rdn" },  // the manager's cn
+    { name: "photo", from: "thumbnailPhoto", type: "image" },
+  ] },
+```
+
+- **Rows.** `name` is `[a-z][a-z0-9_]`, at most 32 characters; `type` is
+  `text` (default), `list`, `bool`, `number` or `image` (one per method);
+  at most 32 rows. Claims about the token (`sub`, `nonce`, …) and LDAP
+  attributes that can hold a secret (`userPassword`, `unicodePwd`, the LAPS
+  attributes, …) are refused when the method is saved.
+- **Values are kept in memory only**, never in the users store, the standby
+  or a backup, and never in a log or the audit (which names the mapped
+  attributes only). They are read at a sign-in and at the OIDC re-check, and
+  again on the person's next `/api/me` after a restart (LDAP: by the entry's
+  `objectGUID`/`entryUUID`/DN, with the service account; OIDC: with the
+  refresh token). LDAP values are read again after 24 h.
+- **A person gone from the directory.** When that read finds no entry for a
+  stable id (`objectGUID`, `entryUUID`), or a disabled one, the person's
+  sessions end. An entry known only by its DN loses its values and keeps its
+  sessions: a renamed entry has a new DN.
+- **Photos.** LDAP binary photos are read as bytes. An OIDC `picture` is a
+  URL: the gateway fetches it only from a host in `picture_hosts`, over
+  https, with no credentials and no redirect, within 5 s. Both must be a
+  JPEG, PNG or WebP of at most 64 KiB.
+- **Limits.** 256 characters per text, 32 values per list, 4 KiB per person
+  (photo aside), 32 MiB in all; the person read longest ago goes first and is
+  read again on use.
+- **Where they show.** `/api/me` (`attrs`, `attrs_at`, `attrs_state`) for the
+  person's own session; Studio shows them in Account › Security, and an
+  admin sees them in Access › Sign-in › Check a person. Local accounts have
+  none. The MCP connector's `whoami` never shows them. Attributes never give
+  a role or a right.
+- **Test.** The method's test shows each mapped row with its value or why it
+  has none; the LDAP test also lists the attribute names of the entry.
+
+Tested against an IdP and a directory simulated in the test process
+(`crates/wyrm-gateway/tests/signin.rs`), and live (2026-12-07) against Keycloak
+26 and OpenLDAP over LDAPS with methods set up in Studio, on a Raspberry Pi
+gateway. Not yet run against Entra ID, Google or Active Directory.
+
 ### Seed packages (ADR 0051 §1)
 
 A broker made from an image can install link packages on its first start.
