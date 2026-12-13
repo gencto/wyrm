@@ -13,7 +13,7 @@ dependencies:
   auto_route: ^11.2.0
   business:
     path: ../business
-  cupertino_ui: ^1.1.7
+  cupertino_ui: ^1.1.8
   # Declared here too so the app registers the plugin's platform code.
   device_key:
     path: ../device_key
@@ -27,16 +27,16 @@ dependencies:
   localization:
     path: ../localization
   logging: ^1.3.0
-  material_ui: ^1.11.1
+  material_ui: ^1.13.0
   models:
     path: ../models
   pro_pretty_logging: ^2.0.0
   pro_validator: ^3.0.0
-  screen_retriever: ^0.4.0
+  screen_retriever: ^0.4.2
   ui:
     path: ../ui
   url_launcher: ^6.3.3
-  window_manager: ^0.7.0
+  window_manager: ^0.7.2
   # The gateway's typed records and closed sets (GatewayDevice,
   # DevicePlatform, …): the domain the mappers in lib/mappers/ map from,
   # and the client's own refusals in the error tests.
@@ -46,8 +46,8 @@ dependencies:
 dev_dependencies:
   # The Add a link tests build package zips and link backups.
   archive: ^4.7.1
-  auto_route_generator: ^10.6.0
-  build_runner: ^2.16.1
+  auto_route_generator: ^10.7.0
+  build_runner: ^2.16.2
   flutter_test:
     sdk: flutter
   integration_test:
