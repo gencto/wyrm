@@ -110,6 +110,40 @@ fn run_token() -> u64 {
     NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
+/// What the framework's own tasks ask of its link task ([`LinkCtx::post`],
+/// ADR 0059).
+pub(super) enum FwEvent<D: Driver> {
+    /// A device came to a listening connection: add it.
+    Arrive {
+        conn: String,
+        arrival: super::Arrival<D::Dev>,
+    },
+    /// A device action answered a folder ([`Driver::reads_folder`]): import
+    /// it and answer the caller.
+    Import {
+        conn: String,
+        gen: u64,
+        dev: String,
+        action: String,
+        answer: Value,
+        out: ReplySink,
+    },
+}
+
+/// The [`FwEvent`] in an event of the link's inbox, the one place that
+/// unboxes one (they are posted typed, [`LinkCtx::post`] boxes them). Only
+/// the framework posts there, so anything else is a bug: warned of and
+/// dropped.
+pub(super) fn fw_event<D: Driver>(ev: crate::ctx::LinkEvent) -> Option<FwEvent<D>> {
+    match ev.downcast::<FwEvent<D>>() {
+        Ok(ev) => Some(*ev),
+        Err(_) => {
+            tracing::warn!("an event of an unknown type in the link's inbox: dropped");
+            None
+        }
+    }
+}
+
 /// How deep folders nest below a device ([`Driver::FOLDERS`]).
 pub const MAX_FOLDER_DEPTH: usize = 4;
 
@@ -168,6 +202,14 @@ impl<D: Driver> DevEntry<D> {
     fn taken(&self, folder: &[String], name: &str) -> bool {
         self.points.get(name).is_some_and(|p| p.folder == folder)
             || self.folders.contains(&child(folder, name))
+    }
+
+    /// The names of the folders right below `folder`.
+    fn subfolders<'a>(&'a self, folder: &'a [String]) -> impl Iterator<Item = &'a str> + 'a {
+        self.folders
+            .iter()
+            .filter(move |f| f.len() == folder.len() + 1 && f.starts_with(folder))
+            .map(move |f| f[folder.len()].as_str())
     }
 
     /// `{points, folders?}` of `folder`, each point as `show` gives it;
@@ -304,6 +346,9 @@ type DevMap<D> = BTreeMap<String, DevRun<D>>;
 struct View<D: Driver> {
     gen: u64,
     devs: Arc<DevMap<D>>,
+    /// Every device of the connection, enabled, stopped or invalid (`devs`
+    /// has the running ones): an arrival of one of them adds nothing.
+    names: Arc<BTreeSet<String>>,
     /// When this plan began: a server's remote request received before it
     /// was asked of an older plan ([`Driver::apply_remote`]).
     since: tokio::time::Instant,

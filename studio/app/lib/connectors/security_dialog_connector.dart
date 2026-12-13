@@ -46,7 +46,6 @@ class SecurityDialogConnector extends StatelessWidget {
   );
 }
 
-/// Factory that creates a view-model for the StoreConnector.
 class _Factory extends VmFactory<AppState, SecurityDialogConnector, _Vm>
     with Selectors {
   _Factory(super._connector);
@@ -75,6 +74,7 @@ class _Factory extends VmFactory<AppState, SecurityDialogConnector, _Vm>
       busy: waiting.setDeviceUnlock,
       askPassword: device.needPassword,
       passwordWrong: device.passwordRefused,
+      attrs: ownAttrsVmOf(site),
     ),
     onUnlock: (r) => dispatch(
       SetDeviceUnlockAction(on: r.on, reason: r.reason, password: r.password),

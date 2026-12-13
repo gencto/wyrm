@@ -1,8 +1,10 @@
+import 'package:equatable/equatable.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:models/catalog_category.dart';
 import 'package:models/catalog_form.dart';
 import 'package:models/catalog_item.dart';
 import 'package:models/catalog_row.dart';
+import 'package:models/config_closed.dart';
 import 'package:models/install_target.dart';
 import 'package:models/known_link.dart';
 import 'package:models/link_category.dart';
@@ -22,7 +24,33 @@ final class InstallBroker {
 
   final InstallTarget target;
   final bool here;
-  final Lack? refused;
+  final InstallOff? refused;
+}
+
+/// Why a link cannot be installed on a broker.
+sealed class InstallOff extends Equatable {
+  const InstallOff();
+}
+
+/// The user lacks [lack] there.
+final class InstallNeeds extends InstallOff {
+  const InstallNeeds(this.lack);
+
+  final Lack lack;
+
+  @override
+  List<Object?> get props => [lack];
+}
+
+/// A broker on the way does not take config changes from the one above it
+/// ([closed]): the install would be dropped on the way (ADR 0018).
+final class InstallClosed extends InstallOff {
+  const InstallClosed(this.closed);
+
+  final ConfigClosed closed;
+
+  @override
+  List<Object?> get props => [closed];
 }
 
 /// The short tag of a driver Studio knows (`MB`, `PG`): an abbreviation,

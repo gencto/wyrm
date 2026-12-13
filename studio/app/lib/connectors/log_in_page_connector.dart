@@ -20,33 +20,37 @@ import 'package:business/redux/login/actions/open_log_in_action.dart';
 import 'package:business/redux/login/actions/pick_recent_gateway_action.dart';
 import 'package:business/redux/login/actions/probe_gateway_action.dart';
 import 'package:business/redux/login/actions/set_main_gateway_action.dart';
+import 'package:business/redux/login/actions/set_method_action.dart';
 import 'package:business/redux/login/actions/set_password_action.dart';
 import 'package:business/redux/login/actions/set_remember_action.dart';
 import 'package:business/redux/login/actions/set_standby_gateway_action.dart';
 import 'package:business/redux/login/actions/set_user_action.dart';
 import 'package:business/redux/login/actions/sign_in_action.dart';
 import 'package:business/redux/login/actions/use_standby_action.dart';
+import 'package:business/redux/session/actions/ask_access_action.dart';
+import 'package:business/redux/session/actions/leave_no_role_action.dart';
+import 'package:business/redux/sso_attempt/actions/cancel_sso_action.dart';
+import 'package:business/redux/sso_attempt/actions/open_sso_again_action.dart';
+import 'package:business/redux/sso_attempt/actions/start_sso_action.dart';
 import 'package:business/wyrm/device_keys.dart';
+import 'package:business/wyrm/sso.dart' show localMethod;
 import 'package:material_ui/material_ui.dart';
-import 'package:models/host_platform.dart';
 import 'package:ui/models/value_changed.dart';
-import 'package:ui/pages/log_in_data.dart';
 import 'package:ui/pages/log_in_screen.dart';
 
 import '../common/every.dart';
 import '../common/studio_version.dart';
 import '../common/validators.dart';
 import '../common/window.dart';
-import '../mappers/device_mappers.dart';
 import '../mappers/log_in_mappers.dart';
+import '../mappers/sign_in_mappers.dart';
 import '../navigation/enter_studio_action.dart';
 import '../navigation/open_network_settings_action.dart';
 
 /// The log-in page (docs/design/specs/login.md, unlock-discover.md): it
 /// reads selectors, maps the domain through `app/lib/mappers/`, passes
 /// typed values (`LogInScreen` words them) and starts one action per
-/// intent. A log-in, an unlock and an answer to the offer leave for
-/// Studio through `EnterStudioAction`.
+/// intent. They leave for Studio through `EnterStudioAction`.
 @RoutePage()
 class LogInPageConnector extends StatelessWidget {
   const LogInPageConnector({super.key});
@@ -58,11 +62,12 @@ class LogInPageConnector extends StatelessWidget {
     // §6: the gateway in the field is probed as the page opens, and the
     // device unlock of its user is read (unlock-discover.md §2).
     onInit: (store) => store.dispatch(OpenLogInAction()),
+    onDidChange: (_, _, vm) => vm.arrived ? vm.onArrived() : null,
     // A found gateway's `seen 3 s ago` moves on once a second while the
-    // search is open (`clock.now`).
+    // search is open, and a request for access grows old (`clock.now`).
     builder: (context, vm) => Every(
       period: const Duration(seconds: 1),
-      enabled: vm.screen.discover != null,
+      enabled: vm.screen.discover != null || vm.screen.noRole != null,
       onTick: vm.onTick,
       child: LogInScreen(
         vm: vm.screen,
@@ -84,6 +89,12 @@ class LogInPageConnector extends StatelessWidget {
         onAutoUnlock: vm.onAutoUnlock,
         onUsePassword: vm.onUsePassword,
         onAnotherAccount: vm.onAnotherAccount,
+        onSso: vm.onSso,
+        onKind: vm.onKind,
+        onSsoAgain: vm.onSsoAgain,
+        onSsoCancel: vm.onSsoCancel,
+        onAskAccess: vm.onAskAccess,
+        onSignOut: vm.onSignOut,
       ),
     ),
   );
@@ -151,48 +162,22 @@ class _Factory extends VmFactory<AppState, LogInPageConnector, _Vm>
         unreachable: state.login.unreachable,
         tls: login.tlsLine?.note,
         standbyHost: field.standbyHost,
-        welcome: session.isAvailable && device.stage != .offer
-            ? WelcomeData(
-                user: site.userName,
-                site: site.name ?? '',
-                otherSites: site.otherSites,
-                role: site.role,
-                links: nodes.linkCount,
-                step: login.preload,
-                late: login.preloadLate.toSet(),
-              )
-            : null,
-        offer: session.isAvailable && device.stage == .offer
-            ? OfferData(
-                method: device.kind.method,
-                os: platform.os,
-                biometric: device.available,
-                site: device.offerSite,
-                user: site.userName,
-                role: site.role ?? '',
-                maxPerUser: device.maxPerUser,
-                passwordEveryDays: device.passwordEveryDays,
-                standbyHost: standby?.host,
-                busy: waiting.enableDevice,
-              )
-            : null,
-        unlock: switch (device.stage.form) {
-          final f? when !session.isAvailable => unlockDataOf(this, f, platform),
-          _ => null,
-        },
+        welcome: welcomeDataOf(this),
+        offer: offerDataOf(this, platform),
+        unlock: unlockOf(this, platform),
         discover: discovery.open && discovery.pendingRow == null
-            ? _discover(platform)
+            ? discoverDataOf(
+                this,
+                platform,
+                onRange: (v) => dispatchSync(SetRangeAction(v)),
+                onPort: (v) => dispatchSync(SetRangePortAction(v)),
+                settings: OpenNetworkSettingsAction.pageOf(platform) != null,
+              )
             : null,
-        trust: switch (discovery.pendingRow) {
-          final row? => TrustData(
-            site: row.site,
-            code: discovery.pendingCode,
-            host: discovery.pendingHost,
-            refused: discovery.trustRefused?.refused,
-            busy: waiting.trustGateway,
-          ),
-          null => null,
-        },
+        trust: trustDataOf(this),
+        signIn: signInDataOf(this),
+        ssoWait: ssoWaitDataOf(this),
+        noRole: noRoleDataOf(this),
       ),
       onLogIn: () => dispatch(EnterStudioAction(SignInAction())),
       onGatewayLeave: () => dispatch(ProbeGatewayAction()),
@@ -225,30 +210,24 @@ class _Factory extends VmFactory<AppState, LogInPageConnector, _Vm>
       onUsePassword: () => dispatchSync(UsePasswordAction()),
       onAnotherAccount: () => dispatchSync(ForgetAccountAction()),
       onTick: () => dispatchSync(TickClockAction()),
+      onSso: (id) => dispatch(StartSsoAction(id)),
+      onKind: (id) => dispatchSync(SetMethodAction(id ?? localMethod)),
+      onSsoAgain: ssoAttempt.url == null
+          ? null
+          : () => dispatch(OpenSsoAgainAction()),
+      onSsoCancel: () => dispatch(CancelSsoAction()),
+      onAskAccess: (m) => dispatch(AskAccessAction(m)),
+      // A session that came by itself, its tree not opened yet.
+      arrived:
+          session.isAvailable &&
+          device.stage != .offer &&
+          login.preload == 0 &&
+          !isWaiting(EnterStudioAction) &&
+          !isFailed(EnterStudioAction),
+      onArrived: () => dispatch(EnterStudioAction.arrived()),
+      onSignOut: () => dispatch(LeaveNoRoleAction()),
     );
   }
-
-  /// *Find on this network* (unlock-discover.md §4).
-  DiscoverData _discover(HostPlatform platform) => DiscoverData(
-    rows: [for (final r in discovery.rowsAt(clock.now)) r.line],
-    scanning: discovery.scanning,
-    probing: discovery.probing,
-    ended: discovery.ended,
-    network: discovery.network,
-    subnet: discovery.subnet,
-    range: FieldVm(
-      value: discovery.rangeText,
-      onChanged: (v) => dispatchSync(SetRangeAction(v)),
-    ),
-    port: FieldVm(
-      value: discovery.portText,
-      onChanged: (v) => dispatchSync(SetRangePortAction(v)),
-    ),
-    rangeProblem: discovery.rangeFault?.problem,
-    portBad: discovery.probePort == null,
-    permission: platform.permission,
-    settings: OpenNetworkSettingsAction.pageOf(platform) != null,
-  );
 }
 
 /// What the page draws ([screen], compared), whether its optional controls
@@ -275,6 +254,14 @@ class _Vm extends Vm {
     required this.onUsePassword,
     required this.onAnotherAccount,
     required this.onTick,
+    required this.onSso,
+    required this.onKind,
+    required this.onSsoAgain,
+    required this.onSsoCancel,
+    required this.onAskAccess,
+    required this.onSignOut,
+    required this.arrived,
+    required this.onArrived,
   }) : super(
          equals: [
            screen,
@@ -284,6 +271,8 @@ class _Vm extends Vm {
            onTrust != null,
            onUnlock != null,
            onAutoUnlock != null,
+           onSsoAgain != null,
+           arrived,
          ],
        );
 
@@ -307,4 +296,12 @@ class _Vm extends Vm {
   final VoidCallback onUsePassword;
   final VoidCallback onAnotherAccount;
   final VoidCallback onTick;
+  final ValueChanged<String> onSso;
+  final ValueChanged<String?> onKind;
+  final VoidCallback? onSsoAgain;
+  final VoidCallback onSsoCancel;
+  final ValueChanged<String> onAskAccess;
+  final VoidCallback onSignOut;
+  final bool arrived;
+  final VoidCallback onArrived;
 }

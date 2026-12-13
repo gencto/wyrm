@@ -1,0 +1,116 @@
+import 'package:fast_immutable_collections/fast_immutable_collections.dart';
+import 'package:models/sso_step.dart';
+import 'package:wyrm_client/wyrm_client.dart';
+
+import '../../../wyrm/session.dart';
+import '../../../wyrm/sso.dart';
+import '../../app_state.dart';
+import '../../common/action.dart';
+import '../../login/actions/log_in_action.dart';
+import '../models/sso_attempt_state.dart';
+import 'set_sso_progress_action.dart';
+import 'start_sso_action.dart';
+
+/// The browser came back (the `wyrm-studio://sso` link, or the loopback
+/// request): [returned] is exchanged with the verifier for the session
+/// (`POST /api/sso/exchange`), and Studio goes on exactly as after a
+/// password log-in (`signedInState`): with a role the token is written and
+/// the auth guard leaves the page; without one the session is kept and
+/// the no-role screen shows.
+///
+/// A return whose attempt is not the one in flight is ignored: a link
+/// that came after Cancel, after a new start, or from somewhere else. So
+/// is the answer of an exchange that was cancelled while it ran.
+class FinishSsoAction extends Action with WaitingAction {
+  FinishSsoAction(this.returned);
+
+  final SsoReturned returned;
+
+  @override
+  Future<AppState?> reduce() async {
+    final flight = deps.sso;
+    final shown = state.ssoAttempt;
+    if (flight == null ||
+        shown.attempt != returned.attempt ||
+        shown.step == SsoStep.session) {
+      return null;
+    }
+    dispatchSync(
+      SetSsoProgressAction(shown.copyWith(step: SsoStep.session)),
+    );
+    await deps.ssoReturn.stop();
+
+    final gateway = flight.gateway;
+    final SignedIn? signedIn;
+    SsoTest? test;
+    try {
+      if (gateway == null) {
+        test = await deps.session?.signIn.ssoTestResult(
+          attempt: returned.attempt,
+          code: returned.code,
+          verifier: flight.pkce.verifier,
+        );
+        signedIn = null;
+      } else {
+        signedIn = await deps.login.ssoOpen(
+          gateway,
+          attempt: returned.attempt,
+          code: returned.code,
+          verifier: flight.pkce.verifier,
+        );
+      }
+    } on Object catch (e) {
+      if (!identical(deps.sso, flight)) {
+        return null;
+      }
+      deps.sso = null;
+      dispatchSync(SetSsoProgressAction(ssoFailed(shown, e)));
+      throw ssoError(e, gateway?.text).withDialog(false);
+    }
+    if (!identical(deps.sso, flight)) {
+      // Cancelled while the gateway answered: its session is not used.
+      await switch (signedIn) {
+        SignedInSession(:final session) => session.close(),
+        SignedInNoRole(:final session) => session.close(),
+        null => Future<void>.value(),
+      };
+      return null;
+    }
+    deps.sso = null;
+    if (signedIn == null || gateway == null) {
+      // *Sign in as you to test*: what the IdP said, and no session.
+      return state.copyWith(
+        ssoAttempt: const SsoAttemptState(),
+        signInAdmin: state.signInAdmin.copyWith(
+          ssoTest: test,
+          testOf: shown.methodId,
+          test: null,
+        ),
+      );
+    }
+    final opened = await signedInState(
+      this,
+      signedIn,
+      // the gateway names the account (`/api/me`)
+      user: '',
+      gateway: gateway,
+      method: shown.methodId ?? '',
+    );
+    return opened.copyWith(
+      ssoAttempt: const SsoAttemptState(),
+      login: opened.login.copyWith(
+        password: null,
+        step: 0,
+        failure: null,
+        reason: null,
+        refusal: null,
+        recent: switch (state.login.gateway) {
+          final g? => remembered(state.login.recent, g),
+          null => state.login.recent,
+        },
+        preload: 0,
+        preloadLate: const IListConst([]),
+      ),
+    );
+  }
+}

@@ -1,4 +1,5 @@
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
+import 'package:models/workspace.dart';
 
 import '../../app_state.dart';
 import '../../common/action.dart';
@@ -20,6 +21,10 @@ class ShowAssistantAction extends Action {
 
   @override
   Future<AppState?> reduce() async {
+    // the agent is found in `sys/links` (ADR 0062)
+    if (shown && !site.showsWorkspace(Workspace.assistant)) {
+      return null;
+    }
     dispatchSync(SetShownAction(shown), notify: false);
     dispatchSync(
       SetWatchedAction((shown ? assistantWatch : const <String>[]).lock),

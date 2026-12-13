@@ -17,6 +17,7 @@ import 'package:business/redux/login/actions/log_in_action.dart';
 import 'package:business/redux/login/actions/set_gateway_action.dart';
 import 'package:business/redux/login/actions/set_password_action.dart';
 import 'package:business/redux/login/actions/set_user_action.dart';
+import 'package:business/redux/site/actions/follow_sites_action.dart';
 import 'package:business/redux/site/actions/view_site_action.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:models/logging.dart';
@@ -59,6 +60,55 @@ void main() {
 
   Child node(String name, {String? display}) =>
       Child(name, NodeMeta(display: display));
+
+  group('Site switcher', () {
+    const down = 'wy/central/downstream';
+    Child broker(String site) => Child(
+      site,
+      NodeMeta(is_: const TText('wy:broker'), attr: {'site': VStr(site)}),
+    );
+    Child link(String name) =>
+        Child(name, NodeMeta(is_: const TText('wy:link')));
+    List<String> sites() => [for (final c in s.state.site.choices) c.site];
+
+    test('a broker authorized below comes into the switcher while it is '
+        'shown, and goes when removed (owner report 2026-12-10)', () async {
+      api.children_[down] = [link('mock')];
+      await s.dispatchAndWait(FollowSitesAction(show: true));
+      expect(listed(), contains(down));
+      expect(sites(), ['central']);
+      final reads = calls('children', down);
+
+      // The first answer of the list is what was read: no read again.
+      api.lists[down]!.add(ListRefreshed([link('mock')]));
+      await settle(20);
+      expect(calls('children', down), reads);
+
+      // Authorize: the broker connects seconds later and is listed then.
+      api.children_[down] = [link('mock'), broker('edge')];
+      api.lists[down]!.add(ChildAdded(broker('edge')));
+      await settle(20);
+      expect(sites(), ['central', 'edge']);
+      expect(s.state.site.choices.last.parent, 'central');
+      expect(calls('children', down), reads + 1);
+
+      // A link, or the broker's own change, reads nothing again.
+      api.lists[down]!
+        ..add(ChildAdded(link('modbus')))
+        ..add(ChildChanged(broker('edge')));
+      await settle(20);
+      expect(calls('children', down), reads + 1);
+
+      api.children_[down] = [link('mock')];
+      api.lists[down]!.add(const ChildRemoved('edge'));
+      await settle(20);
+      expect(sites(), ['central']);
+
+      await s.dispatchAndWait(FollowSitesAction(show: false));
+      expect(listed(), isNot(contains(down)));
+      expect(s.state.site.follow, isNull);
+    });
+  });
 
   group('History', () {
     const base = 'wy/central/sys/history';

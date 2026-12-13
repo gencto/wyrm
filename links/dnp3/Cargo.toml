@@ -1,0 +1,49 @@
+[package]
+name = "wyrm-link-dnp3"
+description = "WYRM DNP3 master (IEEE 1815) on the driver framework: TCP client, serial, and a listener for outstations that dial in (ADR 0059)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[features]
+# In-process DNP3 outstation simulator for tests and demos.
+sim = []
+bin = ["sim", "dep:clap", "tokio/rt-multi-thread", "tokio/signal"]
+# The link as a package binary (ADR 0021).
+process = ["wyrm-link-sdk/process"]
+
+[[bin]]
+name = "wyrm-dnp3-sim"
+required-features = ["bin"]
+
+[[bin]]
+name = "wyrm-link-dnp3"
+required-features = ["process"]
+
+[dependencies]
+wyrm-core.workspace = true
+wyrm-link-sdk.workspace = true
+tokio = { workspace = true, features = ["rt", "time", "macros", "sync", "net", "io-util"] }
+# Serial lines (RS-232/485); no libudev (port listing reads sysfs on Linux).
+tokio-serial = { version = "5.4", default-features = false }
+tracing.workspace = true
+thiserror.workspace = true
+clap = { workspace = true, optional = true }
+
+[dev-dependencies]
+wyrm-link-dnp3 = { path = ".", features = ["sim"] }
+wyrm-link-sdk = { workspace = true, features = ["harness"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
+
+# The package (ADR 0021): `wyr link pack`.
+[package.metadata.wyrm-link]
+name = "dnp3"
+description = "DNP3 outstations (IEEE 1815 master): TCP, serial and dial-in, integrity and event polls, unsolicited responses, CROB and analog output commands, register book"
+bin = "wyrm-link-dnp3"
+features = ["process"]
+
+[lints]
+workspace = true

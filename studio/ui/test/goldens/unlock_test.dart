@@ -5,6 +5,7 @@ import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../frames/harness.dart';
+import '../frames/sign_in_admin.dart' show olenaAttrs;
 import '../frames/unlock.dart';
 
 /// The boards of the row *Log in, part 2* (unlock-discover.md §1–§3), one
@@ -63,6 +64,10 @@ void main() {
   testWidgets('UnlockLock', (t) => shoot(t, 'unlock_lock', lock()));
   testWidgets('UnlockStepUp', (t) => shoot(t, 'unlock_step_up', stepUp()));
   testWidgets('UnlockApp', (t) => shoot(t, 'unlock_app', security()));
+  testWidgets(
+    'UnlockApp, about you',
+    (t) => shoot(t, 'unlock_app_attrs', security(attrs: olenaAttrs())),
+  );
   testWidgets(
     'UnlockPlatforms',
     (t) => shoot(t, 'unlock_platforms', platforms(), height: 1300),

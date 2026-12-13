@@ -261,6 +261,8 @@ class _StateChangeObserver implements StateObserver<AppState> {
       if (prev.discovery != next.discovery) 'discovery',
       if (prev.clock != next.clock) 'clock',
       if (prev.viewEditor != next.viewEditor) 'viewEditor',
+      if (prev.ssoAttempt != next.ssoAttempt) 'ssoAttempt',
+      if (prev.signInAdmin != next.signInAdmin) 'signInAdmin',
     ];
   }
 }

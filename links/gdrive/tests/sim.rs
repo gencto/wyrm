@@ -23,7 +23,7 @@ use wyrm_link_gdrive::GDriveStore;
 fn key() -> &'static (String, Vec<u8>) {
     static KEY: OnceLock<(String, Vec<u8>)> = OnceLock::new();
     KEY.get_or_init(|| {
-        let k = rsa::RsaPrivateKey::new(&mut rsa::rand_core::OsRng, 2048).unwrap();
+        let k = rsa::PrivateKey::new(&mut rand::rng(), 2048).unwrap();
         let pem = k.to_pkcs8_pem(LineEnding::LF).unwrap().to_string();
         let public = k
             .to_public_key()

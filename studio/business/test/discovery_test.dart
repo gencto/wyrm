@@ -8,11 +8,14 @@ import 'package:business/dependencies.dart';
 import 'package:business/persistor.dart';
 import 'package:business/redux/app_state.dart';
 import 'package:business/redux/clock/actions/tick_clock_action.dart';
+import 'package:business/redux/discovery/actions/choose_found_gateway_action.dart';
 import 'package:business/redux/discovery/actions/close_discovery_action.dart';
+import 'package:business/redux/discovery/actions/confirm_trust_action.dart';
 import 'package:business/redux/discovery/actions/find_gateways_action.dart';
 import 'package:business/redux/discovery/actions/pick_found_gateway_action.dart';
 import 'package:business/redux/discovery/actions/probe_range_action.dart';
 import 'package:business/redux/discovery/actions/trust_gateway_action.dart';
+import 'package:business/redux/session/actions/log_out_action.dart';
 import 'package:business/wyrm/device_keys.dart';
 import 'package:business/wyrm/discovery.dart';
 import 'package:business/wyrm/session.dart';
@@ -494,6 +497,31 @@ void main() {
       expect(trust.pinOf(Uri.parse('https://10.0.7.20:9999')), isNull);
     });
 
+    test('the panel closes once a pick or a trust leaves nothing to check '
+        '(unlock-discover.md §4)', () async {
+      final s = await found(lab());
+      expect(s.state.discovery.open, isTrue);
+
+      // A new CA: the trust card waits, the panel stays.
+      await s.dispatchAndWait(ChooseFoundGatewayAction('lab'));
+      expect(s.state.discovery.trustPending, 'lab');
+      expect(s.state.discovery.open, isTrue);
+
+      // The trust holds: the panel closes, the field keeps the pick.
+      await s.dispatchAndWait(ConfirmTrustAction());
+      expect(s.state.discovery.open, isFalse);
+      expect(s.state.discovery.scanning, isFalse);
+      expect(s.state.login.gateway, startsWith('https://10.0.7.20:8446'));
+
+      // A known CA: the pick alone closes it.
+      await s.dispatchAndWait(FindGatewaysAction());
+      await s.waitAllActions([], completeImmediately: true);
+      expect(s.state.discovery.open, isTrue);
+      await s.dispatchAndWait(ChooseFoundGatewayAction('lab'));
+      expect(s.state.discovery.trustPending, isNull);
+      expect(s.state.discovery.open, isFalse);
+    });
+
     test('a ca_fp that changed before the trust is refused', () async {
       final net = lab();
       final s = await found(net);
@@ -603,6 +631,30 @@ void main() {
 
       expect(back!.discovery.pins, pins);
       expect(back.login.gateway, isNull);
+    });
+
+    test('a log out keeps the pins, in the state and in the store', () async {
+      final storage = InMemoryKeyValueStorage();
+      final persistor = AppPersistor(storage);
+      final pins = {
+        'https://gw.test:8446': const CaPin(
+          origin: 'https://gw.test:8446',
+          ca: 'AAEC',
+          code: '00112233445566778899aabbccddeeff',
+          site: 'lab',
+        ),
+      }.lock;
+      final before = AppState.initial().copyWith.discovery(pins: pins);
+      await persistor.persistDifference(newState: before);
+
+      final after = loggedOut(before);
+      await persistor.persistDifference(
+        lastPersistedState: before,
+        newState: after,
+      );
+
+      expect(after.discovery.pins, pins);
+      expect((await persistor.readState())!.discovery.pins, pins);
     });
   });
 

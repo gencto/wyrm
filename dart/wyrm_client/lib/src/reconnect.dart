@@ -8,6 +8,7 @@ import 'package:wyrm_core/wyrm_core.dart';
 
 import 'api.dart';
 import 'frames.dart';
+import 'gateway_types.dart';
 
 /// [WyrmApi] that opens a new connection when one is lost and opens its
 /// live streams again on it: a `list` starts over with [ListRefreshed], a
@@ -181,6 +182,10 @@ class ReconnectingClient implements WyrmApi {
 
   @override
   Stream<ValEvent> subscribe(String pattern) => _live((c) => c.subscribe(pattern));
+
+  /// Opened again on each new connection, like any stream.
+  @override
+  Stream<GatewayIdentity> me() => _live((c) => c.me());
 
   /// The error of a request cut by a lost connection.
   static WyrmException _cut(FrameClient c, WyrmException e) => c.isClosed

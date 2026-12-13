@@ -1,3 +1,4 @@
+import '../../../wyrm/site_list.dart';
 import '../../app_state.dart';
 import '../../common/action.dart';
 import '../../flows/actions/apply_flows_list_action.dart';
@@ -6,10 +7,11 @@ import '../../historian/actions/apply_history_list_action.dart';
 import '../../historian/actions/follow_history_action.dart';
 import '../../historian/actions/retrieve_group_watches_action.dart';
 import '../../services/live_lists/live_lists_dispatcher.dart';
+import '../../site/actions/retrieve_sites_action.dart';
 
 /// One update of a live list ([change] of [parent]), to the screen whose
-/// key it is: `dataflows` to Flows, `sys/history` and its groups to
-/// History. The list is shown at once; what it needs read next (a new
+/// key it is: `dataflows` to Flows, the home site's `downstream` to the
+/// site switcher, `sys/history` and its groups to History. The list is shown at once; what it needs read next (a new
 /// flow's definition, the watches of a group not listed live) is the next
 /// step, awaited here. Each step checks the key against the site on
 /// screen, so a late update of the site left changes nothing. It changes
@@ -27,6 +29,13 @@ class FollowListAction extends Action {
       dispatchSync(list);
       if (list.unread.isNotEmpty) {
         await dispatchAndWait(RetrieveFlowDefsAction(list.unread));
+      }
+    } else if (site.follow?.lists.contains(parent) ?? false) {
+      // the switcher's brokers below the home site (`FollowSitesAction`):
+      // read again only when the brokers there moved, not for a link
+      if (site.name case final home?
+          when brokersMoved(home, site.choices, change)) {
+        await dispatchAndWait(RetrieveSitesAction(quiet: true));
       }
     } else if (parent.contains('/sys/history')) {
       final list = ApplyHistoryListAction(parent, change);

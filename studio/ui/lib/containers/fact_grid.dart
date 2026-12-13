@@ -1,6 +1,7 @@
 import 'package:equatable/equatable.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../indicators/groups_tip.dart';
 import '../theme/extensions/colors.dart';
 import '../theme/typography.dart';
 
@@ -11,6 +12,7 @@ final class FactVm extends Equatable {
     required this.value,
     this.mono = false,
     this.code,
+    this.tip,
   });
 
   final String label;
@@ -20,11 +22,14 @@ final class FactVm extends Equatable {
   /// (`poll_s` under `Poll (s)`): the label's tooltip.
   final String? code;
 
+  /// The tooltip of [value]: what it shows cut, whole.
+  final String? tip;
+
   /// Keys, addresses, hashes: in mono.
   final bool mono;
 
   @override
-  List<Object?> get props => [label, value, mono, code];
+  List<Object?> get props => [label, value, mono, code, tip];
 }
 
 /// Label/value pairs in two columns.
@@ -63,11 +68,14 @@ class FactGrid extends StatelessWidget {
                 },
               ),
               Expanded(
-                child: SelectableText(
-                  f.value,
-                  style: f.mono
-                      ? mono(color: c.text1)
-                      : TextStyle(fontSize: FontSizes.md, color: c.text1),
+                child: withGroupsTip(
+                  f.tip,
+                  SelectableText(
+                    f.value,
+                    style: f.mono
+                        ? mono(color: c.text1)
+                        : TextStyle(fontSize: FontSizes.md, color: c.text1),
+                  ),
                 ),
               ),
             ],

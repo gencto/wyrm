@@ -213,6 +213,7 @@ final class StudioFrameVm extends Equatable {
     this.nodes = const [],
     this.refreshing = const ISetConst({}),
     this.window = const WindowBarVm(),
+    this.shown = const IListConst(WorkspaceTab.values),
   });
 
   /// The site on screen and its root (`wy/<site>`).
@@ -260,6 +261,10 @@ final class StudioFrameVm extends Equatable {
   /// The frameless window's side of the top bar.
   final WindowBarVm window;
 
+  /// The workspaces of the rail, in rail order: those the session's role
+  /// reaches (ADR 0062, the exception to rule 8 of docs/studio.md §2).
+  final IList<WorkspaceTab> shown;
+
   @override
   List<Object?> get props => [
     site,
@@ -288,6 +293,7 @@ final class StudioFrameVm extends Equatable {
     nodes,
     refreshing,
     window,
+    shown,
   ];
 }
 
@@ -391,7 +397,7 @@ class StudioFrame extends StatelessWidget {
   }
 
   List<SearchEntryVm<SearchPick>> get _entries => [
-    for (final t in WorkspaceTab.values)
+    for (final t in vm.shown)
       SearchEntryVm(id: PickWorkspace(t), title: t.label, icon: t.icon),
     for (final c in vm.sites)
       SearchEntryVm(
@@ -470,11 +476,12 @@ class StudioFrame extends StatelessWidget {
     final s = S.current;
     final blocked = vm.cards.where((c) => !c.allowed).length;
     void search() => unawaited(_search(context));
-    // The rail is made of WorkspaceTab.values, in order: a rail index is
-    // the tab at it.
-    const tabs = WorkspaceTab.values;
+    // The rail is made of the shown tabs, in order: a rail index is the
+    // tab at it. A tab that left the rail selects none until the shell
+    // moves to Explorer.
+    final tabs = vm.shown;
     final shell = StudioShell(
-      selected: tabs.indexOf(active),
+      selected: tabs.contains(active) ? tabs.indexOf(active) : 0,
       onSelect: (i) => onTab(tabs[i]),
       more: s.more,
       offline: vm.connected ? null : s.offline,

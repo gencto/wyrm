@@ -21,6 +21,11 @@ struct Args {
     gateway: String,
     #[arg(long, default_value = "admin", env = "WYR_GATEWAY_USER")]
     user: String,
+    /// PEM roots of the gateway's TLS certificate (a broker CA, as for
+    /// `gateway.tls: "site_ca"`, or a self-signed one); without it the public
+    /// web roots.
+    #[arg(long = "gateway-ca", value_name = "PEM", env = "WYR_GATEWAY_CA")]
+    gateway_ca: Option<std::path::PathBuf>,
     #[command(subcommand)]
     cmd: Cmd,
 }
@@ -131,7 +136,9 @@ fn invoke_args(
 async fn main_r(a: Args) -> Result<bool, String> {
     let password = std::env::var("WYR_GATEWAY_PASSWORD")
         .map_err(|_| "set WYR_GATEWAY_PASSWORD to the user's password".to_owned())?;
-    let c = cli::connect(&a.gateway, &a.user, &password).await?;
+    let ep = wyrm_gateway_client::Endpoint::parse(&a.gateway, a.gateway_ca.as_deref())
+        .map_err(|e| e.to_string())?;
+    let c = cli::connect_at(ep, &a.user, &password).await?;
     match a.cmd {
         Cmd::Tree { key, depth } => cli::tree(&c, &key, depth.clamp(1, 8))
             .await?

@@ -16,7 +16,10 @@ T _$identity<T>(T value) => value;
 mixin _$SiteChoice {
 
  String get site; SiteRelation get relation;/// The site it is reached through, when not directly.
- String? get via;
+ String? get via;/// The site whose `downstream` lists it: the broker right above it, on
+/// the way from the site logged into. Null for that site and for a site
+/// above it.
+ String? get parent;
 /// Create a copy of SiteChoice
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -28,20 +31,20 @@ $SiteChoiceCopyWith<SiteChoice> get copyWith => _$SiteChoiceCopyWithImpl<SiteCho
 @override
 bool operator ==(Object other) {
   final _this = this as SiteChoice;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is SiteChoice&&(identical(other.site, _this.site) || other.site == _this.site)&&(identical(other.relation, _this.relation) || other.relation == _this.relation)&&(identical(other.via, _this.via) || other.via == _this.via));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is SiteChoice&&(identical(other.site, _this.site) || other.site == _this.site)&&(identical(other.relation, _this.relation) || other.relation == _this.relation)&&(identical(other.via, _this.via) || other.via == _this.via)&&(identical(other.parent, _this.parent) || other.parent == _this.parent));
 }
 
 
 @override
 int get hashCode {
   final _this = this as SiteChoice;
-  return Object.hash(runtimeType,_this.site,_this.relation,_this.via);
+  return Object.hash(runtimeType,_this.site,_this.relation,_this.via,_this.parent);
 }
 
 @override
 String toString() {
   final _this = this as SiteChoice;
-  return 'SiteChoice(site: ${_this.site}, relation: ${_this.relation}, via: ${_this.via})';
+  return 'SiteChoice(site: ${_this.site}, relation: ${_this.relation}, via: ${_this.via}, parent: ${_this.parent})';
 }
 
 
@@ -52,7 +55,7 @@ abstract mixin class $SiteChoiceCopyWith<$Res>  {
   factory $SiteChoiceCopyWith(SiteChoice value, $Res Function(SiteChoice) _then) = _$SiteChoiceCopyWithImpl;
 @useResult
 $Res call({
- String site, SiteRelation relation, String? via
+ String site, SiteRelation relation, String? via, String? parent
 });
 
 
@@ -69,11 +72,12 @@ class _$SiteChoiceCopyWithImpl<$Res>
 
 /// Create a copy of SiteChoice
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? site = null,Object? relation = null,Object? via = freezed,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? site = null,Object? relation = null,Object? via = freezed,Object? parent = freezed,}) {
   return _then(SiteChoice(
 site: null == site ? _self.site : site // ignore: cast_nullable_to_non_nullable
 as String,relation: null == relation ? _self.relation : relation // ignore: cast_nullable_to_non_nullable
 as SiteRelation,via: freezed == via ? _self.via : via // ignore: cast_nullable_to_non_nullable
+as String?,parent: freezed == parent ? _self.parent : parent // ignore: cast_nullable_to_non_nullable
 as String?,
   ));
 }
@@ -86,13 +90,17 @@ as String?,
 
 
 class _SiteChoice implements SiteChoice {
-  const _SiteChoice({required this.site, this.relation = SiteRelation.self, this.via});
+  const _SiteChoice({required this.site, this.relation = SiteRelation.self, this.via, this.parent});
   
 
 @override final  String site;
 @override@JsonKey() final  SiteRelation relation;
 /// The site it is reached through, when not directly.
 @override final  String? via;
+/// The site whose `downstream` lists it: the broker right above it, on
+/// the way from the site logged into. Null for that site and for a site
+/// above it.
+@override final  String? parent;
 
 /// Create a copy of SiteChoice
 /// with the given fields replaced by the non-null parameter values.
@@ -104,18 +112,18 @@ _$SiteChoiceCopyWith<_SiteChoice> get copyWith => __$SiteChoiceCopyWithImpl<_Sit
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _SiteChoice&&(identical(other.site, site) || other.site == site)&&(identical(other.relation, relation) || other.relation == relation)&&(identical(other.via, via) || other.via == via));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _SiteChoice&&(identical(other.site, site) || other.site == site)&&(identical(other.relation, relation) || other.relation == relation)&&(identical(other.via, via) || other.via == via)&&(identical(other.parent, parent) || other.parent == parent));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,site,relation,via);
+    return Object.hash(runtimeType,site,relation,via,parent);
 }
 
 @override
 String toString() {
-    return 'SiteChoice(site: $site, relation: $relation, via: $via)';
+    return 'SiteChoice(site: $site, relation: $relation, via: $via, parent: $parent)';
 }
 
 
@@ -126,7 +134,7 @@ abstract mixin class _$SiteChoiceCopyWith<$Res> implements $SiteChoiceCopyWith<$
   factory _$SiteChoiceCopyWith(_SiteChoice value, $Res Function(_SiteChoice) _then) = __$SiteChoiceCopyWithImpl;
 @override @useResult
 $Res call({
- String site, SiteRelation relation, String? via
+ String site, SiteRelation relation, String? via, String? parent
 });
 
 
@@ -143,11 +151,12 @@ class __$SiteChoiceCopyWithImpl<$Res>
 
 /// Create a copy of SiteChoice
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? site = null,Object? relation = null,Object? via = freezed,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? site = null,Object? relation = null,Object? via = freezed,Object? parent = freezed,}) {
   return _then(_SiteChoice(
 site: null == site ? _self.site : site // ignore: cast_nullable_to_non_nullable
 as String,relation: null == relation ? _self.relation : relation // ignore: cast_nullable_to_non_nullable
 as SiteRelation,via: freezed == via ? _self.via : via // ignore: cast_nullable_to_non_nullable
+as String?,parent: freezed == parent ? _self.parent : parent // ignore: cast_nullable_to_non_nullable
 as String?,
   ));
 }

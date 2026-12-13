@@ -1,0 +1,328 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>WYRM Studio — Access · Sign-in</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&amp;family=IBM+Plex+Sans:wght@400;500;600&amp;family=Unbounded:wght@600;700&amp;display=swap">
+<style>
+body{margin:0;background:#0E1113;color:#ECE9E1;font-family:'IBM Plex Sans',system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+a{color:#ECE9E1;text-decoration:none}a:hover{color:#F3A766}
+button{font-family:inherit}
+code{font-family:'IBM Plex Mono',ui-monospace,monospace}
+*{scrollbar-width:thin;scrollbar-color:#3A4249 transparent}
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-track{background:transparent}
+::-webkit-scrollbar-thumb{background-color:#2F373D;border-radius:8px;border:2px solid transparent;background-clip:padding-box}
+::-webkit-scrollbar-thumb:hover{background-color:#4A535A}
+::-webkit-scrollbar-corner{background:transparent}
+</style>
+</helmet>
+<div style="position: relative; min-height: 100vh; background: #0E1113; color: #ECE9E1; font-family: 'IBM Plex Sans', system-ui, sans-serif; font-size: 14px; display: flex; flex-direction: column">
+
+<!-- Top bar -->
+<header style="min-height: 56px; border-bottom: 1px solid #252B30; background: #0E1113; display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; padding: 8px 16px; box-sizing: border-box">
+<a href="Main.dc.html" style="display: flex; align-items: center; gap: 10px">
+<svg width="36" height="22" viewBox="0 0 44 26" aria-hidden="true"><circle cx="4" cy="17" r="3" fill="none" stroke="{{accent}}" stroke-width="2"></circle><circle cx="13" cy="9" r="3.5" fill="none" stroke="{{accent}}" stroke-width="2"></circle><circle cx="23" cy="6" r="4" fill="{{accent}}"></circle><circle cx="33" cy="11" r="3.5" fill="none" stroke="{{accent}}" stroke-width="2"></circle><circle cx="40" cy="20" r="3" fill="none" stroke="{{accent}}" stroke-width="2"></circle></svg>
+<span style="font-family: 'Unbounded', sans-serif; font-weight: 700; font-size: 16px; letter-spacing: 0.08em">WYRM</span>
+<span style="font-size: 14px; color: #A3ABAF">Studio</span>
+</a>
+<button type="button" aria-haspopup="listbox" style="display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 12px; border-radius: 8px; border: 1px solid #2F373D; background: #161A1D; color: #ECE9E1; font-size: 14px; cursor: pointer">
+<span style="width: 8px; height: 8px; border-radius: 50%; background: #6CC4B0"></span>
+<span style="font-family: 'IBM Plex Mono', monospace">plant</span>
+<span style="font-size: 12px; color: #8E979C">via edge · central</span>
+<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#8E979C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg>
+</button>
+<label style="flex: 1 1 280px; max-width: 520px; display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 12px; border-radius: 8px; background: #161A1D; border: 1px solid #252B30; box-sizing: border-box">
+<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#8E979C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-4-4"></path></svg>
+<span style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">Search</span>
+<input type="search" placeholder="Go to a node, action or link" style="flex: 1; min-width: 0; background: transparent; border: 0; outline: none; color: #ECE9E1; font: inherit; font-size: 14px">
+<kbd style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #A3ABAF; padding: 2px 6px; border: 1px solid #2F373D; border-radius: 4px">⌘K</kbd>
+</label>
+<div style="margin-left: auto; display: flex; align-items: center; gap: 10px">
+<button type="button" style="display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 16px; border-radius: 8px; border: 1px solid #3A4249; background: transparent; color: #ECE9E1; font-size: 14px; cursor: pointer">Review and apply<span style="min-width: 22px; height: 22px; padding: 0 6px; box-sizing: border-box; border-radius: 11px; background: #2A1F16; color: #F3A766; font-size: 12px; display: flex; align-items: center; justify-content: center">3</span></button>
+<button type="button" aria-label="Account: admin" style="width: 40px; height: 40px; border-radius: 50%; border: 1px solid #2F373D; background: #22282D; color: #ECE9E1; font-size: 13px; font-weight: 600; cursor: pointer">AD</button>
+</div>
+</header>
+
+<div style="flex: 1; display: flex; flex-wrap: wrap; align-items: stretch; min-height: 0">
+
+<!-- Rail -->
+<nav aria-label="Workspaces" style="flex: 0 0 76px; border-right: 1px solid #252B30; background: #0E1113; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 12px 0">
+<a href="Main.dc.html" style="width: 60px; padding: 8px 0; border-radius: 8px; color: #A3ABAF; display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 12px">
+<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="5" r="2"></circle><circle cx="18" cy="12" r="2"></circle><circle cx="18" cy="19" r="2"></circle><path d="M6 7v9a3 3 0 0 0 3 3h7M6 12h10"></path></svg>
+Explorer</a>
+<a href="Links.dc.html" style="width: 60px; padding: 8px 0; border-radius: 8px; color: #A3ABAF; display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 12px">
+<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3v4M15 3v4M7 7h10v4a5 5 0 0 1-10 0zM12 16v5"></path></svg>
+Links</a>
+<a href="Flow.dc.html" style="width: 60px; padding: 8px 0; border-radius: 8px; color: #A3ABAF; display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 12px">
+<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="7" height="5" rx="1.5"></rect><rect x="14" y="15" width="7" height="5" rx="1.5"></rect><path d="M10 6.5h2a2 2 0 0 1 2 2v7a2 2 0 0 0 2 2"></path></svg>
+Flows</a>
+<a href="History.dc.html" style="width: 60px; padding: 8px 0; border-radius: 8px; color: #A3ABAF; display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 12px">
+<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></svg>
+History</a>
+<a href="#access" aria-current="page" style="width: 60px; padding: 8px 0; border-radius: 8px; background: #22282D; color: #ECE9E1; display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 12px">
+<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="{{accent}}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"></path></svg>
+Access</a>
+<a href="Sites.dc.html" style="width: 60px; padding: 8px 0; border-radius: 8px; color: #A3ABAF; display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 12px">
+<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l9 5-9 5-9-5z"></path><path d="M3 13l9 5 9-5"></path></svg>
+Sites</a>
+<a href="Assistant.dc.html" style="width: 60px; padding: 8px 0; border-radius: 8px; color: #A3ABAF; display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 12px">
+<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 4.7L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.8z"></path><path d="M18.5 15.5l.8 1.9 1.9.8-1.9.8-.8 1.9-.8-1.9-1.9-.8 1.9-.8z"></path></svg>
+Assistant</a>
+<a href="System.dc.html" style="width: 60px; padding: 8px 0; border-radius: 8px; color: #A3ABAF; display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 12px; margin-top: auto">
+<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9L7 7M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"></path></svg>
+System</a>
+</nav>
+
+
+<!-- Sign-in methods -->
+<aside aria-label="Sign-in methods" style="flex: 1 1 240px; max-width: 280px; min-width: 0; border-right: 1px solid #252B30; background: #13171A; display: flex; flex-direction: column">
+<nav aria-label="Access sections" style="display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 2px; padding: 10px; border-bottom: 1px solid #252B30">
+<a href="Access.dc.html" style="height: 34px; border-radius: 6px; color: #A3ABAF; font-size: 12px; display: flex; align-items: center; justify-content: center">Roles</a>
+<a href="#users" style="height: 34px; border-radius: 6px; color: #A3ABAF; font-size: 12px; display: flex; align-items: center; justify-content: center">Users</a>
+<a href="#signin" aria-current="page" style="height: 34px; border-radius: 6px; background: #22282D; color: #ECE9E1; font-size: 12px; display: flex; align-items: center; justify-content: center">Sign-in</a>
+<a href="#tokens" style="height: 34px; border-radius: 6px; color: #A3ABAF; font-size: 12px; display: flex; align-items: center; justify-content: center">Tokens</a>
+<a href="#audit" style="height: 34px; border-radius: 6px; color: #A3ABAF; font-size: 12px; display: flex; align-items: center; justify-content: center">Audit</a>
+</nav>
+<div style="padding: 14px 12px 8px; display: flex; align-items: center; justify-content: space-between">
+<span style="font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: #8E979C">Sign-in methods</span>
+<button type="button" aria-label="Add a method" style="height: 30px; padding: 0 10px; border-radius: 6px; border: 1px solid #2F373D; background: transparent; color: #C5CBCE; font-size: 12px; cursor: pointer">+ Add ▾</button>
+</div>
+<div style="padding: 0 8px 12px; display: flex; flex-direction: column; gap: 2px">
+<sc-for list="{{methods}}" as="m" hint-placeholder-count="4">
+<button type="button" onClick="{{m.pick}}" aria-pressed="{{m.on}}" style="display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 8px 10px; border: 0; border-radius: 8px; background: {{m.bg}}; color: #ECE9E1; text-align: left; cursor: pointer">
+<span style="width: 30px; height: 30px; flex: none; border-radius: 8px; background: #22282D; color: {{m.icInk}}; display: flex; align-items: center; justify-content: center; font-family: 'IBM Plex Mono', monospace; font-size: 10px; font-weight: 600">{{m.ic}}</span>
+<span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 14px; font-weight: {{m.w}}">{{m.t}}</span><span style="font-size: 12px; color: #8E979C">{{m.d}}</span></span>
+<sc-if value="{{m.hasBadge}}" hint-placeholder-val="{{false}}"><span style="min-width: 20px; height: 20px; padding: 0 6px; box-sizing: border-box; border-radius: 10px; background: #2A1F16; color: #F3A766; font-size: 11px; display: flex; align-items: center; justify-content: center">{{m.badge}}</span></sc-if>
+</button>
+</sc-for>
+</div>
+<p style="margin: auto 12px 14px; font-size: 12px; color: #8E979C; line-height: 1.5">The gateway checks who someone is; the roles decide what they may do. Secrets stay sealed on plant and are never shown again. Every change here is config and goes to the audit.</p>
+</aside>
+
+<!-- Editor -->
+<main style="flex: 999 1 520px; min-width: 0; padding: 24px 28px; display: flex; flex-direction: column; gap: 22px; box-sizing: border-box">
+<div style="display: flex; flex-wrap: wrap; align-items: flex-end; gap: 14px">
+<div style="margin-right: auto; display: flex; flex-direction: column; gap: 6px">
+<div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
+<h1 style="margin: 0; font-size: 24px; font-weight: 600">{{title}}</h1>
+<sc-for list="{{pills}}" as="p" hint-placeholder-count="2"><span style="display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px; border-radius: 12px; background: {{p.bg}}; color: {{p.ink}}; font-size: 12px">{{p.t}}</span></sc-for>
+</div>
+<p style="margin: 0; color: #A3ABAF">{{sub}}</p>
+</div>
+<sc-if value="{{hasTest}}" hint-placeholder-val="{{true}}"><button type="button" onClick="{{runTest}}" style="height: 40px; padding: 0 16px; border-radius: 8px; border: 1px solid #5A3E25; background: #1E1813; color: #F6C59A; font-size: 14px; cursor: pointer">{{testLabel}}</button></sc-if>
+</div>
+
+<!-- Connection fields -->
+<sc-if value="{{hasFields}}" hint-placeholder-val="{{true}}">
+<section aria-label="Connection" style="display: flex; flex-direction: column; gap: 10px">
+<h2 style="margin: 0; font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: #8E979C">Connection</h2>
+<div style="border: 1px solid #252B30; border-radius: 10px; background: #13171A">
+<sc-for list="{{fields}}" as="f" hint-placeholder-count="6">
+<div style="display: grid; grid-template-columns: 200px 1fr auto; align-items: center; gap: 14px; min-height: 48px; padding: 6px 14px; border-top: {{f.top}}; box-sizing: border-box">
+<span style="font-size: 13px; color: #A3ABAF">{{f.l}}</span>
+<span style="min-width: 0; display: flex; flex-direction: column; gap: 2px"><code style="font-size: 13px; color: {{f.ink}}; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{f.v}}</code><sc-if value="{{f.hasNote}}" hint-placeholder-val="{{false}}"><span style="font-size: 12px; color: {{f.noteInk}}">{{f.note}}</span></sc-if></span>
+<sc-if value="{{f.hasBtn}}" hint-placeholder-val="{{false}}"><button type="button" style="height: 30px; padding: 0 12px; border-radius: 6px; border: 1px solid #3A4249; background: transparent; color: #ECE9E1; font-size: 12px; cursor: pointer">{{f.btn}}</button></sc-if>
+</div>
+</sc-for>
+</div>
+</section>
+</sc-if>
+
+<!-- Test result -->
+<sc-if value="{{testShown}}" hint-placeholder-val="{{false}}">
+<section aria-label="Test" style="display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; border-radius: 10px; border: 1px solid {{testBorder}}; background: {{testBg}}">
+<div style="display: flex; align-items: center; gap: 10px"><span style="font-size: 14px; color: {{testInk}}">{{testTitle}}</span><sc-if value="{{testHasUser}}" hint-placeholder-val="{{false}}"><span style="margin-left: auto; display: flex; align-items: center; gap: 8px; font-size: 12px; color: #8E979C">as <code style="height: 26px; padding: 0 8px; border-radius: 6px; border: 1px solid #2F373D; background: #161A1D; color: #ECE9E1; display: flex; align-items: center">olena.k</code> · password optional</span></sc-if></div>
+<sc-for list="{{testRows}}" as="t" hint-placeholder-count="4"><div style="display: flex; gap: 10px; font-size: 13px; color: #C5CBCE; line-height: 1.45"><span style="width: 14px; flex: none; color: {{t.c}}">{{t.m}}</span><span style="flex: 1">{{t.t}}</span><code style="font-size: 12px; color: #8E979C">{{t.ms}}</code></div></sc-for>
+</section>
+</sc-if>
+
+<!-- Groups → roles -->
+<sc-if value="{{hasMap}}" hint-placeholder-val="{{true}}">
+<section aria-label="Groups to roles" style="display: flex; flex-direction: column; gap: 10px">
+<div style="display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap"><h2 style="margin: 0; font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: #8E979C">Groups → roles · read at every sign-in</h2><span style="font-size: 12px; color: #8E979C">No mapped group → no role; the person can ask (Requests)</span></div>
+<div style="border: 1px solid #252B30; border-radius: 10px; background: #13171A">
+<sc-for list="{{map}}" as="g" hint-placeholder-count="3">
+<div style="display: flex; align-items: center; gap: 14px; min-height: 52px; padding: 6px 14px; border-top: {{g.top}}; box-sizing: border-box">
+<span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 14px">{{g.name}}</span><code style="font-size: 11px; color: #8E979C; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{g.id}}</code></span>
+<span style="font-size: 12px; color: #8E979C">{{g.n}}</span>
+<span style="color: #5A6168">→</span>
+<span style="height: 32px; padding: 0 10px; border-radius: 8px; border: 1px solid {{g.rb}}; background: {{g.rbg}}; color: {{g.ri}}; display: flex; align-items: center; gap: 8px; font-family: 'IBM Plex Mono', monospace; font-size: 13px">{{g.role}} <span style="color: #8E979C">▾</span></span>
+<sc-if value="{{g.warn}}" hint-placeholder-val="{{false}}"><span title="reaches sys at config" style="font-size: 11px; padding: 2px 7px; border-radius: 4px; background: #33201B; color: #F0A28D">reaches sys</span></sc-if>
+</div>
+</sc-for>
+<button type="button" style="width: 100%; height: 44px; border: 0; border-top: 1px solid #1D2226; background: transparent; color: #A3ABAF; font-size: 13px; text-align: left; padding: 0 14px; cursor: pointer">+ Map a group</button>
+</div>
+</section>
+</sc-if>
+
+<!-- Local accounts -->
+<sc-if value="{{isLocal}}" hint-placeholder-val="{{false}}">
+<section aria-label="Who may use a local account" role="radiogroup" style="display: flex; flex-direction: column; gap: 8px">
+<h2 style="margin: 0; font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: #8E979C">Who may use a local account</h2>
+<sc-for list="{{modes}}" as="o" hint-placeholder-count="3">
+<button type="button" role="radio" aria-checked="{{o.on}}" onClick="{{o.pick}}" disabled="{{o.off}}" style="display: flex; align-items: flex-start; gap: 12px; padding: 14px 16px; border-radius: 10px; border: 1px solid {{o.border}}; background: {{o.bg}}; color: #ECE9E1; text-align: left; cursor: pointer; opacity: {{o.op}}">
+<span style="width: 16px; height: 16px; flex: none; margin-top: 2px; border-radius: 50%; border: 2px solid {{o.ring}}; box-sizing: border-box; display: flex; align-items: center; justify-content: center"><span style="width: 6px; height: 6px; border-radius: 50%; background: {{o.dot}}"></span></span>
+<span style="display: flex; flex-direction: column; gap: 4px"><span style="font-size: 14px; font-weight: 600">{{o.t}}</span><span style="font-size: 13px; color: #A3ABAF; line-height: 1.5">{{o.d}}</span></span>
+</button>
+</sc-for>
+</section>
+<section aria-label="Local accounts" style="display: flex; flex-direction: column; gap: 8px">
+<h2 style="margin: 0; font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: #8E979C">Local accounts · 2</h2>
+<div style="border: 1px solid #252B30; border-radius: 10px; background: #13171A">
+<sc-for list="{{locals}}" as="u" hint-placeholder-count="2"><div style="display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 6px 14px; border-top: {{u.top}}"><code style="font-size: 14px; width: 120px">{{u.n}}</code><span style="font-size: 12px; padding: 2px 8px; border-radius: 6px; background: #2A1F16; color: #F3A766">{{u.r}}</span><span style="flex: 1; font-size: 12px; color: #8E979C">{{u.d}}</span></div></sc-for>
+</div>
+</section>
+</sc-if>
+
+<!-- Requests -->
+<sc-if value="{{isRequests}}" hint-placeholder-val="{{false}}">
+<section aria-label="Access requests" style="display: flex; flex-direction: column; gap: 12px">
+<sc-for list="{{reqs}}" as="q" hint-placeholder-count="2">
+<div style="display: flex; flex-direction: column; gap: 12px; padding: 16px; border-radius: 12px; border: 1px solid {{q.border}}; background: #13171A">
+<div style="display: flex; align-items: center; gap: 12px">
+<span style="width: 40px; height: 40px; flex: none; border-radius: 50%; background: #22282D; color: #C5CBCE; display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 600">{{q.ini}}</span>
+<span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 15px; font-weight: 600">{{q.who}}</span><span style="font-size: 12px; color: #8E979C">{{q.via}}</span></span>
+<span style="font-size: 12px; color: #8E979C">{{q.when}}</span>
+</div>
+<span style="font-size: 13px; color: #C5CBCE; padding: 10px 12px; border-radius: 8px; background: #0E1113; border: 1px solid #1D2226; line-height: 1.5">“{{q.msg}}”</span>
+<sc-if value="{{q.open}}" hint-placeholder-val="{{true}}">
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px">
+<span style="font-size: 13px; color: #A3ABAF">Give</span>
+<span style="height: 34px; padding: 0 12px; border-radius: 8px; border: 1px solid #2F373D; background: #161A1D; display: flex; align-items: center; gap: 8px; font-family: 'IBM Plex Mono', monospace; font-size: 13px">{{q.role}} <span style="color: #8E979C">▾</span></span>
+<span style="font-size: 13px; color: #A3ABAF">for</span>
+<span style="height: 34px; padding: 0 12px; border-radius: 8px; border: 1px solid #2F373D; background: #161A1D; display: flex; align-items: center; gap: 8px; font-size: 13px">{{q.until}} <span style="color: #8E979C">▾</span></span>
+<span style="flex: 1"></span>
+<button type="button" onClick="{{q.decline}}" style="height: 36px; padding: 0 14px; border-radius: 8px; border: 1px solid #3A4249; background: transparent; color: #ECE9E1; font-size: 13px; cursor: pointer">Decline</button>
+<button type="button" onClick="{{q.give}}" style="height: 36px; padding: 0 14px; border-radius: 8px; border: 0; background: #E8893A; color: #0E1113; font-size: 13px; font-weight: 600; cursor: pointer">Give the role</button>
+</div>
+</sc-if>
+<sc-if value="{{q.closed}}" hint-placeholder-val="{{false}}"><span style="font-size: 13px; color: {{q.doneInk}}">{{q.done}}</span></sc-if>
+</div>
+</sc-for>
+<p style="margin: 0; font-size: 12px; color: #8E979C; line-height: 1.5">A role given here is added by hand: it stays when the person’s groups change, until the date you chose or until you remove it in Users. A request nobody answers ends after 7 days; the person may ask again.</p>
+</section>
+</sc-if>
+</main>
+
+<!-- Inspector: a person -->
+<aside aria-label="Check a person" style="flex: 1 1 320px; max-width: 360px; min-width: 0; border-left: 1px solid #252B30; background: #13171A; display: flex; flex-direction: column">
+<div style="padding: 18px 20px 14px; border-bottom: 1px solid #252B30; display: flex; flex-direction: column; gap: 6px">
+<span style="font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: #8E979C">Check a person</span>
+<p style="margin: 0; font-size: 13px; color: #A3ABAF; line-height: 1.5">Where their roles come from, as of their last sign-in.</p>
+</div>
+<div style="padding: 16px 20px; display: flex; flex-direction: column; gap: 14px">
+<input type="text" value="olena.k@corp.example" aria-label="Person" style="height: 36px; padding: 0 10px; border-radius: 6px; border: 1px solid #2F373D; background: #1D2226; color: #ECE9E1; font-family: 'IBM Plex Mono', monospace; font-size: 12px; box-sizing: border-box; min-width: 0">
+<div style="display: flex; flex-direction: column; border-radius: 10px; border: 1px solid #252B30; background: #161A1D">
+<sc-for list="{{person}}" as="r" hint-placeholder-count="6"><div style="display: flex; align-items: flex-start; gap: 12px; min-height: 40px; padding: 9px 14px; border-top: {{r.top}}; box-sizing: border-box; font-size: 13px"><span style="flex: none; width: 104px; color: #A3ABAF">{{r.l}}</span><span style="flex: 1; min-width: 0; color: {{r.ink}}; font-weight: {{r.w}}; line-height: 1.45">{{r.v}}</span></div></sc-for>
+</div>
+<div style="display: flex; gap: 8px">
+<button type="button" style="flex: 1; height: 34px; border-radius: 8px; border: 1px solid #3A4249; background: transparent; color: #ECE9E1; font-size: 12px; cursor: pointer">Add a role by hand</button>
+<button type="button" style="flex: 1; height: 34px; border-radius: 8px; border: 1px solid #5A3328; background: transparent; color: #F0A28D; font-size: 12px; cursor: pointer">Sign out everywhere</button>
+</div>
+<p style="margin: 0; font-size: 12px; color: #8E979C; line-height: 1.5">Turned off in Entra ID or CORP? Their sessions end at the next check (at most 4 h), or at once with Sign out everywhere.</p>
+</div>
+</aside>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"stage":{"editor":"enum","default":"oidc","options":["oidc","ldap","local","requests"]},"accent":{"editor":"color","default":"#E8893A","options":["#E8893A","#E2C15A","#E07A5F"]},"$preview":{"width":1440,"height":1240}}'>
+class Component extends DCLogic {
+  componentWillUnmount() { (this._t || []).forEach((t) => clearTimeout(t)); }
+  renderVals() {
+    const accent = this.props.accent ?? '#E8893A';
+    const st = this.state || {};
+    const pr = this.props;
+    const set = (o) => this.setState(o);
+    const TEAL = '#6CC4B0', AMBER = '#E2C15A', CORAL = '#E07A5F';
+    const stage = st.stage || pr.stage || 'oidc';
+    this._t = this._t || [];
+    const reqDone = st.reqDone || {};
+    const openReqs = 2 - Object.keys(reqDone).length;
+
+    const M = [['oidc', 'OIDC', TEAL, 'Entra ID', 'OpenID Connect · 42 people'], ['ldap', 'LDAP', TEAL, 'CORP directory', 'Active Directory · 118 people'], ['local', 'WY', '#F3A766', 'Local accounts', 'admins only · 2 accounts'], ['requests', 'REQ', AMBER, 'Access requests', openReqs ? openReqs + ' waiting' : 'none waiting']];
+    const methods = M.map((m) => { const on = m[0] === stage;
+      return { ic: m[1], icInk: m[2], t: m[3], d: m[4], on: on ? 'true' : 'false', bg: on ? '#2A1F16' : 'transparent', w: on ? 600 : 400, hasBadge: m[0] === 'requests' && openReqs > 0, badge: String(openReqs), pick: () => set({ stage: m[0], test: null }) }; });
+
+    const pill = (t, k) => ({ t, bg: { ok: '#15302A', acc: '#2A1F16', grey: '#22282D', warn: '#3A3418' }[k], ink: { ok: '#C4EBE1', acc: '#F3A766', grey: '#C5CBCE', warn: AMBER }[k] });
+    const F = {
+      oidc: [
+        ['Button on the log-in page', 'Continue with Microsoft Entra ID'],
+        ['Issuer', 'https://login.microsoftonline.com/7c1e4b…/v2.0', 'discovery read 05:02 · 2 signing keys', TEAL],
+        ['Client ID', '3f2a9c1e-5b7d-4e21-9a0c-61d2e8f4b730'],
+        ['Client secret', '●●●●●●●●●●●● set 3 Dec', 'expires 3 Jun 2027 in Entra · Studio warns 30 days before', '#8E979C', 'Replace'],
+        ['Redirect URI (add in Entra)', 'https://plant.corp.example:8446/api/sso/entra/callback', '', '', 'Copy'],
+        ['Scopes', 'openid profile email offline_access'],
+        ['Name · groups from', 'preferred_username · groups (object IDs)'],
+        ['Check again · sign in again', 'every 4 h · every 30 days']
+      ],
+      ldap: [
+        ['Servers, in order', 'ldaps://dc1.corp.local:636, ldaps://dc2.corp.local:636', 'LDAPS · CA corp-root-ca.pem (SHA-256 9A1F…44C0)', '#8E979C'],
+        ['Service account', 'CN=svc-wyrm,OU=Service,DC=corp,DC=local'],
+        ['Its password', '●●●●●●●●●●●● set 1 Dec', 'only reads users and groups', '#8E979C', 'Replace'],
+        ['Users under', 'OU=Staff,DC=corp,DC=local'],
+        ['Find a user by', '(&(objectClass=user)(sAMAccountName={user}))', 'olena.k and olena.k@corp.example both work', '#8E979C'],
+        ['Groups', 'memberOf, nested (1.2.840.113556.1.4.1941)'],
+        ['Time-out · sign in again', '5 s per server · every 30 days']
+      ]
+    };
+    const rows = (F[stage] || []).map((f, i) => ({ l: f[0], v: f[1], hasNote: !!f[2], note: f[2] || '', noteInk: f[3] || '#8E979C', hasBtn: !!f[4], btn: f[4] || '', top: i ? '1px solid #1D2226' : '0', ink: '#ECE9E1' }));
+    const MAP = {
+      oidc: [['OT-Engineers', 'e2b1c7a0-…-41f2', '12 people', 'engineer'], ['OT-Operators-Line2', '9d04aa31-…-7c90', '24 people', 'operator'], ['Plant-Admins', '51c8e6f2-…-0b13', '3 people', 'admin']],
+      ldap: [['OT-Engineers', 'CN=OT-Engineers,OU=Groups,DC=corp,DC=local', '31 people', 'engineer'], ['Shift-Operators', 'CN=Shift-Operators,OU=Groups,DC=corp,DC=local', '84 people', 'operator'], ['Control-Room', 'CN=Control-Room,OU=Groups,DC=corp,DC=local', '6 people', 'viewer']]
+    };
+    const map = (MAP[stage] || []).map((g, i) => ({ name: g[0], id: g[1], n: g[2], role: g[3], warn: g[3] === 'admin', top: i ? '1px solid #1D2226' : '0', rb: g[3] === 'admin' ? '#5A3328' : '#2F373D', rbg: g[3] === 'admin' ? '#1C1513' : '#161A1D', ri: g[3] === 'admin' ? '#F0A28D' : '#ECE9E1' }));
+
+    const test = st.test;
+    const T = {
+      oidc: [['✓', 'Discovery document of the issuer', '120 ms', TEAL], ['✓', 'Signing keys (2) and algorithms RS256', '', TEAL], ['✓', 'Client ID and secret accepted by the token endpoint', '240 ms', TEAL], ['◌', 'Redirect URI: proven only by a real sign-in. Sign in as you in the browser to finish the test.', '', AMBER]],
+      ldap: [['✓', 'dc1.corp.local:636 · TLS chain to corp-root-ca', '18 ms', TEAL], ['✓', 'Bound as svc-wyrm', '6 ms', TEAL], ['✓', 'Found CN=Olena K,OU=Staff,DC=corp,DC=local', '4 ms', TEAL], ['✓', 'Groups: OT-Engineers, All-Staff, VPN-Users (1 nested) → role engineer', '9 ms', TEAL]]
+    };
+    const testRows = (test === 'done' ? (T[stage] || []) : test === 'run' ? [['◌', 'Running…', '', accent]] : []).map((t) => ({ m: t[0], t: t[1], ms: t[2], c: t[3] }));
+    const runTest = () => { set({ test: 'run' }); this._t.push(setTimeout(() => this.setState({ test: 'done' }), 800)); };
+
+    const mode = st.mode || 'admins';
+    const MODES = [['on', 'Everyone with a local account', 'Local accounts work beside Entra ID and CORP. Use while moving people over.', false], ['admins', 'Administrators only (default with a company method)', 'Local accounts with the admin role still log in; everyone else uses Entra ID or CORP. Keep it for when the internet or the directory is down.', false], ['off', 'Nobody', 'Needs a directory on the plant network that answers: CORP does. Entra ID alone would lock everyone out when plant has no internet.', false]];
+    const modes = MODES.map((o) => { const on = o[0] === mode;
+      return { t: o[1], d: o[2], on: on ? 'true' : 'false', off: o[3], op: '1', border: on ? '#5A3E25' : '#252B30', bg: on ? '#1E1813' : '#13171A', ring: on ? accent : '#3A4249', dot: on ? accent : 'transparent', pick: () => set({ mode: o[0] }) }; });
+    const locals = [['admin', 'admin', 'last used 12 Nov · Touch ID on 1 device'], ['break-glass', 'admin', 'never used · password sealed in the site safe · audit tells everyone when it is used']].map((u, i) => ({ n: u[0], r: u[1], d: u[2], top: i ? '1px solid #1D2226' : '0' }));
+
+    const R = [['olena.k@corp.example', 'OK', 'Entra ID · groups All-Staff, OT-Viewers-Lviv · no mapped group', '05:22', 'Commissioning line 2 this week with Taras.', 'operator', '7 days'],
+      ['s.petrenko', 'SP', 'CORP · groups All-Staff, Maintenance · no mapped group', 'yesterday', 'I service the boilers on Thursdays and need to read their alarms.', 'viewer', 'no end']];
+    const reqs = R.map((q) => { const d = reqDone[q[0]];
+      return { who: q[0], ini: q[1], via: q[2], when: q[3], msg: q[4], role: q[5], until: q[6], open: !d, closed: !!d,
+        border: d ? '#252B30' : '#5A3E25', done: d === 'give' ? '✓ Given ' + q[5] + ' (' + q[6] + ') by admin · they are in' : 'Declined by admin · they were told', doneInk: d === 'give' ? TEAL : '#8E979C',
+        give: () => set({ reqDone: Object.assign({}, reqDone, { [q[0]]: 'give' }) }), decline: () => set({ reqDone: Object.assign({}, reqDone, { [q[0]]: 'decline' }) }) }; });
+
+    const P = [['Source', 'Entra ID · last sign-in 05:31 · checked again 09:31'], ['Groups', 'OT-Engineers, All-Staff'], ['From groups', 'engineer'], ['Added by hand', 'operator-line2 · by admin, 3 Dec · no end'], ['Effective', 'engineer + operator-line2 · max write', TEAL, 600], ['Devices', '1 · Touch ID on MacBook Pro']];
+    const person = P.map((r, i) => ({ l: r[0], v: r[1], ink: r[2] || '#ECE9E1', w: r[3] || 400, top: i ? '1px solid #1D2226' : '0' }));
+
+    const TITLES = {
+      oidc: ['Entra ID', [pill('OpenID Connect', 'grey'), pill('on · last sign-in 2 min ago', 'ok')], 'Microsoft Entra tenant corp.example. People sign in in their browser; plant gets a one-time code and checks the token.'],
+      ldap: ['CORP directory', [pill('LDAP · Active Directory', 'grey'), pill('on · answered in 18 ms', 'ok')], 'People type their Windows password in Studio; plant checks it against the domain controllers and reads their groups.'],
+      local: ['Local accounts', [pill('admins only', 'acc')], 'Accounts kept by plant itself, with passwords hashed by the gateway. The way in when the company’s systems are not.'],
+      requests: ['Access requests', [pill(openReqs + ' waiting', openReqs ? 'warn' : 'grey')], 'People who signed in with Entra ID or CORP but have no role on plant. Admins of plant get a notice in Studio and in the System attention panel.']
+    };
+    const tt = TITLES[stage];
+    return {
+      accent, methods, title: tt[0], pills: tt[1], sub: tt[2],
+      hasTest: stage === 'oidc' || stage === 'ldap', testLabel: stage === 'oidc' ? 'Test the connection' : 'Test with a user', runTest,
+      hasFields: stage === 'oidc' || stage === 'ldap', fields: rows, hasMap: stage === 'oidc' || stage === 'ldap', map,
+      testShown: !!test, testRows, testHasUser: stage === 'ldap',
+      testTitle: test === 'run' ? 'Testing…' : (stage === 'oidc' ? '3 of 4 checked · finish with a real sign-in' : 'olena.k would get engineer'),
+      testBorder: test === 'done' ? (stage === 'oidc' ? '#6A5A2A' : '#36705F') : '#252B30', testBg: test === 'done' ? (stage === 'oidc' ? '#1A1810' : '#15302A') : '#13171A', testInk: test === 'done' ? (stage === 'oidc' ? AMBER : '#C4EBE1') : '#ECE9E1',
+      isLocal: stage === 'local', modes, locals,
+      isRequests: stage === 'requests', reqs,
+      person
+    };
+  }
+}
+</script>
+</body>
+</html>

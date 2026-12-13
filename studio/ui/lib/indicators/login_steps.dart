@@ -69,15 +69,18 @@ class LoginSteps extends StatelessWidget {
                         ),
                 ),
               ),
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: FontSizes.md,
-                  color: i < current
-                      ? c.text3
-                      : i == current
-                      ? c.text1
-                      : c.muted,
+              // A long step (the company sign-in's) wraps under itself.
+              Flexible(
+                child: Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: FontSizes.md,
+                    color: i < current
+                        ? c.text3
+                        : i == current
+                        ? c.text1
+                        : c.muted,
+                  ),
                 ),
               ),
             ],

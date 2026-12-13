@@ -46,14 +46,38 @@ class LiveListsService extends DisposableServiceInterface {
   final _lists = <String, StreamSubscription<ListUpdate>>{};
   final _retries = <String, Timer>{};
 
+  /// Keys whose list was refused (rights, a missing node): not listed again
+  /// while they stay wanted (ADR 0062), until the key leaves the set and
+  /// comes back, a new [attach], or [forgetRefusals] (the grants changed).
+  final _refused = <String>{};
+
   /// The keys listed now.
   Set<String> get listed => _lists.keys.toSet();
+
+  /// The wanted keys whose list was refused.
+  Set<String> get refused => _refused.toSet();
 
   /// Uses [api] for the lists and opens [keys].
   void attach(WyrmApi api, Iterable<String> keys) {
     _closeAll();
+    _refused.clear();
     _api = api;
     sync(keys);
+  }
+
+  /// The grants changed: every refused key that is still wanted is listed
+  /// again.
+  void forgetRefusals() {
+    final again = _refused.where(_want.contains).toList();
+    _refused.clear();
+    if (_api == null) {
+      return;
+    }
+    for (final k in again) {
+      if (!_lists.containsKey(k) && !_retries.containsKey(k)) {
+        _open(k);
+      }
+    }
   }
 
   /// Lists each key of [keys] not listed yet and closes the ones no longer
@@ -73,11 +97,14 @@ class LiveListsService extends DisposableServiceInterface {
         _retries.remove(k)!.cancel();
       }
     }
+    _refused.removeWhere((k) => !want.contains(k));
     if (_api == null) {
       return;
     }
     for (final k in want) {
-      if (!_lists.containsKey(k) && !_retries.containsKey(k)) {
+      if (!_lists.containsKey(k) &&
+          !_retries.containsKey(k) &&
+          !_refused.contains(k)) {
         _open(k);
       }
     }
@@ -98,6 +125,8 @@ class LiveListsService extends DisposableServiceInterface {
             _listener.onListError(key, e);
             if (_lost(e)) {
               _again(key);
+            } else {
+              _refused.add(key);
             }
           },
           onDone: () {

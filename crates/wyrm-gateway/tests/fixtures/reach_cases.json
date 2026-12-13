@@ -1,0 +1,78 @@
+{
+  "about": "ADR 0062: grant cases and the reach the gateway answers for them on site `s` (reach.rs). Checked by reach::tests::the_shared_cases (Rust) and studio/business/test/reach_cases_test.dart (Studio's fallback for a gateway without `reach`: the same `any`, an `all` never above this one). Sections not listed are none/none.",
+  "site": "s",
+  "cases": [
+    {
+      "name": "admin",
+      "grants": [["wy/**", "config"]],
+      "reach": {
+        "downstream": ["config", "config"],
+        "dataflows": ["config", "config"],
+        "storage": ["config", "config"],
+        "upstream": ["config", "config"],
+        "pub": ["config", "config"],
+        "sys": ["config", "config"]
+      }
+    },
+    {
+      "name": "viewer",
+      "grants": [["wy/s/downstream/**", "read"], ["wy/s/storage/**", "read"]],
+      "reach": {
+        "downstream": ["read", "read"],
+        "storage": ["read", "read"]
+      }
+    },
+    {
+      "name": "a narrow grant before a wide one",
+      "grants": [["wy/s/downstream/plc1/**", "none"], ["wy/s/downstream/**", "write"]],
+      "reach": {
+        "downstream": ["write", "none"]
+      }
+    },
+    {
+      "name": "a none grant on all of a section",
+      "grants": [["wy/s/sys/**", "none"], ["wy/**", "read"]],
+      "reach": {
+        "downstream": ["read", "read"],
+        "dataflows": ["read", "read"],
+        "storage": ["read", "read"],
+        "upstream": ["read", "read"],
+        "pub": ["read", "read"]
+      }
+    },
+    {
+      "name": "part of a section",
+      "grants": [["wy/s/dataflows/f1/**", "read"]],
+      "reach": {
+        "dataflows": ["read", "none"]
+      }
+    },
+    {
+      "name": "a $* chunk",
+      "grants": [["wy/s/data$*/**", "read"]],
+      "reach": {
+        "dataflows": ["read", "read"]
+      }
+    },
+    {
+      "name": "a grant of another site",
+      "grants": [["wy/edge/**", "config"]],
+      "reach": {}
+    },
+    {
+      "name": "any site",
+      "grants": [["wy/*/downstream/**", "write"]],
+      "reach": {
+        "downstream": ["write", "write"]
+      }
+    },
+    {
+      "name": "capped by max",
+      "grants": [["wy/s/downstream/**", "config"]],
+      "max": "read",
+      "reach": {
+        "downstream": ["read", "read"]
+      }
+    }
+  ]
+}

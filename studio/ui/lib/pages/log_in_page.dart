@@ -1,15 +1,21 @@
+import 'package:equatable/equatable.dart';
+import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../alerts/trust_card.dart';
+import '../alerts/unlock_notice.dart';
 import '../alerts/unreachable_alert.dart';
 import '../buttons/find_network_button.dart';
 import '../buttons/log_in_button.dart';
 import '../buttons/recent_chip.dart';
+import '../buttons/sso_button.dart';
 import '../containers/discover_panel.dart';
 import '../containers/login_hero.dart';
+import '../containers/no_role_panel.dart';
 import '../containers/rise.dart';
 import '../containers/shake.dart';
+import '../containers/sso_waiting_card.dart';
 import '../containers/unlock_offer.dart';
 import '../containers/unlock_panel.dart';
 import '../containers/welcome_panel.dart';
@@ -19,6 +25,7 @@ import '../indicators/login_steps.dart';
 import '../indicators/status_dot.dart';
 import '../inputs/boxed_form_field.dart';
 import '../inputs/check_row.dart';
+import '../inputs/kind_switch_form_field.dart';
 import '../models/gateway_note.dart';
 import '../models/tone.dart';
 import '../models/value_changed.dart';
@@ -84,8 +91,44 @@ class LogInPage extends StatefulWidget {
     this.onUsePassword,
     this.onAnotherAccount,
     this.tlsTone = Tone.good,
+    this.signIn,
+    this.onSso,
+    this.onLocalAccount,
+    this.ssoWait,
+    this.onSsoAgain,
+    this.onSsoCancel,
+    this.noRole,
+    this.onAskAccess,
+    this.onSignOut,
     super.key,
   });
+
+  /// The company sign-in of the gateway in the field (company-signin.md
+  /// §1, boards `SignIn`, `SignInSsoOnly`, `SignInLdapDown`,
+  /// `SignInIdpDown`); null: the form of `login.md`.
+  final SignInFormVm? signIn;
+
+  /// A company sign-in button was pressed: its [SsoButtonVm.id].
+  final ValueChanged<String>? onSso;
+
+  /// The link `Local administrator account` under the buttons.
+  final VoidCallback? onLocalAccount;
+
+  /// The sign-in goes on in the browser (board `SignInWaiting`): the card
+  /// in place of the fields.
+  final SsoWaitingCardVm? ssoWait;
+
+  /// Null while there is no address to open again.
+  final VoidCallback? onSsoAgain;
+  final VoidCallback? onSsoCancel;
+
+  /// The account has no role yet (boards `SignInNoRole`, `SignInAsked`):
+  /// the panel in place of the fields.
+  final NoRolePanelVm? noRole;
+
+  /// `Ask for access`: the message as typed.
+  final ValueChanged<String>? onAskAccess;
+  final VoidCallback? onSignOut;
 
   /// The main gateway URL (the first of the comma list).
   final FieldVm<String?> gateway;
@@ -377,6 +420,28 @@ class _LogInPageState extends State<LogInPage> {
                 onDontAsk: widget.onOfferDontAsk ?? () {},
               ),
             ),
+            (null, null, _) when widget.noRole != null => KeyedSubtree(
+              key: const ValueKey('noRole'),
+              child: _aside(
+                context,
+                NoRolePanel(
+                  vm: widget.noRole!,
+                  onAsk: widget.onAskAccess ?? (_) {},
+                  onSignOut: widget.onSignOut ?? () {},
+                ),
+              ),
+            ),
+            (null, null, _) when widget.ssoWait != null => KeyedSubtree(
+              key: const ValueKey('ssoWait'),
+              child: _aside(
+                context,
+                SsoWaitingCard(
+                  vm: widget.ssoWait!,
+                  onAgain: widget.onSsoAgain,
+                  onCancel: widget.onSsoCancel ?? () {},
+                ),
+              ),
+            ),
             (null, null, final unlock?) => KeyedSubtree(
               key: const ValueKey('unlock'),
               child: UnlockPanel(
@@ -405,7 +470,6 @@ class _LogInPageState extends State<LogInPage> {
   );
 
   Widget _fields(BuildContext context) {
-    final c = context.colors;
     final busy = widget.isWaiting;
     return BaseForm(
       builder: (context, form) {
@@ -419,27 +483,7 @@ class _LogInPageState extends State<LogInPage> {
           crossAxisAlignment: .stretch,
           spacing: 22,
           children: [
-            Rise(
-              child: Column(
-                crossAxisAlignment: .start,
-                spacing: 6,
-                children: [
-                  Text(
-                    S.current.logIn,
-                    style: TextStyle(
-                      fontSize: FontSizes.pageTitle,
-                      fontWeight: .w600,
-                      letterSpacing: Trackings.pageTitle,
-                      color: c.text1,
-                    ),
-                  ),
-                  Text(
-                    S.current.logInLead,
-                    style: TextStyle(fontSize: FontSizes.lg, color: c.text3),
-                  ),
-                ],
-              ),
-            ),
+            _title(context),
             if (widget.unreachable case final alert?)
               Rise(
                 child: UnreachableAlert(
@@ -483,6 +527,8 @@ class _LogInPageState extends State<LogInPage> {
                       ),
                     ),
                   )
+                else if (widget.signIn case final signIn?)
+                  ..._signIn(context, signIn, submit)
                 else ...[
                   Rise(order: 2, child: _user()),
                   Rise(order: 3, child: _password(submit)),
@@ -510,12 +556,163 @@ class _LogInPageState extends State<LogInPage> {
     );
   }
 
+  /// `Log in` and its lead.
+  Widget _title(BuildContext context) {
+    final c = context.colors;
+    return Rise(
+      child: Column(
+        crossAxisAlignment: .start,
+        spacing: AppSpacing.cardLines,
+        children: [
+          Text(
+            S.current.logIn,
+            style: TextStyle(
+              fontSize: FontSizes.pageTitle,
+              fontWeight: .w600,
+              letterSpacing: Trackings.pageTitle,
+              color: c.text1,
+            ),
+          ),
+          Text(
+            S.current.logInLead,
+            style: TextStyle(fontSize: FontSizes.lg, color: c.text3),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// The title, [child] in place of the fields, and the footer: a browser
+  /// sign-in that is waiting, an account without a role.
+  Widget _aside(BuildContext context, Widget child) => Column(
+    crossAxisAlignment: .stretch,
+    spacing: AppSpacing.logInBlocks,
+    children: [
+      _title(context),
+      Rise(order: 1, child: child),
+      Rise(order: 2, child: _footer(context)),
+    ],
+  );
+
+  /// The company sign-in under the gateway (company-signin.md §1): its
+  /// buttons, then, where a password is a way in, the divider, the kinds
+  /// of account, the notice of a directory that did not answer, user and
+  /// password side by side, the hint, a refusal and `Log in`.
+  List<Widget> _signIn(
+    BuildContext context,
+    SignInFormVm vm,
+    VoidCallback submit,
+  ) {
+    final c = context.colors;
+    final busy = widget.isWaiting;
+    final small = TextStyle(
+      fontSize: FontSizes.sm,
+      height: LineHeights.body,
+      color: c.text4,
+    );
+    return [
+      if (vm.sso.isNotEmpty)
+        Rise(
+          order: 2,
+          child: Column(
+            crossAxisAlignment: .stretch,
+            spacing: AppSpacing.signInWays,
+            children: [
+              for (final b in vm.sso)
+                SsoButton(
+                  key: ValueKey(b.id),
+                  vm: b,
+                  onPressed: busy || widget.onSso == null
+                      ? null
+                      : () => widget.onSso!(b.id),
+                ),
+            ],
+          ),
+        ),
+      if (vm.divider case final or?)
+        Rise(
+          order: 2,
+          child: Row(
+            spacing: AppSpacing.signInMark,
+            children: [
+              Expanded(child: Divider(color: c.line1)),
+              Text(or, style: small),
+              Expanded(child: Divider(color: c.line1)),
+            ],
+          ),
+        ),
+      if (vm.kinds case final kinds?)
+        Rise(order: 3, child: KindSwitchFormField(vm: kinds)),
+      if (vm.notice case final notice?) UnlockNotice(vm: notice),
+      if (vm.form)
+        Rise(
+          order: 3,
+          child: Column(
+            crossAxisAlignment: .stretch,
+            spacing: AppSpacing.logInFields,
+            children: [
+              Row(
+                crossAxisAlignment: .start,
+                spacing: AppSpacing.signInMark,
+                children: [
+                  Expanded(child: _user(vm.userLabel)),
+                  Expanded(child: _password(submit)),
+                ],
+              ),
+              if (vm.hint case final hint?) Text(hint, style: small),
+              if (vm.refusal case final refusal?)
+                Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    refusal,
+                    style: TextStyle(
+                      fontSize: FontSizes.md,
+                      height: LineHeights.body,
+                      color: c.badText,
+                    ),
+                  ),
+                ),
+              if (widget.remember case final remember?)
+                CheckRow(
+                  vm: remember,
+                  label: S.current.rememberGatewayAndUser,
+                ),
+              LogInButton(onPressed: submit, busy: busy, outlined: vm.outlined),
+              if (busy && widget.steps.isNotEmpty)
+                LoginSteps(steps: widget.steps, current: widget.step),
+            ],
+          ),
+        ),
+      if (vm.localLink case final link?)
+        Rise(
+          order: 3,
+          child: Center(
+            child: InkWell(
+              onTap: busy ? null : widget.onLocalAccount,
+              child: Padding(
+                padding: Insets.textLink,
+                child: Text(
+                  link,
+                  style: TextStyle(
+                    fontSize: FontSizes.md,
+                    color: c.text2,
+                    decoration: .underline,
+                    decorationColor: c.text2,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+    ];
+  }
+
   /// The panel or the trust card is open.
   bool get _finding => widget.discover != null || widget.trust != null;
 
-  Widget _user() => BoxedFormField(
+  Widget _user([String? label]) => BoxedFormField(
     vm: widget.user,
-    label: S.current.user,
+    label: label ?? S.current.user,
     autofillHints: const [AutofillHints.username],
     textInputAction: .next,
   );
@@ -579,7 +776,7 @@ class _LogInPageState extends State<LogInPage> {
         ),
         if (widget.gatewayNote case final note?)
           Text(
-            note.text,
+            [note.text, ?widget.signIn?.note].join(' · '),
             style: TextStyle(
               fontSize: FontSizes.sm,
               color: bad ? c.badText : c.text4,
@@ -685,6 +882,73 @@ class _LogInPageState extends State<LogInPage> {
       ),
     );
   }
+}
+
+/// The company sign-in of the log-in form, worded (company-signin.md §1).
+final class SignInFormVm extends Equatable {
+  const SignInFormVm({
+    required this.sso,
+    required this.form,
+    this.note,
+    this.divider,
+    this.kinds,
+    this.notice,
+    this.userLabel,
+    this.hint,
+    this.refusal,
+    this.outlined = false,
+    this.localLink,
+  });
+
+  /// One button per sign-in in the browser.
+  final IList<SsoButtonVm> sso;
+
+  /// A password is a way in here: the fields and `Log in` show.
+  final bool form;
+
+  /// After the gateway's status line: `sign-in: Entra ID, CORP directory`.
+  final String? note;
+
+  /// `or with a password`, between the buttons and the form.
+  final String? divider;
+
+  /// The kinds of account: a directory's id, or null for the gateway's
+  /// own local accounts.
+  final ChoiceVm<String?>? kinds;
+
+  /// A directory did not answer (board `SignInLdapDown`).
+  final UnlockNoticeVm? notice;
+
+  /// The user field's label (`CORP user`); the plain one when null.
+  final String? userLabel;
+
+  /// What to type, under the fields.
+  final String? hint;
+
+  /// Why the gateway did not take the log-in, in coral under the fields.
+  final String? refusal;
+
+  /// A company sign-in button is the main way: `Log in` is outlined.
+  final bool outlined;
+
+  /// `Local administrator account`: opens the form (board
+  /// `SignInSsoOnly`).
+  final String? localLink;
+
+  @override
+  List<Object?> get props => [
+    sso,
+    form,
+    note,
+    divider,
+    kinds,
+    notice,
+    userLabel,
+    hint,
+    refusal,
+    outlined,
+    localLink,
+  ];
 }
 
 /// The board's lock: `M6 11h12v9H6z M8 11V7a4 4 0 0 1 8 0v4`, stroke 2.

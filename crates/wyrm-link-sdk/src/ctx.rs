@@ -363,7 +363,54 @@ pub(crate) struct Inner {
     pub driver_timeout: std::time::Duration,
     /// Paths whose `~meta` or `~val` a requester read ([`LinkCtx::reads`]).
     reads: tokio::sync::broadcast::Sender<String>,
+    /// The link task's inbox of its own events ([`LinkCtx::post`]), set by
+    /// the runtime once the link task exists.
+    events: std::sync::OnceLock<tokio::sync::mpsc::Sender<LinkEvent>>,
 }
+
+/// An event a link's own tasks post to its link task ([`LinkCtx::post`]),
+/// handled by [`crate::Link::on_event`] in order with sets and invokes.
+pub type LinkEvent = Box<dyn std::any::Any + Send>;
+
+/// Events waiting for the link task at most; [`LinkCtx::post`] beyond is refused.
+pub const EVENT_DEPTH: usize = 64;
+
+/// Why [`LinkCtx::post`] refused an event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PostErrorKind {
+    /// The inbox holds [`EVENT_DEPTH`] events: the link is busy.
+    Full,
+    /// The link task ended: the link stopped.
+    Closed,
+    /// The link has no link task yet (during `start`).
+    NotStarted,
+}
+
+/// An event [`LinkCtx::post`] refused, given back with the reason.
+pub struct PostError<E> {
+    pub kind: PostErrorKind,
+    pub event: E,
+}
+
+impl<E> std::fmt::Debug for PostError<E> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PostError")
+            .field("kind", &self.kind)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<E> std::fmt::Display for PostError<E> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self.kind {
+            PostErrorKind::Full => "the link is busy",
+            PostErrorKind::Closed => "the link stopped",
+            PostErrorKind::NotStarted => "the link has not started yet",
+        })
+    }
+}
+
+impl<E> std::error::Error for PostError<E> {}
 
 /// What the host hands to a new [`LinkCtx`] besides its address.
 pub(crate) struct HostState {
@@ -419,6 +466,7 @@ impl LinkCtx {
             grants: host.grants,
             driver_timeout: host.driver_timeout,
             reads: tokio::sync::broadcast::channel(64).0,
+            events: std::sync::OnceLock::new(),
         }));
         // in a `link{id}` span of its own, so that the link's log filter takes its lines
         let span = tracing::error_span!("link", id = %link);
@@ -1097,6 +1145,42 @@ impl LinkCtx {
     /// [`Link::call_timeout`](crate::Link::call_timeout)).
     pub fn driver_timeout(&self) -> std::time::Duration {
         self.0.driver_timeout
+    }
+
+    /// Hand `ev` to the link task, which runs [`crate::Link::on_event`] with
+    /// it between its sets and invokes (a task of the link asks the link for
+    /// a change of its tree: a device that dialled in). Never waits: refused
+    /// with the event given back when the inbox is full ([`EVENT_DEPTH`]),
+    /// the link stopped or it has no link task yet (during `start`).
+    pub fn post<E: std::any::Any + Send>(&self, ev: E) -> std::result::Result<(), PostError<E>> {
+        let Some(tx) = self.0.events.get() else {
+            return Err(PostError {
+                kind: PostErrorKind::NotStarted,
+                event: ev,
+            });
+        };
+        // Room first, so that a refused event comes back as it was.
+        match tx.try_reserve() {
+            Ok(permit) => {
+                permit.send(Box::new(ev));
+                Ok(())
+            }
+            Err(tokio::sync::mpsc::error::TrySendError::Full(())) => Err(PostError {
+                kind: PostErrorKind::Full,
+                event: ev,
+            }),
+            Err(tokio::sync::mpsc::error::TrySendError::Closed(())) => Err(PostError {
+                kind: PostErrorKind::Closed,
+                event: ev,
+            }),
+        }
+    }
+
+    /// The runtime's inbox for [`LinkCtx::post`].
+    pub(crate) fn set_events(&self, tx: tokio::sync::mpsc::Sender<LinkEvent>) {
+        if self.0.events.set(tx).is_err() {
+            tracing::debug!("the link's event inbox was set already");
+        }
     }
 
     /// Lay the broker's overlays over the tree (ADR 0016) and publish the

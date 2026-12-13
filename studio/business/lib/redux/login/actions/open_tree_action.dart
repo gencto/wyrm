@@ -2,6 +2,10 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:async_redux/async_redux.dart';
+import 'package:models/preload_step.dart';
+import 'package:wyrm_client/wyrm_client.dart' show Perm, SiteSection;
+
+import '../../../wyrm/explorer.dart' show sectionOf;
 
 import '../../app_state.dart';
 import '../../common/action.dart';
@@ -24,6 +28,11 @@ import 'start_preload_reads_action.dart';
 /// 3. the links (`RetrieveLinksAction`);
 /// 4. the sites of the switcher (`RetrieveSitesAction`).
 ///
+/// A step the role does not reach is left out, and the welcome does not
+/// list it (ADR 0062): the flows and their blocks need `dataflows`, the
+/// links need `sys`, and the tree lists only the sections the role
+/// reaches.
+///
 /// Each step waits at most [perStep]; the whole welcome at most [atMost] and
 /// at least [atLeast], so it neither flashes nor holds the user. A step that
 /// does not finish in time goes on in the background; a step the deadline
@@ -41,11 +50,27 @@ class OpenTreeAction extends Action {
   final Duration atMost;
   final Duration perStep;
 
-  /// The tree sections read before Studio opens.
+  /// The tree sections read before Studio opens, when the role reaches
+  /// them.
   static const sections = ['downstream', 'dataflows', 'storage'];
 
-  /// How many steps the welcome shows.
+  /// The steps of a role that reaches everything.
   static const steps = 5;
+
+  /// The sections of [sections] the role reaches.
+  List<String> get _sections => [
+    for (final s in sections)
+      if (site.reaches(sectionOf(s), Perm.list)) s,
+  ];
+
+  /// The steps of the welcome the role reaches.
+  List<PreloadStep> get _steps => [
+    PreloadStep.tree,
+    if (site.reaches(SiteSection.dataflows, Perm.list)) PreloadStep.flows,
+    if (site.reaches(SiteSection.dataflows, Perm.read)) PreloadStep.blocks,
+    if (site.reaches(SiteSection.sys, Perm.list)) PreloadStep.links,
+    PreloadStep.sites,
+  ];
 
   @override
   Future<AppState?> reduce() async {
@@ -56,14 +81,16 @@ class OpenTreeAction extends Action {
     final clock = Stopwatch()..start();
     final shown = Future<void>.delayed(atLeast);
     final late = <int>[];
-    dispatchSync(SetPreloadAction(0));
+    final plan = _steps;
+    final steps = plan.length;
+    dispatchSync(SetPreloadAction(0, steps: plan));
 
     for (var i = 0; i < steps; i++) {
       final left = atMost - clock.elapsed;
       if (left > Duration.zero) {
         final wait = left < perStep ? left : perStep;
         final done = await _start(
-          i,
+          plan[i],
           root,
         ).timeout(wait, onTimeout: () => false);
         if (!done) {
@@ -76,7 +103,7 @@ class OpenTreeAction extends Action {
       // starts reads, it changes no state), told with the board's end.
       dispatchSync(
         StartPreloadReadsAction([
-          for (var j = i; j < steps; j++) ?_action(j, root),
+          for (var j = i; j < steps; j++) ?_action(plan[j], root),
         ]),
         notify: false,
       );
@@ -89,31 +116,38 @@ class OpenTreeAction extends Action {
     return null;
   }
 
-  /// The read of step [i]; null for the block catalogue already read this
+  /// The read of [step]; null for the block catalogue already read this
   /// session.
-  ReduxAction<AppState>? _action(int i, String root) => switch (i) {
-    0 => RetrieveNodesAction(preload: sections.sublist(1), quiet: true),
-    1 => RetrieveFlowsAction(quiet: true),
-    2 when flows.blockTypes.isNotEmpty => null,
-    2 => RetrieveBlockTypesAction(quiet: true),
-    3 => RetrieveLinksAction(quiet: true),
-    _ => RetrieveSitesAction(quiet: true),
-  };
+  ReduxAction<AppState>? _action(PreloadStep step, String root) =>
+      switch (step) {
+        PreloadStep.tree => RetrieveNodesAction(
+          preload: [
+            for (final s in _sections)
+              if (s != 'downstream') s,
+          ],
+          quiet: true,
+        ),
+        PreloadStep.flows => RetrieveFlowsAction(quiet: true),
+        PreloadStep.blocks when flows.blockTypes.isNotEmpty => null,
+        PreloadStep.blocks => RetrieveBlockTypesAction(quiet: true),
+        PreloadStep.links => RetrieveLinksAction(quiet: true),
+        PreloadStep.sites => RetrieveSitesAction(quiet: true),
+      };
 
-  /// Starts step [i]; completes with whether it finished well. The tree
-  /// (step 0) is done when each section has answered its list, which comes
+  /// Starts [step]; completes with whether it finished well. The tree is
+  /// done when each section it reads has answered its list, which comes
   /// after its read returns.
-  Future<bool> _start(int i, String root) async {
-    final action = _action(i, root);
+  Future<bool> _start(PreloadStep step, String root) async {
+    final action = _action(step, root);
     if (action == null) {
       return true;
     }
-    if (i != 0) {
+    if (step != PreloadStep.tree) {
       return _ok(dispatchAndWait(action));
     }
     // It opens the live lists and returns; the lists answer later.
     await dispatchAndWait(action);
-    final keys = [for (final s in sections) '$root/$s'];
+    final keys = [for (final s in _sections) '$root/$s'];
     try {
       await store.waitCondition(
         (_) => keys.every(nodes.listed.contains),

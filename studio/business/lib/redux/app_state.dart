@@ -24,7 +24,9 @@ import 'peers/models/peers_state.dart';
 import 'problems/models/problems_state.dart';
 import 'quarantine/models/quarantine_state.dart';
 import 'session/models/session_state.dart';
+import 'sign_in_admin/models/sign_in_admin_state.dart';
 import 'site/models/site_state.dart';
+import 'sso_attempt/models/sso_attempt_state.dart';
 import 'system/models/system_state.dart';
 import 'tasks/models/tasks_state.dart';
 import 'theme/models/theme_state.dart';
@@ -73,6 +75,8 @@ abstract class AppState with _$AppState {
     required DiscoveryState discovery,
     required ClockState clock,
     required ViewEditorState viewEditor,
+    required SsoAttemptState ssoAttempt,
+    required SignInAdminState signInAdmin,
   }) = _AppState;
 
   factory AppState.initial() => const AppState(
@@ -108,5 +112,7 @@ abstract class AppState with _$AppState {
     discovery: DiscoveryState(),
     clock: ClockState(),
     viewEditor: ViewEditorState(),
+    ssoAttempt: SsoAttemptState(),
+    signInAdmin: SignInAdminState(),
   );
 }

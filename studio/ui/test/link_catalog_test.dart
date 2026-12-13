@@ -3,6 +3,7 @@ import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ui/containers/catalog_card.dart';
 import 'package:ui/containers/catalog_words.dart';
+import 'package:ui/models/disabled.dart';
 import 'package:ui/models/link_run_mode.dart';
 import 'package:ui/pages/link_install_page.dart';
 
@@ -188,6 +189,45 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.tap(find.text(S.current.acceptRequestedRights));
     expect(ticks, [true]);
+  });
+
+  // A broker on the way that takes no config from above drops the install
+  // (ADR 0018): its card says so, and no longer says "config allowed"
+  // (owner report 2026-12-10: the install ended as `timeout: no reply`).
+  testWidgets('a broker that takes no config from above says why', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1440, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    const closed = UpstreamConfigOff('edge', 'operion');
+    await tester.pumpWidget(
+      frame(
+        LinkInstallPage(
+          vm: const LinkInstallVm(
+            site: 'operion',
+            from: InstallFrom.official,
+            steps: [InstallStepKey.run],
+            step: InstallStepKey.run,
+            broker: 'operion',
+            mode: LinkRunMode.embedded,
+            name: 'bot',
+            brokers: [
+              InstallBrokerVm(site: 'operion', here: true),
+              InstallBrokerVm(site: 'edge', here: false, refused: closed),
+              InstallBrokerVm(site: 'plant', here: false),
+            ],
+          ),
+          onClose: () {},
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(find.text(closed.text), findsOneWidget);
+    expect(closed.text, contains('allow_config'));
+    // only the open one below says config is allowed
+    expect(find.text(S.current.configAllowed), findsOneWidget);
   });
 
   test(

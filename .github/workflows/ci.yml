@@ -180,7 +180,7 @@ jobs:
       - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
         # the Dart of Studio's Flutter (studio/pubspec.yaml): the committed
         # `*.freezed.dart` files are formatted by it
-        with: { sdk: 3.14.0 }
+        with: { sdk: 3.14.2 }
       - run: dart pub get
         working-directory: dart/wyrm_core
       - run: dart analyze --fatal-infos

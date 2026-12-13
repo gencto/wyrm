@@ -46,7 +46,8 @@ wyrm-link-sdk = { workspace = true, features = ["harness"] }
 wyrm-filestore = { workspace = true, features = ["testkit"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
 # A service account key made per test run (no private key in the repository).
-rsa = "0.9"
+rsa = "0.10"
+rand = "0.10"
 serde_json.workspace = true
 
 # The package (ADR 0021): `wyr link pack`.

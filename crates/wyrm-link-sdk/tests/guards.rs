@@ -465,3 +465,82 @@ async fn limited_keys_are_scoped() {
     );
     h.stop().await;
 }
+
+/// What [`Batcher`] saw: the result of a post during `start`, the size of
+/// each batch of events it was handed, and whether one waits in it.
+static POSTED_IN_START: std::sync::Mutex<Option<wyrm_link_sdk::ctx::PostErrorKind>> =
+    std::sync::Mutex::new(None);
+static BATCHES: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
+static HOLD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+static HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+struct Batcher;
+
+impl Link for Batcher {
+    const NAME: &'static str = "batcher";
+    const VERSION: &'static str = "0";
+    type Config = ();
+
+    async fn start(_: (), ctx: LinkCtx) -> wyrm_link_sdk::Result<Self> {
+        let e = ctx.post(0u32).expect_err("no link task yet");
+        assert_eq!(e.event, 0);
+        *POSTED_IN_START.lock().unwrap() = Some(e.kind);
+        Ok(Batcher)
+    }
+
+    async fn on_events(&mut self, evs: Vec<wyrm_link_sdk::ctx::LinkEvent>) {
+        BATCHES.lock().unwrap().push(evs.len());
+        while HOLD.load(std::sync::atomic::Ordering::SeqCst) {
+            HELD.store(true, std::sync::atomic::Ordering::SeqCst);
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+}
+
+/// `post` says why it refused and gives the event back (not started, full,
+/// stopped); the events that waited together reach the link in one batch.
+#[tokio::test(flavor = "multi_thread")]
+async fn posted_events_come_in_batches_and_refusals_say_why() {
+    use std::sync::atomic::Ordering::SeqCst;
+    use wyrm_link_sdk::ctx::{PostErrorKind, EVENT_DEPTH};
+    let h = TestHarness::<Batcher>::start(()).await;
+    assert_eq!(
+        *POSTED_IN_START.lock().unwrap(),
+        Some(PostErrorKind::NotStarted)
+    );
+    let ctx = h.ctx().clone();
+    ctx.post(1u32).unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while !HELD.load(SeqCst) {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the first event never came"
+        );
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    for i in 0..EVENT_DEPTH {
+        ctx.post(u32::try_from(i).unwrap() + 2).unwrap();
+    }
+    let e = ctx.post(999u32).expect_err("the inbox is full");
+    assert_eq!((e.kind, e.event), (PostErrorKind::Full, 999));
+    assert_eq!(e.to_string(), "the link is busy");
+    HOLD.store(false, SeqCst);
+    while BATCHES.lock().unwrap().len() < 2 {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the burst never came"
+        );
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!(*BATCHES.lock().unwrap(), [1, EVENT_DEPTH]);
+    h.stop().await;
+    loop {
+        match ctx.post(7u32) {
+            Err(e) if e.kind == PostErrorKind::Closed => break,
+            r => {
+                assert!(tokio::time::Instant::now() < deadline, "still open: {r:?}");
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }
+    }
+}

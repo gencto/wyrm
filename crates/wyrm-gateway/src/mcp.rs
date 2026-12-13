@@ -199,3 +199,87 @@ pub(crate) fn router(st: AppState) -> Option<Router<AppState>> {
             .layer(axum::middleware::from_fn_with_state(st, authenticate)),
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::signin::attrs::{
+        AttrMapping, AttrRow, AttrSource, AttrType, AttrValue, Read, RowRead,
+    };
+    use crate::signin::store::{tests::ldap, Method};
+    use crate::users::Op;
+
+    /// The MCP `whoami` never carries identity attributes (ADR 0061, owner decision
+    /// 2026-12-08): they would go to the LLM provider. The table holds values for the user,
+    /// and `whoami` still shows none of them.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn whoami_never_carries_attributes() {
+        let dir = std::env::temp_dir().join(format!("wyrm-mcp-attrs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cfg = crate::GatewayConfig::new("plant", dir, "127.0.0.1:0".parse().unwrap());
+        let gw = crate::Gateway::open(cfg, b"k").unwrap();
+        let mut l = ldap("corp");
+        l.attributes = Some(Box::new(AttrMapping {
+            rows: vec![AttrRow {
+                name: "department".into(),
+                from: "department".into(),
+                kind: AttrType::Text,
+                field: None,
+                transform: None,
+            }],
+            from: AttrSource::IdToken,
+            picture_hosts: vec![],
+        }));
+        gw.put_method(Method::Ldap(l), None, true).unwrap();
+        let now = wyrm_core::clock::now_s();
+        gw.store()
+            .apply(Op::Company {
+                name: "olena".into(),
+                source: "corp".into(),
+                subject: "s-1".into(),
+                roles: vec!["operator".into()],
+                groups: vec![],
+                at: now,
+                sign_in: true,
+            })
+            .unwrap();
+        let read = Read {
+            rows: vec![RowRead {
+                name: "department".into(),
+                from: "department".into(),
+                value: Ok(AttrValue::Text("Packaging-4417".into())),
+                cut: 0,
+            }],
+        };
+        gw.keep_attrs("olena", &Ok(read));
+        assert_eq!(gw.attrs_seen("olena").values.len(), 1, "the table holds it");
+
+        let u = gw.user("olena").unwrap();
+        let who = crate::signin::SignedIn {
+            name: "olena".into(),
+            roles: u.roles.clone(),
+            gen: u.gen,
+            amr: crate::session::Amr::Password,
+            groups: vec![],
+        };
+        let (token, _) = gw.mint_session(&who).unwrap();
+        let p = gw.authenticate(&token).unwrap();
+        let session = zenoh::open(wyrm_link_sdk::harness::isolated_config())
+            .await
+            .unwrap();
+        let ig = InGateway {
+            st: AppState {
+                gw: gw.clone(),
+                session,
+                stop: tokio::sync::watch::channel(false).1,
+            },
+            pipes: Mutex::default(),
+        };
+        let me = format!("{:?}", ig.me(&p));
+        assert!(me.contains("olena"), "{me}");
+        assert!(
+            !me.contains("Packaging") && !me.contains("department"),
+            "{me}"
+        );
+    }
+}

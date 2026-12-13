@@ -365,6 +365,16 @@ impl<D: Driver> Framework<D> {
         Ok(Value::Map(found))
     }
 
+    /// The names of all the devices of `conn`, whatever their state.
+    fn dev_names(&self, conn: &str) -> Arc<BTreeSet<String>> {
+        Arc::new(
+            self.conns
+                .get(conn)
+                .map(|c| c.devices.keys().cloned().collect())
+                .unwrap_or_default(),
+        )
+    }
+
     /// The runtime view of a connection's devices (valid, enabled ones).
     fn dev_map(&self, conn: &str) -> DevMap<D> {
         let mut out = DevMap::new();
@@ -527,9 +537,11 @@ impl<D: Driver> Framework<D> {
                     );
                     (task, nudge)
                 });
+                let gen = run_token();
                 let view = Arc::new(tokio::sync::RwLock::new(View {
-                    gen: 0,
+                    gen,
                     devs: devs.clone(),
+                    names: self.dev_names(name),
                     since: tokio::time::Instant::now(),
                 }));
                 let owner = tokio::spawn(
@@ -545,13 +557,13 @@ impl<D: Driver> Framework<D> {
                     )
                     .in_current_span(),
                 );
-                let (tickers, tick_stop) = self.start_tickers(&devs, &tx, &view, 0, server).await;
+                let (tickers, tick_stop) = self.start_tickers(&devs, &tx, &view, gen, server).await;
                 let run = ConnRun {
                     tx,
                     acting,
                     note,
                     view,
-                    gen: 0,
+                    gen,
                     stop,
                     owner,
                     tickers,
@@ -655,6 +667,14 @@ impl<D: Driver> Framework<D> {
             timeout_ms,
             slot,
         } = found;
+        // A device action whose answer is a folder to import (ADR 0059):
+        // the link task imports it and answers the caller.
+        let import = match (&dev, &point) {
+            (Some(d), None) if D::reads_folder(action) => {
+                Some((self.ctx.clone(), conn.clone(), d.clone(), action.to_owned()))
+            }
+            _ => None,
+        };
         let run = self
             .conns
             .get(&conn)
@@ -679,6 +699,7 @@ impl<D: Driver> Framework<D> {
             tx: Some(tx),
             slot: run.acting.clone(),
         };
+        let gen = run.gen;
         let bound = timeout_ms.map(|ms| Duration::from_millis(ms.into()));
         // The SDK's bound on this call, counted from the request.
         let deadline = out.since() + bound.unwrap_or_else(|| self.ctx.driver_timeout());
@@ -691,7 +712,7 @@ impl<D: Driver> Framework<D> {
                 point,
                 action: action.to_owned(),
                 args,
-                gen: run.gen,
+                gen,
                 bound,
                 deadline,
                 reply,
@@ -707,7 +728,28 @@ impl<D: Driver> Framework<D> {
         tokio::spawn(
             async move {
                 let _ = match rx.await {
-                    Ok(Ok(v)) => out.reply(v).await,
+                    Ok(Ok(v)) => match import {
+                        Some((ctx, conn, dev, action)) => {
+                            let ev = FwEvent::<D>::Import {
+                                conn,
+                                gen,
+                                dev,
+                                action,
+                                answer: v,
+                                out,
+                            };
+                            match ctx.post(ev) {
+                                Ok(()) => Ok(()),
+                                Err(e) => {
+                                    let FwEvent::Import { out, .. } = e.event else {
+                                        return;
+                                    };
+                                    out.error(post_refused(e.kind)).await
+                                }
+                            }
+                        }
+                        None => out.reply(v).await,
+                    },
                     Ok(Err(e)) => out.error(e).await,
                     Err(_) => {
                         out.error(LinkError::new(Status::Disconnected, "connection stopped"))
@@ -730,14 +772,16 @@ impl<D: Driver> Framework<D> {
         let Some(run) = self.conns.get_mut(conn).and_then(|c| c.run.take()) else {
             return;
         };
+        let names = self.dev_names(conn);
         let _ = run.tick_stop.send(true);
         for t in run.tickers {
             let _ = tokio::time::timeout(Duration::from_secs(1), t).await;
         }
         let gen = {
             let mut v = run.view.write().await;
-            v.gen += 1;
+            v.gen = run_token();
             v.devs = devs.clone();
+            v.names = names;
             v.since = tokio::time::Instant::now();
             v.gen
         };
@@ -841,5 +885,25 @@ pub(super) async fn stop_run<D: Driver>(run: ConnRun<D>) {
         {
             task.abort();
         }
+    }
+}
+
+/// The answer to a caller whose folder was read but not handed to the link
+/// task for its import ([`LinkCtx::post`] refused it).
+fn post_refused(kind: crate::ctx::PostErrorKind) -> LinkError {
+    use crate::ctx::PostErrorKind;
+    match kind {
+        PostErrorKind::Full => LinkError::new(
+            Status::Busy,
+            "the link is busy: read, but nothing imported; try again",
+        ),
+        PostErrorKind::NotStarted => LinkError::new(
+            Status::Busy,
+            "the link is starting: read, but nothing imported; try again",
+        ),
+        PostErrorKind::Closed => LinkError::new(
+            Status::Disconnected,
+            "the link stopped: read, but nothing imported",
+        ),
     }
 }
