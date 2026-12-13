@@ -216,10 +216,11 @@ void main() {
     final ws = await WebSocket.connect(
       'ws://127.0.0.1:${server.port}/api/ws?ticket=t-1',
     );
+    addTearDown(ws.close);
     final got = <Object?>[];
     final done = Completer<void>();
-    ws.listen(got.add, onDone: done.complete);
     ws
+      ..listen(got.add, onDone: done.complete)
       ..add([9, 8, 7])
       ..add('end');
     await done.future.timeout(const Duration(seconds: 5));
@@ -244,6 +245,22 @@ void main() {
       expect(h.contentType?.mimeType, 'text/html');
     }
     expect((await get('/viewer/.secret')).$2, '<viewer>');
+    // A separator inside a segment (`%2F`, `%5C`) names no file of the
+    // build: a file beside the build is not read through it.
+    final beside = File('${root.parent.path}/beside-${root.path.hashCode}')
+      ..writeAsStringSync('outside');
+    addTearDown(beside.deleteSync);
+    final name = beside.uri.pathSegments.last;
+    for (final path in [
+      '/viewer/x%2F..%2F..%2F$name',
+      '/viewer/..%2F$name',
+      '/viewer/x%5C..%5C..%5C$name',
+    ]) {
+      expect((await get(path)).$2, isNot('outside'), reason: path);
+    }
+    // A link in the build that leads out of it is not followed.
+    Link('${root.path}/out').createSync(beside.path);
+    expect((await get('/viewer/out')).$2, '<viewer>');
     expect((await get('/viewer/%2E%2E/%2E%2E/etc/hosts')).$1, 404);
     expect((await get('/other')).$1, 404);
   });

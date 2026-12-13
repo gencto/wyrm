@@ -270,13 +270,8 @@ final class ViewerServer {
     if (root == null || (request.method != 'GET' && request.method != 'HEAD')) {
       return _plain(request, HttpStatus.notFound);
     }
-    final named = rest.isNotEmpty && rest.every((s) => !s.startsWith('.'))
-        ? File('${root.path}/${rest.join('/')}')
-        : null;
-    final file = named != null && named.existsSync()
-        ? named
-        : File('${root.path}/index.html');
-    if (!file.existsSync()) {
+    final file = _inBuild(root, rest) ?? _inBuild(root, const ['index.html']);
+    if (file == null) {
       return _plain(request, HttpStatus.notFound);
     }
     final response = request.response
@@ -288,6 +283,32 @@ final class ViewerServer {
       await response.addStream(file.openRead());
     }
     await response.close();
+  }
+
+  /// The file [names] name below [root], when it is a file of the build:
+  /// every name is a plain one (a decoded segment may carry a separator:
+  /// `%2F`), and the file it leads to, with every link followed, is still
+  /// inside the build.
+  static File? _inBuild(Directory root, List<String> names) {
+    final plain =
+        names.isNotEmpty &&
+        names.every(
+          (n) =>
+              n.isNotEmpty &&
+              !n.startsWith('.') &&
+              !n.contains('/') &&
+              !n.contains(r'\'),
+        );
+    if (!plain) {
+      return null;
+    }
+    final file = File([root.path, ...names].join(Platform.pathSeparator));
+    if (!file.existsSync()) {
+      return null;
+    }
+    final inside =
+        '${root.resolveSymbolicLinksSync()}${Platform.pathSeparator}';
+    return file.resolveSymbolicLinksSync().startsWith(inside) ? file : null;
   }
 
   static ContentType _typeOf(String path) {
