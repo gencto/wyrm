@@ -468,6 +468,74 @@ as int,
 /// @nodoc
 
 
+class AttentionAccessRequests implements AttentionItem {
+  const AttentionAccessRequests({required this.count});
+  
+
+ final  int count;
+
+/// Create a copy of AttentionItem
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$AttentionAccessRequestsCopyWith<AttentionAccessRequests> get copyWith => _$AttentionAccessRequestsCopyWithImpl<AttentionAccessRequests>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is AttentionAccessRequests&&(identical(other.count, count) || other.count == count));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,count);
+}
+
+@override
+String toString() {
+    return 'AttentionItem.accessRequests(count: $count)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $AttentionAccessRequestsCopyWith<$Res> implements $AttentionItemCopyWith<$Res> {
+  factory $AttentionAccessRequestsCopyWith(AttentionAccessRequests value, $Res Function(AttentionAccessRequests) _then) = _$AttentionAccessRequestsCopyWithImpl;
+@useResult
+$Res call({
+ int count
+});
+
+
+
+
+}
+/// @nodoc
+class _$AttentionAccessRequestsCopyWithImpl<$Res>
+    implements $AttentionAccessRequestsCopyWith<$Res> {
+  _$AttentionAccessRequestsCopyWithImpl(this._self, this._then);
+
+  final AttentionAccessRequests _self;
+  final $Res Function(AttentionAccessRequests) _then;
+
+/// Create a copy of AttentionItem
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? count = null,}) {
+  return _then(AttentionAccessRequests(
+count: null == count ? _self.count : count // ignore: cast_nullable_to_non_nullable
+as int,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
 class AttentionNoStandby implements AttentionItem {
   const AttentionNoStandby();
   

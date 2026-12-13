@@ -925,6 +925,9 @@ class SystemScreen extends StatelessWidget {
               _name(cn),
             ),
             SysAclGrown(:final grown) => S.current.sysAttnAcl(_count(grown)),
+            SysAccessRequests(:final count) => S.current.sysAttnRequests(
+              count,
+            ),
             SysNoStandby() => S.current.sysAttnNoStandby,
           },
           detail: switch (a) {
@@ -948,6 +951,7 @@ class SystemScreen extends StatelessWidget {
             SysAclGrown(:final seen) => S.current.sysAttnAclDetail(
               _count(seen),
             ),
+            SysAccessRequests() => S.current.sysAttnRequestsDetail,
             SysNoStandby() => S.current.sysAttnNoStandbyDetail,
           },
           go: a.kind.go,

@@ -279,6 +279,28 @@ void main() {
         ]),
       );
       expect(u.single, const GatewayUser('ann', ['viewer'], devices: 1));
+      expect(u.single.isLocal, isTrue);
+      final company = GatewayUser.fromValue(
+        VMap({
+          'name': const VStr('olena.k'),
+          'roles': VArray([const VStr('operator')]),
+          'disabled': const VBool(false),
+          'source': const VStr('corp'),
+          'source_label': const VStr('CORP'),
+          'source_kind': const VStr('ldap'),
+        }),
+      );
+      expect(
+        company,
+        const GatewayUser(
+          'olena.k',
+          ['operator'],
+          source: 'corp',
+          sourceLabel: 'CORP',
+          sourceKind: SignInKind.ldap,
+        ),
+      );
+      expect(company.isLocal, isFalse);
       expect(
         () => GatewayUser.fromValue(
           VMap({

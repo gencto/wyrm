@@ -13,5 +13,11 @@ abstract class UserInfo with _$UserInfo {
 
     /// Devices that can log in (ADR 0050), as `/api/users` counts them.
     @Default(0) int devices,
+
+    /// The company sign-in method the account comes from (ADR 0060): its
+    /// id, and its label while the gateway still has it. Null for a
+    /// local account.
+    String? company,
+    String? companyLabel,
   }) = _UserInfo;
 }

@@ -93,10 +93,11 @@ Actions: `StartSsoAction`, `FinishSsoAction` (from the deep link or loopback ser
 The return channel: `app_links` for `wyrm-studio://`, and a loopback `HttpServer` service on `127.0.0.1` (one request, then closed) on Windows and Linux.
 
 ## 4. Checklist
-- [ ] Form built from `/api/info`: every row of the table in §1.
-- [ ] OIDC through the system browser on macOS, Windows, Linux, iOS, Android; Cancel; Open again; a late return after Cancel is ignored.
-- [ ] LDAP with both name forms; every error code has its screen.
-- [ ] No role → ask → given (Studio goes in by itself) / declined / expired.
-- [ ] Welcome says where the roles came from; device unlock after SSO; `reauth_days` sends to the OIDC button.
-- [ ] Access › Sign-in: OIDC and LDAP editors, Test, groups → roles with the admin warning, local modes with `Nobody` rules, requests, Check a person, Users source column.
-- [ ] `frx doctor`, `dart run tool/check_rules.dart`, `flutter analyze`; goldens for the 12 frames.
+- [x] Form built from `/api/info`: every row of the table in §1.
+- [ ] OIDC through the system browser on macOS, Windows, Linux, iOS, Android; Cancel; Open again; a late return after Cancel is ignored. *Built and tested against fakes (`business/test/sign_in_test.dart`, `app/test/sign_in_flow_test.dart`); not yet run against a real IdP on each platform. Mobile opens the system browser with the `wyrm-studio://sso` scheme, not ASWebAuthenticationSession / Custom Tabs.*
+- [x] LDAP with both name forms; every error code has its screen.
+- [x] No role → ask → given (Studio goes in by itself) / declined / expired.
+- [x] Welcome says where the roles came from; device unlock after SSO (the key is offered after the browser returns, as after a password); `reauth_days` sends to the OIDC button (the *Welcome back* card says *via <method>*; an OpenID Connect account gets its button instead of a password, and the sign-in names the device key so `password_due` clears).
+- [x] Access › Sign-in: OIDC and LDAP editors, Test, groups → roles with the admin warning, local modes with `Nobody` rules, requests, Check a person, Users source column (a company account: *Roles by hand* opens Check a person, no Set password or Set roles), System's attention card `<n> people ask for access`.
+- [x] `frx doctor`, `dart run tool/check_rules.dart`, `flutter analyze`; goldens for the 12 frames (compared on macOS by the CI job `studio-goldens`).
+- [ ] Staging of method and map edits in *Review and apply* (§2): not built; edits are saved at once, in the audit, as the editor says.

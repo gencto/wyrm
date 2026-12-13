@@ -30,6 +30,7 @@ import 'package:business/redux/login/actions/use_standby_action.dart';
 import 'package:business/redux/session/actions/ask_access_action.dart';
 import 'package:business/redux/session/actions/leave_no_role_action.dart';
 import 'package:business/redux/sso_attempt/actions/cancel_sso_action.dart';
+import 'package:business/redux/sso_attempt/actions/finish_sso_action.dart';
 import 'package:business/redux/sso_attempt/actions/open_sso_again_action.dart';
 import 'package:business/redux/sso_attempt/actions/start_sso_action.dart';
 import 'package:business/wyrm/device_keys.dart';
@@ -217,12 +218,11 @@ class _Factory extends VmFactory<AppState, LogInPageConnector, _Vm>
           : () => dispatch(OpenSsoAgainAction()),
       onSsoCancel: () => dispatch(CancelSsoAction()),
       onAskAccess: (m) => dispatch(AskAccessAction(m)),
-      // A session that came by itself, its tree not opened yet.
       arrived:
           session.isAvailable &&
           device.stage != .offer &&
           login.preload == 0 &&
-          !isWaiting(EnterStudioAction) &&
+          !isWaiting([FinishSsoAction, EnterStudioAction]) &&
           !isFailed(EnterStudioAction),
       onArrived: () => dispatch(EnterStudioAction.arrived()),
       onSignOut: () => dispatch(LeaveNoRoleAction()),

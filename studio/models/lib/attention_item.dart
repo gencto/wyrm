@@ -50,6 +50,11 @@ sealed class AttentionItem with _$AttentionItem {
     required int seen,
   }) = AttentionAclGrown;
 
+  /// People signed in by a company method with no role, who asked for
+  /// access and have no answer yet (ADR 0060): how many.
+  const factory AttentionItem.accessRequests({required int count}) =
+      AttentionAccessRequests;
+
   /// `standby_connected` = 0.
   const factory AttentionItem.noStandby() = AttentionNoStandby;
 }

@@ -6,6 +6,9 @@ import 'package:ui/buttons/log_in_button.dart';
 import 'package:ui/buttons/sso_button.dart';
 import 'package:ui/containers/no_role_panel.dart';
 import 'package:ui/containers/sso_waiting_card.dart';
+import 'package:ui/indicators/app_icon.dart';
+import 'package:ui/indicators/device_os.dart';
+import 'package:ui/indicators/unlock_method.dart';
 import 'package:ui/inputs/kind_switch_form_field.dart';
 import 'package:ui/pages/log_in_data.dart';
 
@@ -306,5 +309,97 @@ void main() {
       find.text('operator-line2 given by admin (no end)'),
       findsOneWidget,
     );
+  });
+
+  group('Welcome back of a company account', () {
+    const entra = SsoMethodData(
+      id: 'entra',
+      label: 'Microsoft Entra ID',
+      icon: AppIcon.markMicrosoft,
+    );
+    UnlockData unlock(
+      UnlockForm form, {
+      SsoMethodData? sso,
+      String? via,
+      SignedOutWhy? why,
+    }) => UnlockData(
+      form: form,
+      method: UnlockMethod.touchId,
+      os: DeviceOs.mac,
+      site: 'plant',
+      user: 'olena.k',
+      host: 'plant.corp.example:8446',
+      withStandby: false,
+      down: false,
+      passwordEveryDays: 30,
+      version: '1.0',
+      signedOut: why,
+      via: via,
+      sso: sso,
+    );
+
+    testWidgets('the card says via which sign-in', (t) async {
+      await show(
+        t,
+        signIn(
+          unlock: unlock(
+            UnlockForm.unlock,
+            sso: entra,
+            via: 'Microsoft Entra ID',
+          ),
+        ),
+      );
+      expect(find.text('password · via Microsoft Entra ID'), findsOneWidget);
+      expect(
+        find.text('Sign in with Microsoft Entra ID instead'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('reauth_days of an OpenID Connect account: its button, no '
+        'password', (t) async {
+      final taps = SignInTaps();
+      await show(
+        t,
+        signIn(
+          taps: taps,
+          unlock: unlock(
+            UnlockForm.signedOut,
+            sso: entra,
+            via: 'Microsoft Entra ID',
+            why: SignedOutWhy.passwordDue,
+          ),
+        ),
+      );
+      expect(
+        find.text(
+          'plant asks for a sign-in with Microsoft Entra ID every 30 days',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Password for olena.k'), findsNothing);
+      expect(find.byType(LogInButton), findsNothing);
+      await t.tap(find.text('Continue with Microsoft Entra ID'));
+      expect(taps.sso, ['entra']);
+    });
+
+    testWidgets('a directory account keeps the password, via its label', (
+      t,
+    ) async {
+      await show(
+        t,
+        signIn(
+          unlock: unlock(
+            UnlockForm.signedOut,
+            via: 'CORP',
+            why: SignedOutWhy.passwordDue,
+          ),
+        ),
+      );
+      expect(find.text('password · via CORP'), findsOneWidget);
+      expect(find.text('plant asks for the password every 30 days'), findsOne);
+      expect(find.byType(LogInButton), findsOneWidget);
+      expect(find.byType(SsoButton), findsNothing);
+    });
   });
 }
