@@ -22,6 +22,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'extensions/colors.dart';
 import 'radii.dart';
+import 'shades.dart';
 import 'typography.dart';
 
 /// The canvas palette (board *Design system* §02).
@@ -156,6 +157,10 @@ ThemeData _themeFrom(AppColors c, Brightness brightness) {
     elevatedButtonTheme: _elevatedButtonTheme(colorScheme),
     scrollbarTheme: _scrollbarTheme(c),
     dividerTheme: DividerThemeData(color: c.line1, thickness: 1, space: 1),
+    // Every dialog dims the window with the same token. Without it the
+    // colour is the package's default, which material_ui 1.12 changed
+    // (black at 54 % became the scheme's scrim at 32 %).
+    dialogTheme: const DialogThemeData(barrierColor: Shades.barrier),
     tooltipTheme: TooltipThemeData(
       decoration: BoxDecoration(
         color: c.ground4,
