@@ -1209,7 +1209,13 @@ mod tests {
         );
         let gw = Gateway::open(cfg, b"k").unwrap();
         for name in ["olena", "ivan"] {
-            gw.add_user(name, "a-long-password-1", vec!["viewer".into()])
+            // the record alone: nobody logs in with a password in this test
+            gw.store()
+                .apply(Op::AddUser {
+                    name: name.into(),
+                    hash: "h".into(),
+                    roles: vec!["viewer".into()],
+                })
                 .unwrap();
         }
         let add = |id: &str, user: &str| {
