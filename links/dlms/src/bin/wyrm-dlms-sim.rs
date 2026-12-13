@@ -26,6 +26,23 @@ struct Args {
     /// LLS password (none: any association is taken).
     #[arg(long)]
     password: Option<String>,
+    /// HLS GMAC (security suite 0) with the keys of the environment:
+    /// `DLMS_SIM_EK` and `DLMS_SIM_AK`, 32 hex digits each.
+    #[arg(long)]
+    hls: bool,
+}
+
+/// A key of 32 hex digits from the environment.
+fn env_key(name: &str) -> std::io::Result<[u8; 16]> {
+    std::env::var(name)
+        .ok()
+        .and_then(|v| wyrm_core::hex::decode_array::<16>(v.trim()))
+        .ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("--hls: {name} must hold 32 hex digits"),
+            )
+        })
 }
 
 #[tokio::main]
@@ -39,6 +56,9 @@ async fn main() -> std::io::Result<()> {
     let mut meter = Meter::standard();
     if let Some(p) = &args.password {
         meter = meter.with_password(p);
+    }
+    if args.hls {
+        meter = meter.with_hls(env_key("DLMS_SIM_EK")?, env_key("DLMS_SIM_AK")?);
     }
     let sim = match args.dial {
         Some(target) => sim::dial(target, framing, meter).await?,

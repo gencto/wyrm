@@ -326,6 +326,7 @@ impl Listener {
             let auth = match login.auth {
                 crate::acse::Auth::None => "none",
                 crate::acse::Auth::Low(_) => "low",
+                crate::acse::Auth::HlsGmac(_) => "hls_gmac",
             };
             let params = Value::Map(BTreeMap::from([
                 ("identity".to_owned(), Value::Str(identity.clone())),

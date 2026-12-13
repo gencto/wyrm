@@ -11,17 +11,29 @@
 //! An association is opened when first needed and kept until it is
 //! released, the stream breaks, or a request goes unanswered (then the
 //! next request associates again: the meter may have restarted).
+//!
+//! An HLS GMAC association ([`Auth::HlsGmac`]) is ciphered: the client's
+//! invocation counter is read through the public client (or kept here),
+//! the AARQ carries a glo-initiateRequest and the challenge CtoS, the
+//! AARE the meter's system title and its challenge StoC, then pass 3 and
+//! 4 (`reply_to_HLS_authentication` of the current association) prove
+//! both sides hold the keys. Every request after it is a glo APDU, every
+//! answer is checked (tag, protection, a growing counter) and opened.
 
-use crate::acse::{self, Aare, Auth, Conformance, Rejection};
+use crate::acse::{self, Aare, Auth, Conformance, Counter, Hls, Rejection};
 use crate::axdr::{AxdrError, Data};
+use crate::cipher::{self, CipherError, GloTag, SystemTitle};
 use crate::convert;
 use crate::hdlc::{self, Control, Frame, FrameReader, HdlcAddress, Sizes, UFrame};
+use crate::obis::{ClassId, Obis};
 use crate::wrapper::{self, WrapperError};
 use crate::xdlms::{
     self, Access, AccessResult, ActionFailure, ActionResult, AttrRef, Exception, GetResult,
     MethodRef, Refusal, Response, ServiceError, XdlmsError,
 };
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::time::Instant;
@@ -80,12 +92,28 @@ pub enum Refused {
     Association(Rejection),
     #[error("HDLC: the meter answered the SNRM with DM (disconnected mode)")]
     Disconnected,
+    /// HLS pass 3: the meter did not take the client's answer to its
+    /// challenge (other keys or another system title).
+    #[error("HLS: the meter refused the answer to its challenge: {0}")]
+    ClientAnswer(ActionFailure),
+    /// HLS pass 4: the meter's answer to the client's challenge does not
+    /// match (other keys, or not the meter it claims to be).
+    #[error("HLS: the meter's answer to the challenge does not match (wrong keys?)")]
+    MeterAnswer,
+    /// The AARE carries the client's own system title or challenge: an
+    /// answer to it would prove nothing (a reflection).
+    #[error("HLS: the meter sent the client's own system title or challenge back")]
+    Reflected,
 }
 
 impl Refused {
-    /// The meter refused the credentials.
+    /// The meter refused the credentials, or they are not the meter's.
     pub fn authentication(&self) -> bool {
-        matches!(self, Refused::Association(r) if r.authentication())
+        match self {
+            Refused::Association(r) => r.authentication(),
+            Refused::ClientAnswer(_) | Refused::MeterAnswer | Refused::Reflected => true,
+            Refused::Disconnected => false,
+        }
     }
 }
 
@@ -141,6 +169,13 @@ pub enum ProtocolError {
     ListLength { results: usize, attrs: usize },
     #[error("unexpected answer: {0}")]
     Unexpected(&'static str),
+    #[error(transparent)]
+    Cipher(#[from] CipherError),
+    /// A plain APDU on a ciphered association (other than an exception).
+    #[error("a plain {0} on a ciphered association")]
+    NotCiphered(&'static str),
+    #[error("no random source for the HLS challenge")]
+    NoRandomness,
 }
 
 fn frame_name(f: std::result::Result<UFrame, u8>) -> &'static str {
@@ -185,6 +220,12 @@ impl From<Broken> for SessionError {
     }
 }
 
+impl From<CipherError> for SessionError {
+    fn from(e: CipherError) -> Self {
+        SessionError::Protocol(ProtocolError::Cipher(e))
+    }
+}
+
 impl From<Denial> for SessionError {
     fn from(e: Denial) -> Self {
         SessionError::Access(e)
@@ -222,7 +263,28 @@ struct Assoc {
     max_pdu: u16,
     /// The server refused a with-list Get once: Normal from then on.
     no_lists: bool,
+    /// The ciphering of an HLS association.
+    cipher: Option<Ciphered>,
 }
+
+/// The ciphering of an open HLS association.
+struct Ciphered {
+    hls: Arc<Hls>,
+    /// The meter's system title (the IV of what it sends).
+    server: SystemTitle,
+    /// The client's next invocation counter.
+    next_ic: u32,
+    /// The meter's last invocation counter.
+    server_ic: u32,
+}
+
+/// The highest next counter a kept counter ([`Counter::Kept`]) of this
+/// process has reached: a new stream starts above it even within the
+/// clock's step, whatever the meter.
+static KEPT: AtomicU32 = AtomicU32::new(0);
+
+/// The client SAP of the public client (reads the invocation counter).
+pub const PUBLIC_CLIENT: u16 = 16;
 
 /// An HDLC link to one server address (after its UA).
 #[derive(Debug, Clone, Copy)]
@@ -310,6 +372,9 @@ pub struct Session {
     types: HashMap<(Key, AttrRef), Written>,
     /// The bytes of the frames being sent (kept between frames).
     tx: Vec<u8>,
+    /// The next free client invocation counter of each HLS key, across
+    /// its associations on this stream: no association starts below it.
+    counters: HashMap<Key, u32>,
 }
 
 impl Session {
@@ -328,6 +393,7 @@ impl Session {
             dead: None,
             types: HashMap::new(),
             tx: Vec::new(),
+            counters: HashMap::new(),
         }
     }
 
@@ -684,6 +750,7 @@ impl Session {
         self.send_apdu(key, apdu).await?;
         loop {
             let answer = self.recv_apdu(key).await?;
+            let answer = self.unprotect(key, answer)?;
             let resp = xdlms::parse_response(&answer).map_err(ProtocolError::from)?;
             match resp.invoke() {
                 Some(id) if id != invoke => self.stats.late += 1,
@@ -716,19 +783,33 @@ impl Session {
             }
             self.release(&key).await?;
         }
-        let aarq = acse::aarq(&login.auth, acse::PROPOSED, login.max_pdu);
-        let started = Instant::now();
+        match &login.auth {
+            Auth::HlsGmac(hls) => self.associate_hls(login, Arc::clone(hls)).await,
+            Auth::None | Auth::Low(_) => self.associate_plain(login).await,
+        }
+    }
+
+    /// Send an AARQ and take the AARE, bounded by the timeout (counted
+    /// when it fails).
+    async fn aarq(&mut self, key: &Key, aarq: &[u8], started: Instant) -> Result<Vec<u8>> {
         let r = match self.check_alive() {
-            Ok(()) => tokio::time::timeout(self.timeout, self.exchange(&key, &aarq)).await,
+            Ok(()) => tokio::time::timeout(self.timeout, self.exchange(key, aarq)).await,
             Err(e) => Ok(Err(e)),
         };
-        let aare = match self.settle(&key, r) {
-            Ok(a) => a,
-            Err(e) => {
-                self.count::<()>(&Err(e.clone()), started);
-                return Err(e);
-            }
-        };
+        let r = self.settle(key, r);
+        if let Err(e) = &r {
+            self.count::<()>(&Err(e.clone()), started);
+        }
+        r
+    }
+
+    /// Open an association without ciphering (authentication none or
+    /// low).
+    async fn associate_plain(&mut self, login: &Login) -> Result<()> {
+        let key = login.key;
+        let aarq = acse::aarq(&login.auth, acse::PROPOSED, login.max_pdu);
+        let started = Instant::now();
+        let aare = self.aarq(&key, &aarq, started).await?;
         let r = match acse::parse_aare(&aare) {
             Ok(Aare::Accepted {
                 conformance,
@@ -742,6 +823,7 @@ impl Session {
                         conformance,
                         max_pdu,
                         no_lists: false,
+                        cipher: None,
                     },
                 );
                 Ok(())
@@ -755,6 +837,299 @@ impl Session {
         };
         self.count(&r, started);
         r
+    }
+
+    /// The client's first invocation counter of an HLS association: the
+    /// one after the meter's (read) or the clock's (kept), and never below
+    /// a counter this session has used with the key (an answer of the
+    /// public client is not authenticated, and an IV must not repeat).
+    async fn first_counter(&mut self, key: Key, hls: &Hls) -> Result<u32> {
+        let used = self.counters.get(&key).copied().unwrap_or(0);
+        let first = match hls.counter {
+            Counter::Read(obis) => self.read_counter(key, obis).await?,
+            Counter::Kept => {
+                cipher::kept_counter(wyrm_core::clock::now_s())?.max(KEPT.load(Ordering::Relaxed))
+            }
+        };
+        Ok(first.max(used))
+    }
+
+    /// Remember the next free counter of `key` (and of the process, for a
+    /// kept counter).
+    fn used_up_to(&mut self, key: Key, counter: &Counter, next: u32) {
+        self.counters.insert(key, next);
+        if *counter == Counter::Kept {
+            KEPT.fetch_max(next, Ordering::Relaxed);
+        }
+    }
+
+    /// The meter's invocation counter of the client (attribute 2 of
+    /// `obis`, class 1), read through the public client of the same
+    /// logical device, plus one.
+    async fn read_counter(&mut self, key: Key, obis: Obis) -> Result<u32> {
+        let public = Login {
+            key: Key {
+                client: PUBLIC_CLIENT,
+                ..key
+            },
+            auth: Auth::None,
+            max_pdu: 1024,
+        };
+        self.associate_plain(&public).await?;
+        let attr = AttrRef::new(ClassId::DATA, obis, 2);
+        let r = self
+            .request_open(&public.key, |id| xdlms::get_normal(id, &attr, None))
+            .await;
+        if let Err(e) = self.release(&public.key).await {
+            trace!("public association: {e}");
+        }
+        let last = match r? {
+            Response::Get { result: Ok(d), .. } => match d {
+                Data::DoubleLongUnsigned(n) => n,
+                Data::LongUnsigned(n) => u32::from(n),
+                Data::Unsigned(n) => u32::from(n),
+                _ => {
+                    return Err(SessionError::Protocol(ProtocolError::Unexpected(
+                        "an invocation counter that is not an unsigned number",
+                    )))
+                }
+            },
+            Response::Get {
+                result: Err(refusal),
+                ..
+            } => return Err(SessionError::Access(Denial::Access(refusal))),
+            other => return Err(unexpected(&other)),
+        };
+        Ok(last.checked_add(1).ok_or(CipherError::Exhausted)?)
+    }
+
+    /// Open an HLS GMAC association: AARQ/AARE with the ciphered initiate
+    /// exchange, then pass 3 and 4. A failure leaves no association.
+    async fn associate_hls(&mut self, login: &Login, hls: Arc<Hls>) -> Result<()> {
+        let key = login.key;
+        let started = Instant::now();
+        let ic = self.first_counter(key, &hls).await?;
+        let challenge = wyrm_core::rand::bytes::<16>()
+            .map_err(|_e| SessionError::Protocol(ProtocolError::NoRandomness))?;
+        let init = acse::initiate_request(acse::PROPOSED, login.max_pdu);
+        let sealed = cipher::seal(&hls.keys, hls.protection, &hls.title, ic, &init)?;
+        let aarq = acse::aarq_hls(
+            &hls.title,
+            &challenge,
+            &cipher::wrap(GloTag::InitiateRequest, &sealed),
+        );
+        let next = ic.checked_add(1).ok_or(CipherError::Exhausted)?;
+        self.used_up_to(key, &hls.counter, next);
+        let aare = self.aarq(&key, &aarq, started).await?;
+        let r = self.open_hls(login, &hls, next, &aare).await;
+        self.count(&r, started);
+        // pass 3 is a request of its own, counted by itself
+        let r = match r {
+            Ok((server, stoc)) => self.pass3(&key, &hls, server, &stoc, &challenge).await,
+            Err(e) => Err(e),
+        };
+        if r.is_err() {
+            self.assocs.remove(&key);
+        }
+        r
+    }
+
+    /// Read the AARE of an HLS association; accepted, the association is
+    /// kept (not authenticated yet) and the meter's system title and
+    /// challenge returned.
+    async fn open_hls(
+        &mut self,
+        login: &Login,
+        hls: &Arc<Hls>,
+        next_ic: u32,
+        aare: &[u8],
+    ) -> Result<(SystemTitle, Vec<u8>)> {
+        let fields = acse::read_aare(aare).map_err(ProtocolError::Aare)?;
+        if !fields.accepted() {
+            return match acse::aare_of(&fields, None).map_err(ProtocolError::Aare)? {
+                Aare::Rejected(why) => Err(SessionError::Refused(Refused::Association(why))),
+                Aare::Accepted { .. } => Err(SessionError::Protocol(ProtocolError::Unexpected(
+                    "an AARE neither accepted nor refused",
+                ))),
+            };
+        }
+        let missing = |what| SessionError::Protocol(ProtocolError::Unexpected(what));
+        let server = fields
+            .title
+            .ok_or_else(|| missing("an HLS AARE without the meter's system title"))?;
+        let stoc = fields
+            .challenge
+            .clone()
+            .ok_or_else(|| missing("an HLS AARE without the meter's challenge"))?;
+        let user = fields
+            .user_info
+            .as_deref()
+            .ok_or_else(|| missing("an HLS AARE without user information"))?;
+        let (tag, protected) = cipher::unwrap(user).ok_or(SessionError::Protocol(
+            ProtocolError::NotCiphered("InitiateResponse"),
+        ))??;
+        let opened = cipher::open(&hls.keys, &server, protected)?;
+        // as every answer after it: an InitiateResponse of a weaker
+        // protection (encrypted only has no tag) is not the meter's
+        if opened.protection != hls.protection {
+            return Err(CipherError::Protection {
+                got: opened.protection,
+                want: hls.protection,
+            }
+            .into());
+        }
+        if tag != GloTag::InitiateResponse || opened.plain.first() != Some(&tag.plain()) {
+            return Err(CipherError::Malformed("glo-initiateResponse").into());
+        }
+        match acse::aare_of(&fields, Some(&opened.plain)).map_err(ProtocolError::Aare)? {
+            Aare::Accepted {
+                conformance,
+                max_pdu,
+            } => {
+                self.assocs.insert(
+                    login.key,
+                    Assoc {
+                        auth: login.auth.clone(),
+                        proposed_max_pdu: login.max_pdu,
+                        conformance,
+                        max_pdu,
+                        no_lists: false,
+                        cipher: Some(Ciphered {
+                            hls: Arc::clone(hls),
+                            server,
+                            next_ic,
+                            server_ic: opened.ic,
+                        }),
+                    },
+                );
+                Ok((server, stoc))
+            }
+            Aare::Rejected(why) => Err(SessionError::Refused(Refused::Association(why))),
+        }
+    }
+
+    /// HLS pass 3 and 4: answer the meter's challenge with
+    /// `reply_to_HLS_authentication` (method 1 of the current association)
+    /// and check its answer to ours.
+    async fn pass3(
+        &mut self,
+        key: &Key,
+        hls: &Hls,
+        server: SystemTitle,
+        stoc: &[u8],
+        ctos: &[u8],
+    ) -> Result<()> {
+        // A meter that sends our own title or challenge back could be
+        // answered by what we send: f(StoC) would be its f(CtoS).
+        if server == hls.title || stoc == ctos {
+            return Err(SessionError::Refused(Refused::Reflected));
+        }
+        let ic = self.take_counter(key)?;
+        let reply = cipher::hls_answer(&hls.keys, &hls.title, ic, stoc)?;
+        let method = MethodRef::new(ClassId::ASSOCIATION_LN, Obis::ASSOCIATION, 1);
+        let resp = self
+            .request_open(key, |id| {
+                xdlms::action_normal(id, &method, Some(&Data::OctetString(reply)))
+            })
+            .await?;
+        match resp {
+            Response::Action {
+                result: Ok(ActionResult::Success),
+                data: Some(Ok(Data::OctetString(answer))),
+                ..
+            } => cipher::check_hls_answer(&hls.keys, &server, ctos, &answer)
+                .map_err(|_e| SessionError::Refused(Refused::MeterAnswer)),
+            Response::Action {
+                result: Ok(ActionResult::Success),
+                ..
+            } => Err(SessionError::Refused(Refused::MeterAnswer)),
+            Response::Action { result, .. } => Err(SessionError::Refused(Refused::ClientAnswer(
+                ActionFailure(result),
+            ))),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// The next client invocation counter of the ciphered association of
+    /// `key` (and the one after it kept).
+    fn take_counter(&mut self, key: &Key) -> Result<u32> {
+        let c = self
+            .assocs
+            .get_mut(key)
+            .and_then(|a| a.cipher.as_mut())
+            .ok_or(SessionError::Protocol(ProtocolError::Unexpected(
+                "no ciphered association",
+            )))?;
+        let ic = c.next_ic;
+        c.next_ic = ic.checked_add(1).ok_or(CipherError::Exhausted)?;
+        let (next, hls) = (c.next_ic, Arc::clone(&c.hls));
+        self.used_up_to(*key, &hls.counter, next);
+        Ok(ic)
+    }
+
+    /// `apdu` as the association of `key` sends it: a glo APDU when it is
+    /// ciphered.
+    fn protect(&mut self, key: &Key, apdu: Vec<u8>) -> Result<Vec<u8>> {
+        let Some(hls) = self
+            .assocs
+            .get(key)
+            .and_then(|a| a.cipher.as_ref())
+            .map(|c| Arc::clone(&c.hls))
+        else {
+            return Ok(apdu);
+        };
+        let tag =
+            apdu.first()
+                .copied()
+                .and_then(GloTag::of_plain)
+                .ok_or(SessionError::Protocol(ProtocolError::Unexpected(
+                    "a request with no ciphered form",
+                )))?;
+        let ic = self.take_counter(key)?;
+        let sealed = cipher::seal(&hls.keys, hls.protection, &hls.title, ic, &apdu)?;
+        Ok(cipher::wrap(tag, &sealed))
+    }
+
+    /// An answer on the association of `key` in the clear: a glo APDU of a
+    /// ciphered one is checked (tag, the agreed protection, a counter
+    /// above the last) and opened; a plain exception is taken as it is.
+    fn unprotect(&mut self, key: &Key, apdu: Vec<u8>) -> Result<Vec<u8>> {
+        let Some(c) = self.assocs.get_mut(key).and_then(|a| a.cipher.as_mut()) else {
+            return Ok(apdu);
+        };
+        let (tag, protected) = match cipher::unwrap(&apdu) {
+            Some(r) => r?,
+            None if apdu.first() == Some(&xdlms::ApduTag::ExceptionResponse.code()) => {
+                return Ok(apdu)
+            }
+            None => {
+                let kind = apdu
+                    .first()
+                    .and_then(|t| xdlms::ApduTag::try_from(*t).ok())
+                    .map_or("APDU", |t| t.name());
+                return Err(SessionError::Protocol(ProtocolError::NotCiphered(kind)));
+            }
+        };
+        let opened = cipher::open(&c.hls.keys, &c.server, protected)?;
+        if opened.protection != c.hls.protection {
+            return Err(CipherError::Protection {
+                got: opened.protection,
+                want: c.hls.protection,
+            }
+            .into());
+        }
+        if opened.ic <= c.server_ic {
+            return Err(CipherError::Replay {
+                got: opened.ic,
+                last: c.server_ic,
+            }
+            .into());
+        }
+        if opened.plain.first() != Some(&tag.plain()) {
+            return Err(CipherError::Malformed("plain APDU of another kind").into());
+        }
+        c.server_ic = opened.ic;
+        Ok(opened.plain)
     }
 
     /// Release the association of `key` (RLRQ over the wrapper, DISC over
@@ -798,9 +1173,19 @@ impl Session {
         build: impl FnOnce(u8) -> Vec<u8>,
     ) -> Result<Response> {
         self.associate(login).await?;
-        let key = login.key;
+        self.request_open(&login.key, build).await
+    }
+
+    /// One confirmed request on the open association of `key` (ciphered
+    /// when it is).
+    async fn request_open(
+        &mut self,
+        key: &Key,
+        build: impl FnOnce(u8) -> Vec<u8>,
+    ) -> Result<Response> {
+        let key = *key;
         let invoke = self.next_invoke();
-        let apdu = build(invoke);
+        let apdu = self.protect(&key, build(invoke))?;
         if let Some(a) = self.assocs.get(&key) {
             if apdu.len() > usize::from(a.max_pdu) && a.max_pdu > 0 {
                 return Err(SessionError::Access(Denial::TooLong {

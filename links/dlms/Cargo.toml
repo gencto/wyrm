@@ -29,6 +29,7 @@ wyrm-link-sdk.workspace = true
 tokio = { workspace = true, features = ["rt", "time", "macros", "sync", "net", "io-util"] }
 tracing.workspace = true
 thiserror.workspace = true
+aes-gcm.workspace = true
 # HDLC on RS-485 and the optical probe; no libudev (port listing reads sysfs on Linux).
 tokio-serial = { version = "5.4", default-features = false }
 clap = { workspace = true, optional = true }

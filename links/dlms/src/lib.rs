@@ -29,8 +29,10 @@
 //! * **Meters that dial in** ([`listener`]): each session is associated,
 //!   identified and added as `meter_<identity>`.
 //!
-//! Authentication `none` and `low` (LLS). Not here: HLS and ciphering,
-//! push setup (`DataNotification`), short name referencing, a DLMS server.
+//! Authentication `none`, `low` (LLS) and `hls_gmac` (HLS mechanism 5 with
+//! security suite 0: AES-GCM-128, ciphered APDUs with the global unicast
+//! key, [`cipher`]). Not here: a dedicated key, suites 1 and 2, push setup
+//! (`DataNotification`), short name referencing, a DLMS server.
 
 #![forbid(unsafe_code)]
 
@@ -38,6 +40,7 @@ pub mod acse;
 mod actions;
 pub mod axdr;
 pub mod book;
+pub mod cipher;
 pub mod convert;
 pub mod hdlc;
 pub mod listener;
@@ -84,6 +87,30 @@ pub enum AuthKind {
     None,
     /// Low level security: a password, sent in clear.
     Low,
+    /// High level security with GMAC (mechanism 5), the association
+    /// ciphered with the meter's keys.
+    HlsGmac,
+}
+
+/// What the APDUs of an HLS association protect.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ParamEnum)]
+pub enum Security {
+    /// Authenticated and encrypted.
+    AuthenticatedEncrypted,
+    /// Authenticated only (readable on the wire).
+    Authenticated,
+    /// Encrypted only (no tag).
+    Encrypted,
+}
+
+impl Security {
+    fn protection(self) -> cipher::Protection {
+        match self {
+            Security::AuthenticatedEncrypted => cipher::Protection::AuthenticatedEncrypted,
+            Security::Authenticated => cipher::Protection::Authenticated,
+            Security::Encrypted => cipher::Protection::Encrypted,
+        }
+    }
 }
 
 /// How a point's value is scaled.
@@ -150,6 +177,53 @@ fn with_password(mut schema: Vec<ParamSpec>) -> Vec<ParamSpec> {
         .map_or(schema.len(), |i| i + 1);
     schema.insert(at, password_spec());
     schema
+}
+
+fn key_spec(name: &'static str, display: &'static str, desc: &'static str) -> ParamSpec {
+    ParamSpec::new(name, TypeCode::String)
+        .default("")
+        .secret()
+        .display(display)
+        .desc(desc)
+}
+
+/// `schema` with the password and the HLS keys right after `auth`.
+fn with_secrets(schema: Vec<ParamSpec>) -> Vec<ParamSpec> {
+    let mut schema = with_password(schema);
+    let at = schema
+        .iter()
+        .position(|s| s.name == "password")
+        .map_or(schema.len(), |i| i + 1);
+    schema.insert(
+        at,
+        key_spec(
+            "auth_key",
+            "Authentication key (AK)",
+            "the global authentication key, 32 hex digits (auth hls_gmac)",
+        ),
+    );
+    schema.insert(
+        at,
+        key_spec(
+            "block_key",
+            "Block cipher key (EK)",
+            "the global unicast encryption key, 32 hex digits (auth hls_gmac)",
+        ),
+    );
+    schema
+}
+
+/// A key of 16 octets from its 32 hex digits (spaces allowed between).
+fn key_of(name: &str, text: &Password) -> wyrm_link_sdk::Result<[u8; cipher::KEY_LEN]> {
+    let digits: String = String::from_utf8_lossy(text.bytes())
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    wyrm_core::hex::decode_array::<{ cipher::KEY_LEN }>(&digits).ok_or_else(|| {
+        LinkError::invalid_parameter(format!(
+            "{name}: 32 hex digits (16 octets) for auth hls_gmac"
+        ))
+    })
 }
 
 /// A TCP connection to a meter, a data concentrator or a terminal server.
@@ -270,6 +344,13 @@ impl Params for ListenerConn {
 
     fn from_map(m: &BTreeMap<String, Value>) -> wyrm_link_sdk::Result<Self> {
         let p = ListenerFields::from_map(m)?;
+        if p.auth == AuthKind::HlsGmac {
+            return Err(LinkError::invalid_parameter(
+                "auth: a listener reads identities with none or low; give hls_gmac and its \
+                 keys to each meter"
+                    .to_owned(),
+            ));
+        }
         let allowed = listener::parse_peers(&p.allowed_peers)
             .map_err(|e| LinkError::invalid_parameter(e.to_string()))?;
         Ok(ListenerConn {
@@ -341,6 +422,27 @@ pub struct MeterFields {
     #[param(enum, default = "none", display = "Authentication")]
     pub auth: AuthKind,
     #[param(
+        default = "5759524D00000001",
+        display = "System title",
+        desc = "the client's system title, 16 hex digits (auth hls_gmac): the IV of what it sends"
+    )]
+    pub system_title: String,
+    #[param(
+        enum,
+        default = "authenticated_encrypted",
+        display = "Security",
+        desc = "what the ciphered APDUs protect (auth hls_gmac): the meter's security policy"
+    )]
+    pub security: Security,
+    #[param(
+        default = "0.0.43.1.0.255",
+        display = "Invocation counter",
+        desc = "the OBIS code of the meter's counter of this client, read through the public \
+                client before each HLS association; empty: kept by the link, from the \
+                clock (a meter whose counter cannot be read)"
+    )]
+    pub invocation_counter: String,
+    #[param(
         default = "",
         display = "Identity",
         desc = "on a TCP listener: the identity the meter dials in with",
@@ -384,17 +486,30 @@ pub struct MeterFields {
 pub struct Dev {
     pub p: MeterFields,
     pub password: Password,
+    pub block_key: Password,
+    pub auth_key: Password,
+    /// The security of `hls_gmac`, built once from the params.
+    hls: Option<Arc<acse::Hls>>,
 }
 
 impl Params for Dev {
     fn schema() -> Vec<ParamSpec> {
-        with_password(MeterFields::schema())
+        with_secrets(MeterFields::schema())
     }
 
     fn from_map(m: &BTreeMap<String, Value>) -> wyrm_link_sdk::Result<Self> {
         let p = MeterFields::from_map(m)?;
+        let block_key = Password::of(m, "block_key")?;
+        let auth_key = Password::of(m, "auth_key")?;
+        let hls = match p.auth {
+            AuthKind::HlsGmac => Some(Arc::new(hls_of(&p, &block_key, &auth_key)?)),
+            AuthKind::None | AuthKind::Low => None,
+        };
         Ok(Dev {
             password: Password::of(m, "password")?,
+            block_key,
+            auth_key,
+            hls,
             p,
         })
     }
@@ -402,8 +517,30 @@ impl Params for Dev {
     fn to_map(&self) -> BTreeMap<String, Value> {
         let mut m = self.p.to_map();
         m.insert("password".into(), self.password.value());
+        m.insert("block_key".into(), self.block_key.value());
+        m.insert("auth_key".into(), self.auth_key.value());
         m
     }
+}
+
+/// The HLS security of a meter's params.
+fn hls_of(p: &MeterFields, ek: &Password, ak: &Password) -> wyrm_link_sdk::Result<acse::Hls> {
+    let title = wyrm_core::hex::decode_array::<8>(p.system_title.trim()).ok_or_else(|| {
+        LinkError::invalid_parameter("system_title: 16 hex digits (8 octets)".to_owned())
+    })?;
+    let counter = match p.invocation_counter.trim() {
+        "" => acse::Counter::Kept,
+        text => acse::Counter::Read(
+            text.parse::<Obis>()
+                .map_err(|e| LinkError::invalid_parameter(format!("invocation_counter: {e}")))?,
+        ),
+    };
+    Ok(acse::Hls {
+        keys: cipher::Keys::new(key_of("block_key", ek)?, key_of("auth_key", ak)?),
+        title,
+        protection: p.security.protection(),
+        counter,
+    })
 }
 
 impl Dev {
@@ -425,6 +562,11 @@ impl Dev {
                 ([], Some(own @ Auth::Low(_))) => own.clone(),
                 _ => self.password.auth(),
             },
+            // from_map built it; a meter without it has none to offer
+            AuthKind::HlsGmac => self
+                .hls
+                .as_ref()
+                .map_or(Auth::None, |h| Auth::HlsGmac(Arc::clone(h))),
         };
         Login {
             key: self.key(),
@@ -757,7 +899,8 @@ impl Driver for DlmsDriver {
             Conn::Serial(c) => Line::Session(Box::new(open_serial(c).await?)),
             Conn::Listener(c) => {
                 let auth = match c.p.auth {
-                    AuthKind::None => Auth::None,
+                    // from_map refuses hls_gmac on a listener
+                    AuthKind::None | AuthKind::HlsGmac => Auth::None,
                     AuthKind::Low => c.password.auth(),
                 };
                 let cfg = ListenCfg {

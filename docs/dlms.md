@@ -13,7 +13,9 @@ Code: `links/dlms` (`wyrm-link-dlms`). The codec is in the crate: A-XDR
 data (`src/axdr.rs`), OBIS codes and units (`src/obis.rs`), HDLC frames
 (`src/hdlc.rs`), the wrapper (`src/wrapper.rs`), the association
 (`src/acse.rs`), the xDLMS services Get, Set and Action (`src/xdlms.rs`),
-and one session of associations over one stream (`src/session.rs`).
+security suite 0 of HLS GMAC (`src/cipher.rs`, AES-GCM-128 of RustCrypto
+`aes-gcm`) and one session of associations over one stream
+(`src/session.rs`).
 
 ## 1. Run it
 
@@ -77,7 +79,7 @@ of a meter of a listener is the listener's.
 | `listen_host`, `listen_port` | 127.0.0.1, 4059 | Where it listens. Off loopback the connection's `status` shows a warning (the wrapper and LLS travel in clear: put it behind a VPN or a firewall). |
 | `framing` | `wrapper` | |
 | `identify_by` | `logical_device_name` | What names a meter: its logical device name (`0.0.42.0.0.255`), its serial number (`0.0.96.1.0.255`) or its IP address. |
-| `server_address`, `client_address`, `auth`, `password` | 1, 16, none, "" | The association the identity is read with, and the one of the meters it adds. |
+| `server_address`, `client_address`, `auth`, `password` | 1, 16, none, "" | The association the identity is read with, and the one of the meters it adds. `none` or `low` only: a listener refuses `hls_gmac`. Give a meter of a listener `hls_gmac` and its own keys (§3.1): the identity is read with the listener's association, the polls with the meter's. |
 | `allowed_peers` | "" | IP addresses or CIDR blocks, comma-separated; another peer is closed at once. Empty: any. |
 | `auto_add` | true | Add a meter that dials in; when false only meters already in the tree (by `identity`) are served. |
 | `max_devices` | 1000 | Meters it adds at most, and sessions it keeps at most. |
@@ -108,12 +110,66 @@ without points and with `ping_s` 0 never asks.
 | `server_address` | 1 | The logical device: the wrapper's server wPort, the HDLC upper address. 1 is the management logical device. |
 | `physical_address` | 0 | The HDLC lower address (often from the serial number); 0: none (one-byte server address). |
 | `client_address` | 16 | 16 is the public client (no password); meters give other clients (1, 2, 3 …) other rights. |
-| `auth`, `password` | none, "" | `low` is LLS: the password goes in clear in the AARQ. The password is a secret: sealed with the tree, never shown or logged. HLS (`high`, GMAC) is not in this build. |
+| `auth`, `password` | none, "" | `low` is LLS: the password goes in clear in the AARQ. `hls_gmac` is HLS mechanism 5 with a ciphered association (§3.1). The password is a secret: sealed with the tree, never shown or logged. |
+| `block_key`, `auth_key` | "", "" | `hls_gmac`: the global unicast encryption key (EK) and the authentication key (AK), 32 hex digits each (spaces allowed). Secrets like the password. |
+| `system_title` | `5759524D00000001` | `hls_gmac`: the client's system title, 16 hex digits. |
+| `security` | `authenticated_encrypted` | `hls_gmac`: what every APDU protects: `authenticated_encrypted`, `authenticated` or `encrypted` (the meter's security policy for this client). |
+| `invocation_counter` | `0.0.43.1.0.255` | `hls_gmac`: the meter's counter of this client (class 1), read through the public client before each association. Empty: the link keeps the counter itself, from the clock (§3.1; for a meter whose counter the public client cannot read). |
 | `identity` | "" | On a TCP listener: the identity the meter dials in with. |
 | `max_pdu` | 1024 | The longest APDU the link takes; a longer answer comes in blocks. |
 | `max_list` | 10 | Attributes of one `Get-Request-With-List`. |
 | `keep_open` | true | Keep the association between polls; false releases it after each poll and action (RLRQ over the wrapper, DISC over HDLC). |
 | `ping_s` | 60 | A read of the clock; 0: none. |
+
+### 3.1 HLS GMAC (`auth = hls_gmac`)
+
+High level security with GMAC, security suite 0 (Green Book 9.2.7): AES-GCM
+with 128-bit keys and 12-octet tags, the global unicast key, no dedicated
+key. The association goes like this:
+
+1. The invocation counter: the link opens the public client (16) on the
+   same logical device, reads `invocation_counter` (attribute 2) and
+   releases it; it goes on from that value plus one. A meter takes a
+   ciphered APDU only with a counter above the last it took.
+2. AARQ: the context LN with ciphering, the client's `system_title`, the
+   mechanism 2.16.756.5.8.2.5, a random challenge of 16 octets (CtoS) and
+   the InitiateRequest as a `glo-initiateRequest`.
+3. AARE: the meter's system title, its challenge (StoC) and the
+   InitiateResponse as a `glo-initiateResponse`, opened with the meter's
+   title.
+4. Pass 3 and 4: the link calls `reply_to_HLS_authentication` (method 1 of
+   `0.0.40.0.0.255`) with `0x10 ‖ IC ‖ GMAC(StoC)`; the meter answers with
+   its own `GMAC(CtoS)`, which the link checks. A meter that cannot answer
+   it does not hold the keys, and nothing more is sent.
+
+From then on every request is a glo APDU (`glo-get/set/action-request`)
+with the next counter, and every answer is checked before it is read: its
+tag, the agreed `security`, and a counter of the meter above its last (a
+late or replayed answer is refused). A plain exception response is taken
+as it is; any other plain answer is an error. The keys never leave the
+sealed tree and the link logs neither them nor the plain text of a
+ciphered APDU.
+
+The counter is the IV of AES-GCM together with the system title, so the
+link never uses one twice with a key. A counter that is read starts at the
+meter's value plus one, and not below what the link has used on that
+connection (the public client's answer is not authenticated). A counter
+the link keeps (`invocation_counter` empty) follows the clock: 8 for each
+second since 2026-01-01 UTC, and never below a counter the process has
+used, so a new connection or a restart goes on above the last one. It
+needs a clock that is set (before 2026 the association is refused), holds
+across a restart while the link has sent fewer than 8 ciphered APDUs a
+second on average since it started and the clock was not set back, and
+runs out in 2043 (new keys, or a counter that is read). Give two clients
+with the same keys different system titles.
+
+The link also refuses an AARE that carries its own system title or its own
+challenge (its answer would prove nothing), and an InitiateResponse of
+another protection than `security`.
+
+Point a meter with `client_address` at the client the keys belong to
+(usually 1, the management client); 16 is the public client and needs
+none.
 
 ### Point (`add_point`)
 
@@ -167,7 +223,9 @@ comes back by the next poll (no optimistic update). A point of an
 |---|---|
 | A refusal of one attribute (`object-undefined`, `read-write-denied`, …) | that point `bad`, the meter stays connected |
 | No answer within `timeout_ms` | the meter's values `uncertain/stale`, then `bad/comm_fail`; the meter fails |
-| The association refused (a wrong password: `authentication-failure`) | the meter fails with the AARE's diagnostic in `error` |
+| The association refused (a wrong password or wrong HLS keys: `authentication-failure`) | the meter fails with the AARE's diagnostic in `error` |
+| HLS pass 3 refused, or the meter's answer to the challenge does not match | the meter fails (`HLS: …`); nothing more is sent on that association |
+| A ciphered answer whose tag does not match, of another protection or with an old counter | the meter fails; the next request associates again |
 | The stream closed, an I/O error | the connection fails, its meters `stopped_by_parent`; the framework reconnects with back-off |
 | An answer that does not parse | the meter fails; HDLC frames with a bad check sequence are skipped and counted |
 
@@ -179,8 +237,8 @@ Action errors: a refusal of the meter (of a Get or a Set) is `not_found`
 `busy` (temporary failure) or `not_supported` (any other); an exception,
 a service error or a refused method is `not_supported`; an association
 refused for its credentials (`authentication-failure`,
-`authentication-required`, a mechanism the meter does not take)
-`permission_denied`, refused for another reason `not_supported`; no
+`authentication-required`, a mechanism the meter does not take, HLS pass 3
+or 4) `permission_denied`, refused for another reason `not_supported`; no
 answer `timeout`; a lost stream, a meter of a listener that is not
 connected or a DM to the SNRM `disconnected`.
 
@@ -258,6 +316,13 @@ At most `max_rows` rows; `truncated` tells whether the meter sent more.
 - Every request has its invoke id; an answer with another id is late and
   skipped (counted in the session, not an error).
 - Blocks of one answer at most 10 000, an answer at most 16 MiB.
+- HLS GMAC: security control `0x30`, `0x10` or `0x20` of suite 0 (no
+  broadcast or dedicated key, no compression); IV = sender's system title
+  ‖ counter; the tag over `SC ‖ AK` and the cipher text (or `SC ‖ AK ‖
+  plain` when only authenticated). Checked against the worked example of
+  the Green Book (`cipher::tests::green_book_vectors`). The client's
+  counter is used once: the f(StoC) of pass 3 and each APDU take their
+  own.
 
 ## 9. Simulator
 
@@ -274,18 +339,31 @@ wyrm-dlms-sim --listen 127.0.0.1:4059            # wrapper
 wyrm-dlms-sim --listen 127.0.0.1:4060 --hdlc     # HDLC over TCP
 wyrm-dlms-sim --dial 127.0.0.1:4061              # dials a TCP listener of the link
 wyrm-dlms-sim --password 12345678                # LLS
+DLMS_SIM_EK=<32 hex> DLMS_SIM_AK=<32 hex> wyrm-dlms-sim --hls   # HLS GMAC
 ```
 
 It sends answers longer than its PDU (512) in blocks and HDLC information
 fields of 128 octets, so blocks and segmentation are exercised. In tests
 (`wyrm_link_dlms::sim`, feature `sim`) its `Meter` also refuses lists,
-stops answering, or stops altogether. The tests in
+stops answering, or stops altogether. With `Meter::with_hls` (the binary's
+`--hls`) it takes HLS GMAC associations as the management client (system
+title `5759520012345678`), counts the client's invocation counter in
+`0.0.43.1.0.255` (the public client may read only that), refuses an old
+counter, and can answer the client's challenge wrongly
+(`forge_hls_answer`) or break one rule of a ciphered answer (`hls_fault`). The tests in
 `links/dlms/tests/sim.rs` run the link against it.
 
 ## 10. Known limits
 
-- HLS (GMAC, mechanism 5) and ciphered APDUs are not in this build: auth
-  `none` and `low` only.
+- HLS: mechanism 5 (GMAC) with security suite 0 and the global unicast
+  key only. Not here: a dedicated key, the broadcast key, suites 1 and 2
+  (ECDSA, ECDH), mechanisms 2–4 and 6/7, key transfer (`key_transfer` of
+  the security setup), general-glo and general-ded ciphering. A counter
+  kept by the link (`invocation_counter` empty) is not stored: it follows
+  the clock (§3.1). The release of a ciphered association is the plain
+  RLRQ, without a ciphered InitiateRequest.
+- HLS checked against the Green Book example and the simulator; not yet
+  against another implementation (Gurux) or a real meter.
 - Short name referencing is not supported (logical names only).
 - Data notifications (push) are not taken; meters are polled.
 - Set and Action with blocks are not sent: one request must fit the

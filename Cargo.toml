@@ -133,6 +133,8 @@ wyrm-link-mikrotik = { path = "links/mikrotik" }
 sha1 = { version = "0.10", default-features = false }
 aes = { version = "0.8", default-features = false }
 cfb-mode = { version = "0.8", default-features = false }
+# DLMS/COSEM security suite 0 (links/dlms): AES-GCM-128 with 12-octet tags (RustCrypto).
+aes-gcm = { version = "0.10", default-features = false, features = ["aes"] }
 wyrm-link-bacnet = { path = "links/bacnet" }
 wyrm-link-knx = { path = "links/knx" }
 wyrm-link-dnp3 = { path = "links/dnp3" }
