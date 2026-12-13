@@ -291,6 +291,8 @@ final class UnlockData extends Equatable {
     this.keyAdded,
     this.tlsSite,
     this.reEnable = false,
+    this.via,
+    this.sso,
   });
 
   final UnlockForm form;
@@ -335,8 +337,20 @@ final class UnlockData extends Equatable {
   /// Studio's version, in the footer.
   final String version;
 
+  /// The company sign-in the account uses (`Microsoft Entra ID`, `CORP`):
+  /// the card says *via* it (company-signin.md §1 *Welcome*); null for a
+  /// local account, or one the gateway no longer offers.
+  final String? via;
+
+  /// The account signs in with this OpenID Connect method: where the card
+  /// would ask for a password (a fallback, `password_due` after
+  /// `reauth_days`), it offers the method's button instead.
+  final SsoMethodData? sso;
+
   @override
   List<Object?> get props => [
+    via,
+    sso,
     form,
     fallback,
     signedOut,

@@ -48,6 +48,8 @@ extension UserInfoRow on UserInfo {
     roles: roles.unlock,
     devices: devices,
     disabled: disabled,
+    // a method that was removed is named by its id
+    source: company == null ? null : (companyLabel ?? company),
   );
 }
 

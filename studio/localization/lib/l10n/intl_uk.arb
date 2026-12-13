@@ -3074,5 +3074,17 @@
     "attrProblemHostNotListed": "хост фото не в списку",
     "attrProblemNotImage": "не зображення JPEG, PNG або WebP",
     "attrProblemTooLarge": "фото більше 64 КіБ",
-    "attrProblemUnreachable": "немає відповіді"
+    "attrProblemUnreachable": "немає відповіді",
+    "colAccountSource": "Джерело",
+    "userSourceLocal": "локальний",
+    "userRolesByHand": "Ролі вручну",
+    "userRolesByHandNote": "Обліковий запис компанії: ролі приходять із його груп у {source} при кожному вході, пароля тут немає. Ролі вручну додають і забирають у Доступ › Вхід.",
+    "sysAttnRequests": "{n, plural, one{{n} людина просить доступ} few{{n} людини просять доступ} other{{n} людей просять доступ}}",
+    "@sysAttnRequests": {"placeholders": {"n": {"type": "int"}}},
+    "sysAttnRequestsDetail": "Увійшли обліковим записом компанії й ще не мають ролі; чекають відповіді",
+    "sysAttnOpenRequests": "Відкрити Запити ›",
+    "unlockVia": "{last} · через {method}",
+    "unlockUseSso": "Увійти через {label}",
+    "unlockDueSsoTitle": "{site} просить входу через {label} кожні {days} днів",
+    "unlockDueSsoText": "Від останнього входу через {label} тут минуло {days} днів. Після нього {name} знову працює."
 }

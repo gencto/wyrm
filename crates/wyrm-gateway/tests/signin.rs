@@ -963,6 +963,19 @@ async fn a_person_without_a_role_can_only_ask() {
         .await
         .body;
     assert_eq!(text(&detail, "source"), "corp");
+    // the list names where each account comes from (Access › Users, `Source`)
+    let Value::Array(rows) = env.call("GET", "/api/users", Some(&admin), None).await.body else {
+        panic!()
+    };
+    let row = |n: &str| {
+        rows.iter()
+            .find(|r| text(r, "name") == n)
+            .unwrap_or_else(|| panic!("no row {n}"))
+    };
+    assert_eq!(text(row("guest"), "source"), "corp");
+    assert_eq!(text(row("guest"), "source_label"), "CORP");
+    assert_eq!(text(row("guest"), "source_kind"), "ldap");
+    assert_eq!(text(row("root"), "source"), "local");
     let Value::Array(hand) = get(&detail, "by_hand") else {
         panic!()
     };

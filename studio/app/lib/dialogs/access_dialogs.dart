@@ -4,6 +4,7 @@ import 'package:business/redux/access/actions/save_user_action.dart';
 import 'package:business/redux/access/actions/set_grant_action.dart';
 import 'package:business/redux/app_state.dart';
 import 'package:business/redux/device/actions/remove_device_action.dart';
+import 'package:business/redux/sign_in_admin/actions/open_person_action.dart';
 import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:models/user_info.dart';
@@ -248,6 +249,8 @@ Future<void> _change(
         ),
         refuse: _blankPassword,
       );
+    case UserChange.check:
+      await store.dispatchAndWait(OpenPersonAction(u.name));
     case UserChange.disabled:
       await store.dispatchAndWait(
         SaveUserAction(u.name, disabled: !u.disabled),

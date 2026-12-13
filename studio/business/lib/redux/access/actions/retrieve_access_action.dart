@@ -42,6 +42,8 @@ Future<AppState?> readAccess(Action a) async {
           roles: u.roles.lock,
           disabled: u.disabled,
           devices: u.devices,
+          company: u.isLocal ? null : u.source,
+          companyLabel: u.sourceLabel,
         ),
     ];
   } on WyrmException {

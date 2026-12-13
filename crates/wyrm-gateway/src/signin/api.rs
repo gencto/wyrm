@@ -813,6 +813,22 @@ async fn user_detail(State(st): State<AppState>, _: Admin, Path(name): Path<Stri
     Ok(cbor(StatusCode::OK, &Value::Map(m)))
 }
 
+/// Where the account `name` comes from, as each row of `GET /api/users` names it: `source`
+/// (`local`, or the id of a company method) and, for a method the gateway still has, its
+/// `source_label` and `source_kind`.
+pub(crate) fn source_of(gw: &Gateway, name: &str) -> BTreeMap<String, Value> {
+    let Some(c) = gw.user(name).and_then(|u| u.company) else {
+        return BTreeMap::from([("source".to_owned(), Value::from(super::store::LOCAL))]);
+    };
+    let mut m = BTreeMap::new();
+    if let Some(method) = gw.sign_in_method(&c.source) {
+        m.insert("source_label".into(), Value::from(method.label()));
+        m.insert("source_kind".into(), Value::from(method.kind().name()));
+    }
+    m.insert("source".into(), Value::Str(c.source));
+    m
+}
+
 /// Where a company user's roles come from, as `GET /api/users/<name>` and `GET /api/me`
 /// give it: the method (`source`, its `source_label` and `source_kind`), the `groups` as
 /// last read, the roles they gave (`group_roles`) and the roles `by_hand` with their ends.

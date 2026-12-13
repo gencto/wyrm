@@ -18,22 +18,14 @@ void main() {
 
   void none() {}
 
-  Future<BrokerVersionCardVm?> card(
-    WidgetTester t,
-    SysVersionData v, {
-    Disabled? reason,
-  }) async {
+  Future<SystemPage> page(WidgetTester t, SystemScreenVm vm) async {
     t.view.physicalSize = const Size(1364, 2400);
     t.view.devicePixelRatio = 1;
     addTearDown(t.view.reset);
     await t.pumpWidget(
       frame(
         SystemScreen(
-          vm: SystemScreenVm(
-            site: 'plant',
-            tab: SysTab.maintenance,
-            maintenance: SysMaintData(version: v, reason: reason),
-          ),
+          vm: vm,
           onTab: (_) {},
           onReadBackups: () {},
           onTile: (_) {},
@@ -66,8 +58,38 @@ void main() {
         ),
       ),
     );
-    return t.widget<SystemPage>(find.byType(SystemPage)).maintenance.version;
+    return t.widget<SystemPage>(find.byType(SystemPage));
   }
+
+  Future<BrokerVersionCardVm?> card(
+    WidgetTester t,
+    SysVersionData v, {
+    Disabled? reason,
+  }) async => (await page(
+    t,
+    SystemScreenVm(
+      site: 'plant',
+      tab: SysTab.maintenance,
+      maintenance: SysMaintData(version: v, reason: reason),
+    ),
+  )).maintenance.version;
+
+  testWidgets('people who ask for access: a card that opens Requests', (
+    t,
+  ) async {
+    final p = await page(
+      t,
+      const SystemScreenVm(
+        site: 'plant',
+        attention: [SysAccessRequests(2), SysNoStandby()],
+      ),
+    );
+    final card = p.attention.items.first;
+    expect(card.title, '2 people ask for access');
+    expect(card.go, 'Open Requests ›');
+    expect(card.tone, Tone.neutral);
+    expect(p.attention.items, hasLength(2));
+  });
 
   testWidgets('the current release: neutral, Show', (t) async {
     final c = await card(

@@ -452,6 +452,7 @@ class _LogInPageState extends State<LogInPage> {
                 onLogIn: widget.onPressedLogIn,
                 onAnother: widget.onAnotherAccount ?? () {},
                 onUsePassword: widget.onUsePassword,
+                onSso: widget.onSso,
                 busy: widget.isWaiting,
                 wrong: widget.wrong,
                 unreachable: widget.unreachable,

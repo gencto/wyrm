@@ -671,6 +671,9 @@ enum SysAttention {
   /// What waits in quarantine was not read by Studio.
   waitingNotRead,
   aclGrown,
+
+  /// People ask for access (Access › Sign-in › Requests).
+  accessRequests,
   noStandby;
 
   /// Where it opens.
@@ -680,11 +683,12 @@ enum SysAttention {
     quarantine || waitingNotRead => S.current.sysAttnOpenQuarantine,
     brokerWaiting => S.current.sysAttnOpenSites,
     aclGrown => S.current.sysAttnOpenAudit,
+    accessRequests => S.current.sysAttnOpenRequests,
   };
 
   Tone get tone => switch (this) {
     linkFailed => Tone.bad,
-    noStandby => Tone.neutral,
+    noStandby || accessRequests => Tone.neutral,
     standbyBehind ||
     quarantine ||
     brokerWaiting ||
@@ -795,6 +799,19 @@ final class SysAclGrown extends SysAttentionData {
 
   @override
   List<Object?> get props => [grown, seen];
+}
+
+/// [count] people ask for access and wait for an answer.
+final class SysAccessRequests extends SysAttentionData {
+  const SysAccessRequests(this.count);
+
+  final int count;
+
+  @override
+  SysAttention get kind => SysAttention.accessRequests;
+
+  @override
+  List<Object?> get props => [count];
 }
 
 /// No standby follows the broker.

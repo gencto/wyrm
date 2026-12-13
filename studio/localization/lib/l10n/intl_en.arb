@@ -3154,5 +3154,17 @@
     "attrProblemHostNotListed": "picture host not listed",
     "attrProblemNotImage": "not a JPEG, PNG or WebP image",
     "attrProblemTooLarge": "photo over 64 KiB",
-    "attrProblemUnreachable": "no answer"
+    "attrProblemUnreachable": "no answer",
+    "colAccountSource": "Source",
+    "userSourceLocal": "local",
+    "userRolesByHand": "Roles by hand",
+    "userRolesByHandNote": "A company account: its roles come from its groups in {source} at every sign-in, and it has no password here. Roles by hand are given and taken in Access › Sign-in.",
+    "sysAttnRequests": "{n, plural, one{{n} person asks for access} other{{n} people ask for access}}",
+    "@sysAttnRequests": {"placeholders": {"n": {"type": "int"}}},
+    "sysAttnRequestsDetail": "Signed in with a company account and no role yet; they wait for an answer",
+    "sysAttnOpenRequests": "Open Requests ›",
+    "unlockVia": "{last} · via {method}",
+    "unlockUseSso": "Sign in with {label} instead",
+    "unlockDueSsoTitle": "{site} asks for a sign-in with {label} every {days} days",
+    "unlockDueSsoText": "It was {days} days since the last sign-in with {label} here. {name} works again after it."
 }

@@ -59,6 +59,20 @@ extension on LoginFailure {
 String? _label(IList<SignInMethod> methods, String? id) =>
     methods.where((m) => m.id == id).firstOrNull?.label;
 
+/// The button of the OpenID Connect method [m], with what its last
+/// log-in attempt left (a failure, a start in flight).
+SsoMethodData ssoMethodDataOf(Selectors r, SignInMethod m) {
+  final attempt = r.ssoAttempt;
+  final mine = attempt.purpose == SsoPurpose.login && attempt.methodId == m.id;
+  return SsoMethodData(
+    id: m.id,
+    label: m.label,
+    icon: m.mark.icon,
+    problem: mine ? attempt.failure?.sso : null,
+    busy: mine && attempt.step == null && r.waiting.startSso,
+  );
+}
+
 /// The company sign-in the field's gateway offers, or null when it offers
 /// none and the form is that of `login.md`.
 SignInData? signInDataOf(Selectors r) {
@@ -66,8 +80,6 @@ SignInData? signInDataOf(Selectors r) {
   if (methods.isEmpty) {
     return null;
   }
-  final attempt = r.ssoAttempt;
-  final login = attempt.purpose == SsoPurpose.login;
   final directory = signInKindOf(r.state);
   final origin = parseGateways(
     r.state.login.gateway ?? '',
@@ -79,20 +91,7 @@ SignInData? signInDataOf(Selectors r) {
     site: r.login.fieldLabel,
     sso: [
       for (final m in methods)
-        if (m.kind == SignInMethodKind.oidc)
-          SsoMethodData(
-            id: m.id,
-            label: m.label,
-            icon: m.mark.icon,
-            problem: login && attempt.methodId == m.id
-                ? attempt.failure?.sso
-                : null,
-            busy:
-                login &&
-                attempt.methodId == m.id &&
-                attempt.step == null &&
-                r.waiting.startSso,
-          ),
+        if (m.kind == SignInMethodKind.oidc) ssoMethodDataOf(r, m),
     ].lock,
     directories: [
       for (final m in methods)

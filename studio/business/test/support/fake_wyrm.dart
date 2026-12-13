@@ -1049,7 +1049,7 @@ class FakeLogin implements WyrmLogin {
   FakeRoleless? roleless;
 
   /// What the last browser sign-in was started and finished with.
-  ({String id, Uri returnTo, String challenge})? ssoStarted;
+  ({String id, Uri returnTo, String challenge, String? device})? ssoStarted;
   ({String attempt, String code, String verifier})? ssoOpened;
 
   /// The next `ssoStart` / `ssoOpen` throws this.
@@ -1072,7 +1072,12 @@ class FakeLogin implements WyrmLogin {
     required String challenge,
     String? device,
   }) async {
-    ssoStarted = (id: id, returnTo: returnTo, challenge: challenge);
+    ssoStarted = (
+      id: id,
+      returnTo: returnTo,
+      challenge: challenge,
+      device: device,
+    );
     if (ssoStartFails case final e?) {
       // ignore: only_throw_errors, the test's own exception, as given.
       throw e;

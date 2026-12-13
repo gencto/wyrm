@@ -50,8 +50,12 @@ class OfferDeviceAction extends Action {
       );
       await records.write(account.origin, account.user, record);
     }
-    if (record.usable && (site.role ?? '').isNotEmpty) {
-      record = record.copyWith(role: site.role);
+    // How this login signed in (`session.lastKind`, ADR 0060): the
+    // *Welcome back* card names it.
+    final method = state.session.lastKind[account.origin] ?? '';
+    if (record.usable &&
+        ((site.role ?? '').isNotEmpty || method != record.method)) {
+      record = record.copyWith(role: site.role, method: method);
       await records.write(account.origin, account.user, record);
     }
     final d = state.device;
@@ -75,6 +79,7 @@ class OfferDeviceAction extends Action {
       lastUsed: record.lastUsed,
       keySite: info?.site ?? site.name ?? d.keySite,
       keyRole: site.role ?? (record.role.isEmpty ? null : record.role),
+      keyMethod: record.method.isEmpty ? null : record.method,
       lockAfter: record.lockAfter,
       dontAsk: record.dontAsk,
       offered: record.offered,

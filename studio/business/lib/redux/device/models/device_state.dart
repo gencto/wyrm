@@ -40,5 +40,6 @@ abstract class DeviceState with _$DeviceState {
     @Default(false) bool needPassword,
     String? keyRole,
     @Default(false) bool passwordRefused,
+    String? keyMethod,
   }) = _DeviceState;
 }

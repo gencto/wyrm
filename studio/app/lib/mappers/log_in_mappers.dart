@@ -11,6 +11,7 @@ import 'package:models/host_platform.dart';
 import 'package:models/lock_error.dart';
 import 'package:models/preload_step.dart';
 import 'package:models/refusal_code.dart';
+import 'package:models/sign_in_method_kind.dart';
 import 'package:models/step_up_error.dart';
 import 'package:models/step_up_line.dart';
 import 'package:models/trust_refusal.dart';
@@ -288,7 +289,15 @@ extension PermStepUpLevel on Perm {
 /// `UnlockLinux`).
 UnlockData unlockDataOf(Selectors r, UnlockForm form, HostPlatform platform) {
   final field = r.login.field;
+  // how the key's account signs in, while the gateway still offers it
+  final method = r.session.signInMethods
+      .where((m) => m.id == r.device.keyMethod)
+      .firstOrNull;
   return UnlockData(
+    via: method?.label,
+    sso: method?.kind == SignInMethodKind.oidc
+        ? ssoMethodDataOf(r, method!)
+        : null,
     form: form,
     fallback: r.device.fallback?.why,
     signedOut: r.device.refusal?.why,

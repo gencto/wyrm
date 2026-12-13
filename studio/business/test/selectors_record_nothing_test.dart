@@ -220,5 +220,6 @@ String? _nodeOf(AttentionItem item) => switch (item) {
   AttentionStandbyBehind() ||
   AttentionLinkFailed() ||
   AttentionAclGrown() ||
+  AttentionAccessRequests() ||
   AttentionNoStandby() => null,
 };

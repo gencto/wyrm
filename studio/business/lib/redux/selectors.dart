@@ -135,6 +135,7 @@ import 'package:wyrm_client/wyrm_client.dart'
     show
         AccessAsk,
         AccessRequest,
+        AccessRequestState,
         AttrState,
         DevicePolicy,
         GatewayDevice,
@@ -1807,10 +1808,17 @@ extension SelectBrokerHealth on Selectors {
         : StandbyState.following;
   }
 
+  /// The access requests no administrator answered yet (Access ›
+  /// Sign-in › Requests, ADR 0060).
+  int get openAccessRequests => signInAdmin.requests
+      .where((r) => r.state == AccessRequestState.open)
+      .length;
+
   /// The cards of the attention panel, in its order: the standby behind,
   /// each failed link, each quarantine entry, each downstream broker that
   /// waits for Authorize, the ACL counter grown since the screen was last
-  /// shown, and last that no standby follows.
+  /// shown, the people who ask for access, and last that no standby
+  /// follows.
   List<AttentionItem> get attention {
     final status = sysStatus;
     final lag = status[SysValue.standbyLag] ?? 0;
@@ -1835,6 +1843,8 @@ extension SelectBrokerHealth on Selectors {
           AttentionItem.waitingNotRead(node: node, cn: cn),
       if (acl != null && seen != null && acl > seen)
         AttentionItem.aclGrown(grown: (acl - seen).round(), seen: seen),
+      if (openAccessRequests case final n when n > 0)
+        AttentionItem.accessRequests(count: n),
       if (standby == StandbyState.none) const AttentionItem.noStandby(),
     ];
   }
@@ -3468,6 +3478,9 @@ extension type SelectDevice(AppState _state) {
   /// When the key last unlocked; null for none (a password log-in).
   DateTime? get lastUsedAt =>
       _state.device.keyId == null ? null : momentOf(_state.device.lastUsed);
+
+  /// Returns keyMethod
+  String? get keyMethod => _state.device.keyMethod;
 }
 
 extension type SelectDiscovery(AppState _state) {

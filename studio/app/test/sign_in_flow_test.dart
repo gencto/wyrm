@@ -7,6 +7,7 @@ import 'package:business/redux/device/actions/lock_action.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:models/unlock_stage.dart';
 import 'package:ui/buttons/log_in_button.dart';
 import 'package:ui/buttons/sso_button.dart';
 import 'package:ui/containers/no_role_panel.dart';
@@ -103,15 +104,19 @@ void main() {
 
     expect(route(), LogInRoute.name);
 
-    // 1. The company button, the browser, its return: the welcome, then
-    // Studio, with nothing pressed after the browser.
+    // 1. The company button, the browser, its return: the offer of a
+    // device key as after a password (Not now), the welcome, then Studio.
     await press(find.byType(SsoButton));
     expect(find.byType(SsoWaitingCard), findsOneWidget);
     expect(route(), LogInRoute.name);
     await t.runAsync(() async => app.ssoReturn.comeBack('a1'));
-    await app.settleWelcome(t);
+    await app.settle(t);
     expect(app.login.ssoOpened?.attempt, 'a1');
     expect(store.state.session.token, isNotNull);
+    expect(store.state.device.stage, UnlockStage.offer);
+    expect(route(), LogInRoute.name, reason: 'the offer waits');
+    await t.tap(find.text('Not now'));
+    await app.settleWelcome(t);
     expect(inStudio(), isTrue, reason: route());
     await lockAndLogOut();
 

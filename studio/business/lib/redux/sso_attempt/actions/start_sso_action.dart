@@ -5,6 +5,7 @@ import 'package:models/login_failure.dart';
 import 'package:models/sso_step.dart';
 import 'package:wyrm_client/wyrm_client.dart';
 
+import '../../../wyrm/device_keys.dart';
 import '../../../wyrm/failures.dart';
 import '../../../wyrm/session.dart';
 import '../../../wyrm/sign_in.dart';
@@ -26,6 +27,10 @@ import 'set_sso_progress_action.dart';
 /// 4. the browser opens it (`ssoAttempt.step` = `browserOpened`, then
 ///    `waitingForIdp`); `ssoAttempt.url` stays for *Open the browser
 ///    again*.
+///
+/// A log-in names this computer's device key of the field's account, as a
+/// password log-in does: the gateway then counts the sign-in as the one
+/// `reauth_days` asks for (`password_due`, ADR 0060 §3.5).
 ///
 /// The return finishes it (`FinishSsoAction`). [purpose] `test` is *Sign
 /// in as you to test* of Access › Sign-in: the same steps on the session's
@@ -68,6 +73,7 @@ class StartSsoAction extends Action with WaitingAction {
               methodId,
               returnTo: returnTo,
               challenge: flight.pkce.challenge,
+              device: await _deviceOf(),
             );
     } on Object catch (e) {
       if (!identical(deps.sso, flight)) {
@@ -99,6 +105,16 @@ class StartSsoAction extends Action with WaitingAction {
     return state.copyWith(
       ssoAttempt: opened.copyWith(step: SsoStep.waitingForIdp),
     );
+  }
+
+  /// The device id of the field's account here, when its key can sign.
+  Future<String?> _deviceOf() async {
+    final account = accountOf(login.gateway, login.user);
+    if (account == null) {
+      return null;
+    }
+    final record = await deps.deviceRecords.read(account.origin, account.user);
+    return record.usable ? record.deviceId : null;
   }
 }
 
