@@ -48,8 +48,10 @@ enum GrantFrom {
   final String word;
 }
 
-/// A change of the user picked, from the inspector.
-enum UserChange { roles, password, disabled, remove }
+/// A change of the user picked, from the inspector. [check] opens
+/// Access › Sign-in on a company account (*Check a person*), where its
+/// roles by hand are given and taken.
+enum UserChange { roles, password, check, disabled, remove }
 
 /// What a row of Access's inspector does: a change of the user, or the
 /// removal of one of their devices (by its id).
@@ -84,6 +86,7 @@ final class UserRowVm extends Equatable {
     this.roles = const [],
     this.devices = 0,
     this.disabled = false,
+    this.source,
   });
 
   final String name;
@@ -93,8 +96,14 @@ final class UserRowVm extends Equatable {
   final int devices;
   final bool disabled;
 
+  /// The company sign-in the account comes from (`Entra ID`, `CORP`);
+  /// null for a local account (ADR 0060).
+  final String? source;
+
+  bool get company => source != null;
+
   @override
-  List<Object?> get props => [name, roles, devices, disabled];
+  List<Object?> get props => [name, roles, devices, disabled, source];
 }
 
 /// The level column of a grant: an access level, or the messages and
@@ -338,6 +347,7 @@ class AccessPage extends StatelessWidget {
     AccessView.users => RowTable<String>(
       columns: [
         ColumnVm(S.current.colUser, flex: 2),
+        ColumnVm(S.current.colAccountSource),
         ColumnVm(S.current.colRoles, flex: 3),
         ColumnVm(S.current.colDevices),
         ColumnVm(S.current.colState),
@@ -349,6 +359,7 @@ class AccessPage extends StatelessWidget {
             selected: u.name == vm.picked?.user.name,
             cells: [
               CellVm(title: u.name, strong: true),
+              CellVm(title: u.source ?? S.current.userSourceLocal),
               CellVm(title: u.roles.join(', ')),
               // Devices that can log in (ADR 0050 §1.5).
               CellVm(title: '${u.devices}', monospace: true),
@@ -390,6 +401,10 @@ class AccessPage extends StatelessWidget {
         tone: u.disabled ? Tone.neutral : Tone.good,
       ),
       facts: [
+        FactVm(
+          label: S.current.colAccountSource,
+          value: u.source ?? S.current.userSourceLocal,
+        ),
         FactVm(label: S.current.colRoles, value: u.roles.join(', ')),
         FactVm(
           label: S.current.factSubject,
@@ -407,20 +422,33 @@ class AccessPage extends StatelessWidget {
         ActionGroupVm(
           label: S.current.groupChange,
           actions: [
-            ActionRowVm(
-              id: const ChangeUser(UserChange.roles),
-              icon: AppIcon.actionGrant,
-              title: S.current.setRoles,
-              description: S.current.setRolesNote,
-              code: 'roles',
-            ),
-            ActionRowVm(
-              id: const ChangeUser(UserChange.password),
-              icon: AppIcon.actionKey,
-              title: S.current.setPassword,
-              description: S.current.setPasswordNote,
-              code: 'password',
-            ),
+            // A company account has no password here, and its roles come
+            // from its groups; roles by hand are given in Access › Sign-in
+            // (ADR 0060 §3.3).
+            if (u.source case final source?)
+              ActionRowVm(
+                id: const ChangeUser(UserChange.check),
+                icon: AppIcon.actionGrant,
+                title: S.current.userRolesByHand,
+                description: S.current.userRolesByHandNote(source),
+                code: 'sign-in',
+              )
+            else ...[
+              ActionRowVm(
+                id: const ChangeUser(UserChange.roles),
+                icon: AppIcon.actionGrant,
+                title: S.current.setRoles,
+                description: S.current.setRolesNote,
+                code: 'roles',
+              ),
+              ActionRowVm(
+                id: const ChangeUser(UserChange.password),
+                icon: AppIcon.actionKey,
+                title: S.current.setPassword,
+                description: S.current.setPasswordNote,
+                code: 'password',
+              ),
+            ],
             ActionRowVm(
               id: const ChangeUser(UserChange.disabled),
               icon: AppIcon.actionBlock,

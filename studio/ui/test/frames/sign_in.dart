@@ -86,6 +86,7 @@ Widget signIn({
   NoRoleData? noRole,
   SignInData? data,
   SignInTaps? taps,
+  UnlockData? unlock,
 }) {
   final asked = stage == SignInStage.asked;
   return LogInScreen(
@@ -111,6 +112,7 @@ Widget signIn({
             accounts: accounts,
             refusal: refusal,
           ),
+      unlock: unlock,
       ssoWait: stage == SignInStage.waiting
           ? const SsoWaitData(
               label: _entra,

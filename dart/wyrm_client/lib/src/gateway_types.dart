@@ -292,10 +292,20 @@ abstract class GatewayUser with _$GatewayUser {
 
     /// Devices that can log in (ADR 0050).
     @Default(0) int devices,
+
+    /// Where the account comes from (ADR 0060): `local`, or the id of a
+    /// company sign-in method, with its label and kind while the gateway
+    /// still has the method.
+    @Default(GatewayUserDetail.localSource) String source,
+    String? sourceLabel,
+    SignInKind? sourceKind,
   }) = _GatewayUser;
 
+  bool get isLocal => source == GatewayUserDetail.localSource;
+
   /// `name`, `roles` and `disabled` are required; `devices` came with ADR
-  /// 0050 (2026-11-14) and is 0 from an older gateway.
+  /// 0050 (2026-11-14) and is 0 from an older gateway; `source` came with
+  /// ADR 0060 (2026-12-13) and is `local` from an older gateway.
   factory GatewayUser.fromValue(Value v, [String path = 'GatewayUser']) {
     final m = WireMap.of(v, path);
     return GatewayUser(
@@ -303,6 +313,9 @@ abstract class GatewayUser with _$GatewayUser {
       m.strings('roles'),
       disabled: m.boolean('disabled'),
       devices: m.integerOr('devices', 0),
+      source: m.strOr('source', GatewayUserDetail.localSource),
+      sourceLabel: m.strOrNull('source_label'),
+      sourceKind: m.nameOrNull('source_kind', SignInKind.values),
     );
   }
 

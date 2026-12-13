@@ -1072,15 +1072,16 @@ async fn list_users(State(st): State<AppState>, _: Admin) -> ApiResult {
         .into_iter()
         .map(|(name, roles, disabled)| {
             let devices = st.gw.active_devices(&name) as u64;
-            map([
-                ("devices", Value::UInt(devices)),
-                ("name", Value::Str(name)),
-                (
-                    "roles",
-                    Value::Array(roles.into_iter().map(Value::Str).collect()),
-                ),
-                ("disabled", Value::Bool(disabled)),
-            ])
+            // where the account comes from: `local`, or a company method (ADR 0060)
+            let mut m = crate::signin::api::source_of(&st.gw, &name);
+            m.insert("devices".into(), Value::UInt(devices));
+            m.insert(
+                "roles".into(),
+                Value::Array(roles.into_iter().map(Value::Str).collect()),
+            );
+            m.insert("disabled".into(), Value::Bool(disabled));
+            m.insert("name".into(), Value::Str(name));
+            Value::Map(m)
         })
         .collect();
     Ok(cbor(StatusCode::OK, &Value::Array(users)))

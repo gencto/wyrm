@@ -23035,6 +23035,108 @@ class S {
       args: [],
     );
   }
+
+  /// `Source`
+  String get colAccountSource {
+    return Intl.message('Source', name: 'colAccountSource', desc: '', args: []);
+  }
+
+  /// `local`
+  String get userSourceLocal {
+    return Intl.message('local', name: 'userSourceLocal', desc: '', args: []);
+  }
+
+  /// `Roles by hand`
+  String get userRolesByHand {
+    return Intl.message(
+      'Roles by hand',
+      name: 'userRolesByHand',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `A company account: its roles come from its groups in {source} at every sign-in, and it has no password here. Roles by hand are given and taken in Access › Sign-in.`
+  String userRolesByHandNote(Object source) {
+    return Intl.message(
+      'A company account: its roles come from its groups in $source at every sign-in, and it has no password here. Roles by hand are given and taken in Access › Sign-in.',
+      name: 'userRolesByHandNote',
+      desc: '',
+      args: [source],
+    );
+  }
+
+  /// `{n, plural, one{{n} person asks for access} other{{n} people ask for access}}`
+  String sysAttnRequests(int n) {
+    return Intl.plural(
+      n,
+      one: '$n person asks for access',
+      other: '$n people ask for access',
+      name: 'sysAttnRequests',
+      desc: '',
+      args: [n],
+    );
+  }
+
+  /// `Signed in with a company account and no role yet; they wait for an answer`
+  String get sysAttnRequestsDetail {
+    return Intl.message(
+      'Signed in with a company account and no role yet; they wait for an answer',
+      name: 'sysAttnRequestsDetail',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Open Requests ›`
+  String get sysAttnOpenRequests {
+    return Intl.message(
+      'Open Requests ›',
+      name: 'sysAttnOpenRequests',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{last} · via {method}`
+  String unlockVia(Object last, Object method) {
+    return Intl.message(
+      '$last · via $method',
+      name: 'unlockVia',
+      desc: '',
+      args: [last, method],
+    );
+  }
+
+  /// `Sign in with {label} instead`
+  String unlockUseSso(Object label) {
+    return Intl.message(
+      'Sign in with $label instead',
+      name: 'unlockUseSso',
+      desc: '',
+      args: [label],
+    );
+  }
+
+  /// `{site} asks for a sign-in with {label} every {days} days`
+  String unlockDueSsoTitle(Object site, Object label, Object days) {
+    return Intl.message(
+      '$site asks for a sign-in with $label every $days days',
+      name: 'unlockDueSsoTitle',
+      desc: '',
+      args: [site, label, days],
+    );
+  }
+
+  /// `It was {days} days since the last sign-in with {label} here. {name} works again after it.`
+  String unlockDueSsoText(Object days, Object label, Object name) {
+    return Intl.message(
+      'It was $days days since the last sign-in with $label here. $name works again after it.',
+      name: 'unlockDueSsoText',
+      desc: '',
+      args: [days, label, name],
+    );
+  }
 }
 
 class AppLocalizationDelegate extends LocalizationsDelegate<S> {

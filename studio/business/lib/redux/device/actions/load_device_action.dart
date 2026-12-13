@@ -48,6 +48,7 @@ class LoadDeviceAction extends Action with WaitingAction {
       lastUsed: record.lastUsed,
       keySite: info?.site ?? (record.site.isEmpty ? null : record.site),
       keyRole: record.role.isEmpty ? null : record.role,
+      keyMethod: record.method.isEmpty ? null : record.method,
       stale: record.stale,
       lockAfter: record.lockAfter,
       dontAsk: record.dontAsk,

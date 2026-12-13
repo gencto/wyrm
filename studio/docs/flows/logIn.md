@@ -25,9 +25,9 @@ sequenceDiagram
     User->>UI: screen
     UI->>VM: screen()
     VM->>A1: dispatchSync
-    A1->>ST: copyWith(login.gateway)
+    A1->>ST: copyWith(login)
     VM->>A2: dispatchSync
-    A2->>ST: copyWith(login.gateway)
+    A2->>ST: copyWith(login)
     VM->>A3: dispatchSync
     A3->>ST: copyWith(login.user)
     VM->>A4: dispatchSync
@@ -534,7 +534,7 @@ _Not drawn — these files dispatch outside any interaction:_
 
 | Interaction | Dispatches | Writes |
 | --- | --- | --- |
-| `screen` | `SetMainGatewayAction`, `SetStandbyGatewayAction`, `SetUserAction`, `SetPasswordAction`, `SetRememberAction`, `SetReEnableAction`, `SetRangeAction`, `SetRangePortAction` | `login.gateway`, `login.user`, `login.password`, `login.remember`, `device.reEnable`, `discovery.range`, `discovery.rangePort` |
+| `screen` | `SetMainGatewayAction`, `SetStandbyGatewayAction`, `SetUserAction`, `SetPasswordAction`, `SetRememberAction`, `SetReEnableAction`, `SetRangeAction`, `SetRangePortAction` | `login`, `login.user`, `login.password`, `login.remember`, `device.reEnable`, `discovery.range`, `discovery.rangePort` |
 | `onLogIn` | `EnterStudioAction` | — |
 | `onGatewayLeave` | `ProbeGatewayAction` | `login.probes` |
 | `onRecent` | `PickRecentGatewayAction` | — |

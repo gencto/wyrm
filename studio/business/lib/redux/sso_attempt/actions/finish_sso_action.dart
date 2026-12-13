@@ -6,6 +6,7 @@ import '../../../wyrm/session.dart';
 import '../../../wyrm/sso.dart';
 import '../../app_state.dart';
 import '../../common/action.dart';
+import '../../device/actions/offer_device_action.dart';
 import '../../login/actions/log_in_action.dart';
 import '../models/sso_attempt_state.dart';
 import 'set_sso_progress_action.dart';
@@ -14,9 +15,12 @@ import 'start_sso_action.dart';
 /// The browser came back (the `wyrm-studio://sso` link, or the loopback
 /// request): [returned] is exchanged with the verifier for the session
 /// (`POST /api/sso/exchange`), and Studio goes on exactly as after a
-/// password log-in (`signedInState`): with a role the token is written and
-/// the auth guard leaves the page; without one the session is kept and
-/// the no-role screen shows.
+/// password log-in (`signedInState`): with a role the token is written,
+/// the field's user becomes the account the gateway named, and the offer
+/// of a device key follows as after a password log-in
+/// (`OfferDeviceAction`, company-signin.md §1 *Welcome*); without a role
+/// the session is kept and the no-role screen shows. The page enters
+/// Studio once this action ended and no offer waits.
 ///
 /// A return whose attempt is not the one in flight is ignored: a link
 /// that came after Cancel, after a new start, or from somewhere else. So
@@ -96,21 +100,43 @@ class FinishSsoAction extends Action with WaitingAction {
       gateway: gateway,
       method: shown.methodId ?? '',
     );
-    return opened.copyWith(
-      ssoAttempt: const SsoAttemptState(),
-      login: opened.login.copyWith(
-        password: null,
-        step: 0,
-        failure: null,
-        reason: null,
-        refusal: null,
-        recent: switch (state.login.gateway) {
-          final g? => remembered(state.login.recent, g),
-          null => state.login.recent,
-        },
-        preload: 0,
-        preloadLate: const IListConst([]),
+    final account = opened.session.token == null
+        ? null
+        : opened.site.user?.replaceFirst('user:', '');
+    dispatchSync(
+      _Opened(
+        opened.copyWith(
+          ssoAttempt: const SsoAttemptState(),
+          login: opened.login.copyWith(
+            user: account ?? opened.login.user,
+            password: null,
+            step: 0,
+            failure: null,
+            reason: null,
+            refusal: null,
+            recent: switch (state.login.gateway) {
+              final g? => remembered(state.login.recent, g),
+              null => state.login.recent,
+            },
+            preload: 0,
+            preloadLate: const IListConst([]),
+          ),
+        ),
       ),
     );
+    if (account != null) {
+      await dispatchAndWait(OfferDeviceAction());
+    }
+    return null;
   }
+}
+
+/// The state of the session the browser brought, before the offer.
+class _Opened extends Action {
+  _Opened(this.next);
+
+  final AppState next;
+
+  @override
+  AppState reduce() => next;
 }

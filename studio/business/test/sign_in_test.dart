@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:async_redux/async_redux.dart';
 import 'package:business/persistor.dart';
 import 'package:business/redux/app_state.dart';
+import 'package:business/redux/device/actions/load_device_action.dart';
 import 'package:business/redux/login/actions/log_in_action.dart';
 import 'package:business/redux/login/actions/probe_gateway_action.dart';
 import 'package:business/redux/login/actions/set_gateway_action.dart';
@@ -16,6 +17,7 @@ import 'package:business/redux/session/actions/log_out_action.dart';
 import 'package:business/redux/sign_in_admin/actions/answer_access_request_action.dart';
 import 'package:business/redux/sign_in_admin/actions/check_person_action.dart';
 import 'package:business/redux/sign_in_admin/actions/load_sign_in_methods_action.dart';
+import 'package:business/redux/sign_in_admin/actions/retrieve_access_requests_action.dart';
 import 'package:business/redux/sign_in_admin/actions/save_sign_in_method_action.dart';
 import 'package:business/redux/sign_in_admin/actions/select_sign_in_method_action.dart';
 import 'package:business/redux/sign_in_admin/actions/set_hand_role_action.dart';
@@ -27,17 +29,31 @@ import 'package:business/redux/sso_attempt/actions/finish_sso_action.dart';
 import 'package:business/redux/sso_attempt/actions/open_sso_again_action.dart';
 import 'package:business/redux/sso_attempt/actions/start_sso_action.dart';
 import 'package:business/redux/sso_attempt/models/sso_attempt_state.dart';
+import 'package:business/wyrm/device_keys.dart';
 import 'package:business/wyrm/sso.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:models/attention_item.dart';
 import 'package:models/login_failure.dart';
 import 'package:models/sign_in_mark.dart';
 import 'package:models/sign_in_method_kind.dart';
 import 'package:models/sso_step.dart';
+import 'package:models/unlock_stage.dart';
 import 'package:storage/storage.dart';
 import 'package:wyrm_client/wyrm_client.dart';
 
 import 'support/fake_wyrm.dart';
+
+/// The selectors over a state.
+class _Read with Selectors, WaitingGiven {
+  _Read(this.state);
+
+  @override
+  final AppState state;
+
+  @override
+  Waiting get given => const Waiting.none();
+}
 
 /// Company sign-in (ADR 0060, docs/design/specs/company-signin.md): the
 /// methods of `/api/info`, the password log-in with its method and typed
@@ -337,6 +353,59 @@ void main() {
       expect(back.listening, isFalse);
     });
 
+    test('after the return the device key is offered, as after a password '
+        'log-in', () async {
+      await s.dispatchAndWait(StartSsoAction('entra'));
+
+      await s.dispatchAndWait(
+        FinishSsoAction(const SsoReturned(attempt: 'a1', code: 'code-1')),
+      );
+
+      // the field's user is the account the gateway named
+      expect(s.state.login.user, 'admin');
+      expect(s.state.session.token, 'user:admin');
+      expect(s.state.device.stage, UnlockStage.offer);
+    });
+
+    test('a log-in names the device key of the account here, and the key '
+        'remembers the method', () async {
+      final settings = InMemoryKeyValueStorage();
+      final records = DeviceRecords(settings);
+      final origin = accountOf(gw, 'admin')!.origin;
+      await records.write(
+        origin,
+        'admin',
+        const DeviceRecord(site: 'central', deviceId: 'd1', alias: 'k1'),
+      );
+      s = fakeStore(
+        login: login,
+        webBrowser: browser,
+        ssoReturn: back,
+        settings: settings,
+        newPkce: () => SsoPkce.of('v' * 43),
+      );
+      await s.dispatchAndWait(SetGatewayAction(gw));
+      await s.dispatchAndWait(SetUserAction('admin'));
+      await s.dispatchAndWait(LoadDeviceAction());
+
+      await s.dispatchAndWait(StartSsoAction('entra'));
+      // the gateway counts this sign-in for `reauth_days` of the key
+      expect(login.ssoStarted!.device, 'd1');
+
+      await s.dispatchAndWait(
+        FinishSsoAction(const SsoReturned(attempt: 'a1', code: 'code-1')),
+      );
+      expect((await records.read(origin, 'admin')).method, 'entra');
+      expect(s.state.device.keyMethod, 'entra');
+      expect(s.state.device.stage, UnlockStage.none, reason: 'a key is here');
+    });
+
+    test('a field without a key here names no device', () async {
+      await s.dispatchAndWait(SetUserAction('olena'));
+      await s.dispatchAndWait(StartSsoAction('entra'));
+      expect(login.ssoStarted!.device, isNull);
+    });
+
     test('a return of another attempt is ignored', () async {
       await s.dispatchAndWait(StartSsoAction('entra'));
 
@@ -624,6 +693,30 @@ void main() {
       expect(admin.local, LocalMode.adminsOnly);
       expect(admin.localSet, isTrue);
       expect(admin.requests.single.user, 'olena');
+    });
+
+    test('the requests alone make the attention card of System', () async {
+      final (s, session) = await signedIn();
+      AccessRequest ask(String id, AccessRequestState state) => AccessRequest(
+        id: id,
+        user: 'u$id',
+        at: 1,
+        state: state,
+      );
+      session.signIn.requests_.addAll([
+        ask('r1', AccessRequestState.open),
+        ask('r2', AccessRequestState.given),
+        ask('r3', AccessRequestState.open),
+      ]);
+
+      await s.dispatchAndWait(RetrieveAccessRequestsAction());
+
+      expect(s.state.signInAdmin.requests, hasLength(3));
+      expect(s.state.signInAdmin.loaded, isFalse, reason: 'methods not read');
+      expect(
+        _Read(s.state).attention,
+        contains(const AttentionItem.accessRequests(count: 2)),
+      );
     });
 
     test('creates with the secret, edits keeping it, removes', () async {

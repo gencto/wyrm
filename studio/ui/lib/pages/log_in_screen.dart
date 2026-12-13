@@ -727,6 +727,16 @@ class LogInScreen extends StatelessWidget {
       (false, null) => '',
     };
     final role = u.role;
+    final last = switch (u.lastUsed) {
+      final at? => s.unlockLastUsed(
+        name,
+        Formats.ago(at, nowWord: s.unlockAgoNow),
+      ),
+      null => s.unlockLastPassword,
+    };
+    // An OpenID Connect account has no password here: where the card would
+    // ask for one, the method's button shows (company-signin.md §1).
+    final sso = bio ? null : u.sso;
     return UnlockPanelVm(
       title: bio ? s.unlockWelcomeBack : s.logIn,
       subtitle: bio ? s.unlockToOpen(u.site) : s.unlockLogInTo(u.site),
@@ -737,15 +747,29 @@ class LogInScreen extends StatelessWidget {
         role: role == null ? '' : s.unlockRoleOn(role, u.site),
         host: u.withStandby ? s.unlockPlusStandby(u.host) : u.host,
         tone: u.down ? Tone.bad : Tone.good,
-        last: switch (u.lastUsed) {
-          final at? => s.unlockLastUsed(
-            name,
-            Formats.ago(at, nowWord: s.unlockAgoNow),
-          ),
-          null => s.unlockLastPassword,
+        last: switch (u.via) {
+          final via? => s.unlockVia(last, via),
+          null => last,
         },
       ),
-      password: !bio,
+      password: !bio && sso == null,
+      sso: switch (sso) {
+        final m? => SsoButtonVm(
+          id: m.id,
+          label: s.signInContinueWith(m.label),
+          icon: m.icon,
+          down: m.problem == SsoProblem.idpDown,
+          busy: m.busy,
+          note: switch (m.problem) {
+            null => null,
+            SsoProblem.idpDown => s.signInIdpDown(u.site, m.label),
+            SsoProblem.cancelled => s.signInSsoCancelled,
+            SsoProblem.refused => s.signInSsoRefused(u.site, m.label),
+            SsoProblem.noAnswer => s.signInSsoNoAnswer(u.site),
+          },
+        ),
+        null => null,
+      },
       glyph: glyph,
       unlockLabel: s.unlockWith(name),
       note: u.form == UnlockForm.checking
@@ -754,7 +778,10 @@ class LogInScreen extends StatelessWidget {
       checking: u.form == UnlockForm.checking,
       passwordLabel: s.unlockPasswordFor(u.user),
       reEnable: u.reEnable ? s.unlockReEnable(name) : null,
-      usePassword: s.unlockUsePassword,
+      usePassword: switch (u.sso) {
+        final m? => s.unlockUseSso(m.label),
+        null => s.unlockUsePassword,
+      },
       another: s.unlockAnother,
       footer: footer,
       version: _version(u.version),
@@ -769,11 +796,19 @@ class LogInScreen extends StatelessWidget {
         text: s.unlockRemovedText(where, name),
         tone: Tone.bad,
       ),
-      SignedOutWhy.passwordDue => UnlockNoticeVm(
-        title: s.unlockDueTitle(u.site, u.passwordEveryDays),
-        text: s.unlockDueText(u.passwordEveryDays, name),
-        tone: Tone.bad,
-      ),
+      SignedOutWhy.passwordDue => switch (u.sso) {
+        // `reauth_days` of the account's OpenID Connect method
+        final m? => UnlockNoticeVm(
+          title: s.unlockDueSsoTitle(u.site, m.label, u.passwordEveryDays),
+          text: s.unlockDueSsoText(u.passwordEveryDays, m.label, name),
+          tone: Tone.bad,
+        ),
+        null => UnlockNoticeVm(
+          title: s.unlockDueTitle(u.site, u.passwordEveryDays),
+          text: s.unlockDueText(u.passwordEveryDays, name),
+          tone: Tone.bad,
+        ),
+      },
       SignedOutWhy.passwordChanged => UnlockNoticeVm(
         title: s.unlockPasswordChangedTitle,
         text: s.unlockPasswordChangedText,

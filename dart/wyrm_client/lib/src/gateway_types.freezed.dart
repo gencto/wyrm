@@ -978,7 +978,10 @@ as int?,
 mixin _$GatewayUser {
 
  String get name; List<String> get roles; bool get disabled;/// Devices that can log in (ADR 0050).
- int get devices;
+ int get devices;/// Where the account comes from (ADR 0060): `local`, or the id of a
+/// company sign-in method, with its label and kind while the gateway
+/// still has the method.
+ String get source; String? get sourceLabel; SignInKind? get sourceKind;
 /// Create a copy of GatewayUser
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -990,20 +993,20 @@ $GatewayUserCopyWith<GatewayUser> get copyWith => _$GatewayUserCopyWithImpl<Gate
 @override
 bool operator ==(Object other) {
   final _this = this as GatewayUser;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is GatewayUser&&(identical(other.name, _this.name) || other.name == _this.name)&&const DeepCollectionEquality().equals(other.roles, _this.roles)&&(identical(other.disabled, _this.disabled) || other.disabled == _this.disabled)&&(identical(other.devices, _this.devices) || other.devices == _this.devices));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is GatewayUser&&(identical(other.name, _this.name) || other.name == _this.name)&&const DeepCollectionEquality().equals(other.roles, _this.roles)&&(identical(other.disabled, _this.disabled) || other.disabled == _this.disabled)&&(identical(other.devices, _this.devices) || other.devices == _this.devices)&&(identical(other.source, _this.source) || other.source == _this.source)&&(identical(other.sourceLabel, _this.sourceLabel) || other.sourceLabel == _this.sourceLabel)&&(identical(other.sourceKind, _this.sourceKind) || other.sourceKind == _this.sourceKind));
 }
 
 
 @override
 int get hashCode {
   final _this = this as GatewayUser;
-  return Object.hash(runtimeType,_this.name,const DeepCollectionEquality().hash(_this.roles),_this.disabled,_this.devices);
+  return Object.hash(runtimeType,_this.name,const DeepCollectionEquality().hash(_this.roles),_this.disabled,_this.devices,_this.source,_this.sourceLabel,_this.sourceKind);
 }
 
 @override
 String toString() {
   final _this = this as GatewayUser;
-  return 'GatewayUser(name: ${_this.name}, roles: ${_this.roles}, disabled: ${_this.disabled}, devices: ${_this.devices})';
+  return 'GatewayUser(name: ${_this.name}, roles: ${_this.roles}, disabled: ${_this.disabled}, devices: ${_this.devices}, source: ${_this.source}, sourceLabel: ${_this.sourceLabel}, sourceKind: ${_this.sourceKind})';
 }
 
 
@@ -1014,7 +1017,7 @@ abstract mixin class $GatewayUserCopyWith<$Res>  {
   factory $GatewayUserCopyWith(GatewayUser value, $Res Function(GatewayUser) _then) = _$GatewayUserCopyWithImpl;
 @useResult
 $Res call({
- String name, List<String> roles, bool disabled, int devices
+ String name, List<String> roles, bool disabled, int devices, String source, String? sourceLabel, SignInKind? sourceKind
 });
 
 
@@ -1031,13 +1034,16 @@ class _$GatewayUserCopyWithImpl<$Res>
 
 /// Create a copy of GatewayUser
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? name = null,Object? roles = null,Object? disabled = null,Object? devices = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? name = null,Object? roles = null,Object? disabled = null,Object? devices = null,Object? source = null,Object? sourceLabel = freezed,Object? sourceKind = freezed,}) {
   return _then(GatewayUser(
 null == name ? _self.name : name // ignore: cast_nullable_to_non_nullable
 as String,null == roles ? _self.roles : roles // ignore: cast_nullable_to_non_nullable
 as List<String>,disabled: null == disabled ? _self.disabled : disabled // ignore: cast_nullable_to_non_nullable
 as bool,devices: null == devices ? _self.devices : devices // ignore: cast_nullable_to_non_nullable
-as int,
+as int,source: null == source ? _self.source : source // ignore: cast_nullable_to_non_nullable
+as String,sourceLabel: freezed == sourceLabel ? _self.sourceLabel : sourceLabel // ignore: cast_nullable_to_non_nullable
+as String?,sourceKind: freezed == sourceKind ? _self.sourceKind : sourceKind // ignore: cast_nullable_to_non_nullable
+as SignInKind?,
   ));
 }
 
@@ -1122,10 +1128,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String name,  List<String> roles,  bool disabled,  int devices)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String name,  List<String> roles,  bool disabled,  int devices,  String source,  String? sourceLabel,  SignInKind? sourceKind)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _GatewayUser() when $default != null:
-return $default(_that.name,_that.roles,_that.disabled,_that.devices);case _:
+return $default(_that.name,_that.roles,_that.disabled,_that.devices,_that.source,_that.sourceLabel,_that.sourceKind);case _:
   return orElse();
 
 }
@@ -1143,10 +1149,10 @@ return $default(_that.name,_that.roles,_that.disabled,_that.devices);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String name,  List<String> roles,  bool disabled,  int devices)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String name,  List<String> roles,  bool disabled,  int devices,  String source,  String? sourceLabel,  SignInKind? sourceKind)  $default,) {final _that = this;
 switch (_that) {
 case _GatewayUser():
-return $default(_that.name,_that.roles,_that.disabled,_that.devices);case _:
+return $default(_that.name,_that.roles,_that.disabled,_that.devices,_that.source,_that.sourceLabel,_that.sourceKind);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -1163,10 +1169,10 @@ return $default(_that.name,_that.roles,_that.disabled,_that.devices);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String name,  List<String> roles,  bool disabled,  int devices)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String name,  List<String> roles,  bool disabled,  int devices,  String source,  String? sourceLabel,  SignInKind? sourceKind)?  $default,) {final _that = this;
 switch (_that) {
 case _GatewayUser() when $default != null:
-return $default(_that.name,_that.roles,_that.disabled,_that.devices);case _:
+return $default(_that.name,_that.roles,_that.disabled,_that.devices,_that.source,_that.sourceLabel,_that.sourceKind);case _:
   return null;
 
 }
@@ -1178,7 +1184,7 @@ return $default(_that.name,_that.roles,_that.disabled,_that.devices);case _:
 
 
 class _GatewayUser extends GatewayUser {
-  const _GatewayUser(this.name,  List<String> roles, {this.disabled = false, this.devices = 0}): _roles = roles,super._();
+  const _GatewayUser(this.name,  List<String> roles, {this.disabled = false, this.devices = 0, this.source = GatewayUserDetail.localSource, this.sourceLabel, this.sourceKind}): _roles = roles,super._();
   
 
 @override final  String name;
@@ -1192,6 +1198,12 @@ class _GatewayUser extends GatewayUser {
 @override@JsonKey() final  bool disabled;
 /// Devices that can log in (ADR 0050).
 @override@JsonKey() final  int devices;
+/// Where the account comes from (ADR 0060): `local`, or the id of a
+/// company sign-in method, with its label and kind while the gateway
+/// still has the method.
+@override@JsonKey() final  String source;
+@override final  String? sourceLabel;
+@override final  SignInKind? sourceKind;
 
 /// Create a copy of GatewayUser
 /// with the given fields replaced by the non-null parameter values.
@@ -1203,18 +1215,18 @@ _$GatewayUserCopyWith<_GatewayUser> get copyWith => __$GatewayUserCopyWithImpl<_
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _GatewayUser&&(identical(other.name, name) || other.name == name)&&const DeepCollectionEquality().equals(other.roles, _roles)&&(identical(other.disabled, disabled) || other.disabled == disabled)&&(identical(other.devices, devices) || other.devices == devices));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _GatewayUser&&(identical(other.name, name) || other.name == name)&&const DeepCollectionEquality().equals(other.roles, _roles)&&(identical(other.disabled, disabled) || other.disabled == disabled)&&(identical(other.devices, devices) || other.devices == devices)&&(identical(other.source, source) || other.source == source)&&(identical(other.sourceLabel, sourceLabel) || other.sourceLabel == sourceLabel)&&(identical(other.sourceKind, sourceKind) || other.sourceKind == sourceKind));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,name,const DeepCollectionEquality().hash(_roles),disabled,devices);
+    return Object.hash(runtimeType,name,const DeepCollectionEquality().hash(_roles),disabled,devices,source,sourceLabel,sourceKind);
 }
 
 @override
 String toString() {
-    return 'GatewayUser(name: $name, roles: $roles, disabled: $disabled, devices: $devices)';
+    return 'GatewayUser(name: $name, roles: $roles, disabled: $disabled, devices: $devices, source: $source, sourceLabel: $sourceLabel, sourceKind: $sourceKind)';
 }
 
 
@@ -1225,7 +1237,7 @@ abstract mixin class _$GatewayUserCopyWith<$Res> implements $GatewayUserCopyWith
   factory _$GatewayUserCopyWith(_GatewayUser value, $Res Function(_GatewayUser) _then) = __$GatewayUserCopyWithImpl;
 @override @useResult
 $Res call({
- String name, List<String> roles, bool disabled, int devices
+ String name, List<String> roles, bool disabled, int devices, String source, String? sourceLabel, SignInKind? sourceKind
 });
 
 
@@ -1242,13 +1254,16 @@ class __$GatewayUserCopyWithImpl<$Res>
 
 /// Create a copy of GatewayUser
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? name = null,Object? roles = null,Object? disabled = null,Object? devices = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? name = null,Object? roles = null,Object? disabled = null,Object? devices = null,Object? source = null,Object? sourceLabel = freezed,Object? sourceKind = freezed,}) {
   return _then(_GatewayUser(
 null == name ? _self.name : name // ignore: cast_nullable_to_non_nullable
 as String,null == roles ? _self._roles : roles // ignore: cast_nullable_to_non_nullable
 as List<String>,disabled: null == disabled ? _self.disabled : disabled // ignore: cast_nullable_to_non_nullable
 as bool,devices: null == devices ? _self.devices : devices // ignore: cast_nullable_to_non_nullable
-as int,
+as int,source: null == source ? _self.source : source // ignore: cast_nullable_to_non_nullable
+as String,sourceLabel: freezed == sourceLabel ? _self.sourceLabel : sourceLabel // ignore: cast_nullable_to_non_nullable
+as String?,sourceKind: freezed == sourceKind ? _self.sourceKind : sourceKind // ignore: cast_nullable_to_non_nullable
+as SignInKind?,
   ));
 }
 
