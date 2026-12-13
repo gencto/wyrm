@@ -6233,6 +6233,9 @@ class MessageLookup extends MessageLookupByLibrary {
     "viewerLockedOutput": MessageLookupByLibrary.simpleMessage(
       "Лише читання: цей вихід обчислює блок.",
     ),
+    "viewerNotAvailable": MessageLookupByLibrary.simpleMessage(
+      "Цей екран недоступний",
+    ),
     "viewerSave": MessageLookupByLibrary.simpleMessage("Зберегти"),
     "viewerSaveHint": m639,
     "viewerTabTable": MessageLookupByLibrary.simpleMessage("Як таблиця"),

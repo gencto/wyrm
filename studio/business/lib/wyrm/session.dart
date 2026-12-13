@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:logging/logging.dart';
 import 'package:models/answer_fault.dart';
 import 'package:models/gateway_field_problem.dart';
@@ -352,8 +353,12 @@ final class GatewayLogin implements WyrmLogin {
   /// The pins in force when a connection opens; none when null.
   final GatewayTrust Function()? trust;
 
-  HttpClient _client({Duration? timeout}) =>
-      (trust?.call() ?? const GatewayTrust()).client(timeout: timeout);
+  /// The client of a connection; null on the web, where the browser makes
+  /// the connections and decides what it trusts (the viewer of published
+  /// views, ADR 0057: `dart:io` has no client there).
+  HttpClient? _client({Duration? timeout}) => kIsWeb
+      ? null
+      : (trust?.call() ?? const GatewayTrust()).client(timeout: timeout);
 
   @override
   Future<SignedIn> open(
@@ -393,7 +398,7 @@ final class GatewayLogin implements WyrmLogin {
         http: http,
       );
     } finally {
-      http.close(force: true);
+      http?.close(force: true);
     }
   }
 
@@ -415,7 +420,7 @@ final class GatewayLogin implements WyrmLogin {
         http: http,
       );
     } catch (_) {
-      http.close(force: true);
+      http?.close(force: true);
       rethrow;
     }
     return _signedIn(gw, [gateway]);
@@ -451,7 +456,7 @@ final class GatewayLogin implements WyrmLogin {
         http: http,
       );
     } catch (_) {
-      http.close(force: true);
+      http?.close(force: true);
       rethrow;
     }
     return _session(gw, [gateway]);
@@ -500,7 +505,7 @@ final class GatewayLogin implements WyrmLogin {
     } on Object {
       return null;
     } finally {
-      http.close(force: true);
+      http?.close(force: true);
     }
   }
 
@@ -510,6 +515,10 @@ final class GatewayLogin implements WyrmLogin {
     Duration timeout = const Duration(seconds: 5),
   }) async {
     final http = _client(timeout: timeout);
+    if (http == null) {
+      // the viewer asks for no probe
+      return const GatewayProbe.noAnswer(AnswerFault.failed('web'));
+    }
     final watch = Stopwatch()..start();
     try {
       final req = await http

@@ -14,6 +14,8 @@ import 'package:ui/shell/window_controls.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'preview_menu.dart';
+import 'window_object_io.dart'
+    if (dart.library.js_interop) 'window_object_web.dart';
 
 /// Who draws the window's frame (owner decision 2026-11-09: no native
 /// title bar on the desktop, docs/studio.md §7.1).
@@ -115,7 +117,7 @@ final class _NativeWindow extends AppWindow {
 
   void attach(Window window) {
     _window = window;
-    _object = window.nativeObject.address;
+    _object = windowObject(window);
   }
 
   /// Whether [id] is the app's window; the one shown again under a new id
@@ -126,7 +128,7 @@ final class _NativeWindow extends AppWindow {
       return true;
     }
     final w = WindowManager.instance.get(id);
-    if (w == null || w.nativeObject.address != _object) {
+    if (w == null || windowObject(w) != _object) {
       return false;
     }
     _window = w;

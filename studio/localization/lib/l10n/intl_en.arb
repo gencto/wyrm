@@ -3166,5 +3166,6 @@
     "unlockVia": "{last} · via {method}",
     "unlockUseSso": "Sign in with {label} instead",
     "unlockDueSsoTitle": "{site} asks for a sign-in with {label} every {days} days",
-    "unlockDueSsoText": "It was {days} days since the last sign-in with {label} here. {name} works again after it."
+    "unlockDueSsoText": "It was {days} days since the last sign-in with {label} here. {name} works again after it.",
+    "viewerNotAvailable": "This view is not available"
 }

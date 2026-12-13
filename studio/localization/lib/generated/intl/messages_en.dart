@@ -6139,6 +6139,9 @@ class MessageLookup extends MessageLookupByLibrary {
     "viewerLockedOutput": MessageLookupByLibrary.simpleMessage(
       "Read only: the block computes this output.",
     ),
+    "viewerNotAvailable": MessageLookupByLibrary.simpleMessage(
+      "This view is not available",
+    ),
     "viewerSave": MessageLookupByLibrary.simpleMessage("Save"),
     "viewerSaveHint": m639,
     "viewerTabTable": MessageLookupByLibrary.simpleMessage("As table"),

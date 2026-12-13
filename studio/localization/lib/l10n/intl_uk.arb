@@ -3086,5 +3086,6 @@
     "unlockVia": "{last} · через {method}",
     "unlockUseSso": "Увійти через {label}",
     "unlockDueSsoTitle": "{site} просить входу через {label} кожні {days} днів",
-    "unlockDueSsoText": "Від останнього входу через {label} тут минуло {days} днів. Після нього {name} знову працює."
+    "unlockDueSsoText": "Від останнього входу через {label} тут минуло {days} днів. Після нього {name} знову працює.",
+    "viewerNotAvailable": "Цей екран недоступний"
 }

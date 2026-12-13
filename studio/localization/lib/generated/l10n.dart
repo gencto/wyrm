@@ -25185,6 +25185,16 @@ class S {
       args: [days, label, name],
     );
   }
+
+  /// `This view is not available`
+  String get viewerNotAvailable {
+    return Intl.message(
+      'This view is not available',
+      name: 'viewerNotAvailable',
+      desc: '',
+      args: [],
+    );
+  }
 }
 
 class AppLocalizationDelegate extends LocalizationsDelegate<S> {

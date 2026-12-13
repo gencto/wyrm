@@ -34,6 +34,9 @@ typedef MenuPicked = void Function(String entry, String item);
 /// [entry] was renamed to [name].
 typedef Renamed = void Function(String entry, String name);
 
+/// A log-in asked for with a user and a password.
+typedef LogInAsked = void Function(String user, String password);
+
 /// [item] was turned [on] or off: a tick of a step, a pin of a field, a row
 /// in or out of a set. With the set itself, take a [ToggleVm].
 typedef Toggled<T> = void Function(T item, {required bool on});

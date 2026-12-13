@@ -163,6 +163,9 @@ abstract final class AppSizes {
   /// height.
   static const double viewStackRatio = 16 / 9;
 
+  /// The width of the viewer's log-in form.
+  static const double viewerLogIn = 360;
+
   /// A `Shape` or a `Pipe` of a view where nothing gives it a size: the
   /// side of a shape, and the room a pipe's line runs through.
   static const double viewShape = 96;
