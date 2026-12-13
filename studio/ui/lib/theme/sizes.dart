@@ -163,6 +163,19 @@ abstract final class AppSizes {
   /// height.
   static const double viewStackRatio = 16 / 9;
 
+  /// A `Shape` or a `Pipe` of a view where nothing gives it a size: the
+  /// side of a shape, and the room a pipe's line runs through.
+  static const double viewShape = 96;
+  static const double viewPipeRoom = 24;
+
+  /// The outline of a view's `Shape`, and the line of its `Pipe`.
+  static const double viewShapeLine = 2;
+  static const double viewPipe = 6;
+
+  /// A guide of the builder's stage: the line a dragged part is aligned
+  /// to.
+  static const double viewEditorGuide = 1;
+
   /// The handle that resizes the picked part on the builder's stage.
   static const double viewEditorHandle = 12;
 

@@ -60,6 +60,11 @@ class ViewCanvas extends StatelessWidget {
                       id: ids.elementAtOrNull(i),
                       box: box,
                       grid: ViewBoxGrid.canvas,
+                      others: [
+                        for (final (j, other) in boxes.indexed)
+                          if (j != i && j < children.length) other,
+                      ],
+                      sheet: Size(w, h),
                       child: child,
                     ),
               ],

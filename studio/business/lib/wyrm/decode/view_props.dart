@@ -23,7 +23,7 @@ const _formProps = <String, List<String>>{
   'Lamp': ['label', 'on', 'onText', 'offText'],
   'Trend': ['title', 'range'],
   'AlarmList': ['title'],
-  'Symbol': ['kind', 'running', 'fault', 'value', 'unit'],
+  'Symbol': ['kind', 'running', 'fault', 'value', 'unit', 'level'],
   'Switch': ['label', 'value'],
   'Slider': ['label', 'value', 'min', 'max', 'step', 'unit'],
   'Button': ['label', 'variant'],
@@ -31,6 +31,8 @@ const _formProps = <String, List<String>>{
   'Canvas': ['width', 'height'],
   'Stack': ['ratio'],
   'Image': ['src', 'fit', 'refresh'],
+  'Shape': ['kind'],
+  'Pipe': ['route', 'flow'],
 };
 
 /// The properties that are words: `42` typed there is the text "42".
@@ -48,6 +50,7 @@ const _words = {
   'offText',
   'src',
   'fit',
+  'route',
 };
 
 /// The form of the part [id] of [d]: one field per property the builder

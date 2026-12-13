@@ -167,14 +167,21 @@ final lampItem = CatalogItem(
   },
 );
 
-/// `Symbol`: a process symbol coloured by its state.
+/// `Symbol`: a process symbol coloured by its state (a pump, a tank with
+/// its `level` in percent, a valve, a motor, a fan).
 final jsb.Schema symbolSchema = part(
   {
-    'kind': jsb.S.string(enumValues: ['pump']),
+    'kind': jsb.S.string(
+      enumValues: [
+        for (final k in SymbolKind.values)
+          if (k != SymbolKind.plain) k.wire,
+      ],
+    ),
     'running': boundBool,
     'fault': boundBool,
     'value': boundValue,
     'unit': jsb.S.string(),
+    'level': boundNumber,
     'size': sizeSchema,
     'rules': rulesSchema,
   },
@@ -195,23 +202,38 @@ final symbolItem = CatalogItem(
         data.propAt('fault'),
         bound,
         ...metaOf(item.dataContext, bound).take(2),
+        data.propAt('level'),
         ...ruleProps(rules),
       ],
       builder: (context, v) {
+        final kind = SymbolKind.fromWire(data.textAt('kind'));
         final running = boolOf(v[0]);
         final fault = boolOf(v[1]) ?? false;
         final s = S.current;
         final (own, word) = fault
             ? (ViewState.alarm, s.viewsFault)
             : switch (running) {
+                // a valve is open or closed, the others run or stand
+                true when kind == .valve => (ViewState.on, s.viewsOpen),
+                false when kind == .valve => (ViewState.off, s.viewsClosed),
                 true => (ViewState.on, s.viewsRunning),
                 false => (ViewState.off, s.viewsStopped),
+                // a tank does not run: without `running` it has no word
+                null when kind == .tank && !data.has('running') => (
+                  ViewState.normal,
+                  '',
+                ),
                 null => (ViewState.off, s.viewsNoData),
               };
         return ViewSymbol(
           vm: ViewSymbolVm(
-            kind: SymbolKind.fromWire(data.textAt('kind')),
-            state: ruleState(rules, v.sublist(5)) ?? own,
+            kind: kind,
+            // percent of the vessel
+            level: switch (numberOf(v[5])) {
+              final n? => n / 100,
+              null => null,
+            },
+            state: ruleState(rules, v.sublist(6)) ?? own,
             word: word,
             value: v[2] is DatumNone ? '' : figuresOf(v[2], integerOf(v[4])),
             unit: data.textAt('unit') ?? v[3].shown ?? '',

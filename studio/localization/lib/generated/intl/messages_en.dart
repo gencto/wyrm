@@ -6041,8 +6041,14 @@ class MessageLookup extends MessageLookupByLibrary {
     "viewPartTipLamp": MessageLookupByLibrary.simpleMessage(
       "On/off or a state by colour",
     ),
+    "viewPartTipPipe": MessageLookupByLibrary.simpleMessage(
+      "A pipe of a mimic: straight or a bend, coloured while it flows",
+    ),
     "viewPartTipRow": MessageLookupByLibrary.simpleMessage(
       "Its parts side by side",
+    ),
+    "viewPartTipShape": MessageLookupByLibrary.simpleMessage(
+      "An outline of a mimic: a vessel, a room, a zone",
     ),
     "viewPartTipSlider": MessageLookupByLibrary.simpleMessage(
       "Writes a number in a range",
@@ -6054,7 +6060,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "Writes true or false",
     ),
     "viewPartTipSymbol": MessageLookupByLibrary.simpleMessage(
-      "A pump: running, fault",
+      "A pump, a valve, a motor, a fan or a tank: running, fault, level",
     ),
     "viewPartTipText": MessageLookupByLibrary.simpleMessage(
       "A heading or a note",
@@ -6145,6 +6151,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "viewsBadQuality": MessageLookupByLibrary.simpleMessage("bad quality"),
     "viewsCancel": MessageLookupByLibrary.simpleMessage("Cancel"),
     "viewsChangedBy": m637,
+    "viewsClosed": MessageLookupByLibrary.simpleMessage("closed"),
     "viewsColChanged": MessageLookupByLibrary.simpleMessage("Changed"),
     "viewsColPages": MessageLookupByLibrary.simpleMessage("Pages"),
     "viewsColState": MessageLookupByLibrary.simpleMessage("State"),
@@ -6222,6 +6229,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "viewsNoneFiltered": MessageLookupByLibrary.simpleMessage(
       "No view matches this filter.",
     ),
+    "viewsOpen": MessageLookupByLibrary.simpleMessage("open"),
     "viewsOpening": MessageLookupByLibrary.simpleMessage(
       "Opening the views lab…",
     ),

@@ -6131,8 +6131,14 @@ class MessageLookup extends MessageLookupByLibrary {
     "viewPartTipLamp": MessageLookupByLibrary.simpleMessage(
       "Увімк./вимк. або стан кольором",
     ),
+    "viewPartTipPipe": MessageLookupByLibrary.simpleMessage(
+      "Труба на мнемосхемі: пряма чи коліно, з кольором, коли тече",
+    ),
     "viewPartTipRow": MessageLookupByLibrary.simpleMessage(
       "Його частини поруч",
+    ),
+    "viewPartTipShape": MessageLookupByLibrary.simpleMessage(
+      "Контур на мнемосхемі: посудина, кімната, зона",
     ),
     "viewPartTipSlider": MessageLookupByLibrary.simpleMessage(
       "Записує число в діапазоні",
@@ -6144,7 +6150,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "Записує true або false",
     ),
     "viewPartTipSymbol": MessageLookupByLibrary.simpleMessage(
-      "Насос: працює, аварія",
+      "Насос, засувка, двигун, вентилятор чи бак: працює, аварія, рівень",
     ),
     "viewPartTipText": MessageLookupByLibrary.simpleMessage(
       "Заголовок або примітка",
@@ -6243,6 +6249,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "viewsBadQuality": MessageLookupByLibrary.simpleMessage("погана якість"),
     "viewsCancel": MessageLookupByLibrary.simpleMessage("Скасувати"),
     "viewsChangedBy": m637,
+    "viewsClosed": MessageLookupByLibrary.simpleMessage("закрито"),
     "viewsColChanged": MessageLookupByLibrary.simpleMessage("Змінено"),
     "viewsColPages": MessageLookupByLibrary.simpleMessage("Сторінки"),
     "viewsColState": MessageLookupByLibrary.simpleMessage("Стан"),
@@ -6324,6 +6331,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "viewsNoneFiltered": MessageLookupByLibrary.simpleMessage(
       "Жоден екран не відповідає фільтру.",
     ),
+    "viewsOpen": MessageLookupByLibrary.simpleMessage("відкрито"),
     "viewsOpening": MessageLookupByLibrary.simpleMessage(
       "Views lab відкривається…",
     ),

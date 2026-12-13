@@ -59,7 +59,7 @@ final class ViewRulesForm {
   final List<ViewRuleForm> rules;
 
   /// The part has a state a rule can give (a value, a lamp, a symbol, a
-  /// text).
+  /// text, a shape, a pipe).
   final bool states;
 
   /// The condition [at]: a rule's, or *Show when* for null. Null when
@@ -93,7 +93,7 @@ final class ViewRulesForm {
 }
 
 /// The parts a rule gives a state.
-const _stated = {'Value', 'Lamp', 'Symbol', 'Text'};
+const _stated = {'Value', 'Lamp', 'Symbol', 'Text', 'Shape', 'Pipe'};
 
 /// *Rules* of the part [id] of [d]; null for the page's root (it is always
 /// shown and has no state) and for a part that is not there.

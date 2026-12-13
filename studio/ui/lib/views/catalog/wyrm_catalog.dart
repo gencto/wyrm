@@ -3,6 +3,7 @@ import 'package:json_schema_builder/json_schema_builder.dart';
 
 import 'controls.dart';
 import 'layout.dart';
+import 'mimic.dart';
 import 'points.dart';
 
 /// The id of the catalog a WYRM view is written against.
@@ -27,6 +28,8 @@ Catalog wyrmCatalog() => Catalog(
     trendItem,
     alarmListItem,
     imageItem,
+    shapeItem,
+    pipeItem,
     switchItem,
     sliderItem,
     buttonItem,
@@ -52,6 +55,8 @@ Map<String, Schema> get wyrmPartSchemas => {
   'Trend': trendSchema,
   'AlarmList': alarmListSchema,
   'Image': imageSchema,
+  'Shape': shapeSchema,
+  'Pipe': pipeSchema,
   'Switch': switchSchema,
   'Slider': sliderSchema,
   'Button': buttonSchema,

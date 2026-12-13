@@ -13,6 +13,8 @@ import 'package:business/redux/views/actions/create_view_project_action.dart';
 import 'package:business/redux/views/actions/publish_view_project_action.dart';
 import 'package:business/wyrm/decode/view_doc.dart';
 import 'package:business/wyrm/decode/view_draft.dart';
+import 'package:business/wyrm/decode/view_props.dart';
+import 'package:business/wyrm/decode/view_rules_form.dart';
 import 'package:business/wyrm/views/view_editor.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:models/json_value.dart';
@@ -156,6 +158,45 @@ void main() {
     final same = store.state.viewEditor;
     await edit(store, const ViewEditBox(x: 10));
     expect(identical(store.state.viewEditor, same), isTrue);
+  });
+
+  test('a shape and a pipe on a mimic: what they start with, their forms, '
+      'and a state by rule', () async {
+    final store = await editor();
+    await edit(store, const ViewEditAddPage('Mimic', canvas: true));
+    await edit(store, const ViewEditAdd('Shape'));
+    await edit(store, const ViewEditAdd('Pipe'));
+    final draft = of(store).draft!;
+    expect(draft.parts['shape1']!.raw['kind'], 'rect');
+    expect(draft.parts['pipe1']!.raw['route'], 'h');
+    final shape = boxPlaceOf(draft, 'shape1')!;
+    expect((shape.w, shape.h), (160, 96));
+    final pipe = boxPlaceOf(draft, 'pipe1')!;
+    expect((pipe.w, pipe.h), (200, 24));
+
+    expect([for (final f in propFieldsOf(draft, 'shape1')) f.name], ['kind']);
+    expect(
+      [for (final f in propFieldsOf(draft, 'pipe1')) f.name],
+      ['route', 'flow'],
+    );
+    // A route is a word; a key typed into `flow` binds it.
+    await edit(store, ViewEditProp.typed('route', 'ne'));
+    await edit(
+      store,
+      ViewEditProp.typed('flow', 'wy/plant/downstream/modbus/plc1/run'),
+    );
+    final raw = of(store).draft!.parts['pipe1']!.raw;
+    expect(raw['route'], 'ne');
+    expect(raw['flow'], {'path': '/wy/plant/downstream/modbus/plc1/run'});
+
+    // Both take a state from a rule; a symbol's form has its level.
+    expect(rulesFormOf(of(store).draft!, 'shape1')!.states, isTrue);
+    expect(rulesFormOf(of(store).draft!, 'pipe1')!.states, isTrue);
+    await edit(store, const ViewEditAdd('Symbol'));
+    expect(
+      [for (final f in propFieldsOf(of(store).draft!, 'symbol1')) f.name],
+      contains('level'),
+    );
   });
 
   test('a stack: boxes in percent; a picture fills it; a drag names its '

@@ -20471,6 +20471,16 @@ class S {
     return Intl.message('fault', name: 'viewsFault', desc: '', args: []);
   }
 
+  /// `open`
+  String get viewsOpen {
+    return Intl.message('open', name: 'viewsOpen', desc: '', args: []);
+  }
+
+  /// `closed`
+  String get viewsClosed {
+    return Intl.message('closed', name: 'viewsClosed', desc: '', args: []);
+  }
+
   /// `live`
   String get viewsLive {
     return Intl.message('live', name: 'viewsLive', desc: '', args: []);
@@ -21471,10 +21481,10 @@ class S {
     );
   }
 
-  /// `A pump: running, fault`
+  /// `A pump, a valve, a motor, a fan or a tank: running, fault, level`
   String get viewPartTipSymbol {
     return Intl.message(
-      'A pump: running, fault',
+      'A pump, a valve, a motor, a fan or a tank: running, fault, level',
       name: 'viewPartTipSymbol',
       desc: '',
       args: [],
@@ -22154,6 +22164,26 @@ class S {
     return Intl.message(
       'A picture from an address, kept in a cache',
       name: 'viewPartTipImage',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `An outline of a mimic: a vessel, a room, a zone`
+  String get viewPartTipShape {
+    return Intl.message(
+      'An outline of a mimic: a vessel, a room, a zone',
+      name: 'viewPartTipShape',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `A pipe of a mimic: straight or a bend, coloured while it flows`
+  String get viewPartTipPipe {
+    return Intl.message(
+      'A pipe of a mimic: straight or a bend, coloured while it flows',
+      name: 'viewPartTipPipe',
       desc: '',
       args: [],
     );

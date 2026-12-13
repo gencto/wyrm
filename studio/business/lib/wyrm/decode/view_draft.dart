@@ -188,6 +188,8 @@ Map<String, Object?> _fresh(String type) => switch (type) {
   'Grid' => {'children': <String>[], 'cells': <Object?>[]},
   'Stack' => {'children': <String>[], 'boxes': <Object?>[]},
   'Image' => {'src': ''},
+  'Shape' => {'kind': 'rect'},
+  'Pipe' => {'route': 'h'},
   'Canvas' => {
     'width': canvasWidth ~/ 2,
     'height': canvasHeight ~/ 2,
@@ -220,6 +222,8 @@ _Size _freshSize(String type) => switch (type) {
   'Trend' || 'AlarmList' || 'Grid' || 'Canvas' => const _Size(480, 240),
   'Stack' => const _Size(480, 270),
   'Image' => const _Size(320, 180),
+  'Shape' => const _Size(160, 96),
+  'Pipe' => const _Size(200, 24),
   'Card' || 'Column' || 'Row' => const _Size(320, 200),
   'Text' => const _Size(320, 40),
   'Slider' => const _Size(320, 72),

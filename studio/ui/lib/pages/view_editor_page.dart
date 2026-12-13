@@ -91,6 +91,8 @@ enum PalettePart {
   symbol('Symbol', 'P', .show),
   alarmList('AlarmList', '!', .show),
   image('Image', '▣', .show),
+  shape('Shape', '◇', .show),
+  pipe('Pipe', '━', .show),
   button('Button', '▶', .control),
   toggle('Switch', '◐', .control),
   slider('Slider', '─', .control),
@@ -130,6 +132,8 @@ enum PalettePart {
     canvas => S.current.viewPartTipCanvas,
     stack => S.current.viewPartTipStack,
     image => S.current.viewPartTipImage,
+    shape => S.current.viewPartTipShape,
+    pipe => S.current.viewPartTipPipe,
   };
 }
 

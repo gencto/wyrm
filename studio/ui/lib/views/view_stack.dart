@@ -45,6 +45,14 @@ class ViewStack extends StatelessWidget {
                   final r? when r > 0 => r,
                   _ => AppSizes.viewStackRatio,
                 };
+      // the box of each child: its own, or the whole area
+      final placed = [
+        for (final (i, _) in children.indexed)
+          switch (boxes.elementAtOrNull(i)) {
+            final b? when b.w > 0 && b.h > 0 => b,
+            _ => _all,
+          },
+      ];
       return SizedBox(
         width: width,
         height: height,
@@ -54,13 +62,15 @@ class ViewStack extends StatelessWidget {
               ViewPlaced(
                 key: ValueKey('box-$i'),
                 id: ids.elementAtOrNull(i),
-                box: switch (boxes.elementAtOrNull(i)) {
-                  final b? when b.w > 0 && b.h > 0 => b,
-                  _ => _all,
-                },
+                box: placed[i],
                 grid: ViewBoxGrid.stack,
                 unitX: width / whole,
                 unitY: height / whole,
+                others: [
+                  for (final (j, other) in placed.indexed)
+                    if (j != i) other,
+                ],
+                sheet: const Size(whole, whole),
                 child: child,
               ),
           ],
