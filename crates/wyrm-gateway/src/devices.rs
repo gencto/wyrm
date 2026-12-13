@@ -1194,6 +1194,63 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// ADR 0050 decision 6, ADR 0060 (a company sign-in counts as the password): a sign-in
+    /// that names a device moves `password_at` only for a device of the account that signed
+    /// in. A device of another account, a removed device and an unknown id stay as they are,
+    /// so nobody clears another person's `password_due` by naming their device.
+    #[test]
+    fn a_sign_in_counts_only_for_a_device_of_its_own_account() {
+        let dir = std::env::temp_dir().join(format!("wyrm-gw-seen-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cfg = crate::GatewayConfig::new(
+            wyrm_link_sdk::harness::SITE,
+            dir.join("state"),
+            "127.0.0.1:0".parse().unwrap(),
+        );
+        let gw = Gateway::open(cfg, b"k").unwrap();
+        for name in ["olena", "ivan"] {
+            gw.add_user(name, "a-long-password-1", vec!["viewer".into()])
+                .unwrap();
+        }
+        let add = |id: &str, user: &str| {
+            gw.store()
+                .apply(Op::AddDevice {
+                    id: id.into(),
+                    user: user.into(),
+                    name: "laptop".into(),
+                    platform: Platform::Macos,
+                    alg: KeyAlg::Es256,
+                    public_key: vec![4; 65],
+                    attestation: None,
+                    at: 5,
+                })
+                .unwrap();
+        };
+        add("d-olena", "olena");
+        add("d-gone", "olena");
+        gw.store()
+            .apply(Op::RemoveDevice {
+                id: "d-gone".into(),
+                by: "user:root".into(),
+                at: 6,
+            })
+            .unwrap();
+        let seen = |id: &str| gw.device(id).unwrap().password_at;
+
+        // another account names the device: nothing moves
+        gw.password_seen("ivan", "d-olena").unwrap();
+        assert_eq!(seen("d-olena"), 5);
+        // a removed device, and an id nobody has
+        gw.password_seen("olena", "d-gone").unwrap();
+        assert_eq!(seen("d-gone"), 5);
+        gw.password_seen("olena", "d-none").unwrap();
+        assert!(gw.device("d-none").is_none());
+        // the account's own device
+        gw.password_seen("olena", "d-olena").unwrap();
+        assert!(seen("d-olena") > 5);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// The parser before review S4, kept to compare.
     /// An origin as `(scheme, host, port)`, host in lower case, IPv6 without brackets.
     fn old_parse_origin(s: &str) -> Option<(String, String, u16)> {
