@@ -139,7 +139,10 @@ pub enum Counter {
     /// Read from this object (class 1, attribute 2: the last counter the
     /// meter took from the client) through the public client, plus one.
     Read(Obis),
-    /// Kept by the session, from 1 for each new stream.
+    /// Kept by the link: no counter of the meter is read. It starts from
+    /// the wall clock ([`crate::cipher::kept_counter`]) and never below a
+    /// counter this process has used, so a new stream or a restart does
+    /// not use a counter (an IV) again.
     Kept,
 }
 
@@ -421,16 +424,16 @@ pub fn read_aare(apdu: &[u8]) -> Result<AareFields, AcseError> {
         match tag {
             0xA2 => f.result = small_int(value),
             0xA3 => f.diagnostic = read_diagnostic(value),
+            // Only an HLS association needs these two: one that is not a
+            // system title or a challenge is passed over (as every AARE
+            // was before HLS), and the HLS association then misses it.
             0xA4 => {
-                let (_, t, _) = read_tlv(value)?;
-                f.title = Some(
-                    SystemTitle::try_from(t)
-                        .map_err(|_len| AcseError::Malformed("responding-AP-title"))?,
-                );
+                f.title = read_tlv(value)
+                    .ok()
+                    .and_then(|(_, t, _)| SystemTitle::try_from(t).ok());
             }
             0xAA => {
-                let (_, c, _) = read_tlv(value)?;
-                f.challenge = Some(c.to_vec());
+                f.challenge = read_tlv(value).ok().map(|(_, c, _)| c.to_vec());
             }
             0xBE => {
                 let (_, user, _) = read_tlv(value)?;
@@ -762,6 +765,36 @@ mod tests {
         assert_eq!(
             parse_initiate_request(&initiate_request(PROPOSED, 1200)),
             Some((PROPOSED, 1200))
+        );
+    }
+
+    /// An AARE without HLS whose responding-AP-title is not a system
+    /// title (or whose authentication value is empty) is read as it was
+    /// before HLS: those fields are passed over.
+    #[test]
+    fn a_plain_aare_with_an_odd_title_is_still_read() {
+        let mut body = Vec::new();
+        tlv(0xA2, &[0x02, 0x01, 0x00], &mut body);
+        tlv(0xA3, &[0xA1, 0x03, 0x02, 0x01, 0x00], &mut body);
+        tlv(0xA4, &[0x04, 0x03, 1, 2, 3], &mut body);
+        tlv(0xAA, &[], &mut body);
+        let mut user = Vec::new();
+        tlv(
+            0x04,
+            &initiate_response(Conformance(0x00_50_1F), 500),
+            &mut user,
+        );
+        tlv(0xBE, &user, &mut body);
+        let mut odd = Vec::new();
+        tlv(0x61, &body, &mut odd);
+        let f = read_aare(&odd).unwrap();
+        assert_eq!((f.title, f.challenge), (None, None));
+        assert_eq!(
+            parse_aare(&odd).unwrap(),
+            Aare::Accepted {
+                conformance: Conformance(0x00_50_1F),
+                max_pdu: 500
+            }
         );
     }
 }

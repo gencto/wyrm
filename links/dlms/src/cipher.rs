@@ -117,6 +117,36 @@ pub enum CipherError {
     /// The link's own counter has run out: the meter needs new keys.
     #[error("invocation counter exhausted")]
     Exhausted,
+    /// The wall clock is before [`KEPT_EPOCH_S`]: a counter kept by the
+    /// link cannot start (it would start again from the same value).
+    #[error("the clock is not set: no invocation counter can be kept")]
+    Clock,
+}
+
+/// The Unix time a counter kept by the link counts from
+/// (2026-01-01T00:00:00Z).
+pub const KEPT_EPOCH_S: u64 = 1_767_225_600;
+/// Counters a kept counter moves on per second of the wall clock: the
+/// rate of ciphered APDUs a client may hold for the whole life of a
+/// process without its counter running ahead of the clock. The counter
+/// lasts 2^32 / 8 s (17 years) from [`KEPT_EPOCH_S`].
+pub const KEPT_PER_S: u64 = 8;
+
+/// Where a counter kept by the link (no counter object to read) starts at
+/// the Unix time `unix_s`. The IV of AES-GCM (system title and counter)
+/// must never repeat under a key, and the link keeps no counter across a
+/// restart, so the counter follows the clock: a later start is a higher
+/// counter, never 1 again.
+pub fn kept_counter(unix_s: u64) -> Result<u32, CipherError> {
+    let since = unix_s
+        .checked_sub(KEPT_EPOCH_S)
+        .filter(|s| *s > 0)
+        .ok_or(CipherError::Clock)?;
+    since
+        .checked_mul(KEPT_PER_S)
+        .and_then(|c| u32::try_from(c).ok())
+        .filter(|c| *c < u32::MAX)
+        .ok_or(CipherError::Exhausted)
 }
 
 /// The global unicast encryption key (EK) and the authentication key (AK)
@@ -421,6 +451,27 @@ mod tests {
         // the tag is the GMAC of an authenticated-only seal of the challenge
         let sealed = seal(&keys, Protection::Authenticated, &title, ic, challenge).unwrap();
         assert_eq!(sealed.get(5 + challenge.len()..), f.get(5..));
+    }
+
+    /// A kept counter follows the clock: later is higher, an unset clock
+    /// and a spent range are refused (never a counter used before).
+    #[test]
+    fn kept_counter_follows_the_clock() {
+        assert_eq!(kept_counter(KEPT_EPOCH_S + 1), Ok(8));
+        assert_eq!(kept_counter(KEPT_EPOCH_S + 2), Ok(16));
+        let mut last = 0;
+        for s in [10u64, 11, 3600, 86_400 * 365, 86_400 * 365 * 17] {
+            let c = kept_counter(KEPT_EPOCH_S + s).unwrap();
+            assert!(c > last, "{s}");
+            last = c;
+        }
+        assert_eq!(kept_counter(0), Err(CipherError::Clock));
+        assert_eq!(kept_counter(KEPT_EPOCH_S), Err(CipherError::Clock));
+        assert_eq!(
+            kept_counter(KEPT_EPOCH_S + (1 << 29)),
+            Err(CipherError::Exhausted)
+        );
+        assert_eq!(kept_counter(u64::MAX), Err(CipherError::Exhausted));
     }
 
     #[test]

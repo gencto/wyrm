@@ -761,15 +761,25 @@ async fn hls_gmac_counters_and_security_policies() {
     let before = sim.meter().client_ic;
     assert!(before >= 6, "{before}");
 
-    // a counter kept from 1 on a new stream is below the meter's: refused
-    let stream = tokio::net::TcpStream::connect(sim.addr()).await.unwrap();
-    let mut s = Session::new(Box::new(stream), Framing::Wrapper, Duration::from_secs(2));
-    let err = s
-        .associate(&login(Protection::AuthenticatedEncrypted, Counter::Kept))
-        .await
-        .unwrap_err();
-    assert!(err.to_string().contains("authentication-failure"), "{err}");
-    assert_eq!(sim.meter().client_ic, before);
+    // A counter kept by the link follows the clock and goes on from one
+    // stream to the next: it never starts again, so the meter (which
+    // takes no counter twice) takes every stream.
+    let floor = wyrm_link_dlms::cipher::kept_counter(wyrm_core::clock::now_s()).unwrap();
+    assert!(floor > before, "{floor}");
+    let mut last = before;
+    for stream in 0..3 {
+        let io = tokio::net::TcpStream::connect(sim.addr()).await.unwrap();
+        let mut s = Session::new(Box::new(io), Framing::Wrapper, Duration::from_secs(2));
+        let l = login(Protection::AuthenticatedEncrypted, Counter::Kept);
+        let r = s.get(&l, &clock, None).await.unwrap();
+        assert!(r.is_ok(), "stream {stream}: {r:?}");
+        let now = sim.meter().client_ic;
+        // the initiate, the pass 3 action and the Get, each above the last
+        assert!(now >= last + 3 && now >= floor, "stream {stream}: {now}");
+        last = now;
+    }
+    assert_eq!(sim.meter().refused, 0);
+    let before = last;
 
     // the public client of an HLS meter reads the counter, nothing else
     let public = Login {
@@ -793,4 +803,121 @@ async fn hls_gmac_counters_and_security_policies() {
         s.get(&public, &counter, None).await.unwrap(),
         Ok(Data::DoubleLongUnsigned(before))
     );
+
+    // a meter whose counter is above the clock's refuses a kept counter
+    // (an old one), and one at the end of the range has no counter left
+    sim.meter().client_ic = u32::MAX - 1;
+    let stream = tokio::net::TcpStream::connect(sim.addr()).await.unwrap();
+    let mut s = Session::new(Box::new(stream), Framing::Wrapper, Duration::from_secs(2));
+    let err = s
+        .associate(&login(Protection::AuthenticatedEncrypted, Counter::Kept))
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("authentication-failure"), "{err}");
+    let err = s
+        .associate(&login(Protection::AuthenticatedEncrypted, read.clone()))
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("exhausted"), "{err}");
+    assert_eq!(sim.meter().client_ic, u32::MAX - 1);
+}
+
+/// What is not the meter's answer is refused by the client, whatever the
+/// simulator's own checks: a replayed counter, a plain answer, another
+/// protection, a changed tag, and a challenge that is the client's own.
+#[tokio::test]
+async fn hls_gmac_refuses_an_answer_that_is_not_the_meters() {
+    use std::sync::Arc;
+    use wyrm_link_dlms::acse::{Auth, Counter, Hls};
+    use wyrm_link_dlms::cipher::{Keys, Protection};
+    use wyrm_link_dlms::session::{Key, Login, Session};
+    use wyrm_link_dlms::sim::HlsFault;
+
+    let (ek, ak, _, _) = test_keys();
+    let sim = start(Meter::standard().with_hls(ek, ak), Framing::Wrapper).await;
+    let login = |protection| Login {
+        key: Key {
+            client: 1,
+            server: 1,
+            physical: 0,
+        },
+        auth: Auth::HlsGmac(Arc::new(Hls {
+            keys: Keys::new(ek, ak),
+            title: [0x57, 0x59, 0x52, 0x4D, 0, 0, 0, 1],
+            protection,
+            counter: Counter::Read(sim::INVOCATION_COUNTER),
+        })),
+        max_pdu: 1024,
+    };
+    let clock =
+        wyrm_link_dlms::xdlms::AttrRef::new(wyrm_link_dlms::obis::ClassId::CLOCK, Obis::CLOCK, 2);
+    let cases = [
+        (
+            HlsFault::OldCounter,
+            Protection::AuthenticatedEncrypted,
+            "not above",
+        ),
+        (HlsFault::OldCounter, Protection::Encrypted, "not above"),
+        (
+            HlsFault::Plain,
+            Protection::AuthenticatedEncrypted,
+            "on a ciphered association",
+        ),
+        (
+            HlsFault::OtherProtection,
+            Protection::AuthenticatedEncrypted,
+            "was agreed",
+        ),
+        (
+            HlsFault::OtherProtection,
+            Protection::Authenticated,
+            "was agreed",
+        ),
+        (
+            HlsFault::BadTag,
+            Protection::AuthenticatedEncrypted,
+            "tag does not match",
+        ),
+        (
+            HlsFault::BadTag,
+            Protection::Authenticated,
+            "tag does not match",
+        ),
+    ];
+    for (fault, protection, want) in cases {
+        let stream = tokio::net::TcpStream::connect(sim.addr()).await.unwrap();
+        let mut s = Session::new(Box::new(stream), Framing::Wrapper, Duration::from_secs(2));
+        let l = login(protection);
+        let r = s.get(&l, &clock, None).await.unwrap();
+        assert!(r.is_ok(), "{fault:?} {protection:?}: {r:?}");
+        sim.meter().hls_fault = Some(fault);
+        let err = s.get(&l, &clock, None).await.unwrap_err();
+        assert!(
+            err.to_string().contains(want),
+            "{fault:?} {protection:?}: {err}"
+        );
+        // the association is gone; the next request opens a new one
+        sim.meter().hls_fault = None;
+        let r = s.get(&l, &clock, None).await.unwrap();
+        assert!(r.is_ok(), "{fault:?} {protection:?} after: {r:?}");
+    }
+
+    // the faults also at the association: the InitiateResponse is checked
+    // like every answer, and a challenge that is our own is not answered
+    for (fault, want) in [
+        (HlsFault::OtherProtection, "was agreed"),
+        (HlsFault::BadTag, "tag does not match"),
+        (HlsFault::EchoChallenge, "challenge back"),
+    ] {
+        sim.meter().hls_fault = Some(fault);
+        let passed = sim.meter().authenticated;
+        let stream = tokio::net::TcpStream::connect(sim.addr()).await.unwrap();
+        let mut s = Session::new(Box::new(stream), Framing::Wrapper, Duration::from_secs(2));
+        let err = s
+            .associate(&login(Protection::AuthenticatedEncrypted))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains(want), "{fault:?}: {err}");
+        assert_eq!(sim.meter().authenticated, passed, "{fault:?}");
+    }
 }

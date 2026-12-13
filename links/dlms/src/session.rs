@@ -32,6 +32,7 @@ use crate::xdlms::{
     MethodRef, Refusal, Response, ServiceError, XdlmsError,
 };
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -99,6 +100,10 @@ pub enum Refused {
     /// match (other keys, or not the meter it claims to be).
     #[error("HLS: the meter's answer to the challenge does not match (wrong keys?)")]
     MeterAnswer,
+    /// The AARE carries the client's own system title or challenge: an
+    /// answer to it would prove nothing (a reflection).
+    #[error("HLS: the meter sent the client's own system title or challenge back")]
+    Reflected,
 }
 
 impl Refused {
@@ -106,7 +111,7 @@ impl Refused {
     pub fn authentication(&self) -> bool {
         match self {
             Refused::Association(r) => r.authentication(),
-            Refused::ClientAnswer(_) | Refused::MeterAnswer => true,
+            Refused::ClientAnswer(_) | Refused::MeterAnswer | Refused::Reflected => true,
             Refused::Disconnected => false,
         }
     }
@@ -273,6 +278,11 @@ struct Ciphered {
     server_ic: u32,
 }
 
+/// The highest next counter a kept counter ([`Counter::Kept`]) of this
+/// process has reached: a new stream starts above it even within the
+/// clock's step, whatever the meter.
+static KEPT: AtomicU32 = AtomicU32::new(0);
+
 /// The client SAP of the public client (reads the invocation counter).
 pub const PUBLIC_CLIENT: u16 = 16;
 
@@ -362,8 +372,8 @@ pub struct Session {
     types: HashMap<(Key, AttrRef), Written>,
     /// The bytes of the frames being sent (kept between frames).
     tx: Vec<u8>,
-    /// The next client invocation counter of each HLS key whose counter
-    /// is kept ([`Counter::Kept`]), across its associations on this stream.
+    /// The next free client invocation counter of each HLS key, across
+    /// its associations on this stream: no association starts below it.
     counters: HashMap<Key, u32>,
 }
 
@@ -829,11 +839,27 @@ impl Session {
         r
     }
 
-    /// The client's first invocation counter of an HLS association.
+    /// The client's first invocation counter of an HLS association: the
+    /// one after the meter's (read) or the clock's (kept), and never below
+    /// a counter this session has used with the key (an answer of the
+    /// public client is not authenticated, and an IV must not repeat).
     async fn first_counter(&mut self, key: Key, hls: &Hls) -> Result<u32> {
-        match hls.counter {
-            Counter::Read(obis) => self.read_counter(key, obis).await,
-            Counter::Kept => Ok(self.counters.get(&key).copied().unwrap_or(1)),
+        let used = self.counters.get(&key).copied().unwrap_or(0);
+        let first = match hls.counter {
+            Counter::Read(obis) => self.read_counter(key, obis).await?,
+            Counter::Kept => {
+                cipher::kept_counter(wyrm_core::clock::now_s())?.max(KEPT.load(Ordering::Relaxed))
+            }
+        };
+        Ok(first.max(used))
+    }
+
+    /// Remember the next free counter of `key` (and of the process, for a
+    /// kept counter).
+    fn used_up_to(&mut self, key: Key, counter: &Counter, next: u32) {
+        self.counters.insert(key, next);
+        if *counter == Counter::Kept {
+            KEPT.fetch_max(next, Ordering::Relaxed);
         }
     }
 
@@ -893,7 +919,7 @@ impl Session {
             &cipher::wrap(GloTag::InitiateRequest, &sealed),
         );
         let next = ic.checked_add(1).ok_or(CipherError::Exhausted)?;
-        self.counters.insert(key, next);
+        self.used_up_to(key, &hls.counter, next);
         let aare = self.aarq(&key, &aarq, started).await?;
         let r = self.open_hls(login, &hls, next, &aare).await;
         self.count(&r, started);
@@ -943,7 +969,16 @@ impl Session {
             ProtocolError::NotCiphered("InitiateResponse"),
         ))??;
         let opened = cipher::open(&hls.keys, &server, protected)?;
-        if opened.plain.first() != Some(&tag.plain()) {
+        // as every answer after it: an InitiateResponse of a weaker
+        // protection (encrypted only has no tag) is not the meter's
+        if opened.protection != hls.protection {
+            return Err(CipherError::Protection {
+                got: opened.protection,
+                want: hls.protection,
+            }
+            .into());
+        }
+        if tag != GloTag::InitiateResponse || opened.plain.first() != Some(&tag.plain()) {
             return Err(CipherError::Malformed("glo-initiateResponse").into());
         }
         match acse::aare_of(&fields, Some(&opened.plain)).map_err(ProtocolError::Aare)? {
@@ -984,6 +1019,11 @@ impl Session {
         stoc: &[u8],
         ctos: &[u8],
     ) -> Result<()> {
+        // A meter that sends our own title or challenge back could be
+        // answered by what we send: f(StoC) would be its f(CtoS).
+        if server == hls.title || stoc == ctos {
+            return Err(SessionError::Refused(Refused::Reflected));
+        }
         let ic = self.take_counter(key)?;
         let reply = cipher::hls_answer(&hls.keys, &hls.title, ic, stoc)?;
         let method = MethodRef::new(ClassId::ASSOCIATION_LN, Obis::ASSOCIATION, 1);
@@ -1022,8 +1062,8 @@ impl Session {
             )))?;
         let ic = c.next_ic;
         c.next_ic = ic.checked_add(1).ok_or(CipherError::Exhausted)?;
-        let next = c.next_ic;
-        self.counters.insert(*key, next);
+        let (next, hls) = (c.next_ic, Arc::clone(&c.hls));
+        self.used_up_to(*key, &hls.counter, next);
         Ok(ic)
     }
 

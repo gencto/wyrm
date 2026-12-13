@@ -438,8 +438,8 @@ pub struct MeterFields {
         default = "0.0.43.1.0.255",
         display = "Invocation counter",
         desc = "the OBIS code of the meter's counter of this client, read through the public \
-                client before each HLS association; empty: counted by the link from 1 for \
-                each connection"
+                client before each HLS association; empty: kept by the link, from the \
+                clock (a meter whose counter cannot be read)"
     )]
     pub invocation_counter: String,
     #[param(

@@ -55,6 +55,21 @@ pub const INVOCATION_COUNTER: Obis = Obis([0, 0, 43, 1, 0, 255]);
 /// The meter's system title (`WYR` and a serial).
 pub const SYSTEM_TITLE: SystemTitle = [0x57, 0x59, 0x52, 0x00, 0x12, 0x34, 0x56, 0x78];
 
+/// What an HLS meter does wrong, for the checks of a client.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HlsFault {
+    /// Its challenge StoC is the client's CtoS (a reflection).
+    EchoChallenge,
+    /// An answer with the counter of the answer before it (a replay).
+    OldCounter,
+    /// An answer in the clear.
+    Plain,
+    /// An answer of another protection than the association's.
+    OtherProtection,
+    /// An answer whose last octet (of the tag) is changed.
+    BadTag,
+}
+
 /// The keys of an HLS meter.
 #[derive(Debug, Clone)]
 pub struct SimHls {
@@ -132,6 +147,8 @@ pub struct Meter {
     /// Answer the client's challenge with a wrong tag (a meter that does
     /// not hold the keys it claims).
     pub forge_hls_answer: bool,
+    /// What the meter does wrong on its HLS associations.
+    pub hls_fault: Option<HlsFault>,
 }
 
 impl Default for Meter {
@@ -281,6 +298,7 @@ impl Meter {
             server_ic: 0,
             authenticated: 0,
             forge_hls_answer: false,
+            hls_fault: None,
         }
     }
 
@@ -628,26 +646,32 @@ fn associate_hls(meter: &mut Meter, conn: &mut Conn, info: acse::AarqInfo) -> Ve
     let Some((asked, client_pdu)) = acse::parse_initiate_request(&request.plain) else {
         return refuse(meter, UserDiagnostic::NoReasonGiven);
     };
-    let Ok(stoc) = wyrm_core::rand::bytes::<16>() else {
-        return refuse(meter, UserDiagnostic::NoReasonGiven);
+    let stoc = match meter.hls_fault {
+        Some(HlsFault::EchoChallenge) => info.challenge.clone(),
+        _ => match wyrm_core::rand::bytes::<16>() {
+            Ok(stoc) => stoc.to_vec(),
+            Err(_e) => return refuse(meter, UserDiagnostic::NoReasonGiven),
+        },
     };
     let conformance = opened(meter, conn, asked, client_pdu);
     meter.server_ic += 1;
     let init = acse::initiate_response(conformance, meter.max_pdu);
-    let Ok(sealed) = cipher::seal(
-        &hls.keys,
-        request.protection,
-        &hls.title,
-        meter.server_ic,
-        &init,
-    ) else {
+    let protection = match meter.hls_fault {
+        Some(HlsFault::OtherProtection) => Protection::Encrypted,
+        _ => request.protection,
+    };
+    let Ok(mut sealed) = cipher::seal(&hls.keys, protection, &hls.title, meter.server_ic, &init)
+    else {
         return refuse(meter, UserDiagnostic::NoReasonGiven);
     };
+    if let (Some(HlsFault::BadTag), Some(last)) = (meter.hls_fault, sealed.last_mut()) {
+        *last ^= 0x01;
+    }
     conn.hls = Some(ConnHls {
         client,
         protection: request.protection,
         ctos: info.challenge,
-        stoc: stoc.to_vec(),
+        stoc: stoc.clone(),
         authenticated: false,
     });
     acse::aare_hls(
@@ -685,9 +709,27 @@ fn seal_answer(meter: &mut Meter, conn: &Conn, out: Vec<u8>) -> Vec<u8> {
     let Some(tag) = out.first().copied().and_then(GloTag::of_plain) else {
         return out;
     };
-    meter.server_ic += 1;
-    match cipher::seal(&hls.keys, ch.protection, &hls.title, meter.server_ic, &out) {
-        Ok(sealed) => cipher::wrap(tag, &sealed),
+    let fault = meter.hls_fault;
+    if fault == Some(HlsFault::Plain) {
+        return out;
+    }
+    if fault != Some(HlsFault::OldCounter) {
+        meter.server_ic += 1;
+    }
+    let protection = match (fault, ch.protection) {
+        (Some(HlsFault::OtherProtection), Protection::Authenticated) => {
+            Protection::AuthenticatedEncrypted
+        }
+        (Some(HlsFault::OtherProtection), _) => Protection::Authenticated,
+        (_, agreed) => agreed,
+    };
+    match cipher::seal(&hls.keys, protection, &hls.title, meter.server_ic, &out) {
+        Ok(mut sealed) => {
+            if let (Some(HlsFault::BadTag), Some(last)) = (fault, sealed.last_mut()) {
+                *last ^= 0x01;
+            }
+            cipher::wrap(tag, &sealed)
+        }
         Err(_e) => out,
     }
 }

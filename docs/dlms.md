@@ -114,7 +114,7 @@ without points and with `ping_s` 0 never asks.
 | `block_key`, `auth_key` | "", "" | `hls_gmac`: the global unicast encryption key (EK) and the authentication key (AK), 32 hex digits each (spaces allowed). Secrets like the password. |
 | `system_title` | `5759524D00000001` | `hls_gmac`: the client's system title, 16 hex digits. |
 | `security` | `authenticated_encrypted` | `hls_gmac`: what every APDU protects: `authenticated_encrypted`, `authenticated` or `encrypted` (the meter's security policy for this client). |
-| `invocation_counter` | `0.0.43.1.0.255` | `hls_gmac`: the meter's counter of this client (class 1), read through the public client before each association. Empty: the link counts from 1 for each connection (only for a meter that does not check it). |
+| `invocation_counter` | `0.0.43.1.0.255` | `hls_gmac`: the meter's counter of this client (class 1), read through the public client before each association. Empty: the link keeps the counter itself, from the clock (§3.1; for a meter whose counter the public client cannot read). |
 | `identity` | "" | On a TCP listener: the identity the meter dials in with. |
 | `max_pdu` | 1024 | The longest APDU the link takes; a longer answer comes in blocks. |
 | `max_list` | 10 | Attributes of one `Get-Request-With-List`. |
@@ -149,6 +149,23 @@ late or replayed answer is refused). A plain exception response is taken
 as it is; any other plain answer is an error. The keys never leave the
 sealed tree and the link logs neither them nor the plain text of a
 ciphered APDU.
+
+The counter is the IV of AES-GCM together with the system title, so the
+link never uses one twice with a key. A counter that is read starts at the
+meter's value plus one, and not below what the link has used on that
+connection (the public client's answer is not authenticated). A counter
+the link keeps (`invocation_counter` empty) follows the clock: 8 for each
+second since 2026-01-01 UTC, and never below a counter the process has
+used, so a new connection or a restart goes on above the last one. It
+needs a clock that is set (before 2026 the association is refused), holds
+across a restart while the link has sent fewer than 8 ciphered APDUs a
+second on average since it started and the clock was not set back, and
+runs out in 2043 (new keys, or a counter that is read). Give two clients
+with the same keys different system titles.
+
+The link also refuses an AARE that carries its own system title or its own
+challenge (its answer would prove nothing), and an InitiateResponse of
+another protection than `security`.
 
 Point a meter with `client_address` at the client the keys belong to
 (usually 1, the management client); 16 is the public client and needs
@@ -333,7 +350,7 @@ stops answering, or stops altogether. With `Meter::with_hls` (the binary's
 title `5759520012345678`), counts the client's invocation counter in
 `0.0.43.1.0.255` (the public client may read only that), refuses an old
 counter, and can answer the client's challenge wrongly
-(`forge_hls_answer`). The tests in
+(`forge_hls_answer`) or break one rule of a ciphered answer (`hls_fault`). The tests in
 `links/dlms/tests/sim.rs` run the link against it.
 
 ## 10. Known limits
@@ -342,8 +359,9 @@ counter, and can answer the client's challenge wrongly
   key only. Not here: a dedicated key, the broadcast key, suites 1 and 2
   (ECDSA, ECDH), mechanisms 2–4 and 6/7, key transfer (`key_transfer` of
   the security setup), general-glo and general-ded ciphering. A counter
-  kept by the link (`invocation_counter` empty) starts at 1 on each
-  connection.
+  kept by the link (`invocation_counter` empty) is not stored: it follows
+  the clock (§3.1). The release of a ciphered association is the plain
+  RLRQ, without a ciphered InitiateRequest.
 - HLS checked against the Green Book example and the simulator; not yet
   against another implementation (Gurux) or a real meter.
 - Short name referencing is not supported (logical names only).
