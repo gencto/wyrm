@@ -17,6 +17,7 @@ import 'package:business/redux/session/actions/log_out_action.dart';
 import 'package:business/redux/sign_in_admin/actions/answer_access_request_action.dart';
 import 'package:business/redux/sign_in_admin/actions/check_person_action.dart';
 import 'package:business/redux/sign_in_admin/actions/load_sign_in_methods_action.dart';
+import 'package:business/redux/sign_in_admin/actions/open_person_action.dart';
 import 'package:business/redux/sign_in_admin/actions/retrieve_access_requests_action.dart';
 import 'package:business/redux/sign_in_admin/actions/save_sign_in_method_action.dart';
 import 'package:business/redux/sign_in_admin/actions/select_sign_in_method_action.dart';
@@ -24,15 +25,18 @@ import 'package:business/redux/sign_in_admin/actions/set_hand_role_action.dart';
 import 'package:business/redux/sign_in_admin/actions/set_local_mode_action.dart';
 import 'package:business/redux/sign_in_admin/actions/sign_out_person_action.dart';
 import 'package:business/redux/sign_in_admin/actions/test_sign_in_method_action.dart';
+import 'package:business/redux/site/actions/view_site_action.dart';
 import 'package:business/redux/sso_attempt/actions/cancel_sso_action.dart';
 import 'package:business/redux/sso_attempt/actions/finish_sso_action.dart';
 import 'package:business/redux/sso_attempt/actions/open_sso_again_action.dart';
 import 'package:business/redux/sso_attempt/actions/start_sso_action.dart';
 import 'package:business/redux/sso_attempt/models/sso_attempt_state.dart';
+import 'package:business/redux/system/actions/show_system_action.dart';
 import 'package:business/wyrm/device_keys.dart';
 import 'package:business/wyrm/sso.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:models/access_tab.dart';
 import 'package:models/attention_item.dart';
 import 'package:models/login_failure.dart';
 import 'package:models/sign_in_mark.dart';
@@ -719,6 +723,45 @@ void main() {
       );
     });
 
+    test(
+      'System reads the requests for an administrator of the gateway',
+      () async {
+        final (s, session) = await signedIn();
+
+        await s.dispatchAndWait(ShowSystemAction());
+
+        expect(session.signIn.calls, contains('requests'));
+      },
+    );
+
+    test('System asks for no requests when the session manages no users, '
+        'also on a site whose sys it may change', () async {
+      // `config` on all of another site's `sys`, and only on a part of
+      // the gateway's own: the gateway refuses its user management
+      final session = FakeSession(
+        who: identityOf(
+          subject: 'user:ira',
+          site: 'central',
+          roles: const ['edge-engineer'],
+          max: 'config',
+          grants: const [
+            ('wy/central/sys/links/**', 'config'),
+            ('wy/edge/**', 'config'),
+          ],
+        ),
+      );
+      final s = fakeStore(login: FakeLogin(session: session));
+      await fill(s);
+      await s.dispatchAndWait(LogInAction());
+      s.dispatchSync(ViewSiteAction('edge'));
+      expect(_Read(s.state).sysConfigReason, isNull);
+
+      await s.dispatchAndWait(ShowSystemAction());
+
+      expect(s.state.system.shown, isTrue, reason: 'System is in the rail');
+      expect(session.signIn.calls, isNot(contains('requests')));
+    });
+
     test('creates with the secret, edits keeping it, removes', () async {
       final (s, session) = await signedIn();
 
@@ -873,6 +916,27 @@ void main() {
       final status = await s.dispatchAndWait(CheckPersonAction('nobody'));
       expect(status.isCompletedFailed, isTrue);
     });
+
+    test(
+      'Roles by hand of a company account opens Sign-in on the person',
+      () async {
+        final (s, session) = await signedIn();
+        session.signIn
+          ..methods['ad'] = method
+          ..people['olena'] = const GatewayUserDetail(
+            name: 'olena',
+            roles: [],
+            source: 'ad',
+            groups: ['plant-operators'],
+          );
+
+        await s.dispatchAndWait(OpenPersonAction('olena'));
+
+        expect(s.state.access.tab, AccessTab.signIn);
+        expect(s.state.signInAdmin.loaded, isTrue, reason: 'the tab is read');
+        expect(s.state.signInAdmin.person!.name, 'olena');
+      },
+    );
   });
 
   group('what is kept', () {

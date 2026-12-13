@@ -42,7 +42,9 @@ class ShowSystemAction extends Action {
       if (system.tab == SystemTab.log && sysConfigReason == null)
         RetrieveSystemLogAction(),
       RetrieveLinksAction(quiet: true),
-      if (sysConfigReason == null) RetrieveAccessRequestsAction(),
+      // the gateway's own user management, whatever site is shown: its
+      // answer to `/api/me` (`admin`), not `config` on the shown `sys`
+      if (site.isAdmin) RetrieveAccessRequestsAction(),
     ]);
     if (peers.table.isEmpty) {
       await dispatchAndWait(RetrievePeersAction());
