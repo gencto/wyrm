@@ -23,6 +23,8 @@ wyrm-gateway-client = { workspace = true, optional = true }
 zenoh = { workspace = true, features = ["transport_tcp", "transport_tls", "transport_unixsock-stream"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "signal", "io-std"] }
 rmcp = { workspace = true, features = ["server", "macros", "transport-io"] }
+# Held to rmcp's own version (see the root Cargo.toml).
+rmcp-macros = { workspace = true }
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true

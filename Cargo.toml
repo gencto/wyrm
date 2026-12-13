@@ -52,7 +52,7 @@ jiff = { version = "0.2.38", default-features = false }
 # Guest bindings of `wyrm:app/app` (ADR 0023): sync exports only, no async runtime.
 wit-bindgen = { version = "=0.63.0", default-features = false, features = ["macros", "realloc"] }
 # Pinned exactly; upgrade quarterly together with the fixture suite.
-zenoh = { version = "=1.10.1", default-features = false }
+zenoh = { version = "=1.10.2", default-features = false }
 tokio = { version = "1", default-features = false }
 ed25519-dalek = "3"
 tracing = "0.1"
@@ -96,14 +96,14 @@ tokio-modbus = { version = "0.17", default-features = false }
 wyrm-link-modbus = { path = "links/modbus" }
 wyrm-link-http = { path = "links/http" }
 wyrm-link-s7 = { path = "links/s7" }
-zenoh-plugin-storage-manager = { version = "=1.10.1", default-features = false }
-zenoh-ext = { version = "=1.10.1", default-features = false, features = ["unstable"] }
-zenoh-plugin-rest = { version = "=1.10.1", default-features = false, features = ["static_plugin"] }
+zenoh-plugin-storage-manager = { version = "=1.10.2", default-features = false }
+zenoh-ext = { version = "=1.10.2", default-features = false, features = ["unstable"] }
+zenoh-plugin-rest = { version = "=1.10.2", default-features = false, features = ["static_plugin"] }
 axum = { version = "0.8.9", default-features = false }
 axum-server = { version = "0.8", default-features = false }
 # ring only: the rustls defaults pull in aws-lc.
 #
-# Pinned to 0.23.45. zenoh-link-tls 1.10.1 (and zenoh main as of 2026-10-29) gives
+# Pinned to 0.23.45. zenoh-link-tls 1.10.1 and 1.10.2 (and zenoh main as of 2026-10-29) give
 # the reader and the writer task one `&mut TlsStream` each through an `UnsafeCell`.
 # rustls 0.23.46 reads `core.state` on every write (`check_error`), while every read
 # swaps that field (`process_new_packets`). The writer then sees "handshake not
@@ -162,6 +162,9 @@ wyrm-link-wasm = { path = "links/wasm" }
 wyrm-example-portable = { path = "examples/links/portable" }
 # MCP (ADR 0005): server side only; no reqwest/auth features (no aws-lc).
 rmcp = { version = "=3.9.0", default-features = false }
+# rmcp names its macros crate as `^3.9.0`, so a plain `cargo update` moves it to a
+# later release whose expansion calls functions rmcp 3.9.0 lacks. Keep both on one version.
+rmcp-macros = { version = "=3.9.0", default-features = false }
 schemars = "1"
 wyrm-mcp = { path = "tools/wyrm-mcp", default-features = false }
 # LLM client of links/agent: plain hyper over tokio-rustls (ring provider).
