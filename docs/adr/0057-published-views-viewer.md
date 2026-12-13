@@ -1,6 +1,6 @@
 # ADR 0057 — Published views: Studio serves the viewer at `/viewer/<id>`
 
-**Status:** accepted, not built · 2026-12-05. Owner 2026-12-05: Studio publishes a link to a preview page that shows only the project's view, `/viewer/<id>` (the project's id or name, "не важливо"); then, the same day: "вювер нам не потрібно зберігати на брокері, брокер це данні, сама студія повинна працювати як веб сервер, у нас є білд під васм його і використовуємо". The rest decided under ADR 0029. Touches ADR 0009 (gateway trust), ADR 0050 (device keys), PR #71 (`studio/genui-lab`), `studio/docs/design/specs/genui-views.md`, `docs/studio.md` §7.9.
+**Status:** accepted; steps 1 (the client's part) and 3 (the server, loopback only, not started by Studio yet) built 2026-12-13, see `studio/docs/design/specs/views-builder.md` phase 10 · 2026-12-05. Owner 2026-12-05: Studio publishes a link to a preview page that shows only the project's view, `/viewer/<id>` (the project's id or name, "не важливо"); then, the same day: "вювер нам не потрібно зберігати на брокері, брокер це данні, сама студія повинна працювати як веб сервер, у нас є білд під васм його і використовуємо". The rest decided under ADR 0029. Touches ADR 0009 (gateway trust), ADR 0050 (device keys), PR #71 (`studio/genui-lab`), `studio/docs/design/specs/genui-views.md`, `docs/studio.md` §7.9.
 
 ## Context
 
