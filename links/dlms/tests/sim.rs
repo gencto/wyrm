@@ -611,3 +611,186 @@ async fn a_meter_that_dials_in_becomes_a_device() {
     assert_eq!(field(&rows[0], "identity"), &Value::from(sim::LDN));
     h.stop().await;
 }
+
+/// Fresh keys for one test (EK, AK) and their hex text.
+fn test_keys() -> ([u8; 16], [u8; 16], String, String) {
+    let ek = wyrm_core::rand::bytes::<16>().unwrap();
+    let ak = wyrm_core::rand::bytes::<16>().unwrap();
+    let (ek_hex, ak_hex) = (
+        wyrm_core::hex::encode_upper(ek),
+        wyrm_core::hex::encode_upper(ak),
+    );
+    (ek, ak, ek_hex, ak_hex)
+}
+
+/// A meter's params for `hls_gmac` with these keys (management client 1).
+fn hls_dev(ek: &str, ak: &str) -> Vec<(&'static str, Value)> {
+    vec![
+        ("auth", Value::from("hls_gmac")),
+        ("client_address", Value::UInt(1)),
+        ("block_key", Value::from(ek)),
+        ("auth_key", Value::from(ak)),
+    ]
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn hls_gmac_reads_and_writes_ciphered_over_wrapper_and_hdlc() {
+    for (framing, name) in [(Framing::Wrapper, "wrapper"), (Framing::Hdlc, "hdlc")] {
+        let (ek, ak, ek_hex, ak_hex) = test_keys();
+        let sim = start(Meter::standard().with_hls(ek, ak), framing).await;
+        let h = H::start(tree(&sim, name, &hls_dev(&ek_hex, &ak_hex), points())).await;
+        wait("voltage", || {
+            val(&h, "voltage") == Some(Value::Float(230.1))
+        })
+        .await;
+        assert_eq!(val(&h, "serial"), Some(Value::from("12345678")), "{name}");
+        assert_eq!(val(&h, "energy"), Some(Value::UInt(1_234_567)), "{name}");
+        // a ciphered write, read back
+        let a = h.set("c1/d1/tariff", 3u64, Some(h.ptok(Perm::Write))).await;
+        assert_eq!(status(&a), Some(Status::Ok), "{name}: {:?}", a.err);
+        assert_eq!(sim.meter().value(obis(TARIFF), 2), Some(&Data::Unsigned(3)));
+        wait("read back", || val(&h, "tariff") == Some(Value::UInt(3))).await;
+        {
+            let m = sim.meter();
+            // pass 3 passed, the counter was read and grew with each request
+            assert!(m.authenticated >= 1, "{name}");
+            assert!(m.client_ic > 3, "{name}: {}", m.client_ic);
+            assert_eq!(m.refused, 0, "{name}");
+        }
+        // the register book (a long answer in blocks) over the cipher
+        let (st, v, msg) = act(&h, "c1/d1", "read_register_book", map(&[]), Perm::Read).await;
+        assert_eq!(st, Some(Status::Ok), "{name}: {msg}");
+        assert!(array(field(&v.unwrap(), "rows")).len() > 10, "{name}");
+        h.stop().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn hls_gmac_with_wrong_keys_fails_the_device() {
+    let (ek, ak, ek_hex, _) = test_keys();
+    let (_, _, _, other) = test_keys();
+    let sim = start(Meter::standard().with_hls(ek, ak), Framing::Wrapper).await;
+    let h = H::start(tree(&sim, "wrapper", &hls_dev(&ek_hex, &other), points())).await;
+    wait("device failed", || {
+        state(&h, "c1/d1").as_deref() == Some("failed")
+    })
+    .await;
+    let Some(Value::Str(error)) = h.ctx().last("c1/d1/error").map(|s| s.v) else {
+        panic!("no error")
+    };
+    assert!(error.contains("authentication-failure"), "{error}");
+    assert_eq!(val(&h, "voltage"), None);
+    assert_eq!(sim.meter().authenticated, 0);
+    h.stop().await;
+
+    // a meter whose answer to our challenge does not match is not trusted
+    let (ek, ak, ek_hex, ak_hex) = test_keys();
+    let mut meter = Meter::standard().with_hls(ek, ak);
+    meter.forge_hls_answer = true;
+    let forger = start(meter, Framing::Wrapper).await;
+    let h = H::start(tree(
+        &forger,
+        "wrapper",
+        &hls_dev(&ek_hex, &ak_hex),
+        points(),
+    ))
+    .await;
+    wait("device failed", || {
+        state(&h, "c1/d1").as_deref() == Some("failed")
+    })
+    .await;
+    let Some(Value::Str(error)) = h.ctx().last("c1/d1/error").map(|s| s.v) else {
+        panic!("no error")
+    };
+    assert!(error.contains("does not match"), "{error}");
+    assert_eq!(val(&h, "voltage"), None);
+    h.stop().await;
+
+    // keys that are not 32 hex digits are refused at add
+    let bad = hls_dev("00112233", &other);
+    let tree = tree(&sim, "wrapper", &bad, points());
+    let h = H::start(tree).await;
+    wait("device failed", || {
+        state(&h, "c1/d1").as_deref() == Some("failed")
+    })
+    .await;
+    let Some(Value::Str(error)) = h.ctx().last("c1/d1/error").map(|s| s.v) else {
+        panic!("no error")
+    };
+    assert!(error.contains("block_key"), "{error}");
+    h.stop().await;
+}
+
+#[tokio::test]
+async fn hls_gmac_counters_and_security_policies() {
+    use std::sync::Arc;
+    use wyrm_link_dlms::acse::{Auth, Counter, Hls};
+    use wyrm_link_dlms::cipher::{Keys, Protection};
+    use wyrm_link_dlms::session::{Key, Login, Session};
+
+    let (ek, ak, _, _) = test_keys();
+    let sim = start(Meter::standard().with_hls(ek, ak), Framing::Wrapper).await;
+    let login = |protection, counter| Login {
+        key: Key {
+            client: 1,
+            server: 1,
+            physical: 0,
+        },
+        auth: Auth::HlsGmac(Arc::new(Hls {
+            keys: Keys::new(ek, ak),
+            title: [0x57, 0x59, 0x52, 0x4D, 0, 0, 0, 1],
+            protection,
+            counter,
+        })),
+        max_pdu: 1024,
+    };
+    let clock =
+        wyrm_link_dlms::xdlms::AttrRef::new(wyrm_link_dlms::obis::ClassId::CLOCK, Obis::CLOCK, 2);
+    let read = Counter::Read(sim::INVOCATION_COUNTER);
+    for protection in [
+        Protection::AuthenticatedEncrypted,
+        Protection::Authenticated,
+        Protection::Encrypted,
+    ] {
+        let stream = tokio::net::TcpStream::connect(sim.addr()).await.unwrap();
+        let mut s = Session::new(Box::new(stream), Framing::Wrapper, Duration::from_secs(2));
+        let l = login(protection, read.clone());
+        let r = s.get(&l, &clock, None).await.unwrap();
+        assert!(r.is_ok(), "{protection:?}: {r:?}");
+    }
+    let before = sim.meter().client_ic;
+    assert!(before >= 6, "{before}");
+
+    // a counter kept from 1 on a new stream is below the meter's: refused
+    let stream = tokio::net::TcpStream::connect(sim.addr()).await.unwrap();
+    let mut s = Session::new(Box::new(stream), Framing::Wrapper, Duration::from_secs(2));
+    let err = s
+        .associate(&login(Protection::AuthenticatedEncrypted, Counter::Kept))
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("authentication-failure"), "{err}");
+    assert_eq!(sim.meter().client_ic, before);
+
+    // the public client of an HLS meter reads the counter, nothing else
+    let public = Login {
+        key: Key {
+            client: 16,
+            server: 1,
+            physical: 0,
+        },
+        auth: Auth::None,
+        max_pdu: 1024,
+    };
+    let stream = tokio::net::TcpStream::connect(sim.addr()).await.unwrap();
+    let mut s = Session::new(Box::new(stream), Framing::Wrapper, Duration::from_secs(2));
+    assert!(s.get(&public, &clock, None).await.unwrap().is_err());
+    let counter = wyrm_link_dlms::xdlms::AttrRef::new(
+        wyrm_link_dlms::obis::ClassId::DATA,
+        sim::INVOCATION_COUNTER,
+        2,
+    );
+    assert_eq!(
+        s.get(&public, &counter, None).await.unwrap(),
+        Ok(Data::DoubleLongUnsigned(before))
+    );
+}

@@ -1,11 +1,14 @@
 //! ACSE of DLMS/COSEM (IEC 62056-5-3 / Green Book 9.4.2): the AARQ a
 //! client opens an association with, the AARE that answers it, and the
-//! release (RLRQ/RLRE). Logical name referencing only, without ciphering;
-//! authentication none or low (LLS, a password).
+//! release (RLRQ/RLRE). Logical name referencing only; authentication none,
+//! low (LLS, a password) or high with GMAC (HLS mechanism 5, security
+//! suite 0: [`crate::cipher`]), whose association is ciphered.
 //!
 //! The server side (AARQ decode, AARE encode) serves the simulator.
 
 use crate::axdr::put_len;
+use crate::cipher::{Keys, Protection, SystemTitle};
+use crate::obis::Obis;
 use std::fmt;
 use std::sync::Arc;
 use thiserror::Error;
@@ -14,8 +17,31 @@ use wyrm_core::secret::Secret;
 /// `application-context-name` LN referencing, no ciphering
 /// (2.16.756.5.8.1.1).
 pub const CONTEXT_LN: [u8; 7] = [0x60, 0x85, 0x74, 0x05, 0x08, 0x01, 0x01];
+/// `application-context-name` LN referencing with ciphering
+/// (2.16.756.5.8.1.3).
+pub const CONTEXT_LN_CIPHERED: [u8; 7] = [0x60, 0x85, 0x74, 0x05, 0x08, 0x01, 0x03];
 /// `mechanism-name` of low level security (2.16.756.5.8.2.1).
 pub const MECHANISM_LLS: [u8; 7] = [0x60, 0x85, 0x74, 0x05, 0x08, 0x02, 0x01];
+/// `mechanism-name` of high level security with GMAC (2.16.756.5.8.2.5).
+pub const MECHANISM_HLS_GMAC: [u8; 7] = [0x60, 0x85, 0x74, 0x05, 0x08, 0x02, 0x05];
+
+wyrm_core::wire_enum! {
+    /// The authentication mechanism of an AARQ (the last arc of its
+    /// name, 2.16.756.5.8.2.x).
+    pub enum Mechanism {
+        Lls = 1 => "lls",
+        HlsGmac = 5 => "hls-gmac",
+    }
+}
+
+impl Mechanism {
+    fn of_name(name: &[u8]) -> Option<Mechanism> {
+        match name {
+            [0x60, 0x85, 0x74, 0x05, 0x08, 0x02, arc] => Mechanism::try_from(*arc).ok(),
+            _ => None,
+        }
+    }
+}
 
 /// The conformance block of an association (Green Book 9.4.6.1): 24 bits,
 /// counted from the first (bit 0 = `0x80_0000`).
@@ -107,13 +133,36 @@ pub enum AcseError {
     NotAare(u8),
 }
 
-/// The authentication of an association. The password is shared, not
-/// copied, by every request that opens an association with it.
+/// Where the client's invocation counter of an HLS association starts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Counter {
+    /// Read from this object (class 1, attribute 2: the last counter the
+    /// meter took from the client) through the public client, plus one.
+    Read(Obis),
+    /// Kept by the session, from 1 for each new stream.
+    Kept,
+}
+
+/// The security of an HLS GMAC association: the client's keys, its system
+/// title, what is protected, and where its invocation counter starts.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Hls {
+    pub keys: Keys,
+    pub title: SystemTitle,
+    pub protection: Protection,
+    pub counter: Counter,
+}
+
+/// The authentication of an association. The password and the keys are
+/// shared, not copied, by every request that opens an association with
+/// them.
 #[derive(Debug, Clone)]
 pub enum Auth {
     None,
     /// LLS with this password.
     Low(Arc<Secret>),
+    /// HLS mechanism 5 (GMAC), the association ciphered.
+    HlsGmac(Arc<Hls>),
 }
 
 impl Auth {
@@ -128,6 +177,7 @@ impl PartialEq for Auth {
         match (self, other) {
             (Auth::None, Auth::None) => true,
             (Auth::Low(a), Auth::Low(b)) => a.expose() == b.expose(),
+            (Auth::HlsGmac(a), Auth::HlsGmac(b)) => a == b,
             _ => false,
         }
     }
@@ -142,7 +192,7 @@ fn tlv(tag: u8, value: &[u8], out: &mut Vec<u8>) {
 
 /// The xDLMS InitiateRequest (A-XDR): no dedicated key, response allowed,
 /// no quality of service, version 6, conformance, max receive PDU.
-fn initiate_request(conformance: Conformance, max_pdu: u16) -> Vec<u8> {
+pub fn initiate_request(conformance: Conformance, max_pdu: u16) -> Vec<u8> {
     let [c1, c2, c3] = conformance.octets();
     let [m0, m1] = max_pdu.to_be_bytes();
     vec![
@@ -150,7 +200,31 @@ fn initiate_request(conformance: Conformance, max_pdu: u16) -> Vec<u8> {
     ]
 }
 
-/// An AARQ (LN referencing).
+/// The conformance and max receive PDU of an InitiateRequest (the
+/// simulator's side).
+pub fn parse_initiate_request(req: &[u8]) -> Option<(Conformance, u16)> {
+    match req {
+        [0x01, 0x00, 0x00, 0x00, _v, 0x5F, 0x1F, 0x04, _, c1, c2, c3, m0, m1] => Some((
+            Conformance::of_octets(*c1, *c2, *c3),
+            u16::from_be_bytes([*m0, *m1]),
+        )),
+        _ => None,
+    }
+}
+
+/// The xDLMS InitiateResponse: version 6, conformance, max PDU, VAA name
+/// 7 (LN).
+pub fn initiate_response(conformance: Conformance, max_pdu: u16) -> Vec<u8> {
+    let [c1, c2, c3] = conformance.octets();
+    let [m0, m1] = max_pdu.to_be_bytes();
+    vec![
+        0x08, 0x00, 0x06, 0x5F, 0x1F, 0x04, 0x00, c1, c2, c3, m0, m1, 0x00, 0x07,
+    ]
+}
+
+/// An AARQ (LN referencing) without ciphering: authentication none or low.
+/// An HLS association is opened with [`aarq_hls`] (an `Auth::HlsGmac`
+/// here asks for none).
 pub fn aarq(auth: &Auth, conformance: Conformance, max_pdu: u16) -> Vec<u8> {
     let mut body = Vec::new();
     tlv(
@@ -168,6 +242,32 @@ pub fn aarq(auth: &Auth, conformance: Conformance, max_pdu: u16) -> Vec<u8> {
     }
     let mut user = Vec::new();
     tlv(0x04, &initiate_request(conformance, max_pdu), &mut user);
+    tlv(0xBE, &user, &mut body);
+    let mut out = Vec::new();
+    tlv(0x60, &body, &mut out);
+    out
+}
+
+/// An AARQ of HLS GMAC: LN referencing with ciphering, the client's
+/// system title (calling-AP-title), the challenge CtoS and the
+/// glo-initiateRequest `initiate` as the user information.
+pub fn aarq_hls(title: &SystemTitle, challenge: &[u8], initiate: &[u8]) -> Vec<u8> {
+    let mut body = Vec::new();
+    tlv(
+        0xA1,
+        &[[0x06, 0x07].as_slice(), &CONTEXT_LN_CIPHERED].concat(),
+        &mut body,
+    );
+    let mut ap_title = Vec::new();
+    tlv(0x04, title, &mut ap_title);
+    tlv(0xA6, &ap_title, &mut body);
+    tlv(0x8A, &[0x07, 0x80], &mut body);
+    tlv(0x8B, &MECHANISM_HLS_GMAC, &mut body);
+    let mut value = Vec::new();
+    tlv(0x80, challenge, &mut value);
+    tlv(0xAC, &value, &mut body);
+    let mut user = Vec::new();
+    tlv(0x04, initiate, &mut user);
     tlv(0xBE, &user, &mut body);
     let mut out = Vec::new();
     tlv(0x60, &body, &mut out);
@@ -283,37 +383,91 @@ fn small_int(b: &[u8]) -> Option<u8> {
     }
 }
 
-/// Read an AARE.
-pub fn parse_aare(apdu: &[u8]) -> Result<Aare, AcseError> {
+/// The fields of an AARE, before its user information is read (that of
+/// a ciphered association is a glo-initiateResponse).
+#[derive(Debug, Clone, PartialEq)]
+pub struct AareFields {
+    result: Option<u8>,
+    pub diagnostic: Diagnostic,
+    /// The server's system title (responding-AP-title).
+    pub title: Option<SystemTitle>,
+    /// The server's challenge StoC (responding-authentication-value).
+    pub challenge: Option<Vec<u8>>,
+    /// The InitiateResponse, its glo form, or a ConfirmedServiceError.
+    pub user_info: Option<Vec<u8>>,
+}
+
+impl AareFields {
+    /// Whether the AARE accepts the association.
+    pub fn accepted(&self) -> bool {
+        self.result == Some(AssociationResult::Accepted.code())
+    }
+}
+
+/// Read the fields of an AARE.
+pub fn read_aare(apdu: &[u8]) -> Result<AareFields, AcseError> {
     let (tag, body, _) = read_tlv(apdu)?;
     if tag != 0x61 {
         return Err(AcseError::NotAare(tag));
     }
-    let mut result = None;
-    let mut diagnostic = Diagnostic::None;
-    let mut initiate = None;
+    let mut f = AareFields {
+        result: None,
+        diagnostic: Diagnostic::None,
+        title: None,
+        challenge: None,
+        user_info: None,
+    };
     for (tag, value) in tlvs(body)? {
         match tag {
-            0xA2 => result = small_int(value),
-            0xA3 => diagnostic = read_diagnostic(value),
-            0xBE => initiate = Some(value),
+            0xA2 => f.result = small_int(value),
+            0xA3 => f.diagnostic = read_diagnostic(value),
+            0xA4 => {
+                let (_, t, _) = read_tlv(value)?;
+                f.title = Some(
+                    SystemTitle::try_from(t)
+                        .map_err(|_len| AcseError::Malformed("responding-AP-title"))?,
+                );
+            }
+            0xAA => {
+                let (_, c, _) = read_tlv(value)?;
+                f.challenge = Some(c.to_vec());
+            }
+            0xBE => {
+                let (_, user, _) = read_tlv(value)?;
+                f.user_info = Some(user.to_vec());
+            }
             _ => {}
         }
     }
-    match result.map(AssociationResult::try_from) {
+    if f.result.is_none() {
+        return Err(AcseError::Malformed("AARE result"));
+    }
+    Ok(f)
+}
+
+/// What an AARE says, its user information `initiate` in the clear (the
+/// deciphered glo-initiateResponse of a ciphered association; `None`:
+/// the AARE's own).
+pub fn aare_of(f: &AareFields, initiate: Option<&[u8]>) -> Result<Aare, AcseError> {
+    let user = initiate.or(f.user_info.as_deref());
+    match f.result.map(AssociationResult::try_from) {
         Some(Ok(AssociationResult::Accepted)) => {}
         Some(result) => {
             return Ok(Aare::Rejected(Rejection {
                 result,
-                diagnostic,
-                service_error: initiate.and_then(service_error),
+                diagnostic: f.diagnostic,
+                service_error: user.and_then(initiate_error),
             }));
         }
         None => return Err(AcseError::Malformed("AARE result")),
     }
-    let user = initiate.ok_or(AcseError::Malformed("AARE user information"))?;
-    let (_, response, _) = read_tlv(user)?;
-    parse_initiate_response(response, diagnostic)
+    let response = user.ok_or(AcseError::Malformed("AARE user information"))?;
+    parse_initiate_response(response, f.diagnostic)
+}
+
+/// Read an AARE.
+pub fn parse_aare(apdu: &[u8]) -> Result<Aare, AcseError> {
+    aare_of(&read_aare(apdu)?, None)
 }
 
 /// The diagnostic of an AARE (`A1`: service user, `A2`: provider).
@@ -325,12 +479,6 @@ fn read_diagnostic(value: &[u8]) -> Diagnostic {
         Some([(0xA2, v)]) => small_int(v).map_or(Diagnostic::None, Diagnostic::Provider),
         _ => Diagnostic::None,
     }
-}
-
-/// The `(kind, code)` of a ConfirmedServiceError in the user information.
-fn service_error(user: &[u8]) -> Option<(u8, u8)> {
-    let (_, v, _) = read_tlv(user).ok()?;
-    initiate_error(v)
 }
 
 fn initiate_error(v: &[u8]) -> Option<(u8, u8)> {
@@ -368,7 +516,16 @@ fn parse_initiate_response(b: &[u8], diagnostic: Diagnostic) -> Result<Aare, Acs
 #[derive(Debug, Clone, PartialEq)]
 pub struct AarqInfo {
     pub ln: bool,
+    /// The context is LN with ciphering.
+    pub ciphered: bool,
     pub auth: Auth,
+    pub mechanism: Option<Mechanism>,
+    /// The client's system title (calling-AP-title).
+    pub title: Option<SystemTitle>,
+    /// The client's challenge CtoS (HLS).
+    pub challenge: Vec<u8>,
+    /// The user information as sent (a glo-initiateRequest when ciphered).
+    pub user_info: Vec<u8>,
     pub conformance: Conformance,
     pub max_pdu: u16,
 }
@@ -381,31 +538,44 @@ pub fn parse_aarq(apdu: &[u8]) -> Result<AarqInfo, AcseError> {
     }
     let mut info = AarqInfo {
         ln: false,
+        ciphered: false,
         auth: Auth::None,
+        mechanism: None,
+        title: None,
+        challenge: Vec::new(),
+        user_info: Vec::new(),
         conformance: Conformance(0),
         max_pdu: 0,
     };
-    let mut mechanism = false;
     for (tag, value) in tlvs(body)? {
         match tag {
-            0xA1 => info.ln = value.get(2..) == Some(&CONTEXT_LN[..]),
-            0x8B => mechanism = value == MECHANISM_LLS,
+            0xA1 => {
+                let name = value.get(2..);
+                info.ciphered = name == Some(&CONTEXT_LN_CIPHERED[..]);
+                info.ln = info.ciphered || name == Some(&CONTEXT_LN[..]);
+            }
+            0xA6 => {
+                let (_, t, _) = read_tlv(value)?;
+                info.title = SystemTitle::try_from(t).ok();
+            }
+            0x8B => info.mechanism = Mechanism::of_name(value),
             0xAC => {
-                let (_, password, _) = read_tlv(value)?;
-                info.auth = Auth::low(password);
+                let (_, v, _) = read_tlv(value)?;
+                info.challenge = v.to_vec();
             }
             0xBE => {
                 let (_, req, _) = read_tlv(value)?;
-                if let [0x01, 0x00, 0x00, 0x00, _v, 0x5F, 0x1F, 0x04, _, c1, c2, c3, m0, m1] = req {
-                    info.conformance = Conformance::of_octets(*c1, *c2, *c3);
-                    info.max_pdu = u16::from_be_bytes([*m0, *m1]);
+                info.user_info = req.to_vec();
+                if let Some((c, m)) = parse_initiate_request(req) {
+                    info.conformance = c;
+                    info.max_pdu = m;
                 }
             }
             _ => {}
         }
     }
-    if !mechanism {
-        info.auth = Auth::None;
+    if info.mechanism == Some(Mechanism::Lls) {
+        info.auth = Auth::low(std::mem::take(&mut info.challenge));
     }
     Ok(info)
 }
@@ -426,15 +596,52 @@ pub fn aare(result: Result<(Conformance, u16), UserDiagnostic>) -> Vec<u8> {
     tlv(0xA2, &[0x02, 0x01, code], &mut body);
     tlv(0xA3, &[0xA1, 0x03, 0x02, 0x01, diag], &mut body);
     if let Ok((conformance, max_pdu)) = result {
-        let [c1, c2, c3] = conformance.octets();
-        let [m0, m1] = max_pdu.to_be_bytes();
-        let init = [
-            0x08, 0x00, 0x06, 0x5F, 0x1F, 0x04, 0x00, c1, c2, c3, m0, m1, 0x00, 0x07,
-        ];
         let mut user = Vec::new();
-        tlv(0x04, &init, &mut user);
+        tlv(0x04, &initiate_response(conformance, max_pdu), &mut user);
         tlv(0xBE, &user, &mut body);
     }
+    let mut out = Vec::new();
+    tlv(0x61, &body, &mut out);
+    out
+}
+
+/// The AARE of an accepted HLS GMAC association: authentication required
+/// (pass 3 and 4 follow), the server's system title, its challenge StoC
+/// and the glo-initiateResponse `initiate`.
+pub fn aare_hls(title: &SystemTitle, challenge: &[u8], initiate: &[u8]) -> Vec<u8> {
+    let mut body = Vec::new();
+    tlv(
+        0xA1,
+        &[[0x06, 0x07].as_slice(), &CONTEXT_LN_CIPHERED].concat(),
+        &mut body,
+    );
+    tlv(
+        0xA2,
+        &[0x02, 0x01, AssociationResult::Accepted.code()],
+        &mut body,
+    );
+    tlv(
+        0xA3,
+        &[
+            0xA1,
+            0x03,
+            0x02,
+            0x01,
+            UserDiagnostic::AuthenticationRequired.code(),
+        ],
+        &mut body,
+    );
+    let mut ap_title = Vec::new();
+    tlv(0x04, title, &mut ap_title);
+    tlv(0xA4, &ap_title, &mut body);
+    tlv(0x88, &[0x07, 0x80], &mut body);
+    tlv(0x89, &MECHANISM_HLS_GMAC, &mut body);
+    let mut value = Vec::new();
+    tlv(0x80, challenge, &mut value);
+    tlv(0xAA, &value, &mut body);
+    let mut user = Vec::new();
+    tlv(0x04, initiate, &mut user);
+    tlv(0xBE, &user, &mut body);
     let mut out = Vec::new();
     tlv(0x61, &body, &mut out);
     out
@@ -517,5 +724,44 @@ mod tests {
         };
         assert!(!other.authentication());
         assert!(parse_aare(&[0x62, 0x00]).is_err());
+    }
+    /// An HLS AARQ carries the ciphered context, the client's system
+    /// title, the mechanism and the challenge; the AARE the meter's.
+    #[test]
+    fn hls_aarq_and_aare() {
+        let title = [0x57, 0x59, 0x52, 0x4D, 0, 0, 0, 1];
+        let glo = [0x21, 0x03, 0x30, 0x00, 0x01];
+        let req = aarq_hls(&title, b"0123456789ABCDEF", &glo);
+        let info = parse_aarq(&req).unwrap();
+        assert!(info.ln && info.ciphered);
+        assert_eq!(info.mechanism, Some(Mechanism::HlsGmac));
+        assert_eq!(info.title, Some(title));
+        assert_eq!(info.challenge, b"0123456789ABCDEF");
+        assert_eq!(info.user_info, glo);
+        assert_eq!(info.auth, Auth::None);
+
+        let server = [0x57, 0x59, 0x52, 0, 0x12, 0x34, 0x56, 0x78];
+        let res = aare_hls(&server, b"STOC0123", &[0x28, 0x01, 0x30]);
+        let f = read_aare(&res).unwrap();
+        assert!(f.accepted());
+        assert_eq!(f.title, Some(server));
+        assert_eq!(f.challenge.as_deref(), Some(&b"STOC0123"[..]));
+        assert_eq!(f.user_info.as_deref(), Some(&[0x28, 0x01, 0x30][..]));
+        assert_eq!(
+            f.diagnostic,
+            Diagnostic::User(Ok(UserDiagnostic::AuthenticationRequired))
+        );
+        let init = initiate_response(Conformance(0x00_50_1F), 500);
+        assert_eq!(
+            aare_of(&f, Some(&init)).unwrap(),
+            Aare::Accepted {
+                conformance: Conformance(0x00_50_1F),
+                max_pdu: 500
+            }
+        );
+        assert_eq!(
+            parse_initiate_request(&initiate_request(PROPOSED, 1200)),
+            Some((PROPOSED, 1200))
+        );
     }
 }

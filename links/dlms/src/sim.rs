@@ -10,9 +10,15 @@
 //! 128 octets so APDUs are segmented both ways, an LLS password is checked,
 //! and the flags of [`Meter`] make it refuse lists, refuse associations or
 //! stop answering.
+//!
+//! With keys ([`Meter::with_hls`]) it takes HLS GMAC associations
+//! (security suite 0): the AARQ's glo-initiateRequest, pass 3 and 4, glo
+//! requests and answers, and a counter that must grow. The public client
+//! then reads only the invocation counter ([`INVOCATION_COUNTER`]).
 
-use crate::acse::{self, Auth, UserDiagnostic};
+use crate::acse::{self, Auth, Mechanism, UserDiagnostic};
 use crate::axdr::{Data, DateTime};
+use crate::cipher::{self, GloTag, Keys, Protection, SystemTitle};
 use crate::hdlc::{self, Control, Frame, FrameReader, UFrame};
 use crate::obis::{ClassId, Obis};
 use crate::session::Framing;
@@ -43,6 +49,18 @@ pub const PROFILE: Obis = Obis([1, 0, 99, 1, 0, 255]);
 pub const PROFILE_START: i64 = 1_796_083_200;
 /// Entries of the load profile (one per 15 minutes).
 pub const PROFILE_ROWS: i64 = 96;
+/// The invocation counter of the ciphered client (class 1, attribute 2:
+/// the last counter the meter took).
+pub const INVOCATION_COUNTER: Obis = Obis([0, 0, 43, 1, 0, 255]);
+/// The meter's system title (`WYR` and a serial).
+pub const SYSTEM_TITLE: SystemTitle = [0x57, 0x59, 0x52, 0x00, 0x12, 0x34, 0x56, 0x78];
+
+/// The keys of an HLS meter.
+#[derive(Debug, Clone)]
+pub struct SimHls {
+    pub keys: Keys,
+    pub title: SystemTitle,
+}
 
 /// One COSEM object.
 #[derive(Debug, Clone)]
@@ -103,6 +121,17 @@ pub struct Meter {
     pub associations: u64,
     /// Associations refused.
     pub refused: u64,
+    /// HLS GMAC: the meter's keys; `None` takes no HLS association.
+    pub hls: Option<SimHls>,
+    /// The last invocation counter the meter took from a ciphered client.
+    pub client_ic: u32,
+    /// The meter's own invocation counter (the last it sent).
+    pub server_ic: u32,
+    /// HLS associations that passed pass 3.
+    pub authenticated: u64,
+    /// Answer the client's challenge with a wrong tag (a meter that does
+    /// not hold the keys it claims).
+    pub forge_hls_answer: bool,
 }
 
 impl Default for Meter {
@@ -247,12 +276,27 @@ impl Meter {
             next_requests: 0,
             associations: 0,
             refused: 0,
+            hls: None,
+            client_ic: 0,
+            server_ic: 0,
+            authenticated: 0,
+            forge_hls_answer: false,
         }
     }
 
     /// The meter with an LLS password.
     pub fn with_password(mut self, password: &str) -> Meter {
         self.password = Some(password.as_bytes().to_vec());
+        self
+    }
+
+    /// The meter with HLS GMAC keys (and [`SYSTEM_TITLE`]): a ciphered
+    /// management client, the public client reading only the counter.
+    pub fn with_hls(mut self, ek: [u8; 16], ak: [u8; 16]) -> Meter {
+        self.hls = Some(SimHls {
+            keys: Keys::new(ek, ak),
+            title: SYSTEM_TITLE,
+        });
         self
     }
 
@@ -305,6 +349,13 @@ impl Meter {
     }
 
     fn read(&self, attr: &AttrRef, access: Option<&Access>) -> GetResult {
+        if self.hls.is_some()
+            && attr.obis == INVOCATION_COUNTER
+            && attr.class_id == ClassId::DATA
+            && attr.attr == 2
+        {
+            return Ok(Data::DoubleLongUnsigned(self.client_ic));
+        }
         let o = self
             .find(attr.obis)
             .ok_or(Refusal::from(AccessResult::ObjectUndefined))?;
@@ -426,6 +477,22 @@ struct Conn {
     associated: bool,
     client_pdu: usize,
     pending: Option<Pending>,
+    /// The public client of an HLS meter: it reads the counter only.
+    public: bool,
+    /// The ciphered association.
+    hls: Option<ConnHls>,
+}
+
+/// An HLS association of a connection.
+struct ConnHls {
+    /// The client's system title.
+    client: SystemTitle,
+    protection: Protection,
+    /// The client's challenge and the meter's.
+    ctos: Vec<u8>,
+    stoc: Vec<u8>,
+    /// Pass 3 passed.
+    authenticated: bool,
 }
 
 impl Conn {
@@ -478,6 +545,16 @@ fn associate(meter: &mut Meter, conn: &mut Conn, apdu: &[u8]) -> Vec<u8> {
     if !info.ln {
         return refuse(meter, UserDiagnostic::ContextNotSupported);
     }
+    conn.hls = None;
+    conn.public = false;
+    match (meter.hls.is_some(), info.mechanism) {
+        (true, Some(Mechanism::HlsGmac)) => return associate_hls(meter, conn, info),
+        (false, Some(Mechanism::HlsGmac)) | (true, Some(Mechanism::Lls)) => {
+            return refuse(meter, UserDiagnostic::MechanismNotRecognised)
+        }
+        (true, None) => conn.public = true,
+        (false, _) => {}
+    }
     match (&meter.password, &info.auth) {
         (None, _) => {}
         (Some(_), Auth::None) => return refuse(meter, UserDiagnostic::AuthenticationRequired),
@@ -485,19 +562,169 @@ fn associate(meter: &mut Meter, conn: &mut Conn, apdu: &[u8]) -> Vec<u8> {
             return refuse(meter, UserDiagnostic::AuthenticationFailure)
         }
         (Some(_), Auth::Low(_)) => {}
+        (Some(_), Auth::HlsGmac(_)) => {
+            return refuse(meter, UserDiagnostic::MechanismNotRecognised)
+        }
     }
+    let conformance = opened(meter, conn, info.conformance, info.max_pdu);
+    acse::aare(Ok((conformance, meter.max_pdu)))
+}
+
+/// The association is open: the conformance the meter grants.
+fn opened(
+    meter: &mut Meter,
+    conn: &mut Conn,
+    asked: acse::Conformance,
+    client_pdu: u16,
+) -> acse::Conformance {
     let mut offered = acse::PROPOSED;
     if !meter.lists && !meter.refuse_lists {
         offered = offered.without(acse::Conformance::MULTIPLE_REFERENCES);
     }
     conn.associated = true;
-    conn.client_pdu = match info.max_pdu {
+    conn.client_pdu = match client_pdu {
         0 => usize::from(u16::MAX),
         n => usize::from(n),
     };
     conn.pending = None;
     meter.associations += 1;
-    acse::aare(Ok((info.conformance.and(offered), meter.max_pdu)))
+    asked.and(offered)
+}
+
+/// The answer to an HLS GMAC AARQ: the glo-initiateRequest opened, the
+/// challenge StoC and the meter's system title in the AARE.
+fn associate_hls(meter: &mut Meter, conn: &mut Conn, info: acse::AarqInfo) -> Vec<u8> {
+    let refuse = |m: &mut Meter, d: UserDiagnostic| {
+        m.refused += 1;
+        acse::aare(Err(d))
+    };
+    let Some(hls) = meter.hls.clone() else {
+        return refuse(meter, UserDiagnostic::MechanismNotRecognised);
+    };
+    let Some(client) = info.title.filter(|_| info.ciphered) else {
+        return refuse(meter, UserDiagnostic::CallingApTitle);
+    };
+    if !(8..=64).contains(&info.challenge.len()) {
+        return refuse(meter, UserDiagnostic::AuthenticationFailure);
+    }
+    let Some(Ok((GloTag::InitiateRequest, protected))) = cipher::unwrap(&info.user_info) else {
+        return refuse(meter, UserDiagnostic::NoReasonGiven);
+    };
+    let request = match cipher::open(&hls.keys, &client, protected) {
+        Ok(o) if o.ic > meter.client_ic => o,
+        Ok(o) => {
+            debug!(
+                "dlms sim: initiate counter {} not above {}",
+                o.ic, meter.client_ic
+            );
+            return refuse(meter, UserDiagnostic::AuthenticationFailure);
+        }
+        Err(e) => {
+            debug!("dlms sim: initiate: {e}");
+            return refuse(meter, UserDiagnostic::AuthenticationFailure);
+        }
+    };
+    meter.client_ic = request.ic;
+    let Some((asked, client_pdu)) = acse::parse_initiate_request(&request.plain) else {
+        return refuse(meter, UserDiagnostic::NoReasonGiven);
+    };
+    let Ok(stoc) = wyrm_core::rand::bytes::<16>() else {
+        return refuse(meter, UserDiagnostic::NoReasonGiven);
+    };
+    let conformance = opened(meter, conn, asked, client_pdu);
+    meter.server_ic += 1;
+    let init = acse::initiate_response(conformance, meter.max_pdu);
+    let Ok(sealed) = cipher::seal(
+        &hls.keys,
+        request.protection,
+        &hls.title,
+        meter.server_ic,
+        &init,
+    ) else {
+        return refuse(meter, UserDiagnostic::NoReasonGiven);
+    };
+    conn.hls = Some(ConnHls {
+        client,
+        protection: request.protection,
+        ctos: info.challenge,
+        stoc: stoc.to_vec(),
+        authenticated: false,
+    });
+    acse::aare_hls(
+        &hls.title,
+        &stoc,
+        &cipher::wrap(GloTag::InitiateResponse, &sealed),
+    )
+}
+
+/// The plain request of a glo APDU from the client of `conn` (its
+/// counter above the last, the agreed protection).
+fn unseal(meter: &mut Meter, conn: &Conn, apdu: &[u8]) -> Option<Vec<u8>> {
+    let (hls, ch) = (meter.hls.as_ref()?, conn.hls.as_ref()?);
+    let (tag, protected) = cipher::unwrap(apdu)?.ok()?;
+    let o = cipher::open(&hls.keys, &ch.client, protected)
+        .map_err(|e| debug!("dlms sim: request: {e}"))
+        .ok()?;
+    if o.ic <= meter.client_ic || o.protection != ch.protection {
+        debug!("dlms sim: counter {} after {}", o.ic, meter.client_ic);
+        return None;
+    }
+    if o.plain.first() != Some(&tag.plain()) {
+        return None;
+    }
+    meter.client_ic = o.ic;
+    Some(o.plain)
+}
+
+/// The glo form of an answer on a ciphered association (an exception
+/// stays plain).
+fn seal_answer(meter: &mut Meter, conn: &Conn, out: Vec<u8>) -> Vec<u8> {
+    let (Some(hls), Some(ch)) = (meter.hls.clone(), conn.hls.as_ref()) else {
+        return out;
+    };
+    let Some(tag) = out.first().copied().and_then(GloTag::of_plain) else {
+        return out;
+    };
+    meter.server_ic += 1;
+    match cipher::seal(&hls.keys, ch.protection, &hls.title, meter.server_ic, &out) {
+        Ok(sealed) => cipher::wrap(tag, &sealed),
+        Err(_e) => out,
+    }
+}
+
+/// HLS pass 3 (the client's answer to StoC) and 4 (the meter's to CtoS).
+fn pass3(meter: &mut Meter, conn: &mut Conn, invoke: u8, args: Option<Data>) -> Vec<u8> {
+    let (Some(hls), Some(ch)) = (meter.hls.clone(), conn.hls.as_mut()) else {
+        return xdlms::action_response(invoke, ActionResult::ReadWriteDenied, None);
+    };
+    let good = match &args {
+        Some(Data::OctetString(f)) => {
+            cipher::check_hls_answer(&hls.keys, &ch.client, &ch.stoc, f).is_ok()
+        }
+        _ => false,
+    };
+    if !good {
+        meter.refused += 1;
+        return xdlms::action_response(invoke, ActionResult::ReadWriteDenied, None);
+    }
+    meter.server_ic += 1;
+    let ctos = if meter.forge_hls_answer {
+        vec![0; ch.ctos.len()]
+    } else {
+        ch.ctos.clone()
+    };
+    match cipher::hls_answer(&hls.keys, &hls.title, meter.server_ic, &ctos) {
+        Ok(f) => {
+            ch.authenticated = true;
+            meter.authenticated += 1;
+            xdlms::action_response(
+                invoke,
+                ActionResult::Success,
+                Some(&Ok(Data::OctetString(f))),
+            )
+        }
+        Err(_e) => xdlms::action_response(invoke, ActionResult::OtherReason, None),
+    }
 }
 
 /// The answer to one APDU, `None` for none.
@@ -511,6 +738,8 @@ fn answer(meter: &Mutex<Meter>, conn: &mut Conn, apdu: &[u8]) -> Option<Vec<u8>>
         Some(0x62) => {
             conn.associated = false;
             conn.pending = None;
+            conn.hls = None;
+            conn.public = false;
             return Some(acse::RLRE.to_vec());
         }
         _ => {}
@@ -522,17 +751,66 @@ fn answer(meter: &Mutex<Meter>, conn: &mut Conn, apdu: &[u8]) -> Option<Vec<u8>>
         ));
     }
     m.requests += 1;
+    if conn.hls.is_none() {
+        return Some(serve_request(&mut m, conn, apdu));
+    }
+    let Some(plain) = unseal(&mut m, conn, apdu) else {
+        return Some(xdlms::exception(
+            StateError::ServiceNotAllowed,
+            ExceptionService::OperationNotPossible,
+        ));
+    };
+    let out = serve_request(&mut m, conn, &plain);
+    Some(seal_answer(&mut m, conn, out))
+}
+
+/// The plain answer to one plain request of an open association.
+fn serve_request(m: &mut Meter, conn: &mut Conn, apdu: &[u8]) -> Vec<u8> {
+    let not_allowed = || {
+        xdlms::exception(
+            StateError::ServiceNotAllowed,
+            ExceptionService::OperationNotPossible,
+        )
+    };
     let request = match xdlms::parse_request(apdu) {
         Ok(r) => r,
         Err(e) => {
             debug!("dlms sim: request: {e}");
-            return Some(xdlms::exception(
+            return xdlms::exception(
                 StateError::ServiceUnknown,
                 ExceptionService::ServiceNotSupported,
-            ));
+            );
         }
     };
-    Some(match request {
+    // an HLS association does nothing but pass 3 until it passed it
+    if conn.hls.as_ref().is_some_and(|h| !h.authenticated) {
+        return match request {
+            Request::Action {
+                invoke,
+                method,
+                args,
+            } if method.class_id == ClassId::ASSOCIATION_LN
+                && method.obis == Obis::ASSOCIATION
+                && method.method == 1 =>
+            {
+                pass3(m, conn, invoke, args)
+            }
+            _ => not_allowed(),
+        };
+    }
+    // the public client of an HLS meter reads the counter, nothing else
+    if conn.public {
+        return match request {
+            Request::Get { invoke, attr, .. } if attr.obis == INVOCATION_COUNTER => {
+                xdlms::get_response(invoke, &m.read(&attr, None))
+            }
+            Request::Get { invoke, .. } => {
+                xdlms::get_response(invoke, &Err(Refusal::from(AccessResult::ReadWriteDenied)))
+            }
+            _ => not_allowed(),
+        };
+    }
+    match request {
         Request::Get {
             invoke,
             attr,
@@ -542,7 +820,7 @@ fn answer(meter: &Mutex<Meter>, conn: &mut Conn, apdu: &[u8]) -> Option<Vec<u8>>
             let result = m.read(&attr, access.as_ref());
             let whole = xdlms::get_response(invoke, &result);
             match result {
-                Ok(d) => conn.answer(&m, invoke, whole, d.to_bytes()),
+                Ok(d) => conn.answer(m, invoke, whole, d.to_bytes()),
                 Err(_refused) => whole,
             }
         }
@@ -568,15 +846,15 @@ fn answer(meter: &Mutex<Meter>, conn: &mut Conn, apdu: &[u8]) -> Option<Vec<u8>>
         Request::GetList { invoke, attrs } => {
             m.list_requests += 1;
             if !m.lists || m.refuse_lists {
-                return Some(xdlms::exception(
+                return xdlms::exception(
                     StateError::ServiceUnknown,
                     ExceptionService::ServiceNotSupported,
-                ));
+                );
             }
             conn.pending = None;
             let results: Vec<GetResult> = attrs.iter().map(|a| m.read(a, None)).collect();
             let whole = xdlms::get_list_response(invoke, &results);
-            conn.answer(&m, invoke, whole, xdlms::list_body(&results))
+            conn.answer(m, invoke, whole, xdlms::list_body(&results))
         }
         Request::Set {
             invoke,
@@ -590,7 +868,7 @@ fn answer(meter: &Mutex<Meter>, conn: &mut Conn, apdu: &[u8]) -> Option<Vec<u8>>
             StateError::ServiceUnknown,
             ExceptionService::ServiceNotSupported,
         ),
-    })
+    }
 }
 
 /// The HDLC state of one connection (window 1).

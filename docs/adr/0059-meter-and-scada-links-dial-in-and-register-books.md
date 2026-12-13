@@ -72,7 +72,7 @@ Simulator `wyrm-dnp3-sim` (feature `sim`): an outstation on TCP (server or diall
 
 ### Part 4 — DLMS/COSEM (`links/dlms`, driver `dlms`, IEC 62056 client)
 
-**Codec in the crate**: the IEC 62056-47 wrapper (TCP, version 1, wports) and HDLC (IEC 62056-46: frame format type 3, CRC-16/X.25, SNRM/UA with negotiated sizes, I-frames with N(S)/N(R), segmentation, RR, DISC), ACSE (AARQ/AARE, LN referencing, conformance block, max PDU), xDLMS `Get-Request-Normal`/`-With-List`/`-Next` (block transfer), `Set-Request-Normal`, `Action-Request-Normal`, exception and confirmed-service errors, A-XDR data (null, array, structure, boolean, bit-string, double-long(-unsigned), octet-string, visible-string, utf8-string, bcd, integer, long, unsigned, long-unsigned, compact-array (read), long64(-unsigned), enum, float32, float64, date-time, date, time). Authentication: `none` and `low` (LLS password, a secret). HLS (`hls_gmac`, security suite 0, AES-GCM-128 with ciphered APDUs) is the next step, not in the first build.
+**Codec in the crate**: the IEC 62056-47 wrapper (TCP, version 1, wports) and HDLC (IEC 62056-46: frame format type 3, CRC-16/X.25, SNRM/UA with negotiated sizes, I-frames with N(S)/N(R), segmentation, RR, DISC), ACSE (AARQ/AARE, LN referencing, conformance block, max PDU), xDLMS `Get-Request-Normal`/`-With-List`/`-Next` (block transfer), `Set-Request-Normal`, `Action-Request-Normal`, exception and confirmed-service errors, A-XDR data (null, array, structure, boolean, bit-string, double-long(-unsigned), octet-string, visible-string, utf8-string, bcd, integer, long, unsigned, long-unsigned, compact-array (read), long64(-unsigned), enum, float32, float64, date-time, date, time). Authentication: `none` and `low` (LLS password, a secret). HLS (`hls_gmac`, security suite 0, AES-GCM-128 with ciphered APDUs) is the next step, not in the first build (built 2026-12-13, see "Amendment 2026-12-13").
 
 **Tree**
 
@@ -168,12 +168,23 @@ Where the links differ from the design above, and why:
   - M-Bus: points answered through an index built once per read cycle; noise dropped in one step; typed C/CI, data field, id, medium, scan states and `BusError` kinds.
   - All three: protocol codes as wire enums or typed newtypes, typed errors instead of `String`.
 
+## Amendment 2026-12-13 — DLMS HLS GMAC
+
+Owner, 2026-12-13: HLS GMAC first of the open items (most commercial meters take no management client without it). Built in `links/dlms`:
+
+- `src/cipher.rs`: security suite 0 with the global unicast key — AES-GCM-128 with 12-octet tags (RustCrypto `aes-gcm` 0.10 on `aes` 0.8, already in the workspace for SNMP; no codec of our own for the cipher), security control `0x10`/`0x20`/`0x30` (a broadcast or dedicated key, compression and other suites refused), glo APDUs, `f(StoC)`/`f(CtoS)` with the tag checked in constant time. Vectors: the worked example of the Green Book (authenticated, encrypted, both).
+- `auth = hls_gmac` on a meter: secrets `block_key` (EK) and `auth_key` (AK), 32 hex digits, beside `password`; `system_title` (default `5759524D00000001`), `security` (`authenticated_encrypted` | `authenticated` | `encrypted`), `invocation_counter` (default `0.0.43.1.0.255`: read through the public client of the same logical device before each association, plus one; empty: counted by the session from 1). Every new param has a default, so stored trees load unchanged.
+- Association: AARQ with the ciphered LN context, calling-AP-title, mechanism 5, a random CtoS of 16 octets and a glo-initiateRequest; the AARE's title, StoC and glo-initiateResponse; then pass 3 and 4 by `reply_to_HLS_authentication` (method 1 of `0.0.40.0.0.255`). A failure of either pass removes the association (`Refused::ClientAnswer`, `Refused::MeterAnswer`: `permission_denied` for actions). The client's counter is never used twice (the f(StoC) of pass 3 takes its own). Every answer of a ciphered association is checked: tag, the agreed protection, a meter counter above its last (late and replayed answers refused); only an exception response may come plain.
+- A TCP listener keeps `none`/`low` for reading identities; its meters may use `hls_gmac` with their own keys.
+- Simulator: `Meter::with_hls`, the counter object, an old counter refused, the public client limited to the counter, `forge_hls_answer`; binary `--hls` with `DLMS_SIM_EK`/`DLMS_SIM_AK`. Tests: `hls_gmac_*` in `links/dlms/tests/sim.rs` (wrapper and HDLC, a write, the book in blocks, wrong keys, a forged answer, the three policies, counters).
+- Not in it: dedicated key, broadcast key, suites 1/2, other HLS mechanisms, key transfer, general ciphering; not yet run against Gurux or a real meter.
+
 ## Consequences
 
 - Any framework driver can now let devices appear by themselves (dial-in, a bus scan) and can fill a device from what the device says it has, at runtime.
 - Arrived devices are saved like added ones: after a restart they are there (`Failed`, "not connected") until they dial in again.
 - A book read holds the connection's action slot for up to 120 s: other devices of a serial line wait (it is one line); the polls that waited longer than `stale_misses` periods go `uncertain/stale` meanwhile.
-- Not yet: DNP3 outstation (serving the tree, an ADR 0024 server kind) and SAv5, DNP3 over TLS, DLMS HLS/ciphering and push setup, DLMS server, wireless M-Bus and M-Bus slave mode.
+- Not yet: DNP3 outstation (serving the tree, an ADR 0024 server kind) and SAv5, DNP3 over TLS, DLMS push setup and HLS beyond GMAC with suite 0, DLMS server, wireless M-Bus and M-Bus slave mode.
 
 ## Alternatives
 
