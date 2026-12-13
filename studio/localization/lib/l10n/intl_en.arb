@@ -3167,5 +3167,20 @@
     "unlockUseSso": "Sign in with {label} instead",
     "unlockDueSsoTitle": "{site} asks for a sign-in with {label} every {days} days",
     "unlockDueSsoText": "It was {days} days since the last sign-in with {label} here. {name} works again after it.",
-    "viewerNotAvailable": "This view is not available"
+    "viewerNotAvailable": "This view is not available",
+    "viewsGroupBrowser": "In a browser",
+    "viewsFactLink": "Link",
+    "viewsActShare": "Share views",
+    "viewsActShareStop": "Stop sharing views",
+    "viewsActShareNote": "Published views open in a browser on this computer. Each viewer logs in as themselves.",
+    "viewsActShareOn": "Studio serves published views at {address} while it runs.",
+    "@viewsActShareOn": {"placeholders": {"address": {"type": "String"}}},
+    "viewsActShareWaits": "On. The views are served once you are logged in to a gateway.",
+    "viewsShareBusy": "On, but not served: another program uses the port {port}.",
+    "@viewsShareBusy": {"placeholders": {"port": {"type": "int"}}},
+    "viewsShareNoViewer": "On, but not served: this build of Studio has no viewer.",
+    "viewsShareFailed": "On, but not served: the server did not start. See the log.",
+    "viewsActCopyLink": "Copy link",
+    "viewsActCopyLinkNote": "The address of this view for a browser.",
+    "viewsActCopyLinkNothing": "Share views and publish the project first."
 }

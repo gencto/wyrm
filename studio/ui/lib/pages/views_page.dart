@@ -51,7 +51,47 @@ enum ViewStatusTag {
 }
 
 /// What the inspector of a project starts.
-enum ViewsAction { open, edit, details, publish, unpublish, remove }
+enum ViewsAction {
+  open,
+  edit,
+  details,
+  publish,
+  unpublish,
+  remove,
+
+  /// Switch *Share views* (ADR 0057).
+  share,
+
+  /// Copy the project's address for a browser.
+  copyLink,
+}
+
+/// Why Studio does not serve its views though *Share views* is on.
+enum ViewsShareFault { portBusy, noViewer, failed }
+
+/// *Share views* as Views draws it (ADR 0057).
+final class ViewsShareVm extends Equatable {
+  const ViewsShareVm({
+    this.on = false,
+    this.address,
+    this.fault,
+    this.port = 0,
+  });
+
+  /// The setting.
+  final bool on;
+
+  /// Where the views are served now (`http://127.0.0.1:8480`); null while
+  /// they are not.
+  final String? address;
+  final ViewsShareFault? fault;
+
+  /// The port it was to listen on, for the fault's text.
+  final int port;
+
+  @override
+  List<Object?> get props => [on, address, fault, port];
+}
 
 /// One published version, as the inspector lists it.
 final class ViewVersionVm extends Equatable {
@@ -86,10 +126,14 @@ final class ViewProjectRowVm extends Equatable {
     this.style,
     this.versions = const [],
     this.writes = false,
+    this.link,
   });
 
   final String id;
   final String name;
+
+  /// Its address for a browser; null while Studio does not serve it.
+  final String? link;
   final ViewStatusTag status;
 
   /// The last published version's number.
@@ -135,6 +179,7 @@ final class ViewProjectRowVm extends Equatable {
     style,
     versions,
     writes,
+    link,
   ];
 }
 
@@ -147,6 +192,7 @@ final class ViewsVm extends Equatable {
     required this.now,
     this.total = 0,
     this.picked,
+    this.share = const ViewsShareVm(),
   });
 
   final ViewsFilterTab filter;
@@ -156,9 +202,10 @@ final class ViewsVm extends Equatable {
   final int total;
   final String? picked;
   final DateTime now;
+  final ViewsShareVm share;
 
   @override
-  List<Object?> get props => [filter, projects, total, picked, now];
+  List<Object?> get props => [filter, projects, total, picked, now, share];
 }
 
 /// Board *Views · the list* (docs/design/specs/views-builder.md): the
@@ -189,6 +236,24 @@ class ViewsPage extends StatelessWidget {
   String _changed(ViewProjectRowVm p) => p.changedBy.isEmpty
       ? _ago(p.changed)
       : S.current.viewsChangedBy(p.changedBy, _ago(p.changed));
+
+  /// What *Share views* does now, in a line.
+  String get _shareNote {
+    final s = S.current;
+    final share = vm.share;
+    if (!share.on) {
+      return s.viewsActShareNote;
+    }
+    return switch (share.fault) {
+      ViewsShareFault.portBusy => s.viewsShareBusy(share.port),
+      ViewsShareFault.noViewer => s.viewsShareNoViewer,
+      ViewsShareFault.failed => s.viewsShareFailed,
+      null => switch (share.address) {
+        final address? => s.viewsActShareOn(address),
+        null => s.viewsActShareWaits,
+      },
+    };
+  }
 
   List<RowVm<String>> get _rows => [
     for (final p in vm.projects)
@@ -244,6 +309,8 @@ class ViewsPage extends StatelessWidget {
           value: p.writes ? s.viewsYes : s.viewsNo,
         ),
         FactVm(label: s.viewsFactStyle, value: p.style ?? s.viewsStudioStyle),
+        if (p.link case final link?)
+          FactVm(label: s.viewsFactLink, value: link),
         if (p.versions.isNotEmpty)
           FactVm(
             label: s.viewsFactVersions,
@@ -301,6 +368,25 @@ class ViewsPage extends StatelessWidget {
               title: s.viewsActRemove,
               description: s.viewsActRemoveNote,
               tone: Tone.bad,
+            ),
+          ],
+        ),
+        ActionGroupVm(
+          label: s.viewsGroupBrowser,
+          actions: [
+            ActionRowVm(
+              id: ViewsAction.share,
+              icon: vm.share.on ? AppIcon.actionStop : AppIcon.uiSend,
+              title: vm.share.on ? s.viewsActShareStop : s.viewsActShare,
+              description: _shareNote,
+              tone: vm.share.fault == null ? Tone.neutral : Tone.warn,
+            ),
+            ActionRowVm(
+              id: ViewsAction.copyLink,
+              icon: AppIcon.uiCopy,
+              title: s.viewsActCopyLink,
+              description: s.viewsActCopyLinkNote,
+              disabledReason: p.link == null ? s.viewsActCopyLinkNothing : null,
             ),
           ],
         ),

@@ -10,14 +10,25 @@ import '../decode/preview_handoff.dart';
 String servedProjectPath(String id) =>
     '/viewer/api/projects/${Uri.encodeComponent(id)}';
 
-/// What the viewer server answers for a project: [projectWireOf] as JSON.
-String servedProjectText(ViewProjectContent project) =>
-    jsonEncode(projectWireOf(project));
+/// What the viewer server answers for a project: [projectWireOf] as JSON,
+/// with whether the project may set values and run actions.
+String servedProjectText(ViewProjectContent project, {required bool writes}) =>
+    jsonEncode({...projectWireOf(project), 'writes': writes});
+
+/// A published project as the viewer got it.
+final class ServedView {
+  const ServedView({required this.project, required this.writes});
+
+  final ViewProjectContent project;
+
+  /// The project may set values and run actions; off: it only shows.
+  final bool writes;
+}
 
 /// The published project [id] from Studio's viewer server at [base], for
 /// the session [bearer]; null when the server does not serve it to this
 /// session (it names no reason) or the answer does not read.
-Future<ViewProjectContent?> fetchServedProject(
+Future<ServedView?> fetchServedProject(
   Uri base,
   String id, {
   required String bearer,
@@ -29,15 +40,26 @@ Future<ViewProjectContent?> fetchServedProject(
       base.resolve(servedProjectPath(id)),
       bearer: bearer,
     );
-    if (reply.status != 200) {
-      return null;
-    }
-    return viewProjectContentOf(
-      jsonDecode(utf8.decode(reply.body)),
-    ).orWarn('served project');
+    return reply.status == 200 ? servedViewOf(utf8.decode(reply.body)) : null;
   } on FormatException {
     return null;
   } finally {
     net.close();
   }
+}
+
+/// [text] of [servedProjectText] as a [ServedView]; null when it does not
+/// read.
+ServedView? servedViewOf(String text) {
+  final Object? wire;
+  try {
+    wire = jsonDecode(text);
+  } on FormatException {
+    return null;
+  }
+  final project = viewProjectContentOf(wire).orWarn('served project');
+  if (project == null || wire is! Map<String, Object?>) {
+    return null;
+  }
+  return ServedView(project: project, writes: wire['writes'] == true);
 }

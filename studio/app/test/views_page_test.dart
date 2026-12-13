@@ -3,12 +3,14 @@
 import 'package:app/connectors/views_page_connector.dart';
 import 'package:async_redux/async_redux.dart';
 import 'package:business/redux/app_state.dart';
+import 'package:business/redux/views/actions/show_view_share_action.dart';
 import 'package:business/wyrm/views/view_projects.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:models/view_project_status.dart';
+import 'package:models/view_share_fault.dart';
 import 'package:storage/storage.dart';
 import 'package:ui/inputs/switch_row.dart';
 import 'package:ui/pages/views_page.dart';
@@ -23,6 +25,7 @@ void main() {
     WidgetTester tester, {
     AppState? initial,
     BaseKeyValueStorage? settings,
+    double height = 900,
   }) async {
     final store = fakeStore(
       initial: initial,
@@ -31,7 +34,7 @@ void main() {
     );
     tester.view
       ..devicePixelRatio = 1
-      ..physicalSize = const Size(1440, 900);
+      ..physicalSize = Size(1440, height);
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
       StoreProvider(
@@ -183,6 +186,8 @@ void main() {
     final store = await pump(
       tester,
       settings: settings,
+      // the inspector whole: its facts stay built under its actions
+      height: 1400,
       initial: AppState.initial().copyWith
           .views(projects: kept, selectedProject: 'pumps')
           .copyWith
@@ -250,5 +255,68 @@ void main() {
       ViewProjectStatus.withdrawn,
     );
     expect(find.text('v1 withdrawn'), findsWidgets);
+  });
+
+  testWidgets('Share views switches the setting; Copy link needs a view '
+      'that is published and served', (tester) async {
+    final clipboard = FakeClipboard();
+    final store = fakeStore(
+      settings: InMemoryKeyValueStorage(),
+      clock: () => DateTime.utc(2026, 12, 5, 10),
+      clipboard: clipboard,
+    );
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(1440, 1400);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      StoreProvider(
+        store: store,
+        child: MaterialApp(
+          theme: darkTheme(),
+          home: const Scaffold(body: ViewsPageConnector()),
+        ),
+      ),
+    );
+    await create(tester, 'Boiler room', '');
+
+    await tapShown(tester, find.text('Share views'));
+    await tester.pumpAndSettle();
+    expect(store.state.views.share.on, isTrue);
+    expect(find.text('Stop sharing views'), findsOneWidget);
+    // Nobody is logged in to a gateway in this test: it waits.
+    expect(page(tester).vm.share.address, isNull);
+    expect(page(tester).vm.projects.single.link, isNull);
+
+    // The server listens, the view is a draft: still no link.
+    store.dispatchSync(ShowViewShareAction(port: 8480));
+    await tester.pumpAndSettle();
+    expect(page(tester).vm.share.address, 'http://127.0.0.1:8480');
+    expect(page(tester).vm.projects.single.link, isNull);
+    await tapShown(tester, find.text('Copy link'));
+    await tester.pumpAndSettle();
+    expect(clipboard.text, isNull);
+
+    await tapShown(tester, find.text('Publish'));
+    await tester.pumpAndSettle();
+    const link = 'http://127.0.0.1:8480/viewer/boiler-room';
+    expect(page(tester).vm.projects.single.link, link);
+    expect(find.text(link), findsOneWidget);
+    await tapShown(tester, find.text('Copy link'));
+    await tester.pumpAndSettle();
+    expect(clipboard.text, link);
+
+    // A fault is said in the row, and the link goes.
+    store.dispatchSync(ShowViewShareAction(fault: ViewShareFault.portBusy));
+    await tester.pumpAndSettle();
+    expect(page(tester).vm.projects.single.link, isNull);
+    expect(
+      find.textContaining('another program uses the port 8480'),
+      findsOneWidget,
+    );
+
+    await tapShown(tester, find.text('Stop sharing views'));
+    await tester.pumpAndSettle();
+    expect(store.state.views.share.on, isFalse);
   });
 }

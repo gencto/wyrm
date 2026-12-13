@@ -1,11 +1,13 @@
 import 'package:async_redux/async_redux.dart';
 import 'package:business/dependencies.dart';
 import 'package:business/redux/app_state.dart';
+import 'package:business/redux/flow_editor/actions/write_clipboard_action.dart';
 import 'package:business/redux/view_editor/actions/edit_view_draft_action.dart';
 import 'package:business/redux/views/actions/create_view_project_action.dart';
 import 'package:business/redux/views/actions/publish_view_project_action.dart';
 import 'package:business/redux/views/actions/remove_view_project_action.dart';
 import 'package:business/redux/views/actions/set_view_project_meta_action.dart';
+import 'package:business/redux/views/actions/set_view_share_action.dart';
 import 'package:business/redux/views/actions/unpublish_view_project_action.dart';
 import 'package:business/wyrm/decode/view_props.dart';
 import 'package:business/wyrm/views/new_view_project.dart';
@@ -92,6 +94,22 @@ Future<void> runViewsAction(BuildContext context, ViewsAction a) async {
         context,
         UnpublishViewProjectAction(p.id),
       );
+    case .share:
+      final share = StoreProvider.state<AppState>(context).views.share;
+      await StoreProvider.dispatchAndWait<AppState>(
+        context,
+        SetViewShareAction(on: !share.on),
+      );
+    case .copyLink:
+      final share = StoreProvider.state<AppState>(context).views.share;
+      if (p.published != null && !p.withdrawn) {
+        if (share.linkOf(p.id) case final link?) {
+          await StoreProvider.dispatchAndWait<AppState>(
+            context,
+            WriteClipboardAction(link),
+          );
+        }
+      }
   }
 }
 

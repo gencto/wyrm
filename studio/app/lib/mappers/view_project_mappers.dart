@@ -1,8 +1,11 @@
 import 'package:business/redux/app_state.dart';
+import 'package:business/redux/services/viewer_share/viewer_share.dart';
 import 'package:models/view_project_entry.dart';
 import 'package:models/view_project_status.dart';
 import 'package:models/view_project_template.dart';
 import 'package:models/view_projects_filter.dart';
+import 'package:models/view_share.dart';
+import 'package:models/view_share_fault.dart';
 import 'package:ui/overlays/new_view_dialog.dart';
 import 'package:ui/pages/views_page.dart';
 import 'package:ui/views/view_preview.dart';
@@ -10,10 +13,30 @@ import 'package:ui/views/view_preview.dart';
 /// What Views draws: the projects by the filter and the one picked.
 ViewsVm viewsVmOf(Selectors r) => ViewsVm(
   filter: r.views.projectsFilter.tab,
-  projects: [for (final p in r.views.listedProjects) p.row],
+  projects: [
+    for (final p in r.views.listedProjects)
+      p.rowWith(link: p.served ? r.views.share.linkOf(p.id) : null),
+  ],
   total: r.views.projects.length,
   picked: r.views.pickedProject?.id,
   now: r.clock.now,
+  share: viewsShareOf(r.views.share),
+);
+
+/// *Share views* as Views draws it.
+ViewsShareVm viewsShareOf(ViewShare share) => ViewsShareVm(
+  on: share.on,
+  address: switch (share.port) {
+    final p? => 'http://127.0.0.1:$p',
+    null => null,
+  },
+  fault: switch (share.fault) {
+    ViewShareFault.portBusy => .portBusy,
+    ViewShareFault.noViewer => .noViewer,
+    ViewShareFault.failed => .failed,
+    null => null,
+  },
+  port: ViewerShareService.defaultPort,
 );
 
 /// Studio's bar over the kept project on screen; null when none is.
@@ -29,7 +52,13 @@ ViewRunBarVm? viewRunBarOf(Selectors r) => switch (r.views.keptOnScreen) {
 
 /// A kept project as Views draws it.
 extension ViewProjectRow on ViewProjectEntry {
-  ViewProjectRowVm get row => ViewProjectRowVm(
+  /// A viewer may be served it: published and not withdrawn.
+  bool get served => published != null && !withdrawn;
+
+  ViewProjectRowVm get row => rowWith();
+
+  ViewProjectRowVm rowWith({String? link}) => ViewProjectRowVm(
+    link: link,
     id: id,
     name: title,
     status: switch (status) {

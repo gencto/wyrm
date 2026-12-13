@@ -24,11 +24,17 @@ Store<AppState> newStore({
   required BaseKeyValueStorage settings,
   Persistor<AppState>? persistor,
   List<ActionObserver<AppState>> actionObservers = const [],
+  String? viewerRoot,
 }) {
   _store = Store<AppState>(
     initialState: initialState,
     environment: environment,
-    dependencies: (store) => AppDependencies(store, settings, prompts: prompts),
+    dependencies: (store) => AppDependencies(
+      store,
+      settings,
+      prompts: prompts,
+      viewerRoot: viewerRoot,
+    ),
     persistor: persistor,
     globalErrorObserver: (store) => _MyErrorObserver(),
     actionObservers: [_ReduxActionLogger(), ...actionObservers],
@@ -119,6 +125,7 @@ Future<Store<AppState>> createStore(
   required DevicePrompts prompts,
   String? directory,
   List<ActionObserver<AppState>> actionObservers = const [],
+  String? viewerRoot,
 }) async {
   final settings = await openSettings(directory: directory);
 
@@ -137,6 +144,7 @@ Future<Store<AppState>> createStore(
     persistor: persistor,
     prompts: prompts,
     actionObservers: actionObservers,
+    viewerRoot: viewerRoot,
   );
 }
 

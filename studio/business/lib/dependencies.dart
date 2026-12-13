@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:async_redux/async_redux.dart';
 import 'package:device_key/device_key.dart';
@@ -42,9 +43,12 @@ import 'redux/services/tree_watch/tree_watch.dart';
 import 'redux/services/tree_watch/tree_watch_dispatcher.dart';
 import 'redux/services/view_bridge/view_bridge.dart';
 import 'redux/services/view_bridge/view_bridge_dispatcher.dart';
+import 'redux/services/viewer_share/viewer_share.dart';
+import 'redux/services/viewer_share/viewer_share_dispatcher.dart';
 import 'redux/services/wyrm_connection/wyrm_connection.dart';
 import 'redux/services/wyrm_connection/wyrm_connection_dispatcher.dart';
 import 'redux/site/actions/reload_shown_action.dart';
+import 'redux/views/actions/set_view_share_action.dart';
 import 'wyrm/decode/preview_handoff.dart';
 import 'wyrm/device_keys.dart';
 import 'wyrm/discovery.dart';
@@ -52,6 +56,8 @@ import 'wyrm/failures.dart';
 import 'wyrm/session.dart';
 import 'wyrm/sso.dart';
 import 'wyrm/step_up.dart';
+import 'wyrm/views/served_project.dart';
+import 'wyrm/views/view_access.dart';
 import 'wyrm/views/view_projects.dart';
 
 /// The time now, as [AppDependencies.clock] gives it.
@@ -82,10 +88,15 @@ class AppDependencies {
     this.newPkce = SsoPkce.random,
     this.accessWait = const Duration(seconds: 25),
     this.accessRetry = const Duration(seconds: 5),
+    this.viewerRoot,
   }) : login =
            login ??
            GatewayLogin(trust: () => GatewayTrust(_store.state.discovery.pins)),
        gatewayInfo = gatewayInfo ?? const HttpInfoReader();
+
+  /// The directory of the viewer's web build that Studio shares
+  /// (ADR 0057); null: this build has none.
+  final String? viewerRoot;
 
   /// The DNS-SD side of the browse; bonsoir when null.
   final GatewayBrowserBackend? _browser;
@@ -259,6 +270,13 @@ class AppDependencies {
       session.api,
       () async => (await login.info(session.base))?.features.meStream ?? false,
     );
+    if (handoffOf(session) case final gateway?) {
+      final pins = _store.state.discovery.pins;
+      await viewerShare.attach(
+        gateway.base.uri,
+        () => GatewayTrust(pins).client(),
+      );
+    }
     if (old != null && !identical(old, session)) {
       await old.close();
     }
@@ -280,6 +298,7 @@ class AppDependencies {
     flowPreview.detach();
     viewBridge.detach();
     rights.detach();
+    await viewerShare.detach();
     await old?.close();
   }
 
@@ -430,6 +449,33 @@ class AppDependencies {
     channel: _ssoChannel,
   );
 
+  /// Studio's published views in a browser (ADR 0057).
+  late final viewerShare = ViewerShareService(
+    listener: ViewerShareDispatcher(store: _store),
+    project: servedProject,
+    webRoot: switch (viewerRoot) {
+      final path? => Directory(path),
+      null => null,
+    },
+  );
+
+  /// The published project [id] as the viewer server sends it to [who], or
+  /// null when it does not serve it: not kept, not published, withdrawn,
+  /// or not open to [who].
+  Future<String?> servedProject(String id, ProjectViewer who) async {
+    final entry = projectEntriesOf(
+      await viewProjects.list(),
+    ).where((e) => e.id == id).firstOrNull;
+    final version = entry?.published;
+    if (entry == null || version == null || !viewerServes(entry, who)) {
+      return null;
+    }
+    final kept = await viewProjects.readVersion(id, version.number);
+    return kept == null
+        ? null
+        : servedProjectText(contentOf(kept), writes: entry.writes);
+  }
+
   /// The idle lock's clock (ADR 0050 §1.4).
   late final idleLock = IdleLockService(
     listener: IdleLockDispatcher(store: _store),
@@ -453,5 +499,10 @@ class AppDependencies {
     await ssoReturn.start();
     await accessWatch.start();
     await gatewayBrowser.start();
+    await viewerShare.start();
+    final share = await settings.get<bool>(SetViewShareAction.key) ?? false;
+    if (share) {
+      await _store.dispatchAndWait(SetViewShareAction(on: true));
+    }
   }
 }

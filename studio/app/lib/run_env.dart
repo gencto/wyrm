@@ -18,6 +18,7 @@ import 'common/app_store.dart';
 import 'common/blocking_actions.dart';
 import 'common/preview_windows.dart';
 import 'common/tray.dart';
+import 'common/viewer_root.dart';
 import 'common/window.dart';
 import 'faults.dart';
 import 'navigation/app_router.dart';
@@ -74,6 +75,8 @@ Future<void> runEnv(
       prompts: devicePrompts,
       // the barrier's list keeps up with the mixin (debug builds)
       actionObservers: [BlockingActionCheck()],
+      // the viewer Studio shares (ADR 0057), when this build has one
+      viewerRoot: viewerRoot(),
     );
   } on StorageFault catch (fault) {
     debugPrint('settings did not open: $fault');

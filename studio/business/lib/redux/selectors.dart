@@ -126,6 +126,7 @@ import 'package:models/view_project_entry.dart';
 import 'package:models/view_project_status.dart';
 import 'package:models/view_projects_filter.dart';
 import 'package:models/view_result.dart';
+import 'package:models/view_share.dart';
 import 'package:models/views_density.dart';
 import 'package:models/views_tab.dart';
 import 'package:models/views_width.dart';
@@ -3739,6 +3740,9 @@ extension type SelectViews(AppState _state) {
     ..._state.site.groups,
     for (final p in _state.views.projects) ...p.groups,
   }.toList()..sort());
+
+  /// Returns share
+  ViewShare get share => _state.views.share;
 }
 
 /// How many projects the tray's menu names (owner, 2026-12-02).

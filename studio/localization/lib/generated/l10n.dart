@@ -25195,6 +25195,131 @@ class S {
       args: [],
     );
   }
+
+  /// `In a browser`
+  String get viewsGroupBrowser {
+    return Intl.message(
+      'In a browser',
+      name: 'viewsGroupBrowser',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Link`
+  String get viewsFactLink {
+    return Intl.message('Link', name: 'viewsFactLink', desc: '', args: []);
+  }
+
+  /// `Share views`
+  String get viewsActShare {
+    return Intl.message(
+      'Share views',
+      name: 'viewsActShare',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Stop sharing views`
+  String get viewsActShareStop {
+    return Intl.message(
+      'Stop sharing views',
+      name: 'viewsActShareStop',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Published views open in a browser on this computer. Each viewer logs in as themselves.`
+  String get viewsActShareNote {
+    return Intl.message(
+      'Published views open in a browser on this computer. Each viewer logs in as themselves.',
+      name: 'viewsActShareNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Studio serves published views at {address} while it runs.`
+  String viewsActShareOn(String address) {
+    return Intl.message(
+      'Studio serves published views at $address while it runs.',
+      name: 'viewsActShareOn',
+      desc: '',
+      args: [address],
+    );
+  }
+
+  /// `On. The views are served once you are logged in to a gateway.`
+  String get viewsActShareWaits {
+    return Intl.message(
+      'On. The views are served once you are logged in to a gateway.',
+      name: 'viewsActShareWaits',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `On, but not served: another program uses the port {port}.`
+  String viewsShareBusy(int port) {
+    return Intl.message(
+      'On, but not served: another program uses the port $port.',
+      name: 'viewsShareBusy',
+      desc: '',
+      args: [port],
+    );
+  }
+
+  /// `On, but not served: this build of Studio has no viewer.`
+  String get viewsShareNoViewer {
+    return Intl.message(
+      'On, but not served: this build of Studio has no viewer.',
+      name: 'viewsShareNoViewer',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `On, but not served: the server did not start. See the log.`
+  String get viewsShareFailed {
+    return Intl.message(
+      'On, but not served: the server did not start. See the log.',
+      name: 'viewsShareFailed',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Copy link`
+  String get viewsActCopyLink {
+    return Intl.message(
+      'Copy link',
+      name: 'viewsActCopyLink',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The address of this view for a browser.`
+  String get viewsActCopyLinkNote {
+    return Intl.message(
+      'The address of this view for a browser.',
+      name: 'viewsActCopyLinkNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Share views and publish the project first.`
+  String get viewsActCopyLinkNothing {
+    return Intl.message(
+      'Share views and publish the project first.',
+      name: 'viewsActCopyLinkNothing',
+      desc: '',
+      args: [],
+    );
+  }
 }
 
 class AppLocalizationDelegate extends LocalizationsDelegate<S> {

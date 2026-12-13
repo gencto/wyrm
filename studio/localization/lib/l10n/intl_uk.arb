@@ -3087,5 +3087,20 @@
     "unlockUseSso": "Увійти через {label}",
     "unlockDueSsoTitle": "{site} просить входу через {label} кожні {days} днів",
     "unlockDueSsoText": "Від останнього входу через {label} тут минуло {days} днів. Після нього {name} знову працює.",
-    "viewerNotAvailable": "Цей екран недоступний"
+    "viewerNotAvailable": "Цей екран недоступний",
+    "viewsGroupBrowser": "У браузері",
+    "viewsFactLink": "Посилання",
+    "viewsActShare": "Поділитися екранами",
+    "viewsActShareStop": "Припинити показ екранів",
+    "viewsActShareNote": "Опубліковані екрани відкриваються в браузері на цьому комп'ютері. Кожен глядач входить під своїм обліковим записом.",
+    "viewsActShareOn": "Studio показує опубліковані екрани за адресою {address}, доки працює.",
+    "@viewsActShareOn": {"placeholders": {"address": {"type": "String"}}},
+    "viewsActShareWaits": "Увімкнено. Екрани буде показано після входу на gateway.",
+    "viewsShareBusy": "Увімкнено, але екрани не показано: порт {port} зайнятий іншою програмою.",
+    "@viewsShareBusy": {"placeholders": {"port": {"type": "int"}}},
+    "viewsShareNoViewer": "Увімкнено, але екрани не показано: у цій збірці Studio немає viewer.",
+    "viewsShareFailed": "Увімкнено, але екрани не показано: сервер не запустився. Дивись журнал.",
+    "viewsActCopyLink": "Скопіювати посилання",
+    "viewsActCopyLinkNote": "Адреса цього екрана для браузера.",
+    "viewsActCopyLinkNothing": "Спочатку поділися екранами й опублікуй проєкт."
 }

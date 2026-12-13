@@ -1,8 +1,5 @@
 // The published project as Studio's viewer server sends it and the viewer
 // reads it (ADR 0057).
-import 'dart:convert';
-
-import 'package:business/wyrm/decode/preview_handoff.dart';
 import 'package:business/wyrm/views/new_view_project.dart';
 import 'package:business/wyrm/views/served_project.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
@@ -18,10 +15,15 @@ void main() {
       manifest: docs.keys.first,
       docs: docs.lock,
     );
-    final read = viewProjectContentOf(
-      jsonDecode(servedProjectText(project)),
-    ).orWarn('test');
-    expect(read, project);
+    final read = servedViewOf(servedProjectText(project, writes: true));
+    expect(read?.project, project);
+    expect(read?.writes, isTrue);
+    expect(
+      servedViewOf(servedProjectText(project, writes: false))?.writes,
+      isFalse,
+    );
+    expect(servedViewOf('{"id": 1}'), isNull);
+    expect(servedViewOf('not json'), isNull);
   });
 
   test('a project id is one segment of the path', () {

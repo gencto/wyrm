@@ -11,6 +11,7 @@ import 'package:models/view_project_entry.dart';
 import 'package:models/view_projects_filter.dart';
 import 'package:models/view_result.dart';
 import 'package:models/view_sample.dart';
+import 'package:models/view_share.dart';
 import 'package:models/views_density.dart';
 import 'package:models/views_tab.dart';
 import 'package:models/views_width.dart';
@@ -63,5 +64,6 @@ abstract class ViewsState with _$ViewsState {
 
     /// Which projects the Views workspace lists.
     @Default(ViewProjectsFilter.all) ViewProjectsFilter projectsFilter,
+    @Default(ViewShare()) ViewShare share,
   }) = _ViewsState;
 }

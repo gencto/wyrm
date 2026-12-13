@@ -116,10 +116,10 @@ class _ViewerAppState extends State<ViewerApp> {
         SignedInNoRole() => null,
       };
       final bearer = session == null ? null : handoffOf(session)?.held.session;
-      final project = bearer == null
+      final served = bearer == null
           ? null
           : await fetchServedProject(widget.base, id, bearer: bearer);
-      if (session == null || project == null) {
+      if (session == null || served == null) {
         await session?.close();
         _show(_Stage.notAvailable);
         return;
@@ -127,9 +127,9 @@ class _ViewerAppState extends State<ViewerApp> {
       await deps.attach(session);
       await store.dispatchAndWait(
         ShowViewProjectAction(
-          project,
+          served.project,
           catalog: wyrmCatalogSchemas(),
-          writes: true,
+          writes: served.writes,
         ),
       );
       _show(_Stage.shown);

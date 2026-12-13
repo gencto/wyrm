@@ -25,7 +25,7 @@ mixin _$ViewsState {
  bool get running;/// The kept project *Edit* handed to the lab, until the lab takes it.
  String? get editing;/// The project picked in the Views workspace, by its id.
  String? get selectedProject;/// Which projects the Views workspace lists.
- ViewProjectsFilter get projectsFilter;
+ ViewProjectsFilter get projectsFilter; ViewShare get share;
 /// Create a copy of ViewsState
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -37,20 +37,20 @@ $ViewsStateCopyWith<ViewsState> get copyWith => _$ViewsStateCopyWithImpl<ViewsSt
 @override
 bool operator ==(Object other) {
   final _this = this as ViewsState;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is ViewsState&&(identical(other.sample, _this.sample) || other.sample == _this.sample)&&(identical(other.source, _this.source) || other.source == _this.source)&&(identical(other.refine, _this.refine) || other.refine == _this.refine)&&(identical(other.docs, _this.docs) || other.docs == _this.docs)&&(identical(other.catalog, _this.catalog) || other.catalog == _this.catalog)&&(identical(other.width, _this.width) || other.width == _this.width)&&(identical(other.density, _this.density) || other.density == _this.density)&&(identical(other.tab, _this.tab) || other.tab == _this.tab)&&(identical(other.project, _this.project) || other.project == _this.project)&&const DeepCollectionEquality().equals(other.stack, _this.stack)&&(identical(other.data, _this.data) || other.data == _this.data)&&(identical(other.children, _this.children) || other.children == _this.children)&&const DeepCollectionEquality().equals(other.checks, _this.checks)&&(identical(other.result, _this.result) || other.result == _this.result)&&(identical(other.open, _this.open) || other.open == _this.open)&&(identical(other.keys, _this.keys) || other.keys == _this.keys)&&(identical(other.alarms, _this.alarms) || other.alarms == _this.alarms)&&const DeepCollectionEquality().equals(other.grants, _this.grants)&&(identical(other.draft, _this.draft) || other.draft == _this.draft)&&const DeepCollectionEquality().equals(other.projects, _this.projects)&&(identical(other.manifest, _this.manifest) || other.manifest == _this.manifest)&&(identical(other.readOnly, _this.readOnly) || other.readOnly == _this.readOnly)&&(identical(other.running, _this.running) || other.running == _this.running)&&(identical(other.editing, _this.editing) || other.editing == _this.editing)&&(identical(other.selectedProject, _this.selectedProject) || other.selectedProject == _this.selectedProject)&&(identical(other.projectsFilter, _this.projectsFilter) || other.projectsFilter == _this.projectsFilter));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is ViewsState&&(identical(other.sample, _this.sample) || other.sample == _this.sample)&&(identical(other.source, _this.source) || other.source == _this.source)&&(identical(other.refine, _this.refine) || other.refine == _this.refine)&&(identical(other.docs, _this.docs) || other.docs == _this.docs)&&(identical(other.catalog, _this.catalog) || other.catalog == _this.catalog)&&(identical(other.width, _this.width) || other.width == _this.width)&&(identical(other.density, _this.density) || other.density == _this.density)&&(identical(other.tab, _this.tab) || other.tab == _this.tab)&&(identical(other.project, _this.project) || other.project == _this.project)&&const DeepCollectionEquality().equals(other.stack, _this.stack)&&(identical(other.data, _this.data) || other.data == _this.data)&&(identical(other.children, _this.children) || other.children == _this.children)&&const DeepCollectionEquality().equals(other.checks, _this.checks)&&(identical(other.result, _this.result) || other.result == _this.result)&&(identical(other.open, _this.open) || other.open == _this.open)&&(identical(other.keys, _this.keys) || other.keys == _this.keys)&&(identical(other.alarms, _this.alarms) || other.alarms == _this.alarms)&&const DeepCollectionEquality().equals(other.grants, _this.grants)&&(identical(other.draft, _this.draft) || other.draft == _this.draft)&&const DeepCollectionEquality().equals(other.projects, _this.projects)&&(identical(other.manifest, _this.manifest) || other.manifest == _this.manifest)&&(identical(other.readOnly, _this.readOnly) || other.readOnly == _this.readOnly)&&(identical(other.running, _this.running) || other.running == _this.running)&&(identical(other.editing, _this.editing) || other.editing == _this.editing)&&(identical(other.selectedProject, _this.selectedProject) || other.selectedProject == _this.selectedProject)&&(identical(other.projectsFilter, _this.projectsFilter) || other.projectsFilter == _this.projectsFilter)&&(identical(other.share, _this.share) || other.share == _this.share));
 }
 
 
 @override
 int get hashCode {
   final _this = this as ViewsState;
-  return Object.hashAll([runtimeType,_this.sample,_this.source,_this.refine,_this.docs,_this.catalog,_this.width,_this.density,_this.tab,_this.project,const DeepCollectionEquality().hash(_this.stack),_this.data,_this.children,const DeepCollectionEquality().hash(_this.checks),_this.result,_this.open,_this.keys,_this.alarms,const DeepCollectionEquality().hash(_this.grants),_this.draft,const DeepCollectionEquality().hash(_this.projects),_this.manifest,_this.readOnly,_this.running,_this.editing,_this.selectedProject,_this.projectsFilter]);
+  return Object.hashAll([runtimeType,_this.sample,_this.source,_this.refine,_this.docs,_this.catalog,_this.width,_this.density,_this.tab,_this.project,const DeepCollectionEquality().hash(_this.stack),_this.data,_this.children,const DeepCollectionEquality().hash(_this.checks),_this.result,_this.open,_this.keys,_this.alarms,const DeepCollectionEquality().hash(_this.grants),_this.draft,const DeepCollectionEquality().hash(_this.projects),_this.manifest,_this.readOnly,_this.running,_this.editing,_this.selectedProject,_this.projectsFilter,_this.share]);
 }
 
 @override
 String toString() {
   final _this = this as ViewsState;
-  return 'ViewsState(sample: ${_this.sample}, source: ${_this.source}, refine: ${_this.refine}, docs: ${_this.docs}, catalog: ${_this.catalog}, width: ${_this.width}, density: ${_this.density}, tab: ${_this.tab}, project: ${_this.project}, stack: ${_this.stack}, data: ${_this.data}, children: ${_this.children}, checks: ${_this.checks}, result: ${_this.result}, open: ${_this.open}, keys: ${_this.keys}, alarms: ${_this.alarms}, grants: ${_this.grants}, draft: ${_this.draft}, projects: ${_this.projects}, manifest: ${_this.manifest}, readOnly: ${_this.readOnly}, running: ${_this.running}, editing: ${_this.editing}, selectedProject: ${_this.selectedProject}, projectsFilter: ${_this.projectsFilter})';
+  return 'ViewsState(sample: ${_this.sample}, source: ${_this.source}, refine: ${_this.refine}, docs: ${_this.docs}, catalog: ${_this.catalog}, width: ${_this.width}, density: ${_this.density}, tab: ${_this.tab}, project: ${_this.project}, stack: ${_this.stack}, data: ${_this.data}, children: ${_this.children}, checks: ${_this.checks}, result: ${_this.result}, open: ${_this.open}, keys: ${_this.keys}, alarms: ${_this.alarms}, grants: ${_this.grants}, draft: ${_this.draft}, projects: ${_this.projects}, manifest: ${_this.manifest}, readOnly: ${_this.readOnly}, running: ${_this.running}, editing: ${_this.editing}, selectedProject: ${_this.selectedProject}, projectsFilter: ${_this.projectsFilter}, share: ${_this.share})';
 }
 
 
@@ -61,11 +61,11 @@ abstract mixin class $ViewsStateCopyWith<$Res>  {
   factory $ViewsStateCopyWith(ViewsState value, $Res Function(ViewsState) _then) = _$ViewsStateCopyWithImpl;
 @useResult
 $Res call({
- ViewOrigin sample, String source, String refine, IMap<String, String> docs, IMap<String, JsonMap> catalog, ViewsWidth width, ViewsDensity density, ViewsTab tab, bool project, IList<ViewPlace> stack, IMap<String, Object> data, IMap<String, IList<String>> children, IList<ViewCheck> checks, ViewResult? result, bool open, IMap<String, ViewKeyState> keys, IMap<String, ViewAlarmLevel> alarms, IList<Grant> grants, String draft, IList<ViewProjectEntry> projects, String? manifest, bool readOnly, bool running, String? editing, String? selectedProject, ViewProjectsFilter projectsFilter
+ ViewOrigin sample, String source, String refine, IMap<String, String> docs, IMap<String, JsonMap> catalog, ViewsWidth width, ViewsDensity density, ViewsTab tab, bool project, IList<ViewPlace> stack, IMap<String, Object> data, IMap<String, IList<String>> children, IList<ViewCheck> checks, ViewResult? result, bool open, IMap<String, ViewKeyState> keys, IMap<String, ViewAlarmLevel> alarms, IList<Grant> grants, String draft, IList<ViewProjectEntry> projects, String? manifest, bool readOnly, bool running, String? editing, String? selectedProject, ViewProjectsFilter projectsFilter, ViewShare share
 });
 
 
-$ViewOriginCopyWith<$Res> get sample;$ViewResultCopyWith<$Res>? get result;
+$ViewOriginCopyWith<$Res> get sample;$ViewResultCopyWith<$Res>? get result;$ViewShareCopyWith<$Res> get share;
 
 }
 /// @nodoc
@@ -78,7 +78,7 @@ class _$ViewsStateCopyWithImpl<$Res>
 
 /// Create a copy of ViewsState
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? sample = null,Object? source = null,Object? refine = null,Object? docs = null,Object? catalog = null,Object? width = null,Object? density = null,Object? tab = null,Object? project = null,Object? stack = null,Object? data = null,Object? children = null,Object? checks = null,Object? result = freezed,Object? open = null,Object? keys = null,Object? alarms = null,Object? grants = null,Object? draft = null,Object? projects = null,Object? manifest = freezed,Object? readOnly = null,Object? running = null,Object? editing = freezed,Object? selectedProject = freezed,Object? projectsFilter = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? sample = null,Object? source = null,Object? refine = null,Object? docs = null,Object? catalog = null,Object? width = null,Object? density = null,Object? tab = null,Object? project = null,Object? stack = null,Object? data = null,Object? children = null,Object? checks = null,Object? result = freezed,Object? open = null,Object? keys = null,Object? alarms = null,Object? grants = null,Object? draft = null,Object? projects = null,Object? manifest = freezed,Object? readOnly = null,Object? running = null,Object? editing = freezed,Object? selectedProject = freezed,Object? projectsFilter = null,Object? share = null,}) {
   return _then(ViewsState(
 sample: null == sample ? _self.sample : sample // ignore: cast_nullable_to_non_nullable
 as ViewOrigin,source: null == source ? _self.source : source // ignore: cast_nullable_to_non_nullable
@@ -106,7 +106,8 @@ as bool,running: null == running ? _self.running : running // ignore: cast_nulla
 as bool,editing: freezed == editing ? _self.editing : editing // ignore: cast_nullable_to_non_nullable
 as String?,selectedProject: freezed == selectedProject ? _self.selectedProject : selectedProject // ignore: cast_nullable_to_non_nullable
 as String?,projectsFilter: null == projectsFilter ? _self.projectsFilter : projectsFilter // ignore: cast_nullable_to_non_nullable
-as ViewProjectsFilter,
+as ViewProjectsFilter,share: null == share ? _self.share : share // ignore: cast_nullable_to_non_nullable
+as ViewShare,
   ));
 }
 /// Create a copy of ViewsState
@@ -130,6 +131,15 @@ $ViewResultCopyWith<$Res>? get result {
   return $ViewResultCopyWith<$Res>(_self.result!, (value) {
     return _then(_self.copyWith(result: value));
   });
+}/// Create a copy of ViewsState
+/// with the given fields replaced by the non-null parameter values.
+@override
+@pragma('vm:prefer-inline')
+$ViewShareCopyWith<$Res> get share {
+  
+  return $ViewShareCopyWith<$Res>(_self.share, (value) {
+    return _then(_self.copyWith(share: value));
+  });
 }
 }
 
@@ -139,7 +149,7 @@ $ViewResultCopyWith<$Res>? get result {
 
 
 class _ViewsState implements ViewsState {
-  const _ViewsState({this.sample = const ViewOrigin.sample(ViewSample.demoPlant), this.source = '', this.refine = '', this.docs = const IMapConst({}), this.catalog = const IMapConst({}), this.width = ViewsWidth.desktop, this.density = ViewsDensity.auto, this.tab = ViewsTab.checks, this.project = false, this.stack = const IListConst([]), this.data = const IMapConst({}), this.children = const IMapConst({}), this.checks = const IListConst([]), this.result, this.open = false, this.keys = const IMapConst({}), this.alarms = const IMapConst({}), this.grants = const IListConst([]), this.draft = '', this.projects = const IListConst([]), this.manifest, this.readOnly = false, this.running = false, this.editing, this.selectedProject, this.projectsFilter = ViewProjectsFilter.all});
+  const _ViewsState({this.sample = const ViewOrigin.sample(ViewSample.demoPlant), this.source = '', this.refine = '', this.docs = const IMapConst({}), this.catalog = const IMapConst({}), this.width = ViewsWidth.desktop, this.density = ViewsDensity.auto, this.tab = ViewsTab.checks, this.project = false, this.stack = const IListConst([]), this.data = const IMapConst({}), this.children = const IMapConst({}), this.checks = const IListConst([]), this.result, this.open = false, this.keys = const IMapConst({}), this.alarms = const IMapConst({}), this.grants = const IListConst([]), this.draft = '', this.projects = const IListConst([]), this.manifest, this.readOnly = false, this.running = false, this.editing, this.selectedProject, this.projectsFilter = ViewProjectsFilter.all, this.share = const ViewShare()});
   
 
 @override@JsonKey() final  ViewOrigin sample;
@@ -178,6 +188,7 @@ class _ViewsState implements ViewsState {
 @override final  String? selectedProject;
 /// Which projects the Views workspace lists.
 @override@JsonKey() final  ViewProjectsFilter projectsFilter;
+@override@JsonKey() final  ViewShare share;
 
 /// Create a copy of ViewsState
 /// with the given fields replaced by the non-null parameter values.
@@ -189,18 +200,18 @@ _$ViewsStateCopyWith<_ViewsState> get copyWith => __$ViewsStateCopyWithImpl<_Vie
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _ViewsState&&(identical(other.sample, sample) || other.sample == sample)&&(identical(other.source, source) || other.source == source)&&(identical(other.refine, refine) || other.refine == refine)&&(identical(other.docs, docs) || other.docs == docs)&&(identical(other.catalog, catalog) || other.catalog == catalog)&&(identical(other.width, width) || other.width == width)&&(identical(other.density, density) || other.density == density)&&(identical(other.tab, tab) || other.tab == tab)&&(identical(other.project, project) || other.project == project)&&const DeepCollectionEquality().equals(other.stack, stack)&&(identical(other.data, data) || other.data == data)&&(identical(other.children, children) || other.children == children)&&const DeepCollectionEquality().equals(other.checks, checks)&&(identical(other.result, result) || other.result == result)&&(identical(other.open, open) || other.open == open)&&(identical(other.keys, keys) || other.keys == keys)&&(identical(other.alarms, alarms) || other.alarms == alarms)&&const DeepCollectionEquality().equals(other.grants, grants)&&(identical(other.draft, draft) || other.draft == draft)&&const DeepCollectionEquality().equals(other.projects, projects)&&(identical(other.manifest, manifest) || other.manifest == manifest)&&(identical(other.readOnly, readOnly) || other.readOnly == readOnly)&&(identical(other.running, running) || other.running == running)&&(identical(other.editing, editing) || other.editing == editing)&&(identical(other.selectedProject, selectedProject) || other.selectedProject == selectedProject)&&(identical(other.projectsFilter, projectsFilter) || other.projectsFilter == projectsFilter));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _ViewsState&&(identical(other.sample, sample) || other.sample == sample)&&(identical(other.source, source) || other.source == source)&&(identical(other.refine, refine) || other.refine == refine)&&(identical(other.docs, docs) || other.docs == docs)&&(identical(other.catalog, catalog) || other.catalog == catalog)&&(identical(other.width, width) || other.width == width)&&(identical(other.density, density) || other.density == density)&&(identical(other.tab, tab) || other.tab == tab)&&(identical(other.project, project) || other.project == project)&&const DeepCollectionEquality().equals(other.stack, stack)&&(identical(other.data, data) || other.data == data)&&(identical(other.children, children) || other.children == children)&&const DeepCollectionEquality().equals(other.checks, checks)&&(identical(other.result, result) || other.result == result)&&(identical(other.open, open) || other.open == open)&&(identical(other.keys, keys) || other.keys == keys)&&(identical(other.alarms, alarms) || other.alarms == alarms)&&const DeepCollectionEquality().equals(other.grants, grants)&&(identical(other.draft, draft) || other.draft == draft)&&const DeepCollectionEquality().equals(other.projects, projects)&&(identical(other.manifest, manifest) || other.manifest == manifest)&&(identical(other.readOnly, readOnly) || other.readOnly == readOnly)&&(identical(other.running, running) || other.running == running)&&(identical(other.editing, editing) || other.editing == editing)&&(identical(other.selectedProject, selectedProject) || other.selectedProject == selectedProject)&&(identical(other.projectsFilter, projectsFilter) || other.projectsFilter == projectsFilter)&&(identical(other.share, share) || other.share == share));
 }
 
 
 @override
 int get hashCode {
-    return Object.hashAll([runtimeType,sample,source,refine,docs,catalog,width,density,tab,project,const DeepCollectionEquality().hash(stack),data,children,const DeepCollectionEquality().hash(checks),result,open,keys,alarms,const DeepCollectionEquality().hash(grants),draft,const DeepCollectionEquality().hash(projects),manifest,readOnly,running,editing,selectedProject,projectsFilter]);
+    return Object.hashAll([runtimeType,sample,source,refine,docs,catalog,width,density,tab,project,const DeepCollectionEquality().hash(stack),data,children,const DeepCollectionEquality().hash(checks),result,open,keys,alarms,const DeepCollectionEquality().hash(grants),draft,const DeepCollectionEquality().hash(projects),manifest,readOnly,running,editing,selectedProject,projectsFilter,share]);
 }
 
 @override
 String toString() {
-    return 'ViewsState(sample: $sample, source: $source, refine: $refine, docs: $docs, catalog: $catalog, width: $width, density: $density, tab: $tab, project: $project, stack: $stack, data: $data, children: $children, checks: $checks, result: $result, open: $open, keys: $keys, alarms: $alarms, grants: $grants, draft: $draft, projects: $projects, manifest: $manifest, readOnly: $readOnly, running: $running, editing: $editing, selectedProject: $selectedProject, projectsFilter: $projectsFilter)';
+    return 'ViewsState(sample: $sample, source: $source, refine: $refine, docs: $docs, catalog: $catalog, width: $width, density: $density, tab: $tab, project: $project, stack: $stack, data: $data, children: $children, checks: $checks, result: $result, open: $open, keys: $keys, alarms: $alarms, grants: $grants, draft: $draft, projects: $projects, manifest: $manifest, readOnly: $readOnly, running: $running, editing: $editing, selectedProject: $selectedProject, projectsFilter: $projectsFilter, share: $share)';
 }
 
 
@@ -211,11 +222,11 @@ abstract mixin class _$ViewsStateCopyWith<$Res> implements $ViewsStateCopyWith<$
   factory _$ViewsStateCopyWith(_ViewsState value, $Res Function(_ViewsState) _then) = __$ViewsStateCopyWithImpl;
 @override @useResult
 $Res call({
- ViewOrigin sample, String source, String refine, IMap<String, String> docs, IMap<String, JsonMap> catalog, ViewsWidth width, ViewsDensity density, ViewsTab tab, bool project, IList<ViewPlace> stack, IMap<String, Object> data, IMap<String, IList<String>> children, IList<ViewCheck> checks, ViewResult? result, bool open, IMap<String, ViewKeyState> keys, IMap<String, ViewAlarmLevel> alarms, IList<Grant> grants, String draft, IList<ViewProjectEntry> projects, String? manifest, bool readOnly, bool running, String? editing, String? selectedProject, ViewProjectsFilter projectsFilter
+ ViewOrigin sample, String source, String refine, IMap<String, String> docs, IMap<String, JsonMap> catalog, ViewsWidth width, ViewsDensity density, ViewsTab tab, bool project, IList<ViewPlace> stack, IMap<String, Object> data, IMap<String, IList<String>> children, IList<ViewCheck> checks, ViewResult? result, bool open, IMap<String, ViewKeyState> keys, IMap<String, ViewAlarmLevel> alarms, IList<Grant> grants, String draft, IList<ViewProjectEntry> projects, String? manifest, bool readOnly, bool running, String? editing, String? selectedProject, ViewProjectsFilter projectsFilter, ViewShare share
 });
 
 
-@override $ViewOriginCopyWith<$Res> get sample;@override $ViewResultCopyWith<$Res>? get result;
+@override $ViewOriginCopyWith<$Res> get sample;@override $ViewResultCopyWith<$Res>? get result;@override $ViewShareCopyWith<$Res> get share;
 
 }
 /// @nodoc
@@ -228,7 +239,7 @@ class __$ViewsStateCopyWithImpl<$Res>
 
 /// Create a copy of ViewsState
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? sample = null,Object? source = null,Object? refine = null,Object? docs = null,Object? catalog = null,Object? width = null,Object? density = null,Object? tab = null,Object? project = null,Object? stack = null,Object? data = null,Object? children = null,Object? checks = null,Object? result = freezed,Object? open = null,Object? keys = null,Object? alarms = null,Object? grants = null,Object? draft = null,Object? projects = null,Object? manifest = freezed,Object? readOnly = null,Object? running = null,Object? editing = freezed,Object? selectedProject = freezed,Object? projectsFilter = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? sample = null,Object? source = null,Object? refine = null,Object? docs = null,Object? catalog = null,Object? width = null,Object? density = null,Object? tab = null,Object? project = null,Object? stack = null,Object? data = null,Object? children = null,Object? checks = null,Object? result = freezed,Object? open = null,Object? keys = null,Object? alarms = null,Object? grants = null,Object? draft = null,Object? projects = null,Object? manifest = freezed,Object? readOnly = null,Object? running = null,Object? editing = freezed,Object? selectedProject = freezed,Object? projectsFilter = null,Object? share = null,}) {
   return _then(_ViewsState(
 sample: null == sample ? _self.sample : sample // ignore: cast_nullable_to_non_nullable
 as ViewOrigin,source: null == source ? _self.source : source // ignore: cast_nullable_to_non_nullable
@@ -256,7 +267,8 @@ as bool,running: null == running ? _self.running : running // ignore: cast_nulla
 as bool,editing: freezed == editing ? _self.editing : editing // ignore: cast_nullable_to_non_nullable
 as String?,selectedProject: freezed == selectedProject ? _self.selectedProject : selectedProject // ignore: cast_nullable_to_non_nullable
 as String?,projectsFilter: null == projectsFilter ? _self.projectsFilter : projectsFilter // ignore: cast_nullable_to_non_nullable
-as ViewProjectsFilter,
+as ViewProjectsFilter,share: null == share ? _self.share : share // ignore: cast_nullable_to_non_nullable
+as ViewShare,
   ));
 }
 
@@ -280,6 +292,15 @@ $ViewResultCopyWith<$Res>? get result {
 
   return $ViewResultCopyWith<$Res>(_self.result!, (value) {
     return _then(_self.copyWith(result: value));
+  });
+}/// Create a copy of ViewsState
+/// with the given fields replaced by the non-null parameter values.
+@override
+@pragma('vm:prefer-inline')
+$ViewShareCopyWith<$Res> get share {
+  
+  return $ViewShareCopyWith<$Res>(_self.share, (value) {
+    return _then(_self.copyWith(share: value));
   });
 }
 }
