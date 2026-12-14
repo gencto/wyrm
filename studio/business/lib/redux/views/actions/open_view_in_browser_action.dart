@@ -25,8 +25,10 @@ class OpenViewInBrowserAction extends Action {
         held == null) {
       return null;
     }
-    if (deps.viewerShare.openLink(id, held) case final link?) {
-      await deps.webBrowser.open(link);
+    // Never the link itself: it would stand among the arguments of the
+    // browser's process, which other users of the computer can read.
+    if (deps.viewerShare.openPage(id, held) case final page?) {
+      await deps.webBrowser.open(page);
     }
     return null;
   }

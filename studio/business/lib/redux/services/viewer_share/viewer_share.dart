@@ -7,6 +7,7 @@ import 'package:wyrm_client/wyrm_client.dart' show GatewaySession;
 
 import '../../../common/services/interface.dart';
 import '../../../wyrm/views/viewer_handoff.dart';
+import '../../../wyrm/views/viewer_handoff_page.dart';
 import '../../../wyrm/views/viewer_server.dart';
 import '../../../wyrm/views/viewer_tls.dart';
 
@@ -36,6 +37,7 @@ class ViewerShareService extends DisposableServiceInterface {
     this.port = defaultPort,
     this._tlsDirectory,
     this._clock = DateTime.now,
+    this._pageParent,
   });
 
   /// The port the server listens on unless told another.
@@ -52,8 +54,13 @@ class ViewerShareService extends DisposableServiceInterface {
   final String? _tlsDirectory;
   final DateTime Function() _clock;
 
+  /// Where the pages of *Open in browser* are made; null: the system's
+  /// temporary directory.
+  final Directory? _pageParent;
+
   var _on = false;
   var _network = false;
+  final _pages = <File>{};
 
   /// The fingerprint of the certificate it serves with; null on loopback.
   String? _served;
@@ -159,6 +166,24 @@ class ViewerShareService extends DisposableServiceInterface {
   Uri? openLink(String id, GatewaySession held) =>
       _server?.openLink(id, heldSessionText(held));
 
+  /// What the system browser is to open for [openLink]: a file only its
+  /// owner reads that leads to the link, so the one-time code is in no
+  /// argument of a process. The file goes when the code is too old. Null
+  /// while the views are not served.
+  Uri? openPage(String id, GatewaySession held) {
+    final link = openLink(id, held);
+    if (link == null) {
+      return null;
+    }
+    final page = writeHandoffPage(link, parent: _pageParent);
+    _pages.add(page);
+    Timer(viewerHandoffLife, () {
+      _pages.remove(page);
+      dropHandoffPage(page);
+    });
+    return page.uri;
+  }
+
   /// The certificate for this computer's names and [own] addresses.
   ViewerCertificate _certificate(List<String> own) => keptViewerCertificate(
     _tlsDirectory,
@@ -198,6 +223,9 @@ class ViewerShareService extends DisposableServiceInterface {
     final server = _server;
     _server = null;
     _served = null;
+    _pages
+      ..forEach(dropHandoffPage)
+      ..clear();
     await server?.stop();
     _open?.close(force: true);
     _open = null;

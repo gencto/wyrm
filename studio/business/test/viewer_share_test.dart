@@ -238,7 +238,29 @@ void main() {
     expect(secure.scheme, 'https');
     expect(secure.host, '127.0.0.1');
 
+    // What the browser is started with names no code: a private file
+    // leads to the link.
+    final page = File.fromUri(s.openPage('a', held)!);
+    expect(page.uri.scheme, 'file');
+    expect('${page.uri}', isNot(contains('handoff')));
+    final text = page.readAsStringSync();
+    expect(
+      text.indexOf('<', text.indexOf('location.replace')),
+      text.indexOf('</script>'),
+    );
+    final led = Uri.parse(
+      RegExp(r'location\.replace\("([^"]+)"\)').firstMatch(text)!.group(1)!,
+    );
+    expect(led.origin, 'https://127.0.0.1:${secure.port}');
+    expect(handoffCodeOf(led), isNotNull);
+    if (!Platform.isWindows) {
+      expect(page.statSync().modeString(), 'rw-------');
+      expect(page.parent.statSync().modeString(), 'rwx------');
+    }
+
     await s.setOn(on: false);
     expect(s.openLink('a', held), isNull);
+    expect(s.openPage('a', held), isNull);
+    expect(page.existsSync(), isFalse, reason: 'gone with the server');
   });
 }

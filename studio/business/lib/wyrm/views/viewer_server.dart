@@ -165,7 +165,11 @@ final class ViewerServer {
     // A page of another site must not spend or try codes: a browser
     // names the page's origin on a POST.
     final origin = request.headers.value('origin');
-    final own = origin == null || Uri.tryParse(origin)?.port == _server?.port;
+    final own =
+        origin == null ||
+        origin ==
+            '${_secure ? 'https' : 'http'}://'
+                '${InternetAddress.loopbackIPv4.address}:${_server?.port}';
     if (request.method != 'POST' || !near || !own) {
       return _plain(request, HttpStatus.notFound);
     }

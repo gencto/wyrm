@@ -356,6 +356,12 @@ void main() {
       expect((await give(null, method: 'GET')).$1, 404);
       // a page of another site names its own origin
       expect((await give(ask, origin: 'https://evil.example')).$1, 404);
+      // another page of this computer, on another port
+      expect((await give(ask, origin: 'http://127.0.0.1:1')).$1, 404);
+      expect(
+        (await give(ask, origin: 'http://localhost:${server.port}')).$1,
+        404,
+      );
       expect((await give('{"code":"${'x' * 300}"}')).$1, 404);
       // the code is still good for its tab
       expect((await give(ask)).$1, 200);
