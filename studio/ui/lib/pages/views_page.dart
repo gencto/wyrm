@@ -67,6 +67,9 @@ enum ViewsAction {
 
   /// Switch *Open to the network*: other computers, over HTTPS.
   shareNetwork,
+
+  /// Open the project in this computer's browser with Studio's session.
+  openBrowser,
 }
 
 /// Why Studio does not serve its views though *Share views* is on.
@@ -406,6 +409,13 @@ class ViewsPage extends StatelessWidget {
                 ),
                 _ => s.viewsActShareNetworkWaits,
               },
+            ),
+            ActionRowVm(
+              id: ViewsAction.openBrowser,
+              icon: AppIcon.actionPlay,
+              title: s.viewsActOpenBrowser,
+              description: s.viewsActOpenBrowserNote,
+              disabledReason: p.link == null ? s.viewsActCopyLinkNothing : null,
             ),
             ActionRowVm(
               id: ViewsAction.copyLink,

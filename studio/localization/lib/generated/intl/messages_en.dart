@@ -6173,6 +6173,12 @@ class MessageLookup extends MessageLookupByLibrary {
       "Opens the draft; viewers keep the published version.",
     ),
     "viewsActOpen": MessageLookupByLibrary.simpleMessage("Open"),
+    "viewsActOpenBrowser": MessageLookupByLibrary.simpleMessage(
+      "Open in browser",
+    ),
+    "viewsActOpenBrowserNote": MessageLookupByLibrary.simpleMessage(
+      "Opens this view in the browser of this computer with your session. Nobody logs in again; the link works once, for a minute.",
+    ),
     "viewsActOpenNote": MessageLookupByLibrary.simpleMessage(
       "In a window of its own, on live values.",
     ),

@@ -3108,5 +3108,7 @@
     "viewsActShareNetworkNote": "Зараз екрани відкриває лише браузер на цьому комп'ютері. Відкрий їх для інших комп'ютерів через HTTPS.",
     "viewsActShareNetworkOn": "Інші комп'ютери відкривають екрани через HTTPS. Сертифікат Studio власний, тому браузер один раз попередить: порівняй відбиток SHA-256, який він покаже, з {fingerprint}",
     "@viewsActShareNetworkOn": {"placeholders": {"fingerprint": {"type": "String"}}},
-    "viewsActShareNetworkWaits": "Увімкнено. Інші комп'ютери відкриють екрани через HTTPS, щойно ними поділяться."
+    "viewsActShareNetworkWaits": "Увімкнено. Інші комп'ютери відкриють екрани через HTTPS, щойно ними поділяться.",
+    "viewsActOpenBrowser": "Відкрити в браузері",
+    "viewsActOpenBrowserNote": "Відкриває цей екран у браузері цього комп'ютера з вашою сесією. Входити знову не треба; посилання діє один раз, одну хвилину."
 }

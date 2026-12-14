@@ -260,10 +260,12 @@ void main() {
   testWidgets('Share views switches the setting; Copy link needs a view '
       'that is published and served', (tester) async {
     final clipboard = FakeClipboard();
+    final browser = FakeWebBrowser();
     final store = fakeStore(
       settings: InMemoryKeyValueStorage(),
       clock: () => DateTime.utc(2026, 12, 5, 10),
       clipboard: clipboard,
+      webBrowser: browser,
     );
     tester.view
       ..devicePixelRatio = 1
@@ -297,6 +299,12 @@ void main() {
     await tester.pumpAndSettle();
     expect(clipboard.text, isNull);
 
+    // Open in browser waits for the same thing.
+    expect(find.text('Open in browser'), findsOneWidget);
+    await tapShown(tester, find.text('Open in browser'));
+    await tester.pumpAndSettle();
+    expect(browser.opened, isEmpty);
+
     await tapShown(tester, find.text('Publish'));
     await tester.pumpAndSettle();
     const link = 'http://127.0.0.1:8480/viewer/boiler-room';
@@ -305,6 +313,11 @@ void main() {
     await tapShown(tester, find.text('Copy link'));
     await tester.pumpAndSettle();
     expect(clipboard.text, link);
+    // Published, but no server runs in this test and nobody is logged
+    // in: nothing to hand over, no browser.
+    await tapShown(tester, find.text('Open in browser'));
+    await tester.pumpAndSettle();
+    expect(browser.opened, isEmpty);
 
     // Open to the network: the link is the computer's HTTPS address and
     // the row names the certificate's fingerprint.

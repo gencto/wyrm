@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:ui' show PlatformDispatcher;
 
 import 'package:async_redux/async_redux.dart';
@@ -10,6 +9,7 @@ import 'package:business/redux/store.dart';
 import 'package:business/redux/views/actions/show_view_project_action.dart';
 import 'package:business/wyrm/session.dart';
 import 'package:business/wyrm/views/served_project.dart';
+import 'package:business/wyrm/views/viewer_handoff.dart';
 import 'package:flutter_localizations/flutter_localizations.dart'
     show GlobalWidgetsLocalizations;
 import 'package:localization/localization.dart';
@@ -71,28 +71,6 @@ String? viewerProjectOf(Uri page) => switch (page.pathSegments) {
 String viewerLocaleOf(String asked, List<String> supported) =>
     supported.contains(asked) ? asked : supported.first;
 
-/// The session the viewer keeps over a reload, as text; [heldSessionOf]
-/// reads it back.
-String heldSessionText(GatewaySession held) =>
-    jsonEncode({'session': held.session, 'exp': held.exp});
-
-/// [text] of [heldSessionText]; null when it does not read.
-GatewaySession? heldSessionOf(String? text) {
-  if (text == null) {
-    return null;
-  }
-  try {
-    return switch (jsonDecode(text)) {
-      {'session': final String session, 'exp': final int exp}
-          when session.isNotEmpty =>
-        GatewaySession(session: session, exp: exp),
-      _ => null,
-    };
-  } on FormatException {
-    return null;
-  }
-}
-
 /// Where the viewer is.
 enum _Stage { logIn, busy, shown, notAvailable }
 
@@ -129,12 +107,38 @@ class _ViewerAppState extends State<ViewerApp> {
   @override
   void initState() {
     super.initState();
+    if (widget.project == null) {
+      return;
+    }
+    // Studio's *Open in browser* handed a code over: it is spent at once
+    // and leaves the address bar.
+    if (handoffCodeOf(widget.base) case final code?) {
+      dropViewerFragment();
+      _stage = _Stage.busy;
+      unawaited(_takeOver(code));
+      return;
+    }
     // A reload of the page carries the session of this tab on.
-    final held = heldSessionOf(readViewerKeep());
-    if (held != null && widget.project != null) {
+    if (heldSessionOf(readViewerKeep()) case final held?) {
       _stage = _Stage.busy;
       unawaited(_resume(held));
     }
+  }
+
+  Future<void> _takeOver(String code) async {
+    GatewaySession? held;
+    try {
+      held = await fetchHandoff(widget.base, code);
+    } on Object catch (e) {
+      _log.info('viewer: the handoff failed: ${e.runtimeType}');
+    }
+    // A code that is used or too old: the tab's own session, else log in.
+    held ??= heldSessionOf(readViewerKeep());
+    if (held == null) {
+      _show(_Stage.logIn);
+      return;
+    }
+    await _resume(held);
   }
 
   Future<void> _resume(GatewaySession held) async {

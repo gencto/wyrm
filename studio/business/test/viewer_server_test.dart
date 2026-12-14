@@ -7,6 +7,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:business/wyrm/views/view_access.dart';
+import 'package:business/wyrm/views/viewer_handoff.dart';
 import 'package:business/wyrm/views/viewer_server.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wyrm_client/wyrm_client.dart';
@@ -302,5 +303,93 @@ void main() {
         reason: '${address.address} must not answer',
       );
     }
+  });
+
+  group('Open in browser', () {
+    Future<(int, String)> give(
+      Object? body, {
+      String? origin,
+      String method = 'POST',
+    }) async {
+      final req = await client.openUrl(method, at(viewerHandoffPath));
+      if (origin != null) {
+        req.headers.set('origin', origin);
+      }
+      if (body is String) {
+        req.write(body);
+      }
+      final resp = await req.close();
+      return (resp.statusCode, await utf8.decodeStream(resp));
+    }
+
+    String codeOf(Uri link) => handoffCodeOf(link)!;
+    const held = '{"session":"s-1","exp":1800000000}';
+
+    test('a code gives the session once, to this computer, and the '
+        'gateway never sees it', () async {
+      final link = server.openLink('boiler room', held)!;
+      expect(link.origin, 'http://127.0.0.1:${server.port}');
+      expect(link.pathSegments, ['viewer', 'boiler room']);
+      final own = link.origin;
+
+      final (status, text) = await give(
+        utf8.decode(handoffAsk(codeOf(link))),
+        origin: own,
+      );
+      expect(status, 200);
+      expect(heldSessionOf(text)?.session, 's-1');
+
+      final (again, nothing) = await give(
+        utf8.decode(handoffAsk(codeOf(link))),
+        origin: own,
+      );
+      expect((again, nothing), (404, ''));
+      expect(gateway.seen, isEmpty);
+    });
+
+    test('every other asking is the same 404 and spends nothing', () async {
+      final link = server.openLink('boiler', held)!;
+      final ask = utf8.decode(handoffAsk(codeOf(link)));
+      expect((await give('{"code":"guess"}')).$1, 404);
+      expect((await give('not json')).$1, 404);
+      expect((await give(null)).$1, 404);
+      expect((await give(null, method: 'GET')).$1, 404);
+      // a page of another site names its own origin
+      expect((await give(ask, origin: 'https://evil.example')).$1, 404);
+      expect((await give('{"code":"${'x' * 300}"}')).$1, 404);
+      // the code is still good for its tab
+      expect((await give(ask)).$1, 200);
+    });
+
+    test('a stopped server gives no link and forgets its codes', () async {
+      final link = server.openLink('boiler', held)!;
+      await server.stop();
+      expect(server.openLink('boiler', held), isNull);
+      expect(server.handoffs.take(codeOf(link)), isNull);
+    });
+
+    test('a code is good for a minute; only the newest eight wait', () {
+      var now = DateTime.utc(2026, 12, 14);
+      final codes = ViewerHandoffs(clock: () => now);
+      final first = codes.offer('a');
+      expect(first.length, greaterThanOrEqualTo(43));
+      now = now.add(viewerHandoffLife);
+      expect(codes.take(first), isNull);
+
+      final all = [for (var i = 0; i < 9; i++) codes.offer('$i')];
+      expect(all.toSet().length, 9);
+      expect(codes.take(all.first), isNull);
+      expect(codes.take(all.last), '8');
+      expect(codes.take(all.last), isNull);
+    });
+
+    test('the link carries the code in its fragment alone', () {
+      final link = Uri.parse('http://127.0.0.1:8480/viewer/a#handoff=abc');
+      expect(handoffCodeOf(link), 'abc');
+      expect(link.query, isEmpty);
+      expect(handoffCodeOf(Uri.parse('http://127.0.0.1/viewer/a')), isNull);
+      expect(handoffCodeOf(Uri.parse('http://x/viewer/a#handoff=')), isNull);
+      expect(handoffCodeOf(Uri.parse('http://x/viewer/a#other')), isNull);
+    });
   });
 }

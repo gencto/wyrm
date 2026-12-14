@@ -13,3 +13,11 @@ String? readViewerKeep() => web.window.sessionStorage.getItem(_key);
 void writeViewerKeep(String? text) => text == null
     ? web.window.sessionStorage.removeItem(_key)
     : web.window.sessionStorage.setItem(_key, text);
+
+/// Takes the fragment out of the address the browser shows and out of
+/// this entry of its history: a one-time code does not stay there.
+void dropViewerFragment() => web.window.history.replaceState(
+  null,
+  '',
+  web.window.location.pathname + web.window.location.search,
+);

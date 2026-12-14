@@ -7,6 +7,7 @@ import 'package:logging/logging.dart';
 import 'package:wyrm_client/wyrm_client.dart' show GatewayIdentity, Value;
 
 import 'view_access.dart';
+import 'viewer_handoff.dart';
 
 final _log = Logger('studio.viewer');
 
@@ -56,6 +57,9 @@ final class ViewerServer {
   final Directory? webRoot;
 
   HttpServer? _server;
+
+  /// The one-time codes of *Open in browser*.
+  final handoffs = ViewerHandoffs();
   var _secure = false;
   final _sockets = <WebSocket>{};
 
@@ -81,6 +85,7 @@ final class ViewerServer {
   Future<void> stop() async {
     final server = _server;
     _server = null;
+    handoffs.clear();
     for (final s in _sockets.toList()) {
       await s.close(WebSocketStatus.goingAway);
     }
@@ -99,6 +104,8 @@ final class ViewerServer {
           await _socket(request);
         case ['api', ...]:
           await _pass(request);
+        case ['viewer', 'api', 'handoff']:
+          await _handoff(request);
         case ['viewer', 'api', 'projects', final id]:
           await _project(request, id);
         case ['viewer', ...final rest]:
@@ -130,6 +137,57 @@ final class ViewerServer {
     request.response
       ..statusCode = status
       ..headers.set(HttpHeaders.cacheControlHeader, 'no-store');
+    await request.response.close();
+  }
+
+  /// The address of [id] for a tab on this computer that takes over the
+  /// session [held] (text of `heldSessionText`); null while it does not
+  /// listen. The link is good once, for [viewerHandoffLife].
+  Uri? openLink(String id, String held) {
+    final at = _server?.port;
+    if (at == null) {
+      return null;
+    }
+    return Uri(
+      scheme: _secure ? 'https' : 'http',
+      host: InternetAddress.loopbackIPv4.address,
+      port: at,
+      pathSegments: ['viewer', id],
+      fragment: handoffFragment(handoffs.offer(held)),
+    );
+  }
+
+  /// `POST /viewer/api/handoff {code}`: the session a code stands for,
+  /// once, to a caller on this computer alone. Every refusal is the same
+  /// `404`.
+  Future<void> _handoff(HttpRequest request) async {
+    final near = request.connectionInfo?.remoteAddress.isLoopback ?? false;
+    // A page of another site must not spend or try codes: a browser
+    // names the page's origin on a POST.
+    final origin = request.headers.value('origin');
+    final own = origin == null || Uri.tryParse(origin)?.port == _server?.port;
+    if (request.method != 'POST' || !near || !own) {
+      return _plain(request, HttpStatus.notFound);
+    }
+    final body = <int>[];
+    await for (final part in request) {
+      body.addAll(part);
+      if (body.length > 256) {
+        return _plain(request, HttpStatus.notFound);
+      }
+    }
+    final text = switch (handoffAsked(body)) {
+      final code? => handoffs.take(code),
+      null => null,
+    };
+    if (text == null) {
+      return _plain(request, HttpStatus.notFound);
+    }
+    request.response
+      ..statusCode = HttpStatus.ok
+      ..headers.contentType = ContentType.json
+      ..headers.set(HttpHeaders.cacheControlHeader, 'no-store')
+      ..write(text);
     await request.response.close();
   }
 

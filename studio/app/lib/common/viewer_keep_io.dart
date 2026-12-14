@@ -7,3 +7,7 @@ String? readViewerKeep() => _kept;
 
 /// Keeps [text]; null forgets it.
 void writeViewerKeep(String? text) => _kept = text;
+
+/// Takes the fragment out of the address the browser shows. Off the web
+/// there is no address bar.
+void dropViewerFragment() {}

@@ -3,8 +3,10 @@ import 'dart:io';
 
 import 'package:logging/logging.dart';
 import 'package:models/view_share_fault.dart';
+import 'package:wyrm_client/wyrm_client.dart' show GatewaySession;
 
 import '../../../common/services/interface.dart';
+import '../../../wyrm/views/viewer_handoff.dart';
 import '../../../wyrm/views/viewer_server.dart';
 import '../../../wyrm/views/viewer_tls.dart';
 
@@ -151,6 +153,11 @@ class ViewerShareService extends DisposableServiceInterface {
       _listener.onShare(fault: ViewShareFault.failed);
     }
   }
+
+  /// The address of the project [id] for a tab on this computer that
+  /// takes over the session [held]; null while the views are not served.
+  Uri? openLink(String id, GatewaySession held) =>
+      _server?.openLink(id, heldSessionText(held));
 
   /// The certificate for this computer's names and [own] addresses.
   ViewerCertificate _certificate(List<String> own) => keptViewerCertificate(

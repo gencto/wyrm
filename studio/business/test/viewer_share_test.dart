@@ -3,9 +3,11 @@
 import 'dart:io';
 
 import 'package:business/redux/services/viewer_share/viewer_share.dart';
+import 'package:business/wyrm/views/viewer_handoff.dart';
 import 'package:business/wyrm/views/viewer_tls.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:models/view_share_fault.dart';
+import 'package:wyrm_client/wyrm_client.dart' show GatewaySession;
 
 final class _Seen implements ViewerShareServiceListener {
   final all = <String>[];
@@ -214,5 +216,29 @@ void main() {
     expect(seen.fingerprint, isNot(first));
     expect(seen.all.length, greaterThan(told));
     expect(seen.all.last, 'on');
+  });
+
+  test('Open in browser: a link only while the views are served; over '
+      'TLS it is still this computer', () async {
+    const held = GatewaySession(session: 's-1', exp: 1800000000);
+    final s = service(webRoot: root);
+    addTearDown(s.dispose);
+    expect(s.openLink('a', held), isNull);
+
+    await s.setOn(on: true);
+    await s.attach(gateway, HttpClient.new);
+    final link = s.openLink('a', held)!;
+    expect(link.scheme, 'http');
+    expect(link.host, '127.0.0.1');
+    expect(await fetchHandoff(link, handoffCodeOf(link)!), held);
+    expect(await fetchHandoff(link, handoffCodeOf(link)!), isNull);
+
+    await s.setNetwork(on: true);
+    final secure = s.openLink('a', held)!;
+    expect(secure.scheme, 'https');
+    expect(secure.host, '127.0.0.1');
+
+    await s.setOn(on: false);
+    expect(s.openLink('a', held), isNull);
   });
 }

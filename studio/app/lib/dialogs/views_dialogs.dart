@@ -4,6 +4,7 @@ import 'package:business/redux/app_state.dart';
 import 'package:business/redux/flow_editor/actions/write_clipboard_action.dart';
 import 'package:business/redux/view_editor/actions/edit_view_draft_action.dart';
 import 'package:business/redux/views/actions/create_view_project_action.dart';
+import 'package:business/redux/views/actions/open_view_in_browser_action.dart';
 import 'package:business/redux/views/actions/publish_view_project_action.dart';
 import 'package:business/redux/views/actions/remove_view_project_action.dart';
 import 'package:business/redux/views/actions/set_view_project_meta_action.dart';
@@ -106,6 +107,11 @@ Future<void> runViewsAction(BuildContext context, ViewsAction a) async {
       await StoreProvider.dispatchAndWait<AppState>(
         context,
         SetViewShareNetworkAction(on: !share.network),
+      );
+    case .openBrowser:
+      await StoreProvider.dispatchAndWait<AppState>(
+        context,
+        OpenViewInBrowserAction(p.id),
       );
     case .copyLink:
       final share = StoreProvider.state<AppState>(context).views.share;

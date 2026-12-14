@@ -3188,5 +3188,7 @@
     "viewsActShareNetworkNote": "Now only a browser on this computer opens the views. Open them to other computers over HTTPS.",
     "viewsActShareNetworkOn": "Other computers open the views over HTTPS. Studio's certificate is its own, so a browser warns once: compare the SHA-256 fingerprint it shows with {fingerprint}",
     "@viewsActShareNetworkOn": {"placeholders": {"fingerprint": {"type": "String"}}},
-    "viewsActShareNetworkWaits": "On. Other computers open the views over HTTPS once they are shared."
+    "viewsActShareNetworkWaits": "On. Other computers open the views over HTTPS once they are shared.",
+    "viewsActOpenBrowser": "Open in browser",
+    "viewsActOpenBrowserNote": "Opens this view in the browser of this computer with your session. Nobody logs in again; the link works once, for a minute."
 }

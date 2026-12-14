@@ -25370,6 +25370,26 @@ class S {
       args: [],
     );
   }
+
+  /// `Open in browser`
+  String get viewsActOpenBrowser {
+    return Intl.message(
+      'Open in browser',
+      name: 'viewsActOpenBrowser',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Opens this view in the browser of this computer with your session. Nobody logs in again; the link works once, for a minute.`
+  String get viewsActOpenBrowserNote {
+    return Intl.message(
+      'Opens this view in the browser of this computer with your session. Nobody logs in again; the link works once, for a minute.',
+      name: 'viewsActOpenBrowserNote',
+      desc: '',
+      args: [],
+    );
+  }
 }
 
 class AppLocalizationDelegate extends LocalizationsDelegate<S> {

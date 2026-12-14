@@ -6269,6 +6269,12 @@ class MessageLookup extends MessageLookupByLibrary {
       "Відкриває чернетку; глядачі бачать опубліковану версію.",
     ),
     "viewsActOpen": MessageLookupByLibrary.simpleMessage("Відкрити"),
+    "viewsActOpenBrowser": MessageLookupByLibrary.simpleMessage(
+      "Відкрити в браузері",
+    ),
+    "viewsActOpenBrowserNote": MessageLookupByLibrary.simpleMessage(
+      "Відкриває цей екран у браузері цього комп\'ютера з вашою сесією. Входити знову не треба; посилання діє один раз, одну хвилину.",
+    ),
     "viewsActOpenNote": MessageLookupByLibrary.simpleMessage(
       "В окремому вікні, на живих значеннях.",
     ),
