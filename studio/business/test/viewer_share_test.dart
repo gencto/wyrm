@@ -35,7 +35,9 @@ void main() {
     Directory? webRoot,
     int port = 0,
     String? tlsDirectory,
+    DateTime Function()? clock,
   }) => ViewerShareService(
+    clock: clock ?? DateTime.now,
     listener: seen,
     project: (_, _) async => null,
     webRoot: webRoot,
@@ -179,5 +181,38 @@ void main() {
     expect(await status(port), 200);
     await s.setNetwork(on: true);
     expect(seen.fingerprint, print);
+  });
+
+  test('a certificate near its end is made again while it serves, and '
+      'the new fingerprint is told', () async {
+    final probe = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    final port = probe.port;
+    await probe.close();
+    final keep = Directory.systemTemp.createTempSync('share-renew');
+    addTearDown(() => keep.deleteSync(recursive: true));
+    var now = DateTime.now();
+    final s = service(
+      webRoot: root,
+      port: port,
+      tlsDirectory: keep.path,
+      clock: () => now,
+    );
+    addTearDown(s.dispose);
+
+    await s.setOn(on: true);
+    await s.setNetwork(on: true);
+    await s.attach(gateway, HttpClient.new);
+    final first = seen.fingerprint;
+    expect(first, isNotNull);
+
+    await s.renewIfDue();
+    expect(seen.fingerprint, first, reason: 'nothing is due');
+    final told = seen.all.length;
+
+    now = now.add(const Duration(days: viewerCertificateDays - 10));
+    await s.renewIfDue();
+    expect(seen.fingerprint, isNot(first));
+    expect(seen.all.length, greaterThan(told));
+    expect(seen.all.last, 'on');
   });
 }

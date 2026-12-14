@@ -83,4 +83,85 @@ void main() {
       isNot(fresh.fingerprint),
     );
   });
+
+  test('a client that trusts the certificate reaches the server by an '
+      'address the certificate names, and by no other name', () async {
+    HttpOverrides.global = null;
+    final made = makeViewerCertificate(
+      ['studio-pc', 'bad name!'],
+      addresses: ['127.0.0.1', '10.0.0.7', 'not-an-address'],
+      now: DateTime.now().toUtc(),
+    );
+    final facts = viewerCertificateFacts(made.certPem)!;
+    expect(facts.names, ['studio-pc', '127.0.0.1', '10.0.0.7']);
+    expect(
+      facts.until.difference(DateTime.now()).inDays,
+      inInclusiveRange(viewerCertificateDays - 2, viewerCertificateDays),
+    );
+
+    final server = await HttpServer.bindSecure(
+      InternetAddress.loopbackIPv4,
+      0,
+      made.context(),
+    );
+    server.listen((r) async {
+      r.response.write('ok');
+      await r.response.close();
+    });
+    addTearDown(() => server.close(force: true));
+
+    // No callback that waves a fault through: the name check is the
+    // platform's own.
+    final client = HttpClient(
+      context: SecurityContext()
+        ..setTrustedCertificatesBytes(utf8.encode(made.certPem)),
+    );
+    addTearDown(() => client.close(force: true));
+    final req = await client.getUrl(
+      Uri.parse('https://127.0.0.1:${server.port}/'),
+    );
+    expect(await utf8.decodeStream(await req.close()), 'ok');
+    await expectLater(
+      client.getUrl(Uri.parse('https://localhost:${server.port}/')),
+      throwsA(isA<HandshakeException>()),
+    );
+  });
+
+  test('the kept certificate is made again near its end and for a new '
+      'address, and keeps the addresses it had', () {
+    final dir = Directory.systemTemp.createTempSync('viewer-renew');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    ViewerCertificate at(DateTime now, List<String> addresses) =>
+        keptViewerCertificate(dir.path, ['pc'], addresses: addresses, now: now);
+
+    final first = at(now, ['10.0.0.7']);
+    expect(at(now, ['10.0.0.7']).fingerprint, first.fingerprint);
+    // well inside its time: the same
+    final later = now.add(
+      const Duration(
+        days: viewerCertificateDays - viewerCertificateRenewDays - 2,
+      ),
+    );
+    expect(at(later, ['10.0.0.7']).fingerprint, first.fingerprint);
+
+    // fewer than 30 days left: a new one
+    final due = now.add(
+      const Duration(days: viewerCertificateDays - viewerCertificateRenewDays),
+    );
+    final second = at(due, ['10.0.0.7']);
+    expect(second.fingerprint, isNot(first.fingerprint));
+    expect(at(due, ['10.0.0.7']).fingerprint, second.fingerprint);
+
+    // another network: a new one that names both addresses, so going
+    // back makes no third
+    final moved = at(due, ['192.168.1.20']);
+    expect(moved.fingerprint, isNot(second.fingerprint));
+    expect(viewerCertificateFacts(moved.certPem)!.names, [
+      'pc',
+      '192.168.1.20',
+      '10.0.0.7',
+    ]);
+    expect(at(due, ['10.0.0.7']).fingerprint, moved.fingerprint);
+    expect(viewerCertificateFacts('broken'), isNull);
+  });
 }

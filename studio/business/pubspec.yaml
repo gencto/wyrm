@@ -30,6 +30,7 @@ dependencies:
   material_ui: ^1.13.0
   models:
     path: ../models
+  pointycastle: ^3.9.1
   storage:
     path: ../storage
   # The broker protocol: gateway login, WebSocket CBOR frames, reconnects

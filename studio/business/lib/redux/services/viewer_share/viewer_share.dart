@@ -52,6 +52,10 @@ class ViewerShareService extends DisposableServiceInterface {
 
   var _on = false;
   var _network = false;
+
+  /// The fingerprint of the certificate it serves with; null on loopback.
+  String? _served;
+  Timer? _renew;
   Uri? _gateway;
   HttpClient Function()? _client;
   ViewerServer? _server;
@@ -124,14 +128,14 @@ class ViewerShareService extends DisposableServiceInterface {
         _listener.onShare(port: at);
         return;
       }
-      final host = await _lanAddress();
-      final certificate = keptViewerCertificate(_tlsDirectory, [
-        Platform.localHostname,
-        'localhost',
-      ], now: _clock().toUtc());
+      final own = await _lanAddresses();
+      final host = own.isEmpty ? Platform.localHostname : own.first;
+      final certificate = _certificate(own);
       final at = await server.start(port: port, tls: certificate.context());
       _server = server;
       _open = open;
+      _served = certificate.fingerprint;
+      _renew ??= Timer.periodic(renewCheck, (_) => unawaited(renewIfDue()));
       _listener.onShare(
         port: at,
         host: host,
@@ -148,23 +152,45 @@ class ViewerShareService extends DisposableServiceInterface {
     }
   }
 
-  /// The address other computers reach this one at: its first IPv4
-  /// address that is not loopback, else its name.
-  static Future<String> _lanAddress() async {
+  /// The certificate for this computer's names and [own] addresses.
+  ViewerCertificate _certificate(List<String> own) => keptViewerCertificate(
+    _tlsDirectory,
+    [Platform.localHostname, 'localhost'],
+    addresses: [...own, InternetAddress.loopbackIPv4.address],
+    now: _clock().toUtc(),
+  );
+
+  /// The addresses other computers reach this one at: its IPv4 addresses
+  /// that are not loopback.
+  static Future<List<String>> _lanAddresses() async {
     final all = await NetworkInterface.list(type: InternetAddressType.IPv4);
-    for (final i in all) {
-      for (final a in i.addresses) {
-        if (!a.isLoopback && !a.isLinkLocal) {
-          return a.address;
-        }
-      }
-    }
-    return Platform.localHostname;
+    return [
+      for (final i in all)
+        for (final a in i.addresses)
+          if (!a.isLoopback && !a.isLinkLocal) a.address,
+    ];
   }
+
+  /// While it serves other computers: a certificate that came close to
+  /// its end, or a computer that got another address, starts the server
+  /// again with a certificate made for it. Called every [renewCheck].
+  Future<void> renewIfDue() async {
+    if (_server == null || _served == null) {
+      return;
+    }
+    final own = await _lanAddresses();
+    if (_certificate(own).fingerprint != _served) {
+      await _apply(restart: true);
+    }
+  }
+
+  /// How often [renewIfDue] runs.
+  static const renewCheck = Duration(hours: 1);
 
   Future<void> _stop() async {
     final server = _server;
     _server = null;
+    _served = null;
     await server?.stop();
     _open?.close(force: true);
     _open = null;
@@ -173,6 +199,8 @@ class ViewerShareService extends DisposableServiceInterface {
   @override
   Future<void> dispose() async {
     await super.dispose();
+    _renew?.cancel();
+    _renew = null;
     _on = false;
     await _apply();
   }
