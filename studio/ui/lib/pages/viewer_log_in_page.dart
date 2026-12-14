@@ -2,8 +2,7 @@ import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../buttons/log_in_button.dart';
-import '../inputs/input_form_field.dart';
-import '../inputs/password_form_field.dart';
+import '../inputs/boxed_form_field.dart';
 import '../models/value_changed.dart';
 import '../theme/extensions/colors.dart';
 import '../theme/sizes.dart';
@@ -67,27 +66,33 @@ class _ViewerLogInPageState extends State<ViewerLogInPage> {
                 crossAxisAlignment: .stretch,
                 spacing: 16,
                 children: [
-                  InputFormField(
+                  // The same boxed fields as Studio's own log-in: one
+                  // height for both.
+                  BoxedFormField(
                     key: const ValueKey('viewer-user'),
                     vm: FieldVm(
-                      value: null,
+                      value: _user,
                       enabled: !vm.busy,
                       onChanged: (v) => setState(() => _user = v ?? ''),
                     ),
-                    labelText: S.current.user,
+                    label: S.current.user,
                     autofillHints: const [AutofillHints.username],
                     textInputAction: .next,
                   ),
-                  PasswordFormField(
+                  BoxedFormField(
                     key: const ValueKey('viewer-password'),
                     vm: FieldVm(
-                      value: null,
+                      value: _password,
                       enabled: !vm.busy,
                       onChanged: (v) => setState(() => _password = v ?? ''),
                     ),
-                    labelText: S.current.password,
+                    label: S.current.password,
+                    obscure: true,
+                    alert: vm.error != null,
+                    keyboardType: .visiblePassword,
+                    autofillHints: const [AutofillHints.password],
                     textInputAction: .done,
-                    onFieldSubmitted: (_) => _logIn(),
+                    onSubmitted: (_) => _logIn(),
                   ),
                   if (vm.error case final text?)
                     Text(
