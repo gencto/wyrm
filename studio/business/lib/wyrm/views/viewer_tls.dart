@@ -91,6 +91,10 @@ ViewerCertificate keptViewerCertificate(
       keyPem: key.readAsStringSync(),
     );
     try {
+      if (!ownerOnly(key)) {
+        // somebody else could read it: not used, a new pair below
+        throw FileSystemException('the key file is not private', key.path);
+      }
       kept
         ..context()
         ..fingerprint;
@@ -101,12 +105,36 @@ ViewerCertificate keptViewerCertificate(
   }
   final made = makeViewerCertificate(names, now: now);
   Directory(directory).createSync(recursive: true);
-  // The key file is the owner's alone before the key is in it.
-  key.writeAsStringSync('');
-  if (!Platform.isWindows) {
-    Process.runSync('chmod', ['600', key.path]);
+  // The key goes into a new file that is the owner's alone before the key
+  // is in it, then takes the name: a file somebody else may read never
+  // holds it. Windows has no mode; the file takes the rights of the
+  // user's own settings directory.
+  final fresh = File('${key.path}.new');
+  if (fresh.existsSync()) {
+    fresh.deleteSync();
   }
-  key.writeAsStringSync(made.keyPem, flush: true);
+  fresh.writeAsStringSync('');
+  try {
+    if (!Platform.isWindows) {
+      final done = Process.runSync('chmod', ['600', fresh.path]);
+      if (done.exitCode != 0 || !ownerOnly(fresh)) {
+        throw FileSystemException('the key file is not private', key.path);
+      }
+    }
+    fresh
+      ..writeAsStringSync(made.keyPem, flush: true)
+      ..renameSync(key.path);
+  } on Object {
+    if (fresh.existsSync()) {
+      fresh.deleteSync();
+    }
+    rethrow;
+  }
   cert.writeAsStringSync(made.certPem, flush: true);
   return made;
 }
+
+/// Whether only its owner may read or write [file] (no mode on Windows:
+/// true).
+bool ownerOnly(File file) =>
+    Platform.isWindows || file.statSync().mode & 0x3F == 0;

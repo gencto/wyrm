@@ -66,6 +66,14 @@ void main() {
         'rw-------',
       );
     }
+    // A key others may read is not used again: a new pair, private.
+    if (!Platform.isWindows) {
+      Process.runSync('chmod', ['644', '${dir.path}/viewer.key']);
+      final other = keptViewerCertificate(dir.path, ['pc'], now: now);
+      expect(other.fingerprint, isNot(first.fingerprint));
+      expect(ownerOnly(File('${dir.path}/viewer.key')), isTrue);
+      expect(File('${dir.path}/viewer.key.new').existsSync(), isFalse);
+    }
     File('${dir.path}/viewer.crt').writeAsStringSync('broken');
     final fresh = keptViewerCertificate(dir.path, ['pc'], now: now);
     expect(fresh.fingerprint, isNot(first.fingerprint));
