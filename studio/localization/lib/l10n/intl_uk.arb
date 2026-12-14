@@ -3105,7 +3105,7 @@
     "viewsActCopyLinkNothing": "Спочатку поділися екранами й опублікуй проєкт.",
     "viewsActShareNetwork": "Відкрити для мережі",
     "viewsActShareNetworkStop": "Лише цей комп'ютер",
-    "viewsActShareNetworkNote": "Зараз екрани відкриває лише браузер на цьому комп'ютері. Відкрий їх для інших комп'ютерів через HTTPS.",
+    "viewsActShareNetworkNote": "Експериментально. Зараз екрани відкриває лише браузер на цьому комп'ютері. Відкрий їх для інших комп'ютерів через HTTPS: вони входять через цей комп'ютер, а їхні браузери попереджають про власний сертифікат Studio.",
     "viewsActShareNetworkOn": "Інші комп'ютери відкривають екрани через HTTPS. Сертифікат Studio власний, тому браузер один раз попередить: порівняй відбиток SHA-256, який він покаже, з {fingerprint}",
     "@viewsActShareNetworkOn": {"placeholders": {"fingerprint": {"type": "String"}}},
     "viewsActShareNetworkWaits": "Увімкнено. Інші комп'ютери відкриють екрани через HTTPS, щойно ними поділяться.",

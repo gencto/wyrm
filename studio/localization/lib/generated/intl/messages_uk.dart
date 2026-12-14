@@ -6296,7 +6296,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "Відкрити для мережі",
     ),
     "viewsActShareNetworkNote": MessageLookupByLibrary.simpleMessage(
-      "Зараз екрани відкриває лише браузер на цьому комп\'ютері. Відкрий їх для інших комп\'ютерів через HTTPS.",
+      "Експериментально. Зараз екрани відкриває лише браузер на цьому комп\'ютері. Відкрий їх для інших комп\'ютерів через HTTPS: вони входять через цей комп\'ютер, а їхні браузери попереджають про власний сертифікат Studio.",
     ),
     "viewsActShareNetworkOn": m641,
     "viewsActShareNetworkStop": MessageLookupByLibrary.simpleMessage(

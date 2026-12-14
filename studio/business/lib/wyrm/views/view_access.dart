@@ -19,6 +19,7 @@ final class ProjectViewer {
     this.groups = const [],
     this.source,
     this.admin = false,
+    this.hasRole = true,
   });
 
   /// [me] as the viewer server reads it: the kind of its sign-in method
@@ -31,7 +32,13 @@ final class ProjectViewer {
       null => null,
     },
     admin: isSiteAdmin(me),
+    hasRole: me.roles.isNotEmpty,
   );
+
+  /// The account has a role at the gateway. One without (it signed in at
+  /// the company and waits for access) reads nothing there, so no project
+  /// is served to it either.
+  final bool hasRole;
 
   /// The groups the company sent for a company account; none for a local
   /// account.
@@ -79,7 +86,11 @@ bool mayOpenProject(ViewProjectEntry p, ProjectViewer who) {
 /// and open to [who]. Every other case answers with the same page, *This
 /// view is not available*, which names no reason.
 bool viewerServes(ViewProjectEntry? p, ProjectViewer who) =>
-    p != null && p.published != null && !p.withdrawn && mayOpenProject(p, who);
+    p != null &&
+    p.published != null &&
+    !p.withdrawn &&
+    who.hasRole &&
+    mayOpenProject(p, who);
 
 /// The group [carried] (as the account carries it) is the group [named]
 /// (as the project names it), as the gateway's role map matches

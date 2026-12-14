@@ -51,7 +51,13 @@ final class _Gateway {
       });
       return;
     }
-    final body = await r.fold(<int>[], (all, chunk) => all..addAll(chunk));
+    final List<int> body;
+    try {
+      body = await r.fold(<int>[], (all, chunk) => all..addAll(chunk));
+    } on HttpException {
+      // the caller gave the request up
+      return;
+    }
     seen.add(_Seen(r.method, r.uri, r.headers, body));
     if (r.uri.path == '/api/me') {
       final who = switch (r.headers.value('authorization')) {
@@ -396,6 +402,78 @@ void main() {
       expect(handoffCodeOf(Uri.parse('http://127.0.0.1/viewer/a')), isNull);
       expect(handoffCodeOf(Uri.parse('http://x/viewer/a#handoff=')), isNull);
       expect(handoffCodeOf(Uri.parse('http://x/viewer/a#other')), isNull);
+    });
+  });
+
+  group('what a caller reaches and how much', () {
+    test('only the paths a viewer uses go to the gateway', () async {
+      for (final path in ViewerServer.passedPaths) {
+        final had = gateway.seen.length;
+        expect((await get(path)).$1, isNot(404), reason: path);
+        expect(gateway.seen.length, had + 1, reason: path);
+        expect(gateway.seen.last.uri.path, path);
+      }
+      final before = gateway.seen.length;
+      for (final path in [
+        '/api/users',
+        '/api/users/admin',
+        '/api/setup',
+        '/api/sign-in/methods',
+        '/api/devices',
+        '/api/sso/x/start',
+        '/api/sso/x/callback',
+        '/api/login/',
+        '/api/me/../users',
+        '/api',
+      ]) {
+        expect((await get(path)).$1, 404, reason: path);
+      }
+      expect(gateway.seen.length, before, reason: 'none reached the gateway');
+    });
+
+    test(
+      'a body over the limit is refused, with a length or without',
+      () async {
+        final big = Uint8List(ViewerServer.maxBody + 1);
+        Future<int> post({required bool sized}) async {
+          final req = await client.postUrl(at('/api/invoke'));
+          if (sized) {
+            req.contentLength = big.length;
+          }
+          req.add(big);
+          final resp = await req.close();
+          await resp.drain<void>();
+          return resp.statusCode;
+        }
+
+        expect(await post(sized: true), 413);
+        expect(await post(sized: false), 413);
+        // a small body goes on
+        final ok = await client.postUrl(at('/api/invoke'));
+        ok.add(Uint8List(1024));
+        expect((await ok.close()).statusCode, 403);
+        expect(
+          gateway.seen.where((s) => s.body.length > ViewerServer.maxBody),
+          isEmpty,
+        );
+      },
+    );
+
+    test('every answer forbids framing and type guessing', () async {
+      for (final path in ['/viewer/x', '/api/me', '/nothing']) {
+        final (_, _, headers) = await get(path);
+        expect(
+          headers.value('x-content-type-options'),
+          'nosniff',
+          reason: path,
+        );
+        expect(headers.value('x-frame-options'), 'DENY', reason: path);
+        expect(
+          headers.value('content-security-policy'),
+          "frame-ancestors 'none'",
+          reason: path,
+        );
+      }
     });
   });
 }

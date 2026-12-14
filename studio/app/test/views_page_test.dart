@@ -187,7 +187,7 @@ void main() {
       tester,
       settings: settings,
       // the inspector whole: its facts stay built under its actions
-      height: 1400,
+      height: 1800,
       initial: AppState.initial().copyWith
           .views(projects: kept, selectedProject: 'pumps')
           .copyWith
@@ -269,7 +269,7 @@ void main() {
     );
     tester.view
       ..devicePixelRatio = 1
-      ..physicalSize = const Size(1440, 1400);
+      ..physicalSize = const Size(1440, 1800);
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
       StoreProvider(

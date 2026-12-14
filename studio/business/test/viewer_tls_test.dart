@@ -62,19 +62,22 @@ void main() {
     expect(again.fingerprint, first.fingerprint);
     if (!Platform.isWindows) {
       expect(
-        File('${dir.path}/viewer.key').statSync().modeString(),
+        File('${dir.path}/viewer-tls/viewer.key').statSync().modeString(),
         'rw-------',
       );
     }
     // A key others may read is not used again: a new pair, private.
     if (!Platform.isWindows) {
-      Process.runSync('chmod', ['644', '${dir.path}/viewer.key']);
+      Process.runSync('chmod', ['644', '${dir.path}/viewer-tls/viewer.key']);
       final other = keptViewerCertificate(dir.path, ['pc'], now: now);
       expect(other.fingerprint, isNot(first.fingerprint));
-      expect(ownerOnly(File('${dir.path}/viewer.key')), isTrue);
-      expect(File('${dir.path}/viewer.key.new').existsSync(), isFalse);
+      expect(ownerOnly(File('${dir.path}/viewer-tls/viewer.key')), isTrue);
+      expect(
+        File('${dir.path}/viewer-tls/viewer.key.new').existsSync(),
+        isFalse,
+      );
     }
-    File('${dir.path}/viewer.crt').writeAsStringSync('broken');
+    File('${dir.path}/viewer-tls/viewer.crt').writeAsStringSync('broken');
     final fresh = keptViewerCertificate(dir.path, ['pc'], now: now);
     expect(fresh.fingerprint, isNot(first.fingerprint));
     // Without a directory each call makes its own.
@@ -163,5 +166,52 @@ void main() {
     ]);
     expect(at(due, ['10.0.0.7']).fingerprint, moved.fingerprint);
     expect(viewerCertificateFacts('broken'), isNull);
+  });
+
+  test('a certificate that ends after 2049 still reads its dates', () {
+    final late = makeViewerCertificate(['pc'], now: DateTime.utc(2048, 6));
+    final until = viewerCertificateFacts(late.certPem)!.until;
+    expect(until.year, 2050);
+    late.context();
+  });
+
+  test('asking whether a new pair is due writes nothing; more addresses '
+      'than a certificate names do not make it due for ever', () {
+    final dir = Directory.systemTemp.createTempSync('viewer-due');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final many = [for (var i = 1; i <= 40; i++) '10.0.0.$i'];
+    expect(
+      viewerCertificateDue(dir.path, ['pc'], addresses: many, now: now),
+      isTrue,
+    );
+    expect(dir.listSync(), isEmpty);
+    final made = keptViewerCertificate(
+      dir.path,
+      ['pc'],
+      addresses: many,
+      now: now,
+    );
+    expect(
+      viewerCertificateFacts(made.certPem)!.names.length,
+      1 + viewerCertificateAddresses,
+    );
+    expect(
+      viewerCertificateDue(dir.path, ['pc'], addresses: many, now: now),
+      isFalse,
+    );
+    if (!Platform.isWindows) {
+      expect(
+        Directory('${dir.path}/viewer-tls').statSync().modeString(),
+        'rwx------',
+      );
+      // a link in place of the key is not a key
+      final key = File('${dir.path}/viewer-tls/viewer.key');
+      final real = File('${dir.path}/elsewhere')
+        ..writeAsStringSync(key.readAsStringSync());
+      Process.runSync('chmod', ['600', real.path]);
+      key.deleteSync();
+      Link(key.path).createSync(real.path);
+      expect(ownerOnly(key), isFalse);
+    }
   });
 }

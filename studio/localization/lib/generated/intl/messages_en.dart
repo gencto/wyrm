@@ -6198,7 +6198,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "Open to the network",
     ),
     "viewsActShareNetworkNote": MessageLookupByLibrary.simpleMessage(
-      "Now only a browser on this computer opens the views. Open them to other computers over HTTPS.",
+      "Experimental. Now only a browser on this computer opens the views. Open them to other computers over HTTPS: they log in through this computer, and their browsers warn about Studio\'s own certificate.",
     ),
     "viewsActShareNetworkOn": m641,
     "viewsActShareNetworkStop": MessageLookupByLibrary.simpleMessage(

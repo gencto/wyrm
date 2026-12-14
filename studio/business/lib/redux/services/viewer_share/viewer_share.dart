@@ -153,7 +153,12 @@ class ViewerShareService extends DisposableServiceInterface {
     } on SocketException catch (e) {
       open.close(force: true);
       _log.warning('share views: port $port: ${e.osError?.message}');
-      _listener.onShare(fault: ViewShareFault.portBusy);
+      // "Not permitted" and "access denied" (the system does not let
+      // Studio listen) are not a busy port.
+      final refused = const {1, 13, 10013}.contains(e.osError?.errorCode);
+      _listener.onShare(
+        fault: refused ? ViewShareFault.failed : ViewShareFault.portBusy,
+      );
     } on Object catch (e) {
       open.close(force: true);
       _log.warning('share views: ${e.runtimeType}');
@@ -187,10 +192,18 @@ class ViewerShareService extends DisposableServiceInterface {
   /// The certificate for this computer's names and [own] addresses.
   ViewerCertificate _certificate(List<String> own) => keptViewerCertificate(
     _tlsDirectory,
-    [Platform.localHostname, 'localhost'],
-    addresses: [...own, InternetAddress.loopbackIPv4.address],
+    _names,
+    addresses: _addresses(own),
     now: _clock().toUtc(),
   );
+
+  static List<String> get _names => [Platform.localHostname, 'localhost'];
+
+  /// Loopback first: it is always named, however many [own] there are.
+  static List<String> _addresses(List<String> own) => [
+    InternetAddress.loopbackIPv4.address,
+    ...own,
+  ];
 
   /// The addresses other computers reach this one at: its IPv4 addresses
   /// that are not loopback.
@@ -211,7 +224,18 @@ class ViewerShareService extends DisposableServiceInterface {
       return;
     }
     final own = await _lanAddresses();
-    if (_certificate(own).fingerprint != _served) {
+    // Only asked here; the new pair is made in the service's own turn,
+    // when the server starts again.
+    final due = switch (_tlsDirectory) {
+      final directory? => viewerCertificateDue(
+        directory,
+        _names,
+        addresses: _addresses(own),
+        now: _clock().toUtc(),
+      ),
+      null => false,
+    };
+    if (due) {
       await _apply(restart: true);
     }
   }

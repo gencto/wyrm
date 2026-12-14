@@ -157,7 +157,7 @@ void main() {
     final print = seen.fingerprint;
     expect(print, isNotNull);
     expect(seen.host, isNotEmpty);
-    expect(File('${keep.path}/viewer.key').existsSync(), isTrue);
+    expect(File('${keep.path}/viewer-tls/viewer.key').existsSync(), isTrue);
 
     // The password would cross it in the clear: no plain listener is left.
     await expectLater(status(port), throwsA(anything));

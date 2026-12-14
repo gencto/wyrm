@@ -23,9 +23,15 @@ typedef ServedProject = Future<String?> Function(String id, ProjectViewer who);
 ///   gateway knows (`Authorization: Bearer <the viewer's own session>`,
 ///   checked by `/api/me` of the gateway) and the project is open to.
 ///   Every refusal is the same `404`, which names no reason.
-/// - `/api/*` and `/api/ws`: passed to the gateway as they come. Nothing
-///   is added: a viewer reads and writes with its own session and rights,
-///   Studio never lends its own.
+/// - `/api/ws` and the few `/api/*` paths a viewer uses ([passedPaths]):
+///   passed to the gateway as they come. Nothing is added: a viewer reads
+///   and writes with its own session and rights, Studio never lends its
+///   own. Every other path of the gateway answers `404` here: the server
+///   is no second door to its administration.
+///
+/// It is one process with Studio's windows, so what a caller can make it
+/// hold is bounded: [maxRequests] at once, [maxBody] per request,
+/// [maxSockets] WebSockets, [quiet] without a byte.
 /// - `/viewer/...`: the files of the viewer's web build ([webRoot]); a path
 ///   that is no file is the viewer's page (it reads the project's id from
 ///   the address).
@@ -58,6 +64,32 @@ final class ViewerServer {
 
   HttpServer? _server;
 
+  /// The gateway's paths a viewer uses: its log-in, who it is, its
+  /// sign-out, the WebSocket's ticket, a large invoke, a confirmation.
+  static const passedPaths = {
+    '/api/info',
+    '/api/login',
+    '/api/me',
+    '/api/me/sign-out',
+    '/api/ws-ticket',
+    '/api/invoke',
+    '/api/confirm',
+  };
+
+  /// The most requests served at once; one more answers `503`.
+  static const maxRequests = 64;
+
+  /// The largest body passed to the gateway; a larger one answers `413`.
+  static const int maxBody = 8 * 1024 * 1024;
+
+  /// The most WebSockets passed at once.
+  static const maxSockets = 32;
+
+  /// How long a request or an idle connection may send nothing.
+  static const quiet = Duration(seconds: 30);
+
+  var _busy = 0;
+
   /// The one-time codes of *Open in browser*.
   final handoffs = ViewerHandoffs();
   var _secure = false;
@@ -73,6 +105,7 @@ final class ViewerServer {
         ? await HttpServer.bind(InternetAddress.loopbackIPv4, port)
         : await HttpServer.bindSecure(InternetAddress.anyIPv4, port, tls);
     _secure = tls != null;
+    server.idleTimeout = quiet;
     _server = server;
     server.listen(
       (request) => unawaited(_serve(request)),
@@ -94,6 +127,25 @@ final class ViewerServer {
   }
 
   Future<void> _serve(HttpRequest request) async {
+    // No page frames the viewer, no browser guesses a type, no address
+    // of it goes on as a referrer.
+    request.response.headers
+      ..set('x-content-type-options', 'nosniff')
+      ..set('x-frame-options', 'DENY')
+      ..set('content-security-policy', "frame-ancestors 'none'")
+      ..set('referrer-policy', 'no-referrer');
+    if (_busy >= maxRequests) {
+      return _plain(request, HttpStatus.serviceUnavailable);
+    }
+    _busy++;
+    try {
+      await _route(request);
+    } finally {
+      _busy--;
+    }
+  }
+
+  Future<void> _route(HttpRequest request) async {
     try {
       final segments = request.uri.pathSegments;
       if (!_ownHost(request) || segments.any((s) => s == '..')) {
@@ -102,7 +154,7 @@ final class ViewerServer {
       switch (segments) {
         case ['api', 'ws']:
           await _socket(request);
-        case ['api', ...]:
+        case ['api', ...] when passedPaths.contains(request.uri.path):
           await _pass(request);
         case ['viewer', 'api', 'handoff']:
           await _handoff(request);
@@ -255,14 +307,39 @@ final class ViewerServer {
 
   /// `/api/*`: the request as it came, to the gateway; its answer back.
   Future<void> _pass(HttpRequest request) async {
+    if (request.contentLength > maxBody) {
+      return _plain(request, HttpStatus.requestEntityTooLarge);
+    }
     final ask = await client.openUrl(request.method, _onGateway(request.uri));
+    // An answer that sends the caller elsewhere is not fetched from this
+    // computer in its place.
+    ask.followRedirects = false;
     for (final name in _onward) {
       if (request.headers.value(name) case final v?) {
         ask.headers.set(name, v);
       }
     }
     ask.contentLength = request.contentLength;
-    await ask.addStream(request);
+    var sent = 0;
+    try {
+      // A body without a length is counted as it comes; a caller that
+      // stops sending is let go.
+      await ask.addStream(
+        request.timeout(quiet).map((part) {
+          sent += part.length;
+          if (sent > maxBody) {
+            throw const _TooLarge();
+          }
+          return part;
+        }),
+      );
+    } on _TooLarge {
+      ask.abort();
+      return _plain(request, HttpStatus.requestEntityTooLarge);
+    } on Object {
+      ask.abort();
+      rethrow;
+    }
     final answer = await ask.close();
     final response = request.response..statusCode = answer.statusCode;
     for (final name in _back) {
@@ -289,6 +366,9 @@ final class ViewerServer {
     if (!WebSocketTransformer.isUpgradeRequest(request)) {
       return _plain(request, HttpStatus.badRequest);
     }
+    if (_sockets.length >= maxSockets * 2) {
+      return _plain(request, HttpStatus.serviceUnavailable);
+    }
     final WebSocket up;
     try {
       up = await WebSocket.connect(
@@ -302,7 +382,17 @@ final class ViewerServer {
       // the gateway refused the ticket, or is away
       return _plain(request, HttpStatus.badGateway);
     }
-    final down = await WebSocketTransformer.upgrade(request);
+    final WebSocket down;
+    try {
+      down = await WebSocketTransformer.upgrade(request);
+    } on Object {
+      // the caller left: the gateway's side is not kept
+      await up.close(WebSocketStatus.goingAway);
+      return;
+    }
+    // A side that is gone without a close is found by its silence.
+    up.pingInterval = quiet;
+    down.pingInterval = quiet;
     _sockets
       ..add(up)
       ..add(down);
@@ -390,6 +480,11 @@ final class ViewerServer {
             ?.type ??
         ContentType.binary;
   }
+}
+
+/// A body larger than `ViewerServer.maxBody`.
+final class _TooLarge implements Exception {
+  const _TooLarge();
 }
 
 /// The kinds of file a web build has, by the ending of their names.

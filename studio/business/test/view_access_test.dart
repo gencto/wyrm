@@ -141,6 +141,19 @@ void main() {
     test('the viewer serves only a published project open to the viewer', () {
       expect(viewerServes(_project(), _local), isTrue);
       expect(viewerServes(null, _admin), isFalse);
+      // an account without a role reads nothing at the gateway: nothing
+      // here either, whoever the project is open to
+      expect(
+        viewerServes(_project(), const ProjectViewer(hasRole: false)),
+        isFalse,
+      );
+      expect(
+        viewerServes(
+          _project(),
+          const ProjectViewer(admin: true, hasRole: false),
+        ),
+        isFalse,
+      );
       expect(viewerServes(_project(published: false), _admin), isFalse);
       expect(viewerServes(_project(withdrawn: true), _admin), isFalse);
       expect(viewerServes(_project(groups: ['x']), _local), isFalse);

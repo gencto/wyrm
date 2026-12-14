@@ -25341,10 +25341,10 @@ class S {
     );
   }
 
-  /// `Now only a browser on this computer opens the views. Open them to other computers over HTTPS.`
+  /// `Experimental. Now only a browser on this computer opens the views. Open them to other computers over HTTPS: they log in through this computer, and their browsers warn about Studio's own certificate.`
   String get viewsActShareNetworkNote {
     return Intl.message(
-      'Now only a browser on this computer opens the views. Open them to other computers over HTTPS.',
+      'Experimental. Now only a browser on this computer opens the views. Open them to other computers over HTTPS: they log in through this computer, and their browsers warn about Studio\'s own certificate.',
       name: 'viewsActShareNetworkNote',
       desc: '',
       args: [],
