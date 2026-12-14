@@ -49,6 +49,7 @@ import 'redux/services/wyrm_connection/wyrm_connection.dart';
 import 'redux/services/wyrm_connection/wyrm_connection_dispatcher.dart';
 import 'redux/site/actions/reload_shown_action.dart';
 import 'redux/views/actions/set_view_share_action.dart';
+import 'redux/views/actions/set_view_share_network_action.dart';
 import 'wyrm/decode/preview_handoff.dart';
 import 'wyrm/device_keys.dart';
 import 'wyrm/discovery.dart';
@@ -457,6 +458,12 @@ class AppDependencies {
       final path? => Directory(path),
       null => null,
     },
+    // beside Studio's settings; a store in memory keeps none
+    tlsDirectory: switch (settings) {
+      KeyValueStorage(:final path?) => File(path).parent.path,
+      _ => null,
+    },
+    clock: clock,
   );
 
   /// The published project [id] as the viewer server sends it to [who], or
@@ -500,6 +507,9 @@ class AppDependencies {
     await accessWatch.start();
     await gatewayBrowser.start();
     await viewerShare.start();
+    if (await settings.get<bool>(SetViewShareNetworkAction.key) ?? false) {
+      await _store.dispatchAndWait(SetViewShareNetworkAction(on: true));
+    }
     final share = await settings.get<bool>(SetViewShareAction.key) ?? false;
     if (share) {
       await _store.dispatchAndWait(SetViewShareAction(on: true));

@@ -64,6 +64,9 @@ enum ViewsAction {
 
   /// Copy the project's address for a browser.
   copyLink,
+
+  /// Switch *Open to the network*: other computers, over HTTPS.
+  shareNetwork,
 }
 
 /// Why Studio does not serve its views though *Share views* is on.
@@ -76,6 +79,8 @@ final class ViewsShareVm extends Equatable {
     this.address,
     this.fault,
     this.port = 0,
+    this.network = false,
+    this.fingerprint,
   });
 
   /// The setting.
@@ -89,8 +94,15 @@ final class ViewsShareVm extends Equatable {
   /// The port it was to listen on, for the fault's text.
   final int port;
 
+  /// *Open to the network* is on.
+  final bool network;
+
+  /// SHA-256 of the certificate other computers see; null while the views
+  /// are served to this computer only.
+  final String? fingerprint;
+
   @override
-  List<Object?> get props => [on, address, fault, port];
+  List<Object?> get props => [on, address, fault, port, network, fingerprint];
 }
 
 /// One published version, as the inspector lists it.
@@ -380,6 +392,20 @@ class ViewsPage extends StatelessWidget {
               title: vm.share.on ? s.viewsActShareStop : s.viewsActShare,
               description: _shareNote,
               tone: vm.share.fault == null ? Tone.neutral : Tone.warn,
+            ),
+            ActionRowVm(
+              id: ViewsAction.shareNetwork,
+              icon: vm.share.network ? AppIcon.actionLock : AppIcon.uiPair,
+              title: vm.share.network
+                  ? s.viewsActShareNetworkStop
+                  : s.viewsActShareNetwork,
+              description: switch (vm.share) {
+                ViewsShareVm(network: false) => s.viewsActShareNetworkNote,
+                ViewsShareVm(:final fingerprint?) => s.viewsActShareNetworkOn(
+                  fingerprint,
+                ),
+                _ => s.viewsActShareNetworkWaits,
+              },
             ),
             ActionRowVm(
               id: ViewsAction.copyLink,

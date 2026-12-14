@@ -3,6 +3,7 @@
 import 'dart:io';
 
 import 'package:business/redux/services/viewer_share/viewer_share.dart';
+import 'package:business/wyrm/views/viewer_tls.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:models/view_share_fault.dart';
 
@@ -10,8 +11,19 @@ final class _Seen implements ViewerShareServiceListener {
   final all = <String>[];
 
   @override
-  void onShare({int? port, ViewShareFault? fault}) =>
-      all.add(fault?.name ?? (port == null ? 'off' : 'on'));
+  void onShare({
+    int? port,
+    ViewShareFault? fault,
+    String? host,
+    String? fingerprint,
+  }) {
+    this.host = host;
+    this.fingerprint = fingerprint;
+    all.add(fault?.name ?? (port == null ? 'off' : 'on'));
+  }
+
+  String? host;
+  String? fingerprint;
 }
 
 void main() {
@@ -19,13 +31,17 @@ void main() {
   late _Seen seen;
   final gateway = Uri.parse('http://127.0.0.1:9');
 
-  ViewerShareService service({Directory? webRoot, int port = 0}) =>
-      ViewerShareService(
-        listener: seen,
-        project: (_, _) async => null,
-        webRoot: webRoot,
-        port: port,
-      );
+  ViewerShareService service({
+    Directory? webRoot,
+    int port = 0,
+    String? tlsDirectory,
+  }) => ViewerShareService(
+    listener: seen,
+    project: (_, _) async => null,
+    webRoot: webRoot,
+    port: port,
+    tlsDirectory: tlsDirectory,
+  );
 
   Future<int> status(int port) async {
     final client = HttpClient();
@@ -115,5 +131,53 @@ void main() {
     await busy.attach(gateway, HttpClient.new);
     expect(seen.all.last, 'on');
     await busy.dispose();
+  });
+
+  test('open to the network it serves over HTTPS with the certificate it '
+      'keeps, and plain HTTP no longer answers', () async {
+    final probe = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    final port = probe.port;
+    await probe.close();
+    final keep = Directory.systemTemp.createTempSync('share-tls');
+    addTearDown(() => keep.deleteSync(recursive: true));
+    final s = service(webRoot: root, port: port, tlsDirectory: keep.path);
+    addTearDown(s.dispose);
+
+    await s.setOn(on: true);
+    await s.attach(gateway, HttpClient.new);
+    expect(seen.fingerprint, isNull, reason: 'this computer only');
+    expect(await status(port), 200);
+
+    await s.setNetwork(on: true);
+    expect(seen.all.last, 'on');
+    final print = seen.fingerprint;
+    expect(print, isNotNull);
+    expect(seen.host, isNotEmpty);
+    expect(File('${keep.path}/viewer.key').existsSync(), isTrue);
+
+    // The password would cross it in the clear: no plain listener is left.
+    await expectLater(status(port), throwsA(anything));
+
+    String? shown;
+    final client = HttpClient()
+      ..badCertificateCallback = (cert, _, _) {
+        shown = ViewerCertificate(certPem: cert.pem, keyPem: '').fingerprint;
+        return true;
+      };
+    addTearDown(() => client.close(force: true));
+    final req = await client.getUrl(
+      Uri.parse('https://127.0.0.1:$port/viewer/x'),
+    );
+    final res = await req.close();
+    await res.drain<void>();
+    expect(res.statusCode, 200);
+    expect(shown, print);
+
+    // Back to this computer: the same certificate the next time.
+    await s.setNetwork(on: false);
+    expect(seen.fingerprint, isNull);
+    expect(await status(port), 200);
+    await s.setNetwork(on: true);
+    expect(seen.fingerprint, print);
   });
 }

@@ -13,6 +13,17 @@ class ViewerShareDispatcher implements ViewerShareServiceListener {
 
   /// A service's listener does not wait (studio-rules §1).
   @override
-  void onShare({int? port, ViewShareFault? fault}) =>
-      _store.dispatch(ShowViewShareAction(port: port, fault: fault));
+  void onShare({
+    int? port,
+    ViewShareFault? fault,
+    String? host,
+    String? fingerprint,
+  }) => _store.dispatch(
+    ShowViewShareAction(
+      port: port,
+      fault: fault,
+      host: host,
+      fingerprint: fingerprint,
+    ),
+  );
 }

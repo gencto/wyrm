@@ -3182,5 +3182,11 @@
     "viewsShareFailed": "On, but not served: the server did not start. See the log.",
     "viewsActCopyLink": "Copy link",
     "viewsActCopyLinkNote": "The address of this view for a browser.",
-    "viewsActCopyLinkNothing": "Share views and publish the project first."
+    "viewsActCopyLinkNothing": "Share views and publish the project first.",
+    "viewsActShareNetwork": "Open to the network",
+    "viewsActShareNetworkStop": "This computer only",
+    "viewsActShareNetworkNote": "Now only a browser on this computer opens the views. Open them to other computers over HTTPS.",
+    "viewsActShareNetworkOn": "Other computers open the views over HTTPS. Studio's certificate is its own, so a browser warns once: compare the SHA-256 fingerprint it shows with {fingerprint}",
+    "@viewsActShareNetworkOn": {"placeholders": {"fingerprint": {"type": "String"}}},
+    "viewsActShareNetworkWaits": "On. Other computers open the views over HTTPS once they are shared."
 }

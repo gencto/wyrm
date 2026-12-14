@@ -8,6 +8,7 @@ import 'package:business/redux/views/actions/publish_view_project_action.dart';
 import 'package:business/redux/views/actions/remove_view_project_action.dart';
 import 'package:business/redux/views/actions/set_view_project_meta_action.dart';
 import 'package:business/redux/views/actions/set_view_share_action.dart';
+import 'package:business/redux/views/actions/set_view_share_network_action.dart';
 import 'package:business/redux/views/actions/unpublish_view_project_action.dart';
 import 'package:business/wyrm/decode/view_props.dart';
 import 'package:business/wyrm/views/new_view_project.dart';
@@ -99,6 +100,12 @@ Future<void> runViewsAction(BuildContext context, ViewsAction a) async {
       await StoreProvider.dispatchAndWait<AppState>(
         context,
         SetViewShareAction(on: !share.on),
+      );
+    case .shareNetwork:
+      final share = StoreProvider.state<AppState>(context).views.share;
+      await StoreProvider.dispatchAndWait<AppState>(
+        context,
+        SetViewShareNetworkAction(on: !share.network),
       );
     case .copyLink:
       final share = StoreProvider.state<AppState>(context).views.share;

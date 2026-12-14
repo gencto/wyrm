@@ -26,10 +26,9 @@ ViewsVm viewsVmOf(Selectors r) => ViewsVm(
 /// *Share views* as Views draws it.
 ViewsShareVm viewsShareOf(ViewShare share) => ViewsShareVm(
   on: share.on,
-  address: switch (share.port) {
-    final p? => 'http://127.0.0.1:$p',
-    null => null,
-  },
+  address: share.address,
+  network: share.network,
+  fingerprint: share.fingerprint,
   fault: switch (share.fault) {
     ViewShareFault.portBusy => .portBusy,
     ViewShareFault.noViewer => .noViewer,

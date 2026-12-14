@@ -18,13 +18,32 @@ abstract class ViewShare with _$ViewShare {
 
     /// Why it does not listen though [on] and somebody is logged in.
     ViewShareFault? fault,
+
+    /// *Open to the network* is on (kept in Studio's settings): other
+    /// computers may open the views, over HTTPS; off: this computer only.
+    @Default(false) bool network,
+
+    /// The address of this computer other computers reach it at, while
+    /// the server listens for them; null: this computer only.
+    String? host,
+
+    /// SHA-256 of the certificate the server presents to other computers
+    /// (`AB:CD:…`); null while it serves this computer only.
+    String? fingerprint,
   }) = _ViewShare;
 
   const ViewShare._();
 
+  /// Where the views are served now; null while they are not.
+  String? get address => switch ((port, host)) {
+    (final p?, final h?) => 'https://$h:$p',
+    (final p?, null) => 'http://127.0.0.1:$p',
+    _ => null,
+  };
+
   /// The address of the published project [id] while the server listens.
-  String? linkOf(String id) => switch (port) {
-    final p? => 'http://127.0.0.1:$p/viewer/${Uri.encodeComponent(id)}',
+  String? linkOf(String id) => switch (address) {
+    final a? => '$a/viewer/${Uri.encodeComponent(id)}',
     null => null,
   };
 }

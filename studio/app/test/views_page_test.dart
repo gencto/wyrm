@@ -306,6 +306,26 @@ void main() {
     await tester.pumpAndSettle();
     expect(clipboard.text, link);
 
+    // Open to the network: the link is the computer's HTTPS address and
+    // the row names the certificate's fingerprint.
+    expect(
+      find.textContaining('only a browser on this computer'),
+      findsOneWidget,
+    );
+    await tapShown(tester, find.text('Open to the network'));
+    await tester.pumpAndSettle();
+    expect(store.state.views.share.network, isTrue);
+    expect(find.text('This computer only'), findsOneWidget);
+    store.dispatchSync(
+      ShowViewShareAction(port: 8480, host: '10.0.0.7', fingerprint: 'AB:CD'),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      page(tester).vm.projects.single.link,
+      'https://10.0.0.7:8480/viewer/boiler-room',
+    );
+    expect(find.textContaining('AB:CD'), findsOneWidget);
+
     // A fault is said in the row, and the link goes.
     store.dispatchSync(ShowViewShareAction(fault: ViewShareFault.portBusy));
     await tester.pumpAndSettle();

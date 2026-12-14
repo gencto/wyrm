@@ -25320,6 +25320,56 @@ class S {
       args: [],
     );
   }
+
+  /// `Open to the network`
+  String get viewsActShareNetwork {
+    return Intl.message(
+      'Open to the network',
+      name: 'viewsActShareNetwork',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `This computer only`
+  String get viewsActShareNetworkStop {
+    return Intl.message(
+      'This computer only',
+      name: 'viewsActShareNetworkStop',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Now only a browser on this computer opens the views. Open them to other computers over HTTPS.`
+  String get viewsActShareNetworkNote {
+    return Intl.message(
+      'Now only a browser on this computer opens the views. Open them to other computers over HTTPS.',
+      name: 'viewsActShareNetworkNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Other computers open the views over HTTPS. Studio's certificate is its own, so a browser warns once: compare the SHA-256 fingerprint it shows with {fingerprint}`
+  String viewsActShareNetworkOn(String fingerprint) {
+    return Intl.message(
+      'Other computers open the views over HTTPS. Studio\'s certificate is its own, so a browser warns once: compare the SHA-256 fingerprint it shows with $fingerprint',
+      name: 'viewsActShareNetworkOn',
+      desc: '',
+      args: [fingerprint],
+    );
+  }
+
+  /// `On. Other computers open the views over HTTPS once they are shared.`
+  String get viewsActShareNetworkWaits {
+    return Intl.message(
+      'On. Other computers open the views over HTTPS once they are shared.',
+      name: 'viewsActShareNetworkWaits',
+      desc: '',
+      args: [],
+    );
+  }
 }
 
 class AppLocalizationDelegate extends LocalizationsDelegate<S> {

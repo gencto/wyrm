@@ -6,19 +6,24 @@ import '../../common/action.dart';
 /// What the sharing server does now (ADR 0057): the port it listens on, or
 /// why it does not. The setting stays as it is.
 class ShowViewShareAction extends Action {
-  ShowViewShareAction({this.port, this.fault});
+  ShowViewShareAction({this.port, this.fault, this.host, this.fingerprint});
 
   final int? port;
   final ViewShareFault? fault;
 
+  /// There while it listens for other computers.
+  final String? host;
+  final String? fingerprint;
+
   @override
   AppState? reduce() {
     final was = state.views.share;
-    if (was.port == port && was.fault == fault) {
-      return null;
-    }
-    return state.copyWith.views(
-      share: was.copyWith(port: port, fault: fault),
+    final now = was.copyWith(
+      port: port,
+      fault: fault,
+      host: host,
+      fingerprint: fingerprint,
     );
+    return now == was ? null : state.copyWith.views(share: now);
   }
 }

@@ -1503,77 +1503,80 @@ class MessageLookup extends MessageLookupByLibrary {
 
   static String m640(keys) => "${keys} saves · Esc discards the changes";
 
-  static String m641(address) =>
+  static String m641(fingerprint) =>
+      "Other computers open the views over HTTPS. Studio\'s certificate is its own, so a browser warns once: compare the SHA-256 fingerprint it shows with ${fingerprint}";
+
+  static String m642(address) =>
       "Studio serves published views at ${address} while it runs.";
 
-  static String m642(roles) =>
+  static String m643(roles) =>
       "admins only (it named the roles ${roles}; pick groups in Details…)";
 
-  static String m643(n) => "${n} active";
+  static String m644(n) => "${n} active";
 
-  static String m644(who, when) => "${who} · ${when}";
+  static String m645(who, when) => "${who} · ${when}";
 
-  static String m645(action, key) => "Run ${action} on ${key}?";
+  static String m646(action, key) => "Run ${action} on ${key}?";
 
-  static String m646(value, key) => "Write ${value} to ${key}?";
+  static String m647(value, key) => "Write ${value} to ${key}?";
 
-  static String m647(n) => "v${n} · draft changed";
+  static String m648(n) => "v${n} · draft changed";
 
-  static String m648(id) => "Its id will be ${id}";
+  static String m649(id) => "Its id will be ${id}";
 
-  static String m649(roles) =>
+  static String m650(roles) =>
       "This view was limited to the roles ${roles}. Views now open by company groups, so until you save it opens for admins only. Name groups here; saved with none, everyone who logs in may open it.";
 
-  static String m650(n) =>
+  static String m651(n) =>
       "${Intl.plural(n, zero: 'no pages', one: '1 page', other: '${n} pages')}";
 
-  static String m651(n) => "v${n} published";
+  static String m652(n) => "v${n} published";
 
-  static String m652(name) =>
+  static String m653(name) =>
       "${name} with its draft and every version is removed from this computer. This cannot be undone.";
 
-  static String m653(page) => "There is no page ${page} to open.";
+  static String m654(page) => "There is no page ${page} to open.";
 
-  static String m654(action, key) => "Ran ${action} on ${key}";
+  static String m655(action, key) => "Ran ${action} on ${key}";
 
-  static String m655(action, key, answer) =>
+  static String m656(action, key, answer) =>
       "Ran ${action} on ${key}: ${answer}";
 
-  static String m656(value, key) => "Wrote ${value} to ${key}";
+  static String m657(value, key) => "Wrote ${value} to ${key}";
 
-  static String m657(port) =>
+  static String m658(port) =>
       "On, but not served: another program uses the port ${port}.";
 
-  static String m658(part) => "${part} is not in the catalog";
+  static String m659(part) => "${part} is not in the catalog";
 
-  static String m659(n, who, when) => "v${n} · ${who} · ${when}";
+  static String m660(n, who, when) => "v${n} · ${who} · ${when}";
 
-  static String m660(n) => "v${n} withdrawn";
+  static String m661(n) => "v${n} withdrawn";
 
-  static String m661(n, who) => "${n} waiting to be let in: ${who}";
+  static String m662(n, who) => "${n} waiting to be let in: ${who}";
 
-  static String m662(value) => "was ${value}";
+  static String m663(value) => "was ${value}";
 
-  static String m663(n) => "Watch groups · ${n}";
+  static String m664(n) => "Watch groups · ${n}";
 
-  static String m664(mode) =>
+  static String m665(mode) =>
       "With require_approval “${mode}”, the plan of a pick runs its write steps without a person. The tag is the assistant\'s guess, not a check. Read a tile before you pick it.";
 
-  static String m665(role, by, end) => "${role} given by ${by} (${end})";
+  static String m666(role, by, end) => "${role} given by ${by} (${end})";
 
-  static String m666(roles, method) => "${roles} from your groups in ${method}";
+  static String m667(roles, method) => "${roles} from your groups in ${method}";
 
-  static String m667(user) => "Welcome, ${user}";
+  static String m668(user) => "Welcome, ${user}";
 
-  static String m668(value) => "would run on ${value}";
+  static String m669(value) => "would run on ${value}";
 
-  static String m669(value) => "would send ${value}";
+  static String m670(value) => "would send ${value}";
 
-  static String m670(value) => "would write ${value}";
+  static String m671(value) => "would write ${value}";
 
-  static String m671(level) => "Turning this on needs ${level} level";
+  static String m672(level) => "Turning this on needs ${level} level";
 
-  static String m672(site) => "wyrmd on ${site}";
+  static String m673(site) => "wyrmd on ${site}";
 
   final messages = _notInlinedMessages(_notInlinedMessages);
   static Map<String, Function> _notInlinedMessages(_) => <String, Function>{
@@ -6185,10 +6188,23 @@ class MessageLookup extends MessageLookupByLibrary {
       "The draft and every version leave this computer.",
     ),
     "viewsActShare": MessageLookupByLibrary.simpleMessage("Share views"),
+    "viewsActShareNetwork": MessageLookupByLibrary.simpleMessage(
+      "Open to the network",
+    ),
+    "viewsActShareNetworkNote": MessageLookupByLibrary.simpleMessage(
+      "Now only a browser on this computer opens the views. Open them to other computers over HTTPS.",
+    ),
+    "viewsActShareNetworkOn": m641,
+    "viewsActShareNetworkStop": MessageLookupByLibrary.simpleMessage(
+      "This computer only",
+    ),
+    "viewsActShareNetworkWaits": MessageLookupByLibrary.simpleMessage(
+      "On. Other computers open the views over HTTPS once they are shared.",
+    ),
     "viewsActShareNote": MessageLookupByLibrary.simpleMessage(
       "Published views open in a browser on this computer. Each viewer logs in as themselves.",
     ),
-    "viewsActShareOn": m641,
+    "viewsActShareOn": m642,
     "viewsActShareStop": MessageLookupByLibrary.simpleMessage(
       "Stop sharing views",
     ),
@@ -6202,23 +6218,23 @@ class MessageLookup extends MessageLookupByLibrary {
     "viewsActUnpublishNothing": MessageLookupByLibrary.simpleMessage(
       "It is not published.",
     ),
-    "viewsAdminsOnly": m642,
-    "viewsAlarmsActive": m643,
+    "viewsAdminsOnly": m643,
+    "viewsAlarmsActive": m644,
     "viewsAlarmsNone": MessageLookupByLibrary.simpleMessage("No active alarms"),
     "viewsBack": MessageLookupByLibrary.simpleMessage("Back"),
     "viewsBadQuality": MessageLookupByLibrary.simpleMessage("bad quality"),
     "viewsCancel": MessageLookupByLibrary.simpleMessage("Cancel"),
-    "viewsChangedBy": m644,
+    "viewsChangedBy": m645,
     "viewsClosed": MessageLookupByLibrary.simpleMessage("closed"),
     "viewsColChanged": MessageLookupByLibrary.simpleMessage("Changed"),
     "viewsColPages": MessageLookupByLibrary.simpleMessage("Pages"),
     "viewsColState": MessageLookupByLibrary.simpleMessage("State"),
     "viewsColView": MessageLookupByLibrary.simpleMessage("View"),
-    "viewsConfirmRun": m645,
+    "viewsConfirmRun": m646,
     "viewsConfirmRunTitle": MessageLookupByLibrary.simpleMessage(
       "Run this action?",
     ),
-    "viewsConfirmSet": m646,
+    "viewsConfirmSet": m647,
     "viewsConfirmSetTitle": MessageLookupByLibrary.simpleMessage(
       "Write this value?",
     ),
@@ -6228,7 +6244,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "viewsDensityKiosk": MessageLookupByLibrary.simpleMessage("Kiosk"),
     "viewsDensityPanel": MessageLookupByLibrary.simpleMessage("Panel"),
     "viewsDetailsTitle": MessageLookupByLibrary.simpleMessage("View details"),
-    "viewsDraftChanged": m647,
+    "viewsDraftChanged": m648,
     "viewsEmpty": MessageLookupByLibrary.simpleMessage(
       "The document draws nothing.",
     ),
@@ -6267,7 +6283,7 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "viewsNew": MessageLookupByLibrary.simpleMessage("New view"),
     "viewsNewDescription": MessageLookupByLibrary.simpleMessage("Description"),
-    "viewsNewId": m648,
+    "viewsNewId": m649,
     "viewsNewIdNone": MessageLookupByLibrary.simpleMessage(
       "Type a name with a letter or a digit.",
     ),
@@ -6300,33 +6316,33 @@ class MessageLookup extends MessageLookupByLibrary {
     "viewsOpensKnown": MessageLookupByLibrary.simpleMessage(
       "Groups Studio knows",
     ),
-    "viewsOpensLegacy": m649,
+    "viewsOpensLegacy": m650,
     "viewsOpensNote": MessageLookupByLibrary.simpleMessage(
       "Only people of these company groups (and admins) open the published view; a local account opens it only when no group is named. This decides who sees the screens, not the data: each value and action still needs the viewer\'s own rights.",
     ),
-    "viewsPagesCount": m650,
+    "viewsPagesCount": m651,
     "viewsPaste": MessageLookupByLibrary.simpleMessage("Paste JSONL"),
     "viewsPasted": MessageLookupByLibrary.simpleMessage("Pasted"),
     "viewsProject": MessageLookupByLibrary.simpleMessage("Project"),
-    "viewsPublished": m651,
+    "viewsPublished": m652,
     "viewsRefine": MessageLookupByLibrary.simpleMessage(
       "Apply the refine turn",
     ),
-    "viewsRemoveMessage": m652,
+    "viewsRemoveMessage": m653,
     "viewsRemoveTitle": MessageLookupByLibrary.simpleMessage(
       "Remove this view?",
     ),
     "viewsResult": MessageLookupByLibrary.simpleMessage("Last action"),
-    "viewsResultNoPage": m653,
-    "viewsResultRan": m654,
-    "viewsResultRanAnswer": m655,
-    "viewsResultWrote": m656,
+    "viewsResultNoPage": m654,
+    "viewsResultRan": m655,
+    "viewsResultRanAnswer": m656,
+    "viewsResultWrote": m657,
     "viewsRun": MessageLookupByLibrary.simpleMessage("Run"),
     "viewsRunning": MessageLookupByLibrary.simpleMessage("running"),
     "viewsSample": MessageLookupByLibrary.simpleMessage("Sample"),
     "viewsSave": MessageLookupByLibrary.simpleMessage("Save"),
     "viewsSaveProject": MessageLookupByLibrary.simpleMessage("Save to Studio"),
-    "viewsShareBusy": m657,
+    "viewsShareBusy": m658,
     "viewsShareFailed": MessageLookupByLibrary.simpleMessage(
       "On, but not served: the server did not start. See the log.",
     ),
@@ -6346,12 +6362,12 @@ class MessageLookup extends MessageLookupByLibrary {
     "viewsTemplateEmpty": MessageLookupByLibrary.simpleMessage("Empty"),
     "viewsTitle": MessageLookupByLibrary.simpleMessage("Views"),
     "viewsUncertain": MessageLookupByLibrary.simpleMessage("uncertain"),
-    "viewsUnknownPart": m658,
-    "viewsVersionLine": m659,
+    "viewsUnknownPart": m659,
+    "viewsVersionLine": m660,
     "viewsWidthDesktop": MessageLookupByLibrary.simpleMessage("Desktop"),
     "viewsWidthPanel": MessageLookupByLibrary.simpleMessage("Panel 10\""),
     "viewsWidthPhone": MessageLookupByLibrary.simpleMessage("Phone"),
-    "viewsWithdrawn": m660,
+    "viewsWithdrawn": m661,
     "viewsWrite": MessageLookupByLibrary.simpleMessage("Write"),
     "viewsYes": MessageLookupByLibrary.simpleMessage("yes"),
     "waitNotRead": MessageLookupByLibrary.simpleMessage(
@@ -6363,19 +6379,19 @@ class MessageLookup extends MessageLookupByLibrary {
     "waitingInQuarantine": MessageLookupByLibrary.simpleMessage(
       "Waiting in quarantine",
     ),
-    "waitingToBeLetIn": m661,
-    "wasValue": m662,
+    "waitingToBeLetIn": m662,
+    "wasValue": m663,
     "wasWord": MessageLookupByLibrary.simpleMessage("was"),
     "watchGroup": MessageLookupByLibrary.simpleMessage("Watch group"),
-    "watchGroups": m663,
-    "waysCaution": m664,
+    "watchGroups": m664,
+    "waysCaution": m665,
     "waysNote": MessageLookupByLibrary.simpleMessage(
       "A pick is a new ask. Its plan is checked and waits for your approval, step by step.",
     ),
     "waysOut": MessageLookupByLibrary.simpleMessage("Ways out"),
-    "welcomeRoleByHand": m665,
-    "welcomeRolesFromGroups": m666,
-    "welcomeUser": m667,
+    "welcomeRoleByHand": m666,
+    "welcomeRolesFromGroups": m667,
+    "welcomeUser": m668,
     "whatItRead": MessageLookupByLibrary.simpleMessage("What it read"),
     "whyAnnounce": MessageLookupByLibrary.simpleMessage(
       "The broker may have gateway.announce off (hardened sites), or its gateway listens on loopback only.",
@@ -6436,10 +6452,10 @@ class MessageLookup extends MessageLookupByLibrary {
     "wordOrderReason": MessageLookupByLibrary.simpleMessage(
       "Set by the data type: its _wswap, _bswap or _wbswap suffix.",
     ),
-    "wouldRun": m668,
-    "wouldSend": m669,
-    "wouldWrite": m670,
-    "writableNeeds": m671,
+    "wouldRun": m669,
+    "wouldSend": m670,
+    "wouldWrite": m671,
+    "writableNeeds": m672,
     "wrongPassword": MessageLookupByLibrary.simpleMessage(
       "User or password is wrong. Ask an administrator to reset it; the gateway never sends it by mail.",
     ),
@@ -6452,7 +6468,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "wsSites": MessageLookupByLibrary.simpleMessage("Sites"),
     "wsSystem": MessageLookupByLibrary.simpleMessage("System"),
     "wsViews": MessageLookupByLibrary.simpleMessage("Views"),
-    "wyrmdOn": m672,
+    "wyrmdOn": m673,
     "yes": MessageLookupByLibrary.simpleMessage("yes"),
     "youTag": MessageLookupByLibrary.simpleMessage("YOU"),
     "yourAnswers": MessageLookupByLibrary.simpleMessage("Your answers"),

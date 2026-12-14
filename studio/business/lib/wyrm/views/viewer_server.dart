@@ -29,11 +29,13 @@ typedef ServedProject = Future<String?> Function(String id, ProjectViewer who);
 ///   that is no file is the viewer's page (it reads the project's id from
 ///   the address).
 ///
-/// It listens on loopback only: a password crosses it, so another address
-/// needs TLS (ADR 0057 decision 4), which is not built yet. A request
-/// whose `Host` is not the address it listens on is refused: a page of
-/// another site that names this port must not reach the gateway through
-/// it.
+/// A password crosses it, so it listens on loopback, or on every address
+/// of the computer only over TLS (ADR 0057 decision 4): [start] refuses a
+/// plain listener off loopback. On loopback a request whose `Host` is not
+/// the address it listens on is refused: a page of another site that
+/// names this port must not reach the gateway through it. Over TLS a
+/// browser checks the certificate against the name it asked for, which
+/// such a page cannot pass.
 final class ViewerServer {
   ViewerServer({
     required this.gateway,
@@ -54,14 +56,19 @@ final class ViewerServer {
   final Directory? webRoot;
 
   HttpServer? _server;
+  var _secure = false;
   final _sockets = <WebSocket>{};
 
   /// The port it listens on; null while it does not.
   int? get port => _server?.port;
 
-  /// Starts listening on loopback, on [port] (0: any free one).
-  Future<int> start({int port = 0}) async {
-    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, port);
+  /// Starts listening on [port] (0: any free one): on loopback, or with
+  /// [tls] on every IPv4 address of the computer.
+  Future<int> start({int port = 0, SecurityContext? tls}) async {
+    final server = tls == null
+        ? await HttpServer.bind(InternetAddress.loopbackIPv4, port)
+        : await HttpServer.bindSecure(InternetAddress.anyIPv4, port, tls);
+    _secure = tls != null;
     _server = server;
     server.listen(
       (request) => unawaited(_serve(request)),
@@ -114,7 +121,9 @@ final class ViewerServer {
   bool _ownHost(HttpRequest request) {
     final host = request.headers.host;
     return request.headers.port == _server?.port &&
-        (host == 'localhost' || host == InternetAddress.loopbackIPv4.address);
+        (_secure ||
+            host == 'localhost' ||
+            host == InternetAddress.loopbackIPv4.address);
   }
 
   Future<void> _plain(HttpRequest request, int status) async {
