@@ -258,14 +258,10 @@ impl Scale {
         }
         let scaled = (x - self.offset) / self.factor;
         match self.ty {
-            ValueType::Float32 => {
-                // the narrowing is the encoding itself
-                let f = scaled as f32;
-                if !f.is_finite() {
-                    return bad(format!("{x} is out of the float32 range"));
-                }
-                Ok(u64::from(f.to_bits()))
-            }
+            ValueType::Float32 => match single(scaled) {
+                Some(f) => Ok(u64::from(f.to_bits())),
+                None => bad(format!("{x} is out of the float32 range")),
+            },
             ValueType::Float64 => Ok(scaled.to_bits()),
             ValueType::Unsigned | ValueType::Bool | ValueType::Signed => {
                 let n =
@@ -322,6 +318,16 @@ pub fn u64_f64(n: u64) -> f64 {
 
 fn i64_f64(n: i64) -> f64 {
     n as f64
+}
+
+/// `x` as the nearest float32, or `None` out of its range.
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "rounding to the nearest f32 is the conversion; out of range is refused"
+)]
+fn single(x: f64) -> Option<f32> {
+    let f = x as f32;
+    f.is_finite().then_some(f)
 }
 
 #[cfg(test)]

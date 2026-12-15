@@ -398,14 +398,7 @@ pub fn parse(text: &str) -> Result<Dbc, DbcError> {
         at: 0,
     };
     let mut dbc = Dbc::default();
-    // message raw id → index
-    let mut index: BTreeMap<u64, usize> = BTreeMap::new();
-    // the names of the VFrameFormat enum, by index
-    let mut frame_formats: Vec<String> = Vec::new();
-    let mut val_types: Vec<(u64, String, u64)> = Vec::new();
-    let mut values: Vec<(u64, String, ValueTable)> = Vec::new();
-    let mut attrs: Vec<(String, Option<Target>, AttrValue)> = Vec::new();
-    let mut comments: Vec<(u64, Option<String>, String)> = Vec::new();
+    let mut p = Pending::default();
     while let Some(t) = r.peek().cloned() {
         let Tok::Word(kw) = &t.tok else {
             r.at += 1;
@@ -436,34 +429,7 @@ pub fn parse(text: &str) -> Result<Dbc, DbcError> {
                     r.at += 1;
                 }
             }
-            "BO_" => {
-                let raw = r.uint()?;
-                let Some((id, extended)) = message_id(raw) else {
-                    return r.err(format!("message id {raw} is not a CAN identifier"));
-                };
-                let name = r.word()?;
-                r.punct(':')?;
-                let length = usize::try_from(r.uint()?).unwrap_or(usize::MAX);
-                if length > 1785 {
-                    return r.err(format!("message {name}: length {length}"));
-                }
-                let transmitter = r.word()?;
-                if dbc.messages.len() >= MAX_MESSAGES {
-                    return r.err(format!("more than {MAX_MESSAGES} messages"));
-                }
-                index.insert(raw, dbc.messages.len());
-                dbc.messages.push(Message {
-                    id,
-                    extended,
-                    name,
-                    length,
-                    transmitter,
-                    signals: Vec::new(),
-                    cycle_ms: None,
-                    frame_format: None,
-                    comment: String::new(),
-                });
-            }
+            "BO_" => message(&mut r, &mut dbc, &mut p)?,
             "SG_" => {
                 let s = signal(&mut r)?;
                 let Some(m) = dbc.messages.last_mut() else {
@@ -483,109 +449,44 @@ pub fn parse(text: &str) -> Result<Dbc, DbcError> {
                     why: "extended multiplexing (SG_MUL_VAL_) is not supported".into(),
                 })
             }
-            "VAL_" => {
-                let id = r.uint()?;
-                let sig = r.word()?;
-                let mut table = Vec::new();
-                while !r.peek().is_some_and(|t| t.tok == Tok::Punct(';')) {
-                    if r.peek().is_none() {
-                        return r.err("VAL_ without ';'");
-                    }
-                    let n = r.int()?;
-                    let text = r.string()?;
-                    table.push((n, text));
-                }
-                r.eat(';');
-                values.push((id, sig, table));
-            }
+            "VAL_" => p.values.push(value_table(&mut r)?),
             "SIG_VALTYPE_" => {
                 let id = r.uint()?;
                 let sig = r.word()?;
                 r.eat(':');
                 let ty = r.uint()?;
                 r.eat(';');
-                val_types.push((id, sig, ty));
+                p.val_types.push((id, sig, ty));
             }
-            "CM_" => match r.peek().map(|t| t.tok.clone()) {
-                Some(Tok::Word(w)) if w == "BO_" => {
-                    r.at += 1;
-                    let id = r.uint()?;
-                    let text = r.string()?;
-                    r.eat(';');
-                    comments.push((id, None, text));
-                }
-                Some(Tok::Word(w)) if w == "SG_" => {
-                    r.at += 1;
-                    let id = r.uint()?;
-                    let sig = r.word()?;
-                    let text = r.string()?;
-                    r.eat(';');
-                    comments.push((id, Some(sig), text));
-                }
-                _ => {
-                    dbc.skipped += 1;
-                    r.skip_statement();
-                }
-            },
-            "BA_DEF_" => {
-                // BA_DEF_ [BO_|SG_|BU_|EV_] "Name" ENUM "a","b";
-                if matches!(r.peek().map(|t| &t.tok), Some(Tok::Word(_))) {
-                    r.at += 1;
-                }
-                let name = r.string()?;
-                if matches!(r.peek().map(|t| &t.tok), Some(Tok::Word(w)) if w == "ENUM") {
-                    r.at += 1;
-                    let mut names = Vec::new();
-                    while let Some(Tok::Str(s)) = r.peek().map(|t| t.tok.clone()) {
-                        names.push(s);
-                        r.at += 1;
-                        r.eat(',');
-                    }
-                    if name == "VFrameFormat" {
-                        frame_formats = names;
-                    }
-                }
-                r.skip_statement();
-            }
-            "BA_" => {
-                let name = r.string()?;
-                let target = match r.peek().map(|t| t.tok.clone()) {
-                    Some(Tok::Word(w)) if w == "BO_" => {
-                        r.at += 1;
-                        Some((r.uint()?, None))
-                    }
-                    Some(Tok::Word(w)) if w == "SG_" => {
-                        r.at += 1;
-                        let id = r.uint()?;
-                        Some((id, Some(r.word()?)))
-                    }
-                    // on a node or an environment variable: not used
-                    Some(Tok::Word(w)) if w.ends_with('_') => {
-                        dbc.skipped += 1;
-                        r.skip_statement();
-                        continue;
-                    }
-                    _ => None,
-                };
-                let value = match r.next() {
-                    Some(Tok::Num(n)) => match n.parse::<f64>() {
-                        Ok(v) => AttrValue::Num(v),
-                        Err(e) => return r.err(format!("{n}: {e}")),
-                    },
-                    Some(Tok::Str(s)) => AttrValue::Text(s),
-                    _ => return r.err("expected an attribute value"),
-                };
-                r.eat(';');
-                attrs.push((name, target, value));
-            }
+            "CM_" => comment(&mut r, &mut dbc, &mut p)?,
+            "BA_DEF_" => attr_def(&mut r, &mut p)?,
+            "BA_" => attr(&mut r, &mut dbc, &mut p)?,
             _ => {
                 dbc.skipped += 1;
                 r.skip_statement();
             }
         }
     }
-    let find = |dbc: &mut Dbc, id: u64, sig: Option<&str>| -> Option<(usize, Option<usize>)> {
-        let m = *index.get(&id)?;
+    apply(&mut dbc, p);
+    Ok(dbc)
+}
+
+/// What later statements add to the messages, applied once every message is read.
+#[derive(Default)]
+struct Pending {
+    /// message raw id → index
+    index: BTreeMap<u64, usize>,
+    /// the names of the VFrameFormat enum, by index
+    frame_formats: Vec<String>,
+    val_types: Vec<(u64, String, u64)>,
+    values: Vec<(u64, String, ValueTable)>,
+    attrs: Vec<(String, Option<Target>, AttrValue)>,
+    comments: Vec<(u64, Option<String>, String)>,
+}
+
+impl Pending {
+    fn find(&self, dbc: &Dbc, id: u64, sig: Option<&str>) -> Option<(usize, Option<usize>)> {
+        let m = *self.index.get(&id)?;
         match sig {
             None => Some((m, None)),
             Some(s) => {
@@ -598,91 +499,228 @@ pub fn parse(text: &str) -> Result<Dbc, DbcError> {
                 Some((m, Some(i)))
             }
         }
+    }
+
+    fn signal<'a>(&self, dbc: &'a mut Dbc, id: u64, sig: &str) -> Option<&'a mut Signal> {
+        let (m, i) = self.find(dbc, id, Some(sig))?;
+        dbc.messages.get_mut(m)?.signals.get_mut(i?)
+    }
+
+    fn message<'a>(&self, dbc: &'a mut Dbc, id: u64) -> Option<&'a mut Message> {
+        let m = *self.index.get(&id)?;
+        dbc.messages.get_mut(m)
+    }
+}
+
+/// `BO_ id name : length transmitter`
+fn message(r: &mut Reader, dbc: &mut Dbc, p: &mut Pending) -> Result<(), DbcError> {
+    let raw = r.uint()?;
+    let Some((id, extended)) = message_id(raw) else {
+        return r.err(format!("message id {raw} is not a CAN identifier"));
     };
-    for (id, sig, ty) in val_types {
-        if let Some((m, Some(i))) = find(&mut dbc, id, Some(&sig)) {
-            if let Some(s) = dbc.messages.get_mut(m).and_then(|m| m.signals.get_mut(i)) {
-                s.ty = match ty {
-                    1 => ValueType::Float32,
-                    2 => ValueType::Float64,
-                    _ => s.ty,
-                };
+    let name = r.word()?;
+    r.punct(':')?;
+    let length = usize::try_from(r.uint()?).unwrap_or(usize::MAX);
+    if length > 1785 {
+        return r.err(format!("message {name}: length {length}"));
+    }
+    let transmitter = r.word()?;
+    if dbc.messages.len() >= MAX_MESSAGES {
+        return r.err(format!("more than {MAX_MESSAGES} messages"));
+    }
+    p.index.insert(raw, dbc.messages.len());
+    dbc.messages.push(Message {
+        id,
+        extended,
+        name,
+        length,
+        transmitter,
+        signals: Vec::new(),
+        cycle_ms: None,
+        frame_format: None,
+        comment: String::new(),
+    });
+    Ok(())
+}
+
+/// `VAL_ id signal n "text" … ;`
+fn value_table(r: &mut Reader) -> Result<(u64, String, ValueTable), DbcError> {
+    let id = r.uint()?;
+    let sig = r.word()?;
+    let mut table = Vec::new();
+    while !r.peek().is_some_and(|t| t.tok == Tok::Punct(';')) {
+        if r.peek().is_none() {
+            return r.err("VAL_ without ';'");
+        }
+        let n = r.int()?;
+        let text = r.string()?;
+        table.push((n, text));
+    }
+    r.eat(';');
+    Ok((id, sig, table))
+}
+
+/// `CM_ [BO_ id | SG_ id signal] "text";`
+fn comment(r: &mut Reader, dbc: &mut Dbc, p: &mut Pending) -> Result<(), DbcError> {
+    match r.peek().map(|t| t.tok.clone()) {
+        Some(Tok::Word(w)) if w == "BO_" => {
+            r.at += 1;
+            let id = r.uint()?;
+            let text = r.string()?;
+            r.eat(';');
+            p.comments.push((id, None, text));
+        }
+        Some(Tok::Word(w)) if w == "SG_" => {
+            r.at += 1;
+            let id = r.uint()?;
+            let sig = r.word()?;
+            let text = r.string()?;
+            r.eat(';');
+            p.comments.push((id, Some(sig), text));
+        }
+        _ => {
+            dbc.skipped += 1;
+            r.skip_statement();
+        }
+    }
+    Ok(())
+}
+
+/// `BA_DEF_ [BO_|SG_|BU_|EV_] "Name" ENUM "a","b";`: only the enum of VFrameFormat is kept.
+fn attr_def(r: &mut Reader, p: &mut Pending) -> Result<(), DbcError> {
+    if matches!(r.peek().map(|t| &t.tok), Some(Tok::Word(_))) {
+        r.at += 1;
+    }
+    let name = r.string()?;
+    if matches!(r.peek().map(|t| &t.tok), Some(Tok::Word(w)) if w == "ENUM") {
+        r.at += 1;
+        let mut names = Vec::new();
+        while let Some(Tok::Str(s)) = r.peek().map(|t| t.tok.clone()) {
+            names.push(s);
+            r.at += 1;
+            r.eat(',');
+        }
+        if name == "VFrameFormat" {
+            p.frame_formats = names;
+        }
+    }
+    r.skip_statement();
+    Ok(())
+}
+
+/// `BA_ "Name" [BO_ id | SG_ id signal] value;`
+fn attr(r: &mut Reader, dbc: &mut Dbc, p: &mut Pending) -> Result<(), DbcError> {
+    let name = r.string()?;
+    let target = match r.peek().map(|t| t.tok.clone()) {
+        Some(Tok::Word(w)) if w == "BO_" => {
+            r.at += 1;
+            Some((r.uint()?, None))
+        }
+        Some(Tok::Word(w)) if w == "SG_" => {
+            r.at += 1;
+            let id = r.uint()?;
+            Some((id, Some(r.word()?)))
+        }
+        // on a node or an environment variable: not used
+        Some(Tok::Word(w)) if w.ends_with('_') => {
+            dbc.skipped += 1;
+            r.skip_statement();
+            return Ok(());
+        }
+        _ => None,
+    };
+    let value = match r.next() {
+        Some(Tok::Num(n)) => match n.parse::<f64>() {
+            Ok(v) => AttrValue::Num(v),
+            Err(e) => return r.err(format!("{n}: {e}")),
+        },
+        Some(Tok::Str(s)) => AttrValue::Text(s),
+        _ => return r.err("expected an attribute value"),
+    };
+    r.eat(';');
+    p.attrs.push((name, target, value));
+    Ok(())
+}
+
+/// Puts what the later statements said into the messages and signals.
+fn apply(dbc: &mut Dbc, p: Pending) {
+    for (id, sig, ty) in &p.val_types {
+        if let Some(s) = p.signal(dbc, *id, sig) {
+            s.ty = match ty {
+                1 => ValueType::Float32,
+                2 => ValueType::Float64,
+                _ => s.ty,
+            };
+        }
+    }
+    for (id, sig, table) in &p.values {
+        if let Some(s) = p.signal(dbc, *id, sig) {
+            s.values = table.clone();
+        }
+    }
+    for (id, sig, text) in &p.comments {
+        match sig {
+            None => {
+                if let Some(m) = p.message(dbc, *id) {
+                    m.comment = text.clone();
+                }
+            }
+            Some(sig) => {
+                if let Some(s) = p.signal(dbc, *id, sig) {
+                    s.comment = text.clone();
+                }
             }
         }
     }
-    for (id, sig, table) in values {
-        if let Some((m, Some(i))) = find(&mut dbc, id, Some(&sig)) {
-            if let Some(s) = dbc.messages.get_mut(m).and_then(|m| m.signals.get_mut(i)) {
-                s.values = table;
+    for (name, target, value) in &p.attrs {
+        apply_attr(dbc, &p, name, target.as_ref(), value);
+    }
+}
+
+fn apply_attr(dbc: &mut Dbc, p: &Pending, name: &str, target: Option<&Target>, value: &AttrValue) {
+    let num = match value {
+        AttrValue::Num(v) => Some(*v),
+        AttrValue::Text(_) => None,
+    };
+    let whole_u32 = |v: f64| {
+        wyrm_core::value::whole(v)
+            .ok()
+            .and_then(|v| u32::try_from(v).ok())
+    };
+    match (name, target) {
+        ("ProtocolType", None) => {
+            dbc.j1939 = matches!(value, AttrValue::Text(t) if t == "J1939");
+        }
+        ("GenMsgCycleTime", Some((id, None))) => {
+            if let (Some(m), Some(v)) = (p.message(dbc, *id), num) {
+                m.cycle_ms = whole_u32(v).filter(|ms| *ms > 0);
             }
         }
-    }
-    for (id, sig, text) in comments {
-        match find(&mut dbc, id, sig.as_deref()) {
-            Some((m, None)) => {
-                if let Some(m) = dbc.messages.get_mut(m) {
-                    m.comment = text;
-                }
+        ("VFrameFormat", Some((id, None))) => {
+            let text = match value {
+                AttrValue::Text(t) => Some(t.as_str()),
+                AttrValue::Num(v) => wyrm_core::value::whole(*v)
+                    .ok()
+                    .and_then(|i| usize::try_from(i).ok())
+                    .and_then(|i| p.frame_formats.get(i))
+                    .map(String::as_str),
+            };
+            if let Some(m) = p.message(dbc, *id) {
+                m.frame_format = text.map(FrameFormat::of);
             }
-            Some((m, Some(i))) => {
-                if let Some(s) = dbc.messages.get_mut(m).and_then(|m| m.signals.get_mut(i)) {
-                    s.comment = text;
-                }
-            }
-            None => {}
         }
-    }
-    for (name, target, value) in attrs {
-        let num = match &value {
-            AttrValue::Num(v) => Some(*v),
-            AttrValue::Text(_) => None,
-        };
-        match (name.as_str(), target) {
-            ("ProtocolType", None) => {
-                dbc.j1939 = matches!(&value, AttrValue::Text(t) if t == "J1939");
+        ("GenSigStartValue", Some((id, Some(sig)))) => {
+            if let (Some(s), Some(v)) = (p.signal(dbc, *id, sig), num) {
+                s.start_value = Some(v);
             }
-            ("GenMsgCycleTime", Some((id, None))) => {
-                if let (Some((m, None)), Some(v)) = (find(&mut dbc, id, None), num) {
-                    let ms = wyrm_core::value::whole(v)
-                        .ok()
-                        .and_then(|v| u32::try_from(v).ok());
-                    if let Some(m) = dbc.messages.get_mut(m) {
-                        m.cycle_ms = ms.filter(|ms| *ms > 0);
-                    }
-                }
-            }
-            ("VFrameFormat", Some((id, None))) => {
-                let text = match &value {
-                    AttrValue::Text(t) => Some(t.as_str()),
-                    AttrValue::Num(v) => wyrm_core::value::whole(*v)
-                        .ok()
-                        .and_then(|i| usize::try_from(i).ok())
-                        .and_then(|i| frame_formats.get(i))
-                        .map(String::as_str),
-                };
-                if let Some((m, None)) = find(&mut dbc, id, None) {
-                    if let Some(m) = dbc.messages.get_mut(m) {
-                        m.frame_format = text.map(FrameFormat::of);
-                    }
-                }
-            }
-            ("GenSigStartValue" | "SPN", Some((id, Some(sig)))) => {
-                if let (Some((m, Some(i))), Some(v)) = (find(&mut dbc, id, Some(&sig)), num) {
-                    if let Some(s) = dbc.messages.get_mut(m).and_then(|m| m.signals.get_mut(i)) {
-                        if name == "SPN" {
-                            s.spn = wyrm_core::value::whole(v)
-                                .ok()
-                                .and_then(|v| u32::try_from(v).ok());
-                        } else {
-                            s.start_value = Some(v);
-                        }
-                    }
-                }
-            }
-            _ => dbc.skipped += 1,
         }
+        ("SPN", Some((id, Some(sig)))) => {
+            if let (Some(s), Some(v)) = (p.signal(dbc, *id, sig), num) {
+                s.spn = whole_u32(v);
+            }
+        }
+        _ => dbc.skipped += 1,
     }
-    Ok(dbc)
 }
 
 /// ` SG_ name [M|m<n>] : start|len@order sign (factor,offset) [min|max] "unit" receivers`
