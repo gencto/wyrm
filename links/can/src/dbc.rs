@@ -63,26 +63,38 @@ pub struct Message {
     pub transmitter: String,
     pub signals: Vec<Signal>,
     pub cycle_ms: Option<u32>,
-    /// The `VFrameFormat` attribute by name (`J1939PG`, `StandardCAN_FD`, …).
-    pub frame_format: Option<String>,
+    /// What the `VFrameFormat` attribute says, when the message has one.
+    pub frame_format: Option<FrameFormat>,
     pub comment: String,
+}
+
+/// The `VFrameFormat` of a message (`StandardCAN`, `J1939PG`,
+/// `ExtendedCAN_FD`, …), as two facts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FrameFormat {
+    pub j1939: bool,
+    pub fd: bool,
+}
+
+impl FrameFormat {
+    fn of(text: &str) -> FrameFormat {
+        FrameFormat {
+            j1939: text == "J1939PG",
+            fd: text.ends_with("_FD"),
+        }
+    }
 }
 
 impl Message {
     /// Whether the message is CAN FD by its frame format or its length.
     pub fn fd(&self) -> bool {
-        self.length > 8
-            || self
-                .frame_format
-                .as_deref()
-                .is_some_and(|f| f.ends_with("_FD"))
+        self.length > 8 || self.frame_format.is_some_and(|f| f.fd)
     }
 
     /// Whether the message is a J1939 parameter group.
     pub fn j1939(&self, database: bool) -> bool {
-        match self.frame_format.as_deref() {
-            Some("J1939PG") => true,
-            Some(_) => false,
+        match self.frame_format {
+            Some(f) => f.j1939,
             None => database && self.extended,
         }
     }
@@ -361,6 +373,11 @@ fn to_u16(r: &Reader, n: u64, what: &str) -> Result<u16, DbcError> {
     }
 }
 
+/// A value table: raw value → text.
+type ValueTable = Vec<(i64, String)>;
+/// What an attribute is on: a message, or a signal of it.
+type Target = (u64, Option<String>);
+
 /// An attribute's value as written.
 #[derive(Debug, Clone)]
 enum AttrValue {
@@ -383,10 +400,11 @@ pub fn parse(text: &str) -> Result<Dbc, DbcError> {
     let mut dbc = Dbc::default();
     // message raw id → index
     let mut index: BTreeMap<u64, usize> = BTreeMap::new();
-    let mut enums: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    // the names of the VFrameFormat enum, by index
+    let mut frame_formats: Vec<String> = Vec::new();
     let mut val_types: Vec<(u64, String, u64)> = Vec::new();
-    let mut values: Vec<(u64, String, Vec<(i64, String)>)> = Vec::new();
-    let mut attrs: Vec<(String, Option<(u64, Option<String>)>, AttrValue)> = Vec::new();
+    let mut values: Vec<(u64, String, ValueTable)> = Vec::new();
+    let mut attrs: Vec<(String, Option<Target>, AttrValue)> = Vec::new();
     let mut comments: Vec<(u64, Option<String>, String)> = Vec::new();
     while let Some(t) = r.peek().cloned() {
         let Tok::Word(kw) = &t.tok else {
@@ -452,7 +470,10 @@ pub fn parse(text: &str) -> Result<Dbc, DbcError> {
                     return r.err("a signal before any message");
                 };
                 if m.signals.len() >= MAX_SIGNALS {
-                    return r.err(format!("message {}: more than {MAX_SIGNALS} signals", m.name));
+                    return r.err(format!(
+                        "message {}: more than {MAX_SIGNALS} signals",
+                        m.name
+                    ));
                 }
                 m.signals.push(s);
             }
@@ -520,7 +541,9 @@ pub fn parse(text: &str) -> Result<Dbc, DbcError> {
                         r.at += 1;
                         r.eat(',');
                     }
-                    enums.insert(name, names);
+                    if name == "VFrameFormat" {
+                        frame_formats = names;
+                    }
                 }
                 r.skip_statement();
             }
@@ -536,7 +559,8 @@ pub fn parse(text: &str) -> Result<Dbc, DbcError> {
                         let id = r.uint()?;
                         Some((id, Some(r.word()?)))
                     }
-                    Some(Tok::Word(w)) if w == "BU_" || w == "EV_" => {
+                    // on a node or an environment variable: not used
+                    Some(Tok::Word(w)) if w.ends_with('_') => {
                         dbc.skipped += 1;
                         r.skip_statement();
                         continue;
@@ -565,7 +589,12 @@ pub fn parse(text: &str) -> Result<Dbc, DbcError> {
         match sig {
             None => Some((m, None)),
             Some(s) => {
-                let i = dbc.messages.get(m)?.signals.iter().position(|x| x.name == s)?;
+                let i = dbc
+                    .messages
+                    .get(m)?
+                    .signals
+                    .iter()
+                    .position(|x| x.name == s)?;
                 Some((m, Some(i)))
             }
         }
@@ -614,7 +643,9 @@ pub fn parse(text: &str) -> Result<Dbc, DbcError> {
             }
             ("GenMsgCycleTime", Some((id, None))) => {
                 if let (Some((m, None)), Some(v)) = (find(&mut dbc, id, None), num) {
-                    let ms = wyrm_core::value::whole(v).ok().and_then(|v| u32::try_from(v).ok());
+                    let ms = wyrm_core::value::whole(v)
+                        .ok()
+                        .and_then(|v| u32::try_from(v).ok());
                     if let Some(m) = dbc.messages.get_mut(m) {
                         m.cycle_ms = ms.filter(|ms| *ms > 0);
                     }
@@ -622,15 +653,16 @@ pub fn parse(text: &str) -> Result<Dbc, DbcError> {
             }
             ("VFrameFormat", Some((id, None))) => {
                 let text = match &value {
-                    AttrValue::Text(t) => Some(t.clone()),
+                    AttrValue::Text(t) => Some(t.as_str()),
                     AttrValue::Num(v) => wyrm_core::value::whole(*v)
                         .ok()
                         .and_then(|i| usize::try_from(i).ok())
-                        .and_then(|i| enums.get("VFrameFormat")?.get(i).cloned()),
+                        .and_then(|i| frame_formats.get(i))
+                        .map(String::as_str),
                 };
                 if let Some((m, None)) = find(&mut dbc, id, None) {
                     if let Some(m) = dbc.messages.get_mut(m) {
-                        m.frame_format = text;
+                        m.frame_format = text.map(FrameFormat::of);
                     }
                 }
             }
@@ -809,7 +841,10 @@ SIG_VALTYPE_ 1100 Level : 1;
         assert!(d.j1939);
         assert_eq!(d.messages.len(), 4);
         let e = &d.messages[0];
-        assert_eq!((e.id, e.extended, e.length, e.cycle_ms), (291, false, 8, Some(100)));
+        assert_eq!(
+            (e.id, e.extended, e.length, e.cycle_ms),
+            (291, false, 8, Some(100))
+        );
         assert_eq!(e.comment, "Engine values");
         let speed = &e.signals[0];
         assert_eq!((speed.start, speed.len, speed.factor), (0, 16, 0.01));

@@ -7846,6 +7846,7 @@ dependencies = [
  "wyrm-link-alarm",
  "wyrm-link-api",
  "wyrm-link-bacnet",
+ "wyrm-link-can",
  "wyrm-link-dlms",
  "wyrm-link-dnp3",
  "wyrm-link-dql",

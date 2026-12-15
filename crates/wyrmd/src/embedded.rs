@@ -34,6 +34,7 @@ where
 /// `knx` (KNXnet/IP client, `links/knx`) embedded or as `wyrmd link knx`.
 /// `dnp3`, `dlms` and `mbus` (metering and SCADA, ADR 0059) embedded or as
 /// `wyrmd link <driver>`.
+/// `can` (SocketCAN / cannelloni, DBC, J1939, ADR 0063) embedded or as `wyrmd link can`.
 /// `opcua` (OPC UA client, `links/opcua`) embedded or as a process.
 /// `prometheus` (scrape connector), embedded or as `wyrmd link prometheus`.
 /// `s3`, `gdrive`, `webdav` and `localfs` (file stores, `wyrm-filestore`), embedded or as
@@ -56,6 +57,7 @@ impl EmbeddedHost for Drivers {
             wyrm_link_dnp3::Dnp3::NAME,
             wyrm_link_dlms::Dlms::NAME,
             wyrm_link_mbus::Mbus::NAME,
+            wyrm_link_can::Can::NAME,
             wyrm_link_opcua::Opcua::NAME,
             Prometheus::NAME,
             S3::NAME,
@@ -81,7 +83,7 @@ impl EmbeddedHost for Drivers {
             "s7" => Tree::from_params(params).map(|_| ()),
             "bacnet" => Tree::from_params(params).map(|_| ()),
             "knx" => Tree::from_params(params).map(|_| ()),
-            "dnp3" | "dlms" | "mbus" => Tree::from_params(params).map(|_| ()),
+            "dnp3" | "dlms" | "mbus" | "can" => Tree::from_params(params).map(|_| ()),
             "opcua" => Tree::from_params(params).map(|_| ()),
             "prometheus" => Tree::from_params(params).map(|_| ()),
             "s3" => wyrm_filestore::store::validate::<wyrm_link_s3::S3Store>(params),
@@ -152,6 +154,7 @@ impl EmbeddedHost for Drivers {
                 "dnp3" => start_boxed::<wyrm_link_dnp3::Dnp3>(session, cfg, params).await,
                 "dlms" => start_boxed::<wyrm_link_dlms::Dlms>(session, cfg, params).await,
                 "mbus" => start_boxed::<wyrm_link_mbus::Mbus>(session, cfg, params).await,
+                "can" => start_boxed::<wyrm_link_can::Can>(session, cfg, params).await,
                 "opcua" => start_boxed::<wyrm_link_opcua::Opcua>(session, cfg, params).await,
                 "prometheus" => start_boxed::<Prometheus>(session, cfg, params).await,
                 "s3" => start_boxed::<S3>(session, cfg, params).await,
@@ -220,6 +223,7 @@ pub async fn run_link(driver: &str) -> Result<(), Error> {
         "dnp3" => wyrm_link_sdk::process::run::<wyrm_link_dnp3::Dnp3>().await?,
         "dlms" => wyrm_link_sdk::process::run::<wyrm_link_dlms::Dlms>().await?,
         "mbus" => wyrm_link_sdk::process::run::<wyrm_link_mbus::Mbus>().await?,
+        "can" => wyrm_link_sdk::process::run::<wyrm_link_can::Can>().await?,
         "opcua" => wyrm_link_sdk::process::run::<wyrm_link_opcua::Opcua>().await?,
         "prometheus" => wyrm_link_sdk::process::run::<Prometheus>().await?,
         "s3" => wyrm_link_sdk::process::run::<S3>().await?,

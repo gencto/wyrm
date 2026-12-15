@@ -236,8 +236,8 @@ impl Scale {
         let x = match (self.ty, v) {
             (ValueType::Bool, Value::Bool(b)) => return Ok(u64::from(*b)),
             (ValueType::Bool, other) => match number(other) {
-                Some(n) if n == 0.0 => return Ok(0),
-                Some(n) if n == 1.0 => return Ok(1),
+                Some(0.0) => return Ok(0),
+                Some(1.0) => return Ok(1),
                 _ => return bad("a bool signal takes true or false".into()),
             },
             (_, other) => match number(other) {
@@ -268,8 +268,8 @@ impl Scale {
             }
             ValueType::Float64 => Ok(scaled.to_bits()),
             ValueType::Unsigned | ValueType::Bool | ValueType::Signed => {
-                let n = whole(scaled.round())
-                    .map_err(|e| SignalError::Value(format!("{x}: {e}")))?;
+                let n =
+                    whole(scaled.round()).map_err(|e| SignalError::Value(format!("{x}: {e}")))?;
                 self.fit(i128::from(n), len, x)
             }
         }
@@ -285,8 +285,14 @@ impl Scale {
             _ => (0, max),
         };
         if n < lo || n > hi {
-            let kind = if self.ty == ValueType::Signed { "signed" } else { "unsigned" };
-            return Err(SignalError::Value(format!("{x} does not fit {len} {kind} bits")));
+            let kind = if self.ty == ValueType::Signed {
+                "signed"
+            } else {
+                "unsigned"
+            };
+            return Err(SignalError::Value(format!(
+                "{x} does not fit {len} {kind} bits"
+            )));
         }
         let bits = u128::from_ne_bytes(n.to_ne_bytes()) & u128::from(ones(len));
         u64::try_from(bits).map_err(|e| SignalError::Value(e.to_string()))

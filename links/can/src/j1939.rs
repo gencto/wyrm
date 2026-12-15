@@ -62,7 +62,10 @@ impl J1939Id {
         let (pgn, destination) = if pf < 240 {
             ((dp_edp << 16) | (u32::from(pf) << 8), ps)
         } else {
-            ((dp_edp << 16) | (u32::from(pf) << 8) | u32::from(ps), GLOBAL)
+            (
+                (dp_edp << 16) | (u32::from(pf) << 8) | u32::from(ps),
+                GLOBAL,
+            )
         };
         J1939Id {
             priority,
@@ -189,7 +192,10 @@ pub fn message_frames(id: J1939Id, data: &[u8]) -> Vec<Frame> {
         source: id.source,
         destination: GLOBAL,
     };
-    let dt = J1939Id { pgn: PGN_TP_DT, ..cm };
+    let dt = J1939Id {
+        pgn: PGN_TP_DT,
+        ..cm
+    };
     let mut out = vec![frame(cm, vec![BAM, s0, s1, packets, 0xFF, p0, p1, p2])];
     for (i, chunk) in data.chunks(7).take(usize::from(packets)).enumerate() {
         let seq = u8::try_from(i + 1).unwrap_or(u8::MAX);
@@ -298,7 +304,8 @@ impl Tp {
         match control {
             RTS | BAM => {
                 let (Some(size), Some(&packets), Some(pgn)) = (
-                    data.get(1..3).map(|s| usize::from(u16::from_le_bytes([s[0], s[1]]))),
+                    data.get(1..3)
+                        .map(|s| usize::from(u16::from_le_bytes([s[0], s[1]]))),
                     data.get(3),
                     data.get(5..8).and_then(pgn_of),
                 ) else {
@@ -419,7 +426,10 @@ impl Tp {
                 self.dropped += 1;
                 if s.ours {
                     let [p0, p1, p2] = pgn_bytes(s.pgn);
-                    out.push(self.cm(k.0, vec![ABORT, ABORT_TIMEOUT, 0xFF, 0xFF, 0xFF, p0, p1, p2]));
+                    out.push(self.cm(
+                        k.0,
+                        vec![ABORT, ABORT_TIMEOUT, 0xFF, 0xFF, 0xFF, p0, p1, p2],
+                    ));
                 }
             }
         }
@@ -439,14 +449,15 @@ pub struct Dtc {
     pub oc: u8,
 }
 
-/// A lamp of DM1/DM2.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LampState {
-    Off,
-    On,
-    SlowFlash,
-    FastFlash,
-    NotAvailable,
+wyrm_core::name_enum! {
+    /// A lamp of DM1/DM2, as an enum point shows it.
+    pub enum LampState as "lamp state" {
+        Off => "off",
+        On => "on",
+        SlowFlash => "slow_flash",
+        FastFlash => "fast_flash",
+        NotAvailable => "not_available",
+    }
 }
 
 wyrm_core::name_enum! {
@@ -460,17 +471,10 @@ wyrm_core::name_enum! {
 }
 
 impl LampState {
-    /// The names of the enum point, in the order of their indices.
-    pub const NAMES: [&'static str; 5] = ["off", "on", "slow_flash", "fast_flash", "not_available"];
-
+    /// The index of the enum point.
     pub fn index(self) -> u64 {
-        match self {
-            LampState::Off => 0,
-            LampState::On => 1,
-            LampState::SlowFlash => 2,
-            LampState::FastFlash => 3,
-            LampState::NotAvailable => 4,
-        }
+        let i = LampState::ALL.iter().position(|s| *s == self);
+        i.and_then(|i| u64::try_from(i).ok()).unwrap_or(0)
     }
 }
 
@@ -499,11 +503,13 @@ impl Dm {
         let codes = data
             .get(2..)
             .unwrap_or(&[])
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .filter_map(|c| {
-                let [b0, b1, b2, b3] = c.try_into().ok()?;
+                let [b0, b1, b2, b3] = *c;
                 let spn = u32::from(b0) | (u32::from(b1) << 8) | (u32::from(b2 >> 5) << 16);
-                if spn == 0 || c == [0xFF; 4] {
+                if spn == 0 || *c == [0xFF; 4] {
                     return None;
                 }
                 Some(Dtc {
@@ -523,7 +529,10 @@ impl Dm {
             Lamp::AmberWarning => 2,
             Lamp::Protect => 3,
         };
-        self.lamps.get(i).copied().unwrap_or(LampState::NotAvailable)
+        self.lamps
+            .get(i)
+            .copied()
+            .unwrap_or(LampState::NotAvailable)
     }
 
     /// `SPN 100 FMI 1 OC 3; …`
@@ -535,21 +544,17 @@ impl Dm {
             .join("; ")
     }
 
-    pub fn rows(&self, names: &BTreeMap<u32, String>) -> Vec<Value> {
-        self.codes
-            .iter()
-            .map(|c| {
-                Value::Map(BTreeMap::from([
-                    ("spn".to_owned(), Value::UInt(u64::from(c.spn))),
-                    ("fmi".to_owned(), Value::UInt(u64::from(c.fmi))),
-                    ("oc".to_owned(), Value::UInt(u64::from(c.oc))),
-                    (
-                        "name".to_owned(),
-                        Value::Str(names.get(&c.spn).cloned().unwrap_or_default()),
-                    ),
-                ]))
-            })
-            .collect()
+    /// The cells of one trouble code's row.
+    pub fn cells(c: &Dtc, names: &BTreeMap<u32, String>) -> [(&'static str, Value); 4] {
+        [
+            ("spn", Value::UInt(u64::from(c.spn))),
+            ("fmi", Value::UInt(u64::from(c.fmi))),
+            ("oc", Value::UInt(u64::from(c.oc))),
+            (
+                "name",
+                Value::Str(names.get(&c.spn).cloned().unwrap_or_default()),
+            ),
+        ]
     }
 }
 
@@ -679,7 +684,14 @@ mod tests {
         assert_eq!(dm.lamp(Lamp::Mil), LampState::SlowFlash);
         assert_eq!(dm.lamp(Lamp::RedStop), LampState::Off);
         assert_eq!(dm.lamp(Lamp::AmberWarning), LampState::SlowFlash);
-        assert_eq!(dm.codes[0], Dtc { spn: 100, fmi: 1, oc: 3 });
+        assert_eq!(
+            dm.codes[0],
+            Dtc {
+                spn: 100,
+                fmi: 1,
+                oc: 3
+            }
+        );
         assert_eq!(dm.codes[1].spn, 0x7FFFF);
         assert!(dm.text().starts_with("SPN 100 FMI 1 OC 3"));
         // no faults: lamps off and a zero code
@@ -700,7 +712,10 @@ mod tests {
 
     #[test]
     fn names() {
-        assert_eq!(Name::parse("A00000FF00000001").unwrap().0, 0xA000_00FF_0000_0001);
+        assert_eq!(
+            Name::parse("A00000FF00000001").unwrap().0,
+            0xA000_00FF_0000_0001
+        );
         assert!(Name::parse("12").is_none());
         let f = address_claimed(Name(1), 0x80);
         assert_eq!(f.key.id, 0x18EE_FF80);

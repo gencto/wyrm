@@ -1,6 +1,6 @@
 # ADR 0063 — CAN link: SocketCAN with CAN FD, frames and DBC signals
 
-- **Status:** proposed · 2026-12-15
+- **Status:** proposed, built · 2026-12-15 (see "As built" at the end)
 - **Asked by:** the owner, 2026-12-15 ("Візьми в роботу CAN лінк"). Target hardware under review: PUSR USR-EG228/EG328 (RK3506J, Cortex-A7 armv7, Ubuntu 22.04, two CAN FD ports).
 - **Touches:** ADR 0004 (driver framework), ADR 0059 (devices that dial in, register books), ADR 0043 (official links), ADR 0051 (board images: the broker runs as user `wyrm` with `no_new_privs`).
 - **Scope (owner, 2026-12-15):** raw frames + DBC signals + J1939 in the first version ("Кадри + DBC + J1939").
@@ -105,3 +105,15 @@ J1939 is done **in the crate, on raw frames**, not on the kernel's `CAN_J1939` s
 - The first version is larger by J1939 (owner's choice): the transport protocol and the address claim are the parts with state; both are tested against the simulator, which plays a BAM sender, a CMDT pair and an address contender.
 - One more Linux-only path in a link; the kind stays declared everywhere, and `udp_bridge` gives every host a working CAN link.
 - The PUSR EG228/EG328 with two CAN FD ports runs `wyrmd` with this link embedded; a CAN port on a box without a broker is reached over cannelloni.
+
+## As built (2026-12-15)
+
+What the first build changed against the text above:
+
+- **No netlink.** The `socketcan` crate is used without its `netlink` feature (no `neli`); the bus state comes from error frames only, and the connection's counters are the answer of a `bus_info` action (read), not value leaves. Bit rate and controller counters from netlink: later.
+- **`own_frames`** is not a param: SocketCAN always loops our frames back (`CAN_RAW_RECV_OWN_MSGS`), which is the read-back of a tx signal.
+- **`create_from_seen` and `auto_add`** are not built: a connection action cannot add devices with points. Instead `create_raw_points` (a device action, `reads_folder`, merge) adds `raw`, `count`, `rate`, `age_ms` to a message added by hand from `seen_ids`.
+- **Bus off** makes every device `failed` (`bus off`) through its ping and polls; the connection stays `connected` (its port is fine).
+- **Point param** names: `view` (not `kind`), `values` for the value table, `lamp`; DM lamps are one point per lamp.
+- **`import_dbc`** makes a connection that starts stopped (as every framework import). J1939 DBC ids with source 254 are read as any source.
+- **Filters** are set only on SocketCAN connections without J1939 (a PGN device takes any source).

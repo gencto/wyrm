@@ -49,7 +49,9 @@ pub struct Frame {
 pub enum FrameError {
     #[error("identifier {id:#X} is over {max:#X}")]
     Id { id: u32, max: u32 },
-    #[error("{0} bytes is not a CAN length (0 to 8) nor a CAN FD length (12, 16, 20, 24, 32, 48, 64)")]
+    #[error(
+        "{0} bytes is not a CAN length (0 to 8) nor a CAN FD length (12, 16, 20, 24, 32, 48, 64)"
+    )]
     Len(usize),
     #[error("{0} bytes in a classic frame: CAN FD only")]
     NotFd(usize),
@@ -195,7 +197,9 @@ pub fn encode_datagram(seq: u8, frames: &[Frame]) -> Vec<u8> {
 /// The frames of a cannelloni datagram.
 pub fn decode_datagram(b: &[u8]) -> Result<Vec<Rx>, FrameError> {
     let bad = |why: &str| FrameError::Datagram(why.to_owned());
-    let head = b.get(..HEADER).ok_or_else(|| bad("shorter than its header"))?;
+    let head = b
+        .get(..HEADER)
+        .ok_or_else(|| bad("shorter than its header"))?;
     let [version, op, _seq, c0, c1] = head else {
         return Err(bad("shorter than its header"));
     };
@@ -277,9 +281,21 @@ mod tests {
     #[test]
     fn datagrams_round_trip() {
         let frames = vec![
-            Frame::data(Key { id: 0x123, extended: false }, false, false, vec![1, 2, 3]).unwrap(),
             Frame::data(
-                Key { id: 0x18FE_F100, extended: true },
+                Key {
+                    id: 0x123,
+                    extended: false,
+                },
+                false,
+                false,
+                vec![1, 2, 3],
+            )
+            .unwrap(),
+            Frame::data(
+                Key {
+                    id: 0x18FE_F100,
+                    extended: true,
+                },
                 true,
                 true,
                 vec![7; 12],
@@ -299,7 +315,10 @@ mod tests {
             tx_errors: 255,
             rx_errors: 0,
         };
-        assert_eq!(decode_datagram(&encode_error(0, &e)).unwrap(), vec![Rx::Error(e)]);
+        assert_eq!(
+            decode_datagram(&encode_error(0, &e)).unwrap(),
+            vec![Rx::Error(e)]
+        );
         assert!(decode_datagram(&[2, 0]).is_err());
         assert!(decode_datagram(&[1, 0, 0, 0, 0]).is_err());
         assert!(decode_datagram(&[2, 0, 0, 0, 1, 0, 0, 1, 0x23, 9]).is_err());
@@ -307,11 +326,23 @@ mod tests {
 
     #[test]
     fn lengths() {
-        let k = Key { id: 1, extended: false };
+        let k = Key {
+            id: 1,
+            extended: false,
+        };
         assert!(Frame::data(k, false, false, vec![0; 9]).is_err());
         assert!(Frame::data(k, true, false, vec![0; 9]).is_err());
         assert!(Frame::data(k, true, false, vec![0; 12]).is_ok());
-        assert!(Frame::data(Key { id: 0x800, extended: false }, false, false, vec![]).is_err());
+        assert!(Frame::data(
+            Key {
+                id: 0x800,
+                extended: false
+            },
+            false,
+            false,
+            vec![]
+        )
+        .is_err());
         assert_eq!(fd_len_for(9), Some(12));
         assert_eq!(fd_len_for(65), None);
     }

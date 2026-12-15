@@ -33,7 +33,11 @@ wyrm_core::name_enum! {
 pub struct ImportDbc {
     #[param(display = "DBC", editor = "textarea", desc = "The DBC file as text.")]
     pub dbc: Option<String>,
-    #[param(display = "File", editor = "file", desc = "The DBC as a file, instead of the text.")]
+    #[param(
+        display = "File",
+        editor = "file",
+        desc = "The DBC as a file, instead of the text."
+    )]
     pub file: Option<Vec<u8>>,
     #[param(display = "Connection name", default = String::from("can"))]
     pub name: String,
@@ -43,11 +47,27 @@ pub struct ImportDbc {
     pub interface: String,
     #[param(display = "Host", default = String::from("127.0.0.1"), desc = "udp_bridge")]
     pub host: String,
-    #[param(display = "Port", default = 20000, min = 1, max = 65535, desc = "udp_bridge")]
+    #[param(
+        display = "Port",
+        default = 20000,
+        min = 1,
+        max = 65535,
+        desc = "udp_bridge"
+    )]
     pub port: u64,
-    #[param(display = "Listen port", default = 20000, min = 0, max = 65535, desc = "udp_bridge; 0: any")]
+    #[param(
+        display = "Listen port",
+        default = 20000,
+        min = 0,
+        max = 65535,
+        desc = "udp_bridge; 0: any"
+    )]
     pub listen_port: u64,
-    #[param(choice, display = "J1939", desc = "auto (default) reads the DBC; on or off")]
+    #[param(
+        choice,
+        display = "J1939",
+        desc = "auto (default) reads the DBC; on or off"
+    )]
     pub j1939: Option<J1939Mode>,
     #[param(
         display = "Messages",
@@ -120,7 +140,12 @@ fn matches(select: &[String], m: &dbc::Message) -> bool {
     })
 }
 
-fn node(level: branch::Level, name: String, params: BTreeMap<String, Value>, children: Vec<branch::Node>) -> branch::Node {
+fn node(
+    level: branch::Level,
+    name: String,
+    params: BTreeMap<String, Value>,
+    children: Vec<branch::Node>,
+) -> branch::Node {
     branch::Node {
         level,
         name,
@@ -176,7 +201,11 @@ fn points(m: &dbc::Message, pgn: bool, ids: &mut BTreeMap<String, String>) -> Ve
     out
 }
 
-fn device(m: &dbc::Message, j1939_on: bool, any_source: bool) -> (String, BTreeMap<String, Value>, Vec<branch::Node>) {
+fn device(
+    m: &dbc::Message,
+    j1939_on: bool,
+    any_source: bool,
+) -> (String, BTreeMap<String, Value>, Vec<branch::Node>) {
     let timeout_ms = m.cycle_ms.map_or(0, |c| c.saturating_mul(3));
     let mut ids = BTreeMap::new();
     if j1939_on && m.extended {
@@ -255,7 +284,8 @@ pub fn convert(mut a: ImportDbc) -> Result<Converted, LinkError> {
             dbc::MAX_BYTES
         )));
     }
-    let db: Dbc = dbc::parse(&text).map_err(|e| LinkError::invalid_parameter(format!("dbc: {e}")))?;
+    let db: Dbc =
+        dbc::parse(&text).map_err(|e| LinkError::invalid_parameter(format!("dbc: {e}")))?;
     let mode = a.j1939.unwrap_or(J1939Mode::Auto);
     let kind = a.kind.unwrap_or(Kind::Socketcan);
     let select: Vec<String> = a
@@ -266,7 +296,9 @@ pub fn convert(mut a: ImportDbc) -> Result<Converted, LinkError> {
         .collect();
     let chosen: Vec<&dbc::Message> = db.messages.iter().filter(|m| matches(&select, m)).collect();
     if chosen.is_empty() {
-        return Err(LinkError::invalid_parameter("select: no message of the DBC matches"));
+        return Err(LinkError::invalid_parameter(
+            "select: no message of the DBC matches",
+        ));
     }
     let j1939_on = match mode {
         J1939Mode::On => true,
@@ -291,7 +323,12 @@ pub fn convert(mut a: ImportDbc) -> Result<Converted, LinkError> {
                 branch::MAX_NODES
             )));
         }
-        devices.push(node(branch::Level::Device, unique(name, &mut taken), params, pts));
+        devices.push(node(
+            branch::Level::Device,
+            unique(name, &mut taken),
+            params,
+            pts,
+        ));
     }
     let mut params = match kind {
         Kind::Socketcan => SocketCanParams {

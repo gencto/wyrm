@@ -77,7 +77,13 @@ async fn put(sock: &UdpSocket, peer: SocketAddr, inner: &Mutex<Inner>, frames: &
     }
 }
 
-async fn j1939_frames(sock: &UdpSocket, peer: SocketAddr, inner: &Mutex<Inner>, id: J1939Id, data: &[u8]) {
+async fn j1939_frames(
+    sock: &UdpSocket,
+    peer: SocketAddr,
+    inner: &Mutex<Inner>,
+    id: J1939Id,
+    data: &[u8],
+) {
     for (i, f) in j1939::message_frames(id, data).into_iter().enumerate() {
         if i > 1 {
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -208,7 +214,10 @@ impl Sim {
             esi: false,
             data,
         };
-        let mut frames = vec![mk(cm, vec![16, size[0], size[1], packets, 0xFF, p0, p1, p2])];
+        let mut frames = vec![mk(
+            cm,
+            vec![16, size[0], size[1], packets, 0xFF, p0, p1, p2],
+        )];
         // the receiver's CTS, as it would be on the bus
         frames.push(mk(
             J1939Id {

@@ -29,9 +29,9 @@ pub mod dbc;
 pub mod frame;
 pub mod import;
 pub mod j1939;
+pub mod signal;
 #[cfg(feature = "sim")]
 pub mod sim;
-pub mod signal;
 
 use bus::{Bus, BusCfg, BusState, J1939Cfg, PortCfg, SendError, Task};
 use frame::{Frame, Key};
@@ -78,7 +78,11 @@ pub struct SocketCanParams {
         dest
     )]
     pub interface: String,
-    #[param(default = false, display = "CAN FD", desc = "take and send CAN FD frames")]
+    #[param(
+        default = false,
+        display = "CAN FD",
+        desc = "take and send CAN FD frames"
+    )]
     pub fd: bool,
     #[param(
         default = false,
@@ -168,8 +172,7 @@ fn j1939_of(
     let name = match name.trim() {
         "" => None,
         text => Some(
-            Name::parse(text)
-                .ok_or_else(|| LinkError::invalid_parameter("name: 16 hex digits"))?,
+            Name::parse(text).ok_or_else(|| LinkError::invalid_parameter("name: 16 hex digits"))?,
         ),
     };
     if address != j1939::NULL_ADDRESS && transmit && name.is_none() {
@@ -302,7 +305,11 @@ pub enum Direction {
 /// A message by its CAN identifier.
 #[derive(Debug, Clone, PartialEq, Params)]
 pub struct MessageParams {
-    #[param(display = "Identifier", placeholder = "0x123", desc = "hex with 0x, or decimal")]
+    #[param(
+        display = "Identifier",
+        placeholder = "0x123",
+        desc = "hex with 0x, or decimal"
+    )]
     pub id: String,
     #[param(default = false, display = "Extended (29-bit)")]
     pub extended: bool,
@@ -330,9 +337,17 @@ pub struct MessageParams {
         desc = "tx: send it this often; 0: only on a write"
     )]
     pub cycle_ms: u32,
-    #[param(default = "", display = "Initial data", desc = "tx: the payload before any write, hex")]
+    #[param(
+        default = "",
+        display = "Initial data",
+        desc = "tx: the payload before any write, hex"
+    )]
     pub initial: String,
-    #[param(default = "", display = "Node", desc = "the sender in the DBC, for people")]
+    #[param(
+        default = "",
+        display = "Node",
+        desc = "the sender in the DBC, for people"
+    )]
     pub node: String,
     #[param(
         default = "",
@@ -347,7 +362,13 @@ pub struct MessageParams {
 pub struct PgnParams {
     #[param(min = 0, max = 262_143, display = "PGN")]
     pub pgn: u32,
-    #[param(default = 255, min = 0, max = 255, display = "Source", desc = "255: any source")]
+    #[param(
+        default = 255,
+        min = 0,
+        max = 255,
+        display = "Source",
+        desc = "255: any source"
+    )]
     pub source: u8,
     #[param(
         default = 255,
@@ -375,7 +396,11 @@ pub struct PgnParams {
         desc = "send a Request for the PGN this often; 0: never"
     )]
     pub request_s: u32,
-    #[param(default = "", display = "Initial data", desc = "tx: the payload before any write, hex")]
+    #[param(
+        default = "",
+        display = "Initial data",
+        desc = "tx: the payload before any write, hex"
+    )]
     pub initial: String,
     #[param(default = "", display = "Node")]
     pub node: String,
@@ -573,7 +598,12 @@ pub struct PointParams {
     pub start_bit: u16,
     #[param(default = 8, min = 1, max = 64, display = "Length (bits)")]
     pub length: u16,
-    #[param(enum, default = "little", display = "Byte order", desc = "little: Intel (@1); big: Motorola (@0)")]
+    #[param(
+        enum,
+        default = "little",
+        display = "Byte order",
+        desc = "little: Intel (@1); big: Motorola (@0)"
+    )]
     pub byte_order: ByteOrder,
     #[param(enum, default = "unsigned", display = "Value type")]
     pub value_type: ValueType,
@@ -581,7 +611,11 @@ pub struct PointParams {
     pub factor: f64,
     #[param(default = 0.0, display = "Offset")]
     pub offset: f64,
-    #[param(default = 0.0, display = "Minimum", desc = "minimum = maximum: no range")]
+    #[param(
+        default = 0.0,
+        display = "Minimum",
+        desc = "minimum = maximum: no range"
+    )]
     pub min: f64,
     #[param(default = 0.0, display = "Maximum")]
     pub max: f64,
@@ -611,7 +645,11 @@ pub struct PointParams {
     pub j1939_na: bool,
     #[param(default = 0, min = 0, max = 524_287, display = "SPN")]
     pub spn: u32,
-    #[param(default = "mil", display = "Lamp", desc = "dm_lamp: mil, red_stop, amber_warning or protect")]
+    #[param(
+        default = "mil",
+        display = "Lamp",
+        desc = "dm_lamp: mil, red_stop, amber_warning or protect"
+    )]
     pub lamp: String,
 }
 
@@ -811,7 +849,9 @@ fn send_error(e: SendError) -> DriverError {
 
 fn action_error(e: SendError) -> LinkError {
     match e {
-        SendError::Refused | SendError::NoAddress => LinkError::new(Status::PermissionDenied, e.to_string()),
+        SendError::Refused | SendError::NoAddress => {
+            LinkError::new(Status::PermissionDenied, e.to_string())
+        }
         SendError::Dead(m) => LinkError::new(Status::Disconnected, m),
         SendError::Claiming | SendError::BusOff => LinkError::new(Status::Busy, e.to_string()),
         SendError::Frame(_) => LinkError::invalid_parameter(e.to_string()),
@@ -855,14 +895,14 @@ fn start_tasks(t: &Transport, dev: &Dev) -> Vec<Task> {
     if let Dev::Pgn(d) = dev {
         if d.p.request_s > 0 && d.p.direction == Direction::Rx {
             let (pgn, to) = (d.p.pgn, d.p.source);
-            tasks.push(
-                t.bus
-                    .every(Duration::from_secs(d.p.request_s.into()), move |bus| async move {
-                        if let Err(e) = bus.request(pgn, to).await {
-                            tracing::debug!("J1939 request not sent: {e}");
-                        }
-                    }),
-            );
+            tasks.push(t.bus.every(
+                Duration::from_secs(d.p.request_s.into()),
+                move |bus| async move {
+                    if let Err(e) = bus.request(pgn, to).await {
+                        tracing::debug!("J1939 request not sent: {e}");
+                    }
+                },
+            ));
         }
     }
     tasks
@@ -877,7 +917,11 @@ fn payload(payloads: &Payloads, dev: &Dev) -> Vec<u8> {
 }
 
 /// The last data of a device and when it came.
-fn last_of(state: &bus::State, dev: &Dev, page: Option<u64>) -> Option<(Vec<u8>, Instant, f64, u64)> {
+fn last_of(
+    state: &bus::State,
+    dev: &Dev,
+    page: Option<u64>,
+) -> Option<(Vec<u8>, Instant, f64, u64)> {
     let seen = match dev {
         Dev::Message(d) => match page {
             Some(p) => state.pages.get(&(d.key, p)),
@@ -888,21 +932,25 @@ fn last_of(state: &bus::State, dev: &Dev, page: Option<u64>) -> Option<(Vec<u8>,
     Some((seen.data.clone(), seen.at, seen.rate(), seen.count))
 }
 
-fn hex_text(b: &[u8]) -> String {
-    wyrm_core::hex::encode_upper(b)
-}
-
-fn view_value(p: &Point, data: &[u8], at: Instant, rate: f64, count: u64, now: Instant) -> Result<Value, DriverError> {
+fn view_value(
+    p: &Point,
+    data: &[u8],
+    at: Instant,
+    rate: f64,
+    count: u64,
+    now: Instant,
+) -> Result<Value, DriverError> {
     match p.p.view {
         View::Signal => p.decode(data),
-        View::Raw => Ok(Value::Str(hex_text(data))),
+        View::Raw => Ok(Value::Str(wyrm_core::hex::encode_upper(data))),
         View::Count => Ok(Value::UInt(count)),
         View::Rate => Ok(Value::Float((rate * 100.0).round() / 100.0)),
         View::AgeMs => Ok(Value::UInt(
             u64::try_from(now.duration_since(at).as_millis()).unwrap_or(u64::MAX),
         )),
         View::DmLamp | View::DmCount | View::DmFaults => {
-            let dm = Dm::parse(data).ok_or_else(|| DriverError::Point("not a DM1/DM2 payload".into()))?;
+            let dm = Dm::parse(data)
+                .ok_or_else(|| DriverError::Point("not a DM1/DM2 payload".into()))?;
             Ok(match p.p.view {
                 View::DmLamp => Value::UInt(dm.lamp(p.lamp).index()),
                 View::DmCount => Value::UInt(u64::try_from(dm.codes.len()).unwrap_or(0)),
@@ -950,26 +998,64 @@ struct CreateRaw {
     folder: String,
 }
 
-fn row<const N: usize>(fields: [(&str, Value); N]) -> Value {
+fn row<const N: usize>(fields: [(&'static str, Value); N]) -> Value {
     Value::Map(fields.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
 }
 
-fn table(columns: &[&str], rows: Vec<Value>) -> Value {
-    row([
+/// A table value of `rows`, its columns those of `blank` (and `more`).
+fn table<const N: usize>(
+    blank: &[(&'static str, Value); N],
+    more: &[&'static str],
+    rows: Vec<Value>,
+) -> Value {
+    let columns = blank
+        .iter()
+        .map(|(k, _)| *k)
+        .chain(more.iter().copied())
+        .map(|c| Value::Str(c.to_owned()))
+        .collect();
+    Value::Map(BTreeMap::from([
+        ("columns".to_owned(), Value::Array(columns)),
+        ("rows".to_owned(), Value::Array(rows)),
+    ]))
+}
+
+fn frame_cells(l: &bus::Logged) -> [(&'static str, Value); 7] {
+    [
+        ("time", Value::UInt(l.time_us)),
+        ("sent", Value::Bool(l.sent)),
+        ("id", Value::Str(l.frame.key.to_string())),
+        ("extended", Value::Bool(l.frame.key.extended)),
+        ("fd", Value::Bool(l.frame.fd)),
+        ("rtr", Value::Bool(l.frame.rtr)),
         (
-            "columns",
-            Value::Array(columns.iter().map(|c| Value::Str((*c).to_owned())).collect()),
+            "data",
+            Value::Str(wyrm_core::hex::encode_upper(&l.frame.data)),
         ),
-        ("rows", Value::Array(rows)),
-    ])
+    ]
+}
+
+fn blank_frame() -> Frame {
+    Frame {
+        key: Key {
+            id: 0,
+            extended: false,
+        },
+        rtr: false,
+        fd: false,
+        brs: false,
+        esi: false,
+        data: Vec::new(),
+    }
 }
 
 fn recent_frames(t: &Transport, a: &RecentFrames) -> Result<Value, LinkError> {
     let only = match a.id.trim() {
         "" => None,
-        text => Some(parse_id(text).ok_or_else(|| {
-            LinkError::invalid_parameter("id: hex with 0x, or decimal")
-        })?),
+        text => Some(
+            parse_id(text)
+                .ok_or_else(|| LinkError::invalid_parameter("id: hex with 0x, or decimal"))?,
+        ),
     };
     let max = usize::try_from(a.max).unwrap_or(bus::RING);
     let rows = t
@@ -980,21 +1066,50 @@ fn recent_frames(t: &Transport, a: &RecentFrames) -> Result<Value, LinkError> {
         .collect::<Vec<_>>();
     let skip = rows.len().saturating_sub(max);
     let rows = rows
-        .into_iter()
+        .iter()
         .skip(skip)
-        .map(|l| {
-            row([
-                ("time", Value::UInt(l.time_us)),
-                ("sent", Value::Bool(l.sent)),
-                ("id", Value::Str(l.frame.key.to_string())),
-                ("extended", Value::Bool(l.frame.key.extended)),
-                ("fd", Value::Bool(l.frame.fd)),
-                ("rtr", Value::Bool(l.frame.rtr)),
-                ("data", Value::Str(hex_text(&l.frame.data))),
-            ])
-        })
+        .map(|l| row(frame_cells(l)))
         .collect();
-    Ok(table(&["time", "sent", "id", "extended", "fd", "rtr", "data"], rows))
+    let blank = bus::Logged {
+        time_us: 0,
+        sent: false,
+        frame: blank_frame(),
+    };
+    Ok(table(&frame_cells(&blank), &[], rows))
+}
+
+fn seen_cells(k: &Key, s: &bus::Seen, now: Instant) -> [(&'static str, Value); 8] {
+    [
+        ("id", Value::Str(k.to_string())),
+        ("extended", Value::Bool(k.extended)),
+        ("fd", Value::Bool(s.fd)),
+        (
+            "length",
+            Value::UInt(u64::try_from(s.data.len()).unwrap_or(0)),
+        ),
+        ("count", Value::UInt(s.count)),
+        (
+            "rate_per_s",
+            Value::Float((s.rate() * 100.0).round() / 100.0),
+        ),
+        (
+            "age_ms",
+            Value::UInt(u64::try_from(now.duration_since(s.at).as_millis()).unwrap_or(u64::MAX)),
+        ),
+        (
+            "last_data",
+            Value::Str(wyrm_core::hex::encode_upper(&s.data)),
+        ),
+    ]
+}
+
+fn j1939_cells(id: &j1939::J1939Id) -> [(&'static str, Value); 4] {
+    [
+        ("pgn", Value::UInt(id.pgn.into())),
+        ("source", Value::UInt(id.source.into())),
+        ("destination", Value::UInt(id.destination.into())),
+        ("priority", Value::UInt(id.priority.into())),
+    ]
 }
 
 fn seen_ids(t: &Transport, a: &SeenIds) -> Value {
@@ -1007,37 +1122,31 @@ fn seen_ids(t: &Transport, a: &SeenIds) -> Value {
         .iter()
         .take(max)
         .map(|(k, s)| {
-            let mut m = BTreeMap::from([
-                ("id".to_owned(), Value::Str(k.to_string())),
-                ("extended".to_owned(), Value::Bool(k.extended)),
-                ("fd".to_owned(), Value::Bool(s.fd)),
-                (
-                    "length".to_owned(),
-                    Value::UInt(u64::try_from(s.data.len()).unwrap_or(0)),
-                ),
-                ("count".to_owned(), Value::UInt(s.count)),
-                ("rate_per_s".to_owned(), Value::Float((s.rate() * 100.0).round() / 100.0)),
-                (
-                    "age_ms".to_owned(),
-                    Value::UInt(u64::try_from(now.duration_since(s.at).as_millis()).unwrap_or(u64::MAX)),
-                ),
-                ("last_data".to_owned(), Value::Str(hex_text(&s.data))),
-            ]);
+            let mut m: BTreeMap<String, Value> = seen_cells(k, s, now)
+                .into_iter()
+                .map(|(c, v)| (c.to_owned(), v))
+                .collect();
             if j1939 && k.extended {
                 let id = j1939::J1939Id::parse(k.id);
-                m.insert("pgn".into(), Value::UInt(id.pgn.into()));
-                m.insert("source".into(), Value::UInt(id.source.into()));
-                m.insert("destination".into(), Value::UInt(id.destination.into()));
-                m.insert("priority".into(), Value::UInt(id.priority.into()));
+                m.extend(j1939_cells(&id).into_iter().map(|(c, v)| (c.to_owned(), v)));
             }
             Value::Map(m)
         })
         .collect();
-    let mut columns = vec!["id", "extended", "fd", "length", "count", "rate_per_s", "age_ms", "last_data"];
-    if j1939 {
-        columns.extend(["pgn", "source", "destination", "priority"]);
-    }
-    table(&columns, rows)
+    let blank_key = Key {
+        id: 0,
+        extended: false,
+    };
+    let more: Vec<&'static str> = if j1939 {
+        j1939_cells(&j1939::J1939Id::parse(0))
+            .iter()
+            .map(|(c, _)| *c)
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let blank = bus::Seen::blank();
+    table(&seen_cells(&blank_key, &blank, now), &more, rows)
 }
 
 fn bus_info(t: &Transport) -> Value {
@@ -1050,9 +1159,15 @@ fn bus_info(t: &Transport) -> Value {
         ("tx_errors", Value::UInt(st.tx_errors.into())),
         ("rx_errors", Value::UInt(st.rx_errors.into())),
         ("bus_off_count", Value::UInt(st.bus_off)),
-        ("identifiers", Value::UInt(u64::try_from(st.frames.len()).unwrap_or(0))),
+        (
+            "identifiers",
+            Value::UInt(u64::try_from(st.frames.len()).unwrap_or(0)),
+        ),
         ("identifiers_dropped", Value::UInt(st.dropped)),
-        ("tp_sessions", Value::UInt(u64::try_from(sessions).unwrap_or(0))),
+        (
+            "tp_sessions",
+            Value::UInt(u64::try_from(sessions).unwrap_or(0)),
+        ),
         ("tp_dropped", Value::UInt(tp_dropped)),
         (
             "j1939_address",
@@ -1064,7 +1179,8 @@ fn bus_info(t: &Transport) -> Value {
 }
 
 async fn send_frame(t: &Transport, a: SendFrame) -> Result<Value, LinkError> {
-    let id = parse_id(&a.id).ok_or_else(|| LinkError::invalid_parameter("id: hex with 0x, or decimal"))?;
+    let id = parse_id(&a.id)
+        .ok_or_else(|| LinkError::invalid_parameter("id: hex with 0x, or decimal"))?;
     let text: String = a.data.chars().filter(|c| !c.is_whitespace()).collect();
     let data = wyrm_core::hex::decode(&text)
         .ok_or_else(|| LinkError::invalid_parameter("data: hex bytes"))?;
@@ -1081,7 +1197,7 @@ async fn send_frame(t: &Transport, a: SendFrame) -> Result<Value, LinkError> {
     t.bus.send(&f).await.map_err(action_error)?;
     Ok(row([
         ("id", Value::Str(f.key.to_string())),
-        ("data", Value::Str(hex_text(&f.data))),
+        ("data", Value::Str(wyrm_core::hex::encode_upper(&f.data))),
     ]))
 }
 
@@ -1090,21 +1206,23 @@ fn faults(t: &Transport, dev: &Dev) -> Result<Value, LinkError> {
         return Err(LinkError::not_supported("faults: a J1939 PGN device only"));
     };
     if d.p.pgn != j1939::PGN_DM1 && d.p.pgn != j1939::PGN_DM2 {
-        return Err(LinkError::not_supported("faults: PGN 65226 (DM1) or 65227 (DM2) only"));
+        return Err(LinkError::not_supported(
+            "faults: PGN 65226 (DM1) or 65227 (DM2) only",
+        ));
     }
     let st = t.bus.state();
     let Some(seen) = st.pgn(d.p.pgn, d.p.source) else {
         return Err(LinkError::new(Status::NotFound, "no DM message seen yet"));
     };
-    let dm = Dm::parse(&seen.data).ok_or_else(|| LinkError::new(Status::InvalidMessage, "not a DM payload"))?;
+    let dm = Dm::parse(&seen.data)
+        .ok_or_else(|| LinkError::new(Status::InvalidMessage, "not a DM payload"))?;
     let lamps = [Lamp::Mil, Lamp::RedStop, Lamp::AmberWarning, Lamp::Protect]
         .into_iter()
         .map(|l| {
-            let state = LampState::NAMES
-                .get(usize::try_from(dm.lamp(l).index()).unwrap_or(4))
-                .copied()
-                .unwrap_or("not_available");
-            (l.name().to_owned(), Value::Str(state.to_owned()))
+            (
+                l.name().to_owned(),
+                Value::Str(dm.lamp(l).name().to_owned()),
+            )
         })
         .collect();
     Ok(row([
@@ -1112,7 +1230,21 @@ fn faults(t: &Transport, dev: &Dev) -> Result<Value, LinkError> {
         ("lamps", Value::Map(lamps)),
         (
             "faults",
-            table(&["spn", "fmi", "oc", "name"], dm.rows(&BTreeMap::new())),
+            table(
+                &Dm::cells(
+                    &j1939::Dtc {
+                        spn: 0,
+                        fmi: 0,
+                        oc: 0,
+                    },
+                    &BTreeMap::new(),
+                ),
+                &[],
+                dm.codes
+                    .iter()
+                    .map(|c| row(Dm::cells(c, &BTreeMap::new())))
+                    .collect(),
+            ),
         ),
     ]))
 }
@@ -1172,7 +1304,9 @@ impl Driver for CanDriver {
             ),
             _ => None,
         };
-        let bus = Bus::open(cfg).await.map_err(|e| DriverError::Transport(e.to_string()))?;
+        let bus = Bus::open(cfg)
+            .await
+            .map_err(|e| DriverError::Transport(e.to_string()))?;
         Ok(Transport {
             bus,
             opened: Instant::now(),
@@ -1209,7 +1343,11 @@ impl Driver for CanDriver {
         }
     }
 
-    async fn poll(t: &mut Transport, dev: &Dev, plan: &Plan) -> Vec<(PointId, Result<Value, DriverError>)> {
+    async fn poll(
+        t: &mut Transport,
+        dev: &Dev,
+        plan: &Plan,
+    ) -> Vec<(PointId, Result<Value, DriverError>)> {
         if let Some(why) = t.bus.dead() {
             let broken = DriverError::Transport(why);
             return plan
@@ -1271,7 +1409,9 @@ impl Driver for CanDriver {
         }
         let mut out = Vec::new();
         for (id, p) in &plan.points {
-            let page = u64::try_from(p.p.mux_value).ok().filter(|_| plan.mux.is_some());
+            let page = u64::try_from(p.p.mux_value)
+                .ok()
+                .filter(|_| plan.mux.is_some());
             let got = match page {
                 Some(pg) => last_of(&st, dev, Some(pg)),
                 None => whole.clone(),
@@ -1280,7 +1420,10 @@ impl Driver for CanDriver {
                 continue;
             };
             if page.is_some() && silent(at) {
-                out.push((id.clone(), Err(DriverError::Device("no frame of this page".into()))));
+                out.push((
+                    id.clone(),
+                    Err(DriverError::Device("no frame of this page".into())),
+                ));
                 continue;
             }
             out.push((id.clone(), view_value(p, &data, at, rate, count, now)));
@@ -1288,12 +1431,20 @@ impl Driver for CanDriver {
         out
     }
 
-    async fn write(t: &mut Transport, dev: &Dev, _id: &str, p: &Point, v: &Value) -> Result<(), DriverError> {
+    async fn write(
+        t: &mut Transport,
+        dev: &Dev,
+        _id: &str,
+        p: &Point,
+        v: &Value,
+    ) -> Result<(), DriverError> {
         if !p.p.writable || p.p.view != View::Signal {
             return Err(DriverError::Point("point is read-only".into()));
         }
         if dev.direction() != Direction::Tx {
-            return Err(DriverError::Point("a signal of an rx message: the link does not send it".into()));
+            return Err(DriverError::Point(
+                "a signal of an rx message: the link does not send it".into(),
+            ));
         }
         let raw = p.encode(v)?;
         let data = {
@@ -1329,7 +1480,7 @@ impl Driver for CanDriver {
             m = m.enum_values(p.names.iter().map(|(_, n)| n.as_str()));
         }
         if p.p.view == View::DmLamp {
-            m = m.enum_values(LampState::NAMES);
+            m = m.enum_values(LampState::NAMES.iter().copied());
         }
         let unit = match p.p.view {
             View::Signal => p.p.unit.as_str(),
@@ -1370,21 +1521,33 @@ impl Driver for CanDriver {
             Level::Connection => vec![
                 (
                     "bus_info",
-                    <()>::action().level(Perm::Read).display("Bus info").result(map.clone()),
+                    <()>::action()
+                        .level(Perm::Read)
+                        .display("Bus info")
+                        .result(map.clone()),
                 ),
                 (
                     "seen_ids",
                     // every identifier of the bus
-                    SeenIds::action().level(Perm::Config).display("Seen identifiers").result(map.clone()),
+                    SeenIds::action()
+                        .level(Perm::Config)
+                        .display("Seen identifiers")
+                        .result(map.clone()),
                 ),
                 (
                     "recent_frames",
-                    RecentFrames::action().level(Perm::Config).display("Recent frames").result(map.clone()),
+                    RecentFrames::action()
+                        .level(Perm::Config)
+                        .display("Recent frames")
+                        .result(map.clone()),
                 ),
                 (
                     "send_frame",
                     // any identifier, past every device
-                    SendFrame::action().level(Perm::Config).display("Send frame").result(map),
+                    SendFrame::action()
+                        .level(Perm::Config)
+                        .display("Send frame")
+                        .result(map),
                 ),
             ],
             Level::Device => {
@@ -1398,11 +1561,17 @@ impl Driver for CanDriver {
                 if kind == "pgn" {
                     v.push((
                         "request",
-                        <()>::action().level(Perm::Write).display("Request now").result(map.clone()),
+                        <()>::action()
+                            .level(Perm::Write)
+                            .display("Request now")
+                            .result(map.clone()),
                     ));
                     v.push((
                         "faults",
-                        <()>::action().level(Perm::Read).display("Trouble codes").result(map),
+                        <()>::action()
+                            .level(Perm::Read)
+                            .display("Trouble codes")
+                            .result(map),
                     ));
                 }
                 v
@@ -1416,16 +1585,7 @@ impl Driver for CanDriver {
 
     fn convert_folder(action: &str, args: &Value) -> Result<FolderImport, LinkError> {
         match action {
-            "create_raw_points" => {
-                let Value::Map(m) = args else {
-                    return Err(LinkError::invalid_parameter("expected the action's answer"));
-                };
-                let folder = match m.get("folder") {
-                    Some(Value::Str(f)) => f.clone(),
-                    _ => "frame".to_owned(),
-                };
-                create_raw(CreateRaw { folder })
-            }
+            "create_raw_points" => create_raw(CreateRaw::decode(args.clone())?),
             _ => Err(LinkError::not_supported(format!("action {action}"))),
         }
     }
@@ -1458,7 +1618,10 @@ impl Driver for CanDriver {
                 let Dev::Pgn(d) = dev else {
                     return Err(LinkError::not_supported("request: a J1939 PGN device only"));
                 };
-                t.bus.request(d.p.pgn, d.p.source).await.map_err(action_error)?;
+                t.bus
+                    .request(d.p.pgn, d.p.source)
+                    .await
+                    .map_err(action_error)?;
                 Ok(row([("pgn", Value::UInt(d.p.pgn.into()))]))
             }
             (Target::Device { dev, .. }, "faults") => {

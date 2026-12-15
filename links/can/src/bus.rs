@@ -109,6 +109,11 @@ impl Seen {
         self.source = source;
     }
 
+    /// An empty entry (for the columns of a table).
+    pub fn blank() -> Seen {
+        Seen::new(Vec::new(), false, Instant::now(), 0)
+    }
+
     /// Frames per second.
     pub fn rate(&self) -> f64 {
         if self.count < 2 || self.interval <= 0.0 {
@@ -464,7 +469,11 @@ mod linux {
                 .ok_or_else(bad)?
                 .into()
         } else if f.fd {
-            let flags = if f.brs { FdFlags::BRS } else { FdFlags::empty() };
+            let flags = if f.brs {
+                FdFlags::BRS
+            } else {
+                FdFlags::empty()
+            };
             CanFdFrame::with_flags(id, &f.data, flags)
                 .ok_or_else(bad)?
                 .into()
@@ -616,10 +625,7 @@ impl Shared {
                     return;
                 };
                 let to_us = id.destination == address || id.destination == j1939::GLOBAL;
-                if !own
-                    && to_us
-                    && j1939::requested(&f.data) == Some(j1939::PGN_ADDRESS_CLAIMED)
-                {
+                if !own && to_us && j1939::requested(&f.data) == Some(j1939::PGN_ADDRESS_CLAIMED) {
                     let claim = j1939::address_claimed(name, address);
                     if let Err(e) = Box::pin(self.put(&claim)).await {
                         tracing::debug!("address claim not sent: {e}");
@@ -703,10 +709,7 @@ impl Bus {
         let port = Port::open(&cfg.port)
             .await
             .map_err(|e| SendError::Dead(e.to_string()))?;
-        let tp = cfg
-            .j1939
-            .as_ref()
-            .map(|j| Tp::new(j.address, j.tp_timeout));
+        let tp = cfg.j1939.as_ref().map(|j| Tp::new(j.address, j.tp_timeout));
         let shared = Arc::new(Shared {
             port,
             state: Mutex::new(State::new()),
@@ -782,7 +785,9 @@ impl Bus {
     pub async fn send(&self, f: &Frame) -> Result<(), SendError> {
         self.may_send()?;
         if f.fd && !self.shared.cfg.fd {
-            return Err(SendError::Io("a CAN FD frame on a classic connection".into()));
+            return Err(SendError::Io(
+                "a CAN FD frame on a classic connection".into(),
+            ));
         }
         self.shared.put(f).await
     }
@@ -790,7 +795,11 @@ impl Bus {
     /// Our J1939 source address, once the claim had its wait.
     fn j1939_source(&self) -> Result<u8, SendError> {
         let (address, _) = self.shared.ours().ok_or(SendError::NoAddress)?;
-        let claimed = *self.shared.claimed.lock().unwrap_or_else(|p| p.into_inner());
+        let claimed = *self
+            .shared
+            .claimed
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
         match claimed {
             Some(at) if at.elapsed() >= CLAIM_WAIT => Ok(address),
             _ => Err(SendError::Claiming),
