@@ -45,6 +45,8 @@ pub struct ImportDbc {
     pub host: String,
     #[param(display = "Port", default = 20000, min = 1, max = 65535, desc = "udp_bridge")]
     pub port: u64,
+    #[param(display = "Listen port", default = 20000, min = 0, max = 65535, desc = "udp_bridge; 0: any")]
+    pub listen_port: u64,
     #[param(choice, display = "J1939", desc = "auto (default) reads the DBC; on or off")]
     pub j1939: Option<J1939Mode>,
     #[param(
@@ -181,7 +183,12 @@ fn device(m: &dbc::Message, j1939_on: bool, any_source: bool) -> (String, BTreeM
         let id = J1939Id::parse(m.id);
         let p = PgnParams {
             pgn: id.pgn,
-            source: if any_source { j1939::GLOBAL } else { id.source },
+            // J1939 DBCs often write the null address 254 as the source: any
+            source: if any_source || id.source == j1939::NULL_ADDRESS {
+                j1939::GLOBAL
+            } else {
+                id.source
+            },
             destination: j1939::GLOBAL,
             priority: id.priority,
             direction: Direction::Rx,
@@ -302,7 +309,7 @@ pub fn convert(mut a: ImportDbc) -> Result<Converted, LinkError> {
         Kind::UdpBridge => UdpParams {
             host: a.host.trim().to_owned(),
             port: u16::try_from(a.port).unwrap_or(20000),
-            listen_port: u16::try_from(a.port).unwrap_or(20000),
+            listen_port: u16::try_from(a.listen_port).unwrap_or(20000),
             fd,
             transmit: false,
             j1939: j1939_on,
