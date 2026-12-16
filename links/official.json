@@ -84,7 +84,7 @@
       "id": "iec104",
       "crate": "wyrm-link-iec104",
       "title": "IEC 60870-5-104",
-      "summary": "IEC 60870-5-104 stations as a controlling station (interrogation, spontaneous data, select-before-execute commands, register book) and WYRM as a controlled station for a dispatch SCADA",
+      "summary": "IEC 60870-5-104 stations as a controlling station (interrogation, spontaneous data, commands, register book) and WYRM as a controlled station, with IEC 62351-3 TLS",
       "category": "Equipment",
       "version": "0.3.0",
       "wyrm_link": 1,

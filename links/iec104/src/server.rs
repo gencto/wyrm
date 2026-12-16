@@ -23,6 +23,8 @@
 //!   process is refused; a test command is confirmed. Group
 //!   interrogations (21–36) and counter groups (1–4) are confirmed and
 //!   answer nothing (points have no groups); a counter freeze is refused.
+//! * With `tls` (IEC 62351-3) each client's TLS handshake runs in its own
+//!   session task under `timeout_ms`; a client refused there never joins.
 
 use crate::asdu::{Asdu, Cause, Cot, Double, Element, Object, Quality, TypeId};
 use crate::decode::{self, number, state};
@@ -67,6 +69,10 @@ pub struct Cfg {
     pub allowed: Vec<Net>,
     pub max_clients: usize,
     pub session: session::Cfg,
+    /// IEC 62351-3: clients connect over TLS.
+    pub tls: Option<Arc<rustls::ServerConfig>>,
+    /// The TLS takes only clients with a certificate of `client_ca_pem`.
+    pub client_auth: bool,
 }
 
 /// One information object served.
@@ -149,11 +155,15 @@ pub async fn open(cfg: Cfg) -> Result<Server, DriverError> {
         .filter(|a| !a.ip().is_loopback())
         .map(|a| a.to_string())
         .collect();
-    let note = (!wide.is_empty()).then(|| {
+    let note = (!wide.is_empty() && !(cfg.tls.is_some() && cfg.client_auth)).then(|| {
+        let what = if cfg.tls.is_some() {
+            "TLS without client_ca_pem takes any client"
+        } else {
+            "IEC 104 without IEC 62351 has no authentication"
+        };
         format!(
-            "listening on {}, not loopback: IEC 104 without IEC 62351 has no authentication, \
-             any host that reaches this port reads the served values and sends the commands \
-             a client may send{}",
+            "listening on {}, not loopback: {what}, any host that reaches this port reads the \
+             served values and sends the commands a client may send{}",
             wide.join(", "),
             if cfg.allowed.is_empty() {
                 " (allowed_peers is empty)"
@@ -214,8 +224,23 @@ async fn accept(listener: TcpListener, cfg: Cfg, places: Arc<Semaphore>, up: mps
                     info!(%peer, "client connected");
                     let up = up.clone();
                     let scfg = cfg.session;
+                    let tls = cfg.tls.clone();
                     sessions.spawn(async move {
-                        session::run(stream, scfg, client, rx, up).await;
+                        match tls {
+                            None => session::run(stream, scfg, client, rx, up).await,
+                            Some(tls) => {
+                                let accept = tokio_rustls::TlsAcceptor::from(tls).accept(stream);
+                                match tokio::time::timeout(scfg.timeout, accept).await {
+                                    Ok(Ok(stream)) => {
+                                        session::run(stream, scfg, client, rx, up).await;
+                                    }
+                                    Ok(Err(e)) => info!(%peer, "client refused: TLS: {e}"),
+                                    Err(_elapsed) => {
+                                        info!(%peer, "client refused: TLS handshake timed out");
+                                    }
+                                }
+                            }
+                        }
                         drop(place);
                     });
                 }

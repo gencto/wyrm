@@ -7246,8 +7246,12 @@ name = "wyrm-link-iec104"
 version = "0.3.0"
 dependencies = [
  "clap",
+ "rcgen",
+ "rustls",
+ "rustls-pki-types",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-rustls",
  "tracing",
  "wyrm-core",
  "wyrm-link-iec104",

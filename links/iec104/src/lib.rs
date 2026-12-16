@@ -45,6 +45,7 @@ pub mod session;
 #[cfg(feature = "sim")]
 pub mod sim;
 pub mod time;
+pub mod tls;
 
 use asdu::{Asdu, Cause, Cot, Double, Element, Object, TypeId};
 use channel::{Answer, Chan, ChanError, Keep, Shared, Want};
@@ -150,27 +151,92 @@ pub struct ClientParams {
         desc = "bound on each confirmation and on each burst of an interrogation"
     )]
     pub timeout_ms: u32,
+    #[param(
+        default = false,
+        display = "TLS",
+        desc = "IEC 62351-3: the connection is TLS 1.2 or 1.3 (the port is often 19998)",
+        dest
+    )]
+    pub tls: bool,
+    #[param(
+        default = "",
+        display = "CA certificates (PEM)",
+        editor = "textarea",
+        desc = "with TLS: the station's certificate must be signed by one of these",
+        dest
+    )]
+    pub ca_pem: String,
+    #[param(
+        default = "",
+        display = "Server name",
+        desc = "with TLS: the name checked in the station's certificate; empty: the host",
+        dest
+    )]
+    pub server_name: String,
+    #[param(
+        default = "",
+        display = "Certificate (PEM)",
+        editor = "textarea",
+        desc = "with TLS: this side's certificate, which IEC 62351-3 asks for; with key_pem"
+    )]
+    pub cert_pem: String,
 }
 
 /// A connection to a controlled station: the fields, checked together.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TcpClient {
     pub p: ClientParams,
+    pub key: tls::Key,
+}
+
+impl TcpClient {
+    /// The TLS of the connection, with the name checked; `None` without
+    /// TLS.
+    fn tls(
+        &self,
+    ) -> wyrm_link_sdk::Result<
+        Option<(
+            Arc<rustls::ClientConfig>,
+            rustls_pki_types::ServerName<'static>,
+        )>,
+    > {
+        if !self.p.tls {
+            if !self.p.cert_pem.trim().is_empty() || !self.key.is_empty() {
+                return Err(LinkError::invalid_parameter(
+                    "cert_pem and key_pem need tls",
+                ));
+            }
+            return Ok(None);
+        }
+        let config = tls::client_config(&self.p.ca_pem, &self.p.cert_pem, &self.key)?;
+        let name = match self.p.server_name.trim() {
+            "" => self.p.host.trim(),
+            name => name,
+        };
+        Ok(Some((config, tls::server_name(name)?)))
+    }
 }
 
 impl Params for TcpClient {
     fn schema() -> Vec<ParamSpec> {
-        ClientParams::schema()
+        tls::with_key(ClientParams::schema())
     }
 
     fn from_map(m: &BTreeMap<String, Value>) -> wyrm_link_sdk::Result<Self> {
         let p = ClientParams::from_map(m)?;
         windows(p.w, p.k, p.t2_s, p.t1_s)?;
-        Ok(TcpClient { p })
+        let c = TcpClient {
+            p,
+            key: tls::Key::of(m)?,
+        };
+        c.tls()?;
+        Ok(c)
     }
 
     fn to_map(&self) -> BTreeMap<String, Value> {
-        self.p.to_map()
+        let mut m = self.p.to_map();
+        m.insert(tls::KEY.into(), self.key.value());
+        m
     }
 }
 
@@ -248,6 +314,26 @@ pub struct ServerParams {
         desc = "bound on each write to a client"
     )]
     pub timeout_ms: u32,
+    #[param(
+        default = false,
+        display = "TLS",
+        desc = "IEC 62351-3: clients connect over TLS 1.2 or 1.3 (the port is often 19998)"
+    )]
+    pub tls: bool,
+    #[param(
+        default = "",
+        display = "Certificate (PEM)",
+        editor = "textarea",
+        desc = "with TLS: the station's certificate (and its chain); with key_pem"
+    )]
+    pub cert_pem: String,
+    #[param(
+        default = "",
+        display = "Client CA certificates (PEM)",
+        editor = "textarea",
+        desc = "with TLS: only clients whose certificate one of these signed; empty: any client"
+    )]
+    pub client_ca_pem: String,
 }
 
 /// A controlled station: the fields, checked together, and the networks
@@ -256,11 +342,30 @@ pub struct ServerParams {
 pub struct TcpServer {
     pub p: ServerParams,
     pub allowed: Vec<net::Net>,
+    pub key: tls::Key,
+}
+
+impl TcpServer {
+    /// The TLS clients connect with; `None` without TLS.
+    fn tls(&self) -> wyrm_link_sdk::Result<Option<Arc<rustls::ServerConfig>>> {
+        if !self.p.tls {
+            if !self.p.cert_pem.trim().is_empty()
+                || !self.p.client_ca_pem.trim().is_empty()
+                || !self.key.is_empty()
+            {
+                return Err(LinkError::invalid_parameter(
+                    "cert_pem, key_pem and client_ca_pem need tls",
+                ));
+            }
+            return Ok(None);
+        }
+        tls::server_config(&self.p.cert_pem, &self.key, &self.p.client_ca_pem).map(Some)
+    }
 }
 
 impl Params for TcpServer {
     fn schema() -> Vec<ParamSpec> {
-        ServerParams::schema()
+        tls::with_key(ServerParams::schema())
     }
 
     fn from_map(m: &BTreeMap<String, Value>) -> wyrm_link_sdk::Result<Self> {
@@ -268,11 +373,19 @@ impl Params for TcpServer {
         windows(p.w, p.k, p.t2_s, p.t1_s)?;
         let allowed = net::parse_allowed(&p.allowed_peers)
             .map_err(|e| LinkError::invalid_parameter(format!("allowed_peers: {e}")))?;
-        Ok(TcpServer { p, allowed })
+        let s = TcpServer {
+            p,
+            allowed,
+            key: tls::Key::of(m)?,
+        };
+        s.tls()?;
+        Ok(s)
     }
 
     fn to_map(&self) -> BTreeMap<String, Value> {
-        self.p.to_map()
+        let mut m = self.p.to_map();
+        m.insert(tls::KEY.into(), self.key.value());
+        m
     }
 }
 
@@ -322,8 +435,10 @@ impl Conn {
         }
     }
 
-    fn server_cfg(&self, s: &TcpServer) -> server::Cfg {
-        server::Cfg {
+    fn server_cfg(&self, s: &TcpServer) -> Result<server::Cfg, DriverError> {
+        Ok(server::Cfg {
+            tls: s.tls().map_err(|e| DriverError::Transport(e.to_string()))?,
+            client_auth: !s.p.client_ca_pem.trim().is_empty(),
             listen_host: s.p.listen_host.clone(),
             listen_port: s.p.listen_port,
             allowed: s.allowed.clone(),
@@ -336,7 +451,7 @@ impl Conn {
                 t3: Duration::from_secs_f64(s.p.t3_s),
                 timeout: self.timeout(),
             },
-        }
+        })
     }
 }
 
@@ -1164,10 +1279,14 @@ impl Driver for Iec104Driver {
         let c = match conn {
             Conn::TcpClient(c) => &c.p,
             Conn::TcpServer(s) => {
-                return server::open(conn.server_cfg(s))
+                return server::open(conn.server_cfg(s)?)
                     .await
                     .map(Transport::Server)
             }
+        };
+        let tls = match conn {
+            Conn::TcpClient(c) => c.tls().map_err(|e| DriverError::Transport(e.to_string()))?,
+            Conn::TcpServer(_) => None,
         };
         let t0 = Duration::from_secs_f64(c.t0_s);
         let connect = TcpStream::connect((c.host.trim(), c.port));
@@ -1178,9 +1297,21 @@ impl Driver for Iec104Driver {
         if let Err(e) = stream.set_nodelay(true) {
             debug!("nodelay: {e}");
         }
+        let io: Box<dyn channel::Io> = match tls {
+            None => Box::new(stream),
+            Some((config, name)) => {
+                let handshake = tokio_rustls::TlsConnector::from(config).connect(name, stream);
+                Box::new(
+                    tokio::time::timeout(t0, handshake)
+                        .await
+                        .map_err(|_elapsed| DriverError::Transport("TLS: timed out (t0)".into()))?
+                        .map_err(|e| DriverError::Transport(format!("TLS: {e}")))?,
+                )
+            }
+        };
         let shared = Arc::new(Shared::default());
         let cfg = conn.cfg(c);
-        let (chan, started, task) = channel::start(Box::new(stream), cfg, shared.clone());
+        let (chan, started, task) = channel::start(io, cfg, shared.clone());
         let task = Task(tokio::spawn(task));
         match started.await {
             Ok(Ok(())) => Ok(Transport::Client(ClientTransport {
@@ -1565,8 +1696,53 @@ mod tests {
             "w > k"
         );
         assert!(
-            parse(&[host, ("t2_s", Value::Float(15.0))]).is_err(),
+            parse(&[host.clone(), ("t2_s", Value::Float(15.0))]).is_err(),
             "t2 >= t1"
         );
+        // TLS: CA certificates required, a certificate only with TLS, a
+        // key never echoed in an error
+        assert!(parse(&[host.clone(), ("tls", Value::Bool(true))]).is_err());
+        assert!(parse(&[host.clone(), ("cert_pem", Value::from("x"))]).is_err());
+        let ca = rcgen::generate_simple_self_signed(vec!["ca".into()]).unwrap();
+        let tls = [
+            host.clone(),
+            ("tls", Value::Bool(true)),
+            ("ca_pem", Value::from(ca.cert.pem().as_str())),
+        ];
+        let c = parse(&tls).unwrap();
+        assert_eq!(c.to_map().get(tls::KEY), Some(&Value::from("")));
+        let mut bad = tls.to_vec();
+        bad.push(("cert_pem", Value::from(ca.cert.pem().as_str())));
+        bad.push(("key_pem", Value::from("SECRET-NOT-PEM")));
+        let e = parse(&bad).unwrap_err().to_string();
+        assert!(!e.contains("SECRET"), "{e}");
+        assert!(format!("{:?}", c.key).contains("***"));
+    }
+
+    #[test]
+    fn server_tls_needs_its_certificate() {
+        let parse = |kv: &[(&str, Value)]| {
+            let v = Value::Map(
+                kv.iter()
+                    .map(|(k, v)| ((*k).to_owned(), v.clone()))
+                    .collect(),
+            );
+            let m = wyrm_link_sdk::driver::params::normalize(&TcpServer::schema(), &v)?;
+            TcpServer::from_map(&m)
+        };
+        parse(&[]).unwrap();
+        assert!(parse(&[("tls", Value::Bool(true))]).is_err());
+        assert!(parse(&[("client_ca_pem", Value::from("x"))]).is_err());
+        let me = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+        let ok = parse(&[
+            ("tls", Value::Bool(true)),
+            ("cert_pem", Value::from(me.cert.pem().as_str())),
+            (
+                "key_pem",
+                Value::from(me.signing_key.serialize_pem().as_str()),
+            ),
+        ])
+        .unwrap();
+        assert!(ok.tls().unwrap().is_some());
     }
 }
