@@ -140,7 +140,7 @@ pub fn title_of(apdu: &[u8]) -> Option<SystemTitle> {
 
 /// What a meter takes: its keys (for a ciphered notification) and the
 /// least protection it takes (`None`: plain ones too).
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct Policy<'a> {
     pub keys: Option<&'a Keys>,
     pub least: Option<Protection>,
@@ -367,16 +367,11 @@ mod tests {
         ])
     }
 
-    const NONE: Policy<'static> = Policy {
-        keys: None,
-        least: None,
-    };
-
     #[test]
     fn plain_notifications_in_every_date_time_form() {
         let time = DateTime::from_utc(1_796_083_200, Some(0), 0);
         let plain = encode(7, Some(&time), &body());
-        let n = read(&plain, NONE).unwrap();
+        let n = read(&plain, Policy::default()).unwrap();
         assert_eq!(n.invoke_id, 7);
         assert_eq!(n.time, Some(time));
         assert_eq!(n.time_text().as_deref(), Some("2026-12-01T00:00:00Z"));
@@ -387,20 +382,26 @@ mod tests {
         for prefix in [0x09u8, 0x01] {
             let mut other = plain.clone();
             other.insert(5, prefix);
-            assert_eq!(read(&other, NONE).unwrap().time, Some(time));
+            assert_eq!(read(&other, Policy::default()).unwrap().time, Some(time));
         }
         let none = encode(1, None, &Data::LongUnsigned(5));
-        let n = read(&none, NONE).unwrap();
+        let n = read(&none, Policy::default()).unwrap();
         assert_eq!((n.time, n.setup()), (None, None));
         assert_eq!(element(&n.body, 0), Some(&Data::LongUnsigned(5)));
         // bounds
         for bad in [&plain[..3], &plain[..plain.len() - 1], &[0x0F][..]] {
-            assert!(matches!(read(bad, NONE), Err(PushError::Malformed(_))));
+            assert!(matches!(
+                read(bad, Policy::default()),
+                Err(PushError::Malformed(_))
+            ));
         }
         let mut longer = plain.clone();
         longer.push(0);
-        assert!(read(&longer, NONE).is_err());
-        assert_eq!(read(&[0xC4], NONE), Err(PushError::NotPush(0xC4)));
+        assert!(read(&longer, Policy::default()).is_err());
+        assert_eq!(
+            read(&[0xC4], Policy::default()),
+            Err(PushError::NotPush(0xC4))
+        );
         assert!(is_push(&plain) && !is_push(&[0xC4, 1]));
     }
 
@@ -426,7 +427,7 @@ mod tests {
                 ic: 9
             })
         );
-        assert_eq!(read(&apdu, NONE), Err(PushError::NoKeys));
+        assert_eq!(read(&apdu, Policy::default()), Err(PushError::NoKeys));
         assert_eq!(read(&plain, strict), Err(PushError::Plain));
         // weaker than the meter's security
         let signed = seal(&k, Protection::Authenticated, &title, 10, &plain).unwrap();
