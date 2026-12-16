@@ -354,11 +354,9 @@ mod tests {
     use super::*;
     use wyrm_core::hex;
 
+    /// The keys of the Green Book's worked example, as Gurux uses them.
     fn keys() -> Keys {
-        Keys::new(
-            hex::decode_array::<16>("000102030405060708090A0B0C0D0E0F").unwrap(),
-            hex::decode_array::<16>("D0D1D2D3D4D5D6D7D8D9DADBDCDDDEDF").unwrap(),
-        )
+        crate::cipher::tests::example().0
     }
 
     fn body() -> Data {
