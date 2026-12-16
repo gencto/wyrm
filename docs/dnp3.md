@@ -317,5 +317,12 @@ make points go offline, to stay silent and to answer with a wrong sequence.
   the acknowledged forms; a periodic freeze runs on the master's clock
   from the session's start (for freezes on the quarter hour use
   `freeze_at_time`).
-* Tested against the in-crate simulator only, not against a real
-  outstation or another implementation.
+* Tested against the in-crate simulator and against opendnp3 3.1.2 as
+  the outstation (`tests/interop.rs`, opt-in, see
+  `tool/dnp3-interop/README.md`): polls, events with their times,
+  CROB and analog output select/operate, freeze and freeze-and-clear,
+  time sync, the book, unsolicited on/off, mutual TLS with OpenSSL, and
+  an opendnp3 outstation dialing in to `tcp_listener`. opendnp3 has no
+  group 0 attributes and no FREEZE_AT_TIME: `read_attributes` and
+  `freeze_at_time` return its refusal. Not yet run against a real
+  outstation.
