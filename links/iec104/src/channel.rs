@@ -67,6 +67,8 @@ pub struct Station {
     pub restarted: bool,
     /// The last register book read.
     pub book: Option<Arc<[book::Row]>>,
+    /// IEC 101: the station's link does not answer (why).
+    pub link_down: Option<String>,
 }
 
 impl Station {
@@ -94,6 +96,8 @@ pub struct State {
     pub stations: HashMap<u16, Station>,
     /// The common addresses the link asked for.
     pub wanted: HashSet<u16>,
+    /// IEC 101: the link address of each station asked for.
+    pub links: BTreeMap<u16, u16>,
     /// Why the connection ended.
     pub dead: Option<End>,
     outcomes: VecDeque<Outcome>,
@@ -197,6 +201,9 @@ pub enum ChanError {
     Timeout { ca: u16, stage: &'static str },
     #[error("too many requests wait for the connection")]
     Full,
+    /// IEC 101: the station's link did not take the request.
+    #[error("station {ca}: {why}")]
+    Link { ca: u16, why: String },
     /// A negative confirmation, or COT 44–47.
     #[error("{ty} refused by station {ca}: {}", .cause.name())]
     Refused {
@@ -206,8 +213,8 @@ pub enum ChanError {
     },
 }
 
-struct Cmd {
-    asdu: Asdu,
+pub(crate) struct Cmd {
+    pub(crate) asdu: Asdu,
     want: Want,
     keep: Keep,
     reply: oneshot::Sender<Result<Answer, ChanError>>,
@@ -218,6 +225,14 @@ struct Cmd {
 pub struct Chan {
     tx: mpsc::Sender<Cmd>,
     timeout: Duration,
+}
+
+impl Chan {
+    /// A handle and the receiver of its requests, for a connection task.
+    pub(crate) fn pair(timeout: Duration) -> (Chan, mpsc::Receiver<Cmd>) {
+        let (tx, rx) = mpsc::channel(QUEUE);
+        (Chan { tx, timeout }, rx)
+    }
 }
 
 impl std::fmt::Debug for Cmd {
@@ -287,17 +302,13 @@ pub fn start(
     oneshot::Receiver<Result<(), End>>,
     impl std::future::Future<Output = ()> + Send + 'static,
 ) {
-    let (tx, rx) = mpsc::channel(QUEUE);
+    let (chan, rx) = Chan::pair(cfg.timeout);
     let (ready, started) = oneshot::channel();
-    let chan = Chan {
-        tx,
-        timeout: cfg.timeout,
-    };
     let (rd, wr) = tokio::io::split(io);
     let task = Task {
         wr,
         cfg,
-        shared,
+        req: Requests::new(shared, cfg.timeout, cfg.originator),
         decoder: Decoder::default(),
         vs: 0,
         vr: 0,
@@ -309,7 +320,6 @@ pub fn start(
         ready: Some(ready),
         go,
         start_at: None,
-        pending: None,
         out: Vec::with_capacity(apci::MAX_LENGTH + 2),
     };
     (chan, started, task.run(rd, rx))
@@ -351,7 +361,6 @@ type Writer = tokio::io::WriteHalf<Box<dyn Io>>;
 struct Task {
     wr: Writer,
     cfg: Cfg,
-    shared: Arc<Shared>,
     decoder: Decoder,
     /// N(S) of the next I-frame sent.
     vs: u16,
@@ -372,7 +381,7 @@ struct Task {
     go: Option<Arc<Notify>>,
     /// STARTDT act was sent then; `None` once confirmed.
     start_at: Option<Instant>,
-    pending: Option<Pending>,
+    req: Requests,
     out: Vec<u8>,
 }
 
@@ -402,7 +411,7 @@ impl Task {
             Err(why) => why,
             Ok(()) => loop {
                 let open = self.ready.is_none()
-                    && self.pending.is_none()
+                    && self.req.idle()
                     && self.unacked.len() < usize::from(self.cfg.k);
                 let go = self.go.clone();
                 let r = tokio::select! {
@@ -449,7 +458,7 @@ impl Task {
             self.test_at
                 .is_none()
                 .then_some(self.heard_at + self.cfg.t3),
-            self.pending.as_ref().map(|p| p.deadline),
+            self.req.deadline(),
         ]
         .into_iter()
         .flatten()
@@ -463,10 +472,7 @@ impl Task {
                 trace!("the opener left");
             }
         }
-        if let Some(p) = self.pending.take() {
-            p.finish(Err(ChanError::Closed(why.clone())));
-        }
-        self.shared.lock().dead = Some(why);
+        self.req.end(why);
     }
 
     async fn flush(&mut self) -> Result<(), End> {
@@ -515,31 +521,8 @@ impl Task {
 
     async fn start(&mut self, cmd: Cmd) -> Result<(), End> {
         trace!("send {cmd:?}");
-        let Cmd {
-            mut asdu,
-            want,
-            keep,
-            reply,
-        } = cmd;
-        asdu.cot.originator = self.cfg.originator;
-        self.send_i(&asdu).await?;
-        let now = Instant::now();
-        self.pending = Some(Pending {
-            ty: asdu.ty,
-            ca: asdu.ca,
-            ioa: asdu.objects.first().map_or(0, |o| o.ioa),
-            want,
-            keep,
-            confirmed: false,
-            reply,
-            deadline: now + self.cfg.timeout,
-            sent: now,
-            answer: Answer {
-                objects: Vec::new(),
-                sent_us: wyrm_core::clock::now_us(),
-            },
-        });
-        Ok(())
+        let asdu = self.req.open(cmd);
+        self.send_i(&asdu).await
     }
 
     async fn on_deadline(&mut self) -> Result<(), End> {
@@ -560,11 +543,7 @@ impl Task {
             self.send_u(UFunction::TestFrAct).await?;
             self.test_at = Some(now);
         }
-        if let Some(p) = self.pending.take_if(|p| p.deadline <= now) {
-            self.shared.lock().record(Outcome::Timeout);
-            let (ca, stage) = (p.ca, p.stage());
-            p.finish(Err(ChanError::Timeout { ca, stage }));
-        }
+        self.req.expire(now);
         Ok(())
     }
 
@@ -620,19 +599,112 @@ impl Task {
                 if self.owed_at.is_none() {
                     self.owed_at = Some(Instant::now());
                 }
-                match Asdu::decode(&asdu) {
-                    Ok(a) => self.on_asdu(a),
-                    Err(e) => {
-                        debug!("ASDU dropped: {e}");
-                        self.shared.lock().record(Outcome::Count(DROPPED));
-                    }
-                }
+                self.req.on_octets(&asdu, crate::asdu::Sizes::IEC104);
                 if self.owed >= self.cfg.w {
                     self.send_s().await?;
                 }
             }
         }
         Ok(())
+    }
+}
+
+/// The requests of a connection, one at a time, and what the station
+/// sends: the ASDU side of a connection task, whatever the framing
+/// (IEC 104 APCI, IEC 101 FT1.2).
+pub(crate) struct Requests {
+    shared: Arc<Shared>,
+    timeout: Duration,
+    originator: u8,
+    pending: Option<Pending>,
+}
+
+impl Requests {
+    pub(crate) fn new(shared: Arc<Shared>, timeout: Duration, originator: u8) -> Requests {
+        Requests {
+            shared,
+            timeout,
+            originator,
+            pending: None,
+        }
+    }
+
+    /// No request waits for its answer.
+    pub(crate) fn idle(&self) -> bool {
+        self.pending.is_none()
+    }
+
+    /// The common address the request in flight is for.
+    pub(crate) fn pending_ca(&self) -> Option<u16> {
+        self.pending.as_ref().map(|p| p.ca)
+    }
+
+    pub(crate) fn deadline(&self) -> Option<Instant> {
+        self.pending.as_ref().map(|p| p.deadline)
+    }
+
+    /// Take `cmd` as the request in flight: its ASDU, to send now.
+    pub(crate) fn open(&mut self, cmd: Cmd) -> Asdu {
+        let Cmd {
+            mut asdu,
+            want,
+            keep,
+            reply,
+        } = cmd;
+        asdu.cot.originator = self.originator;
+        let now = Instant::now();
+        self.pending = Some(Pending {
+            ty: asdu.ty,
+            ca: asdu.ca,
+            ioa: asdu.objects.first().map_or(0, |o| o.ioa),
+            want,
+            keep,
+            confirmed: false,
+            reply,
+            deadline: now + self.timeout,
+            sent: now,
+            answer: Answer {
+                objects: Vec::new(),
+                sent_us: wyrm_core::clock::now_us(),
+            },
+        });
+        asdu
+    }
+
+    /// The request in flight fails with `e`.
+    pub(crate) fn fail(&mut self, e: ChanError) {
+        if let Some(p) = self.pending.take() {
+            p.finish(Err(e));
+        }
+    }
+
+    /// A request past its deadline fails.
+    pub(crate) fn expire(&mut self, now: Instant) {
+        if let Some(p) = self.pending.take_if(|p| p.deadline <= now) {
+            self.shared.lock().record(Outcome::Timeout);
+            let (ca, stage) = (p.ca, p.stage());
+            p.finish(Err(ChanError::Timeout { ca, stage }));
+        }
+    }
+
+    /// The connection ended: the request in flight fails, and the driver
+    /// sees why.
+    pub(crate) fn end(&mut self, why: End) {
+        if let Some(p) = self.pending.take() {
+            p.finish(Err(ChanError::Closed(why.clone())));
+        }
+        self.shared.lock().dead = Some(why);
+    }
+
+    /// The octets of an ASDU from the station, with the sizes `z`.
+    pub(crate) fn on_octets(&mut self, octets: &[u8], z: crate::asdu::Sizes) {
+        match Asdu::decode_with(octets, z) {
+            Ok(a) => self.on_asdu(a),
+            Err(e) => {
+                debug!("ASDU dropped: {e}");
+                self.shared.lock().record(Outcome::Count(DROPPED));
+            }
+        }
     }
 
     fn on_asdu(&mut self, a: Asdu) {
@@ -681,7 +753,7 @@ impl Task {
         };
         match p.want {
             Want::ConTerm if a.cot.cause.interrogated() => {
-                p.deadline = Instant::now() + self.cfg.timeout;
+                p.deadline = Instant::now() + self.timeout;
                 if p.keep == Keep::Items {
                     p.answer
                         .objects
@@ -742,7 +814,7 @@ impl Task {
             (Cause::ActivationCon, Want::Con) => self.reply(p),
             (Cause::ActivationCon, Want::ConTerm) => {
                 p.confirmed = true;
-                p.deadline = Instant::now() + self.cfg.timeout;
+                p.deadline = Instant::now() + self.timeout;
                 self.pending = Some(p);
             }
             (Cause::ActivationTerm, Want::ConTerm) => self.reply(p),

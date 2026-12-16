@@ -161,18 +161,18 @@ pub struct State {
     pub taken: Vec<Taken>,
     /// The last select per command IOA.
     selected: BTreeMap<u32, TypeId>,
-    silent: bool,
+    pub(crate) silent: bool,
     refuse: bool,
 }
 
-struct Shared {
+pub(crate) struct Shared {
     state: Mutex<State>,
-    spont: broadcast::Sender<Asdu>,
-    kill: Notify,
+    pub(crate) spont: broadcast::Sender<Asdu>,
+    pub(crate) kill: Notify,
 }
 
 impl Shared {
-    fn lock(&self) -> MutexGuard<'_, State> {
+    pub(crate) fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|p| p.into_inner())
     }
 }
@@ -184,8 +184,22 @@ pub struct Sim {
     tasks: Mutex<JoinSet<()>>,
 }
 
-/// Start a station listening on `addr`.
+/// Start a station listening on `addr` (IEC 104).
 pub async fn listen(addr: &str, cfg: Config) -> std::io::Result<Sim> {
+    listen_with(addr, cfg, Proto::Iec104).await
+}
+
+/// What the station speaks on its TCP port.
+#[derive(Debug, Clone, Copy)]
+pub enum Proto {
+    Iec104,
+    /// IEC 101 FT1.2 frames on the TCP stream, as behind a terminal
+    /// server: one line per connection.
+    Iec101(crate::sim101::Slave),
+}
+
+/// Start a station listening on `addr`, speaking `proto`.
+pub async fn listen_with(addr: &str, cfg: Config, proto: Proto) -> std::io::Result<Sim> {
     let listener = TcpListener::bind(addr).await?;
     let local = listener.local_addr()?;
     let mut values = BTreeMap::new();
@@ -230,7 +244,12 @@ pub async fn listen(addr: &str, cfg: Config) -> std::io::Result<Sim> {
                     if let Err(e) = stream.set_nodelay(true) {
                         debug!("sim: nodelay: {e}");
                     }
-                    tokio::spawn(session(stream, s.clone()));
+                    match proto {
+                        Proto::Iec104 => tokio::spawn(session(stream, s.clone())),
+                        Proto::Iec101(slave) => {
+                            tokio::spawn(crate::sim101::line(stream, s.clone(), slave))
+                        }
+                    };
                 }
                 Err(e) => {
                     debug!("sim: accept: {e}");
@@ -364,19 +383,41 @@ impl Session {
         self.vs = apci::next(self.vs);
         self.write(f).await
     }
+}
+
+/// What the station answers to one ASDU, whatever carries it (the IEC
+/// 104 session or the IEC 101 slave).
+pub(crate) struct Answers {
+    shared: Arc<Shared>,
+    pub(crate) out: Vec<Asdu>,
+}
+
+impl Answers {
+    pub(crate) fn new(shared: Arc<Shared>) -> Answers {
+        Answers {
+            shared,
+            out: Vec::new(),
+        }
+    }
+
+    fn send(&mut self, a: &Asdu) -> std::io::Result<()> {
+        self.out.push(a.clone());
+        Ok(())
+    }
 
     /// The echo of `a` with `cause` (negative with `negative`).
-    async fn echo(&mut self, a: &Asdu, cause: Cause, negative: bool) -> std::io::Result<()> {
+    fn echo(&mut self, a: &Asdu, cause: Cause, negative: bool) -> std::io::Result<()> {
         let mut e = a.clone();
         e.cot.cause = cause;
         e.cot.negative = negative;
-        self.send(&e).await
+        self.send(&e)
     }
 
-    async fn on_asdu(&mut self, a: Asdu) -> std::io::Result<bool> {
+    /// Answer `a` into `out`; `false`: nothing to answer.
+    pub(crate) fn on_asdu(&mut self, a: Asdu) -> std::io::Result<bool> {
         let ca = self.shared.lock().ca;
         if a.ca != ca && a.ca != 0xFFFF {
-            self.echo(&a, Cause::UnknownCa, true).await?;
+            self.echo(&a, Cause::UnknownCa, true)?;
             return Ok(true);
         }
         let Some(o) = a.objects.first().cloned() else {
@@ -388,7 +429,7 @@ impl Session {
                     return Ok(false);
                 };
                 let cause = Cause::try_from(qoi).unwrap_or(Cause::Interrogated);
-                self.echo(&a, Cause::ActivationCon, false).await?;
+                self.echo(&a, Cause::ActivationCon, false)?;
                 let families = [
                     Family::Single,
                     Family::Double,
@@ -398,15 +439,14 @@ impl Session {
                     Family::Scaled,
                     Family::Float,
                 ];
-                self.burst(&families, cause, ca).await?;
+                self.burst(&families, cause, ca)?;
                 self.shared.lock().interrogations += 1;
-                self.echo(&a, Cause::ActivationTerm, false).await?;
+                self.echo(&a, Cause::ActivationTerm, false)?;
             }
             TypeId::CCiNa1 => {
-                self.echo(&a, Cause::ActivationCon, false).await?;
-                self.burst(&[Family::Total], Cause::CounterGeneral, ca)
-                    .await?;
-                self.echo(&a, Cause::ActivationTerm, false).await?;
+                self.echo(&a, Cause::ActivationCon, false)?;
+                self.burst(&[Family::Total], Cause::CounterGeneral, ca)?;
+                self.echo(&a, Cause::ActivationTerm, false)?;
             }
             TypeId::CRdNa1 => {
                 let found = self
@@ -428,32 +468,32 @@ impl Session {
                                 time: None,
                             },
                         );
-                        self.send(&r).await?;
+                        self.send(&r)?;
                     }
-                    None => self.echo(&a, Cause::UnknownIoa, true).await?,
+                    None => self.echo(&a, Cause::UnknownIoa, true)?,
                 }
             }
             TypeId::CCsNa1 => {
                 self.shared.lock().clock = o.time;
-                self.echo(&a, Cause::ActivationCon, false).await?;
+                self.echo(&a, Cause::ActivationCon, false)?;
             }
             TypeId::CRpNa1 => {
                 self.shared.lock().resets += 1;
-                self.echo(&a, Cause::ActivationCon, false).await?;
+                self.echo(&a, Cause::ActivationCon, false)?;
             }
             ty => {
                 let plain = ty.without_time();
                 let Some((first, family)) = command_base(plain) else {
-                    self.echo(&a, Cause::UnknownType, true).await?;
+                    self.echo(&a, Cause::UnknownType, true)?;
                     return Ok(true);
                 };
-                self.command(&a, &o, plain, first, family).await?;
+                self.command(&a, &o, plain, first, family)?;
             }
         }
         Ok(true)
     }
 
-    async fn command(
+    fn command(
         &mut self,
         a: &Asdu,
         o: &Object,
@@ -467,10 +507,10 @@ impl Session {
             (u32::try_from(n).unwrap_or(u32::MAX), st.refuse)
         };
         if !(first..first + points).contains(&o.ioa) {
-            return self.echo(a, Cause::UnknownIoa, true).await;
+            return self.echo(a, Cause::UnknownIoa, true);
         }
         if refuse {
-            return self.echo(a, Cause::ActivationCon, true).await;
+            return self.echo(a, Cause::ActivationCon, true);
         }
         let select = match o.element {
             Element::SingleCmd { select, .. }
@@ -483,7 +523,7 @@ impl Session {
         };
         if select {
             self.shared.lock().selected.insert(o.ioa, plain);
-            return self.echo(a, Cause::ActivationCon, false).await;
+            return self.echo(a, Cause::ActivationCon, false);
         }
         let feedback = base(family) + (o.ioa - first);
         let (new, selected) = {
@@ -539,7 +579,7 @@ impl Session {
             a.ty.name(),
             o.ioa
         );
-        self.echo(a, Cause::ActivationCon, false).await?;
+        self.echo(a, Cause::ActivationCon, false)?;
         let ca = a.ca;
         let fb = Asdu::single(
             plain_type(family),
@@ -551,12 +591,12 @@ impl Session {
                 time: None,
             },
         );
-        self.send(&fb).await?;
-        self.echo(a, Cause::ActivationTerm, false).await
+        self.send(&fb)?;
+        self.echo(a, Cause::ActivationTerm, false)
     }
 
     /// The values of `families`, `PER_ASDU` per ASDU, with `cause`.
-    async fn burst(&mut self, families: &[Family], cause: Cause, ca: u16) -> std::io::Result<()> {
+    fn burst(&mut self, families: &[Family], cause: Cause, ca: u16) -> std::io::Result<()> {
         for f in families {
             let objects: Vec<Object> = self
                 .shared
@@ -578,7 +618,7 @@ impl Session {
                     sequence: false,
                     objects: chunk.to_vec(),
                 };
-                self.send(&a).await?;
+                self.send(&a)?;
             }
         }
         Ok(())
@@ -629,7 +669,14 @@ async fn session(stream: TcpStream, shared: Arc<Shared>) {
                                 }
                                 s.vr = apci::next(s.vr);
                                 let answered = match Asdu::decode(&asdu) {
-                                    Ok(a) => s.on_asdu(a).await?,
+                                    Ok(a) => {
+                                        let mut ans = Answers::new(s.shared.clone());
+                                        let answered = ans.on_asdu(a)?;
+                                        for x in ans.out {
+                                            s.send(&x).await?;
+                                        }
+                                        answered
+                                    }
                                     Err(e) => {
                                         debug!("sim: {e}");
                                         false

@@ -7252,6 +7252,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tokio-rustls",
+ "tokio-serial",
  "tracing",
  "wyrm-core",
  "wyrm-link-iec104",

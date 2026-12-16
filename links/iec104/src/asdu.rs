@@ -421,6 +421,45 @@ pub struct Asdu {
     pub objects: Vec<Object>,
 }
 
+/// The sizes of the data unit identifier and the IOA: fixed in IEC 104,
+/// a system parameter of IEC 101.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Sizes {
+    /// Octets of the cause of transmission: 1, or 2 with the originator.
+    pub cot: u8,
+    /// Octets of the common address: 1 (broadcast 255) or 2 (65535).
+    pub ca: u8,
+    /// Octets of the information object address: 1, 2 or 3.
+    pub ioa: u8,
+}
+
+impl Sizes {
+    /// COT 2, CA 2, IOA 3.
+    pub const IEC104: Sizes = Sizes {
+        cot: 2,
+        ca: 2,
+        ioa: 3,
+    };
+
+    /// The largest common address that is not broadcast.
+    pub fn max_ca(self) -> u16 {
+        if self.ca == 1 {
+            254
+        } else {
+            65534
+        }
+    }
+
+    /// The largest information object address.
+    pub fn max_ioa(self) -> u32 {
+        match self.ioa {
+            1 => 0xFF,
+            2 => 0xFFFF,
+            _ => MAX_IOA,
+        }
+    }
+}
+
 /// Why octets are no ASDU this link reads.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum AsduError {
@@ -447,6 +486,10 @@ pub enum AsduError {
     NotConsecutive(&'static str),
     #[error("{0}: information object address over 16777215")]
     Ioa(&'static str),
+    #[error("{0}: information object address {1} does not fit in {2} octets")]
+    IoaSize(&'static str, u32, u8),
+    #[error("{0}: common address {1} does not fit in {2} octets")]
+    CaSize(&'static str, u16, u8),
     #[error("{0}: {1}")]
     Time(&'static str, crate::time::TimeError),
 }
@@ -642,6 +685,7 @@ fn command_octet(low: u8, qu: u8, select: bool) -> u8 {
 struct Reader<'a> {
     rest: &'a [u8],
     ty: &'static str,
+    ioa_size: u8,
 }
 
 impl<'a> Reader<'a> {
@@ -660,8 +704,14 @@ impl<'a> Reader<'a> {
     }
 
     fn ioa(&mut self) -> Result<u32, AsduError> {
-        let [a, b, c] = self.take::<3>()?;
-        Ok(u32::from_le_bytes([a, b, c, 0]))
+        Ok(match self.ioa_size {
+            1 => u32::from(self.u8()?),
+            2 => u32::from(u16::from_le_bytes(self.take::<2>()?)),
+            _ => {
+                let [a, b, c] = self.take::<3>()?;
+                u32::from_le_bytes([a, b, c, 0])
+            }
+        })
     }
 
     fn element(&mut self, s: Shape) -> Result<Element, AsduError> {
@@ -859,9 +909,31 @@ impl Asdu {
         }
     }
 
+    /// An ASDU of IEC 104 (COT 2, CA 2, IOA 3).
     pub fn decode(bytes: &[u8]) -> Result<Asdu, AsduError> {
-        let &[ty, vsq, cot, originator, ca_lo, ca_hi, ref body @ ..] = bytes else {
+        Asdu::decode_with(bytes, Sizes::IEC104)
+    }
+
+    /// An ASDU with the sizes of `z`. A one-octet common address 255 is
+    /// read as the broadcast 65535.
+    pub fn decode_with(bytes: &[u8], z: Sizes) -> Result<Asdu, AsduError> {
+        let &[ty, vsq, cot, ref rest @ ..] = bytes else {
             return Err(AsduError::Short("ASDU"));
+        };
+        let (originator, rest) = if z.cot == 2 {
+            let (&o, rest) = rest.split_first().ok_or(AsduError::Short("ASDU"))?;
+            (o, rest)
+        } else {
+            (0, rest)
+        };
+        let (ca, body) = if z.ca == 1 {
+            let (&c, rest) = rest.split_first().ok_or(AsduError::Short("ASDU"))?;
+            (if c == 0xFF { 0xFFFF } else { u16::from(c) }, rest)
+        } else {
+            let (c, rest) = rest
+                .split_first_chunk::<2>()
+                .ok_or(AsduError::Short("ASDU"))?;
+            (u16::from_le_bytes(*c), rest)
         };
         let ty = TypeId::try_from(ty).map_err(|_e| AsduError::UnknownType(ty))?;
         let name = ty.name();
@@ -872,13 +944,13 @@ impl Asdu {
             test: cot & 0x80 != 0,
             originator,
         };
-        let ca = u16::from_le_bytes([ca_lo, ca_hi]);
         let sequence = vsq & 0x80 != 0;
         let count = vsq & 0x7F;
         let (shape, tag) = ty.shape();
         let mut r = Reader {
             rest: body,
             ty: name,
+            ioa_size: z.ioa,
         };
         let mut objects = Vec::with_capacity(usize::from(count));
         // a negative confirmation may come with no objects at all
@@ -891,7 +963,7 @@ impl Asdu {
                 ioa = r.ioa()?;
             } else {
                 ioa += 1;
-                if ioa > MAX_IOA {
+                if ioa > z.max_ioa() {
                     return Err(AsduError::Ioa(name));
                 }
             }
@@ -911,8 +983,13 @@ impl Asdu {
         })
     }
 
-    /// The ASDU's octets, appended to `out`.
+    /// The ASDU's octets (IEC 104 sizes), appended to `out`.
     pub fn encode_into(&self, out: &mut Vec<u8>) -> Result<(), AsduError> {
+        self.encode_with(out, Sizes::IEC104)
+    }
+
+    /// The ASDU's octets with the sizes of `z`, appended to `out`.
+    pub fn encode_with(&self, out: &mut Vec<u8>, z: Sizes) -> Result<(), AsduError> {
         let name = self.ty.name();
         let count = u8::try_from(self.objects.len())
             .ok()
@@ -927,11 +1004,28 @@ impl Asdu {
                 | if self.cot.negative { 0x40 } else { 0 }
                 | if self.cot.test { 0x80 } else { 0 },
         );
-        out.push(self.cot.originator);
-        out.extend_from_slice(&self.ca.to_le_bytes());
+        if z.cot == 2 {
+            out.push(self.cot.originator);
+        }
+        if z.ca == 1 {
+            let ca = match self.ca {
+                0xFFFF => 0xFF,
+                ca => u8::try_from(ca)
+                    .ok()
+                    .filter(|c| *c != 0xFF)
+                    .ok_or(AsduError::CaSize(name, ca, 1))?,
+            };
+            out.push(ca);
+        } else {
+            out.extend_from_slice(&self.ca.to_le_bytes());
+        }
+        let ioa_len = usize::from(z.ioa.clamp(1, 3));
         for (n, o) in self.objects.iter().enumerate() {
             if o.ioa > MAX_IOA {
                 return Err(AsduError::Ioa(name));
+            }
+            if o.ioa > z.max_ioa() {
+                return Err(AsduError::IoaSize(name, o.ioa, z.ioa));
             }
             if !o.element.fits(shape) {
                 return Err(AsduError::Mismatch {
@@ -941,7 +1035,7 @@ impl Asdu {
             }
             let first = self.objects.first().map_or(0, |f| f.ioa);
             if !self.sequence || n == 0 {
-                out.extend_from_slice(&o.ioa.to_le_bytes()[..3]);
+                out.extend_from_slice(o.ioa.to_le_bytes().get(..ioa_len).unwrap_or_default());
             } else if u32::try_from(n).ok().and_then(|n| first.checked_add(n)) != Some(o.ioa) {
                 return Err(AsduError::NotConsecutive(name));
             }
@@ -965,6 +1059,13 @@ impl Asdu {
         Ok(())
     }
 
+    /// The ASDU's octets with the sizes of `z`.
+    pub fn encode_sized(&self, z: Sizes) -> Result<Vec<u8>, AsduError> {
+        let mut out = Vec::with_capacity(16);
+        self.encode_with(&mut out, z)?;
+        Ok(out)
+    }
+
     pub fn encode(&self) -> Result<Vec<u8>, AsduError> {
         let mut out = Vec::with_capacity(16);
         self.encode_into(&mut out)?;
@@ -980,6 +1081,62 @@ mod tests {
         let bytes = a.encode().unwrap();
         assert_eq!(&Asdu::decode(&bytes).unwrap(), a);
         bytes
+    }
+
+    #[test]
+    fn iec101_sizes() {
+        // COT 1, CA 1, IOA 2: the IEC 101 defaults of most stations
+        let z = Sizes {
+            cot: 1,
+            ca: 1,
+            ioa: 2,
+        };
+        let gi = Asdu::single(
+            TypeId::CIcNa1,
+            Cot::new(Cause::Activation, 0),
+            3,
+            Object {
+                ioa: 0,
+                element: Element::Interrogation { qoi: 20 },
+                time: None,
+            },
+        );
+        let bytes = gi.encode_sized(z).unwrap();
+        assert_eq!(bytes, [0x64, 0x01, 0x06, 0x03, 0x00, 0x00, 0x14]);
+        assert_eq!(Asdu::decode_with(&bytes, z).unwrap(), gi);
+        let mut m = Asdu::single(
+            TypeId::MMeNb1,
+            Cot::new(Cause::Spontaneous, 0),
+            0xFFFF,
+            Object {
+                ioa: 0x1234,
+                element: Element::Scaled {
+                    raw: -2,
+                    q: Quality::GOOD,
+                },
+                time: None,
+            },
+        );
+        let bytes = m.encode_sized(z).unwrap();
+        assert_eq!(bytes, [11, 1, 3, 0xFF, 0x34, 0x12, 0xFE, 0xFF, 0x00]);
+        assert_eq!(Asdu::decode_with(&bytes, z).unwrap(), m);
+        // COT 2 with an originator, CA 2, IOA 1
+        let z2 = Sizes {
+            cot: 2,
+            ca: 2,
+            ioa: 1,
+        };
+        m.cot.originator = 9;
+        m.ca = 300;
+        m.objects[0].ioa = 0x12;
+        let bytes = m.encode_sized(z2).unwrap();
+        assert_eq!(bytes, [11, 1, 3, 9, 0x2C, 0x01, 0x12, 0xFE, 0xFF, 0x00]);
+        assert_eq!(Asdu::decode_with(&bytes, z2).unwrap(), m);
+        // what does not fit is refused
+        assert!(m.encode_sized(z).is_err(), "CA 300 in one octet");
+        m.ca = 1;
+        m.objects[0].ioa = 0x1_0000;
+        assert!(m.encode_sized(z).is_err(), "IOA in two octets");
     }
 
     #[test]

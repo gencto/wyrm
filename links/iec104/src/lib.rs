@@ -41,13 +41,17 @@ pub mod asdu;
 pub mod book;
 pub mod channel;
 mod decode;
+pub mod ft12;
 pub mod group;
+pub mod link101;
 pub mod net;
 pub mod points;
 pub mod server;
 pub mod session;
 #[cfg(feature = "sim")]
 pub mod sim;
+#[cfg(feature = "sim")]
+pub mod sim101;
 pub mod time;
 pub mod tls;
 
@@ -451,14 +455,243 @@ fn windows(w: u16, k: u16, t2_s: f64, t1_s: f64) -> wyrm_link_sdk::Result<()> {
     Ok(())
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ParamEnum)]
+pub enum Parity {
+    None,
+    Odd,
+    Even,
+}
+
+/// The link transmission procedure of IEC 101.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ParamEnum)]
+pub enum LinkMode {
+    /// This side polls the stations (multi-drop lines).
+    Unbalanced,
+    /// Both sides send when they have data (point to point).
+    Balanced,
+}
+
+/// The fields of an IEC 60870-5-101 line (ADR 0064 amendment 2026-12-16).
+#[derive(Debug, Clone, PartialEq, Params)]
+pub struct Serial101Params {
+    #[param(
+        display = "Serial port",
+        placeholder = "/dev/ttyUSB0",
+        desc = "a serial device, or tcp://host:port of a terminal server (ser2net raw)",
+        dest
+    )]
+    pub serial_port: String,
+    #[param(default = 9600, min = 300, max = 1000000, display = "Baud rate")]
+    pub baud: u32,
+    #[param(default = 8, min = 7, max = 8, display = "Data bits")]
+    pub data_bits: u8,
+    #[param(
+        enum,
+        default = "even",
+        display = "Parity",
+        desc = "FT1.2 asks for even parity"
+    )]
+    pub parity: Parity,
+    #[param(default = 1, min = 1, max = 2, display = "Stop bits")]
+    pub stop_bits: u8,
+    #[param(enum, default = "unbalanced", display = "Link mode")]
+    pub link_mode: LinkMode,
+    #[param(
+        default = 1,
+        min = 0,
+        max = 2,
+        display = "Link address size",
+        desc = "octets of the link address; 0: none (balanced only)"
+    )]
+    pub link_address_size: u8,
+    #[param(
+        default = 1,
+        min = 1,
+        max = 2,
+        display = "COT size",
+        desc = "octets of the cause of transmission (2: with the originator address)"
+    )]
+    pub cot_size: u8,
+    #[param(default = 1, min = 1, max = 2, display = "Common address size")]
+    pub ca_size: u8,
+    #[param(default = 2, min = 1, max = 3, display = "IOA size")]
+    pub ioa_size: u8,
+    #[param(
+        default = 0,
+        min = 0,
+        max = 255,
+        display = "Originator address",
+        desc = "with a COT of 2 octets; 0: none"
+    )]
+    pub originator: u8,
+    #[param(
+        default = 1000,
+        min = 20,
+        max = 60000,
+        display = "Link timeout (ms)",
+        desc = "a frame waits this long for its answer"
+    )]
+    pub link_timeout_ms: u32,
+    #[param(
+        default = 2,
+        min = 0,
+        max = 10,
+        display = "Retries",
+        desc = "a frame not answered is sent again this many times"
+    )]
+    pub retries: u8,
+    #[param(
+        default = 1000,
+        min = 10,
+        max = 3600000,
+        display = "Poll (ms)",
+        desc = "unbalanced: each station is asked for class 2 data this often; balanced: a \
+                link test after this long without a frame"
+    )]
+    pub poll_ms: u32,
+    #[param(
+        default = 10000,
+        min = 100,
+        max = 600000,
+        display = "Timeout (ms)",
+        desc = "bound on each confirmation and on each burst of an interrogation"
+    )]
+    pub timeout_ms: u32,
+}
+
+/// An IEC 101 line: the fields, checked together.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Serial101 {
+    pub p: Serial101Params,
+}
+
+impl Params for Serial101 {
+    fn schema() -> Vec<ParamSpec> {
+        Serial101Params::schema()
+    }
+
+    fn from_map(m: &BTreeMap<String, Value>) -> wyrm_link_sdk::Result<Self> {
+        let p = Serial101Params::from_map(m)?;
+        if p.link_address_size == 0 && p.link_mode == LinkMode::Unbalanced {
+            return Err(LinkError::invalid_parameter(
+                "link_address_size: an unbalanced line addresses its stations (1 or 2)",
+            ));
+        }
+        if p.originator != 0 && p.cot_size < 2 {
+            return Err(LinkError::invalid_parameter(
+                "originator: needs a COT of 2 octets",
+            ));
+        }
+        if p.serial_port.trim().is_empty() {
+            return Err(LinkError::invalid_parameter("serial_port is empty"));
+        }
+        if let Some(rest) = tcp_target(&p.serial_port) {
+            if group::parse_backups(rest, 0)
+                .ok()
+                .filter(|a| a.len() == 1)
+                .is_none()
+            {
+                return Err(LinkError::invalid_parameter(
+                    "serial_port: tcp://host:port with a port",
+                ));
+            }
+        }
+        Ok(Serial101 { p })
+    }
+
+    fn to_map(&self) -> BTreeMap<String, Value> {
+        self.p.to_map()
+    }
+}
+
+/// The `host:port` of a `serial_port` written `tcp://host:port` (a
+/// terminal server); `None`: a serial device.
+fn tcp_target(port: &str) -> Option<&str> {
+    wyrm_core::weburl::split_scheme(port.trim())
+        .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("tcp"))
+        .map(|(_, rest)| rest.trim_end_matches('/'))
+}
+
+impl Serial101 {
+    fn sizes(&self) -> asdu::Sizes {
+        asdu::Sizes {
+            cot: self.p.cot_size,
+            ca: self.p.ca_size,
+            ioa: self.p.ioa_size,
+        }
+    }
+
+    fn cfg(&self) -> link101::Cfg {
+        link101::Cfg {
+            mode: match self.p.link_mode {
+                LinkMode::Unbalanced => link101::Mode::Unbalanced,
+                LinkMode::Balanced => link101::Mode::Balanced,
+            },
+            addr_size: self.p.link_address_size,
+            sizes: self.sizes(),
+            originator: self.p.originator,
+            link_timeout: Duration::from_millis(self.p.link_timeout_ms.into()),
+            retries: self.p.retries,
+            poll: Duration::from_millis(self.p.poll_ms.into()),
+            timeout: Duration::from_millis(self.p.timeout_ms.into()),
+        }
+    }
+
+    /// The serial port, or the TCP connection of `tcp://host:port`.
+    async fn open(&self) -> Result<Box<dyn channel::Io>, DriverError> {
+        let port = self.p.serial_port.trim();
+        if let Some(rest) = tcp_target(port) {
+            let addr = group::parse_backups(rest, 0)
+                .ok()
+                .and_then(|a| a.into_iter().next())
+                .ok_or_else(|| DriverError::Transport(format!("{port}: no host:port")))?;
+            let dial = Duration::from_millis(self.p.timeout_ms.into());
+            let stream = tokio::time::timeout(
+                dial,
+                tokio::net::TcpStream::connect((addr.host.as_str(), addr.port)),
+            )
+            .await
+            .map_err(|_elapsed| DriverError::Transport(format!("{port}: connect timed out")))?
+            .map_err(|e| DriverError::Transport(format!("{port}: {e}")))?;
+            if let Err(e) = stream.set_nodelay(true) {
+                tracing::debug!("nodelay: {e}");
+            }
+            return Ok(Box::new(stream));
+        }
+        use tokio_serial::{DataBits, StopBits};
+        let builder = tokio_serial::new(port, self.p.baud)
+            .data_bits(if self.p.data_bits == 7 {
+                DataBits::Seven
+            } else {
+                DataBits::Eight
+            })
+            .stop_bits(if self.p.stop_bits == 2 {
+                StopBits::Two
+            } else {
+                StopBits::One
+            })
+            .parity(match self.p.parity {
+                Parity::None => tokio_serial::Parity::None,
+                Parity::Odd => tokio_serial::Parity::Odd,
+                Parity::Even => tokio_serial::Parity::Even,
+            });
+        let s = tokio_serial::SerialStream::open(&builder)
+            .map_err(|e| DriverError::Transport(format!("{port}: {e}")))?;
+        Ok(Box::new(s))
+    }
+}
+
 /// A connection: to a controlled station, or WYRM as one (ADR 0024
-/// server kind). A tree without `kind` is a `tcp_client`.
+/// server kind), or an IEC 101 line. A tree without `kind` is a
+/// `tcp_client`.
 #[derive(Debug, Clone, PartialEq, Params)]
 pub enum Conn {
     #[param(name = "tcp_client", display = "TCP client")]
     TcpClient(TcpClient),
     #[param(name = "tcp_server", display = "TCP server (controlled station)")]
     TcpServer(TcpServer),
+    #[param(name = "serial_101", display = "IEC 101 serial line")]
+    Serial101(Serial101),
 }
 
 impl Conn {
@@ -466,6 +699,7 @@ impl Conn {
         let ms = match self {
             Conn::TcpClient(c) => c.p.timeout_ms,
             Conn::TcpServer(s) => s.p.timeout_ms,
+            Conn::Serial101(s) => s.p.timeout_ms,
         };
         Duration::from_millis(ms.into())
     }
@@ -543,6 +777,14 @@ pub struct DevParams {
         display = "Clock sync rate (s)"
     )]
     pub clock_s: f64,
+    #[param(
+        default = 0,
+        min = 0,
+        max = 65535,
+        display = "Link address",
+        desc = "serial_101: the station's link address; 0: its common address"
+    )]
+    pub link_address: u16,
     #[param(default = true, display = "Select before execute")]
     pub select_before_execute: bool,
     #[param(
@@ -753,6 +995,11 @@ impl ClientTransport {
             return Err(DriverError::Transport(why.to_string()));
         }
         st.station(ca);
+        let link = match dev.p.link_address {
+            0 => ca,
+            l => l,
+        };
+        st.links.insert(ca, link);
         Ok(Station {
             chan: self.active.chan.clone(),
             ca,
@@ -811,9 +1058,10 @@ impl Station {
     fn error(&self, e: ChanError) -> DriverError {
         match e {
             ChanError::Closed(why) => DriverError::Transport(why.to_string()),
-            e @ (ChanError::Timeout { .. } | ChanError::Full | ChanError::Refused { .. }) => {
-                DriverError::Device(e.to_string())
-            }
+            e @ (ChanError::Timeout { .. }
+            | ChanError::Full
+            | ChanError::Refused { .. }
+            | ChanError::Link { .. }) => DriverError::Device(e.to_string()),
         }
     }
 
@@ -897,8 +1145,12 @@ impl Station {
         Ok(t)
     }
 
-    /// Send what is due: the clock, the interrogations.
+    /// Send what is due: the clock, the interrogations. An IEC 101
+    /// station whose link does not answer fails at once.
     async fn refresh(&self, dev: &Dev) -> Result<(), DriverError> {
+        if let Some(why) = self.with(|s| s.link_down.clone()) {
+            return Err(DriverError::Device(why));
+        }
         let now = Instant::now();
         let secs = Duration::from_secs_f64;
         let (clock, gi, ci) = self.with(|s| {
@@ -1393,6 +1645,21 @@ impl Driver for Iec104Driver {
                     .await
                     .map(Transport::Server)
             }
+            Conn::Serial101(s) => {
+                let io = s.open().await?;
+                let shared = Arc::new(Shared::default());
+                let (chan, task) = link101::start(io, s.cfg(), shared.clone());
+                return Ok(Transport::Client(ClientTransport {
+                    active: group::Active {
+                        shared,
+                        chan,
+                        _task: Task(tokio::spawn(task)),
+                        addr: s.p.serial_port.trim().to_owned(),
+                    },
+                    group: None,
+                    outcomes: Vec::new(),
+                }));
+            }
         };
         let Conn::TcpClient(client) = conn else {
             return Err(DriverError::Transport("not a client".into()));
@@ -1572,6 +1839,22 @@ impl Driver for Iec104Driver {
     fn write_timeout(conn: &Conn, _p: &Point) -> Duration {
         conn.timeout() * 2 + Duration::from_secs(1)
     }
+
+    /// The serial ports of the host, for `serial_101`.
+    fn choices(param: &str) -> Vec<String> {
+        if param != "serial_port" {
+            return Vec::new();
+        }
+        match tokio_serial::available_ports() {
+            Ok(ports) => ports.into_iter().map(|p| p.port_name).collect(),
+            Err(e) => {
+                tracing::debug!("serial ports: {e}");
+                Vec::new()
+            }
+        }
+    }
+
+    const RESCAN: Option<&'static str> = Some("Rescan for serial ports");
 
     fn actions(level: Level, kind: &str) -> Vec<(&'static str, ActionMeta)> {
         match level {
