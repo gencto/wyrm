@@ -95,7 +95,7 @@ impl<'a> Cur<'a> {
             .get(self.at..self.at + N)
             .ok_or(DecodeError::Truncated)?;
         self.at += N;
-        <[u8; N]>::try_from(s).map_err(|_| DecodeError::Truncated)
+        <[u8; N]>::try_from(s).map_err(|_e| DecodeError::Truncated)
     }
 
     fn peek(&self) -> Option<u8> {

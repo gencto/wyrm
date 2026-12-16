@@ -205,7 +205,7 @@ pub fn parse(frame: &[u8]) -> Result<(Dll, &[u8]), FrameError> {
         .split_at_checked(FIRST_BLOCK)
         .ok_or(FrameError::Short(frame.len()))?;
     let [_, c, m0, m1, a0, a1, a2, a3, a4, a5] =
-        <[u8; FIRST_BLOCK]>::try_from(head).map_err(|_| FrameError::Short(frame.len()))?;
+        <[u8; FIRST_BLOCK]>::try_from(head).map_err(|_e| FrameError::Short(frame.len()))?;
     Ok((
         Dll {
             c: Control::of(c),

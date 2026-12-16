@@ -196,7 +196,7 @@ async fn reply(
         }
         let n = tokio::time::timeout_at(deadline, io.read(&mut buf))
             .await
-            .map_err(|_| OpenError::NoAnswer(what))?
+            .map_err(|_e| OpenError::NoAnswer(what))?
             .map_err(|e| OpenError::Io(format!("read: {e}")))?;
         if n == 0 {
             return Err(OpenError::Io("the receiver closed the connection".into()));
