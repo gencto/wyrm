@@ -38,6 +38,7 @@ pub mod asdu;
 pub mod book;
 pub mod channel;
 mod decode;
+pub mod group;
 pub mod net;
 pub mod points;
 pub mod server;
@@ -55,9 +56,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 use time::Cp56;
-use tokio::net::TcpStream;
 use tokio::time::Instant;
-use tracing::debug;
+use tracing::info;
 use wyrm_core::meta::{ActionResult, Writable};
 use wyrm_core::{ActionMeta, NodeMeta, Perm, Status, TypeCode, Value};
 use wyrm_link_sdk::driver::params::ParamSpec;
@@ -87,6 +87,15 @@ pub struct ClientParams {
     pub host: String,
     #[param(default = 2404, min = 1, display = "Port", dest)]
     pub port: u16,
+    #[param(
+        default = "",
+        display = "Backup hosts",
+        placeholder = "10.0.0.21, rtu-b:2405",
+        desc = "a redundancy group (IEC 104 edition 2): other connections to the same station, \
+                kept open in STOPDT and started when the active one ends; host[:port], at most 3",
+        dest
+    )]
+    pub backup_hosts: String,
     #[param(
         default = 0,
         min = 0,
@@ -187,6 +196,8 @@ pub struct ClientParams {
 pub struct TcpClient {
     pub p: ClientParams,
     pub key: tls::Key,
+    /// `backup_hosts` parsed.
+    pub backups: Vec<group::Addr>,
 }
 
 impl TcpClient {
@@ -197,7 +208,7 @@ impl TcpClient {
     ) -> wyrm_link_sdk::Result<
         Option<(
             Arc<rustls::ClientConfig>,
-            rustls_pki_types::ServerName<'static>,
+            Option<rustls_pki_types::ServerName<'static>>,
         )>,
     > {
         if !self.p.tls {
@@ -209,11 +220,19 @@ impl TcpClient {
             return Ok(None);
         }
         let config = tls::client_config(&self.p.ca_pem, &self.p.cert_pem, &self.key)?;
+        // every host of the group is checked by its own name unless
+        // server_name names one for all
         let name = match self.p.server_name.trim() {
-            "" => self.p.host.trim(),
-            name => name,
+            "" => {
+                tls::server_name(&self.p.host)?;
+                for b in &self.backups {
+                    tls::server_name(&b.host)?;
+                }
+                None
+            }
+            name => Some(tls::server_name(name)?),
         };
-        Ok(Some((config, tls::server_name(name)?)))
+        Ok(Some((config, name)))
     }
 }
 
@@ -225,9 +244,11 @@ impl Params for TcpClient {
     fn from_map(m: &BTreeMap<String, Value>) -> wyrm_link_sdk::Result<Self> {
         let p = ClientParams::from_map(m)?;
         windows(p.w, p.k, p.t2_s, p.t1_s)?;
+        let backups = group::parse_backups(&p.backup_hosts, p.port)?;
         let c = TcpClient {
-            p,
             key: tls::Key::of(m)?,
+            backups,
+            p,
         };
         c.tls()?;
         Ok(c)
@@ -647,7 +668,7 @@ pub struct Plan {
 }
 
 /// Aborts a task when dropped: the transport's task ends with it.
-struct Task(tokio::task::JoinHandle<()>);
+pub(crate) struct Task(pub(crate) tokio::task::JoinHandle<()>);
 
 impl Drop for Task {
     fn drop(&mut self) {
@@ -655,11 +676,13 @@ impl Drop for Task {
     }
 }
 
-/// An open connection to a controlled station.
+/// An open connection to a controlled station: the one in data transfer
+/// and, with `backup_hosts`, its redundancy group.
 pub struct ClientTransport {
-    shared: Arc<Shared>,
-    chan: Chan,
-    _task: Task,
+    active: group::Active,
+    group: Option<group::Group>,
+    /// Outcomes of connections no longer active, and switchovers.
+    outcomes: Vec<Outcome>,
 }
 
 /// The open connection as the driver holds it.
@@ -677,6 +700,13 @@ struct Station {
 }
 
 impl Transport {
+    async fn switch_over(&mut self) -> Result<(), DriverError> {
+        match self {
+            Transport::Client(c) => c.switch_over().await,
+            Transport::Server(_) => Ok(()),
+        }
+    }
+
     fn station(&self, dev: &Dev) -> Result<Station, DriverError> {
         match self {
             Transport::Client(c) => c.station(dev),
@@ -690,16 +720,47 @@ impl Transport {
 impl ClientTransport {
     fn station(&self, dev: &Dev) -> Result<Station, DriverError> {
         let ca = dev.p.common_address;
-        let mut st = self.shared.lock();
+        let mut st = self.active.shared.lock();
         if let Some(why) = &st.dead {
             return Err(DriverError::Transport(why.to_string()));
         }
         st.station(ca);
         Ok(Station {
-            chan: self.chan.clone(),
+            chan: self.active.chan.clone(),
             ca,
-            shared: self.shared.clone(),
+            shared: self.active.shared.clone(),
         })
+    }
+
+    /// With a redundancy group, a standby takes over from an active
+    /// connection that ended: the stations' images move to it and are
+    /// interrogated again. Without one, or with no standby up, the
+    /// connection fails.
+    async fn switch_over(&mut self) -> Result<(), DriverError> {
+        let Some(group) = &self.group else {
+            return Ok(());
+        };
+        let why = match &self.active.shared.lock().dead {
+            None => return Ok(()),
+            Some(why) => why.to_string(),
+        };
+        let next = group
+            .promote(Duration::ZERO)
+            .await
+            .map_err(|e| DriverError::Transport(format!("{why}; {e}")))?;
+        info!(from = %self.active.addr, to = %next.addr, "switchover: {why}");
+        let old = std::mem::replace(&mut self.active, next);
+        let mut was = old.shared.lock();
+        self.outcomes.extend(was.take_outcomes());
+        self.outcomes.push(Outcome::Count(group::SWITCHOVERS));
+        let mut now = self.active.shared.lock();
+        now.wanted = std::mem::take(&mut was.wanted);
+        now.stations = std::mem::take(&mut was.stations);
+        for s in now.stations.values_mut() {
+            s.gi_at = None;
+            s.ci_at = None;
+        }
+        Ok(())
     }
 }
 
@@ -1249,6 +1310,22 @@ fn refused(e: LinkError) -> Later {
     Box::pin(std::future::ready(Err(e)))
 }
 
+/// The connection in data transfer and every address of its group.
+fn redundancy(c: &ClientTransport) -> Value {
+    let rows = match &c.group {
+        Some(g) => g.view().rows(),
+        None => vec![row([
+            ("address", Value::Str(c.active.addr.clone())),
+            ("role", Value::from("active")),
+            ("error", Value::Str(String::new())),
+        ])],
+    };
+    row([
+        ("active", Value::Str(c.active.addr.clone())),
+        ("connections", Value::Array(rows)),
+    ])
+}
+
 fn device_action(display: &str, level: Perm, ms: u32) -> ActionMeta {
     <()>::action()
         .level(level)
@@ -1271,7 +1348,8 @@ impl Driver for Iec104Driver {
     const FOLDERS: bool = true;
     const DIAGNOSTICS: bool = true;
     // rust-rules: allow(C6) the framework names its extra counters by this slice
-    const DIAG_EXTRA: &'static [&'static str] = &[channel::SPONTANEOUS, channel::DROPPED];
+    const DIAG_EXTRA: &'static [&'static str] =
+        &[channel::SPONTANEOUS, channel::DROPPED, group::SWITCHOVERS];
     /// A poll answers from the image the connection keeps all along.
     const STALE_WHILE_WAITING: bool = false;
 
@@ -1284,40 +1362,45 @@ impl Driver for Iec104Driver {
                     .map(Transport::Server)
             }
         };
-        let tls = match conn {
-            Conn::TcpClient(c) => c.tls().map_err(|e| DriverError::Transport(e.to_string()))?,
-            Conn::TcpServer(_) => None,
+        let Conn::TcpClient(client) = conn else {
+            return Err(DriverError::Transport("not a client".into()));
         };
-        let t0 = Duration::from_secs_f64(c.t0_s);
-        let connect = TcpStream::connect((c.host.trim(), c.port));
-        let stream = tokio::time::timeout(t0, connect)
-            .await
-            .map_err(|_elapsed| DriverError::Transport("connect: timed out (t0)".into()))?
-            .map_err(|e| DriverError::Transport(format!("connect: {e}")))?;
-        if let Err(e) = stream.set_nodelay(true) {
-            debug!("nodelay: {e}");
+        let dial = group::Dial {
+            t0: Duration::from_secs_f64(c.t0_s),
+            cfg: conn.cfg(c),
+            tls: client
+                .tls()
+                .map_err(|e| DriverError::Transport(e.to_string()))?,
+        };
+        let first = group::Addr {
+            host: c.host.trim().to_owned(),
+            port: c.port,
+        };
+        if !client.backups.is_empty() {
+            let mut addrs = vec![first];
+            addrs.extend(client.backups.iter().cloned());
+            let group = group::Group::start(addrs, dial.clone());
+            let active = group.promote(dial.t0).await?;
+            return Ok(Transport::Client(ClientTransport {
+                active,
+                group: Some(group),
+                outcomes: Vec::new(),
+            }));
         }
-        let io: Box<dyn channel::Io> = match tls {
-            None => Box::new(stream),
-            Some((config, name)) => {
-                let handshake = tokio_rustls::TlsConnector::from(config).connect(name, stream);
-                Box::new(
-                    tokio::time::timeout(t0, handshake)
-                        .await
-                        .map_err(|_elapsed| DriverError::Transport("TLS: timed out (t0)".into()))?
-                        .map_err(|e| DriverError::Transport(format!("TLS: {e}")))?,
-                )
-            }
-        };
+        let io = group::connect(&first, &dial).await?;
         let shared = Arc::new(Shared::default());
-        let cfg = conn.cfg(c);
-        let (chan, started, task) = channel::start(io, cfg, shared.clone());
+        let (chan, started, task) = channel::start(io, dial.cfg, shared.clone(), None);
         let task = Task(tokio::spawn(task));
         match started.await {
             Ok(Ok(())) => Ok(Transport::Client(ClientTransport {
-                shared,
-                chan,
-                _task: task,
+                active: group::Active {
+                    shared,
+                    chan,
+                    _task: task,
+                    addr: first.to_string(),
+                },
+                group: None,
+                outcomes: Vec::new(),
             })),
             Ok(Err(why)) => Err(DriverError::Transport(why.to_string())),
             Err(_gone) => Err(DriverError::Transport("the connection ended".into())),
@@ -1328,6 +1411,7 @@ impl Driver for Iec104Driver {
     /// own. The ping sends what is due (a station without points is
     /// interrogated, so it shows whether it answers).
     async fn ping(t: &mut Transport, dev: &Dev) -> Result<(), DriverError> {
+        t.switch_over().await?;
         t.station(dev)?.refresh(dev).await
     }
 
@@ -1348,6 +1432,9 @@ impl Driver for Iec104Driver {
                 .map(|(id, _)| (id.clone(), Err(e.clone())))
                 .collect()
         };
+        if let Err(e) = t.switch_over().await {
+            return all(e);
+        }
         let st = match t.station(dev) {
             Ok(st) => st,
             Err(e) => return all(e),
@@ -1383,6 +1470,7 @@ impl Driver for Iec104Driver {
         if dev.p.time_tags {
             ty = ty.with_time();
         }
+        t.switch_over().await?;
         let st = t.station(dev)?;
         let send = |select: bool| -> Result<(Asdu, Value), DriverError> {
             let (element, shown) = command_for(&p.p, v, select)?;
@@ -1453,8 +1541,15 @@ impl Driver for Iec104Driver {
         conn.timeout() * 2 + Duration::from_secs(1)
     }
 
-    fn actions(level: Level, _kind: &str) -> Vec<(&'static str, ActionMeta)> {
+    fn actions(level: Level, kind: &str) -> Vec<(&'static str, ActionMeta)> {
         match level {
+            Level::Connection if kind == "tcp_client" => vec![(
+                "redundancy",
+                <()>::action()
+                    .level(Perm::Read)
+                    .display("Redundancy group")
+                    .result(ActionResult::Type(TypeCode::Map)),
+            )],
             Level::Connection => Vec::new(),
             Level::Device => vec![
                 (
@@ -1521,13 +1616,19 @@ impl Driver for Iec104Driver {
     }
 
     async fn invoke(
-        _t: &mut Transport,
+        t: &mut Transport,
         _conn: &Conn,
-        _target: Target<'_, Self>,
+        target: Target<'_, Self>,
         action: &str,
-        _args: &Value,
+        args: &Value,
     ) -> Result<Value, LinkError> {
-        Err(LinkError::not_supported(format!("action {action}")))
+        match (t, target, action) {
+            (Transport::Client(c), Target::Connection, "redundancy") => {
+                <()>::decode(args.clone())?;
+                Ok(redundancy(c))
+            }
+            _ => Err(LinkError::not_supported(format!("action {action}"))),
+        }
     }
 
     /// Every device action waits for the station: it goes to the
@@ -1563,7 +1664,11 @@ impl Driver for Iec104Driver {
 
     fn take_outcomes(t: &mut Transport) -> Vec<Outcome> {
         match t {
-            Transport::Client(c) => c.shared.lock().take_outcomes(),
+            Transport::Client(c) => {
+                let mut all = std::mem::take(&mut c.outcomes);
+                all.extend(c.active.shared.lock().take_outcomes());
+                all
+            }
             Transport::Server(s) => s.take_outcomes(),
         }
     }

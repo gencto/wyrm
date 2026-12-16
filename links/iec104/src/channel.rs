@@ -2,7 +2,9 @@
 //! the TCP stream and speaks the APCI (IEC 60870-5-104 §5).
 //!
 //! * It sends STARTDT act when it starts and takes requests only after
-//!   STARTDT con (within `t1`).
+//!   STARTDT con (within `t1`). A standby connection of a redundancy group
+//!   (IEC 104 edition 2, `crate::group`) waits for its `go` first: until
+//!   then it is open in STOPDT and only kept alive by TESTFR (`t3`, `t1`).
 //! * I-frames are numbered N(S)/N(R): a received N(S) out of order, or an
 //!   N(R) that acknowledges a frame not sent, ends the connection (the
 //!   standard's rule). At most `k` I-frames wait for their
@@ -26,7 +28,7 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, Notify};
 use tokio::time::Instant;
 use tracing::{debug, trace};
 use wyrm_core::Value;
@@ -274,10 +276,12 @@ pub struct Cfg {
 /// The task of a connection on `io`, for the caller to spawn, and what
 /// says that data transfer started (or why not). The task ends when the
 /// stream does, when every [`Chan`] is dropped, or when it is aborted.
+/// With `go`, STARTDT waits until it is notified (a standby connection).
 pub fn start(
     io: Box<dyn Io>,
     cfg: Cfg,
     shared: Arc<Shared>,
+    go: Option<Arc<Notify>>,
 ) -> (
     Chan,
     oneshot::Receiver<Result<(), End>>,
@@ -303,6 +307,7 @@ pub fn start(
         heard_at: Instant::now(),
         test_at: None,
         ready: Some(ready),
+        go,
         start_at: None,
         pending: None,
         out: Vec::with_capacity(apci::MAX_LENGTH + 2),
@@ -363,10 +368,20 @@ struct Task {
     test_at: Option<Instant>,
     /// Told once data transfer starts (or cannot).
     ready: Option<oneshot::Sender<Result<(), End>>>,
+    /// A standby waits for this before STARTDT; `None` once sent.
+    go: Option<Arc<Notify>>,
     /// STARTDT act was sent then; `None` once confirmed.
     start_at: Option<Instant>,
     pending: Option<Pending>,
     out: Vec<u8>,
+}
+
+/// Until `go` is notified; never without one.
+async fn notified(go: Option<Arc<Notify>>) {
+    match go {
+        Some(go) => go.notified().await,
+        None => std::future::pending().await,
+    }
 }
 
 async fn sleep_until(at: Option<Instant>) {
@@ -379,36 +394,49 @@ async fn sleep_until(at: Option<Instant>) {
 impl Task {
     async fn run(mut self, mut rd: Reader, mut rx: mpsc::Receiver<Cmd>) {
         let mut buf = [0u8; 2048];
-        let why = match self.send_u(UFunction::StartDtAct).await {
+        let first = match self.go {
+            Some(_) => Ok(()),
+            None => self.begin().await,
+        };
+        let why = match first {
             Err(why) => why,
-            Ok(()) => {
-                self.start_at = Some(Instant::now());
-                loop {
-                    let open = self.ready.is_none()
-                        && self.pending.is_none()
-                        && self.unacked.len() < usize::from(self.cfg.k);
-                    let r = tokio::select! {
-                        r = rd.read(&mut buf) => match r {
-                            Ok(0) => Err(End::FarSide),
-                            Ok(n) => match buf.get(..n) {
-                                Some(bytes) => self.on_bytes(bytes).await,
-                                None => Ok(()),
-                            },
-                            Err(e) => Err(End::Read(e.kind())),
+            Ok(()) => loop {
+                let open = self.ready.is_none()
+                    && self.pending.is_none()
+                    && self.unacked.len() < usize::from(self.cfg.k);
+                let go = self.go.clone();
+                let r = tokio::select! {
+                    r = rd.read(&mut buf) => match r {
+                        Ok(0) => Err(End::FarSide),
+                        Ok(n) => match buf.get(..n) {
+                            Some(bytes) => self.on_bytes(bytes).await,
+                            None => Ok(()),
                         },
-                        cmd = rx.recv(), if open => match cmd {
-                            Some(cmd) => self.start(cmd).await,
-                            None => Err(End::Released),
-                        },
-                        () = sleep_until(self.next_deadline()) => self.on_deadline().await,
-                    };
-                    if let Err(why) = r {
-                        break why;
+                        Err(e) => Err(End::Read(e.kind())),
+                    },
+                    cmd = rx.recv(), if open => match cmd {
+                        Some(cmd) => self.start(cmd).await,
+                        None => Err(End::Released),
+                    },
+                    () = notified(go) => {
+                        self.go = None;
+                        self.begin().await
                     }
+                    () = sleep_until(self.next_deadline()) => self.on_deadline().await,
+                };
+                if let Err(why) = r {
+                    break why;
                 }
-            }
+            },
         };
         self.end(why);
+    }
+
+    /// STARTDT act; its con is awaited within `t1`.
+    async fn begin(&mut self) -> Result<(), End> {
+        self.send_u(UFunction::StartDtAct).await?;
+        self.start_at = Some(Instant::now());
+        Ok(())
     }
 
     fn next_deadline(&self) -> Option<Instant> {
