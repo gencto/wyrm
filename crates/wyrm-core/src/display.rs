@@ -37,6 +37,7 @@ pub const WORDS: &[(&str, &str)] = &[
     ("dql", "DQL"),
     ("dsa", "DSA"),
     ("ets", "ETS"),
+    ("eui", "EUI"),
     ("fc", "FC"),
     ("gzip", "gzip"),
     ("hmac", "HMAC"),
@@ -52,6 +53,7 @@ pub const WORDS: &[(&str, &str)] = &[
     ("jwt", "JWT"),
     ("knx", "KNX"),
     ("llm", "LLM"),
+    ("lorawan", "LoRaWAN"),
     ("mac", "MAC"),
     ("mcp", "MCP"),
     ("modbus", "Modbus"),
@@ -67,6 +69,7 @@ pub const WORDS: &[(&str, &str)] = &[
     ("pki", "PKI"),
     ("plc", "PLC"),
     ("qos", "QoS"),
+    ("rssi", "RSSI"),
     ("rtu", "RTU"),
     ("s3", "S3"),
     ("s7", "S7"),
@@ -74,6 +77,7 @@ pub const WORDS: &[(&str, &str)] = &[
     ("sha", "SHA"),
     ("slack", "Slack"),
     ("snmp", "SNMP"),
+    ("snr", "SNR"),
     ("sparkplug", "Sparkplug"),
     ("sql", "SQL"),
     ("ssh", "SSH"),
@@ -135,6 +139,7 @@ pub const PHRASES: &[&str] = &[
     "IoT Core",
     "IoT Hub",
     "Socket Mode",
+    "The Things Stack",
 ];
 
 fn written(token: &str) -> Option<&'static str> {
