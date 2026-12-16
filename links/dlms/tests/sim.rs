@@ -1217,3 +1217,109 @@ async fn a_meter_that_only_pushes_dials_in_by_its_system_title() {
     );
     h.stop().await;
 }
+
+/// A value of `n` octets 0, 1, 2, … as an action takes it.
+fn blob(n: usize) -> Vec<u8> {
+    (0..n).map(|i| (i % 251) as u8).collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn long_sets_and_actions_go_in_blocks() {
+    let blob_obis = "0.0.128.0.0.255";
+    for (framing, name) in [(Framing::Wrapper, "wrapper"), (Framing::Hdlc, "hdlc")] {
+        for hls in [false, true] {
+            let (ek, ak, ek_hex, ak_hex) = test_keys();
+            let mut meter = Meter::standard();
+            if hls {
+                meter = meter.with_hls(ek, ak);
+            }
+            let sim = start(meter, framing).await;
+            let dev = if hls {
+                hls_dev(&ek_hex, &ak_hex)
+            } else {
+                Vec::new()
+            };
+            let h = H::start(tree(&sim, name, &dev, map(&[]))).await;
+            wait("connected", || {
+                state(&h, "c1/d1").as_deref() == Some("connected")
+            })
+            .await;
+            let what = format!("{name}, hls {hls}");
+            // 1500 octets: three times the meter's PDU (512)
+            let value = blob(1500);
+            let args = map(&[
+                ("obis", Value::from(blob_obis)),
+                ("class_id", Value::UInt(1)),
+                ("value", Value::Bytes(value.clone())),
+            ]);
+            let (st, _, msg) = act(&h, "c1/d1", "write_object", args, Perm::Config).await;
+            assert_eq!(st, Some(Status::Ok), "{what}: {msg}");
+            assert_eq!(
+                sim.meter().value(obis(blob_obis), 2),
+                Some(&Data::OctetString(value)),
+                "{what}"
+            );
+            let taken = sim.meter().blocks_in;
+            assert!(taken >= 3, "{what}: {taken}");
+            // an Action whose argument is long, the same way
+            let arg = blob(2000);
+            let args = map(&[
+                ("obis", Value::from(blob_obis)),
+                ("class_id", Value::UInt(1)),
+                ("method", Value::UInt(1)),
+                ("args", Value::Bytes(arg.clone())),
+                ("args_type", Value::from("octet-string")),
+            ]);
+            let (st, v, msg) = act(&h, "c1/d1", "invoke_method", args, Perm::Config).await;
+            assert_eq!(st, Some(Status::Ok), "{what}: {msg}");
+            assert_eq!(field(&v.unwrap(), "result"), &Value::from("success"));
+            assert_eq!(
+                sim.meter().value(obis(blob_obis), 2),
+                Some(&Data::OctetString(arg)),
+                "{what}"
+            );
+            assert!(sim.meter().blocks_in >= taken + 4, "{what}");
+            // nothing was longer than the meter takes
+            assert_eq!(sim.meter().too_long, 0, "{what}");
+            // short ones stay normal requests
+            let before = sim.meter().blocks_in;
+            let args = map(&[
+                ("obis", Value::from(blob_obis)),
+                ("class_id", Value::UInt(1)),
+                ("value", Value::Bytes(blob(10))),
+            ]);
+            let (st, _, msg) = act(&h, "c1/d1", "write_object", args, Perm::Config).await;
+            assert_eq!(st, Some(Status::Ok), "{what}: {msg}");
+            assert_eq!(sim.meter().blocks_in, before, "{what}");
+            h.stop().await;
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_meter_without_long_sets_refuses_a_long_value() {
+    let blob_obis = "0.0.128.0.0.255";
+    let mut meter = Meter::standard();
+    meter.blocks = false;
+    let sim = start(meter, Framing::Wrapper).await;
+    let h = H::start(tree(&sim, "wrapper", &[], map(&[]))).await;
+    wait("connected", || {
+        state(&h, "c1/d1").as_deref() == Some("connected")
+    })
+    .await;
+    let args = map(&[
+        ("obis", Value::from(blob_obis)),
+        ("class_id", Value::UInt(1)),
+        ("value", Value::Bytes(blob(1500))),
+    ]);
+    let (st, _, msg) = act(&h, "c1/d1", "write_object", args, Perm::Config).await;
+    assert_ne!(st, Some(Status::Ok));
+    assert!(msg.contains("longer than the meter takes"), "{msg}");
+    // not sent at all
+    let sent = {
+        let m = sim.meter();
+        (m.too_long, m.blocks_in)
+    };
+    assert_eq!(sent, (0, 0));
+    h.stop().await;
+}

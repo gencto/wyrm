@@ -366,7 +366,7 @@ point.
 
 - Association: logical name referencing, conformance proposed `00 7E 1F`
   (get, set, action, selective access, multiple references, block
-  transfer with get), the link's `max_pdu`; the meter's answer decides
+  transfer with get, set and action), the link's `max_pdu`; the meter's answer decides
   what is used.
 - HDLC: SNRM with information fields of 2030 octets and windows of 1; the
   sizes the meter answers in its UA are used, APDUs longer than them are
@@ -376,6 +376,18 @@ point.
 - Every request has its invoke id; an answer with another id is late and
   skipped (counted in the session, not an error).
 - Blocks of one answer at most 10 000, an answer at most 16 MiB.
+- A Set or Action request longer than the meter's PDU (its `max_pdu` of
+  the AARE) goes in blocks when the meter agreed to block transfer with
+  set or action: `Set-Request-With-First-Datablock` / `-With-Datablock`
+  (each block acknowledged by `Set-Response-Datablock`, the last answered
+  by `Set-Response-Last-Datablock`), `Action-Request-With-First-Pblock` /
+  `-With-Pblock` (acknowledged by `Action-Response-Next-Pblock`, the last
+  answered as a normal action). The blocks carry the A-XDR value or
+  argument, cut so each ciphered request still fits; all blocks of a
+  request share its invoke id. A wrong block number or answer ends the
+  association. A meter that did not agree to blocks is not sent a request
+  longer than its PDU: the write or call fails with "longer than the meter
+  takes". The request frames match those of Gurux DLMS.
 - HLS GMAC: security control `0x30`, `0x10` or `0x20` of suite 0 (no
   broadcast or dedicated key, no compression); IV = sender's system title
   ‖ counter; the tag over `SC ‖ AK` and the cipher text (or `SC ‖ AK ‖
@@ -411,6 +423,12 @@ the clock; notifications go to client 102 (wrapper port, HDLC address),
 ciphered (`authenticated_encrypted`, system title `5759520012345678`)
 with `--hls`.
 
+A writable octet string `0.0.128.0.0.255` (class 1) whose method 1
+stores its argument takes long Set and Action requests in blocks (up to
+64 KiB); a request longer than its PDU sent whole is refused
+(`pdu-too-long`), and `Meter::blocks = false` makes it a meter without
+block transfer for set and action.
+
 It sends answers longer than its PDU (512) in blocks and HDLC information
 fields of 128 octets, so blocks and segmentation are exercised. In tests
 (`wyrm_link_dlms::sim`, feature `sim`) its `Meter` also refuses lists,
@@ -440,8 +458,9 @@ counter, and can answer the client's challenge wrongly
   meter is not told to push (its push setup is configured with **Write
   object** or by its maker). Checked against notifications of Gurux DLMS
   (plain and ciphered) and the simulator, not yet a real meter.
-- Set and Action with blocks are not sent: one request must fit the
-  meter's PDU.
+- Set and Action with blocks: checked against request frames of Gurux
+  DLMS and the simulator, not yet a real meter. A meter that answers a
+  block with an error before the last one ends that request only.
 - The meter's unit is shown for points made from the book (their `unit`
   param); a point added by hand shows the `unit` it is given.
 - Tested against the simulator only, not yet against a real meter.

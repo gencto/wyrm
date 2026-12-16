@@ -52,6 +52,9 @@ pub const MAX_ANSWER: usize = 16 << 20;
 /// Attributes whose type a session keeps for writes at most (the
 /// writable points' attributes, [`Session::remember_type`]).
 pub const MAX_TYPES: usize = 4096;
+/// The least raw data of one block a long request sends (a meter whose
+/// PDU leaves less is sent blocks of this size and may refuse them).
+pub const MIN_BLOCK: usize = 16;
 
 /// How the APDUs travel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, wyrm_link_sdk::ParamEnum)]
@@ -166,6 +169,12 @@ pub enum ProtocolError {
     FirstBlock(u32),
     #[error("block {got} after block {after}")]
     BlockOrder { got: u32, after: u32 },
+    /// The meter took another block of a long request than was sent.
+    #[error("block {got} taken where block {sent} was sent")]
+    BlockTaken { got: u32, sent: u32 },
+    /// A long request's value is longer than the blocks may carry.
+    #[error("request too long for {MAX_BLOCKS} blocks")]
+    RequestTooLong,
     #[error("{results} results for {attrs} attributes")]
     ListLength { results: usize, attrs: usize },
     #[error("unexpected answer: {0}")]
@@ -1321,8 +1330,19 @@ impl Session {
         key: &Key,
         build: impl FnOnce(u8) -> Vec<u8>,
     ) -> Result<Response> {
-        let key = *key;
         let invoke = self.next_invoke();
+        self.request_as(key, invoke, build).await
+    }
+
+    /// One confirmed request with the invoke id `invoke` (the blocks of a
+    /// long request share theirs).
+    async fn request_as(
+        &mut self,
+        key: &Key,
+        invoke: u8,
+        build: impl FnOnce(u8) -> Vec<u8>,
+    ) -> Result<Response> {
+        let key = *key;
         let apdu = self.protect(&key, build(invoke))?;
         if let Some(a) = self.assocs.get(&key) {
             if apdu.len() > usize::from(a.max_pdu) && a.max_pdu > 0 {
@@ -1482,8 +1502,17 @@ impl Session {
 
     /// Set one attribute.
     pub async fn set(&mut self, login: &Login, attr: &AttrRef, value: &Data) -> Result<()> {
+        self.associate(login).await?;
+        let normal = xdlms::set_normal(0, attr, value);
+        if let Some(room) = self.block_room(&login.key, normal.len(), Conformance::BLOCK_SET) {
+            let raw = value.to_bytes();
+            return self
+                .long_request(&login.key, Long::Set(attr), &raw, room)
+                .await
+                .map(drop);
+        }
         let resp = self
-            .request(login, |id| xdlms::set_normal(id, attr, value))
+            .request_open(&login.key, |id| xdlms::set_normal(id, attr, value))
             .await?;
         match resp {
             Response::Set {
@@ -1504,8 +1533,17 @@ impl Session {
         method: &MethodRef,
         args: Option<&Data>,
     ) -> Result<Option<GetResult>> {
+        self.associate(login).await?;
+        let normal = xdlms::action_normal(0, method, args);
+        let room = self.block_room(&login.key, normal.len(), Conformance::BLOCK_ACTION);
+        if let (Some(room), Some(args)) = (room, args) {
+            let raw = args.to_bytes();
+            return self
+                .long_request(&login.key, Long::Action(method), &raw, room)
+                .await;
+        }
         let resp = self
-            .request(login, |id| xdlms::action_normal(id, method, args))
+            .request_open(&login.key, |id| xdlms::action_normal(id, method, args))
             .await?;
         match resp {
             Response::Action {
@@ -1519,6 +1557,129 @@ impl Session {
             other => Err(unexpected(&other)),
         }
     }
+}
+
+/// What a request in blocks writes or invokes.
+#[derive(Clone, Copy)]
+enum Long<'a> {
+    Set(&'a AttrRef),
+    Action(&'a MethodRef),
+}
+
+impl Session {
+    /// The room for a block's raw data when a request of `len` octets is
+    /// longer than the meter takes and the association agreed blocks of
+    /// `kind`; `None` when it fits (or blocks were not agreed: the request
+    /// is then refused as too long).
+    fn block_room(&self, key: &Key, len: usize, kind: Conformance) -> Option<usize> {
+        let a = self.assocs.get(key)?;
+        // a ciphered APDU adds its tag, length, security header and tag
+        let cipher = if a.cipher.is_some() {
+            1 + 3 + 5 + cipher::TAG_LEN
+        } else {
+            0
+        };
+        let max = usize::from(a.max_pdu);
+        if max == 0 || len + cipher <= max || !a.conformance.has(kind) {
+            return None;
+        }
+        Some(
+            max.saturating_sub(cipher + xdlms::BLOCK_HEADER)
+                .max(MIN_BLOCK),
+        )
+    }
+
+    /// A Set or an Action whose value or argument (`raw`, its encoding)
+    /// goes in blocks of `room` octets, each taken by the meter before the
+    /// next, all under one invoke id. The data of an Action's answer.
+    async fn long_request(
+        &mut self,
+        key: &Key,
+        what: Long<'_>,
+        raw: &[u8],
+        room: usize,
+    ) -> Result<Option<GetResult>> {
+        let parts: Vec<&[u8]> = raw.chunks(room.max(1)).collect();
+        let count = u32::try_from(parts.len()).unwrap_or(u32::MAX);
+        if count > MAX_BLOCKS {
+            return Err(SessionError::Protocol(ProtocolError::RequestTooLong));
+        }
+        let invoke = self.next_invoke();
+        for (block, part) in (1u32..).zip(parts) {
+            let last = block == count;
+            let resp = self
+                .request_as(key, invoke, |id| match (what, block) {
+                    (Long::Set(attr), 1) => xdlms::set_first_block(id, attr, last, block, part),
+                    (Long::Set(_), _) => xdlms::set_block(id, last, block, part),
+                    (Long::Action(m), 1) => xdlms::action_first_block(id, m, last, block, part),
+                    (Long::Action(_), _) => xdlms::action_block(id, last, block, part),
+                })
+                .await?;
+            match (what, resp) {
+                (Long::Set(_), Response::SetBlock { block: b, .. })
+                | (Long::Action(_), Response::ActionBlock { block: b, .. })
+                    if !last && b == block => {}
+                (
+                    Long::Set(_),
+                    Response::SetLast {
+                        result, block: b, ..
+                    },
+                ) if last && b == block => {
+                    return match result {
+                        Ok(AccessResult::Success) => Ok(None),
+                        r => Err(SessionError::Access(Denial::Access(Refusal(r)))),
+                    };
+                }
+                (Long::Action(_), Response::Action { result, data, .. }) if last => {
+                    return match result {
+                        Ok(ActionResult::Success) => Ok(data),
+                        r => Err(SessionError::Access(Denial::Action(ActionFailure(r)))),
+                    };
+                }
+                // the meter refused the long request before its end
+                (Long::Set(_), Response::Set { result, .. })
+                    if result != Ok(AccessResult::Success) =>
+                {
+                    return Err(SessionError::Access(Denial::Access(Refusal(result))));
+                }
+                (Long::Action(_), Response::Action { result, .. })
+                    if result != Ok(ActionResult::Success) =>
+                {
+                    return Err(SessionError::Access(Denial::Action(ActionFailure(result))));
+                }
+                (
+                    _,
+                    Response::SetBlock { block: b, .. }
+                    | Response::SetLast { block: b, .. }
+                    | Response::ActionBlock { block: b, .. },
+                ) => {
+                    return Err(self.forget(
+                        key,
+                        ProtocolError::BlockTaken {
+                            got: b,
+                            sent: block,
+                        },
+                    ));
+                }
+                (_, other) => return Err(self.forget(key, unexpected_of(&other))),
+            }
+        }
+        Err(SessionError::Protocol(ProtocolError::Unexpected(
+            "a long request without blocks",
+        )))
+    }
+
+    /// A long request broke off: the meter may still wait for its blocks,
+    /// so the association is opened again for the next request.
+    fn forget(&mut self, key: &Key, e: ProtocolError) -> SessionError {
+        self.assocs.remove(key);
+        self.links.remove(key);
+        SessionError::Protocol(e)
+    }
+}
+
+fn unexpected_of(r: &Response) -> ProtocolError {
+    ProtocolError::Unexpected(r.kind())
 }
 
 fn unexpected(r: &Response) -> SessionError {

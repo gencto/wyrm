@@ -59,6 +59,12 @@ pub const PROFILE_ROWS: i64 = 96;
 /// The invocation counter of the ciphered client (class 1, attribute 2:
 /// the last counter the meter took).
 pub const INVOCATION_COUNTER: Obis = Obis([0, 0, 43, 1, 0, 255]);
+/// A writable octet string (class 1) and its method 1, which stores its
+/// argument there (a maker's method): the target of long Sets and Actions.
+pub const BLOB: Obis = Obis([0, 0, 128, 0, 0, 255]);
+/// The longest value a Set or an Action in blocks may carry here.
+pub const MAX_LONG: usize = 64 * 1024;
+
 /// The push setup the meter pushes with.
 pub const PUSH_SETUP: Obis = push::SETUP;
 /// The client its notifications go to (the wrapper's destination port, the
@@ -168,6 +174,12 @@ pub struct Meter {
     pub push_protection: Option<Protection>,
     /// Data notifications sent.
     pub pushes: u64,
+    /// Offer Set and Action in blocks (conformance bits 12 and 13).
+    pub blocks: bool,
+    /// Blocks of long Sets and Actions taken.
+    pub blocks_in: u64,
+    /// Requests refused for being longer than `max_pdu`.
+    pub too_long: u64,
 }
 
 impl Default for Meter {
@@ -283,6 +295,7 @@ impl Meter {
                 ],
             ),
             push_setup_object(),
+            Object::new(1, BLOB.0, vec![(2, Data::OctetString(Vec::new()))]).writable(2),
             Object::new(
                 7,
                 PROFILE.0,
@@ -322,6 +335,9 @@ impl Meter {
             push_client: PUSH_CLIENT,
             push_protection: None,
             pushes: 0,
+            blocks: true,
+            blocks_in: 0,
+            too_long: 0,
         }
     }
 
@@ -488,10 +504,19 @@ impl Meter {
         }
     }
 
-    fn act(&mut self, method: &MethodRef) -> ActionResult {
+    fn act(&mut self, method: &MethodRef, args: Option<Data>) -> ActionResult {
         let Some(o) = self.objects.iter_mut().find(|o| o.obis == method.obis) else {
             return ActionResult::ObjectUndefined;
         };
+        if o.obis == BLOB && method.class_id == ClassId::DATA && method.method == 1 {
+            return match args {
+                Some(d @ Data::OctetString(_)) => {
+                    o.attrs.insert(2, d);
+                    ActionResult::Success
+                }
+                _ => ActionResult::TypeUnmatched,
+            };
+        }
         const DC: ClassId = ClassId::DISCONNECT_CONTROL;
         let connected = match (o.class_id, method.class_id, method.method) {
             (DC, DC, 1) => false,
@@ -594,6 +619,16 @@ struct Conn {
     public: bool,
     /// The ciphered association.
     hls: Option<ConnHls>,
+    /// A long Set or Action being taken block by block.
+    incoming: Option<Incoming>,
+}
+
+/// A long request being taken.
+struct Incoming {
+    target: xdlms::Target,
+    /// The last block taken.
+    block: u32,
+    raw: Vec<u8>,
 }
 
 /// An HLS association of a connection.
@@ -693,6 +728,11 @@ fn opened(
     let mut offered = acse::PROPOSED;
     if !meter.lists && !meter.refuse_lists {
         offered = offered.without(acse::Conformance::MULTIPLE_REFERENCES);
+    }
+    if !meter.blocks {
+        offered = offered
+            .without(acse::Conformance::BLOCK_SET)
+            .without(acse::Conformance::BLOCK_ACTION);
     }
     conn.associated = true;
     conn.client_pdu = match client_pdu {
@@ -888,6 +928,13 @@ fn answer(meter: &Mutex<Meter>, conn: &mut Conn, apdu: &[u8]) -> Option<Vec<u8>>
         ));
     }
     m.requests += 1;
+    if apdu.len() > usize::from(m.max_pdu) {
+        m.too_long += 1;
+        return Some(xdlms::exception(
+            StateError::ServiceNotAllowed,
+            ExceptionService::PduTooLong,
+        ));
+    }
     if conn.hls.is_none() {
         return Some(serve_request(&mut m, conn, apdu));
     }
@@ -998,13 +1045,98 @@ fn serve_request(m: &mut Meter, conn: &mut Conn, apdu: &[u8]) -> Vec<u8> {
             attr,
             value,
         } => xdlms::set_response(invoke, m.write(&attr, value)),
-        Request::Action { invoke, method, .. } => {
-            xdlms::action_response(invoke, m.act(&method), None)
+        Request::Action {
+            invoke,
+            method,
+            args,
+        } => xdlms::action_response(invoke, m.act(&method, args), None),
+        Request::FirstBlock {
+            invoke,
+            target,
+            last,
+            block,
+            raw,
+        } => {
+            conn.incoming = None;
+            if !m.blocks {
+                return not_allowed();
+            }
+            m.blocks_in += 1;
+            if block != 1 {
+                return long_refused(invoke, target, block);
+            }
+            conn.incoming = Some(Incoming { target, block, raw });
+            long_step(m, conn, invoke, last)
+        }
+        Request::Block {
+            invoke,
+            set,
+            last,
+            block,
+            raw,
+        } => {
+            m.blocks_in += 1;
+            let Some(inc) = conn.incoming.as_mut() else {
+                return not_allowed();
+            };
+            let target = inc.target;
+            if matches!(target, xdlms::Target::Set(_)) != set
+                || block != inc.block + 1
+                || inc.raw.len() + raw.len() > MAX_LONG
+            {
+                conn.incoming = None;
+                return long_refused(invoke, target, block);
+            }
+            inc.block = block;
+            inc.raw.extend_from_slice(&raw);
+            long_step(m, conn, invoke, last)
         }
         Request::Unknown(..) => xdlms::exception(
             StateError::ServiceUnknown,
             ExceptionService::ServiceNotSupported,
         ),
+    }
+}
+
+/// The answer to a block of a long request: the next is asked for, or
+/// the request is done.
+fn long_step(m: &mut Meter, conn: &mut Conn, invoke: u8, last: bool) -> Vec<u8> {
+    let Some(inc) = (if last { conn.incoming.take() } else { None }) else {
+        let (target, block) = conn
+            .incoming
+            .as_ref()
+            .map_or((None, 0), |i| (Some(i.target), i.block));
+        return match target {
+            Some(xdlms::Target::Set(_)) => xdlms::set_block_response(invoke, block),
+            _ => xdlms::action_block_response(invoke, block),
+        };
+    };
+    let value = Data::from_bytes(&inc.raw);
+    match (inc.target, value) {
+        (xdlms::Target::Set(attr), Ok(v)) => {
+            xdlms::set_last_response(invoke, m.write(&attr, v), inc.block)
+        }
+        (xdlms::Target::Set(_), Err(_)) => {
+            xdlms::set_last_response(invoke, AccessResult::TypeUnmatched, inc.block)
+        }
+        (xdlms::Target::Action(method), Ok(v)) => {
+            xdlms::action_response(invoke, m.act(&method, Some(v)), None)
+        }
+        (xdlms::Target::Action(_), Err(_)) => {
+            xdlms::action_response(invoke, ActionResult::TypeUnmatched, None)
+        }
+    }
+}
+
+/// A block out of order: the long request is dropped.
+fn long_refused(invoke: u8, target: xdlms::Target, block: u32) -> Vec<u8> {
+    match target {
+        xdlms::Target::Set(_) => {
+            xdlms::set_last_response(invoke, AccessResult::BlockNumberInvalid, block)
+        }
+        xdlms::Target::Action(_) => {
+            xdlms::action_response(invoke, ActionResult::LongActionAborted, None)
+        }
     }
 }
 
