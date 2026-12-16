@@ -25,15 +25,27 @@
 //!   answer nothing (points have no groups); a counter freeze is refused.
 //! * With `tls` (IEC 62351-3) each client's TLS handshake runs in its own
 //!   session task under `timeout_ms`; a client refused there never joins.
+//! * **Redundancy groups** (IEC 104 edition 2 §10.3; ADR 0064 amendment
+//!   2026-12-16): with `redundancy_groups`, each client belongs to the
+//!   group its address falls in (a client in none is closed). One
+//!   connection of a group is in data transfer: a STARTDT on another one
+//!   stops it (no frame is sent to it; it stays open, alive by TESTFR) and
+//!   counts a switchover. Spontaneous data goes to the group's started
+//!   connection only; while it has none (or a switchover waits for the
+//!   stopped connection to give back what it did not deliver) the data
+//!   waits in the group's buffer of `group_buffer` ASDUs, the oldest
+//!   dropped and counted (`overflow`) when it is full, and goes to the
+//!   next connection started, oldest first. Without groups every client
+//!   is independent and gets spontaneous data only while started.
 
 use crate::asdu::{Asdu, Cause, Cot, Double, Element, Object, Quality, TypeId};
 use crate::decode::{self, number, state};
-use crate::net::Net;
+use crate::net::{GroupDef, Net};
 use crate::points::{PointType, Raw, Sample};
 use crate::session::{self, Client, Up};
 use crate::time::Cp56;
 use crate::{scaled, PointParams};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -58,6 +70,10 @@ const BIND_WAIT: Duration = Duration::from_millis(1500);
 /// The broadcast common address.
 const BROADCAST: u16 = 0xFFFF;
 
+/// Diagnostic counter: spontaneous data a redundancy group's full buffer
+/// dropped.
+pub const OVERFLOW: &str = "overflow";
+
 /// Session ids, unique in the process.
 static NEXT_CLIENT: AtomicU64 = AtomicU64::new(1);
 
@@ -73,6 +89,23 @@ pub struct Cfg {
     pub tls: Option<Arc<rustls::ServerConfig>>,
     /// The TLS takes only clients with a certificate of `client_ca_pem`.
     pub client_auth: bool,
+    /// Redundancy groups; empty: every client is independent.
+    pub groups: Vec<GroupDef>,
+    /// Spontaneous data a group keeps while no connection of it is
+    /// started, at most.
+    pub group_buffer: usize,
+}
+
+/// What the station keeps of one redundancy group.
+#[derive(Debug, Default)]
+struct Group {
+    /// The connection in data transfer.
+    active: Option<u64>,
+    /// Stopped connections whose undelivered data has not come back yet:
+    /// the started one waits for it.
+    handover: Vec<u64>,
+    /// Spontaneous data for the next started connection, oldest first.
+    buffer: VecDeque<Asdu>,
 }
 
 /// One information object served.
@@ -94,6 +127,8 @@ pub struct Server {
     task: JoinHandle<()>,
     note: Option<String>,
     clients: BTreeMap<u64, Client>,
+    groups: Vec<Group>,
+    group_buffer: usize,
     pending: Option<(u64, Asdu, Instant)>,
     objects: BTreeMap<(u16, u32), Object104>,
     /// The device of each common address served (the first by name).
@@ -173,6 +208,8 @@ pub async fn open(cfg: Cfg) -> Result<Server, DriverError> {
         )
     });
     let (tx, rx) = mpsc::channel(QUEUE);
+    let groups = cfg.groups.iter().map(|_| Group::default()).collect();
+    let group_buffer = cfg.group_buffer.max(1);
     let places = Arc::new(Semaphore::new(cfg.max_clients));
     let task = tokio::spawn(async move {
         let mut set = JoinSet::new();
@@ -186,6 +223,8 @@ pub async fn open(cfg: Cfg) -> Result<Server, DriverError> {
         task,
         note,
         clients: BTreeMap::new(),
+        groups,
+        group_buffer,
         pending: None,
         objects: BTreeMap::new(),
         cas: BTreeMap::new(),
@@ -206,6 +245,11 @@ async fn accept(listener: TcpListener, cfg: Cfg, places: Arc<Semaphore>, up: mps
                         debug!(%peer, "client refused: not in allowed_peers");
                         continue;
                     }
+                    let group = crate::net::group_of(&cfg.groups, peer.ip());
+                    if !cfg.groups.is_empty() && group.is_none() {
+                        debug!(%peer, "client refused: in no redundancy group");
+                        continue;
+                    }
                     let Ok(place) = places.clone().try_acquire_owned() else {
                         debug!(%peer, "client refused: {} clients connected", cfg.max_clients);
                         continue;
@@ -217,9 +261,11 @@ async fn accept(listener: TcpListener, cfg: Cfg, places: Arc<Semaphore>, up: mps
                     let client = Client {
                         id: NEXT_CLIENT.fetch_add(1, Ordering::Relaxed),
                         peer,
+                        group,
                         tx,
                         started: Arc::new(AtomicBool::new(false)),
                         kill: Arc::new(Notify::new()),
+                        stop: Arc::new(Notify::new()),
                     };
                     info!(%peer, "client connected");
                     let up = up.clone();
@@ -546,20 +592,171 @@ impl Server {
                 time: if timed { now_cp56() } else { None },
             },
         );
-        let mut sent = 0usize;
-        self.clients.retain(|_, c| {
-            if !c.is_started() {
-                return true;
+        if self.groups.is_empty() {
+            let mut sent = 0usize;
+            self.clients.retain(|_, c| {
+                if !c.is_started() {
+                    return true;
+                }
+                let ok = c.event(asdu.clone()).is_ok();
+                sent += usize::from(ok);
+                ok
+            });
+            self.count(crate::channel::SPONTANEOUS, sent);
+        } else {
+            for g in 0..self.groups.len() {
+                self.deliver(g, asdu.clone());
             }
-            let ok = c.send(asdu.clone());
-            sent += usize::from(ok);
-            ok
-        });
-        self.outcomes.extend(std::iter::repeat_n(
-            Outcome::Count(crate::channel::SPONTANEOUS),
-            sent,
-        ));
+        }
         Ok(())
+    }
+
+    fn count(&mut self, what: &'static str, n: usize) {
+        self.outcomes
+            .extend(std::iter::repeat_n(Outcome::Count(what), n));
+    }
+
+    /// Spontaneous data for group `g`: to its started connection, else
+    /// into its buffer.
+    fn deliver(&mut self, g: usize, asdu: Asdu) {
+        let Some(group) = self.groups.get(g) else {
+            return;
+        };
+        let to = group
+            .active
+            .filter(|_| group.handover.is_empty())
+            .and_then(|id| self.clients.get(&id));
+        let back = match to {
+            Some(c) => match c.event(asdu) {
+                Ok(()) => {
+                    self.count(crate::channel::SPONTANEOUS, 1);
+                    return;
+                }
+                Err(a) => a,
+            },
+            None => asdu,
+        };
+        self.buffer(g, vec![back], false);
+    }
+
+    /// Put `asdus` into group `g`'s buffer, at its end or (data given back,
+    /// older than what waits) at its front; the oldest beyond the bound
+    /// are dropped and counted.
+    fn buffer(&mut self, g: usize, asdus: Vec<Asdu>, front: bool) {
+        let cap = self.group_buffer;
+        let Some(group) = self.groups.get_mut(g) else {
+            return;
+        };
+        if front {
+            for a in asdus.into_iter().rev() {
+                group.buffer.push_front(a);
+            }
+        } else {
+            group.buffer.extend(asdus);
+        }
+        let over = group.buffer.len().saturating_sub(cap);
+        group.buffer.drain(..over);
+        if over > 0 {
+            debug!(group = g, "redundancy group's buffer full: {over} dropped");
+        }
+        self.count(OVERFLOW, over);
+    }
+
+    /// Send group `g`'s buffer to its started connection, unless a
+    /// switchover still waits for data to come back.
+    fn flush(&mut self, g: usize) {
+        let Some(group) = self.groups.get_mut(g) else {
+            return;
+        };
+        let Some(c) = group
+            .active
+            .filter(|_| group.handover.is_empty())
+            .and_then(|id| self.clients.get(&id))
+        else {
+            return;
+        };
+        let mut sent = 0usize;
+        while let Some(a) = group.buffer.pop_front() {
+            if let Err(a) = c.event(a) {
+                group.buffer.push_front(a);
+                break;
+            }
+            sent += 1;
+        }
+        self.count(crate::channel::SPONTANEOUS, sent);
+    }
+
+    /// A client started data transfer: in a group, it becomes the one
+    /// started and the group's other connection is stopped.
+    fn started(&mut self, id: u64) {
+        let Some(g) = self.clients.get(&id).and_then(|c| c.group) else {
+            return;
+        };
+        let Some(group) = self.groups.get_mut(g) else {
+            return;
+        };
+        if let Some(prev) = group.active.filter(|prev| *prev != id) {
+            if let Some(c) = self.clients.get(&prev) {
+                info!(from = %c.peer, "redundancy group {}: switchover", g + 1);
+                c.stop();
+                group.handover.push(prev);
+            }
+            self.outcomes
+                .push(Outcome::Count(crate::group::SWITCHOVERS));
+        }
+        group.active = Some(id);
+        self.flush(g);
+    }
+
+    /// A client's data transfer stopped (or its session ended) with the
+    /// data it did not deliver.
+    fn stopped(&mut self, id: u64, group: Option<usize>, back: Vec<Asdu>) {
+        let Some(g) = group else {
+            return;
+        };
+        let Some(group) = self.groups.get_mut(g) else {
+            return;
+        };
+        group.handover.retain(|h| *h != id);
+        if group.active == Some(id) {
+            group.active = None;
+        }
+        self.buffer(g, back, true);
+        self.flush(g);
+    }
+
+    /// The clients, for the `clients` action.
+    pub fn clients_view(&self) -> Value {
+        let rows = self
+            .clients
+            .values()
+            .map(|c| {
+                let role = match c.group.and_then(|g| self.groups.get(g)) {
+                    Some(g) if g.active == Some(c.id) => "active",
+                    Some(_) => "standby",
+                    None if c.is_started() => "started",
+                    None => "stopped",
+                };
+                let group = c.group.map_or(0, |g| g + 1);
+                Value::Map(BTreeMap::from([
+                    ("peer".to_owned(), Value::Str(c.peer.to_string())),
+                    (
+                        "group".to_owned(),
+                        Value::UInt(u64::try_from(group).unwrap_or(0)),
+                    ),
+                    ("role".to_owned(), Value::from(role)),
+                ]))
+            })
+            .collect();
+        let buffered = self
+            .groups
+            .iter()
+            .map(|g| Value::UInt(u64::try_from(g.buffer.len()).unwrap_or(u64::MAX)))
+            .collect();
+        Value::Map(BTreeMap::from([
+            ("clients".to_owned(), Value::Array(rows)),
+            ("buffered".to_owned(), Value::Array(buffered)),
+        ]))
     }
 
     /// Wait for the next request of a client (cancel-safe: only receipts
@@ -579,8 +776,14 @@ impl Server {
                 Some(Up::Join(c)) => {
                     self.clients.insert(c.id, c);
                 }
-                Some(Up::Leave(id)) => {
-                    self.clients.remove(&id);
+                Some(Up::Started(id)) => self.started(id),
+                Some(Up::Stopped { client, back }) => {
+                    let group = self.clients.get(&client).and_then(|c| c.group);
+                    self.stopped(client, group, back);
+                }
+                Some(Up::Leave { client, back }) => {
+                    let group = self.clients.remove(&client).and_then(|c| c.group);
+                    self.stopped(client, group, back);
                 }
                 Some(Up::Down(why)) => return Err(DriverError::Transport(why)),
                 None => return Err(DriverError::Transport("server stopped".into())),

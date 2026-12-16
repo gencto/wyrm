@@ -11,7 +11,14 @@
 //!   acknowledged in `t1` ends it; `t3` without a frame sends TESTFR act.
 //! * Every ASDU received goes to the owner task as an [`Up::Ask`]; what
 //!   the station sends (answers and spontaneous data) comes back through
-//!   the session's queue. An ASDU of a type the link does not know is
+//!   the session's queue.
+//! * Redundancy groups (IEC 104 edition 2): STARTDT is told to the owner
+//!   ([`Up::Started`]), which stops the group's other connection
+//!   ([`Client::stop`]). A session that stops data transfer (STOPDT from
+//!   the client, or stopped by the owner) or ends hands the spontaneous
+//!   data it has not sent, and the sent ones not yet acknowledged, back
+//!   to the owner ([`Up::Stopped`], [`Up::Leave`]) for the group's next
+//!   started connection: at least once, a value may come twice. An ASDU of a type the link does not know is
 //!   mirrored at once with COT 44 (unknown type), one with a cause it does
 //!   not know with COT 45, both negative.
 
@@ -39,17 +46,30 @@ pub struct Cfg {
     pub timeout: Duration,
 }
 
+/// One ASDU the station sends to a client.
+#[derive(Debug)]
+pub struct Out {
+    pub asdu: Asdu,
+    /// Spontaneous data (given back to a redundancy group when not
+    /// delivered), not an answer.
+    pub event: bool,
+}
+
 /// The owner task's handle of a session.
 #[derive(Debug, Clone)]
 pub struct Client {
     pub id: u64,
     pub peer: SocketAddr,
+    /// The redundancy group the client belongs to (its index).
+    pub group: Option<usize>,
     /// What the station sends to this client.
-    pub tx: mpsc::Sender<Asdu>,
+    pub tx: mpsc::Sender<Out>,
     /// Data transfer is started (STARTDT): spontaneous data goes to it.
     pub started: Arc<AtomicBool>,
     /// Ends the session (its queue overflowed).
     pub kill: Arc<Notify>,
+    /// Stops data transfer: another connection of the group started.
+    pub stop: Arc<Notify>,
 }
 
 impl Client {
@@ -57,18 +77,34 @@ impl Client {
         self.started.load(Ordering::Relaxed)
     }
 
-    /// Queue `a` for the client; `false`: the session is gone, or its
-    /// queue is full and it is told to end.
+    /// Queue an answer for the client; `false`: the session is gone, or
+    /// its queue is full and it is told to end.
     pub fn send(&self, a: Asdu) -> bool {
-        match self.tx.try_send(a) {
-            Ok(()) => true,
-            Err(mpsc::error::TrySendError::Full(_)) => {
+        self.offer(a, false).is_ok()
+    }
+
+    /// Queue spontaneous data; `Err` gives it back when the session is
+    /// gone or its queue is full (and it is told to end).
+    pub fn event(&self, a: Asdu) -> Result<(), Asdu> {
+        self.offer(a, true)
+    }
+
+    fn offer(&self, asdu: Asdu, event: bool) -> Result<(), Asdu> {
+        match self.tx.try_send(Out { asdu, event }) {
+            Ok(()) => Ok(()),
+            Err(mpsc::error::TrySendError::Full(o)) => {
                 debug!(peer = %self.peer, "client's queue is full: closed");
                 self.kill.notify_one();
-                false
+                Err(o.asdu)
             }
-            Err(mpsc::error::TrySendError::Closed(_)) => false,
+            Err(mpsc::error::TrySendError::Closed(o)) => Err(o.asdu),
         }
+    }
+
+    /// Stop the client's data transfer (the group started another).
+    pub fn stop(&self) {
+        self.started.store(false, Ordering::Relaxed);
+        self.stop.notify_one();
     }
 }
 
@@ -82,7 +118,19 @@ pub enum Up {
         at: Instant,
     },
     Join(Client),
-    Leave(u64),
+    /// The client started data transfer (STARTDT).
+    Started(u64),
+    /// The client's data transfer stopped: the spontaneous data it did
+    /// not deliver, oldest first.
+    Stopped {
+        client: u64,
+        back: Vec<Asdu>,
+    },
+    /// The session ended, with the data it did not deliver.
+    Leave {
+        client: u64,
+        back: Vec<Asdu>,
+    },
     /// The listener stopped (why).
     Down(String),
 }
@@ -120,7 +168,7 @@ pub async fn run<S>(
     stream: S,
     cfg: Cfg,
     client: Client,
-    rx: mpsc::Receiver<Asdu>,
+    rx: mpsc::Receiver<Out>,
     up: mpsc::Sender<Up>,
 ) where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
@@ -129,6 +177,7 @@ pub async fn run<S>(
     let peer = client.peer;
     let started = client.started.clone();
     let kill = client.kill.clone();
+    let stop = client.stop.clone();
     if up.send(Up::Join(client)).await.is_err() {
         return;
     }
@@ -148,10 +197,13 @@ pub async fn run<S>(
         heard_at: Instant::now(),
         test_at: None,
         out: Vec::with_capacity(apci::MAX_LENGTH + 2),
+        stopped: false,
     };
-    let why = s.run(rd, rx, kill).await;
+    let mut rx = rx;
+    let why = s.run(rd, &mut rx, kill, stop).await;
     debug!(%peer, "client session ends: {why}");
-    if up.try_send(Up::Leave(id)).is_err() {
+    let back = s.give_back(&mut rx);
+    if up.send(Up::Leave { client: id, back }).await.is_err() {
         trace!("the owner does not hear of the leave");
     }
 }
@@ -165,12 +217,16 @@ struct Session<W> {
     decoder: Decoder,
     vs: u16,
     vr: u16,
-    unacked: VecDeque<(u16, Instant)>,
+    /// N(S), send time and, for spontaneous data, the ASDU of the sent
+    /// I-frames not yet acknowledged.
+    unacked: VecDeque<(u16, Instant, Option<Asdu>)>,
     owed: u16,
     owed_at: Option<Instant>,
     heard_at: Instant,
     test_at: Option<Instant>,
     out: Vec<u8>,
+    /// Data transfer stopped since the owner last heard.
+    stopped: bool,
 }
 
 async fn sleep_until(at: Option<Instant>) {
@@ -184,8 +240,9 @@ impl<W: AsyncWrite + Unpin> Session<W> {
     async fn run<R: AsyncRead + Unpin>(
         &mut self,
         mut rd: R,
-        mut rx: mpsc::Receiver<Asdu>,
+        rx: &mut mpsc::Receiver<Out>,
         kill: Arc<Notify>,
+        stop: Arc<Notify>,
     ) -> End {
         let mut buf = [0u8; 2048];
         loop {
@@ -201,22 +258,60 @@ impl<W: AsyncWrite + Unpin> Session<W> {
                     Err(e) => Err(End::Read(e.kind())),
                 },
                 a = rx.recv(), if open => match a {
-                    Some(a) => self.send_asdu(&a).await,
+                    Some(a) => self.send_asdu(a).await,
                     None => Err(End::Released),
                 },
                 () = sleep_until(self.next_deadline()) => self.on_deadline().await,
                 () = kill.notified() => Err(End::Overflow),
+                () = stop.notified() => {
+                    debug!("data transfer stopped: another connection of the group started");
+                    self.started.store(false, Ordering::Relaxed);
+                    self.stopped = true;
+                    Ok(())
+                }
             };
             if let Err(why) = r {
                 return why;
             }
+            if std::mem::take(&mut self.stopped) {
+                let back = self.give_back(rx);
+                let up = Up::Stopped {
+                    client: self.id,
+                    back,
+                };
+                if self.up.send(up).await.is_err() {
+                    return End::Released;
+                }
+            }
         }
+    }
+
+    /// The spontaneous data not delivered: the sent ones not yet
+    /// acknowledged, then the queued ones (answers queued are dropped).
+    fn give_back(&mut self, rx: &mut mpsc::Receiver<Out>) -> Vec<Asdu> {
+        let mut back: Vec<Asdu> = self
+            .unacked
+            .iter_mut()
+            .filter_map(|(_, _, a)| a.take())
+            .collect();
+        let mut answers = 0usize;
+        while let Ok(o) = rx.try_recv() {
+            if o.event {
+                back.push(o.asdu);
+            } else {
+                answers += 1;
+            }
+        }
+        if answers > 0 {
+            debug!("{answers} answers not sent: data transfer stopped");
+        }
+        back
     }
 
     fn next_deadline(&self) -> Option<Instant> {
         let t1 = self.cfg.t1;
         [
-            self.unacked.front().map(|(_, at)| *at + t1),
+            self.unacked.front().map(|(_, at, _)| *at + t1),
             self.test_at.map(|at| at + t1),
             self.owed_at.map(|at| at + self.cfg.t2),
             self.test_at
@@ -231,7 +326,10 @@ impl<W: AsyncWrite + Unpin> Session<W> {
     async fn on_deadline(&mut self) -> Result<(), End> {
         let now = Instant::now();
         let t1 = self.cfg.t1;
-        if self.unacked.front().is_some_and(|(_, at)| *at + t1 <= now)
+        if self
+            .unacked
+            .front()
+            .is_some_and(|(_, at, _)| *at + t1 <= now)
             || self.test_at.is_some_and(|at| at + t1 <= now)
         {
             return Err(End::T1);
@@ -271,7 +369,8 @@ impl<W: AsyncWrite + Unpin> Session<W> {
         self.flush().await
     }
 
-    async fn send_asdu(&mut self, a: &Asdu) -> Result<(), End> {
+    async fn send_asdu(&mut self, o: Out) -> Result<(), End> {
+        let a = &o.asdu;
         trace!(
             "send {} cause {} to {}",
             a.ty.name(),
@@ -279,10 +378,10 @@ impl<W: AsyncWrite + Unpin> Session<W> {
             a.ca
         );
         let bytes = a.encode().map_err(End::Encode)?;
-        self.send_i(bytes).await
+        self.send_i(bytes, o.event.then_some(o.asdu)).await
     }
 
-    async fn send_i(&mut self, asdu: Vec<u8>) -> Result<(), End> {
+    async fn send_i(&mut self, asdu: Vec<u8>, event: Option<Asdu>) -> Result<(), End> {
         self.out.clear();
         Frame::I {
             ns: self.vs,
@@ -292,7 +391,7 @@ impl<W: AsyncWrite + Unpin> Session<W> {
         .encode_into(&mut self.out)
         .map_err(End::Frame)?;
         self.flush().await?;
-        self.unacked.push_back((self.vs, Instant::now()));
+        self.unacked.push_back((self.vs, Instant::now(), event));
         self.vs = apci::next(self.vs);
         self.owed = 0;
         self.owed_at = None;
@@ -311,7 +410,7 @@ impl<W: AsyncWrite + Unpin> Session<W> {
 
     fn acknowledged(&mut self, nr: u16) -> Result<(), End> {
         let len = self.unacked.len();
-        let base = self.unacked.front().map_or(self.vs, |(ns, _)| *ns);
+        let base = self.unacked.front().map_or(self.vs, |(ns, _, _)| *ns);
         let n = usize::from(apci::distance(base, nr));
         if n > len {
             return Err(End::Ack(nr));
@@ -324,11 +423,19 @@ impl<W: AsyncWrite + Unpin> Session<W> {
         match frame {
             Frame::U(f) => match f {
                 UFunction::StartDtAct => {
+                    // the owner hears first: it stops the group's other
+                    // connection before any data goes out here
+                    let up = Up::Started(self.id);
+                    if self.up.send(up).await.is_err() {
+                        return Err(End::Released);
+                    }
                     self.started.store(true, Ordering::Relaxed);
                     self.send_u(UFunction::StartDtCon).await?;
                 }
                 UFunction::StopDtAct => {
-                    self.started.store(false, Ordering::Relaxed);
+                    if self.started.swap(false, Ordering::Relaxed) {
+                        self.stopped = true;
+                    }
                     self.send_u(UFunction::StopDtCon).await?;
                 }
                 UFunction::TestFrAct => self.send_u(UFunction::TestFrCon).await?,
@@ -358,7 +465,7 @@ impl<W: AsyncWrite + Unpin> Session<W> {
                             _ => Cause::UnknownCause,
                         };
                         if let Some(m) = mirror(asdu, cause) {
-                            self.send_i(m).await?;
+                            self.send_i(m, None).await?;
                         }
                     }
                     Err(e) => debug!("ASDU dropped: {e}"),

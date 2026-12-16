@@ -28,8 +28,11 @@
 //!   and takes their commands; [`session`] is the station side of the
 //!   APCI, one task per client.
 //!
-//! Not supported yet: IEC 62351 TLS, redundancy groups, file transfer,
-//! parameter loading.
+//! * **IEC 62351-3 TLS** ([`tls`]) for both kinds; **redundancy groups**
+//!   of IEC 104 edition 2 on both sides ([`group`] for the client,
+//!   `redundancy_groups` in [`server`]).
+//!
+//! Not supported yet: file transfer, parameter loading.
 
 #![forbid(unsafe_code)]
 
@@ -288,6 +291,25 @@ pub struct ServerParams {
     )]
     pub max_clients: u8,
     #[param(
+        default = "",
+        display = "Redundancy groups",
+        placeholder = "10.0.0.1, 10.0.0.2; 10.0.1.0/24; *",
+        desc = "IEC 104 edition 2: groups separated by ;, each the addresses or networks of one \
+                controlling station's connections, or * for any other client; one connection \
+                per group is started, spontaneous data waits while none is. Empty: every \
+                client is independent"
+    )]
+    pub redundancy_groups: String,
+    #[param(
+        default = 10000,
+        min = 1,
+        max = 100000,
+        display = "Group buffer",
+        desc = "spontaneous data a redundancy group keeps while no connection of it is started; \
+                the oldest is dropped beyond it"
+    )]
+    pub group_buffer: u32,
+    #[param(
         default = 12,
         min = 1,
         max = 32767,
@@ -363,6 +385,7 @@ pub struct ServerParams {
 pub struct TcpServer {
     pub p: ServerParams,
     pub allowed: Vec<net::Net>,
+    pub groups: Vec<net::GroupDef>,
     pub key: tls::Key,
 }
 
@@ -394,9 +417,12 @@ impl Params for TcpServer {
         windows(p.w, p.k, p.t2_s, p.t1_s)?;
         let allowed = net::parse_allowed(&p.allowed_peers)
             .map_err(|e| LinkError::invalid_parameter(format!("allowed_peers: {e}")))?;
+        let groups = net::parse_groups(&p.redundancy_groups)
+            .map_err(|e| LinkError::invalid_parameter(format!("redundancy_groups: {e}")))?;
         let s = TcpServer {
             p,
             allowed,
+            groups,
             key: tls::Key::of(m)?,
         };
         s.tls()?;
@@ -464,6 +490,8 @@ impl Conn {
             listen_port: s.p.listen_port,
             allowed: s.allowed.clone(),
             max_clients: usize::from(s.p.max_clients),
+            groups: s.groups.clone(),
+            group_buffer: usize::try_from(s.p.group_buffer).unwrap_or(usize::MAX),
             session: session::Cfg {
                 k: s.p.k,
                 w: s.p.w,
@@ -1348,8 +1376,12 @@ impl Driver for Iec104Driver {
     const FOLDERS: bool = true;
     const DIAGNOSTICS: bool = true;
     // rust-rules: allow(C6) the framework names its extra counters by this slice
-    const DIAG_EXTRA: &'static [&'static str] =
-        &[channel::SPONTANEOUS, channel::DROPPED, group::SWITCHOVERS];
+    const DIAG_EXTRA: &'static [&'static str] = &[
+        channel::SPONTANEOUS,
+        channel::DROPPED,
+        group::SWITCHOVERS,
+        server::OVERFLOW,
+    ];
     /// A poll answers from the image the connection keeps all along.
     const STALE_WHILE_WAITING: bool = false;
 
@@ -1604,6 +1636,20 @@ impl Driver for Iec104Driver {
         }
     }
 
+    /// The clients of a controlled station and their redundancy roles.
+    fn server_actions(level: Level, _kind: &str) -> Vec<(&'static str, ActionMeta)> {
+        match level {
+            Level::Connection => vec![(
+                "clients",
+                <()>::action()
+                    .level(Perm::Read)
+                    .display("Clients")
+                    .result(ActionResult::Type(TypeCode::Map)),
+            )],
+            Level::Device => Vec::new(),
+        }
+    }
+
     fn reads_folder(action: &str) -> bool {
         action == "create_from_book"
     }
@@ -1626,6 +1672,10 @@ impl Driver for Iec104Driver {
             (Transport::Client(c), Target::Connection, "redundancy") => {
                 <()>::decode(args.clone())?;
                 Ok(redundancy(c))
+            }
+            (Transport::Server(s), Target::Connection, "clients") => {
+                <()>::decode(args.clone())?;
+                Ok(s.clients_view())
             }
             _ => Err(LinkError::not_supported(format!("action {action}"))),
         }
