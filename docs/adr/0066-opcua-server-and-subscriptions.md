@@ -35,7 +35,7 @@ The `opcua` link gains a second connection kind: `server` beside `connection` (t
 
 - `async-opcua` is built with its `server` feature in every `opcua` build (the server code and the standard namespace's 5 118 nodes, generated); the `sim` feature keeps its own simulator.
 - A link can be a server and a client at once (connections of both kinds), so one broker can bridge OPC UA to OPC UA, and the tests run the link's client against the link's server.
-- **A node deleted on a server** is not noticed by a subscription unless the server sends a status for it (the specification lets it; `async-opcua`'s in-memory node manager does not). The point keeps its last value with good quality until the session reopens. A device whose nodes come and go should stay on reads.
+- **A node deleted on a server** is not noticed by a subscription unless the server sends a status for it (the specification lets it; `async-opcua`'s in-memory node manager does not). Amended 2026-12-16: a notification with `BadNodeIdUnknown`/`BadNodeIdInvalid`, or a Read of the items' NodeClass every `node_check_s` (device param, default 30 s, 0 never), deletes the item and fails its point with why; it is asked for again after 30 s.
 - A server's points serve values set into them; they do not follow other points of the tree by themselves. A data flow (`subscribe` → `set`) or the point's own source copies them, as for the Modbus slave. Mirror devices (amendment of 2026-12-16) serve a subtree as it is.
 - Methods, events and alarms (A&C), history (HistoryRead), X.509 user tokens, per-user rights and reverse connect are not served.
 
@@ -58,3 +58,5 @@ Follow-ups of the owner's roadmap item 3 (the gaps named above).
 - Not done: lazy browse (the structure is listed eagerly within the bound, one list stream per folder: the in-memory node manager answers Browse from its address space and offers no hook), other sites (grants name this site only), actions of mirrored nodes as OPC UA methods.
 
 **Removed nodes.** A served variable that goes (a point removed or moved, a mirrored node removed) is set to `BadNodeIdUnknown` before it is deleted, so its monitored items are told instead of keeping the last value.
+
+**Deleted nodes on the client side.** A subscribed device finds monitored items whose node vanished: a notification with `BadNodeIdUnknown`/`BadNodeIdInvalid`, or, for servers that say nothing (the item falls silent and its last value would stay good), one Read of the NodeClass of the device's items every `node_check_s` (new device param, default 30 s, 0 = never; requests of `max_nodes_per_read`). The item is deleted on the server (best effort) and the point fails with "the node is gone from the server (…)" until it is asked for again after 30 s (the refused-item rule), so a node that comes back is monitored again.

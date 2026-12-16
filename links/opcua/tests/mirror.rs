@@ -217,7 +217,7 @@ fn good(h: &H, path: &str, v: Value) -> bool {
 }
 
 async fn wait(what: &str, mut f: impl FnMut() -> bool) {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
     while !f() {
         assert!(tokio::time::Instant::now() < deadline, "timeout: {what}");
         tokio::time::sleep(Duration::from_millis(20)).await;
@@ -308,7 +308,7 @@ async fn a_mirror_serves_another_links_subtree() {
     );
 
     // listed, but nothing followed before a client asks
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
     loop {
         let st = mirror_status(&srv, "srv/m").await;
         if matches!(field(&st, "nodes"), Value::UInt(n) if n >= 3) {

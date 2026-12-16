@@ -66,6 +66,7 @@ changes one drops the stored secrets unless it gives them again.
 | `ping_s` | 5.0 | 0.1…3600 | Ping period: a Read of `Server_ServerStatus_State` (i=2259). |
 | `subscribe` | `false` | | Values by an OPC UA subscription instead of reads (section 3a). |
 | `publish_ms` | 1000 | 50…60000 | With `subscribe`: the subscription's publishing interval. |
+| `node_check_s` | 30.0 | 0…3600 | With `subscribe`: how often the items' nodes are read again (NodeClass) to find nodes deleted on the server; 0: never (section 3a). |
 | `mirror`, `mirror_writable`, `mirror_max_nodes`, `mirror_max_monitored` | | | A server's mirror devices only (section 10); a client ignores them. |
 
 ### Point (`add_point`)
@@ -133,9 +134,14 @@ OPC UA subscription instead of Read requests:
 - A subscription the server ends (its lifetime ran out) fails the
   connection with `subscription lost`; the framework reopens the session
   and the next polls make the subscriptions again.
-- A node deleted on the server is noticed only when the server sends a
-  status for it; many do not, and the point then keeps its last value until
-  the session reopens. Keep such devices on reads.
+- A node deleted on the server: a notification with `BadNodeIdUnknown` or
+  `BadNodeIdInvalid` says so, and since many servers send nothing (the
+  item just falls silent, its last value would stay good), every
+  `node_check_s` (default 30 s; 0: never) one Read of the NodeClass of the
+  device's items (in requests of `max_nodes_per_read`) asks. A node gone
+  either way: its item is deleted and its point fails with "the node is
+  gone from the server (…)", logged once at warn; it is asked for again
+  after 30 s, so a node that comes back is monitored again.
 
 ## 4. Writes
 
@@ -355,7 +361,7 @@ while the server still enforces it.
 ## 9. Known limits
 
 - Subscriptions are of data changes only (no events); a node deleted on
-  the server goes unnoticed until the session reopens (section 3a).
+  a server that says nothing is noticed within `node_check_s` (section 3a).
 - **Uncertain is shown as bad** (section 6). (Framework hook needed: a
   quality with a fresh value.)
 - **No certificate leaf.** The thumbprint is in the `error` leaf, the log

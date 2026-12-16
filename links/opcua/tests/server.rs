@@ -663,3 +663,62 @@ fn logs() {
         .with_test_writer()
         .try_init();
 }
+
+/// A node deleted on a server that does not tell its monitored items (the
+/// simulator's in-memory node manager): the node check finds it, and the
+/// point fails with why instead of keeping its last value as good.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deleted_node_fails_its_subscribed_point() {
+    logs();
+    let d = dir();
+    let pki = d.0.join("server-pki");
+    sim::ensure_server_cert(&pki).unwrap();
+    let s = sim::spawn(Options {
+        pki_dir: pki,
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let points = map(&[
+        ("gone", pt("s=Line1.Double", &[])),
+        ("stays", pt("s=Line1.Setpoint", &[])),
+    ]);
+    let h = start_in(
+        client_tree(
+            &s.url(),
+            &[],
+            &[
+                ("namespace_uri", NS.into()),
+                ("subscribe", Value::Bool(true)),
+                ("publish_ms", Value::UInt(100)),
+                ("node_check_s", Value::Float(0.3)),
+            ],
+            points,
+        ),
+        &d.0.join("cli"),
+    )
+    .await;
+    wait_state(&h, "c1/d1", "connected").await;
+    // the counter's notifications: the point's value is the last one
+    let num = |h: &H| {
+        val(h, "c1/d1/gone")
+            .filter(|(_, q)| *q == Quality::Good)
+            .and_then(|(v, _)| v.as_f64())
+    };
+    wait("first value", || num(&h).is_some()).await;
+    let first = num(&h).unwrap();
+    wait("notifications", || {
+        num(&h).is_some_and(|x| x >= first + 2.0)
+    })
+    .await;
+    s.remove("Double");
+    wait("the deleted node fails its point", || {
+        val(&h, "c1/d1/gone").is_some_and(|(_, q)| q != Quality::Good)
+    })
+    .await;
+    assert!(
+        val(&h, "c1/d1/stays").is_some_and(|(_, q)| q == Quality::Good),
+        "the other point stays good"
+    );
+    h.stop().await;
+}

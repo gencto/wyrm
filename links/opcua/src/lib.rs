@@ -592,6 +592,14 @@ pub struct Dev {
     )]
     pub publish_ms: u32,
     #[param(
+        default = 30.0,
+        min = 0.0,
+        max = 3600.0,
+        display = "Node check (s)",
+        desc = "with subscribe: how often the nodes of the monitored items are read again to find nodes deleted on the server; 0: never"
+    )]
+    pub node_check_s: f64,
+    #[param(
         default = "",
         display = "Mirror (server)",
         placeholder = "wy/{site}/downstream/modbus",

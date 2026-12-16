@@ -31,7 +31,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::{oneshot, watch};
 use tokio::task::JoinHandle;
-use tracing::debug;
+use tracing::{debug, warn};
 use wyrm_core::{Status, Value};
 use wyrm_link_sdk::driver::{DriverError, Outcome, PointId};
 use wyrm_link_sdk::LinkError;
@@ -1004,6 +1004,8 @@ struct Item {
     used: Instant,
     /// Unused this long: deleted.
     keep: Duration,
+    /// When its node was last seen on the server (created, or a check).
+    checked: Instant,
 }
 
 /// The last value of each item (by handle), written by the session's
@@ -1114,6 +1116,16 @@ impl ClientSession {
                 }
             }
         }
+        let keys: Vec<&ItemKey> = todo.iter().map(|(_, _, k)| k).collect();
+        if let Err(e) = self.drop_gone(dev, &keys, now).await {
+            if matches!(e, DriverError::Transport(_)) {
+                out.extend(
+                    todo.iter()
+                        .map(|(id, _, _)| ((*id).clone(), Err(e.clone()))),
+                );
+                return out;
+            }
+        }
         let mut unread: Vec<(PointId, Point)> = Vec::new();
         {
             let last = self.subs.last.lock().unwrap_or_else(|p| p.into_inner());
@@ -1136,6 +1148,102 @@ impl ClientSession {
         }
         self.drop_unused(now).await;
         out
+    }
+
+    /// Items whose node is gone from the server: a notification said so
+    /// (`BadNodeIdUnknown`/`BadNodeIdInvalid`), or a Read of the nodes'
+    /// NodeClass, every `node_check_s`, does (a server may delete a node
+    /// without a word to its monitored items). Each is deleted and its
+    /// point fails with why until it is asked for again after
+    /// [`REFUSED_RETRY`] (a node back on the server is monitored again).
+    async fn drop_gone(
+        &mut self,
+        dev: &Dev,
+        keys: &[&ItemKey],
+        now: Instant,
+    ) -> Result<(), DriverError> {
+        let mut gone: Vec<(ItemKey, StatusCode)> = Vec::new();
+        {
+            let last = self.subs.last.lock().unwrap_or_else(|p| p.into_inner());
+            for k in keys {
+                let code = self
+                    .subs
+                    .items
+                    .get(*k)
+                    .and_then(|i| last.get(&i.handle))
+                    .and_then(|dv| dv.status);
+                if let Some(code) = code.filter(|c| node_gone(*c)) {
+                    gone.push(((*k).clone(), code));
+                }
+            }
+        }
+        let every = Duration::from_secs_f64(dev.node_check_s);
+        let due: Vec<ItemKey> = if dev.node_check_s > 0.0 {
+            keys.iter()
+                .filter(|k| !gone.iter().any(|(g, _)| g == **k))
+                .filter(|k| {
+                    self.subs
+                        .items
+                        .get(**k)
+                        .is_some_and(|i| now.duration_since(i.checked) >= every)
+                })
+                .map(|k| (*k).clone())
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let chunk = self.chunk(dev);
+        let mut failed = None;
+        for part in due.chunks(chunk) {
+            let ids: Vec<ReadValueId> = part
+                .iter()
+                .map(|k| ReadValueId::new(k.node.clone(), AttributeId::NodeClass))
+                .collect();
+            match self.read(&ids).await {
+                Ok(values) => {
+                    for (k, dv) in part.iter().zip(values) {
+                        match dv.status.filter(|c| node_gone(*c)) {
+                            Some(code) => gone.push((k.clone(), code)),
+                            None => {
+                                if let Some(i) = self.subs.items.get_mut(k) {
+                                    i.checked = now;
+                                }
+                            }
+                        }
+                    }
+                }
+                Err(e) => {
+                    debug!("opc ua node check: {e}");
+                    failed = Some(e);
+                    break;
+                }
+            }
+        }
+        if !gone.is_empty() {
+            let mut by_sub: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+            {
+                let mut last = self.subs.last.lock().unwrap_or_else(|p| p.into_inner());
+                for (k, code) in gone {
+                    if let Some(i) = self.subs.items.remove(&k) {
+                        last.remove(&i.handle);
+                        by_sub.entry(i.sub).or_default().push(i.id);
+                    }
+                    let why = format!(
+                        "the node is gone from the server ({})",
+                        code.sub_code().name()
+                    );
+                    warn!(node = %k.node, "opc ua monitored item: {why}");
+                    self.subs.refused.insert(k, (now + REFUSED_RETRY, why));
+                }
+            }
+            for (sub, ids) in by_sub {
+                // Best effort, as for unused items.
+                if let Err(e) = self.session.delete_monitored_items(sub, &ids).await {
+                    debug!("delete monitored items of gone nodes: {}", e.status());
+                }
+            }
+        }
+        failed.map_or(Ok(()), Err)
     }
 
     /// A subscription the server ended (its lifetime ran out, the server
@@ -1265,6 +1373,7 @@ impl ClientSession {
                             sub,
                             used: now,
                             keep: (period * 3).max(KEEP_MIN),
+                            checked: now,
                         },
                     );
                 } else {
@@ -1321,6 +1430,14 @@ impl ClientSession {
             }
         }
     }
+}
+
+/// A status that says the node is not (or no longer) on the server.
+fn node_gone(code: StatusCode) -> bool {
+    matches!(
+        code.sub_code(),
+        SubStatusCode::BadNodeIdUnknown | SubStatusCode::BadNodeIdInvalid
+    )
 }
 
 /// A driver error as an action reply; `disconnected` makes the framework
