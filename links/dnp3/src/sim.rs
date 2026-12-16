@@ -5,10 +5,12 @@
 //! over TCP, either listening for a master ([`listen`]) or dialling out to
 //! a master's listener ([`dial`]). It answers link status, integrity and
 //! event reads (static g1 v2, g3 v2, g10 v2, g20 v1, g21 v1, g30 v5, g40 v3;
-//! events g2 v2, g4 v2, g11 v2, g22 v1, g23 v1, g32 v7, g42 v7, all class 1,
-//! dropped once a confirm comes), ranges of one type, device attributes,
-//! CROB and analog output commands (select-before-operate or direct),
-//! writes of the time and of IIN1.7, restarts, delay measurement and
+//! events g2 v2, g4 v2, g11 v2, g22 v5, g23 v5, g32 v7, g42 v7, all class 1
+//! and with their time, dropped once a confirm comes), ranges of one type,
+//! device attributes, CROB and analog output commands (select-before-operate
+//! or direct), counter freezes (IMMED_FREEZE, FREEZE_CLEAR and their _NR
+//! forms; FREEZE_AT_TIME is only recorded), writes of the time and of
+//! IIN1.7, restarts, delay measurement and
 //! enable/disable unsolicited; with unsolicited responses enabled, events
 //! go out by themselves. At the start of every session it sends a null
 //! unsolicited response (IIN1.7 DEVICE_RESTART until the master clears it).
@@ -95,6 +97,12 @@ pub struct State {
     pub restarts: u32,
     /// The product name (attribute 250).
     pub name: String,
+    /// The time of new events (ms since 1970); `None`: the clock's.
+    pub event_time_ms: Option<u64>,
+    /// Freezes taken (immediate, with or without clear).
+    pub freezes: u32,
+    /// The last FREEZE_AT_TIME: its time and interval (ms).
+    pub freeze_at: Option<(u64, u32)>,
     events: VecDeque<Event>,
     overflow: bool,
 }
@@ -127,6 +135,9 @@ impl State {
             operated: Vec::new(),
             restarts: 0,
             name: "WYRM DNP3 simulator".into(),
+            event_time_ms: None,
+            freezes: 0,
+            freeze_at: None,
             events: VecDeque::new(),
             overflow: false,
         }
@@ -164,8 +175,29 @@ impl State {
             index,
             value,
             flags,
-            time: wyrm_core::clock::now_ms(),
+            time: self.event_time_ms.unwrap_or_else(wyrm_core::clock::now_ms),
         });
+    }
+
+    /// Freeze the counters of `range` (every one when `None`): each
+    /// frozen counter takes its counter's value (an event when it
+    /// changed), and with `clear` the counter goes to 0.
+    pub fn freeze(&mut self, range: Option<(u16, u16)>, clear: bool) {
+        let counters: Vec<(f64, u8)> = self.points(PointType::Counter).to_vec();
+        let (start, stop) = range.unwrap_or((0, u16::MAX));
+        for (index, (value, flags)) in counters.into_iter().enumerate() {
+            let Ok(index) = u16::try_from(index) else {
+                break;
+            };
+            if !(start..=stop).contains(&index) {
+                continue;
+            }
+            self.set(PointType::FrozenCounter, index, value, flags);
+            if clear {
+                self.set(PointType::Counter, index, 0.0, flags);
+            }
+        }
+        self.freezes += 1;
     }
 
     pub fn value(&self, ty: PointType, index: u16) -> Option<f64> {
@@ -558,6 +590,21 @@ impl Session {
                 (vec![52, 2, Qualifier::Count8.code(), 1, 0, 0], Iin::NONE, 0)
             }
             Function::RecordCurrentTime => (Vec::new(), Iin::NONE, 0),
+            Function::ImmedFreeze
+            | Function::ImmedFreezeNoAck
+            | Function::FreezeClear
+            | Function::FreezeClearNoAck => {
+                let clear = matches!(function, Function::FreezeClear | Function::FreezeClearNoAck);
+                let errors = self.freeze(req.objects, clear);
+                if matches!(
+                    function,
+                    Function::ImmedFreezeNoAck | Function::FreezeClearNoAck
+                ) {
+                    return Ok(());
+                }
+                (Vec::new(), errors, 0)
+            }
+            Function::FreezeAtTime => (Vec::new(), self.freeze_at_time(req.objects), 0),
             _ => (Vec::new(), IinBit::NoFuncCodeSupport.into(), 0),
         };
         let mut seq = req.control.seq;
@@ -596,27 +643,11 @@ impl Session {
         let mut out = Vec::new();
         let mut errors = Iin::NONE;
         let mut n_events = 0;
-        let mut rest = req;
-        while let [g, v, q, tail @ ..] = rest {
-            let (range, tail) = match (Qualifier::try_from(*q), tail) {
-                (Ok(Qualifier::All), t) => (None, t),
-                (Ok(Qualifier::Range8), [a, b, t @ ..]) => {
-                    (Some((u16::from(*a), u16::from(*b))), t)
-                }
-                (Ok(Qualifier::Range16), [a0, a1, b0, b1, t @ ..]) => (
-                    Some((
-                        u16::from_le_bytes([*a0, *a1]),
-                        u16::from_le_bytes([*b0, *b1]),
-                    )),
-                    t,
-                ),
-                _ => {
-                    errors.insert(IinBit::ParameterError);
-                    break;
-                }
-            };
-            rest = tail;
-            match (*g, *v) {
+        let Some(headers) = headers(req) else {
+            return (out, IinBit::ParameterError.into(), 0);
+        };
+        for (g, v, range) in headers {
+            match (g, v) {
                 (60, 1) => {
                     for ty in PointType::ALL {
                         static_objects(&st, ty, None, &mut out);
@@ -637,6 +668,35 @@ impl Session {
             }
         }
         (out, errors, n_events)
+    }
+
+    /// A freeze of the counters its headers name (g20 v0, every one or a
+    /// range).
+    fn freeze(&mut self, req: &[u8], clear: bool) -> Iin {
+        let Some(headers) = headers(req) else {
+            return IinBit::ParameterError.into();
+        };
+        let mut st = self.lock();
+        let mut errors = Iin::NONE;
+        for (g, v, range) in headers {
+            match (g, v) {
+                (20, 0) => st.freeze(range, clear),
+                _ => errors.insert(IinBit::ObjectUnknown),
+            }
+        }
+        errors
+    }
+
+    /// FREEZE_AT_TIME: the time and interval (g50 v2) are recorded.
+    fn freeze_at_time(&mut self, req: &[u8]) -> Iin {
+        let p = objects::parse(req);
+        match p.items.first().map(|i| &i.data) {
+            Some(Data::TimeInterval(at, interval)) => {
+                self.lock().freeze_at = Some((*at, *interval));
+                Iin::NONE
+            }
+            _ => IinBit::ParameterError.into(),
+        }
     }
 
     /// WRITE of the time (g50 v1, v3) or of IIN1.7 (g80 v1).
@@ -715,6 +775,34 @@ impl Session {
         }
         (out, Iin::NONE)
     }
+}
+
+/// An object header without objects: group, variation and range (`None`:
+/// every object).
+type Header = (u8, u8, Option<(u16, u16)>);
+
+/// The headers of a request without objects (a READ, a freeze); `None`
+/// when one does not parse.
+fn headers(req: &[u8]) -> Option<Vec<Header>> {
+    let mut out = Vec::new();
+    let mut rest = req;
+    while let [g, v, q, tail @ ..] = rest {
+        let (range, tail) = match (Qualifier::try_from(*q), tail) {
+            (Ok(Qualifier::All), t) => (None, t),
+            (Ok(Qualifier::Range8), [a, b, t @ ..]) => (Some((u16::from(*a), u16::from(*b))), t),
+            (Ok(Qualifier::Range16), [a0, a1, b0, b1, t @ ..]) => (
+                Some((
+                    u16::from_le_bytes([*a0, *a1]),
+                    u16::from_le_bytes([*b0, *b1]),
+                )),
+                t,
+            ),
+            _ => return None,
+        };
+        out.push((*g, *v, range));
+        rest = tail;
+    }
+    rest.is_empty().then_some(out)
 }
 
 /// The state a CROB sets: on for LATCH_ON, PULSE_ON and CLOSE, off for the
@@ -814,8 +902,8 @@ fn events(st: &State) -> (Vec<u8>, usize) {
             PointType::BinaryInput => (2, 2, true),
             PointType::DoubleBitInput => (4, 2, true),
             PointType::BinaryOutput => (11, 2, true),
-            PointType::Counter => (22, 1, false),
-            PointType::FrozenCounter => (23, 1, false),
+            PointType::Counter => (22, 5, true),
+            PointType::FrozenCounter => (23, 5, true),
             PointType::AnalogInput => (32, 7, true),
             PointType::AnalogOutput => (42, 7, true),
         };

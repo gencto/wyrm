@@ -37,6 +37,7 @@ clap = { workspace = true, optional = true }
 wyrm-link-dnp3 = { path = ".", features = ["sim"] }
 wyrm-link-sdk = { workspace = true, features = ["harness"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
+zenoh.workspace = true
 
 # The package (ADR 0021): `wyr link pack`.
 [package.metadata.wyrm-link]

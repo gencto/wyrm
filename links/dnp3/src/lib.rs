@@ -15,6 +15,14 @@
 //!   integrity poll first, every `integrity_s`; else the event read, every
 //!   `event_s` or at once when IIN says events wait) and answers the
 //!   planned points from the image.
+//! * **Event times**: the events of a polled point since its last poll
+//!   are kept (at most [`channel::MAX_PENDING`]) and each becomes a sample
+//!   of its own, stamped with the outstation's time of the event
+//!   ([`Driver::poll_readings`]; `event_time`, a time before 2000 or more
+//!   than a day ahead is replaced by the time it was read).
+//! * **Freeze**: `freeze_s` freezes the counters periodically (IMMED_FREEZE
+//!   or FREEZE_CLEAR), the actions `freeze`, `freeze_and_clear` and
+//!   `freeze_at_time` on demand; the frozen counters are read at once.
 //! * A point whose flags lack ONLINE or carry COMM_LOST is a point error
 //!   with its flags (`bad/device_error`, value kept).
 //! * IIN DEVICE_RESTART: the restart bit is cleared (g80 v1 index 7) and the
@@ -34,7 +42,7 @@
 //!   `create_from_book` makes a folder of points of the rows picked.
 //!
 //! Not supported: Secure Authentication (SAv5), DNP3 over TLS, the
-//! outstation side, file transfer, data sets, frozen counter commands.
+//! outstation side, file transfer, data sets.
 
 #![forbid(unsafe_code)]
 
@@ -67,7 +75,7 @@ use wyrm_link_sdk::driver::params::ParamSpec;
 // Traits (type namespace) beside the derive macros of the same name.
 use wyrm_link_sdk::driver::{
     Arrival, Driver, DriverError, FolderImport, Framework, Later, Level, Outcome, ParamEnum,
-    Params, PointId, Target,
+    Params, PointId, Reading, Target,
 };
 use wyrm_link_sdk::{Args, LinkError, ParamEnum, Params};
 
@@ -274,6 +282,26 @@ pub struct DevParams {
     pub time_sync: TimeSync,
     #[param(default = true, display = "Select before operate")]
     pub select_before_operate: bool,
+    #[param(
+        default = true,
+        display = "Event time",
+        desc = "a value from an event carries the outstation's time of the event; off: the time it was read"
+    )]
+    pub event_time: bool,
+    #[param(
+        default = 0.0,
+        min = 0.0,
+        max = 86400.0,
+        display = "Freeze (s)",
+        desc = "freeze the counters this often (then read the frozen counters); 0: never"
+    )]
+    pub freeze_s: f64,
+    #[param(
+        default = false,
+        display = "Freeze and clear",
+        desc = "the periodic freeze clears the counters (FREEZE_CLEAR)"
+    )]
+    pub freeze_clear: bool,
     #[param(
         default = 30.0,
         min = 0.0,
@@ -569,6 +597,28 @@ impl Station {
         }
     }
 
+    /// Freeze the counters (every one, or `range`), clearing them with
+    /// `clear`, then read the frozen counters into the image.
+    async fn freeze(&self, clear: bool, range: Option<(u16, u16)>) -> Result<Answer, DriverError> {
+        let f = if clear {
+            Function::FreezeClear
+        } else {
+            Function::ImmedFreeze
+        };
+        let a = self.command(f, objects::counters(range)).await?;
+        self.read_frozen(range).await?;
+        Ok(a)
+    }
+
+    /// Read the frozen counters (every one, or `range`) into the image.
+    async fn read_frozen(&self, range: Option<(u16, u16)>) -> Result<(), DriverError> {
+        let read = match range {
+            None => objects::all(21, 0),
+            Some((start, stop)) => objects::range_header(21, 0, start, stop),
+        };
+        self.read(Function::Read, read).await.map(|_| ())
+    }
+
     /// Act on the IIN the outstation last sent: clear a restart, set the
     /// time when asked.
     async fn on_iin(&self, dev: &Dev) -> Result<(), DriverError> {
@@ -623,6 +673,22 @@ impl Station {
             });
         }
         self.on_iin(dev).await?;
+        if dev.p.freeze_s > 0.0 {
+            let period = secs(dev.p.freeze_s);
+            let due = self.with_out(|o| match o.freeze_at {
+                // the session's schedule starts now: the first freeze is
+                // one period away
+                None => {
+                    o.freeze_at = Some(now);
+                    false
+                }
+                Some(at) => now >= at + period,
+            });
+            if due {
+                self.freeze(dev.p.freeze_clear, None).await?;
+                self.with_out(|o| o.freeze_at = Some(now));
+            }
+        }
         let enable = self.with_out(|o| !o.unsolicited_set && o.integrity_at.is_some());
         if enable && dev.p.unsolicited {
             self.read(Function::EnableUnsolicited, objects::EVENT_CLASSES)
@@ -659,13 +725,73 @@ fn from_image(
             )))
         });
     };
+    Some(sample_value(p, s))
+}
+
+/// The value a point shows for one sample: a point error when its flags
+/// lack ONLINE or carry COMM_LOST.
+fn sample_value(p: &Point, s: &channel::Sample) -> Result<Value, DriverError> {
     let f = s.value.flags;
     if !f.online() || f.comm_lost() {
         let text = f.text(p.ty);
         let text = if text.is_empty() { "none" } else { &text };
-        return Some(Err(DriverError::Point(format!("flags {text}"))));
+        return Err(DriverError::Point(format!("flags {text}")));
     }
-    Some(Ok(scaled(p, s.value.raw)))
+    Ok(scaled(p, s.value.raw))
+}
+
+/// Times of events before this are an outstation that never had its
+/// clock set (2000-01-01, ms since 1970).
+const EARLIEST_MS: u64 = 946_684_800_000;
+/// Times of events this far ahead of the master's clock are not taken.
+const AHEAD_MS: u64 = 86_400_000;
+
+/// The time of a sample as the value's time (µs since 1970): the
+/// outstation's time of an event, when `event_time` is on and the time is
+/// plausible; `None`: the time it was read.
+fn sample_time(dev: &Dev, s: &channel::Sample, now_ms: u64) -> Option<u64> {
+    let ms = s.value.time.filter(|_| dev.p.event_time)?;
+    if !(EARLIEST_MS..=now_ms.saturating_add(AHEAD_MS)).contains(&ms) {
+        debug!(
+            time_ms = ms,
+            "event time out of bounds: the time read is used"
+        );
+        return None;
+    }
+    ms.checked_mul(1000)
+}
+
+/// The readings of the planned points: the events of each since its last
+/// poll, then the image's value (which repeats the last event when no
+/// static value came after it, and is then not published again).
+fn readings(out: &mut channel::Out, dev: &Dev, plan: &Plan) -> Vec<Reading> {
+    out.wanted
+        .extend(plan.points.iter().map(|(_, p)| (p.ty, u32::from(p.index))));
+    let integrity = out.integrity_at.is_some();
+    let now_ms = wyrm_core::clock::now_ms();
+    let mut readings = Vec::new();
+    for (id, p) in &plan.points {
+        let key = (p.ty, u32::from(p.index));
+        for s in out.pending.remove(&key).into_iter().flatten() {
+            readings.push(Reading {
+                point: id.clone(),
+                value: sample_value(p, &s),
+                at_us: sample_time(dev, &s, now_ms),
+            });
+        }
+        let at_us = out
+            .image
+            .get(&key)
+            .and_then(|s| sample_time(dev, s, now_ms));
+        if let Some(value) = from_image(out, p, integrity) {
+            readings.push(Reading {
+                point: id.clone(),
+                value,
+                at_us,
+            });
+        }
+    }
+    readings
 }
 
 /// The CROB a value set on a binary output makes.
@@ -832,6 +958,61 @@ struct TimeSyncArgs {
     method: Option<TimeMethod>,
 }
 
+/// `freeze` and `freeze_and_clear`.
+#[derive(Args)]
+struct FreezeArgs {
+    #[param(display = "First counter", max = 65535, desc = "empty: every counter")]
+    start: Option<u32>,
+    #[param(
+        display = "Last counter",
+        max = 65535,
+        desc = "empty: the first counter only (every counter when that is empty too)"
+    )]
+    stop: Option<u32>,
+}
+
+impl FreezeArgs {
+    /// The counters picked: every one, or a range.
+    fn range(&self) -> Result<Option<(u16, u16)>, LinkError> {
+        let Some(start) = self.start else {
+            return match self.stop {
+                None => Ok(None),
+                Some(_) => Err(LinkError::invalid_parameter("stop without start")),
+            };
+        };
+        let stop = self.stop.unwrap_or(start);
+        let index = |n: u32| {
+            u16::try_from(n).map_err(|_e| LinkError::invalid_parameter(format!("index {n}")))
+        };
+        let (start, stop) = (index(start)?, index(stop)?);
+        if stop < start {
+            return Err(LinkError::invalid_parameter(format!(
+                "counters {start}..{stop} run backwards"
+            )));
+        }
+        Ok(Some((start, stop)))
+    }
+}
+
+/// `freeze_at_time`.
+#[derive(Args)]
+struct FreezeAtTimeArgs {
+    #[param(
+        display = "At (ms since 1970)",
+        desc = "the first freeze; empty or 0: now"
+    )]
+    at_ms: Option<u64>,
+    #[param(
+        display = "Interval (s)",
+        default = 0,
+        max = 4_294_967,
+        desc = "the outstation freezes again this often; 0: once"
+    )]
+    interval_s: u64,
+    #[param(flatten)]
+    counters: FreezeArgs,
+}
+
 /// The rows of the book: read now, or the one kept.
 async fn book_rows(st: &Station, refresh: bool) -> Result<Arc<[book::Row]>, DriverError> {
     if !refresh {
@@ -975,6 +1156,36 @@ async fn unsolicited(st: Station, args: Value, on: bool) -> Result<Value, LinkEr
         .map_err(action_error)?;
     st.with_out(|o| o.unsolicited_set = true);
     Ok(row([("iin", iin_value(a.iin))]))
+}
+
+async fn freeze(st: Station, args: Value, clear: bool) -> Result<Value, LinkError> {
+    let a = FreezeArgs::decode(args)?;
+    let range = a.range()?;
+    let answer = st.freeze(clear, range).await.map_err(action_error)?;
+    Ok(row([("iin", iin_value(answer.iin))]))
+}
+
+async fn freeze_at_time(st: Station, args: Value) -> Result<Value, LinkError> {
+    let a = FreezeAtTimeArgs::decode(args)?;
+    let range = a.counters.range()?;
+    let at_ms = a
+        .at_ms
+        .filter(|ms| *ms != 0)
+        .unwrap_or_else(wyrm_core::clock::now_ms);
+    let interval_ms = u32::try_from(a.interval_s.saturating_mul(1000))
+        .map_err(|_e| LinkError::invalid_parameter("interval_s: too long"))?;
+    let answer = st
+        .command(
+            Function::FreezeAtTime,
+            objects::freeze_at_time(at_ms, interval_ms, range),
+        )
+        .await
+        .map_err(action_error)?;
+    Ok(row([
+        ("iin", iin_value(answer.iin)),
+        ("at_ms", Value::UInt(at_ms)),
+        ("interval_ms", Value::UInt(u64::from(interval_ms))),
+    ]))
 }
 
 async fn restart(st: Station, args: Value, cold: bool) -> Result<Value, LinkError> {
@@ -1165,15 +1376,24 @@ impl Driver for Dnp3Driver {
         }
     }
 
+    /// The last reading of each point.
     async fn poll(
         t: &mut Transport,
         dev: &Dev,
         plan: &Plan,
     ) -> Vec<(PointId, Result<Value, DriverError>)> {
+        let mut last = BTreeMap::new();
+        for r in Self::poll_readings(t, dev, plan).await {
+            last.insert(r.point, r.value);
+        }
+        last.into_iter().collect()
+    }
+
+    async fn poll_readings(t: &mut Transport, dev: &Dev, plan: &Plan) -> Vec<Reading> {
         let all = |e: DriverError| {
             plan.points
                 .iter()
-                .map(|(id, _)| (id.clone(), Err(e.clone())))
+                .map(|(id, _)| Reading::untimed(id.clone(), Err(e.clone())))
                 .collect()
         };
         let st = match t.station(dev) {
@@ -1184,12 +1404,7 @@ impl Driver for Dnp3Driver {
             return all(e);
         }
         let mut state = t.shared.lock();
-        let out = state.out(st.key, st.chan.session);
-        let integrity = out.integrity_at.is_some();
-        plan.points
-            .iter()
-            .filter_map(|(id, p)| from_image(out, p, integrity).map(|r| (id.clone(), r)))
-            .collect()
+        readings(state.out(st.key, st.chan.session), dev, plan)
     }
 
     async fn write(
@@ -1255,10 +1470,11 @@ impl Driver for Dnp3Driver {
         conn.timeout() + Duration::from_secs(1)
     }
 
-    /// A poll may send up to five requests: disable unsolicited, clear a
-    /// restart, the read, the time, enable unsolicited.
+    /// A poll may send up to seven requests: disable unsolicited, clear a
+    /// restart, the read, the time, the freeze and the read of the frozen
+    /// counters, enable unsolicited.
     fn poll_timeout(conn: &Conn, _plan: &Plan) -> Duration {
-        conn.timeout() * 6 + Duration::from_secs(1)
+        conn.timeout() * 8 + Duration::from_secs(1)
     }
 
     /// Select, operate, the read-back.
@@ -1333,6 +1549,30 @@ impl Driver for Dnp3Driver {
                     device_action("Disable unsolicited", Perm::Write, ACTION_MS, TypeCode::Map),
                 ),
                 (
+                    "freeze",
+                    FreezeArgs::action()
+                        .level(Perm::Write)
+                        .display("Freeze counters")
+                        .timeout_ms(ACTION_MS)
+                        .result(ActionResult::Type(TypeCode::Map)),
+                ),
+                (
+                    "freeze_and_clear",
+                    FreezeArgs::action()
+                        .level(Perm::Config)
+                        .display("Freeze and clear counters")
+                        .timeout_ms(ACTION_MS)
+                        .result(ActionResult::Type(TypeCode::Map)),
+                ),
+                (
+                    "freeze_at_time",
+                    FreezeAtTimeArgs::action()
+                        .level(Perm::Write)
+                        .display("Freeze counters at time")
+                        .timeout_ms(ACTION_MS)
+                        .result(ActionResult::Type(TypeCode::Map)),
+                ),
+                (
                     "cold_restart",
                     device_action("Cold restart", Perm::Config, ACTION_MS, TypeCode::Map),
                 ),
@@ -1402,6 +1642,9 @@ impl Driver for Dnp3Driver {
             "time_sync" => Box::pin(time_sync(st, dev.clone(), args)),
             "enable_unsolicited" => Box::pin(unsolicited(st, args, true)),
             "disable_unsolicited" => Box::pin(unsolicited(st, args, false)),
+            "freeze" => Box::pin(freeze(st, args, false)),
+            "freeze_and_clear" => Box::pin(freeze(st, args, true)),
+            "freeze_at_time" => Box::pin(freeze_at_time(st, args)),
             "cold_restart" => Box::pin(restart(st, args, true)),
             "warm_restart" => Box::pin(restart(st, args, false)),
             _ => return None,

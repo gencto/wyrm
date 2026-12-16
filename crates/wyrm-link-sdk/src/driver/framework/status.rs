@@ -67,6 +67,7 @@ pub(super) async fn put_point(
     q: Quality,
     qual: Option<&str>,
     republish: Option<Duration>,
+    at_us: Option<u64>,
 ) {
     let fresh = |t: u64| {
         republish.is_none_or(|d| {
@@ -80,7 +81,15 @@ pub(super) async fn put_point(
         return;
     }
     let _ = ctx
-        .update_sample(path, Sample { v, q, t: now_us() }, qual)
+        .update_sample(
+            path,
+            Sample {
+                v,
+                q,
+                t: at_us.unwrap_or_else(now_us),
+            },
+            qual,
+        )
         .await;
 }
 

@@ -85,6 +85,9 @@ bounded by `max_devices` + 16; more are closed.
 | `unsolicited` | false | enable unsolicited responses of classes 1–3 (else disabled at start) |
 | `time_sync` | `none` | `none`, `lan` (record current time + g50 v3), `non_lan` (delay measure + g50 v1) |
 | `select_before_operate` | true | false = direct operate |
+| `event_time` | true | a value from an event carries the outstation's time of the event; false = the time it was read |
+| `freeze_s` | 0 | freeze the counters this often, then read the frozen counters; 0 = never |
+| `freeze_clear` | false | the periodic freeze clears the counters (FREEZE_CLEAR instead of IMMED_FREEZE) |
 | `ping_s` | 30 | a REQUEST_LINK_STATUS this often; 0 = none |
 
 ### Point
@@ -115,6 +118,17 @@ outstation, filled by:
 A framework poll sends the read that is due and answers the planned points
 from the image; a point the outstation never reported after an integrity
 poll is an error ("the outstation reports no analog input 7").
+
+**Events and their times.** Every event of a point since its last poll is
+a sample of its own, in the order the outstation sent them, so a burst
+between two polls (on, off, on) shows each change. Up to 32 events per
+point wait for the poll; beyond that the oldest go (the last value is
+always kept). The sample's time is the outstation's time of the event
+(absolute, or relative to a common time object) with `event_time` on; a
+time before 2000 (an outstation whose clock was never set) or more than a
+day ahead of the broker's clock is replaced by the time it was read, as is
+the time of a static value. Set `time_sync` so the outstation's clock is
+right. A point starts keeping events at its first poll.
 
 The image is per outstation and per session: a new session of an
 outstation (a reconnect, a new dial-in) starts it empty, with the register
@@ -182,6 +196,9 @@ bit, float, double, events with and without time, packed binaries).
 | device | `read_attributes` | read | device attributes (g0, all variations) by name |
 | device | `time_sync {method}` | write | `lan` or `non_lan`; empty = the device's `time_sync` |
 | device | `enable_unsolicited` / `disable_unsolicited` | write | classes 1–3 |
+| device | `freeze {start, stop}` | write | IMMED_FREEZE of the counters (empty: every one; `stop` empty: `start` only), then the frozen counters are read |
+| device | `freeze_and_clear {start, stop}` | config | FREEZE_CLEAR: as `freeze`, and the counters go to 0 |
+| device | `freeze_at_time {at_ms, interval_s, start, stop}` | write | FREEZE_AT_TIME: the outstation freezes at `at_ms` (empty or 0: now) and every `interval_s` after it (0: once) |
 | device | `cold_restart` / `warm_restart` | config | the outstation's answer (time to wait) |
 
 ### Register book
@@ -249,18 +266,18 @@ The outstation has `--points` points of every type. Analog input 0 moves
 between 18 and 26 once per second and binary input 0 turns every 10 s,
 each change an event of class 1 (sent unsolicited when enabled). It
 answers reads by class and by range, CROB and analog output commands
-(select/operate/direct), restarts (with the restart bit), time sync, and
-the device attributes. The test suite (`tests/sim.rs`) also uses it to
+(select/operate/direct), counter freezes (with and without clear;
+FREEZE_AT_TIME is only recorded), restarts (with the restart bit), time
+sync, and the device attributes. Events carry their time. The test suite (`tests/sim.rs`) also uses it to
 make points go offline, to stay silent and to answer with a wrong sequence.
 
 ## 10. Known limits
 
 * No Secure Authentication (SAv5), no DNP3 over TLS (use a tunnel).
 * Master only; no outstation side.
-* No file transfer, data sets, frozen counter commands (freeze), or
-  octet strings as points.
-* Events change the image (the last value per point); the framework reads
-  points at their `poll_s`, so an event burst between two reads shows only
-  its last value. Event times are not carried into the values.
+* No file transfer, data sets, or octet strings as points. Freezes are
+  the acknowledged forms; a periodic freeze runs on the master's clock
+  from the session's start (for freezes on the quarter hour use
+  `freeze_at_time`).
 * Tested against the in-crate simulator only, not against a real
   outstation or another implementation.

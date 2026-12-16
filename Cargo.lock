@@ -7157,6 +7157,7 @@ dependencies = [
  "wyrm-core",
  "wyrm-link-dnp3",
  "wyrm-link-sdk",
+ "zenoh",
 ]
 
 [[package]]

@@ -789,3 +789,146 @@ async fn a_dropped_connection_fails_and_stops_the_children() {
     .await;
     h.stop().await;
 }
+
+/// The samples published on `path` until one has `last`, in order.
+async fn samples_until(
+    sub: &zenoh::pubsub::Subscriber<zenoh::handlers::FifoChannelHandler<zenoh::sample::Sample>>,
+    last: &Value,
+) -> Vec<wyrm_core::Sample> {
+    let mut seen = Vec::new();
+    loop {
+        let s = tokio::time::timeout(Duration::from_secs(15), sub.recv_async())
+            .await
+            .expect("samples arrive")
+            .unwrap();
+        let v: wyrm_core::Sample = wyrm_core::codec::from_slice(&s.payload().to_bytes()).unwrap();
+        let done = &v.v == last;
+        seen.push(v);
+        if done {
+            return seen;
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn every_event_is_a_sample_with_the_outstations_time() {
+    let sim = sim::listen("127.0.0.1:0", Config::default()).await.unwrap();
+    let points = map(&[("ai_4", pt("analog_input", 4, &[]))]);
+    // events read once a second: a burst waits for one read
+    let d = dev(1024, &[("event_s", Value::Float(1.0))], points);
+    let h = H::start(client_tree(&sim, map(&[("d1", d)]))).await;
+    wait("ai_4", || val(&h, "c1/d1/ai_4") == Some(Value::Float(0.0))).await;
+    let sub = h
+        .session()
+        .declare_subscriber(h.key("c1/d1/ai_4", "~val"))
+        .await
+        .unwrap();
+    let base = wyrm_core::clock::now_ms() - 60_000;
+    sim.with(|s| {
+        for (i, v) in [1.0, 2.0, 3.0].into_iter().enumerate() {
+            s.event_time_ms = Some(base + 1000 * u64::try_from(i).unwrap());
+            s.set(PointType::AnalogInput, 4, v, 0x01);
+        }
+    });
+    let seen = samples_until(&sub, &Value::Float(3.0)).await;
+    let got: Vec<(Value, u64)> = seen
+        .iter()
+        .filter(|s| s.v != Value::Float(0.0))
+        .map(|s| (s.v.clone(), s.t))
+        .collect();
+    assert_eq!(
+        got,
+        vec![
+            (Value::Float(1.0), base * 1000),
+            (Value::Float(2.0), (base + 1000) * 1000),
+            (Value::Float(3.0), (base + 2000) * 1000),
+        ],
+        "each event once, in order, at its time"
+    );
+    // an outstation whose clock was never set: the time read instead
+    sim.with(|s| {
+        s.event_time_ms = Some(5_000);
+        s.set(PointType::AnalogInput, 4, 4.0, 0x01);
+    });
+    let seen = samples_until(&sub, &Value::Float(4.0)).await;
+    let t = seen.last().unwrap().t;
+    let now = wyrm_core::clock::now_ms() * 1000;
+    assert!(now.abs_diff(t) < 30_000_000, "{t} vs {now}");
+    h.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn periodic_freeze_and_clear() {
+    let sim = sim::listen("127.0.0.1:0", Config::default()).await.unwrap();
+    sim.set(PointType::Counter, 0, 42.0);
+    let points = map(&[
+        ("cnt_0", pt("counter", 0, &[])),
+        ("fcnt_0", pt("frozen_counter", 0, &[])),
+    ]);
+    let d = dev(
+        1024,
+        &[
+            ("freeze_s", Value::Float(0.3)),
+            ("freeze_clear", Value::Bool(true)),
+        ],
+        points,
+    );
+    let h = H::start(client_tree(&sim, map(&[("d1", d)]))).await;
+    wait("frozen", || {
+        val(&h, "c1/d1/fcnt_0") == Some(Value::UInt(42))
+    })
+    .await;
+    wait("cleared", || val(&h, "c1/d1/cnt_0") == Some(Value::UInt(0))).await;
+    assert!(sim.with(|s| s.freezes) >= 1);
+    // it goes on
+    sim.set(PointType::Counter, 0, 7.0);
+    wait("frozen again", || {
+        val(&h, "c1/d1/fcnt_0") == Some(Value::UInt(7))
+    })
+    .await;
+    h.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn freeze_actions() {
+    let sim = sim::listen("127.0.0.1:0", Config::default()).await.unwrap();
+    sim.set(PointType::Counter, 1, 5.0);
+    sim.set(PointType::Counter, 2, 6.0);
+    let points = map(&[
+        ("fcnt_1", pt("frozen_counter", 1, &[])),
+        ("fcnt_2", pt("frozen_counter", 2, &[])),
+    ]);
+    let h = H::start(client_tree(&sim, map(&[("d1", dev(1024, &[], points))]))).await;
+    wait("d1 connected", || {
+        state(&h, "c1/d1").as_deref() == Some("connected")
+    })
+    .await;
+    // one counter, kept
+    let args = map(&[("start", Value::UInt(1))]);
+    let (st, _, msg) = act(&h, "c1/d1", "freeze", args, Perm::Write).await;
+    assert_eq!(st, Some(Status::Ok), "{msg}");
+    wait("fcnt_1", || val(&h, "c1/d1/fcnt_1") == Some(Value::UInt(5))).await;
+    assert_eq!(sim.value(PointType::FrozenCounter, 2), Some(0.0));
+    assert_eq!(sim.value(PointType::Counter, 1), Some(5.0));
+    // clearing needs config
+    let args = map(&[("start", Value::UInt(1)), ("stop", Value::UInt(2))]);
+    let (st, _, _) = act(&h, "c1/d1", "freeze_and_clear", args.clone(), Perm::Write).await;
+    assert_ne!(st, Some(Status::Ok));
+    let (st, _, msg) = act(&h, "c1/d1", "freeze_and_clear", args, Perm::Config).await;
+    assert_eq!(st, Some(Status::Ok), "{msg}");
+    wait("fcnt_2", || val(&h, "c1/d1/fcnt_2") == Some(Value::UInt(6))).await;
+    assert_eq!(sim.value(PointType::Counter, 1), Some(0.0));
+    assert_eq!(sim.value(PointType::Counter, 2), Some(0.0));
+    // a backwards range is refused before anything is sent
+    let args = map(&[("start", Value::UInt(3)), ("stop", Value::UInt(2))]);
+    let (st, _, _) = act(&h, "c1/d1", "freeze", args, Perm::Write).await;
+    assert_eq!(st, Some(Status::InvalidParameter));
+    // at a time, repeated
+    let at = wyrm_core::clock::now_ms() + 60_000;
+    let args = map(&[("at_ms", Value::UInt(at)), ("interval_s", Value::UInt(900))]);
+    let (st, v, msg) = act(&h, "c1/d1", "freeze_at_time", args, Perm::Write).await;
+    assert_eq!(st, Some(Status::Ok), "{msg}");
+    assert_eq!(field(&v.unwrap(), "interval_ms"), &Value::UInt(900_000));
+    assert_eq!(sim.with(|s| s.freeze_at), Some((at, 900_000)));
+    h.stop().await;
+}
