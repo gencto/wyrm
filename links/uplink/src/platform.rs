@@ -27,6 +27,8 @@ wyrm_core::name_enum! {
         Azure => "azure",
         /// AWS IoT Core over HTTPS, Signature V4.
         Aws => "aws",
+        /// Home Assistant: an MQTT broker with discovery configs and commands (ADR 0070).
+        HomeAssistant => "homeassistant",
     }
 }
 
@@ -38,13 +40,14 @@ impl Kind {
             Kind::ThingsBoard => "ThingsBoard",
             Kind::Azure => "Azure IoT Hub",
             Kind::Aws => "AWS IoT Core",
+            Kind::HomeAssistant => "Home Assistant",
         }
     }
 
     /// What ▸ Set password keeps for this kind.
     pub fn secret_about(self) -> &'static str {
         match self {
-            Kind::Mqtt | Kind::Sparkplug => {
+            Kind::Mqtt | Kind::Sparkplug | Kind::HomeAssistant => {
                 "The MQTT password (with `username`), if the broker asks for one."
             }
             Kind::ThingsBoard => {
@@ -189,6 +192,41 @@ pub const SPARKPLUG: &[Field] = &[
     ),
 ];
 
+pub const HOMEASSISTANT: &[Field] = &[
+    f(
+        "discovery_prefix",
+        TypeCode::String,
+        false,
+        "Discovery prefix",
+        "Home Assistant's MQTT discovery prefix (default homeassistant).",
+        "homeassistant",
+    ),
+    f(
+        "topic_prefix",
+        TypeCode::String,
+        false,
+        "Topic prefix",
+        "Values go to <prefix>/<site>/<path>, commands come on <prefix>/~set/<site>/<path> (default wyrm).",
+        "wyrm",
+    ),
+    f(
+        "qos",
+        TypeCode::Number,
+        false,
+        "QoS",
+        "0 (default) or 1.",
+        "0",
+    ),
+    f(
+        "commands",
+        TypeCode::Bool,
+        false,
+        "Commands",
+        "Let Home Assistant set this site's writable points (writable: write, under downstream) as switches, numbers, selects and texts, within the rights of whoever adds or edits this upstream. Whoever may publish on <prefix>/~set/# on this broker can then set them. Default off: sensors only.",
+        "",
+    ),
+];
+
 pub const THINGSBOARD: &[Field] = &[f(
     "device_prefix",
     TypeCode::String,
@@ -258,6 +296,7 @@ pub fn fields(kind: Kind) -> Vec<&'static Field> {
         Kind::Mqtt => MQTT.iter().chain(MQTT_SESSION).collect(),
         Kind::Sparkplug => SPARKPLUG.iter().chain(MQTT_SESSION).collect(),
         Kind::ThingsBoard => THINGSBOARD.iter().chain(MQTT_SESSION).collect(),
+        Kind::HomeAssistant => HOMEASSISTANT.iter().chain(MQTT_SESSION).collect(),
         Kind::Azure => AZURE.iter().collect(),
         Kind::Aws => AWS.iter().collect(),
     };
@@ -511,6 +550,22 @@ impl Def {
                     return Err("payload: json or value".into());
                 }
                 extra.insert("payload".into(), Value::Str(payload));
+            }
+            Kind::HomeAssistant => {
+                for (k, default) in [
+                    ("discovery_prefix", "homeassistant"),
+                    ("topic_prefix", "wyrm"),
+                ] {
+                    let v = text(m, k)?.unwrap_or_else(|| default.into());
+                    check_topic_part(&v, k)?;
+                    extra.insert(k.into(), Value::Str(v));
+                }
+                let qos: u64 = whole_in(m, "qos", 0, 0, 1)?;
+                extra.insert("qos".into(), Value::UInt(qos));
+                extra.insert(
+                    "commands".into(),
+                    Value::Bool(boolean(m, "commands", false)?),
+                );
             }
             Kind::Sparkplug => {
                 let group = text(m, "group_id")?.unwrap_or_else(|| "wyrm".into());

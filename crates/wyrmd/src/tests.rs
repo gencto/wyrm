@@ -946,6 +946,12 @@ fn scheduler_section_and_reserved_ids() {
     assert_eq!(m["own"], Value::from("wy/s/downstream/uplink"));
     assert_eq!(m["net"], Value::from("*.example:8883"));
     assert!(matches!(&m["upstreams"], Value::Array(a) if a.len() == 1));
+    // ADR 0070: `write` on this site's `downstream` first (Home Assistant commands), the
+    // rest read only
+    let g = uplink_grants("s", &wyrm_admin::acl::Peers::default());
+    assert_eq!(g[0], ("wy/s/downstream".to_owned(), wyrm_core::Perm::Write));
+    assert!(g[1..].iter().all(|(_, p)| *p == wyrm_core::Perm::Read));
+    assert!(g.iter().any(|(k, _)| k == "wy/s/storage"));
     let off = parse("scheduler: { enabled: false }").unwrap().scheduler;
     assert!(!off.enabled);
     assert_eq!(off.store_mb, 64);
