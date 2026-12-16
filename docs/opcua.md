@@ -435,6 +435,7 @@ Objects/<root_name>/<device>/<point>     in namespace namespace_uri
 | `allow_anonymous` | `false` | | Anonymous sessions read and subscribe, never write. |
 | `username` | `""` | | The writer: the only user that writes (points with `writable`). |
 | `password` | `""` | **secret** | With `username`. A wrong login answers after one second. |
+| `user_certs_pem` | `""` | PEM blocks | X.509 user identities: a client that signs its token with the key of one of these certificates logs in with the writer's rights (the token policy is the endpoint's security policy, Basic256Sha256 on a `none` endpoint). Another certificate is refused after one second. |
 | `client_certs_pem` | `""` | PEM blocks | Application certificates of the clients that may use the secured endpoints. |
 | `trust_all_clients` | `false` | | Commissioning: any client certificate is taken (and kept as trusted). Shown as `attr.warning`. |
 | `application_uri` | `urn:wyrm:opcua:server` | a URI | The server's application URI (in its certificate). |
@@ -442,7 +443,7 @@ Objects/<root_name>/<device>/<point>     in namespace namespace_uri
 | `root_name` | `WYRM` | | The folder under Objects. |
 | `max_sessions` | 20 | 1…1000 | |
 
-A username or `allow_anonymous` is required (else no client could open a
+A username, `user_certs_pem` or `allow_anonymous` is required (else no client could open a
 session). `listen_host`, `listen_port`, `security_mode`, `client_certs_pem`
 and `trust_all_clients` are destinations: an `edit` that changes one drops
 the stored password unless it gives it again.
@@ -585,6 +586,6 @@ writer and a device of two points, one a flow keeps up to date.
 }
 ```
 
-Not served: methods, events and alarms, history, X.509 user tokens,
-per-user rights beyond reader and writer, reverse connect, discovery
+Not served: methods, events and alarms, history, per-user rights
+beyond reader and writer (X.509 users are writers), reverse connect, discovery
 registration.

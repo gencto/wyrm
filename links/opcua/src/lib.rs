@@ -330,6 +330,13 @@ pub struct ServerParams {
     pub username: String,
     #[param(
         default = "",
+        editor = "textarea",
+        display = "User certificates (PEM)",
+        desc = "X.509 user identities that log in with the writer's rights (the client proves its key)"
+    )]
+    pub user_certs_pem: String,
+    #[param(
+        default = "",
         dest,
         editor = "textarea",
         display = "Trusted client certificates (PEM)",
@@ -404,10 +411,13 @@ impl std::fmt::Debug for Password {
 /// trusted client certificates and the link's PKI directory.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Server {
-    pub p: ServerParams,
+    /// Boxed: a connection of either kind stays small.
+    pub p: Box<ServerParams>,
     pub password: Password,
     /// DER of each certificate of `client_certs_pem`.
     pub clients: Vec<Vec<u8>>,
+    /// DER of each certificate of `user_certs_pem`.
+    pub users: Vec<Vec<u8>>,
     pub pki: Option<PathBuf>,
     /// The broker side of mirror devices (none outside a link).
     pub env: mirror::EnvSlot,
@@ -457,10 +467,11 @@ impl Params for Server {
         if p.username.is_empty() != password.is_empty() {
             return Err(bad("password", "username and password go together"));
         }
-        if p.username.is_empty() && !p.allow_anonymous {
+        let users = server::certs_of("user_certs_pem", &p.user_certs_pem)?;
+        if p.username.is_empty() && !p.allow_anonymous && users.is_empty() {
             return Err(bad(
                 "username",
-                "no client could open a session: set a username or allow_anonymous",
+                "no client could open a session: set a username, user_certs_pem or allow_anonymous",
             ));
         }
         let clients = server::client_certs(&p.client_certs_pem)?;
@@ -478,9 +489,10 @@ impl Params for Server {
         let pki = PKI.try_with(|d| d.clone()).ok().flatten();
         let env = mirror::EnvSlot(MIRROR.try_with(|e| e.clone()).ok().flatten());
         Ok(Server {
-            p,
+            p: Box::new(p),
             password,
             clients,
+            users,
             pki,
             env,
         })

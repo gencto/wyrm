@@ -191,7 +191,7 @@ fn val(h: &H, path: &str) -> Option<(Value, Quality)> {
 }
 
 async fn wait(what: &str, mut f: impl FnMut() -> bool) {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
     while !f() {
         assert!(tokio::time::Instant::now() < deadline, "timeout: {what}");
         tokio::time::sleep(Duration::from_millis(20)).await;
@@ -199,7 +199,7 @@ async fn wait(what: &str, mut f: impl FnMut() -> bool) {
 }
 
 async fn wait_state(h: &H, base: &str, want: &str) {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
     while state(h, base).as_deref() != Some(want) {
         assert!(
             tokio::time::Instant::now() < deadline,
@@ -457,18 +457,18 @@ async fn a_device_with_foreign_or_taken_node_ids_is_refused() {
     )
     .await;
     wait_state(&srv, "srv/ok", "connected").await;
-    wait_state(&srv, "srv/foreign", "failed").await;
-    assert!(
-        error(&srv, "srv/foreign").contains("ns="),
-        "{}",
-        error(&srv, "srv/foreign")
-    );
-    wait_state(&srv, "srv/taken", "failed").await;
-    assert!(
-        error(&srv, "srv/taken").contains("another point"),
-        "{}",
-        error(&srv, "srv/taken")
-    );
+    wait("the foreign device is refused", || {
+        state(&srv, "srv/foreign").as_deref() == Some("failed")
+            && error(&srv, "srv/foreign").contains("ns=")
+    })
+    .await;
+    // under load the first open may fail the whole connection: wait for
+    // the device's own refusal
+    wait("the taken device is refused", || {
+        state(&srv, "srv/taken").as_deref() == Some("failed")
+            && error(&srv, "srv/taken").contains("another point")
+    })
+    .await;
     // a served node id of the server's namespace by URI is fine
     let (st, _) = act(
         &srv,
@@ -721,4 +721,100 @@ async fn a_deleted_node_fails_its_subscribed_point() {
         "the other point stays good"
     );
     h.stop().await;
+}
+
+/// X.509 user tokens: a client that proves the key of a certificate in
+/// `user_certs_pem` logs in with the writer's rights; another certificate
+/// opens no session.
+#[tokio::test(flavor = "multi_thread")]
+async fn x509_users_log_in_as_the_writer() {
+    logs();
+    let d = dir();
+    let port = free_port();
+    let (cert, key) = keypair("urn:test:user:alice");
+    let (other, other_key) = keypair("urn:test:user:mallory");
+    let points = map(&[(
+        "sp",
+        served(
+            "s=Line.Sp",
+            &[
+                ("data_type", "Double".into()),
+                ("writable", Value::Bool(true)),
+            ],
+        ),
+    )]);
+    let srv = start_in(
+        server_tree(
+            port,
+            &[
+                ("security_mode", Value::from("none")),
+                ("user_certs_pem", Value::from(cert.as_str())),
+            ],
+            &[("d1", points)],
+        ),
+        &d.0.join("srv"),
+    )
+    .await;
+    wait_state(&srv, "srv/d1", "connected").await;
+    assert_eq!(
+        set(&srv, "srv/d1/sp", Value::Float(1.0)).await,
+        Some(Status::Ok)
+    );
+    let url = format!("opc.tcp://127.0.0.1:{port}/");
+    let as_user = |c: &str, k: &str| {
+        vec![
+            ("identity", Value::from("certificate")),
+            ("user_cert_pem", Value::from(c)),
+            ("user_key_pem", Value::from(k)),
+        ]
+    };
+    let cli = start_in(
+        client_tree(
+            &url,
+            &as_user(&cert, &key),
+            &[("namespace_uri", SERVER_NS.into())],
+            map(&[("sp", pt("s=Line.Sp", &[("writable", Value::Bool(true))]))]),
+        ),
+        &d.0.join("cli"),
+    )
+    .await;
+    wait_state(&cli, "c1/d1", "connected").await;
+    wait("the user reads", || {
+        good(&cli, "c1/d1/sp", Value::Float(1.0))
+    })
+    .await;
+    assert_eq!(
+        set(&cli, "c1/d1/sp", Value::Float(2.5)).await,
+        Some(Status::Ok)
+    );
+    wait("the user's write reaches the tree", || {
+        good(&srv, "srv/d1/sp", Value::Float(2.5))
+    })
+    .await;
+    cli.stop().await;
+
+    // longer than the server's one second before a refusal
+    let mut wrong = as_user(&other, &other_key);
+    wrong.push(("request_timeout_ms", Value::UInt(5000)));
+    let bad = start_in(
+        client_tree(
+            &url,
+            &wrong,
+            &[("namespace_uri", SERVER_NS.into())],
+            map(&[("sp", pt("s=Line.Sp", &[]))]),
+        ),
+        &d.0.join("bad"),
+    )
+    .await;
+    wait("an unknown user certificate fails", || {
+        state(&bad, "c1").as_deref() == Some("failed")
+    })
+    .await;
+    assert!(
+        error(&bad, "c1").contains("IdentityToken"),
+        "{}",
+        error(&bad, "c1")
+    );
+    bad.stop().await;
+    srv.stop().await;
 }

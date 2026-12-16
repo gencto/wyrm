@@ -26,6 +26,7 @@ use crate::mirror::{self, Hub, Watch};
 use crate::pki;
 use crate::{DataType, Dev, OpcuaDriver, Point, Server};
 use async_trait::async_trait;
+use opcua::crypto::Thumbprint;
 use opcua::crypto::{SecurityPolicy, X509};
 use opcua::server::address_space::{AccessLevel, AddressSpace, VariableBuilder};
 use opcua::server::authenticator::{
@@ -73,6 +74,11 @@ const WRITE_WAIT: Duration = Duration::from_secs(5);
 const QUEUE: usize = 64;
 /// The user token id of the writer.
 const WRITER: &str = "writer";
+/// The user token id of the X.509 users (they have the writer's rights).
+const X509_USERS: &str = "x509";
+/// The policy id of an X.509 user token policy: the library's server
+/// accepts a token only with this id (its own constant is private).
+const POLICY_ID_X509: &str = "x509";
 /// A wrong user name or password answers this late.
 const LOGIN_DELAY: Duration = Duration::from_secs(1);
 /// The name of our node manager.
@@ -101,7 +107,12 @@ fn is_unspecified(h: &str) -> bool {
 /// The DER of every certificate of param `client_certs_pem` (PEM blocks;
 /// empty: none).
 pub fn client_certs(text: &str) -> Result<Vec<Vec<u8>>, LinkError> {
-    parse_pems(text).map_err(|e| LinkError::invalid_parameter(format!("client_certs_pem: {e}")))
+    certs_of("client_certs_pem", text)
+}
+
+/// The DER of every certificate of param `name` (PEM blocks; empty: none).
+pub fn certs_of(name: &str, text: &str) -> Result<Vec<Vec<u8>>, LinkError> {
+    parse_pems(text).map_err(|e| LinkError::invalid_parameter(format!("{name}: {e}")))
 }
 
 fn parse_pems(text: &str) -> Result<Vec<Vec<u8>>, String> {
@@ -130,11 +141,14 @@ fn parse_pems(text: &str) -> Result<Vec<Vec<u8>>, String> {
 
 // ---------- users ----------
 
-/// Who may open a session: anonymous (reads only) and one writer.
+/// Who may open a session: anonymous (reads only), one writer by name
+/// and password, and X.509 users with the writer's rights.
 struct Auth {
     anonymous: bool,
     /// SHA-256 of the user name and of the password.
     writer: Option<([u8; 32], [u8; 32])>,
+    /// Thumbprints of the user certificates.
+    users: Vec<Thumbprint>,
 }
 
 #[async_trait]
@@ -176,6 +190,25 @@ impl AuthManager for Auth {
         ))
     }
 
+    /// The library has verified the token's signature with the user
+    /// certificate's key (over the server certificate and nonce, with the
+    /// policy of [`Auth::user_token_policies`]); the certificate must be
+    /// one of `user_certs_pem`.
+    async fn authenticate_x509_identity_token(
+        &self,
+        endpoint: &ServerEndpoint,
+        signing_thumbprint: &Thumbprint,
+    ) -> Result<UserToken, Error> {
+        if endpoint.user_token_ids.contains(X509_USERS) && self.users.contains(signing_thumbprint) {
+            return Ok(UserToken(WRITER.to_owned()));
+        }
+        tokio::time::sleep(LOGIN_DELAY).await;
+        Err(Error::new(
+            StatusCode::BadIdentityTokenRejected,
+            "unknown user certificate",
+        ))
+    }
+
     fn effective_user_access_level(
         &self,
         token: &UserToken,
@@ -190,7 +223,7 @@ impl AuthManager for Auth {
     }
 
     fn user_token_policies(&self, endpoint: &ServerEndpoint) -> Vec<UserTokenPolicy> {
-        let mut out = Vec::with_capacity(2);
+        let mut out = Vec::with_capacity(3);
         if self.anonymous && endpoint.user_token_ids.contains(ANONYMOUS_USER_TOKEN_ID) {
             out.push(UserTokenPolicy {
                 policy_id: UAString::from("anonymous"),
@@ -207,6 +240,21 @@ impl AuthManager for Auth {
                 issued_token_type: UAString::null(),
                 issuer_endpoint_url: UAString::null(),
                 security_policy_uri: user_pass_security_policy_uri(endpoint),
+            });
+        }
+        if !self.users.is_empty() && endpoint.user_token_ids.contains(X509_USERS) {
+            // The token is signed with this policy: the channel's, or
+            // Basic256Sha256 on a plain (loopback) endpoint.
+            let policy = match endpoint.security_policy() {
+                SecurityPolicy::None | SecurityPolicy::Unknown => SecurityPolicy::Basic256Sha256,
+                p => p,
+            };
+            out.push(UserTokenPolicy {
+                policy_id: UAString::from(POLICY_ID_X509),
+                token_type: UserTokenType::Certificate,
+                issued_token_type: UAString::null(),
+                issuer_endpoint_url: UAString::null(),
+                security_policy_uri: UAString::from(policy.to_uri()),
             });
         }
         out
@@ -507,12 +555,15 @@ impl Serving {
         let listener = TcpListener::bind((bind_host, port))
             .await
             .map_err(|e| transport(format!("listen on {}:{port}: {e}", p.listen_host)))?;
-        let mut ids: Vec<&str> = Vec::with_capacity(2);
+        let mut ids: Vec<&str> = Vec::with_capacity(3);
         if p.allow_anonymous {
             ids.push(ANONYMOUS_USER_TOKEN_ID);
         }
         if !p.username.is_empty() {
             ids.push(WRITER);
+        }
+        if !conn.users.is_empty() {
+            ids.push(X509_USERS);
         }
         let (tx, rx) = mpsc::channel(QUEUE);
         let hub = Hub::new(conn.env.0.clone());
@@ -544,6 +595,11 @@ impl Serving {
                     wyrm_core::hex::sha256(conn.password.bytes()),
                 )
             }),
+            users: conn
+                .users
+                .iter()
+                .filter_map(|der| X509::from_der(der).ok().map(|x| x.thumbprint()))
+                .collect(),
         };
         let (server, handle) =
             build(conn, store.clone(), &host, port, auth, nodes, &ids).map_err(transport)?;
@@ -1043,6 +1099,13 @@ fn build(
         // The library checks that an endpoint's token ids exist; [`Auth`]
         // checks the user, so the password is not kept here.
         b = b.add_user_token(WRITER, ServerUserToken::user_pass(p.username.as_str(), "-"));
+    }
+    if !conn.users.is_empty() {
+        // As for the writer: [`Auth`] checks the certificate, no file here.
+        b = b.add_user_token(
+            X509_USERS,
+            ServerUserToken::x509("x509", std::path::Path::new("-")),
+        );
     }
     if p.security_mode == crate::Mode::None {
         b = b.add_endpoint(
