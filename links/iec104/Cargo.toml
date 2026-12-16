@@ -1,0 +1,47 @@
+[package]
+name = "wyrm-link-iec104"
+description = "WYRM IEC 60870-5-104 controlling station on the driver framework (ADR 0064)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[features]
+# In-process IEC 104 controlled station simulator for tests and demos.
+sim = []
+bin = ["sim", "dep:clap", "tokio/rt-multi-thread", "tokio/signal"]
+# The link as a package binary (ADR 0021).
+process = ["wyrm-link-sdk/process"]
+
+[[bin]]
+name = "wyrm-iec104-sim"
+required-features = ["bin"]
+
+[[bin]]
+name = "wyrm-link-iec104"
+required-features = ["process"]
+
+[dependencies]
+wyrm-core.workspace = true
+wyrm-link-sdk.workspace = true
+tokio = { workspace = true, features = ["rt", "time", "macros", "sync", "net", "io-util"] }
+tracing.workspace = true
+thiserror.workspace = true
+clap = { workspace = true, optional = true }
+
+[dev-dependencies]
+wyrm-link-iec104 = { path = ".", features = ["sim"] }
+wyrm-link-sdk = { workspace = true, features = ["harness"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
+
+# The package (ADR 0021): `wyr link pack`.
+[package.metadata.wyrm-link]
+name = "iec104"
+description = "IEC 60870-5-104 stations (controlling station): general and counter interrogation, spontaneous data, select-before-execute commands and set points, register book"
+bin = "wyrm-link-iec104"
+features = ["process"]
+
+[lints]
+workspace = true

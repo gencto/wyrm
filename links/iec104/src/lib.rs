@@ -1,0 +1,1357 @@
+//! IEC 60870-5-104 controlling station on the driver framework (ADR 0004,
+//! ADR 0064 part 1).
+//!
+//! Tree: `<conn>/<station>/[<folder>/…]<point>`. A connection is one TCP
+//! connection to a controlled station or a gateway ([`TcpClient`]); a
+//! device is one station by its common address ([`Dev`]); a point is one
+//! information object by type and IOA ([`Point`]). The codec is in the
+//! crate: [`apci`] (framing), [`asdu`] and [`time`].
+//!
+//! * **Values are events.** The connection's task ([`channel`]) keeps one
+//!   image per station, filled by general interrogations and by
+//!   spontaneous data. A poll sends what is due (the clock, the general
+//!   interrogation at the start of each connection and every `gi_s`, the
+//!   counter interrogation every `ci_s`) and answers the planned points
+//!   from the image.
+//! * A value with IV or NT set is a point error with its flags
+//!   (`bad/device_error`, value kept).
+//! * **Commands**: a command point takes `~set` with `writable`: select
+//!   then execute (or execute alone), each confirmed by ACTCON; a negative
+//!   one is a point error with its cause. The point shows the value of its
+//!   `feedback_ioa`, else the last value the station confirmed.
+//! * **Register book** (ADR 0059 part 2): `read_register_book` answers a
+//!   general interrogation as a table; `create_from_book` makes a folder of
+//!   points of the rows picked.
+//!
+//! Not supported yet: the controlled station side (ADR 0064 part 2),
+//! IEC 62351 TLS, redundancy groups, file transfer, parameter loading.
+
+#![forbid(unsafe_code)]
+
+pub mod apci;
+pub mod asdu;
+pub mod book;
+pub mod channel;
+mod decode;
+pub mod points;
+#[cfg(feature = "sim")]
+pub mod sim;
+pub mod time;
+
+use asdu::{Asdu, Cause, Cot, Double, Element, Object, TypeId};
+use channel::{Answer, Chan, ChanError, Keep, Shared, Want};
+use decode::{number, state};
+use points::{PointType, Raw};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::time::Duration;
+use time::Cp56;
+use tokio::net::TcpStream;
+use tokio::time::Instant;
+use tracing::debug;
+use wyrm_core::meta::{ActionResult, Writable};
+use wyrm_core::{ActionMeta, NodeMeta, Perm, Status, TypeCode, Value};
+use wyrm_link_sdk::driver::params::ParamSpec;
+// Traits (type namespace) beside the derive macros of the same name.
+use wyrm_link_sdk::driver::{
+    Driver, DriverError, FolderImport, Framework, Later, Level, Outcome, ParamEnum, Params,
+    PointId, Target,
+};
+use wyrm_link_sdk::{Args, LinkError, ParamEnum, Params};
+
+/// The `iec104` link: the framework running [`Iec104Driver`].
+pub type Iec104 = Framework<Iec104Driver>;
+
+/// Bound on reading a register book (an interrogation of a large station).
+const BOOK_MS: u32 = 120_000;
+/// Bound on the actions of a few requests.
+const ACTION_MS: u32 = 60_000;
+/// How often a station is pinged (what is due is sent).
+const PING: Duration = Duration::from_secs(10);
+/// The largest common address of a station (65535 is broadcast).
+const MAX_CA: u16 = 65534;
+
+/// The fields of a connection to a controlled station.
+#[derive(Debug, Clone, PartialEq, Params)]
+pub struct ClientParams {
+    #[param(display = "Host", placeholder = "192.168.1.20", dest)]
+    pub host: String,
+    #[param(default = 2404, min = 1, display = "Port", dest)]
+    pub port: u16,
+    #[param(
+        default = 0,
+        min = 0,
+        max = 255,
+        display = "Originator address",
+        desc = "the second octet of the cause of transmission; 0: none"
+    )]
+    pub originator: u8,
+    #[param(
+        default = 12,
+        min = 1,
+        max = 32767,
+        display = "k",
+        desc = "sent I-frames waiting for acknowledgement at most"
+    )]
+    pub k: u16,
+    #[param(
+        default = 8,
+        min = 1,
+        max = 32767,
+        display = "w",
+        desc = "received I-frames acknowledged at the latest after this many"
+    )]
+    pub w: u16,
+    #[param(
+        default = 30.0,
+        min = 1.0,
+        max = 255.0,
+        display = "t0 (s)",
+        desc = "connection establishment"
+    )]
+    pub t0_s: f64,
+    #[param(
+        default = 15.0,
+        min = 1.0,
+        max = 255.0,
+        display = "t1 (s)",
+        desc = "a sent frame must be acknowledged within this"
+    )]
+    pub t1_s: f64,
+    #[param(
+        default = 10.0,
+        min = 0.1,
+        max = 255.0,
+        display = "t2 (s)",
+        desc = "received frames are acknowledged within this (less than t1)"
+    )]
+    pub t2_s: f64,
+    #[param(
+        default = 20.0,
+        min = 1.0,
+        max = 172800.0,
+        display = "t3 (s)",
+        desc = "a test frame after this long without a frame"
+    )]
+    pub t3_s: f64,
+    #[param(
+        default = 10000,
+        min = 100,
+        max = 600000,
+        display = "Timeout (ms)",
+        desc = "bound on each confirmation and on each burst of an interrogation"
+    )]
+    pub timeout_ms: u32,
+}
+
+/// A connection to a controlled station: the fields, checked together.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TcpClient {
+    pub p: ClientParams,
+}
+
+impl Params for TcpClient {
+    fn schema() -> Vec<ParamSpec> {
+        ClientParams::schema()
+    }
+
+    fn from_map(m: &BTreeMap<String, Value>) -> wyrm_link_sdk::Result<Self> {
+        let p = ClientParams::from_map(m)?;
+        if p.w > p.k {
+            return Err(LinkError::invalid_parameter(format!(
+                "w ({}) is more than k ({})",
+                p.w, p.k
+            )));
+        }
+        if p.t2_s >= p.t1_s {
+            return Err(LinkError::invalid_parameter(format!(
+                "t2 ({} s) is not less than t1 ({} s)",
+                p.t2_s, p.t1_s
+            )));
+        }
+        Ok(TcpClient { p })
+    }
+
+    fn to_map(&self) -> BTreeMap<String, Value> {
+        self.p.to_map()
+    }
+}
+
+/// A connection (one kind today; the controlled station comes as a
+/// second, ADR 0064 part 2).
+#[derive(Debug, Clone, PartialEq, Params)]
+pub enum Conn {
+    #[param(name = "tcp_client", display = "TCP client")]
+    TcpClient(TcpClient),
+}
+
+impl Conn {
+    fn client(&self) -> &ClientParams {
+        match self {
+            Conn::TcpClient(c) => &c.p,
+        }
+    }
+
+    fn timeout(&self) -> Duration {
+        Duration::from_millis(self.client().timeout_ms.into())
+    }
+
+    fn cfg(&self) -> channel::Cfg {
+        let c = self.client();
+        channel::Cfg {
+            originator: c.originator,
+            k: c.k,
+            w: c.w,
+            t1: Duration::from_secs_f64(c.t1_s),
+            t2: Duration::from_secs_f64(c.t2_s),
+            t3: Duration::from_secs_f64(c.t3_s),
+            timeout: self.timeout(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ParamEnum)]
+pub enum ClockSync {
+    None,
+    /// Once per connection, before the first interrogation.
+    OnStart,
+    /// At the start and every `clock_s`.
+    Every,
+}
+
+/// The fields of a station.
+#[derive(Debug, Clone, PartialEq, Params)]
+pub struct DevParams {
+    #[param(default = 1, min = 1, max = 65534, display = "Common address")]
+    pub common_address: u16,
+    #[param(
+        default = 900.0,
+        min = 0.0,
+        max = 86400.0,
+        display = "General interrogation (s)",
+        desc = "a station interrogation this often; 0: only at the start of each connection"
+    )]
+    pub gi_s: f64,
+    #[param(
+        default = 0.0,
+        min = 0.0,
+        max = 86400.0,
+        display = "Counter interrogation (s)",
+        desc = "a counter interrogation this often; 0: none"
+    )]
+    pub ci_s: f64,
+    #[param(enum, default = "none", display = "Clock sync")]
+    pub clock_sync: ClockSync,
+    #[param(
+        default = 3600.0,
+        min = 1.0,
+        max = 86400.0,
+        display = "Clock sync rate (s)"
+    )]
+    pub clock_s: f64,
+    #[param(default = true, display = "Select before execute")]
+    pub select_before_execute: bool,
+    #[param(
+        default = false,
+        display = "Time tags",
+        desc = "send commands with a CP56 time tag (types 58-64)"
+    )]
+    pub time_tags: bool,
+}
+
+/// A station.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Dev {
+    pub p: DevParams,
+}
+
+impl Params for Dev {
+    fn schema() -> Vec<ParamSpec> {
+        DevParams::schema()
+    }
+
+    fn from_map(m: &BTreeMap<String, Value>) -> wyrm_link_sdk::Result<Self> {
+        let p = DevParams::from_map(m)?;
+        if p.common_address > MAX_CA {
+            return Err(LinkError::invalid_parameter(
+                "common_address: 65535 is broadcast",
+            ));
+        }
+        Ok(Dev { p })
+    }
+
+    fn to_map(&self) -> BTreeMap<String, Value> {
+        self.p.to_map()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ParamEnum)]
+pub enum Qualifier {
+    /// QU 0: as the station is set up.
+    Default,
+    ShortPulse,
+    LongPulse,
+    Persistent,
+}
+
+impl Qualifier {
+    fn qu(self) -> u8 {
+        match self {
+            Qualifier::Default => 0,
+            Qualifier::ShortPulse => 1,
+            Qualifier::LongPulse => 2,
+            Qualifier::Persistent => 3,
+        }
+    }
+}
+
+/// The fields of a point.
+#[derive(Debug, Clone, PartialEq, Params)]
+pub struct PointParams {
+    #[param(name = "type", enum, default = "single", display = "Type")]
+    pub ty: PointType,
+    #[param(
+        min = 1,
+        max = 16777215,
+        display = "IOA",
+        desc = "information object address"
+    )]
+    pub ioa: u32,
+    #[param(default = 1.0, min = 0.05, max = 3600.0, display = "Poll rate (s)")]
+    pub poll_s: f64,
+    #[param(
+        default = 1.0,
+        display = "Scale",
+        desc = "value = raw × scale + offset"
+    )]
+    pub scale: f64,
+    #[param(default = 0.0, display = "Offset")]
+    pub offset: f64,
+    #[param(default = "", display = "Unit")]
+    pub unit: String,
+    #[param(default = false, display = "Writable", desc = "command points only")]
+    pub writable: bool,
+    #[param(
+        enum,
+        default = "default",
+        display = "Qualifier",
+        desc = "QU of single, double and regulating step commands"
+    )]
+    pub qualifier: Qualifier,
+    #[param(
+        default = 0,
+        min = 0,
+        max = 16777215,
+        display = "Feedback IOA",
+        desc = "a command point shows the monitored value of this IOA; 0: the last value \
+                the station confirmed"
+    )]
+    pub feedback_ioa: u32,
+}
+
+/// A point: the fields, checked together.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Point {
+    pub p: PointParams,
+}
+
+impl Params for Point {
+    fn schema() -> Vec<ParamSpec> {
+        PointParams::schema()
+    }
+
+    fn from_map(m: &BTreeMap<String, Value>) -> wyrm_link_sdk::Result<Self> {
+        let p = PointParams::from_map(m)?;
+        if p.ioa == 0 {
+            return Err(LinkError::invalid_parameter("ioa: 0 is no object"));
+        }
+        if p.ty.command().is_none() && p.feedback_ioa != 0 {
+            return Err(LinkError::invalid_parameter(
+                "feedback_ioa: command points only",
+            ));
+        }
+        Ok(Point { p })
+    }
+
+    fn to_map(&self) -> BTreeMap<String, Value> {
+        self.p.to_map()
+    }
+}
+
+impl Point {
+    fn writes(&self) -> bool {
+        self.p.writable && self.p.ty.command().is_some()
+    }
+}
+
+/// The points of one `(device, poll period)` group.
+pub struct Plan {
+    points: Vec<(PointId, Point)>,
+}
+
+/// Aborts a task when dropped: the transport's task ends with it.
+struct Task(tokio::task::JoinHandle<()>);
+
+impl Drop for Task {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+/// The open connection as the driver holds it.
+pub struct Transport {
+    shared: Arc<Shared>,
+    chan: Chan,
+    _task: Task,
+}
+
+/// One station on its connection.
+#[derive(Clone)]
+struct Station {
+    chan: Chan,
+    ca: u16,
+    shared: Arc<Shared>,
+}
+
+impl Transport {
+    fn station(&self, dev: &Dev) -> Result<Station, DriverError> {
+        let ca = dev.p.common_address;
+        let mut st = self.shared.lock();
+        if let Some(why) = &st.dead {
+            return Err(DriverError::Transport(why.to_string()));
+        }
+        st.station(ca);
+        Ok(Station {
+            chan: self.chan.clone(),
+            ca,
+            shared: self.shared.clone(),
+        })
+    }
+}
+
+/// The element of a system request without a value.
+fn system(ty: TypeId, ca: u16, ioa: u32, element: Element, time: Option<Cp56>) -> Asdu {
+    Asdu::single(
+        ty,
+        Cot::new(Cause::Activation, 0),
+        ca,
+        Object { ioa, element, time },
+    )
+}
+
+fn now_cp56() -> Result<Cp56, DriverError> {
+    Cp56::from_unix_ms(wyrm_core::clock::now_ms())
+        .map_err(|e| DriverError::Device(format!("the host's clock: {e}")))
+}
+
+impl Station {
+    fn error(&self, e: ChanError) -> DriverError {
+        match e {
+            ChanError::Closed(why) => DriverError::Transport(why.to_string()),
+            e @ (ChanError::Timeout { .. } | ChanError::Full | ChanError::Refused { .. }) => {
+                DriverError::Device(e.to_string())
+            }
+        }
+    }
+
+    async fn request(&self, asdu: Asdu, want: Want, keep: Keep) -> Result<Answer, DriverError> {
+        self.chan
+            .request(asdu, want, keep)
+            .await
+            .map_err(|e| self.error(e))
+    }
+
+    /// A command: a refusal is the point's error.
+    async fn command(&self, asdu: Asdu) -> Result<Answer, DriverError> {
+        match self.chan.request(asdu, Want::Con, Keep::Nothing).await {
+            Err(e @ ChanError::Refused { .. }) => Err(DriverError::Point(e.to_string())),
+            r => r.map_err(|e| self.error(e)),
+        }
+    }
+
+    fn with<T>(&self, f: impl FnOnce(&mut channel::Station) -> T) -> T {
+        let mut st = self.shared.lock();
+        f(st.station(self.ca))
+    }
+
+    /// A general interrogation (QOI 20, or 20 + `group`).
+    async fn interrogate(&self, group: Option<u8>, keep: Keep) -> Result<Answer, DriverError> {
+        let qoi = 20 + group.unwrap_or(0);
+        let a = self
+            .request(
+                system(
+                    TypeId::CIcNa1,
+                    self.ca,
+                    0,
+                    Element::Interrogation { qoi },
+                    None,
+                ),
+                Want::ConTerm,
+                keep,
+            )
+            .await?;
+        if group.is_none() {
+            let now = Instant::now();
+            self.with(|s| {
+                s.gi_at = Some(now);
+                s.restarted = false;
+            });
+        }
+        Ok(a)
+    }
+
+    /// A counter interrogation (request, no freeze; QCC RQT 5 or `group`).
+    async fn count(&self, group: Option<u8>, keep: Keep) -> Result<Answer, DriverError> {
+        let qcc = group.unwrap_or(5);
+        let a = self
+            .request(
+                system(
+                    TypeId::CCiNa1,
+                    self.ca,
+                    0,
+                    Element::CounterInterrogation { qcc },
+                    None,
+                ),
+                Want::ConTerm,
+                keep,
+            )
+            .await?;
+        let now = Instant::now();
+        self.with(|s| s.ci_at = Some(now));
+        Ok(a)
+    }
+
+    async fn clock_sync(&self) -> Result<Cp56, DriverError> {
+        let t = now_cp56()?;
+        self.request(
+            system(TypeId::CCsNa1, self.ca, 0, Element::ClockSync, Some(t)),
+            Want::Con,
+            Keep::Nothing,
+        )
+        .await?;
+        let now = Instant::now();
+        self.with(|s| s.clock_at = Some(now));
+        Ok(t)
+    }
+
+    /// Send what is due: the clock, the interrogations.
+    async fn refresh(&self, dev: &Dev) -> Result<(), DriverError> {
+        let now = Instant::now();
+        let secs = Duration::from_secs_f64;
+        let (clock, gi, ci) = self.with(|s| {
+            let clock = match dev.p.clock_sync {
+                ClockSync::None => false,
+                ClockSync::OnStart => s.clock_at.is_none(),
+                ClockSync::Every => s.clock_at.is_none_or(|at| now >= at + secs(dev.p.clock_s)),
+            };
+            let gi = s.restarted
+                || s.gi_at
+                    .is_none_or(|at| dev.p.gi_s > 0.0 && now >= at + secs(dev.p.gi_s));
+            let ci = dev.p.ci_s > 0.0 && s.ci_at.is_none_or(|at| now >= at + secs(dev.p.ci_s));
+            (clock, gi, ci)
+        });
+        if clock {
+            self.clock_sync().await?;
+        }
+        if gi {
+            self.interrogate(None, Keep::Nothing).await?;
+        }
+        if ci {
+            self.count(None, Keep::Nothing).await?;
+        }
+        Ok(())
+    }
+}
+
+/// `raw × scale + offset`, or the raw value where neither changes it.
+fn scaled(p: &PointParams, raw: Raw) -> Value {
+    let plain = p.scale == 1.0 && p.offset == 0.0;
+    match raw {
+        Raw::Bool(b) => Value::Bool(b),
+        Raw::Double(d) => Value::UInt(u64::from(d.bits())),
+        Raw::Int(i) if plain => Value::Int(i),
+        Raw::Bits(b) if plain => Value::UInt(u64::from(b)),
+        raw => Value::Float(raw.number() * p.scale + p.offset),
+    }
+}
+
+/// The value a monitored sample shows on a point of type `ty`.
+fn sample_value(p: &PointParams, s: &points::Sample) -> Result<Value, DriverError> {
+    if s.q.bad() {
+        return Err(DriverError::Point(format!("flags {}", s.q.text())));
+    }
+    Ok(match (p.ty, s.raw) {
+        // a double point's feedback of a double command: on/off as a bool
+        (PointType::DoubleCommand, Raw::Double(d)) => match d {
+            Double::On => Value::Bool(true),
+            Double::Off => Value::Bool(false),
+            other => {
+                return Err(DriverError::Point(format!(
+                    "feedback {} is {}",
+                    p.feedback_ioa,
+                    other.name()
+                )))
+            }
+        },
+        (PointType::SingleCommand, raw) => Value::Bool(raw.number() != 0.0),
+        (PointType::RegulatingStep, raw) => scaled(p, raw),
+        (_, raw) => scaled(p, raw),
+    })
+}
+
+/// What the image says of one point. `None`: nothing yet.
+fn from_image(
+    s: &channel::Station,
+    p: &PointParams,
+    interrogated: bool,
+) -> Option<Result<Value, DriverError>> {
+    let missing = |what: String| {
+        interrogated.then(|| Err(DriverError::Point(format!("the station reports no {what}"))))
+    };
+    match p.ty.family() {
+        Some(f) => match s.image.get(&(f, p.ioa)) {
+            Some(sample) => Some(sample_value(p, sample)),
+            None => missing(format!("{} {}", p.ty.name().replace('_', " "), p.ioa)),
+        },
+        None if p.feedback_ioa != 0 => {
+            let found =
+                p.ty.feedback()
+                    .iter()
+                    .find_map(|f| s.image.get(&(*f, p.feedback_ioa)));
+            match found {
+                Some(sample) => Some(sample_value(p, sample)),
+                None => missing(format!("feedback object {}", p.feedback_ioa)),
+            }
+        }
+        None => s.confirmed.get(&p.ioa).cloned().map(Ok),
+    }
+}
+
+/// The element a value set on a command point makes, and the value the
+/// point shows once the station confirmed it.
+fn command_for(p: &PointParams, v: &Value, select: bool) -> Result<(Element, Value), DriverError> {
+    let qu = p.qualifier.qu();
+    let on = || state(v).ok_or_else(|| DriverError::Point("expected true or false".into()));
+    let raw = || -> Result<f64, DriverError> {
+        let x = number(v).ok_or_else(|| DriverError::Point("expected a number".into()))?;
+        if p.scale == 0.0 {
+            return Err(DriverError::Point(
+                "scale 0: no raw value gives this".into(),
+            ));
+        }
+        Ok((x - p.offset) / p.scale)
+    };
+    let out_of = |raw: f64| DriverError::Point(format!("{raw} is out of the type's range"));
+    let int16 = |raw: f64| -> Result<i16, DriverError> {
+        let whole = wyrm_core::value::whole(raw.round())
+            .map_err(|e| DriverError::Point(format!("{raw}: {e}")))?;
+        i16::try_from(whole).map_err(|_e| out_of(raw))
+    };
+    Ok(match p.ty {
+        PointType::SingleCommand => {
+            let on = on()?;
+            (Element::SingleCmd { on, qu, select }, Value::Bool(on))
+        }
+        PointType::DoubleCommand => {
+            let on = on()?;
+            let state = if on { Double::On } else { Double::Off };
+            (Element::DoubleCmd { state, qu, select }, Value::Bool(on))
+        }
+        PointType::RegulatingStep => {
+            let on = on()?;
+            let state = if on { Double::On } else { Double::Off };
+            (Element::StepCmd { state, qu, select }, Value::Bool(on))
+        }
+        PointType::SetpointNormalized => {
+            let r = raw()?;
+            if !(-1.0..1.0).contains(&r) {
+                return Err(out_of(r));
+            }
+            let raw = int16(r * 32768.0)?;
+            (Element::SetNormalized { raw, ql: 0, select }, v.clone())
+        }
+        PointType::SetpointScaled => {
+            let raw = int16(raw()?)?;
+            (Element::SetScaled { raw, ql: 0, select }, v.clone())
+        }
+        PointType::SetpointFloat => {
+            let r = raw()?;
+            let value = decode::single(r).ok_or_else(|| out_of(r))?;
+            (
+                Element::SetFloat {
+                    value,
+                    ql: 0,
+                    select,
+                },
+                v.clone(),
+            )
+        }
+        PointType::BitstringCommand => {
+            let r = raw()?;
+            let whole =
+                wyrm_core::value::whole(r).map_err(|e| DriverError::Point(format!("{r}: {e}")))?;
+            let bits = u32::try_from(whole).map_err(|_e| out_of(r))?;
+            (Element::BitsCmd { bits }, v.clone())
+        }
+        _ => return Err(DriverError::Point("point is read-only".into())),
+    })
+}
+
+fn row<const N: usize>(fields: [(&str, Value); N]) -> Value {
+    Value::Map(fields.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
+}
+
+/// A driver error as the answer of an action.
+fn action_error(e: DriverError) -> LinkError {
+    match e {
+        DriverError::Transport(m) => LinkError::new(Status::Disconnected, m),
+        DriverError::Device(m) => LinkError::timeout(m),
+        DriverError::Point(m) => LinkError::new(Status::InvalidMessage, m),
+    }
+}
+
+/// Counts of the process objects an answer brought, by ASDU type.
+fn tally(a: &Answer) -> Value {
+    let mut by: BTreeMap<String, u64> = BTreeMap::new();
+    for (ty, _) in &a.objects {
+        *by.entry(ty.name().to_owned()).or_insert(0) += 1;
+    }
+    Value::Map(by.into_iter().map(|(k, n)| (k, Value::UInt(n))).collect())
+}
+
+// ---------------------------------------------------------------- actions
+
+/// `read_register_book`.
+#[derive(Args)]
+struct ReadBook {
+    #[param(
+        display = "Read again",
+        default = true,
+        desc = "Interrogate the station now; off: answer the book read last, if there is one."
+    )]
+    refresh: bool,
+    #[param(
+        display = "Counters",
+        default = false,
+        desc = "Also a counter interrogation (integrated totals)."
+    )]
+    counters: bool,
+}
+
+/// `create_from_book`.
+#[derive(Args)]
+struct CreateFromBook {
+    #[param(
+        display = "Select",
+        default = String::from("*"),
+        desc = "Row ids, comma-separated; each may end in * (flt_*). * is every row."
+    )]
+    select: String,
+    #[param(display = "Folder", default = String::from("book"))]
+    folder: String,
+    #[param(
+        display = "Merge",
+        default = true,
+        desc = "Add only the points the device does not have; keep the others as they are."
+    )]
+    merge: bool,
+    #[param(
+        display = "Overwrite",
+        default = false,
+        desc = "Replace a folder of that name with everything in it."
+    )]
+    overwrite: bool,
+    #[param(display = "Poll rate (s)", default = 1.0, min = 0.05, max = 3600.0)]
+    poll_s: f64,
+    #[param(
+        display = "Read again",
+        default = false,
+        desc = "Interrogate the station first even when a book was read."
+    )]
+    refresh: bool,
+}
+
+/// The answer of `create_from_book`, as `convert_folder` reads it.
+#[derive(Args)]
+struct Picked {
+    folder: String,
+    merge: bool,
+    overwrite: bool,
+    /// Point id → params.
+    points: BTreeMap<String, Value>,
+    unmatched: Vec<String>,
+}
+
+/// `general_interrogation`.
+#[derive(Args)]
+struct GiArgs {
+    #[param(
+        display = "Group",
+        min = 1,
+        max = 16,
+        desc = "1-16: a group interrogation; empty: the station interrogation"
+    )]
+    group: Option<u8>,
+}
+
+/// `counter_interrogation`.
+#[derive(Args)]
+struct CiArgs {
+    #[param(
+        display = "Group",
+        min = 1,
+        max = 4,
+        desc = "1-4: a group of counters; empty: all"
+    )]
+    group: Option<u8>,
+}
+
+/// `read_object`.
+#[derive(Args)]
+struct ReadArgs {
+    #[param(display = "IOA", min = 1, max = 16777215)]
+    ioa: u32,
+}
+
+/// The rows of the book: read now, or the one kept.
+async fn book_rows(
+    st: &Station,
+    refresh: bool,
+    counters: bool,
+) -> Result<Arc<[book::Row]>, DriverError> {
+    if !refresh {
+        if let Some(rows) = st.with(|s| s.book.clone()) {
+            return Ok(rows);
+        }
+    }
+    let mut a = st.interrogate(None, Keep::Items).await?;
+    if counters {
+        let c = st.count(None, Keep::Items).await?;
+        a.objects.extend(c.objects);
+    }
+    let rows: Arc<[book::Row]> = book::rows(&a.objects).into();
+    st.with(|s| s.book = Some(rows.clone()));
+    Ok(rows)
+}
+
+async fn read_register_book(st: Station, args: Value) -> Result<Value, LinkError> {
+    let a = ReadBook::decode(args)?;
+    let rows = book_rows(&st, a.refresh, a.counters)
+        .await
+        .map_err(action_error)?;
+    Ok(book::table(&rows))
+}
+
+async fn create_from_book(st: Station, args: Value) -> Result<Value, LinkError> {
+    let a = CreateFromBook::decode(args)?;
+    let rows = book_rows(&st, a.refresh, false)
+        .await
+        .map_err(action_error)?;
+    let (picked, unmatched) =
+        book::select(&rows, &a.select).map_err(|e| LinkError::invalid_parameter(e.to_string()))?;
+    let points = picked
+        .iter()
+        .map(|r| {
+            (
+                r.id(),
+                Value::Map(book::point_params(r.family, r.ioa, a.poll_s)),
+            )
+        })
+        .collect();
+    Ok(row([
+        ("folder", Value::Str(a.folder)),
+        ("merge", Value::Bool(a.merge)),
+        ("overwrite", Value::Bool(a.overwrite)),
+        ("points", Value::Map(points)),
+        (
+            "unmatched",
+            Value::Array(unmatched.into_iter().map(Value::Str).collect()),
+        ),
+    ]))
+}
+
+fn from_book(args: &Value) -> Result<FolderImport, LinkError> {
+    let p = Picked::decode(args.clone())?;
+    let mut points = BTreeMap::new();
+    for (id, v) in p.points {
+        let params = decode::params(v)
+            .ok_or_else(|| LinkError::internal(format!("points.{id}: not a map")))?;
+        points.insert(id, params);
+    }
+    let rows = u64::try_from(points.len()).unwrap_or(u64::MAX);
+    Ok(FolderImport {
+        folder: book::folder(&p.folder, points),
+        overwrite: p.overwrite,
+        merge: p.merge,
+        report: BTreeMap::from([
+            ("rows".to_owned(), Value::UInt(rows)),
+            (
+                "unmatched".to_owned(),
+                Value::Array(p.unmatched.into_iter().map(Value::Str).collect()),
+            ),
+        ]),
+    })
+}
+
+async fn general_interrogation(st: Station, args: Value) -> Result<Value, LinkError> {
+    let a = GiArgs::decode(args)?;
+    let answer = st
+        .interrogate(a.group, Keep::Items)
+        .await
+        .map_err(action_error)?;
+    Ok(row([
+        (
+            "objects",
+            Value::UInt(u64::try_from(answer.objects.len()).unwrap_or(u64::MAX)),
+        ),
+        ("counts", tally(&answer)),
+    ]))
+}
+
+async fn counter_interrogation(st: Station, args: Value) -> Result<Value, LinkError> {
+    let a = CiArgs::decode(args)?;
+    let answer = st.count(a.group, Keep::Items).await.map_err(action_error)?;
+    Ok(row([
+        (
+            "objects",
+            Value::UInt(u64::try_from(answer.objects.len()).unwrap_or(u64::MAX)),
+        ),
+        ("counts", tally(&answer)),
+    ]))
+}
+
+async fn read_object(st: Station, args: Value) -> Result<Value, LinkError> {
+    let a = ReadArgs::decode(args)?;
+    let asdu = Asdu::single(
+        TypeId::CRdNa1,
+        Cot::new(Cause::Request, 0),
+        st.ca,
+        Object {
+            ioa: a.ioa,
+            element: Element::Read,
+            time: None,
+        },
+    );
+    let answer = st
+        .request(asdu, Want::Read, Keep::Items)
+        .await
+        .map_err(action_error)?;
+    let rows = book::rows(&answer.objects);
+    let found = rows
+        .iter()
+        .find(|r| r.ioa == a.ioa)
+        .ok_or_else(|| LinkError::internal("the answer has no such object"))?;
+    Ok(found.to_value())
+}
+
+async fn clock_sync(st: Station, args: Value) -> Result<Value, LinkError> {
+    <()>::decode(args)?;
+    let t = st.clock_sync().await.map_err(action_error)?;
+    let ms = t
+        .to_unix_ms()
+        .map_err(|e| LinkError::internal(e.to_string()))?;
+    Ok(row([("time_ms", Value::UInt(ms))]))
+}
+
+async fn reset_process(st: Station, args: Value) -> Result<Value, LinkError> {
+    <()>::decode(args)?;
+    st.request(
+        system(
+            TypeId::CRpNa1,
+            st.ca,
+            0,
+            Element::ResetProcess { qrp: 1 },
+            None,
+        ),
+        Want::Con,
+        Keep::Nothing,
+    )
+    .await
+    .map_err(action_error)?;
+    Ok(row([("confirmed", Value::Bool(true))]))
+}
+
+fn refused(e: LinkError) -> Later {
+    Box::pin(std::future::ready(Err(e)))
+}
+
+fn device_action(display: &str, level: Perm, ms: u32) -> ActionMeta {
+    <()>::action()
+        .level(level)
+        .display(display)
+        .timeout_ms(ms)
+        .result(ActionResult::Type(TypeCode::Map))
+}
+
+pub struct Iec104Driver;
+
+impl Driver for Iec104Driver {
+    const NAME: &'static str = "iec104";
+    const VERSION: &'static str = env!("CARGO_PKG_VERSION");
+    type Conn = Conn;
+    type Dev = Dev;
+    type Point = Point;
+    type Transport = Transport;
+    type Plan = Plan;
+
+    const FOLDERS: bool = true;
+    const DIAGNOSTICS: bool = true;
+    // rust-rules: allow(C6) the framework names its extra counters by this slice
+    const DIAG_EXTRA: &'static [&'static str] = &[channel::SPONTANEOUS, channel::DROPPED];
+    /// A poll answers from the image the connection keeps all along.
+    const STALE_WHILE_WAITING: bool = false;
+
+    async fn open(conn: &Conn) -> Result<Transport, DriverError> {
+        let c = conn.client();
+        let t0 = Duration::from_secs_f64(c.t0_s);
+        let connect = TcpStream::connect((c.host.trim(), c.port));
+        let stream = tokio::time::timeout(t0, connect)
+            .await
+            .map_err(|_elapsed| DriverError::Transport("connect: timed out (t0)".into()))?
+            .map_err(|e| DriverError::Transport(format!("connect: {e}")))?;
+        if let Err(e) = stream.set_nodelay(true) {
+            debug!("nodelay: {e}");
+        }
+        let shared = Arc::new(Shared::default());
+        let cfg = conn.cfg();
+        let (chan, started, task) = channel::start(Box::new(stream), cfg, shared.clone());
+        let task = Task(tokio::spawn(task));
+        match started.await {
+            Ok(Ok(())) => Ok(Transport {
+                shared,
+                chan,
+                _task: task,
+            }),
+            Ok(Err(why)) => Err(DriverError::Transport(why.to_string())),
+            Err(_gone) => Err(DriverError::Transport("the connection ended".into())),
+        }
+    }
+
+    /// TESTFR keeps the connection alive; a station has no ping of its
+    /// own. The ping sends what is due (a station without points is
+    /// interrogated, so it shows whether it answers).
+    async fn ping(t: &mut Transport, dev: &Dev) -> Result<(), DriverError> {
+        t.station(dev)?.refresh(dev).await
+    }
+
+    fn plan(_dev: &Dev, points: &[(PointId, Point)]) -> Plan {
+        Plan {
+            points: points.to_vec(),
+        }
+    }
+
+    async fn poll(
+        t: &mut Transport,
+        dev: &Dev,
+        plan: &Plan,
+    ) -> Vec<(PointId, Result<Value, DriverError>)> {
+        let all = |e: DriverError| {
+            plan.points
+                .iter()
+                .map(|(id, _)| (id.clone(), Err(e.clone())))
+                .collect()
+        };
+        let st = match t.station(dev) {
+            Ok(st) => st,
+            Err(e) => return all(e),
+        };
+        if let Err(e) = st.refresh(dev).await {
+            return all(e);
+        }
+        st.with(|s| {
+            let interrogated = s.gi_at.is_some();
+            plan.points
+                .iter()
+                .filter_map(|(id, p)| from_image(s, &p.p, interrogated).map(|r| (id.clone(), r)))
+                .collect()
+        })
+    }
+
+    async fn write(
+        t: &mut Transport,
+        dev: &Dev,
+        _id: &str,
+        p: &Point,
+        v: &Value,
+    ) -> Result<(), DriverError> {
+        if !p.writes() {
+            return Err(DriverError::Point("point is read-only".into()));
+        }
+        let Some(mut ty) = p.p.ty.command() else {
+            return Err(DriverError::Point("point is read-only".into()));
+        };
+        if dev.p.time_tags {
+            ty = ty.with_time();
+        }
+        let st = t.station(dev)?;
+        let send = |select: bool| -> Result<(Asdu, Value), DriverError> {
+            let (element, shown) = command_for(&p.p, v, select)?;
+            let time = if dev.p.time_tags {
+                Some(now_cp56()?)
+            } else {
+                None
+            };
+            let asdu = Asdu::single(
+                ty,
+                Cot::new(Cause::Activation, 0),
+                st.ca,
+                Object {
+                    ioa: p.p.ioa,
+                    element,
+                    time,
+                },
+            );
+            Ok((asdu, shown))
+        };
+        // a bitstring command has no S/E bit
+        if dev.p.select_before_execute && p.p.ty != PointType::BitstringCommand {
+            let (asdu, _) = send(true)?;
+            st.command(asdu).await?;
+        }
+        let (asdu, shown) = send(false)?;
+        st.command(asdu).await?;
+        let ioa = p.p.ioa;
+        st.with(|s| s.confirmed.insert(ioa, shown));
+        Ok(())
+    }
+
+    fn point_meta(p: &Point) -> NodeMeta {
+        let mut m = NodeMeta::leaf(p.p.ty.type_code());
+        if p.p.ty == PointType::Double {
+            m = m.enum_values(Double::ALL.iter().map(|d| d.name()));
+        }
+        if !p.p.unit.is_empty() {
+            m = m.unit(p.p.unit.clone());
+        }
+        m.writable(if p.writes() {
+            Writable::Write
+        } else {
+            Writable::Never
+        })
+    }
+
+    fn poll_period(p: &Point) -> Duration {
+        Duration::from_secs_f64(p.p.poll_s)
+    }
+
+    fn ping_period(_dev: &Dev) -> Option<Duration> {
+        Some(PING)
+    }
+
+    fn io_timeout(conn: &Conn) -> Duration {
+        conn.timeout() + Duration::from_secs(1)
+    }
+
+    /// A poll may send the clock and two interrogations; each burst of an
+    /// interrogation restarts its own bound.
+    fn poll_timeout(conn: &Conn, _plan: &Plan) -> Duration {
+        conn.timeout() * 6 + Duration::from_secs(30)
+    }
+
+    /// Select and execute.
+    fn write_timeout(conn: &Conn, _p: &Point) -> Duration {
+        conn.timeout() * 2 + Duration::from_secs(1)
+    }
+
+    fn actions(level: Level, _kind: &str) -> Vec<(&'static str, ActionMeta)> {
+        match level {
+            Level::Connection => Vec::new(),
+            Level::Device => vec![
+                (
+                    "read_register_book",
+                    ReadBook::action()
+                        .level(Perm::Read)
+                        .display("Read register book")
+                        .timeout_ms(BOOK_MS)
+                        .result(ActionResult::Type(TypeCode::Map)),
+                ),
+                (
+                    "create_from_book",
+                    CreateFromBook::action()
+                        .level(Perm::Config)
+                        .display("Create points from book")
+                        .timeout_ms(BOOK_MS)
+                        .result(ActionResult::Type(TypeCode::Map)),
+                ),
+                (
+                    "general_interrogation",
+                    GiArgs::action()
+                        .level(Perm::Read)
+                        .display("General interrogation")
+                        .timeout_ms(ACTION_MS)
+                        .result(ActionResult::Type(TypeCode::Map)),
+                ),
+                (
+                    "counter_interrogation",
+                    CiArgs::action()
+                        .level(Perm::Read)
+                        .display("Counter interrogation")
+                        .timeout_ms(ACTION_MS)
+                        .result(ActionResult::Type(TypeCode::Map)),
+                ),
+                (
+                    "read_object",
+                    ReadArgs::action()
+                        .level(Perm::Read)
+                        .display("Read object")
+                        .timeout_ms(ACTION_MS)
+                        .result(ActionResult::Type(TypeCode::Map)),
+                ),
+                (
+                    "clock_sync",
+                    device_action("Clock sync", Perm::Write, ACTION_MS),
+                ),
+                (
+                    "reset_process",
+                    device_action("Reset process", Perm::Config, ACTION_MS),
+                ),
+            ],
+        }
+    }
+
+    fn reads_folder(action: &str) -> bool {
+        action == "create_from_book"
+    }
+
+    fn convert_folder(action: &str, args: &Value) -> Result<FolderImport, LinkError> {
+        match action {
+            "create_from_book" => from_book(args),
+            _ => Err(LinkError::not_supported(format!("action {action}"))),
+        }
+    }
+
+    async fn invoke(
+        _t: &mut Transport,
+        _conn: &Conn,
+        _target: Target<'_, Self>,
+        action: &str,
+        _args: &Value,
+    ) -> Result<Value, LinkError> {
+        Err(LinkError::not_supported(format!("action {action}")))
+    }
+
+    /// Every device action waits for the station: it goes to the
+    /// connection's queue and is answered off the owner task, so polls go
+    /// on.
+    fn invoke_later(
+        t: &mut Transport,
+        _conn: &Conn,
+        target: Target<'_, Self>,
+        action: &str,
+        args: &Value,
+    ) -> Option<Later> {
+        let Target::Device { dev, .. } = target else {
+            return None;
+        };
+        let st = match t.station(dev) {
+            Ok(st) => st,
+            Err(e) => return Some(refused(action_error(e))),
+        };
+        let args = args.clone();
+        let later: Later = match action {
+            "read_register_book" => Box::pin(read_register_book(st, args)),
+            "create_from_book" => Box::pin(create_from_book(st, args)),
+            "general_interrogation" => Box::pin(general_interrogation(st, args)),
+            "counter_interrogation" => Box::pin(counter_interrogation(st, args)),
+            "read_object" => Box::pin(read_object(st, args)),
+            "clock_sync" => Box::pin(clock_sync(st, args)),
+            "reset_process" => Box::pin(reset_process(st, args)),
+            _ => return None,
+        };
+        Some(later)
+    }
+
+    fn take_outcomes(t: &mut Transport) -> Vec<Outcome> {
+        t.shared.lock().take_outcomes()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn params(ty: PointType) -> PointParams {
+        PointParams {
+            ty,
+            ioa: 7001,
+            poll_s: 1.0,
+            scale: 1.0,
+            offset: 0.0,
+            unit: String::new(),
+            writable: true,
+            qualifier: Qualifier::Default,
+            feedback_ioa: 0,
+        }
+    }
+
+    #[test]
+    fn commands_from_values() {
+        let (e, shown) =
+            command_for(&params(PointType::SingleCommand), &Value::Bool(true), true).unwrap();
+        assert_eq!(
+            e,
+            Element::SingleCmd {
+                on: true,
+                qu: 0,
+                select: true
+            }
+        );
+        assert_eq!(shown, Value::Bool(true));
+        let mut p = params(PointType::SetpointScaled);
+        p.scale = 0.1;
+        let (e, _) = command_for(&p, &Value::Float(50.0), false).unwrap();
+        assert_eq!(
+            e,
+            Element::SetScaled {
+                raw: 500,
+                ql: 0,
+                select: false
+            }
+        );
+        assert!(command_for(&p, &Value::Float(5000.0), false).is_err());
+        let (e, _) = command_for(
+            &params(PointType::SetpointNormalized),
+            &Value::Float(-0.5),
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            e,
+            Element::SetNormalized {
+                raw: -16384,
+                ql: 0,
+                select: false
+            }
+        );
+        assert!(command_for(
+            &params(PointType::SetpointNormalized),
+            &Value::Float(1.0),
+            false
+        )
+        .is_err());
+        assert!(command_for(&params(PointType::Float), &Value::Float(1.0), false).is_err());
+    }
+
+    #[test]
+    fn connection_params_are_checked_together() {
+        let parse = |kv: &[(&str, Value)]| {
+            let v = Value::Map(
+                kv.iter()
+                    .map(|(k, v)| ((*k).to_owned(), v.clone()))
+                    .collect(),
+            );
+            let m = wyrm_link_sdk::driver::params::normalize(&TcpClient::schema(), &v)?;
+            TcpClient::from_map(&m)
+        };
+        let host = ("host", Value::from("127.0.0.1"));
+        parse(std::slice::from_ref(&host)).unwrap();
+        assert!(
+            parse(&[host.clone(), ("w", Value::UInt(20))]).is_err(),
+            "w > k"
+        );
+        assert!(
+            parse(&[host, ("t2_s", Value::Float(15.0))]).is_err(),
+            "t2 >= t1"
+        );
+    }
+}

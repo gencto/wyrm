@@ -81,6 +81,20 @@
       }
     },
     {
+      "id": "iec104",
+      "crate": "wyrm-link-iec104",
+      "title": "IEC 60870-5-104",
+      "summary": "IEC 60870-5-104 stations (controlling station): general and counter interrogation, spontaneous data, select-before-execute commands and set points, register book",
+      "category": "Equipment",
+      "version": "0.3.0",
+      "wyrm_link": 1,
+      "min_broker": "0.1.0",
+      "forms": {
+        "builtin": "iec104",
+        "process": "iec104"
+      }
+    },
+    {
       "id": "dlms",
       "crate": "wyrm-link-dlms",
       "title": "DLMS/COSEM",
