@@ -122,7 +122,7 @@ impl Common {
         tls: bool,
         user: &'static str,
         user_desc: &'static str,
-        password: &'static str,
+        password_desc: &'static str,
     ) -> Vec<ParamSpec> {
         vec![
             ParamSpec::new("host", TypeCode::String)
@@ -163,7 +163,7 @@ impl Common {
             ParamSpec::new("password", TypeCode::String)
                 .default("")
                 .secret()
-                .desc(password)
+                .desc(password_desc)
                 .display("Password"),
             ParamSpec::new("client_id", TypeCode::String)
                 .default("")
