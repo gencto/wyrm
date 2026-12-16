@@ -1,5 +1,5 @@
-//! IEC 60870-5-104 controlling station on the driver framework (ADR 0004,
-//! ADR 0064 part 1).
+//! IEC 60870-5-104 controlling and controlled station on the driver
+//! framework (ADR 0004, ADR 0064).
 //!
 //! Tree: `<conn>/<station>/[<folder>/…]<point>`. A connection is one TCP
 //! connection to a controlled station or a gateway ([`TcpClient`]); a
@@ -23,8 +23,13 @@
 //!   general interrogation as a table; `create_from_book` makes a folder of
 //!   points of the rows picked.
 //!
-//! Not supported yet: the controlled station side (ADR 0064 part 2),
-//! IEC 62351 TLS, redundancy groups, file transfer, parameter loading.
+//! * **Controlled station** (`tcp_server`, ADR 0064 part 2, ADR 0024
+//!   server kind): [`server`] serves the tree's values to IEC 104 clients
+//!   and takes their commands; [`session`] is the station side of the
+//!   APCI, one task per client.
+//!
+//! Not supported yet: IEC 62351 TLS, redundancy groups, file transfer,
+//! parameter loading.
 
 #![forbid(unsafe_code)]
 
@@ -33,7 +38,10 @@ pub mod asdu;
 pub mod book;
 pub mod channel;
 mod decode;
+pub mod net;
 pub mod points;
+pub mod server;
+pub mod session;
 #[cfg(feature = "sim")]
 pub mod sim;
 pub mod time;
@@ -54,8 +62,8 @@ use wyrm_core::{ActionMeta, NodeMeta, Perm, Status, TypeCode, Value};
 use wyrm_link_sdk::driver::params::ParamSpec;
 // Traits (type namespace) beside the derive macros of the same name.
 use wyrm_link_sdk::driver::{
-    Driver, DriverError, FolderImport, Framework, Later, Level, Outcome, ParamEnum, Params,
-    PointId, Target,
+    Changed, Driver, DriverError, FolderImport, Framework, Later, Level, Outcome, ParamEnum,
+    Params, PointId, Remote, Served, Target,
 };
 use wyrm_link_sdk::{Args, LinkError, ParamEnum, Params};
 
@@ -157,18 +165,7 @@ impl Params for TcpClient {
 
     fn from_map(m: &BTreeMap<String, Value>) -> wyrm_link_sdk::Result<Self> {
         let p = ClientParams::from_map(m)?;
-        if p.w > p.k {
-            return Err(LinkError::invalid_parameter(format!(
-                "w ({}) is more than k ({})",
-                p.w, p.k
-            )));
-        }
-        if p.t2_s >= p.t1_s {
-            return Err(LinkError::invalid_parameter(format!(
-                "t2 ({} s) is not less than t1 ({} s)",
-                p.t2_s, p.t1_s
-            )));
-        }
+        windows(p.w, p.k, p.t2_s, p.t1_s)?;
         Ok(TcpClient { p })
     }
 
@@ -177,27 +174,143 @@ impl Params for TcpClient {
     }
 }
 
-/// A connection (one kind today; the controlled station comes as a
-/// second, ADR 0064 part 2).
+/// The fields of a controlled station that WYRM serves (ADR 0064 part 2).
+#[derive(Debug, Clone, PartialEq, Params)]
+pub struct ServerParams {
+    #[param(
+        default = "127.0.0.1",
+        display = "Listen host",
+        desc = "loopback by default: IEC 104 has no authentication of its own"
+    )]
+    pub listen_host: String,
+    #[param(default = 2404, min = 1, display = "Listen port")]
+    pub listen_port: u16,
+    #[param(
+        default = "",
+        display = "Allowed peers",
+        placeholder = "10.0.0.0/8, 192.168.1.7",
+        desc = "IP addresses or networks; others are closed at once. Empty: any"
+    )]
+    pub allowed_peers: String,
+    #[param(
+        default = 1,
+        min = 1,
+        max = 16,
+        display = "Clients at most",
+        desc = "another client is closed as soon as it connects"
+    )]
+    pub max_clients: u8,
+    #[param(
+        default = 12,
+        min = 1,
+        max = 32767,
+        display = "k",
+        desc = "sent I-frames waiting for acknowledgement at most"
+    )]
+    pub k: u16,
+    #[param(
+        default = 8,
+        min = 1,
+        max = 32767,
+        display = "w",
+        desc = "received I-frames acknowledged at the latest after this many"
+    )]
+    pub w: u16,
+    #[param(
+        default = 15.0,
+        min = 1.0,
+        max = 255.0,
+        display = "t1 (s)",
+        desc = "a sent frame must be acknowledged within this"
+    )]
+    pub t1_s: f64,
+    #[param(
+        default = 10.0,
+        min = 0.1,
+        max = 255.0,
+        display = "t2 (s)",
+        desc = "received frames are acknowledged within this (less than t1)"
+    )]
+    pub t2_s: f64,
+    #[param(
+        default = 20.0,
+        min = 1.0,
+        max = 172800.0,
+        display = "t3 (s)",
+        desc = "a test frame after this long without a frame"
+    )]
+    pub t3_s: f64,
+    #[param(
+        default = 10000,
+        min = 100,
+        max = 600000,
+        display = "Timeout (ms)",
+        desc = "bound on each write to a client"
+    )]
+    pub timeout_ms: u32,
+}
+
+/// A controlled station: the fields, checked together, and the networks
+/// `allowed_peers` parses to.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TcpServer {
+    pub p: ServerParams,
+    pub allowed: Vec<net::Net>,
+}
+
+impl Params for TcpServer {
+    fn schema() -> Vec<ParamSpec> {
+        ServerParams::schema()
+    }
+
+    fn from_map(m: &BTreeMap<String, Value>) -> wyrm_link_sdk::Result<Self> {
+        let p = ServerParams::from_map(m)?;
+        windows(p.w, p.k, p.t2_s, p.t1_s)?;
+        let allowed = net::parse_allowed(&p.allowed_peers)
+            .map_err(|e| LinkError::invalid_parameter(format!("allowed_peers: {e}")))?;
+        Ok(TcpServer { p, allowed })
+    }
+
+    fn to_map(&self) -> BTreeMap<String, Value> {
+        self.p.to_map()
+    }
+}
+
+/// `w ≤ k` and `t2 < t1`.
+fn windows(w: u16, k: u16, t2_s: f64, t1_s: f64) -> wyrm_link_sdk::Result<()> {
+    if w > k {
+        return Err(LinkError::invalid_parameter(format!(
+            "w ({w}) is more than k ({k})"
+        )));
+    }
+    if t2_s >= t1_s {
+        return Err(LinkError::invalid_parameter(format!(
+            "t2 ({t2_s} s) is not less than t1 ({t1_s} s)"
+        )));
+    }
+    Ok(())
+}
+
+/// A connection: to a controlled station, or WYRM as one (ADR 0024
+/// server kind). A tree without `kind` is a `tcp_client`.
 #[derive(Debug, Clone, PartialEq, Params)]
 pub enum Conn {
     #[param(name = "tcp_client", display = "TCP client")]
     TcpClient(TcpClient),
+    #[param(name = "tcp_server", display = "TCP server (controlled station)")]
+    TcpServer(TcpServer),
 }
 
 impl Conn {
-    fn client(&self) -> &ClientParams {
-        match self {
-            Conn::TcpClient(c) => &c.p,
-        }
-    }
-
     fn timeout(&self) -> Duration {
-        Duration::from_millis(self.client().timeout_ms.into())
+        let ms = match self {
+            Conn::TcpClient(c) => c.p.timeout_ms,
+            Conn::TcpServer(s) => s.p.timeout_ms,
+        };
+        Duration::from_millis(ms.into())
     }
 
-    fn cfg(&self) -> channel::Cfg {
-        let c = self.client();
+    fn cfg(&self, c: &ClientParams) -> channel::Cfg {
         channel::Cfg {
             originator: c.originator,
             k: c.k,
@@ -206,6 +319,23 @@ impl Conn {
             t2: Duration::from_secs_f64(c.t2_s),
             t3: Duration::from_secs_f64(c.t3_s),
             timeout: self.timeout(),
+        }
+    }
+
+    fn server_cfg(&self, s: &TcpServer) -> server::Cfg {
+        server::Cfg {
+            listen_host: s.p.listen_host.clone(),
+            listen_port: s.p.listen_port,
+            allowed: s.allowed.clone(),
+            max_clients: usize::from(s.p.max_clients),
+            session: session::Cfg {
+                k: s.p.k,
+                w: s.p.w,
+                t1: Duration::from_secs_f64(s.p.t1_s),
+                t2: Duration::from_secs_f64(s.p.t2_s),
+                t3: Duration::from_secs_f64(s.p.t3_s),
+                timeout: self.timeout(),
+            },
         }
     }
 }
@@ -254,7 +384,8 @@ pub struct DevParams {
     #[param(
         default = false,
         display = "Time tags",
-        desc = "send commands with a CP56 time tag (types 58-64)"
+        desc = "a client sends commands with a CP56 time tag (types 58-64); a server sends \
+                spontaneous values with one (types 30-37)"
     )]
     pub time_tags: bool,
 }
@@ -347,6 +478,12 @@ pub struct PointParams {
                 the station confirmed"
     )]
     pub feedback_ioa: u32,
+    #[param(
+        default = false,
+        display = "Writable by client",
+        desc = "tcp_server: a client's commands set this command point"
+    )]
+    pub writable_by_master: bool,
 }
 
 /// A point: the fields, checked together.
@@ -368,6 +505,11 @@ impl Params for Point {
         if p.ty.command().is_none() && p.feedback_ioa != 0 {
             return Err(LinkError::invalid_parameter(
                 "feedback_ioa: command points only",
+            ));
+        }
+        if p.ty.command().is_none() && p.writable_by_master {
+            return Err(LinkError::invalid_parameter(
+                "writable_by_master: a client commands command points only",
             ));
         }
         Ok(Point { p })
@@ -398,11 +540,17 @@ impl Drop for Task {
     }
 }
 
-/// The open connection as the driver holds it.
-pub struct Transport {
+/// An open connection to a controlled station.
+pub struct ClientTransport {
     shared: Arc<Shared>,
     chan: Chan,
     _task: Task,
+}
+
+/// The open connection as the driver holds it.
+pub enum Transport {
+    Client(ClientTransport),
+    Server(server::Server),
 }
 
 /// One station on its connection.
@@ -414,6 +562,17 @@ struct Station {
 }
 
 impl Transport {
+    fn station(&self, dev: &Dev) -> Result<Station, DriverError> {
+        match self {
+            Transport::Client(c) => c.station(dev),
+            Transport::Server(_) => Err(DriverError::Device(
+                "a controlled station served is not polled".into(),
+            )),
+        }
+    }
+}
+
+impl ClientTransport {
     fn station(&self, dev: &Dev) -> Result<Station, DriverError> {
         let ca = dev.p.common_address;
         let mut st = self.shared.lock();
@@ -564,7 +723,7 @@ impl Station {
 }
 
 /// `raw × scale + offset`, or the raw value where neither changes it.
-fn scaled(p: &PointParams, raw: Raw) -> Value {
+pub(crate) fn scaled(p: &PointParams, raw: Raw) -> Value {
     let plain = p.scale == 1.0 && p.offset == 0.0;
     match raw {
         Raw::Bool(b) => Value::Bool(b),
@@ -1002,7 +1161,14 @@ impl Driver for Iec104Driver {
     const STALE_WHILE_WAITING: bool = false;
 
     async fn open(conn: &Conn) -> Result<Transport, DriverError> {
-        let c = conn.client();
+        let c = match conn {
+            Conn::TcpClient(c) => &c.p,
+            Conn::TcpServer(s) => {
+                return server::open(conn.server_cfg(s))
+                    .await
+                    .map(Transport::Server)
+            }
+        };
         let t0 = Duration::from_secs_f64(c.t0_s);
         let connect = TcpStream::connect((c.host.trim(), c.port));
         let stream = tokio::time::timeout(t0, connect)
@@ -1013,15 +1179,15 @@ impl Driver for Iec104Driver {
             debug!("nodelay: {e}");
         }
         let shared = Arc::new(Shared::default());
-        let cfg = conn.cfg();
+        let cfg = conn.cfg(c);
         let (chan, started, task) = channel::start(Box::new(stream), cfg, shared.clone());
         let task = Task(tokio::spawn(task));
         match started.await {
-            Ok(Ok(())) => Ok(Transport {
+            Ok(Ok(())) => Ok(Transport::Client(ClientTransport {
                 shared,
                 chan,
                 _task: task,
-            }),
+            })),
             Ok(Err(why)) => Err(DriverError::Transport(why.to_string())),
             Err(_gone) => Err(DriverError::Transport("the connection ended".into())),
         }
@@ -1070,10 +1236,13 @@ impl Driver for Iec104Driver {
     async fn write(
         t: &mut Transport,
         dev: &Dev,
-        _id: &str,
+        id: &str,
         p: &Point,
         v: &Value,
     ) -> Result<(), DriverError> {
+        if let Transport::Server(s) = t {
+            return s.set(dev.p.common_address, id, &p.p, v);
+        }
         if !p.writes() {
             return Err(DriverError::Point("point is read-only".into()));
         }
@@ -1262,7 +1431,52 @@ impl Driver for Iec104Driver {
     }
 
     fn take_outcomes(t: &mut Transport) -> Vec<Outcome> {
-        t.shared.lock().take_outcomes()
+        match t {
+            Transport::Client(c) => c.shared.lock().take_outcomes(),
+            Transport::Server(s) => s.take_outcomes(),
+        }
+    }
+
+    fn is_server(conn: &Conn) -> bool {
+        matches!(conn, Conn::TcpServer(_))
+    }
+
+    fn serve(t: &mut Transport, devs: &[Served<'_, Self>]) -> Vec<(String, String)> {
+        match t {
+            Transport::Server(s) => s.serve(devs),
+            Transport::Client(_) => Vec::new(),
+        }
+    }
+
+    async fn remote(t: &mut Transport) -> Result<(), DriverError> {
+        match t {
+            Transport::Server(s) => s.remote().await,
+            Transport::Client(_) => std::future::pending().await,
+        }
+    }
+
+    fn apply_remote(t: &mut Transport, since: Instant) -> Remote {
+        match t {
+            Transport::Server(s) => s.apply_remote(since),
+            Transport::Client(_) => Remote {
+                dev: None,
+                done: None,
+            },
+        }
+    }
+
+    fn take_changed(t: &mut Transport) -> Vec<Changed> {
+        match t {
+            Transport::Server(s) => s.take_changed(),
+            Transport::Client(_) => Vec::new(),
+        }
+    }
+
+    fn status_note(t: &Transport) -> Option<String> {
+        match t {
+            Transport::Server(s) => s.note(),
+            Transport::Client(_) => None,
+        }
     }
 }
 
@@ -1281,6 +1495,7 @@ mod tests {
             writable: true,
             qualifier: Qualifier::Default,
             feedback_ioa: 0,
+            writable_by_master: false,
         }
     }
 
