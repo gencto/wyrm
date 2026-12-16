@@ -31,6 +31,7 @@
 #![forbid(unsafe_code)]
 
 pub mod conv;
+pub mod mirror;
 pub mod pki;
 pub mod server;
 mod session;
@@ -54,6 +55,9 @@ use wyrm_link_sdk::{Caller, Link, LinkCtx, LinkError, ReplySink, Secret};
 tokio::task_local! {
     /// The link's PKI directory while connection params are parsed.
     static PKI: Option<PathBuf>;
+    /// What a server's mirror devices read the tree with, while connection
+    /// params are parsed.
+    static MIRROR: Option<mirror::Env>;
 }
 
 // ---------- parameters ----------
@@ -405,6 +409,8 @@ pub struct Server {
     /// DER of each certificate of `client_certs_pem`.
     pub clients: Vec<Vec<u8>>,
     pub pki: Option<PathBuf>,
+    /// The broker side of mirror devices (none outside a link).
+    pub env: mirror::EnvSlot,
 }
 
 /// The server's params: the derived ones with `password` after `username`.
@@ -470,11 +476,13 @@ impl Params for Server {
             return Err(bad("root_name", "must not be empty"));
         }
         let pki = PKI.try_with(|d| d.clone()).ok().flatten();
+        let env = mirror::EnvSlot(MIRROR.try_with(|e| e.clone()).ok().flatten());
         Ok(Server {
             p,
             password,
             clients,
             pki,
+            env,
         })
     }
 
@@ -583,6 +591,35 @@ pub struct Dev {
         desc = "with subscribe: how often the server sends the changes"
     )]
     pub publish_ms: u32,
+    #[param(
+        default = "",
+        display = "Mirror (server)",
+        placeholder = "wy/{site}/downstream/modbus",
+        desc = "on a server connection: serve this subtree of the tree as it is (needs a read grant); the device has no points then"
+    )]
+    pub mirror: String,
+    #[param(
+        default = false,
+        display = "Mirror writable (server)",
+        desc = "the writer's Writes go out as ~set to nodes writable at level write, within the link's write grant"
+    )]
+    pub mirror_writable: bool,
+    #[param(
+        default = 1000,
+        min = 1,
+        max = 10000,
+        display = "Mirror max nodes (server)",
+        desc = "folders and variables served; more are left out"
+    )]
+    pub mirror_max_nodes: u32,
+    #[param(
+        default = 500,
+        min = 1,
+        max = 10000,
+        display = "Mirror max monitored (server)",
+        desc = "variables followed at once (monitored or just read)"
+    )]
+    pub mirror_max_monitored: u32,
 }
 
 /// The params of a point as entered (see [`Point`]).
@@ -900,7 +937,14 @@ impl Driver for OpcuaDriver {
 
     fn server_actions(level: Level, _kind: &str) -> Vec<(&'static str, ActionMeta)> {
         match level {
-            Level::Device => Vec::new(),
+            Level::Device => vec![(
+                "mirror_status",
+                // What a mirror device serves: counts and the last error.
+                ActionMeta::new()
+                    .level(Perm::Read)
+                    .display("Mirror status")
+                    .result(ActionResult::Type(TypeCode::Map)),
+            )],
             Level::Connection => vec![
                 (
                     "rejected_clients",
@@ -941,7 +985,13 @@ impl Driver for OpcuaDriver {
         };
         let t = match t {
             Transport::Client(c) => c,
-            Transport::Server(s) => return s.invoke(action, args).await,
+            Transport::Server(s) => {
+                let device = match target {
+                    Target::Device { id, .. } => Some(id),
+                    _ => None,
+                };
+                return s.invoke(device, action, args).await;
+            }
         };
         match (target, action) {
             (Target::Device { dev, .. }, "browse") => {
@@ -1041,6 +1091,7 @@ fn arg_uint(
 pub struct Opcua {
     inner: Framework<OpcuaDriver>,
     pki: Option<PathBuf>,
+    env: mirror::Env,
 }
 
 impl Link for Opcua {
@@ -1055,13 +1106,17 @@ impl Link for Opcua {
             let root = root.clone();
             let _ = tokio::task::spawn_blocking(move || pki::sweep(&root)).await;
         }
+        let env = mirror::Env::of(&ctx);
         let inner = PKI
             .scope(
                 pki.clone(),
-                <Framework<OpcuaDriver> as Link>::start(tree, ctx),
+                MIRROR.scope(
+                    Some(env.clone()),
+                    <Framework<OpcuaDriver> as Link>::start(tree, ctx),
+                ),
             )
             .await?;
-        Ok(Self { inner, pki })
+        Ok(Self { inner, pki, env })
     }
 
     async fn on_set(
@@ -1070,8 +1125,11 @@ impl Link for Opcua {
         value: Value,
         who: &Caller,
     ) -> wyrm_link_sdk::Result<()> {
-        PKI.scope(self.pki.clone(), self.inner.on_set(path, value, who))
-            .await
+        PKI.scope(
+            self.pki.clone(),
+            MIRROR.scope(Some(self.env.clone()), self.inner.on_set(path, value, who)),
+        )
+        .await
     }
 
     async fn on_invoke(
@@ -1084,7 +1142,10 @@ impl Link for Opcua {
     ) -> wyrm_link_sdk::Result<()> {
         PKI.scope(
             self.pki.clone(),
-            self.inner.on_invoke(path, action, args, who, out),
+            MIRROR.scope(
+                Some(self.env.clone()),
+                self.inner.on_invoke(path, action, args, who, out),
+            ),
         )
         .await
     }

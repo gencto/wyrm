@@ -66,6 +66,7 @@ changes one drops the stored secrets unless it gives them again.
 | `ping_s` | 5.0 | 0.1…3600 | Ping period: a Read of `Server_ServerStatus_State` (i=2259). |
 | `subscribe` | `false` | | Values by an OPC UA subscription instead of reads (section 3a). |
 | `publish_ms` | 1000 | 50…60000 | With `subscribe`: the subscription's publishing interval. |
+| `mirror`, `mirror_writable`, `mirror_max_nodes`, `mirror_max_monitored` | | | A server's mirror devices only (section 10); a client ignores them. |
 
 ### Point (`add_point`)
 
@@ -411,7 +412,8 @@ the Modbus slave): its devices are folders, its points are variables, and
 **their values come from the tree**: a `~set` of a point (by an operator, a
 data flow, the scheduler) is the value served, and what an OPC UA client
 writes comes back to the tree as the point's value. To serve values that
-other links read, copy them with a data flow (`subscribe` → `set`).
+other links read, copy them with a data flow (`subscribe` → `set`), or
+serve their subtree as it is with a mirror device (below).
 
 ```
 Objects/<root_name>/<device>/<point>     in namespace namespace_uri
@@ -441,8 +443,9 @@ the stored password unless it gives it again.
 
 ### Served points
 
-A device of a server needs no params (`namespace_uri`, `max_nodes_per_read`,
-`ping_s`, `subscribe` are a client's). A point:
+A device of points needs no params (`namespace_uri`, `max_nodes_per_read`,
+`ping_s`, `subscribe` are a client's; `mirror…` makes a mirror device,
+below). A point:
 
 | Param | Used as |
 |---|---|
@@ -466,6 +469,75 @@ the client gets `Good`. A value that does not fit answers
 logged at info by device and point (never the value) and counted in the
 diagnostics. Reads and subscriptions are answered by the server from its
 address space.
+
+### Mirror devices
+
+A device of a server with `mirror` serves a subtree of this broker's tree
+as it is, without a point per value: the points of other links (Modbus,
+BACnet, meters), data flows. The link reads that subtree as a requester
+(ADR 0013), through `list` and `subscribe` like any client of the tree, so
+it needs a grant: `sys/links/<id>/~act/grant {path, level}` with level
+`read` on the prefix (or above it), `write` to take writes.
+
+| Device param | Default | Bounds | Meaning |
+|---|---|---|---|
+| `mirror` | `""` | a tree key | `wy/{site}/downstream/<link>[/<path>]` (or `wy/{site}/dataflows/…`); a trailing `/**` is the same. `{site}` is this broker's site. Plain segments, never `sys`, never the link's own subtree. |
+| `mirror_writable` | `false` | | The writer's Writes go out as `~set`. |
+| `mirror_max_nodes` | 1000 | 1…10 000 | Folders and variables served; more are left out (counted). |
+| `mirror_max_monitored` | 500 | 1…10 000 | Variables followed at once. |
+
+```
+Objects/<root_name>/<device>/<child>/<grandchild>…     node ids: s=<tree key>
+```
+
+- **Structure.** The device's folder is the prefix. Every node below it is
+  listed one level at a time (`~meta?view=list` and the list's live
+  events): a node with a value type is a variable, one without is a folder,
+  and a node with children is listed in turn (16 levels at most). A node
+  added in the tree appears, a removed one goes (a variable reads
+  `BadNodeIdUnknown` first, so a client that monitors it is told). A
+  variable's node id is its tree key in the server's namespace
+  (`nsu=urn:wyrm:opcua:server:data;s=wy/plant/downstream/modbus/plc1/temp`),
+  so served points may not use string ids that start with `wy/`. DataType
+  from `~meta.type`: `number` → Double, `bool` → Boolean, `string` →
+  String, `binary` → ByteString, others BaseDataType (the variant follows
+  the value as `auto`; a map reads `BadTypeMismatch`). `~meta.unit` is the
+  description.
+- **Values, lazily.** A variable is subscribed in the tree only while a
+  client monitors it, or for 30 s after a Read; a new monitored item or a
+  Read waits up to 2 s for the first value. Unmonitored variables cost one
+  node and nothing else. One more variable than `mirror_max_monitored`
+  answers `BadTooManyMonitoredItems` (monitored item) or
+  `BadResourceUnavailable` (Read).
+- **Quality.** `good` → Good; `uncertain/stale` →
+  UncertainLastUsableValue, other uncertain → Uncertain; `bad/comm_fail` →
+  BadCommunicationError, `bad/disconnected` → BadNotConnected,
+  `bad/device_error` → BadDeviceFailure, `bad/config_error` →
+  BadConfigurationError, other bad → Bad. The source timestamp is the
+  sample's. A link that went away reads BadNoCommunication.
+- **Writes.** Only with `mirror_writable`, only to a node whose
+  `~meta.writable` is `write`, only from the writer (`username`), only
+  within a `write` grant: the variable is writable (AccessLevel
+  CurrentWrite) only then, and the `~set` is signed with the link's
+  requester key (subject `link:<id>`), so the target link checks the grant
+  again and its audit names the opcua link. Otherwise `BadNotWritable` or
+  `BadUserAccessDenied`. The answer waits for the target link's reply (at
+  most 5 s: `BadTimeout`); a refusal maps to `BadUserAccessDenied`
+  (permission), `BadTypeMismatch` (a value it refused), `BadNodeIdUnknown`,
+  `BadResourceUnavailable` (busy), else `BadCommunicationError`. Logged at
+  info by key, never the value.
+- A mirror device has no points (one with points is refused), and two
+  mirrors of one server may not overlap. Without a read grant the device
+  fails with why.
+- Device action `mirror_status` (read): `{prefix, nodes, left_out,
+  monitored, refused, writable, error?}`.
+
+```json5
+devices: {
+  plant: { mirror: "wy/{site}/downstream/modbus", mirror_writable: true },
+}
+// and: sys/links/opcua/~act/grant {path: "wy/{site}/downstream/modbus", level: "write"}
+```
 
 ### Certificates
 

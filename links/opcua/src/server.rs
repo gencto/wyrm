@@ -22,6 +22,7 @@
 //! which only the owner task changes.
 
 use crate::conv;
+use crate::mirror::{self, Hub, Watch};
 use crate::pki;
 use crate::{DataType, Dev, OpcuaDriver, Point, Server};
 use async_trait::async_trait;
@@ -34,20 +35,23 @@ use opcua::server::diagnostics::NamespaceMetadata;
 use opcua::server::node_manager::memory::{
     InMemoryNodeManager, InMemoryNodeManagerBuilder, InMemoryNodeManagerImpl,
 };
-use opcua::server::node_manager::{RequestContext, ServerContext, WriteNode};
+use opcua::server::node_manager::{
+    MonitoredItemRef, ParsedReadValueId, RequestContext, ServerContext, WriteNode,
+};
 use opcua::server::{
-    ServerBuilder, ServerEndpoint, ServerHandle, ServerUserToken, ANONYMOUS_USER_TOKEN_ID,
+    CreateMonitoredItem, ServerBuilder, ServerEndpoint, ServerHandle, ServerUserToken,
+    ANONYMOUS_USER_TOKEN_ID,
 };
 use opcua::sync::RwLock;
 use opcua::types::{
     AttributeId, DataTypeId, DataValue, Error, MessageSecurityMode, NodeClass, NodeId,
-    NumericRange, ObjectId, StatusCode, UAString, UserTokenPolicy, UserTokenType, Variant,
-    VariantScalarTypeId,
+    NumericRange, ObjectId, StatusCode, TimestampsToReturn, UAString, UserTokenPolicy,
+    UserTokenType, Variant, VariantScalarTypeId,
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::IpAddr;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 use subtle::ConstantTimeEq;
 use tokio::net::TcpListener;
@@ -230,6 +234,8 @@ enum Msg {
 pub struct Nodes {
     ns: NamespaceMetadata,
     tx: mpsc::Sender<Msg>,
+    /// The mirror devices (weak: the hub holds the node manager).
+    hub: Weak<Hub>,
 }
 
 #[async_trait]
@@ -244,6 +250,79 @@ impl InMemoryNodeManagerImpl for Nodes {
         vec![self.ns.clone()]
     }
 
+    async fn read_values(
+        &self,
+        context: &RequestContext,
+        address_space: &RwLock<AddressSpace>,
+        nodes: &[&ParsedReadValueId],
+        max_age: f64,
+        timestamps_to_return: TimestampsToReturn,
+    ) -> Vec<DataValue> {
+        // A mirror variable is followed for a while and its first value
+        // awaited, outside the address space lock.
+        let mut full = HashSet::new();
+        if let Some(h) = self.hub.upgrade() {
+            let ids: Vec<&NodeId> = nodes.iter().map(|n| &n.node_id).collect();
+            full = h.lease(&ids);
+            h.first_values(&ids).await;
+        }
+        let a = address_space.read();
+        nodes
+            .iter()
+            .map(|n| {
+                if full.contains(&n.node_id) {
+                    DataValue::new_now_status(Variant::Empty, StatusCode::BadResourceUnavailable)
+                } else {
+                    a.read(context, n, max_age, timestamps_to_return)
+                }
+            })
+            .collect()
+    }
+
+    async fn create_value_monitored_items(
+        &self,
+        context: &RequestContext,
+        address_space: &RwLock<AddressSpace>,
+        items: &mut [&mut &mut CreateMonitoredItem],
+    ) {
+        let mut refused = HashSet::new();
+        if let Some(h) = self.hub.upgrade() {
+            let mut watched: Vec<NodeId> = Vec::new();
+            for (i, it) in items.iter().enumerate() {
+                let id = &it.item_to_monitor().node_id;
+                match h.monitor(id, it.handle()) {
+                    Watch::Yes => watched.push(id.clone()),
+                    Watch::Full => {
+                        refused.insert(i);
+                    }
+                    Watch::No => {}
+                }
+            }
+            let ids: Vec<&NodeId> = watched.iter().collect();
+            h.first_values(&ids).await;
+        }
+        let a = address_space.read();
+        for (i, it) in items.iter_mut().enumerate() {
+            if refused.contains(&i) {
+                it.set_status(StatusCode::BadTooManyMonitoredItems);
+                continue;
+            }
+            let value = a.read(context, it.item_to_monitor(), 0.0, TimestampsToReturn::Both);
+            if value.status() != StatusCode::BadAttributeIdInvalid {
+                it.set_initial_value(value);
+            }
+            it.set_status(StatusCode::Good);
+        }
+    }
+
+    async fn delete_monitored_items(&self, _context: &RequestContext, items: &[&MonitoredItemRef]) {
+        if let Some(h) = self.hub.upgrade() {
+            for it in items {
+                h.unmonitor(it.node_id(), it.handle());
+            }
+        }
+    }
+
     async fn write(
         &self,
         context: &RequestContext,
@@ -253,6 +332,8 @@ impl InMemoryNodeManagerImpl for Nodes {
         // Checked under the lock (access levels, this user's included), sent
         // after it: the owner task takes the lock to serve the new value.
         let mut asks: Vec<(usize, NodeId, Variant)> = Vec::new();
+        let mut mirrored: Vec<(usize, NodeId, Variant)> = Vec::new();
+        let hub = self.hub.upgrade();
         {
             let mut a = address_space.write();
             let type_tree = context.type_tree.read();
@@ -271,9 +352,22 @@ impl InMemoryNodeManagerImpl for Nodes {
                 } else if w.value().index_range != NumericRange::None {
                     w.set_status(StatusCode::BadWriteNotSupported);
                 } else if let Some(v) = w.value().value.value.clone() {
-                    asks.push((i, node.as_node().node_id().clone(), v));
+                    let id = node.as_node().node_id().clone();
+                    if hub.as_ref().is_some_and(|h| h.owns(&id)) {
+                        mirrored.push((i, id, v));
+                    } else {
+                        asks.push((i, id, v));
+                    }
                 } else {
                     w.set_status(StatusCode::BadNothingToDo);
+                }
+            }
+        }
+        if let Some(h) = &hub {
+            for (i, id, v) in mirrored {
+                let code = h.write(&id, &v).await;
+                if let Some(w) = nodes_to_write.get_mut(i) {
+                    w.set_status(code);
                 }
             }
         }
@@ -310,7 +404,7 @@ impl InMemoryNodeManagerImpl for Nodes {
     }
 }
 
-type Nm = InMemoryNodeManager<Nodes>;
+pub(crate) type Nm = InMemoryNodeManager<Nodes>;
 
 // ---------- the running server ----------
 
@@ -344,10 +438,13 @@ pub struct Serving {
     /// The server's certificate store (for the actions).
     store: Option<PathBuf>,
     task: Option<JoinHandle<()>>,
+    /// The mirror devices.
+    hub: Arc<Hub>,
 }
 
 impl Drop for Serving {
     fn drop(&mut self) {
+        self.hub.shutdown();
         self.handle.cancel();
         if let Some(t) = self.task.take() {
             t.abort();
@@ -418,6 +515,7 @@ impl Serving {
             ids.push(WRITER);
         }
         let (tx, rx) = mpsc::channel(QUEUE);
+        let hub = Hub::new(conn.env.0.clone());
         let ns_meta = NamespaceMetadata {
             namespace_uri: p.namespace_uri.clone(),
             ..Default::default()
@@ -425,6 +523,7 @@ impl Serving {
         let nodes = {
             let tx = tx.clone();
             let meta = ns_meta.clone();
+            let weak = Arc::downgrade(&hub);
             // as the library's own node managers register their namespace
             move |ctx: ServerContext, a: &mut AddressSpace| {
                 let mut ns = meta;
@@ -434,7 +533,7 @@ impl Serving {
                     .namespaces_mut()
                     .add_namespace(&ns.namespace_uri);
                 a.add_namespace(&ns.namespace_uri, ns.namespace_index);
-                Nodes { ns, tx }
+                Nodes { ns, tx, hub: weak }
             }
         };
         let auth = Auth {
@@ -473,6 +572,7 @@ impl Serving {
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
         };
+        hub.attach(nm.clone(), handle.subscriptions().clone(), ns);
         let root_id = NodeId::new(ns, "wyrm:root");
         {
             let mut a = nm.address_space().write();
@@ -503,6 +603,7 @@ impl Serving {
             note,
             store: Some(store),
             task: guard.0.take(),
+            hub,
         })
     }
 
@@ -528,6 +629,14 @@ impl Serving {
 
     /// The node id a point is served at (the server's namespace only).
     fn node_of(&self, p: &Point) -> Result<NodeId, String> {
+        if let opcua::types::Identifier::String(s) = &p.node.id {
+            if s.as_ref().starts_with("wy/") {
+                return Err(format!(
+                    "node id {}: string ids that start with wy/ are the mirrors' (tree keys)",
+                    p.p.node_id
+                ));
+            }
+        }
         match &p.node.ns {
             conv::Ns::Device => Ok(NodeId::new(self.ns, p.node.id.clone())),
             conv::Ns::Uri(u) if *u == self.namespace_uri => {
@@ -550,8 +659,21 @@ impl Serving {
         let mut refused = Vec::new();
         let mut want: HashMap<NodeId, Entry> = HashMap::new();
         let mut folders: HashMap<String, NodeId> = HashMap::new();
+        let mut mirrors: Vec<(String, mirror::Spec, NodeId)> = Vec::new();
         for d in devs {
             let folder = NodeId::new(self.ns, format!("wyrm:dev:{}", d.name));
+            match self.mirror_of(d, &mirrors) {
+                Err(e) => {
+                    refused.push((d.name.to_owned(), e));
+                    continue;
+                }
+                Ok(Some(spec)) => {
+                    folders.insert(d.name.to_owned(), folder.clone());
+                    mirrors.push((d.name.to_owned(), spec, folder));
+                    continue;
+                }
+                Ok(None) => {}
+            }
             let mut mine: Vec<(NodeId, Entry)> = Vec::with_capacity(d.points.len());
             let mut why = None;
             for (id, p) in d.points {
@@ -612,6 +734,22 @@ impl Serving {
             }
         }
         {
+            // a variable that goes reads BadNodeIdUnknown first: its
+            // monitored items are told (ADR 0066 amendment)
+            let gone: Vec<(&NodeId, Option<&NumericRange>, DataValue)> = self
+                .points
+                .keys()
+                .filter(|n| !keep.contains(*n))
+                .map(|n| (n, None, removed()))
+                .collect();
+            if !gone.is_empty() {
+                if let Err(e) = self
+                    .nm
+                    .set_values(self.handle.subscriptions(), gone.into_iter())
+                {
+                    debug!("opc ua server: removed variables: {e}");
+                }
+            }
             let mut a = self.nm.address_space().write();
             for node in self.points.keys().filter(|n| !keep.contains(*n)) {
                 a.delete(node, true);
@@ -653,7 +791,34 @@ impl Serving {
         }
         self.points = want;
         self.folders = folders;
+        self.hub.plan(mirrors);
         refused
+    }
+
+    /// The mirror of device `d` (`None`: a device of points), or why it
+    /// is refused: no read grant, points beside a mirror, a prefix that
+    /// overlaps another mirror's of this server.
+    fn mirror_of(
+        &self,
+        d: &Served<'_, OpcuaDriver>,
+        planned: &[(String, mirror::Spec, NodeId)],
+    ) -> Result<Option<mirror::Spec>, String> {
+        let Some(spec) = mirror::spec_of(d.dev, self.hub.env()).map_err(|e| e.0)? else {
+            return Ok(None);
+        };
+        if !d.points.is_empty() {
+            return Err("a mirror device serves its prefix and has no points".into());
+        }
+        if let Some((other, _, _)) = planned
+            .iter()
+            .find(|(_, s, _)| mirror::overlaps(&s.prefix, &spec.prefix))
+        {
+            return Err(format!(
+                "mirror {} overlaps the mirror of device {other}",
+                spec.prefix
+            ));
+        }
+        Ok(Some(spec))
     }
 
     /// A value set in the tree: the value served. Refused, changing
@@ -785,9 +950,17 @@ impl Serving {
     /// The server actions (ADR 0066): `rejected_clients`, `trust_client`.
     pub async fn invoke(
         &mut self,
+        device: Option<&str>,
         action: &str,
         args: &BTreeMap<String, Value>,
     ) -> Result<Value, LinkError> {
+        if action == "mirror_status" {
+            let dev = device.unwrap_or_default();
+            return self
+                .hub
+                .status(dev)
+                .ok_or_else(|| LinkError::not_found(format!("device {dev} is no running mirror")));
+        }
         let Some(store) = self.store.clone() else {
             return Err(LinkError::not_supported("no certificate store"));
         };
@@ -922,10 +1095,33 @@ fn note_of(conn: &Server) -> Option<String> {
 
 /// A variable without a value yet (an empty variant: the library keeps the
 /// status of a value only).
-fn waiting() -> DataValue {
+pub(crate) fn waiting() -> DataValue {
     DataValue {
         value: Some(Variant::Empty),
         status: Some(StatusCode::BadWaitingForInitialData),
+        ..Default::default()
+    }
+}
+
+/// The variant of a tree value for a variable of variant type `ty`
+/// (`None`: follows the value, as `auto`).
+pub(crate) fn variant_of(
+    ty: Option<VariantScalarTypeId>,
+    v: &Value,
+) -> Result<Variant, mirror::Refused> {
+    match ty {
+        None => auto_variant(v),
+        Some(t) => conv::to_variant(v, t, false),
+    }
+    .map_err(mirror::Refused)
+}
+
+/// The last value of a variable that is taken away.
+pub(crate) fn removed() -> DataValue {
+    DataValue {
+        value: Some(Variant::Empty),
+        status: Some(StatusCode::BadNodeIdUnknown),
+        server_timestamp: Some(opcua::types::DateTime::now()),
         ..Default::default()
     }
 }
@@ -978,7 +1174,7 @@ fn scalar_type(t: DataType) -> Option<VariantScalarTypeId> {
     })
 }
 
-fn data_type_id(t: VariantScalarTypeId) -> DataTypeId {
+pub(crate) fn data_type_id(t: VariantScalarTypeId) -> DataTypeId {
     use VariantScalarTypeId as T;
     match t {
         T::Boolean => DataTypeId::Boolean,

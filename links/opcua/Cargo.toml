@@ -22,6 +22,9 @@ required-features = ["bin"]
 [dependencies]
 wyrm-core.workspace = true
 wyrm-link-sdk.workspace = true
+# Mirror devices of the server kind read the tree as a requester (list,
+# subscribe, ~set with the requester key).
+wyrm-client.workspace = true
 tokio = { workspace = true, features = ["rt", "time", "macros", "sync", "fs"] }
 # OPC UA client and server (ADR 0066); its crypto is RustCrypto (rsa, aes,
 # sha2), no OpenSSL.
@@ -43,6 +46,8 @@ wyrm-link-sdk = { workspace = true, features = ["harness"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
 # `RUST_LOG=wyrm_link_opcua=debug` in a test run.
 tracing-subscriber.workspace = true
+# the requester key of the mirror tests
+ed25519-dalek.workspace = true
 
 [[bin]]
 name = "wyrm-link-opcua"
