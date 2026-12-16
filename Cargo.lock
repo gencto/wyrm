@@ -7150,8 +7150,12 @@ name = "wyrm-link-dnp3"
 version = "0.3.0"
 dependencies = [
  "clap",
+ "rcgen",
+ "rustls",
+ "rustls-pki-types",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-rustls",
  "tokio-serial",
  "tracing",
  "wyrm-core",

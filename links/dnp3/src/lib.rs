@@ -41,8 +41,12 @@
 //!   integrity poll and the device attributes as a table;
 //!   `create_from_book` makes a folder of points of the rows picked.
 //!
-//! Not supported: Secure Authentication (SAv5), DNP3 over TLS, the
-//! outstation side, file transfer, data sets.
+//! * **TLS** (IEC 62351-3, [`tls`]): a `tcp_client` connects over TLS 1.2
+//!   or 1.3 trusting `ca_pem`; a `tcp_listener` is the TLS server and, with
+//!   `client_ca_pem`, takes only outstations those CAs signed.
+//!
+//! Not supported: Secure Authentication (SAv5), the outstation side, file
+//! transfer, data sets.
 
 #![forbid(unsafe_code)]
 
@@ -55,6 +59,7 @@ pub mod listener;
 pub mod objects;
 #[cfg(feature = "sim")]
 pub mod sim;
+pub mod tls;
 pub mod transport;
 
 use app::{CommandStatus, Function, Iin, IinBit};
@@ -103,10 +108,10 @@ pub enum IdentifyBy {
     PeerIp,
 }
 
-/// One channel over TCP to an outstation or a terminal server (several
-/// outstations by address).
+/// The fields of a channel over TCP to an outstation or a terminal server
+/// (several outstations by address).
 #[derive(Debug, Clone, PartialEq, Params)]
-pub struct TcpClient {
+pub struct ClientParams {
     #[param(display = "Host", placeholder = "192.168.1.20", dest)]
     pub host: String,
     #[param(default = 20000, min = 1, display = "Port", dest)]
@@ -116,6 +121,91 @@ pub struct TcpClient {
     /// Bound on each response fragment.
     #[param(default = 3000, min = 100, max = 60000, display = "Timeout (ms)")]
     pub timeout_ms: u32,
+    #[param(
+        default = false,
+        display = "TLS",
+        desc = "DNP3 over TLS 1.2 or 1.3 (IEC 62351-3; the port is often 19999)",
+        dest
+    )]
+    pub tls: bool,
+    #[param(
+        default = "",
+        display = "CA certificates (PEM)",
+        editor = "textarea",
+        desc = "with TLS: the outstation's certificate must be signed by one of these",
+        dest
+    )]
+    pub ca_pem: String,
+    #[param(
+        default = "",
+        display = "Server name",
+        desc = "with TLS: the name checked in the outstation's certificate; empty: the host",
+        dest
+    )]
+    pub server_name: String,
+    #[param(
+        default = "",
+        display = "Certificate (PEM)",
+        editor = "textarea",
+        desc = "with TLS: the master's certificate, which IEC 62351-3 asks for; with key_pem"
+    )]
+    pub cert_pem: String,
+}
+
+/// One channel over TCP: the fields, checked together, and the secret key
+/// of the master's certificate.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TcpClient {
+    pub p: ClientParams,
+    pub key: tls::Key,
+}
+
+/// A client's TLS and the name it checks.
+type ClientTls = (
+    Arc<rustls::ClientConfig>,
+    rustls_pki_types::ServerName<'static>,
+);
+
+impl TcpClient {
+    /// The TLS of the connection, with the name checked; `None` without
+    /// TLS.
+    fn tls(&self) -> wyrm_link_sdk::Result<Option<ClientTls>> {
+        if !self.p.tls {
+            if !self.p.cert_pem.trim().is_empty() || !self.key.is_empty() {
+                return Err(LinkError::invalid_parameter(
+                    "cert_pem and key_pem need tls",
+                ));
+            }
+            return Ok(None);
+        }
+        let config = tls::client_config(&self.p.ca_pem, &self.p.cert_pem, &self.key)?;
+        let name = match self.p.server_name.trim() {
+            "" => self.p.host.trim(),
+            name => name,
+        };
+        Ok(Some((config, tls::server_name(name)?)))
+    }
+}
+
+impl Params for TcpClient {
+    fn schema() -> Vec<ParamSpec> {
+        tls::with_key(ClientParams::schema())
+    }
+
+    fn from_map(m: &BTreeMap<String, Value>) -> wyrm_link_sdk::Result<Self> {
+        let c = TcpClient {
+            p: ClientParams::from_map(m)?,
+            key: tls::Key::of(m)?,
+        };
+        c.tls()?;
+        Ok(c)
+    }
+
+    fn to_map(&self) -> BTreeMap<String, Value> {
+        let mut m = self.p.to_map();
+        m.insert(tls::KEY.into(), self.key.value());
+        m
+    }
 }
 
 /// An RS-232/485 line, several outstations on it by address.
@@ -177,32 +267,86 @@ pub struct ListenerParams {
     pub auto_add: bool,
     #[param(default = 100, min = 1, max = 10000, display = "Devices at most")]
     pub max_devices: u32,
-    #[param(default = 3000, min = 100, max = 60000, display = "Timeout (ms)")]
+    #[param(
+        default = 3000,
+        min = 100,
+        max = 60000,
+        display = "Timeout (ms)",
+        desc = "bound on each response fragment, and on a session's TLS handshake"
+    )]
     pub timeout_ms: u32,
+    #[param(
+        default = false,
+        display = "TLS",
+        desc = "outstations dial in over TLS 1.2 or 1.3 (IEC 62351-3; the port is often 19999)"
+    )]
+    pub tls: bool,
+    #[param(
+        default = "",
+        display = "Certificate (PEM)",
+        editor = "textarea",
+        desc = "with TLS: the master's certificate (and its chain); with key_pem"
+    )]
+    pub cert_pem: String,
+    #[param(
+        default = "",
+        display = "Client CA certificates (PEM)",
+        editor = "textarea",
+        desc = "with TLS: only outstations whose certificate one of these signed; empty: any"
+    )]
+    pub client_ca_pem: String,
 }
 
-/// The master listens, outstations dial in: the fields and the networks
-/// `allowed_peers` parses to.
+/// The master listens, outstations dial in: the fields, the networks
+/// `allowed_peers` parses to and the secret key of the master's
+/// certificate.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TcpListenerConn {
     pub p: ListenerParams,
     pub allowed: Vec<listener::Net>,
+    pub key: tls::Key,
+}
+
+impl TcpListenerConn {
+    /// The TLS outstations dial in with; `None` without TLS.
+    fn tls(&self) -> wyrm_link_sdk::Result<Option<Arc<rustls::ServerConfig>>> {
+        if !self.p.tls {
+            if !self.p.cert_pem.trim().is_empty()
+                || !self.p.client_ca_pem.trim().is_empty()
+                || !self.key.is_empty()
+            {
+                return Err(LinkError::invalid_parameter(
+                    "cert_pem, key_pem and client_ca_pem need tls",
+                ));
+            }
+            return Ok(None);
+        }
+        tls::server_config(&self.p.cert_pem, &self.key, &self.p.client_ca_pem).map(Some)
+    }
 }
 
 impl Params for TcpListenerConn {
     fn schema() -> Vec<ParamSpec> {
-        ListenerParams::schema()
+        tls::with_key(ListenerParams::schema())
     }
 
     fn from_map(m: &BTreeMap<String, Value>) -> wyrm_link_sdk::Result<Self> {
         let p = ListenerParams::from_map(m)?;
         let allowed = listener::parse_allowed(&p.allowed_peers)
             .map_err(|e| LinkError::invalid_parameter(format!("allowed_peers: {e}")))?;
-        Ok(TcpListenerConn { p, allowed })
+        let c = TcpListenerConn {
+            p,
+            allowed,
+            key: tls::Key::of(m)?,
+        };
+        c.tls()?;
+        Ok(c)
     }
 
     fn to_map(&self) -> BTreeMap<String, Value> {
-        self.p.to_map()
+        let mut m = self.p.to_map();
+        m.insert(tls::KEY.into(), self.key.value());
+        m
     }
 }
 
@@ -220,7 +364,7 @@ pub enum Conn {
 impl Conn {
     fn timeout(&self) -> Duration {
         let ms = match self {
-            Conn::TcpClient(c) => c.timeout_ms,
+            Conn::TcpClient(c) => c.p.timeout_ms,
             Conn::Serial(c) => c.timeout_ms,
             Conn::Listener(c) => c.p.timeout_ms,
         };
@@ -229,7 +373,7 @@ impl Conn {
 
     fn master(&self) -> u16 {
         match self {
-            Conn::TcpClient(c) => c.master_address,
+            Conn::TcpClient(c) => c.p.master_address,
             Conn::Serial(c) => c.master_address,
             Conn::Listener(c) => c.p.master_address,
         }
@@ -1289,11 +1433,18 @@ async fn open_listener(conn: &Conn, c: &TcpListenerConn) -> Result<Transport, Dr
         .await
         .map_err(|_elapsed| DriverError::Transport("listen: timed out".into()))?
         .map_err(transport_error("listen"))?;
+    let tls = c.tls().map_err(|e| DriverError::Transport(e.to_string()))?;
     let local = bound.local_addr().map_err(transport_error("listen"))?;
-    let note = (!local.ip().is_loopback()).then(|| {
+    let authenticated = tls.is_some() && !c.p.client_ca_pem.trim().is_empty();
+    let note = (!local.ip().is_loopback() && !authenticated).then(|| {
         format!(
-            "listening on {local}, not loopback: DNP3 without Secure Authentication has no \
-             authentication, any host that reaches this port can answer as an outstation{}",
+            "listening on {local}, not loopback: {}, any host that reaches this port can \
+             answer as an outstation{}",
+            if tls.is_some() {
+                "TLS without client_ca_pem takes any peer"
+            } else {
+                "DNP3 without Secure Authentication or TLS has no authentication"
+            },
             if c.allowed.is_empty() {
                 " (allowed_peers is empty)"
             } else {
@@ -1313,6 +1464,7 @@ async fn open_listener(conn: &Conn, c: &TcpListenerConn) -> Result<Transport, Dr
         allowed: c.allowed.clone(),
         arrivals: c.p.auto_add.then_some(tx),
         max_sessions: max.saturating_add(16),
+        tls: tls.map(tokio_rustls::TlsAcceptor::from),
     };
     let task = tokio::spawn(listener::accept(bound, cfg, shared.clone()));
     Ok(Transport {
@@ -1346,7 +1498,8 @@ impl Driver for Dnp3Driver {
     async fn open(conn: &Conn) -> Result<Transport, DriverError> {
         match conn {
             Conn::TcpClient(c) => {
-                let connect = TcpStream::connect((c.host.trim(), c.port));
+                let tls = c.tls().map_err(|e| DriverError::Transport(e.to_string()))?;
+                let connect = TcpStream::connect((c.p.host.trim(), c.p.port));
                 let stream = tokio::time::timeout(conn.timeout(), connect)
                     .await
                     .map_err(|_elapsed| DriverError::Transport("connect: timed out".into()))?
@@ -1354,7 +1507,22 @@ impl Driver for Dnp3Driver {
                 if let Err(e) = stream.set_nodelay(true) {
                     debug!("nodelay: {e}");
                 }
-                Ok(channel_transport(conn, Box::new(stream)))
+                let io: Box<dyn channel::Io> = match tls {
+                    None => Box::new(stream),
+                    Some((config, name)) => {
+                        let handshake =
+                            tokio_rustls::TlsConnector::from(config).connect(name, stream);
+                        Box::new(
+                            tokio::time::timeout(conn.timeout(), handshake)
+                                .await
+                                .map_err(|_elapsed| {
+                                    DriverError::Transport("TLS: timed out".into())
+                                })?
+                                .map_err(|e| DriverError::Transport(format!("TLS: {e}")))?,
+                        )
+                    }
+                };
+                Ok(channel_transport(conn, io))
             }
             Conn::Serial(c) => {
                 let port = tokio_serial::SerialStream::open(&serial_builder(c))

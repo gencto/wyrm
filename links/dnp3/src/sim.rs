@@ -15,11 +15,14 @@
 //! go out by themselves. At the start of every session it sends a null
 //! unsolicited response (IIN1.7 DEVICE_RESTART until the master clears it).
 //!
+//! [`listen_tls`] and [`dial_tls`] run it over TLS.
+//!
 //! Faults: `silent` (answers nothing), `wrong_seq` (answers with the next
 //! sequence number), `command_status` (every command answers that status),
 //! [`Outstation::drop_sessions`] and [`Outstation::stop`].
 
 use crate::app::{self, CommandStatus, Function, Iin, IinBit};
+use crate::channel::Io;
 use crate::link::{Control, Decoder, Frame, Primary, Secondary};
 use crate::objects::{
     self, time_octets, Crob, Data, Flags, OpType, PointType, Qualifier, TripClose,
@@ -312,6 +315,24 @@ fn new_outstation(cfg: &Config) -> (Arc<Mutex<State>>, Arc<Notify>, watch::Sende
 
 /// An outstation that listens on `addr` (`127.0.0.1:0` for a free port).
 pub async fn listen(addr: &str, cfg: Config) -> std::io::Result<Outstation> {
+    listen_with(addr, cfg, None).await
+}
+
+/// [`listen`] over TLS: masters connect with TLS by `tls` (which may ask
+/// for their certificate). A handshake that fails closes that socket only.
+pub async fn listen_tls(
+    addr: &str,
+    cfg: Config,
+    tls: Arc<rustls::ServerConfig>,
+) -> std::io::Result<Outstation> {
+    listen_with(addr, cfg, Some(tokio_rustls::TlsAcceptor::from(tls))).await
+}
+
+async fn listen_with(
+    addr: &str,
+    cfg: Config,
+    tls: Option<tokio_rustls::TlsAcceptor>,
+) -> std::io::Result<Outstation> {
     let listener = TcpListener::bind(addr).await?;
     let local = listener.local_addr()?;
     let (state, changed, kick) = new_outstation(&cfg);
@@ -322,7 +343,20 @@ pub async fn listen(addr: &str, cfg: Config) -> std::io::Result<Outstation> {
             tokio::select! {
                 r = listener.accept() => match r {
                     Ok((stream, _)) => {
-                        sessions.spawn(serve(stream, s.clone(), c.clone(), k.clone()));
+                        let (s, c, k, tls) = (s.clone(), c.clone(), k.clone(), tls.clone());
+                        sessions.spawn(async move {
+                            let io: Box<dyn Io> = match tls {
+                                None => Box::new(stream),
+                                Some(tls) => match tls.accept(stream).await {
+                                    Ok(t) => Box::new(t),
+                                    Err(e) => {
+                                        debug!("sim TLS: {e}");
+                                        return;
+                                    }
+                                },
+                            };
+                            serve(io, s, c, k).await;
+                        });
                     }
                     Err(e) => {
                         debug!("sim accept: {e}");
@@ -345,6 +379,28 @@ pub async fn listen(addr: &str, cfg: Config) -> std::io::Result<Outstation> {
 /// An outstation that dials out to a master's listener at `to`, again
 /// whenever its session ends.
 pub fn dial(to: SocketAddr, cfg: Config) -> Outstation {
+    dial_with(to, cfg, None)
+}
+
+/// [`dial`] over TLS: `tls` (with the outstation's certificate, when the
+/// master asks for one), checking the master's certificate for `name`.
+pub fn dial_tls(
+    to: SocketAddr,
+    cfg: Config,
+    tls: Arc<rustls::ClientConfig>,
+    name: rustls_pki_types::ServerName<'static>,
+) -> Outstation {
+    dial_with(to, cfg, Some((tokio_rustls::TlsConnector::from(tls), name)))
+}
+
+fn dial_with(
+    to: SocketAddr,
+    cfg: Config,
+    tls: Option<(
+        tokio_rustls::TlsConnector,
+        rustls_pki_types::ServerName<'static>,
+    )>,
+) -> Outstation {
     let (state, changed, kick) = new_outstation(&cfg);
     let (s, c, k) = (state.clone(), changed.clone(), kick.subscribe());
     let task = tokio::spawn(async move {
@@ -352,7 +408,21 @@ pub fn dial(to: SocketAddr, cfg: Config) -> Outstation {
             if let Ok(Ok(stream)) =
                 tokio::time::timeout(Duration::from_secs(2), TcpStream::connect(to)).await
             {
-                serve(stream, s.clone(), c.clone(), k.clone()).await;
+                let io: Option<Box<dyn Io>> = match &tls {
+                    None => Some(Box::new(stream)),
+                    Some((connector, name)) => {
+                        match connector.connect(name.clone(), stream).await {
+                            Ok(t) => Some(Box::new(t)),
+                            Err(e) => {
+                                debug!("sim TLS: {e}");
+                                None
+                            }
+                        }
+                    }
+                };
+                if let Some(io) = io {
+                    serve(io, s.clone(), c.clone(), k.clone()).await;
+                }
             }
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
@@ -368,7 +438,7 @@ pub fn dial(to: SocketAddr, cfg: Config) -> Outstation {
 
 /// One session with a master.
 struct Session {
-    stream: TcpStream,
+    stream: Box<dyn Io>,
     state: Arc<Mutex<State>>,
     tseq: u8,
     /// The sequence of our next unsolicited response.
@@ -380,7 +450,7 @@ struct Session {
 }
 
 async fn serve(
-    stream: TcpStream,
+    stream: Box<dyn Io>,
     state: Arc<Mutex<State>>,
     changed: Arc<Notify>,
     mut kick: watch::Receiver<u64>,

@@ -37,7 +37,11 @@ port that outstations dial in to; each TCP session is a channel of its own.
 | `host` | | outstation or terminal server |
 | `port` | 20000 | |
 | `master_address` | 1 | 0–65519 |
-| `timeout_ms` | 3000 | per request (100–60 000) |
+| `timeout_ms` | 3000 | per request (100–60 000); also the TLS handshake |
+| `tls` | false | DNP3 over TLS (section 8) |
+| `ca_pem` | | with `tls`: CA certificates the outstation's certificate must chain to (required) |
+| `server_name` | | with `tls`: the name checked in the outstation's certificate; empty: `host` |
+| `cert_pem`, `key_pem` | | with `tls`: the master's certificate and its key (secret); IEC 62351-3 asks for one |
 
 ### Serial connection (`serial_connection`)
 
@@ -67,7 +71,10 @@ numeric `port`.
 | `allowed_peers` | empty | IPs or networks, comma-separated (`10.0.0.0/8, 192.168.1.7`); empty = any |
 | `auto_add` | true | an outstation that dials in appears as a device by itself |
 | `max_devices` | 100 | 1–10 000 |
-| `timeout_ms` | 3000 | |
+| `timeout_ms` | 3000 | also each session's TLS handshake |
+| `tls` | false | outstations dial in over TLS (section 8) |
+| `cert_pem`, `key_pem` | | with `tls`: the master's certificate (with its chain) and key (secret); required |
+| `client_ca_pem` | | with `tls`: only outstations whose certificate these CAs signed; empty: any (warned off loopback) |
 
 `allowed_peers` is parsed when the connection is added or edited: a bad
 entry refuses the edit. An IPv4 peer seen on an IPv6 socket
@@ -244,14 +251,43 @@ device `outstation_<address>` (or `ip_<address>` by peer IP) with
 gone fails with "not connected" until it dials in again; a new session
 starts its schedule again (integrity poll first).
 
-DNP3 without Secure Authentication has no authentication. Therefore:
+DNP3 without Secure Authentication or TLS has no authentication. Therefore:
 
 * the listener binds to `127.0.0.1` by default;
 * bound elsewhere, the connection's status note (`attr.warning`) says so,
   and names an empty `allowed_peers`;
 * `allowed_peers` closes every other peer before a byte is read;
-* run DNP3 over a VPN or a closed network; a `tcp_client` to an outstation
-  across an open network should go through a TLS tunnel.
+* run DNP3 over a VPN or a closed network, or use TLS (below).
+
+### TLS
+
+With `tls` the TCP kinds speak DNP3 over TLS (IEC 62351-3, as IEEE 1815
+profiles it): TLS 1.2 or 1.3 (rustls with the workspace's ring provider;
+nothing older is offered) under the DNP3 frames, often on port 19999. The
+params and their checks are those of the IEC 104 link. Certificates are
+given as PEM text; a private key is a secret (sealed, never shown in
+`~meta.cfg` or echoed in an error). A form that takes a secret on one
+line drops its line ends; the link puts them back.
+
+* A `tcp_client` trusts only `ca_pem` and checks `server_name` (else
+  `host`) in the outstation's certificate; with `cert_pem` + `key_pem` it
+  shows the master's certificate, which an outstation with mutual TLS
+  requires. A refused handshake ends the connection with `TLS: …` in
+  `error` (with TLS 1.3 an outstation that refuses the master's
+  certificate is seen at the first read: `read: invalid data`) and the
+  usual back-off.
+* A `tcp_listener` is the TLS server: it shows `cert_pem` + `key_pem` and,
+  with `client_ca_pem`, takes only outstations whose certificate those
+  CAs signed. Each handshake runs in the session's own task under
+  `timeout_ms`, after `allowed_peers`; a peer refused there is logged at
+  info and never becomes a session or a device. Without `client_ca_pem`
+  any peer is taken; off loopback, `attr.warning` says so.
+* The params are checked at Add/Edit: a certificate or key without
+  `tls`, `tls` without `ca_pem` (client) or `cert_pem` + `key_pem`
+  (listener), a text that is no PEM, a key that does not fit its
+  certificate.
+* Not done: Secure Authentication (SAv5, IEEE 1815 §7), revocation lists,
+  the renegotiation rules of IEC 62351-3 edition 1 (rustls has none).
 
 ## 9. Simulator
 
@@ -273,7 +309,9 @@ make points go offline, to stay silent and to answer with a wrong sequence.
 
 ## 10. Known limits
 
-* No Secure Authentication (SAv5), no DNP3 over TLS (use a tunnel).
+* No Secure Authentication (SAv5); TLS is the transport's only
+  authentication. The simulator binary has no TLS flags (the tests run it
+  over TLS in process: `sim::listen_tls`, `sim::dial_tls`).
 * Master only; no outstation side.
 * No file transfer, data sets, or octet strings as points. Freezes are
   the acknowledged forms; a periodic freeze runs on the master's clock
