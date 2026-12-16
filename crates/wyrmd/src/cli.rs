@@ -432,15 +432,16 @@ fn exit_code(code: i32) -> ExitCode {
 }
 
 /// A broker of a standby pair (ADR 0036): follow the other broker until it
-/// is away, then run as the active one; a non-primary active steps down
-/// and follows again when the primary is back.
+/// is away, then run as the active one; an active that the other active
+/// outranks (a newer term, or the primary on a tie) steps down and follows
+/// again.
 async fn run_with_standby(cfg: Config) -> Result<ExitCode, Error> {
-    use crate::standby::{follow_with, isolated, lease_lost, primary_is_back, Outcome};
+    use crate::standby::{follow_with, isolated, lease_lost, outranked, Outcome};
     use std::sync::atomic::{AtomicBool, Ordering};
     let exe = own_exe()?;
     let arbiters = crate::arbiter::Arbiters::of(&cfg)?;
     if arbiters.is_none() {
-        tracing::warn!("standby: no standby.arbiter: a split where both hosts reach a witness but not each other makes both brokers active (ADR 0036)");
+        tracing::warn!("standby: unsafe_without_arbiter: a split where both hosts reach a witness but not each other makes both brokers active (ADR 0036)");
     }
     let peer = cfg
         .standby
@@ -477,14 +478,15 @@ async fn run_with_standby(cfg: Config) -> Result<ExitCode, Error> {
             .as_ref()
             .and_then(crate::announce::Announcer::start);
         let ctl = daemon.control();
+        let term = ctl.broker_term();
         ctl.record(
             "system",
             AuditOp::Promoted,
             &peer,
             wyrm_core::Status::Ok,
-            "the other broker was away",
+            &format!("the other broker was away; term {term}"),
         );
-        tracing::warn!("standby: promoted; this broker is the active one now");
+        tracing::warn!(term, "standby: promoted; this broker is the active one now");
         let demoted = std::sync::Arc::new(AtomicBool::new(false));
         let flag = demoted.clone();
         let (ctl2, cfg2, peer2) = (ctl.clone(), cfg.clone(), peer.clone());
@@ -498,10 +500,10 @@ async fn run_with_standby(cfg: Config) -> Result<ExitCode, Error> {
                         tracing::warn!("standby: {why}; stepping down");
                     }
                     _ = stop_signal() => tracing::info!("stopping"),
-                    _ = primary_is_back(&cfg2) => {
+                    why = outranked(&cfg2) => {
                         flag.store(true, Ordering::SeqCst);
-                        ctl2.record("system", AuditOp::Demoted, &peer2, wyrm_core::Status::Ok, "the primary broker is back");
-                        tracing::warn!("standby: the primary is back; stepping down to follow it");
+                        ctl2.record("system", AuditOp::Demoted, &peer2, wyrm_core::Status::Ok, why);
+                        tracing::warn!("standby: {why}; stepping down to follow it");
                     }
                     _ = isolated(&cfg2, &ctl2) => {
                         flag.store(true, Ordering::SeqCst);
