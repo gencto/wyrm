@@ -358,6 +358,31 @@ in front of the server that goes silent, slow or drops connections, or
 (security None only) hides the server's `MaxNodesPerRead` from the client
 while the server still enforces it.
 
+**Interop with open62541.** An opt-in test runs the link against another
+OPC UA stack (open62541, C), skipped unless its variables are set:
+
+```
+tool/opcua-interop/build.sh          # open62541 (pinned commit, OpenSSL) into target/opcua-interop
+target/opcua-interop/tutorial_server_variable &      # listens on 4840
+OPCUA_INTEROP_SERVER=opc.tcp://127.0.0.1:4840/ \
+OPCUA_INTEROP_CLIENT=$PWD/target/opcua-interop/ua_client \
+  cargo test -p wyrm-link-opcua --test interop
+```
+
+`OPCUA_INTEROP_SERVER`: the link's client reads `ns=1;s=the.answer`
+(Int32) of open62541's tutorial server by reads and by subscription,
+writes it, sees the write in both, and refuses 0.5 for the Int32 before
+sending it. `OPCUA_INTEROP_CLIENT`: `tool/opcua-interop/ua_client.c`
+connects to the link's server over Basic256Sha256 SignAndEncrypt with a
+certificate made for the run, logs in as the writer, reads, writes and
+reads back a Double point and browses Objects. Run on 2026-12-16 against
+open62541 master `cfc741d`: both pass. Over security None, open62541 ≥ 1.5
+refuses to activate a session on the link's server ("nonce that is too
+short"): async-opcua answers ActivateSession with an empty server nonce on
+the None policy, while open62541 asks for 32 bytes on every policy. Use a
+signed endpoint for such clients (the server's default); open62541 1.4 and
+the link's own client do not check it.
+
 ## 9. Known limits
 
 - Subscriptions are of data changes only (no events); a node deleted on
