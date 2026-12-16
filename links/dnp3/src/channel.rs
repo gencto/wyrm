@@ -26,6 +26,7 @@
 use crate::app::{self, Function, Iin};
 use crate::link::{self, Control, Decoder, FrameError, Primary, Secondary};
 use crate::objects::{self, Data, Item, ObjError, PointType, PointValue};
+use crate::sav5::{self, SaError};
 use crate::transport::{self, Reassembly, Segment};
 use crate::IdentifyBy;
 use std::borrow::Cow;
@@ -305,6 +306,9 @@ pub enum ChanError {
     Timeout(u16),
     #[error("too many requests wait for the channel")]
     Full,
+    /// Secure Authentication refused or failed (SAv5).
+    #[error("outstation {0}: {1}")]
+    Auth(u16, SaError),
 }
 
 enum Cmd {
@@ -313,6 +317,7 @@ enum Cmd {
         function: Function,
         objects: Cow<'static, [u8]>,
         keep: Keep,
+        sa: Option<Arc<sav5::MasterCfg>>,
         reply: oneshot::Sender<Result<Answer, ChanError>>,
     },
     LinkStatus {
@@ -362,12 +367,26 @@ impl Chan {
         objects: impl Into<Cow<'static, [u8]>>,
         keep: Keep,
     ) -> Result<Answer, ChanError> {
+        self.request_with(dest, function, objects, keep, None).await
+    }
+
+    /// [`Chan::request`] with Secure Authentication (`sa`): session keys
+    /// are changed first when due, a challenge is answered.
+    pub async fn request_with(
+        &self,
+        dest: u16,
+        function: Function,
+        objects: impl Into<Cow<'static, [u8]>>,
+        keep: Keep,
+        sa: Option<Arc<sav5::MasterCfg>>,
+    ) -> Result<Answer, ChanError> {
         let (reply, rx) = oneshot::channel();
         self.queue(Cmd::App {
             dest,
             function,
             objects: objects.into(),
             keep,
+            sa,
             reply,
         })
         .await?;
@@ -449,6 +468,7 @@ pub fn start(
         tseq: HashMap::new(),
         aseq: HashMap::new(),
         addressed: HashSet::new(),
+        sa: HashMap::new(),
         pending: None,
         identity: None,
         counters: Arc::new(Counters::default()),
@@ -459,18 +479,39 @@ pub fn start(
     (chan, task.run(rd, rx))
 }
 
+/// Where a request is in Secure Authentication.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    /// The key status request (g120v4) is out.
+    KeyStatus,
+    /// The key change (g120v6) is out.
+    KeyChange,
+    /// The request itself is out.
+    Request,
+}
+
+/// An application request waiting for its response.
+struct AppReq {
+    dest: u16,
+    /// The sequence the next fragment must carry.
+    seq: u8,
+    keep: Keep,
+    reply: oneshot::Sender<Result<Answer, ChanError>>,
+    deadline: Instant,
+    sent: Instant,
+    answer: Answer,
+    started: bool,
+    function: Function,
+    objects: Cow<'static, [u8]>,
+    phase: Phase,
+    /// The last fragment sent for it, as sent (MACs are made over it).
+    apdu: Vec<u8>,
+    /// A challenge was answered.
+    challenged: bool,
+}
+
 enum Pending {
-    App {
-        dest: u16,
-        /// The sequence the next fragment must carry.
-        seq: u8,
-        keep: Keep,
-        reply: oneshot::Sender<Result<Answer, ChanError>>,
-        deadline: Instant,
-        sent: Instant,
-        answer: Answer,
-        started: bool,
-    },
+    App(Box<AppReq>),
     Link {
         dest: u16,
         reply: oneshot::Sender<Result<(), ChanError>>,
@@ -482,7 +523,8 @@ enum Pending {
 impl Pending {
     fn deadline(&self) -> Instant {
         match self {
-            Pending::App { deadline, .. } | Pending::Link { deadline, .. } => *deadline,
+            Pending::App(a) => a.deadline,
+            Pending::Link { deadline, .. } => *deadline,
         }
     }
 }
@@ -509,6 +551,9 @@ struct Task {
     /// from them are taken (and from the identified one of a listened
     /// session), any other source is dropped.
     addressed: HashSet<u16>,
+    /// Secure Authentication per outstation (SAv5): its session keys live
+    /// as long as this channel.
+    sa: HashMap<u16, sav5::Master>,
     pending: Option<Pending>,
     /// A listened session's identity and the outstation address it was
     /// identified with.
@@ -569,8 +614,8 @@ impl Task {
     fn end(&mut self, why: End) {
         debug!(session = self.cfg.id, "channel ends: {why}");
         match self.pending.take() {
-            Some(Pending::App { reply, .. }) => {
-                if reply.send(Err(ChanError::Closed(why.clone()))).is_err() {
+            Some(Pending::App(a)) => {
+                if a.reply.send(Err(ChanError::Closed(why.clone()))).is_err() {
                     trace!("the caller left");
                 }
             }
@@ -651,29 +696,58 @@ impl Task {
                 function,
                 objects,
                 keep,
+                sa,
                 reply,
             } => {
                 self.addressed.insert(dest);
-                let next = self.aseq.entry(dest).or_default();
-                let seq = *next;
-                *next = (seq + 1) & 0x0F;
-                self.send_apdu(dest, |apdu| {
-                    app::write_request(apdu, seq, function, &objects);
-                })
-                .await?;
-                self.pending = Some(Pending::App {
+                let phase = match sa {
+                    Some(cfg) => {
+                        let m = self
+                            .sa
+                            .entry(dest)
+                            .or_insert_with(|| sav5::Master::new(cfg.clone()));
+                        if **m.cfg() != *cfg {
+                            *m = sav5::Master::new(cfg);
+                        }
+                        if m.needs_keys(now) {
+                            Phase::KeyStatus
+                        } else {
+                            Phase::Request
+                        }
+                    }
+                    None => {
+                        self.sa.remove(&dest);
+                        Phase::Request
+                    }
+                };
+                let mut a = Box::new(AppReq {
                     dest,
-                    seq,
+                    seq: 0,
                     keep,
                     reply,
                     deadline,
-                    sent: Instant::now(),
-                    answer: Answer {
-                        sent_us: wyrm_core::clock::now_us(),
-                        ..Answer::default()
-                    },
+                    sent: now,
+                    answer: Answer::default(),
                     started: false,
+                    function,
+                    objects,
+                    phase,
+                    apdu: Vec::new(),
+                    challenged: false,
                 });
+                match phase {
+                    Phase::KeyStatus => {
+                        let objects = self
+                            .sa
+                            .get(&dest)
+                            .map(sav5::Master::status_request)
+                            .unwrap_or_default();
+                        self.send_step(&mut a, Function::AuthRequest, &objects)
+                            .await?;
+                    }
+                    _ => self.send_request(&mut a).await?,
+                }
+                self.pending = Some(Pending::App(a));
             }
             Cmd::LinkStatus { dest, reply } => {
                 self.addressed.insert(dest);
@@ -690,13 +764,149 @@ impl Task {
         Ok(())
     }
 
+    /// The next application sequence to `dest`.
+    fn next_seq(&mut self, dest: u16) -> u8 {
+        let next = self.aseq.entry(dest).or_default();
+        let seq = *next;
+        *next = (seq + 1) & 0x0F;
+        seq
+    }
+
+    /// Send `apdu` for request `a`, which now waits for its answer.
+    async fn send_fragment(&mut self, a: &mut AppReq, seq: u8, apdu: Vec<u8>) -> Result<(), End> {
+        self.send_apdu(a.dest, |out| out.extend_from_slice(&apdu))
+            .await?;
+        a.seq = seq;
+        a.apdu = apdu;
+        a.deadline = Instant::now() + self.cfg.timeout;
+        Ok(())
+    }
+
+    /// One authentication step of `a` (a new sequence).
+    async fn send_step(&mut self, a: &mut AppReq, f: Function, objects: &[u8]) -> Result<(), End> {
+        let seq = self.next_seq(a.dest);
+        self.send_fragment(a, seq, app::request(seq, f, objects))
+            .await
+    }
+
+    /// The request of `a` itself (in aggressive mode when that is on).
+    async fn send_request(&mut self, a: &mut AppReq) -> Result<(), End> {
+        let seq = self.next_seq(a.dest);
+        let aggressive = self
+            .sa
+            .get_mut(&a.dest)
+            .and_then(|m| m.aggressive(seq, a.function, &a.objects));
+        if aggressive.is_some() {
+            self.shared.lock().record(Outcome::Count(sav5::AGGRESSIVE));
+        }
+        let apdu = aggressive.unwrap_or_else(|| app::request(seq, a.function, &a.objects));
+        a.phase = Phase::Request;
+        self.send_fragment(a, seq, apdu).await?;
+        a.sent = Instant::now();
+        a.answer.sent_us = wyrm_core::clock::now_us();
+        Ok(())
+    }
+
+    /// End request `a` with authentication error `e`; the outstation's
+    /// session keys go (the next request changes them first).
+    fn auth_failed(&mut self, a: AppReq, e: SaError) {
+        debug!(
+            session = self.cfg.id,
+            outstation = a.dest,
+            "authentication: {e}"
+        );
+        if let Some(m) = self.sa.get_mut(&a.dest) {
+            m.drop_keys();
+        }
+        self.shared.lock().record(Outcome::Count(sav5::FAILURES));
+        if a.reply.send(Err(ChanError::Auth(a.dest, e))).is_err() {
+            trace!("the caller left");
+        }
+    }
+
+    /// An AUTH_RESPONSE from `src` (`apdu` whole, `objects` after its
+    /// header) for the request waiting.
+    async fn on_auth(&mut self, src: u16, seq: u8, apdu: &[u8], objects: &[u8]) -> Result<(), End> {
+        let mut a = match self.pending.take() {
+            Some(Pending::App(a)) if a.dest == src && a.seq == seq => a,
+            other => {
+                self.pending = other;
+                debug!(
+                    session = self.cfg.id,
+                    "AUTH_RESPONSE from {src} dropped: nothing asked"
+                );
+                self.shared.lock().record(Outcome::Count(DROPPED));
+                return Ok(());
+            }
+        };
+        let now = Instant::now();
+        let Some(m) = self.sa.get_mut(&src) else {
+            self.auth_failed(*a, SaError::Off);
+            return Ok(());
+        };
+        match a.phase {
+            Phase::KeyStatus => match m.key_change(objects) {
+                Ok(change) => {
+                    a.phase = Phase::KeyChange;
+                    self.send_step(&mut a, Function::AuthRequest, &change)
+                        .await?;
+                }
+                Err(e) => {
+                    self.auth_failed(*a, e);
+                    return Ok(());
+                }
+            },
+            Phase::KeyChange => match m.confirm(&a.apdu, objects, now) {
+                Ok(()) => {
+                    self.shared.lock().record(Outcome::Count(sav5::KEY_CHANGES));
+                    self.send_request(&mut a).await?;
+                }
+                Err(e) => {
+                    self.auth_failed(*a, e);
+                    return Ok(());
+                }
+            },
+            Phase::Request => {
+                if let Some(e) = sav5::Master::refused(objects) {
+                    self.auth_failed(*a, e);
+                    return Ok(());
+                }
+                if a.challenged {
+                    self.auth_failed(*a, SaError::Twice);
+                    return Ok(());
+                }
+                match m.reply(apdu, objects, &a.apdu) {
+                    Ok(reply) => {
+                        self.shared.lock().record(Outcome::Count(sav5::CHALLENGES));
+                        a.challenged = true;
+                        // the reply keeps the challenged request's sequence
+                        let request = std::mem::take(&mut a.apdu);
+                        self.send_fragment(
+                            &mut a,
+                            seq,
+                            app::request(seq, Function::AuthRequest, &reply),
+                        )
+                        .await?;
+                        a.apdu = request;
+                    }
+                    Err(e) => {
+                        self.auth_failed(*a, e);
+                        return Ok(());
+                    }
+                }
+            }
+        }
+        self.pending = Some(Pending::App(a));
+        Ok(())
+    }
+
     async fn on_deadline(&mut self, identify_at: Option<Instant>) -> Result<(), End> {
         let now = Instant::now();
         if let Some(p) = self.pending.take_if(|p| p.deadline() <= now) {
             self.shared.lock().record(Outcome::Timeout);
             match p {
-                Pending::App { dest, reply, .. } => {
-                    if reply.send(Err(ChanError::Timeout(dest))).is_err() {
+                Pending::App(a) => {
+                    if a.reply.send(Err(ChanError::Timeout(a.dest))).is_err() {
                         trace!("the caller left");
                     }
                 }
@@ -887,16 +1097,40 @@ impl Task {
                 return Ok(());
             }
         };
+        if r.function == Function::AuthResponse {
+            return self.on_auth(src, r.control.seq, apdu, r.objects).await;
+        }
         let unsolicited = r.function == Function::UnsolicitedResponse || r.control.uns;
+        if !unsolicited {
+            // a plain response to an authentication step: no SAv5 there
+            let step = match self.pending.take() {
+                Some(Pending::App(a))
+                    if a.dest == src && a.seq == r.control.seq && a.phase != Phase::Request =>
+                {
+                    Some(a)
+                }
+                other => {
+                    self.pending = other;
+                    None
+                }
+            };
+            if let Some(a) = step {
+                let why = if r.iin.intersects(Iin::ERRORS) {
+                    (r.iin & Iin::ERRORS).names().join(", ")
+                } else {
+                    "a plain response".to_owned()
+                };
+                self.auth_failed(*a, SaError::NotSupported(why));
+                return Ok(());
+            }
+        }
         let keep = match &self.pending {
             _ if unsolicited => Keep::Nothing,
-            Some(Pending::App {
-                dest,
-                seq,
-                started,
-                keep,
-                ..
-            }) if *dest == src && *seq == r.control.seq && (*started || r.control.fir) => *keep,
+            Some(Pending::App(a))
+                if a.dest == src && a.seq == r.control.seq && (a.started || r.control.fir) =>
+            {
+                a.keep
+            }
             _ => {
                 debug!(
                     session = self.cfg.id,
@@ -954,37 +1188,30 @@ impl Task {
             return Ok(());
         }
         let timeout = self.cfg.timeout;
-        let Some(Pending::App {
-            seq,
-            deadline,
-            answer,
-            started,
-            ..
-        }) = self.pending.as_mut()
-        else {
+        let Some(Pending::App(a)) = self.pending.as_mut() else {
             return Ok(());
         };
-        if !*started {
-            answer.recv_us = wyrm_core::clock::now_us();
-            *started = true;
+        if !a.started {
+            a.answer.recv_us = wyrm_core::clock::now_us();
+            a.started = true;
         }
-        answer.iin |= r.iin;
-        answer.items.extend(kept);
-        if answer.error.is_none() {
-            answer.error = error;
+        a.answer.iin |= r.iin;
+        a.answer.items.extend(kept);
+        if a.answer.error.is_none() {
+            a.answer.error = error;
         }
         if !r.control.fin {
-            *seq = (*seq + 1) & 0x0F;
-            *deadline = Instant::now() + timeout;
+            a.seq = (a.seq + 1) & 0x0F;
+            a.deadline = Instant::now() + timeout;
             return Ok(());
         }
-        if let Some(Pending::App {
-            reply,
-            sent,
-            answer,
-            ..
-        }) = self.pending.take()
-        {
+        if let Some(Pending::App(a)) = self.pending.take() {
+            let AppReq {
+                reply,
+                sent,
+                answer,
+                ..
+            } = *a;
             let rtt = sent.elapsed();
             let o = if answer.iin.intersects(Iin::ERRORS) {
                 Outcome::Exception(rtt)

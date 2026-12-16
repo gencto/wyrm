@@ -34,6 +34,8 @@
 //!   objects OBJECT_UNKNOWN (device attributes, g80 reads).
 //! * A session starts with a null unsolicited response (IIN1.7 set) when
 //!   `unsolicited` is on.
+//! * With `sav5` each session challenges a master's critical requests
+//!   before they reach this owner ([`crate::sav5`], in `session.rs`).
 
 use crate::app::{self, CommandStatus, Function, Iin, IinBit};
 use crate::listener::Net;
@@ -83,6 +85,8 @@ pub struct Cfg {
     pub tls: Option<Arc<rustls::ServerConfig>>,
     /// The TLS takes only masters with a certificate of `client_ca_pem`.
     pub client_auth: bool,
+    /// Secure Authentication (SAv5) of masters, when it is on.
+    pub sav5: Option<Arc<crate::sav5::OutstationCfg>>,
 }
 
 /// One object served.
@@ -185,6 +189,8 @@ pub struct Server {
     /// Fragments to send once the values are published.
     outbox: Vec<(mpsc::Sender<Down>, Down)>,
     next_event: u64,
+    /// SAv5 counters of every session.
+    sav5_stats: Arc<crate::sav5::Stats>,
 }
 
 impl Drop for Server {
@@ -244,14 +250,18 @@ pub async fn open(cfg: Cfg) -> Result<Server, DriverError> {
         .map(|a| a.to_string())
         .collect();
     let note = (!wide.is_empty() && !(cfg.tls.is_some() && cfg.client_auth)).then(|| {
-        let what = if cfg.tls.is_some() {
-            "TLS without client_ca_pem takes any master"
+        let what = match (cfg.tls.is_some(), cfg.sav5.is_some()) {
+            (true, _) => "TLS without client_ca_pem takes any master",
+            (false, true) => "DNP3 without TLS has no authentication of reads",
+            (false, false) => "DNP3 without Secure Authentication or TLS has no authentication",
+        };
+        let does = if cfg.sav5.is_some() {
+            "reads the served values (commands need SAv5)"
         } else {
-            "DNP3 without Secure Authentication or TLS has no authentication"
+            "reads the served values and sends the commands a master may send"
         };
         format!(
-            "listening on {}, not loopback: {what}, any host that reaches this port reads the \
-             served values and sends the commands a master may send{}",
+            "listening on {}, not loopback: {what}, any host that reaches this port {does}{}",
             wide.join(", "),
             if cfg.allowed.is_empty() {
                 " (allowed_peers is empty)"
@@ -263,10 +273,13 @@ pub async fn open(cfg: Cfg) -> Result<Server, DriverError> {
     let (tx, rx) = mpsc::channel(QUEUE);
     let served = Arc::new(RwLock::new(ServedAddrs::default()));
     let places = Arc::new(Semaphore::new(cfg.max_clients));
+    let sav5_stats = Arc::new(crate::sav5::Stats::default());
     let scfg = session::Cfg {
         master: cfg.master,
         timeout: cfg.timeout,
         served: served.clone(),
+        sav5: cfg.sav5.clone(),
+        sav5_stats: sav5_stats.clone(),
     };
     let (acfg, ascfg) = (cfg.clone(), scfg);
     let task = tokio::spawn(async move {
@@ -293,6 +306,7 @@ pub async fn open(cfg: Cfg) -> Result<Server, DriverError> {
         pending: None,
         changed: Vec::new(),
         outbox: Vec::new(),
+        sav5_stats,
         next_event: 1,
     })
 }
@@ -739,6 +753,17 @@ fn static_type(g: u8) -> Option<PointType> {
 impl Server {
     pub fn note(&self) -> Option<String> {
         self.note.clone()
+    }
+
+    /// The SAv5 counters' increases since the last call, as diagnostics.
+    pub fn take_outcomes(&self) -> Vec<wyrm_link_sdk::driver::Outcome> {
+        let mut out = Vec::new();
+        for (name, n) in self.sav5_stats.take() {
+            for _ in 0..n.min(1024) {
+                out.push(wyrm_link_sdk::driver::Outcome::Count(name));
+            }
+        }
+        out
     }
 
     /// The sessions: peer and the addresses each has state of.
