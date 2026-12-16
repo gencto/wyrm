@@ -30,7 +30,7 @@ What the server needs:
   `application/<id>/device/+/command/down`. ChirpStack can also make a
   client certificate per application (*Application ▸ Integrations ▸ MQTT ▸
   Get certificate*): put it in `cert_pem`/`key_pem`.
-- **The Things Stack**: *Applications ▸ <app> ▸ Integrations ▸ MQTT* shows
+- **The Things Stack**: *Applications ▸ `<app>` ▸ Integrations ▸ MQTT* shows
   the server address and the username (`<app>@ttn` on The Things Network);
   generate an API key there and give it as the password.
 
