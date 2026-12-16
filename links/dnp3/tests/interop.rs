@@ -4,7 +4,9 @@
 //! wyrm-link-dnp3 --test interop -- --ignored`; build steps in
 //! `tool/dnp3-interop/README.md`). The outstation listens on loopback as
 //! address 1024 for master 1, takes value changes on stdin and prints the
-//! commands it operates.
+//! commands it operates. `DNP3_INTEROP_MASTER` names an opendnp3 master
+//! (`tool/dnp3-interop/master.cpp`) that reads the link's outstation side
+//! (`tcp_server`) and prints what it gets.
 
 #![allow(
     clippy::unwrap_used,
@@ -56,10 +58,16 @@ impl Outstation {
     /// `at` = the port it listens on, or `dial:<port>` to dial in to a
     /// master that listens there.
     fn start(at: &str, tls: &[&str]) -> Option<Outstation> {
-        let bin = std::env::var("DNP3_INTEROP_OUTSTATION").ok()?;
+        Self::run("DNP3_INTEROP_OUTSTATION", at, tls)
+    }
+
+    /// The program `env` names (an outstation or a master) with `at` and
+    /// `rest` as its arguments.
+    fn run(env: &str, at: &str, rest: &[&str]) -> Option<Outstation> {
+        let bin = std::env::var(env).ok()?;
         let mut child = Command::new(bin)
             .arg(at)
-            .args(tls)
+            .args(rest)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -400,4 +408,172 @@ async fn an_opendnp3_outstation_dials_in() {
     })
     .await;
     h.stop().await;
+}
+
+/// The outstation side (`tcp_server`) read and commanded by an opendnp3
+/// master: static values, events, select/operate, a freeze, refusals.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs DNP3_INTEROP_MASTER (an opendnp3 build)"]
+async fn an_opendnp3_master_reads_and_commands_the_outstation_side() {
+    let port = free_port();
+    let by_master = ("writable_by_master", Value::Bool(true));
+    let float = ("ao_variation", Value::from("float32"));
+    let pts = map(&[
+        ("bi_0", pt("binary_input", 0, &[])),
+        ("dbi_0", pt("double_bit_input", 0, &[])),
+        ("cnt_0", pt("counter", 0, &[])),
+        ("fcnt_0", pt("frozen_counter", 0, &[])),
+        ("ai_0", pt("analog_input", 0, std::slice::from_ref(&float))),
+        ("ai_1", pt("analog_input", 1, &[])),
+        (
+            "bo_0",
+            pt("binary_output", 0, std::slice::from_ref(&by_master)),
+        ),
+        ("bo_1", pt("binary_output", 1, &[])),
+        ("ao_0", pt("analog_output", 0, &[by_master, float])),
+    ]);
+    let tree = Tree(map(&[(
+        "connections",
+        map(&[(
+            "srv",
+            map(&[
+                ("kind", "tcp_server".into()),
+                ("listen_port", Value::UInt(port.into())),
+                (
+                    "devices",
+                    map(&[(
+                        "o1",
+                        map(&[("outstation_address", Value::UInt(1024)), ("points", pts)]),
+                    )]),
+                ),
+            ]),
+        )]),
+    )]));
+    let h = H::start(tree).await;
+    let w = || Some(h.ptok(Perm::Write));
+    for (p, v) in [
+        ("bi_0", Value::Bool(true)),
+        ("dbi_0", Value::UInt(2)),
+        ("cnt_0", Value::UInt(42)),
+        ("ai_0", Value::Float(21.5)),
+        ("ai_1", Value::Float(-7.0)),
+        ("bo_1", Value::Bool(false)),
+    ] {
+        let a = h.set(&format!("srv/o1/{p}"), v, w()).await;
+        assert_eq!(status(&a), Some(Status::Ok), "{p}: {:?}", a.err);
+    }
+    let Some(mut m) = Outstation::run("DNP3_INTEROP_MASTER", &port.to_string(), &[]) else {
+        panic!("set DNP3_INTEROP_MASTER");
+    };
+    // the startup integrity poll: values and their flags (opendnp3 keeps
+    // the state bits of binaries in them: 129 = ONLINE + state)
+    for line in [
+        "VAL bi 0 1 129 ",
+        "VAL dbi 0 2 129 ",
+        "VAL cnt 0 42 1 ",
+        "VAL ai 0 21.5 1 ",
+        "VAL ai 1 -7 1 ",
+        "VAL bo 1 0 1 ",
+    ] {
+        wait(line, || m.printed(line)).await;
+    }
+    // never set: RESTART, not ONLINE
+    wait("ao 0 not valid", || m.printed("VAL ao 0 0 2 ")).await;
+    // a change: an event (unsolicited once the master enabled it)
+    let a = h.set("srv/o1/ai_0", 30.25, w()).await;
+    assert_eq!(status(&a), Some(Status::Ok));
+    wait("ai 0 event", || m.printed("VAL ai 0 30.25 1 ")).await;
+    // commands
+    m.send("crob 0 1");
+    wait("crob done", || m.printed("CMD SUCCESS SUCCESS")).await;
+    wait("bo_0 in the tree", || {
+        val(&h, "srv/o1/bo_0") == Some(Value::Bool(true))
+    })
+    .await;
+    m.send("ao 0 12.5");
+    wait("ao in the tree", || {
+        val(&h, "srv/o1/ao_0") == Some(Value::Float(12.5))
+    })
+    .await;
+    wait("ao event", || m.printed("VAL ao 0 12.5 1 ")).await;
+    m.send("direct_ao 0 4");
+    wait("direct ao", || {
+        val(&h, "srv/o1/ao_0") == Some(Value::Float(4.0))
+    })
+    .await;
+    m.send("crob 1 1");
+    wait("crob 1 refused", || m.printed("NOT_SUPPORTED")).await;
+    assert_eq!(val(&h, "srv/o1/bo_1"), Some(Value::Bool(false)));
+    // a freeze
+    m.send("freeze");
+    wait("freeze", || m.printed("TASK freeze SUCCESS")).await;
+    wait("fcnt_0", || {
+        val(&h, "srv/o1/fcnt_0") == Some(Value::UInt(42))
+    })
+    .await;
+    m.send("integrity");
+    wait("fcnt 0", || m.printed("VAL fcnt 0 42 1 ")).await;
+    // not done: a restart
+    m.send("restart");
+    wait("restart refused", || {
+        m.out
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|l| l.starts_with("TASK restart") && !l.ends_with("SUCCESS"))
+    })
+    .await;
+    m.send("quit");
+    h.stop().await;
+}
+
+/// The outstation side over mutual TLS, read by an opendnp3 master
+/// (OpenSSL client).
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs DNP3_INTEROP_MASTER (an opendnp3 build with DNP3_TLS)"]
+async fn an_opendnp3_master_reads_the_outstation_side_over_tls() {
+    let ca = new_ca();
+    let dir = std::env::temp_dir().join(format!("dnp3-interop-m-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (cert, key) = leaf(&ca, "master.test");
+    let paths = ["ca.pem", "cert.pem", "key.pem"].map(|n| dir.join(n));
+    for (p, text) in paths.iter().zip([&ca.pem, &cert, &key]) {
+        std::fs::write(p, text).unwrap();
+    }
+    let args: Vec<&str> = paths.iter().map(|p| p.to_str().unwrap()).collect();
+    let (scert, skey) = leaf(&ca, "outstation.test");
+    let port = free_port();
+    let tree = Tree(map(&[(
+        "connections",
+        map(&[(
+            "srv",
+            map(&[
+                ("kind", "tcp_server".into()),
+                ("listen_port", Value::UInt(port.into())),
+                ("tls", Value::Bool(true)),
+                ("cert_pem", Value::from(scert.as_str())),
+                ("key_pem", Value::from(skey.as_str())),
+                ("client_ca_pem", Value::from(ca.pem.as_str())),
+                (
+                    "devices",
+                    map(&[(
+                        "o1",
+                        map(&[
+                            ("outstation_address", Value::UInt(1024)),
+                            ("points", map(&[("ai_0", pt("analog_input", 0, &[]))])),
+                        ]),
+                    )]),
+                ),
+            ]),
+        )]),
+    )]));
+    let h = H::start(tree).await;
+    let a = h.set("srv/o1/ai_0", 21.0, Some(h.ptok(Perm::Write))).await;
+    assert_eq!(status(&a), Some(Status::Ok), "{:?}", a.err);
+    let Some(m) = Outstation::run("DNP3_INTEROP_MASTER", &port.to_string(), &args) else {
+        panic!("set DNP3_INTEROP_MASTER");
+    };
+    wait("ai 0 over TLS", || m.printed("VAL ai 0 21 1 ")).await;
+    h.stop().await;
+    let _ = std::fs::remove_dir_all(&dir);
 }

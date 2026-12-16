@@ -1,4 +1,4 @@
-//! DNP3 master (IEEE 1815) on the driver framework (ADR 0004, ADR 0059
+//! DNP3 master and outstation (IEEE 1815) on the driver framework (ADR 0004, ADR 0059
 //! part 3).
 //!
 //! Tree: `<conn>/<outstation>/[<folder>/…]<point>`. A connection is one
@@ -45,8 +45,10 @@
 //!   or 1.3 trusting `ca_pem`; a `tcp_listener` is the TLS server and, with
 //!   `client_ca_pem`, takes only outstations those CAs signed.
 //!
-//! Not supported: Secure Authentication (SAv5), the outstation side, file
-//! transfer, data sets.
+//! * **Outstation side**: a `tcp_server` connection serves the tree to DNP3
+//!   masters ([`outstation`]; ADR 0024 server kind).
+//!
+//! Not supported: Secure Authentication (SAv5), file transfer, data sets.
 
 #![forbid(unsafe_code)]
 
@@ -57,6 +59,8 @@ mod decode;
 pub mod link;
 pub mod listener;
 pub mod objects;
+pub mod outstation;
+mod session;
 #[cfg(feature = "sim")]
 pub mod sim;
 pub mod tls;
@@ -79,8 +83,8 @@ use wyrm_core::{ActionMeta, NodeMeta, Perm, Status, TypeCode, Value};
 use wyrm_link_sdk::driver::params::ParamSpec;
 // Traits (type namespace) beside the derive macros of the same name.
 use wyrm_link_sdk::driver::{
-    Arrival, Driver, DriverError, FolderImport, Framework, Later, Level, Outcome, ParamEnum,
-    Params, PointId, Reading, Target,
+    Arrival, Changed, Driver, DriverError, FolderImport, Framework, Later, Level, Outcome,
+    ParamEnum, Params, PointId, Reading, Remote, Served, Target,
 };
 use wyrm_link_sdk::{Args, LinkError, ParamEnum, Params};
 
@@ -350,7 +354,159 @@ impl Params for TcpListenerConn {
     }
 }
 
-/// A connection: one of three kinds, each with its own `add_*` action.
+/// The fields of the outstation side.
+#[derive(Debug, Clone, PartialEq, Params)]
+pub struct ServerParams {
+    #[param(
+        default = "127.0.0.1",
+        display = "Listen host",
+        desc = "DNP3 without Secure Authentication has no authentication: another address \
+                lets any host that reaches the port read and command what is served"
+    )]
+    pub listen_host: String,
+    #[param(default = 20000, min = 1, display = "Listen port")]
+    pub listen_port: u16,
+    #[param(
+        default = 1,
+        min = 0,
+        max = 65519,
+        display = "Master address",
+        desc = "frames from another source address are dropped"
+    )]
+    pub master_address: u16,
+    #[param(
+        default = "",
+        display = "Allowed peers",
+        placeholder = "10.0.0.0/8, 192.168.1.7",
+        desc = "IP addresses or networks; others are closed at once. Empty: any"
+    )]
+    pub allowed_peers: String,
+    #[param(default = 1, min = 1, max = 16, display = "Masters at most")]
+    pub max_clients: u32,
+    #[param(
+        default = true,
+        display = "Unsolicited",
+        desc = "send unsolicited responses (a null one at the start, then events of the \
+                classes a master enables)"
+    )]
+    pub unsolicited: bool,
+    #[param(
+        default = 1000,
+        min = 10,
+        max = 100000,
+        display = "Event buffer",
+        desc = "events kept per master and outstation; the oldest go when it is full"
+    )]
+    pub event_buffer: u32,
+    #[param(
+        default = 10,
+        min = 1,
+        max = 60,
+        display = "Select timeout (s)",
+        desc = "an OPERATE must follow its SELECT within this time"
+    )]
+    pub select_s: u32,
+    #[param(
+        default = 5000,
+        min = 100,
+        max = 60000,
+        display = "Timeout (ms)",
+        desc = "a confirm waited for (an unsolicited response is sent again after it), and a \
+                master's TLS handshake"
+    )]
+    pub timeout_ms: u32,
+    #[param(
+        default = false,
+        display = "TLS",
+        desc = "masters connect over TLS 1.2 or 1.3 (IEC 62351-3; the port is often 19999)"
+    )]
+    pub tls: bool,
+    #[param(
+        default = "",
+        display = "Certificate (PEM)",
+        editor = "textarea",
+        desc = "with TLS: the outstation's certificate (and its chain); with key_pem"
+    )]
+    pub cert_pem: String,
+    #[param(
+        default = "",
+        display = "Client CA certificates (PEM)",
+        editor = "textarea",
+        desc = "with TLS: only masters whose certificate one of these signed; empty: any"
+    )]
+    pub client_ca_pem: String,
+}
+
+/// The outstation side: the fields, the networks `allowed_peers` parses
+/// to and the secret key of the outstation's certificate.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TcpServerConn {
+    pub p: ServerParams,
+    pub allowed: Vec<listener::Net>,
+    pub key: tls::Key,
+}
+
+impl TcpServerConn {
+    /// The TLS masters connect with; `None` without TLS.
+    fn tls(&self) -> wyrm_link_sdk::Result<Option<Arc<rustls::ServerConfig>>> {
+        if !self.p.tls {
+            if !self.p.cert_pem.trim().is_empty()
+                || !self.p.client_ca_pem.trim().is_empty()
+                || !self.key.is_empty()
+            {
+                return Err(LinkError::invalid_parameter(
+                    "cert_pem, key_pem and client_ca_pem need tls",
+                ));
+            }
+            return Ok(None);
+        }
+        tls::server_config(&self.p.cert_pem, &self.key, &self.p.client_ca_pem).map(Some)
+    }
+
+    fn cfg(&self) -> wyrm_link_sdk::Result<outstation::Cfg> {
+        let tls = self.tls()?;
+        Ok(outstation::Cfg {
+            listen_host: self.p.listen_host.clone(),
+            listen_port: self.p.listen_port,
+            allowed: self.allowed.clone(),
+            max_clients: usize::try_from(self.p.max_clients).unwrap_or(1),
+            master: self.p.master_address,
+            timeout: Duration::from_millis(self.p.timeout_ms.into()),
+            select: Duration::from_secs(self.p.select_s.into()),
+            unsolicited: self.p.unsolicited,
+            max_events: usize::try_from(self.p.event_buffer).unwrap_or(1000),
+            client_auth: tls.is_some() && !self.p.client_ca_pem.trim().is_empty(),
+            tls,
+        })
+    }
+}
+
+impl Params for TcpServerConn {
+    fn schema() -> Vec<ParamSpec> {
+        tls::with_key(ServerParams::schema())
+    }
+
+    fn from_map(m: &BTreeMap<String, Value>) -> wyrm_link_sdk::Result<Self> {
+        let p = ServerParams::from_map(m)?;
+        let allowed = listener::parse_allowed(&p.allowed_peers)
+            .map_err(|e| LinkError::invalid_parameter(format!("allowed_peers: {e}")))?;
+        let c = TcpServerConn {
+            p,
+            allowed,
+            key: tls::Key::of(m)?,
+        };
+        c.tls()?;
+        Ok(c)
+    }
+
+    fn to_map(&self) -> BTreeMap<String, Value> {
+        let mut m = self.p.to_map();
+        m.insert(tls::KEY.into(), self.key.value());
+        m
+    }
+}
+
+/// A connection: one of four kinds, each with its own `add_*` action.
 #[derive(Debug, Clone, PartialEq, Params)]
 pub enum Conn {
     #[param(name = "tcp_client", display = "TCP client")]
@@ -359,6 +515,8 @@ pub enum Conn {
     Serial(SerialConn),
     #[param(name = "tcp_listener", display = "TCP listener")]
     Listener(TcpListenerConn),
+    #[param(name = "tcp_server", display = "TCP server (outstation)")]
+    Server(TcpServerConn),
 }
 
 impl Conn {
@@ -367,6 +525,7 @@ impl Conn {
             Conn::TcpClient(c) => c.p.timeout_ms,
             Conn::Serial(c) => c.timeout_ms,
             Conn::Listener(c) => c.p.timeout_ms,
+            Conn::Server(c) => c.p.timeout_ms,
         };
         Duration::from_millis(ms.into())
     }
@@ -376,6 +535,7 @@ impl Conn {
             Conn::TcpClient(c) => c.p.master_address,
             Conn::Serial(c) => c.master_address,
             Conn::Listener(c) => c.p.master_address,
+            Conn::Server(c) => c.p.master_address,
         }
     }
 }
@@ -535,8 +695,28 @@ pub struct Point {
     pub on_ms: u32,
     #[param(default = 0, min = 0, display = "Off time (ms)")]
     pub off_ms: u32,
-    #[param(enum, default = "int32", display = "Analog output variation")]
+    #[param(
+        enum,
+        default = "int32",
+        display = "Analog variation",
+        desc = "an analog output's command; on a tcp_server, the variation an analog input or \
+                output is served in"
+    )]
     pub ao_variation: AoVariation,
+    #[param(
+        default = false,
+        display = "Writable by master",
+        desc = "on a tcp_server: a master's commands (CROB, analog output) set this output"
+    )]
+    pub writable_by_master: bool,
+    #[param(
+        default = 1,
+        min = 0,
+        max = 3,
+        display = "Event class",
+        desc = "on a tcp_server: a change is an event of this class; 0: no events"
+    )]
+    pub event_class: u8,
 }
 
 impl Point {
@@ -568,8 +748,26 @@ enum Mode {
     Listener(IdentifyBy),
 }
 
-/// The open connection as the driver holds it.
-pub struct Transport {
+/// The open connection as the driver holds it: a master's channel or
+/// listener, or the outstation side.
+pub enum Transport {
+    Master(Master),
+    Outstation(Box<outstation::Server>),
+}
+
+impl Transport {
+    fn master(&self) -> Result<&Master, DriverError> {
+        match self {
+            Transport::Master(m) => Ok(m),
+            Transport::Outstation(_) => Err(DriverError::Device(
+                "a tcp_server serves its outstations: it does not poll them".into(),
+            )),
+        }
+    }
+}
+
+/// A master's channel (or a listener of channels).
+pub struct Master {
     shared: Arc<Shared>,
     mode: Mode,
     arrivals: Option<mpsc::Receiver<Arrival<Dev>>>,
@@ -592,7 +790,7 @@ fn not_connected(addr: u16) -> DriverError {
     DriverError::Device(format!("outstation {addr} is not connected"))
 }
 
-impl Transport {
+impl Master {
     fn station(&self, dev: &Dev) -> Result<Station, DriverError> {
         let addr = dev.p.outstation_address;
         let (chan, key) = match &self.mode {
@@ -840,6 +1038,16 @@ impl Station {
             self.with_out(|o| o.unsolicited_set = true);
         }
         Ok(())
+    }
+}
+
+/// The state a CROB sets: on for LATCH_ON, PULSE_ON and CLOSE, off for
+/// the rest.
+fn crob_on(c: &Crob) -> bool {
+    match c.tcc {
+        Ok(TripClose::Close) => true,
+        Ok(TripClose::Trip) => false,
+        _ => matches!(c.op, Ok(OpType::LatchOn | OpType::PulseOn)),
     }
 }
 
@@ -1348,6 +1556,18 @@ async fn restart(st: Station, args: Value, cold: bool) -> Result<Value, LinkErro
 }
 
 fn sessions(t: &Transport) -> Value {
+    let t = match t {
+        Transport::Master(m) => m,
+        Transport::Outstation(s) => {
+            let rows = s.sessions().into_iter().map(|(id, peer)| {
+                row([
+                    ("session", Value::UInt(id)),
+                    ("peer", Value::Str(peer.to_string())),
+                ])
+            });
+            return Value::Array(rows.collect());
+        }
+    };
     let st = t.shared.lock();
     let rows = st.sessions.iter().map(|(identity, s)| {
         let identity = match identity {
@@ -1418,13 +1638,13 @@ fn channel_transport(conn: &Conn, io: Box<dyn channel::Io>) -> Transport {
         id: listener::next_session(),
     };
     let (chan, task) = channel::start(io, cfg, shared.clone(), channel::Role::Client);
-    Transport {
+    Transport::Master(Master {
         shared,
         mode: Mode::Channel(chan),
         arrivals: None,
         note: None,
         _task: Task(tokio::spawn(task)),
-    }
+    })
 }
 
 async fn open_listener(conn: &Conn, c: &TcpListenerConn) -> Result<Transport, DriverError> {
@@ -1467,14 +1687,14 @@ async fn open_listener(conn: &Conn, c: &TcpListenerConn) -> Result<Transport, Dr
         tls: tls.map(tokio_rustls::TlsAcceptor::from),
     };
     let task = tokio::spawn(listener::accept(bound, cfg, shared.clone()));
-    Ok(Transport {
+    Ok(Transport::Master(Master {
         shared,
         mode: Mode::Listener(c.p.identify_by),
         // without auto_add nothing is reported: wait for ever, never "closed"
         arrivals: c.p.auto_add.then_some(rx),
         note,
         _task: Task(task),
-    })
+    }))
 }
 
 pub struct Dnp3Driver;
@@ -1530,11 +1750,17 @@ impl Driver for Dnp3Driver {
                 Ok(channel_transport(conn, Box::new(port)))
             }
             Conn::Listener(c) => open_listener(conn, c).await,
+            Conn::Server(c) => {
+                let cfg = c.cfg().map_err(|e| DriverError::Transport(e.to_string()))?;
+                Ok(Transport::Outstation(Box::new(
+                    outstation::open(cfg).await?,
+                )))
+            }
         }
     }
 
     async fn ping(t: &mut Transport, dev: &Dev) -> Result<(), DriverError> {
-        let st = t.station(dev)?;
+        let st = t.master()?.station(dev)?;
         st.chan.link_status(st.addr).await.map_err(|e| st.error(e))
     }
 
@@ -1564,24 +1790,29 @@ impl Driver for Dnp3Driver {
                 .map(|(id, _)| Reading::untimed(id.clone(), Err(e.clone())))
                 .collect()
         };
-        let st = match t.station(dev) {
+        let st = match t.master().and_then(|m| m.station(dev)) {
             Ok(st) => st,
             Err(e) => return all(e),
         };
         if let Err(e) = st.refresh(dev).await {
             return all(e);
         }
-        let mut state = t.shared.lock();
+        let mut state = st.shared.lock();
         readings(state.out(st.key, st.chan.session), dev, plan)
     }
 
     async fn write(
         t: &mut Transport,
         dev: &Dev,
-        _id: &str,
+        id: &str,
         p: &Point,
         v: &Value,
     ) -> Result<(), DriverError> {
+        let t = match t {
+            Transport::Master(m) => m,
+            // the value set is the value served
+            Transport::Outstation(s) => return s.set(dev.p.outstation_address, id, p, v),
+        };
         if !p.writes() {
             return Err(DriverError::Point("point is read-only".into()));
         }
@@ -1791,7 +2022,7 @@ impl Driver for Dnp3Driver {
         let Target::Device { dev, .. } = target else {
             return None;
         };
-        let st = match t.station(dev) {
+        let st = match t.master().and_then(|m| m.station(dev)) {
             Ok(st) => st,
             Err(e) => {
                 let e = match e {
@@ -1821,7 +2052,10 @@ impl Driver for Dnp3Driver {
     }
 
     fn take_outcomes(t: &mut Transport) -> Vec<Outcome> {
-        t.shared.lock().take_outcomes()
+        match t {
+            Transport::Master(m) => m.shared.lock().take_outcomes(),
+            Transport::Outstation(_) => Vec::new(),
+        }
     }
 
     fn listens(conn: &Conn) -> bool {
@@ -1829,6 +2063,9 @@ impl Driver for Dnp3Driver {
     }
 
     async fn arrivals(t: &mut Transport) -> Result<Arrival<Dev>, DriverError> {
+        let Transport::Master(t) = t else {
+            return std::future::pending().await;
+        };
         match t.arrivals.as_mut() {
             Some(rx) => rx
                 .recv()
@@ -1846,6 +2083,58 @@ impl Driver for Dnp3Driver {
     }
 
     fn status_note(t: &Transport) -> Option<String> {
-        t.note.clone()
+        match t {
+            Transport::Master(m) => m.note.clone(),
+            Transport::Outstation(s) => s.note(),
+        }
+    }
+
+    /// `tcp_server` ([`outstation`]).
+    fn is_server(conn: &Conn) -> bool {
+        matches!(conn, Conn::Server(_))
+    }
+
+    fn serve(t: &mut Transport, devs: &[Served<'_, Self>]) -> Vec<(String, String)> {
+        match t {
+            Transport::Outstation(s) => s.serve(devs),
+            Transport::Master(_) => Vec::new(),
+        }
+    }
+
+    async fn remote(t: &mut Transport) -> Result<(), DriverError> {
+        match t {
+            Transport::Outstation(s) => s.remote().await,
+            Transport::Master(_) => std::future::pending().await,
+        }
+    }
+
+    fn apply_remote(t: &mut Transport, since: Instant) -> Remote {
+        match t {
+            Transport::Outstation(s) => s.apply_remote(since),
+            Transport::Master(_) => Remote {
+                dev: None,
+                done: None,
+            },
+        }
+    }
+
+    fn take_changed(t: &mut Transport) -> Vec<Changed> {
+        match t {
+            Transport::Outstation(s) => s.take_changed(),
+            Transport::Master(_) => Vec::new(),
+        }
+    }
+
+    fn server_actions(level: Level, _kind: &str) -> Vec<(&'static str, ActionMeta)> {
+        match level {
+            Level::Connection => vec![(
+                "sessions",
+                <()>::action()
+                    .level(Perm::Read)
+                    .display("Sessions")
+                    .result(ActionResult::Type(TypeCode::Array)),
+            )],
+            Level::Device => Vec::new(),
+        }
     }
 }

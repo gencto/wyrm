@@ -137,7 +137,7 @@ impl Flags {
     pub const RESTART: Flags = Flags(0x02);
     pub const COMM_LOST: Flags = Flags(0x04);
     /// The state bit of a binary object (bit 7).
-    const STATE: u8 = 0x80;
+    pub const STATE: u8 = 0x80;
 
     pub fn bits(self) -> u8 {
         self.0

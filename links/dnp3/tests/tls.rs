@@ -15,7 +15,7 @@ use rcgen::{BasicConstraints, CertificateParams, IsCa, Issuer, KeyPair};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
-use wyrm_core::Value;
+use wyrm_core::{Perm, Value};
 use wyrm_link_dnp3::objects::PointType;
 use wyrm_link_dnp3::sim::{self, Config};
 use wyrm_link_dnp3::{tls, Dnp3};
@@ -310,4 +310,59 @@ fn tls_params_are_checked_and_the_key_is_never_shown() {
     bad.push(("key_pem", Value::from("SECRET-NOT-PEM")));
     let e = parse(&bad).unwrap_err().to_string();
     assert!(!e.contains("SECRET"), "{e}");
+}
+
+/// The outstation side (`tcp_server`) over mutual TLS: the link's own
+/// master reads it, a master without the CA's certificate does not.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_outstation_side_serves_over_mutual_tls() {
+    let ca = new_ca();
+    let (scert, skey) = leaf(&ca, "outstation.test");
+    let port = free_port();
+    let server = map(&[
+        ("kind", Value::from("tcp_server")),
+        ("listen_port", Value::UInt(port.into())),
+        ("tls", Value::Bool(true)),
+        ("cert_pem", Value::from(scert.as_str())),
+        ("key_pem", Value::from(skey.as_str())),
+        ("client_ca_pem", Value::from(ca.pem.as_str())),
+        (
+            "devices",
+            map(&[(
+                "o1",
+                map(&[
+                    ("outstation_address", Value::UInt(1024)),
+                    ("points", point()),
+                ]),
+            )]),
+        ),
+    ]);
+    let (mcert, mkey) = leaf(&ca, "master.test");
+    let Tree(Value::Map(mut conns)) = client(
+        port,
+        &[
+            ("ca_pem", Value::from(ca.pem.as_str())),
+            ("cert_pem", Value::from(mcert.as_str())),
+            ("key_pem", Value::from(mkey.as_str())),
+        ],
+    ) else {
+        panic!("a map")
+    };
+    if let Some(Value::Map(c)) = conns.get_mut("connections") {
+        c.insert("srv".into(), server);
+    }
+    let h = H::start(Tree(Value::Map(conns))).await;
+    let a = h.set("srv/o1/ai_0", 21.5, Some(h.ptok(Perm::Write))).await;
+    assert!(a.err.is_none(), "{:?}", a.err);
+    // served as g30 v1 (int32): 22
+    wait("ai_0", || val(&h, "c1/d1/ai_0") == Some(Value::Float(22.0))).await;
+    // no warning: TLS with client CAs on loopback
+    assert!(error_text(&h, "srv").is_empty());
+    // a master without a certificate gets nothing
+    let other = H::start(client(port, &[("ca_pem", Value::from(ca.pem.as_str()))])).await;
+    wait("refused", || !error_text(&other, "c1").is_empty()).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(val(&other, "c1/d1/ai_0").is_none());
+    other.stop().await;
+    h.stop().await;
 }

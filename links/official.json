@@ -70,7 +70,7 @@
       "id": "dnp3",
       "crate": "wyrm-link-dnp3",
       "title": "DNP3",
-      "summary": "DNP3 outstations (IEEE 1815 master): TCP, serial and dial-in, TLS, integrity and event polls with event times, unsolicited responses, CROB and analog output commands, counter freezes, register book",
+      "summary": "DNP3 (IEEE 1815) master and outstation: TCP, serial, dial-in, TLS, event times, unsolicited, CROB and analog commands, counter freezes, register book; serves the tree to SCADA",
       "category": "Equipment",
       "version": "0.3.0",
       "wyrm_link": 1,

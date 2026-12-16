@@ -7,7 +7,9 @@ master reads and commands. No DNP3 library is used.
 
 It reads outstations over TCP or a serial line, takes outstations that dial
 in to a listener, writes binary and analog outputs, and reads an
-outstation's register book (ADR 0059 part 2).
+outstation's register book (ADR 0059 part 2). A `tcp_server` connection is
+the other side: an outstation that serves values from the tree to DNP3
+masters and takes their commands (section 11).
 
 ## 1. Run it
 
@@ -18,7 +20,7 @@ outstation's register book (ADR 0059 part 2).
 ## 2. Tree
 
 ```
-<connection>/                tcp_client | serial_connection | tcp_listener
+<connection>/                tcp_client | serial_connection | tcp_listener | tcp_server
   <outstation>/              one outstation by its link address
     [<folder>/…]<point>      one value: type + index
 ```
@@ -109,7 +111,9 @@ bounded by `max_devices` + 16; more are closed.
 | `writable` | false | binary and analog outputs only |
 | `command` | `latch` | binary outputs: `latch`, `pulse`, `close_trip` |
 | `on_ms`, `off_ms` | 1000, 0 | pulse times of the CROB |
-| `ao_variation` | `int32` | analog outputs: `int32`, `int16`, `float32`, `float64` (g41 v1–v4) |
+| `ao_variation` | `int32` | analog outputs: `int32`, `int16`, `float32`, `float64` (g41 v1–v4); on a `tcp_server` also the variation an analog input or output is served in |
+| `writable_by_master` | false | on a `tcp_server`: a master's commands set this output (section 11) |
+| `event_class` | 1 | on a `tcp_server`: a change is an event of this class (1–3); 0 = no events |
 
 ## 4. Values
 
@@ -312,7 +316,7 @@ make points go offline, to stay silent and to answer with a wrong sequence.
 * No Secure Authentication (SAv5); TLS is the transport's only
   authentication. The simulator binary has no TLS flags (the tests run it
   over TLS in process: `sim::listen_tls`, `sim::dial_tls`).
-* Master only; no outstation side.
+* The outstation side (`tcp_server`) has the limits of section 11.
 * No file transfer, data sets, or octet strings as points. Freezes are
   the acknowledged forms; a periodic freeze runs on the master's clock
   from the session's start (for freezes on the quarter hour use
@@ -326,3 +330,79 @@ make points go offline, to stay silent and to answer with a wrong sequence.
   group 0 attributes and no FREEZE_AT_TIME: `read_attributes` and
   `freeze_at_time` return its refusal. Not yet run against a real
   outstation.
+
+## 11. Outstation side (`tcp_server`)
+
+A `tcp_server` connection serves the tree to DNP3 masters (a SCADA, a
+gateway): its devices are the outstation addresses it serves, its points the
+objects by type and index (ADR 0024 server kind, ADR 0059 amendment
+2026-12-16). Points are not polled and take `~set` at level write whatever
+`writable` says: the value set is the value served.
+
+| Param | Default | |
+|---|---|---|
+| `listen_host` | `127.0.0.1` | another address is warned (`attr.warning`) unless TLS with `client_ca_pem` |
+| `listen_port` | 20000 | |
+| `master_address` | 1 | frames from another source address are dropped |
+| `allowed_peers` | empty | as on `tcp_listener` |
+| `max_clients` | 1 | 1–16 masters at once; one more is closed at once |
+| `unsolicited` | true | a null unsolicited response at the start of each session, then events of the classes a master enables; false = ENABLE_UNSOLICITED is refused |
+| `event_buffer` | 1000 | events kept per master session and outstation; the oldest go when it is full (IIN2.3) |
+| `select_s` | 10 | an OPERATE must follow its SELECT within this time |
+| `timeout_ms` | 5000 | a confirm waited for (an unsolicited response is sent again after it, with the same sequence, until confirmed), and a master's TLS handshake |
+| `tls`, `cert_pem`, `key_pem`, `client_ca_pem` | | as on `tcp_listener`: the outstation's certificate, masters whose certificate these CAs signed |
+
+Of the device params only `outstation_address` counts. Two devices with
+one address: the first by name serves it, the other fails. Within a device
+a type and index is served once.
+
+**Values.** A value set in the tree is what a master reads, in the point's
+variation: binary g1 v2, double bit g3 v2, binary output g10 v2, counter
+g20 v1, frozen counter g21 v1, analog input g30 v1/v2/v5/v6 and analog
+output g40 v1/v2/v3/v4 by `ao_variation` (`int32` rounds: 21.5 is served
+as 22, and the tree shows 22). Raw = (value − offset) / scale. A value the
+variation cannot hold is refused (`out of the variation's range`). A point
+the tree never set is served with the RESTART flag and without ONLINE
+(value 0), which masters show as not valid.
+
+**Events.** A change of a point with `event_class` 1–3 is an event of that
+class, with the host's time: g2 v2, g4 v2, g11 v2, g22 v5, g23 v5, g32 and
+g42 v3/v4/v7/v8. Each master session keeps its own events; they go out on
+a class read (or a read of the event group) or unsolicited once the master
+enabled the class, and are dropped when the fragment that carried them is
+confirmed. IIN1.1–1.3 say which classes wait.
+
+**Commands.** CROB (g12 v1) on a binary output and g41 v1–v4 on an analog
+output with `writable_by_master`, by SELECT then OPERATE (same objects, the
+next sequence number, within `select_s`), DIRECT_OPERATE or
+DIRECT_OPERATE_NR. A CROB sets true for LATCH_ON, PULSE_ON and CLOSE, false
+otherwise; an analog command sets raw × scale + offset. The value is
+published to the tree first, then the echo is sent with SUCCESS. A request
+whose objects are not all SUCCESS changes nothing: NOT_SUPPORTED (no such
+point, or not `writable_by_master`), NO_SELECT, TIMEOUT, FORMAT_ERROR (a
+value the point's variation cannot hold). A master's command is logged at
+info by point, never the value.
+
+**Also answered.** Integrity and class reads; reads of one type, every
+index or a range (any variation asked is answered in the point's own);
+IMMED_FREEZE and IMMED_FREEZE_NR of g20 (each frozen counter takes its
+counter's value of the same index); WRITE of IIN1.7 (clears
+DEVICE_RESTART) and of the time (confirmed, not applied to the host
+clock); RECORD_CURRENT_TIME; DELAY_MEASURE (0 ms); ENABLE and
+DISABLE_UNSOLICITED by class. Responses longer than one fragment (2048
+octets) go out in fragments, each but the last confirmed.
+
+**Refused.** COLD_RESTART, WARM_RESTART, FREEZE_CLEAR, FREEZE_AT_TIME and
+other functions: NO_FUNC_CODE_SUPPORT. Device attributes (g0), g80 reads
+and other objects: OBJECT_UNKNOWN. Broadcast addresses are not answered. A
+request that came while the tree was being re-planned: IIN2.4 (busy, ADR
+0024), nothing applied.
+
+The connection's action `sessions` (read) lists the masters connected.
+
+Limits: no Secure Authentication; no analog deadbands (every change is an
+event); no event times of the source (the host's time when the tree set
+it); no time sync of the host; values are in memory (a restarted link
+serves what the tree sets again). Tested with the link's own master
+(`tests/outstation.rs`, `tests/tls.rs`) and with an opendnp3 3.1.2 master
+(`tests/interop.rs`, TCP and mutual TLS).
