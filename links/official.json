@@ -109,6 +109,20 @@
       }
     },
     {
+      "id": "wmbus",
+      "crate": "wyrm-link-wmbus",
+      "title": "Wireless M-Bus",
+      "summary": "Wireless M-Bus meters (EN 13757-4, OMS) through an iM871A or AMB8465 stick or hex telegrams over TCP: T1/C1/S1, AES modes 5 and 7, meters heard and added",
+      "category": "Equipment",
+      "version": "0.3.0",
+      "wyrm_link": 1,
+      "min_broker": "0.1.0",
+      "forms": {
+        "builtin": "wmbus",
+        "process": "wmbus"
+      }
+    },
+    {
       "id": "s7",
       "crate": "wyrm-link-s7",
       "title": "Siemens S7",
