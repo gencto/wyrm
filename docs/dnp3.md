@@ -98,6 +98,13 @@ bounded by `max_devices` + 16; more are closed.
 | `freeze_s` | 0 | freeze the counters this often, then read the frozen counters; 0 = never |
 | `freeze_clear` | false | the periodic freeze clears the counters (FREEZE_CLEAR instead of IMMED_FREEZE) |
 | `ping_s` | 30 | a REQUEST_LINK_STATUS this often; 0 = none |
+| `sav5` | false | Secure Authentication v5 with this outstation (section 12) |
+| `sav5_user` | 1 | the SAv5 user number |
+| `update_key` | empty | secret: the user's update key, 32 hex digits (AES-128) or 64 (AES-256); required with `sav5` |
+| `sav5_allow_sha1` | false | take HMAC-SHA-1 when the outstation asks for it (old devices) |
+| `sav5_key_change_s` | 900 | new session keys this often (10–7200) |
+| `sav5_key_change_count` | 1000 | new session keys after this many authentications |
+| `sav5_aggressive` | false | aggressive mode: critical requests carry their MAC once a challenge was answered |
 
 ### Point
 
@@ -255,7 +262,8 @@ device `outstation_<address>` (or `ip_<address>` by peer IP) with
 gone fails with "not connected" until it dials in again; a new session
 starts its schedule again (integrity poll first).
 
-DNP3 without Secure Authentication or TLS has no authentication. Therefore:
+DNP3 without Secure Authentication (section 12) or TLS has no
+authentication. Therefore:
 
 * the listener binds to `127.0.0.1` by default;
 * bound elsewhere, the connection's status note (`attr.warning`) says so,
@@ -290,8 +298,9 @@ line drops its line ends; the link puts them back.
   `tls`, `tls` without `ca_pem` (client) or `cert_pem` + `key_pem`
   (listener), a text that is no PEM, a key that does not fit its
   certificate.
-* Not done: Secure Authentication (SAv5, IEEE 1815 §7), revocation lists,
-  the renegotiation rules of IEC 62351-3 edition 1 (rustls has none).
+* Not done: revocation lists, the renegotiation rules of IEC 62351-3
+  edition 1 (rustls has none). Secure Authentication is section 12; TLS
+  and SAv5 may run together.
 
 ## 9. Simulator
 
@@ -311,11 +320,16 @@ FREEZE_AT_TIME is only recorded), restarts (with the restart bit), time
 sync, and the device attributes. Events carry their time. The test suite (`tests/sim.rs`) also uses it to
 make points go offline, to stay silent and to answer with a wrong sequence.
 
+`--sav5-key-file <file>` makes it ask the master for Secure Authentication
+(user 1, HMAC-SHA-256/16) with the update key in that file (32 or 64 hex
+digits; a key is never an argument); `--sav5-aggressive` also takes
+aggressive mode.
+
 ## 10. Known limits
 
-* No Secure Authentication (SAv5); TLS is the transport's only
-  authentication. The simulator binary has no TLS flags (the tests run it
-  over TLS in process: `sim::listen_tls`, `sim::dial_tls`).
+* Secure Authentication: symmetric update keys only (section 12). The
+  simulator binary has no TLS flags (the tests run it over TLS in
+  process: `sim::listen_tls`, `sim::dial_tls`).
 * The outstation side (`tcp_server`) has the limits of section 11.
 * No file transfer, data sets, or octet strings as points. Freezes are
   the acknowledged forms; a periodic freeze runs on the master's clock
@@ -400,9 +414,100 @@ request that came while the tree was being re-planned: IIN2.4 (busy, ADR
 
 The connection's action `sessions` (read) lists the masters connected.
 
-Limits: no Secure Authentication; no analog deadbands (every change is an
+Secure Authentication: `sav5` and the params of section 12 on the
+connection.
+
+Limits: no analog deadbands (every change is an
 event); no event times of the source (the host's time when the tree set
 it); no time sync of the host; values are in memory (a restarted link
 serves what the tree sets again). Tested with the link's own master
 (`tests/outstation.rs`, `tests/tls.rs`) and with an opendnp3 3.1.2 master
 (`tests/interop.rs`, TCP and mutual TLS).
+
+## 12. Secure Authentication (SAv5)
+
+IEEE 1815-2012 clause 7, version 5, with symmetric update keys: each
+side is given the user's update key; it never goes over the wire. The
+code is `src/sav5.rs`; the master side runs in the channel task
+(`src/channel.rs`), the outstation side in each master's session
+(`src/session.rs`) and in the simulator.
+
+**Master** (the `tcp_client`, `serial_connection` and `tcp_listener`
+kinds; params per outstation device, section 3):
+
+1. **Session keys.** Before the first request, and again every
+   `sav5_key_change_s`, after `sav5_key_change_count` authentications
+   and after any refusal, the master asks the key status of its user
+   (AUTH_REQUEST g120v4). From the answer (g120v5 with challenge data)
+   it makes two random session keys (control and monitoring direction,
+   16 octets with an AES-128 update key, 32 with AES-256) and sends them
+   wrapped under the update key (AES key wrap, RFC 3394) with that key
+   status (g120v6). The outstation answers g120v5 status OK with the
+   MAC of the whole key change under the new monitoring key; the master
+   takes the keys only when that MAC is right.
+2. **Challenge.** An outstation answers a critical request with a
+   challenge (AUTH_RESPONSE g120v1). The master answers AUTH_REQUEST
+   g120v2 with the MAC, under the control key, of the challenge fragment
+   followed by the request fragment, both exactly as sent, with the
+   request's sequence number; the outstation then runs the request and
+   answers it as usual. A second challenge of the same request ends it.
+3. **Aggressive mode** (`sav5_aggressive`, optional): once a challenge
+   was answered with the current keys, a critical request carries g120v3
+   (the challenge sequence + 1) first and g120v9 (the MAC of the last
+   challenge followed by the request up to the MAC value) last, and
+   needs no round trip. A refusal changes the keys and the next request
+   is challenged again.
+4. **MACs**: the outstation names the algorithm. HMAC-SHA-256 truncated
+   to 16 (network) or 8 (serial) octets is taken; HMAC-SHA-1 (10 or 8)
+   only with `sav5_allow_sha1`. AES-GMAC is not done.
+
+A refusal (g120v7 with its code, a wrong MAC, a key status other than OK,
+an outstation that answers AUTH_REQUEST without SAv5) fails the request
+with an error that says why, e.g. `outstation 1024: the outstation
+refused authentication: AUTHENTICATION_FAILED`; the device fails and its
+points go bad like any other device error, and the next request starts
+with new keys. An outstation that challenges a request of a device
+without `sav5` gets the error "Secure Authentication is off for it". The
+keys live in memory for one channel session; a new session changes them
+first. The update key is a secret: sealed by the framework, never shown
+in `~meta.cfg`, never logged.
+
+**Outstation side** (`tcp_server`, params on the connection: `sav5`,
+`sav5_user`, `update_key`, `sav5_mac` (`hmac_sha256_16` default,
+`hmac_sha256_8`, `hmac_sha1_10`, `hmac_sha1_8`), `sav5_key_change_s`,
+`sav5_key_change_count`, `sav5_aggressive`): every critical request
+(every function but READ, CONFIRM and DELAY_MEASURE: operate, write,
+freezes, restarts, (dis)able unsolicited, record current time) is
+challenged and runs only after a good reply, or arrives as a good
+aggressive mode request when `sav5_aggressive` is on. A reply with
+another sequence or MAC, a reply to a challenge a newer request replaced,
+a replayed aggressive request (its sequence already used) or a key change
+under another update key is refused with g120v7 AUTHENTICATION_FAILED and
+nothing runs; a reply with no challenge waiting (a replay) is dropped.
+Session keys expire after twice the key change interval or count. The
+challenge waits `timeout_ms` for its reply. AUTH_RESPONSE carries no IIN
+bits of the outstation (IIN is 0 there).
+
+**Diagnostics** (connection and device): `auth_challenges` (answered by
+the master, sent by the outstation), `auth_key_changes`,
+`auth_aggressive`, `auth_failures`.
+
+**Not done**: asymmetric and authority-based update key changes
+(g120v8, g120v10–v15: no user status change, no remote update key
+distribution), several users per association, AES-GMAC, the master
+challenging the outstation's critical responses, AUTH_REQUEST_NO_ACK,
+security statistics as objects (g121/g122). One edge: a session key
+change between a SELECT and its OPERATE moves the sequence numbers, and
+an outstation that wants the OPERATE at the next sequence refuses it;
+select again.
+
+**Tested**: RFC 3394 and HMAC (RFC 4231, RFC 2202) vectors; unit tests of
+both sides (key change, challenge, aggressive mode, replayed and stale
+replies, another update key, SHA-1 only when allowed); end to end
+(`tests/sav5.rs`): the master against the simulator (challenges, key
+change, aggressive mode, another key refused with the device failed and
+nothing operated, a master without SAv5 refused) and the link's master
+against the link's own `tcp_server` both ways. There is no public set of
+SAv5 message vectors and no interop run: opendnp3 removed SAv5 in 3.x
+and its 2.x `secauth` (which the wire layouts here follow) was not built.
+Not yet run against a real outstation.
