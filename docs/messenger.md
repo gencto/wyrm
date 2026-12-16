@@ -9,15 +9,19 @@ they share. Design and reasoning: ADR 0039.
 |---|---|---|---|
 | `telegram` | `telegram` (WASM), `telegram-process` | [telegram.md](telegram.md) | send; chat users with `/get`, `/set`, `/do`; command buttons |
 | `slack` | `slack` (WASM), `slack-process` | [slack.md](slack.md) | send; mrkdwn and Block Kit |
+| `email` | `email` (WASM), `email-process` | [email.md](email.md) | send over SMTP; plain or HTML, subject from `title` |
+| `webhook` | `webhook` (WASM), `webhook-process` | [webhook.md](webhook.md) | send JSON `wyrm-message/1` to a secret URL |
+| `teams` | `teams` (WASM), `teams-process` | [teams.md](teams.md) | send Adaptive Cards through a Teams workflow |
 
 ## Install
 
 A messenger link is a package, not built into `wyrmd` (it reaches the internet with a
 third-party token, so a site installs it on purpose):
 
-1. `sys/links` ▸ Install Link ▸ from Repository: `telegram` / `slack` (WASM) or the
-   `-process` package.
-2. Give it network: `api.telegram.org:443` or `slack.com:443` in the link's `net`.
+1. `sys/links` ▸ Install Link ▸ from Repository: `telegram`, `slack`, `email`, `webhook` or
+   `teams` (WASM) or the `-process` package.
+2. Give it network: `api.telegram.org:443`, `slack.com:443`, the SMTP server's `host:465`, the
+   webhook's or workflow's `host:443` in the link's `net`.
 3. Grant what templates (and chat users) may name (`sys/links/<id>/~act/grant`): `read` on,
    say, `wy/<site>/downstream/**`; `write` on the points chat users may `/set` or `/do`.
 
@@ -28,8 +32,9 @@ guide says which token).
 
 `status` goes `no_token → checking → ready`; `username` shows whose bot it is. ▸ Test Connection
 checks again. The token is kept in the link's sealed store, never shown. Edit fields: `api_url`, `ca_pem`, `timeout_ms`, `format` (the default markup),
-`queue_max`, and on platforms that read updates `commands`, `poll_s`, `leave_unknown`,
-`rate_per_min`. An Edit that
+`queue_max`, on platforms that read updates `commands`, `poll_s`, `leave_unknown`,
+`rate_per_min`, and on email `from` and `user`. On webhook and Teams the token is the whole
+webhook URL, on email the password. An Edit that
 moves `api_url` or `ca_pem` deletes the token: set it again.
 
 ## Recipients
@@ -61,6 +66,8 @@ silent   false   protect false   preview false
   (`.q` then says `bad`). Up to 32 values per template; the link watches each distinct key once,
   at most 1000 keys in all.
 - `{{site}}`, `{{bot}}`, `{{now}}`.
+- `title` (email, webhook, Teams): the subject or heading, one line, placeholders as in the text
+  (not escaped). The ad hoc `send` takes it too.
 - A value map after `|` turns the text into another: `{{state|NORMAL=🟢,UNSTABLE=🟡,*=⚪}}`,
   `{{temp.q|good=,bad=❗}}`. It looks up the text the placeholder gives without it (after
   `:.N`, `.q`, `.t`); `*` is what any other text becomes, and without `*` the text stays. Up to

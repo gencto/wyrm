@@ -16,8 +16,11 @@
 //! component (`--features wasm`).
 
 use serde_json::{json, Value as Json};
-use wyrm_messenger::api::{parse_json, Body, Chat, Fail, Outgoing, Platform, RawMethod, Update};
-use wyrm_messenger::model::Format;
+use wyrm_messenger::api::{
+    parse_json, BlocksShape, Body, Chat, Fail, Outgoing, Platform, RawMethod, Update,
+};
+use wyrm_messenger::model::{parse_api, Format};
+use wyrm_messenger::render::Escape;
 use wyrm_messenger::{render, Messenger};
 
 /// Telegram's limits on a message text and on a caption (characters).
@@ -38,6 +41,7 @@ pub const TELEGRAM: Platform = Platform {
     name: "telegram",
     display: "Telegram",
     default_api: "https://api.telegram.org",
+    api_about: "Default https://api.telegram.org; a local Bot API server works too.",
     formats: &[Format::Html, Format::Markdown, Format::Plain],
     token_about: "The bot token from @BotFather (123456:ABC…).",
     token_hint: "token: 123456789:AA… from @BotFather",
@@ -51,6 +55,14 @@ pub const TELEGRAM: Platform = Platform {
     // one message per chat per second
     per_chat_us: 1_000_000,
     bearer: false,
+    url_token: false,
+    titles: false,
+    sender: false,
+    parse_api,
+    deliver: None,
+    blocks_about: "",
+    blocks_escape: Escape::Json,
+    blocks_shape: BlocksShape::Array,
     check_token,
     check_chat,
     check_thread,
@@ -432,6 +444,7 @@ mod tests {
 
     fn msg(body: Body) -> Outgoing {
         Outgoing {
+            title: None,
             edit: None,
             slot: None,
             recipient: None,

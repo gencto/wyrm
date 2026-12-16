@@ -1,0 +1,106 @@
+# ADR 0069 — Email, webhooks and Microsoft Teams on the messenger core
+
+**Status:** proposed · 2026-12-16 (owner approved the links roadmap of 2026-12-16 in order:
+"email/webhook/Teams on the existing messenger core").
+
+## Context
+ADR 0039 put Telegram and Slack on one core (`crates/wyrm-messenger`): bots, recipients,
+templates with live values escaped for the markup, a paced queue with back-off, rights kept with
+every definition. It said another messenger is "one more crate with one `Platform`". Sites keep
+asking for three more ways out of the broker:
+
+- **Email**: the one channel every plant has, often the only one a customer's IT allows; an
+  SMTP server (their own relay, Microsoft 365, Google Workspace, a mail provider).
+- **Generic webhooks**: n8n, Node-RED, Home Assistant, Zapier, Power Automate, an own service
+  — anything that takes an HTTPS `POST`. Today a flow can only reach them through `links/http`,
+  which polls and has no templates, recipients or queue.
+- **Microsoft Teams**: the chat of most industrial customers. Office 365 connectors (incoming
+  webhooks) are retired; Teams posts what a *workflow* ("Post to a channel when a webhook request
+  is received", Power Automate) gets, as an Adaptive Card. A real bot (Bot Framework, Graph) needs
+  an Entra app registration and an inbound endpoint: later work.
+
+Three things the core could not do:
+1. The secret of a webhook is its **URL** (Teams `sig=`, a Home Assistant webhook id, an n8n
+   path), not a token beside a public URL. Telegram's token is in the path but the rest of the
+   path is the core's.
+2. **SMTP is no HTTPS API**: the core sent every request through its HTTP client.
+3. Email needs a **subject** and a **sender**; Teams cards look better with a heading.
+
+## Decision
+- **Three links, three crates, one `Platform` each** (ADR 0039's rule: no branch on a platform's
+  name in the core): `links/email` (`Messenger<Email>`, packages `email` and `email-process`),
+  `links/webhook` (`webhook`, `webhook-process`), `links/teams` (`teams`, `teams-process`). Not
+  embedded (they reach the internet with a site's secret). All send only.
+- **`Platform` gains what they need, as fields** (the existing two set them off):
+  - `url_token`: Set Token takes the webhook's whole URL. Its scheme, host and port must be the
+    bot's `api_url` (so `net` and `ca_pem` keep covering where it goes) and its path below the
+    `api_url`'s; no fragment; ≤ 2048 bytes. Sealed like any token, never shown or logged, and an
+    Edit that moves the API deletes it. Requests go to its path and query.
+  - `identify` may be empty: no call proves a webhook without sending, so the bot is `ready` once
+    it has a token, and Test Connection sends nothing. The first message proves the URL; 401, 403,
+    404 and 410 stop the bot (`failed`) until a new Set Token.
+  - `titles`: templates and sends take `title` (one line, placeholders, control characters
+    dropped, ≤ 256 bytes): the email subject, the card's heading, `title` of the webhook JSON.
+  - `sender`: bots have `from` (required, one address) and `user` (the login, when it is not
+    `from`).
+  - `deliver`: a platform's own transport instead of the core's HTTPS client, with the bot's
+    endpoint, CA, timeout, secret, `user` and `from` (`api::Session`). Email's is SMTP.
+  - `parse_api`, `api_about`: an `api_url` that is no HTTPS URL (`smtps://`, `smtp://`).
+  - `blocks_about`, `blocks_escape`, `blocks_shape`: what a template's `blocks` are on the
+    platform (Slack Block Kit; Teams card body elements; a webhook's `data`, any JSON object or
+    array), how values are escaped in them (JSON string content; mrkdwn first on Slack).
+  - Tokens of a platform with its own transport may hold a space (passwords); a token in a path
+    still may not hold `/`, `?`, `#`.
+  - The tree shows no Send Raw form where a platform offers no raw method (email).
+- **Email**: `smtps://host` (TLS from the first byte, 465) or `smtp://host` (587): STARTTLS is
+  required off loopback — a server that does not offer it stops the bot rather than receive the
+  password in clear; plain SMTP only to loopback (a local relay). AUTH PLAIN, else LOGIN; a
+  server that offers neither is refused (an open relay without a login is later work). One
+  connection per message (EHLO, STARTTLS, EHLO, AUTH, MAIL, RCPT, DATA, QUIT); Test Connection
+  signs in and quits. A recipient is one address (printable ASCII, nothing that could end a
+  header or a command). The message: `text/plain` or `text/html`, UTF-8 in base64, the subject
+  RFC 2047-encoded when not ASCII, `Auto-Submitted: auto-generated` (RFC 3834), a random
+  `Message-ID` on the sender's domain. Subject: the `title`, else the text's first line (tags
+  taken out) cut to 78. Replies: 530/534/535/538 stop the bot, 421 and 4xx back off and keep the
+  message, any other 5xx drops it (`failed`).
+- **Webhook**: one `POST` of JSON `wyrm-message/1` per message: `schema`, `to` (the recipient's
+  chat, a label the receiver routes by), `thread`, `title`, `text`, `format`, `kind`, `media`,
+  `lat`/`lon`, `buttons` (links), `silent`, `data` (the template's `blocks`), `origin`. Formats
+  `plain` and `html` (values escaped for HTML). `send_raw {method: "post", params}` (config)
+  posts the JSON as given.
+- **Teams**: one `POST` of a `message` with one Adaptive Card 1.4: the title as a large bold
+  `TextBlock`, the text as a wrapped `TextBlock` (Teams renders its markdown subset; values are
+  not escaped, format `plain` only), a photo as an `Image`, `blocks` as more body elements, link
+  buttons, a document and a place as `Action.OpenUrl`. The URL must carry `sig=`. The workflow
+  decides the channel, so a recipient's chat is a label and there are no threads; one bot per
+  workflow. `send_raw {method: "post"}` posts a card of one's own.
+- Webhook and Teams replies: 2xx delivered; 429 holds the bot 30 s; 408 and 5xx back off; any
+  other 4xx drops that message.
+
+## Consequences
+- A flow, the alarm link or the scheduler sends an email, a Teams card or a webhook call the way
+  it sends a Telegram message: `templates/<t> ▸ send` at `write`, with the template's author's
+  rights on its values.
+- Email adds no dependency beyond `base64`; all three build for wasm32 and run as WASM
+  components, processes or embedded.
+- The core's `Platform` has 10 more fields; Telegram and Slack set them off. A messenger that
+  needs none of them is unchanged.
+- Not covered: email to several addresses in one message (one recipient each; a template's `to`
+  names several), attachments, an SMTP relay without AUTH, OAuth2 (XOAUTH2) for Microsoft 365 and
+  Gmail (an app password or a relay works), signed webhooks (Standard Webhooks HMAC), Teams bots
+  that read messages, edits in place on these three.
+- Tested against a fake SMTP server and a fake webhook on loopback only; no real Microsoft 365,
+  Gmail or Teams tenant yet.
+
+## Alternatives
+- **Email through an HTTP mail API** (SendGrid, Mailgun, Graph `sendMail`) on the webhook link.
+  Refused as the email link: every site has SMTP, few have an account of one provider. A
+  provider's HTTPS API is still reachable through the webhook link with `send_raw`.
+- **The webhook as a mode of `links/http`.** Refused: `http` is a poller on the driver framework
+  (connections, devices, points); notifications need recipients, templates, rights kept with
+  them and a queue, which is the messenger core.
+- **Teams through Microsoft Graph or the Bot Framework.** Needs an Entra app, admin consent and,
+  for a bot, an inbound endpoint; a workflow needs neither. Kept for when Teams users should
+  give commands as Telegram users do.
+- **A token beside a public webhook URL** (`api_url` = the whole URL). Refused: the URL is the
+  secret on most receivers; in `api_url` it would be shown to everyone who reads the tree.

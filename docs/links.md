@@ -202,6 +202,12 @@ messenger and history sync apps check the same.
   their inviter's rights and the link's grants. Not embedded: packages `telegram`,
   `telegram-process`, `slack`, `slack-process`. Guides: [`docs/messenger.md`](messenger.md),
   [`docs/telegram.md`](telegram.md), [`docs/slack.md`](slack.md).
+- **Email** (`links/email`), **Webhook** (`links/webhook`) and **Microsoft Teams**
+  (`links/teams`), ADR 0069: the same core, send only. Email over SMTP (TLS or STARTTLS, AUTH,
+  subject from the template's `title`); JSON `wyrm-message/1` to a webhook whose whole URL is the
+  sealed token; Adaptive Cards to a Teams channel through a workflow. Packages `email`,
+  `webhook`, `teams` and their `-process` forms. Guides: [`docs/email.md`](email.md),
+  [`docs/webhook.md`](webhook.md), [`docs/teams.md`](teams.md).
 - **Modbus** (`links/modbus`, built-in driver `modbus`, package `modbus`):
   a master of Modbus TCP, RTU over TCP and serial RTU devices, and a slave
   that serves the tree's values to masters (ADR 0024); `import_dsa` takes

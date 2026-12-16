@@ -6,8 +6,10 @@
 
 use serde_json::Value as Json;
 use wyrm_core::Value;
+use wyrm_link_api::Host;
 
-use crate::model::{Button, Format};
+use crate::model::{Button, Endpoint, Format};
+use crate::render::Escape;
 
 /// A tree value as JSON (bytes as hex).
 pub fn json_value(v: &Value) -> Json {
@@ -72,6 +74,9 @@ pub struct Outgoing {
     /// The platform's chat id (resolved: never `user:<name>`).
     pub chat: String,
     pub thread: Option<String>,
+    /// A heading of its own (an email's subject, a card's title) on platforms with
+    /// [`Platform::titles`]; plain text, one line.
+    pub title: Option<String>,
     pub body: Body,
     pub buttons: Vec<Vec<Button>>,
     pub silent: bool,
@@ -94,6 +99,7 @@ impl Outgoing {
         Self {
             chat: chat.into(),
             thread: None,
+            title: None,
             body: Body::Text {
                 text: text.into(),
                 format: Format::Plain,
@@ -195,6 +201,23 @@ impl Update {
     }
 }
 
+/// What a [`Platform::deliver`] gets of the bot: where its server is and how to sign in.
+pub struct Session<'a> {
+    pub bot: &'a str,
+    pub endpoint: &'a Endpoint,
+    pub ca_pem: Option<&'a str>,
+    pub timeout_ms: u32,
+    /// The bot's secret from the sealed store (Set Token); never logged or put in an error.
+    pub secret: &'a str,
+    /// [`Platform::sender`]: the login (the sender when none is set) and the sender's address.
+    pub user: Option<&'a str>,
+    pub from: Option<&'a str>,
+}
+
+/// A platform's own transport: one call (`method`, `body` as [`Platform::request`] made them,
+/// or [`Platform::identify`]) carried out on the host's connections.
+pub type Deliver = fn(&mut dyn Host, &Session<'_>, &str, &Json) -> Result<Json, Fail>;
+
 /// One chat platform, as a link describes it (ADR 0039). Constant data and plain functions: the
 /// core calls them, the link owns the API.
 pub struct Platform {
@@ -202,6 +225,8 @@ pub struct Platform {
     pub name: &'static str,
     pub display: &'static str,
     pub default_api: &'static str,
+    /// The help of the bot's API URL.
+    pub api_about: &'static str,
     /// The markups it takes; the first is the default.
     pub formats: &'static [Format],
     /// Set Token's help, and the error for a token of the wrong shape.
@@ -210,7 +235,8 @@ pub struct Platform {
     pub chat_about: &'static str,
     pub thread_about: &'static str,
     pub raw_about: &'static str,
-    /// The call that proves the token and names the bot (`getMe`, `auth.test`).
+    /// The call that proves the token and names the bot (`getMe`, `auth.test`); empty where
+    /// there is none that sends nothing (a webhook): the bot is ready once it has a token.
     pub identify: &'static str,
     /// It reads updates: chat users pair with a code and give commands; `user:<name>` recipients.
     pub inbound: bool,
@@ -222,6 +248,22 @@ pub struct Platform {
     pub per_chat_us: u64,
     /// The token sent as `Authorization: Bearer` (else it is in the path).
     pub bearer: bool,
+    /// The token is the whole URL of a webhook (its path holds the secret: Teams workflows,
+    /// generic webhooks, ADR 0069): Set Token takes it, its origin must be the bot's API, and
+    /// every request goes to its path. [`Self::path`] is not used.
+    pub url_token: bool,
+    /// Templates and sends take a `title` ([`Outgoing::title`]).
+    pub titles: bool,
+    /// Bots have a login `user` and a sender `from` (email).
+    pub sender: bool,
+    /// The bot's `api_url` as an endpoint (`model::parse_api` for HTTPS APIs).
+    pub parse_api: fn(&str) -> Result<Endpoint, String>,
+    /// The platform's own transport; `None` is the core's HTTPS client (JSON `POST`).
+    pub deliver: Option<Deliver>,
+    /// Templates' `blocks`: what they are, how values are escaped in them, the JSON's shape.
+    pub blocks_about: &'static str,
+    pub blocks_escape: Escape,
+    pub blocks_shape: BlocksShape,
     pub check_token: fn(&str) -> bool,
     pub check_chat: fn(&str) -> Result<(), String>,
     pub check_thread: fn(&str) -> Result<(), String>,
@@ -251,6 +293,25 @@ pub struct Platform {
     /// `(method, body)` that reads updates after `offset`; `None` without inbound.
     pub poll: fn(offset: i64, limit: u64) -> Option<(String, Json)>,
     pub updates: fn(&Json) -> Vec<Update>,
+}
+
+/// The JSON a template's `blocks` must be ([`Platform::blocks_shape`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BlocksShape {
+    /// An array (Slack Block Kit, Teams card body elements).
+    Array,
+    /// An object or an array (a webhook's `data`).
+    Any,
+}
+
+impl BlocksShape {
+    /// `j` has this shape.
+    pub fn fits(self, j: &Json) -> bool {
+        match self {
+            BlocksShape::Array => j.is_array(),
+            BlocksShape::Any => j.is_array() || j.is_object(),
+        }
+    }
 }
 
 impl Platform {

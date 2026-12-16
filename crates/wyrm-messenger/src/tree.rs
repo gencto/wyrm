@@ -127,20 +127,43 @@ fn bot_form(kind: Kind, add: bool) -> ActionMeta {
         .param("enabled", flag("Enabled", "Send and read updates."))
         .param(
             "api_url",
-            text("API URL", "Default https://api.telegram.org or https://slack.com; a local Bot API server works too.")
-                .placeholder(kind.default_api()),
+            text("API URL", kind.api_about).placeholder(kind.default_api()),
         )
         .param(
             "ca_pem",
-            text("CA (PEM)", "Trust only this CA for the API (else the system roots).")
-                .editor(Editor::Textarea),
+            text(
+                "CA (PEM)",
+                "Trust only this CA for the API (else the system roots).",
+            )
+            .editor(Editor::Textarea),
         )
-        .param("timeout_ms", number("Timeout (ms)", "Per request, 500…8000 (3000)."))
+        .param(
+            "timeout_ms",
+            number("Timeout (ms)", "Per request, 500…8000 (3000)."),
+        )
         .param(
             "format",
-            choice("Default format", &formats(kind), "Markup of messages that name none."),
+            choice(
+                "Default format",
+                &formats(kind),
+                "Markup of messages that name none.",
+            ),
         )
-        .param("queue_max", number("Queue", "Messages kept while the platform is slow (500)."));
+        .param(
+            "queue_max",
+            number("Queue", "Messages kept while the platform is slow (500)."),
+        );
+    if kind.sender {
+        a = a
+            .param(
+                "from",
+                text("From", "The sender's address (name@example.com).").required(add),
+            )
+            .param(
+                "user",
+                text("User", "The login, when it is not the sender's address."),
+            );
+    }
     if kind.inbound {
         a = a
             .param(
@@ -217,8 +240,24 @@ fn template_form(kind: Kind, add: bool) -> ActionMeta {
     }
     let kinds: Vec<&str> = MsgKind::ALL.iter().map(|k| k.name()).collect();
     a = a
-        .param("kind", choice("Kind", &kinds, "text, photo, document or location."))
-        .param("format", choice("Format", &formats(kind), "Markup of the text."))
+        .param(
+            "kind",
+            choice("Kind", &kinds, "text, photo, document or location."),
+        )
+        .param(
+            "format",
+            choice("Format", &formats(kind), "Markup of the text."),
+        );
+    if kind.titles {
+        a = a.param(
+            "title",
+            text(
+                "Title",
+                "The subject or heading, one line; placeholders as in the text (not escaped).",
+            ),
+        );
+    }
+    a = a
         .param(
             "text",
             text(
@@ -250,11 +289,7 @@ fn template_form(kind: Kind, add: bool) -> ActionMeta {
     if kind.blocks {
         a = a.param(
             "blocks",
-            text(
-                "Blocks",
-                "Block Kit JSON (an array); placeholders inside JSON strings.",
-            )
-            .editor(Editor::Textarea),
+            text("Blocks", kind.blocks_about).editor(Editor::Textarea),
         );
     }
     a
@@ -288,7 +323,7 @@ fn user_form(add: bool) -> ActionMeta {
 
 fn ad_hoc_send(kind: Kind) -> ActionMeta {
     let kinds: Vec<&str> = MsgKind::ALL.iter().map(|k| k.name()).collect();
-    ActionMeta::new()
+    let mut a = ActionMeta::new()
         .display("Send message")
         .level(Perm::Write)
         .param(
@@ -315,7 +350,11 @@ fn ad_hoc_send(kind: Kind) -> ActionMeta {
         .param("lat", text("Latitude", ""))
         .param("lon", text("Longitude", ""))
         .param("silent", flag("Silent", ""))
-        .result(ActionResult::Type(TypeCode::Map))
+        .result(ActionResult::Type(TypeCode::Map));
+    if kind.titles {
+        a = a.param("title", text("Title", "The subject or heading."));
+    }
+    a
 }
 
 pub fn bot_actions(kind: Kind) -> Vec<(&'static str, ActionMeta)> {
@@ -393,6 +432,10 @@ pub fn bot_actions(kind: Kind) -> Vec<(&'static str, ActionMeta)> {
                 .level(Perm::Config),
         ),
     ];
+    if kind.raw_methods.is_empty() {
+        // a platform that offers no raw request (email) shows no form for one
+        out.retain(|(n, _)| *n != "send_raw");
+    }
     if kind.inbound {
         out.push((
             "invite_user",

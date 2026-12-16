@@ -24,6 +24,8 @@ pub const MAX_VALUES: usize = 32;
 pub const MAX_SELECT: usize = 16;
 pub const MAX_TEMPLATE_TEXT: usize = 4096;
 pub const MAX_BLOCKS: usize = 16 << 10;
+/// A template's `title` (an email subject is best under 78 characters).
+pub const MAX_TITLE: usize = 256;
 
 /// The chat platform of a bot: the link's [`Platform`] (one per link).
 pub type Kind = &'static Platform;
@@ -284,9 +286,13 @@ pub struct BotDef {
     /// Commands per minute per chat user.
     pub rate_per_min: u64,
     pub queue_max: u64,
+    /// [`Platform::sender`]: the login, when it is not `from`.
+    pub user: Option<String>,
+    /// [`Platform::sender`]: the sender's address.
+    pub from: Option<String>,
 }
 
-pub const BOT_FIELDS: [&str; 10] = [
+pub const BOT_FIELDS: [&str; 12] = [
     "enabled",
     "api_url",
     "ca_pem",
@@ -297,7 +303,28 @@ pub const BOT_FIELDS: [&str; 10] = [
     "leave_unknown",
     "rate_per_min",
     "queue_max",
+    "user",
+    "from",
 ];
+
+/// An email address as a recipient or a sender may name it: `local@domain`, printable ASCII,
+/// nothing that could end a header or an SMTP command (no space, `<`, `>`, `,`, `;`, `"`).
+pub fn is_address(a: &str) -> bool {
+    (3..=254).contains(&a.len())
+        && a.bytes().all(|b| {
+            b.is_ascii_graphic()
+                && !matches!(b, b'<' | b'>' | b',' | b';' | b'"' | b'\\' | b'(' | b')')
+        })
+        && a.split_once('@').is_some_and(|(local, domain)| {
+            !local.is_empty()
+                && local.len() <= 64
+                && domain.contains('.')
+                && !domain.contains('@')
+                && !domain.starts_with('.')
+                && !domain.ends_with('.')
+                && !domain.contains("..")
+        })
+}
 
 impl BotDef {
     pub fn parse(name: &str, kind: Kind, m: &Map, net: Option<&str>) -> Result<Self, String> {
@@ -307,7 +334,7 @@ impl BotDef {
         let api_url = f
             .text("api_url")?
             .unwrap_or_else(|| kind.default_api().to_owned());
-        let endpoint = parse_api(&api_url)?;
+        let endpoint = (kind.parse_api)(&api_url)?;
         if let Some(net) = net {
             check_net(net, &endpoint)?;
         }
@@ -327,9 +354,28 @@ impl BotDef {
                 kind.display
             ));
         }
+        let user = f.text("user")?.map(|u| u.trim().to_owned());
+        let from = f.text("from")?.map(|u| u.trim().to_owned());
+        if kind.sender {
+            match &from {
+                Some(a) if is_address(a) => {}
+                Some(_) => return Err("from: an email address (name@example.com)".into()),
+                None => return Err("from: required (the sender's address)".into()),
+            }
+            if let Some(u) = &user {
+                let ok = !u.is_empty() && u.len() <= 256 && u.bytes().all(|b| b.is_ascii_graphic());
+                if !ok {
+                    return Err("user: the login, printable, no spaces".into());
+                }
+            }
+        } else if user.is_some() || from.is_some() {
+            return Err(format!("user, from: not for {}", kind.display));
+        }
         Ok(Self {
             name: name.to_owned(),
             kind,
+            user,
+            from,
             enabled: f.flag("enabled", true)?,
             api_url,
             endpoint,
@@ -360,6 +406,11 @@ impl BotDef {
         m.insert("leave_unknown".into(), Value::Bool(self.leave_unknown));
         m.insert("rate_per_min".into(), Value::UInt(self.rate_per_min));
         m.insert("queue_max".into(), Value::UInt(self.queue_max));
+        for (k, v) in [("user", &self.user), ("from", &self.from)] {
+            if let Some(v) = v {
+                m.insert(k.into(), Value::Str(v.clone()));
+            }
+        }
         Value::Map(m)
     }
 
@@ -499,6 +550,8 @@ pub struct Template {
     pub name: String,
     pub kind: MsgKind,
     pub format: Format,
+    /// [`Platform::titles`]: the subject or heading, with placeholders; empty = none.
+    pub title: String,
     /// The text (the caption of a photo or document).
     pub text: String,
     /// Photo or document: an `https://` URL or a Telegram `file_id`.
@@ -507,7 +560,8 @@ pub struct Template {
     pub lon: String,
     /// Rows of buttons.
     pub buttons: Vec<Vec<Button>>,
-    /// Slack: Block Kit JSON (an array of blocks), placeholders as JSON string content.
+    /// JSON of the platform's own ([`Platform::blocks_about`]: Slack Block Kit, the body of a
+    /// Teams card, a webhook's `data`), placeholders as JSON string content.
     pub blocks: String,
     /// Recipients when a send names none.
     pub to: Vec<String>,
@@ -518,8 +572,8 @@ pub struct Template {
     pub values: Vec<(String, String)>,
 }
 
-pub const TEMPLATE_FIELDS: [&str; 13] = [
-    "kind", "format", "text", "media", "lat", "lon", "buttons", "blocks", "to", "silent",
+pub const TEMPLATE_FIELDS: [&str; 14] = [
+    "kind", "format", "title", "text", "media", "lat", "lon", "buttons", "blocks", "to", "silent",
     "protect", "preview", "values",
 ];
 
@@ -539,6 +593,13 @@ impl Template {
                 .filter(|x| kind.formats().contains(x))
                 .ok_or("format: not for this bot's platform")?,
         };
+        let title = f.text("title")?.unwrap_or_default();
+        if !title.is_empty() && !kind.titles {
+            return Err(format!("title: not for {}", kind.display));
+        }
+        if title.len() > MAX_TITLE {
+            return Err(format!("title: at most {MAX_TITLE} bytes"));
+        }
         let text = f.text("text")?.unwrap_or_default();
         if text.len() > MAX_TEMPLATE_TEXT {
             return Err(format!("text: at most {MAX_TEMPLATE_TEXT} bytes"));
@@ -567,13 +628,12 @@ impl Template {
                 return Err(format!("blocks: at most {MAX_BLOCKS} bytes"));
             }
             // placeholders render to JSON string content: the template must be JSON already
-            let probe = render::render(&blocks, render::Escape::JsonMrkdwn, &|_, _| {
-                Some(String::new())
-            })
-            .map_err(|e| format!("blocks: {e}"))?;
-            match serde_json::from_str::<serde_json::Value>(&probe) {
-                Ok(serde_json::Value::Array(_)) => {}
-                _ => return Err("blocks: a JSON array of Block Kit blocks".into()),
+            let probe = render::render(&blocks, kind.blocks_escape, &|_, _| Some(String::new()))
+                .map_err(|e| format!("blocks: {e}"))?;
+            let json = serde_json::from_str::<serde_json::Value>(&probe)
+                .map_err(|e| format!("blocks: {} ({e})", kind.blocks_about))?;
+            if !kind.blocks_shape.fits(&json) {
+                return Err(format!("blocks: {}", kind.blocks_about));
             }
         }
         let mut buttons = Vec::new();
@@ -639,6 +699,7 @@ impl Template {
             name: name.to_owned(),
             kind: msg,
             format,
+            title,
             text,
             media,
             lat,
@@ -659,6 +720,7 @@ impl Template {
     /// Every text a placeholder may be in.
     pub fn parts(&self) -> Vec<&str> {
         let mut out = vec![
+            self.title.as_str(),
             self.text.as_str(),
             self.media.as_str(),
             self.lat.as_str(),
@@ -704,6 +766,7 @@ impl Template {
         m.insert("kind".into(), s(self.kind.name()));
         m.insert("format".into(), s(self.format.name()));
         for (k, v) in [
+            ("title", &self.title),
             ("text", &self.text),
             ("media", &self.media),
             ("lat", &self.lat),

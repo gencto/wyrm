@@ -14,8 +14,11 @@
 //! component (`--features wasm`).
 
 use serde_json::{json, Value as Json};
-use wyrm_messenger::api::{parse_json, Body, Chat, Fail, Outgoing, Platform, RawMethod, Update};
-use wyrm_messenger::model::Format;
+use wyrm_messenger::api::{
+    parse_json, BlocksShape, Body, Chat, Fail, Outgoing, Platform, RawMethod, Update,
+};
+use wyrm_messenger::model::{parse_api, Format};
+use wyrm_messenger::render::Escape;
 use wyrm_messenger::{render, Messenger};
 
 /// Slack's limit on `text`.
@@ -35,6 +38,7 @@ pub const SLACK: Platform = Platform {
     name: "slack",
     display: "Slack",
     default_api: "https://slack.com",
+    api_about: "Default https://slack.com.",
     formats: &[Format::Mrkdwn, Format::Plain],
     token_about: "The bot user OAuth token (xoxb-…), scope chat:write.",
     token_hint: "token: a bot token, xoxb-…",
@@ -48,6 +52,14 @@ pub const SLACK: Platform = Platform {
     // Slack paces per workspace (429 holds the bot), not per channel
     per_chat_us: 0,
     bearer: true,
+    url_token: false,
+    titles: false,
+    sender: false,
+    parse_api,
+    deliver: None,
+    blocks_about: "Block Kit JSON (an array); placeholders inside JSON strings.",
+    blocks_escape: Escape::JsonMrkdwn,
+    blocks_shape: BlocksShape::Array,
     check_token: |t| t.starts_with("xox"),
     check_chat,
     check_thread,
@@ -261,6 +273,7 @@ mod tests {
 
     fn msg(body: Body) -> Outgoing {
         Outgoing {
+            title: None,
             edit: None,
             slot: None,
             recipient: None,

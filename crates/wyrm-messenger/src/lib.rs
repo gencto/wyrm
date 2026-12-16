@@ -37,6 +37,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::marker::PhantomData;
 
 use serde_json::{json, Value as Json};
+use wyrm_core::weburl::{HttpUrl, SchemeCase, Url};
 use wyrm_core::{Perm, Quality, Sample, Status, Value};
 use wyrm_history_sync::http::Client as HttpClient;
 use wyrm_history_sync::sigv4;
@@ -105,17 +106,65 @@ fn caller_rights(who: &Who, what: &str) -> Result<Rights, AppError> {
     })
 }
 
-/// A token as the platforms issue them: printable, no spaces, in the platform's shape.
-fn check_token(kind: Kind, t: &str) -> Result<(), AppError> {
+/// A token as the platforms issue them, in the platform's shape: printable, no spaces where it
+/// goes in a path or a header; a webhook URL ([`Platform::url_token`]) on the bot's own API.
+fn check_token(def: &BotDef, t: &str) -> Result<(), AppError> {
+    let kind = def.kind;
+    if kind.url_token {
+        return check_url_token(def, t).map_err(invalid);
+    }
+    // a password for the platform's own transport may hold a space; a path or header token not
+    let spaced = kind.deliver.is_some();
+    let in_path = !kind.bearer && kind.deliver.is_none();
     let printable = !t.is_empty()
         && t.len() <= 256
-        && t.bytes()
-            .all(|b| b.is_ascii_graphic() && b != b'/' && b != b'?' && b != b'#');
+        && t.bytes().all(|b| {
+            (b.is_ascii_graphic() || (spaced && b == b' '))
+                && !(in_path && matches!(b, b'/' | b'?' | b'#'))
+        });
     if printable && (kind.check_token)(t) {
         Ok(())
     } else {
         Err(invalid(kind.token_hint))
     }
+}
+
+/// The longest webhook URL Set Token takes.
+const MAX_URL_TOKEN: usize = 2048;
+
+/// A webhook URL as a token: the bot's scheme, host and port (so `net` and the CA still hold),
+/// a path below its `api_url`, printable, no fragment.
+fn check_url_token(def: &BotDef, t: &str) -> Result<(), String> {
+    let kind = def.kind;
+    if t.is_empty() || t.len() > MAX_URL_TOKEN {
+        return Err(kind.token_hint.to_owned());
+    }
+    // the message never repeats the URL: it is the secret
+    let u =
+        HttpUrl::parse(t, SchemeCase::Lower).map_err(|e| format!("{} ({e})", kind.token_hint))?;
+    if u.url.fragment.is_some() {
+        return Err(kind.token_hint.to_owned());
+    }
+    let own = &def.endpoint;
+    if u.tls != own.tls || u.url.host.text().to_ascii_lowercase() != own.host || u.port != own.port
+    {
+        return Err(format!(
+            "token: the URL is not on the bot's API {} (Edit the bot's API URL first)",
+            def.api_url
+        ));
+    }
+    if !own.base.is_empty() && !u.url.path.starts_with(&format!("{}/", own.base)) {
+        return Err(format!("token: the URL is not below {}", def.api_url));
+    }
+    if !(kind.check_token)(t) {
+        return Err(kind.token_hint.to_owned());
+    }
+    Ok(())
+}
+
+/// The request target (path and query) of a URL Set Token took.
+fn url_target(url: &str) -> String {
+    Url::parse(url).map_or_else(|_| "/".to_owned(), |u| u.target())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -341,6 +390,19 @@ impl Bot {
     fn call(&mut self, host: &mut dyn Host, method: &str, body: &Json) -> Result<Json, Fail> {
         let token = store::secret(host, self.name())
             .ok_or_else(|| Fail::Auth("no token: Set token".into()))?;
+        let kind = self.def.kind;
+        if let Some(deliver) = kind.deliver {
+            let session = api::Session {
+                bot: &self.def.name,
+                endpoint: &self.def.endpoint,
+                ca_pem: self.def.ca_pem.as_deref(),
+                timeout_ms: self.def.timeout_ms,
+                secret: &token,
+                user: self.def.user.as_deref(),
+                from: self.def.from.as_deref(),
+            };
+            return deliver(host, &session, method, body);
+        }
         let ep = self.def.endpoint.clone();
         let http = self.http.get_or_insert_with(|| {
             HttpClient::new(
@@ -351,8 +413,11 @@ impl Bot {
                 self.def.timeout_ms,
             )
         });
-        let kind = self.def.kind;
-        let path = (kind.path)(&ep.base, &token, method);
+        let path = if kind.url_token {
+            url_target(&token)
+        } else {
+            (kind.path)(&ep.base, &token, method)
+        };
         let bearer = format!("Bearer {token}");
         let mut headers = Vec::new();
         if kind.bearer {
@@ -370,6 +435,14 @@ impl Bot {
     /// The platform's identify call (`getMe`, `auth.test`): the token works, and whose bot it is.
     fn identify(&mut self, host: &mut dyn Host) -> Result<Json, Fail> {
         let kind = self.def.kind;
+        if kind.identify.is_empty() {
+            // nothing to ask without sending: the first message proves the token
+            if store::secret(host, self.name()).is_none() {
+                return Err(Fail::Auth("no token: Set token".into()));
+            }
+            self.username = (kind.identity)(&Json::Null);
+            return Ok(Json::Null);
+        }
         let me = self.call(host, kind.identify, &json!({}))?;
         self.username = (kind.identity)(&me);
         Ok(me)
@@ -875,6 +948,7 @@ impl Bot {
 
 /// A template with its placeholders filled in, for every recipient alike.
 struct Rendered {
+    title: Option<String>,
     body: Body,
     buttons: Vec<Vec<model::Button>>,
     silent: bool,
@@ -1153,11 +1227,16 @@ impl<C: Chat> Messenger<C> {
                 .ok_or_else(|| invalid(format!("{what}: not a number after filling in")))
         };
         let body = if !t.blocks.is_empty() {
-            let blocks = r(&t.blocks, render::Escape::JsonMrkdwn)?;
+            let kind = bot.def.kind;
+            let blocks = r(&t.blocks, kind.blocks_escape)?;
             let blocks: Json = serde_json::from_str(&blocks)
                 .map_err(|e| invalid(format!("blocks: not JSON after filling in: {e}")))?;
-            // the notification text has no markup of its own
-            let plain = r(&t.text, render::Escape::Mrkdwn)?;
+            // Slack's notification text has no markup of its own
+            let plain = if kind.blocks_escape == render::Escape::JsonMrkdwn {
+                r(&t.text, render::Escape::Mrkdwn)?
+            } else {
+                text
+            };
             Body::Blocks {
                 text: plain,
                 blocks,
@@ -1199,7 +1278,19 @@ impl<C: Chat> Messenger<C> {
             }
             buttons.push(out);
         }
+        let title = if t.title.is_empty() {
+            None
+        } else {
+            // one line of plain text: a subject or a heading
+            let s = r(&t.title, render::Escape::None)?;
+            let line: String = s
+                .chars()
+                .map(|c| if c.is_control() { ' ' } else { c })
+                .collect();
+            Some(render::cut(line.trim(), model::MAX_TITLE)).filter(|s| !s.is_empty())
+        };
         Ok(Rendered {
+            title,
             body,
             buttons,
             silent: t.silent,
@@ -1244,6 +1335,7 @@ impl<C: Chat> Messenger<C> {
                 out.push(Outgoing {
                     chat,
                     thread,
+                    title: rendered.title.clone(),
                     body: rendered.body.clone(),
                     buttons: rendered.buttons.clone(),
                     silent: rendered.silent || silent,
@@ -1354,6 +1446,7 @@ impl<C: Chat> Messenger<C> {
             let m = Outgoing {
                 chat,
                 thread: None,
+                title: rendered.title,
                 body: rendered.body,
                 buttons: rendered.buttons,
                 silent: rendered.silent,
@@ -1398,7 +1491,11 @@ impl<C: Chat> Messenger<C> {
             args.insert("format".into(), Value::Str(f.name().into()));
         }
         let allowed = ["kind", "format", "text", "media", "lat", "lon", "silent"];
-        if let Some(k) = args.keys().find(|k| !allowed.contains(&k.as_str())) {
+        let titled = |k: &str| kind.titles && k == "title";
+        if let Some(k) = args
+            .keys()
+            .find(|k| !allowed.contains(&k.as_str()) && !titled(k))
+        {
             return Err(invalid(format!("{k}: unknown")));
         }
         let t = Template::parse("send", kind, &args).map_err(invalid)?;
@@ -2009,7 +2106,7 @@ impl<C: Chat> Messenger<C> {
             "set_token" => {
                 let token = Form(&m).required("token").map_err(invalid)?;
                 let token = token.trim().to_owned();
-                check_token(kind, &token)?;
+                check_token(&self.bot(bot)?.def, &token)?;
                 host.store_put(&store::secret_key(bot), token.as_bytes())?;
                 let b = self.bot_mut(bot)?;
                 b.restart(host);
