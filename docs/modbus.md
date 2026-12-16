@@ -143,6 +143,8 @@ edit changes nothing.
 | `writable` | Writable | false | | `coil` and `holding` only |
 | `unit` | Unit | `""` | | shown beside the value |
 | `writable_by_master` | Writable by Master | false | | slave connections only (coil and holding) |
+| `sf_reg` | Scale Factor Register | −1 (none) | −1…65535 | SunSpec: the value is also scaled by `10^sf` read from this register of the same table (section 17) |
+| `not_implemented` | Not Implemented Value | `none` | `none`, `sunspec`, `zero` | SunSpec: that value is a point error, not a number (section 17) |
 
 - `writable_by_master` shows in every point form but **does nothing under
   a master connection**.
@@ -668,10 +670,53 @@ running it.
   wyrm-modbus-sim -- --listen 127.0.0.1:5020`): a Modbus TCP device with
   1000 coils, discrete inputs, input and holding registers (all 0 at
   start), FC1–6, 15, 16, 17, 22 and 43/14. The demo's edge site runs one
-  for its link `modbus`.
+  for its link `modbus`. With `--sunspec` it is also a SunSpec inverter
+  at 40000 (section 17).
 - The probe scenario `modbus` (`links/probe/scenarios/modbus.json`) runs on
   every site that has the link `modbus` with `line1/ahu1` and skips the
   others (a `modbus` that is down fails it): `wyr probe modbus --gateway
   http://127.0.0.1:8444 --site edge`.
 - The driver is tested against this simulator only. It is not yet
   verified against `diagslave` or a real device.
+
+## 17. SunSpec
+
+Inverters, batteries and meters that speak SunSpec (ADR 0065) need no
+hand-typed points. On a device of a master connection:
+
+1. `sunspec_scan` (read): where the map is (`base`: 40000, 0 or 50000, or
+   the one you give), every model on the device (`id`, `addr`, `length`,
+   `known`, and for a known one `name`, `label`, `prefix`) and the common
+   model's `manufacturer`, `model`, `options`, `version`, `serial`.
+2. `create_from_sunspec` (config): the selected models become points in
+   one folder (default `sunspec`), polled at once.
+
+| Arg | Default | |
+|---|---|---|
+| `select` | `*` | every known model, or ids, names or prefixes: `103, mppt, meter_2` |
+| `folder` | `sunspec` | |
+| `merge` | true | add only the points the device does not have; the others keep their settings and history |
+| `overwrite` | false | replace the folder |
+| `poll_s` | 5 | |
+| `writable` | false | make the model's read-write points writable |
+| `skip_unimplemented` | true | leave out what holds "not implemented" now |
+| `scale_factors` | false | also make points of the scale factor registers |
+| `base` | (search) | |
+
+- **Ids:** `<prefix>_<point>` (`inverter_w`, `inverter_ph_vph_a`,
+  `battery_soc`), a repeated group `<prefix>_<group>_<n>_<point>`
+  (`mppt_module_2_dcv`), a second model of a prefix `_2` (`meter_2_w`).
+  The same device gives the same ids, so run the create again after a
+  firmware update: only the new points come.
+- **Values:** scaled by their scale factor register, read in the same
+  request (`sf_reg`); a value the device marks "not implemented" is a
+  point error, not a number (`not_implemented`). A write reads the scale
+  factor first.
+- **Known models:** 1, 101–103, 111–113, 120–124, 160, 201–204, 211–214,
+  701–705, 713, 714, 802–804. Others are listed as `known: false`; read
+  them with `read_registers`. Curves and schedules (groups inside groups)
+  are not mapped: the reply's `left_out` names them.
+- Enumerations and bit fields (`inverter_st`, `battery_cha_st`) are plain
+  numbers: look the codes up in the model (github.com/sunspec/models).
+- The definitions are generated from the SunSpec models by
+  `tool/sunspec/gen.py` into `links/modbus/src/sunspec/models.rs`.
