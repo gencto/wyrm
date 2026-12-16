@@ -1,6 +1,6 @@
 [package]
 name = "wyrm-link-opcua"
-description = "WYRM OPC UA client connector on async-opcua"
+description = "WYRM OPC UA client and server connector on async-opcua"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -23,8 +23,13 @@ required-features = ["bin"]
 wyrm-core.workspace = true
 wyrm-link-sdk.workspace = true
 tokio = { workspace = true, features = ["rt", "time", "macros", "sync", "fs"] }
-# OPC UA client; its crypto is RustCrypto (rsa, aes, sha2), no OpenSSL.
-async-opcua = { workspace = true, features = ["client"] }
+# OPC UA client and server (ADR 0066); its crypto is RustCrypto (rsa, aes,
+# sha2), no OpenSSL.
+async-opcua = { workspace = true, features = ["client", "server"] }
+# The server's node manager and user check implement the library's
+# `async_trait` traits.
+async-trait.workspace = true
+subtle.workspace = true
 tracing.workspace = true
 hex.workspace = true
 futures-util.workspace = true
@@ -46,7 +51,7 @@ required-features = ["process"]
 # The package (ADR 0021): `wyr link pack`.
 [package.metadata.wyrm-link]
 name = "opcua"
-description = "OPC UA client: batched reads, writes with the server's data type, browse, get_endpoints"
+description = "OPC UA client (batched reads or subscriptions, writes with the server's data type, browse) and OPC UA server of the tree"
 bin = "wyrm-link-opcua"
 features = ["process"]
 

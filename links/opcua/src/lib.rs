@@ -32,23 +32,24 @@
 
 pub mod conv;
 pub mod pki;
+pub mod server;
 mod session;
 #[cfg(feature = "sim")]
 pub mod sim;
 
-pub use session::Transport;
-
 use conv::NodeRef;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 use wyrm_core::meta::{ActionResult, ParamMeta, Writable};
 use wyrm_core::{ActionMeta, NodeMeta, Perm, TypeCode, Value};
-use wyrm_link_sdk::driver::params::ParamSpec;
+use wyrm_link_sdk::driver::params::{field, Kind, ParamSpec};
 use wyrm_link_sdk::driver::{
-    Driver, DriverError, Framework, Level, Outcome, Params, PointId, Target, Tree,
+    Changed, Driver, DriverError, Framework, Level, Outcome, Params, PointId, Remote, Served,
+    Target, Tree,
 };
-use wyrm_link_sdk::{Caller, Link, LinkCtx, LinkError, ReplySink};
+use wyrm_link_sdk::{Caller, Link, LinkCtx, LinkError, ReplySink, Secret};
 
 tokio::task_local! {
     /// The link's PKI directory while connection params are parsed.
@@ -83,7 +84,7 @@ pub enum Identity {
     Certificate,
 }
 
-/// The params of a connection as entered (see [`Conn`]).
+/// The params of a client connection as entered (see [`Client`]).
 #[derive(Clone, PartialEq, wyrm_link_sdk::Params)]
 pub struct ConnParams {
     #[param(
@@ -174,10 +175,10 @@ impl std::fmt::Debug for ConnParams {
     }
 }
 
-/// A connection: its params and the link's PKI directory (`None`: no
-/// `data_dir`; only security None then).
+/// A client connection: its params and the link's PKI directory (`None`:
+/// no `data_dir`; only security None then).
 #[derive(Debug, Clone, PartialEq)]
-pub struct Conn {
+pub struct Client {
     pub p: ConnParams,
     pub pki: Option<PathBuf>,
     /// Set when a first use could not be kept ([`pki::NotKept`]).
@@ -220,7 +221,7 @@ fn bad(name: &str, what: impl std::fmt::Display) -> LinkError {
     LinkError::invalid_parameter(format!("{name}: {what}"))
 }
 
-impl Params for Conn {
+impl Params for Client {
     fn schema() -> Vec<ParamSpec> {
         ConnParams::schema()
     }
@@ -278,7 +279,7 @@ impl Params for Conn {
             return Err(bad("application_uri", "expected a URI (urn:…)"));
         }
         let pki = PKI.try_with(|d| d.clone()).ok().flatten();
-        Ok(Conn {
+        Ok(Client {
             p,
             pki,
             tofu_block: TofuBlock::default(),
@@ -287,6 +288,265 @@ impl Params for Conn {
 
     fn to_map(&self) -> BTreeMap<String, Value> {
         self.p.to_map()
+    }
+}
+
+/// The params of a server connection (ADR 0066): an OPC UA server that
+/// serves its devices' points to OPC UA clients (SCADA, HMI) as variables.
+#[derive(Clone, PartialEq, wyrm_link_sdk::Params)]
+pub struct ServerParams {
+    #[param(
+        dest,
+        default = "127.0.0.1",
+        display = "Listen host",
+        desc = "address to listen on; 0.0.0.0 or :: for every address"
+    )]
+    pub listen_host: String,
+    #[param(dest, default = 4840, min = 1, max = 65535, display = "Listen port")]
+    pub listen_port: u32,
+    #[param(
+        enum,
+        dest,
+        default = "sign_and_encrypt",
+        display = "Minimum security mode",
+        desc = "none: one plain endpoint (loopback only); sign: signed and encrypted endpoints; sign_and_encrypt: encrypted only"
+    )]
+    pub security_mode: Mode,
+    #[param(
+        default = false,
+        display = "Anonymous clients",
+        desc = "anonymous sessions may read and subscribe, never write"
+    )]
+    pub allow_anonymous: bool,
+    #[param(
+        default = "",
+        display = "User name",
+        desc = "the user that may write the points marked writable"
+    )]
+    pub username: String,
+    #[param(
+        default = "",
+        dest,
+        editor = "textarea",
+        display = "Trusted client certificates (PEM)",
+        desc = "application certificates of the clients allowed on secured endpoints"
+    )]
+    pub client_certs_pem: String,
+    #[param(
+        default = false,
+        dest,
+        display = "Trust every client certificate",
+        desc = "commissioning only: any client certificate is taken and kept as trusted"
+    )]
+    pub trust_all_clients: bool,
+    #[param(default = "urn:wyrm:opcua:server", display = "Application URI")]
+    pub application_uri: String,
+    #[param(
+        default = "urn:wyrm:opcua:server:data",
+        display = "Namespace URI",
+        desc = "the namespace of the served variables"
+    )]
+    pub namespace_uri: String,
+    #[param(
+        default = "WYRM",
+        display = "Root folder",
+        desc = "folder under Objects that holds one folder per device"
+    )]
+    pub root_name: String,
+    #[param(default = 20, min = 1, max = 1000, display = "Max sessions")]
+    pub max_sessions: u32,
+}
+
+/// Never prints a secret.
+impl std::fmt::Debug for ServerParams {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ServerParams")
+            .field("listen_host", &self.listen_host)
+            .field("listen_port", &self.listen_port)
+            .field("security_mode", &self.security_mode)
+            .field("allow_anonymous", &self.allow_anonymous)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The writer's password of a server (a hand-written param: the derive
+/// takes no `Secret` yet). Compared by its bytes, never printed.
+#[derive(Clone)]
+pub struct Password(Arc<Secret>);
+
+impl Password {
+    pub fn bytes(&self) -> &[u8] {
+        self.0.expose()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.expose().is_empty()
+    }
+}
+
+impl PartialEq for Password {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.expose() == other.0.expose()
+    }
+}
+
+impl std::fmt::Debug for Password {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("***")
+    }
+}
+
+/// A server connection: its params, the writer's password, the parsed
+/// trusted client certificates and the link's PKI directory.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Server {
+    pub p: ServerParams,
+    pub password: Password,
+    /// DER of each certificate of `client_certs_pem`.
+    pub clients: Vec<Vec<u8>>,
+    pub pki: Option<PathBuf>,
+}
+
+/// The server's params: the derived ones with `password` after `username`.
+fn server_schema() -> Vec<ParamSpec> {
+    let mut schema = ServerParams::schema();
+    let at = schema
+        .iter()
+        .position(|s| s.name == "username")
+        .map_or(schema.len(), |i| i + 1);
+    schema.insert(
+        at,
+        ParamSpec::new("password", TypeCode::String)
+            .default("")
+            .secret()
+            .display("Password"),
+    );
+    schema
+}
+
+impl Params for Server {
+    fn schema() -> Vec<ParamSpec> {
+        server_schema()
+    }
+
+    fn from_map(m: &BTreeMap<String, Value>) -> wyrm_link_sdk::Result<Self> {
+        let password = Password(Arc::new(Secret::new(
+            field::string(m, "password")?.into_bytes(),
+        )));
+        // the derived params read their own fields only
+        let p = ServerParams::from_map(m)?;
+        let host = p.listen_host.trim();
+        if host.is_empty() || host.contains(['/', ' ']) {
+            return Err(bad("listen_host", "expected a host name or an address"));
+        }
+        if !(1..=65535).contains(&p.listen_port) {
+            return Err(bad("listen_port", "1…65535"));
+        }
+        if p.security_mode == Mode::None && !server::is_loopback_host(host) {
+            return Err(bad(
+                "security_mode",
+                "none only on a loopback listen_host: off this host values and passwords would travel in clear",
+            ));
+        }
+        if p.username.is_empty() != password.is_empty() {
+            return Err(bad("password", "username and password go together"));
+        }
+        if p.username.is_empty() && !p.allow_anonymous {
+            return Err(bad(
+                "username",
+                "no client could open a session: set a username or allow_anonymous",
+            ));
+        }
+        let clients = server::client_certs(&p.client_certs_pem)?;
+        for (name, uri) in [
+            ("application_uri", &p.application_uri),
+            ("namespace_uri", &p.namespace_uri),
+        ] {
+            if !uri.contains(':') {
+                return Err(bad(name, "expected a URI (urn:…)"));
+            }
+        }
+        if p.root_name.trim().is_empty() {
+            return Err(bad("root_name", "must not be empty"));
+        }
+        let pki = PKI.try_with(|d| d.clone()).ok().flatten();
+        Ok(Server {
+            p,
+            password,
+            clients,
+            pki,
+        })
+    }
+
+    fn to_map(&self) -> BTreeMap<String, Value> {
+        let mut m = self.p.to_map();
+        m.insert(
+            "password".into(),
+            Value::Str(String::from_utf8_lossy(self.password.bytes()).into_owned()),
+        );
+        m
+    }
+}
+
+/// A connection of the link: a client of an OPC UA server (`connection`,
+/// the first kind: a stored connection without a kind is one) or an OPC
+/// UA server (`server`, ADR 0066).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Conn {
+    Client(Client),
+    Server(Server),
+}
+
+/// The kind ids of [`Conn`].
+const KIND_CLIENT: &str = "connection";
+const KIND_SERVER: &str = "server";
+
+impl Params for Conn {
+    fn schema() -> Vec<ParamSpec> {
+        ConnParams::schema()
+    }
+
+    fn from_map(m: &BTreeMap<String, Value>) -> wyrm_link_sdk::Result<Self> {
+        Client::from_map(m).map(Conn::Client)
+    }
+
+    fn to_map(&self) -> BTreeMap<String, Value> {
+        match self {
+            Conn::Client(c) => c.to_map(),
+            Conn::Server(s) => s.to_map(),
+        }
+    }
+
+    fn kinds() -> Vec<Kind> {
+        vec![
+            Kind {
+                id: KIND_CLIENT,
+                display: "Connection",
+                schema: ConnParams::schema(),
+            },
+            Kind {
+                id: KIND_SERVER,
+                display: "Server",
+                schema: server_schema(),
+            },
+        ]
+    }
+
+    fn kind(&self) -> &'static str {
+        match self {
+            Conn::Client(_) => KIND_CLIENT,
+            Conn::Server(_) => KIND_SERVER,
+        }
+    }
+
+    fn from_kind_map(kind: &str, m: &BTreeMap<String, Value>) -> wyrm_link_sdk::Result<Self> {
+        match kind {
+            "" | KIND_CLIENT => Client::from_map(m).map(Conn::Client),
+            KIND_SERVER => Server::from_map(m).map(Conn::Server),
+            _ => Err(LinkError::invalid_parameter(format!(
+                "kind: unknown {kind:?}"
+            ))),
+        }
     }
 }
 
@@ -309,6 +569,20 @@ pub struct Dev {
     pub max_nodes_per_read: u32,
     #[param(default = 5.0, min = 0.1, max = 3600.0, display = "Ping rate (s)")]
     pub ping_s: f64,
+    #[param(
+        default = false,
+        display = "Subscribe",
+        desc = "values by an OPC UA subscription (monitored items sampled at each point's poll rate) instead of reads"
+    )]
+    pub subscribe: bool,
+    #[param(
+        default = 1000,
+        min = 50,
+        max = 60000,
+        display = "Publishing interval (ms)",
+        desc = "with subscribe: how often the server sends the changes"
+    )]
+    pub publish_ms: u32,
 }
 
 /// The params of a point as entered (see [`Point`]).
@@ -330,6 +604,61 @@ pub struct PointParams {
     pub offset: f64,
     #[param(default = "", display = "Unit")]
     pub unit: String,
+    #[param(
+        default = 0.0,
+        min = 0.0,
+        display = "Deadband",
+        desc = "with subscribe: a change smaller than this (absolute, raw value) is not sent"
+    )]
+    pub deadband: f64,
+    #[param(
+        enum,
+        default = "auto",
+        display = "Data type (server)",
+        desc = "on a server connection: the variable's DataType; auto follows the tree's value"
+    )]
+    pub data_type: DataType,
+    #[param(
+        default = false,
+        display = "Array (server)",
+        desc = "on a server connection with a data type: a one-dimensional array of it"
+    )]
+    pub array: bool,
+}
+
+/// The DataType of a served variable (ADR 0066).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, wyrm_link_sdk::ParamEnum)]
+pub enum DataType {
+    #[param(name = "auto")]
+    Auto,
+    #[param(name = "Boolean")]
+    Boolean,
+    #[param(name = "SByte")]
+    SByte,
+    #[param(name = "Byte")]
+    Byte,
+    #[param(name = "Int16")]
+    Int16,
+    #[param(name = "UInt16")]
+    UInt16,
+    #[param(name = "Int32")]
+    Int32,
+    #[param(name = "UInt32")]
+    UInt32,
+    #[param(name = "Int64")]
+    Int64,
+    #[param(name = "UInt64")]
+    UInt64,
+    #[param(name = "Float")]
+    Float,
+    #[param(name = "Double")]
+    Double,
+    #[param(name = "String")]
+    String,
+    #[param(name = "DateTime")]
+    DateTime,
+    #[param(name = "ByteString")]
+    ByteString,
 }
 
 /// A point: its params and the parsed node id.
@@ -349,6 +678,15 @@ impl Params for Point {
         let node = conv::parse_node(&p.node_id).map_err(|e| bad("node_id", e))?;
         if p.scale == 0.0 {
             return Err(bad("scale", "must not be 0"));
+        }
+        if p.array && p.data_type == DataType::Auto {
+            return Err(bad(
+                "array",
+                "goes with a data type (auto follows the value)",
+            ));
+        }
+        if !p.deadband.is_finite() {
+            return Err(bad("deadband", "must be a finite number"));
         }
         Ok(Point { p, node })
     }
@@ -384,6 +722,12 @@ const ACTION_MS: u32 = 30_000;
 
 pub struct OpcuaDriver;
 
+/// The transport of a connection: a client session, or the running server.
+pub enum Transport {
+    Client(Box<session::ClientSession>),
+    Server(Box<server::Serving>),
+}
+
 impl Driver for OpcuaDriver {
     const NAME: &'static str = "opcua";
     const VERSION: &'static str = env!("CARGO_PKG_VERSION");
@@ -394,11 +738,22 @@ impl Driver for OpcuaDriver {
     type Plan = Plan;
 
     async fn open(conn: &Conn) -> Result<Transport, DriverError> {
-        Transport::open(conn).await
+        match conn {
+            Conn::Client(c) => session::ClientSession::open(c)
+                .await
+                .map(|s| Transport::Client(Box::new(s))),
+            Conn::Server(s) => server::Serving::open(s)
+                .await
+                .map(|s| Transport::Server(Box::new(s))),
+        }
     }
 
     async fn ping(t: &mut Transport, _dev: &Dev) -> Result<(), DriverError> {
-        t.ping().await
+        match t {
+            Transport::Client(c) => c.ping().await,
+            // never pinged (a server kind)
+            Transport::Server(_) => Ok(()),
+        }
     }
 
     fn plan(dev: &Dev, points: &[(PointId, Point)]) -> Plan {
@@ -413,20 +768,30 @@ impl Driver for OpcuaDriver {
         dev: &Dev,
         plan: &Plan,
     ) -> Vec<(PointId, Result<Value, DriverError>)> {
-        t.poll(dev, &plan.points).await
+        match t {
+            Transport::Client(c) => c.poll(dev, &plan.points).await,
+            // never polled (a server kind)
+            Transport::Server(_) => Vec::new(),
+        }
     }
 
     async fn write(
         t: &mut Transport,
         dev: &Dev,
-        _id: &str,
+        id: &str,
         point: &Point,
         v: &Value,
     ) -> Result<(), DriverError> {
-        if !point.p.writable {
-            return Err(DriverError::Point("point is read-only".into()));
+        match t {
+            Transport::Client(c) => {
+                if !point.p.writable {
+                    return Err(DriverError::Point("point is read-only".into()));
+                }
+                c.write(dev, point, v).await
+            }
+            // The value set is the value served (no I/O).
+            Transport::Server(s) => s.set(dev, id, point, v),
         }
-        t.write(dev, point, v).await
     }
 
     fn point_meta(p: &Point) -> NodeMeta {
@@ -457,19 +822,29 @@ impl Driver for OpcuaDriver {
     }
 
     fn io_timeout(conn: &Conn) -> Duration {
-        Duration::from_millis(conn.p.connect_timeout_ms.into())
+        match conn {
+            Conn::Client(c) => Duration::from_millis(c.p.connect_timeout_ms.into()),
+            Conn::Server(_) => server::OPEN_TIMEOUT,
+        }
     }
 
     fn poll_timeout(conn: &Conn, plan: &Plan) -> Duration {
+        let Conn::Client(c) = conn else {
+            return server::OPEN_TIMEOUT;
+        };
         // the server's limit as the last open of this endpoint read it
-        let chunks = plan.chunks(session::server_limit(&conn.p.endpoint));
-        let per = Duration::from_millis(u64::from(conn.p.request_timeout_ms) + 1000);
-        per * u32::try_from(chunks).unwrap_or(u32::MAX)
+        let chunks = plan.chunks(session::server_limit(&c.p.endpoint));
+        let per = Duration::from_millis(u64::from(c.p.request_timeout_ms) + 1000);
+        // a subscribed device may first create its monitored items
+        per * u32::try_from(chunks.saturating_mul(2)).unwrap_or(u32::MAX)
     }
 
     fn write_timeout(conn: &Conn, _point: &Point) -> Duration {
-        // the data type read, then the write
-        Duration::from_millis(2 * u64::from(conn.p.request_timeout_ms) + 1000)
+        match conn {
+            // the data type read, then the write
+            Conn::Client(c) => Duration::from_millis(2 * u64::from(c.p.request_timeout_ms) + 1000),
+            Conn::Server(_) => server::OPEN_TIMEOUT,
+        }
     }
 
     fn actions(level: Level, _kind: &str) -> Vec<(&'static str, ActionMeta)> {
@@ -523,6 +898,35 @@ impl Driver for OpcuaDriver {
         }
     }
 
+    fn server_actions(level: Level, _kind: &str) -> Vec<(&'static str, ActionMeta)> {
+        match level {
+            Level::Device => Vec::new(),
+            Level::Connection => vec![
+                (
+                    "rejected_clients",
+                    // Commissioning: client certificates the server refused.
+                    ActionMeta::new()
+                        .level(Perm::Config)
+                        .display("Rejected client certificates")
+                        .result(ActionResult::Type(TypeCode::Array)),
+                ),
+                (
+                    "trust_client",
+                    // Changes who may open a session: config.
+                    ActionMeta::new()
+                        .level(Perm::Config)
+                        .display("Trust client certificate")
+                        .param(
+                            "thumbprint",
+                            ParamMeta::of(TypeCode::String)
+                                .display("Thumbprint")
+                                .description("SHA-1 hex of a rejected certificate"),
+                        ),
+                ),
+            ],
+        }
+    }
+
     async fn invoke(
         t: &mut Transport,
         _conn: &Conn,
@@ -534,6 +938,10 @@ impl Driver for OpcuaDriver {
         let args = match args {
             Value::Map(m) => m,
             _ => &empty,
+        };
+        let t = match t {
+            Transport::Client(c) => c,
+            Transport::Server(s) => return s.invoke(action, args).await,
         };
         match (target, action) {
             (Target::Device { dev, .. }, "browse") => {
@@ -557,11 +965,52 @@ impl Driver for OpcuaDriver {
     const DIAGNOSTICS: bool = true;
 
     fn take_outcomes(t: &mut Transport) -> Vec<Outcome> {
-        t.take_outcomes()
+        match t {
+            Transport::Client(c) => c.take_outcomes(),
+            Transport::Server(s) => s.take_outcomes(),
+        }
     }
 
     fn status_note(t: &Transport) -> Option<String> {
-        t.note()
+        match t {
+            Transport::Client(c) => c.note(),
+            Transport::Server(s) => s.note(),
+        }
+    }
+
+    fn is_server(conn: &Conn) -> bool {
+        matches!(conn, Conn::Server(_))
+    }
+
+    fn serve(t: &mut Transport, devs: &[Served<'_, Self>]) -> Vec<(String, String)> {
+        match t {
+            Transport::Server(s) => s.serve(devs),
+            Transport::Client(_) => Vec::new(),
+        }
+    }
+
+    async fn remote(t: &mut Transport) -> Result<(), DriverError> {
+        match t {
+            Transport::Server(s) => s.remote().await,
+            Transport::Client(_) => std::future::pending().await,
+        }
+    }
+
+    fn apply_remote(t: &mut Transport, since: tokio::time::Instant) -> Remote {
+        match t {
+            Transport::Server(s) => s.apply_remote(since),
+            Transport::Client(_) => Remote {
+                dev: None,
+                done: None,
+            },
+        }
+    }
+
+    fn take_changed(t: &mut Transport) -> Vec<Changed> {
+        match t {
+            Transport::Server(s) => s.take_changed(),
+            Transport::Client(_) => Vec::new(),
+        }
     }
 }
 
@@ -660,7 +1109,7 @@ mod tests {
     #[test]
     fn conn_rules() {
         let ok =
-            Conn::from_value(&map(&[("endpoint", "opc.tcp://127.0.0.1:4840/".into())])).unwrap();
+            Client::from_value(&map(&[("endpoint", "opc.tcp://127.0.0.1:4840/".into())])).unwrap();
         assert_eq!(ok.p.security_policy, Policy::None);
         assert_eq!(ok.p.request_timeout_ms, 5000);
         assert_eq!(ok.pki, None, "outside a link: no PKI directory");
@@ -705,17 +1154,17 @@ mod tests {
                 ("application_uri", "nouri".into()),
             ]),
         ] {
-            assert!(Conn::from_value(&bad).is_err(), "{bad:?}");
+            assert!(Client::from_value(&bad).is_err(), "{bad:?}");
         }
         // a key's content never appears in an error
-        let e = Conn::from_value(&map(&[
+        let e = Client::from_value(&map(&[
             ("endpoint", "opc.tcp://h:1/".into()),
             ("cert_pem", "not-a-cert".into()),
             ("key_pem", "very-private".into()),
         ]))
         .unwrap_err();
         assert!(!e.message.contains("very-private"), "{}", e.message);
-        let c = Conn::from_value(&map(&[
+        let c = Client::from_value(&map(&[
             ("endpoint", "opc.tcp://127.0.0.1:1/".into()),
             ("identity", "username".into()),
             ("username", "u".into()),
@@ -755,7 +1204,7 @@ mod tests {
         let (cert_a, key_a) = gen();
         let (_, key_b) = gen();
         let app = |key: &str| {
-            Conn::from_value(&map(&[
+            Client::from_value(&map(&[
                 ("endpoint", "opc.tcp://127.0.0.1:1/".into()),
                 ("cert_pem", cert_a.as_str().into()),
                 ("key_pem", key.into()),
@@ -765,7 +1214,7 @@ mod tests {
         let e = app(&key_b).unwrap_err();
         assert!(e.message.contains("does not belong"), "{}", e.message);
         let user = |key: &str| {
-            Conn::from_value(&map(&[
+            Client::from_value(&map(&[
                 ("endpoint", "opc.tcp://127.0.0.1:1/".into()),
                 ("identity", "certificate".into()),
                 ("user_cert_pem", cert_a.as_str().into()),
@@ -781,7 +1230,7 @@ mod tests {
         let v = map(&[("endpoint", "opc.tcp://h:1/".into())]);
         let c = PKI
             .scope(Some(PathBuf::from("/x/opcua-pki")), async {
-                Conn::from_value(&v)
+                Client::from_value(&v)
             })
             .await
             .unwrap();
@@ -795,13 +1244,17 @@ mod tests {
     #[tokio::test]
     async fn a_blocked_first_use_opens_nothing_until_start_or_edit() {
         let v = map(&[("endpoint", "opc.tcp://never.invalid:4840/".into())]);
-        let c = Conn::from_value(&v).unwrap();
-        c.tofu_block.set();
+        let client = Client::from_value(&v).unwrap();
+        client.tofu_block.set();
+        let c = Conn::Client(client);
         let e = OpcuaDriver::open(&c).await.err().map(|e| e.to_string());
         let e = e.unwrap_or_default();
         assert!(e.contains("does not open again"), "{e}");
         // a new owner (Start, or Edit: a new value) starts clear
-        assert!(!c.clone().tofu_block.is_set());
+        let Conn::Client(client) = &c else {
+            panic!("a client connection")
+        };
+        assert!(!client.clone().tofu_block.is_set());
         assert_eq!(c.clone(), c, "the block is not a parameter");
     }
 
