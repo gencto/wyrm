@@ -1,6 +1,7 @@
 //! `import_dbc`: a DBC file as a new connection whose devices are the
 //! file's messages and whose points are their signals (ADR 0063 §5).
 
+use crate::canopen::CoType;
 use crate::dbc::{self, Dbc, Mux};
 use crate::j1939::{self, J1939Id};
 use crate::{
@@ -195,6 +196,12 @@ fn points(m: &dbc::Message, pgn: bool, ids: &mut BTreeMap<String, String>) -> Ve
             j1939_na: pgn,
             spn: s.spn.unwrap_or(0),
             lamp: "mil".into(),
+            index: String::new(),
+            subindex: 0,
+            data_type: CoType::U8,
+            pdo: 1,
+            cob_id: String::new(),
+            poll_s: 1.0,
         };
         out.push(node(branch::Level::Point, id, p.to_map(), Vec::new()));
     }
@@ -341,6 +348,10 @@ pub fn convert(mut a: ImportDbc) -> Result<Converted, LinkError> {
             address: j1939::NULL_ADDRESS,
             name: String::new(),
             tp_timeout_ms: 750,
+            canopen: false,
+            sync_ms: 0,
+            add_nodes: false,
+            max_nodes: 127,
         }
         .to_map(),
         Kind::UdpBridge => UdpParams {
@@ -353,6 +364,10 @@ pub fn convert(mut a: ImportDbc) -> Result<Converted, LinkError> {
             address: j1939::NULL_ADDRESS,
             name: String::new(),
             tp_timeout_ms: 750,
+            canopen: false,
+            sync_ms: 0,
+            add_nodes: false,
+            max_nodes: 127,
         }
         .to_map(),
     };

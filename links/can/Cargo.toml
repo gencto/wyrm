@@ -1,6 +1,6 @@
 [package]
 name = "wyrm-link-can"
-description = "WYRM CAN link (SocketCAN with CAN FD, cannelloni UDP bridge; DBC signals; J1939) on the driver framework (ADR 0063)"
+description = "WYRM CAN link (SocketCAN with CAN FD, cannelloni UDP bridge; DBC signals; J1939; CANopen) on the driver framework (ADR 0063, ADR 0072)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -42,7 +42,7 @@ tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "te
 # The package (ADR 0021): `wyr link pack`.
 [package.metadata.wyrm-link]
 name = "can"
-description = "CAN buses over SocketCAN (CAN FD) or a cannelloni UDP bridge: frames, DBC signals, J1939"
+description = "CAN buses over SocketCAN (CAN FD) or a cannelloni UDP bridge: frames, DBC signals, J1939, CANopen"
 bin = "wyrm-link-can"
 features = ["process"]
 

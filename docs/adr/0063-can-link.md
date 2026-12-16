@@ -97,7 +97,7 @@ J1939 is done **in the crate, on raw frames**, not on the kernel's `CAN_J1939` s
 - **DBC for J1939**: a message with `VFrameFormat` `J1939PG` (or a database with `ProtocolType "J1939"`) is imported as a `pgn` device (PGN and source from its id, `any_source` in the import makes source 255), signal attribute `SPN` kept as the point's `spn` (display, and the fault table's names).
 
 ## Later (each its own ADR, same transport)
-- **CANopen** (`links/canopen`): NMT, heartbeat/boot-up as devices that dial in (ADR 0059 `arrivals`), SDO read/write, PDO mapping, the EDS/XDD as the register book (`read_register_book`/`create_from_book`).
+- **CANopen**: built in this link, not a crate of its own — ADR 0072 (2026-12-16).
 - ISO-TP / UDS (`ReadDataByIdentifier`, DTCs) for diagnostics.
 
 ## Consequences
@@ -117,3 +117,4 @@ What the first build changed against the text above:
 - **Point param** names: `view` (not `kind`), `values` for the value table, `lamp`; DM lamps are one point per lamp.
 - **`import_dbc`** makes a connection that starts stopped (as every framework import). J1939 DBC ids with source 254 are read as any source.
 - **Filters** are set only on SocketCAN connections without J1939 (a PGN device takes any source).
+- **Point range** (2026-12-16, with ADR 0072): the params are `minimum`/`maximum`, not `min`/`max`: the framework copies a point's params into its meta's `cfg`, and the SDK takes `cfg.min`/`cfg.max` as the range of every write, so a point with the default 0/0 (no range) refused every value above 0.

@@ -312,7 +312,7 @@ async fn tx_signals_are_sent_and_read_back() {
                 &[
                     ("factor", Value::Float(0.5)),
                     ("writable", Value::Bool(true)),
-                    ("max", Value::Float(1000.0)),
+                    ("maximum", Value::Float(1000.0)),
                 ],
             ),
         ),

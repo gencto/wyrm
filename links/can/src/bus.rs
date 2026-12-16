@@ -5,6 +5,7 @@
 //! Nobody is asked on CAN: a poll of the framework reads the tables kept
 //! here and never waits for the bus.
 
+use crate::canopen::{self, sdo, Emcy, NmtCommand, NmtState};
 use crate::frame::{self, err, BusError, Frame, Key, Rx};
 use crate::j1939::{self, J1939Id, Name, Tp};
 use crate::signal::Layout;
@@ -15,6 +16,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 use tokio::net::UdpSocket;
+use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
@@ -57,6 +59,111 @@ pub struct BusCfg {
     pub fd: bool,
     pub transmit: bool,
     pub j1939: Option<J1939Cfg>,
+    /// The CANopen layer (ADR 0072): heartbeats, emergencies and SDO
+    /// answers are read into [`CoState`].
+    pub canopen: bool,
+}
+
+/// What a CANopen node told of itself, kept by the reader.
+#[derive(Debug, Clone)]
+pub struct CoNode {
+    pub state: NmtState,
+    /// The last heartbeat, boot-up or guarding answer.
+    pub at: Option<Instant>,
+    pub boots: u64,
+    /// The toggle bit of the last guarding answer.
+    toggle: Option<bool>,
+    pub toggle_errors: u64,
+    pub emcy: VecDeque<Emcy>,
+    pub emcy_count: u64,
+}
+
+impl CoNode {
+    pub fn new() -> CoNode {
+        CoNode {
+            state: NmtState::Unknown,
+            at: None,
+            boots: 0,
+            toggle: None,
+            toggle_errors: 0,
+            emcy: VecDeque::new(),
+            emcy_count: 0,
+        }
+    }
+}
+
+impl Default for CoNode {
+    fn default() -> Self {
+        CoNode::new()
+    }
+}
+
+/// The CANopen part of a bus.
+#[derive(Default)]
+pub struct CoState {
+    pub nodes: BTreeMap<u8, CoNode>,
+    /// Nodes whose guarding answers carry a toggle bit.
+    guarded: BTreeSet<u8>,
+    /// The waiting SDO transfer of each node.
+    sdo: BTreeMap<u8, mpsc::Sender<Vec<u8>>>,
+    /// Nodes heard for the first time, for a connection that adds them.
+    arrivals: Option<mpsc::Sender<u8>>,
+}
+
+impl CoState {
+    fn node(&mut self, n: u8) -> &mut CoNode {
+        if !self.nodes.contains_key(&n) {
+            if let Some(tx) = &self.arrivals {
+                if tx.try_send(n).is_err() {
+                    tracing::debug!("CANopen node {n} heard, not added: the queue is full");
+                }
+            }
+        }
+        self.nodes.entry(n).or_default()
+    }
+
+    fn on_frame(&mut self, f: &Frame, now: Instant) {
+        if f.key.extended {
+            return;
+        }
+        let id = f.key.id;
+        if let Some(n) = canopen::node_of(id, canopen::COB_NMT_ERROR) {
+            let (Some(&b), false) = (f.data.first(), f.rtr) else {
+                return;
+            };
+            let guarded = self.guarded.contains(&n);
+            let node = self.node(n);
+            node.state = NmtState::of_byte(b);
+            node.at = Some(now);
+            if node.state == NmtState::BootUp {
+                node.boots = node.boots.saturating_add(1);
+                node.toggle = None;
+            } else if guarded {
+                let t = b & 0x80 != 0;
+                if node.toggle == Some(t) {
+                    node.toggle_errors = node.toggle_errors.saturating_add(1);
+                }
+                node.toggle = Some(t);
+            }
+        } else if let Some(n) = canopen::node_of(id, canopen::COB_EMCY) {
+            if f.rtr {
+                return;
+            }
+            let node = self.node(n);
+            if node.emcy.len() >= canopen::EMCY_KEPT {
+                node.emcy.pop_front();
+            }
+            node.emcy
+                .push_back(Emcy::parse(wyrm_core::clock::now_us(), &f.data));
+            node.emcy_count = node.emcy_count.saturating_add(1);
+        } else if let Some(n) = canopen::node_of(id, canopen::COB_SDO_TX) {
+            if let Some(tx) = self.sdo.get(&n) {
+                if tx.try_send(f.data.clone()).is_err() {
+                    tracing::debug!("SDO answer of node {n} dropped");
+                }
+            }
+        }
+    }
 }
 
 wyrm_core::name_enum! {
@@ -513,11 +620,16 @@ struct Shared {
     tp: Mutex<Option<Tp>>,
     /// When our address claim went out (J1939 with an address).
     claimed: Mutex<Option<Instant>>,
+    co: Mutex<CoState>,
 }
 
 impl Shared {
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    fn co(&self) -> MutexGuard<'_, CoState> {
+        self.co.lock().unwrap_or_else(|p| p.into_inner())
     }
 
     /// Our J1939 address and name, when the connection sends J1939.
@@ -559,6 +671,9 @@ impl Shared {
             if !own {
                 st.log(f, false);
             }
+        }
+        if self.cfg.canopen && !own {
+            self.co().on_frame(f, now);
         }
         if !f.key.extended || f.rtr || self.cfg.j1939.is_none() {
             return;
@@ -687,6 +802,18 @@ async fn read_loop(shared: Weak<Shared>) {
     }
 }
 
+/// Frees a node's SDO slot when its transfer ends (or is dropped).
+struct SdoSlot<'a> {
+    shared: &'a Shared,
+    node: u8,
+}
+
+impl Drop for SdoSlot<'_> {
+    fn drop(&mut self) {
+        self.shared.co().sdo.remove(&self.node);
+    }
+}
+
 /// A task that ends when its handle is dropped.
 pub struct Task(JoinHandle<()>);
 
@@ -716,6 +843,7 @@ impl Bus {
             cfg,
             tp: Mutex::new(tp),
             claimed: Mutex::new(None),
+            co: Mutex::new(CoState::default()),
         });
         let reader = Task(tokio::spawn(read_loop(Arc::downgrade(&shared))));
         let bus = Bus {
@@ -875,6 +1003,88 @@ impl Bus {
         let st = self.state();
         let skip = st.ring.len().saturating_sub(max);
         st.ring.iter().skip(skip).cloned().collect()
+    }
+
+    /// Nodes heard for the first time from now on (a connection that adds
+    /// them as devices).
+    pub fn arrivals(&self) -> mpsc::Receiver<u8> {
+        let (tx, rx) = mpsc::channel(128);
+        self.shared.co().arrivals = Some(tx);
+        rx
+    }
+
+    /// What CANopen node `n` told so far.
+    pub fn co_node(&self, n: u8) -> Option<CoNode> {
+        self.shared.co().nodes.get(&n).cloned()
+    }
+
+    /// Every CANopen node heard.
+    pub fn co_nodes(&self) -> BTreeMap<u8, CoNode> {
+        self.shared.co().nodes.clone()
+    }
+
+    /// Check the toggle bit of `n`'s guarding answers.
+    pub fn guard(&self, n: u8) {
+        self.shared.co().guarded.insert(n);
+    }
+
+    /// Send an NMT command to `node` (0: every node).
+    pub async fn nmt(&self, cmd: NmtCommand, node: u8) -> Result<(), SendError> {
+        self.send(&canopen::nmt_frame(cmd, node)).await
+    }
+
+    /// One SDO transfer with node `n`, each answer within `timeout`.
+    pub async fn sdo(
+        &self,
+        n: u8,
+        mut client: sdo::Client,
+        timeout: Duration,
+    ) -> Result<Vec<u8>, sdo::SdoError> {
+        let send_err = |e: SendError| sdo::SdoError::Send(e.to_string());
+        self.may_send().map_err(send_err)?;
+        let (tx, mut rx) = mpsc::channel(4);
+        {
+            let mut co = self.shared.co();
+            if co.sdo.get(&n).is_some_and(|t| !t.is_closed()) {
+                return Err(sdo::SdoError::Busy(n));
+            }
+            co.sdo.insert(n, tx);
+        }
+        let _done = SdoSlot {
+            shared: &self.shared,
+            node: n,
+        };
+        let to = canopen::COB_SDO_RX + u32::from(n);
+        let (index, sub) = (client.index(), client.sub());
+        let abort = |code: u32| canopen::plain(to, sdo::abort(index, sub, code).to_vec());
+        let mut req = client.start();
+        loop {
+            self.shared
+                .put(&canopen::plain(to, req.to_vec()))
+                .await
+                .map_err(send_err)?;
+            let answer = match tokio::time::timeout(timeout, rx.recv()).await {
+                Ok(Some(a)) => a,
+                Ok(None) | Err(_) => {
+                    if let Err(e) = self.shared.put(&abort(sdo::ABORT_TIMEOUT)).await {
+                        tracing::debug!("SDO abort not sent: {e}");
+                    }
+                    return Err(sdo::SdoError::Timeout(n));
+                }
+            };
+            match client.on_answer(&answer) {
+                Ok(sdo::Step::Send(next)) => req = next,
+                Ok(sdo::Step::Done(data)) => return Ok(data),
+                Err(e) => {
+                    if let sdo::SdoError::Protocol { code, .. } = &e {
+                        if let Err(e) = self.shared.put(&abort(*code)).await {
+                            tracing::debug!("SDO abort not sent: {e}");
+                        }
+                    }
+                    return Err(e);
+                }
+            }
+        }
     }
 
     /// Whether two handles are the same bus.
