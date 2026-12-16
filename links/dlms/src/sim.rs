@@ -15,12 +15,19 @@
 //! (security suite 0): the AARQ's glo-initiateRequest, pass 3 and 4, glo
 //! requests and answers, and a counter that must grow. The public client
 //! then reads only the invocation counter ([`INVOCATION_COUNTER`]).
+//!
+//! It pushes ([`Sim::push`], [`push_once`]): a data notification of its
+//! push setup ([`PUSH_SETUP`]: its own logical name, the logical device
+//! name, the energy, the voltage and the clock) to client
+//! [`Meter::push_client`], ciphered (general-glo-ciphering) when it has
+//! keys.
 
 use crate::acse::{self, Auth, Mechanism, UserDiagnostic};
 use crate::axdr::{Data, DateTime};
 use crate::cipher::{self, GloTag, Keys, Protection, SystemTitle};
 use crate::hdlc::{self, Control, Frame, FrameReader, UFrame};
 use crate::obis::{ClassId, Obis};
+use crate::push;
 use crate::session::Framing;
 use crate::wrapper;
 use crate::xdlms::{
@@ -52,6 +59,12 @@ pub const PROFILE_ROWS: i64 = 96;
 /// The invocation counter of the ciphered client (class 1, attribute 2:
 /// the last counter the meter took).
 pub const INVOCATION_COUNTER: Obis = Obis([0, 0, 43, 1, 0, 255]);
+/// The push setup the meter pushes with.
+pub const PUSH_SETUP: Obis = push::SETUP;
+/// The client its notifications go to (the wrapper's destination port, the
+/// HDLC client address).
+pub const PUSH_CLIENT: u16 = 102;
+
 /// The meter's system title (`WYR` and a serial).
 pub const SYSTEM_TITLE: SystemTitle = [0x57, 0x59, 0x52, 0x00, 0x12, 0x34, 0x56, 0x78];
 
@@ -149,6 +162,12 @@ pub struct Meter {
     pub forge_hls_answer: bool,
     /// What the meter does wrong on its HLS associations.
     pub hls_fault: Option<HlsFault>,
+    /// The client its data notifications go to.
+    pub push_client: u16,
+    /// The protection of its notifications (with keys); `None`: plain.
+    pub push_protection: Option<Protection>,
+    /// Data notifications sent.
+    pub pushes: u64,
 }
 
 impl Default for Meter {
@@ -263,6 +282,7 @@ impl Meter {
                     (4, Data::Enum(2)),
                 ],
             ),
+            push_setup_object(),
             Object::new(
                 7,
                 PROFILE.0,
@@ -299,6 +319,9 @@ impl Meter {
             authenticated: 0,
             forge_hls_answer: false,
             hls_fault: None,
+            push_client: PUSH_CLIENT,
+            push_protection: None,
+            pushes: 0,
         }
     }
 
@@ -315,7 +338,43 @@ impl Meter {
             keys: Keys::new(ek, ak),
             title: SYSTEM_TITLE,
         });
+        self.push_protection = Some(Protection::AuthenticatedEncrypted);
         self
+    }
+
+    /// The next data notification of [`PUSH_SETUP`]: the values of its
+    /// object list and the clock's time, ciphered with the meter's
+    /// counter when it has keys and a `push_protection`.
+    pub fn notification(&mut self) -> Vec<u8> {
+        let entries = match self.value(PUSH_SETUP, 2) {
+            Some(Data::Array(e)) => e.clone(),
+            _ => Vec::new(),
+        };
+        let values = entries
+            .iter()
+            .map(|e| match e.items() {
+                Some([Data::LongUnsigned(c), Data::OctetString(ln), Data::Integer(a), ..]) => {
+                    let what = Obis::from_slice(ln)
+                        .map(|o| AttrRef::new(ClassId(*c), o, *a))
+                        .ok_or(Refusal::from(AccessResult::ObjectUndefined));
+                    what.and_then(|w| self.read(&w, None)).unwrap_or(Data::Null)
+                }
+                _ => Data::Null,
+            })
+            .collect();
+        self.pushes += 1;
+        let invoke = u32::try_from(self.pushes).unwrap_or(u32::MAX);
+        let time: [u8; 12] = self
+            .clock()
+            .bytes()
+            .and_then(|b| b.try_into().ok())
+            .unwrap_or([0xFF; 12]);
+        let plain = push::encode(invoke, Some(&time), &Data::Structure(values));
+        let (Some(h), Some(p)) = (&self.hls, self.push_protection) else {
+            return plain;
+        };
+        self.server_ic += 1;
+        push::seal(&h.keys, p, &h.title, self.server_ic, &plain).unwrap_or(plain)
     }
 
     fn find(&self, obis: Obis) -> Option<&Object> {
@@ -473,6 +532,42 @@ fn list_element(o: &Object) -> Data {
         Data::Unsigned(0),
         Data::OctetString(o.obis.0.to_vec()),
         Data::Structure(vec![Data::Array(attrs), Data::Array(methods)]),
+    ])
+}
+
+/// The push setup: its own name, the logical device name, the energy, the
+/// voltage and the clock, sent to a TCP destination.
+fn push_setup_object() -> Object {
+    let text = |s: &str| Data::OctetString(s.as_bytes().to_vec());
+    Object::new(
+        40,
+        PUSH_SETUP.0,
+        vec![
+            (
+                2,
+                Data::Array(vec![
+                    push_entry(40, PUSH_SETUP.0, 1),
+                    push_entry(1, Obis::LDN.0, 2),
+                    push_entry(3, [1, 0, 1, 8, 0, 255], 2),
+                    push_entry(3, [1, 0, 32, 7, 0, 255], 2),
+                    push_entry(8, Obis::CLOCK.0, 2),
+                ]),
+            ),
+            (
+                3,
+                Data::Structure(vec![Data::Enum(0), text("127.0.0.1:4059"), Data::Enum(0)]),
+            ),
+        ],
+    )
+}
+
+/// One entry of a push object list: attribute `attr` of the object, whole.
+fn push_entry(class: u16, ln: [u8; 6], attr: i8) -> Data {
+    Data::Structure(vec![
+        Data::LongUnsigned(class),
+        Data::OctetString(ln.to_vec()),
+        Data::Integer(attr),
+        Data::LongUnsigned(0),
     ])
 }
 
@@ -920,6 +1015,8 @@ struct HdlcState {
     nr: u8,
     rx: Vec<u8>,
     tx: VecDeque<Vec<u8>>,
+    /// The server address the client last talked to (a push's source).
+    server: Option<hdlc::HdlcAddress>,
 }
 
 impl HdlcState {
@@ -957,7 +1054,10 @@ fn on_frame(meter: &Mutex<Meter>, conn: &mut Conn, st: &mut HdlcState, f: &Frame
     };
     match Control::of(f.control) {
         Control::U(Ok(UFrame::Snrm)) => {
-            *st = HdlcState::default();
+            *st = HdlcState {
+                server: st.server,
+                ..HdlcState::default()
+            };
             *conn = Conn::default();
             let info = hdlc::negotiation(info_size, info_size);
             Some(reply(f, UFrame::Ua.octet(), false, info))
@@ -990,7 +1090,37 @@ fn on_frame(meter: &Mutex<Meter>, conn: &mut Conn, st: &mut HdlcState, f: &Frame
     }
 }
 
-async fn serve_hdlc<S>(mut io: S, meter: Arc<Mutex<Meter>>, mut closed: watch::Receiver<bool>)
+/// A notification of the meter as one HDLC UI frame from `server`.
+fn hdlc_push(meter: &Mutex<Meter>, server: Option<hdlc::HdlcAddress>) -> Vec<u8> {
+    let mut m = lock(meter);
+    let client = u8::try_from(m.push_client).unwrap_or(0x7F);
+    let apdu = m.notification();
+    Frame {
+        segmented: false,
+        dest: hdlc::client_address(client),
+        src: server.unwrap_or_else(|| hdlc::server_address(1, 0)),
+        control: UFrame::Ui.octet(),
+        info: [hdlc::LLC_RESPONSE.as_slice(), &apdu].concat(),
+    }
+    .encode()
+}
+
+/// A notification of the meter in a wrapper frame from the management
+/// logical device.
+fn wrapper_push(meter: &Mutex<Meter>) -> Option<Vec<u8>> {
+    let mut m = lock(meter);
+    let client = m.push_client;
+    let apdu = m.notification();
+    wrapper::wrap(1, client, &apdu)
+}
+
+/// A stream's ends: the simulator stopped, or a push asked for.
+struct Signals {
+    closed: watch::Receiver<bool>,
+    push: watch::Receiver<u64>,
+}
+
+async fn serve_hdlc<S>(mut io: S, meter: Arc<Mutex<Meter>>, mut sig: Signals)
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
@@ -1004,12 +1134,25 @@ where
                 Ok(0) | Err(_) => return,
                 Ok(n) => n,
             },
-            _ = closed.changed() => return,
+            _ = sig.closed.changed() => return,
+            r = sig.push.changed() => {
+                if r.is_err() {
+                    return;
+                }
+                let frame = hdlc_push(&meter, st.server);
+                if io.write_all(&frame).await.is_err() {
+                    return;
+                }
+                continue;
+            }
         };
         reader.push(buf.get(..n).unwrap_or(&[]));
         while let Some(f) = reader.next_frame() {
             let out = match f {
-                Ok(f) => on_frame(&meter, &mut conn, &mut st, &f),
+                Ok(f) => {
+                    st.server = Some(f.dest);
+                    on_frame(&meter, &mut conn, &mut st, &f)
+                }
                 Err(e) => {
                     debug!("dlms sim: hdlc: {e}");
                     None
@@ -1024,7 +1167,7 @@ where
     }
 }
 
-async fn serve_wrapper<S>(mut io: S, meter: Arc<Mutex<Meter>>, mut closed: watch::Receiver<bool>)
+async fn serve_wrapper<S>(mut io: S, meter: Arc<Mutex<Meter>>, mut sig: Signals)
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
@@ -1037,7 +1180,18 @@ where
                 Ok(0) | Err(_) => return,
                 Ok(n) => n,
             },
-            _ = closed.changed() => return,
+            _ = sig.closed.changed() => return,
+            r = sig.push.changed() => {
+                if r.is_err() {
+                    return;
+                }
+                if let Some(frame) = wrapper_push(&meter) {
+                    if io.write_all(&frame).await.is_err() {
+                        return;
+                    }
+                }
+                continue;
+            }
         };
         pending.extend_from_slice(buf.get(..n).unwrap_or(&[]));
         while let Some(head) = pending
@@ -1067,18 +1221,13 @@ where
     }
 }
 
-fn serve(
-    stream: TcpStream,
-    framing: Framing,
-    meter: Arc<Mutex<Meter>>,
-    closed: watch::Receiver<bool>,
-) {
+fn serve(stream: TcpStream, framing: Framing, meter: Arc<Mutex<Meter>>, sig: Signals) {
     if let Err(e) = stream.set_nodelay(true) {
         debug!("dlms sim: nodelay: {e}");
     }
     match framing {
-        Framing::Hdlc => tokio::spawn(serve_hdlc(stream, meter, closed)),
-        Framing::Wrapper => tokio::spawn(serve_wrapper(stream, meter, closed)),
+        Framing::Hdlc => tokio::spawn(serve_hdlc(stream, meter, sig)),
+        Framing::Wrapper => tokio::spawn(serve_wrapper(stream, meter, sig)),
     };
 }
 
@@ -1087,6 +1236,7 @@ pub struct Sim {
     addr: SocketAddr,
     meter: Arc<Mutex<Meter>>,
     closed: watch::Sender<bool>,
+    push: watch::Sender<u64>,
     task: Option<JoinHandle<()>>,
 }
 
@@ -1098,6 +1248,11 @@ impl Sim {
 
     pub fn meter(&self) -> MutexGuard<'_, Meter> {
         lock(&self.meter)
+    }
+
+    /// Send a data notification on every open connection.
+    pub fn push(&self) {
+        self.push.send_modify(|n| *n += 1);
     }
 
     /// Stop listening and close every connection.
@@ -1121,11 +1276,18 @@ pub async fn spawn(listen: &str, framing: Framing, meter: Meter) -> std::io::Res
     let addr = listener.local_addr()?;
     let meter = Arc::new(Mutex::new(meter));
     let (closed, rx) = watch::channel(false);
+    let (push, push_rx) = watch::channel(0u64);
     let m = meter.clone();
     let task = tokio::spawn(async move {
         loop {
             match listener.accept().await {
-                Ok((stream, _)) => serve(stream, framing, m.clone(), rx.clone()),
+                Ok((stream, _)) => {
+                    let sig = Signals {
+                        closed: rx.clone(),
+                        push: push_rx.clone(),
+                    };
+                    serve(stream, framing, m.clone(), sig);
+                }
                 Err(e) => debug!("dlms sim: accept: {e}"),
             }
         }
@@ -1134,6 +1296,7 @@ pub async fn spawn(listen: &str, framing: Framing, meter: Meter) -> std::io::Res
         addr,
         meter,
         closed,
+        push,
         task: Some(task),
     })
 }
@@ -1144,13 +1307,36 @@ pub async fn dial(target: SocketAddr, framing: Framing, meter: Meter) -> std::io
     let addr = stream.local_addr()?;
     let meter = Arc::new(Mutex::new(meter));
     let (closed, rx) = watch::channel(false);
-    serve(stream, framing, meter.clone(), rx);
+    let (push, push_rx) = watch::channel(0u64);
+    let sig = Signals {
+        closed: rx,
+        push: push_rx,
+    };
+    serve(stream, framing, meter.clone(), sig);
     Ok(Sim {
         addr,
         meter,
         closed,
+        push,
         task: None,
     })
+}
+
+/// A meter that only pushes: dial `target`, send one data notification,
+/// hang up. The meter is changed (its counter moved on).
+pub async fn push_once(
+    target: SocketAddr,
+    framing: Framing,
+    meter: &Mutex<Meter>,
+) -> std::io::Result<()> {
+    let mut stream = TcpStream::connect(target).await?;
+    let frame = match framing {
+        Framing::Hdlc => Some(hdlc_push(meter, None)),
+        Framing::Wrapper => wrapper_push(meter),
+    };
+    let frame = frame.ok_or_else(|| std::io::Error::other("notification too long"))?;
+    stream.write_all(&frame).await?;
+    stream.shutdown().await
 }
 
 #[cfg(test)]

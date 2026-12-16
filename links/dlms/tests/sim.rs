@@ -921,3 +921,299 @@ async fn hls_gmac_refuses_an_answer_that_is_not_the_meters() {
         assert_eq!(sim.meter().authenticated, passed, "{fault:?}");
     }
 }
+
+/// The logical device name as a point shows an octet string.
+fn ldn_text() -> Value {
+    Value::Str(wyrm_core::hex::encode(sim::LDN.as_bytes()))
+}
+
+/// Points that take the meter's pushes: the energy, the voltage (scaled
+/// by the scaler read through the association) and the logical device
+/// name, by their place in the push object list.
+fn push_points() -> Value {
+    let push = |i: u64| {
+        [
+            ("source", Value::from("push")),
+            ("push_index", Value::UInt(i)),
+        ]
+    };
+    map(&[
+        ("ldn", pt("0.0.42.0.0.255", 1, &push(1))),
+        ("e_push", pt(ENERGY, 3, &push(2))),
+        (
+            "v_push",
+            pt(
+                VOLTAGE,
+                3,
+                &[
+                    push(3)[0].clone(),
+                    push(3)[1].clone(),
+                    ("push_setup", Value::from("0.0.25.9.0.255")),
+                ],
+            ),
+        ),
+        ("voltage", pt(VOLTAGE, 3, &[])),
+    ])
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pushed_values_over_wrapper_and_hdlc() {
+    for (framing, name) in [(Framing::Wrapper, "wrapper"), (Framing::Hdlc, "hdlc")] {
+        let sim = start(Meter::standard(), framing).await;
+        let h = H::start(tree(&sim, name, &[], push_points())).await;
+        // polled points are read; points of pushes wait for one
+        wait("voltage", || {
+            val(&h, "voltage") == Some(Value::Float(230.1))
+        })
+        .await;
+        assert!(
+            matches!(val(&h, "e_push"), None | Some(Value::Null)),
+            "{name}"
+        );
+        let requests = sim.meter().requests;
+        sim.push();
+        wait("pushed", || {
+            val(&h, "e_push") == Some(Value::UInt(1_234_567))
+                && val(&h, "v_push") == Some(Value::Float(230.1))
+        })
+        .await;
+        assert_eq!(val(&h, "ldn"), Some(ldn_text()), "{name}");
+        // the meter measures something else and pushes it
+        sim.meter()
+            .set(obis(ENERGY), 2, Data::DoubleLongUnsigned(2_000_000));
+        sim.push();
+        wait("pushed again", || {
+            val(&h, "e_push") == Some(Value::UInt(2_000_000))
+        })
+        .await;
+        assert_eq!(qual(&h, "e_push"), Some(Quality::Good), "{name}");
+        {
+            let m = sim.meter();
+            assert_eq!(m.pushes, 2, "{name}");
+            // a push point asks nothing of the meter but its scaler once
+            assert!(m.requests > requests, "{name}");
+        }
+        let (st, v, msg) = act(&h, "c1/d1", "recent_pushes", map(&[]), Perm::Read).await;
+        assert_eq!(st, Some(Status::Ok), "{name}: {msg}");
+        let v = v.unwrap();
+        assert_eq!(field(&v, "received"), &Value::UInt(2), "{name}");
+        assert_eq!(field(&v, "refused"), &Value::UInt(0), "{name}");
+        let rows = array(field(&v, "rows")).to_vec();
+        assert_eq!(rows.len(), 5, "{name}");
+        assert_eq!(field(&rows[0], "setup"), &Value::from("0.0.25.9.0.255"));
+        assert_eq!(field(&rows[2], "value"), &Value::UInt(2_000_000));
+        assert!(matches!(field(&rows[0], "time"), Value::Str(_)));
+        h.stop().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pushes_go_bad_after_the_push_timeout() {
+    let sim = start(Meter::standard(), Framing::Wrapper).await;
+    let dev = [("push_timeout_s", Value::Float(1.0))];
+    let h = H::start(tree(&sim, "wrapper", &dev, push_points())).await;
+    wait("voltage", || val(&h, "voltage").is_some()).await;
+    sim.push();
+    wait("pushed", || {
+        val(&h, "e_push") == Some(Value::UInt(1_234_567))
+    })
+    .await;
+    wait("stale", || qual(&h, "e_push") == Some(Quality::Bad)).await;
+    // the polled point is still read
+    assert_eq!(qual(&h, "voltage"), Some(Quality::Good));
+    h.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ciphered_pushes_take_the_meters_keys() {
+    let (ek, ak, ek_hex, ak_hex) = test_keys();
+    let sim = start(Meter::standard().with_hls(ek, ak), Framing::Wrapper).await;
+    let h = H::start(tree(
+        &sim,
+        "wrapper",
+        &hls_dev(&ek_hex, &ak_hex),
+        push_points(),
+    ))
+    .await;
+    wait("voltage", || {
+        val(&h, "voltage") == Some(Value::Float(230.1))
+    })
+    .await;
+    sim.push();
+    wait("pushed", || {
+        val(&h, "e_push") == Some(Value::UInt(1_234_567))
+    })
+    .await;
+    // a notification in the clear is refused from a meter with keys
+    sim.meter().push_protection = None;
+    sim.meter()
+        .set(obis(ENERGY), 2, Data::DoubleLongUnsigned(9));
+    sim.push();
+    let refused = || async {
+        let (_, v, _) = act(&h, "c1/d1", "recent_pushes", map(&[]), Perm::Read).await;
+        v.unwrap()
+    };
+    let mut v = refused().await;
+    for _ in 0..100 {
+        if field(&v, "refused") == &Value::UInt(1) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        v = refused().await;
+    }
+    assert_eq!(field(&v, "refused"), &Value::UInt(1));
+    let Value::Str(e) = field(&v, "last_error") else {
+        panic!("no error")
+    };
+    assert!(e.contains("in the clear"), "{e}");
+    assert_eq!(val(&h, "e_push"), Some(Value::UInt(1_234_567)));
+    h.stop().await;
+
+    // a meter whose pushes are ciphered with other keys: refused
+    let (_, other, _, other_hex) = test_keys();
+    let sim = start(Meter::standard().with_hls(ek, other), Framing::Wrapper).await;
+    let dev = [
+        ("block_key", Value::from(ek_hex.as_str())),
+        ("auth_key", Value::from(ak_hex.as_str())),
+    ];
+    let h = H::start(tree(&sim, "wrapper", &dev, push_points())).await;
+    wait("voltage", || val(&h, "voltage").is_some()).await;
+    sim.push();
+    let (_, v, _) = loop {
+        let r = act(&h, "c1/d1", "recent_pushes", map(&[]), Perm::Read).await;
+        if r.1
+            .as_ref()
+            .is_some_and(|v| field(v, "refused") == &Value::UInt(1))
+        {
+            break r;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    let v = v.unwrap();
+    let Value::Str(e) = field(&v, "last_error") else {
+        panic!("no error")
+    };
+    assert!(e.contains("does not match"), "{e}");
+    assert!(matches!(val(&h, "e_push"), None | Some(Value::Null)));
+    drop(other_hex);
+    h.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_push_setup_makes_points() {
+    let sim = start(Meter::standard(), Framing::Hdlc).await;
+    let h = H::start(tree(&sim, "hdlc", &[], map(&[]))).await;
+    wait("connected", || {
+        state(&h, "c1/d1").as_deref() == Some("connected")
+    })
+    .await;
+    let (st, v, msg) = act(&h, "c1/d1", "read_push_setup", map(&[]), Perm::Read).await;
+    assert_eq!(st, Some(Status::Ok), "{msg}");
+    let rows = array(field(&v.unwrap(), "rows")).to_vec();
+    assert_eq!(rows.len(), 5);
+    assert_eq!(field(&rows[2], "obis"), &Value::from(ENERGY));
+    assert_eq!(field(&rows[2], "index"), &Value::UInt(2));
+    let args = map(&[("poll_s", Value::Float(0.2))]);
+    let (st, _, msg) = act(&h, "c1/d1", "create_from_push", args, Perm::Config).await;
+    assert_eq!(st, Some(Status::Ok), "{msg}");
+    sim.push();
+    let e = format!("push/{ENERGY}");
+    wait("pushed point", || {
+        val(&h, &e) == Some(Value::UInt(1_234_567))
+    })
+    .await;
+    wait("voltage", || {
+        val(&h, &format!("push/{VOLTAGE}")) == Some(Value::Float(230.1))
+    })
+    .await;
+    // the units of the registers were read
+    let (_, m) = h.meta(&format!("c1/d1/push/{VOLTAGE}")).await;
+    assert_eq!(m.unwrap().unit, Some(TextOrCode::Text("V".into())));
+    // the push setup's own name makes no point
+    let (_, m) = h.meta("c1/d1/push/0.0.25.9.0.255").await;
+    assert!(m.is_none());
+    h.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_meter_that_only_pushes_dials_in_by_its_system_title() {
+    let (ek, ak, ek_hex, ak_hex) = test_keys();
+    let port = free_port().await;
+    let h = H::start(Tree(map(&[(
+        "connections",
+        map(&[(
+            "c1",
+            map(&[
+                ("kind", "tcp_listener".into()),
+                ("listen_host", "127.0.0.1".into()),
+                ("listen_port", Value::UInt(port.into())),
+                ("identify_by", "system_title".into()),
+                ("timeout_ms", Value::UInt(1000)),
+            ]),
+        )]),
+    )])))
+    .await;
+    wait("listening", || {
+        state(&h, "c1").as_deref() == Some("connected")
+    })
+    .await;
+    let target = SocketAddr::from(([127, 0, 0, 1], port));
+    let meter = std::sync::Mutex::new(Meter::standard().with_hls(ek, ak));
+    sim::push_once(target, Framing::Wrapper, &meter)
+        .await
+        .unwrap();
+    let title = wyrm_core::hex::encode_upper(sim::SYSTEM_TITLE);
+    let name = format!("c1/meter_{}", title.to_lowercase());
+    wait("meter added", || state(&h, &name).is_some()).await;
+    // its keys and points are given by hand: it takes no association
+    let edit = map(&[
+        ("identity", Value::from(title.as_str())),
+        ("ping_s", Value::Float(0.0)),
+        ("block_key", Value::from(ek_hex.as_str())),
+        ("auth_key", Value::from(ak_hex.as_str())),
+    ]);
+    let (st, _, msg) = act(&h, &name, "edit", edit, Perm::Config).await;
+    assert_eq!(st, Some(Status::Ok), "{msg}");
+    for (point, index, scaler) in [("energy", 2u64, "none"), ("ldn", 1, "none")] {
+        let obis = if point == "energy" {
+            ENERGY
+        } else {
+            "0.0.42.0.0.255"
+        };
+        let class = if point == "energy" { 3u64 } else { 1 };
+        let p = map(&[
+            ("name", Value::from(point)),
+            ("obis", Value::from(obis)),
+            ("class_id", Value::UInt(class)),
+            ("scaler", Value::from(scaler)),
+            ("source", Value::from("push")),
+            ("push_index", Value::UInt(index)),
+            ("poll_s", Value::Float(0.2)),
+        ]);
+        let (st, _, msg) = act(&h, &name, "add_point", p, Perm::Config).await;
+        assert_eq!(st, Some(Status::Ok), "{point}: {msg}");
+    }
+    // the first push (kept while the session closed) feeds the points
+    let energy = format!("{name}/energy");
+    wait("pushed", || {
+        h.ctx().last(&energy).map(|s| s.v) == Some(Value::UInt(1_234_567))
+    })
+    .await;
+    // the next session pushes and hangs up again
+    meter
+        .lock()
+        .unwrap()
+        .set(obis(ENERGY), 2, Data::DoubleLongUnsigned(1_300_000));
+    sim::push_once(target, Framing::Wrapper, &meter)
+        .await
+        .unwrap();
+    wait("pushed again", || {
+        h.ctx().last(&energy).map(|s| s.v) == Some(Value::UInt(1_300_000))
+    })
+    .await;
+    assert_eq!(
+        h.ctx().last(&format!("{name}/ldn")).map(|s| s.v),
+        Some(ldn_text())
+    );
+    h.stop().await;
+}

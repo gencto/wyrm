@@ -27,12 +27,18 @@
 //!   object list of the association as a table ([`book`]),
 //!   `create_from_book` turns rows of it into a folder of points, live.
 //! * **Meters that dial in** ([`listener`]): each session is associated,
-//!   identified and added as `meter_<identity>`.
+//!   identified and added as `meter_<identity>`; a meter that only pushes
+//!   is known by the system title of its ciphered notifications.
+//! * **Pushes** ([`push`]): data notifications a meter sends unasked are
+//!   kept by the stream they came on; a point whose `source` is `push`
+//!   takes element `push_index` of the last notification (of its
+//!   `push_setup`) at each of its polls, without a request to the meter.
+//!   A ciphered notification is opened with the meter's keys.
 //!
 //! Authentication `none`, `low` (LLS) and `hls_gmac` (HLS mechanism 5 with
 //! security suite 0: AES-GCM-128, ciphered APDUs with the global unicast
-//! key, [`cipher`]). Not here: a dedicated key, suites 1 and 2, push setup
-//! (`DataNotification`), short name referencing, a DLMS server.
+//! key, [`cipher`]). Not here: a dedicated key, suites 1 and 2, pushes over
+//! UDP, short name referencing, a DLMS server.
 
 #![forbid(unsafe_code)]
 
@@ -46,6 +52,7 @@ pub mod hdlc;
 pub mod listener;
 pub mod obis;
 pub mod optical;
+pub mod push;
 pub mod session;
 #[cfg(feature = "sim")]
 pub mod sim;
@@ -111,6 +118,15 @@ impl Security {
             Security::Encrypted => cipher::Protection::Encrypted,
         }
     }
+}
+
+/// Where a point's value comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ParamEnum)]
+pub enum Source {
+    /// Read from the meter at each poll.
+    Poll,
+    /// Taken from the meter's data notifications (push).
+    Push,
 }
 
 /// How a point's value is scaled.
@@ -287,7 +303,8 @@ pub struct ListenerFields {
         default = "logical_device_name",
         display = "Identify by",
         desc = "what names a meter that dialled in: its logical device name (0.0.42.0.0.255), \
-                its serial number (0.0.96.1.0.255) or its IP address"
+                its serial number (0.0.96.1.0.255), its IP address, or the system title of its \
+                first ciphered data notification (a meter that only pushes)"
     )]
     pub identify_by: IdentifyBy,
     #[param(
@@ -476,9 +493,17 @@ pub struct MeterFields {
         min = 0.0,
         max = 86400.0,
         display = "Ping rate (s)",
-        desc = "a read of the clock; 0: none"
+        desc = "a read of the clock; 0: none (a meter that only pushes)"
     )]
     pub ping_s: f64,
+    #[param(
+        default = 0.0,
+        min = 0.0,
+        max = 604800.0,
+        display = "Push timeout (s)",
+        desc = "points of pushes go bad when no data notification came for this long; 0: never"
+    )]
+    pub push_timeout_s: f64,
 }
 
 /// A meter: one logical device behind an address.
@@ -490,6 +515,9 @@ pub struct Dev {
     pub auth_key: Password,
     /// The security of `hls_gmac`, built once from the params.
     hls: Option<Arc<acse::Hls>>,
+    /// The keys of ciphered data notifications: both keys given, whatever
+    /// the authentication.
+    push_keys: Option<Arc<cipher::Keys>>,
 }
 
 impl Params for Dev {
@@ -505,11 +533,20 @@ impl Params for Dev {
             AuthKind::HlsGmac => Some(Arc::new(hls_of(&p, &block_key, &auth_key)?)),
             AuthKind::None | AuthKind::Low => None,
         };
+        let push_keys = match (&hls, block_key.bytes(), auth_key.bytes()) {
+            (Some(h), _, _) => Some(Arc::new(h.keys.clone())),
+            (None, [], _) | (None, _, []) => None,
+            (None, _, _) => Some(Arc::new(cipher::Keys::new(
+                key_of("block_key", &block_key)?,
+                key_of("auth_key", &auth_key)?,
+            ))),
+        };
         Ok(Dev {
             password: Password::of(m, "password")?,
             block_key,
             auth_key,
             hls,
+            push_keys,
             p,
         })
     }
@@ -574,6 +611,25 @@ impl Dev {
             max_pdu: self.p.max_pdu,
         }
     }
+
+    /// What its data notifications must be: ciphered with its keys and
+    /// the protection of its `security` when its associations are.
+    fn push_policy(&self) -> push::Policy<'_> {
+        push::Policy {
+            keys: self.push_keys.as_deref(),
+            least: (self.p.auth == AuthKind::HlsGmac).then(|| self.p.security.protection()),
+        }
+    }
+
+    /// Whether a notification of `from` on a shared stream is its own.
+    fn sends(&self, from: &push::Sender) -> bool {
+        match from {
+            push::Sender::Wrapper(port) => *port == self.p.server_address,
+            push::Sender::Hdlc(a) => {
+                *a == hdlc::server_address(self.p.server_address, self.p.physical_address)
+            }
+        }
+    }
 }
 
 /// The fields of a point.
@@ -606,6 +662,28 @@ pub struct PointFields {
     pub poll_s: f64,
     #[param(default = false, display = "Writable")]
     pub writable: bool,
+    #[param(
+        enum,
+        default = "poll",
+        display = "Source",
+        desc = "poll: read at each poll; push: taken from the meter's data notifications"
+    )]
+    pub source: Source,
+    #[param(
+        default = 0,
+        min = 0,
+        max = 255,
+        display = "Push element",
+        desc = "source push: the element of the notification (its place in the push object list, from 0)"
+    )]
+    pub push_index: u16,
+    #[param(
+        default = "",
+        display = "Push setup",
+        placeholder = "0.0.25.9.0.255",
+        desc = "source push: only notifications of this push setup; empty: the latest of any"
+    )]
+    pub push_setup: String,
 }
 
 /// One attribute of one object.
@@ -614,6 +692,8 @@ pub struct Point {
     pub p: PointFields,
     pub obis: Obis,
     pub element: Vec<usize>,
+    /// The push setup of `push_setup`.
+    pub setup: Option<Obis>,
 }
 
 impl Params for Point {
@@ -627,7 +707,19 @@ impl Params for Point {
             Obis::parse(&p.obis).map_err(|e| LinkError::invalid_parameter(format!("obis: {e}")))?;
         let element = convert::parse_path(&p.element)
             .map_err(|e| LinkError::invalid_parameter(e.to_string()))?;
-        Ok(Point { p, obis, element })
+        let setup = match p.push_setup.trim() {
+            "" => None,
+            text => Some(
+                Obis::parse(text)
+                    .map_err(|e| LinkError::invalid_parameter(format!("push_setup: {e}")))?,
+            ),
+        };
+        Ok(Point {
+            p,
+            obis,
+            element,
+            setup,
+        })
     }
 
     fn to_map(&self) -> BTreeMap<String, Value> {
@@ -671,7 +763,11 @@ struct ScalerChunk {
 /// made once.
 pub struct Plan {
     points: Vec<(PointId, Point)>,
-    /// The points' attributes in requests of `max_list`, in point order.
+    /// The indexes of the points read from the meter, in point order.
+    polled: Vec<usize>,
+    /// The indexes of the points taken from pushes.
+    pushed: Vec<usize>,
+    /// The polled points' attributes in requests of `max_list`, in order.
     chunks: Vec<Vec<AttrRef>>,
     /// The `scaler_unit` attributes in requests of `max_list`.
     scaler_chunks: Vec<ScalerChunk>,
@@ -686,11 +782,21 @@ enum Line {
     Listener(Box<Listener>),
 }
 
+/// Whose pushes an image holds: a meter on a shared stream (its key) or
+/// one that dialled in (its identity).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum Pusher {
+    Key(Key),
+    Identity(String),
+}
+
 /// The open connection.
 pub struct Transport {
     line: Line,
     /// The last register book of each meter (by device name).
     books: HashMap<String, Vec<book::Row>>,
+    /// What each meter whose points take pushes pushed.
+    images: HashMap<Pusher, push::Image>,
 }
 
 impl Transport {
@@ -808,11 +914,20 @@ async fn open_serial(c: &SerialConn) -> Result<Session, DriverError> {
     Ok(Session::new(Box::new(port), Framing::Hdlc, timeout))
 }
 
-/// Every point of `plan` with one error.
-fn all(plan: &Plan, e: &DriverError) -> Vec<(PointId, Result<Value, DriverError>)> {
-    plan.points
+/// The points of `plan` at `indexes`.
+fn at<'a>(
+    plan: &'a Plan,
+    indexes: &'a [usize],
+) -> impl Iterator<Item = (usize, &'a (PointId, Point))> {
+    indexes
         .iter()
-        .map(|(id, _)| (id.clone(), Err(e.clone())))
+        .filter_map(|i| plan.points.get(*i).map(|pt| (*i, pt)))
+}
+
+/// Every polled point of `plan` with one error.
+fn all_polled(plan: &Plan, e: &DriverError) -> Vec<(PointId, Result<Value, DriverError>)> {
+    at(plan, &plan.polled)
+        .map(|(_, (id, _))| (id.clone(), Err(e.clone())))
         .collect()
 }
 
@@ -855,8 +970,8 @@ async fn poll_session(
 ) -> Result<Vec<(PointId, Result<Value, DriverError>)>, SessionError> {
     scalers(s, login, plan).await?;
     let scales: &[i8] = plan.scalers.get().map_or(&[], |b| b);
-    let mut out = Vec::with_capacity(plan.points.len());
-    let mut points = plan.points.iter().enumerate();
+    let mut out = Vec::with_capacity(plan.polled.len());
+    let mut points = at(plan, &plan.polled);
     for attrs in &plan.chunks {
         let got = s.get_many(login, attrs).await?;
         for ((r, attr), (i, (id, p))) in got.into_iter().zip(attrs).zip(points.by_ref()) {
@@ -874,6 +989,118 @@ async fn poll_session(
         }
     }
     Ok(out)
+}
+
+/// Take what `dev` pushed since the last call into its image.
+async fn collect<'a>(t: &'a mut Transport, dev: &Dev) -> Result<&'a push::Image, DriverError> {
+    let (pusher, pushes) = match &mut t.line {
+        Line::Session(s) => {
+            s.drain().await;
+            (Pusher::Key(dev.key()), s.take_pushes(|f| dev.sends(f)))
+        }
+        Line::Listener(l) => {
+            let identity = dev.p.identity.trim();
+            if identity.is_empty() {
+                return Err(DriverError::Device(
+                    "identity: a meter of a TCP listener needs the identity it dials in with"
+                        .into(),
+                ));
+            }
+            let pushes = l.pushes_of(identity).await;
+            (Pusher::Identity(identity.to_owned()), pushes)
+        }
+    };
+    let image = t.images.entry(pusher).or_default();
+    let policy = dev.push_policy();
+    for p in &pushes {
+        image.take(p, policy);
+    }
+    Ok(image)
+}
+
+/// The values of the points of `plan` that take pushes.
+async fn pushed_values(
+    t: &mut Transport,
+    dev: &Dev,
+    plan: &Plan,
+) -> Vec<(PointId, Result<Value, DriverError>)> {
+    // the scalers are read through an association once, when one can be
+    // opened (a meter that only pushes takes scaler none)
+    let needs_scaler = at(plan, &plan.pushed).any(|(_, (_, p))| p.scaler_attr().is_some());
+    let mut scaler_error = None;
+    if needs_scaler && plan.scalers.get().is_none() {
+        let r = match t.route(dev) {
+            Ok((s, login)) => scalers(s, &login, plan).await.map_err(|e| e.driver()),
+            Err(e) => Err(e),
+        };
+        if let Err(e) = r {
+            scaler_error = Some(e.to_string());
+        }
+    }
+    let image = match collect(t, dev).await {
+        Ok(image) => image,
+        Err(e) => {
+            return at(plan, &plan.pushed)
+                .map(|(_, (id, _))| (id.clone(), Err(e.clone())))
+                .collect()
+        }
+    };
+    let now = wyrm_core::clock::now_us();
+    let timeout_us = u64::try_from(Duration::from_secs_f64(dev.p.push_timeout_s).as_micros())
+        .unwrap_or(u64::MAX);
+    let scales: &[i8] = plan.scalers.get().map_or(&[], |b| b);
+    at(plan, &plan.pushed)
+        .map(|(i, (id, p))| {
+            let value = pushed_value(image, p, now, timeout_us).and_then(|d| {
+                let scaler = match (p.scaler_attr(), scales.get(i), &scaler_error) {
+                    (None, _, _) => 0,
+                    (Some(_), Some(s), _) => *s,
+                    (Some(_), None, why) => {
+                        return Err(DriverError::Point(format!(
+                            "scaler_unit not read ({}): give a meter that only pushes scaler none",
+                            why.as_deref().unwrap_or("not yet")
+                        )))
+                    }
+                };
+                point_value(p, d, scaler)
+            });
+            (id.clone(), value)
+        })
+        .collect()
+}
+
+/// The element of the last notification a point takes.
+fn pushed_value<'a>(
+    image: &'a push::Image,
+    p: &Point,
+    now_us: u64,
+    timeout_us: u64,
+) -> Result<&'a Data, DriverError> {
+    let last = image.last(p.setup).ok_or_else(|| {
+        let what = p.setup.map_or_else(
+            || "data notification".to_owned(),
+            |s| format!("notification of {s}"),
+        );
+        match &image.last_error {
+            Some(e) => {
+                DriverError::Point(format!("no {what} taken yet; the last was refused: {e}"))
+            }
+            None => DriverError::Point(format!("no {what} yet")),
+        }
+    })?;
+    let age = now_us.saturating_sub(last.at_us);
+    if timeout_us > 0 && age > timeout_us {
+        return Err(DriverError::Point(format!(
+            "no data notification for {} s",
+            age / 1_000_000
+        )));
+    }
+    push::element(&last.notification.body, usize::from(p.p.push_index)).ok_or_else(|| {
+        DriverError::Point(format!(
+            "element {} not in the notification",
+            p.p.push_index
+        ))
+    })
 }
 
 pub struct DlmsDriver;
@@ -935,6 +1162,7 @@ impl Driver for DlmsDriver {
         Ok(Transport {
             line,
             books: HashMap::new(),
+            images: HashMap::new(),
         })
     }
 
@@ -955,10 +1183,16 @@ impl Driver for DlmsDriver {
 
     fn plan(dev: &Dev, points: &[(PointId, Point)]) -> Plan {
         let per = usize::from(dev.p.max_list.max(1));
-        let chunks = points
-            .chunks(per)
-            .map(|c| c.iter().map(|(_, p)| p.attr()).collect())
+        let (pushed, polled): (Vec<usize>, Vec<usize>) = (0..points.len()).partition(|i| {
+            points
+                .get(*i)
+                .is_some_and(|(_, p)| p.p.source == Source::Push)
+        });
+        let attrs: Vec<AttrRef> = polled
+            .iter()
+            .filter_map(|i| points.get(*i).map(|(_, p)| p.attr()))
             .collect();
+        let chunks = attrs.chunks(per).map(<[AttrRef]>::to_vec).collect();
         let wanted: Vec<(usize, AttrRef)> = points
             .iter()
             .enumerate()
@@ -973,6 +1207,8 @@ impl Driver for DlmsDriver {
             .collect();
         Plan {
             points: points.to_vec(),
+            polled,
+            pushed,
             chunks,
             scaler_chunks,
             scalers: OnceLock::new(),
@@ -984,18 +1220,30 @@ impl Driver for DlmsDriver {
         dev: &Dev,
         plan: &Plan,
     ) -> Vec<(PointId, Result<Value, DriverError>)> {
-        let (s, login) = match t.route(dev) {
-            Ok(r) => r,
-            Err(e) => return all(plan, &e),
-        };
-        let out = match poll_session(s, &login, plan).await {
-            Ok(out) => out,
-            Err(e) => {
-                let e = t.fail(dev, &e);
-                return all(plan, &e);
+        let mut out = Vec::with_capacity(plan.points.len());
+        let mut failed = false;
+        if !plan.polled.is_empty() {
+            match t.route(dev) {
+                Ok((s, login)) => match poll_session(s, &login, plan).await {
+                    Ok(got) => out = got,
+                    Err(e) => {
+                        let e = t.fail(dev, &e);
+                        failed = true;
+                        out = all_polled(plan, &e);
+                    }
+                },
+                Err(e) => {
+                    failed = true;
+                    out = all_polled(plan, &e);
+                }
             }
-        };
-        t.done(dev).await;
+        }
+        if !plan.pushed.is_empty() {
+            out.extend(pushed_values(t, dev, plan).await);
+        }
+        if !failed {
+            t.done(dev).await;
+        }
         out
     }
 
@@ -1121,7 +1369,7 @@ impl Driver for DlmsDriver {
     }
 
     fn reads_folder(action: &str) -> bool {
-        action == actions::CREATE_FROM_BOOK
+        action == actions::CREATE_FROM_BOOK || action == actions::CREATE_FROM_PUSH
     }
 
     async fn invoke(

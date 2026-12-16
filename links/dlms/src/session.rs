@@ -26,12 +26,13 @@ use crate::cipher::{self, CipherError, GloTag, SystemTitle};
 use crate::convert;
 use crate::hdlc::{self, Control, Frame, FrameReader, HdlcAddress, Sizes, UFrame};
 use crate::obis::{ClassId, Obis};
+use crate::push::{self, Pushed, Sender};
 use crate::wrapper::{self, WrapperError};
 use crate::xdlms::{
     self, Access, AccessResult, ActionFailure, ActionResult, AttrRef, Exception, GetResult,
     MethodRef, Refusal, Response, ServiceError, XdlmsError,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -286,6 +287,10 @@ static KEPT: AtomicU32 = AtomicU32::new(0);
 /// The client SAP of the public client (reads the invocation counter).
 pub const PUBLIC_CLIENT: u16 = 16;
 
+/// The control octet of an unnumbered information frame without the
+/// poll/final bit.
+const UI_NO_POLL: u8 = 0x03;
+
 /// An HDLC link to one server address (after its UA).
 #[derive(Debug, Clone, Copy)]
 struct Link {
@@ -313,6 +318,10 @@ pub struct Stats {
     pub frames_out: u64,
     pub late: u64,
     pub bad_frames: u64,
+    /// Data notifications that came.
+    pub pushes: u64,
+    /// Data notifications dropped before a poll took them.
+    pub pushes_dropped: u64,
 }
 
 /// The wrapper's frames from a byte stream, whole frames only (a read cut
@@ -375,6 +384,9 @@ pub struct Session {
     /// The next free client invocation counter of each HLS key, across
     /// its associations on this stream: no association starts below it.
     counters: HashMap<Key, u32>,
+    /// Data notifications that came, until a poll takes them (at most
+    /// [`push::MAX_KEPT`]).
+    pushes: VecDeque<Pushed>,
 }
 
 impl Session {
@@ -394,6 +406,7 @@ impl Session {
             types: HashMap::new(),
             tx: Vec::new(),
             counters: HashMap::new(),
+            pushes: VecDeque::new(),
         }
     }
 
@@ -510,6 +523,7 @@ impl Session {
         loop {
             while let Some(f) = self.hdlc.next_frame() {
                 match f {
+                    Ok(f) if self.hdlc_push(&f) => {}
                     Ok(f) if f.dest == me && f.src == them => {
                         self.stats.frames_in += 1;
                         return Ok(f);
@@ -668,12 +682,39 @@ impl Session {
         Ok(info)
     }
 
+    /// Keep `f` when it is a data notification (an unnumbered information
+    /// frame, to any client): whether it was one.
+    fn hdlc_push(&mut self, f: &Frame) -> bool {
+        let ui = matches!(
+            Control::of(f.control),
+            Control::U(Ok(UFrame::Ui) | Err(UI_NO_POLL))
+        );
+        if !ui {
+            return false;
+        }
+        let apdu = f
+            .info
+            .strip_prefix(&hdlc::LLC_RESPONSE)
+            .or_else(|| f.info.strip_prefix(&hdlc::LLC_REQUEST))
+            .unwrap_or(&f.info);
+        if !push::is_push(apdu) {
+            return false;
+        }
+        let apdu = apdu.to_vec();
+        self.keep_push(Sender::Hdlc(f.src), apdu);
+        true
+    }
+
     // ---- wrapper -----------------------------------------------------------
 
     async fn wrap_recv_apdu(&mut self, key: &Key) -> Result<Vec<u8>> {
         loop {
             while let Some(f) = self.wrap.next_frame() {
                 let (h, apdu) = f.map_err(|e| SessionError::Broken(Broken::Wrapper(e)))?;
+                if push::is_push(&apdu) {
+                    self.keep_push(Sender::Wrapper(h.source), apdu);
+                    continue;
+                }
                 if h.source == key.server && h.dest == key.client {
                     self.stats.frames_in += 1;
                     return Ok(apdu);
@@ -682,6 +723,103 @@ impl Session {
             }
             self.fill().await?;
         }
+    }
+
+    // ---- pushes ------------------------------------------------------------
+
+    /// Keep a data notification; beyond [`push::MAX_KEPT`] the oldest goes.
+    fn keep_push(&mut self, from: Sender, apdu: Vec<u8>) {
+        self.stats.frames_in += 1;
+        self.stats.pushes += 1;
+        if self.pushes.len() >= push::MAX_KEPT {
+            self.pushes.pop_front();
+            self.stats.pushes_dropped += 1;
+        }
+        self.pushes.push_back(Pushed {
+            from,
+            apdu,
+            at_us: wyrm_core::clock::now_us(),
+        });
+    }
+
+    /// Take the whole frames read so far while no request waits: data
+    /// notifications are kept, anything else is late.
+    fn sift(&mut self) {
+        match self.framing {
+            Framing::Hdlc => {
+                while let Some(f) = self.hdlc.next_frame() {
+                    match f {
+                        Ok(f) if self.hdlc_push(&f) => {}
+                        Ok(_) => self.stats.late += 1,
+                        Err(e) => {
+                            trace!("hdlc: {e}");
+                            self.stats.bad_frames += 1;
+                        }
+                    }
+                }
+            }
+            Framing::Wrapper => {
+                while let Some(f) = self.wrap.next_frame() {
+                    match f {
+                        Ok((h, apdu)) if push::is_push(&apdu) => {
+                            self.keep_push(Sender::Wrapper(h.source), apdu);
+                        }
+                        Ok(_) => self.stats.late += 1,
+                        Err(e) => {
+                            self.fail(SessionError::Broken(Broken::Wrapper(e)));
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Read what the meter sent since the last request, without waiting:
+    /// the data notifications are kept. A stream that ended is marked
+    /// broken once what it sent before is read.
+    pub async fn drain(&mut self) {
+        loop {
+            self.sift();
+            if self.dead.is_some() {
+                return;
+            }
+            // an elapsed zero timeout: nothing more is there now
+            let Ok(read) = tokio::time::timeout(Duration::ZERO, self.fill()).await else {
+                return;
+            };
+            if let Err(e) = read {
+                self.fail(e);
+                return;
+            }
+        }
+    }
+
+    /// Wait until a data notification came (bounded by the caller): the
+    /// first one kept.
+    pub async fn wait_push(&mut self) -> Result<&Pushed> {
+        loop {
+            self.check_alive()?;
+            self.sift();
+            if !self.pushes.is_empty() {
+                break;
+            }
+            if let Err(e) = self.fill().await {
+                return Err(self.fail(e));
+            }
+        }
+        self.pushes
+            .front()
+            .ok_or(SessionError::Protocol(ProtocolError::Unexpected("no push")))
+    }
+
+    /// Take the kept notifications whose sender `from` takes; the others
+    /// stay.
+    pub fn take_pushes(&mut self, from: impl Fn(&Sender) -> bool) -> Vec<Pushed> {
+        let (taken, kept): (Vec<Pushed>, Vec<Pushed>) =
+            self.pushes.drain(..).partition(|p| from(&p.from));
+        self.pushes = kept.into();
+        taken
     }
 
     // ---- APDUs -------------------------------------------------------------
