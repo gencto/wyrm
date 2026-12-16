@@ -118,7 +118,7 @@ SECTION_GUIDES = [
     ("Overview", []),
     # the broker and the services that every `wyrmd` has inside
     ("Architecture", ["broker", "history", "scheduler", "alarm", "dql", "uplink"]),
-    ("Links", ["links", "modbus", "bacnet", "knx", "opcua", "s7", "snmp", "http",
+    ("Links", ["links", "modbus", "bacnet", "knx", "opcua", "s7", "enip", "snmp", "http",
                "prometheus", "filestores", "messenger", "telegram", "slack"]),
     ("Dataflow", ["flow-blocks"]),
     ("Studio and assistants", ["claude", "mcp", "agent"]),

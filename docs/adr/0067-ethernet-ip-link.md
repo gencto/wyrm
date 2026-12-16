@@ -1,0 +1,73 @@
+# ADR 0067 — EtherNet/IP link: CIP explicit messaging, Logix tags
+
+**Status:** proposed, built · 2026-12-16. Item 4a of the links roadmap the owner approved on 2026-12-16 ("Запускаємо в роботу по порядку потрібні і нові рішення"): an EtherNet/IP (CIP) link that reads and writes the tags of Allen-Bradley Logix controllers. Touches ADR 0004 (driver framework), ADR 0059 (register books), ADR 0043 (official links), `docs/links.md`.
+
+## Context
+
+Rockwell ControlLogix, CompactLogix and GuardLogix controllers (and the Logix-compatible Omron NJ/NX and Micro800 families) are the most common PLCs in North American plants. They speak EtherNet/IP: the CIP object protocol carried in an encapsulation layer over TCP 44818. Their data is reached by *symbolic* tag names (`Motor1.Speed`, `Program:Main.Count[3]`), not by memory addresses as in S7 or Modbus, and the controller can list its own tags and the layout of its user-defined types (UDTs).
+
+WYRM had no CIP code. The mature open libraries are `libplctag` (C, MPL-2.0/LGPL), `pycomm3` (Python) and `rust-ethernet-ip` (young, MIT, its own threads and blocking I/O). WYRM's protocol links carry their codecs in the crate (S7, BACnet, KNX, DNP3, DLMS, M-Bus), cancel-safe on tokio, with timeouts everywhere and no `unsafe`, and this one follows them.
+
+Out of scope, on purpose: CIP I/O (implicit, class 1 UDP connections: real-time field I/O, the scanner role, with its own RPI timing; the roadmap does not recommend field real-time protocols), PCCC (SLC 500, PLC-5, MicroLogix), CIP Security (TLS/DTLS on 2221), the adapter (server) side, and alarms/events.
+
+## Decision
+
+### Crate and tree
+
+`links/enip`, crate `wyrm-link-enip`, driver `enip` on the driver framework (ADR 0004), built into `wyrmd` and offered as the package `enip` (process binary `wyrm-link-enip`). Simulator `wyrm-enip-sim` (feature `bin`).
+
+```
+<link>/<connection>/<device>/[<folder>/…]<point>
+```
+
+- **Connection** = one encapsulation session (TCP to `host:port`, default 44818; `RegisterSession`). Every error of the session is `Transport`: the framework reconnects with back-off.
+- **Device** = one CIP target reached through that session by its **route** (`1,0` = backplane port 1, slot 0: a ControlLogix controller in slot 0 behind its ENBT/EN2T; empty = the module the session talks to, as a CompactLogix's own port or a Micro800). Several devices on one connection reach several controllers of one chassis through one Ethernet module.
+- **Point** = one tag (or one element, member or bit of a tag), or one CIP attribute of any device (`@class/instance/attribute`).
+
+### Messaging
+
+- **Connected** (default): one class 3 connection per device, opened by **Large Forward Open** (0x5B, connection size `connection_size`, default 4002 bytes) and, when the target refuses it (service not supported, or a size it does not take), by **Forward Open** (0x54, 504 bytes). Requests go in `SendUnitData` with the connection's sequence count; the reply's count must match the request's, anything else is a late reply, dropped and counted (`late_replies`). The connection's timeout is RPI 2 s × 32; a device idle for more than 30 s renews it (Forward Close + Forward Open) before its next request, so a slow poll never meets a connection the target closed. A device's connection is opened at its first request, not with the session. When the transport is dropped, a task sends Forward Close for every open connection and `UnRegisterSession` (best effort, 1 s), so a reconnect does not leave the controller's connection slots used until they time out.
+- **Unconnected** (`messaging: unconnected`): every request is an `Unconnected Send` (0x52) through the Connection Manager with the route, in `SendRRData` (504 bytes); with an empty route the request goes to the Message Router directly. The encapsulation header's sender context carries a request counter; a reply with another context is late and dropped.
+
+### Addresses
+
+`tag` is either
+
+- a **Logix tag path**: `Name`, `Program:Main.Name`, `Name[3]`, `Name[1,2,0]`, `Udt.Member.Sub`, `Arr[4].Member`, and a final number after a dot for a bit of an integer (`Flags.5`, `Status[2].31`). It is encoded as ANSI extended symbolic segments (0x91) and element segments (0x28/0x29/0x2A). Names are checked (letters, digits, `_`; `:` in the first segment only; ≤ 82 bytes per segment); text that is no path is refused at `add`/`edit`.
+- a **CIP attribute**: `@<class>/<instance>/<attribute>`, numbers in decimal or `0x` hex (`@1/1/7` = the identity's product name). It needs a data type (no `auto`): Get Attribute Single / Set Attribute Single. This reaches any EtherNet/IP device, not only Logix.
+
+`dtype`: `auto` (default; tags only: the type the controller answers with), `bool`, `sint`, `int`, `dint`, `lint`, `usint`, `uint`, `udint`, `ulint`, `real`, `lreal`, `string` (a Logix STRING-like structure: `LEN` DINT + `DATA` SINT[n], whatever its length), `short_string` (CIP SHORT_STRING, attributes). `count` (1…1000): more than 1 reads that many elements from the given one as an array value. `scale`/`offset` apply to numbers.
+
+**BOOL arrays.** Logix keeps `BOOL[n]` in DWORDs and answers an element read with the DWORD. A point `Flags[37]` with `dtype: bool` reads DWORD 1 and takes bit 5; written by Read-Modify-Write Tag (0x4E) on that DWORD. With `auto`, a DWORD answer to an element read is refused with a hint to set `bool` (a Logix user cannot declare DWORDs, so the answer means a BOOL array; the link cannot know which element was meant).
+
+### Reads
+
+A poll group's points are packed into **Multiple Service Packets** (0x0A to the Message Router) of Read Tag (0x4C) and Get Attribute Single services: a packet takes services while the request and the reply estimated from each point's size fit the connection's size and it holds at most `max_services` (default 50). The size of an `auto` point is learned from its first answer (an unknown size counts as 88 bytes, a STRING). An embedded service's own status fails its point only. A Read Tag answered partially (0x06) or with *reply too large* (0x11) is read alone with **Read Tag Fragmented** (0x52) in pieces, bounded at 64 KiB. A target that does not know the Multiple Service Packet (0x08) is read service by service from then on, for the life of the plan.
+
+### Writes
+
+No optimistic update: the framework reads back. Write Tag (0x4D) with the type the controller answered with (an `auto` point not read yet is read first); Write Tag Fragmented (0x53) when the value does not fit one request. A bit of an integer and an element of a BOOL array: Read-Modify-Write Tag (0x4E) with OR/AND masks, never a read then a write. A STRING: `LEN` + characters + zeros to the structure's size, refused when longer than its `DATA` array; the length of `DATA` of a STRING-like UDT (`STRING20`) is read from its template once and kept, so a text that fits the structure's bytes but not its `DATA` is refused too. Attributes: Set Attribute Single (0x10). Read-only points are refused.
+
+### Register book (ADR 0059 part 2)
+
+The device's book is the controller's tag list: `read_register_book {refresh, program?}` (level read) lists the controller-scope tags, and with `program` (or `*` for all) the program-scope tags, by Get Instance Attribute List (0x55) on the Symbol object (0x6B), attributes name and type, in pages. System tags (bit 12 of the type, names starting `__`) are left out. A tag of a UDT is expanded into its members by the Template object (0x6C: Get Attribute List of attributes 1, 2, 4, 5, then Read Template in pieces), to a depth of 4; a structure the template shows as a STRING (`LEN` DINT + `DATA` SINT[n]) is one row of type `string`. An array of atomics up to 1000 elements is one row read as an array; a larger array, an array of structures and a member of an array of structures are rows that make no point (`point: false`). Rows have the ADR 0059 columns (`id`, `address`, `name`, `type`, `unit`, `access`, `point`) plus `dtype` and `count`; `id` is the tag path made a key segment (`program_main_motor_speed`). `create_from_book {select, folder, merge, overwrite, poll_s, refresh}` (level config, `reads_folder`) makes the folder of points, as in the other links. The book is bounded by 10 000 rows and 10 000 symbols.
+
+### Other actions
+
+- Connection `connection_info` (read): the session handle, and per device route the connection ids, its size, whether it is connected, late replies.
+- Device `identity` (read): Get Attribute All of the Identity object (vendor, device type, product code, revision, status, serial number, product name).
+- Device `read_tag {tag, dtype?, count?}` (config, as S7's `read_address`): one value, unscaled, with the type the controller answered.
+
+### Errors
+
+Encapsulation status ≠ 0, a broken or garbled stream → `Transport`. A Forward Open the target refuses (other than the fallback cases above) and an Unconnected Send that cannot reach its route (`0x01` from the Connection Manager, as a missing slot answers) → `Device`: the route is the device's, so the other devices of the session go on. No reply in time → `Device` (quality ladder). A CIP general status of a service → `Point` with its text and extended status (`0x04 path segment error: no such tag`, `0x05 path destination unknown`, `0x08 service not supported`, `0x0E attribute not settable`, `0x13`/`0x15` not enough / too much data, `0xFF` with the Logix extended codes 0x2105 (out of range), 0x2107 (wrong type), …). A ping is Get Attribute Single of the Identity's status (`ping: identity`, every `ping_s`); any CIP answer is alive.
+
+### Simulator
+
+`wyrm_link_enip::sim` (feature `sim`) is a Logix-like target on TCP: encapsulation (RegisterSession, UnRegisterSession, NOP, SendRRData, SendUnitData), Connection Manager (Forward Open, Large Forward Open with a switch to refuse it, Forward Close, Unconnected Send with route checking), Message Router (Multiple Service Packet with a switch to refuse it), Read/Write Tag and their fragmented forms, Read-Modify-Write Tag, Identity attributes, Symbol and Template objects (instance attribute list in pages, template attributes, Read Template), controller and program scopes, UDTs, STRINGs, BOOL arrays, and failure modes (silence, closing the connection, a late reply). Tests in `links/enip/tests/sim.rs` go through the real wire format.
+
+## Consequences
+
+- Logix controllers join the list of PLCs WYRM reads, by their tag names, with the tag list in the platform and points made from it.
+- Generic EtherNet/IP devices (drives, I/O adapters, scanners) can be read by attribute, one value at a time; their assemblies (I/O) are not.
+- Tested against the simulator only (ADR 0029 (5)); no real controller yet. The register book of a real Logix may hold types the simulator does not (motion axes, `MESSAGE` and `ALARM_*` structures): those are rows without a point.

@@ -123,6 +123,20 @@
       }
     },
     {
+      "id": "enip",
+      "crate": "wyrm-link-enip",
+      "title": "EtherNet/IP",
+      "summary": "Allen-Bradley Logix and other CIP devices: tags by name, tag lists with UDTs",
+      "category": "Equipment",
+      "version": "0.3.0",
+      "wyrm_link": 1,
+      "min_broker": "0.1.0",
+      "forms": {
+        "builtin": "enip",
+        "process": "enip"
+      }
+    },
+    {
       "id": "snmp",
       "crate": "wyrm-link-snmp",
       "title": "SNMP",
