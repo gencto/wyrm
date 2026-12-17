@@ -47,7 +47,8 @@ impl Driver for ModbusDriver {
     fn plan(dev: &Device, points: &[(PointId, Point)]) -> Plan;
     async fn poll(t: &mut Transport, dev: &Device, plan: &Plan) -> Vec<(PointId, Result<Value, DriverError>)>;
     async fn write(t: &mut Transport, dev: &Device, id: &str, p: &Point, v: &Value) -> Result<(), DriverError>;
-    // optional hooks with defaults: io_timeout, poll_timeout, write_timeout, read_back_on_error, republish,
+    // optional hooks with defaults: poll_readings (values with the device's own times, several per point;
+    // ADR 0059 amendment 2026-12-16), io_timeout, poll_timeout, write_timeout, read_back_on_error, republish,
     // stale_misses, choices, RESCAN, actions, invoke, root_imports, convert, DIAGNOSTICS, DIAG_EXTRA,
     // take_outcomes, FOLDERS, and the server hooks of ADR 0024
 }

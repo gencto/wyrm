@@ -1,0 +1,47 @@
+[package]
+name = "wyrm-link-enip"
+description = "WYRM EtherNet/IP connector (CIP explicit messaging) on the driver framework: Allen-Bradley Logix tags, PCCC data tables (SLC 500, MicroLogix, PLC-5), CIP attributes, tag lists"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[features]
+# In-process Logix-like EtherNet/IP target for tests and demos.
+sim = []
+bin = ["sim", "dep:clap", "tokio/rt-multi-thread", "tokio/signal"]
+# The link as a package binary (ADR 0021).
+process = ["wyrm-link-sdk/process"]
+
+[[bin]]
+name = "wyrm-enip-sim"
+required-features = ["bin"]
+
+[[bin]]
+name = "wyrm-link-enip"
+required-features = ["process"]
+
+[dependencies]
+wyrm-core.workspace = true
+wyrm-link-sdk.workspace = true
+tokio = { workspace = true, features = ["rt", "time", "macros", "sync", "net", "io-util"] }
+tracing.workspace = true
+thiserror.workspace = true
+clap = { workspace = true, optional = true }
+
+[dev-dependencies]
+wyrm-link-enip = { path = ".", features = ["sim"] }
+wyrm-link-sdk = { workspace = true, features = ["harness"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
+
+# The package (ADR 0021): `wyr link pack`.
+[package.metadata.wyrm-link]
+name = "enip"
+description = "Allen-Bradley Logix, SLC 500, MicroLogix, PLC-5 and other EtherNet/IP devices over CIP explicit messaging: tags by name, PCCC addresses, batched reads, tag lists with UDTs"
+bin = "wyrm-link-enip"
+features = ["process"]
+
+[lints]
+workspace = true

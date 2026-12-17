@@ -7170,13 +7170,18 @@ name = "wyrm-link-dnp3"
 version = "0.3.0"
 dependencies = [
  "clap",
+ "rcgen",
+ "rustls",
+ "rustls-pki-types",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-rustls",
  "tokio-serial",
  "tracing",
  "wyrm-core",
  "wyrm-link-dnp3",
  "wyrm-link-sdk",
+ "zenoh",
 ]
 
 [[package]]
@@ -7218,6 +7223,19 @@ dependencies = [
  "wyrm-link-portable",
  "wyrm-link-sdk",
  "wyrm-messenger",
+]
+
+[[package]]
+name = "wyrm-link-enip"
+version = "0.3.0"
+dependencies = [
+ "clap",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "wyrm-core",
+ "wyrm-link-enip",
+ "wyrm-link-sdk",
 ]
 
 [[package]]
@@ -7273,6 +7291,24 @@ dependencies = [
  "tracing",
  "wyrm-core",
  "wyrm-link-http",
+ "wyrm-link-sdk",
+]
+
+[[package]]
+name = "wyrm-link-iec104"
+version = "0.3.0"
+dependencies = [
+ "clap",
+ "rcgen",
+ "rustls",
+ "rustls-pki-types",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-rustls",
+ "tokio-serial",
+ "tracing",
+ "wyrm-core",
+ "wyrm-link-iec104",
  "wyrm-link-sdk",
 ]
 
@@ -7591,6 +7627,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "wyrm-bench",
+ "wyrm-client",
  "wyrm-core",
  "wyrm-link-sdk",
  "wyrm-link-sdk-derive",
@@ -7890,8 +7927,10 @@ dependencies = [
  "wyrm-link-dlms",
  "wyrm-link-dnp3",
  "wyrm-link-dql",
+ "wyrm-link-enip",
  "wyrm-link-gdrive",
  "wyrm-link-http",
+ "wyrm-link-iec104",
  "wyrm-link-knx",
  "wyrm-link-localfs",
  "wyrm-link-lorawan",

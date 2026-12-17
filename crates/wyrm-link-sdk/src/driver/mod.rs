@@ -48,6 +48,32 @@ impl std::fmt::Display for DriverError {
     }
 }
 
+/// One value of a poll ([`Driver::poll_readings`]): a point's value and
+/// the time its device measured it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Reading {
+    pub point: PointId,
+    pub value: Result<Value, DriverError>,
+    /// When the device measured it (its own time stamp, microseconds since
+    /// the Unix epoch); `None`: when it was read. It becomes the sample's
+    /// `t` (spec 03: the time of the measurement, not of publication) when
+    /// it lies after the point's last sample and not after the host's
+    /// clock; else the sample takes the host's time, because `t` of a point
+    /// only grows.
+    pub at_us: Option<u64>,
+}
+
+impl Reading {
+    /// A value read now, without a time of the device's.
+    pub fn untimed(point: PointId, value: Result<Value, DriverError>) -> Self {
+        Reading {
+            point,
+            value,
+            at_us: None,
+        }
+    }
+}
+
 /// What became of one request on the wire, reported by a driver for the
 /// diagnostics of its connection and device (ruling 12, [`Driver::take_outcomes`]).
 /// `requests` counts every request; `exceptions`, `timeouts` and `errors`
@@ -216,6 +242,26 @@ pub trait Driver: Sized + Send + Sync + 'static {
         dev: &Self::Dev,
         plan: &Self::Plan,
     ) -> impl Future<Output = Vec<(PointId, Result<Value, DriverError>)>> + Send;
+
+    /// [`Driver::poll`] with the device's own times, and with every value a
+    /// point took since the last poll (events kept by the transport), in
+    /// the order they came: a point may answer several readings, each
+    /// published as its own sample (one that repeats the last value and
+    /// quality is not). The framework polls through this. Default: the
+    /// values of [`Driver::poll`], each stamped when read.
+    fn poll_readings(
+        t: &mut Self::Transport,
+        dev: &Self::Dev,
+        plan: &Self::Plan,
+    ) -> impl Future<Output = Vec<Reading>> + Send {
+        async move {
+            Self::poll(t, dev, plan)
+                .await
+                .into_iter()
+                .map(|(point, value)| Reading::untimed(point, value))
+                .collect()
+        }
+    }
 
     /// Write `v` (already type-checked by the SDK). No optimistic update:
     /// the framework reads the point back afterwards.

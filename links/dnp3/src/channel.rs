@@ -60,6 +60,10 @@ const BROADCAST: u16 = 0xFFFD;
 /// the log); the points already in it are still updated.
 pub const MAX_IMAGE: usize = crate::book::MAX_ROWS;
 
+/// Events of one point kept between two polls at most: an older one goes
+/// when a newer one comes (the image keeps the last value all the same).
+pub const MAX_PENDING: usize = 32;
+
 /// A value of the image.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Sample {
@@ -89,6 +93,14 @@ pub struct Out {
     pub unsolicited_set: bool,
     /// The last register book read.
     pub book: Option<Arc<[crate::book::Row]>>,
+    /// The points polls read: only their events are kept in `pending`.
+    pub wanted: HashSet<(PointType, u32)>,
+    /// The events of wanted points since the poll that read them last, in
+    /// the order they came, at most [`MAX_PENDING`] per point.
+    pub pending: HashMap<(PointType, u32), VecDeque<Sample>>,
+    /// When the last periodic freeze was sent (or the session's schedule
+    /// of freezes started).
+    pub freeze_at: Option<Instant>,
 }
 
 impl Out {
@@ -103,12 +115,24 @@ impl Out {
             group: i.group,
             variation: i.variation,
         };
+        let key = (v.ty, i.index);
+        if objects::is_event(i.group) && self.wanted.contains(&key) {
+            let queue = self.pending.entry(key).or_default();
+            if queue.len() >= MAX_PENDING {
+                queue.pop_front();
+                debug!(
+                    index = i.index,
+                    "events of a point not polled yet: the oldest goes"
+                );
+            }
+            queue.push_back(sample.clone());
+        }
         let full = self.image.len() >= MAX_IMAGE;
-        match self.image.get_mut(&(v.ty, i.index)) {
+        match self.image.get_mut(&key) {
             Some(s) => *s = sample,
             None if full => return false,
             None => {
-                self.image.insert((v.ty, i.index), sample);
+                self.image.insert(key, sample);
             }
         }
         true
@@ -1255,6 +1279,41 @@ mod tests {
         let out = st.out(key, 2);
         assert!(out.image.is_empty());
         assert!(out.integrity_at.is_none());
+    }
+
+    fn event(index: u32, value: i32) -> Item {
+        let mut i = point(index);
+        i.group = 32;
+        if let Data::Point(v) = &mut i.data {
+            v.raw = Raw::Int(value);
+        }
+        i
+    }
+
+    #[test]
+    fn events_of_wanted_points_wait_for_the_poll() {
+        let mut st = State::default();
+        let out = st.out(Identity::Address(1024), 1);
+        // not wanted yet: only the image
+        assert!(out.take(&event(0, 1)));
+        assert!(out.pending.is_empty());
+        out.wanted.insert((PointType::AnalogInput, 0));
+        // a static value is no event
+        assert!(out.take(&point(0)));
+        assert!(out.pending.is_empty());
+        let n = i32::try_from(MAX_PENDING).unwrap();
+        for v in 0..=n {
+            assert!(out.take(&event(0, v)));
+        }
+        let queue = &out.pending[&(PointType::AnalogInput, 0)];
+        assert_eq!(queue.len(), MAX_PENDING);
+        // the oldest went, the newest is last, and in the image
+        assert_eq!(queue.front().unwrap().value.raw, Raw::Int(1));
+        assert_eq!(queue.back().unwrap().value.raw, Raw::Int(n));
+        assert_eq!(
+            out.image[&(PointType::AnalogInput, 0)].value.raw,
+            Raw::Int(n)
+        );
     }
 
     #[test]
