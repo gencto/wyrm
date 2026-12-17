@@ -754,6 +754,117 @@ async fn a_late_reply_is_dropped() {
     }
 }
 
+/// A reply on the id of another connection, or of another service, with
+/// the current sequence count: a connection opened again counts from one
+/// again, so the count alone tells nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reply_of_another_connection_is_dropped() {
+    use wyrm_link_enip::sim::Stray;
+    let (addr, dev, _sim) = sim::spawn("127.0.0.1:0").await.unwrap();
+    demo(&dev);
+    let points = map(&[("d", pt("D", &[("poll_s", Value::Float(0.4))]))]);
+    // no ping in between: every request is the read of `D`
+    let h = H::start(tree(addr.port(), &[("ping_s", Value::Float(60.0))], points)).await;
+    wait("good", || val(&h, "d") == Some(Value::Int(0x108))).await;
+    for (n, stray) in [(1, Stray::Connection), (2, Stray::Service)] {
+        dev.lock().unwrap().stray_next = Some(stray);
+        wait("counted", || {
+            assert_eq!(val(&h, "d"), Some(Value::Int(0x108)), "{stray:?}");
+            matches!(h.ctx().last("c1/late_replies").map(|s| s.v), Some(Value::UInt(k)) if k >= n)
+        })
+        .await;
+        assert_eq!(q(&h, "d"), Some(Quality::Good), "{stray:?}");
+    }
+    h.stop().await;
+}
+
+/// `dtype: bool` on an element of an array that is no BOOL array, and a
+/// bit beyond the integer, are point errors, read and written; a BOOL
+/// array's element is not written as a number.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bit_the_tag_does_not_have_is_refused() {
+    let (addr, dev, _sim) = sim::spawn("127.0.0.1:0").await.unwrap();
+    demo(&dev);
+    let b = [
+        ("dtype", Value::from("bool")),
+        ("writable", Value::Bool(true)),
+    ];
+    let w = [("writable", Value::Bool(true))];
+    let points = map(&[
+        ("elem", pt("Big[37]", &b)),
+        ("far", pt("I.20", &w)),
+        ("word", pt("Bits[1]", &w)),
+        ("ok", pt("Bits[37]", &b)),
+        ("bit", pt("I.15", &w)),
+    ]);
+    let h = H::start(tree(addr.port(), &[], points)).await;
+    wait("polled", || {
+        ["elem", "far", "word"]
+            .iter()
+            .all(|p| q(&h, p) == Some(Quality::Bad))
+            && val(&h, "ok") == Some(Value::Bool(true))
+            && val(&h, "bit") == Some(Value::Bool(true))
+    })
+    .await;
+    let writes = dev.lock().unwrap().c.writes;
+    let data = |name: &str| dev.lock().unwrap().tag(None, name).unwrap().data.clone();
+    let before = (data("Big"), data("I"), data("Bits"));
+    for (p, v, text) in [
+        ("elem", Value::Bool(true), "array of DINT"),
+        ("far", Value::Bool(true), "INT of 16"),
+        ("word", Value::UInt(7), "BOOL array"),
+    ] {
+        let att = h
+            .set(&format!("c1/d1/{p}"), v, Some(h.ptok(Perm::Write)))
+            .await;
+        assert_ne!(status(&att), Some(Status::Ok), "{p}");
+        assert!(err_text(&att).contains(text), "{p}: {}", err_text(&att));
+    }
+    assert_eq!((data("Big"), data("I"), data("Bits")), before);
+    assert_eq!(dev.lock().unwrap().c.writes, writes, "nothing sent");
+    h.stop().await;
+}
+
+/// What a target claims about its templates is bounded: a definition of
+/// 16 GB is not read, hidden members count towards the work of a book.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_book_is_bounded() {
+    let (addr, dev, _sim) = sim::spawn("127.0.0.1:0").await.unwrap();
+    demo(&dev);
+    {
+        let mut p = dev.lock().unwrap();
+        let hidden = (0..3000u32)
+            .map(|k| Member {
+                name: "__h".into(),
+                info: 0,
+                ty: SymType::of(CipType::Sint, 0),
+                offset: k,
+            })
+            .collect();
+        p.add_template(0x0303, "Opaque", hidden, 3000);
+        p.add(None, "Many", SimType::Struct(0x0303), &[100]);
+    }
+    let h = H::start(tree(addr.port(), &[], map(&[]))).await;
+    wait("connected", || {
+        state(&h, "c1/d1").as_deref() == Some("connected")
+    })
+    .await;
+    let (st, v, msg) = act(&h, "c1/d1", "read_register_book", map(&[]), Perm::Read).await;
+    assert_eq!(st, Some(Status::Ok), "{msg}");
+    assert_eq!(field(&v.unwrap(), "truncated"), &Value::Bool(true));
+
+    dev.lock().unwrap().claimed_words = Some(u32::MAX);
+    let (st, v, msg) = act(&h, "c1/d1", "read_register_book", map(&[]), Perm::Read).await;
+    assert_eq!(st, Some(Status::Ok), "{msg}");
+    let rows = rows(&v.unwrap());
+    let motor = rows
+        .iter()
+        .find(|r| field(r, "address") == &Value::from("Motor"))
+        .expect("Motor has one row, without its members");
+    assert_eq!(field(motor, "point"), &Value::Bool(false));
+    h.stop().await;
+}
+
 /// The tag list as a register book, then points made of it live; a second
 /// `create_from_book` with merge adds only new ids.
 #[tokio::test(flavor = "multi_thread")]
@@ -1046,10 +1157,88 @@ async fn whole_structures_read_and_write() {
     h.stop().await;
 }
 
-/// An SLC-like data table: N7, F8, B3, T4, C5, L10, ST9.
+/// The status bits of a built-in type are bits 29 to 31 of a DINT; a
+/// structure with a hidden member that hosts no BOOL is read, not written.
+#[tokio::test(flavor = "multi_thread")]
+async fn structure_bits_of_a_dint_and_hidden_members() {
+    let (addr, dev, _sim) = sim::spawn("127.0.0.1:0").await.unwrap();
+    let member = |name: &str, info: u16, ty: SymType, offset: u32| Member {
+        name: name.into(),
+        info,
+        ty,
+        offset,
+    };
+    let dint = SymType::of(CipType::Dint, 0);
+    let bool_ = SymType(u16::from(CipType::Bool.code()));
+    {
+        let mut p = dev.lock().unwrap();
+        p.add_template(
+            0x0F83,
+            "TIMER",
+            vec![
+                member("__ctl", 0, dint, 0),
+                member("PRE", 0, dint, 4),
+                member("ACC", 0, dint, 8),
+                member("EN", 31, bool_, 0),
+                member("DN", 29, bool_, 0),
+            ],
+            12,
+        );
+        p.add(None, "T", SimType::Struct(0x0F83), &[]);
+        p.add_template(
+            0x0404,
+            "Block",
+            vec![member("Out", 0, dint, 0), member("__state", 0, dint, 4)],
+            8,
+        );
+        p.add(None, "Fb", SimType::Struct(0x0404), &[]);
+    }
+    set(&dev, None, "T", 0, &(1u32 << 29).to_le_bytes());
+    set(&dev, None, "Fb", 4, &[9]);
+    let st = [
+        ("dtype", Value::from("struct")),
+        ("writable", Value::Bool(true)),
+    ];
+    let h = H::start(tree(
+        addr.port(),
+        &[],
+        map(&[("t", pt("T", &st)), ("fb", pt("Fb", &st))]),
+    ))
+    .await;
+    let timer = |en: bool, dn: bool| {
+        map(&[
+            ("PRE", Value::Int(0)),
+            ("ACC", Value::Int(0)),
+            ("EN", Value::Bool(en)),
+            ("DN", Value::Bool(dn)),
+        ])
+    };
+    let fb = map(&[("Out", Value::Int(0))]);
+    wait("read", || {
+        val(&h, "t") == Some(timer(false, true)) && val(&h, "fb") == Some(fb.clone())
+    })
+    .await;
+    let tok = || Some(h.ptok(Perm::Write));
+    let att = h.set("c1/d1/t", timer(true, false), tok()).await;
+    assert_eq!(status(&att), Some(Status::Ok), "{}", err_text(&att));
+    let att = h.set("c1/d1/fb", fb, tok()).await;
+    assert!(err_text(&att).contains("__state"), "{}", err_text(&att));
+    {
+        let p = dev.lock().unwrap();
+        assert_eq!(
+            p.tag(None, "T").unwrap().data[..4],
+            (1u32 << 31).to_le_bytes()
+        );
+        assert_eq!(p.tag(None, "Fb").unwrap().data[4], 9, "hidden state kept");
+    }
+    h.stop().await;
+}
+
+/// An SLC-like data table: I1, N7, F8, B3, T4, C5, L10, ST9.
 fn pccc_files(dev: &Device) {
     use wyrm_link_enip::pccc::FileType;
     let mut p = dev.lock().unwrap();
+    p.add_file(1, FileType::Input, 4);
     p.add_file(3, FileType::Bit, 4);
     p.add_file(4, FileType::Timer, 2);
     p.add_file(5, FileType::Counter, 2);
@@ -1089,6 +1278,8 @@ fn pccc_points() -> Value {
             ),
         ),
         ("far", pt("N7:200", &[])),
+        ("slot1", pt("I:1/3", &[])),
+        ("slot2", pt("I:2", &[])),
         ("f1", pt("F8:1", &w)),
         ("b5", pt("B3:0/5", &w)),
         ("b37", pt("B3/37", &w)),
@@ -1143,7 +1334,8 @@ async fn pccc_slc_reads_and_writes() {
         assert_eq!(q(&h, p), Some(Quality::Good), "{p}");
     }
     // the points of a file come in runs: N7 in two (0..8, 200), one each
-    // for F8, B3, T4, C5, L10, ST9: 8 reads a poll for 13 points
+    // for F8, B3, T4, C5, L10, ST9, and one for each input slot: 10
+    // reads a poll for 15 points
     let reads = || {
         dev.lock()
             .unwrap()
@@ -1154,9 +1346,9 @@ async fn pccc_slc_reads_and_writes() {
             .unwrap_or(0)
     };
     let r0 = reads();
-    wait("polls", || reads() >= r0 + 8 * 4).await;
+    wait("polls", || reads() >= r0 + 10 * 4).await;
     let r = reads() - r0;
-    assert_eq!(r % 8, 0, "{r} reads are not whole polls of 8");
+    assert_eq!(r % 10, 0, "{r} reads are not whole polls of 10");
 
     let tok = || Some(h.ptok(Perm::Write));
     for (p, v) in [
@@ -1242,6 +1434,8 @@ async fn pccc_plc5_and_the_wrong_protocol() {
     let (addr, dev, _sim) = sim::spawn("127.0.0.1:0").await.unwrap();
     pccc_files(&dev);
     demo(&dev);
+    // 2.5 = 0x4020_0000, its high word first
+    dev.lock().unwrap().file_mut(8).unwrap()[4..8].copy_from_slice(&[0x20, 0x40, 0, 0]);
     let devp = [
         ("protocol", Value::from("pccc")),
         ("pccc_commands", Value::from("plc5")),
@@ -1251,7 +1445,8 @@ async fn pccc_plc5_and_the_wrong_protocol() {
         ("n0", pt("N7:0", &w)),
         ("acc", pt("T4:0.ACC", &w)),
         ("b37", pt("B3/37", &w)),
-        ("f1", pt("F8:1", &[])),
+        ("f1", pt("F8:1", &w)),
+        ("input", pt("I:1", &w)),
         ("tag", pt("D", &[])),
     ]);
     let h = H::start(tree(addr.port(), &devp, points)).await;
@@ -1260,18 +1455,23 @@ async fn pccc_plc5_and_the_wrong_protocol() {
     })
     .await;
     assert_eq!(val(&h, "f1"), Some(Value::Float(2.5)));
+    assert_eq!(q(&h, "input"), Some(Quality::Bad), "octal I/O is not read");
     let tok = || Some(h.ptok(Perm::Write));
     for (p, v) in [
         ("n0", Value::Int(5)),
         ("acc", Value::Int(-1)),
         ("b37", Value::Bool(true)),
+        ("f1", Value::Float(-1.0)),
     ] {
         let att = h.set(&format!("c1/d1/{p}"), v.clone(), tok()).await;
         assert_eq!(status(&att), Some(Status::Ok), "{p}: {}", err_text(&att));
         assert_eq!(val(&h, p), Some(v), "{p} read back");
     }
+    let att = h.set("c1/d1/input", Value::Int(1), tok()).await;
+    assert!(err_text(&att).contains("octal"), "{}", err_text(&att));
     {
-        let p = dev.lock().unwrap();
+        let mut p = dev.lock().unwrap();
+        assert_eq!(p.file_mut(8).unwrap()[4..8], [0x80, 0xBF, 0, 0]);
         let c = &p.c.pccc;
         assert!(c.get(&wyrm_link_enip::pccc::PLC5_READ).is_some(), "{c:?}");
         assert!(c.get(&wyrm_link_enip::pccc::PLC5_RMW).is_some(), "{c:?}");

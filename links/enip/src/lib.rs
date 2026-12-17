@@ -577,7 +577,13 @@ fn ranges(points: &[(PointId, Point)], idx: &[usize]) -> Vec<Range> {
             let first = start / esize * esize;
             let end = start + len;
             if let Some(run) = cur.as_mut() {
-                if end.max(run.to) - run.from <= pccc::MAX_DATA && start <= run.to + PCCC_GAP {
+                // an I/O element is a slot of as many words as its module
+                // has: where the next slot's begin is not known here
+                let same = !a.file_type.is_io() || a.element == run.at.element;
+                if same
+                    && end.max(run.to) - run.from <= pccc::MAX_DATA
+                    && start <= run.to + PCCC_GAP
+                {
                     run.to = run.to.max(end);
                     run.points.push((i, start - run.from));
                     continue;
@@ -615,13 +621,10 @@ impl Plan {
             .iter()
             .enumerate()
             .map(|(i, (_, p))| match (&p.read, pccc_dev) {
-                (Read::Pccc(_), true) => {
+                (Read::Pccc(a), _) => pccc_family(dev, a).map(|_| {
                     by_range.insert(i);
-                    Ok(Vec::new())
-                }
-                (Read::Pccc(a), false) => Err(format!(
-                    "{a} is a PCCC address: set the device's protocol to pccc"
-                )),
+                    Vec::new()
+                }),
                 (Read::Tag { path, .. }, true) => Err(format!(
                     "{path}: the device speaks PCCC; a data table address (N7:0) or an attribute \
                      (@class/instance/attribute)"
@@ -936,6 +939,22 @@ impl Transport {
     }
 }
 
+/// The command set that reaches `a` on `dev`, or why none does.
+fn pccc_family(dev: &Dev, a: &pccc::Addr) -> Result<pccc::Family, String> {
+    if dev.p.protocol != Protocol::Pccc {
+        return Err(format!(
+            "{a} is a PCCC address: set the device's protocol to pccc"
+        ));
+    }
+    let family = dev.p.pccc_commands.family();
+    if family == pccc::Family::Plc5 && a.file_type.is_io() {
+        return Err(format!(
+            "{a}: a PLC-5 numbers its I/O words and bits in octal, which this link does not read"
+        ));
+    }
+    Ok(family)
+}
+
 /// Write a point with a PCCC address.
 async fn write_pccc(
     t: &mut Transport,
@@ -944,12 +963,7 @@ async fn write_pccc(
     a: &pccc::Addr,
     v: &Value,
 ) -> Result<(), DriverError> {
-    if dev.p.protocol != Protocol::Pccc {
-        return Err(DriverError::Point(format!(
-            "{a} is a PCCC address: set the device's protocol to pccc"
-        )));
-    }
-    let family = dev.p.pccc_commands.family();
+    let family = pccc_family(dev, a).map_err(DriverError::Point)?;
     if let pccc::Kind::Bit(bit) = a.kind {
         let on = match v {
             Value::Bool(on) => *on,
@@ -960,8 +974,8 @@ async fn write_pccc(
             .await?;
         return Ok(());
     }
-    let data =
-        pccc::encode(a, p.count, v, &p.conv()).map_err(|e| DriverError::Point(e.to_string()))?;
+    let data = pccc::encode(family, a, p.count, v, &p.conv())
+        .map_err(|e| DriverError::Point(e.to_string()))?;
     let at = pccc::At::from(a);
     t.pccc(dev, |tns| pccc::write(family, &at, &data, tns))
         .await?;
@@ -969,7 +983,12 @@ async fn write_pccc(
 }
 
 /// The value of a PCCC point from its range's bytes.
-fn pccc_value(p: &Point, bytes: &[u8], at: usize) -> Result<Value, DriverError> {
+fn pccc_value(
+    family: pccc::Family,
+    p: &Point,
+    bytes: &[u8],
+    at: usize,
+) -> Result<Value, DriverError> {
     let Read::Pccc(a) = &p.read else {
         return Err(DriverError::Point("no PCCC address".into()));
     };
@@ -981,7 +1000,7 @@ fn pccc_value(p: &Point, bytes: &[u8], at: usize) -> Result<Value, DriverError> 
             at + len
         ))
     })?;
-    pccc::decode(a, p.count, b, &p.conv()).map_err(|e| DriverError::Point(e.to_string()))
+    pccc::decode(family, a, p.count, b, &p.conv()).map_err(|e| DriverError::Point(e.to_string()))
 }
 
 /// The value of point `i`'s reply; with the bytes to learn.
@@ -1399,14 +1418,14 @@ async fn read_tag(t: &mut Transport, dev: &Dev, a: ReadTag) -> Result<Value, Lin
             ])))
         }
         Read::Pccc(a) => {
-            let family = dev.p.pccc_commands.family();
+            let family = pccc_family(dev, a).map_err(LinkError::invalid_parameter)?;
             let at = pccc::At::from(a);
             let size = a.len(p.count);
             let bytes = t
                 .pccc(dev, |tns| pccc::read(family, &at, size, tns))
                 .await
                 .map_err(action_err)?;
-            let v = pccc_value(&p, &bytes, 0).map_err(action_err)?;
+            let v = pccc_value(family, &p, &bytes, 0).map_err(action_err)?;
             Ok(Value::Map(BTreeMap::from([
                 ("value".to_owned(), v),
                 ("type".to_owned(), Value::from(a.dtype().name())),
@@ -1520,13 +1539,16 @@ async fn write_bit(
     t: &mut Transport,
     dev: &Dev,
     path: &TagPath,
-    bit: u8,
+    (bit, element): (u8, bool),
     on: bool,
 ) -> Result<(), DriverError> {
     let (ty, _) = t.tag_type(dev, path, 1).await?;
     let size = match ty {
-        TagType::Atomic(c) if c != CipType::Real && c != CipType::Lreal => c.size(),
-        _ => None,
+        TagType::Atomic(c) => {
+            value::check_bit(c, bit, element).map_err(|e| DriverError::Point(e.to_string()))?;
+            c.size()
+        }
+        TagType::Struct(_) => None,
     }
     .ok_or_else(|| DriverError::Point("a bit of an integer only".into()))?;
     let mask = 1u64 << bit;
@@ -1737,7 +1759,7 @@ impl Driver for EnipDriver {
                 Ok(bytes) => {
                     for &(i, at) in &r.points {
                         if let Some((_, p)) = plan.points.get(i) {
-                            out[i] = Some(pccc_value(p, &bytes, at));
+                            out[i] = Some(pccc_value(family, p, &bytes, at));
                         }
                     }
                 }
@@ -1789,7 +1811,7 @@ impl Driver for EnipDriver {
                         Value::Bool(on) => *on,
                         _ => return Err(DriverError::Point("expected true or false".into())),
                     };
-                    return write_bit(t, dev, path, bit, on).await;
+                    return write_bit(t, dev, path, (bit, shape.element), on).await;
                 }
                 if p.dtype == DType::Struct {
                     let l = t.layout(dev, path).await?;
@@ -1805,6 +1827,14 @@ impl Driver for EnipDriver {
                     None => t.tag_type(dev, path, shape.count).await?,
                 };
                 let data = match ty {
+                    // the index of a BOOL array counts bits, Write Tag's DWORDs
+                    TagType::Atomic(CipType::Dword) if shape.element && p.dtype == DType::Auto => {
+                        return Err(DriverError::Point(
+                            "the tag is a BOOL array: set the data type to bool to write one \
+                             element"
+                                .into(),
+                        ))
+                    }
                     TagType::Atomic(c) => value::encode_values(c, v, shape.count, &conv),
                     TagType::Struct(h)
                         if p.dtype == DType::String

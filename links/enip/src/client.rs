@@ -292,15 +292,18 @@ impl Session {
         }
     }
 
-    /// Send a connected CIP message (`SendUnitData`) on `c` and wait for
-    /// the reply with its sequence count.
+    /// Send a connected CIP message (`SendUnitData`) on the connection
+    /// `ids` (O->T, T->O) and wait for its reply: the one on that
+    /// connection's T->O id with the sequence count and the service of the
+    /// request. A connection opened again counts from one again, so the
+    /// count alone does not tell its replies from those of the one before.
     async fn connected(
         &mut self,
-        conn_id: u32,
+        (o_t_id, t_o_id): (u32, u32),
         seq: u16,
         cip: &[u8],
     ) -> Result<(Vec<u8>, Duration), DriverError> {
-        let data = encap::cpf(&encap::connected(conn_id, seq, cip)).map_err(protocol)?;
+        let data = encap::cpf(&encap::connected(o_t_id, seq, cip)).map_err(protocol)?;
         let p = Packet::new(encap::SEND_UNIT_DATA, self.handle, [0; 8], data);
         if let Err(e) = self.send(&p).await {
             self.error();
@@ -332,6 +335,11 @@ impl Session {
                 return Err(DriverError::Transport(encap::status_text(r.status)));
             }
             let items = encap::parse_cpf(&r.data).map_err(protocol)?;
+            let on = encap::item(&items, encap::ITEM_CONNECTED_ADDRESS);
+            if on != Some(t_o_id.to_le_bytes().as_slice()) {
+                self.late_reply("connection id");
+                continue;
+            }
             let body = encap::item(&items, encap::ITEM_CONNECTED_DATA)
                 .ok_or_else(|| protocol(CipError::Short("connected data item")))?;
             let (Some(s), Some(rest)) = (body.get(..2), body.get(2..)) else {
@@ -340,6 +348,10 @@ impl Session {
             };
             if s != seq.to_le_bytes() {
                 self.late_reply("sequence count");
+                continue;
+            }
+            if rest.first().map(|s| s & !cip::REPLY) != cip.first().copied() {
+                self.late_reply("service");
                 continue;
             }
             return Ok((rest.to_vec(), sent.elapsed()));
@@ -496,8 +508,8 @@ impl Session {
         };
         c.seq = c.seq.wrapping_add(1);
         c.last = Instant::now();
-        let (id, seq) = (c.o_t_id, c.seq);
-        let r = self.connected(id, seq, &cip_req).await;
+        let (ids, seq) = ((c.o_t_id, c.t_o_id), c.seq);
+        let r = self.connected(ids, seq, &cip_req).await;
         if let Err(DriverError::Device(_)) = &r {
             // the target may have dropped the connection: open it again
             // before the next request

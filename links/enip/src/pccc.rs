@@ -101,6 +101,12 @@ impl FileType {
         }
     }
 
+    /// An I/O image file: on an SLC its element is a slot, on a PLC-5 a
+    /// rack and group in octal.
+    pub fn is_io(self) -> bool {
+        matches!(self, FileType::Output | FileType::Input)
+    }
+
     /// A structured element: timer, counter, control.
     fn structured(self) -> bool {
         matches!(
@@ -204,9 +210,9 @@ impl Addr {
         let word_file = file_type.element_size() == 2 && !file_type.structured();
         // B3/37: a bit of a word file counted from its first word
         if let Some(bit) = rest.strip_prefix('/') {
-            if !word_file {
+            if !word_file || file_type.is_io() {
                 return Err(bad(format!(
-                    "{letters}: only a word file (O, I, S, B, N) is addressed by a bit alone"
+                    "{letters}: only a word file (S, B, N) is addressed by a bit alone"
                 )));
             }
             let b: u32 = number(bit, "bit")?;
@@ -793,11 +799,30 @@ fn text_bytes(v: &Value) -> Result<Vec<u8>, ConvError> {
     Ok(out)
 }
 
+/// `b` with the words of each 32-bit float swapped: a PLC-5 keeps a
+/// float's high word first (an SLC its low word), the bytes of each word
+/// in the usual order. The same swap undoes it.
+fn float_words(family: Family, b: &[u8]) -> Vec<u8> {
+    let mut b = b.to_vec();
+    if family == Family::Plc5 {
+        for f in b.as_chunks_mut::<4>().0 {
+            f.rotate_left(2);
+        }
+    }
+    b
+}
+
 /// The value of `count` items at `a` from their bytes.
-pub fn decode(a: &Addr, count: u16, b: &[u8], c: &Conv) -> Result<Value, ConvError> {
+pub fn decode(
+    family: Family,
+    a: &Addr,
+    count: u16,
+    b: &[u8],
+    c: &Conv,
+) -> Result<Value, ConvError> {
     match a.kind {
         Kind::Word => value::values(CipType::Int, b, count, c),
-        Kind::Float => value::values(CipType::Real, b, count, c),
+        Kind::Float => value::values(CipType::Real, &float_words(family, b), count, c),
         Kind::Long => value::values(CipType::Dint, b, count, c),
         Kind::Bit(bit) => {
             let w = if a.width() == 4 {
@@ -814,10 +839,18 @@ pub fn decode(a: &Addr, count: u16, b: &[u8], c: &Conv) -> Result<Value, ConvErr
 }
 
 /// The bytes that write `v` to `count` items at `a` (not for a bit).
-pub fn encode(a: &Addr, count: u16, v: &Value, c: &Conv) -> Result<Vec<u8>, ConvError> {
+pub fn encode(
+    family: Family,
+    a: &Addr,
+    count: u16,
+    v: &Value,
+    c: &Conv,
+) -> Result<Vec<u8>, ConvError> {
     match a.kind {
         Kind::Word => value::encode_values(CipType::Int, v, count, c),
-        Kind::Float => value::encode_values(CipType::Real, v, count, c),
+        Kind::Float => {
+            value::encode_values(CipType::Real, v, count, c).map(|b| float_words(family, &b))
+        }
         Kind::Long => value::encode_values(CipType::Dint, v, count, c),
         Kind::Text => text_bytes(v),
         Kind::Bit(_) => Err(ConvError::Other(
@@ -867,7 +900,7 @@ mod tests {
         assert_eq!(p("N7:300").to_string(), "N7:300");
         for bad in [
             "N:0", "X7:0", "T4:0", "N7:0/16", "F8:0/1", "T4:0.XYZ", "N7", "N7:", "N7:a", "ST9:0/1",
-            "L10:0/32", "N7:0.ACC",
+            "L10:0/32", "N7:0.ACC", "I/37", "O:0/16",
         ] {
             assert!(Addr::parse(bad).is_err(), "{bad}");
         }
@@ -915,20 +948,39 @@ mod tests {
     fn values_round_trip() {
         let c = Conv::RAW;
         let st = p("ST9:0");
-        let b = encode(&st, 1, &Value::from("WYRM!"), &c).unwrap();
+        let b = encode(Family::Slc, &st, 1, &Value::from("WYRM!"), &c).unwrap();
         assert_eq!(b.len(), 84);
         assert_eq!(&b[..8], &[5, 0, b'Y', b'W', b'M', b'R', 0, b'!']);
-        assert_eq!(decode(&st, 1, &b, &c).unwrap(), Value::from("WYRM!"));
-        assert!(encode(&st, 1, &Value::from("x".repeat(83)), &c).is_err());
+        assert_eq!(
+            decode(Family::Slc, &st, 1, &b, &c).unwrap(),
+            Value::from("WYRM!")
+        );
+        assert!(encode(Family::Slc, &st, 1, &Value::from("x".repeat(83)), &c).is_err());
         let n = p("N7:0");
         let v = Value::Array(vec![Value::Int(-2), Value::Int(300)]);
-        let b = encode(&n, 2, &v, &c).unwrap();
-        assert_eq!(decode(&n, 2, &b, &c).unwrap(), v);
-        assert!(encode(&n, 1, &Value::Int(40_000), &c).is_err());
+        let b = encode(Family::Slc, &n, 2, &v, &c).unwrap();
+        assert_eq!(decode(Family::Slc, &n, 2, &b, &c).unwrap(), v);
+        assert!(encode(Family::Slc, &n, 1, &Value::Int(40_000), &c).is_err());
         let bit = p("L10:0/31");
         assert_eq!(
-            decode(&bit, 1, &(1u32 << 31).to_le_bytes(), &c).unwrap(),
+            decode(Family::Slc, &bit, 1, &(1u32 << 31).to_le_bytes(), &c).unwrap(),
             Value::Bool(true)
         );
+    }
+
+    /// 2.5 is 0x4020_0000: a PLC-5 keeps the high word first.
+    #[test]
+    fn a_plc5_float_has_its_high_word_first() {
+        let c = Conv::RAW;
+        let f = p("F8:0");
+        let v = Value::Array(vec![Value::Float(2.5), Value::Float(-1.0)]);
+        for (family, want) in [
+            (Family::Slc, [0, 0, 0x20, 0x40, 0, 0, 0x80, 0xBF]),
+            (Family::Plc5, [0x20, 0x40, 0, 0, 0x80, 0xBF, 0, 0]),
+        ] {
+            let b = encode(family, &f, 2, &v, &c).unwrap();
+            assert_eq!(b, want);
+            assert_eq!(decode(family, &f, 2, &b, &c).unwrap(), v);
+        }
     }
 }

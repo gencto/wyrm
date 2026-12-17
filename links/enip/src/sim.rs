@@ -78,6 +78,16 @@ pub struct Counters {
     pub pccc: BTreeMap<u8, u64>,
 }
 
+/// A reply that answers no request of the connection it comes on: its
+/// sequence count is the current one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stray {
+    /// On the id of a connection closed before.
+    Connection,
+    /// Of another service.
+    Service,
+}
+
 #[derive(Debug, Clone)]
 struct SimConn {
     id: ConnSerial,
@@ -107,6 +117,11 @@ pub struct Plc {
     pub silent: bool,
     /// Send a reply to an earlier request before the next reply.
     pub late_next: bool,
+    /// Send this before the next connected reply, its value changed.
+    pub stray_next: Option<Stray>,
+    /// The definition size (32-bit words) every template claims, when not
+    /// its own.
+    pub claimed_words: Option<u32>,
     /// PCCC data files by number: their type and bytes.
     pub files: BTreeMap<u16, (FileType, Vec<u8>)>,
     /// Answer every PCCC command with this STS (0x70: program mode).
@@ -159,6 +174,8 @@ impl Default for Plc {
             page: 20,
             silent: false,
             late_next: false,
+            stray_next: None,
+            claimed_words: None,
             files: BTreeMap::new(),
             pccc_status: None,
             c: Counters::default(),
@@ -772,7 +789,7 @@ impl Plc {
             cip::GET_ATTRIBUTE_LIST => {
                 let words = u32::try_from((def.len() + 23).div_ceil(4)).unwrap_or(0);
                 Ok(TemplateInfo {
-                    def_words: words,
+                    def_words: self.claimed_words.unwrap_or(words),
                     size: t.size,
                     members: u16::try_from(t.def.members.len()).unwrap_or(0),
                     handle: t.handle,
@@ -1160,6 +1177,19 @@ fn answer(plc: &mut Plc, p: &Packet, session: &mut u32) -> Option<Vec<Packet>> {
                 let stale =
                     encap::cpf(&encap::connected(c.t_o_id, seq.wrapping_sub(1), &rep)).ok()?;
                 out.push(reply(stale, 0));
+            }
+            if let Some(kind) = plc.stray_next.take() {
+                let mut rep = rep.clone();
+                if let Some(b) = rep.last_mut() {
+                    *b ^= 0x3C;
+                }
+                let mut id = c.t_o_id;
+                match kind {
+                    Stray::Connection => id ^= 1,
+                    Stray::Service => rep.iter_mut().take(1).for_each(|s| *s ^= 1),
+                }
+                let stray = encap::cpf(&encap::connected(id, seq, &rep)).ok()?;
+                out.push(reply(stray, 0));
             }
             let data = encap::cpf(&encap::connected(c.t_o_id, seq, &rep)).ok()?;
             out.push(reply(data, 0));

@@ -61,6 +61,9 @@ pub struct Layout {
     /// Its bytes.
     pub size: usize,
     pub fields: Vec<Field>,
+    /// A hidden member that is not the host of a visible BOOL: a map does
+    /// not show it, so the structure is not written whole.
+    pub unseen: Option<String>,
 }
 
 fn hidden(name: &str) -> bool {
@@ -168,6 +171,14 @@ impl Layout {
                 )))
             }
         };
+        if let Some(h) = &self.unseen {
+            return Err(ConvError::Other(format!(
+                "{}a {} has a hidden member ({h}) a whole write would set to zero: write its \
+                 members one by one",
+                prefix(at),
+                self.name
+            )));
+        }
         let mut by_name: BTreeMap<String, (&String, &Value)> = BTreeMap::new();
         for (k, val) in m {
             if by_name.insert(k.to_lowercase(), (k, val)).is_some() {
@@ -363,18 +374,40 @@ pub(crate) fn build<'f>(r: &'f mut Reading<'_>, id: u16, depth: usize) -> Built<
             .await?
             .ok_or_else(|| point(format!("the controller does not give template {id}")))?;
         let size = usize::try_from(info.size).map_err(|e| point(e.to_string()))?;
+        if size == 0 || size > crate::MAX_TAG_BYTES {
+            return Err(point(format!(
+                "{}: a structure of {size} bytes (1 to {} are read)",
+                t.name,
+                crate::MAX_TAG_BYTES
+            )));
+        }
+        if !r.take_members(t.members.len() + 1) {
+            return Err(point(format!(
+                "{}: more than {} members in all",
+                t.name,
+                book::MAX_MEMBERS
+            )));
+        }
+        let mut unseen = Vec::new();
         let mut fields = Vec::with_capacity(t.members.len());
         for m in &t.members {
-            if hidden(&m.name) {
-                continue;
-            }
-            let offset = usize::try_from(m.offset).map_err(|e| point(e.to_string()))?;
+            let mut offset = usize::try_from(m.offset).map_err(|e| point(e.to_string()))?;
             let array = m.ty.dims() > 0;
             let count = if array { usize::from(m.info).max(1) } else { 1 };
+            if hidden(&m.name) {
+                let one = m.ty.atomic().and_then(CipType::size).unwrap_or(1);
+                unseen.push((m.name.clone(), offset..offset.saturating_add(one * count)));
+                continue;
+            }
             let kind = if let Some(a) = m.ty.atomic() {
                 match a {
                     CipType::Dword if array => Kind::Bools { words: count },
-                    CipType::Bool if !array => Kind::Bit(u8::try_from(m.info & 7).unwrap_or(0)),
+                    // bit 0 to 7 of a SINT host (a UDT), 0 to 31 of a DINT
+                    // one (a TIMER's EN, TT, DN)
+                    CipType::Bool if !array => {
+                        offset = offset.saturating_add(usize::from(m.info / 8));
+                        Kind::Bit(u8::try_from(m.info % 8).map_err(|e| point(e.to_string()))?)
+                    }
                     t => Kind::Atomic { t, count, array },
                 }
             } else if let Some(sub) = m.ty.template() {
@@ -400,17 +433,39 @@ pub(crate) fn build<'f>(r: &'f mut Reading<'_>, id: u16, depth: usize) -> Built<
                     m.name, m.ty.0
                 )));
             };
+            if offset.checked_add(kind.len()).is_none_or(|end| end > size) {
+                return Err(point(format!(
+                    "{}: member {} ends beyond its {size} bytes",
+                    t.name, m.name
+                )));
+            }
             fields.push(Field {
                 name: m.name.clone(),
                 offset,
                 kind,
             });
         }
+        let hosts = |r: &std::ops::Range<usize>| {
+            fields
+                .iter()
+                .any(|f| matches!(f.kind, Kind::Bit(_)) && r.contains(&f.offset))
+        };
+        let unseen = unseen
+            .into_iter()
+            .find(|(_, range)| !hosts(range))
+            .map(|(name, _)| {
+                if name.is_empty() {
+                    "unnamed".into()
+                } else {
+                    name
+                }
+            });
         Ok(Layout {
             name: t.name,
             handle: info.handle,
             size,
             fields,
+            unseen,
         })
     })
 }
@@ -433,6 +488,7 @@ mod tests {
             name: "MotorType".into(),
             handle: 0x1234,
             size: 24,
+            unseen: None,
             fields: vec![
                 Field {
                     name: "Speed".into(),
@@ -505,6 +561,7 @@ mod tests {
             name: "Line".into(),
             handle: 1,
             size: 2 * 24 + 4 + 28,
+            unseen: None,
             fields: vec![
                 Field {
                     name: "M".into(),

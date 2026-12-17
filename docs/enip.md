@@ -137,8 +137,10 @@ Names are letters, digits and `_`, at most 82 characters per segment.
   published as an integer, a scaled one as a float.
 - **BOOL arrays**: Logix keeps `BOOL[n]` in 32-bit words and answers an
   element read with the word. Set `dtype: bool` on `Flags[37]`: the link
-  reads word 1 and takes bit 5. With `auto` the link refuses the answer and
-  asks for `bool`.
+  reads word 1 and takes bit 5. With `auto` the link refuses the answer, and
+  a write, and asks for `bool`. `bool` on an element of an array of another
+  type (`Counts[37]` of a `DINT[]`), and a bit the integer does not have
+  (`Status.20` of an INT), are the point's error, read and written.
 
 ## PCCC (SLC 500, MicroLogix, PLC-5)
 
@@ -156,10 +158,10 @@ The point's `tag` is a data table address:
 | Form | Example | Meaning |
 |---|---|---|
 | word | `N7:0`, `B3:2`, `S:1`, `O:0`, `I:1` | an INT word (N, B, S, O, I files; O, I and S default to files 0, 1 and 2) |
-| float | `F8:12` | a REAL |
+| float | `F8:12` | a REAL (a PLC-5 keeps its high word first, an SLC its low word; the link swaps by `pccc_commands`) |
 | long | `L10:3` | a 32-bit integer (MicroLogix) |
 | bit | `B3:0/5`, `N7:4/15`, `L10:0/31` | a bit of a word or long |
-| bit of a file | `B3/37` | bit 37 counted from the file's first word (= `B3:2/5`) |
+| bit of a file | `B3/37` | bit 37 counted from the file's first word (= `B3:2/5`); B, N and S files |
 | timer, counter, control word | `T4:0.ACC`, `T4:0.PRE`, `C5:1.ACC`, `R6:0.LEN`, `R6:0.POS` | a word of a structured element |
 | timer, counter, control bit | `T4:0/DN`, `T4:0.EN`, `C5:0/CU`, `C5:0/OV`, `R6:0/FD` | a status bit (`.` or `/`) |
 | string | `ST9:0` | an ST element: text of at most 82 characters |
@@ -173,7 +175,8 @@ or longs from the address as an array, at most 236 bytes. `scale` and
   range read, 0x01): the points of one poll group in one file are read in
   runs: from an element start up to 236 bytes, a gap of at most 32 unused
   bytes spanned. `N7:0`, `N7:1` and `N7:4` are one read; `N7:200` is
-  another.
+  another. The elements of an O or I file are slots of as many words as
+  their modules have, so each is read by its own command.
 - **Writes** (`slc`: typed logical write 0xAA; `plc5`: word range write
   0x00) in the address's type, refused before sending when out of range;
   a bit by a masked write (`slc` 0xAB, `plc5` read-modify-write 0x26),
@@ -188,8 +191,9 @@ or longs from the address as an array, at most 236 bytes. `scale` and
   device, fail their point only. Attributes (`@1/1/7`) work on both.
 - `read_tag` reads a data table address once; the register book is a
   Logix tag list and is refused on a `pccc` device.
-- PLC-5 I/O addresses in octal (`I:001/07`) and the A, D, MG, PD, BT
-  files are not read.
+- PLC-5 I/O addresses are octal (`I:001/07`): an O or I address on a
+  `plc5` device is refused, read and written. The A, D, MG, PD, BT files
+  are not read.
 
 ## Reads
 
@@ -220,8 +224,10 @@ and no other name: the link encodes each member at its offset (BOOLs
 into their host bytes, padding as zeros) and writes the whole structure
 with Write Tag and its structure handle, in fragments when it is long. A
 missing member, an unknown name, a value of the wrong type or a text too
-long is refused before anything is sent. The point has no `scale` and a
-`count` of 1.
+long is refused before anything is sent. A structure with a hidden member
+that is not the host of a visible BOOL (the inner state of an Add-On
+Instruction) is read, but not written whole: write its members. The point
+has no `scale` and a `count` of 1. A structure may have at most 64 KiB.
 
 ## Writes
 
@@ -287,8 +293,9 @@ much data, `0xFF` general error with the Logix code (`0x2105` out of range,
 `0x2107` type mismatch). The error text names the code and its meaning.
 
 Every request carries a sequence number (connected) or a sender context
-(unconnected). A reply that comes after its timeout has an older number;
-the link drops it and counts it in `late_replies`.
+(unconnected). A reply that comes after its timeout has an older number, or
+the id of a connection closed since; the link drops it and counts it in
+`late_replies`.
 
 ## Actions
 

@@ -156,6 +156,36 @@ fn as_bits(t: CipType, b: &[u8]) -> Option<u64> {
     })
 }
 
+/// The bits of `t` a point may name: those of the integer, or (`element`)
+/// of the DWORD a BOOL array's element is in. An element of an array of
+/// another type is no bit of it.
+pub fn check_bit(t: CipType, bit: u8, element: bool) -> Result<(), ConvError> {
+    if element && t != CipType::Dword {
+        return Err(ConvError::Mismatch {
+            got: format!("an array of {}", t.name().to_uppercase()),
+            want: "bool (an element of a BOOL array)",
+        });
+    }
+    let bits = match t {
+        CipType::Bool => 1,
+        CipType::Real | CipType::Lreal | CipType::ShortString => 0,
+        t => t.size().unwrap_or(0) * 8,
+    };
+    if bits == 0 {
+        return Err(ConvError::Mismatch {
+            got: t.name().to_uppercase(),
+            want: "an integer (for a bit)",
+        });
+    }
+    if usize::from(bit) >= bits {
+        return Err(ConvError::Other(format!(
+            "bit {bit}: the tag is {} of {bits} bit(s)",
+            t.name().to_uppercase()
+        )));
+    }
+    Ok(())
+}
+
 fn scaled(v: Value, c: &Conv) -> Value {
     if c.is_raw() {
         return v;
@@ -210,6 +240,7 @@ pub fn decode(ty: TagType, b: &[u8], s: &Shape, c: &Conv) -> Result<Value, ConvE
         let TagType::Atomic(t) = ty else {
             return Err(ConvError::Expected("an integer for a bit"));
         };
+        check_bit(t, bit, s.element)?;
         let raw = as_bits(t, b).ok_or(ConvError::Mismatch {
             got: t.name().to_uppercase(),
             want: "an integer (for a bit)",

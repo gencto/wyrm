@@ -28,6 +28,10 @@ pub const MAX_ARRAY: u32 = 1000;
 pub const MAX_STRUCT_ELEMENTS: u32 = 100;
 /// Most bits of one BOOL array made rows (one point each).
 pub const MAX_BOOL_BITS: u32 = 256;
+/// Most members looked at for one book or layout, hidden ones counted.
+pub const MAX_MEMBERS: usize = 200_000;
+/// The largest template definition read.
+pub const MAX_DEFINITION: usize = 1024 * 1024;
 /// The prefix of a program's name in the controller's symbols.
 pub const PROGRAM: &str = "Program:";
 
@@ -140,6 +144,8 @@ pub struct Reading<'a> {
     templates: HashMap<u16, Option<(TemplateInfo, Template)>>,
     /// Whole symbol lists by scope, kept by the caller across readings.
     kept: Option<&'a mut SymbolCache>,
+    /// What is left of [`MAX_MEMBERS`].
+    members_left: usize,
 }
 
 /// Whole symbol lists of one route by scope (`None` = the controller).
@@ -152,6 +158,7 @@ impl<'a> Reading<'a> {
             route,
             templates: HashMap::new(),
             kept: None,
+            members_left: MAX_MEMBERS,
         }
     }
 
@@ -161,6 +168,14 @@ impl<'a> Reading<'a> {
             kept: Some(kept),
             ..Reading::new(s, route)
         }
+    }
+
+    /// Take `n` members from what may still be looked at; false when it is
+    /// used up.
+    pub(crate) fn take_members(&mut self, n: usize) -> bool {
+        let left = self.members_left.checked_sub(n);
+        self.members_left = left.unwrap_or(0);
+        left.is_some()
     }
 
     /// Every symbol of `scope`, from the kept list when there is one.
@@ -265,6 +280,14 @@ impl<'a> Reading<'a> {
         }
         let info = TemplateInfo::parse(r.data).map_err(garbled)?;
         let want = info.def_bytes();
+        if want > MAX_DEFINITION {
+            tracing::debug!(
+                id,
+                want,
+                "a template definition beyond {MAX_DEFINITION} bytes"
+            );
+            return Ok(None);
+        }
         let limit = self.s.prepare(self.route).await.map_err(link_error)?;
         let piece = limit.saturating_sub(16).max(64);
         let mut def = Vec::with_capacity(want);
@@ -443,8 +466,8 @@ pub async fn read(r: &mut Reading<'_>, programs: &Programs) -> Result<Book, Link
             Some(p) => format!("{p}.{}", s.name),
             None => s.name.clone(),
         };
-        expand(r, address, s.ty, dims_of(&s.dims, s.ty.dims()), &mut rows).await?;
-        if rows.len() >= MAX_ROWS {
+        let whole = expand(r, address, s.ty, dims_of(&s.dims, s.ty.dims()), &mut rows).await?;
+        if !whole || rows.len() >= MAX_ROWS {
             rows.truncate(MAX_ROWS);
             truncated = true;
             break;
@@ -471,19 +494,20 @@ enum Work {
 
 /// The rows of one tag or member: structures expanded into their
 /// members, arrays of structures into their elements (the first
-/// [`MAX_STRUCT_ELEMENTS`]), BOOL arrays into their bits.
+/// [`MAX_STRUCT_ELEMENTS`]), BOOL arrays into their bits. False when it
+/// stopped at [`MAX_ROWS`] or [`MAX_MEMBERS`].
 async fn expand(
     r: &mut Reading<'_>,
     address: String,
     ty: SymType,
     dims: Vec<u32>,
     rows: &mut Vec<Row>,
-) -> Result<(), LinkError> {
+) -> Result<bool, LinkError> {
     // an explicit stack: an async fn does not recurse
     let mut work = vec![Work::Tag(address, ty, dims, 0)];
     while let Some(w) = work.pop() {
         if rows.len() >= MAX_ROWS {
-            return Ok(());
+            return Ok(false);
         }
         let (address, ty, dims, depth) = match w {
             Work::Tag(a, t, d, n) => (a, t, d, n),
@@ -560,6 +584,9 @@ async fn expand(
             ));
             continue;
         }
+        if !r.take_members(tpl.members.len() + 1) {
+            return Ok(false);
+        }
         // members in their order: pushed reversed onto the stack
         for m in tpl.members.iter().rev() {
             if hidden(&m.name) {
@@ -578,7 +605,7 @@ async fn expand(
             ));
         }
     }
-    Ok(())
+    Ok(true)
 }
 
 impl Book {
