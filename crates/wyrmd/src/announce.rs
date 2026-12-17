@@ -254,7 +254,8 @@ mod tests {
         let c = cfg(
             r#"gateway: { listen: "0.0.0.0:8443", tls_cert: "/x.pem", tls_key: "/x.key" },
                        peers: { listen: "quic/0.0.0.0:7448" },
-                       standby: { peer: "quic/10.0.0.2:7448", witness: ["10.0.0.9:22"] }"#,
+                       standby: { peer: "quic/10.0.0.2:7448", witness: ["10.0.0.9:22"],
+                                  arbiter: ["10.0.0.3:7450"] }"#,
         );
         assert_eq!(pair_of(&c).as_deref(), Some("10.0.0.2:8443"));
         let c = cfg(
