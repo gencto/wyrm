@@ -35,6 +35,9 @@ use zenoh::query::ConsolidationMode;
 use zenoh::Session;
 use zeroize::Zeroizing;
 
+mod decode;
+use decode::parse_hello;
+
 pub struct Env {
     pub site: String,
     pub link: String,
@@ -180,117 +183,10 @@ pub struct Hello {
     /// `grants` `[[path, perm code], ...]`: the paths the link may reach as
     /// a requester, the site already expanded.
     pub grants: Vec<(String, wyrm_core::Perm)>,
-}
-
-/// One trusted limited key from `hello`: `[key, cap, scopes]`, plus the
-/// subject when `bound`.
-fn limited_key(v: &Value, bound: bool) -> Result<crate::auth::LimitedKey> {
-    let bad = |what: &str| LinkError::new(Status::InvalidMessage, format!("bad key {what}"));
-    let Value::Array(kv) = v else {
-        return Err(bad("entry"));
-    };
-    if kv.len() != if bound { 4 } else { 3 } {
-        return Err(bad("entry"));
-    }
-    // a whole code (`2.5` is no code, not a truncated 2)
-    let cap = kv[1]
-        .to_int::<u8>()
-        .ok()
-        .and_then(|c| wyrm_core::Perm::try_from(c).ok())
-        .ok_or_else(|| bad("cap"))?;
-    let Value::Array(sc) = &kv[2] else {
-        return Err(bad("scopes"));
-    };
-    let scopes = sc
-        .iter()
-        .map(|s| match s {
-            Value::Str(s) => Ok(s.clone()),
-            _ => Err(bad("scope")),
-        })
-        .collect::<Result<_>>()?;
-    let subject = match kv.get(3) {
-        None => None,
-        Some(Value::Str(s)) => Some(s.clone()),
-        Some(_) => return Err(bad("subject")),
-    };
-    Ok(crate::auth::LimitedKey {
-        key: key_of(&kv[0])?,
-        cap,
-        scopes,
-        subject,
-    })
-}
-
-fn key_of(v: &Value) -> Result<VerifyingKey> {
-    match v {
-        Value::Bytes(b) => <[u8; 32]>::try_from(b.as_slice())
-            .ok()
-            .and_then(|b| VerifyingKey::from_bytes(&b).ok())
-            .ok_or_else(|| LinkError::new(Status::InvalidMessage, "bad admin key")),
-        _ => Err(LinkError::new(Status::InvalidMessage, "bad admin key")),
-    }
-}
-
-fn parse_hello(v: Value) -> Result<Hello> {
-    let Value::Map(mut m) = v else {
-        return Err(LinkError::new(
-            Status::InvalidMessage,
-            "hello reply must be a map",
-        ));
-    };
-    let params = m.remove("params").unwrap_or(Value::Map(Default::default()));
-    let admin_keys = match m.remove("admin_keys") {
-        Some(Value::Array(keys)) => keys.iter().map(key_of).collect::<Result<_>>()?,
-        _ => Vec::new(),
-    };
-    // `[key, cap, scopes]` in `limited_keys`; keys bound to one subject
-    // in `bound_keys` as `[key, cap, scopes, subject]`.
-    let keys_of = |v: Option<Value>, bound: bool| -> Result<Vec<crate::auth::LimitedKey>> {
-        match v {
-            Some(Value::Array(entries)) => entries.iter().map(|e| limited_key(e, bound)).collect(),
-            _ => Ok(Vec::new()),
-        }
-    };
-    let mut limited_keys = keys_of(m.remove("limited_keys"), false)?;
-    limited_keys.extend(keys_of(m.remove("bound_keys"), true)?);
-    let secrets = match m.remove("secrets") {
-        Some(Value::Map(s)) => s
-            .into_iter()
-            .filter_map(|(k, v)| match v {
-                Value::Bytes(b) => Some((k, crate::Secret::new(b))),
-                _ => None,
-            })
-            .collect(),
-        _ => crate::SecretStore::default(),
-    };
-    let bad = |what: &str| LinkError::new(Status::InvalidMessage, format!("bad grant {what}"));
-    let grants = match m.remove("grants") {
-        Some(Value::Array(entries)) => entries
-            .iter()
-            .map(|e| match e {
-                Value::Array(g) if g.len() == 2 => {
-                    let Value::Str(path) = &g[0] else {
-                        return Err(bad("path"));
-                    };
-                    let perm = g[1]
-                        .to_int::<u8>()
-                        .ok()
-                        .and_then(|c| wyrm_core::Perm::try_from(c).ok())
-                        .ok_or_else(|| bad("permission"))?;
-                    Ok((path.clone(), perm))
-                }
-                _ => Err(bad("entry")),
-            })
-            .collect::<Result<_>>()?,
-        _ => Vec::new(),
-    };
-    Ok(Hello {
-        params,
-        admin_keys,
-        limited_keys,
-        secrets,
-        grants,
-    })
+    /// The broker's term (ADR 0036, amendment 2026-12-16): the number of
+    /// the promotion that made it the active broker of a standby pair; 0
+    /// without a standby, `None` from a broker built before terms.
+    pub term: Option<u64>,
 }
 
 /// One `hello` round trip. `Err` with `permission_denied` is final.
@@ -494,6 +390,7 @@ where
     let several = env.endpoints.len() > 1;
     let mut turn = 0usize;
     let mut backoff = Duration::from_secs(1);
+    let mut terms = Terms::default();
     loop {
         let endpoint = &env.endpoints[turn % env.endpoints.len()];
         let session = match zenoh::open(env.zenoh_config(endpoint)?).await {
@@ -525,12 +422,55 @@ where
             continue;
         }
         info!(endpoint, "connected");
-        let next = serve::<L>(&env, &session, watch).await;
+        let next = serve::<L>(&env, &session, watch, &mut terms).await;
         let _ = session.close().await;
         match next? {
             Next::Stop => return Ok(()),
             Next::Rotate => turn += 1,
         }
+    }
+}
+
+/// The terms this link has met (ADR 0036, amendment 2026-12-16): a broker
+/// whose term is lower than one the link served is a former active of the
+/// pair that has not stepped down yet (a split, or a host that hung and
+/// resumed); with several endpoints the link tries the next one. At most
+/// as many refusals in a row as there are endpoints: then the lower term
+/// is served (a lone broker whose term went back, a restored `data_dir`,
+/// must not leave the link without one). With one endpoint it is served
+/// with a warning.
+#[derive(Debug, Default)]
+struct Terms {
+    highest: u64,
+    /// Endpoints refused in a row for their term.
+    refused: usize,
+}
+
+impl Terms {
+    /// `true` when a broker of `term` is served; `false`: try the next
+    /// endpoint. `endpoints` is the length of the list.
+    fn admit(&mut self, term: Option<u64>, endpoints: usize) -> bool {
+        // a broker built before terms says nothing: served
+        let Some(term) = term else { return true };
+        if term < self.highest && endpoints > 1 && self.refused < endpoints {
+            self.refused += 1;
+            warn!(
+                term,
+                highest = self.highest,
+                "the broker's term is lower than one this link served (a former active): next endpoint"
+            );
+            return false;
+        }
+        if term < self.highest {
+            warn!(
+                term,
+                highest = self.highest,
+                "serving a broker of a lower term: no other answered"
+            );
+        }
+        self.refused = 0;
+        self.highest = term;
+        true
     }
 }
 
@@ -596,6 +536,7 @@ async fn serve<L: Link>(
     env: &Env,
     session: &Session,
     watch: zenoh::pubsub::Subscriber<zenoh::handlers::FifoChannelHandler<zenoh::sample::Sample>>,
+    terms: &mut Terms,
 ) -> Result<Next>
 where
     L::Config: FromParams,
@@ -605,6 +546,9 @@ where
     let Some(hello) = hello_until(session, env, Duration::from_secs(1), patience()).await? else {
         return Ok(Next::Rotate);
     };
+    if !terms.admit(hello.term, env.endpoints.len()) {
+        return Ok(Next::Rotate);
+    }
     let cfg = L::Config::from_params(&hello.params)?;
     let mut lcfg = LinkConfig::new(env.site.clone(), env.link.clone());
     lcfg.admin_keys = hello.admin_keys;
@@ -642,6 +586,7 @@ where
                         zenoh::sample::SampleKind::Put => {
                             gone_since = None;
                             match hello_until(session, env, Duration::from_millis(500), patience()).await? {
+                                Some(h) if !terms.admit(h.term, env.endpoints.len()) => return Ok(Next::Rotate),
                                 Some(h) => {
                                     handle.set_trust(h.admin_keys, h.limited_keys);
                                     info!("broker back: trust list refreshed");
@@ -690,6 +635,39 @@ mod tests {
             c.get_json("aggregation/publishers").unwrap(),
             r#"["wy/s/downstream/mock/**"]"#
         );
+    }
+
+    /// A broker of a lower term than one served is refused while other
+    /// endpoints may answer, at most once per endpoint in a row; a broker
+    /// without a term, or a link with one endpoint, is always served.
+    #[test]
+    fn a_lower_term_is_refused_for_a_while() {
+        let mut t = Terms::default();
+        assert!(t.admit(Some(3), 2));
+        assert!(t.admit(Some(4), 2));
+        assert!(!t.admit(Some(3), 2));
+        assert!(!t.admit(Some(3), 2));
+        // every endpoint refused in a row: the lower term is served
+        assert!(t.admit(Some(3), 2));
+        assert_eq!(t.highest, 3);
+        assert!(t.admit(None, 2));
+        let mut one = Terms::default();
+        assert!(one.admit(Some(5), 1));
+        assert!(one.admit(Some(1), 1));
+    }
+
+    /// `hello` carries the broker's term; an older broker's reply has none.
+    #[test]
+    fn hello_carries_the_term() {
+        let reply = |term: Option<u64>| {
+            let mut m = std::collections::BTreeMap::new();
+            if let Some(t) = term {
+                m.insert("term".to_owned(), Value::UInt(t));
+            }
+            Value::Map(m)
+        };
+        assert_eq!(parse_hello(reply(Some(7))).unwrap().term, Some(7));
+        assert_eq!(parse_hello(reply(None)).unwrap().term, None);
     }
 
     /// Bound keys arrive in their own field with their subject; a bound
