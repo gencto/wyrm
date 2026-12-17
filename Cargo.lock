@@ -7201,6 +7201,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "wyrm-link-enip"
+version = "0.3.0"
+dependencies = [
+ "clap",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "wyrm-core",
+ "wyrm-link-enip",
+ "wyrm-link-sdk",
+]
+
+[[package]]
 name = "wyrm-link-gdrive"
 version = "0.3.0"
 dependencies = [
@@ -7870,6 +7883,7 @@ dependencies = [
  "wyrm-link-dlms",
  "wyrm-link-dnp3",
  "wyrm-link-dql",
+ "wyrm-link-enip",
  "wyrm-link-gdrive",
  "wyrm-link-http",
  "wyrm-link-iec104",

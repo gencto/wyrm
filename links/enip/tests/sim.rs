@@ -64,9 +64,15 @@ fn state(h: &H, base: &str) -> Option<String> {
     }
 }
 
-async fn wait(what: &str, mut f: impl FnMut() -> bool) {
+async fn wait(what: &str, f: impl FnMut() -> bool) {
     // Generous: the workspace suite runs many sessions in parallel.
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    wait_for(what, Duration::from_secs(10), f).await;
+}
+
+/// [`wait`] with its own bound (a diagnostics leaf is published at most
+/// every 10 s).
+async fn wait_for(what: &str, bound: Duration, mut f: impl FnMut() -> bool) {
+    let deadline = tokio::time::Instant::now() + bound;
     while !f() {
         assert!(tokio::time::Instant::now() < deadline, "timeout: {what}");
         tokio::time::sleep(Duration::from_millis(20)).await;
@@ -768,7 +774,8 @@ async fn a_reply_of_another_connection_is_dropped() {
     wait("good", || val(&h, "d") == Some(Value::Int(0x108))).await;
     for (n, stray) in [(1, Stray::Connection), (2, Stray::Service)] {
         dev.lock().unwrap().stray_next = Some(stray);
-        wait("counted", || {
+        // the counter is a diagnostics leaf: published at most every 10 s
+        wait_for("counted", Duration::from_secs(30), || {
             assert_eq!(val(&h, "d"), Some(Value::Int(0x108)), "{stray:?}");
             matches!(h.ctx().last("c1/late_replies").map(|s| s.v), Some(Value::UInt(k)) if k >= n)
         })
