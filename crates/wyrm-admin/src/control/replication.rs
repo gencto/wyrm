@@ -45,6 +45,14 @@
 //!
 //! Each `wal/state` query tells how far the standby is: `sys/standby_connected`
 //! and `sys/standby_lag` show it.
+//!
+//! Terms (amendment 2026-12-16): every `wal/state` page carries the active's
+//! `term`, the number of its promotion ([`TERM_FILE`]); the standby keeps the
+//! highest it saw, and a promotion takes the next one. `term` answers
+//! `{term}` alone: an active broker of a pair asks its peer for it, and the
+//! one with the lower term (on a tie, the one that is not primary) steps
+//! down. A process link refuses a broker whose term is lower than one it
+//! has served (`hello` carries it).
 
 use super::seed::{SEED_DONE, SEED_PROGRESS};
 use super::*;
@@ -80,6 +88,30 @@ pub const SEEN_FOR: Duration = Duration::from_secs(15);
 /// time (unix ms) the standby does not count it as away (it rebuilds its
 /// router and its listeners are closed).
 pub const HOLD_UNTIL: &str = "hold_until";
+
+/// The key of the registry page, and of the `term` answer, that carries the
+/// active's term (ADR 0036, amendment 2026-12-16).
+pub const TERM: &str = "term";
+
+/// Where a broker of a standby pair keeps its term: the number of the last
+/// promotion it knows of, its own or one the active's pages carried. Not
+/// replicated as a file (each host keeps its own), never a secret.
+pub const TERM_FILE: &str = "standby/term";
+
+/// The term of a broker of a pair (0: none was ever promoted here, or a
+/// broker without a standby). An unreadable file counts as 0: a promotion
+/// then starts above what the active's pages bring.
+pub fn read_term(data_dir: &Path) -> u64 {
+    std::fs::read_to_string(data_dir.join(TERM_FILE))
+        .ok()
+        .and_then(|s| s.trim().parse().ok())
+        .unwrap_or(0)
+}
+
+/// Keep `term` (written to a new file, synced and renamed into place).
+pub fn write_term(data_dir: &Path, term: u64) -> std::io::Result<()> {
+    crate::secret::write_private(&data_dir.join(TERM_FILE), term.to_string().as_bytes())
+}
 
 /// The prefix of the cursor a standby keeps of an active's journal in its
 /// own historian store (`standby-<id>`): not a sink of the site, never
@@ -256,7 +288,13 @@ pub fn is_file_name(name: &str) -> bool {
 
 /// A page of one WAL as a value: `{chain, last, records: [[lsn, mac, op], …]}`.
 pub fn page_value(page: &wyrm_state::replicate::Page) -> Value {
-    Value::Map(BTreeMap::from([
+    Value::Map(page_map(page))
+}
+
+/// The fields of [`page_value`], for the registry page to add the active's
+/// hold and term to.
+fn page_map(page: &wyrm_state::replicate::Page) -> BTreeMap<String, Value> {
+    BTreeMap::from([
         ("chain".to_owned(), Value::Bytes(page.chain.to_vec())),
         ("last".to_owned(), Value::UInt(page.last)),
         (
@@ -274,7 +312,7 @@ pub fn page_value(page: &wyrm_state::replicate::Page) -> Value {
                     .collect(),
             ),
         ),
-    ]))
+    ])
 }
 
 /// The page a value of [`page_value`] holds, or `None` for anything else.
@@ -646,6 +684,12 @@ fn error_value(why: &str) -> Value {
 }
 
 impl Control {
+    /// This broker's term (ADR 0036, amendment 2026-12-16), read from
+    /// [`TERM_FILE`] when it opened: 0 for a broker without a standby.
+    pub fn broker_term(&self) -> u64 {
+        self.term
+    }
+
     /// The standby's last registry query, if any.
     pub fn standby_seen(&self) -> Option<StandbySeen> {
         *self.standby_seen.lock().unwrap_or_else(|p| p.into_inner())
@@ -749,19 +793,24 @@ impl Control {
                 };
                 match records_after(&d.join(dir), after, max.clamp(1, MAX_RECORDS)) {
                     Ok(page) => {
-                        let mut v = page_value(&page);
+                        let mut m = page_map(&page);
                         if *store == "state" {
                             self.note_standby(after, page.last);
                             let hold = self.standby_hold.load(std::sync::atomic::Ordering::SeqCst);
-                            if let (Value::Map(m), true) = (&mut v, hold != 0) {
+                            if hold != 0 {
                                 m.insert(HOLD_UNTIL.to_owned(), Value::UInt(hold));
                             }
+                            m.insert(TERM.to_owned(), Value::UInt(self.broker_term()));
                         }
-                        v
+                        Value::Map(m)
                     }
                     Err(e) => error_value(&e.to_string()),
                 }
             }
+            ["term"] => Value::Map(BTreeMap::from([(
+                TERM.to_owned(),
+                Value::UInt(self.broker_term()),
+            )])),
             ["forked", t, what, count, n] => {
                 let (Ok(t), Ok(count), Ok(n)) =
                     (t.parse::<u64>(), count.parse::<u64>(), n.parse::<u32>())
