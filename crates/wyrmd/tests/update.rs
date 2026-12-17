@@ -1093,7 +1093,7 @@ async fn a_standby_is_updated_before_the_active() {
     let standby = |peer: u16, primary: bool| {
         format!(
             r#"standby: {{ peer: "quic/127.0.0.1:{peer}", takeover_s: 3, primary: {primary},
-                          witness: ["127.0.0.1:{wport}"] }},"#
+                          unsafe_without_arbiter: true, witness: ["127.0.0.1:{wport}"] }},"#
         )
     };
     // the active: a broker that has run (it has the site's keys), then one

@@ -24,8 +24,11 @@
   // site name each other's peers.listen; the keys come from `wyrmd keys`.
   // witness: plant addresses (gateway, a PLC) this host must reach to be
   // active; a host that reaches none of them never controls the plant.
+  // arbiter: `wyrmd arbiter serve` on a third host, so that a split never
+  // leaves two active brokers (required, or unsafe_without_arbiter: true).
   // standby: { peer: "quic/10.0.0.2:7449", takeover_s: 10, primary: true,
-  //            witness: ["10.0.0.254:443", "10.0.1.10:502"] },
+  //            witness: ["10.0.0.254:443", "10.0.1.10:502"],
+  //            arbiter: ["10.0.0.3:7450"] },
   // Or with files (wyrmd ca on the upstream issues them):
   // peers: { upstream: [{ site: "central", endpoint: "quic/10.0.0.1:7449", ca: "central-ca.pem", cert: "broker.pem", key: "broker.key" }], upstream_val_hz: 1 },
   // User gateway; first admin password from WYRM_GATEWAY_ADMIN_PASSWORD.
