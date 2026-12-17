@@ -5,6 +5,7 @@
 //! bots                      index of bots
 //! b/<bot>                   bot definition (CBOR map)
 //! secret/<bot>              the bot token (bytes; never shown, never logged)
+//! secret/<bot>/<name>       a platform's more secrets (`Extra::secrets`), the same way
 //! offset/<bot>              the next Telegram update id (u64 LE)
 //! ri/<bot>, r/<bot>/<n>     recipients
 //! ti/<bot>, t/<bot>/<n>     templates; rights/t/<bot>/<n> their author's rights (ADR 0029)
@@ -61,6 +62,19 @@ pub fn bot(name: &str) -> String {
 
 pub fn secret_key(bot: &str) -> String {
     format!("secret/{bot}")
+}
+
+/// One more secret of a bot ([`crate::api::Extra::secrets`]).
+pub fn more_secret_key(bot: &str, name: &str) -> String {
+    format!("secret/{bot}/{name}")
+}
+
+/// Deletes the bot's token and every more secret of its platform.
+pub fn delete_secrets(host: &mut dyn Host, bot: &str, names: &[&str]) {
+    host.store_delete(&secret_key(bot));
+    for n in names {
+        host.store_delete(&more_secret_key(bot, n));
+    }
 }
 
 pub fn offset_key(bot: &str) -> String {
@@ -162,7 +176,7 @@ pub fn delete_slots_of(host: &mut dyn Host, bot: &str, r: &str) {
 }
 
 /// Everything of a bot.
-pub fn delete_bot(host: &mut dyn Host, bot: &str) {
+pub fn delete_bot(host: &mut dyn Host, bot: &str, secrets: &[&str]) {
     // the slots first: they are found through the recipients' index
     let recipients = index(host, &coll('r', bot));
     for u in index(host, &updates_key(bot)) {
@@ -178,6 +192,6 @@ pub fn delete_bot(host: &mut dyn Host, bot: &str) {
         host.store_delete(&coll(c, bot));
     }
     host.store_delete(&self::bot(bot));
-    host.store_delete(&secret_key(bot));
+    delete_secrets(host, bot, secrets);
     host.store_delete(&offset_key(bot));
 }
