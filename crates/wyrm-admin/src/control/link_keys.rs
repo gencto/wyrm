@@ -12,6 +12,7 @@ impl Control {
         limited.extend(self.requester_limited_keys());
         limited.extend(self.scheduler_limited_key());
         limited.extend(self.dql_limited_key());
+        limited.extend(self.uplink_limited_key());
         limited.extend(self.upstream_trust("downstream"));
         (self.cfg.admin_keys.clone(), limited)
     }
@@ -41,6 +42,21 @@ impl Control {
             cap: Perm::Write,
             scopes: vec![format!("wy/{}/downstream", self.cfg.site)],
             subject: Some(format!("link:{DQL_LINK}")),
+        })
+    }
+
+    /// The embedded uplink's requester key, for the commands of Home Assistant upstreams:
+    /// `write` on this site's `downstream` only, bound to the subject `link:uplink` (ADR 0070).
+    /// The uplink sends a command only within its upstream's author's rights.
+    pub(super) fn uplink_limited_key(&self) -> Option<wyrm_link_sdk::LimitedKey> {
+        if !self.uplink_runs() {
+            return None;
+        }
+        Some(wyrm_link_sdk::LimitedKey {
+            key: self.requester_key_of(UPLINK_LINK)?,
+            cap: Perm::Write,
+            scopes: vec![format!("wy/{}/downstream", self.cfg.site)],
+            subject: Some(format!("link:{UPLINK_LINK}")),
         })
     }
 

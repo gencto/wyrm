@@ -2505,15 +2505,23 @@ async fn dql_perf_chain() {
 type Published = Arc<std::sync::Mutex<Vec<(String, Vec<u8>)>>>;
 
 fn fake_mqtt_broker() -> (u16, Published) {
+    let (port, seen, _) = fake_mqtt_broker_with_inbox();
+    (port, seen)
+}
+
+/// As [`fake_mqtt_broker`], with an inbox: each `(topic, payload)` put there goes to the client
+/// (non-retained) at its next packet.
+fn fake_mqtt_broker_with_inbox() -> (u16, Published, Published) {
     use std::io::{Read, Write};
     use wyrm_link_uplink::mqtt::{self, Packet, Parser};
     let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = l.local_addr().unwrap().port();
     let seen: Published = Arc::default();
-    let s2 = seen.clone();
+    let inbox: Published = Arc::default();
+    let (s2, i2) = (seen.clone(), inbox.clone());
     std::thread::spawn(move || {
         for mut stream in l.incoming().flatten() {
-            let seen = s2.clone();
+            let (seen, inbox) = (s2.clone(), i2.clone());
             std::thread::spawn(move || {
                 let mut buf = [0u8; 65536];
                 let mut parser = Parser::default();
@@ -2533,6 +2541,11 @@ fn fake_mqtt_broker() -> (u16, Published) {
                         parser.feed(&buf[..n]).unwrap();
                     }
                     while let Some(p) = parser.packet().unwrap() {
+                        for (t, p) in std::mem::take(&mut *inbox.lock().unwrap()) {
+                            stream
+                                .write_all(&mqtt::publish(&t, &p, 0, false, None))
+                                .unwrap();
+                        }
                         match p {
                             Packet::Publish {
                                 topic,
@@ -2555,7 +2568,72 @@ fn fake_mqtt_broker() -> (u16, Published) {
             });
         }
     });
-    (port, seen)
+    (port, seen, inbox)
+}
+
+/// ADR 0070: a Home Assistant upstream announces the mock's points from their meta and a
+/// command on `<prefix>/~set/<site>/<path>` reaches the point: the links trust the uplink's own
+/// key at `write` on this site's `downstream`, and the uplink sends within its author's rights.
+#[tokio::test(flavor = "multi_thread")]
+async fn uplink_home_assistant_command_reaches_a_point() {
+    let (port, seen, inbox) = fake_mqtt_broker_with_inbox();
+    let env = Env::start(
+        "uplink-ha",
+        &format!(
+            r#"links: {{ m: {{ driver: "mock", params: {{ points: 2, rate_hz: 0, depth: 0 }} }} }},
+               uplink: {{ net: "127.0.0.1:{port}" }},"#
+        ),
+    )
+    .await;
+    let c = env.client().await.with_timeout(Duration::from_secs(30));
+    let uplink = format!("wy/{SITE}/downstream/uplink");
+    eventually("uplink up", 60, || async { c.meta(&uplink).await.ok() }).await;
+    c.invoke_one(
+        &uplink,
+        "add_homeassistant",
+        args_map(&[
+            ("name", Value::from("ha")),
+            ("url", Value::from(format!("mqtt://127.0.0.1:{port}"))),
+            ("select", Value::from(format!("wy/{SITE}/downstream/m"))),
+            ("flush_ms", Value::UInt(100)),
+            ("commands", Value::Bool(true)),
+        ]),
+    )
+    .await
+    .expect("add_homeassistant");
+    let p1 = format!("wy/{SITE}/downstream/m/p1");
+    let config = format!(
+        "homeassistant/number/{}/config",
+        wyrm_link_uplink::ha::unique_id(&p1)
+    );
+    eventually("p1 announced as a number", 60, || async {
+        seen.lock()
+            .unwrap()
+            .iter()
+            .find(|(t, p)| *t == config && !p.is_empty())
+            .cloned()
+    })
+    .await;
+    inbox.lock().unwrap().push((
+        format!("wyrm/~set/{SITE}/downstream/m/p1"),
+        b"42.5".to_vec(),
+    ));
+    eventually("p1 took the command", 60, || async {
+        // a value of the site makes the uplink send, so the broker hands over the command
+        c.set(&format!("wy/{SITE}/downstream/m/p0"), Value::Float(1.0))
+            .await
+            .ok();
+        last_sample(&env, &p1)
+            .await
+            .filter(|s| s.v == Value::Float(42.5))
+    })
+    .await;
+    let ok = last_sample(&env, &format!("{uplink}/ha/commands")).await;
+    assert!(
+        matches!(ok.map(|s| s.v), Some(Value::UInt(n)) if n >= 1),
+        "commands counted"
+    );
+    env.stop().await;
 }
 
 /// ADR 0035: the embedded uplink at `downstream/uplink` takes an MQTT upstream with one action,

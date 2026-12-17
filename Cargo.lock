@@ -7280,6 +7280,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "wyrm-link-lorawan"
+version = "0.3.0"
+dependencies = [
+ "base64 0.22.1",
+ "clap",
+ "rumqttc",
+ "rumqttd",
+ "rustls",
+ "rustls-native-certs",
+ "rustls-pki-types",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "wyrm-core",
+ "wyrm-link-lorawan",
+ "wyrm-link-sdk",
+]
+
+[[package]]
 name = "wyrm-link-mbus"
 version = "0.3.0"
 dependencies = [
@@ -7794,6 +7814,7 @@ dependencies = [
  "wyrm-link-http",
  "wyrm-link-knx",
  "wyrm-link-localfs",
+ "wyrm-link-lorawan",
  "wyrm-link-mbus",
  "wyrm-link-mikrotik",
  "wyrm-link-mock",
