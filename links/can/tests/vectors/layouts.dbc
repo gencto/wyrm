@@ -1,0 +1,24 @@
+VERSION ""
+
+BU_: ECU
+
+BO_ 256 Intel: 8 ECU
+ SG_ U4 : 0|4@1+ (1,0) [0|15] "" Vector__XXX
+ SG_ U12 : 4|12@1+ (1,0) [0|4095] "" Vector__XXX
+ SG_ S10 : 16|10@1- (0.5,-3) [0|0] "" Vector__XXX
+ SG_ U1 : 26|1@1+ (1,0) [0|1] "" Vector__XXX
+ SG_ U37 : 27|37@1+ (1,0) [0|0] "" Vector__XXX
+
+BO_ 257 Motorola: 8 ECU
+ SG_ M16 : 7|16@0+ (0.1,0) [0|0] "" Vector__XXX
+ SG_ M12 : 19|12@0- (1,0) [0|0] "" Vector__XXX
+ SG_ M3 : 22|3@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ M21 : 37|21@0+ (0.01,100) [0|0] "" Vector__XXX
+ SG_ M7 : 54|7@0- (2,0) [0|0] "" Vector__XXX
+
+BO_ 258 Floats: 12 ECU
+ SG_ F32 : 0|32@1- (1,0) [0|0] "" Vector__XXX
+ SG_ F64 : 39|64@0- (1,0) [0|0] "" Vector__XXX
+
+SIG_VALTYPE_ 258 F32 : 1;
+SIG_VALTYPE_ 258 F64 : 2;

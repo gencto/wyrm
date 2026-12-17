@@ -123,6 +123,20 @@
       }
     },
     {
+      "id": "can",
+      "crate": "wyrm-link-can",
+      "title": "CAN",
+      "summary": "CAN buses over SocketCAN (CAN FD) or a cannelloni UDP bridge: frames, DBC signals, J1939 with DM1",
+      "category": "Equipment",
+      "version": "0.3.0",
+      "wyrm_link": 1,
+      "min_broker": "0.1.0",
+      "forms": {
+        "builtin": "can",
+        "process": "can"
+      }
+    },
+    {
       "id": "wmbus",
       "crate": "wyrm-link-wmbus",
       "title": "Wireless M-Bus",
