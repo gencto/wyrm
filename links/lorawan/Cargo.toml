@@ -1,6 +1,6 @@
 [package]
 name = "wyrm-link-lorawan"
-description = "WYRM LoRaWAN connector through a network server's MQTT integration (ChirpStack v4, The Things Stack v3) on the driver framework (ADR 0004, ADR 0068)"
+description = "WYRM LoRaWAN connector through a network server's integration (ChirpStack v4, The Things Stack v3, Helium, ThingPark, Loriot) on the driver framework (ADR 0004, ADR 0068)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -27,7 +27,7 @@ required-features = ["process"]
 [dependencies]
 wyrm-core = { workspace = true, features = ["rand", "tls"] }
 wyrm-link-sdk.workspace = true
-tokio = { workspace = true, features = ["rt", "time", "macros", "sync"] }
+tokio = { workspace = true, features = ["rt", "time", "macros", "sync", "net", "io-util"] }
 tracing.workspace = true
 thiserror.workspace = true
 rumqttc.workspace = true
@@ -36,6 +36,10 @@ rustls-pki-types = { workspace = true, features = ["std"] }
 rustls-native-certs.workspace = true
 serde_json.workspace = true
 base64.workspace = true
+# The Loriot application server's WebSocket: tungstenite over tokio-rustls (ring).
+tokio-tungstenite.workspace = true
+tokio-rustls = { workspace = true, features = ["ring", "tls12"] }
+futures-util = { workspace = true, features = ["sink", "std"] }
 rumqttd = { workspace = true, optional = true }
 clap = { workspace = true, optional = true }
 
@@ -47,7 +51,7 @@ tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
 # The package (ADR 0021): `wyr link pack`.
 [package.metadata.wyrm-link]
 name = "lorawan"
-description = "LoRaWAN sensors through ChirpStack or The Things Stack: uplinks as points, downlinks as writes"
+description = "LoRaWAN sensors through ChirpStack, The Things Stack, Helium, ThingPark or Loriot: uplinks as points, downlinks as writes"
 bin = "wyrm-link-lorawan"
 features = ["process"]
 

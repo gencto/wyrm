@@ -29,6 +29,8 @@ pub enum EventError {
     NotObject,
     #[error("{0}: not base64")]
     Base64(&'static str),
+    #[error("{0}: not hex")]
+    Hex(&'static str),
 }
 
 wyrm_core::name_enum! {
@@ -106,6 +108,9 @@ pub struct Uplink {
     pub frequency: Option<u64>,
     /// Battery in % when the server tells it with the uplink.
     pub battery: Option<f64>,
+    /// The frame acknowledges the device's last confirmed downlink
+    /// (Loriot's `ack`).
+    pub acked: bool,
 }
 
 /// What a message says.
@@ -118,6 +123,14 @@ pub enum Body {
         margin: Option<i64>,
     },
     Join,
+    /// The gateways that heard an uplink, told apart from it (Loriot
+    /// `gw`): the radio fields of the device's last uplink of `f_cnt`.
+    Radio {
+        f_cnt: Option<u64>,
+        rssi: Option<f64>,
+        snr: Option<f64>,
+        gateways: u64,
+    },
     Down {
         state: DownState,
         error: Option<String>,
@@ -252,6 +265,7 @@ pub fn chirpstack(
                 spreading_factor: uint(&j, "/txInfo/modulation/lora/spreadingFactor"),
                 frequency: uint(&j, "/txInfo/frequency"),
                 battery: None,
+                acked: false,
             })
         }
         ChirpEvent::Status => {
@@ -328,6 +342,7 @@ pub fn ttn(kind: TtnEvent, topic_id: &str, body: &[u8]) -> Result<Event, EventEr
                 spreading_factor: uint(&m, "/settings/data_rate/lora/spreading_factor"),
                 frequency: uint(&m, "/settings/frequency"),
                 battery: float(&m, "/last_battery_percentage/value"),
+                acked: false,
             })
         }
         TtnEvent::Join => Body::Join,
@@ -346,6 +361,282 @@ pub fn ttn(kind: TtnEvent, topic_id: &str, body: &[u8]) -> Result<Event, EventEr
         }
     };
     Ok(Event { ids, body })
+}
+
+/// Hz from a frequency in MHz (Helium, ThingPark write `868.1`).
+fn mhz(j: &Json, path: &str) -> Option<u64> {
+    let f = float(j, path)? * 1.0e6;
+    (f > 0.0 && f < 1.0e10)
+        .then(|| format!("{f:.0}").parse().ok())
+        .flatten()
+}
+
+/// The spreading factor of a data rate's text (`SF9BW125`, `SF12 BW125
+/// 4/5`).
+fn sf_of(text: &str) -> Option<u64> {
+    let (_, rest) = text.split_once("SF")?;
+    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+    digits.parse().ok()
+}
+
+/// A Helium Console message (its MQTT integration, JSON schema of the
+/// Console's integrations): an uplink, or `None` for a message the link
+/// does not read (no `port`/`payload`: a downlink of ours on a shared
+/// topic, an event of another kind).
+pub fn helium(body: &[u8]) -> Option<Result<Event, EventError>> {
+    let j = match object(body) {
+        Ok(j) => j,
+        Err(e) => return Some(Err(e)),
+    };
+    // our own downlink when the topics overlap
+    if at(&j, "/payload_raw").is_some() {
+        return None;
+    }
+    at(&j, "/port")?;
+    let ids = Ids {
+        eui: text(&j, "/dev_eui").and_then(|e| eui(&e)),
+        device_id: text(&j, "/id"),
+        name: text(&j, "/name"),
+        application: text(&j, "/metadata/labels/0/organization_id"),
+    };
+    let (rssi, snr, gateways) = best(at(&j, "/hotspots"), None);
+    let decoded = match text(&j, "/decoded/status").as_deref() {
+        None | Some("success") => at(&j, "/decoded/payload").filter(|o| !o.is_null()),
+        Some(_) => None,
+    };
+    let data = match bytes(&j, "/payload", "payload") {
+        Ok(d) => d,
+        Err(e) => return Some(Err(e)),
+    };
+    let body = Body::Uplink(Uplink {
+        f_port: port(&j, "/port"),
+        f_cnt: uint(&j, "/fcnt").or(Some(0)),
+        data,
+        decoded: decoded.cloned(),
+        rssi,
+        snr,
+        gateways,
+        dr: None,
+        spreading_factor: text(&j, "/hotspots/0/spreading").and_then(|s| sf_of(&s)),
+        frequency: mhz(&j, "/hotspots/0/frequency"),
+        battery: None,
+        acked: false,
+    });
+    Some(Ok(Event { ids, body }))
+}
+
+/// The body of a Helium Console downlink (`payload_raw`, `port`,
+/// `confirmed`). The Console has no downlink codec: bytes only.
+pub fn helium_down(f_port: u8, confirmed: bool, data: &[u8]) -> Vec<u8> {
+    let mut m = Map::new();
+    m.insert("payload_raw".into(), Json::from(B64.encode(data)));
+    m.insert("port".into(), Json::from(f_port));
+    m.insert("confirmed".into(), Json::from(confirmed));
+    Json::Object(m).to_string().into_bytes()
+}
+
+wyrm_core::name_enum! {
+    /// The ThingPark (Actility) messages the link reads: the one key of
+    /// the JSON object.
+    pub enum TpMessage as "ThingPark message" {
+        Uplink => "DevEUI_uplink",
+        DownlinkSent => "DevEUI_downlink_Sent",
+        Join => "DevEUI_join",
+    }
+}
+
+/// A ThingPark message (IoT Flow / ThingPark X JSON, the same over its
+/// MQTT connector and HTTP); `None` for one the link does not read
+/// (`DevEUI_location`, `DevEUI_notification`, our own `DevEUI_downlink`).
+pub fn thingpark(body: &[u8]) -> Option<Result<Event, EventError>> {
+    let j = match object(body) {
+        Ok(j) => j,
+        Err(e) => return Some(Err(e)),
+    };
+    let (kind, m) = j
+        .as_object()?
+        .iter()
+        .find_map(|(k, v)| Some((TpMessage::from_name(k)?, v)))?;
+    let ids = Ids {
+        eui: text(m, "/DevEUI").and_then(|e| eui(&e)),
+        device_id: None,
+        name: text(m, "/CustomerData/name"),
+        application: None,
+    };
+    let body = match kind {
+        TpMessage::Uplink => {
+            let data = match at(m, "/payload_hex").and_then(Json::as_str) {
+                None | Some("") => Vec::new(),
+                Some(h) => match wyrm_core::hex::decode(h) {
+                    Some(d) => d,
+                    None => return Some(Err(EventError::Hex("payload_hex"))),
+                },
+            };
+            let gateways = uint(m, "/DevLrrCnt").unwrap_or_else(|| {
+                let n = at(m, "/Lrrs/Lrr")
+                    .and_then(Json::as_array)
+                    .map_or(0, Vec::len);
+                u64::try_from(n).unwrap_or(0)
+            });
+            Body::Uplink(Uplink {
+                f_port: port(m, "/FPort"),
+                f_cnt: uint(m, "/FCntUp").or(Some(0)),
+                data,
+                decoded: at(m, "/payload").filter(|o| o.is_object()).cloned(),
+                rssi: float(m, "/LrrRSSI"),
+                snr: float(m, "/LrrSNR"),
+                gateways,
+                dr: None,
+                spreading_factor: uint(m, "/SpFact"),
+                frequency: mhz(m, "/Frequency"),
+                battery: float(m, "/points/batteryLevel/record"),
+                acked: false,
+            })
+        }
+        TpMessage::DownlinkSent => {
+            if uint(m, "/DeliveryStatus") == Some(1) {
+                Body::Down {
+                    state: DownState::Sent,
+                    error: None,
+                }
+            } else {
+                let cause = text(m, "/DeliveryFailedCause1")
+                    .unwrap_or_else(|| "downlink not delivered".to_owned());
+                Body::Down {
+                    state: DownState::Failed,
+                    error: Some(format!("ThingPark: {cause}")),
+                }
+            }
+        }
+        TpMessage::Join => Body::Join,
+    };
+    Some(Ok(Event { ids, body }))
+}
+
+/// The body of a ThingPark `DevEUI_downlink`: `payload_hex`, or `payload`
+/// (an object for the device's driver); `replace` flushes the queue first.
+pub fn thingpark_down(
+    eui: &str,
+    f_port: u8,
+    confirmed: bool,
+    replace: bool,
+    payload: &DownPayload,
+) -> Vec<u8> {
+    let mut d = Map::new();
+    d.insert("DevEUI".into(), Json::from(eui.to_ascii_uppercase()));
+    d.insert("FPort".into(), Json::from(f_port));
+    match payload {
+        DownPayload::Bytes(b) => {
+            d.insert("payload_hex".into(), Json::from(wyrm_core::hex::encode(b)))
+        }
+        DownPayload::Object(o) => d.insert("payload".into(), Json::Object(o.clone())),
+    };
+    d.insert("Confirmed".into(), Json::from(u8::from(confirmed)));
+    d.insert("FlushDownlinkQueue".into(), Json::from(u8::from(replace)));
+    let mut m = Map::new();
+    m.insert("DevEUI_downlink".into(), Json::Object(d));
+    Json::Object(m).to_string().into_bytes()
+}
+
+wyrm_core::name_enum! {
+    /// The Loriot application server frames the link reads (`cmd`).
+    pub enum LoriotCmd as "Loriot command" {
+        /// An uplink.
+        Rx => "rx",
+        /// The gateways that heard an uplink.
+        Gw => "gw",
+        /// The answer to a downlink of ours.
+        Tx => "tx",
+        /// A downlink sent to the device.
+        Txd => "txd",
+    }
+}
+
+/// The battery of LoRaWAN's DevStatusAns (Loriot's `bat`): 1–254 as %, 0
+/// (external power) and 255 (unknown) as none.
+fn dev_status_battery(b: u64) -> Option<f64> {
+    let b = u8::try_from(b).ok().filter(|b| (1..=254).contains(b))?;
+    let pct = f64::from(b) * 100.0 / 254.0;
+    Some((pct * 10.0).round() / 10.0)
+}
+
+/// A Loriot application frame (WebSocket or its other outputs, JSON);
+/// `None` for one the link does not read (`cq`, a cache answer).
+pub fn loriot(body: &[u8]) -> Option<Result<Event, EventError>> {
+    let j = match object(body) {
+        Ok(j) => j,
+        Err(e) => return Some(Err(e)),
+    };
+    let cmd = LoriotCmd::from_name(at(&j, "/cmd")?.as_str()?)?;
+    let ids = Ids {
+        eui: text(&j, "/EUI").and_then(|e| eui(&e)),
+        device_id: None,
+        name: text(&j, "/name"),
+        application: None,
+    };
+    let body = match cmd {
+        LoriotCmd::Rx => {
+            // `data` when the server holds the AppSKey, `encdata` (still
+            // encrypted) when it does not: those bytes are no payload
+            let data = match at(&j, "/data").and_then(Json::as_str) {
+                None | Some("") => Vec::new(),
+                Some(h) => match wyrm_core::hex::decode(h) {
+                    Some(d) => d,
+                    None => return Some(Err(EventError::Hex("data"))),
+                },
+            };
+            Body::Uplink(Uplink {
+                f_port: port(&j, "/port"),
+                f_cnt: uint(&j, "/fcnt").or(Some(0)),
+                data,
+                decoded: at(&j, "/decoded").filter(|o| !o.is_null()).cloned(),
+                rssi: float(&j, "/rssi"),
+                snr: float(&j, "/snr"),
+                gateways: u64::from(at(&j, "/rssi").is_some()),
+                dr: None,
+                spreading_factor: text(&j, "/dr").and_then(|s| sf_of(&s)),
+                frequency: uint(&j, "/freq"),
+                battery: uint(&j, "/bat").and_then(dev_status_battery),
+                acked: at(&j, "/ack").and_then(Json::as_bool) == Some(true),
+            })
+        }
+        LoriotCmd::Gw => {
+            let (rssi, snr, gateways) = best(at(&j, "/gws"), None);
+            Body::Radio {
+                f_cnt: uint(&j, "/fcnt"),
+                rssi,
+                snr,
+                gateways,
+            }
+        }
+        LoriotCmd::Tx => match text(&j, "/error") {
+            Some(e) => Body::Down {
+                state: DownState::Failed,
+                error: Some(format!("Loriot: {e}")),
+            },
+            None => Body::Down {
+                state: DownState::Queued,
+                error: None,
+            },
+        },
+        LoriotCmd::Txd => Body::Down {
+            state: DownState::Sent,
+            error: None,
+        },
+    };
+    Some(Ok(Event { ids, body }))
+}
+
+/// A Loriot `tx` frame. The application server has no downlink codec:
+/// bytes only.
+pub fn loriot_down(eui: &str, f_port: u8, confirmed: bool, data: &[u8]) -> Vec<u8> {
+    let mut m = Map::new();
+    m.insert("cmd".into(), Json::from("tx"));
+    m.insert("EUI".into(), Json::from(eui.to_ascii_uppercase()));
+    m.insert("port".into(), Json::from(f_port));
+    m.insert("confirmed".into(), Json::from(confirmed));
+    m.insert("data".into(), Json::from(wyrm_core::hex::encode(data)));
+    Json::Object(m).to_string().into_bytes()
 }
 
 /// What a downlink carries: the frame's bytes, or an object the server's
@@ -577,5 +868,170 @@ mod tests {
             .collect();
         assert_eq!(got, ["a", "b.c.0", "b.c.1"]);
         assert_eq!(leaves(&j, 2).len(), 2);
+    }
+
+    /// The Helium Console's JSON schema example, with the `decoded` a
+    /// function adds.
+    #[test]
+    fn helium_uplink() {
+        let up = r#"{"app_eui": "13D2A8A0A3D9F9F4", "dev_eui": "AB10C64E6E1A8E27",
+          "devaddr": "07000048", "fcnt": 2, "id": "3c822699-37fd-4df6-a84d-93037a450843",
+          "name": "Test Device", "payload": "SGVsbG8sIHdvcmxkIQ==", "port": 1,
+          "reported_at": 1598479391131,
+          "decoded": {"payload": {"t": 21.5}, "status": "success"},
+          "hotspots": [{"frequency": 904.7000122070312, "id": "11a", "name": "a",
+            "reported_at": 1598479391131, "rssi": -114, "snr": -9.199999809265137,
+            "spreading": "SF9BW125", "status": "success"},
+            {"frequency": 904.7, "id": "11b", "name": "b", "rssi": -90, "snr": 3.5,
+             "spreading": "SF9BW125", "status": "success"}],
+          "metadata": {"labels": [{"id": "l1", "name": "x", "organization_id": "o1"}]}}"#;
+        let e = helium(up.as_bytes()).unwrap().unwrap();
+        assert_eq!(e.ids.eui.as_deref(), Some("ab10c64e6e1a8e27"));
+        assert_eq!(
+            e.ids.device_id.as_deref(),
+            Some("3c822699-37fd-4df6-a84d-93037a450843")
+        );
+        let Body::Uplink(u) = e.body else {
+            panic!("not an uplink")
+        };
+        assert_eq!(u.data, b"Hello, world!");
+        assert_eq!((u.f_port, u.f_cnt), (Some(1), Some(2)));
+        assert_eq!((u.rssi, u.snr, u.gateways), (Some(-90.0), Some(3.5), 2));
+        assert_eq!(
+            (u.spreading_factor, u.frequency),
+            (Some(9), Some(904_700_012))
+        );
+        assert_eq!(u.decoded, Some(serde_json::json!({"t": 21.5})));
+        assert!(
+            helium(br#"{"payload_raw": "AQ==", "port": 1}"#).is_none(),
+            "our downlink"
+        );
+        let failed = r#"{"port": 1, "payload": "", "decoded": {"status": "error", "payload": {}}}"#;
+        let Some(Ok(Event {
+            body: Body::Uplink(u),
+            ..
+        })) = helium(failed.as_bytes())
+        else {
+            panic!("an uplink")
+        };
+        assert_eq!(u.decoded, None, "a codec that failed decodes nothing");
+        let j: Json = serde_json::from_slice(&helium_down(2, true, &[1, 2])).unwrap();
+        assert_eq!(
+            j,
+            serde_json::json!({"payload_raw": "AQI=", "port": 2, "confirmed": true})
+        );
+    }
+
+    /// ThingPark's documented `DevEUI_uplink` fields and its downlink.
+    #[test]
+    fn thingpark_messages() {
+        let up = r#"{"DevEUI_uplink": {"Time": "2026-12-17T10:00:00.000+01:00",
+          "DevEUI": "000000000F1D8693", "FPort": 2, "FCntUp": 7011, "ADRbit": 1,
+          "MType": 4, "FCntDn": 11, "payload_hex": "0102", "mic_hex": "e7214986",
+          "Lrcid": "00000201", "LrrRSSI": -60.0, "LrrSNR": 9.5, "SpFact": 7,
+          "SubBand": "G1", "Channel": "LC2", "DevLrrCnt": 2, "Lrrid": "08040059",
+          "Late": 0, "Frequency": 868.3,
+          "Lrrs": {"Lrr": [{"Lrrid": "08040059", "Chain": 0, "LrrRSSI": -60.0, "LrrSNR": 9.5}]},
+          "CustomerData": {"alr": {"pro": "LORA/Generic", "ver": "1"}, "name": "Meter 1"},
+          "payload": {"batteryVoltage": 3.6},
+          "points": {"batteryLevel": {"unitId": "%", "record": 88}}}}"#;
+        let e = thingpark(up.as_bytes()).unwrap().unwrap();
+        assert_eq!(e.ids.eui.as_deref(), Some("000000000f1d8693"));
+        assert_eq!(e.ids.name.as_deref(), Some("Meter 1"));
+        let Body::Uplink(u) = e.body else {
+            panic!("not an uplink")
+        };
+        assert_eq!(
+            (u.f_port, u.f_cnt, u.data.clone()),
+            (Some(2), Some(7011), vec![1, 2])
+        );
+        assert_eq!((u.rssi, u.snr, u.gateways), (Some(-60.0), Some(9.5), 2));
+        assert_eq!(
+            (u.spreading_factor, u.frequency),
+            (Some(7), Some(868_300_000))
+        );
+        assert_eq!(u.battery, Some(88.0));
+        let sent = br#"{"DevEUI_downlink_Sent": {"DevEUI": "000000000F1D8693", "FPort": 1,
+          "DeliveryStatus": 0, "DeliveryFailedCause1": "A1"}}"#;
+        let e = thingpark(sent).unwrap().unwrap();
+        assert_eq!(
+            e.body,
+            Body::Down {
+                state: DownState::Failed,
+                error: Some("ThingPark: A1".into())
+            }
+        );
+        assert!(thingpark(br#"{"DevEUI_location": {}}"#).is_none());
+        let b = thingpark_down(
+            "000000000f1d8693",
+            1,
+            true,
+            true,
+            &DownPayload::Bytes(vec![0xab]),
+        );
+        let j: Json = serde_json::from_slice(&b).unwrap();
+        assert_eq!(
+            j,
+            serde_json::json!({"DevEUI_downlink": {"DevEUI": "000000000F1D8693", "FPort": 1,
+              "payload_hex": "ab", "Confirmed": 1, "FlushDownlinkQueue": 1}})
+        );
+    }
+
+    /// Loriot's application frames: `rx` (extended verbosity), `gw`, the
+    /// answers to `tx`, `txd`.
+    #[test]
+    fn loriot_frames() {
+        let rx = r#"{"cmd": "rx", "seqno": 1, "EUI": "BE7A000000000123", "ts": 1470850675433,
+          "ack": true, "bat": 127, "fcnt": 3, "port": 1, "offline": false,
+          "data": "0a0b", "freq": 868500000, "dr": "SF12 BW125 4/5", "rssi": -130,
+          "snr": -11.2, "toa": 1155}"#;
+        let e = loriot(rx.as_bytes()).unwrap().unwrap();
+        assert_eq!(e.ids.eui.as_deref(), Some("be7a000000000123"));
+        let Body::Uplink(u) = e.body else {
+            panic!("not an uplink")
+        };
+        assert_eq!(
+            (u.f_port, u.f_cnt, u.data.clone()),
+            (Some(1), Some(3), vec![10, 11])
+        );
+        assert_eq!((u.rssi, u.snr), (Some(-130.0), Some(-11.2)));
+        assert_eq!(
+            (u.spreading_factor, u.frequency),
+            (Some(12), Some(868_500_000))
+        );
+        assert_eq!(u.battery, Some(50.0));
+        assert!(u.acked);
+        let gw = r#"{"cmd": "gw", "EUI": "BE7A000000000123", "fcnt": 3,
+          "gws": [{"rssi": -120, "snr": -5, "gweui": "a"}, {"rssi": -100, "snr": 2, "gweui": "b"}]}"#;
+        let e = loriot(gw.as_bytes()).unwrap().unwrap();
+        assert_eq!(
+            e.body,
+            Body::Radio {
+                f_cnt: Some(3),
+                rssi: Some(-100.0),
+                snr: Some(2.0),
+                gateways: 2
+            }
+        );
+        let err = br#"{"cmd": "tx", "EUI": "BE7A000000000123", "error": "Queue full"}"#;
+        assert_eq!(
+            loriot(err).unwrap().unwrap().body,
+            Body::Down {
+                state: DownState::Failed,
+                error: Some("Loriot: Queue full".into())
+            }
+        );
+        assert!(loriot(br#"{"cmd": "cq"}"#).is_none());
+        assert!(matches!(
+            loriot(br#"{"cmd": "rx", "data": "zz"}"#),
+            Some(Err(EventError::Hex(_)))
+        ));
+        let j: Json =
+            serde_json::from_slice(&loriot_down("be7a000000000123", 1, false, &[0xa])).unwrap();
+        assert_eq!(
+            j,
+            serde_json::json!({"cmd": "tx", "EUI": "BE7A000000000123", "port": 1,
+              "confirmed": false, "data": "0a"})
+        );
     }
 }

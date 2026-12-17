@@ -13,7 +13,7 @@ use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tokio::sync::mpsc;
+use tokio::sync::{broadcast, mpsc};
 
 const B64: base64::engine::GeneralPurpose = base64::engine::general_purpose::STANDARD;
 
@@ -24,6 +24,15 @@ pub enum Flavor {
     ChirpStack { application: String },
     /// The Things Stack v3; `user` is `<application id>@<tenant id>`.
     Ttn { user: String },
+    /// The Helium Console's MQTT integration with its default topics
+    /// (`helium/<device id>/rx`, `…/tx`).
+    Helium,
+    /// ThingPark IoT Flow's MQTT connector with its default topics
+    /// (`mqtt/things/<DevEUI>/uplink`, `…/downlink`).
+    ThingPark,
+    /// A Loriot application server's WebSocket on `/app`; the password of
+    /// `auth` is the token.
+    Loriot,
 }
 
 /// One simulated end device.
@@ -67,11 +76,19 @@ pub struct Up {
     pub snr: f64,
 }
 
+/// How the server's side publishes.
+#[derive(Clone)]
+enum Pub {
+    Mqtt(AsyncClient),
+    /// Every open WebSocket.
+    Ws(broadcast::Sender<String>),
+}
+
 /// The broker and the server's side of the integration.
 pub struct Sim {
     port: u16,
     flavor: Flavor,
-    client: AsyncClient,
+    out: Pub,
     downlinks: Arc<Mutex<Vec<Downlink>>>,
     acks: Arc<AtomicBool>,
 }
@@ -134,6 +151,9 @@ pub fn broker(auth: Option<(&str, &str)>) -> io::Result<u16> {
 impl Sim {
     /// Start a broker and the server's side on it.
     pub async fn start(flavor: Flavor, auth: Option<(&str, &str)>) -> io::Result<Sim> {
+        if flavor == Flavor::Loriot {
+            return Sim::loriot(auth.map(|(_, token)| token.to_owned())).await;
+        }
         let port = broker(auth)?;
         Sim::on(port, flavor, auth).await
     }
@@ -151,6 +171,13 @@ impl Sim {
                 format!("application/{application}/device/+/command/down")
             }
             Flavor::Ttn { user } => format!("v3/{user}/devices/+/down/#"),
+            Flavor::Helium => "helium/+/tx".to_owned(),
+            Flavor::ThingPark => "mqtt/things/+/downlink".to_owned(),
+            Flavor::Loriot => {
+                return Err(io::Error::other(
+                    "Loriot runs on its own server: Sim::start",
+                ))
+            }
         };
         client
             .subscribe(down, QoS::AtLeastOnce)
@@ -186,12 +213,12 @@ impl Sim {
         let sim = Sim {
             port,
             flavor,
-            client,
+            out: Pub::Mqtt(client.clone()),
             downlinks,
             acks,
         };
         // the server's answers to downlinks
-        let (client, flavor, acks) = (sim.client.clone(), sim.flavor.clone(), sim.acks.clone());
+        let (flavor, acks) = (sim.flavor.clone(), sim.acks.clone());
         tokio::spawn(async move {
             while let Some((topic, d)) = answers.recv().await {
                 if !acks.load(Ordering::Relaxed) {
@@ -209,6 +236,39 @@ impl Sim {
             }
         });
         Ok(sim)
+    }
+
+    /// A Loriot server: a WebSocket listener on 127.0.0.1; a client that
+    /// does not give `token` (when there is one) is refused with 401.
+    async fn loriot(token: Option<String>) -> io::Result<Sim> {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let port = listener.local_addr()?.port();
+        let (tx, _) = broadcast::channel::<String>(256);
+        let downlinks = Arc::new(Mutex::new(Vec::new()));
+        let acks = Arc::new(AtomicBool::new(true));
+        let (frames, seen, on) = (tx.clone(), downlinks.clone(), acks.clone());
+        tokio::spawn(async move {
+            while let Ok((tcp, _)) = listener.accept().await {
+                let (frames, seen, on, token) =
+                    (frames.clone(), seen.clone(), on.clone(), token.clone());
+                tokio::spawn(loriot_client(tcp, frames, seen, on, token));
+            }
+        });
+        Ok(Sim {
+            port,
+            flavor: Flavor::Loriot,
+            out: Pub::Ws(tx),
+            downlinks,
+            acks,
+        })
+    }
+
+    /// WebSocket clients of a Loriot simulator now.
+    pub fn clients(&self) -> usize {
+        match &self.out {
+            Pub::Ws(tx) => tx.receiver_count(),
+            Pub::Mqtt(_) => 0,
+        }
     }
 
     pub fn port(&self) -> u16 {
@@ -236,15 +296,25 @@ impl Sim {
                 format!("application/{application}/device/{}/event/{event}", d.eui)
             }
             Flavor::Ttn { user } => format!("v3/{user}/devices/{}/{event}", d.id),
+            Flavor::Helium => format!("helium/{}/rx", d.id),
+            Flavor::ThingPark => format!("mqtt/things/{}/uplink", d.eui.to_ascii_uppercase()),
+            Flavor::Loriot => String::new(),
         }
     }
 
     /// Publish `body` on `topic` as it is.
     pub async fn raw(&self, topic: &str, body: &[u8]) -> io::Result<()> {
-        self.client
-            .publish(topic, QoS::AtLeastOnce, false, body.to_vec())
-            .await
-            .map_err(io::Error::other)
+        match &self.out {
+            Pub::Mqtt(c) => c
+                .publish(topic, QoS::AtLeastOnce, false, body.to_vec())
+                .await
+                .map_err(io::Error::other),
+            Pub::Ws(tx) => {
+                // no client is no error: nothing is retained
+                let _clients = tx.send(String::from_utf8_lossy(body).into_owned());
+                Ok(())
+            }
+        }
     }
 
     /// An uplink of `d`.
@@ -278,6 +348,40 @@ impl Sim {
                     "settings": {"data_rate": {"lora": {"bandwidth": 125_000, "spreading_factor": 7}},
                                  "frequency": "868100000"}
                 }
+            }),
+            // the Console's JSON schema of integrations
+            Flavor::Helium => json!({
+                "app_eui": "70B3D57ED0000000", "dev_eui": d.eui.to_ascii_uppercase(),
+                "devaddr": "00000048", "id": d.id, "name": d.name,
+                "fcnt": up.f_cnt, "port": up.f_port,
+                "payload": B64.encode(&up.data), "payload_size": up.data.len(),
+                "reported_at": 1_700_000_000_000u64,
+                "decoded": {"payload": up.decoded, "status": "success"},
+                "hotspots": [
+                    {"id": "11a", "name": "hotspot-a", "frequency": 868.1, "spreading": "SF7BW125",
+                     "rssi": up.rssi - 20.0, "snr": up.snr - 5.0, "status": "success"},
+                    {"id": "11b", "name": "hotspot-b", "frequency": 868.1, "spreading": "SF7BW125",
+                     "rssi": up.rssi, "snr": up.snr, "status": "success"}
+                ],
+                "metadata": {"labels": [{"id": "l1", "name": "demo", "organization_id": "org-1"}]}
+            }),
+            Flavor::ThingPark => json!({"DevEUI_uplink": {
+                "Time": "2026-12-17T10:00:00.000+00:00",
+                "DevEUI": d.eui.to_ascii_uppercase(), "FPort": up.f_port, "FCntUp": up.f_cnt,
+                "payload_hex": wyrm_core::hex::encode(&up.data), "payload": up.decoded,
+                "LrrRSSI": up.rssi, "LrrSNR": up.snr, "SpFact": 7, "Frequency": 868.1,
+                "DevLrrCnt": 2,
+                "Lrrs": {"Lrr": [{"Lrrid": "FF0101", "LrrRSSI": up.rssi, "LrrSNR": up.snr}]},
+                "CustomerData": {"name": d.name},
+                "points": {"batteryLevel": {"unitId": "%", "record": 90}}
+            }}),
+            Flavor::Loriot => json!({
+                "cmd": "rx", "seqno": up.f_cnt, "EUI": d.eui.to_ascii_uppercase(),
+                "ts": 1_700_000_000_000u64, "ack": false, "bat": 254,
+                "fcnt": up.f_cnt, "port": up.f_port, "offline": false,
+                "data": wyrm_core::hex::encode(&up.data), "decoded": up.decoded,
+                "freq": 868_100_000, "dr": "SF7 BW125 4/5", "rssi": up.rssi, "snr": up.snr,
+                "toa": 41
             }),
         };
         self.raw(&self.topic(d, "up"), body.to_string().as_bytes())
@@ -314,11 +418,36 @@ fn app_of(user: &str) -> &str {
 
 fn read_downlink(topic: &str, body: &[u8]) -> Option<Downlink> {
     let j: Json = serde_json::from_slice(body).ok()?;
+    if let Some(tp) = j.pointer("/DevEUI_downlink") {
+        let hex = tp.pointer("/payload_hex").and_then(Json::as_str);
+        return Some(Downlink {
+            topic: topic.to_owned(),
+            f_port: tp.pointer("/FPort")?.as_u64()?,
+            data: match hex {
+                Some(h) => wyrm_core::hex::decode(h)?,
+                None => Vec::new(),
+            },
+            object: tp.pointer("/payload").cloned(),
+            confirmed: tp.pointer("/Confirmed").and_then(Json::as_u64) == Some(1),
+        });
+    }
+    if j.pointer("/cmd").and_then(Json::as_str) == Some("tx") {
+        return Some(Downlink {
+            topic: topic.to_owned(),
+            f_port: j.pointer("/port")?.as_u64()?,
+            data: wyrm_core::hex::decode(j.pointer("/data")?.as_str()?)?,
+            object: None,
+            confirmed: j.pointer("/confirmed").and_then(Json::as_bool) == Some(true),
+        });
+    }
     // The Things Stack: the first of the list
     let one = j.pointer("/downlinks/0").cloned().unwrap_or(j);
     let first = |a: &str, b: &str| one.pointer(a).or_else(|| one.pointer(b)).cloned();
-    let port = first("/fPort", "/f_port")?.as_u64()?;
-    let data = match first("/data", "/frm_payload") {
+    let port = first("/fPort", "/f_port")
+        .or_else(|| one.pointer("/port").cloned())?
+        .as_u64()?;
+    let data = match first("/data", "/frm_payload").or_else(|| one.pointer("/payload_raw").cloned())
+    {
         Some(Json::String(s)) => B64.decode(s).ok()?,
         _ => Vec::new(),
     };
@@ -329,6 +458,90 @@ fn read_downlink(topic: &str, body: &[u8]) -> Option<Downlink> {
         object: first("/object", "/decoded_payload"),
         confirmed: one.pointer("/confirmed") == Some(&Json::Bool(true)),
     })
+}
+
+/// The Loriot simulator's check of a WebSocket upgrade: path `/app` and
+/// `token=<token>` in the query.
+struct TokenCheck(Option<String>);
+
+impl tokio_tungstenite::tungstenite::handshake::server::Callback for TokenCheck {
+    fn on_request(
+        self,
+        req: &tokio_tungstenite::tungstenite::handshake::server::Request,
+        resp: tokio_tungstenite::tungstenite::handshake::server::Response,
+    ) -> Result<
+        tokio_tungstenite::tungstenite::handshake::server::Response,
+        tokio_tungstenite::tungstenite::handshake::server::ErrorResponse,
+    > {
+        let query = req.uri().query().unwrap_or_default();
+        let want = self
+            .0
+            .map(|t| format!("token={}", wyrm_core::weburl::percent_encode(&t)));
+        let ok =
+            req.uri().path() == "/app" && want.is_none_or(|w| query.split('&').any(|kv| kv == w));
+        if ok {
+            return Ok(resp);
+        }
+        let mut refused = tokio_tungstenite::tungstenite::handshake::server::ErrorResponse::new(
+            Some("bad token".into()),
+        );
+        *refused.status_mut() = tokio_tungstenite::tungstenite::http::StatusCode::UNAUTHORIZED;
+        Err(refused)
+    }
+}
+
+/// One WebSocket client of the Loriot simulator: the token checked at the
+/// upgrade, then every frame of the server, and its `tx` answered.
+async fn loriot_client(
+    tcp: tokio::net::TcpStream,
+    frames: broadcast::Sender<String>,
+    seen: Arc<Mutex<Vec<Downlink>>>,
+    acks: Arc<AtomicBool>,
+    token: Option<String>,
+) {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
+    let check = TokenCheck(token);
+    let Ok(mut ws) = tokio_tungstenite::accept_hdr_async(tcp, check).await else {
+        return;
+    };
+    let mut rx = frames.subscribe();
+    loop {
+        tokio::select! {
+            f = rx.recv() => match f {
+                Ok(text) => {
+                    if ws.send(Message::text(text)).await.is_err() {
+                        return;
+                    }
+                }
+                Err(broadcast::error::RecvError::Lagged(_n)) => {}
+                Err(broadcast::error::RecvError::Closed) => return,
+            },
+            m = ws.next() => match m {
+                Some(Ok(Message::Text(t))) => {
+                    let Some(d) = read_downlink("", t.as_bytes()) else { continue };
+                    seen.lock().unwrap_or_else(|e| e.into_inner()).push(d.clone());
+                    if !acks.load(Ordering::Relaxed) {
+                        continue;
+                    }
+                    let eui: String = serde_json::from_str::<Json>(&t)
+                        .ok()
+                        .and_then(|j| j.pointer("/EUI").and_then(Json::as_str).map(str::to_owned))
+                        .unwrap_or_default();
+                    for a in [
+                        json!({"cmd": "tx", "EUI": eui, "success": "Data enqueued"}),
+                        json!({"cmd": "txd", "EUI": eui, "seqdn": 1, "seqq": 0, "ts": 1_700_000_000_000u64}),
+                    ] {
+                        if ws.send(Message::text(a.to_string())).await.is_err() {
+                            return;
+                        }
+                    }
+                }
+                Some(Ok(_)) => {}
+                Some(Err(_)) | None => return,
+            },
+        }
+    }
 }
 
 /// The events the server publishes for a downlink: sent, then the
@@ -360,6 +573,16 @@ fn answers_to(flavor: &Flavor, topic: &str, d: &Downlink) -> Vec<(String, Vec<u8
             if d.confirmed {
                 out.push((format!("{base}/down/ack"), b"{}".to_vec()));
             }
+        }
+        Flavor::Helium | Flavor::Loriot => {}
+        Flavor::ThingPark => {
+            let Some(base) = topic.strip_suffix("/downlink") else {
+                return out;
+            };
+            let eui = base.rsplit('/').next().unwrap_or_default();
+            let sent = json!({"DevEUI_downlink_Sent": {"DevEUI": eui, "FPort": d.f_port,
+                "FCntDn": 1, "DeliveryStatus": 1}});
+            out.push((format!("{base}/uplink"), sent.to_string().into_bytes()));
         }
     }
     out

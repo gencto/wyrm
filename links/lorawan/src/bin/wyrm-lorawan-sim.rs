@@ -14,32 +14,53 @@ use wyrm_link_lorawan::sim::{self, Device, Flavor, Sim, Up};
 #[command(version, about = "LoRaWAN network server simulator (MQTT integration)")]
 struct Args {
     /// Play The Things Stack (application `demo@ttn`) instead of ChirpStack
-    /// (application `demo`).
+    /// (application `demo`); the same as `--server ttn`.
     #[arg(long)]
     ttn: bool,
+    /// The server to play (loriot: a WebSocket on `/app`, token `demo`).
+    #[arg(long, value_enum, default_value_t = Server::Chirpstack)]
+    server: Server,
     /// Seconds between the uplinks of a device.
     #[arg(long, default_value_t = 10)]
     every_s: u64,
 }
 
+/// The servers the simulator plays.
+#[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+enum Server {
+    Chirpstack,
+    Ttn,
+    Helium,
+    Thingpark,
+    Loriot,
+}
+
 #[tokio::main]
 async fn main() -> std::io::Result<()> {
     let args = Args::parse();
-    let flavor = if args.ttn {
-        Flavor::Ttn {
-            user: "demo@ttn".into(),
-        }
-    } else {
-        Flavor::ChirpStack {
+    let which = if args.ttn { Server::Ttn } else { args.server };
+    let flavor = match which {
+        Server::Chirpstack => Flavor::ChirpStack {
             application: "demo".into(),
-        }
+        },
+        Server::Ttn => Flavor::Ttn {
+            user: "demo@ttn".into(),
+        },
+        Server::Helium => Flavor::Helium,
+        Server::Thingpark => Flavor::ThingPark,
+        Server::Loriot => Flavor::Loriot,
     };
-    let port = sim::broker(None)?;
-    let server = Sim::on(port, flavor, None).await?;
+    let server = if flavor == Flavor::Loriot {
+        Sim::start(flavor, Some(("", "demo"))).await?
+    } else {
+        let port = sim::broker(None)?;
+        Sim::on(port, flavor, None).await?
+    };
+    let port = server.port();
     let sensor = Device::new("0101010101010101", "sensor-1", "Sensor 1");
     let meter = Device::new("0202020202020202", "meter-1", "Meter 1");
     // the one line for people goes to stderr, where the logs go
-    eprintln!("lorawan sim: MQTT on 127.0.0.1:{port}");
+    eprintln!("lorawan sim: {which:?} on 127.0.0.1:{port}");
     let mut tick = tokio::time::interval(Duration::from_secs(args.every_s.max(1)));
     let mut n: u64 = 0;
     loop {
