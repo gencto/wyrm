@@ -358,6 +358,36 @@ The tests (`links/enip/tests/sim.rs`) use the simulator in process
 Forward Open, no Multiple Service Packet, a missing slot, silence, a
 closed connection and one late reply.
 
+### Interop with libplctag's `ab_server`
+
+`links/enip/tests/interop.rs` runs the link against `ab_server`, the
+emulator of [libplctag](https://github.com/libplctag/libplctag) (an
+implementation written apart from this link). It is opt-in: without
+`ENIP_INTEROP_SERVER` the tests print `skipped` and pass.
+
+```sh
+git clone https://github.com/libplctag/libplctag && cd libplctag
+mkdir build && cd build && cmake .. -DCMAKE_BUILD_TYPE=Release && make ab_server
+ENIP_INTEROP_SERVER=$PWD/bin_dist/ab_server \
+  cargo test -p wyrm-link-enip --test interop -- --nocapture
+```
+
+The test starts `ab_server` on a free port for each case:
+
+- `--plc=ControlLogix`, both connected and unconnected: DINT and REAL
+  arrays (whole and one element), STRING, a bit of a BOOL array (by RMW
+  Tag), a whole UDT (`dtype: struct`, read by its template, written with
+  its structure handle), the tag list (Symbol object and templates) and
+  points made from it.
+- `--plc=SLC500`, `--plc=Micrologix` (also `L` files) with
+  `pccc_commands: slc`, and `--plc=PLC/5` with `plc5`: words, runs of
+  words, REAL, a bit by masked write or read-modify-write with the bit
+  beside left alone, and ST strings.
+
+`ab_server` serves top-level tags with indexes only, so member points
+(`P.y`, `Ps[1].x`) are not part of it. It gives a `BOOL[n]` tag `n`
+DWORDs, so its tag list holds 32 × `n` bits (rows stop at 256).
+
 ## Limits
 
 What this link does not do:
@@ -372,6 +402,6 @@ What this link does not do:
   array past the 256th are not made rows: add those points by hand
   (`Line[120].Motor.Speed`, `Flags[300]` with `bool`).
 - **Not run against a real controller yet**: tested against the simulator
-  only (ADR 0029 (5)). The tag list of a real Logix may hold types the
+  (ADR 0029 (5)) and, opt-in, against libplctag's `ab_server`. The tag list of a real Logix may hold types the
   simulator does not (motion axes, `MESSAGE`); those are rows without a
   point.
