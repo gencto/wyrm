@@ -153,3 +153,39 @@ the message kept) rather than send it unsigned. Headers the client writes itself
 for each attempt (it hashes the timestamp): a receiver that de-duplicates by it sees a retry as
 a new message. Fixed vectors: an own HMAC vector and the Standard Webhooks specification's
 example. Teams workflows check no signature: not offered there.
+
+## Amendment 2026-12-17: Teams commands — planned, not built
+
+**Status of this part: planned.** Teams users giving `/get`, `/set`, `/do` as Telegram users do
+was looked at (time-boxed, 2026-12-17) and is not built: it needs a change of the core that is
+larger than a new connection mode, and Microsoft's terms push it to a delegated account. The
+design, so the next step starts from it:
+
+- **Not the Bot Framework.** A Teams bot gets messages as HTTPS `POST`s from the Bot Connector
+  to a public messaging endpoint (JWT-signed by Microsoft). A broker on a plant network has no
+  inbound path from the internet and must not grow one (principle 6, ADR 0039: the messenger
+  links only call out). It would need a relay in the cloud (Azure Relay, a function that queues
+  activities for the link to poll): a separate product decision.
+- **Not app-only Graph.** With application permissions Graph lets an app *read* chat and channel
+  messages (`Chat.Read.All`, `ChannelMessage.Read.All`) only after Microsoft approves a request
+  for those protected APIs, and *posting* a `chatMessage` with application permissions is allowed
+  only for migration. An app-only bot could read commands but not answer them in the chat.
+- **The plan: Graph polling as a delegated service account.** A new connection mode of
+  `links/teams` (`mode: graph`, beside the workflow URL): an Entra app with delegated
+  `Chat.ReadWrite`, `ChannelMessage.Read.All`, `ChannelMessage.Send`, `offline_access`, a
+  dedicated user (licensed, MFA-exempt by a conditional-access rule or a certificate) whose
+  refresh token goes in Set Token's secrets, the access token kept in `Session::memo` as email's
+  XOAUTH2 does (`links/email/src/oauth.rs` moves to the core for both). Recipients are chats
+  (`19:…@thread.v2`) and channels (`<team id>/<channel id>`); the link polls
+  `GET /v1.0/chats/{id}/messages?$top=50&$orderby=lastModifiedDateTime desc` and, for channels,
+  `…/channels/{id}/messages/delta`, ≥ 10 s apart (Graph throttling), messages' HTML bodies taken
+  to text, replies `POST …/messages` as that user. Pairing as on Telegram: `/start <code>` in a
+  1:1 chat with the service account binds the Entra user id; group chats and channels take
+  commands only from paired users, as Telegram groups do.
+- **What the core must change first** (and Telegram with it, as one step): chat and account ids
+  as text, not `i64` (`Update::{chat_id, from_id}`, `User::chat_id` — stored users read both
+  forms), the update cursor as opaque text (Graph's `@odata.deltaLink` or a timestamp, not
+  `max(update_id) + 1`), `poll` per recipient chat rather than one call per bot, and `GET`
+  requests on the core's HTTPS client (today every call is a JSON `POST`). A fake Graph server
+  in the testkit then tests pairing, commands and replies as the Telegram tests do.
+- Until then commands stay with Telegram; Teams stays send only.

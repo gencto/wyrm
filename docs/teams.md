@@ -56,3 +56,10 @@ Workflows answer `202 Accepted`. 401, 403, 404 and 410 make the bot `failed` unt
 Token (the workflow is off, deleted or its URL changed); 429 holds it 30 s; 408 and 5xx back off
 and keep the message; 400 (a card Teams cannot take) drops that message, with Power Automate's
 `error.message` in `error`; other text of an answer is not shown, only its status.
+
+## Commands from Teams
+
+Not yet: Teams users cannot give `/get`, `/set`, `/do` (Telegram users can). The way planned —
+Graph polling as a delegated service account, since a Bot Framework bot needs an inbound endpoint
+on the internet and app-only Graph may not post chat messages — and what the core must change
+first are in ADR 0069, amendment of 2026-12-17.
