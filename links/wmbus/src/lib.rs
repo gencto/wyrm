@@ -379,15 +379,13 @@ pub struct Plan {
 
 /// What a device has read of its meter's telegrams.
 struct Seen {
-    /// The last telegram read (its number in the meter's entry).
+    /// The last telegram read (its number in the table).
     upto: u64,
-    /// The last telegram of each kind (by its record addresses), the
-    /// newest last.
-    kinds: VecDeque<Telegram>,
+    /// The last telegram of each kind (by its record addresses) and when
+    /// it came, the newest last.
+    kinds: VecDeque<(Instant, Telegram)>,
     /// All of them as one read cycle, newest first.
     index: Option<Arc<Indexed>>,
-    /// When the newest of them came.
-    at: Option<Instant>,
     /// Why the last telegram could not be read.
     error: Option<String>,
 }
@@ -398,36 +396,59 @@ impl Seen {
             upto: 0,
             kinds: VecDeque::new(),
             index: None,
-            at: None,
             error: None,
         }
     }
 
-    fn keep(&mut self, t: Telegram) {
+    fn keep(&mut self, at: Instant, t: Telegram) {
         let shape = |t: &Telegram| -> Vec<Vec<u8>> {
             t.records.iter().map(|r| r.address.bytes.to_vec()).collect()
         };
         let s = shape(&t);
-        if let Some(i) = self.kinds.iter().position(|k| shape(k) == s) {
+        if let Some(i) = self.kinds.iter().position(|(_, k)| shape(k) == s) {
             self.kinds.remove(i);
         }
         if self.kinds.len() >= KINDS {
             self.kinds.pop_front();
         }
-        self.kinds.push_back(t);
-        self.index = Some(Arc::new(Indexed::new(Cycle {
-            telegrams: self.kinds.iter().rev().cloned().collect(),
-            truncated: false,
-        })));
+        self.kinds.push_back((at, t));
+        self.reindex();
     }
+
+    /// Forget the kinds that came more than `stale` before `now`: a meter
+    /// that goes on sending another kind, or telegrams that cannot be
+    /// read, does not keep their values.
+    fn expire(&mut self, now: Instant, stale: Duration) {
+        let before = self.kinds.len();
+        self.kinds
+            .retain(|(at, _)| now.saturating_duration_since(*at) <= stale);
+        if self.kinds.len() != before {
+            self.reindex();
+        }
+    }
+
+    fn reindex(&mut self) {
+        self.index = (!self.kinds.is_empty()).then(|| {
+            Arc::new(Indexed::new(Cycle {
+                telegrams: self.kinds.iter().rev().map(|(_, t)| t.clone()).collect(),
+                truncated: false,
+            }))
+        });
+    }
+}
+
+type SeenKey = (MeterKey, Option<String>, Duration);
+
+fn seen_key(k: MeterKey, dev: &Dev) -> SeenKey {
+    (k, dev.key.as_ref().map(Key::hex), dev.stale())
 }
 
 /// The open receiver as the driver holds it.
 pub struct Transport {
     radio: Radio,
-    /// By meter and key: two devices of one meter with other keys read
-    /// apart.
-    seen: HashMap<(MeterKey, Option<String>), Seen>,
+    /// By meter, key and `stale_s`: two devices of one meter with other
+    /// keys read apart.
+    seen: HashMap<SeenKey, Seen>,
     /// Meters some device of this connection reads.
     known: HashSet<MeterKey>,
     adds_tx: mpsc::Sender<Arrival<Dev>>,
@@ -462,7 +483,7 @@ fn refresh<'t>(t: &'t mut Transport, dev: &Dev) -> Result<(MeterKey, &'t Seen), 
         .meters
         .get(&k)
         .ok_or_else(|| DriverError::Device("the meter is not heard yet".into()))?;
-    let sk = (k, dev.key.as_ref().map(Key::hex));
+    let sk = seen_key(k, dev);
     let seen = t.seen.entry(sk.clone()).or_insert_with(Seen::new);
     let upto = seen.upto;
     for f in entry.frames.iter().filter(|f| f.seq > upto) {
@@ -474,13 +495,13 @@ fn refresh<'t>(t: &'t mut Transport, dev: &Dev) -> Result<(MeterKey, &'t Seen), 
             });
         match read {
             Ok(d) => {
-                seen.keep(d.telegram);
-                seen.at = Some(f.at);
+                seen.keep(f.at, d.telegram);
                 seen.error = None;
             }
             Err(e) => seen.error = Some(e),
         }
     }
+    seen.expire(Instant::now(), dev.stale());
     let last = entry.last().map(|f| f.at);
     drop(air);
     let seen = t
@@ -876,6 +897,12 @@ async fn open_stick(c: &StickConn, baud: u32) -> Result<Box<dyn Wire>, DriverErr
     }
 }
 
+/// A TCP peer silent for this long is probed, then every
+/// [`KEEPALIVE_EVERY`]; the system breaks the connection when it answers
+/// none of its probes (8 to 10 of them).
+const KEEPALIVE_IDLE: Duration = Duration::from_secs(30);
+const KEEPALIVE_EVERY: Duration = Duration::from_secs(10);
+
 async fn connect(addr: &str, timeout_ms: u32) -> Result<TcpStream, DriverError> {
     let s = tokio::time::timeout(
         Duration::from_millis(timeout_ms.into()),
@@ -887,6 +914,14 @@ async fn connect(addr: &str, timeout_ms: u32) -> Result<TcpStream, DriverError> 
     if let Err(e) = s.set_nodelay(true) {
         tracing::debug!("nodelay: {e}");
     }
+    // the link only listens: without probes a peer that went away without
+    // a word (power, network) is never noticed
+    let probes = socket2::TcpKeepalive::new()
+        .with_time(KEEPALIVE_IDLE)
+        .with_interval(KEEPALIVE_EVERY);
+    socket2::SockRef::from(&s)
+        .set_tcp_keepalive(&probes)
+        .map_err(|e| DriverError::Transport(format!("keepalive {addr}: {e}")))?;
     Ok(s)
 }
 
@@ -952,7 +987,7 @@ impl Driver for WmbusDriver {
         let read = refresh(t, dev).map(|(k, _)| k);
         match read {
             Ok(k) => {
-                let Some(seen) = t.seen.get(&(k, dev.key.as_ref().map(Key::hex))) else {
+                let Some(seen) = t.seen.get(&seen_key(k, dev)) else {
                     return Vec::new();
                 };
                 plan.points
@@ -1162,6 +1197,19 @@ mod tests {
         assert_eq!(m.to_string(), "KAM");
         assert!(manufacturer_of("KA").is_none());
         assert!(manufacturer_of("K4M").is_none());
+    }
+
+    /// A peer that goes away without a word breaks the connection.
+    #[tokio::test]
+    async fn tcp_receivers_are_probed() {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let s = connect(&l.local_addr().unwrap().to_string(), 1000)
+            .await
+            .unwrap();
+        let s = socket2::SockRef::from(&s);
+        assert!(s.keepalive().unwrap());
+        assert_eq!(s.tcp_keepalive_time().unwrap(), KEEPALIVE_IDLE);
+        assert_eq!(s.tcp_keepalive_interval().unwrap(), KEEPALIVE_EVERY);
     }
 
     #[test]

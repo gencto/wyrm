@@ -276,6 +276,73 @@ async fn encrypted_meters_through_an_im871a() {
     assert_eq!(&req[..3], &[0x01, 0x0F, 0x03], "{req:?}");
 }
 
+/// Values last `stale_s` from the telegram they came in, though the meter
+/// is heard all along: with telegrams that cannot be read any more the
+/// device fails with the reason, a record no longer sent goes bad alone.
+#[tokio::test(flavor = "multi_thread")]
+async fn values_age_from_their_own_telegram() {
+    let sim = sim(Proto::Im871a).await;
+    let with_stale = |v: Value| match v {
+        Value::Map(mut m) => {
+            m.insert("stale_s".into(), Value::Float(10.0));
+            Value::Map(m)
+        }
+        other => other,
+    };
+    let devices = map(&[
+        (
+            "water",
+            with_stale(meter(
+                "11223344",
+                Some(WATER_KEY),
+                map(&[("volume", pt("0413"))]),
+            )),
+        ),
+        (
+            "elec",
+            with_stale(meter(
+                "99000011",
+                None,
+                map(&[("old", pt("0403")), ("new", pt("0413"))]),
+            )),
+        ),
+    ]);
+    let h = H::start(tree("im871a_connection", &sim, false, devices)).await;
+    wait("values", || {
+        qual(&h, "c1/water/volume") == Some(Quality::Good)
+            && qual(&h, "c1/elec/old") == Some(Quality::Good)
+    })
+    .await;
+    {
+        let mut st = sim.state();
+        // another key in the meter; another kind of telegram
+        st.meters[0] = Meter::new("11223344", "ABC", 1, 0x07, "0413 39300000")
+            .encrypted(Security::Mode5, HEAT_KEY);
+        st.meters[2] = Meter::new("99000011", "GHI", 3, 0x02, "0413 05000000");
+    }
+    let changed = tokio::time::Instant::now();
+    wait("the new kind", || {
+        qual(&h, "c1/elec/new") == Some(Quality::Good)
+    })
+    .await;
+    assert_eq!(qual(&h, "c1/water/volume"), Some(Quality::Good));
+    assert_eq!(qual(&h, "c1/elec/old"), Some(Quality::Good));
+    tokio::time::sleep_until(changed + Duration::from_secs(10)).await;
+    wait("the old values go", || {
+        state(&h, "c1/water").as_deref() == Some("failed")
+            && qual(&h, "c1/water/volume") == Some(Quality::Bad)
+            && qual(&h, "c1/elec/old") == Some(Quality::Bad)
+    })
+    .await;
+    let Some(Value::Str(e)) = val(&h, "c1/water/error") else {
+        panic!("no error")
+    };
+    assert!(e.contains("key"), "{e}");
+    assert_eq!(state(&h, "c1/elec").as_deref(), Some("connected"));
+    assert_eq!(qual(&h, "c1/elec/new"), Some(Quality::Good));
+    h.stop().await;
+}
+
 /// The AMB8465 and hex lines (with format A CRCs) read the same meters.
 #[tokio::test(flavor = "multi_thread")]
 async fn amb8465_and_hex_lines() {

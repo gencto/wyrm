@@ -37,7 +37,8 @@ pub type MeterKey = (Id, Manufacturer);
 /// One telegram as it came.
 #[derive(Debug, Clone)]
 pub struct Frame {
-    /// Counted per meter from 1.
+    /// The table's count of telegrams when it came: it goes on when the
+    /// meter left the table ([`MAX_METERS`]) and is heard again.
     pub seq: u64,
     pub at: Instant,
     /// Wall clock, µs since the epoch.
@@ -125,7 +126,7 @@ impl Air {
             e.frames.pop_front();
         }
         e.frames.push_back(Frame {
-            seq: e.count,
+            seq: self.telegrams,
             at: now,
             at_us,
             bytes: bytes.into(),
@@ -399,5 +400,40 @@ impl Radio {
     /// Why the receiver is gone, if it is.
     pub fn closed(&self) -> Option<String> {
         self.air().closed.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A plain telegram of meter number `n`.
+    fn heard(n: u32) -> crate::stick::Heard {
+        let [a, b, c, d] = wyrm_core::hex::decode_array::<4>(&format!("{n:08}")).unwrap();
+        let mut f = vec![0, 0x44, 0x2D, 0x2C, d, c, b, a, 1, 7];
+        f.extend([0x7A, 1, 0, 0, 0, 0x04, 0x13, 1, 0, 0, 0]);
+        f[0] = u8::try_from(f.len() - 1).unwrap();
+        crate::stick::Heard {
+            frame: f,
+            rssi: None,
+        }
+    }
+
+    /// A meter that left a full table and is heard again goes on with a
+    /// later number: a device that read it before reads it again.
+    #[test]
+    fn a_meter_heard_again_has_a_later_number() {
+        let mut air = Air::default();
+        let k = air.take(heard(1)).unwrap();
+        air.take(heard(1));
+        let before = air.meters[&k].last().unwrap().seq;
+        for n in 0..u32::try_from(MAX_METERS).unwrap() {
+            air.take(heard(100 + n));
+        }
+        assert!(!air.meters.contains_key(&k), "left the table");
+        assert_eq!(air.take(heard(1)), Some(k));
+        let e = &air.meters[&k];
+        assert_eq!(e.count, 1);
+        assert!(e.last().unwrap().seq > before);
     }
 }
