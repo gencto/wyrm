@@ -29,14 +29,22 @@ fn alarm_grants(site: &str) -> Vec<(String, wyrm_core::Perm)> {
 
 /// What the embedded uplink may reach (ADR 0035): `read` on this site's `downstream`,
 /// `dataflows` and `storage` and on the sections of every downstream site this one reads (as
-/// the DQL link). Never `sys`, never a write.
+/// the DQL link), and `write` on this site's `downstream` for the commands of Home Assistant
+/// upstreams (ADR 0070; each within its author's rights, checked by the link). Never `sys`.
 pub(super) fn uplink_grants(
     site: &str,
     peers: &wyrm_admin::acl::Peers,
 ) -> Vec<(String, wyrm_core::Perm)> {
+    // write first: a request token carries the first grant that covers its key
     dql_grants(site, peers)
         .into_iter()
-        .map(|(k, _)| (k, wyrm_core::Perm::Read))
+        .map(|(k, p)| {
+            if k == format!("wy/{site}/downstream") {
+                (k, p)
+            } else {
+                (k, wyrm_core::Perm::Read)
+            }
+        })
         .collect()
 }
 
@@ -256,7 +264,8 @@ impl Embed<'_> {
         }
     }
 
-    /// The uplink (ADR 0035): as the DQL link, reads only; its network is `uplink.net`.
+    /// The uplink (ADR 0035): as the DQL link; it writes only the commands of Home Assistant
+    /// upstreams (ADR 0070), signed with its own key; its network is `uplink.net`.
     pub(super) async fn uplink(&self) -> Result<LinkHandle<Portable<Uplink>>, LinkError> {
         let (cfg, ctl) = (self.cfg, self.ctl);
         match ctl.embedded_link_config(UPLINK_LINK, uplink_grants(&cfg.site, &ctl.peers())) {
