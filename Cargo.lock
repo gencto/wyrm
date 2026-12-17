@@ -7209,13 +7209,18 @@ name = "wyrm-link-dnp3"
 version = "0.3.0"
 dependencies = [
  "clap",
+ "rcgen",
+ "rustls",
+ "rustls-pki-types",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-rustls",
  "tokio-serial",
  "tracing",
  "wyrm-core",
  "wyrm-link-dnp3",
  "wyrm-link-sdk",
+ "zenoh",
 ]
 
 [[package]]
@@ -7312,6 +7317,24 @@ dependencies = [
  "tracing",
  "wyrm-core",
  "wyrm-link-http",
+ "wyrm-link-sdk",
+]
+
+[[package]]
+name = "wyrm-link-iec104"
+version = "0.3.0"
+dependencies = [
+ "clap",
+ "rcgen",
+ "rustls",
+ "rustls-pki-types",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-rustls",
+ "tokio-serial",
+ "tracing",
+ "wyrm-core",
+ "wyrm-link-iec104",
  "wyrm-link-sdk",
 ]
 
@@ -7630,6 +7653,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "wyrm-bench",
+ "wyrm-client",
  "wyrm-core",
  "wyrm-link-sdk",
  "wyrm-link-sdk-derive",
@@ -7914,6 +7938,7 @@ dependencies = [
  "wyrm-link-dql",
  "wyrm-link-gdrive",
  "wyrm-link-http",
+ "wyrm-link-iec104",
  "wyrm-link-knx",
  "wyrm-link-localfs",
  "wyrm-link-lorawan",
