@@ -14,7 +14,8 @@ pub const BUILTINS: [&str; 3] = ["site", "bot", "now"];
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Escape {
     None,
-    /// Telegram HTML: `&`, `<`, `>`.
+    /// HTML text and quoted attribute values: `&`, `<`, `>`, `"`, `'` (entities Telegram
+    /// takes too).
     Html,
     /// Telegram MarkdownV2: every reserved character gets a backslash.
     MarkdownV2,
@@ -36,6 +37,8 @@ pub fn escape(s: &str, how: Escape) -> String {
                 '&' => out.push_str("&amp;"),
                 '<' => out.push_str("&lt;"),
                 '>' => out.push_str("&gt;"),
+                '"' if how == Escape::Html => out.push_str("&quot;"),
+                '\'' if how == Escape::Html => out.push_str("&#39;"),
                 c => out.push(c),
             },
             Escape::MarkdownV2 => {
@@ -299,6 +302,9 @@ mod tests {
     fn values_are_escaped_for_the_markup() {
         let r = render("<b>{{who}}</b> {{t:.1}}", Escape::Html, &look).unwrap();
         assert_eq!(r, "<b>&lt;script&gt;&amp;</b> 21.5");
+        // a value stays inside a quoted attribute; mrkdwn has no entity for quotes
+        assert_eq!(escape("a\" b='c'", Escape::Html), "a&quot; b=&#39;c&#39;");
+        assert_eq!(escape("a\" b='c'", Escape::Mrkdwn), "a\" b='c'");
         let r = render("*{{md}}*", Escape::MarkdownV2, &look).unwrap();
         assert_eq!(r, r"*a\_b\*c\.*");
         let r = render(r#"{"text":"{{who}} \"{{t}}\""}"#, Escape::Json, &look).unwrap();

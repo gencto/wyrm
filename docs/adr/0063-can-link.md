@@ -118,3 +118,7 @@ What the first build changed against the text above:
 - **`import_dbc`** makes a connection that starts stopped (as every framework import). J1939 DBC ids with source 254 are read as any source.
 - **Filters** are set only on SocketCAN connections without J1939 (a PGN device takes any source).
 - **Point range** (2026-12-16, with ADR 0072): the params are `minimum`/`maximum`, not `min`/`max`: the framework copies a point's params into its meta's `cfg`, and the SDK takes `cfg.min`/`cfg.max` as the range of every write, so a point with the default 0/0 (no range) refused every value above 0.
+- **Remote frames** (2026-12-17) show in `recent_frames` only: they carry no data, so they are not a message's last frame and do not count as one.
+- **A write that is not sent** (2026-12-17) leaves the message's payload as it was: no later cycle or write sends its value.
+- **BAMs** (2026-12-17) of a connection go one after the other (J1939-21: one per node at a time); a message that waited sends its newest payload.
+- **A lost address** (2026-12-17) closes the port at once; the reopened connection claims again.

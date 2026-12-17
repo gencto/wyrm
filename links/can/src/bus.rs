@@ -304,6 +304,10 @@ impl State {
 
     fn record(&mut self, f: &Frame, now: Instant) {
         self.rx = self.rx.saturating_add(1);
+        if f.rtr {
+            // a remote frame asks for the message: it carries no data
+            return;
+        }
         let full = self.frames.len() >= MAX_IDS;
         match self.frames.get_mut(&f.key) {
             Some(s) => s.update(&f.data, f.fd, now, 0),
@@ -621,6 +625,9 @@ struct Shared {
     /// When our address claim went out (J1939 with an address).
     claimed: Mutex<Option<Instant>>,
     co: Mutex<CoState>,
+    /// Held by the one BAM that is being sent (J1939-21: a node has one
+    /// to global at a time).
+    bam: tokio::sync::Mutex<()>,
 }
 
 impl Shared {
@@ -632,10 +639,11 @@ impl Shared {
         self.co.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    /// Our J1939 address and name, when the connection sends J1939.
+    /// Our J1939 address and name, when the connection sends J1939 (no
+    /// longer once the address is lost or the port is dead).
     fn ours(&self) -> Option<(u8, Name)> {
         let j = self.cfg.j1939.as_ref()?;
-        if j.address == j1939::NULL_ADDRESS || !self.cfg.transmit {
+        if j.address == j1939::NULL_ADDRESS || !self.cfg.transmit || self.state().dead.is_some() {
             return None;
         }
         Some((j.address, j.name?))
@@ -830,6 +838,15 @@ pub struct Bus {
     _reader: Arc<Task>,
 }
 
+/// A bus by identity ([`Bus::id`]): it does not keep the port open.
+pub struct BusId(Weak<Shared>);
+
+impl BusId {
+    pub fn is(&self, bus: &Bus) -> bool {
+        std::ptr::eq(self.0.as_ptr(), Arc::as_ptr(&bus.shared))
+    }
+}
+
 impl Bus {
     /// Open the port, start the reader, claim our J1939 address.
     pub async fn open(cfg: BusCfg) -> Result<Bus, SendError> {
@@ -844,6 +861,7 @@ impl Bus {
             tp: Mutex::new(tp),
             claimed: Mutex::new(None),
             co: Mutex::new(CoState::default()),
+            bam: tokio::sync::Mutex::new(()),
         });
         let reader = Task(tokio::spawn(read_loop(Arc::downgrade(&shared))));
         let bus = Bus {
@@ -871,7 +889,8 @@ impl Bus {
         self.state().dead.clone()
     }
 
-    /// Our J1939 address, once claimed.
+    /// Our J1939 address, once claimed. It reads the state: not for a caller
+    /// that holds [`Bus::state`].
     pub fn address(&self) -> Option<u8> {
         self.shared.ours().map(|o| o.0)
     }
@@ -934,8 +953,15 @@ impl Bus {
         }
     }
 
+    /// The turn of a J1939 message of more than 8 bytes: hold it over
+    /// [`Bus::send_j1939`], so the packets of two BAMs never mix.
+    pub async fn bam_turn(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.shared.bam.lock().await
+    }
+
     /// Send a J1939 message from our address: one frame, or a BAM (to
-    /// global only) with its packets [`BAM_GAP`] apart.
+    /// global only) with its packets [`BAM_GAP`] apart, in the caller's
+    /// [`Bus::bam_turn`].
     pub async fn send_j1939(
         &self,
         pgn: u32,
@@ -958,6 +984,8 @@ impl Bus {
         for (i, f) in j1939::message_frames(id, data).into_iter().enumerate() {
             if i > 1 {
                 tokio::time::sleep(BAM_GAP).await;
+                // the bus may have gone meanwhile
+                self.may_send()?;
             }
             self.shared.put(&f).await?;
         }
@@ -1087,8 +1115,17 @@ impl Bus {
         }
     }
 
-    /// Whether two handles are the same bus.
-    pub fn same(&self, other: &Bus) -> bool {
-        Arc::ptr_eq(&self.shared, &other.shared)
+    /// Which bus this is, without keeping it open.
+    pub fn id(&self) -> BusId {
+        BusId(Arc::downgrade(&self.shared))
+    }
+
+    /// Nothing is sent from now on: what still holds a handle for a moment
+    /// (a cyclic task) ends.
+    pub fn close(&self) {
+        let mut st = self.state();
+        if st.dead.is_none() {
+            st.dead = Some("closed".into());
+        }
     }
 }

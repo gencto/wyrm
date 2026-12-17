@@ -34,7 +34,7 @@ pub mod signal;
 #[cfg(feature = "sim")]
 pub mod sim;
 
-use bus::{Bus, BusCfg, BusState, J1939Cfg, PortCfg, SendError, Task};
+use bus::{Bus, BusCfg, BusId, BusState, J1939Cfg, PortCfg, SendError, Task};
 use canopen::node::CanopenDev;
 use canopen::{CoType, CobId};
 use frame::{Frame, Key};
@@ -1003,9 +1003,10 @@ pub enum TxKey {
 type Payloads = Arc<Mutex<BTreeMap<TxKey, Vec<u8>>>>;
 
 /// The tasks a plan started on a bus: they end with the plan, or with the
-/// bus they run on.
+/// bus they run on. A plan outlives a reconnect, so it only names its bus:
+/// a handle would keep the old port bound.
 struct Running {
-    bus: Bus,
+    bus: BusId,
     _tasks: Vec<Task>,
 }
 
@@ -1060,9 +1061,40 @@ fn action_error(e: SendError) -> LinkError {
     }
 }
 
+impl Drop for Transport {
+    fn drop(&mut self) {
+        self.bus.close();
+    }
+}
+
 impl Transport {
-    /// The frame a tx device sends with `data`.
-    async fn send_payload(bus: &Bus, dev: &Dev, data: Vec<u8>) -> Result<(), SendError> {
+    /// Send the payload of a tx device: `next`, which becomes the payload
+    /// once it is sent (a refused write leaves the one before), or the one
+    /// it has.
+    async fn send_payload(
+        bus: &Bus,
+        dev: &Dev,
+        payloads: &Payloads,
+        next: Option<Vec<u8>>,
+    ) -> Result<(), SendError> {
+        // the payload is taken in turn: one that waited sends the newest
+        let _turn = match dev {
+            Dev::Pgn(d) if usize::from(d.p.length) > frame::CLASSIC_LEN => {
+                Some(bus.bam_turn().await)
+            }
+            _ => None,
+        };
+        let data = next.clone().unwrap_or_else(|| payload(payloads, dev));
+        Self::send_data(bus, dev, data).await?;
+        if let Some(next) = next {
+            let mut map = payloads.lock().unwrap_or_else(|p| p.into_inner());
+            map.insert(dev.tx_key(), next);
+        }
+        Ok(())
+    }
+
+    /// The frame (or frames) a tx device sends with `data`.
+    async fn send_data(bus: &Bus, dev: &Dev, data: Vec<u8>) -> Result<(), SendError> {
         match dev {
             Dev::Message(d) => {
                 let f = Frame::data(d.key, d.p.fd, d.p.brs, data)?;
@@ -1088,10 +1120,10 @@ fn start_tasks(t: &Transport, dev: &Dev) -> Vec<Task> {
         let payloads = Arc::clone(&t.payloads);
         let dev = dev.clone();
         tasks.push(t.bus.every(period, move |bus| {
-            let data = payload(&payloads, &dev);
+            let payloads = Arc::clone(&payloads);
             let dev = dev.clone();
             async move {
-                if let Err(e) = Transport::send_payload(&bus, &dev, data).await {
+                if let Err(e) = Transport::send_payload(&bus, &dev, &payloads, None).await {
                     tracing::debug!("cyclic frame not sent: {e}");
                 }
             }
@@ -1368,6 +1400,7 @@ fn seen_ids(t: &Transport, a: &SeenIds) -> Value {
 
 fn bus_info(t: &Transport) -> Value {
     let (sessions, tp_dropped) = t.bus.tp_sessions();
+    let address = t.bus.address();
     let st = t.bus.state();
     row([
         ("bus_state", Value::Str(st.bus.name().to_owned())),
@@ -1388,9 +1421,7 @@ fn bus_info(t: &Transport) -> Value {
         ("tp_dropped", Value::UInt(tp_dropped)),
         (
             "j1939_address",
-            t.bus
-                .address()
-                .map_or(Value::Null, |a| Value::UInt(a.into())),
+            address.map_or(Value::Null, |a| Value::UInt(a.into())),
         ),
     ])
 }
@@ -1598,9 +1629,9 @@ impl Driver for CanDriver {
         }
         {
             let mut running = plan.running.lock().unwrap_or_else(|p| p.into_inner());
-            if running.as_ref().is_none_or(|r| !r.bus.same(&t.bus)) {
+            if running.as_ref().is_none_or(|r| !r.bus.is(&t.bus)) {
                 *running = Some(Running {
-                    bus: t.bus.clone(),
+                    bus: t.bus.id(),
                     _tasks: start_tasks(t, dev),
                 });
             }
@@ -1694,19 +1725,11 @@ impl Driver for CanDriver {
             ));
         }
         let raw = p.encode(v)?;
-        let data = {
-            let mut map = t.payloads.lock().unwrap_or_else(|e| e.into_inner());
-            let entry = map
-                .entry(dev.tx_key())
-                .or_insert_with(|| dev.initial().to_vec());
-            let mut next = entry.clone();
-            p.layout
-                .insert(&mut next, raw)
-                .map_err(|e| DriverError::Point(e.to_string()))?;
-            entry.clone_from(&next);
-            next
-        };
-        Transport::send_payload(&t.bus, dev, data)
+        let mut next = payload(&t.payloads, dev);
+        p.layout
+            .insert(&mut next, raw)
+            .map_err(|e| DriverError::Point(e.to_string()))?;
+        Transport::send_payload(&t.bus, dev, &t.payloads, Some(next))
             .await
             .map_err(send_error)
     }
@@ -1773,9 +1796,9 @@ impl Driver for CanDriver {
         Duration::from_secs(3)
     }
 
-    /// A BAM of 255 packets takes 12.75 s.
+    /// A BAM of 255 packets takes 12.75 s, and it may wait for another one.
     fn write_timeout(_conn: &Conn, _p: &Point) -> Duration {
-        Duration::from_secs(16)
+        Duration::from_secs(29)
     }
 
     fn actions(level: Level, kind: &str) -> Vec<(&'static str, ActionMeta)> {

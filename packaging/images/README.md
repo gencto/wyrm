@@ -90,6 +90,13 @@ The container has the runtime's default network.
   `apk checks the feeds of … against the keys of the archive`. OpenWrt may
   publish a newer build of a package inside a release, so **two builds of
   one `boards.json` may differ** in package versions.
+- **Patched**: one line of the ImageBuilder's `Makefile` (`GetABISuffix`).
+  The 25.12.0-rc1 … 25.12.6 ImageBuilders misread the ABI suffix once a
+  feed package carries another tag after `openwrt:abiversion` (the feeds
+  were rebuilt so on 2026-12-15), and `apk` then asks for a package named
+  `openwrt:section`. `build.sh` swaps in the line OpenWrt fixed on its
+  branches (PR 21660) and prints `patched GetABISuffix…`; an ImageBuilder
+  that has the fix already is left alone.
 - **Recorded**: the manifest (every package with its version) is published
   beside the image, and its SHA-256 is `manifest_sha256` of the index
   entry. Two images of one release with the same `manifest_sha256` hold the

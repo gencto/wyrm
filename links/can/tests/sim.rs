@@ -832,3 +832,200 @@ async fn import_dbc_makes_a_connection() {
     let m = h.meta("truck/eec1/engine_speed").await.1.unwrap();
     assert_eq!(m.unit, Some(TextOrCode::Text("rpm".into())));
 }
+
+fn j1939_on() -> [(&'static str, Value); 4] {
+    [
+        ("j1939", Value::Bool(true)),
+        ("transmit", Value::Bool(true)),
+        ("address", Value::UInt(0x80)),
+        ("name", OUR_NAME.into()),
+    ]
+}
+
+fn bus_event(class: u32) -> BusError {
+    BusError {
+        class,
+        controller: 0,
+        tx_errors: 0,
+        rx_errors: 0,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_point_without_a_range_takes_writes() {
+    let (s, port) = sim_bus().await;
+    let points = map(&[("v", sig(0, 16, &[("writable", Value::Bool(true))]))]);
+    let h = H::start(tree(
+        &s,
+        port,
+        &[("transmit", Value::Bool(true))],
+        map(&[(
+            "cmd",
+            message("0x200", &[("direction", "tx".into())], points),
+        )]),
+    ))
+    .await;
+    connected(&h).await;
+    let r = h.set("c1/cmd/v", 300u64, Some(h.ptok(Perm::Write))).await;
+    assert_eq!(status(&r), Some(Status::Ok), "{:?}", r.err);
+    assert_eq!(val(&h, "cmd/v"), Some(Value::UInt(300)));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_remote_frame_is_not_a_value() {
+    let (s, port) = sim_bus().await;
+    let points = map(&[
+        ("v", sig(0, 8, &[])),
+        ("count", map(&[("view", "count".into())])),
+    ]);
+    let h = H::start(tree(
+        &s,
+        port,
+        &[],
+        map(&[
+            ("m", message("0x55", &[], points)),
+            ("mark", message("0x56", &[], map(&[("v", sig(0, 8, &[]))]))),
+        ]),
+    ))
+    .await;
+    connected(&h).await;
+    let mut ask = data_frame(0x55, false, &[0; 8]);
+    ask.rtr = true;
+    s.send(&[
+        data_frame(0x55, false, &[7]),
+        ask,
+        data_frame(0x56, false, &[1]),
+    ])
+    .await;
+    wait("mark", || val(&h, "mark/v") == Some(Value::UInt(1))).await;
+    wait("value", || val(&h, "m/v").is_some()).await;
+    assert_eq!(val(&h, "m/v"), Some(Value::UInt(7)));
+    assert_eq!(val(&h, "m/count"), Some(Value::UInt(1)));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_bridge_port_is_opened_again_after_the_address_was_lost() {
+    let (s, port) = sim_bus().await;
+    let h = H::start(tree(
+        &s,
+        port,
+        &j1939_on(),
+        map(&[("m", message("0x1", &[], map(&[("v", sig(0, 8, &[]))])))]),
+    ))
+    .await;
+    connected(&h).await;
+    // polled on the first bus, so its plan is in use
+    s.send(&[data_frame(0x1, false, &[1])]).await;
+    wait("polled", || val(&h, "m/v") == Some(Value::UInt(1))).await;
+    s.send(&[j1939::address_claimed(Name(1), 0x80)]).await;
+    wait("lost", || {
+        error(&h, "c1").is_some_and(|e| e.contains("lost to NAME"))
+    })
+    .await;
+    connected(&h).await;
+    s.cyclic(data_frame(0x1, false, &[2]), Duration::from_millis(50));
+    wait("values again", || {
+        val(&h, "m/v") == Some(Value::UInt(2)) && qual(&h, "m/v") == Some(Quality::Good)
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_write_is_not_sent_later() {
+    let (s, port) = sim_bus().await;
+    let points = map(&[
+        ("a", sig(0, 8, &[("writable", Value::Bool(true))])),
+        ("b", sig(8, 8, &[("writable", Value::Bool(true))])),
+    ]);
+    let h = H::start(tree(
+        &s,
+        port,
+        &[("transmit", Value::Bool(true))],
+        map(&[(
+            "cmd",
+            message(
+                "0x200",
+                &[
+                    ("direction", "tx".into()),
+                    ("length", Value::UInt(2)),
+                    ("cycle_ms", Value::UInt(50)),
+                ],
+                points,
+            ),
+        )]),
+    ))
+    .await;
+    connected(&h).await;
+    let tok = || Some(h.ptok(Perm::Write));
+    assert_eq!(
+        status(&h.set("c1/cmd/a", 1u64, tok()).await),
+        Some(Status::Ok)
+    );
+    s.error(bus_event(err::BUSOFF)).await;
+    wait("bus off", || {
+        error(&h, "c1/cmd").is_some_and(|e| e.contains("bus off"))
+    })
+    .await;
+    assert_ne!(
+        status(&h.set("c1/cmd/a", 99u64, tok()).await),
+        Some(Status::Ok)
+    );
+    s.error(bus_event(err::RESTARTED)).await;
+    wait("back", || {
+        state(&h, "c1/cmd").as_deref() == Some("connected")
+    })
+    .await;
+    assert_eq!(
+        status(&h.set("c1/cmd/b", 2u64, tok()).await),
+        Some(Status::Ok)
+    );
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let sent: Vec<Vec<u8>> = s
+        .received()
+        .into_iter()
+        .filter(|f| f.key.id == 0x200)
+        .map(|f| f.data)
+        .collect();
+    assert!(sent.iter().all(|d| d[0] != 99), "{sent:?}");
+    assert_eq!(sent.last(), Some(&vec![1, 2]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn long_messages_go_one_after_the_other() {
+    let (s, port) = sim_bus().await;
+    let long = |n: u32| {
+        pgn(
+            n,
+            &[
+                ("direction", "tx".into()),
+                ("length", Value::UInt(28)),
+                ("cycle_ms", Value::UInt(250)),
+            ],
+            map(&[("v", sig(0, 8, &[("writable", Value::Bool(true))]))]),
+        )
+    };
+    let h = H::start(tree(
+        &s,
+        port,
+        &j1939_on(),
+        map(&[("a", long(65280)), ("b", long(65281))]),
+    ))
+    .await;
+    connected(&h).await;
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    // every announcement is followed by its own four packets
+    let tp: Vec<(u32, u8)> = s
+        .received()
+        .iter()
+        .map(|f| (J1939Id::parse(f.key.id).pgn, f.data[0]))
+        .filter(|(p, _)| [j1939::PGN_TP_CM, j1939::PGN_TP_DT].contains(p))
+        .collect();
+    assert!(tp.len() >= 15, "{tp:?}");
+    for (i, (p, first)) in tp.iter().enumerate() {
+        let want = match i % 5 {
+            0 => (j1939::PGN_TP_CM, 32),
+            k => (j1939::PGN_TP_DT, u8::try_from(k).unwrap()),
+        };
+        assert_eq!((*p, *first), want, "frame {i} of {tp:?}");
+    }
+}
