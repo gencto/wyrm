@@ -1,18 +1,21 @@
-//! DNP3 over TLS (IEEE 1815-2012 Annex, IEC 62351-3; ADR 0059 amendment
-//! 2026-12-16): rustls with the workspace's ring provider, TLS 1.2 and 1.3
-//! only (rustls has no other), certificates checked against the CA
-//! certificates given as PEM. The params and their checks are those of the
-//! `iec104` link (ADR 0064), so one operator guide fits both.
+//! IEC 62351-3 TLS of both sides, shared by the `iec104` and `dnp3` links
+//! (feature `tls62351`; ADR 0064 amendment 2026-12-16, ADR 0059 amendment
+//! 2026-12-16, moved here 2026-12-17): rustls with the workspace's ring
+//! provider, TLS 1.2 and 1.3 only (rustls has no other), certificates
+//! checked against the CA certificates given as PEM. A link keeps its own
+//! param structs and defaults; it takes the secret `key_pem` by [`with_key`]
+//! and [`Key::of`].
 //!
-//! * A `tcp_client` trusts the outstation's certificate by `ca_pem` (the
-//!   name checked is `server_name`, else the host) and shows its own
-//!   certificate (`cert_pem` + secret `key_pem`) when it has one.
-//! * A `tcp_listener` (outstations dial in) is the TLS server: it shows
-//!   `cert_pem` + `key_pem` and, with `client_ca_pem`, takes only
-//!   outstations whose certificate those CAs signed (mutual TLS, as IEC
-//!   62351-3 asks); without it any peer is taken, and the connection's
-//!   `attr.warning` says so.
+//! * A client trusts the peer's certificate by `ca_pem` (the name checked
+//!   is `server_name`, else the host) and shows its own certificate
+//!   (`cert_pem` + secret `key_pem`) when it has one.
+//! * A server shows `cert_pem` + `key_pem` and, with `client_ca_pem`,
+//!   takes only clients whose certificate those CAs signed (mutual TLS,
+//!   as IEC 62351-3 asks); without it any client is taken, and the
+//!   connection's `attr.warning` says so.
 
+use crate::driver::params::{field, ParamSpec};
+use crate::{LinkError, Result, Secret};
 use rustls::server::WebPkiClientVerifier;
 use rustls::{ClientConfig, RootCertStore, ServerConfig};
 use rustls_pki_types::pem::PemObject;
@@ -20,8 +23,6 @@ use rustls_pki_types::{CertificateDer, PrivateKeyDer, ServerName};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use wyrm_core::{TypeCode, Value};
-use wyrm_link_sdk::driver::params::{field, ParamSpec};
-use wyrm_link_sdk::{LinkError, Result, Secret};
 
 /// A parameter the TLS cannot use.
 fn bad(what: String) -> LinkError {
@@ -142,7 +143,7 @@ fn provider() -> Arc<rustls::crypto::CryptoProvider> {
     Arc::new(wyrm_core::tls::provider())
 }
 
-/// The name a client checks in the station's certificate.
+/// The name a client checks in the peer's certificate.
 pub fn server_name(name: &str) -> Result<ServerName<'static>> {
     ServerName::try_from(name.trim().to_owned())
         .map_err(|e| bad(format!("server_name {:?}: {e}", name.trim())))

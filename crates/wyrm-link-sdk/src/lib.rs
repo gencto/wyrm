@@ -32,6 +32,8 @@ pub mod process;
 pub mod runtime;
 pub mod seal;
 pub mod support;
+#[cfg(feature = "tls62351")]
+pub mod tls62351;
 pub mod tree;
 
 pub use auth::{Caller, LimitedKey};

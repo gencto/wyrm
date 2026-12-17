@@ -24,8 +24,8 @@ name = "wyrm-link-dnp3"
 required-features = ["process"]
 
 [dependencies]
-wyrm-core = { workspace = true, features = ["tls", "rand"] }
-wyrm-link-sdk.workspace = true
+wyrm-core = { workspace = true, features = ["rand"] }
+wyrm-link-sdk = { workspace = true, features = ["tls62351"] }
 tokio = { workspace = true, features = ["rt", "time", "macros", "sync", "net", "io-util"] }
 # DNP3 over TLS (IEC 62351-3): tokio-rustls with the ring provider, as links/iec104.
 rustls = { workspace = true, features = ["ring", "std", "tls12"] }

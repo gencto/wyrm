@@ -24,8 +24,8 @@ name = "wyrm-link-iec104"
 required-features = ["process"]
 
 [dependencies]
-wyrm-core = { workspace = true, features = ["tls"] }
-wyrm-link-sdk.workspace = true
+wyrm-core.workspace = true
+wyrm-link-sdk = { workspace = true, features = ["tls62351"] }
 tokio = { workspace = true, features = ["rt", "time", "macros", "sync", "net", "io-util"] }
 # IEC 62351-3: tokio-rustls with the ring provider, as links/mikrotik.
 rustls = { workspace = true, features = ["ring", "std", "tls12"] }
