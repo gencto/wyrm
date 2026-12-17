@@ -44,6 +44,8 @@ nix = { workspace = true, features = ["resource", "process"] }
 
 [dev-dependencies]
 wyrm-link-sdk = { path = ".", features = ["harness", "advanced", "process"] }
+# tests/driver_times.rs: what a subscriber takes of the published samples
+wyrm-client.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
 # benches/verify.rs, benches/tree.rs: the counting allocator and the PERF lines
 wyrm-bench.workspace = true

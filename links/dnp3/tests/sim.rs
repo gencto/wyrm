@@ -823,10 +823,12 @@ async fn every_event_is_a_sample_with_the_outstations_time() {
         .declare_subscriber(h.key("c1/d1/ai_4", "~val"))
         .await
         .unwrap();
-    let base = wyrm_core::clock::now_ms() - 60_000;
+    // after the value read above, before now
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let base = wyrm_core::clock::now_ms() - 100;
     sim.with(|s| {
         for (i, v) in [1.0, 2.0, 3.0].into_iter().enumerate() {
-            s.event_time_ms = Some(base + 1000 * u64::try_from(i).unwrap());
+            s.event_time_ms = Some(base + 10 * u64::try_from(i).unwrap());
             s.set(PointType::AnalogInput, 4, v, 0x01);
         }
     });
@@ -840,8 +842,8 @@ async fn every_event_is_a_sample_with_the_outstations_time() {
         got,
         vec![
             (Value::Float(1.0), base * 1000),
-            (Value::Float(2.0), (base + 1000) * 1000),
-            (Value::Float(3.0), (base + 2000) * 1000),
+            (Value::Float(2.0), (base + 10) * 1000),
+            (Value::Float(3.0), (base + 20) * 1000),
         ],
         "each event once, in order, at its time"
     );

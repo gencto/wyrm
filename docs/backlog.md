@@ -505,12 +505,29 @@ before 1.0. Estimates in person-days, tests included.
   the active (audit `standby_forked`, `sys/standby_forks`); lease arbiters
   (`standby.arbiter`, `wyrmd arbiter issue|serve`) keep a split where both
   hosts reach a witness to one active (`sys/arbiter_lease_s`). Left: the
-  arbiter is optional (a pair without one keeps the old gap, with a
-  warning); the standby's history marks are in memory, so after a restart
+  standby's history marks are in memory, so after a restart
   of the standby a sink further behind than its first new page keeps its
   older cursor; a sink created on the other host during a split may miss
   the former active's own rows that never reached the other host; the
   arbiter is not in the Docker compose files.
+- Review 2026-12-16 (owner, against Pacemaker/qdevice, Windows witnesses,
+  OPC UA Part 4, Ignition, WinCC OA): an arbiter is required
+  (`standby.unsafe_without_arbiter: true` to run without one); terms
+  (`data_dir/standby/term`, `sys/broker_term`, `term` in the registry
+  page and in `hello`): the lower term steps down when both are active
+  (`outranked`, was the primary rule), a process link passes over a lower
+  term; measurement `standby_cost_and_takeover` (ignored, by hand):
+
+  | Host | active alone | active + standby | standby | peer link | SIGKILL → served |
+  |---|---|---|---|---|---|
+  | x86_64 cloud container, 4 cores, debug build, takeover_s 10, mock 8 × 20 Hz, 2026-12-16 | 3.4 % CPU, 116 MiB | 4.5 %, 118 MiB | 0.8 %, 90 MiB | 481 B/s up, 770 B/s down | 34.7 s (3 × 10 s wait of a host that is not primary + 4.7 s) |
+  | Raspberry Pi 4, release | not measured | | | | |
+
+  Left: the terms are not handed out by the arbiter (a promotion that
+  missed the active's last page may repeat a term; the lease still keeps
+  one active), gateway clients and peers do not check the term, no
+  health value for clients (OPC UA `ServiceLevel`), no switchover action,
+  no synchronous commit of the control plane, the figures on the board.
 - Option 4 (10–15 on top of 3) stays here until reader scaling is asked for.
 
 ## 14. Performance baseline (slice P0, 2026-11-19)

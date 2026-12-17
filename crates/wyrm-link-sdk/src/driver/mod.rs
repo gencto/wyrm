@@ -56,7 +56,10 @@ pub struct Reading {
     pub value: Result<Value, DriverError>,
     /// When the device measured it (its own time stamp, microseconds since
     /// the Unix epoch); `None`: when it was read. It becomes the sample's
-    /// `t` (spec 03: the time of the measurement, not of publication).
+    /// `t` (spec 03: the time of the measurement, not of publication) when
+    /// it lies after the point's last sample and not after the host's
+    /// clock; else the sample takes the host's time, because `t` of a point
+    /// only grows.
     pub at_us: Option<u64>,
 }
 

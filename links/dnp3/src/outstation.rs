@@ -23,7 +23,9 @@
 //!   answered (echo with status SUCCESS). Refused: NOT_SUPPORTED for a
 //!   point that is not there or not `writable_by_master`, NO_SELECT for an
 //!   OPERATE without its SELECT, TIMEOUT for one after `select_s`,
-//!   FORMAT_ERROR for a value the point's variation cannot hold.
+//!   FORMAT_ERROR for a value the point's variation cannot hold. A request
+//!   with one object refused changes nothing: its other objects are
+//!   answered NON_PARTICIPATING.
 //! * Also answered: integrity and class reads, reads of one type (v0 or
 //!   any variation: the point's own is sent), IMMED_FREEZE(_NR) (frozen
 //!   counters take the counters' values of the same index), WRITE of
@@ -78,6 +80,8 @@ pub struct Cfg {
     pub max_clients: usize,
     pub master: u16,
     pub timeout: Duration,
+    /// A quiet master is asked for its link status after this time.
+    pub keep_alive: Option<Duration>,
     pub select: Duration,
     pub unsolicited: bool,
     pub max_events: usize,
@@ -277,6 +281,7 @@ pub async fn open(cfg: Cfg) -> Result<Server, DriverError> {
     let scfg = session::Cfg {
         master: cfg.master,
         timeout: cfg.timeout,
+        keep_alive: cfg.keep_alive,
         served: served.clone(),
         sav5: cfg.sav5.clone(),
         sav5_stats: sav5_stats.clone(),
@@ -1306,7 +1311,8 @@ impl Server {
         };
         let mut echo = objs.to_vec();
         let mut applied: Vec<((u8, u16), Raw)> = Vec::new();
-        let mut all_ok = true;
+        // each object's status octet and status
+        let mut statuses = Vec::with_capacity(slots.len());
         for ((at, index), item) in slots.into_iter().zip(parsed.items) {
             let (ty, value) = match item.data {
                 Data::Crob(c) => (PointType::BinaryOutput, Value::Bool(crate::crob_on(&c))),
@@ -1339,7 +1345,16 @@ impl Server {
                     }
                 }
             };
-            all_ok &= status == CommandStatus::Success;
+            statuses.push((at, status));
+        }
+        let all_ok = statuses.iter().all(|(_, s)| *s == CommandStatus::Success);
+        for (at, status) in statuses {
+            // one object refused: no other is selected or operated, and its
+            // status says so
+            let status = match status {
+                CommandStatus::Success if !all_ok => CommandStatus::NonParticipating,
+                s => s,
+            };
             if let Some(b) = echo.get_mut(at) {
                 *b = status.code();
             }
