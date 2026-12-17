@@ -53,7 +53,9 @@ pub mod sim;
 #[cfg(feature = "sim")]
 pub mod sim101;
 pub mod time;
-pub mod tls;
+/// IEC 62351-3 TLS, shared with the other 62351-3 link
+/// (`wyrm_link_sdk::tls62351`).
+pub use wyrm_link_sdk::tls62351 as tls;
 
 use asdu::{Asdu, Cause, Cot, Double, Element, Object, TypeId};
 use channel::{Answer, Chan, ChanError, Keep, Shared, Want};

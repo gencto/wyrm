@@ -7688,6 +7688,8 @@ dependencies = [
  "minicbor",
  "nix 0.29.0",
  "ring",
+ "rustls",
+ "rustls-pki-types",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

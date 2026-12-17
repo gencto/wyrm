@@ -71,7 +71,9 @@ pub mod sav5;
 mod session;
 #[cfg(feature = "sim")]
 pub mod sim;
-pub mod tls;
+/// IEC 62351-3 TLS, shared with the other 62351-3 link
+/// (`wyrm_link_sdk::tls62351`).
+pub use wyrm_link_sdk::tls62351 as tls;
 pub mod transport;
 
 use app::{CommandStatus, Function, Iin, IinBit};
