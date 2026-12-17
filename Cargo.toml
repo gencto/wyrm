@@ -149,8 +149,10 @@ cmac = { version = "0.7", default-features = false }
 # Multicast options of the KNX routing socket (links/knx): reuse of port 3671, the interface.
 socket2 = { version = "0.6", features = ["all"] }
 wyrm-link-opcua = { path = "links/opcua" }
-# OPC UA client (links/opcua); RustCrypto, no OpenSSL. Server only for its simulator.
+# OPC UA client and server (links/opcua, ADR 0066); RustCrypto, no OpenSSL.
 async-opcua = { version = "0.19", default-features = false }
+# The trait macro of async-opcua's server traits (links/opcua implements two).
+async-trait = "0.1"
 # The URL parser async-opcua connects with (links/opcua checks endpoints with the same one).
 url = "2.5"
 wyrm-link-agent = { path = "links/agent" }

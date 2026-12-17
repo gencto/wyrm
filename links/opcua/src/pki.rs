@@ -465,6 +465,39 @@ fn own_from_pem(root: &Path, cert_pem: &str, key_pem: &str) -> Result<KeyLease, 
     })
 }
 
+/// A self-signed certificate (RSA 2048, 10 years, SAN `application_uri`
+/// then `names`) written to `cert` (DER) and its key to `key` (PEM, 0600 in
+/// a 0700 directory). Made in memory; the key file is created with its mode,
+/// so it is never readable by others, not even for a moment.
+fn make_self_signed(
+    common_name: &str,
+    application_uri: &str,
+    names: Vec<String>,
+    cert: &Path,
+    key: &Path,
+) -> Result<X509, String> {
+    let data = X509Data {
+        key_size: KEY_BITS,
+        common_name: common_name.to_owned(),
+        organization: "WYRM".to_owned(),
+        organizational_unit: String::new(),
+        country: String::new(),
+        state: String::new(),
+        alt_host_names: X509Data::alt_host_names(application_uri, Some(names), false, false, false),
+        certificate_duration_days: DAYS,
+    };
+    let (x509, pkey) = X509::cert_and_pkey(&data)?;
+    let key_der = pkey
+        .to_der()
+        .map_err(|e| format!("encode the private key: {e}"))?;
+    write_file(key, pem("PRIVATE KEY", key_der.as_bytes()).as_bytes(), true)?;
+    let der = x509
+        .to_der()
+        .map_err(|e| format!("encode the certificate: {e}"))?;
+    write_file(cert, &der, false)?;
+    Ok(x509)
+}
+
 /// The generated application certificate of `application_uri`, made on
 /// first use (self-signed, RSA 2048, 10 years).
 fn generated(root: &Path, application_uri: &str) -> Result<(PathBuf, PathBuf), String> {
@@ -476,38 +509,13 @@ fn generated(root: &Path, application_uri: &str) -> Result<(PathBuf, PathBuf), S
         return Ok((cert, key));
     }
     // The application URI first, then this host's names (no DNS lookups).
-    let alt = X509Data::alt_host_names(
+    make_self_signed(
+        "WYRM OPC UA Client",
         application_uri,
-        Some(X509Data::computer_hostnames()),
-        false,
-        false,
-        false,
-    );
-    let data = X509Data {
-        key_size: KEY_BITS,
-        common_name: "WYRM OPC UA Client".to_owned(),
-        organization: "WYRM".to_owned(),
-        organizational_unit: String::new(),
-        country: String::new(),
-        state: String::new(),
-        alt_host_names: alt,
-        certificate_duration_days: DAYS,
-    };
-    // Made in memory; the key file is created 0600 in a 0700 directory, so
-    // it is never readable by others, not even for a moment.
-    let (x509, pkey) = X509::cert_and_pkey(&data)?;
-    let key_der = pkey
-        .to_der()
-        .map_err(|e| format!("encode the private key: {e}"))?;
-    write_file(
+        X509Data::computer_hostnames(),
+        &cert,
         &key,
-        pem("PRIVATE KEY", key_der.as_bytes()).as_bytes(),
-        true,
     )?;
-    let der = x509
-        .to_der()
-        .map_err(|e| format!("encode the certificate: {e}"))?;
-    write_file(&cert, &der, false)?;
     let thumb = CertificateStore::read_cert(&cert)
         .map(|c| c.thumbprint().as_hex_string())
         .unwrap_or_default();
@@ -517,6 +525,176 @@ fn generated(root: &Path, application_uri: &str) -> Result<(PathBuf, PathBuf), S
         "generated the OPC UA application certificate; trust it on the server"
     );
     Ok((cert, key))
+}
+
+// ---------- the server's own store (ADR 0066) ----------
+
+/// A failed step of a server's certificate store; the text names the file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoreError(pub String);
+
+impl std::fmt::Display for StoreError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for StoreError {}
+
+/// The file in a server store that names the certificates written into
+/// `trusted/` from `client_certs_pem` (so that a PEM taken out of the param
+/// is trusted no more; a certificate trusted by `trust_client` is not in it).
+const PINNED: &str = "pinned";
+
+/// The store of a server connection, `<root>/server-<hash of the
+/// application URI>`: `own/cert.der` + `private/private.pem` (generated on
+/// first use: self-signed, RSA 2048, 10 years, SAN the application URI,
+/// this host's names and `hosts`), `trusted/`, `rejected/`. `pins` (DER)
+/// go into `trusted/`; those of an earlier open that are no longer pinned
+/// leave it. Blocking: run it off the async workers.
+pub fn server_store(
+    root: &Path,
+    application_uri: &str,
+    hosts: &[String],
+    pins: &[Vec<u8>],
+) -> Result<PathBuf, StoreError> {
+    server_store_in(root, application_uri, hosts, pins).map_err(StoreError)
+}
+
+fn server_store_in(
+    root: &Path,
+    application_uri: &str,
+    hosts: &[String],
+    pins: &[Vec<u8>],
+) -> Result<PathBuf, String> {
+    let dir = root.join(format!("server-{}", hash16(&[application_uri])));
+    let io = |what: &Path, e: std::io::Error| format!("{}: {e}", what.display());
+    let trusted = dir.join("trusted");
+    for d in [dir.join("own"), trusted.clone(), dir.join("rejected")] {
+        fs::create_dir_all(&d).map_err(|e| io(&d, e))?;
+    }
+    private_dir(&dir.join("private"))?;
+    let cert = dir.join("own").join("cert.der");
+    let key = dir.join("private").join("private.pem");
+    {
+        let _one = GENERATE.lock().unwrap_or_else(|p| p.into_inner());
+        if !(cert.is_file() && key.is_file()) {
+            let mut names = X509Data::computer_hostnames();
+            for h in hosts {
+                if !names.contains(h) {
+                    names.push(h.clone());
+                }
+            }
+            let x509 = make_self_signed("WYRM OPC UA Server", application_uri, names, &cert, &key)?;
+            tracing::info!(
+                path = %cert.display(),
+                thumbprint = %x509.thumbprint().as_hex_string(),
+                "generated the OPC UA server certificate; trust it on the clients"
+            );
+        }
+    }
+    // The pins of this open, by the file name the library looks for.
+    let mut now = Vec::with_capacity(pins.len());
+    for der in pins {
+        let x = X509::from_der(der).map_err(|e| format!("a pinned client certificate: {e}"))?;
+        let name = CertificateStore::cert_file_name(&x);
+        write_file(&trusted.join(&name), der, false)?;
+        now.push(name);
+    }
+    let list = dir.join(PINNED);
+    let before = match fs::read_to_string(&list) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(io(&list, e)),
+    };
+    for old in before.lines().filter(|l| !l.is_empty()) {
+        // only plain file names that this store wrote
+        if now.iter().any(|n| n == old) || old.contains(['/', '\\']) || old.starts_with('.') {
+            continue;
+        }
+        let p = trusted.join(old);
+        // a certificate that stayed would still be trusted
+        fs::remove_file(&p)
+            .or_else(wyrm_core::files::gone_ok)
+            .map_err(|e| io(&p, e))?;
+    }
+    write_file(&list, now.join("\n").as_bytes(), false)?;
+    Ok(dir)
+}
+
+/// A client certificate in `rejected/` of a server store.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rejected {
+    pub file: String,
+    /// SHA-1, lower-case hex.
+    pub thumbprint: String,
+}
+
+/// The certificates a server refused (unknown clients). Blocking.
+pub fn rejected(store: &Path) -> Result<Vec<Rejected>, StoreError> {
+    let dir = store.join("rejected");
+    let err = |e: std::io::Error| StoreError(format!("{}: {e}", dir.display()));
+    let mut out = Vec::new();
+    let entries = match fs::read_dir(&dir) {
+        Ok(e) => e,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(out),
+        Err(e) => return Err(err(e)),
+    };
+    for e in entries {
+        let path = e.map_err(err)?.path();
+        let Some(file) = path.file_name().and_then(|n| n.to_str()).map(str::to_owned) else {
+            continue;
+        };
+        if let Ok(x) = CertificateStore::read_cert(&path) {
+            out.push(Rejected {
+                file,
+                thumbprint: x.thumbprint().as_hex_string().to_lowercase(),
+            });
+        }
+    }
+    out.sort_by(|a, b| a.file.cmp(&b.file));
+    Ok(out)
+}
+
+/// Refused client certificates a server's store keeps.
+pub const MAX_REJECTED: usize = 100;
+
+/// Remove the oldest files of `rejected/` beyond [`MAX_REJECTED`]; how many
+/// went. Blocking.
+pub fn prune_rejected(store: &Path) -> Result<usize, StoreError> {
+    let dir = store.join("rejected");
+    let err = |e: std::io::Error| StoreError(format!("{}: {e}", dir.display()));
+    let mut files = Vec::new();
+    for e in fs::read_dir(&dir).map_err(err)? {
+        let e = e.map_err(err)?;
+        match e.metadata().and_then(|m| m.modified()) {
+            Ok(t) => files.push((t, e.path())),
+            // moved to `trusted/` meanwhile
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(err(e)),
+        }
+    }
+    files.sort_by(|a, b| b.cmp(a));
+    let old = files.split_off(files.len().min(MAX_REJECTED));
+    for (_, f) in &old {
+        fs::remove_file(f)
+            .or_else(wyrm_core::files::gone_ok)
+            .map_err(err)?;
+    }
+    Ok(old.len())
+}
+
+/// Move the rejected certificate of `thumbprint` (hex, any case) to
+/// `trusted/`. `Ok(false)`: no such certificate. Blocking.
+pub fn trust_rejected(store: &Path, thumbprint: &str) -> Result<bool, StoreError> {
+    let want = thumbprint.trim().to_lowercase();
+    let Some(r) = rejected(store)?.into_iter().find(|r| r.thumbprint == want) else {
+        return Ok(false);
+    };
+    let from = store.join("rejected").join(&r.file);
+    let to = store.join("trusted").join(&r.file);
+    fs::rename(&from, &to).map_err(|e| StoreError(format!("{}: {e}", from.display())))?;
+    Ok(true)
 }
 
 #[cfg(test)]
@@ -819,5 +997,24 @@ mod tests {
         let e = own_from_pem(&root, &cert_pem, "secret-key-text").unwrap_err();
         assert!(!e.contains("secret-key-text"), "{e}");
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn rejected_certificates_are_bounded() {
+        let store = tmp("rejected");
+        let dir = store.join("rejected");
+        fs::create_dir_all(&dir).unwrap();
+        let t0 = std::time::SystemTime::now() - std::time::Duration::from_secs(10_000);
+        for i in 0..MAX_REJECTED + 5 {
+            let f = fs::File::create(dir.join(format!("{i:04}.der"))).unwrap();
+            let secs = u64::try_from(i).unwrap();
+            f.set_modified(t0 + std::time::Duration::from_secs(secs))
+                .unwrap();
+        }
+        assert_eq!(prune_rejected(&store).unwrap(), 5);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), MAX_REJECTED);
+        assert!(!dir.join("0004.der").exists() && dir.join("0005.der").exists());
+        assert_eq!(prune_rejected(&store).unwrap(), 0);
+        let _ = fs::remove_dir_all(&store);
     }
 }

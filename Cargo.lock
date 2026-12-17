@@ -7491,13 +7491,17 @@ name = "wyrm-link-opcua"
 version = "0.3.0"
 dependencies = [
  "async-opcua",
+ "async-trait",
  "clap",
+ "ed25519-dalek",
  "futures-util",
  "hex",
+ "subtle",
  "tokio",
  "tracing",
  "tracing-subscriber",
  "url",
+ "wyrm-client",
  "wyrm-core",
  "wyrm-link-opcua",
  "wyrm-link-sdk",

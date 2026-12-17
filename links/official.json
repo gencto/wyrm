@@ -27,8 +27,8 @@
     {
       "id": "opcua",
       "crate": "wyrm-link-opcua",
-      "title": "OPC UA client",
-      "summary": "Nodes of OPC UA servers as points: batched reads, typed writes, browse",
+      "title": "OPC UA client and server",
+      "summary": "Nodes of OPC UA servers as points (reads or subscriptions, typed writes, browse), and an OPC UA server for SCADA of its points or mirrored subtrees",
       "category": "Equipment",
       "version": "0.3.0",
       "wyrm_link": 1,
