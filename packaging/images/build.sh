@@ -81,6 +81,28 @@ tar --zstd -xf "$archive" -C "$ib" --strip-components=1
 grep -qx 'CONFIG_SIGNATURE_CHECK=y' "$ib/.config" ||
     die "this ImageBuilder does not check the signatures of its package feeds"
 keys=$(cd "$ib/keys" && echo *)
+
+# The ImageBuilders of 25.12.0-rc1 to 25.12.6 read a package's ABI suffix with
+#   $(APK) query --fields tags --match provides $(1) | grep openwrt:abiversion | awk -F= '{print $$2; exit}'
+# `apk query` prints all tags on one line, so a package of the feeds that carries a tag
+# after `openwrt:abiversion` (rebuilt with `openwrt:section` since 2026-12-15) gives the
+# suffix `<abi> openwrt:section`, and `apk add` then wants a package named
+# `openwrt:section` that does not exist. OpenWrt fixed the line on its branches (PR 21660,
+# "imagebuilder: fix parsing ABI for apk packages"; openwrt-25.12 commit 2781973f34) after
+# 25.12.6 was tagged. The archive stays pinned by its hash, so its Makefile is patched here
+# with the fixed line; an ImageBuilder that already has it is left as it is.
+mk=$ib/Makefile
+old="| grep openwrt:abiversion | awk -F= '{print \$\$2; exit}')"
+new="| tr ' ' '\\\\n' | grep '^openwrt:abiversion=' | cut -d= -f2)"
+if grep -qF -- "$old" "$mk"; then
+    awk -v old="$old" -v new="$new" '{
+        i = index($0, old)
+        if (i) $0 = substr($0, 1, i - 1) new substr($0, i + length(old))
+        print
+    }' "$mk" > "$mk.fixed" && mv -f "$mk.fixed" "$mk"
+    grep -qF -- "$old" "$mk" && die "cannot patch GetABISuffix in the ImageBuilder's Makefile"
+    say "patched GetABISuffix in the ImageBuilder's Makefile (OpenWrt PR 21660)"
+fi
 say "apk checks the feeds of $(sed -n 's|^\(https://[^/]*/releases/[^/]*\)/.*|\1|p' "$ib/repositories" | sort -u | tr '\n' ' ')against the keys of the archive: $keys (CONFIG_SIGNATURE_CHECK=y)"
 
 # ---- 2. the image ----------------------------------------------------------------------
