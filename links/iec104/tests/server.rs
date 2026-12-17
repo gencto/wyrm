@@ -490,6 +490,58 @@ async fn a_raw_client_is_refused_what_the_station_does_not_serve() {
     h.stop().await;
 }
 
+/// An execute of the single command 200 of station 5.
+fn execute(on: bool, test: bool) -> Asdu {
+    let mut cot = Cot::new(Cause::Activation, 0);
+    cot.test = test;
+    Asdu::single(
+        TypeId::CScNa1,
+        cot,
+        5,
+        Object {
+            ioa: 200,
+            element: Element::SingleCmd {
+                on,
+                qu: 0,
+                select: false,
+            },
+            time: None,
+        },
+    )
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_started_client_commands_and_a_test_command_sets_nothing() {
+    let port = free_port();
+    let points = map(&[("breaker", pt("single_command", 200, &[BY_CLIENT]))]);
+    let served = map(&[("d1", dev(5, &[], points))]);
+    let h = H::start(tree(port, &[], served, None)).await;
+    wait("s1 connected", || {
+        state(&h, "s1/d1").as_deref() == Some("connected")
+    })
+    .await;
+    let mut c = Raw::connect(port).await;
+    // before STARTDT: nothing is set, and no answer comes after it
+    c.send(&execute(true, false)).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(val(&h, "s1/d1/breaker"), None);
+    c.start().await;
+    // with the test bit: confirmed with it, nothing set
+    c.send(&execute(true, true)).await;
+    for cause in [Cause::ActivationCon, Cause::ActivationTerm] {
+        let a = c.asdu().await;
+        assert_eq!((a.cot.cause, a.cot.negative), (cause, false));
+        assert!(a.cot.test, "{a:?}");
+    }
+    assert_eq!(val(&h, "s1/d1/breaker"), None);
+    // a command in data transfer
+    c.send(&execute(true, false)).await;
+    let a = c.asdu().await;
+    assert_eq!((a.cot.cause, a.cot.test), (Cause::ActivationCon, false));
+    assert_eq!(val(&h, "s1/d1/breaker"), Some(Value::Bool(true)));
+    h.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_server_beyond_loopback_warns() {
     let port = free_port();

@@ -645,6 +645,59 @@ impl Element {
         }
     }
 
+    /// For two command elements: the same select bit and value (the
+    /// qualifier aside). `true` for any other pair: there is nothing that
+    /// tells two of those apart.
+    pub fn same_command(&self, other: &Element) -> bool {
+        use Element as E;
+        match (self, other) {
+            (
+                E::SingleCmd { on, select, .. },
+                E::SingleCmd {
+                    on: o, select: s, ..
+                },
+            ) => (on, select) == (o, s),
+            (
+                E::DoubleCmd { state, select, .. },
+                E::DoubleCmd {
+                    state: o,
+                    select: s,
+                    ..
+                },
+            )
+            | (
+                E::StepCmd { state, select, .. },
+                E::StepCmd {
+                    state: o,
+                    select: s,
+                    ..
+                },
+            ) => (state, select) == (o, s),
+            (
+                E::SetNormalized { raw, select, .. },
+                E::SetNormalized {
+                    raw: o, select: s, ..
+                },
+            )
+            | (
+                E::SetScaled { raw, select, .. },
+                E::SetScaled {
+                    raw: o, select: s, ..
+                },
+            ) => (raw, select) == (o, s),
+            (
+                E::SetFloat { value, select, .. },
+                E::SetFloat {
+                    value: o,
+                    select: s,
+                    ..
+                },
+            ) => (value, select) == (o, s),
+            (E::BitsCmd { bits }, E::BitsCmd { bits: o }) => bits == o,
+            _ => true,
+        }
+    }
+
     fn kind(&self) -> &'static str {
         match self.shape() {
             Shape::Single => "single point",

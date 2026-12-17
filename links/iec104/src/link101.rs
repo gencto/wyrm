@@ -20,7 +20,8 @@
 //!   again with the same FCB up to `retries` times; a station that never
 //!   answers has its link marked down (its points fail with the reason,
 //!   `link_down`), is reset again at its next poll and, once it answers,
-//!   interrogated again. A frame with a wrong checksum is skipped, never
+//!   interrogated again. A request whose caller stopped waiting is not
+//!   sent, and not repeated. A frame with a wrong checksum is skipped, never
 //!   the end of the line; only an I/O error ends it.
 
 use crate::asdu::Sizes;
@@ -331,8 +332,15 @@ impl Task {
             Ok(b) => b,
             Err(e) => return Ok(Err(e.to_string())),
         };
+        let request = matches!(frame, Frame::Variable { .. });
         for attempt in 0..=self.cfg.retries {
             if attempt > 0 {
+                if request && self.req.given_up() {
+                    return Ok(Err(format!(
+                        "link address {addr}: no answer to a request, not repeated: its caller \
+                         stopped waiting"
+                    )));
+                }
                 trace!(addr, attempt, "frame sent again");
             }
             self.write(&bytes).await?;
@@ -429,6 +437,10 @@ impl Task {
 
     /// Send a request as user data to its station's link.
     async fn send(&mut self, cmd: Cmd) -> Result<(), End> {
+        if cmd.abandoned() {
+            debug!("{cmd:?} not sent: its caller stopped waiting");
+            return Ok(());
+        }
         let ca = cmd.asdu.ca;
         let addr = self.link_of(ca);
         self.links.entry(addr).or_insert_with(Link::new);
@@ -452,6 +464,12 @@ impl Task {
         if self.links.get(&addr).is_some_and(|l| !l.reset) {
             if let Err(why) = self.reset(addr).await? {
                 self.down(addr, why);
+                return Ok(());
+            }
+            if self.req.given_up() {
+                // the reset took longer than its caller waited
+                let why = format!("link address {addr}: not sent in time");
+                self.req.fail(ChanError::Link { ca, why });
                 return Ok(());
             }
         }
@@ -555,5 +573,133 @@ async fn sleep_until(at: Option<Instant>) {
     match at {
         Some(at) => tokio::time::sleep_until(at).await,
         None => std::future::pending().await,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::asdu::{Asdu, Cause, Cot, Element, TypeId};
+    use crate::channel::{object, Keep, Want};
+
+    const ADDR: u16 = 5;
+    const SIZES: Sizes = Sizes {
+        cot: 1,
+        ca: 1,
+        ioa: 2,
+    };
+
+    fn command(on: bool) -> Asdu {
+        Asdu::single(
+            TypeId::CScNa1,
+            Cot::new(Cause::Activation, 0),
+            ADDR,
+            object(
+                200,
+                Element::SingleCmd {
+                    on,
+                    qu: 0,
+                    select: false,
+                },
+            ),
+        )
+    }
+
+    /// A line to a secondary station that confirms every frame but user
+    /// data when `deaf`, has no data, and tells the user data it got.
+    fn line(
+        timeout: Duration,
+        deaf: bool,
+    ) -> (
+        Chan,
+        mpsc::UnboundedReceiver<Asdu>,
+        tokio::task::JoinSet<()>,
+    ) {
+        let (ours, mut far) = tokio::io::duplex(4096);
+        let cfg = Cfg {
+            mode: Mode::Unbalanced,
+            addr_size: 1,
+            sizes: SIZES,
+            originator: 0,
+            link_timeout: Duration::from_millis(60),
+            retries: 10,
+            poll: Duration::from_millis(50),
+            timeout,
+        };
+        let (chan, task) = start(Box::new(ours), cfg, Arc::new(Shared::default()));
+        let mut tasks = tokio::task::JoinSet::new();
+        tasks.spawn(task);
+        let (seen_tx, seen) = mpsc::unbounded_channel();
+        tasks.spawn(async move {
+            let mut d = Decoder::new(1);
+            let mut buf = [0u8; 512];
+            loop {
+                let n = far.read(&mut buf).await.unwrap();
+                if n == 0 {
+                    return;
+                }
+                d.feed(&buf[..n]);
+                while let Some(f) = d.next_frame() {
+                    let f = f.unwrap();
+                    if let Frame::Variable { asdu, .. } = &f {
+                        seen_tx
+                            .send(Asdu::decode_with(asdu, SIZES).unwrap())
+                            .unwrap();
+                        if deaf {
+                            continue;
+                        }
+                    }
+                    let func = match f.ctrl().unwrap().func {
+                        primary::LINK_STATUS => secondary::STATUS,
+                        primary::CLASS_1 | primary::CLASS_2 => secondary::NO_DATA,
+                        _ => secondary::ACK,
+                    };
+                    let c = Ctrl::secondary(func, false, false);
+                    let a = Frame::Fixed { c, addr: ADDR }.encode(1).unwrap();
+                    far.write_all(&a).await.unwrap();
+                }
+            }
+        });
+        (chan, seen, tasks)
+    }
+
+    #[tokio::test]
+    async fn a_request_given_up_in_the_queue_is_not_sent() {
+        let ms = Duration::from_millis;
+        let (chan, mut seen, _tasks) = line(ms(400), false);
+        let gi = Asdu::single(
+            TypeId::CIcNa1,
+            Cot::new(Cause::Activation, 0),
+            ADDR,
+            object(0, Element::Interrogation { qoi: 20 }),
+        );
+        let busy = tokio::spawn({
+            let chan = chan.clone();
+            async move { chan.request(gi, Want::ConTerm, Keep::Nothing).await }
+        });
+        assert_eq!(seen.recv().await.unwrap().ty, TypeId::CIcNa1);
+        let r = chan.request(command(true), Want::Con, Keep::Nothing);
+        assert!(tokio::time::timeout(ms(100), r).await.is_err());
+        assert!(busy.await.unwrap().is_err(), "no confirmation");
+        let r = chan.request(command(false), Want::Con, Keep::Nothing);
+        assert!(r.await.is_err());
+        let next = seen.recv().await.unwrap();
+        assert_eq!(next.objects, command(false).objects);
+        assert!(seen.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn a_request_given_up_is_not_repeated() {
+        let ms = Duration::from_millis;
+        let (chan, mut seen, _tasks) = line(Duration::from_secs(5), true);
+        let r = chan.request(command(true), Want::Con, Keep::Nothing);
+        assert!(tokio::time::timeout(ms(150), r).await.is_err());
+        // far longer than the repeats would take
+        tokio::time::sleep(ms(900)).await;
+        let mut sent = 0;
+        while seen.try_recv().is_ok() {
+            sent += 1;
+        }
+        assert!((1..=5).contains(&sent), "sent {sent} times");
     }
 }

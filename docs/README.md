@@ -31,7 +31,7 @@ Start with the root [README](../README.md): what WYRM is, a quick start with one
 | [bacnet.md](bacnet.md) | BACnet/IP devices |
 | [knx.md](knx.md) | KNX installations over KNXnet/IP (tunnelling and routing) |
 | [dnp3.md](dnp3.md) | DNP3 outstations as a master: TCP, serial, outstations that dial in, register book |
-| [iec104.md](iec104.md) | IEC 60870-5-104 stations as a controlling station: interrogation, spontaneous data, commands, register book |
+| [iec104.md](iec104.md) | IEC 60870-5-104 as a controlling or a controlled station, and IEC 60870-5-101 lines (serial or TCP) as a controlling station: interrogation, spontaneous data, commands, register book |
 | [dlms.md](dlms.md) | DLMS/COSEM (IEC 62056) meters: wrapper, HDLC, optical probe, dial-in, object list as register book |
 | [mbus.md](mbus.md) | Wired M-Bus meters (EN 13757): serial or TCP gateway, scans, register book |
 | [opcua.md](opcua.md) | OPC UA servers |

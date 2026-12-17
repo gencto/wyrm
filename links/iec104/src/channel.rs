@@ -13,9 +13,12 @@
 //!   TESTFR act not acknowledged within `t1` ends the connection; `t3`
 //!   without a frame from the station sends TESTFR act.
 //! * Requests come one at a time through a [`Chan`]; each waits for its
-//!   confirmations (ACTCON, ACTTERM) by type, common address and IOA.
-//!   IEC 104 has no request ids: a late confirmation of an earlier request
-//!   with the same type and address is taken for the current one.
+//!   confirmations (ACTCON, ACTTERM) by type, common address and IOA, and
+//!   for a command also by its select bit and value, which a confirmation
+//!   repeats. IEC 104 has no request ids: a late confirmation of an earlier
+//!   command that was the same in all of these is taken for the current one.
+//! * A request whose caller stopped waiting before it was sent is dropped,
+//!   never sent late.
 //! * Every process value goes into the image of its station
 //!   ([`Station`]), for the stations the link asked for; any other common
 //!   address is dropped and counted (`dropped`).
@@ -49,6 +52,12 @@ const QUEUE: usize = 32;
 const MAX_OUTCOMES: usize = 1024;
 /// Points of one station's image at most (a register book's rows).
 pub const MAX_IMAGE: usize = book::MAX_ROWS;
+
+/// Objects one request keeps for its caller at most.
+const MAX_ANSWER: usize = 100_000;
+/// A request ends after this many `timeout`s at the latest, however long
+/// the station goes on sending values for it.
+const MAX_TIMEOUTS: u32 = 30;
 
 /// What the link keeps of one station on this connection.
 #[derive(Debug, Default)]
@@ -201,6 +210,8 @@ pub enum ChanError {
     Timeout { ca: u16, stage: &'static str },
     #[error("too many requests wait for the connection")]
     Full,
+    #[error("station {ca}: more than {MAX_ANSWER} objects in one answer")]
+    TooMany { ca: u16 },
     /// IEC 101: the station's link did not take the request.
     #[error("station {ca}: {why}")]
     Link { ca: u16, why: String },
@@ -218,6 +229,13 @@ pub(crate) struct Cmd {
     want: Want,
     keep: Keep,
     reply: oneshot::Sender<Result<Answer, ChanError>>,
+}
+
+impl Cmd {
+    /// Its caller stopped waiting (and reported a failure): not to be sent.
+    pub(crate) fn abandoned(&self) -> bool {
+        self.reply.is_closed()
+    }
 }
 
 /// The handle of a connection: requests go to its task.
@@ -245,7 +263,7 @@ impl Chan {
     /// The bound on waiting for an answer: the task's own bound restarts
     /// with each part of it, this one guards against a task that is gone.
     fn guard(&self) -> Duration {
-        self.timeout * 30 + Duration::from_secs(5)
+        self.timeout * MAX_TIMEOUTS + Duration::from_secs(5)
     }
 
     /// Send `asdu` and wait for what `want` says.
@@ -329,17 +347,40 @@ struct Pending {
     ty: TypeId,
     ca: u16,
     ioa: u32,
+    /// The element sent: a command's confirmation repeats it.
+    element: Option<Element>,
     want: Want,
     keep: Keep,
     /// ACTCON came (for [`Want::ConTerm`]).
     confirmed: bool,
     reply: oneshot::Sender<Result<Answer, ChanError>>,
     deadline: Instant,
+    /// No part of the answer moves `deadline` beyond this.
+    last: Instant,
     sent: Instant,
     answer: Answer,
 }
 
 impl Pending {
+    /// A part of the answer came: the next one has `timeout` again.
+    fn extend(&mut self, timeout: Duration) {
+        self.deadline = (Instant::now() + timeout).min(self.last);
+    }
+
+    /// `a` confirms this request: its type and addresses, and for a command
+    /// the select bit and the value.
+    fn confirmed_by(&self, a: &Asdu) -> bool {
+        self.ca == a.ca
+            && self.ty == a.ty
+            && a.objects.first().is_none_or(|o| {
+                o.ioa == self.ioa
+                    && self
+                        .element
+                        .as_ref()
+                        .is_none_or(|e| e.same_command(&o.element))
+            })
+    }
+
     fn stage(&self) -> &'static str {
         match (self.want, self.confirmed) {
             (Want::Read, _) => "answer",
@@ -520,6 +561,10 @@ impl Task {
     }
 
     async fn start(&mut self, cmd: Cmd) -> Result<(), End> {
+        if cmd.abandoned() {
+            debug!("{cmd:?} not sent: its caller stopped waiting");
+            return Ok(());
+        }
         trace!("send {cmd:?}");
         let asdu = self.req.open(cmd);
         self.send_i(&asdu).await
@@ -634,6 +679,11 @@ impl Requests {
         self.pending.is_none()
     }
 
+    /// The caller of the request in flight stopped waiting for it.
+    pub(crate) fn given_up(&self) -> bool {
+        self.pending.as_ref().is_some_and(|p| p.reply.is_closed())
+    }
+
     /// The common address the request in flight is for.
     pub(crate) fn pending_ca(&self) -> Option<u16> {
         self.pending.as_ref().map(|p| p.ca)
@@ -657,11 +707,13 @@ impl Requests {
             ty: asdu.ty,
             ca: asdu.ca,
             ioa: asdu.objects.first().map_or(0, |o| o.ioa),
+            element: asdu.objects.first().map(|o| o.element.clone()),
             want,
             keep,
             confirmed: false,
             reply,
             deadline: now + self.timeout,
+            last: now + self.timeout * MAX_TIMEOUTS,
             sent: now,
             answer: Answer {
                 objects: Vec::new(),
@@ -753,8 +805,16 @@ impl Requests {
         };
         match p.want {
             Want::ConTerm if a.cot.cause.interrogated() => {
-                p.deadline = Instant::now() + self.timeout;
-                if p.keep == Keep::Items {
+                p.extend(self.timeout);
+                if p.reply.is_closed() {
+                    // nobody reads them; the request still holds its turn
+                    // until the station ends the interrogation
+                    p.answer.objects = Vec::new();
+                } else if p.keep == Keep::Items {
+                    if p.answer.objects.len() + a.objects.len() > MAX_ANSWER {
+                        self.fail(ChanError::TooMany { ca: a.ca });
+                        return;
+                    }
                     p.answer
                         .objects
                         .extend(a.objects.iter().map(|o| (a.ty, o.clone())));
@@ -781,11 +841,7 @@ impl Requests {
     }
 
     fn on_confirmation(&mut self, a: Asdu) {
-        let ioa = a.objects.first().map(|o| o.ioa);
-        let matches = self
-            .pending
-            .as_ref()
-            .is_some_and(|p| p.ca == a.ca && p.ty == a.ty && ioa.is_none_or(|ioa| ioa == p.ioa));
+        let matches = self.pending.as_ref().is_some_and(|p| p.confirmed_by(&a));
         if !matches {
             if a.cot.cause != Cause::ActivationTerm {
                 debug!(
@@ -814,7 +870,7 @@ impl Requests {
             (Cause::ActivationCon, Want::Con) => self.reply(p),
             (Cause::ActivationCon, Want::ConTerm) => {
                 p.confirmed = true;
-                p.deadline = Instant::now() + self.timeout;
+                p.extend(self.timeout);
                 self.pending = Some(p);
             }
             (Cause::ActivationTerm, Want::ConTerm) => self.reply(p),
@@ -832,5 +888,205 @@ pub fn object(ioa: u32, element: Element) -> Object {
         ioa,
         element,
         time: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::asdu::{Cot, Quality, Sizes};
+    use crate::time::Cp56;
+
+    const CA: u16 = 3;
+
+    fn single(select: bool, on: bool) -> Asdu {
+        Asdu::single(
+            TypeId::CScNa1,
+            Cot::new(Cause::Activation, 0),
+            CA,
+            object(200, Element::SingleCmd { on, qu: 0, select }),
+        )
+    }
+
+    fn gi() -> Asdu {
+        Asdu::single(
+            TypeId::CIcNa1,
+            Cot::new(Cause::Activation, 0),
+            CA,
+            object(0, Element::Interrogation { qoi: 20 }),
+        )
+    }
+
+    /// The station's answer to `a`.
+    fn echo(a: &Asdu, cause: Cause, negative: bool) -> Vec<u8> {
+        let mut e = a.clone();
+        e.cot.cause = cause;
+        e.cot.negative = negative;
+        e.encode().unwrap()
+    }
+
+    type Reply = oneshot::Receiver<Result<Answer, ChanError>>;
+
+    fn requests(timeout: Duration) -> Requests {
+        let shared = Arc::new(Shared::default());
+        shared.lock().station(CA);
+        Requests::new(shared, timeout, 0)
+    }
+
+    fn open(r: &mut Requests, asdu: Asdu, want: Want) -> Reply {
+        let (reply, rx) = oneshot::channel();
+        r.open(Cmd {
+            asdu,
+            want,
+            keep: Keep::Items,
+            reply,
+        });
+        rx
+    }
+
+    /// 120 interrogated single points from IOA 1.
+    fn burst() -> Vec<u8> {
+        let objects = (1..=120)
+            .map(|ioa| {
+                object(
+                    ioa,
+                    Element::Single {
+                        on: true,
+                        q: Quality::GOOD,
+                    },
+                )
+            })
+            .collect();
+        Asdu {
+            ty: TypeId::MSpNa1,
+            cot: Cot::new(Cause::Interrogated, 0),
+            ca: CA,
+            sequence: true,
+            objects,
+        }
+        .encode()
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_late_confirmation_of_a_select_does_not_confirm_the_execute() {
+        let mut r = requests(Duration::from_secs(5));
+        let mut rx = open(&mut r, single(false, true), Want::Con);
+        // the confirmation of a select, and of the opposite command
+        for late in [single(true, true), single(false, false)] {
+            r.on_octets(&echo(&late, Cause::ActivationCon, false), Sizes::IEC104);
+            assert!(rx.try_recv().is_err(), "still waits");
+        }
+        // its own, negative
+        let own = echo(&single(false, true), Cause::ActivationCon, true);
+        r.on_octets(&own, Sizes::IEC104);
+        assert!(matches!(rx.try_recv(), Ok(Err(ChanError::Refused { .. }))));
+        // a confirmation that repeats the value with another qualifier is taken
+        let mut rx = open(&mut r, single(false, true), Want::Con);
+        let mut own = single(false, true);
+        if let Some(o) = own.objects.first_mut() {
+            o.element = Element::SingleCmd {
+                on: true,
+                qu: 1,
+                select: false,
+            };
+            o.time = Some(Cp56::default());
+        }
+        r.on_octets(&echo(&own, Cause::ActivationCon, false), Sizes::IEC104);
+        assert!(matches!(rx.try_recv(), Ok(Ok(_))));
+    }
+
+    #[tokio::test]
+    async fn an_answer_without_an_end_is_bounded() {
+        let mut r = requests(Duration::from_secs(5));
+        let mut rx = open(&mut r, gi(), Want::ConTerm);
+        let b = burst();
+        for _ in 0..=MAX_ANSWER / 120 {
+            r.on_octets(&b, Sizes::IEC104);
+        }
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(Err(ChanError::TooMany { ca: CA }))
+        ));
+        assert!(r.idle());
+        // nothing is kept for a caller that left
+        drop(open(&mut r, gi(), Want::ConTerm));
+        r.on_octets(&b, Sizes::IEC104);
+        assert!(r.pending.as_ref().unwrap().answer.objects.is_empty());
+    }
+
+    #[tokio::test]
+    async fn values_do_not_keep_a_request_open_for_ever() {
+        let timeout = Duration::from_secs(60);
+        let mut r = requests(timeout);
+        let mut rx = open(&mut r, gi(), Want::ConTerm);
+        let p = r.pending.as_mut().unwrap();
+        assert_eq!(p.last, p.sent + timeout * MAX_TIMEOUTS);
+        // the last moment comes while the station still sends values
+        p.last = Instant::now();
+        r.on_octets(&burst(), Sizes::IEC104);
+        r.expire(Instant::now());
+        assert!(matches!(rx.try_recv(), Ok(Err(ChanError::Timeout { .. }))));
+        assert!(r.idle());
+    }
+
+    #[tokio::test]
+    async fn a_request_given_up_in_the_queue_is_not_sent() {
+        let ms = Duration::from_millis;
+        let (ours, mut far) = tokio::io::duplex(4096);
+        let cfg = Cfg {
+            originator: 0,
+            k: 12,
+            w: 8,
+            t1: Duration::from_secs(20),
+            t2: Duration::from_secs(10),
+            t3: Duration::from_secs(20),
+            timeout: ms(400),
+        };
+        let (chan, started, task) =
+            super::start(Box::new(ours), cfg, Arc::new(Shared::default()), None);
+        let task = tokio::spawn(task);
+        // a station that starts data transfer, acknowledges and says no more
+        let (seen_tx, mut seen) = mpsc::unbounded_channel();
+        let station = tokio::spawn(async move {
+            let mut d = Decoder::default();
+            let mut buf = [0u8; 512];
+            loop {
+                let n = far.read(&mut buf).await.unwrap();
+                if n == 0 {
+                    return;
+                }
+                d.feed(&buf[..n]);
+                while let Some(f) = d.next_frame() {
+                    let answer = match f.unwrap() {
+                        Frame::U(UFunction::StartDtAct) => Frame::U(UFunction::StartDtCon),
+                        Frame::I { ns, asdu, .. } => {
+                            seen_tx.send(Asdu::decode(&asdu).unwrap()).unwrap();
+                            Frame::S { nr: apci::next(ns) }
+                        }
+                        _ => continue,
+                    };
+                    far.write_all(&answer.encode().unwrap()).await.unwrap();
+                }
+            }
+        });
+        started.await.unwrap().unwrap();
+        let busy = tokio::spawn({
+            let chan = chan.clone();
+            async move { chan.request(gi(), Want::ConTerm, Keep::Nothing).await }
+        });
+        assert_eq!(seen.recv().await.unwrap().ty, TypeId::CIcNa1);
+        // queued behind the interrogation, and given up there
+        let r = chan.request(single(false, true), Want::Con, Keep::Nothing);
+        assert!(tokio::time::timeout(ms(100), r).await.is_err());
+        assert!(busy.await.unwrap().is_err(), "no confirmation");
+        // the next request is the next one sent
+        let r = chan.request(single(false, false), Want::Con, Keep::Nothing);
+        assert!(r.await.is_err());
+        let next = seen.recv().await.unwrap();
+        assert_eq!(next.objects, single(false, false).objects);
+        assert!(seen.try_recv().is_err());
+        task.abort();
+        station.abort();
     }
 }

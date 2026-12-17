@@ -254,3 +254,43 @@ async fn a_group_opens_on_a_backup_when_the_first_host_is_down() {
     );
     h.stop().await;
 }
+
+/// A first host that takes the connection and never confirms STARTDT: the
+/// backup is started after `t1`, also when that is longer than
+/// `timeout_ms`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_group_opens_on_a_backup_when_the_first_host_is_silent() {
+    let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let p1 = silent.local_addr().unwrap().port();
+    let hold = tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Ok((s, _)) = silent.accept().await {
+            held.push(s);
+        }
+    });
+    let p2 = free_port();
+    let mut c = vec![
+        ("kind", Value::from("tcp_client")),
+        ("host", Value::from("127.0.0.1")),
+        ("port", Value::UInt(p1.into())),
+        ("backup_hosts", Value::Str(format!("127.0.0.1:{p2}"))),
+        ("t0_s", Value::Float(2.0)),
+        ("devices", station()),
+    ];
+    c.extend_from_slice(&TIMERS);
+    c.retain(|(k, _)| *k != "timeout_ms");
+    c.push(("timeout_ms", Value::UInt(500)));
+    let h = H::start(Tree(map(&[(
+        "connections",
+        map(&[("b", server(p2)), ("c1", map(&c))]),
+    )])))
+    .await;
+    wait("b up", || state(&h, "b").as_deref() == Some("connected")).await;
+    set(&h, "b/st/temp", 5.0).await;
+    wait("c1 reads b", || {
+        val(&h, "c1/st/temp") == Some(Value::Float(5.0))
+    })
+    .await;
+    h.stop().await;
+    hold.abort();
+}

@@ -19,6 +19,9 @@
 //!   value it cannot show (COT 7), an unknown IOA (47), a type other than
 //!   the point's (44), an unknown common address (46), a cause other than
 //!   activation or deactivation (45).
+//! * Only a client in data transfer (STARTDT) is served: what another one
+//!   sends is dropped. A command with the test bit (T) set is checked and
+//!   confirmed like any other, and sets nothing.
 //! * A clock sync is confirmed and not applied to the host clock; a reset
 //!   process is refused; a test command is confirmed. Group
 //!   interrogations (21–36) and counter groups (1–4) are confirmed and
@@ -768,7 +771,9 @@ impl Server {
         loop {
             match self.rx.recv().await {
                 Some(Up::Ask { client, asdu, at }) => {
-                    if self.clients.contains_key(&client) {
+                    // a connection stopped while its request waited here
+                    // (its group started another) is not served any more
+                    if self.clients.get(&client).is_some_and(Client::is_started) {
                         self.pending = Some((client, asdu, at));
                         return Ok(());
                     }
@@ -1017,9 +1022,13 @@ impl Server {
                 return Answered::refuse(a, Cause::ActivationCon);
             }
         };
-        info!(dev = %o.dev, point = %o.id, "command from a client");
-        o.last = Some(v.clone());
-        self.changed.push((o.dev.clone(), o.id.clone(), v));
+        if a.cot.test {
+            debug!(dev = %o.dev, point = %o.id, "test command: confirmed, not applied");
+        } else {
+            info!(dev = %o.dev, point = %o.id, "command from a client");
+            o.last = Some(v.clone());
+            self.changed.push((o.dev.clone(), o.id.clone(), v));
+        }
         Answered {
             asdus: vec![
                 echo(a, Cause::ActivationCon, false),

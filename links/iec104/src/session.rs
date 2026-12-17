@@ -9,7 +9,9 @@
 //!   `k` sent I-frames wait for their acknowledgement; received ones are
 //!   acknowledged after `w` or `t2`; a sent I-frame or TESTFR act not
 //!   acknowledged in `t1` ends it; `t3` without a frame sends TESTFR act.
-//! * Every ASDU received goes to the owner task as an [`Up::Ask`]; what
+//! * An ASDU received while data transfer is not started is acknowledged
+//!   and dropped: not handed on, not answered (nothing may be sent then).
+//! * Every other ASDU goes to the owner task as an [`Up::Ask`]; what
 //!   the station sends (answers and spontaneous data) comes back through
 //!   the session's queue.
 //! * Redundancy groups (IEC 104 edition 2): STARTDT is told to the owner
@@ -457,6 +459,10 @@ impl<W: AsyncWrite + Unpin> Session<W> {
                     self.owed_at = Some(Instant::now());
                 }
                 match Asdu::decode(&asdu) {
+                    // STOPDT: no answer could go out, so nothing is done
+                    _ if !self.started.load(Ordering::Relaxed) => {
+                        debug!("ASDU dropped: data transfer is not started");
+                    }
                     Ok(a) => self.ask(a).await,
                     Err(e @ (AsduError::UnknownType(_) | AsduError::UnknownCause(_))) => {
                         debug!("ASDU refused: {e}");

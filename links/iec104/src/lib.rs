@@ -208,6 +208,16 @@ pub struct TcpClient {
 }
 
 impl TcpClient {
+    /// How long an open takes at most: `t0` to connect (and again for the
+    /// TLS handshake), then `t1` for the STARTDT con of each address tried.
+    fn open_bound(&self) -> Duration {
+        let t0 = Duration::from_secs_f64(self.p.t0_s);
+        // a standby is given up a moment after t1 (`group::Group::begin`)
+        let start = Duration::from_secs_f64(self.p.t1_s) + Duration::from_millis(200);
+        let addrs = u32::try_from(self.backups.len() + 1).unwrap_or(u32::MAX);
+        t0 * if self.p.tls { 2 } else { 1 } + start * addrs
+    }
+
     /// The TLS of the connection, with the name checked; `None` without
     /// TLS.
     fn tls(
@@ -1060,6 +1070,7 @@ impl Station {
             ChanError::Closed(why) => DriverError::Transport(why.to_string()),
             e @ (ChanError::Timeout { .. }
             | ChanError::Full
+            | ChanError::TooMany { .. }
             | ChanError::Refused { .. }
             | ChanError::Link { .. }) => DriverError::Device(e.to_string()),
         }
@@ -1825,8 +1836,14 @@ impl Driver for Iec104Driver {
         Some(PING)
     }
 
+    /// Bounds the open too: the connect and the TLS handshake (`t0` each)
+    /// and STARTDT (`t1`), for every address of a redundancy group.
     fn io_timeout(conn: &Conn) -> Duration {
-        conn.timeout() + Duration::from_secs(1)
+        let open = match conn {
+            Conn::TcpClient(c) => c.open_bound(),
+            Conn::TcpServer(_) | Conn::Serial101(_) => Duration::ZERO,
+        };
+        conn.timeout().max(open) + Duration::from_secs(1)
     }
 
     /// A poll may send the clock and two interrogations; each burst of an
@@ -2155,6 +2172,23 @@ mod tests {
         let e = parse(&bad).unwrap_err().to_string();
         assert!(!e.contains("SECRET"), "{e}");
         assert!(format!("{:?}", c.key).contains("***"));
+    }
+
+    #[test]
+    fn an_open_has_time_for_its_timers() {
+        let bound = |kv: &[(&str, Value)]| {
+            let mut v = vec![("host", Value::from("a"))];
+            v.extend_from_slice(kv);
+            let v = Value::Map(v.into_iter().map(|(k, v)| (k.to_owned(), v)).collect());
+            let m = wyrm_link_sdk::driver::params::normalize(&TcpClient::schema(), &v).unwrap();
+            let c = TcpClient::from_map(&m).unwrap();
+            Iec104Driver::io_timeout(&Conn::TcpClient(c)).as_secs_f64()
+        };
+        // t0 30 and t1 15 for each address
+        assert!(bound(&[]) > 45.0);
+        assert!(bound(&[("backup_hosts", Value::from("b, c"))]) > 30.0 + 3.0 * 15.0);
+        // a longer timeout still bounds a ping
+        assert!(bound(&[("timeout_ms", Value::UInt(100_000))]) > 100.0);
     }
 
     #[test]
