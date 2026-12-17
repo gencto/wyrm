@@ -34,6 +34,7 @@ Start with the root [README](../README.md): what WYRM is, a quick start with one
 | [iec104.md](iec104.md) | IEC 60870-5-104 as a controlling or a controlled station, and IEC 60870-5-101 lines (serial or TCP) as a controlling station: interrogation, spontaneous data, commands, register book |
 | [dlms.md](dlms.md) | DLMS/COSEM (IEC 62056) meters: wrapper, HDLC, optical probe, dial-in, object list as register book |
 | [mbus.md](mbus.md) | Wired M-Bus meters (EN 13757): serial or TCP gateway, scans, register book |
+| [can.md](can.md) | CAN / CAN FD over SocketCAN or a cannelloni bridge: DBC signals, J1939, DM1, CANopen |
 | [opcua.md](opcua.md) | OPC UA servers |
 | [s7.md](s7.md) | Siemens S7 PLCs |
 | [snmp.md](snmp.md) | SNMP v2c and v3 agents |

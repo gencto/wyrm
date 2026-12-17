@@ -27,8 +27,8 @@
     {
       "id": "opcua",
       "crate": "wyrm-link-opcua",
-      "title": "OPC UA client",
-      "summary": "Nodes of OPC UA servers as points: batched reads, typed writes, browse",
+      "title": "OPC UA client and server",
+      "summary": "Nodes of OPC UA servers as points (reads or subscriptions, typed writes, browse), and an OPC UA server for SCADA of its points or mirrored subtrees",
       "category": "Equipment",
       "version": "0.3.0",
       "wyrm_link": 1,
@@ -120,6 +120,34 @@
       "forms": {
         "builtin": "mbus",
         "process": "mbus"
+      }
+    },
+    {
+      "id": "can",
+      "crate": "wyrm-link-can",
+      "title": "CAN",
+      "summary": "CAN buses over SocketCAN (CAN FD) or a cannelloni UDP bridge: frames, DBC signals, J1939 with DM1, CANopen nodes",
+      "category": "Equipment",
+      "version": "0.3.0",
+      "wyrm_link": 1,
+      "min_broker": "0.1.0",
+      "forms": {
+        "builtin": "can",
+        "process": "can"
+      }
+    },
+    {
+      "id": "wmbus",
+      "crate": "wyrm-link-wmbus",
+      "title": "Wireless M-Bus",
+      "summary": "Wireless M-Bus meters (EN 13757-4, OMS) through an iM871A or AMB8465 stick or hex telegrams over TCP: T1/C1/S1, AES modes 5 and 7, meters heard and added",
+      "category": "Equipment",
+      "version": "0.3.0",
+      "wyrm_link": 1,
+      "min_broker": "0.1.0",
+      "forms": {
+        "builtin": "wmbus",
+        "process": "wmbus"
       }
     },
     {

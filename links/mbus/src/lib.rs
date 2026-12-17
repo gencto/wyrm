@@ -31,7 +31,8 @@
 //!   ([`Driver::listens`], [`Driver::arrivals`]): the scan puts arrivals on
 //!   the transport's queue.
 //!
-//! Not supported: wireless M-Bus, encrypted telegrams (security modes 5
+//! Not supported: wireless M-Bus (the `wmbus` link, `links/wmbus`, reads it
+//! with this crate's records), encrypted telegrams (security modes 5
 //! and 7), M-Bus slave mode, writes of records (SND_UD with data).
 
 #![forbid(unsafe_code)]
