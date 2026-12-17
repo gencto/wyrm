@@ -12,13 +12,19 @@
 //!   with placeholders), `origin`.
 //! - Send only: a webhook answers, it does not talk back. No edits in place.
 //! - `send_raw {method: "post", params}`: the JSON as given (config).
+//! - Optionally signed ([`sign`]): an HMAC-SHA-256 over the timestamp and the body, in one
+//!   header (`hmac`) or as Standard Webhooks (`standard`); the secret sealed in the store.
 //!
 //! Embedded as `Portable<WebhookLink>`, as a process (`--features process`) or as a WASM
 //! component (`--features wasm`).
 
+mod decode;
+pub mod sign;
+
 use serde_json::{json, Map as JsonMap, Value as Json};
 use wyrm_messenger::api::{
-    parse_json, BlocksShape, Body, Chat, Extra, Fail, Outgoing, Platform, RawMethod, Update,
+    parse_json, BlocksShape, Body, BotField, Chat, Extra, Fail, Outgoing, Platform, RawMethod,
+    SecretField, Update,
 };
 use wyrm_messenger::model::{parse_api, Format};
 use wyrm_messenger::render::{self, Escape};
@@ -79,7 +85,32 @@ pub const WEBHOOK: Platform = Platform {
     raw_refused_params: &[],
     poll: |_, _| None,
     updates: |_| Vec::<Update>::new(),
-    extra: Extra::NONE,
+    extra: Extra {
+        bot_fields: &[
+            BotField {
+                name: "signature",
+                display: "Signature",
+                about: "none; hmac: one header t=<unix>,v1=<hex HMAC-SHA-256 of \"<t>.<body>\">; standard: Standard Webhooks (webhook-id, webhook-timestamp, webhook-signature). The secret goes in Set token: signing_secret.",
+                choices: sign::Signature::NAMES,
+                default: "none",
+            },
+            BotField {
+                name: "signature_header",
+                display: "Signature header",
+                about: "hmac: the header's name (X-Wyrm-Signature).",
+                choices: &[],
+                default: "",
+            },
+        ],
+        secrets: &[SecretField {
+            name: sign::SIGNING_SECRET,
+            display: "Signing secret",
+            about: "The secret requests are signed with (standard: whsec_<base64>).",
+        }],
+        check_bot: sign::CHECK_BOT,
+        headers: Some(sign::HEADERS),
+        ..Extra::NONE
+    },
 };
 
 /// `send_raw` posts its params as they are: the webhook has no chats to check.

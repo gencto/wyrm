@@ -138,3 +138,18 @@ Three of the "not covered" items are built (owner's follow-up list of 2026-12-16
   client does not make; later work if asked).
 - Tested against a fake SMTP server (XOAUTH2, no AUTH) and a fake token endpoint on loopback; no
   real Microsoft 365 or Gmail tenant yet.
+
+## Amendment 2026-12-17: signed webhooks
+
+The webhook link signs its requests when asked (`signature` field, secret `signing_secret` in
+Set Token, both through `api::Extra`; the core's HTTPS client adds what `Extra::headers` returns
+for the exact body bytes it sends): `hmac` — one header (`X-Wyrm-Signature` or
+`signature_header`) `t=<unix>,v1=<hex HMAC-SHA-256(secret, "<t>.<body>")>`, the Stripe form most
+receivers can check in a few lines; `standard` — Standard Webhooks (`webhook-id`,
+`webhook-timestamp`, `webhook-signature: v1,<base64>`, `whsec_` secret), for receivers with
+its libraries. A signing bot without a secret fails its first message (`Fail::Auth`: `failed`,
+the message kept) rather than send it unsigned. Headers the client writes itself, `Authorization`,
+`Cookie` and `webhook-*` cannot be the signature header. The message id of `standard` is new
+for each attempt (it hashes the timestamp): a receiver that de-duplicates by it sees a retry as
+a new message. Fixed vectors: an own HMAC vector and the Standard Webhooks specification's
+example. Teams workflows check no signature: not offered there.

@@ -54,5 +54,49 @@ text. Formats `plain` (default) and `html` (values escaped for HTML).
 Any 2xx is delivered. 401, 403, 404 and 410 make the bot `failed` until a new Set Token (the URL
 is refused or gone); 429 holds it 30 s; 408 and 5xx back off and keep the message; any other 4xx
 drops that message (`failed`). `error` gives the status only, not the answer's text (it may
-repeat the secret URL): look in the receiver's log for the reason. The receiver authenticates by the secret
-URL over TLS; signed requests (Standard Webhooks HMAC) are not sent yet.
+repeat the secret URL): look in the receiver's log for the reason.
+
+## Signed requests
+
+Beside the secret URL a bot can sign every request with HMAC-SHA-256 over a timestamp and the
+exact body, so a receiver knows who sent it and can refuse a replayed one. Edit fields
+`signature` and `signature_header`; the secret goes in ▸ Set Token's `signing_secret` (sealed,
+never shown; a Set Token with only the secret keeps the URL, and the other way round). A signing
+bot without a secret stops (`failed`) at its first message instead of sending it unsigned.
+
+- `signature: hmac` — one header, `X-Wyrm-Signature` unless `signature_header` names another:
+
+  ```text
+  X-Wyrm-Signature: t=1800000000,v1=9521bffe9d4f8aa59b6e210a0ebe82864f661522be46e090b0ea38e422be22e4
+  ```
+
+  `t` is the Unix time in seconds, `v1` the lowercase hex of HMAC-SHA-256 with the secret's
+  bytes as the key over `<t>.<body>` (the form Stripe uses). The example is the body
+  `{"schema":"wyrm-message/1","text":"hi"}` signed with `whsec-test`.
+- `signature: standard` — [Standard Webhooks](https://www.standardwebhooks.com/): headers
+  `webhook-id` (`msg_<hex>`, new for each attempt), `webhook-timestamp` (Unix seconds) and
+  `webhook-signature: v1,<base64 HMAC-SHA-256 over "<id>.<timestamp>.<body>">`; the secret is
+  `whsec_<base64 of the key>` and the key is its decoded bytes. Their libraries (Svix, `standardwebhooks`
+  for Python, JavaScript, Go, …) verify it as is.
+
+### Checking a signature on the receiver
+
+Take the body **as received** (bytes, before any JSON parsing), recompute, compare in constant
+time, and refuse a timestamp more than five minutes from your clock:
+
+```python
+import hmac, hashlib, time
+
+def verify(body: bytes, header: str, secret: bytes, tolerance=300) -> bool:
+    parts = dict(p.split("=", 1) for p in header.split(","))
+    t = int(parts["t"])
+    if abs(time.time() - t) > tolerance:
+        return False
+    want = hmac.new(secret, f"{t}.".encode() + body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(want, parts["v1"])
+```
+
+n8n (Webhook node › *Raw body* + a Code node), Node-RED (`http in` with the raw body + a
+function node) and an own service do the same; Home Assistant webhooks have no signature check,
+so there the secret URL stays the only credential. The signature proves the sender, TLS keeps the
+body private; neither replaces the other.

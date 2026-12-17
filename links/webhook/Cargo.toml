@@ -26,6 +26,9 @@ wasm = ["dep:wyrm-link-guest"]
 wyrm-messenger.workspace = true
 wyrm-link-api.workspace = true
 serde_json.workspace = true
+# HMAC-SHA-256 and hex of signed requests; base64 of Standard Webhooks.
+wyrm-core.workspace = true
+base64.workspace = true
 wyrm-link-guest = { workspace = true, optional = true }
 wyrm-link-sdk = { workspace = true, optional = true }
 wyrm-link-portable = { workspace = true, optional = true }

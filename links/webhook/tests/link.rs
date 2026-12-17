@@ -133,3 +133,76 @@ fn webhook_posts_wyrm_messages_to_its_secret_url() {
         Value::UInt(_) | Value::Int(_)
     ));
 }
+
+#[test]
+fn signed_requests_carry_an_hmac_of_the_body() {
+    let api = Api::start();
+    let mut h = SimHost::new(api.port);
+    h.start();
+    // a header the HTTP client writes itself is no signature header
+    assert!(h
+        .invoke(
+            "",
+            "add_bot",
+            map(&[
+                ("name", s("x")),
+                ("api_url", s(&api.url())),
+                ("signature", s("hmac")),
+                ("signature_header", s("Content-Type")),
+            ]),
+        )
+        .is_err());
+    h.invoke(
+        "",
+        "add_bot",
+        map(&[
+            ("name", s("hooks")),
+            ("api_url", s(&api.url())),
+            ("signature", s("hmac")),
+            ("signature_header", s("X-Plant-Signature")),
+        ]),
+    )
+    .unwrap();
+    h.invoke(
+        "hooks",
+        "add_recipient",
+        map(&[("name", s("ops")), ("chat", s("ops"))]),
+    )
+    .unwrap();
+    // the URL without a signing secret: the first send stops the bot instead of going unsigned
+    h.invoke("hooks", "set_token", map(&[("token", s(&api.hook_url()))]))
+        .unwrap();
+    h.until("ready", |h| h.text("hooks/status") == "ready");
+    h.invoke("hooks", "send", map(&[("to", s("ops")), ("text", s("a"))]))
+        .unwrap();
+    h.until("failed", |h| h.text("hooks/status") == "failed");
+    assert!(h.text("hooks/error").contains("signing secret"));
+    assert!(api.hook_calls().is_empty());
+    // the secret alone keeps the URL
+    h.invoke(
+        "hooks",
+        "set_token",
+        map(&[("signing_secret", s("plant-secret"))]),
+    )
+    .unwrap();
+    h.until("ready", |h| h.text("hooks/status") == "ready");
+    h.invoke("hooks", "send", map(&[("to", s("ops")), ("text", s("b"))]))
+        .unwrap();
+    // the held message goes too, now signed
+    h.until("sent", |h| h.num("hooks/sent") == 2);
+    assert_eq!(api.hook_calls().len(), 2);
+    let call = api.hook_calls().pop().unwrap();
+    let sig = call
+        .headers
+        .iter()
+        .find(|(n, _)| n.eq_ignore_ascii_case("x-plant-signature"))
+        .map(|(_, v)| v.clone())
+        .unwrap();
+    let ts = h.now() / 1_000_000;
+    let body = call.body.to_string();
+    assert_eq!(
+        sig,
+        wyrm_link_webhook::sign::hmac_value(b"plant-secret", ts, body.as_bytes())
+    );
+    assert!(!h.logs.iter().any(|l| l.contains("plant-secret")));
+}

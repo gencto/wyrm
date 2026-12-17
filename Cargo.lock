@@ -7703,6 +7703,7 @@ dependencies = [
 name = "wyrm-link-webhook"
 version = "0.3.0"
 dependencies = [
+ "base64 0.22.1",
  "serde_json",
  "wyrm-core",
  "wyrm-link-api",
