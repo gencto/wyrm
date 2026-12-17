@@ -185,6 +185,7 @@ impl Admin {
             ),
         );
         let (admin_keys, mut limited_keys) = self.ctl.link_trust();
+        limited_keys.extend(self.ctl.section_keys(id, &self.ctl.link_grants(&def)));
         // a file-store link the host named takes the broker's `send`
         limited_keys.extend(self.ctl.backup_sender_key(id));
         reply.insert(

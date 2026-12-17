@@ -454,3 +454,161 @@ async fn a_mirror_writes_only_within_a_write_grant() {
     src.stop().await;
     srv.stop().await;
 }
+
+/// Who defines a mirror, or who may log in to a server with one, holds the
+/// whole subtree at the level its clients get.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mirror_is_defined_within_its_authors_rights() {
+    logs();
+    let d = dir();
+    let devices = map(&[(
+        "m",
+        map(&[
+            ("mirror", SRC.into()),
+            ("mirror_writable", Value::Bool(true)),
+            ("points", map(&[])),
+        ]),
+    )]);
+    let port = free_port();
+    let srv = server(port, devices, &d.0.join("srv"), Perm::Write).await;
+    let src = source(&srv).await;
+    let all = srv.key("**", "");
+    let act = |auth: Option<&[(&str, Perm)]>, path: &'static str, action, args| {
+        let mut c = srv.claims(&[(&all, Perm::Config)]);
+        c.auth = auth.map(|a| srv.claims(a).grants);
+        let tok = srv.sign(&c);
+        let srv = &srv;
+        async move {
+            let r = srv.invoke(path, action, args, Some(tok)).await;
+            status(&r[0].att)
+        }
+    };
+    let opcua = "wy/test/downstream/opcua/**";
+    let all_src = "wy/test/downstream/src/**";
+    let own: &[(&str, Perm)] = &[(opcua, Perm::Config)];
+    let reads: &[(&str, Perm)] = &[(opcua, Perm::Config), (all_src, Perm::Read)];
+    let writes: &[(&str, Perm)] = &[(opcua, Perm::Config), (all_src, Perm::Write)];
+    let part: &[(&str, Perm)] = &[
+        ("wy/test/downstream/src/line/**", Perm::None),
+        ("wy/test/downstream/**", Perm::Config),
+    ];
+    let denied = Some(Status::PermissionDenied);
+    let add = |name: &str, mirror: &str, writable: bool| {
+        map(&[
+            ("name", name.into()),
+            ("mirror", mirror.into()),
+            ("mirror_writable", Value::Bool(writable)),
+        ])
+    };
+    let temp = format!("{SRC}/**");
+    assert_eq!(
+        act(Some(own), "srv", "add_device", add("a", &temp, false)).await,
+        denied
+    );
+    assert_eq!(
+        act(Some(part), "srv", "add_device", add("a", &temp, false)).await,
+        denied
+    );
+    assert_eq!(
+        act(Some(reads), "srv", "add_device", add("a", &temp, true)).await,
+        denied
+    );
+    assert!(srv.ctx().meta("srv/a").is_none());
+    // no mirror, nothing to hold
+    assert_eq!(
+        act(Some(own), "srv", "add_device", add("p", "", false)).await,
+        Some(Status::Ok)
+    );
+    let mirror = map(&[("mirror", SRC.into())]);
+    assert_eq!(
+        act(Some(own), "srv/p", "edit", mirror.clone()).await,
+        denied
+    );
+    assert_eq!(
+        act(Some(reads), "srv/p", "edit", mirror).await,
+        Some(Status::Ok)
+    );
+    let write = map(&[
+        ("mirror", SRC.into()),
+        ("mirror_writable", Value::Bool(true)),
+    ]);
+    assert_eq!(act(Some(reads), "srv/p", "edit", write).await, denied);
+
+    // who logs in to the server reaches its mirrors
+    let login = |user: &str| {
+        map(&[
+            ("listen_port", Value::UInt(port.into())),
+            ("security_mode", "none".into()),
+            ("username", user.into()),
+            ("password", PASSWORD.into()),
+        ])
+    };
+    assert_eq!(act(Some(own), "srv", "edit", login("a")).await, denied);
+    assert_eq!(act(Some(reads), "srv", "edit", login("a")).await, denied);
+    let trust = map(&[("thumbprint", "00".repeat(20).into())]);
+    assert_eq!(act(Some(own), "srv", "trust_client", trust).await, denied);
+    assert_eq!(
+        act(Some(writes), "srv", "edit", login("a")).await,
+        Some(Status::Ok)
+    );
+    assert_eq!(act(None, "srv", "edit", login("b")).await, Some(Status::Ok));
+    src.stop().await;
+    srv.stop().await;
+}
+
+/// The value the tree stores of a link that is gone is not served as good,
+/// also to a client that asks only then; the link's return serves it again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mirror_of_a_link_that_is_gone_serves_no_stored_value() {
+    logs();
+    let d = dir();
+    let port = free_port();
+    let devices = map(&[("m", map(&[("mirror", SRC.into()), ("points", map(&[]))]))]);
+    let srv = server(port, devices, &d.0.join("srv"), Perm::Read).await;
+    let src = source(&srv).await;
+    let temp = format!("{SRC}/temp");
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    while !matches!(field(&mirror_status(&srv, "srv/m").await, "nodes"), Value::UInt(n) if n >= 3) {
+        assert!(tokio::time::Instant::now() < deadline, "listed");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    // the broker's storage of `~val`
+    let key = format!("{temp}/~val");
+    let replies = srv.session().get(&key).await.unwrap();
+    let stored = replies.recv_async().await.unwrap().into_result().unwrap();
+    let storage = srv.session().declare_queryable(&key).await.unwrap();
+    let answers = tokio::spawn(async move {
+        while let Ok(q) = storage.recv_async().await {
+            q.reply(stored.key_expr().clone(), stored.payload().clone())
+                .attachment(stored.attachment().cloned())
+                .await
+                .unwrap();
+        }
+    });
+    src.stop().await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let cli = client(
+        port,
+        map(&[]),
+        map(&[("temp", pt(&temp, false))]),
+        &d.0.join("cli"),
+    )
+    .await;
+    wait("the client polls", || {
+        val(&cli, "c1/rd/temp").is_some() || state(&cli, "c1/rd").as_deref() == Some("connected")
+    })
+    .await;
+    for _ in 0..20 {
+        assert!(!good(&cli, "c1/rd/temp", Value::Float(21.5)));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let src = source(&srv).await;
+    wait("the link is back", || {
+        good(&cli, "c1/rd/temp", Value::Float(21.5))
+    })
+    .await;
+    answers.abort();
+    cli.stop().await;
+    src.stop().await;
+    srv.stop().await;
+}

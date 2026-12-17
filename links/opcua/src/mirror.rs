@@ -51,7 +51,7 @@ use wyrm_core::{NodeMeta, Perm, Quality, Sample, Status, TypeCode, Value};
 use wyrm_link_sdk::driver::framework::{
     QUAL_COMM_FAIL, QUAL_CONFIG_ERROR, QUAL_DEVICE_ERROR, QUAL_DISCONNECTED, QUAL_STALE,
 };
-use wyrm_link_sdk::LinkCtx;
+use wyrm_link_sdk::{Caller, LinkCtx, LinkError};
 
 /// Levels below a mirror's prefix that are listed.
 pub const MAX_DEPTH: usize = 16;
@@ -107,6 +107,29 @@ impl Env {
             .map(|(_, p)| *p)
             .max()
             .unwrap_or(Perm::None)
+    }
+
+    /// `who` holds the subtree of param `mirror` at the level its clients
+    /// get: `read`, and `write` when it takes their Writes. Nothing to hold
+    /// without a mirror, or for a prefix no mirror runs on.
+    pub fn held_by(&self, who: &Caller, mirror: &str, writable: bool) -> Result<(), LinkError> {
+        if mirror.trim().is_empty() {
+            return Ok(());
+        }
+        let Ok(prefix) = prefix_of(mirror, &self.site, &self.link) else {
+            return Ok(());
+        };
+        let need = if writable { Perm::Write } else { Perm::Read };
+        if who.holds_subtree(&prefix, need) {
+            return Ok(());
+        }
+        Err(LinkError::new(
+            Status::PermissionDenied,
+            format!(
+                "mirror {prefix}: the caller needs {} on all of it",
+                need.name()
+            ),
+        ))
     }
 }
 
@@ -244,6 +267,11 @@ struct Var {
     sub: Option<AbortHandle>,
     /// A value arrived since it was subscribed.
     fresh: bool,
+    /// Its owner is gone: it reads `BadNoCommunication` whatever the tree
+    /// still stores, until the owner lists it again.
+    away: bool,
+    /// The last value followed, served again when the owner is back.
+    last: Option<DataValue>,
 }
 
 /// A node of a mirror.
@@ -464,16 +492,22 @@ impl Hub {
                 for c in &kids {
                     self.upsert(&mut st, dev, gen, key, depth, c);
                 }
+                // listed again: their owner is back
+                self.mark(&mut st, dev, false, |k| parent_of(k) == Some(key));
             }
             ListEvent::Added(c) | ListEvent::Changed(c) => {
                 self.upsert(&mut st, dev, gen, key, depth, &c)
             }
             ListEvent::Removed(name) => self.remove_subtree(&mut st, dev, &format!("{key}/{name}")),
-            ListEvent::Disconnected(None) => self.mark_subtree(&st, dev, key),
+            ListEvent::Disconnected(None) => self.mark(&mut st, dev, true, |k| covers(key, k)),
             ListEvent::Disconnected(Some(name)) => {
-                self.mark_subtree(&st, dev, &format!("{key}/{name}"))
+                let below = format!("{key}/{name}");
+                self.mark(&mut st, dev, true, |k| covers(&below, k));
             }
-            ListEvent::Connected(_) => {}
+            ListEvent::Connected(name) => {
+                let below = format!("{key}/{name}");
+                self.mark(&mut st, dev, false, |k| covers(&below, k));
+            }
         }
     }
 
@@ -542,6 +576,8 @@ impl Hub {
                     lease: None,
                     sub: None,
                     fresh: false,
+                    away: false,
+                    last: None,
                 })
             }
         };
@@ -606,23 +642,28 @@ impl Hub {
         }
     }
 
-    /// The owner of `key` went away: its variables read
-    /// `BadNoCommunication` until values come again.
-    fn mark_subtree(&self, st: &State, dev: &str, key: &str) {
+    /// The owner of the variables of `dev` that `of` picks by key went away
+    /// (they read `BadNoCommunication`) or is back (they read their last
+    /// value again).
+    fn mark(&self, st: &mut State, dev: &str, away: bool, of: impl Fn(&str) -> bool) {
         let Some(srv) = self.srv.get() else {
             return;
         };
-        for (id, n) in &st.nodes {
-            if n.dev == dev && n.var.is_some() && covers(key, &n.key) {
-                let dv = DataValue {
-                    value: Some(Variant::Empty),
-                    status: Some(StatusCode::BadNoCommunication),
-                    server_timestamp: Some(DateTime::now()),
-                    ..Default::default()
-                };
-                if let Err(e) = srv.nm.set_value(&srv.subs, id, None, dv) {
-                    debug!("opc ua mirror: disconnected variable: {e}");
-                }
+        for (id, n) in &mut st.nodes {
+            if n.dev != dev || !of(&n.key) {
+                continue;
+            }
+            let Some(v) = n.var.as_mut().filter(|v| v.away != away) else {
+                continue;
+            };
+            v.away = away;
+            let dv = if away {
+                no_owner()
+            } else {
+                v.last.clone().unwrap_or_else(waiting)
+            };
+            if let Err(e) = srv.nm.set_value(&srv.subs, id, None, dv) {
+                debug!("opc ua mirror: owner away or back: {e}");
             }
         }
     }
@@ -728,11 +769,16 @@ impl Hub {
         let Some(v) = n.var.as_mut() else {
             return;
         };
-        let dv = match ev {
+        let mut dv = match ev {
             ValEvent::Sample { sample, qual, .. } => data_value(v.ty, &sample, qual.as_deref()),
             ValEvent::Removed(_) => gone(),
         };
         v.fresh = true;
+        v.last = Some(dv.clone());
+        if v.away {
+            // what the tree stores of an owner that is gone is no value now
+            dv = no_owner();
+        }
         if let Err(e) = srv.nm.set_value(&srv.subs, id, None, dv) {
             debug!("opc ua mirror: value: {e}");
         }
@@ -754,6 +800,7 @@ impl Hub {
                     s.abort();
                 }
                 v.fresh = false;
+                v.last = None;
                 idle.push((id.clone(), n.dev.clone()));
             }
         }
@@ -1013,6 +1060,16 @@ fn variable(
     match ty {
         None => v.data_type(DataTypeId::BaseDataType).value_rank(-2),
         Some(t) => v.data_type(data_type_id(t)).value_rank(-1),
+    }
+}
+
+/// A variable whose owner is not connected.
+fn no_owner() -> DataValue {
+    DataValue {
+        value: Some(Variant::Empty),
+        status: Some(StatusCode::BadNoCommunication),
+        server_timestamp: Some(DateTime::now()),
+        ..Default::default()
     }
 }
 

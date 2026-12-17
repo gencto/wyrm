@@ -147,8 +147,8 @@ struct Auth {
     anonymous: bool,
     /// SHA-256 of the user name and of the password.
     writer: Option<([u8; 32], [u8; 32])>,
-    /// Thumbprints of the user certificates.
-    users: Vec<Thumbprint>,
+    /// The user certificates.
+    users: Vec<X509>,
 }
 
 #[async_trait]
@@ -193,19 +193,27 @@ impl AuthManager for Auth {
     /// The library has verified the token's signature with the user
     /// certificate's key (over the server certificate and nonce, with the
     /// policy of [`Auth::user_token_policies`]); the certificate must be
-    /// one of `user_certs_pem`.
+    /// one of `user_certs_pem` and within its validity dates.
     async fn authenticate_x509_identity_token(
         &self,
         endpoint: &ServerEndpoint,
         signing_thumbprint: &Thumbprint,
     ) -> Result<UserToken, Error> {
-        if endpoint.user_token_ids.contains(X509_USERS) && self.users.contains(signing_thumbprint) {
+        let known = self
+            .users
+            .iter()
+            .filter(|_| endpoint.user_token_ids.contains(X509_USERS))
+            .find(|x| x.thumbprint() == *signing_thumbprint);
+        if known.is_some_and(|x| {
+            x.is_time_valid(&opcua::types::DateTime::now().as_chrono())
+                .is_ok()
+        }) {
             return Ok(UserToken(WRITER.to_owned()));
         }
         tokio::time::sleep(LOGIN_DELAY).await;
         Err(Error::new(
             StatusCode::BadIdentityTokenRejected,
-            "unknown user certificate",
+            "unknown user certificate, or one outside its validity dates",
         ))
     }
 
@@ -379,9 +387,7 @@ impl InMemoryNodeManagerImpl for Nodes {
     ) -> Result<(), StatusCode> {
         // Checked under the lock (access levels, this user's included), sent
         // after it: the owner task takes the lock to serve the new value.
-        let mut asks: Vec<(usize, NodeId, Variant)> = Vec::new();
-        let mut mirrored: Vec<(usize, NodeId, Variant)> = Vec::new();
-        let hub = self.hub.upgrade();
+        let mut taken: Vec<(usize, NodeId, Variant)> = Vec::new();
         {
             let mut a = address_space.write();
             let type_tree = context.type_tree.read();
@@ -400,17 +406,18 @@ impl InMemoryNodeManagerImpl for Nodes {
                 } else if w.value().index_range != NumericRange::None {
                     w.set_status(StatusCode::BadWriteNotSupported);
                 } else if let Some(v) = w.value().value.value.clone() {
-                    let id = node.as_node().node_id().clone();
-                    if hub.as_ref().is_some_and(|h| h.owns(&id)) {
-                        mirrored.push((i, id, v));
-                    } else {
-                        asks.push((i, id, v));
-                    }
+                    taken.push((i, node.as_node().node_id().clone(), v));
                 } else {
                     w.set_status(StatusCode::BadNothingToDo);
                 }
             }
         }
+        // The hub is asked without the address space lock: it takes that lock
+        // while it holds its own.
+        let hub = self.hub.upgrade();
+        let (mirrored, asks): (Vec<_>, Vec<_>) = taken
+            .into_iter()
+            .partition(|(_, id, _)| hub.as_ref().is_some_and(|h| h.owns(id)));
         if let Some(h) = &hub {
             for (i, id, v) in mirrored {
                 let code = h.write(&id, &v).await;
@@ -486,6 +493,8 @@ pub struct Serving {
     /// The server's certificate store (for the actions).
     store: Option<PathBuf>,
     task: Option<JoinHandle<()>>,
+    /// Keeps `rejected/` of the store bounded.
+    _prune: Abort,
     /// The mirror devices.
     hub: Arc<Hub>,
 }
@@ -598,7 +607,7 @@ impl Serving {
             users: conn
                 .users
                 .iter()
-                .filter_map(|der| X509::from_der(der).ok().map(|x| x.thumbprint()))
+                .filter_map(|der| X509::from_der(der).ok())
                 .collect(),
         };
         let (server, handle) =
@@ -644,6 +653,7 @@ impl Serving {
             warn!(listen = %p.listen_host, port, "opc ua server: {n}");
         }
         info!(listen = %p.listen_host, port, "opc ua server listening");
+        let prune = Abort(Some(tokio::spawn(prune_rejected(store.clone()))));
         Ok(Serving {
             handle,
             nm,
@@ -659,6 +669,7 @@ impl Serving {
             note,
             store: Some(store),
             task: guard.0.take(),
+            _prune: prune,
             hub,
         })
     }
@@ -1131,6 +1142,25 @@ fn build(
 
 /// Aborts the server task if `open` is dropped half-way.
 struct Abort(Option<JoinHandle<()>>);
+
+/// How often the refused client certificates are counted.
+const PRUNE: Duration = Duration::from_secs(10);
+
+/// The library keeps every client certificate it refuses: only the newest
+/// [`pki::MAX_REJECTED`] stay.
+async fn prune_rejected(store: PathBuf) {
+    let mut tick = tokio::time::interval(PRUNE);
+    loop {
+        tick.tick().await;
+        let store = store.clone();
+        match tokio::task::spawn_blocking(move || pki::prune_rejected(&store)).await {
+            Ok(Ok(0)) => {}
+            Ok(Ok(n)) => debug!("opc ua server: {n} old rejected client certificates removed"),
+            Ok(Err(e)) => warn!("opc ua server: rejected client certificates: {e}"),
+            Err(e) => warn!("opc ua server: rejected client certificates: {e}"),
+        }
+    }
+}
 
 impl Drop for Abort {
     fn drop(&mut self) {

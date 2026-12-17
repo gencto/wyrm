@@ -14,7 +14,7 @@ use crate::{Client as Conn, Dev, Identity, Mode, Point, Policy};
 use futures_util::StreamExt;
 use opcua::client::{
     Client, ClientBuilder, IdentityToken, MonitoredItem, Session, SessionPollResult,
-    SubscriptionCallbacks,
+    SubscriptionActivity, SubscriptionCallbacks,
 };
 use opcua::crypto::{PrivateKey, SecurityPolicy, X509};
 use opcua::types::{
@@ -457,6 +457,8 @@ impl ClientSession {
             .map_err(|e| fail(e.status()))?;
         let (up_tx, up_rx) = oneshot::channel::<Result<(), StatusCode>>();
         let (dead_tx, dead_rx) = watch::channel(None);
+        let subs = Subs::default();
+        let pulse = subs.pulse.clone();
         let task = tokio::spawn(async move {
             let events = event_loop.enter();
             let mut events = std::pin::pin!(events);
@@ -469,6 +471,10 @@ impl ClientSession {
                         }
                     }
                     Some(Ok(SessionPollResult::ConnectionLost(code))) => break code,
+                    Some(Ok(SessionPollResult::Subscription(a))) => pulse
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .activity(&a, Instant::now()),
                     Some(Ok(_)) => {}
                     Some(Err(code)) => break code,
                     None => break StatusCode::BadConnectionClosed,
@@ -525,7 +531,7 @@ impl ClientSession {
             types: HashMap::new(),
             outcomes: Vec::new(),
             note,
-            subs: Subs::default(),
+            subs,
         })
     }
 
@@ -1021,10 +1027,56 @@ struct Subs {
     /// Items the server refused: the error, and when to ask again.
     refused: HashMap<ItemKey, (Instant, String)>,
     last: Last,
-    /// Set by a subscription status change that ends a subscription.
-    lost: Arc<Mutex<Option<StatusCode>>>,
+    pulse: Arc<Mutex<Pulse>>,
     next_handle: u32,
 }
+
+/// What the event loop and the subscriptions' callbacks heard of publishing.
+#[derive(Debug, Default)]
+struct Pulse {
+    /// A subscription status change that ends a subscription.
+    lost: Option<StatusCode>,
+    /// The last answer to a Publish (a keep-alive too), or when the first
+    /// subscription was made.
+    heard: Option<Instant>,
+    /// The server answers Publish with BadNoSubscription since then.
+    none: Option<Instant>,
+}
+
+impl Pulse {
+    fn activity(&mut self, a: &SubscriptionActivity, now: Instant) {
+        match a {
+            SubscriptionActivity::Publish => {
+                self.heard = Some(now);
+                self.none = None;
+            }
+            SubscriptionActivity::PublishFailed(StatusCode::BadNoSubscription) => {
+                self.none.get_or_insert(now);
+            }
+            SubscriptionActivity::PublishFailed(_) | SubscriptionActivity::FatalFailure(_) => {}
+        }
+    }
+
+    /// Why the subscriptions (of the longest publishing `interval`, kept by
+    /// the server for `lifetime`) are gone. BadNoSubscription may still
+    /// answer a Publish sent before a new subscription was made, so it
+    /// counts once no other answer came for two intervals.
+    fn gone(&self, now: Instant, interval: Duration, lifetime: Duration) -> Option<String> {
+        if let Some(code) = self.lost {
+            return Some(code.sub_code().name().to_owned());
+        }
+        let grace = interval * 2 + NONE_GRACE;
+        if self.none.is_some_and(|t| now.duration_since(t) >= grace) {
+            return Some(StatusCode::BadNoSubscription.sub_code().name().to_owned());
+        }
+        self.heard
+            .is_some_and(|t| now.duration_since(t) >= lifetime)
+            .then(|| format!("no Publish answer for {} s", lifetime.as_secs()))
+    }
+}
+
+/// See [`Pulse::gone`].
+const NONE_GRACE: Duration = Duration::from_secs(2);
 
 /// An item the server refused is asked for again after this.
 const REFUSED_RETRY: Duration = Duration::from_secs(30);
@@ -1247,13 +1299,25 @@ impl ClientSession {
     }
 
     /// A subscription the server ended (its lifetime ran out, the server
-    /// lost it): the session reopens and makes them again.
+    /// lost it) or no longer answers for: the session reopens and makes
+    /// them again, so no point keeps its last notification as good.
     fn check_subs(&self) -> Result<(), DriverError> {
-        match *self.subs.lost.lock().unwrap_or_else(|p| p.into_inner()) {
-            Some(code) => Err(DriverError::Transport(format!(
-                "subscription lost: {}",
-                code.sub_code().name()
-            ))),
+        if self.subs.ids.is_empty() {
+            return Ok(());
+        }
+        let (mut interval, mut lifetime) = (Duration::ZERO, Duration::ZERO);
+        {
+            // as the server revised them
+            let state = self.session.subscription_state().lock();
+            for s in self.subs.ids.values().filter_map(|id| state.get(*id)) {
+                let every = s.publishing_interval();
+                interval = interval.max(every);
+                lifetime = lifetime.max(every.saturating_mul(s.lifetime_count()));
+            }
+        }
+        let pulse = self.subs.pulse.lock().unwrap_or_else(|p| p.into_inner());
+        match pulse.gone(Instant::now(), interval, lifetime) {
+            Some(why) => Err(DriverError::Transport(format!("subscription lost: {why}"))),
             None => Ok(()),
         }
     }
@@ -1265,12 +1329,12 @@ impl ClientSession {
         }
         let (lifetime, keep_alive) = sub_counts(publish_ms);
         let last = self.subs.last.clone();
-        let lost = self.subs.lost.clone();
+        let pulse = self.subs.pulse.clone();
         let callbacks = SubscriptionCallbacks::new(
             move |n: StatusChangeNotification| {
                 if n.status.is_bad() {
                     debug!("opc ua subscription ended: {}", n.status);
-                    *lost.lock().unwrap_or_else(|p| p.into_inner()) = Some(n.status);
+                    pulse.lock().unwrap_or_else(|p| p.into_inner()).lost = Some(n.status);
                 }
             },
             move |dv: DataValue, item: &MonitoredItem| {
@@ -1296,6 +1360,11 @@ impl ClientSession {
         match r {
             Ok(id) => {
                 self.outcomes.push(Outcome::Reply(t0.elapsed()));
+                if self.subs.ids.is_empty() {
+                    let mut p = self.subs.pulse.lock().unwrap_or_else(|p| p.into_inner());
+                    p.heard = Some(Instant::now());
+                    p.none = None;
+                }
                 self.subs.ids.insert(publish_ms, id);
                 Ok(id)
             }
@@ -1781,5 +1850,89 @@ mod tests {
         assert!(
             identity_allowed(Identity::Username, Mode::None, "opc.tcp://127.0.0.1@plc1/").is_err()
         );
+    }
+
+    #[test]
+    fn publishing_that_stops_is_heard() {
+        let ms = Duration::from_millis;
+        let t0 = Instant::now();
+        let gone = |p: &Pulse, at: u64| p.gone(t0 + ms(at), ms(1000), ms(30_000));
+        let mut p = Pulse {
+            heard: Some(t0),
+            ..Pulse::default()
+        };
+        assert_eq!(gone(&p, 29_000), None);
+        assert!(gone(&p, 30_000).is_some(), "no answer for the lifetime");
+        // an answer to a Publish of before a new subscription: the next answer clears it
+        let none = SubscriptionActivity::PublishFailed(StatusCode::BadNoSubscription);
+        p.activity(&none, t0 + ms(1000));
+        assert_eq!(gone(&p, 4000), None);
+        p.activity(&SubscriptionActivity::Publish, t0 + ms(4000));
+        assert_eq!(gone(&p, 10_000), None);
+        p.activity(&none, t0 + ms(10_000));
+        p.activity(&none, t0 + ms(13_000));
+        assert_eq!(gone(&p, 14_000).as_deref(), Some("BadNoSubscription"));
+        let ended = Pulse {
+            lost: Some(StatusCode::BadTimeout),
+            ..Pulse::default()
+        };
+        assert_eq!(gone(&ended, 0).as_deref(), Some("BadTimeout"));
+    }
+
+    /// The server lost the subscription and tells only the next Publish
+    /// (BadNoSubscription): the polls fail instead of repeating the last
+    /// notification as good.
+    #[cfg(feature = "sim")]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_subscription_the_server_lost_fails_the_polls() {
+        use crate::sim;
+        use opcua::client::{services::DeleteSubscriptions, UARequest};
+        let dir = std::env::temp_dir().join(format!("wyrm-opcua-lost-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        sim::ensure_server_cert(&dir).unwrap();
+        let s = sim::spawn(sim::Options {
+            pki_dir: dir.clone(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        let map = |kv: &[(&str, Value)]| {
+            Value::Map(
+                kv.iter()
+                    .map(|(k, v)| ((*k).to_owned(), v.clone()))
+                    .collect(),
+            )
+        };
+        use wyrm_link_sdk::driver::Params;
+        let conn = Conn::from_value(&map(&[("endpoint", s.url().into())])).unwrap();
+        let dev = Dev::from_value(&map(&[
+            ("namespace_uri", sim::NS.into()),
+            ("subscribe", Value::Bool(true)),
+            ("publish_ms", Value::UInt(100)),
+        ]))
+        .unwrap();
+        let p = Point::from_value(&map(&[("node_id", "s=Line1.Double".into())])).unwrap();
+        let points = vec![("dbl".to_owned(), p)];
+        let mut c = ClientSession::open(&conn).await.unwrap();
+        assert!(c.poll_subscribed(&dev, &points).await[0].1.is_ok());
+        let ids: Vec<u32> = c.subs.ids.values().copied().collect();
+        assert_eq!(ids.len(), 1);
+        DeleteSubscriptions::new(&c.session)
+            .subscription_ids(ids)
+            .send(c.session.channel())
+            .await
+            .unwrap();
+        let until = Instant::now() + Duration::from_secs(20);
+        let why = loop {
+            match c.poll_subscribed(&dev, &points).await.remove(0).1 {
+                Err(e) => break e.to_string(),
+                Ok(_) => assert!(Instant::now() < until, "the last value stays good"),
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        };
+        assert!(why.contains("subscription lost"), "{why}");
+        drop(c);
+        s.stop().await;
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

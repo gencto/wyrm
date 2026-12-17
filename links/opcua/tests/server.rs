@@ -66,6 +66,11 @@ fn free_port() -> u16 {
 
 /// A certificate (PEM) and key (PEM) for `uri`.
 fn keypair(uri: &str) -> (String, String) {
+    keypair_for(uri, 30)
+}
+
+/// [`keypair`], valid for `days` from now.
+fn keypair_for(uri: &str, days: u32) -> (String, String) {
     let d = std::env::temp_dir().join(format!(
         "wyrm-opcua-server-kp-{}-{}",
         std::process::id(),
@@ -82,7 +87,7 @@ fn keypair(uri: &str) -> (String, String) {
         country: String::new(),
         state: String::new(),
         alt_host_names: alt,
-        certificate_duration_days: 30,
+        certificate_duration_days: days,
     };
     CertificateStore::create_certificate_and_key(&data, true, &cert, &key).unwrap();
     let pem = sim::pem("CERTIFICATE", &std::fs::read(&cert).unwrap());
@@ -733,6 +738,8 @@ async fn x509_users_log_in_as_the_writer() {
     let port = free_port();
     let (cert, key) = keypair("urn:test:user:alice");
     let (other, other_key) = keypair("urn:test:user:mallory");
+    // its last valid moment is when it was made
+    let (old, old_key) = keypair_for("urn:test:user:old", 0);
     let points = map(&[(
         "sp",
         served(
@@ -748,7 +755,7 @@ async fn x509_users_log_in_as_the_writer() {
             port,
             &[
                 ("security_mode", Value::from("none")),
-                ("user_certs_pem", Value::from(cert.as_str())),
+                ("user_certs_pem", Value::from(format!("{cert}\n{old}"))),
             ],
             &[("d1", points)],
         ),
@@ -794,27 +801,25 @@ async fn x509_users_log_in_as_the_writer() {
     cli.stop().await;
 
     // longer than the server's one second before a refusal
-    let mut wrong = as_user(&other, &other_key);
-    wrong.push(("request_timeout_ms", Value::UInt(5000)));
-    let bad = start_in(
-        client_tree(
-            &url,
-            &wrong,
-            &[("namespace_uri", SERVER_NS.into())],
-            map(&[("sp", pt("s=Line.Sp", &[]))]),
-        ),
-        &d.0.join("bad"),
-    )
-    .await;
-    wait("an unknown user certificate fails", || {
-        state(&bad, "c1").as_deref() == Some("failed")
-    })
-    .await;
-    assert!(
-        error(&bad, "c1").contains("IdentityToken"),
-        "{}",
-        error(&bad, "c1")
-    );
-    bad.stop().await;
+    for (who, c, k) in [("unknown", &other, &other_key), ("expired", &old, &old_key)] {
+        let mut wrong = as_user(c, k);
+        wrong.push(("request_timeout_ms", Value::UInt(5000)));
+        let bad = start_in(
+            client_tree(
+                &url,
+                &wrong,
+                &[("namespace_uri", SERVER_NS.into())],
+                map(&[("sp", pt("s=Line.Sp", &[]))]),
+            ),
+            &d.0.join(who),
+        )
+        .await;
+        wait(&format!("an {who} user certificate fails"), || {
+            assert_ne!(state(&bad, "c1/d1").as_deref(), Some("connected"), "{who}");
+            error(&bad, "c1").contains("IdentityToken")
+        })
+        .await;
+        bad.stop().await;
+    }
     srv.stop().await;
 }

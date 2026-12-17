@@ -795,6 +795,11 @@ fn the_alarm_link_has_keys_and_no_trust() {
     assert_eq!(gateway_scopes(&own, &flow.key), ["wy/s/downstream"]);
     let other = ctl.embedded_link_config("mock", Vec::new()).unwrap();
     assert!(!unbound(&other, "wy/s/storage"));
+    // a link with a grant there reads its callers' rights on that section only
+    let grants = vec![("wy/s/dataflows/f1".to_owned(), Perm::Read)];
+    let mirror = ctl.embedded_link_config("ua", grants).unwrap();
+    assert!(unbound(&mirror, "wy/s/dataflows") && !unbound(&mirror, "wy/s/storage"));
+    assert_eq!(gateway_scopes(&mirror, &flow.key), ["wy/s/downstream"]);
     assert!(crate::registry::validate_new_link_id(ALARM_LINK).is_err());
     let off = control("alarm-off", false, |_| {});
     off.prepare_alarm();

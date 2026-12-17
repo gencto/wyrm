@@ -44,7 +44,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 use wyrm_core::meta::{ActionResult, ParamMeta, Writable};
-use wyrm_core::{ActionMeta, NodeMeta, Perm, TypeCode, Value};
+use wyrm_core::{ActionMeta, NodeMeta, Perm, Status, TypeCode, Value};
 use wyrm_link_sdk::driver::params::{field, Kind, ParamSpec};
 use wyrm_link_sdk::driver::{
     Changed, Driver, DriverError, Framework, Level, Outcome, Params, PointId, Remote, Served,
@@ -58,6 +58,9 @@ tokio::task_local! {
     /// What a server's mirror devices read the tree with, while connection
     /// params are parsed.
     static MIRROR: Option<mirror::Env>;
+    /// Who invokes the action whose params are parsed (unset at start: the
+    /// stored config is the broker's).
+    static AUTHOR: Caller;
 }
 
 // ---------- parameters ----------
@@ -570,9 +573,9 @@ impl Params for Conn {
     }
 }
 
-/// Device parameters: a group of nodes on the connection.
+/// The params of a device as entered (see [`Dev`]).
 #[derive(Debug, Clone, PartialEq, wyrm_link_sdk::Params)]
-pub struct Dev {
+pub struct DevParams {
     #[param(
         default = "",
         display = "Namespace URI",
@@ -640,6 +643,39 @@ pub struct Dev {
         desc = "variables followed at once (monitored or just read)"
     )]
     pub mirror_max_monitored: u32,
+}
+
+/// A device: a group of nodes on the connection, or a mirror. A mirror opens
+/// a subtree to the server's clients, so who defines or edits one holds that
+/// subtree (ADR 0029, ADR 0066).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Dev(pub DevParams);
+
+impl std::ops::Deref for Dev {
+    type Target = DevParams;
+    fn deref(&self) -> &DevParams {
+        &self.0
+    }
+}
+
+impl Params for Dev {
+    fn schema() -> Vec<ParamSpec> {
+        DevParams::schema()
+    }
+
+    fn from_map(m: &BTreeMap<String, Value>) -> wyrm_link_sdk::Result<Self> {
+        let p = DevParams::from_map(m)?;
+        let env = MIRROR.try_with(|e| e.clone()).ok().flatten();
+        let who = AUTHOR.try_with(|w| w.clone()).ok();
+        if let (Some(env), Some(who)) = (env, who) {
+            env.held_by(&who, &p.mirror, p.mirror_writable)?;
+        }
+        Ok(Dev(p))
+    }
+
+    fn to_map(&self) -> BTreeMap<String, Value> {
+        self.0.to_map()
+    }
 }
 
 /// The params of a point as entered (see [`Point`]).
@@ -1112,6 +1148,34 @@ pub struct Opcua {
     inner: Framework<OpcuaDriver>,
     pki: Option<PathBuf>,
     env: mirror::Env,
+    ctx: LinkCtx,
+}
+
+wyrm_core::name_enum! {
+    /// The connection actions that change who opens sessions on a server:
+    /// whoever runs one holds every mirror of it.
+    enum SessionGate as "server session action" without codec {
+        Edit => "edit",
+        TrustClient => "trust_client",
+    }
+}
+
+impl Opcua {
+    /// Who may open sessions on a server (its params, `trust_client`) is
+    /// who reads, and writes, its mirrors: the caller holds each of them.
+    fn check_mirrors(&self, conn: &str, who: &Caller) -> wyrm_link_sdk::Result<()> {
+        let devs = self.ctx.meta(conn).and_then(|m| m.children);
+        for dev in devs.unwrap_or_default() {
+            let cfg = self.ctx.meta(&format!("{conn}/{dev}")).and_then(|m| m.cfg);
+            let Some(cfg) = cfg else { continue };
+            // a stored device that no longer reads is held as a whole
+            let p = DevParams::from_map(&cfg).map_err(|e| {
+                LinkError::new(Status::PermissionDenied, format!("device {dev}: {e}"))
+            })?;
+            self.env.held_by(who, &p.mirror, p.mirror_writable)?;
+        }
+        Ok(())
+    }
 }
 
 impl Link for Opcua {
@@ -1127,6 +1191,7 @@ impl Link for Opcua {
             let _ = tokio::task::spawn_blocking(move || pki::sweep(&root)).await;
         }
         let env = mirror::Env::of(&ctx);
+        let kept = ctx.clone();
         let inner = PKI
             .scope(
                 pki.clone(),
@@ -1136,7 +1201,12 @@ impl Link for Opcua {
                 ),
             )
             .await?;
-        Ok(Self { inner, pki, env })
+        Ok(Self {
+            inner,
+            pki,
+            env,
+            ctx: kept,
+        })
     }
 
     async fn on_set(
@@ -1147,7 +1217,11 @@ impl Link for Opcua {
     ) -> wyrm_link_sdk::Result<()> {
         PKI.scope(
             self.pki.clone(),
-            MIRROR.scope(Some(self.env.clone()), self.inner.on_set(path, value, who)),
+            MIRROR.scope(
+                Some(self.env.clone()),
+                // a param set through a leaf is checked as an edit is
+                AUTHOR.scope(who.clone(), self.inner.on_set(path, value, who)),
+            ),
         )
         .await
     }
@@ -1160,11 +1234,17 @@ impl Link for Opcua {
         who: &Caller,
         out: ReplySink,
     ) -> wyrm_link_sdk::Result<()> {
+        if SessionGate::from_name(action).is_some() && !path.contains('/') {
+            self.check_mirrors(path, who)?;
+        }
         PKI.scope(
             self.pki.clone(),
             MIRROR.scope(
                 Some(self.env.clone()),
-                self.inner.on_invoke(path, action, args, who, out),
+                AUTHOR.scope(
+                    who.clone(),
+                    self.inner.on_invoke(path, action, args, who, out),
+                ),
             ),
         )
         .await

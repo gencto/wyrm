@@ -656,6 +656,34 @@ pub fn rejected(store: &Path) -> Result<Vec<Rejected>, StoreError> {
     Ok(out)
 }
 
+/// Refused client certificates a server's store keeps.
+pub const MAX_REJECTED: usize = 100;
+
+/// Remove the oldest files of `rejected/` beyond [`MAX_REJECTED`]; how many
+/// went. Blocking.
+pub fn prune_rejected(store: &Path) -> Result<usize, StoreError> {
+    let dir = store.join("rejected");
+    let err = |e: std::io::Error| StoreError(format!("{}: {e}", dir.display()));
+    let mut files = Vec::new();
+    for e in fs::read_dir(&dir).map_err(err)? {
+        let e = e.map_err(err)?;
+        match e.metadata().and_then(|m| m.modified()) {
+            Ok(t) => files.push((t, e.path())),
+            // moved to `trusted/` meanwhile
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(err(e)),
+        }
+    }
+    files.sort_by(|a, b| b.cmp(a));
+    let old = files.split_off(files.len().min(MAX_REJECTED));
+    for (_, f) in &old {
+        fs::remove_file(f)
+            .or_else(wyrm_core::files::gone_ok)
+            .map_err(err)?;
+    }
+    Ok(old.len())
+}
+
 /// Move the rejected certificate of `thumbprint` (hex, any case) to
 /// `trusted/`. `Ok(false)`: no such certificate. Blocking.
 pub fn trust_rejected(store: &Path, thumbprint: &str) -> Result<bool, StoreError> {
@@ -969,5 +997,24 @@ mod tests {
         let e = own_from_pem(&root, &cert_pem, "secret-key-text").unwrap_err();
         assert!(!e.contains("secret-key-text"), "{e}");
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn rejected_certificates_are_bounded() {
+        let store = tmp("rejected");
+        let dir = store.join("rejected");
+        fs::create_dir_all(&dir).unwrap();
+        let t0 = std::time::SystemTime::now() - std::time::Duration::from_secs(10_000);
+        for i in 0..MAX_REJECTED + 5 {
+            let f = fs::File::create(dir.join(format!("{i:04}.der"))).unwrap();
+            let secs = u64::try_from(i).unwrap();
+            f.set_modified(t0 + std::time::Duration::from_secs(secs))
+                .unwrap();
+        }
+        assert_eq!(prune_rejected(&store).unwrap(), 5);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), MAX_REJECTED);
+        assert!(!dir.join("0004.der").exists() && dir.join("0005.der").exists());
+        assert_eq!(prune_rejected(&store).unwrap(), 0);
+        let _ = fs::remove_dir_all(&store);
     }
 }

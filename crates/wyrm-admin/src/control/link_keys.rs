@@ -3,6 +3,15 @@
 
 use super::*;
 
+wyrm_core::name_enum! {
+    /// The site sections where a link reads its callers' rights
+    /// ([`Control::section_keys`]).
+    enum ActsOn as "site section" without codec {
+        Dataflows => "dataflows",
+        Storage => "storage",
+    }
+}
+
 impl Control {
     /// Keys a link verifies `ptok`s with: the admin keys, and capped keys
     /// (`link_keys` plus the signing key of every agent link, at `write`).
@@ -75,26 +84,8 @@ impl Control {
             // link itself in a loop); the app cannot tell its own subtree from a point key
             let own = self.requester_key_of(id);
             limited_keys.retain(|k| Some(k.key) != own);
-            // It acts with its callers' rights (a watch, a query, an upstream keeps its author's
-            // `auth`, ADR 0029) on this site's `dataflows` and `storage` too, and the verifier
-            // caps `auth` to what a signer is trusted with. So the keys trusted there already
-            // (the storage link and the flow engine trust them: the gateway's at config, the
-            // upstream brokers' as `upstream_trust` says) are trusted on those sections here too;
-            // the flow and agent keys are not. The link answers only under `downstream/<id>`, so
-            // these entries widen no request it accepts, only the `auth` it keeps.
-            let site = &self.cfg.site;
-            let sections = [format!("wy/{site}/dataflows"), format!("wy/{site}/storage")];
-            limited_keys.extend(self.cfg.control_keys.iter().map(|&key| {
-                wyrm_link_sdk::LimitedKey {
-                    key,
-                    cap: Perm::Config,
-                    scopes: sections.to_vec(),
-                    subject: None,
-                }
-            }));
-            limited_keys.extend(self.upstream_trust("dataflows"));
-            limited_keys.extend(self.upstream_trust("storage"));
         }
+        limited_keys.extend(self.section_keys(id, &grants));
         // a file-store link the host named takes the broker's `send`
         limited_keys.extend(self.backup_sender_key(id));
         lcfg.admin_keys = admin_keys;
@@ -103,6 +94,53 @@ impl Control {
         lcfg.data_dir = Some(self.link_data_dir(id)?);
         lcfg.grants = grants;
         Ok(lcfg)
+    }
+
+    /// The keys trusted on this site's `dataflows` and `storage` by a link that acts with its
+    /// callers' rights there: a built-in app (a watch, a query, an upstream keeps its author's
+    /// `auth`, ADR 0029) on both, another link on the sections its grants reach (an OPC UA
+    /// mirror checks who defines it, ADR 0066). The verifier caps `auth` to what a signer is
+    /// trusted with, so the keys trusted there already (the storage link and the flow engine
+    /// trust them: the gateway's at config, the upstream brokers' as `upstream_trust` says) are
+    /// trusted on those sections here too; the flow and agent keys are not. The link answers
+    /// only under `downstream/<id>`, so these entries widen no request it accepts, only the
+    /// `auth` it reads.
+    pub(super) fn section_keys(
+        &self,
+        id: &str,
+        grants: &[(String, Perm)],
+    ) -> Vec<wyrm_link_sdk::LimitedKey> {
+        let reached = |scope: &str| {
+            BUILTIN_LINKS.contains(&id)
+                || grants.iter().any(|(g, _)| {
+                    g.strip_prefix(scope)
+                        .is_some_and(|r| r.is_empty() || r.starts_with('/'))
+                })
+        };
+        let sections: Vec<(&str, String)> = ActsOn::ALL
+            .iter()
+            .map(|s| (s.name(), format!("wy/{}/{}", self.cfg.site, s.name())))
+            .filter(|(_, scope)| reached(scope))
+            .collect();
+        if sections.is_empty() {
+            return Vec::new();
+        }
+        let scopes: Vec<String> = sections.iter().map(|(_, scope)| scope.clone()).collect();
+        let mut out: Vec<wyrm_link_sdk::LimitedKey> = self
+            .cfg
+            .control_keys
+            .iter()
+            .map(|&key| wyrm_link_sdk::LimitedKey {
+                key,
+                cap: Perm::Config,
+                scopes: scopes.clone(),
+                subject: None,
+            })
+            .collect();
+        for (section, _) in &sections {
+            out.extend(self.upstream_trust(section));
+        }
+        out
     }
 
     /// The requester key of a link with grants, one limited key per grant:

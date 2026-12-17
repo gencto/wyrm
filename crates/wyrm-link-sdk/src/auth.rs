@@ -129,6 +129,37 @@ impl Caller {
         };
         c.max.min(cap).min(person)
     }
+
+    /// Whether the caller holds `need` on `prefix` and on every key below it
+    /// (an action that opens a whole subtree to others): [`Caller::perm_on`]
+    /// the prefix, and, for a person (`auth`), on each key inside it. The
+    /// grants are taken in order, as for one key: a grant below `need` that
+    /// touches the subtree refuses it, one that covers all of it accepts it,
+    /// one that covers a part leaves the rest to the grants after it.
+    pub fn holds_subtree(&self, prefix: &str, need: Perm) -> bool {
+        if self.perm_on(prefix) < need {
+            return false;
+        }
+        let Some(auth) = self.claims.as_ref().and_then(|c| c.auth.as_ref()) else {
+            return true;
+        };
+        let Ok(all) = OwnedKeyExpr::try_from(format!("{prefix}/**")) else {
+            return false;
+        };
+        for g in auth {
+            let Ok(k) = keyexpr::new(&g.k) else { continue };
+            if !k.intersects(&all) {
+                continue;
+            }
+            if g.p < need {
+                return false;
+            }
+            if k.includes(&all) {
+                return true;
+            }
+        }
+        false
+    }
 }
 
 /// `key` is `scope` or below it.
@@ -673,6 +704,60 @@ mod tests {
         };
         assert_eq!(denied.perm_on("wy/s/downstream/plc1/p/~val"), Perm::None);
         assert_eq!(denied.perm_on("wy/s/downstream/plc2/p/~val"), Perm::Write);
+    }
+
+    /// A subtree is held only when every key of it is: a grant below the
+    /// need on a part refuses it wherever it stands before the wide one.
+    #[test]
+    fn a_subtree_is_held_whole() {
+        let who = |auth: Option<Vec<Grant>>, max: Perm| {
+            let c = PtokClaims {
+                sub: "user:op".into(),
+                roles: Vec::new(),
+                grants: Vec::new(),
+                max,
+                iat: 0,
+                exp: 0,
+                jti: [0; 16],
+                site: "s".into(),
+                auth,
+                args: None,
+            };
+            Caller {
+                claims: Some(c),
+                ..Caller::default()
+            }
+        };
+        let plc = "wy/s/downstream/plc1";
+        let held = |auth: Vec<Grant>, need| who(Some(auth), Perm::Config).holds_subtree(plc, need);
+        let wide = || g("wy/s/**", Perm::Read);
+        assert!(held(vec![wide()], Perm::Read));
+        assert!(!held(vec![wide()], Perm::Write));
+        assert!(!held(Vec::new(), Perm::Read));
+        let part = |p| g("wy/s/downstream/plc1/line/**", p);
+        assert!(!held(vec![part(Perm::None), wide()], Perm::Read));
+        assert!(held(vec![part(Perm::Write), wide()], Perm::Read));
+        assert!(!held(vec![part(Perm::Write), wide()], Perm::Write));
+        assert!(
+            held(vec![wide(), part(Perm::None)], Perm::Read),
+            "first match decides"
+        );
+        assert!(
+            !held(vec![part(Perm::Read)], Perm::Read),
+            "a part is not the whole"
+        );
+        assert!(
+            !held(vec![g(plc, Perm::Write)], Perm::Read),
+            "the node alone"
+        );
+        assert!(held(
+            vec![g("wy/s/downstream/plc2/**", Perm::None), wide()],
+            Perm::Read
+        ));
+        // no person named: the token's max, never more
+        assert!(who(None, Perm::Config).holds_subtree(plc, Perm::Write));
+        assert!(!who(None, Perm::Read).holds_subtree(plc, Perm::Write));
+        assert!(!Caller::default().holds_subtree(plc, Perm::Read));
     }
 
     fn g(k: &str, p: Perm) -> Grant {
