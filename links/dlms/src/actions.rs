@@ -1,8 +1,9 @@
 //! The driver actions of the DLMS link (ADR 0059 part 4): the register
 //! book (`read_register_book`, `create_from_book`), one attribute or method
 //! of any object (`read_object`, `write_object`, `invoke_method`), the
-//! clock (`read_clock`, `set_clock`), a profile's buffer (`read_profile`)
-//! and the sessions of a listener (`sessions`).
+//! clock (`read_clock`, `set_clock`), a profile's buffer (`read_profile`),
+//! the pushes (`recent_pushes`, `read_push_setup`, `create_from_push`) and
+//! the sessions of a listener (`sessions`).
 
 use crate::axdr::{Data, DateTime, Tag};
 use crate::book::{self, Row};
@@ -28,6 +29,9 @@ pub const READ_CLOCK: &str = "read_clock";
 pub const SET_CLOCK: &str = "set_clock";
 pub const READ_PROFILE: &str = "read_profile";
 pub const SESSIONS: &str = "sessions";
+pub const RECENT_PUSHES: &str = "recent_pushes";
+pub const READ_PUSH_SETUP: &str = "read_push_setup";
+pub const CREATE_FROM_PUSH: &str = "create_from_push";
 
 /// `read_register_book`.
 #[derive(Args)]
@@ -158,6 +162,299 @@ struct ReadProfile {
     max_rows: u64,
 }
 
+/// `read_push_setup`.
+#[derive(Args)]
+struct ReadPushSetup {
+    #[param(
+        display = "Push setup",
+        default = String::from("0.0.25.9.0.255"),
+        placeholder = "0.0.25.9.0.255",
+        desc = "The OBIS code of the push setup object (class 40)."
+    )]
+    setup: String,
+}
+
+/// `create_from_push`.
+#[derive(Args)]
+struct CreateFromPush {
+    #[param(
+        display = "Push setup",
+        default = String::from("0.0.25.9.0.255"),
+        placeholder = "0.0.25.9.0.255"
+    )]
+    setup: String,
+    #[param(display = "Folder", default = String::from("push"))]
+    folder: String,
+    #[param(
+        display = "Merge",
+        default = true,
+        desc = "Add only the points the meter does not have; the others keep their settings and history."
+    )]
+    merge: bool,
+    #[param(
+        display = "Overwrite",
+        default = false,
+        desc = "Replace a folder of that name with everything in it."
+    )]
+    overwrite: bool,
+    #[param(
+        display = "Poll rate (s)",
+        default = 10.0,
+        min = 0.1,
+        max = 86_400.0,
+        desc = "How often the points take the last notification (no request to the meter)."
+    )]
+    poll_s: f64,
+}
+
+/// One entry of a `push_object_list`.
+struct PushEntry {
+    class_id: ClassId,
+    obis: Obis,
+    attribute: i8,
+    data_index: u16,
+}
+
+wyrm_core::name_enum! {
+    /// The columns of `read_push_setup`.
+    pub enum PushColumn as "push column" without codec {
+        Index => "index",
+        ClassId => "class_id",
+        Obis => "obis",
+        Attribute => "attribute",
+        DataIndex => "data_index",
+        Name => "name",
+    }
+}
+
+impl PushEntry {
+    fn of(d: &Data) -> Option<PushEntry> {
+        match d.items()? {
+            [Data::LongUnsigned(class_id), Data::OctetString(ln), Data::Integer(attribute), Data::LongUnsigned(data_index), ..] => {
+                Some(PushEntry {
+                    class_id: ClassId(*class_id),
+                    obis: Obis::from_slice(ln)?,
+                    attribute: *attribute,
+                    data_index: *data_index,
+                })
+            }
+            _ => None,
+        }
+    }
+
+    fn cell(&self, c: PushColumn, index: usize) -> Value {
+        match c {
+            PushColumn::Index => Value::UInt(u64::try_from(index).unwrap_or(u64::MAX)),
+            PushColumn::ClassId => Value::UInt(u64::from(self.class_id.0)),
+            PushColumn::Obis => Value::Str(self.obis.to_string()),
+            PushColumn::Attribute => Value::Int(i64::from(self.attribute)),
+            PushColumn::DataIndex => Value::UInt(u64::from(self.data_index)),
+            PushColumn::Name => Value::from(
+                self.obis
+                    .name()
+                    .unwrap_or_else(|| obis::class_name(self.class_id)),
+            ),
+        }
+    }
+
+    /// The point id: the OBIS code, `.a<n>` for another attribute than 2,
+    /// `.e<n>` for one element of it.
+    fn id(&self) -> String {
+        let mut id = self.obis.to_string();
+        if self.attribute != 2 {
+            id.push_str(&format!(".a{}", self.attribute));
+        }
+        if self.data_index > 0 {
+            id.push_str(&format!(".e{}", self.data_index));
+        }
+        id
+    }
+}
+
+/// The push object list of `setup` (attribute 2 of a push setup).
+async fn push_entries(
+    t: &mut Transport,
+    dev: &Dev,
+    setup: Obis,
+) -> Result<Vec<PushEntry>, LinkError> {
+    let what = AttrRef::new(ClassId::PUSH_SETUP, setup, 2);
+    let list = get(t, dev, &what, None).await?;
+    let items = match &list {
+        Data::Array(items) => items,
+        _ => {
+            return Err(LinkError::new(
+                Status::InvalidMessage,
+                format!("{what}: not a push object list"),
+            ))
+        }
+    };
+    items
+        .iter()
+        .map(|d| {
+            PushEntry::of(d).ok_or_else(|| {
+                LinkError::new(
+                    Status::InvalidMessage,
+                    format!("{what}: an entry that is no object definition"),
+                )
+            })
+        })
+        .collect()
+}
+
+async fn read_push_setup(
+    t: &mut Transport,
+    dev: &Dev,
+    a: ReadPushSetup,
+) -> Result<Value, LinkError> {
+    let setup = parse_obis(&a.setup)?;
+    let entries = push_entries(t, dev, setup).await?;
+    let rows = entries
+        .iter()
+        .enumerate()
+        .map(|(i, e)| {
+            Value::Map(
+                PushColumn::ALL
+                    .iter()
+                    .map(|c| (c.name().to_owned(), e.cell(*c, i)))
+                    .collect(),
+            )
+        })
+        .collect();
+    let columns = PushColumn::NAMES.iter().map(|n| (*n).to_owned()).collect();
+    Ok(book::table_value(columns, rows))
+}
+
+async fn create_from_push(
+    t: &mut Transport,
+    dev: &Dev,
+    a: CreateFromPush,
+) -> Result<Value, LinkError> {
+    let setup = parse_obis(&a.setup)?;
+    let entries = push_entries(t, dev, setup).await?;
+    // the units of the registers' values, when they can be read
+    let units: Vec<(usize, AttrRef)> = entries
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| e.data_index == 0)
+        .filter_map(|(i, e)| {
+            obis::scaler_attribute(e.class_id, e.attribute)
+                .map(|s| (i, AttrRef::new(e.class_id, e.obis, s)))
+        })
+        .collect();
+    let mut unit_of: BTreeMap<usize, String> = BTreeMap::new();
+    if !units.is_empty() {
+        let (s, login) = t.route(dev).map_err(not_routed)?;
+        let max_list = usize::from(dev.p.max_list.max(1));
+        for chunk in units.chunks(max_list) {
+            let attrs: Vec<AttrRef> = chunk.iter().map(|(_, a)| *a).collect();
+            let got = match s.get_many(&login, &attrs).await {
+                Ok(got) => got,
+                Err(e) => {
+                    trace!("push units: {e}");
+                    break;
+                }
+            };
+            for ((i, _), r) in chunk.iter().zip(got) {
+                let unit = r
+                    .ok()
+                    .and_then(|d| convert::scaler_unit(&d))
+                    .and_then(|(_, u)| obis::unit_symbol(u));
+                if let Some(u) = unit {
+                    unit_of.insert(*i, u.to_owned());
+                }
+            }
+        }
+    }
+    let ids = unique(entries.iter().map(PushEntry::id));
+    let points: BTreeMap<String, Value> = entries
+        .iter()
+        .enumerate()
+        .zip(ids)
+        // the push setup's own logical name says which setup pushed
+        .filter(|((_, e), _)| e.class_id != ClassId::PUSH_SETUP)
+        .map(|((i, e), id)| {
+            let p = PointFields {
+                obis: e.obis.to_string(),
+                class_id: e.class_id.0,
+                attribute: e.attribute,
+                element: String::new(),
+                // an element of an attribute is pushed as it is
+                scaler: if e.data_index == 0 {
+                    ScalerMode::Auto
+                } else {
+                    ScalerMode::None
+                },
+                unit: unit_of.remove(&i).unwrap_or_default(),
+                poll_s: a.poll_s,
+                writable: false,
+                source: crate::Source::Push,
+                push_index: u16::try_from(i).unwrap_or(u16::MAX),
+                push_setup: setup.to_string(),
+            };
+            (id, p.to_value())
+        })
+        .collect();
+    Ok(map([
+        ("folder", Value::Str(a.folder)),
+        ("merge", Value::Bool(a.merge)),
+        ("overwrite", Value::Bool(a.overwrite)),
+        ("points", Value::Map(points)),
+    ]))
+}
+
+wyrm_core::name_enum! {
+    /// The columns of `recent_pushes`.
+    pub enum RecentColumn as "recent push column" without codec {
+        Setup => "setup",
+        Received => "received",
+        Time => "time",
+        Index => "index",
+        Type => "type",
+        Value => "value",
+    }
+}
+
+/// The last notification of each push setup, one row per element.
+async fn recent_pushes(t: &mut Transport, dev: &Dev) -> Result<Value, LinkError> {
+    let image = crate::collect(t, dev).await.map_err(not_routed)?;
+    let mut rows = Vec::new();
+    for last in image.all() {
+        let n = &last.notification;
+        let setup = n.setup().map_or(Value::Null, |s| Value::Str(s.to_string()));
+        let time = n.time_text().map_or(Value::Null, Value::Str);
+        let items: Vec<&Data> = match n.body.items() {
+            Some(items) => items.iter().collect(),
+            None => vec![&n.body],
+        };
+        for (i, d) in items.into_iter().enumerate() {
+            let cells = RecentColumn::ALL.iter().map(|c| {
+                let v = match c {
+                    RecentColumn::Setup => setup.clone(),
+                    RecentColumn::Received => Value::UInt(last.at_us),
+                    RecentColumn::Time => time.clone(),
+                    RecentColumn::Index => Value::UInt(u64::try_from(i).unwrap_or(u64::MAX)),
+                    RecentColumn::Type => Value::from(d.tag().name()),
+                    RecentColumn::Value => convert::to_value(d),
+                };
+                (c.name().to_owned(), v)
+            });
+            rows.push(Value::Map(cells.collect()));
+        }
+    }
+    let columns = RecentColumn::NAMES
+        .iter()
+        .map(|n| (*n).to_owned())
+        .collect();
+    let mut out = book::table_map(columns, rows);
+    out.insert("received".to_owned(), Value::UInt(image.received));
+    out.insert("refused".to_owned(), Value::UInt(image.refused));
+    out.insert(
+        "last_error".to_owned(),
+        image.last_error.clone().map_or(Value::Null, Value::Str),
+    );
+    Ok(Value::Map(out))
+}
+
 /// The driver actions of a level and kind.
 pub fn declared(level: Level, kind: &str) -> Vec<(&'static str, ActionMeta)> {
     let map = || ActionResult::Type(TypeCode::Map);
@@ -229,6 +526,27 @@ pub fn declared(level: Level, kind: &str) -> Vec<(&'static str, ActionMeta)> {
                     .level(Perm::Read)
                     .display("Read profile")
                     .timeout_ms(LONG_MS)
+                    .result(map()),
+            ),
+            (
+                RECENT_PUSHES,
+                <()>::action()
+                    .level(Perm::Read)
+                    .display("Recent pushes")
+                    .result(map()),
+            ),
+            (
+                READ_PUSH_SETUP,
+                ReadPushSetup::action()
+                    .level(Perm::Read)
+                    .display("Read push setup")
+                    .result(map()),
+            ),
+            (
+                CREATE_FROM_PUSH,
+                CreateFromPush::action()
+                    .level(Perm::Config)
+                    .display("Create from push")
                     .result(map()),
             ),
         ],
@@ -360,6 +678,12 @@ async fn device(
             set_clock(t, dev).await
         }
         READ_PROFILE => read_profile(t, dev, ReadProfile::decode(args())?).await,
+        RECENT_PUSHES => {
+            <()>::decode(args())?;
+            recent_pushes(t, dev).await
+        }
+        READ_PUSH_SETUP => read_push_setup(t, dev, ReadPushSetup::decode(args())?).await,
+        CREATE_FROM_PUSH => create_from_push(t, dev, CreateFromPush::decode(args())?).await,
         _ => Err(LinkError::not_supported(format!("action {action}"))),
     }
 }
@@ -463,6 +787,9 @@ async fn create_from_book(
                 unit: r.unit.clone(),
                 poll_s: a.poll_s,
                 writable: false,
+                source: crate::Source::Poll,
+                push_index: 0,
+                push_setup: String::new(),
             };
             (r.id.clone(), p.to_value())
         })
@@ -477,7 +804,7 @@ async fn create_from_book(
 
 /// The folder `create_from_book` answered, as the framework imports it.
 pub fn convert_folder(action: &str, args: &Value) -> Result<FolderImport, LinkError> {
-    if action != CREATE_FROM_BOOK {
+    if action != CREATE_FROM_BOOK && action != CREATE_FROM_PUSH {
         return Err(LinkError::not_supported(format!("action {action}")));
     }
     let a = FolderAnswer::decode(args.clone())?;

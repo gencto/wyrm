@@ -414,6 +414,65 @@ pub fn action_normal(invoke: u8, method: &MethodRef, args: Option<&Data>) -> Vec
     out
 }
 
+/// A `DataBlock-SA`: last-block, block-number, raw-data.
+fn put_block(last: bool, block: u32, raw: &[u8], out: &mut Vec<u8>) {
+    out.push(u8::from(last));
+    out.extend_from_slice(&block.to_be_bytes());
+    put_len(out, raw.len());
+    out.extend_from_slice(raw);
+}
+
+fn read_block(r: &mut Reader<'_>) -> Result<(bool, u32, Vec<u8>), AxdrError> {
+    let last = r.u8()? != 0;
+    let block = r.u32()?;
+    let n = r.length()?;
+    Ok((last, block, r.take(n)?.to_vec()))
+}
+
+/// Octets a block request adds to its raw data at most: the APDU's tag,
+/// kind and invoke id, a descriptor and its access selection, and the
+/// `DataBlock-SA` header with a length of up to three octets.
+pub const BLOCK_HEADER: usize = 3 + 9 + 1 + 1 + 4 + 3;
+
+/// `Set-Request-With-First-Datablock`: `attr`, then the first part of the
+/// value's encoding.
+pub fn set_first_block(invoke: u8, attr: &AttrRef, last: bool, block: u32, raw: &[u8]) -> Vec<u8> {
+    let mut out = vec![ApduTag::SetRequest.code(), 0x02, invoke_byte(invoke)];
+    attr.encode(&mut out);
+    out.push(0);
+    put_block(last, block, raw, &mut out);
+    out
+}
+
+/// `Set-Request-With-Datablock`: the next part.
+pub fn set_block(invoke: u8, last: bool, block: u32, raw: &[u8]) -> Vec<u8> {
+    let mut out = vec![ApduTag::SetRequest.code(), 0x03, invoke_byte(invoke)];
+    put_block(last, block, raw, &mut out);
+    out
+}
+
+/// `Action-Request-With-First-Pblock`: `method`, then the first part of
+/// the argument's encoding.
+pub fn action_first_block(
+    invoke: u8,
+    method: &MethodRef,
+    last: bool,
+    block: u32,
+    raw: &[u8],
+) -> Vec<u8> {
+    let mut out = vec![ApduTag::ActionRequest.code(), 0x04, invoke_byte(invoke)];
+    method.encode(&mut out);
+    put_block(last, block, raw, &mut out);
+    out
+}
+
+/// `Action-Request-With-Pblock`: the next part.
+pub fn action_block(invoke: u8, last: bool, block: u32, raw: &[u8]) -> Vec<u8> {
+    let mut out = vec![ApduTag::ActionRequest.code(), 0x06, invoke_byte(invoke)];
+    put_block(last, block, raw, &mut out);
+    out
+}
+
 /// A `Get-Data-Result`: the value or why there is none.
 pub type GetResult = Result<Data, Refusal>;
 
@@ -440,10 +499,27 @@ pub enum Response {
         invoke: u8,
         result: Result<AccessResult, u8>,
     },
+    /// `Set-Response-Datablock`: a block of a long Set taken, send the next.
+    SetBlock {
+        invoke: u8,
+        block: u32,
+    },
+    /// `Set-Response-Last-Datablock`: the last block taken, the result.
+    SetLast {
+        invoke: u8,
+        result: Result<AccessResult, u8>,
+        block: u32,
+    },
     Action {
         invoke: u8,
         result: Result<ActionResult, u8>,
         data: Option<GetResult>,
+    },
+    /// `Action-Response-Next-Pblock`: a block of a long argument taken,
+    /// send the next.
+    ActionBlock {
+        invoke: u8,
+        block: u32,
     },
     /// `ExceptionResponse`: the server could not take the request.
     Exception(Exception),
@@ -463,7 +539,10 @@ impl Response {
             | Response::GetBlock { invoke, .. }
             | Response::GetList { invoke, .. }
             | Response::Set { invoke, .. }
-            | Response::Action { invoke, .. } => Some(*invoke),
+            | Response::SetBlock { invoke, .. }
+            | Response::SetLast { invoke, .. }
+            | Response::Action { invoke, .. }
+            | Response::ActionBlock { invoke, .. } => Some(*invoke),
             _ => None,
         }
     }
@@ -477,7 +556,10 @@ impl Response {
             Response::GetBlock { .. } => "Get-Response-With-Datablock",
             Response::GetList { .. } => "Get-Response-With-List",
             Response::Set { .. } => "Set-Response-Normal",
+            Response::SetBlock { .. } => "Set-Response-Datablock",
+            Response::SetLast { .. } => "Set-Response-Last-Datablock",
             Response::Action { .. } => "Action-Response-Normal",
+            Response::ActionBlock { .. } => "Action-Response-Next-Pblock",
             Response::Exception(_) => "ExceptionResponse",
             Response::ServiceError(_) => "ConfirmedServiceError",
             Response::Other(_) => "an APDU not asked for",
@@ -500,16 +582,32 @@ pub fn parse_response(apdu: &[u8]) -> Result<Response, XdlmsError> {
         Ok(ApduTag::GetResponse) => parse_get(&mut r)?,
         Ok(ApduTag::SetResponse) => {
             let kind = r.u8()?;
-            if kind != 1 {
-                return Err(XdlmsError::Unexpected(kind));
-            }
-            Response::Set {
-                invoke: r.u8()? & 0x0F,
-                result: AccessResult::try_from(r.u8()?),
+            let invoke = r.u8()? & 0x0F;
+            match kind {
+                1 => Response::Set {
+                    invoke,
+                    result: AccessResult::try_from(r.u8()?),
+                },
+                2 => Response::SetBlock {
+                    invoke,
+                    block: r.u32()?,
+                },
+                3 => Response::SetLast {
+                    invoke,
+                    result: AccessResult::try_from(r.u8()?),
+                    block: r.u32()?,
+                },
+                other => return Err(XdlmsError::Unexpected(other)),
             }
         }
         Ok(ApduTag::ActionResponse) => {
             let kind = r.u8()?;
+            if kind == 4 {
+                return Ok(Response::ActionBlock {
+                    invoke: r.u8()? & 0x0F,
+                    block: r.u32()?,
+                });
+            }
             if kind != 1 {
                 return Err(XdlmsError::Unexpected(kind));
             }
@@ -616,6 +714,22 @@ pub enum Request {
         method: MethodRef,
         args: Option<Data>,
     },
+    /// The first block of a long Set (`attr`) or Action (`method`).
+    FirstBlock {
+        invoke: u8,
+        target: Target,
+        last: bool,
+        block: u32,
+        raw: Vec<u8>,
+    },
+    /// A next block of a long Set (`set`) or Action.
+    Block {
+        invoke: u8,
+        set: bool,
+        last: bool,
+        block: u32,
+        raw: Vec<u8>,
+    },
     /// Anything else, by its tag and kind.
     Unknown(u8, u8),
 }
@@ -625,6 +739,13 @@ fn read_access(r: &mut Reader<'_>) -> Result<Option<Access>, AxdrError> {
         0 => None,
         _ => Some((r.u8()?, r.data()?)),
     })
+}
+
+/// What a long request writes or invokes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Target {
+    Set(AttrRef),
+    Action(MethodRef),
 }
 
 /// Read a request (the simulator).
@@ -659,6 +780,41 @@ pub fn parse_request(apdu: &[u8]) -> Result<Request, AxdrError> {
                 invoke,
                 attr,
                 value: r.data()?,
+            }
+        }
+        (Ok(ApduTag::SetRequest), 2) => {
+            let attr = AttrRef::read(&mut r)?;
+            read_access(&mut r)?;
+            let (last, block, raw) = read_block(&mut r)?;
+            Request::FirstBlock {
+                invoke,
+                target: Target::Set(attr),
+                last,
+                block,
+                raw,
+            }
+        }
+        (Ok(ApduTag::ActionRequest), 4) => {
+            let method = MethodRef::read(&mut r)?;
+            let (last, block, raw) = read_block(&mut r)?;
+            Request::FirstBlock {
+                invoke,
+                target: Target::Action(method),
+                last,
+                block,
+                raw,
+            }
+        }
+        (Ok(t @ (ApduTag::SetRequest | ApduTag::ActionRequest)), 3 | 6)
+            if (t == ApduTag::SetRequest) == (kind == 3) =>
+        {
+            let (last, block, raw) = read_block(&mut r)?;
+            Request::Block {
+                invoke,
+                set: t == ApduTag::SetRequest,
+                last,
+                block,
+                raw,
             }
         }
         (Ok(ApduTag::ActionRequest), 1) => {
@@ -734,6 +890,32 @@ pub fn set_response(invoke: u8, result: AccessResult) -> Vec<u8> {
         invoke_byte(invoke),
         result.code(),
     ]
+}
+
+/// `Set-Response-Datablock`: block `block` taken.
+pub fn set_block_response(invoke: u8, block: u32) -> Vec<u8> {
+    let mut out = vec![ApduTag::SetResponse.code(), 0x02, invoke_byte(invoke)];
+    out.extend_from_slice(&block.to_be_bytes());
+    out
+}
+
+/// `Set-Response-Last-Datablock`.
+pub fn set_last_response(invoke: u8, result: AccessResult, block: u32) -> Vec<u8> {
+    let mut out = vec![
+        ApduTag::SetResponse.code(),
+        0x03,
+        invoke_byte(invoke),
+        result.code(),
+    ];
+    out.extend_from_slice(&block.to_be_bytes());
+    out
+}
+
+/// `Action-Response-Next-Pblock`: block `block` taken.
+pub fn action_block_response(invoke: u8, block: u32) -> Vec<u8> {
+    let mut out = vec![ApduTag::ActionResponse.code(), 0x04, invoke_byte(invoke)];
+    out.extend_from_slice(&block.to_be_bytes());
+    out
 }
 
 /// `Action-Response-Normal`.
@@ -924,6 +1106,80 @@ mod tests {
         assert_eq!(
             parse_response(&[0x0F, 0]).unwrap(),
             Response::Other(Ok(ApduTag::DataNotification))
+        );
+    }
+
+    /// A Set and an Action of 100 octets in blocks as Gurux DLMS
+    /// (`gurux_dlms` 1.0.208 for Python, `GXDLMSClient::write`/`method`
+    /// with a PDU of 64) sends them over the wrapper: the same octets.
+    #[test]
+    fn long_requests_as_gurux_sends_them() {
+        let attr = AttrRef::new(ClassId::DATA, Obis([0, 0, 96, 1, 0, 255]), 2);
+        let value = Data::OctetString((0u8..100).collect());
+        let raw = value.to_bytes();
+        let (a, b, c) = (&raw[..45], &raw[45..100], &raw[100..]);
+        let hex = |v: Vec<u8>| wyrm_core::hex::encode(v);
+        assert_eq!(
+            hex(set_first_block(1, &attr, false, 1, a)),
+            "c102c100010000600100ff020000000000012d0964000102030405060708090a0b0c0d0e0f\
+             101112131415161718191a1b1c1d1e1f202122232425262728292a"
+        );
+        assert_eq!(
+            hex(set_block(1, false, 2, b)),
+            "c103c10000000002372b2c2d2e2f303132333435363738393a3b3c3d3e3f40414243444546\
+             4748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f6061"
+        );
+        assert_eq!(hex(set_block(1, true, 3, c)), "c103c10100000003026263");
+        let method = MethodRef::new(ClassId::DATA, Obis([0, 0, 96, 1, 0, 255]), 1);
+        assert_eq!(
+            hex(action_first_block(1, &method, false, 1, &raw[..46])),
+            "c304c100010000600100ff0100000000012e0964000102030405060708090a0b0c0d0e0f10\
+             1112131415161718191a1b1c1d1e1f202122232425262728292a2b"
+        );
+        // and a server reads them back
+        let Ok(Request::FirstBlock {
+            invoke: 1,
+            target: Target::Set(got),
+            last: false,
+            block: 1,
+            raw: part,
+        }) = parse_request(&set_first_block(1, &attr, false, 1, a))
+        else {
+            panic!("first block")
+        };
+        assert_eq!((got, part.as_slice()), (attr, a));
+        assert!(matches!(
+            parse_request(&action_block(2, true, 2, b)),
+            Ok(Request::Block {
+                invoke: 2,
+                set: false,
+                last: true,
+                block: 2,
+                ..
+            })
+        ));
+        // the meter's answers
+        assert_eq!(
+            parse_response(&set_block_response(1, 2)),
+            Ok(Response::SetBlock {
+                invoke: 1,
+                block: 2
+            })
+        );
+        assert_eq!(
+            parse_response(&set_last_response(1, AccessResult::Success, 3)),
+            Ok(Response::SetLast {
+                invoke: 1,
+                result: Ok(AccessResult::Success),
+                block: 3
+            })
+        );
+        assert_eq!(
+            parse_response(&action_block_response(4, 1)),
+            Ok(Response::ActionBlock {
+                invoke: 4,
+                block: 1
+            })
         );
     }
 }
