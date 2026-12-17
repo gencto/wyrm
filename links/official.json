@@ -70,7 +70,7 @@
       "id": "dnp3",
       "crate": "wyrm-link-dnp3",
       "title": "DNP3",
-      "summary": "DNP3 (IEEE 1815) master and outstation: TCP, serial, dial-in, TLS, event times, unsolicited, CROB and analog commands, counter freezes, register book; serves the tree to SCADA",
+      "summary": "DNP3 (IEEE 1815) master and outstation: TCP, serial, dial-in, TLS, SAv5, event times, unsolicited, CROB and analog commands, counter freezes, register book; serves the tree to SCADA",
       "category": "Equipment",
       "version": "0.3.0",
       "wyrm_link": 1,
@@ -134,6 +134,20 @@
       "forms": {
         "builtin": "can",
         "process": "can"
+      }
+    },
+    {
+      "id": "wmbus",
+      "crate": "wyrm-link-wmbus",
+      "title": "Wireless M-Bus",
+      "summary": "Wireless M-Bus meters (EN 13757-4, OMS) through an iM871A or AMB8465 stick or hex telegrams over TCP: T1/C1/S1, AES modes 5 and 7, meters heard and added",
+      "category": "Equipment",
+      "version": "0.3.0",
+      "wyrm_link": 1,
+      "min_broker": "0.1.0",
+      "forms": {
+        "builtin": "wmbus",
+        "process": "wmbus"
       }
     },
     {
