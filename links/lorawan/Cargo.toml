@@ -36,6 +36,8 @@ rustls-pki-types = { workspace = true, features = ["std"] }
 rustls-native-certs.workspace = true
 serde_json.workspace = true
 base64.workspace = true
+# ChirpStack's protobuf marshaler: hand-written messages (src/proto.rs), no protoc.
+prost.workspace = true
 # The Loriot application server's WebSocket: tungstenite over tokio-rustls (ring).
 tokio-tungstenite.workspace = true
 tokio-rustls = { workspace = true, features = ["ring", "tls12"] }
