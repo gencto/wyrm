@@ -1045,3 +1045,250 @@ async fn whole_structures_read_and_write() {
     );
     h.stop().await;
 }
+
+/// An SLC-like data table: N7, F8, B3, T4, C5, L10, ST9.
+fn pccc_files(dev: &Device) {
+    use wyrm_link_enip::pccc::FileType;
+    let mut p = dev.lock().unwrap();
+    p.add_file(3, FileType::Bit, 4);
+    p.add_file(4, FileType::Timer, 2);
+    p.add_file(5, FileType::Counter, 2);
+    p.add_file(7, FileType::Integer, 256);
+    p.add_file(8, FileType::Float, 4);
+    p.add_file(9, FileType::String, 1);
+    p.add_file(10, FileType::Long, 2);
+    let put = |p: &mut sim::Plc, f: u16, at: usize, b: &[u8]| {
+        p.file_mut(f).unwrap()[at..at + b.len()].copy_from_slice(b);
+    };
+    put(&mut p, 7, 0, &(-12i16).to_le_bytes());
+    for k in 0..3i16 {
+        put(&mut p, 7, 4 + 2 * k as usize, &(100 + k).to_le_bytes());
+    }
+    put(&mut p, 7, 400, &777i16.to_le_bytes());
+    put(&mut p, 8, 4, &2.5f32.to_le_bytes());
+    put(&mut p, 3, 0, &(1u16 << 5).to_le_bytes());
+    put(&mut p, 3, 4, &(1u16 << 4).to_le_bytes()); // B3/36
+    put(&mut p, 4, 0, &(1u16 << 13).to_le_bytes()); // T4:0/DN
+    put(&mut p, 4, 2, &5000i16.to_le_bytes()); // .PRE
+    put(&mut p, 4, 4, &1234i16.to_le_bytes()); // .ACC
+    put(&mut p, 5, 2, &10i16.to_le_bytes()); // C5:0.PRE
+    put(&mut p, 10, 4, &(-70_000i32).to_le_bytes());
+    // ST9:0 "SLC": LEN 3, characters in swapped pairs
+    put(&mut p, 9, 0, &[3, 0, b'L', b'S', 0, b'C']);
+}
+
+fn pccc_points() -> Value {
+    let w = [("writable", Value::Bool(true))];
+    map(&[
+        ("n0", pt("N7:0", &w)),
+        (
+            "arr",
+            pt(
+                "N7:2",
+                &[("count", Value::UInt(3)), ("writable", Value::Bool(true))],
+            ),
+        ),
+        ("far", pt("N7:200", &[])),
+        ("f1", pt("F8:1", &w)),
+        ("b5", pt("B3:0/5", &w)),
+        ("b37", pt("B3/37", &w)),
+        ("b36", pt("B3/36", &[])),
+        ("acc", pt("T4:0.ACC", &w)),
+        ("pre", pt("T4:0.PRE", &[])),
+        ("dn", pt("T4:0/DN", &[])),
+        ("cpre", pt("C5:0.PRE", &[("scale", Value::Float(0.5))])),
+        ("l1", pt("L10:1", &w)),
+        ("st", pt("ST9:0", &w)),
+        ("id", pt("@1/1/1", &[("dtype", "uint".into())])),
+    ])
+}
+
+/// SLC 500 commands: data table addresses read in runs of a file, writes
+/// typed, bits by masked write.
+#[tokio::test(flavor = "multi_thread")]
+async fn pccc_slc_reads_and_writes() {
+    let (addr, dev, _sim) = sim::spawn("127.0.0.1:0").await.unwrap();
+    pccc_files(&dev);
+    let devp = [
+        ("protocol", Value::from("pccc")),
+        ("route", Value::from("")),
+        ("messaging", Value::from("unconnected")),
+    ];
+    let h = H::start(tree(addr.port(), &devp, pccc_points())).await;
+    wait("pccc polled", || {
+        val(&h, "n0") == Some(Value::Int(-12))
+            && val(&h, "id") == Some(Value::UInt(1))
+            && val(&h, "st").is_some()
+    })
+    .await;
+    for (p, v) in [
+        ("n0", Value::Int(-12)),
+        (
+            "arr",
+            Value::Array(vec![Value::Int(100), Value::Int(101), Value::Int(102)]),
+        ),
+        ("far", Value::Int(777)),
+        ("f1", Value::Float(2.5)),
+        ("b5", Value::Bool(true)),
+        ("b37", Value::Bool(false)),
+        ("b36", Value::Bool(true)),
+        ("acc", Value::Int(1234)),
+        ("pre", Value::Int(5000)),
+        ("dn", Value::Bool(true)),
+        ("cpre", Value::Float(5.0)),
+        ("l1", Value::Int(-70_000)),
+        ("st", Value::from("SLC")),
+    ] {
+        assert_eq!(val(&h, p), Some(v), "{p}");
+        assert_eq!(q(&h, p), Some(Quality::Good), "{p}");
+    }
+    // the points of a file come in runs: N7 in two (0..8, 200), one each
+    // for F8, B3, T4, C5, L10, ST9: 8 reads a poll for 13 points
+    let reads = || {
+        dev.lock()
+            .unwrap()
+            .c
+            .pccc
+            .get(&wyrm_link_enip::pccc::SLC_READ)
+            .copied()
+            .unwrap_or(0)
+    };
+    let r0 = reads();
+    wait("polls", || reads() >= r0 + 8 * 4).await;
+    let r = reads() - r0;
+    assert_eq!(r % 8, 0, "{r} reads are not whole polls of 8");
+
+    let tok = || Some(h.ptok(Perm::Write));
+    for (p, v) in [
+        ("n0", Value::Int(-300)),
+        (
+            "arr",
+            Value::Array(vec![Value::Int(7), Value::Int(8), Value::Int(9)]),
+        ),
+        ("f1", Value::Float(-0.75)),
+        ("b37", Value::Bool(true)),
+        ("b5", Value::Bool(false)),
+        ("acc", Value::Int(42)),
+        ("l1", Value::Int(123_456)),
+        ("st", Value::from("hello SLC")),
+    ] {
+        let att = h.set(&format!("c1/d1/{p}"), v.clone(), tok()).await;
+        assert_eq!(status(&att), Some(Status::Ok), "{p}: {}", err_text(&att));
+        assert_eq!(val(&h, p), Some(v), "{p} read back");
+    }
+    {
+        let mut p = dev.lock().unwrap();
+        let b3 = p.file_mut(3).unwrap();
+        assert_eq!(u16::from_le_bytes([b3[4], b3[5]]), 0b11 << 4, "B3/36 kept");
+        assert_eq!(u16::from_le_bytes([b3[0], b3[1]]), 0, "B3:0/5 cleared");
+        let st = p.file_mut(9).unwrap();
+        assert_eq!(&st[..6], &[9, 0, b'e', b'h', b'l', b'l']);
+        assert!(
+            p.c.pccc
+                .get(&wyrm_link_enip::pccc::SLC_MASKED_WRITE)
+                .copied()
+                >= Some(2)
+        );
+    }
+    // refused before anything is sent: out of range, a text too long,
+    // a read-only point
+    let att = h.set("c1/d1/n0", Value::Int(40_000), tok()).await;
+    assert_ne!(status(&att), Some(Status::Ok));
+    let att = h.set("c1/d1/st", Value::from("x".repeat(83)), tok()).await;
+    assert!(
+        err_text(&att).contains("does not fit"),
+        "{}",
+        err_text(&att)
+    );
+    let att = h.set("c1/d1/far", Value::Int(1), tok()).await;
+    assert_ne!(status(&att), Some(Status::Ok));
+
+    // the processor in program mode: every PCCC point bad with the text,
+    // the attribute goes on
+    dev.lock().unwrap().pccc_status = Some(0x70);
+    wait("program mode", || q(&h, "n0") == Some(Quality::Bad)).await;
+    assert_eq!(q(&h, "id"), Some(Quality::Good));
+    let (st, _, msg) = act(
+        &h,
+        "c1/d1",
+        "read_tag",
+        map(&[("tag", "N7:0".into())]),
+        Perm::Config,
+    )
+    .await;
+    assert_ne!(st, Some(Status::Ok));
+    assert!(msg.contains("program mode"), "{msg}");
+    dev.lock().unwrap().pccc_status = None;
+    let (st, v, msg) = act(
+        &h,
+        "c1/d1",
+        "read_tag",
+        map(&[("tag", "T4:0.ACC".into())]),
+        Perm::Config,
+    )
+    .await;
+    assert_eq!(st, Some(Status::Ok), "{msg}");
+    assert_eq!(field(&v.unwrap(), "value").as_f64(), Some(42.0));
+    let (st, _, _) = act(&h, "c1/d1", "read_register_book", map(&[]), Perm::Read).await;
+    assert_eq!(st, Some(Status::NotSupported));
+    h.stop().await;
+}
+
+/// PLC-5 commands (word range read/write, read-modify-write) over a
+/// connected session; addresses and tags on the wrong kind of device fail
+/// their point only.
+#[tokio::test(flavor = "multi_thread")]
+async fn pccc_plc5_and_the_wrong_protocol() {
+    let (addr, dev, _sim) = sim::spawn("127.0.0.1:0").await.unwrap();
+    pccc_files(&dev);
+    demo(&dev);
+    let devp = [
+        ("protocol", Value::from("pccc")),
+        ("pccc_commands", Value::from("plc5")),
+    ];
+    let w = [("writable", Value::Bool(true))];
+    let points = map(&[
+        ("n0", pt("N7:0", &w)),
+        ("acc", pt("T4:0.ACC", &w)),
+        ("b37", pt("B3/37", &w)),
+        ("f1", pt("F8:1", &[])),
+        ("tag", pt("D", &[])),
+    ]);
+    let h = H::start(tree(addr.port(), &devp, points)).await;
+    wait("plc5 polled", || {
+        val(&h, "acc") == Some(Value::Int(1234)) && q(&h, "tag") == Some(Quality::Bad)
+    })
+    .await;
+    assert_eq!(val(&h, "f1"), Some(Value::Float(2.5)));
+    let tok = || Some(h.ptok(Perm::Write));
+    for (p, v) in [
+        ("n0", Value::Int(5)),
+        ("acc", Value::Int(-1)),
+        ("b37", Value::Bool(true)),
+    ] {
+        let att = h.set(&format!("c1/d1/{p}"), v.clone(), tok()).await;
+        assert_eq!(status(&att), Some(Status::Ok), "{p}: {}", err_text(&att));
+        assert_eq!(val(&h, p), Some(v), "{p} read back");
+    }
+    {
+        let p = dev.lock().unwrap();
+        let c = &p.c.pccc;
+        assert!(c.get(&wyrm_link_enip::pccc::PLC5_READ).is_some(), "{c:?}");
+        assert!(c.get(&wyrm_link_enip::pccc::PLC5_RMW).is_some(), "{c:?}");
+        assert!(c.get(&wyrm_link_enip::pccc::SLC_READ).is_none(), "{c:?}");
+    }
+    h.stop().await;
+
+    // a PCCC address on a Logix device
+    let h = H::start(tree(
+        addr.port(),
+        &[],
+        map(&[("n0", pt("N7:0", &[])), ("d", pt("D", &[]))]),
+    ))
+    .await;
+    wait("logix", || {
+        val(&h, "d") == Some(Value::Int(0x108)) && q(&h, "n0") == Some(Quality::Bad)
+    })
+    .await;
+    h.stop().await;
+}

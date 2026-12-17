@@ -2,11 +2,13 @@
 //! `Counter` (DINT, counts up once per second), `Temperature` (REAL 21.5),
 //! `Running` (BOOL, toggles every second), `Name` (STRING "WYRM"),
 //! `Levels` (REAL[10]), `Motor` (UDT `MotorType`: `Speed` REAL, `Run`
-//! BOOL, `Faults` DINT[4]) and `Program:MainProgram.Count` (DINT).
+//! BOOL, `Faults` DINT[4]) and `Program:MainProgram.Count` (DINT); PCCC
+//! data files `B3`, `T4`, `N7` (`N7:0` counts up) and `F8`.
 
 use clap::Parser;
 use std::time::Duration;
 use wyrm_link_enip::cip::{CipType, Member, SymType};
+use wyrm_link_enip::pccc::FileType;
 use wyrm_link_enip::sim::SimType;
 
 #[derive(Parser, Debug)]
@@ -74,6 +76,10 @@ async fn main() -> std::io::Result<()> {
             SimType::Atomic(CipType::Dint),
             &[],
         );
+        p.add_file(3, FileType::Bit, 4);
+        p.add_file(4, FileType::Timer, 2);
+        p.add_file(7, FileType::Integer, 100);
+        p.add_file(8, FileType::Float, 10);
     }
     eprintln!("enip sim on {addr} (route 1,0 or empty)");
     let ticker = tokio::spawn(async move {
@@ -86,6 +92,11 @@ async fn main() -> std::io::Result<()> {
                     .first_chunk::<4>()
                     .map_or(0, |b| i32::from_le_bytes(*b));
                 t.data.copy_from_slice(&n.wrapping_add(1).to_le_bytes());
+            }
+            if let Some(n7) = p.file_mut(7) {
+                if let Some(w) = n7.first_chunk_mut::<2>() {
+                    *w = i16::from_le_bytes(*w).wrapping_add(1).to_le_bytes();
+                }
             }
             if let Some(t) = p.tag_mut(None, "Running") {
                 if let Some(b) = t.data.first_mut() {

@@ -33,8 +33,15 @@
 //! reply in time, a refused Forward Open → `Device`; a CIP status of a
 //! point's service → `Point` with its text.
 //!
-//! Not supported: CIP I/O (implicit, class 1), PCCC (SLC, PLC-5,
-//! MicroLogix), CIP Security, the adapter (server) side, alarms.
+//! * PCCC ([`pccc`]): a device with `protocol: pccc` reads and writes the
+//!   data table addresses of SLC 500, MicroLogix and PLC-5 controllers
+//!   (`N7:0`, `B3/37`, `T4:0.ACC`) by Execute PCCC, the points of a file
+//!   read in runs of one command.
+//! * whole structures ([`layout`]): `dtype: struct` reads a UDT as a map
+//!   by its template and writes it whole.
+//!
+//! Not supported: CIP I/O (implicit, class 1), CIP Security, the adapter
+//! (server) side, alarms.
 
 #![forbid(unsafe_code)]
 
@@ -44,6 +51,7 @@ pub mod client;
 pub mod encap;
 pub mod layout;
 pub mod path;
+pub mod pccc;
 #[cfg(feature = "sim")]
 pub mod sim;
 pub mod value;
@@ -111,6 +119,34 @@ pub enum Messaging {
     Unconnected,
 }
 
+/// What the device speaks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ParamEnum)]
+pub enum Protocol {
+    /// Logix tags (ControlLogix, CompactLogix, Micro800, …).
+    Logix,
+    /// PCCC data table addresses over Execute PCCC (SLC 500, MicroLogix,
+    /// PLC-5).
+    Pccc,
+}
+
+/// The PCCC command set of a `pccc` device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ParamEnum)]
+pub enum PcccCommands {
+    /// SLC 500 and MicroLogix: typed logical commands (0xA2, 0xAA, 0xAB).
+    Slc,
+    /// PLC-5: word range commands (0x01, 0x00, 0x26).
+    Plc5,
+}
+
+impl PcccCommands {
+    fn family(self) -> pccc::Family {
+        match self {
+            PcccCommands::Slc => pccc::Family::Slc,
+            PcccCommands::Plc5 => pccc::Family::Plc5,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ParamEnum)]
 pub enum Ping {
     /// Get Attribute Single of the Identity's status.
@@ -160,6 +196,20 @@ pub struct DevParams {
         display = "Republish unchanged values (s)"
     )]
     pub republish_s: f64,
+    #[param(
+        enum,
+        default = "logix",
+        display = "Protocol",
+        desc = "logix: tags by name; pccc: data table addresses (N7:0) of an SLC 500, MicroLogix or PLC-5"
+    )]
+    pub protocol: Protocol,
+    #[param(
+        enum,
+        default = "slc",
+        display = "PCCC commands",
+        desc = "slc: SLC 500 and MicroLogix; plc5: PLC-5 (protocol pccc only)"
+    )]
+    pub pccc_commands: PcccCommands,
 }
 
 /// A device: its fields and its route.
@@ -200,6 +250,8 @@ pub enum Read {
         shape: Shape,
     },
     Attr(AttrPath),
+    /// A PCCC data table address.
+    Pccc(pccc::Addr),
 }
 
 /// One point. Hand-written `Params`: the address is parsed and checked
@@ -237,12 +289,16 @@ impl Point {
             Read::Attr(a) => {
                 cip::request(cip::GET_ATTRIBUTE_SINGLE, &a.epath(), &[]).map_err(|e| e.to_string())
             }
+            Read::Pccc(_) => Err("a PCCC address is read by PCCC commands".into()),
         }
     }
 
     /// The bytes of its value's data, as far as known before a read.
     fn data_estimate(&self) -> usize {
         let n = usize::from(self.count);
+        if let Read::Pccc(a) = &self.read {
+            return a.len(self.count);
+        }
         match self.dtype.cip().and_then(CipType::size) {
             Some(s)
                 if !matches!(
@@ -280,6 +336,35 @@ fn check(p: &Point) -> Result<Read, String> {
         }
     };
     match &p.addr {
+        Address::Pccc(a) => {
+            if p.dtype != DType::Auto && p.dtype != a.dtype() {
+                return Err(format!(
+                    "dtype: {a} is {}; leave the data type auto or set it to that",
+                    a.dtype().name()
+                ));
+            }
+            if !a.dtype().is_number() && (p.scale != 1.0 || p.offset != 0.0) {
+                return Err(format!(
+                    "scale: {a} is {}; scale and offset apply to numbers only",
+                    a.dtype().name()
+                ));
+            }
+            if p.count > 1 {
+                if !a.arrays() {
+                    return Err(format!(
+                        "count: {a} is one value (only whole words, floats and longs make arrays)"
+                    ));
+                }
+                if a.len(p.count) > pccc::MAX_DATA {
+                    return Err(format!(
+                        "count: {} bytes; one PCCC read moves at most {}",
+                        a.len(p.count),
+                        pccc::MAX_DATA
+                    ));
+                }
+            }
+            Ok(Read::Pccc(*a))
+        }
         Address::Attr(a) => {
             if matches!(p.dtype, DType::Auto | DType::String | DType::Struct) {
                 return Err("dtype: an attribute needs an elementary type or short_string".into());
@@ -428,6 +513,94 @@ pub struct Plan {
     dups: HashMap<usize, Vec<usize>>,
     /// The first point of each of those.
     copy_of: HashMap<usize, usize>,
+    /// The PCCC reads of a `pccc` device: whole runs of a file.
+    ranges: Vec<Range>,
+    /// The points those read.
+    by_range: std::collections::HashSet<usize>,
+}
+
+/// One PCCC read: `size` bytes of a file from an element, and the points
+/// in them by their byte offset.
+#[derive(Debug, Clone, PartialEq)]
+struct Range {
+    at: pccc::At,
+    size: usize,
+    points: Vec<(usize, usize)>,
+}
+
+/// The largest gap of unused bytes a PCCC read spans between two points.
+const PCCC_GAP: usize = 32;
+
+/// A point of a PCCC read: its index, address, first byte and length.
+type PcccItem = (usize, pccc::Addr, usize, usize);
+
+/// A run being built: where it starts, its bytes from..to of the file,
+/// its points.
+struct Run {
+    at: pccc::At,
+    from: usize,
+    to: usize,
+    points: Vec<(usize, usize)>,
+}
+
+impl Run {
+    fn range(self) -> Range {
+        Range {
+            at: self.at,
+            size: self.to - self.from,
+            points: self.points,
+        }
+    }
+}
+
+/// The PCCC reads of `idx` (points with a PCCC address): per file, in
+/// order, a run as long as one command moves.
+fn ranges(points: &[(PointId, Point)], idx: &[usize]) -> Vec<Range> {
+    let mut by_file: BTreeMap<(u8, u16), Vec<PcccItem>> = BTreeMap::new();
+    for &i in idx {
+        let Some((_, p)) = points.get(i) else {
+            continue;
+        };
+        let Read::Pccc(a) = p.read else { continue };
+        let (t, f) = a.file_key();
+        by_file
+            .entry((t.code(), f))
+            .or_default()
+            .push((i, a, a.byte_offset(), a.len(p.count)));
+    }
+    let mut out = Vec::new();
+    for (_, mut list) in by_file {
+        list.sort_by_key(|&(i, _, start, _)| (start, i));
+        let mut cur: Option<Run> = None;
+        for (i, a, start, len) in list {
+            let esize = a.file_type.element_size();
+            let first = start / esize * esize;
+            let end = start + len;
+            if let Some(run) = cur.as_mut() {
+                if end.max(run.to) - run.from <= pccc::MAX_DATA && start <= run.to + PCCC_GAP {
+                    run.to = run.to.max(end);
+                    run.points.push((i, start - run.from));
+                    continue;
+                }
+            }
+            if let Some(run) = cur.take() {
+                out.push(run.range());
+            }
+            cur = Some(Run {
+                at: pccc::At {
+                    file_type: a.file_type,
+                    file: a.file,
+                    element: u16::try_from(first / esize).unwrap_or(u16::MAX),
+                    sub: 0,
+                },
+                from: first,
+                to: end,
+                points: vec![(i, start - first)],
+            });
+        }
+        out.extend(cur.map(Run::range));
+    }
+    out
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -436,12 +609,34 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 impl Plan {
     fn new(dev: &Dev, points: &[(PointId, Point)]) -> Plan {
-        let reqs: Vec<Result<Vec<u8>, String>> = points.iter().map(|(_, p)| p.request()).collect();
+        let pccc_dev = dev.p.protocol == Protocol::Pccc;
+        let mut by_range = std::collections::HashSet::new();
+        let reqs: Vec<Result<Vec<u8>, String>> = points
+            .iter()
+            .enumerate()
+            .map(|(i, (_, p))| match (&p.read, pccc_dev) {
+                (Read::Pccc(_), true) => {
+                    by_range.insert(i);
+                    Ok(Vec::new())
+                }
+                (Read::Pccc(a), false) => Err(format!(
+                    "{a} is a PCCC address: set the device's protocol to pccc"
+                )),
+                (Read::Tag { path, .. }, true) => Err(format!(
+                    "{path}: the device speaks PCCC; a data table address (N7:0) or an attribute \
+                     (@class/instance/attribute)"
+                )),
+                _ => p.request(),
+            })
+            .collect();
         let mut first: HashMap<&[u8], usize> = HashMap::new();
         let mut dups: HashMap<usize, Vec<usize>> = HashMap::new();
         let mut copy_of = HashMap::new();
         for (i, r) in reqs.iter().enumerate() {
             let Ok(r) = r else { continue };
+            if by_range.contains(&i) {
+                continue;
+            }
             // a structure point decodes by its layout, read before the poll
             if points.get(i).is_some_and(|(_, p)| p.dtype == DType::Struct) {
                 continue;
@@ -483,6 +678,8 @@ impl Plan {
             worst_requests,
             dups,
             copy_of,
+            ranges: ranges(points, &by_range.iter().copied().collect::<Vec<_>>()),
+            by_range,
         }
     }
 
@@ -546,6 +743,8 @@ pub struct Transport {
     layouts: HashMap<(String, String), layout::Layout>,
     /// Symbol lists read for layouts, by route.
     symbols: HashMap<String, book::SymbolCache>,
+    /// The last PCCC transaction number.
+    tns: u16,
 }
 
 impl Transport {
@@ -711,12 +910,89 @@ fn driver_err(e: LinkError) -> DriverError {
     }
 }
 
+impl Transport {
+    /// One PCCC command made by `req` for a new TNS: the reply's data.
+    async fn pccc(
+        &mut self,
+        dev: &Dev,
+        req: impl FnOnce(u16) -> Result<Vec<u8>, pccc::PcccError>,
+    ) -> Result<Vec<u8>, DriverError> {
+        self.tns = self.tns.wrapping_add(1);
+        let tns = self.tns;
+        let req = req(tns).map_err(|e| DriverError::Point(e.to_string()))?;
+        let bytes = self.call(&dev.route, req).await?;
+        let r = cip::reply(&bytes).map_err(|e| DriverError::Transport(e.to_string()))?;
+        if let Some(e) = r.error() {
+            return Err(DriverError::Point(format!("Execute PCCC: {e}")));
+        }
+        match pccc::reply(r.data, tns) {
+            Ok(d) => Ok(d.to_vec()),
+            Err(pccc::PcccError::Status(m)) => Err(DriverError::Point(m)),
+            Err(e) => {
+                self.s.error();
+                Err(DriverError::Transport(e.to_string()))
+            }
+        }
+    }
+}
+
+/// Write a point with a PCCC address.
+async fn write_pccc(
+    t: &mut Transport,
+    dev: &Dev,
+    p: &Point,
+    a: &pccc::Addr,
+    v: &Value,
+) -> Result<(), DriverError> {
+    if dev.p.protocol != Protocol::Pccc {
+        return Err(DriverError::Point(format!(
+            "{a} is a PCCC address: set the device's protocol to pccc"
+        )));
+    }
+    let family = dev.p.pccc_commands.family();
+    if let pccc::Kind::Bit(bit) = a.kind {
+        let on = match v {
+            Value::Bool(on) => *on,
+            _ => return Err(DriverError::Point("expected true or false".into())),
+        };
+        let (at, width) = pccc::bit_word(a);
+        t.pccc(dev, |tns| pccc::write_bit(family, &at, width, bit, on, tns))
+            .await?;
+        return Ok(());
+    }
+    let data =
+        pccc::encode(a, p.count, v, &p.conv()).map_err(|e| DriverError::Point(e.to_string()))?;
+    let at = pccc::At::from(a);
+    t.pccc(dev, |tns| pccc::write(family, &at, &data, tns))
+        .await?;
+    Ok(())
+}
+
+/// The value of a PCCC point from its range's bytes.
+fn pccc_value(p: &Point, bytes: &[u8], at: usize) -> Result<Value, DriverError> {
+    let Read::Pccc(a) = &p.read else {
+        return Err(DriverError::Point("no PCCC address".into()));
+    };
+    let len = a.len(p.count);
+    let b = bytes.get(at..at + len).ok_or_else(|| {
+        DriverError::Point(format!(
+            "{a}: the reply has {} bytes, the point needs {}",
+            bytes.len(),
+            at + len
+        ))
+    })?;
+    pccc::decode(a, p.count, b, &p.conv()).map_err(|e| DriverError::Point(e.to_string()))
+}
+
 /// The value of point `i`'s reply; with the bytes to learn.
 fn value_of(p: &Point, ty: Option<TagType>, data: &[u8]) -> Result<Value, DriverError> {
     let r = match (&p.read, ty) {
         (Read::Tag { shape, .. }, Some(ty)) => value::decode(ty, data, shape, &p.conv()),
         (Read::Attr(_), _) => value::decode_attr(p.dtype, data, p.count, &p.conv()),
         (Read::Tag { .. }, None) => return Err(DriverError::Point("no type in the reply".into())),
+        (Read::Pccc(_), _) => {
+            return Err(DriverError::Point("a PCCC point has no CIP reply".into()))
+        }
     };
     r.map_err(|e| DriverError::Point(e.to_string()))
 }
@@ -914,7 +1190,7 @@ fn answer(t: &mut Transport, plan: &Plan, dev: &Dev, i: usize, bytes: &[u8]) -> 
             }
             Err(e) => Answer::Value(Err(DriverError::Point(e.to_string()))),
         },
-        Read::Attr(_) => Answer::Value(value_of(p, None, r.data)),
+        Read::Attr(_) | Read::Pccc(_) => Answer::Value(value_of(p, None, r.data)),
     }
 }
 
@@ -1122,6 +1398,20 @@ async fn read_tag(t: &mut Transport, dev: &Dev, a: ReadTag) -> Result<Value, Lin
                 ),
             ])))
         }
+        Read::Pccc(a) => {
+            let family = dev.p.pccc_commands.family();
+            let at = pccc::At::from(a);
+            let size = a.len(p.count);
+            let bytes = t
+                .pccc(dev, |tns| pccc::read(family, &at, size, tns))
+                .await
+                .map_err(action_err)?;
+            let v = pccc_value(&p, &bytes, 0).map_err(action_err)?;
+            Ok(Value::Map(BTreeMap::from([
+                ("value".to_owned(), v),
+                ("type".to_owned(), Value::from(a.dtype().name())),
+            ])))
+        }
         Read::Attr(a) => {
             let req = cip::request(cip::GET_ATTRIBUTE_SINGLE, &a.epath(), &[])
                 .map_err(|e| LinkError::internal(e.to_string()))?;
@@ -1145,7 +1435,7 @@ impl Point {
     fn count_for_read(&self) -> u16 {
         match &self.read {
             Read::Tag { shape, .. } => shape.count,
-            Read::Attr(_) => self.count,
+            Read::Attr(_) | Read::Pccc(_) => self.count,
         }
     }
 }
@@ -1283,6 +1573,7 @@ impl Driver for EnipDriver {
             rooms: HashMap::new(),
             layouts: HashMap::new(),
             symbols: HashMap::new(),
+            tns: 0,
         })
     }
 
@@ -1324,7 +1615,7 @@ impl Driver for EnipDriver {
         let mut todo = Vec::with_capacity(n);
         for (i, r) in plan.reqs.iter().enumerate() {
             match r {
-                Ok(_) if plan.copy_of.contains_key(&i) => {}
+                Ok(_) if plan.copy_of.contains_key(&i) || plan.by_range.contains(&i) => {}
                 Ok(_) => todo.push(i),
                 Err(e) => out[i] = Some(Err(DriverError::Point(e.clone()))),
             }
@@ -1372,7 +1663,7 @@ impl Driver for EnipDriver {
         let limit = match t.s.prepare(&dev.route).await {
             Ok(l) => l,
             Err(e) => {
-                for &i in &todo {
+                for &i in todo.iter().chain(&plan.by_range) {
                     out[i] = Some(Err(e.clone()));
                 }
                 return finish(out);
@@ -1431,6 +1722,35 @@ impl Driver for EnipDriver {
             }
             out[i] = Some(r);
         }
+        let family = dev.p.pccc_commands.family();
+        for r in &plan.ranges {
+            if let Some(e) = &stop {
+                for &(i, _) in &r.points {
+                    out[i] = Some(Err(e.clone()));
+                }
+                continue;
+            }
+            match t
+                .pccc(dev, |tns| pccc::read(family, &r.at, r.size, tns))
+                .await
+            {
+                Ok(bytes) => {
+                    for &(i, at) in &r.points {
+                        if let Some((_, p)) = plan.points.get(i) {
+                            out[i] = Some(pccc_value(p, &bytes, at));
+                        }
+                    }
+                }
+                Err(e) => {
+                    for &(i, _) in &r.points {
+                        out[i] = Some(Err(e.clone()));
+                    }
+                    if !matches!(e, DriverError::Point(_)) {
+                        stop = Some(e);
+                    }
+                }
+            }
+        }
         finish(out)
     }
 
@@ -1462,6 +1782,7 @@ impl Driver for EnipDriver {
                     None => Ok(()),
                 }
             }
+            Read::Pccc(a) => write_pccc(t, dev, p, a, v).await,
             Read::Tag { path, shape } => {
                 if let Some(bit) = shape.bit {
                     let on = match v {
@@ -1519,6 +1840,7 @@ impl Driver for EnipDriver {
                 shape: Shape { bit: Some(_), .. },
                 ..
             } => TypeCode::Bool,
+            Read::Pccc(a) => value::type_code(a.dtype(), p.count),
             _ => value::type_code(p.dtype, p.count),
         };
         let mut m = NodeMeta::leaf(ty);
@@ -1656,6 +1978,14 @@ impl Driver for EnipDriver {
             (Target::Device { dev, .. }, "identity") => {
                 <()>::decode(args)?;
                 identity(t, dev).await
+            }
+            (Target::Device { dev, .. }, "read_register_book" | "create_from_book")
+                if dev.p.protocol == Protocol::Pccc =>
+            {
+                Err(LinkError::not_supported(
+                    "the register book is a Logix tag list; a PCCC device's points are added by \
+                     address (N7:0)",
+                ))
             }
             (Target::Device { id, dev }, "read_register_book") => {
                 let a = ReadBook::decode(args)?;

@@ -1,6 +1,6 @@
 [package]
 name = "wyrm-link-enip"
-description = "WYRM EtherNet/IP connector (CIP explicit messaging) on the driver framework: Allen-Bradley Logix tags, CIP attributes, tag lists"
+description = "WYRM EtherNet/IP connector (CIP explicit messaging) on the driver framework: Allen-Bradley Logix tags, PCCC data tables (SLC 500, MicroLogix, PLC-5), CIP attributes, tag lists"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -39,7 +39,7 @@ tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
 # The package (ADR 0021): `wyr link pack`.
 [package.metadata.wyrm-link]
 name = "enip"
-description = "Allen-Bradley Logix and other EtherNet/IP devices over CIP explicit messaging: tags by name, batched reads, tag lists with UDTs"
+description = "Allen-Bradley Logix, SLC 500, MicroLogix, PLC-5 and other EtherNet/IP devices over CIP explicit messaging: tags by name, PCCC addresses, batched reads, tag lists with UDTs"
 bin = "wyrm-link-enip"
 features = ["process"]
 

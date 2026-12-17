@@ -65,6 +65,8 @@ module.
 | `ping_s` | Ping rate (s) | 5 | 0.1…3600 | time between pings |
 | `max_services` | Services per packet | 50 | 1…200 | reads in one Multiple Service Packet |
 | `republish_s` | Republish unchanged values (s) | 0 | 0…3600 | publish an unchanged value again after this time; 0 = only on a change |
+| `protocol` | Protocol | `logix` | `logix`, `pccc` | `logix`: tags by name; `pccc`: data table addresses of an SLC 500, MicroLogix or PLC-5, see [PCCC](#pccc-slc-500-micrologix-plc-5) |
+| `pccc_commands` | PCCC commands | `slc` | `slc`, `plc5` | the command set of a `pccc` device: `slc` for SLC 500 and MicroLogix, `plc5` for PLC-5 |
 
 **Connected** messaging (the default) opens one class 3 connection per
 device: a Large Forward Open of `connection_size` bytes, and a Forward Open
@@ -137,6 +139,57 @@ Names are letters, digits and `_`, at most 82 characters per segment.
   element read with the word. Set `dtype: bool` on `Flags[37]`: the link
   reads word 1 and takes bit 5. With `auto` the link refuses the answer and
   asks for `bool`.
+
+## PCCC (SLC 500, MicroLogix, PLC-5)
+
+A device with `protocol: pccc` speaks PCCC, the command set of the older
+Allen-Bradley controllers, carried over EtherNet/IP by Execute PCCC
+(service 0x4B to the PCCC object, class 0x67). An SLC 5/05, a MicroLogix
+1100/1400 or a PLC-5/xxE is reached directly: route empty. An SLC behind a
+1761-NET-ENI or a ControlLogix gateway takes its route as usual.
+Unconnected messaging is the safe choice for these controllers; a
+connected device falls back to a Forward Open of 504 bytes when the Large
+Forward Open is refused.
+
+The point's `tag` is a data table address:
+
+| Form | Example | Meaning |
+|---|---|---|
+| word | `N7:0`, `B3:2`, `S:1`, `O:0`, `I:1` | an INT word (N, B, S, O, I files; O, I and S default to files 0, 1 and 2) |
+| float | `F8:12` | a REAL |
+| long | `L10:3` | a 32-bit integer (MicroLogix) |
+| bit | `B3:0/5`, `N7:4/15`, `L10:0/31` | a bit of a word or long |
+| bit of a file | `B3/37` | bit 37 counted from the file's first word (= `B3:2/5`) |
+| timer, counter, control word | `T4:0.ACC`, `T4:0.PRE`, `C5:1.ACC`, `R6:0.LEN`, `R6:0.POS` | a word of a structured element |
+| timer, counter, control bit | `T4:0/DN`, `T4:0.EN`, `C5:0/CU`, `C5:0/OV`, `R6:0/FD` | a status bit (`.` or `/`) |
+| string | `ST9:0` | an ST element: text of at most 82 characters |
+
+`dtype` stays `auto` (or names the address's own type: `int`, `real`,
+`dint`, `bool`, `string`). `count` > 1 reads that many whole words, floats
+or longs from the address as an array, at most 236 bytes. `scale` and
+`offset` apply to numbers.
+
+- **Reads** (`slc`: protected typed logical read, FNC 0xA2; `plc5`: word
+  range read, 0x01): the points of one poll group in one file are read in
+  runs: from an element start up to 236 bytes, a gap of at most 32 unused
+  bytes spanned. `N7:0`, `N7:1` and `N7:4` are one read; `N7:200` is
+  another.
+- **Writes** (`slc`: typed logical write 0xAA; `plc5`: word range write
+  0x00) in the address's type, refused before sending when out of range;
+  a bit by a masked write (`slc` 0xAB, `plc5` read-modify-write 0x26),
+  so the other bits of the word stay as the controller has them; an ST
+  element as its length word and the characters (pairs of bytes swapped,
+  as the controller stores them).
+- A PCCC status is the point's error with its text (`PCCC status 0x70:
+  processor is in program mode`, `PCCC status 0xF0 EXT 0x06: the address
+  does not point to something usable`); a reply whose requester id or TNS
+  is not ours is a broken session.
+- A Logix tag on a `pccc` device, and a data table address on a `logix`
+  device, fail their point only. Attributes (`@1/1/7`) work on both.
+- `read_tag` reads a data table address once; the register book is a
+  Logix tag list and is refused on a `pccc` device.
+- PLC-5 I/O addresses in octal (`I:001/07`) and the A, D, MG, PD, BT
+  files are not read.
 
 ## Reads
 
@@ -258,8 +311,9 @@ to check a tag name or what type the controller has.
 `bin`). It answers the encapsulation commands, the Connection Manager
 (Forward Open, Large Forward Open, Forward Close, Unconnected Send with
 the route checked), Multiple Service Packets, Read/Write Tag and their
-fragmented forms, Read-Modify-Write Tag, the Identity object and the
-Symbol and Template objects.
+fragmented forms, Read-Modify-Write Tag, the Identity object, the
+Symbol and Template objects, and PCCC data files (Execute PCCC with the
+SLC and PLC-5 commands).
 
 ```
 cargo run -p wyrm-link-enip --features bin --bin wyrm-enip-sim -- --listen 127.0.0.1:44818
@@ -269,7 +323,9 @@ cargo run -p wyrm-link-enip --features bin --bin wyrm-enip-sim -- --no-large-for
 Its tags: `Counter` (DINT, counts up once per second), `Temperature`
 (REAL 21.5), `Running` (BOOL, toggles), `Name` (STRING "WYRM"),
 `Levels` (REAL[10]), `Motor` (UDT with `Speed` REAL, `Run` BOOL,
-`Faults` DINT[4]) and `Program:MainProgram.Count` (DINT). The route is
+`Faults` DINT[4]) and `Program:MainProgram.Count` (DINT), and the PCCC files `B3` (4 words),
+`T4` (2 timers), `N7` (100 words, `N7:0` counting up) and `F8` (10
+floats) for a device with `protocol: pccc`. The route is
 `1,0` or empty. Then add a link with driver `enip` and this tree:
 
 ```json5
@@ -308,7 +364,8 @@ What this link does not do:
 
 - **CIP I/O** (implicit messaging, class 1 UDP connections: produced and
   consumed tags, the scanner role) and the adapter (server) side.
-- **PCCC**: SLC 500, PLC-5 and MicroLogix (`N7:0`, `F8:1` addresses).
+- PCCC beyond the data files above (PLC-5 octal I/O, MG/PD/BT files, the
+  file directory of an SLC as a register book), and DH+ bridging.
 - **CIP Security** (TLS on port 2221).
 - Alarms and events of the controller (`ALARM_DIGITAL`, `ALARM_ANALOG`).
 - Elements of an array of structures past the 100th and bits of a BOOL

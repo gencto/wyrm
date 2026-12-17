@@ -14,6 +14,7 @@ use crate::cip::{
     Template, TemplateInfo,
 };
 use crate::encap::{self, Packet};
+use crate::pccc::{self, FileType};
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -73,6 +74,8 @@ pub struct Counters {
     pub symbol_lists: u64,
     /// Read Tag services by the tag's (lower-case) name.
     pub reads: BTreeMap<String, u64>,
+    /// PCCC commands by function code.
+    pub pccc: BTreeMap<u8, u64>,
 }
 
 #[derive(Debug, Clone)]
@@ -104,6 +107,10 @@ pub struct Plc {
     pub silent: bool,
     /// Send a reply to an earlier request before the next reply.
     pub late_next: bool,
+    /// PCCC data files by number: their type and bytes.
+    pub files: BTreeMap<u16, (FileType, Vec<u8>)>,
+    /// Answer every PCCC command with this STS (0x70: program mode).
+    pub pccc_status: Option<u8>,
     pub c: Counters,
     program_symbols: Vec<(u32, String)>,
     next_instance: u32,
@@ -152,6 +159,8 @@ impl Default for Plc {
             page: 20,
             silent: false,
             late_next: false,
+            files: BTreeMap::new(),
+            pccc_status: None,
             c: Counters::default(),
             program_symbols: Vec::new(),
             next_instance: 1,
@@ -271,6 +280,80 @@ impl Plc {
             Some(p) => self.programs.get(p)?.get(&key),
             None => self.tags.get(&key),
         }
+    }
+
+    /// Add a PCCC data file of `elements` elements, zeros.
+    pub fn add_file(&mut self, file: u16, t: FileType, elements: usize) {
+        self.files
+            .insert(file, (t, vec![0; elements * t.element_size()]));
+    }
+
+    /// The bytes of a PCCC data file.
+    pub fn file_mut(&mut self, file: u16) -> Option<&mut Vec<u8>> {
+        self.files.get_mut(&file).map(|(_, b)| b)
+    }
+
+    /// Execute PCCC: the data of its CIP reply.
+    fn execute_pccc(&mut self, body: &[u8]) -> Vec<u8> {
+        let id = usize::from(body.first().copied().unwrap_or(0));
+        let tns = body
+            .get(id + 2..id + 4)
+            .and_then(|b| b.try_into().ok())
+            .map_or(0, u16::from_le_bytes);
+        let fail = |sts: u8, ext: Option<u8>| pccc::encode_reply(tns, sts, ext, &[]);
+        if let Some(sts) = self.pccc_status {
+            return fail(sts, None);
+        }
+        let types = |f: u16| self.files.get(&f).map(|(t, _)| *t);
+        let req = match pccc::Request::parse(body, types) {
+            Ok(r) => r,
+            Err(pccc::PcccError::Status(_)) => return fail(pccc::EXTENDED, Some(0x06)),
+            Err(_) => return fail(0x10, None),
+        };
+        *self.c.pccc.entry(req.fnc).or_default() += 1;
+        let Some(at) = req.at else {
+            return fail(0x10, None);
+        };
+        let Some((t, bytes)) = self.files.get_mut(&at.file) else {
+            return fail(pccc::EXTENDED, Some(0x06));
+        };
+        if *t != at.file_type {
+            return fail(pccc::EXTENDED, Some(0x11));
+        }
+        let off = usize::from(at.element) * t.element_size() + usize::from(at.sub) * 2;
+        let n = match req.fnc {
+            pccc::SLC_MASKED_WRITE | pccc::PLC5_RMW => req.data.len() / 2,
+            pccc::SLC_WRITE | pccc::PLC5_WRITE => req.data.len(),
+            _ => req.size,
+        };
+        let Some(dst) = bytes.get_mut(off..off + n) else {
+            return fail(pccc::EXTENDED, Some(0x07));
+        };
+        match req.fnc {
+            pccc::SLC_READ | pccc::PLC5_READ => {
+                return pccc::encode_reply(tns, 0, None, dst);
+            }
+            pccc::SLC_WRITE | pccc::PLC5_WRITE => {
+                if req.fnc == pccc::SLC_WRITE && req.size != n {
+                    return fail(0x10, None);
+                }
+                dst.copy_from_slice(&req.data);
+            }
+            pccc::SLC_MASKED_WRITE => {
+                let (mask, val) = req.data.split_at(n);
+                for ((d, m), v) in dst.iter_mut().zip(mask).zip(val) {
+                    *d = (*d & !m) | (v & m);
+                }
+            }
+            pccc::PLC5_RMW => {
+                let (and, or) = req.data.split_at(n);
+                for ((d, a), o) in dst.iter_mut().zip(and).zip(or) {
+                    *d = (*d & a) | o;
+                }
+            }
+            _ => return fail(0x10, None),
+        }
+        pccc::encode_reply(tns, 0, None, &[])
     }
 
     /// Open class 3 connections.
@@ -566,6 +649,9 @@ impl Plc {
                 self.multiple(data, room)
             }
             [Seg::Class(6), Seg::Inst(1)] => self.connection_manager(service, data),
+            [Seg::Class(0x67), Seg::Inst(1)] if service == pccc::EXECUTE_PCCC => {
+                Ok(self.execute_pccc(data))
+            }
             [Seg::Class(1), Seg::Inst(1)] if service == cip::GET_ATTRIBUTE_ALL => {
                 Ok(self.identity.encode())
             }

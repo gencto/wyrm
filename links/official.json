@@ -126,7 +126,7 @@
       "id": "enip",
       "crate": "wyrm-link-enip",
       "title": "EtherNet/IP",
-      "summary": "Allen-Bradley Logix and other CIP devices: tags by name, tag lists with UDTs",
+      "summary": "Allen-Bradley Logix, SLC 500, MicroLogix and PLC-5 over EtherNet/IP: tags by name, PCCC data table addresses, tag lists with UDTs",
       "category": "Equipment",
       "version": "0.3.0",
       "wyrm_link": 1,

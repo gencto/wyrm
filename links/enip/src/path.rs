@@ -305,12 +305,18 @@ impl fmt::Display for AttrPath {
 pub enum Address {
     Tag(TagPath),
     Attr(AttrPath),
+    /// A PCCC data table address (SLC 500, MicroLogix, PLC-5).
+    Pccc(crate::pccc::Addr),
 }
 
 impl Address {
     pub fn parse(text: &str) -> Result<Address, PathError> {
         if text.trim_start().starts_with(AttrPath::PREFIX) {
             AttrPath::parse(text).map(Address::Attr)
+        } else if crate::pccc::looks_like(text) {
+            crate::pccc::Addr::parse(text)
+                .map(Address::Pccc)
+                .map_err(|e| PathError(e.to_string()))
         } else {
             TagPath::parse(text).map(Address::Tag)
         }
@@ -322,6 +328,7 @@ impl fmt::Display for Address {
         match self {
             Address::Tag(t) => t.fmt(f),
             Address::Attr(a) => a.fmt(f),
+            Address::Pccc(a) => a.fmt(f),
         }
     }
 }
