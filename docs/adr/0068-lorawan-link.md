@@ -69,7 +69,7 @@ MQTT packets ≤ 256 KiB; ≤ 10 000 devices kept per session (the one heard fro
 
 - A LoRaWAN network server or gateway bridge in WYRM (refused above); device provisioning through the servers' APIs.
 - ChirpStack's protobuf encoding, its integrations other than MQTT (HTTP, …); The Things Stack webhooks and Pub/Subs; `location/solved`, `service/data`; multicast groups; FUOTA.
-- Other network servers (Actility ThingPark, Loriot, Helium, Kerlink, Milesight's embedded one): a third connection kind when one is asked for, if it has an MQTT integration.
+- Other network servers (Kerlink, Milesight's embedded one): a connection kind when one is asked for. Helium, ThingPark and Loriot: amendment 1 below.
 - No run against a real ChirpStack or The Things Stack yet: the formats are taken from their documentation and checked against the simulator only.
 
 ## Consequences
@@ -77,3 +77,14 @@ MQTT packets ≤ 256 KiB; ≤ 10 000 devices kept per session (the one heard fro
 - Any LoRaWAN device a site's network server knows becomes points without a line of code; the codec stays where the operator keeps it (the server's device profile), and a frame without one is still readable with `bytes`.
 - History, alarms, flows and the uplink of these values are the usual ones; `received` and `f_cnt` show when a device last spoke.
 - Downlinks go through the tree's rights (`write`), the audit of every `~set`/`~act`, and the server's own queue.
+
+## Amendment 1 — 2026-12-17: Helium, ThingPark, Loriot
+
+Owner's follow-up of item 4b: more network servers on the same pipeline (one uplink shape, one table of what was heard, the same points, downlinks and states). Three connection kinds join the two:
+
+- `helium_connection`: the Helium Console's MQTT integration (JSON schema of the Console's integrations: `dev_eui`, `id`, `name`, `fcnt`, `port`, base64 `payload`, `hotspots[]` with `rssi`/`snr`/`frequency` in MHz/`spreading`, `decoded {payload, status}`); downlink `{payload_raw, port, confirmed}`. Consoles on ChirpStack (the Helium Foundation's since 2023) are ChirpStack connections. The Console tells no downlink state over MQTT and has no downlink codec: an object is refused.
+- `thingpark_connection`: ThingPark (Actility) IoT Flow's MQTT connector: `DevEUI_uplink` (`FPort`, `FCntUp`, `payload_hex`, `payload` decoded by the device's driver, `LrrRSSI`/`LrrSNR` of the best base station, `DevLrrCnt`, `SpFact`, `Frequency` in MHz, `CustomerData.name`, `points.batteryLevel.record`), `DevEUI_downlink_Sent` (`DeliveryStatus` 1 = sent, else failed with `DeliveryFailedCause1`), `DevEUI_join`; downlink `{"DevEUI_downlink": {DevEUI, FPort, payload_hex | payload, Confirmed 0/1, FlushDownlinkQueue 0/1}}` (`replace` flushes).
+- Both have the MQTT fields of the others plus `uplink_topic` (an MQTT filter, checked) and `downlink_topic` (a topic with `{device_id}`, `{dev_eui}`, `{DevEUI}`; the ids from the device's name or learnt from its uplinks, never guessed). Defaults: Helium `helium/+/rx` and `helium/{device_id}/tx` (the Console's), ThingPark `mqtt/things/+/uplink` and `mqtt/things/{DevEUI}/downlink`.
+- `loriot_connection`: a Loriot application server's WebSocket (`host`, `port` 443, `tls` on, `ca_pem`, `path` `/app`, `token` secret, `keepalive_s`, `timeout_ms`, `add_devices`, `max_devices`). Loriot takes the token in the query (`?token=`): it goes in plaintext only to loopback and never into an error (an HTTP refusal shows its status only). `tokio-tungstenite` (already in the workspace, `wyrm-gateway-client`) over `tokio-rustls` with ring and the same CA rules as MQTT; TCP, TLS and the upgrade each under `timeout_ms`; frames ≤ 256 KiB; a ping every `keepalive_s`, nothing heard for three of them ends the session. Frames `rx` (hex `data`, `decoded`, `rssi`, `snr`, `freq`, `dr` text, `bat` as LoRaWAN's 1–254, `ack` → `acknowledged`), `gw` (the gateways of an uplink: best RSSI/SNR and the count, folded into the last uplink of that `fcnt`), `tx` answers (`queued`, or `failed` with `error`), `txd` (`sent`); downlink `{cmd: "tx", EUI, port, confirmed, data}`; no object.
+
+A device that arrives by itself is named by its DevEUI (`eui-<DevEUI>`) on every server but The Things Stack, whose device ids people choose. The simulator plays all five (`--server`), tests run each new kind through the link (uplink fields, radio, battery, a downlink and its state, the codec refusal) and a refused Loriot token; unit tests read the vendors' documented examples. Not built: ThingPark's HTTP push (it needs a listener), Loriot's other outputs; no run against a real server of any of the three.

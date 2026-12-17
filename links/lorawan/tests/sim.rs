@@ -73,6 +73,19 @@ fn tree(sim: &Sim, flavor: &Flavor, extra: &[(&str, Value)], devices: Value) -> 
             c.push(("kind", "ttn_connection".into()));
             c.push(("username", user.as_str().into()));
         }
+        Flavor::Helium => {
+            c.push(("kind", "helium_connection".into()));
+            c.push(("username", USER.into()));
+        }
+        Flavor::ThingPark => {
+            c.push(("kind", "thingpark_connection".into()));
+            c.push(("username", USER.into()));
+        }
+        Flavor::Loriot => {
+            c.retain(|(n, _)| *n != "password");
+            c.push(("kind", "loriot_connection".into()));
+            c.push(("token", PASS.into()));
+        }
     }
     for (k, v) in extra {
         c.retain(|(n, _)| n != k);
@@ -649,4 +662,136 @@ fn a_password_never_goes_in_plaintext_off_loopback() {
         ("username", "a/b".into()),
     ]);
     assert!(wyrm_link_lorawan::Conn::from_kind_value("ttn_connection", &c).is_err());
+}
+
+/// Helium, ThingPark and Loriot: the same pipeline over their formats
+/// (Loriot over its WebSocket).
+#[tokio::test(flavor = "multi_thread")]
+async fn helium_thingpark_and_loriot_uplinks_and_downlinks() {
+    for flavor in [Flavor::Helium, Flavor::ThingPark, Flavor::Loriot] {
+        let auth = if flavor == Flavor::Loriot {
+            ("", PASS)
+        } else {
+            (USER, PASS)
+        };
+        let sim = Sim::start(flavor.clone(), Some(auth)).await.unwrap();
+        let points = map(&[
+            ("temp", pt("decoded.temperature", &[])),
+            (
+                "temp_raw",
+                pt(
+                    "bytes",
+                    &[("dtype", "i16".into()), ("scale", Value::Float(0.01))],
+                ),
+            ),
+            ("rssi", pt("rssi", &[])),
+            ("snr", pt("snr", &[])),
+            ("frequency", pt("frequency", &[])),
+            ("sf", pt("spreading_factor", &[])),
+            ("f_cnt", pt("f_cnt", &[])),
+            ("battery", pt("battery", &[])),
+            ("cmd", pt("downlink", &[("f_port", Value::UInt(10))])),
+            (
+                "obj",
+                pt(
+                    "downlink",
+                    &[("f_port", Value::UInt(11)), ("format", "json".into())],
+                ),
+            ),
+            ("downlink_state", pt("downlink_state", &[])),
+        ]);
+        let h = H::start(tree(
+            &sim,
+            &flavor,
+            &[],
+            d1("0101010101010101", &[], points),
+        ))
+        .await;
+        wait(&format!("{flavor:?} connected"), || {
+            state(&h, "c1").as_deref() == Some("connected")
+        })
+        .await;
+        uplink_until(&sim, &sensor(), &reading(7, 2150, 55), "temp", || {
+            val(&h, "c1/d1/temp").is_some()
+        })
+        .await;
+        assert_eq!(
+            val(&h, "c1/d1/temp"),
+            Some(Value::Float(21.5)),
+            "{flavor:?}"
+        );
+        assert_eq!(num(val(&h, "c1/d1/temp_raw")), Some(21.5), "{flavor:?}");
+        assert_eq!(
+            num(val(&h, "c1/d1/rssi")),
+            Some(-70.0),
+            "{flavor:?}: the best"
+        );
+        assert_eq!(num(val(&h, "c1/d1/snr")), Some(7.5), "{flavor:?}");
+        assert_eq!(
+            num(val(&h, "c1/d1/frequency")),
+            Some(868_100_000.0),
+            "{flavor:?}"
+        );
+        assert_eq!(num(val(&h, "c1/d1/sf")), Some(7.0), "{flavor:?}");
+        assert_eq!(num(val(&h, "c1/d1/f_cnt")), Some(7.0), "{flavor:?}");
+        match flavor {
+            Flavor::ThingPark => assert_eq!(num(val(&h, "c1/d1/battery")), Some(90.0)),
+            Flavor::Loriot => assert_eq!(num(val(&h, "c1/d1/battery")), Some(100.0)),
+            _ => assert_eq!(val(&h, "c1/d1/battery"), None),
+        }
+        let tok = || Some(h.ptok(Perm::Write));
+        let a = h.set("c1/d1/cmd", "01 ff", tok()).await;
+        assert_eq!(status(&a), Some(Status::Ok), "{flavor:?}: {:?}", a.err);
+        wait("sim got it", || !sim.downlinks().is_empty()).await;
+        let d = sim.downlinks().remove(0);
+        assert_eq!(
+            (d.f_port, d.data.clone()),
+            (10, vec![1, 0xff]),
+            "{flavor:?}"
+        );
+        match flavor {
+            Flavor::Helium => assert_eq!(d.topic, "helium/sensor-1/tx", "the id from the uplink"),
+            Flavor::ThingPark => assert_eq!(d.topic, "mqtt/things/0101010101010101/downlink"),
+            _ => {}
+        }
+        if flavor != Flavor::Helium {
+            wait(&format!("{flavor:?} sent"), || {
+                val(&h, "c1/d1/downlink_state") == Some(Value::UInt(1))
+            })
+            .await;
+        }
+        // an object for a codec: ThingPark's driver takes it, the others
+        // have none
+        let a = h.set("c1/d1/obj", r#"{"interval": 600}"#, tok()).await;
+        if flavor == Flavor::ThingPark {
+            assert_eq!(status(&a), Some(Status::Ok), "{:?}", a.err);
+            wait("object", || sim.downlinks().len() == 2).await;
+            assert_eq!(
+                sim.downlinks().remove(1).object,
+                Some(json!({"interval": 600}))
+            );
+        } else {
+            assert_ne!(status(&a), Some(Status::Ok), "{flavor:?}: no codec");
+        }
+        h.stop().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_wrong_loriot_token_fails_the_connection() {
+    let sim = Sim::start(Flavor::Loriot, Some(("", PASS))).await.unwrap();
+    let h = H::start(tree(
+        &sim,
+        &Flavor::Loriot,
+        &[("token", "wrong".into())],
+        d1("0101010101010101", &[], map(&[("rssi", pt("rssi", &[]))])),
+    ))
+    .await;
+    wait("failed", || state(&h, "c1").as_deref() == Some("failed")).await;
+    let err = val(&h, "c1/error");
+    assert!(
+        matches!(&err, Some(Value::Str(e)) if e.contains("401") && !e.contains("wrong")),
+        "{err:?}"
+    );
+    h.stop().await;
 }

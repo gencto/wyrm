@@ -182,7 +182,7 @@
       "id": "lorawan",
       "crate": "wyrm-link-lorawan",
       "title": "LoRaWAN",
-      "summary": "LoRaWAN sensors through ChirpStack or The Things Stack: uplinks as points, downlinks as writes",
+      "summary": "LoRaWAN sensors through ChirpStack, The Things Stack, Helium, ThingPark or Loriot: uplinks as points, downlinks as writes",
       "category": "Equipment",
       "version": "0.4.1",
       "wyrm_link": 1,

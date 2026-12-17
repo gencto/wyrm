@@ -9,9 +9,11 @@
 //!
 //! Tree: `<conn>/<device>/[<folder>/…]<point>`.
 //!
-//! * A connection is one MQTT session with the server's integration: a
-//!   [`ChirpConn`] (ChirpStack v4, one application or all the user may
-//!   read) or a [`TtnConn`] (The Things Stack v3, one application).
+//! * A connection is one session with the server's integration: MQTT for
+//!   a [`ChirpConn`] (ChirpStack v4, one application or all the user may
+//!   read), a [`TtnConn`] (The Things Stack v3, one application), a
+//!   [`HeliumConn`] (the Helium Console) or a [`ThingParkConn`] (Actility
+//!   IoT Flow), the application WebSocket for a [`LoriotConn`].
 //! * A device ([`Dev`]) is one end device, by DevEUI or by the server's
 //!   device id. With `add_devices` on, a device heard for the first time
 //!   is added by itself (ADR 0059 arrivals).
@@ -381,6 +383,282 @@ impl Params for TtnConn {
     }
 }
 
+/// The topics of an integration whose topics the operator sets
+/// (Helium, ThingPark).
+fn topic_params(uplink: &'static str, downlink: &'static str) -> [ParamSpec; 2] {
+    [
+        ParamSpec::new("uplink_topic", TypeCode::String)
+            .default(uplink)
+            .desc("the MQTT filter the integration publishes the uplinks on")
+            .display("Uplink topic"),
+        ParamSpec::new("downlink_topic", TypeCode::String)
+            .default(downlink)
+            .desc("where a downlink goes; {device_id}, {dev_eui} and {DevEUI} are the device's")
+            .display("Downlink topic"),
+    ]
+}
+
+/// The two topics of a [`HeliumConn`] or a [`ThingParkConn`], checked.
+fn topics_of(m: &BTreeMap<String, Value>) -> wyrm_link_sdk::Result<(String, String)> {
+    let up = pf::string(m, "uplink_topic")?.trim().to_owned();
+    let down = pf::string(m, "downlink_topic")?.trim().to_owned();
+    net::check_filter(&up).map_err(|e| bad("uplink_topic", e))?;
+    net::check_template(&down).map_err(|e| bad("downlink_topic", e))?;
+    Ok((up, down))
+}
+
+/// A Helium Console MQTT integration.
+#[derive(Debug, Clone)]
+pub struct HeliumConn {
+    pub common: Common,
+    pub uplink_topic: String,
+    pub downlink_topic: String,
+}
+
+impl PartialEq for HeliumConn {
+    fn eq(&self, o: &Self) -> bool {
+        self.to_map() == o.to_map()
+    }
+}
+
+impl Params for HeliumConn {
+    fn schema() -> Vec<ParamSpec> {
+        let mut s = Common::schema(
+            8883,
+            true,
+            "",
+            "the MQTT broker's user that the Console's integration publishes with",
+            "kept sealed by the link",
+        );
+        s.extend(topic_params("helium/+/rx", "helium/{device_id}/tx"));
+        s
+    }
+
+    fn from_map(m: &BTreeMap<String, Value>) -> wyrm_link_sdk::Result<Self> {
+        let (uplink_topic, downlink_topic) = topics_of(m)?;
+        Ok(HeliumConn {
+            common: Common::from_map(m)?,
+            uplink_topic,
+            downlink_topic,
+        })
+    }
+
+    fn to_map(&self) -> BTreeMap<String, Value> {
+        let mut m = self.common.to_map();
+        m.insert("uplink_topic".into(), Value::Str(self.uplink_topic.clone()));
+        m.insert(
+            "downlink_topic".into(),
+            Value::Str(self.downlink_topic.clone()),
+        );
+        m
+    }
+}
+
+/// ThingPark (Actility) IoT Flow's MQTT connector.
+#[derive(Debug, Clone)]
+pub struct ThingParkConn {
+    pub common: Common,
+    pub uplink_topic: String,
+    pub downlink_topic: String,
+}
+
+impl PartialEq for ThingParkConn {
+    fn eq(&self, o: &Self) -> bool {
+        self.to_map() == o.to_map()
+    }
+}
+
+impl Params for ThingParkConn {
+    fn schema() -> Vec<ParamSpec> {
+        let mut s = Common::schema(
+            8883,
+            true,
+            "",
+            "the MQTT broker's user of the IoT Flow connection",
+            "kept sealed by the link",
+        );
+        s.extend(topic_params(
+            "mqtt/things/+/uplink",
+            "mqtt/things/{DevEUI}/downlink",
+        ));
+        s
+    }
+
+    fn from_map(m: &BTreeMap<String, Value>) -> wyrm_link_sdk::Result<Self> {
+        let (uplink_topic, downlink_topic) = topics_of(m)?;
+        Ok(ThingParkConn {
+            common: Common::from_map(m)?,
+            uplink_topic,
+            downlink_topic,
+        })
+    }
+
+    fn to_map(&self) -> BTreeMap<String, Value> {
+        let mut m = self.common.to_map();
+        m.insert("uplink_topic".into(), Value::Str(self.uplink_topic.clone()));
+        m.insert(
+            "downlink_topic".into(),
+            Value::Str(self.downlink_topic.clone()),
+        );
+        m
+    }
+}
+
+/// A Loriot application server's WebSocket (`wss://<server>/app?token=`).
+#[derive(Debug, Clone)]
+pub struct LoriotConn {
+    pub host: String,
+    pub port: u16,
+    pub tls: bool,
+    pub ca_pem: String,
+    pub path: String,
+    token: Secret,
+    pub keepalive_s: u16,
+    pub timeout_ms: u32,
+    pub add_devices: bool,
+    pub max_devices: u32,
+}
+
+impl PartialEq for LoriotConn {
+    fn eq(&self, o: &Self) -> bool {
+        self.to_map() == o.to_map()
+    }
+}
+
+impl LoriotConn {
+    fn broker(&self) -> BrokerCfg {
+        BrokerCfg {
+            host: self.host.clone(),
+            port: self.port,
+            tls: self.tls,
+            ca_pem: self.ca_pem.clone(),
+            cert_pem: String::new(),
+            key_pem: Secret::new(String::new()),
+            username: String::new(),
+            password: self.token.clone(),
+            client_id: String::new(),
+            keepalive_s: self.keepalive_s,
+            timeout: Duration::from_millis(self.timeout_ms.into()),
+        }
+    }
+}
+
+impl Params for LoriotConn {
+    fn schema() -> Vec<ParamSpec> {
+        vec![
+            ParamSpec::new("host", TypeCode::String)
+                .placeholder("eu1.loriot.io")
+                .desc("the Loriot server")
+                .display("Host")
+                .dest(),
+            ParamSpec::new("port", TypeCode::Number)
+                .default(443u64)
+                .bounds(1.0, 65535.0)
+                .display("Port")
+                .dest(),
+            ParamSpec::new("tls", TypeCode::Bool)
+                .default(true)
+                .display("TLS")
+                .dest(),
+            ParamSpec::new("ca_pem", TypeCode::String)
+                .default("")
+                .editor(wyrm_core::meta::Editor::Textarea)
+                .desc("PEM CA certificates; empty: the system's roots")
+                .display("CA certificates (PEM)")
+                .dest(),
+            ParamSpec::new("path", TypeCode::String)
+                .default("/app")
+                .desc("the WebSocket's path on the server")
+                .display("Path")
+                .dest(),
+            ParamSpec::new("token", TypeCode::String)
+                .default("")
+                .secret()
+                .desc("an authentication token of the application (Applications ▸ Access Tokens), kept sealed by the link")
+                .display("Token"),
+            ParamSpec::new("keepalive_s", TypeCode::Number)
+                .default(30u64)
+                .bounds(5.0, 3600.0)
+                .desc("a ping this often; nothing heard for three of them ends the session")
+                .display("Keep-alive (s)"),
+            ParamSpec::new("timeout_ms", TypeCode::Number)
+                .default(5000u64)
+                .bounds(500.0, 60_000.0)
+                .desc("bound on connecting and handing over a downlink")
+                .display("Timeout (ms)"),
+            ParamSpec::new("add_devices", TypeCode::Bool)
+                .default(false)
+                .desc("a device heard for the first time is added to the tree by itself")
+                .display("Add devices"),
+            ParamSpec::new("max_devices", TypeCode::Number)
+                .default(1000u64)
+                .bounds(1.0, 10_000.0)
+                .desc("devices added by themselves at most")
+                .display("Devices at most"),
+        ]
+    }
+
+    fn from_map(m: &BTreeMap<String, Value>) -> wyrm_link_sdk::Result<Self> {
+        let c = LoriotConn {
+            host: pf::string(m, "host")?.trim().to_owned(),
+            port: pf::int(m, "port")?,
+            tls: pf::bool(m, "tls")?,
+            ca_pem: pf::string(m, "ca_pem")?,
+            path: pf::string(m, "path")?.trim().to_owned(),
+            token: Secret::new(pf::string(m, "token")?),
+            keepalive_s: pf::int(m, "keepalive_s")?,
+            timeout_ms: pf::int(m, "timeout_ms")?,
+            add_devices: pf::bool(m, "add_devices")?,
+            max_devices: pf::int(m, "max_devices")?,
+        };
+        if c.host.is_empty() {
+            return Err(bad("host", "required"));
+        }
+        let path_ok = c.path.starts_with('/')
+            && c.path.len() <= 256
+            && c.path
+                .bytes()
+                .all(|b| b.is_ascii_graphic() && !matches!(b, b'?' | b'#'));
+        if !path_ok {
+            return Err(bad("path", "starts with /, no spaces, ? or #"));
+        }
+        if c.token.expose().is_empty() {
+            return Err(bad("token", "required"));
+        }
+        if !c.tls && !is_loopback(&c.host) {
+            return Err(bad(
+                "tls",
+                "the token is never sent in plaintext to a host that is not loopback",
+            ));
+        }
+        if !c.tls && !c.ca_pem.trim().is_empty() {
+            return Err(bad("tls", "ca_pem only with tls"));
+        }
+        if c.tls && !c.ca_pem.trim().is_empty() {
+            net::tls_config(&c.broker()).map_err(|e| bad("tls", e))?;
+        }
+        Ok(c)
+    }
+
+    fn to_map(&self) -> BTreeMap<String, Value> {
+        BTreeMap::from([
+            ("host".into(), Value::Str(self.host.clone())),
+            ("port".into(), Value::UInt(self.port.into())),
+            ("tls".into(), Value::Bool(self.tls)),
+            ("ca_pem".into(), Value::Str(self.ca_pem.clone())),
+            ("path".into(), Value::Str(self.path.clone())),
+            (
+                "token".into(),
+                Value::Str(self.token.expose_str().unwrap_or_default().to_owned()),
+            ),
+            ("keepalive_s".into(), Value::UInt(self.keepalive_s.into())),
+            ("timeout_ms".into(), Value::UInt(self.timeout_ms.into())),
+            ("add_devices".into(), Value::Bool(self.add_devices)),
+            ("max_devices".into(), Value::UInt(self.max_devices.into())),
+        ])
+    }
+}
+
 /// A connection: one MQTT session with a network server.
 #[derive(Debug, Clone, PartialEq, Params)]
 pub enum Conn {
@@ -388,13 +666,47 @@ pub enum Conn {
     ChirpStack(ChirpConn),
     #[param(name = "ttn_connection", display = "The Things Stack connection")]
     Ttn(TtnConn),
+    #[param(name = "helium_connection", display = "Helium connection")]
+    Helium(HeliumConn),
+    #[param(name = "thingpark_connection", display = "ThingPark connection")]
+    ThingPark(ThingParkConn),
+    #[param(name = "loriot_connection", display = "Loriot connection")]
+    Loriot(LoriotConn),
 }
 
 impl Conn {
-    fn common(&self) -> &Common {
+    /// The MQTT fields; `None` for a WebSocket (Loriot).
+    fn mqtt(&self) -> Option<&Common> {
         match self {
-            Conn::ChirpStack(c) => &c.common,
-            Conn::Ttn(c) => &c.common,
+            Conn::ChirpStack(c) => Some(&c.common),
+            Conn::Ttn(c) => Some(&c.common),
+            Conn::Helium(c) => Some(&c.common),
+            Conn::ThingPark(c) => Some(&c.common),
+            Conn::Loriot(_) => None,
+        }
+    }
+
+    fn add_devices(&self) -> bool {
+        match (self, self.mqtt()) {
+            (_, Some(c)) => c.add_devices,
+            (Conn::Loriot(c), None) => c.add_devices,
+            _ => false,
+        }
+    }
+
+    fn max_devices(&self) -> u32 {
+        match (self, self.mqtt()) {
+            (_, Some(c)) => c.max_devices,
+            (Conn::Loriot(c), None) => c.max_devices,
+            _ => 1000,
+        }
+    }
+
+    fn timeout_ms(&self) -> u32 {
+        match (self, self.mqtt()) {
+            (_, Some(c)) => c.timeout_ms,
+            (Conn::Loriot(c), None) => c.timeout_ms,
+            _ => 5000,
         }
     }
 
@@ -407,11 +719,20 @@ impl Conn {
             Conn::Ttn(c) => Server::Ttn {
                 user: c.common.username.clone(),
             },
+            Conn::Helium(c) => Server::Helium {
+                uplink: c.uplink_topic.clone(),
+                downlink: c.downlink_topic.clone(),
+            },
+            Conn::ThingPark(c) => Server::ThingPark {
+                uplink: c.uplink_topic.clone(),
+                downlink: c.downlink_topic.clone(),
+            },
+            Conn::Loriot(_) => Server::Loriot,
         }
     }
 
     fn timeout(&self) -> Duration {
-        Duration::from_millis(self.common().timeout_ms.into())
+        Duration::from_millis(self.timeout_ms().into())
     }
 }
 
@@ -849,19 +1170,12 @@ impl Transport {
             .server
             .downlink(&ids, f_port, confirmed, replace, payload)
             .map_err(|e| DriverError::Point(e.to_string()))?;
-        let sent = tokio::time::timeout(
-            self.s.timeout,
-            self.s
-                .client
-                .publish(topic, rumqttc::QoS::AtLeastOnce, false, body),
-        )
-        .await;
-        match sent {
-            Err(_) => Err(DriverError::Device(
+        match self.s.send(topic, body).await {
+            Err(net::SendError::Timeout) => Err(DriverError::Device(
                 "downlink: the session did not take it in time".into(),
             )),
-            Ok(Err(e)) => Err(DriverError::Transport(format!("downlink: {e}"))),
-            Ok(Ok(())) => {
+            Err(net::SendError::Closed(e)) => Err(DriverError::Transport(format!("downlink: {e}"))),
+            Ok(()) => {
                 lock(&self.s.shared).set_down(&dev.p.device, DownState::Queued);
                 Ok(())
             }
@@ -1114,10 +1428,7 @@ async fn send_downlink(t: &Transport, dev: &Dev, a: SendDownlink) -> Result<Valu
 
 fn connection_info(t: &Transport) -> Value {
     let s = lock(&t.s.shared);
-    let server = match &t.s.server {
-        Server::ChirpStack { .. } => "ChirpStack",
-        Server::Ttn { .. } => "The Things Stack",
-    };
+    let server = t.s.server.title();
     let subs =
         t.s.server
             .subscriptions()
@@ -1186,8 +1497,11 @@ fn folder_of(args: &Value) -> Result<FolderImport, LinkError> {
 }
 
 /// The name a device heard for the first time takes in the tree.
-fn arrival_name(ids: &Ids) -> Option<String> {
+/// The Things Stack's device ids are names people chose; others (Helium's
+/// UUIDs) are not, so a DevEUI goes first there.
+fn arrival_name(ids: &Ids, by_id: bool) -> Option<String> {
     let name = match (&ids.eui, &ids.device_id) {
+        (Some(eui), _) if !by_id => format!("eui-{eui}"),
         (_, Some(id)) => id.to_ascii_lowercase(),
         (Some(eui), None) => format!("eui-{eui}"),
         (None, None) => return None,
@@ -1213,10 +1527,19 @@ impl Driver for LorawanDriver {
     const STALE_WHILE_WAITING: bool = false;
 
     async fn open(conn: &Conn) -> Result<Transport, DriverError> {
-        let c = conn.common();
-        let s = net::open(&c.broker(), conn.server(), c.add_devices)
-            .await
-            .map_err(|e| DriverError::Transport(e.to_string()))?;
+        let s = match (conn, conn.mqtt()) {
+            (_, Some(c)) => net::open(&c.broker(), conn.server(), c.add_devices).await,
+            (Conn::Loriot(l), None) => {
+                let b = l.broker();
+                let ws = net::WsCfg {
+                    broker: &b,
+                    path: &l.path,
+                };
+                net::open_ws(&ws, conn.server(), l.add_devices).await
+            }
+            (_, None) => return Err(DriverError::Transport("no transport".into())),
+        }
+        .map_err(|e| DriverError::Transport(e.to_string()))?;
         Ok(Transport {
             s,
             opened: Instant::now(),
@@ -1372,7 +1695,7 @@ impl Driver for LorawanDriver {
     }
 
     fn listens(conn: &Conn) -> bool {
-        conn.common().add_devices
+        conn.add_devices()
     }
 
     async fn arrivals(t: &mut Transport) -> Result<Arrival<Dev>, DriverError> {
@@ -1389,7 +1712,8 @@ impl Driver for LorawanDriver {
                 break h;
             }
         };
-        let name = arrival_name(&h.ids).ok_or_else(|| {
+        let by_id = matches!(t.s.server, Server::Ttn { .. });
+        let name = arrival_name(&h.ids, by_id).ok_or_else(|| {
             DriverError::Device(format!(
                 "a device whose id is no key segment: {:?}",
                 h.ids.device_id
@@ -1415,7 +1739,7 @@ impl Driver for LorawanDriver {
     }
 
     fn max_devices(conn: &Conn) -> usize {
-        usize::try_from(conn.common().max_devices).unwrap_or(1000)
+        usize::try_from(conn.max_devices()).unwrap_or(1000)
     }
 
     fn actions(level: Level, _kind: &str) -> Vec<(&'static str, ActionMeta)> {
@@ -1616,26 +1940,35 @@ mod tests {
         assert_eq!(point_id(&["temp_c".into()], &mut taken), "temp_c_2");
         assert_eq!(point_id(&["a".into(), "0".into()], &mut taken), "a_0");
         assert_eq!(
-            arrival_name(&Ids {
-                device_id: Some("Dev-1".into()),
-                ..Ids::default()
-            })
+            arrival_name(
+                &Ids {
+                    device_id: Some("Dev-1".into()),
+                    ..Ids::default()
+                },
+                true
+            )
             .as_deref(),
             Some("dev-1")
         );
         assert_eq!(
-            arrival_name(&Ids {
-                eui: Some("0101010101010101".into()),
-                ..Ids::default()
-            })
+            arrival_name(
+                &Ids {
+                    eui: Some("0101010101010101".into()),
+                    ..Ids::default()
+                },
+                true
+            )
             .as_deref(),
             Some("eui-0101010101010101")
         );
         assert_eq!(
-            arrival_name(&Ids {
-                device_id: Some("a@b".into()),
-                ..Ids::default()
-            }),
+            arrival_name(
+                &Ids {
+                    device_id: Some("a@b".into()),
+                    ..Ids::default()
+                },
+                true
+            ),
             None
         );
     }

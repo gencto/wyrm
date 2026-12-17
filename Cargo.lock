@@ -7369,6 +7369,7 @@ version = "0.4.1"
 dependencies = [
  "base64 0.22.1",
  "clap",
+ "futures-util",
  "rumqttc",
  "rumqttd",
  "rustls",
@@ -7377,6 +7378,8 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-rustls",
+ "tokio-tungstenite",
  "tracing",
  "wyrm-core",
  "wyrm-link-lorawan",

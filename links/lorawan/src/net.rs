@@ -17,6 +17,8 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
+use tokio_tungstenite::tungstenite::Error as WsError;
+use tokio_tungstenite::WebSocketStream;
 use wyrm_core::Value;
 use wyrm_link_sdk::Secret;
 
@@ -61,6 +63,94 @@ pub enum Server {
         /// open source server): the second level of the topics.
         user: String,
     },
+    /// The Helium Console's MQTT integration.
+    Helium {
+        /// What the session subscribes to (an MQTT filter).
+        uplink: String,
+        /// Where a downlink goes: a topic with `{device_id}`, `{dev_eui}`
+        /// or `{DevEUI}` in it.
+        downlink: String,
+    },
+    /// ThingPark (Actility) IoT Flow's MQTT connector.
+    ThingPark { uplink: String, downlink: String },
+    /// A Loriot application server over its WebSocket (no topics).
+    Loriot,
+}
+
+wyrm_core::name_enum! {
+    /// The placeholders of a downlink topic.
+    pub enum Placeholder as "topic placeholder" {
+        /// The server's device id (Helium's UUID).
+        DeviceId => "{device_id}",
+        /// The DevEUI in lower case.
+        DevEui => "{dev_eui}",
+        /// The DevEUI in upper case (as ThingPark writes it).
+        DevEuiUpper => "{DevEUI}",
+    }
+}
+
+/// Why a topic of a connection's params is refused.
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum TopicError {
+    #[error("a topic of 1 to 1024 bytes")]
+    Length,
+    #[error("no + # or NUL, and no placeholder but {{device_id}}, {{dev_eui}}, {{DevEUI}}")]
+    Chars,
+    #[error("+ and # only as a whole level, # only as the last")]
+    Wildcard,
+}
+
+/// A downlink topic template: a topic for publishing once its
+/// placeholders are filled.
+pub fn check_template(t: &str) -> Result<(), TopicError> {
+    let bare = Placeholder::ALL
+        .iter()
+        .fold(t.to_owned(), |t, p| t.replace(p.name(), "x"));
+    if bare.is_empty() || bare.len() > 1024 {
+        return Err(TopicError::Length);
+    }
+    if bare.contains(['+', '#', '\0', '{', '}']) {
+        return Err(TopicError::Chars);
+    }
+    Ok(())
+}
+
+/// An MQTT topic filter: `+` and `#` only as whole levels, `#` last.
+pub fn check_filter(f: &str) -> Result<(), TopicError> {
+    if f.is_empty() || f.len() > 1024 || f.contains('\0') {
+        return Err(TopicError::Length);
+    }
+    let levels: Vec<&str> = f.split('/').collect();
+    let last = levels.len().saturating_sub(1);
+    for (i, l) in levels.iter().enumerate() {
+        let wild = l.contains(['+', '#']);
+        let alone = *l == "+" || (*l == "#" && i == last);
+        if wild && !alone {
+            return Err(TopicError::Wildcard);
+        }
+    }
+    Ok(())
+}
+
+/// A downlink topic with the device's ids in it.
+fn fill(template: &str, ids: &Ids) -> Result<String, DownError> {
+    let mut t = template.to_owned();
+    for p in Placeholder::ALL {
+        if !t.contains(p.name()) {
+            continue;
+        }
+        let with = match p {
+            Placeholder::DeviceId => ids.device_id.clone().ok_or(DownError::NoDeviceId)?,
+            Placeholder::DevEui => ids.eui.clone().ok_or(DownError::NoEui)?,
+            Placeholder::DevEuiUpper => ids
+                .eui
+                .as_deref()
+                .ok_or(DownError::NoEui)?
+                .to_ascii_uppercase(),
+        };
+        t = t.replace(p.name(), &with);
+    }
+    Ok(t)
 }
 
 /// Why a downlink cannot be sent.
@@ -70,8 +160,10 @@ pub enum DownError {
     NoApplication,
     #[error("this device's DevEUI is not known: name the device by its DevEUI")]
     NoEui,
-    #[error("this device's id on The Things Stack is not known yet: name the device by its id, or wait for its first uplink")]
+    #[error("this device's id on the network server is not known yet: name the device by its id, or wait for its first uplink")]
     NoDeviceId,
+    #[error("{0} has no downlink codec: send the bytes (hex or number)")]
+    NoCodec(&'static str),
 }
 
 impl Server {
@@ -90,6 +182,21 @@ impl Server {
                 format!("v3/{user}/devices/+/join"),
                 format!("v3/{user}/devices/+/down/+"),
             ],
+            Server::Helium { uplink, .. } | Server::ThingPark { uplink, .. } => {
+                vec![uplink.clone()]
+            }
+            Server::Loriot => Vec::new(),
+        }
+    }
+
+    /// The server's name for people.
+    pub fn title(&self) -> &'static str {
+        match self {
+            Server::ChirpStack { .. } => "ChirpStack",
+            Server::Ttn { .. } => "The Things Stack",
+            Server::Helium { .. } => "Helium",
+            Server::ThingPark { .. } => "ThingPark",
+            Server::Loriot => "Loriot",
         }
     }
 
@@ -119,6 +226,9 @@ impl Server {
                 let kind = TtnEvent::from_name(kind)?;
                 Some(decode::ttn(kind, id, body))
             }
+            Server::Helium { .. } => decode::helium(body),
+            Server::ThingPark { .. } => decode::thingpark(body),
+            Server::Loriot => decode::loriot(body),
         }
     }
 
@@ -152,6 +262,29 @@ impl Server {
                 let verb = if replace { "replace" } else { "push" };
                 let topic = format!("v3/{user}/devices/{id}/down/{verb}");
                 Ok((topic, decode::ttn_down(f_port, confirmed, payload)))
+            }
+            Server::Helium { downlink, .. } => {
+                let decode::DownPayload::Bytes(b) = payload else {
+                    return Err(DownError::NoCodec("Helium"));
+                };
+                let topic = fill(downlink, ids)?;
+                Ok((topic, decode::helium_down(f_port, confirmed, b)))
+            }
+            Server::ThingPark { downlink, .. } => {
+                let eui = ids.eui.as_deref().ok_or(DownError::NoEui)?;
+                let topic = fill(downlink, ids)?;
+                let body = decode::thingpark_down(eui, f_port, confirmed, replace, payload);
+                Ok((topic, body))
+            }
+            Server::Loriot => {
+                let decode::DownPayload::Bytes(b) = payload else {
+                    return Err(DownError::NoCodec("Loriot"));
+                };
+                let eui = ids.eui.as_deref().ok_or(DownError::NoEui)?;
+                Ok((
+                    String::new(),
+                    decode::loriot_down(eui, f_port, confirmed, b),
+                ))
             }
         }
     }
@@ -335,6 +468,9 @@ impl Shared {
                 if let Some(p) = u.f_port {
                     seen.by_port.insert(p, u.clone());
                 }
+                if u.acked {
+                    seen.down = Some(DownState::Acknowledged);
+                }
                 seen.last = Some(u);
                 seen.uplinks += 1;
                 seen.at = Some(now);
@@ -345,6 +481,30 @@ impl Shared {
                 seen.margin = margin.or(seen.margin);
             }
             decode::Body::Join => {}
+            decode::Body::Radio {
+                f_cnt,
+                rssi,
+                snr,
+                gateways,
+            } => {
+                let with = |u: &Arc<Uplink>| {
+                    let mut u = Uplink::clone(u);
+                    u.rssi = rssi.or(u.rssi);
+                    u.snr = snr.or(u.snr);
+                    u.gateways = gateways.max(u.gateways);
+                    Arc::new(u)
+                };
+                match &seen.last {
+                    Some(last) if f_cnt.is_none() || last.f_cnt == f_cnt => {
+                        let u = with(last);
+                        if let Some(p) = u.f_port {
+                            seen.by_port.insert(p, u.clone());
+                        }
+                        seen.last = Some(u);
+                    }
+                    _ => {}
+                }
+            }
             decode::Body::Down { state, error } => {
                 seen.down = Some(state);
                 if error.is_some() {
@@ -379,15 +539,50 @@ pub struct Heard {
     pub ids: Ids,
 }
 
+/// How a session hands messages to the server.
+pub enum Out {
+    /// An MQTT publish.
+    Mqtt(AsyncClient),
+    /// A WebSocket text frame (the session's task writes it).
+    Ws(mpsc::Sender<Vec<u8>>),
+}
+
+/// Why a message was not handed to the session.
+#[derive(Debug, thiserror::Error)]
+pub enum SendError {
+    #[error("the session did not take it in time")]
+    Timeout,
+    #[error("{0}")]
+    Closed(String),
+}
+
 /// An open session.
 pub struct Session {
-    pub client: AsyncClient,
+    pub out: Out,
     pub shared: Arc<Mutex<Shared>>,
     pub server: Server,
     pub timeout: Duration,
     task: JoinHandle<()>,
     /// Devices heard for the first time, when the connection adds devices.
     pub heard: Option<mpsc::Receiver<Heard>>,
+}
+
+impl Session {
+    /// Hand one message to the server (`topic` is left for a WebSocket).
+    pub async fn send(&self, topic: String, body: Vec<u8>) -> Result<(), SendError> {
+        let sent = match &self.out {
+            Out::Mqtt(c) => tokio::time::timeout(
+                self.timeout,
+                c.publish(topic, QoS::AtLeastOnce, false, body),
+            )
+            .await
+            .map(|r| r.map_err(|e| SendError::Closed(e.to_string()))),
+            Out::Ws(tx) => tokio::time::timeout(self.timeout, tx.send(body))
+                .await
+                .map(|r| r.map_err(|_closed| SendError::Closed("the session ended".into()))),
+        };
+        sent.map_err(|_elapsed| SendError::Timeout)?
+    }
 }
 
 impl Drop for Session {
@@ -531,13 +726,62 @@ pub async fn open(c: &BrokerCfg, server: Server, add_devices: bool) -> Result<Se
     };
     let task = tokio::spawn(run(el, server.clone(), shared.clone(), tx));
     Ok(Session {
-        client,
+        out: Out::Mqtt(client),
         shared,
         server,
         timeout: c.timeout,
         task,
         heard: rx,
     })
+}
+
+/// Devices told to the framework (a full channel tells one again at its
+/// next message).
+type Told = std::collections::HashSet<String>;
+
+/// One message of the server: noted in `recent_events`, read, applied.
+fn take(
+    shared: &Mutex<Shared>,
+    server: &Server,
+    topic: &str,
+    payload: &[u8],
+    heard: Option<&mpsc::Sender<Heard>>,
+    told: &mut Told,
+) {
+    let now_us = wyrm_core::clock::now_us();
+    let read = server.read(topic, payload);
+    let mut s = lock(shared);
+    let text = (payload.len() <= RECENT_TEXT)
+        .then(|| std::str::from_utf8(payload).ok().map(str::to_owned))
+        .flatten();
+    let error = match &read {
+        Some(Err(e)) => Some(e.to_string()),
+        _ => None,
+    };
+    s.remember(Recent {
+        time_us: now_us,
+        topic: topic.to_owned(),
+        text,
+        size: payload.len(),
+        error,
+    });
+    match read {
+        None => {}
+        Some(Err(e)) => {
+            s.unreadable += 1;
+            tracing::debug!(topic = %topic, error = %e, "lorawan: message not read");
+        }
+        Some(Ok(ev)) => {
+            let ids = ev.ids.clone();
+            s.apply(ev, now_us);
+            drop(s);
+            if let (Some(tx), Some(k)) = (heard, key_of(&ids)) {
+                if !told.contains(&k) && tx.try_send(Heard { ids }).is_ok() {
+                    told.insert(k);
+                }
+            }
+        }
+    }
 }
 
 /// Drive the event loop until its first error.
@@ -547,45 +791,18 @@ async fn run(
     shared: Arc<Mutex<Shared>>,
     heard: Option<mpsc::Sender<Heard>>,
 ) {
-    // devices told to the framework (a full channel tells again later)
-    let mut told: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut told = Told::new();
     loop {
         match el.poll().await {
             Ok(MqttEvent::Incoming(Packet::Publish(p))) => {
-                let now_us = wyrm_core::clock::now_us();
-                let read = server.read(&p.topic, &p.payload);
-                let mut s = lock(&shared);
-                let text = (p.payload.len() <= RECENT_TEXT)
-                    .then(|| std::str::from_utf8(&p.payload).ok().map(str::to_owned))
-                    .flatten();
-                let error = match &read {
-                    Some(Err(e)) => Some(e.to_string()),
-                    _ => None,
-                };
-                s.remember(Recent {
-                    time_us: now_us,
-                    topic: p.topic.clone(),
-                    text,
-                    size: p.payload.len(),
-                    error,
-                });
-                match read {
-                    None => {}
-                    Some(Err(e)) => {
-                        s.unreadable += 1;
-                        tracing::debug!(topic = %p.topic, error = %e, "lorawan: message not read");
-                    }
-                    Some(Ok(ev)) => {
-                        let ids = ev.ids.clone();
-                        s.apply(ev, now_us);
-                        drop(s);
-                        if let (Some(tx), Some(k)) = (&heard, key_of(&ids)) {
-                            if !told.contains(&k) && tx.try_send(Heard { ids }).is_ok() {
-                                told.insert(k);
-                            }
-                        }
-                    }
-                }
+                take(
+                    &shared,
+                    &server,
+                    &p.topic,
+                    &p.payload,
+                    heard.as_ref(),
+                    &mut told,
+                );
             }
             Ok(MqttEvent::Incoming(Packet::Disconnect)) => {
                 lock(&shared).dead = Some("the broker disconnected".into());
@@ -595,6 +812,196 @@ async fn run(
             Err(e) => {
                 lock(&shared).dead = Some(e.to_string());
                 return;
+            }
+        }
+    }
+}
+
+/// Where a WebSocket session goes: the shared fields of [`BrokerCfg`]
+/// (`password` is the token) and the path.
+pub struct WsCfg<'a> {
+    pub broker: &'a BrokerCfg,
+    /// `/app` on a Loriot server.
+    pub path: &'a str,
+}
+
+/// A URL query of `pairs`, each value percent-encoded.
+fn query_of(pairs: &[(&str, &str)]) -> String {
+    pairs
+        .iter()
+        .map(|(k, v)| format!("{k}={}", wyrm_core::weburl::percent_encode(v)))
+        .collect::<Vec<_>>()
+        .join("&")
+}
+
+/// Open a WebSocket session (a Loriot application server): TCP, TLS,
+/// the upgrade, each within the timeout; the token goes in the query, as
+/// Loriot asks, and never in an error.
+pub async fn open_ws(
+    c: &WsCfg<'_>,
+    server: Server,
+    add_devices: bool,
+) -> Result<Session, OpenError> {
+    let b = c.broker;
+    let target = format!("{}:{}", b.host, b.port);
+    let host = b
+        .host
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_owned();
+    let tcp = tokio::time::timeout(
+        b.timeout,
+        tokio::net::TcpStream::connect((host.as_str(), b.port)),
+    )
+    .await
+    .map_err(|_elapsed| OpenError::Timeout(target.clone()))?
+    .map_err(|e| OpenError::Connect(target.clone(), e.to_string()))?;
+    let _nodelay = tcp.set_nodelay(true);
+    let authority = if host.contains(':') {
+        format!("[{host}]:{}", b.port)
+    } else {
+        format!("{host}:{}", b.port)
+    };
+    let scheme = if b.tls { "wss" } else { "ws" };
+    // Loriot takes the token in the query: it is never shown
+    let query = query_of(&[("token", b.password.expose_str().unwrap_or_default())]);
+    let url = format!("{scheme}://{authority}{}?{query}", c.path);
+    let (tx, rx) = mpsc::channel(64);
+    let shared = Arc::new(Mutex::new(Shared::default()));
+    let (htx, hrx) = if add_devices {
+        let (t, r) = mpsc::channel(64);
+        (Some(t), Some(r))
+    } else {
+        (None, None)
+    };
+    let keepalive = Duration::from_secs(b.keepalive_s.max(5).into());
+    let task = if b.tls {
+        let cfg = tls_config(b)?;
+        let name = rustls_pki_types::ServerName::try_from(host.clone())
+            .map_err(|e| OpenError::Tls(format!("host: {e}")))?;
+        let tls = tokio::time::timeout(
+            b.timeout,
+            tokio_rustls::TlsConnector::from(Arc::new(cfg)).connect(name, tcp),
+        )
+        .await
+        .map_err(|_elapsed| OpenError::Timeout(target.clone()))?
+        .map_err(|e| OpenError::Connect(target.clone(), format!("tls: {e}")))?;
+        let ws = upgrade(&url, tls, b.timeout, &target).await?;
+        tokio::spawn(run_ws(
+            ws,
+            rx,
+            server.clone(),
+            shared.clone(),
+            htx,
+            keepalive,
+            b.timeout,
+        ))
+    } else {
+        let ws = upgrade(&url, tcp, b.timeout, &target).await?;
+        tokio::spawn(run_ws(
+            ws,
+            rx,
+            server.clone(),
+            shared.clone(),
+            htx,
+            keepalive,
+            b.timeout,
+        ))
+    };
+    Ok(Session {
+        out: Out::Ws(tx),
+        shared,
+        server,
+        timeout: b.timeout,
+        task,
+        heard: hrx,
+    })
+}
+
+async fn upgrade<S>(
+    url: &str,
+    io: S,
+    timeout: Duration,
+    target: &str,
+) -> Result<WebSocketStream<S>, OpenError>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    let mut cfg = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default();
+    cfg.max_message_size = Some(MAX_PACKET);
+    cfg.max_frame_size = Some(MAX_PACKET);
+    let up = tokio_tungstenite::client_async_with_config(url, io, Some(cfg));
+    match tokio::time::timeout(timeout, up).await {
+        Err(_elapsed) => Err(OpenError::Timeout(target.to_owned())),
+        Ok(Err(e)) => {
+            // the URL holds the token: name the failure, never the request
+            let why = match e {
+                WsError::Http(r) => format!("refused: HTTP {} (check the token)", r.status()),
+                WsError::Url(_url) => "bad server address".to_owned(),
+                other => other.to_string(),
+            };
+            Err(OpenError::Connect(target.to_owned(), why))
+        }
+        Ok(Ok((ws, _response))) => Ok(ws),
+    }
+}
+
+/// Drive a WebSocket session until its first error: frames in, our
+/// frames out, a ping every `keepalive`; no frame for three of them ends
+/// it.
+async fn run_ws<S>(
+    mut ws: WebSocketStream<S>,
+    mut out: mpsc::Receiver<Vec<u8>>,
+    server: Server,
+    shared: Arc<Mutex<Shared>>,
+    heard: Option<mpsc::Sender<Heard>>,
+    keepalive: Duration,
+    timeout: Duration,
+) where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
+    let mut told = Told::new();
+    let mut ping = tokio::time::interval(keepalive);
+    ping.tick().await;
+    let mut last = Instant::now();
+    let die = |why: String| lock(&shared).dead = Some(why);
+    loop {
+        tokio::select! {
+            m = ws.next() => match m {
+                None => return die("the server closed the connection".into()),
+                Some(Err(e)) => return die(e.to_string()),
+                Some(Ok(Message::Text(t))) => {
+                    last = Instant::now();
+                    take(&shared, &server, "websocket", t.as_bytes(), heard.as_ref(), &mut told);
+                }
+                Some(Ok(Message::Binary(b))) => {
+                    last = Instant::now();
+                    take(&shared, &server, "websocket", &b, heard.as_ref(), &mut told);
+                }
+                Some(Ok(Message::Close(_frame))) => {
+                    return die("the server closed the connection".into())
+                }
+                Some(Ok(_)) => last = Instant::now(),
+            },
+            o = out.recv() => {
+                let Some(body) = o else { return };
+                let text = String::from_utf8_lossy(&body).into_owned();
+                match tokio::time::timeout(timeout, ws.send(Message::text(text))).await {
+                    Err(_elapsed) => return die("the server did not take a frame in time".into()),
+                    Ok(Err(e)) => return die(e.to_string()),
+                    Ok(Ok(())) => {}
+                }
+            }
+            _ = ping.tick() => {
+                if last.elapsed() > keepalive * 3 {
+                    return die(format!("nothing from the server for {} s", last.elapsed().as_secs()));
+                }
+                let sent = tokio::time::timeout(timeout, ws.send(Message::Ping(Default::default()))).await;
+                if !matches!(sent, Ok(Ok(()))) {
+                    return die("the ping was not sent".into());
+                }
             }
         }
     }
@@ -687,5 +1094,38 @@ mod tests {
         );
         assert!(s.apply(ev(None, Some("d2")), 3));
         assert_eq!(s.devices().len(), 2);
+    }
+
+    #[test]
+    fn templates_and_filters() {
+        assert!(check_template("helium/{device_id}/tx").is_ok());
+        assert!(check_template("a/+/b").is_err());
+        assert!(check_template("a/{name}/b").is_err());
+        assert!(check_filter("helium/+/rx").is_ok());
+        assert!(check_filter("mqtt/things/#").is_ok());
+        assert!(check_filter("a/b+/c").is_err() && check_filter("#/a").is_err());
+        let ids = Ids {
+            eui: Some("0102030405060a0b".into()),
+            ..Ids::default()
+        };
+        assert_eq!(
+            fill("x/{DevEUI}/{dev_eui}", &ids).as_deref(),
+            Ok("x/0102030405060A0B/0102030405060a0b")
+        );
+        assert_eq!(fill("x/{device_id}", &ids), Err(DownError::NoDeviceId));
+        let helium = Server::Helium {
+            uplink: "helium/+/rx".into(),
+            downlink: "helium/{device_id}/tx".into(),
+        };
+        assert_eq!(
+            helium.downlink(
+                &ids,
+                1,
+                false,
+                false,
+                &decode::DownPayload::Object(Default::default())
+            ),
+            Err(DownError::NoCodec("Helium"))
+        );
     }
 }

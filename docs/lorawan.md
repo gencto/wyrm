@@ -1,18 +1,19 @@
 # LoRaWAN link
 
 The `lorawan` link brings LoRaWAN sensors and actuators into the tree
-through the **network server** a site runs: ChirpStack v4 or The Things
+through the **network server** a site runs: ChirpStack v4, The Things
 Stack v3 (The Things Network, The Things Industries Cloud or Enterprise,
-self-hosted). It is a client of the server's MQTT integration: uplinks
-become point values, writes become downlinks. Joins, keys, ADR,
+self-hosted), the Helium Console, Actility ThingPark or Loriot. It is a
+client of the server's MQTT integration (Loriot: its application
+WebSocket): uplinks become point values, writes become downlinks. Joins, keys, ADR,
 deduplication and payload codecs stay with the server. It runs on the
 driver framework (ADR 0004), so connections, devices and points have the
 same actions, states and quality as every framework link
 ([`docs/links.md`](links.md)). Design: ADR 0068.
 
 Code: `links/lorawan` (`wyrm-link-lorawan`): the servers' messages in
-`src/decode.rs`, the MQTT session in `src/net.rs`, fields and byte layouts
-in `src/field.rs`.
+`src/decode.rs`, the MQTT and WebSocket sessions in `src/net.rs`, fields
+and byte layouts in `src/field.rs`.
 
 ## 1. Run it
 
@@ -33,6 +34,19 @@ What the server needs:
 - **The Things Stack**: *Applications ▸ `<app>` ▸ Integrations ▸ MQTT* shows
   the server address and the username (`<app>@ttn` on The Things Network);
   generate an API key there and give it as the password.
+- **Helium**: a console on ChirpStack (the Helium Foundation's and most
+  consoles since 2023) is a ChirpStack connection. The original Helium
+  Console's MQTT integration is `helium_connection`: give it the broker the
+  integration publishes to; its topics are the Console's defaults
+  (`helium/<device id>/rx`, `…/tx`), change them if the integration's were.
+- **ThingPark** (Actility, ThingPark Enterprise or Community): an IoT Flow
+  connection with an MQTT connector whose uplink and downlink topics are
+  `mqtt/things/{DevEUI}/uplink` and `mqtt/things/{DevEUI}/downlink` (or set
+  the link's to the connector's); JSON messages `DevEUI_uplink`,
+  `DevEUI_downlink_Sent`, `DevEUI_join`.
+- **Loriot**: *Applications ▸ `<app>` ▸ Access Tokens* gives a token; the
+  link opens `wss://<server>/app?token=<token>` (the application's
+  WebSocket output) and reads `rx`, `gw`, `tx` and `txd` frames.
 
 ## 2. Tree
 
@@ -68,11 +82,30 @@ The same fields, with `port` 8883 and `tls` on, and no `application_id` or
 `topic_prefix`: `username` is `<application id>@<tenant id>` (the
 application id alone on an open source server) and `password` an API key.
 
+### Helium connection (`add_helium_connection`) and ThingPark connection (`add_thingpark_connection`)
+
+The MQTT fields of a ChirpStack connection (`port` 8883 and `tls` on), and:
+
+| Param | Default | Meaning |
+|---|---|---|
+| `uplink_topic` | Helium `helium/+/rx`, ThingPark `mqtt/things/+/uplink` | The MQTT filter the integration publishes on. |
+| `downlink_topic` | Helium `helium/{device_id}/tx`, ThingPark `mqtt/things/{DevEUI}/downlink` | Where a downlink goes; `{device_id}` (Helium's device UUID), `{dev_eui}` and `{DevEUI}` (upper case) are the device's. |
+
+### Loriot connection (`add_loriot_connection`)
+
+| Param | Default | Meaning |
+|---|---|---|
+| `host`, `port`, `tls`, `ca_pem` | –, 443, on, empty | The Loriot server (`eu1.loriot.io`, …). |
+| `path` | `/app` | The WebSocket's path. |
+| `token` | – | An application token (secret); sent in the URL's query as Loriot asks, so only over TLS off loopback, and never shown in an error. |
+| `keepalive_s` | 30 | A ping this often; nothing heard for three of them ends the session. |
+| `timeout_ms`, `add_devices`, `max_devices` | 5000, off, 1000 | As above. |
+
 ### Device (`add_device`)
 
 | Param | Default | Meaning |
 |---|---|---|
-| `device` | – | The DevEUI (16 hex digits; `-`, `:` and upper case are fine) or, on The Things Stack, the device id. |
+| `device` | – | The DevEUI (16 hex digits; `-`, `:` and upper case are fine) or, on The Things Stack and Helium, the device id. |
 | `expect_s` | 0 | How often the device should be heard; 0: no check (section 5). |
 
 ### Point (`add_point`)
@@ -97,7 +130,7 @@ Fields:
 | `rssi`, `snr` | Of the gateway that heard the last uplink best (dBm, dB). |
 | `gateways`, `f_cnt`, `f_port`, `dr`, `spreading_factor`, `frequency` | Of the last uplink. |
 | `received`, `uplinks` | When the link got the last uplink (µs since the epoch); uplinks since the session opened. |
-| `battery`, `margin` | ChirpStack's device status (%, dB); The Things Stack's battery when it sends one. |
+| `battery`, `margin` | ChirpStack's device status (%, dB); The Things Stack's battery when it sends one; ThingPark's `points.batteryLevel`; Loriot's `bat` (LoRaWAN 1–254 as %). |
 | `downlink_state` | `queued`, `sent`, `acknowledged`, `not_acknowledged`, `failed` (an enum). |
 | `last_error` | The server's last warning or error about the device (a codec error, a downlink too large, a failed downlink). |
 | `downlink` | Writable: a value written is a downlink (section 4). |
@@ -138,8 +171,26 @@ may take until its next report). `downlink_state` follows: `queued` →
 `sent` (a gateway sent it) → `acknowledged` / `not_acknowledged` (only for
 `confirmed`), or `failed` with `last_error`.
 
+What each server takes:
+
+| Server | Bytes | An object (`json`) | `replace` |
+|---|---|---|---|
+| ChirpStack | `data` | `object` (the device profile's codec) | – |
+| The Things Stack | `frm_payload` | `decoded_payload` | `down/replace` |
+| Helium | `payload_raw` | refused: no downlink codec | – |
+| ThingPark | `payload_hex` | `payload` (the device's driver) | `FlushDownlinkQueue` |
+| Loriot | `data` (hex) | refused: no downlink codec | – |
+
+`downlink_state` follows the events each server sends: ChirpStack `txack`
+and `ack`, The Things Stack `down/*`, ThingPark `DevEUI_downlink_Sent`
+(`DeliveryStatus`, else `failed` with `DeliveryFailedCause1`), Loriot's
+answer to `tx` (`queued`, or `failed` with its `error`), `txd` (`sent`) and
+an uplink with `ack` (`acknowledged`). Helium's MQTT integration tells
+nothing back: the state stays `queued`.
+
 A ChirpStack downlink needs the application id: the connection's, or the
-one the device's uplinks carry. A The Things Stack downlink needs the
+one the device's uplinks carry. A Helium downlink with `{device_id}` in its
+topic needs the device's UUID: name the device by it, or wait for an uplink. A The Things Stack downlink needs the
 device id: name the device by it, or wait for an uplink of a device named
 by DevEUI. Until then the write is refused.
 
@@ -161,7 +212,7 @@ often each device reports.
 
 With `add_devices` on, a device first heard on the connection is added by
 itself: named by its device id (The Things Stack) or `eui-<DevEUI>`
-(ChirpStack), shown with the server's device name, at most `max_devices`.
+(the others), shown with the server's device name, at most `max_devices`.
 A device already in the tree, by DevEUI or id, is not added again under
 another name. Removing an added device is fine: it comes back at its next
 uplink after a reconnect.
@@ -187,23 +238,27 @@ not have are added; the reply names the others as `skipped`.
 ## 8. Simulator
 
 ```
-cargo run -p wyrm-link-lorawan --features bin --bin wyrm-lorawan-sim -- [--ttn] [--every-s 10]
+cargo run -p wyrm-link-lorawan --features bin --bin wyrm-lorawan-sim -- \
+    [--server chirpstack|ttn|helium|thingpark|loriot] [--every-s 10]
 ```
 
 It runs an MQTT broker on a free port of 127.0.0.1 (printed) with
 ChirpStack's integration for application `demo` (or The Things Stack's for
-`demo@ttn`): `0101010101010101` / `sensor-1` sends a temperature and a
+`demo@ttn`, Helium's or ThingPark's with their default topics), or for
+`loriot` a WebSocket server on `/app` that takes the token `demo`: `0101010101010101` / `sensor-1` sends a temperature and a
 humidity (decoded, and as `i16` hundredths + `u8` on port 2),
 `0202020202020202` / `meter-1` a counter on port 1. Downlinks are answered
-as sent and, when confirmed, acknowledged. No login: leave `username` and
+as sent and, when confirmed, acknowledged. No MQTT login: leave `username` and
 `password` empty.
 
 ## 9. Known limits
 
-- Tested against the simulator only, not yet against a real ChirpStack or
-  The Things Stack; the message formats follow their documentation.
+- Tested against the simulator only, not yet against a real network
+  server; the message formats follow the vendors' documentation.
 - ChirpStack's protobuf encoding, other integrations (HTTP, webhooks,
-  Pub/Subs), multicast and FUOTA are not supported; no other network
-  servers yet (Actility, Loriot, Helium).
+  Pub/Subs; ThingPark's HTTP push), multicast and FUOTA are not supported.
+- Helium tells no downlink state over MQTT; Loriot and Helium take no object
+  for a codec; Loriot frames with `encdata` (the server has no AppSKey)
+  carry no payload the link can read.
 - No device provisioning: register devices and their keys in the server.
 - `received` is when the link got the message, not the gateway's time.
