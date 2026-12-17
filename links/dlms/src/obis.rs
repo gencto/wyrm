@@ -22,6 +22,7 @@ impl ClassId {
     pub const PROFILE_GENERIC: ClassId = ClassId(7);
     pub const CLOCK: ClassId = ClassId(8);
     pub const ASSOCIATION_LN: ClassId = ClassId(15);
+    pub const PUSH_SETUP: ClassId = ClassId(40);
     pub const DISCONNECT_CONTROL: ClassId = ClassId(70);
 
     /// A register of any kind (with a `scaler_unit`): register, extended
