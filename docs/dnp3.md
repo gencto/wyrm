@@ -437,7 +437,8 @@ kinds; params per outstation device, section 3):
 
 1. **Session keys.** Before the first request, and again every
    `sav5_key_change_s`, after `sav5_key_change_count` authentications
-   and after any refusal, the master asks the key status of its user
+   (never between a SELECT and its OPERATE: the change waits for the next
+   request) and after any refusal, the master asks the key status of its user
    (AUTH_REQUEST g120v4). From the answer (g120v5 with challenge data)
    it makes two random session keys (control and monitoring direction,
    16 octets with an AES-128 update key, 32 with AES-256) and sends them

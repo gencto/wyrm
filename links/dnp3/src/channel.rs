@@ -709,7 +709,7 @@ impl Task {
                         if **m.cfg() != *cfg {
                             *m = sav5::Master::new(cfg);
                         }
-                        if m.needs_keys(now) {
+                        if m.needs_keys(now, function) {
                             Phase::KeyStatus
                         } else {
                             Phase::Request

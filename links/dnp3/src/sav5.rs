@@ -658,11 +658,14 @@ impl Master {
         &self.cfg
     }
 
-    /// No keys yet, or they are due for a change.
-    pub fn needs_keys(&self, at: Instant) -> bool {
-        self.keys.is_none()
-            || at >= self.keys_at + self.cfg.change_after
-            || self.count >= self.cfg.change_count
+    /// No keys yet, or they are due for a change before request `f`. An
+    /// OPERATE goes out with the keys of its SELECT: the outstation takes it
+    /// only with the next application sequence, which a key change between
+    /// the two would use.
+    pub fn needs_keys(&self, at: Instant, f: Function) -> bool {
+        let due =
+            at >= self.keys_at + self.cfg.change_after || self.count >= self.cfg.change_count;
+        self.keys.is_none() || (due && f != Function::Operate)
     }
 
     /// The keys go: the next request changes them first.
@@ -1310,14 +1313,14 @@ mod tests {
         let req = app::request(2, Function::AuthRequest, &change);
         let ok = reply_of(o.on_request(&req, at));
         m.confirm(&req, &ok[4..], at).unwrap();
-        assert!(!m.needs_keys(at));
+        assert!(!m.needs_keys(at, Function::Read));
     }
 
     #[test]
     fn key_change_challenge_and_aggressive_mode() {
         let mut m = master(true);
         let mut o = outstation(true);
-        assert!(m.needs_keys(Instant::now()));
+        assert!(m.needs_keys(Instant::now(), Function::Operate));
         keyed(&mut m, &mut o);
         // a read is not challenged
         let read = app::request(3, Function::Read, &[60, 1, 6]);
@@ -1379,7 +1382,7 @@ mod tests {
             m.confirm(&req, &answer[4..], at),
             Err(SaError::Refused("AUTHENTICATION_FAILED".into()))
         );
-        assert!(m.needs_keys(at));
+        assert!(m.needs_keys(at, Function::Select));
         // the outstation now says AUTH_FAIL
         let req = app::request(3, Function::AuthRequest, &m.status_request());
         let status = reply_of(o.on_request(&req, at));

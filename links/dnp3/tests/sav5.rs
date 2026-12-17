@@ -308,3 +308,27 @@ async fn the_link_outstation_refuses_another_key() {
     assert_ne!(val(&h, "srv/o1/bo_0"), Some(Value::Bool(true)));
     h.stop().await;
 }
+
+/// Keys due for a change after every authentication: the change never comes
+/// between a SELECT and its OPERATE.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_change_waits_for_the_operate_of_a_select() {
+    let port = free_port();
+    let device = dev(KEY, &[("sav5_key_change_count", Value::UInt(1))]);
+    let h = H::start(link_tree(port, KEY, device)).await;
+    assert_eq!(set(&h, "srv/o1/ai_0", 7.0).await.0, Some(Status::Ok));
+    wait("ai_0", || val(&h, "c1/d1/ai_0") == Some(Value::Float(7.0))).await;
+    for on in [true, false, true] {
+        assert_eq!(
+            set(&h, "c1/d1/bo_0", on).await,
+            (Some(Status::Ok), String::new())
+        );
+        wait("bo_0 in the tree", || {
+            val(&h, "srv/o1/bo_0") == Some(Value::Bool(on))
+        })
+        .await;
+    }
+    // and the keys do change between the commands
+    wait("key changes", || count(&h, "c1/d1/auth_key_changes") >= 3).await;
+    h.stop().await;
+}
