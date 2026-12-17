@@ -50,8 +50,8 @@ use wyrm_core::{ActionMeta, NodeMeta, Perm, Status, TypeCode, Value};
 use wyrm_link_sdk::driver::params::ParamSpec;
 // Traits (type namespace) beside the derive macros of the same name.
 use wyrm_link_sdk::driver::{
-    branch, Converted, Driver, DriverError, FolderImport, Framework, Level, ParamEnum, Params,
-    PointId, Target,
+    branch, Converted, Driver, DriverError, FolderImport, Framework, Later, Level, ParamEnum,
+    Params, PointId, Target,
 };
 use wyrm_link_sdk::{Args, LinkError, ParamEnum, Params};
 
@@ -1030,8 +1030,8 @@ pub struct Transport {
     keys: BTreeSet<Key>,
     filtered: Option<BTreeSet<Key>>,
     note: Option<String>,
-    /// CANopen: when each node was last sent NMT start.
-    started: BTreeMap<u8, Instant>,
+    /// CANopen: the last NMT start the link sent to each node on its own.
+    started: BTreeMap<u8, canopen::node::Started>,
     /// CANopen: nodes heard first, for a connection that adds them.
     arrivals: Option<tokio::sync::mpsc::Receiver<u8>>,
     _sync: Option<Task>,
@@ -1934,7 +1934,8 @@ impl Driver for CanDriver {
                         Ok(canopen::node::nodes(t))
                     }
                     "nmt_all" => canopen::node::nmt(t, 0, canopen::node::Nmt::decode(args)?).await,
-                    _ => canopen::node::scan(t, canopen::node::ScanNodes::decode(args)?).await,
+                    // `scan_nodes`: `invoke_later`
+                    _ => Err(LinkError::not_supported(format!("action {action}"))),
                 }
             }
             (
@@ -1951,20 +1952,11 @@ impl Driver for CanDriver {
                     "nmt" => {
                         canopen::node::nmt(t, d.p.node_id, canopen::node::Nmt::decode(args)?).await
                     }
-                    "sdo_read" => {
-                        canopen::node::sdo_read(t, d, canopen::node::SdoRead::decode(args)?).await
-                    }
-                    "sdo_write" => {
-                        canopen::node::sdo_write(t, d, canopen::node::SdoWrite::decode(args)?).await
-                    }
                     "emergencies" => {
                         <()>::decode(args)?;
                         Ok(canopen::node::emergencies(t, d))
                     }
-                    "read_pdo_mapping" => {
-                        canopen::node::read_mapping(t, d, canopen::node::ReadMapping::decode(args)?)
-                            .await
-                    }
+                    // `sdo_read`, `sdo_write`, `read_pdo_mapping`: `invoke_later`
                     // the file is read by `convert_folder`, on the link task
                     "import_eds" => Ok(args),
                     _ => Err(LinkError::not_supported(format!("action {action}"))),
@@ -1972,6 +1964,55 @@ impl Driver for CanDriver {
             }
             _ => Err(LinkError::not_supported(format!("action {action}"))),
         }
+    }
+
+    /// The SDO actions: answered off the owner task, so polls and writes
+    /// go on (each transfer takes its turn with the polls of its node).
+    fn invoke_later(
+        t: &mut Transport,
+        _conn: &Conn,
+        target: Target<'_, Self>,
+        action: &str,
+        args: &Value,
+    ) -> Option<Later> {
+        let node = match (target, action) {
+            (Target::Connection, "scan_nodes") => None,
+            (
+                Target::Device {
+                    dev: Dev::Canopen(d),
+                    ..
+                },
+                "sdo_read" | "sdo_write" | "read_pdo_mapping",
+            ) => Some(d.clone()),
+            _ => return None,
+        };
+        let bus = t.bus.clone();
+        let action = action.to_owned();
+        let args = args.clone();
+        Some(Box::pin(async move {
+            if let Some(why) = bus.dead() {
+                return Err(LinkError::new(Status::Disconnected, why));
+            }
+            if !bus.cfg().canopen {
+                return Err(LinkError::not_supported("the connection's CANopen is off"));
+            }
+            match node {
+                None => canopen::node::scan(bus, canopen::node::ScanNodes::decode(args)?).await,
+                Some(d) => match action.as_str() {
+                    "sdo_read" => {
+                        canopen::node::sdo_read(bus, d, canopen::node::SdoRead::decode(args)?).await
+                    }
+                    "sdo_write" => {
+                        canopen::node::sdo_write(bus, d, canopen::node::SdoWrite::decode(args)?)
+                            .await
+                    }
+                    _ => {
+                        let a = canopen::node::ReadMapping::decode(args)?;
+                        canopen::node::read_mapping(bus, d, a).await
+                    }
+                },
+            }
+        }))
     }
 
     fn root_imports() -> Vec<(&'static str, ActionMeta)> {

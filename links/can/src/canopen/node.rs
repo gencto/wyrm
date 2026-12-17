@@ -6,7 +6,7 @@
 use super::eds::{self, Eds};
 use super::sdo::{self, SdoError};
 use super::{CoType, CobId, Emcy, MapEntry, NmtCommand, NmtState, MAX_NODE};
-use crate::bus::{Bus, CoNode, Task};
+use crate::bus::{Bus, BusState, CoNode, Task};
 use crate::frame::Frame;
 use crate::signal::{ByteOrder, Layout, ValueType};
 use crate::{
@@ -280,6 +280,29 @@ fn all_err(plan: &Plan, e: &DriverError) -> Vec<(PointId, Result<Value, DriverEr
         .collect()
 }
 
+/// The last NMT start the link sent to a node on its own.
+#[derive(Debug, Clone, Copy)]
+pub struct Started {
+    at: Instant,
+    /// The node's boot-ups until then.
+    boots: u64,
+}
+
+/// Whether `start_node` has a reason to start the node: a boot-up (once
+/// each), or a report after the last start that it is still pre-operational.
+/// The state of a node that tells nothing after its boot-up is no reason.
+fn start_due(node: &CoNode, last: Option<&Started>, now: Instant) -> bool {
+    if !matches!(node.state, NmtState::BootUp | NmtState::PreOperational) {
+        return false;
+    }
+    last.is_none_or(|s| {
+        s.boots != node.boots
+            || (node.state == NmtState::PreOperational
+                && now.duration_since(s.at) >= START_AGAIN
+                && node.at.is_some_and(|at| at > s.at))
+    })
+}
+
 fn ms(d: Duration) -> u128 {
     d.as_millis()
 }
@@ -295,6 +318,9 @@ pub async fn poll(
             plan,
             &DriverError::Device("the connection's CANopen is off".into()),
         );
+    }
+    if t.bus.state().bus == BusState::BusOff {
+        return all_err(plan, &DriverError::Device("bus off".into()));
     }
     let n = d.p.node_id;
     let now = Instant::now();
@@ -325,14 +351,15 @@ pub async fn poll(
     }
     if d.p.start_node
         && t.bus.cfg().transmit
-        && matches!(node.state, NmtState::BootUp | NmtState::PreOperational)
-        && t.started
-            .get(&n)
-            .is_none_or(|at| now.duration_since(*at) >= START_AGAIN)
+        && start_due(&node, t.started.get(&n), now)
+        && !t.bus.nmt_held(n)
     {
-        t.started.insert(n, now);
-        if let Err(e) = t.bus.nmt(NmtCommand::Start, n).await {
-            tracing::debug!("NMT start of node {n} not sent: {e}");
+        match t.bus.nmt(NmtCommand::Start, n).await {
+            Ok(()) => {
+                let boots = node.boots;
+                t.started.insert(n, Started { at: now, boots });
+            }
+            Err(e) => tracing::debug!("NMT start of node {n} not sent: {e}"),
         }
     }
     let pdo_limit =
@@ -402,6 +429,9 @@ pub async fn poll(
                 silent = Some(e.clone());
                 Err(e)
             }
+            // a transfer of ours with this node (an action) takes longer:
+            // its objects keep their values until the next poll
+            Err(SdoError::Busy(_)) => break,
             Err(e) => Err(sdo_error(e)),
         };
         out.push((id.clone(), v));
@@ -438,21 +468,22 @@ pub async fn write(
             };
             let key = cob.key(d.p.node_id);
             let raw = p.encode(v)?;
-            let data = {
-                let mut map = t.payloads.lock().unwrap_or_else(|e| e.into_inner());
-                let entry = map.entry(crate::TxKey::Raw(key)).or_default();
-                let need = p.layout.bytes_needed().max(entry.len());
-                let mut next = entry.clone();
-                next.resize(need, 0);
-                p.layout
-                    .insert(&mut next, raw)
-                    .map_err(|e| DriverError::Point(e.to_string()))?;
-                entry.clone_from(&next);
-                next
+            let tx = crate::TxKey::Raw(key);
+            let mut next = {
+                let map = t.payloads.lock().unwrap_or_else(|e| e.into_inner());
+                map.get(&tx).cloned().unwrap_or_default()
             };
-            let f = Frame::data(key, false, false, data)
+            next.resize(p.layout.bytes_needed().max(next.len()), 0);
+            p.layout
+                .insert(&mut next, raw)
                 .map_err(|e| DriverError::Point(e.to_string()))?;
-            t.bus.send(&f).await.map_err(send_error)
+            let f = Frame::data(key, false, false, next.clone())
+                .map_err(|e| DriverError::Point(e.to_string()))?;
+            t.bus.send(&f).await.map_err(send_error)?;
+            // the payload only once it is sent: a refused write leaves it
+            let mut map = t.payloads.lock().unwrap_or_else(|e| e.into_inner());
+            map.insert(tx, next);
+            Ok(())
         }
         _ => Err(DriverError::Point("point is read-only".into())),
     }
@@ -761,10 +792,10 @@ fn bytes_answer(index: u16, sub: u8, data: &[u8]) -> Value {
     Value::Map(fields.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
 }
 
-pub async fn sdo_read(t: &Transport, d: &CanopenDev, a: SdoRead) -> Result<Value, LinkError> {
+/// `sdo_read`. Runs off the owner task.
+pub async fn sdo_read(bus: Bus, d: CanopenDev, a: SdoRead) -> Result<Value, LinkError> {
     let (index, sub) = (index_of(&a.index)?, sub_of(a.subindex)?);
-    let data = t
-        .bus
+    let data = bus
         .sdo(
             d.p.node_id,
             sdo::Client::upload(index, sub),
@@ -775,25 +806,25 @@ pub async fn sdo_read(t: &Transport, d: &CanopenDev, a: SdoRead) -> Result<Value
     Ok(bytes_answer(index, sub, &data))
 }
 
-pub async fn sdo_write(t: &Transport, d: &CanopenDev, a: SdoWrite) -> Result<Value, LinkError> {
+/// `sdo_write`. Runs off the owner task.
+pub async fn sdo_write(bus: Bus, d: CanopenDev, a: SdoWrite) -> Result<Value, LinkError> {
     let (index, sub) = (index_of(&a.index)?, sub_of(a.subindex)?);
     let text: String = a.data.chars().filter(|c| !c.is_whitespace()).collect();
     let data = wyrm_core::hex::decode(&text)
         .ok_or_else(|| LinkError::invalid_parameter("data: hex bytes"))?;
-    t.bus
-        .sdo(
-            d.p.node_id,
-            sdo::Client::download(index, sub, data.clone()),
-            d.sdo_timeout(),
-        )
-        .await
-        .map_err(sdo_action_error)?;
+    bus.sdo(
+        d.p.node_id,
+        sdo::Client::download(index, sub, data.clone()),
+        d.sdo_timeout(),
+    )
+    .await
+    .map_err(sdo_action_error)?;
     Ok(bytes_answer(index, sub, &data))
 }
 
 /// `scan_nodes`: ask every node in the range for its device type
-/// (0x1000) and identity (0x1018).
-pub async fn scan(t: &Transport, a: ScanNodes) -> Result<Value, LinkError> {
+/// (0x1000) and identity (0x1018). Runs off the owner task.
+pub async fn scan(bus: Bus, a: ScanNodes) -> Result<Value, LinkError> {
     let first = u8::try_from(a.first).unwrap_or(1).max(1);
     let last = u8::try_from(a.last).unwrap_or(MAX_NODE).min(MAX_NODE);
     if first > last {
@@ -801,7 +832,7 @@ pub async fn scan(t: &Transport, a: ScanNodes) -> Result<Value, LinkError> {
     }
     let wait = Duration::from_millis(a.timeout_ms);
     let read = |n: u8, index: u16, sub: u8| {
-        let bus = t.bus.clone();
+        let bus = bus.clone();
         async move { bus.sdo(n, sdo::Client::upload(index, sub), wait).await }
     };
     let u32_of = |d: &[u8]| {
@@ -865,18 +896,14 @@ fn scan_cells(
 }
 
 /// `read_pdo_mapping`: the PDOs a node is set to, read by SDO, as the
-/// answer [`convert_mapping`] makes points of.
-pub async fn read_mapping(
-    t: &Transport,
-    d: &CanopenDev,
-    a: ReadMapping,
-) -> Result<Value, LinkError> {
+/// answer [`convert_mapping`] makes points of. Runs off the owner task.
+pub async fn read_mapping(bus: Bus, d: CanopenDev, a: ReadMapping) -> Result<Value, LinkError> {
     wyrm_core::keyspace::validate_segment(&a.folder)
         .map_err(|e| LinkError::invalid_parameter(format!("folder: {e}")))?;
     let n = d.p.node_id;
     let wait = d.sdo_timeout();
     let read = |index: u16, sub: u8| {
-        let bus = t.bus.clone();
+        let bus = bus.clone();
         async move {
             bus.sdo(n, sdo::Client::upload(index, sub), wait)
                 .await

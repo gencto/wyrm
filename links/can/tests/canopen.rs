@@ -14,6 +14,7 @@
 use std::net::SocketAddr;
 use std::time::Duration;
 use wyrm_core::{Perm, Quality, Status, Value};
+use wyrm_link_can::frame::{err, BusError};
 use wyrm_link_can::sim::{self, Sim};
 use wyrm_link_can::Can;
 use wyrm_link_sdk::driver::Tree;
@@ -677,4 +678,188 @@ async fn eds_and_the_nodes_own_mapping_make_points() {
         val(&h, "io/pdo/tpdo1/tpdo1_6401_01") == Some(Value::UInt(0xFED4))
     })
     .await;
+}
+
+fn bus_event(class: u32) -> BusError {
+    BusError {
+        class,
+        controller: 0,
+        tx_errors: 0,
+        rx_errors: 0,
+    }
+}
+
+fn input() -> Value {
+    pt(
+        "tpdo",
+        &[("length", Value::UInt(8)), ("data_type", "u8".into())],
+    )
+}
+
+async fn nmt(h: &H, command: &str) {
+    let (st, _, msg) = act(
+        h,
+        "c1/io",
+        "nmt",
+        map(&[("command", command.into())]),
+        Perm::Config,
+    )
+    .await;
+    assert_eq!(st, Some(Status::Ok), "{msg}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn bus_off_fails_a_node() {
+    let (s, port) = sim_bus().await;
+    let points = map(&[
+        ("in", input()),
+        (
+            "out",
+            pt(
+                "rpdo",
+                &[
+                    ("length", Value::UInt(8)),
+                    ("data_type", "u8".into()),
+                    ("writable", Value::Bool(true)),
+                ],
+            ),
+        ),
+        (
+            "out2",
+            pt(
+                "rpdo",
+                &[
+                    ("start_bit", Value::UInt(8)),
+                    ("length", Value::UInt(8)),
+                    ("data_type", "u8".into()),
+                    ("writable", Value::Bool(true)),
+                ],
+            ),
+        ),
+    ]);
+    let h = H::start(tree(
+        &s,
+        port,
+        &canopen_on(true),
+        map(&[("io", node(5, &[("start_node", Value::Bool(true))], points))]),
+    ))
+    .await;
+    connected(&h).await;
+    io_node(&s, 5);
+    s.tpdo(5, 0x185, Duration::from_millis(20), &[(0x6000, 1)]);
+    wait("value", || qual(&h, "io/in") == Some(Quality::Good)).await;
+    s.error(bus_event(err::BUSOFF)).await;
+    wait("failed", || {
+        error(&h, "c1/io").is_some_and(|e| e.contains("bus off"))
+    })
+    .await;
+    wait("bad", || qual(&h, "io/in") == Some(Quality::Bad)).await;
+    // a write refused meanwhile is not part of a later one
+    let tok = || Some(h.ptok(Perm::Write));
+    assert_ne!(
+        status(&h.set("c1/io/out", 99u64, tok()).await),
+        Some(Status::Ok)
+    );
+    s.error(bus_event(err::RESTARTED)).await;
+    wait("back", || qual(&h, "io/in") == Some(Quality::Good)).await;
+    assert_eq!(
+        status(&h.set("c1/io/out2", 2u64, tok()).await),
+        Some(Status::Ok)
+    );
+    let sent = s.received();
+    let rpdo = sent.iter().rev().find(|f| f.key.id == 0x205).unwrap();
+    assert_eq!(rpdo.data, vec![0, 2]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_commanded_stop_holds_until_a_start_or_a_boot_up() {
+    // a node without a heartbeat, and one whose heartbeat says
+    // pre-operational after the command
+    for (heartbeat, command, state) in [(false, "stop", 0x04), (true, "pre_operational", 0x7F)] {
+        let (s, port) = sim_bus().await;
+        let points = map(&[("boots", pt("boot_count", &[]))]);
+        let h = H::start(tree(
+            &s,
+            port,
+            &canopen_on(true),
+            map(&[("io", node(5, &[("start_node", Value::Bool(true))], points))]),
+        ))
+        .await;
+        connected(&h).await;
+        // the one boot-up of a node without a heartbeat: the link listens
+        io_node(&s, 5);
+        if heartbeat {
+            s.heartbeat(5, Duration::from_millis(50));
+        }
+        wait("started", || s.nmt_state(5) == Some(0x05)).await;
+        nmt(&h, command).await;
+        wait("commanded", || s.nmt_state(5) == Some(state)).await;
+        // longer than the link's wait between two starts
+        tokio::time::sleep(Duration::from_millis(2600)).await;
+        assert_eq!(s.nmt_state(5), Some(state), "{command} holds");
+        nmt(&h, "start").await;
+        wait("started by hand", || s.nmt_state(5) == Some(0x05)).await;
+        nmt(&h, command).await;
+        wait("commanded again", || s.nmt_state(5) == Some(state)).await;
+        nmt(&h, "reset_node").await;
+        wait("started after its boot-up", || s.nmt_state(5) == Some(0x05)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn values_go_on_during_a_scan() {
+    let (s, port) = sim_bus().await;
+    let points = map(&[
+        ("in", input()),
+        (
+            "setpoint",
+            pt(
+                "sdo",
+                &[
+                    ("index", "0x2000".into()),
+                    ("data_type", "u16".into()),
+                    ("poll_s", Value::Float(0.1)),
+                ],
+            ),
+        ),
+    ]);
+    let h = H::start(tree(
+        &s,
+        port,
+        &canopen_on(true),
+        map(&[("io", node(5, &[("start_node", Value::Bool(true))], points))]),
+    ))
+    .await;
+    connected(&h).await;
+    io_node(&s, 5);
+    s.tpdo(5, 0x185, Duration::from_millis(20), &[(0x6000, 1)]);
+    wait("value", || val(&h, "io/in") == Some(Value::UInt(0x5A))).await;
+    // 20 silent nodes, 200 ms each
+    let scan = act(
+        &h,
+        "c1",
+        "scan_nodes",
+        map(&[
+            ("first", Value::UInt(10)),
+            ("last", Value::UInt(29)),
+            ("timeout_ms", Value::UInt(200)),
+        ]),
+        Perm::Config,
+    );
+    let watch = async {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        s.set_object(5, 0x6000, 1, vec![0x33]);
+        s.set_object(5, 0x2000, 0, vec![7, 0]);
+        let from = tokio::time::Instant::now();
+        wait("new values", || {
+            val(&h, "io/in") == Some(Value::UInt(0x33))
+                && val(&h, "io/setpoint") == Some(Value::UInt(7))
+        })
+        .await;
+        from.elapsed()
+    };
+    let ((st, v, msg), took) = tokio::join!(scan, watch);
+    assert_eq!(st, Some(Status::Ok), "{msg}");
+    assert!(rows(&v.unwrap()).is_empty());
+    assert!(took < Duration::from_secs(2), "{took:?}");
 }

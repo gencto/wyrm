@@ -106,6 +106,12 @@ pub struct CoState {
     guarded: BTreeSet<u8>,
     /// The waiting SDO transfer of each node.
     sdo: BTreeMap<u8, mpsc::Sender<Vec<u8>>>,
+    /// The turn of an SDO transfer with each node: one at a time.
+    sdo_turns: BTreeMap<u8, Arc<tokio::sync::Mutex<()>>>,
+    /// Nodes told to leave the operational state by an NMT command of ours,
+    /// with their boot-ups until then: not started by the link before a
+    /// start command or the next boot-up.
+    held: BTreeMap<u8, u64>,
     /// Nodes heard for the first time, for a connection that adds them.
     arrivals: Option<mpsc::Sender<u8>>,
 }
@@ -120,6 +126,29 @@ impl CoState {
             }
         }
         self.nodes.entry(n).or_default()
+    }
+
+    /// An NMT command of ours is on the bus.
+    fn on_nmt_sent(&mut self, f: &Frame) {
+        if f.key != canopen::std_key(canopen::COB_NMT) || f.rtr {
+            return;
+        }
+        let (Some(&cs), Some(&to)) = (f.data.first(), f.data.get(1)) else {
+            return;
+        };
+        let nodes = if to == 0 {
+            1..=canopen::MAX_NODE
+        } else {
+            to..=to
+        };
+        for n in nodes {
+            if cs == NmtCommand::Start.cs() {
+                self.held.remove(&n);
+            } else if cs == NmtCommand::Stop.cs() || cs == NmtCommand::PreOperational.cs() {
+                let boots = self.nodes.get(&n).map_or(0, |c| c.boots);
+                self.held.insert(n, boots);
+            }
+        }
     }
 
     fn on_frame(&mut self, f: &Frame, now: Instant) {
@@ -660,6 +689,9 @@ impl Shared {
             st.tx = st.tx.saturating_add(1);
             st.log(f, true);
         }
+        if self.cfg.canopen {
+            self.co().on_nmt_sent(f);
+        }
         if !self.port.echoes() {
             // the bridge gives nothing back: the frame is on the bus as sent
             self.on_frame(f, now, true).await;
@@ -1046,6 +1078,15 @@ impl Bus {
         self.shared.co().nodes.get(&n).cloned()
     }
 
+    /// Whether an NMT command of ours keeps node `n` from being started by
+    /// the link: a stop (or pre-operational) since its last boot-up, with
+    /// no start after it.
+    pub fn nmt_held(&self, n: u8) -> bool {
+        let co = self.shared.co();
+        let boots = co.nodes.get(&n).map_or(0, |c| c.boots);
+        co.held.get(&n) == Some(&boots)
+    }
+
     /// Every CANopen node heard.
     pub fn co_nodes(&self) -> BTreeMap<u8, CoNode> {
         self.shared.co().nodes.clone()
@@ -1061,7 +1102,8 @@ impl Bus {
         self.send(&canopen::nmt_frame(cmd, node)).await
     }
 
-    /// One SDO transfer with node `n`, each answer within `timeout`.
+    /// One SDO transfer with node `n`, each answer within `timeout`. It
+    /// waits as long for its turn when another one is under way.
     pub async fn sdo(
         &self,
         n: u8,
@@ -1070,14 +1112,12 @@ impl Bus {
     ) -> Result<Vec<u8>, sdo::SdoError> {
         let send_err = |e: SendError| sdo::SdoError::Send(e.to_string());
         self.may_send().map_err(send_err)?;
+        let turns = Arc::clone(self.shared.co().sdo_turns.entry(n).or_default());
+        let Ok(_turn) = tokio::time::timeout(timeout, turns.lock()).await else {
+            return Err(sdo::SdoError::Busy(n));
+        };
         let (tx, mut rx) = mpsc::channel(4);
-        {
-            let mut co = self.shared.co();
-            if co.sdo.get(&n).is_some_and(|t| !t.is_closed()) {
-                return Err(sdo::SdoError::Busy(n));
-            }
-            co.sdo.insert(n, tx);
-        }
+        self.shared.co().sdo.insert(n, tx);
         let _done = SdoSlot {
             shared: &self.shared,
             node: n,

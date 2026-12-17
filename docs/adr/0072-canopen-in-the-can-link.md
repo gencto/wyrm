@@ -60,8 +60,14 @@ sdo_timeout_ms = 500, pdo_timeout_ms = 0, start_node = false}`.
   frame every `guard_ms` and counts toggle errors). Past either, every
   point fails with `no heartbeat for … ms` / `node guarding: no answer for
   … ms`, the framework's ladder makes them stale then bad.
-- **`start_node`:** an NMT master's auto start: NMT start when the node
-  boots or stays pre-operational, again at most every 2 s.
+- **`start_node`:** an NMT master's auto start: NMT start once per boot-up,
+  and again, at most every 2 s, on a report after the last start that the
+  node is still pre-operational. An NMT `stop` or `pre_operational` sent
+  through the link (`nmt`, `nmt_all`, `send_frame`) holds: the link does not
+  start the node before a start command or its next boot-up. The hold is kept
+  with the open bus; after a reconnect the node's own reports decide, and a
+  node that reports `stopped`, or nothing, is not started.
+- **Bus off** fails the node's points as it does a message's.
 - Everything that sends needs the connection's `transmit` (ADR 0063 §2):
   without it, SDO answers `permission_denied`, guarding fails the device
   with `node guarding needs transmit`, nothing leaves.
@@ -100,8 +106,12 @@ New views: `sdo`, `tpdo`, `rpdo`, `nmt_state`, `emcy_code`,
 A pure state machine (`sdo::Client`: `start`, `on_answer` → send or done)
 for expedited and segmented upload and download, with toggle, size and
 object checks; a broken answer is aborted with its code, a missing one
-with 0x05040000. The bus runs it: one transfer per node at a time
-(`busy` beyond), each answer within `sdo_timeout_ms`, uploads ≤ 64 KiB.
+with 0x05040000. The bus runs it: one transfer per node at a time,
+the others wait for their turn (`busy` past the wait for one answer), each
+answer within `sdo_timeout_ms`, uploads ≤ 64 KiB. `scan_nodes`,
+`read_pdo_mapping`, `sdo_read` and `sdo_write` run off the owner task (`Driver::invoke_later`), so the
+polls and writes of the connection go on; `sdo` points of a node whose
+transfer takes longer keep their values until the next poll.
 The test server (`sdo::Server`) is the simulator's. No block transfer, only
 the default SDO channel.
 

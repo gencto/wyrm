@@ -143,7 +143,7 @@ above. Frames come only from the bridge's IP.
 | `life_factor` | 3 | Guarding: no answer for `guard_ms` × this and the node is silent. Answers whose toggle bit does not alternate are counted (`canopen_nodes`). |
 | `sdo_timeout_ms` | 500 | The wait for each SDO answer. A node that does not answer fails the poll's other SDO objects at once. |
 | `pdo_timeout_ms` | 0 | A TPDO not seen for this long: its points are stale. 0: never. |
-| `start_node` | false | Send NMT start when the node boots or stays pre-operational (again after 2 s); needs `transmit`. |
+| `start_node` | false | Send NMT start once per boot-up, and again (every 2 s at most) while the node reports pre-operational; needs `transmit`. Not after a `stop` or `pre_operational` command of the link, until a `start` command or the node's next boot-up. |
 
 ### Point (`add_point`)
 
@@ -204,7 +204,7 @@ frame sends it. A remote frame (RTR) carries no data: it shows in
 | pgn device | `faults` | read | DM1/DM2: the lamps and the trouble codes as a table (`spn`, `fmi`, `oc`). |
 | connection | `canopen_nodes` | read | Every CANopen node heard: NMT state, age of its last heartbeat, boot-ups, emergencies, toggle errors. |
 | connection | `nmt_all {command}` | config | One NMT command to every node (`start`, `stop`, `pre_operational`, `reset_node`, `reset_communication`). |
-| connection | `scan_nodes {first, last, timeout_ms}` | config | Ask each node of the range by SDO for its device type (0x1000), identity (0x1018) and name (0x1008). |
+| connection | `scan_nodes {first, last, timeout_ms}` | config | Ask each node of the range by SDO for its device type (0x1000), identity (0x1018) and name (0x1008). Values go on meanwhile. |
 | canopen node | `nmt {command}` | config | One NMT command to the node. |
 | canopen node | `sdo_read {index, subindex}` | read | Any object by SDO: hex, the unsigned value of up to 8 bytes, the text when it is one. |
 | canopen node | `sdo_write {index, subindex, data}` | config | Any object by SDO download, `data` as hex (little endian). |
@@ -259,9 +259,11 @@ own, no SDO server, no LSS).
 
 - **NMT state** (`nmt_state`: `unknown`, `boot_up`, `stopped`,
   `operational`, `pre_operational`) from the heartbeat, the boot-up or the
-  node guarding answer. `start_node` starts a node that boots or stays
-  pre-operational; `nmt` and `nmt_all` send any command by hand. All of
-  these need `transmit`.
+  node guarding answer. `start_node` starts a node that boots or
+  reports pre-operational; `nmt` and `nmt_all` send any command by hand. A
+  stop by hand holds: the link starts the node again only after a start by
+  hand or the node's next boot-up (a pre-operational command holds the same
+  way while the connection stays open). All of these need `transmit`.
 - **Liveness**: `heartbeat_ms` watches the heartbeat (the node's producer
   time, 0x1017, must be shorter); `guard_ms` with `life_factor` asks the
   node itself (node guarding, for nodes without a heartbeat).
