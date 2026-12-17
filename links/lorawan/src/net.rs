@@ -837,7 +837,7 @@ pub struct WsCfg<'a> {
 }
 
 /// A URL query of `pairs`, each value percent-encoded.
-fn query_of(pairs: &[(&str, &str)]) -> String {
+pub fn query_of(pairs: &[(&str, &str)]) -> String {
     pairs
         .iter()
         .map(|(k, v)| format!("{k}={}", wyrm_core::weburl::percent_encode(v)))

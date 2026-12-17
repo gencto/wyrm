@@ -7368,8 +7368,12 @@ name = "wyrm-link-lorawan"
 version = "0.4.1"
 dependencies = [
  "base64 0.22.1",
+ "bytes",
  "clap",
  "futures-util",
+ "http-body-util",
+ "hyper 1.12.0",
+ "hyper-util",
  "prost",
  "rumqttc",
  "rumqttd",

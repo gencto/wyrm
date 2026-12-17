@@ -42,15 +42,22 @@
 //! whole application) and `connection_info` (read); device `last_uplink`
 //! (read), `send_downlink` (write) and `create_points` (config: a folder of
 //! points made from the device's last uplink, ADR 0059 `reads_folder`).
+//! With the server's management API (`api_url`, `api_key`; ChirpStack and
+//! The Things Stack, [`api`]): `lns_devices`, `import_devices` (the
+//! application's devices added through the arrivals path) and, on
+//! ChirpStack, `create_lns_device` (config, off the owner task).
 
 #![forbid(unsafe_code)]
 
+pub mod api;
 pub mod decode;
 pub mod field;
 pub mod net;
 pub mod proto;
 #[cfg(feature = "sim")]
 pub mod sim;
+#[cfg(feature = "sim")]
+pub mod sim_api;
 
 use decode::{DownPayload, DownState, Ids};
 use field::{Dtype, Meta, Source};
@@ -65,8 +72,8 @@ use wyrm_link_sdk::driver::branch::{Level as BLevel, Node};
 use wyrm_link_sdk::driver::params::{field as pf, ParamSpec};
 // Traits (type namespace) beside the derive macros of the same name.
 use wyrm_link_sdk::driver::{
-    Arrival, Driver, DriverError, FolderImport, Framework, Level, ParamEnum, Params, PointId,
-    Target,
+    Arrival, Driver, DriverError, FolderImport, Framework, Later, Level, ParamEnum, Params,
+    PointId, Target,
 };
 use wyrm_link_sdk::{Args, LinkError, ParamEnum, Params, Secret};
 
@@ -278,6 +285,91 @@ impl Common {
     }
 }
 
+/// The network server's management API, for provisioning (ADR 0068
+/// amendment 3): off while `api_url` is empty.
+#[derive(Debug, Clone)]
+pub struct LnsApi {
+    pub url: String,
+    key: Secret,
+}
+
+impl LnsApi {
+    fn schema(placeholder: &'static str, key_desc: &'static str) -> [ParamSpec; 2] {
+        [
+            ParamSpec::new("api_url", TypeCode::String)
+                .default("")
+                .placeholder(placeholder)
+                .desc("the server's API for listing and creating devices; empty: none")
+                .display("API URL")
+                .dest(),
+            ParamSpec::new("api_key", TypeCode::String)
+                .default("")
+                .secret()
+                .desc(key_desc)
+                .display("API key"),
+        ]
+    }
+
+    fn from_map(m: &BTreeMap<String, Value>) -> wyrm_link_sdk::Result<LnsApi> {
+        let a = LnsApi {
+            url: pf::string(m, "api_url")?.trim().to_owned(),
+            key: Secret::new(pf::string(m, "api_key")?.trim().to_owned()),
+        };
+        if a.url.is_empty() {
+            if !a.key.expose().is_empty() {
+                return Err(bad("api_key", "only with an api_url"));
+            }
+            return Ok(a);
+        }
+        let u = api::parse_url(&a.url).map_err(|e| bad("api_url", e))?;
+        if a.key.expose().is_empty() {
+            return Err(bad("api_key", "required with an api_url"));
+        }
+        let ok = a.key.expose().iter().all(u8::is_ascii_graphic);
+        if !ok {
+            return Err(bad("api_key", "printable ASCII without spaces"));
+        }
+        if !u.tls && !is_loopback(&u.url.host.text()) {
+            return Err(bad(
+                "api_url",
+                "the API key is never sent in plaintext to a host that is not loopback: https",
+            ));
+        }
+        Ok(a)
+    }
+
+    fn to_map(&self, m: &mut BTreeMap<String, Value>) {
+        m.insert("api_url".into(), Value::Str(self.url.clone()));
+        m.insert(
+            "api_key".into(),
+            Value::Str(self.key.expose_str().unwrap_or_default().to_owned()),
+        );
+    }
+
+    /// The client; `None` while off. `ca_pem` (the connection's) is
+    /// trusted beside the system's roots.
+    fn client(
+        &self,
+        ca_pem: &str,
+        timeout: Duration,
+        flavor: api::Flavor,
+    ) -> Result<Option<api::Api>, String> {
+        if self.url.is_empty() {
+            return Ok(None);
+        }
+        let tls = api::tls_config(ca_pem).map_err(|e| e.to_string())?;
+        api::Api::new(
+            &self.url,
+            self.key.clone(),
+            Some(std::sync::Arc::new(tls)),
+            timeout,
+            flavor,
+        )
+        .map(Some)
+        .map_err(|e| e.to_string())
+    }
+}
+
 /// The encoding of ChirpStack's MQTT integration (its `marshaler`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ParamEnum)]
 pub enum Marshaler {
@@ -293,6 +385,7 @@ pub struct ChirpConn {
     pub application_id: String,
     pub topic_prefix: String,
     pub marshaler: Marshaler,
+    pub api: LnsApi,
 }
 
 impl PartialEq for ChirpConn {
@@ -330,6 +423,10 @@ impl Params for ChirpConn {
                 .desc("as the integration's marshaler in chirpstack.toml: json or protobuf")
                 .display("Encoding"),
         );
+        s.extend(LnsApi::schema(
+            "https://chirpstack.example.com:8090",
+            "an API key of ChirpStack (kept sealed by the link); for creating devices one of the tenant",
+        ));
         s
     }
 
@@ -339,6 +436,7 @@ impl Params for ChirpConn {
             application_id: pf::string(m, "application_id")?.trim().to_owned(),
             topic_prefix: pf::string(m, "topic_prefix")?.trim().to_owned(),
             marshaler: pf::enumv(m, "marshaler")?,
+            api: LnsApi::from_map(m)?,
         };
         if !c.application_id.is_empty() && !decode::topic_level(&c.application_id) {
             return Err(bad("application_id", "one topic level: no / + # or NUL"));
@@ -357,6 +455,7 @@ impl Params for ChirpConn {
         );
         m.insert("topic_prefix".into(), Value::Str(self.topic_prefix.clone()));
         m.insert("marshaler".into(), Value::from(self.marshaler.name()));
+        self.api.to_map(&mut m);
         m
     }
 }
@@ -366,6 +465,7 @@ impl Params for ChirpConn {
 #[derive(Debug, Clone)]
 pub struct TtnConn {
     pub common: Common,
+    pub api: LnsApi,
 }
 
 impl PartialEq for TtnConn {
@@ -376,13 +476,18 @@ impl PartialEq for TtnConn {
 
 impl Params for TtnConn {
     fn schema() -> Vec<ParamSpec> {
-        Common::schema(
+        let mut s = Common::schema(
             8883,
             true,
             "my-app@ttn",
             "<application id>@<tenant id> (ttn on The Things Network); the application id alone on an open source server",
             "an API key of the application with the right to read and write traffic (kept sealed by the link)",
-        )
+        );
+        s.extend(LnsApi::schema(
+            "https://eu1.cloud.thethings.network",
+            "an API key with the right to read the application's devices (kept sealed by the link; the MQTT password's key may have it)",
+        ));
+        s
     }
 
     fn from_map(m: &BTreeMap<String, Value>) -> wyrm_link_sdk::Result<Self> {
@@ -393,11 +498,16 @@ impl Params for TtnConn {
                 "required: <application id>@<tenant id>, one topic level",
             ));
         }
-        Ok(TtnConn { common })
+        Ok(TtnConn {
+            common,
+            api: LnsApi::from_map(m)?,
+        })
     }
 
     fn to_map(&self) -> BTreeMap<String, Value> {
-        self.common.to_map()
+        let mut m = self.common.to_map();
+        self.api.to_map(&mut m);
+        m
     }
 }
 
@@ -752,6 +862,48 @@ impl Conn {
 
     fn timeout(&self) -> Duration {
         Duration::from_millis(self.timeout_ms().into())
+    }
+
+    /// The management API's client; `None` for a server without one or
+    /// while `api_url` is empty.
+    fn api(&self) -> Result<Option<api::Api>, String> {
+        match self {
+            Conn::ChirpStack(c) => {
+                c.api
+                    .client(&c.common.ca_pem, self.timeout(), api::Flavor::ChirpStack)
+            }
+            Conn::Ttn(c) => {
+                // the application of `<app>@<tenant>`
+                let app = c
+                    .common
+                    .username
+                    .split_once('@')
+                    .map_or(c.common.username.as_str(), |(a, _)| a);
+                let flavor = api::Flavor::Ttn {
+                    app: app.to_owned(),
+                };
+                c.api.client(&c.common.ca_pem, self.timeout(), flavor)
+            }
+            _ => Ok(None),
+        }
+    }
+
+    fn has_api(&self) -> bool {
+        match self {
+            Conn::ChirpStack(c) => !c.api.url.is_empty(),
+            Conn::Ttn(c) => !c.api.url.is_empty(),
+            _ => false,
+        }
+    }
+
+    /// The application a ChirpStack connection follows (empty: all).
+    fn application(&self) -> Option<&str> {
+        match self {
+            Conn::ChirpStack(c) => {
+                (!c.application_id.is_empty()).then_some(c.application_id.as_str())
+            }
+            _ => None,
+        }
     }
 }
 
@@ -1162,6 +1314,20 @@ pub struct Plan {
 pub struct Transport {
     s: Session,
     opened: Instant,
+    /// The server's management API, when the connection names one.
+    api: Option<api::Api>,
+    /// The application a ChirpStack connection follows.
+    application: Option<String>,
+    /// Devices `import_devices` queued for the framework to add.
+    import_tx: tokio::sync::mpsc::Sender<Import>,
+    import_rx: tokio::sync::mpsc::Receiver<Import>,
+}
+
+/// A device of the server's list to add to the tree.
+#[derive(Debug, Clone)]
+struct Import {
+    ids: Ids,
+    expect_s: u32,
 }
 
 impl Transport {
@@ -1219,6 +1385,80 @@ const CONNECTION_INFO: &str = "connection_info";
 const LAST_UPLINK: &str = "last_uplink";
 const SEND_DOWNLINK: &str = "send_downlink";
 const CREATE_POINTS: &str = "create_points";
+const LNS_DEVICES: &str = "lns_devices";
+const IMPORT_DEVICES: &str = "import_devices";
+const CREATE_LNS_DEVICE: &str = "create_lns_device";
+/// Bound on an API action: every page of a long list.
+const API_MS: u32 = 120_000;
+
+/// `lns_devices`.
+#[derive(Args)]
+struct LnsDevices {
+    #[param(
+        display = "Application ID",
+        trim,
+        desc = "ChirpStack: the application to list (empty: the connection's)."
+    )]
+    application_id: Option<String>,
+}
+
+/// `import_devices`.
+#[derive(Args)]
+struct ImportDevices {
+    #[param(
+        display = "Application ID",
+        trim,
+        desc = "ChirpStack: the application to list (empty: the connection's)."
+    )]
+    application_id: Option<String>,
+    #[param(
+        display = "Expected uplink interval (s)",
+        default = 0,
+        min = 0,
+        max = 604_800,
+        desc = "Of every device added (0: never stale)."
+    )]
+    expect_s: u64,
+}
+
+/// `create_lns_device` (ChirpStack).
+#[derive(Args)]
+struct CreateLnsDevice {
+    #[param(display = "DevEUI", trim, placeholder = "70b3d57ed0001234")]
+    dev_eui: String,
+    #[param(display = "Name", trim, nonempty)]
+    name: String,
+    #[param(
+        display = "Device profile ID",
+        trim,
+        nonempty,
+        desc = "The profile's id (a UUID) on ChirpStack."
+    )]
+    device_profile_id: String,
+    #[param(display = "Application ID", trim, desc = "Empty: the connection's.")]
+    application_id: Option<String>,
+    #[param(
+        secret,
+        display = "AppKey",
+        desc = "The root key (32 hex digits, OTAA); empty: set it on the server later. Passed on, never kept."
+    )]
+    app_key: Option<Secret>,
+    #[param(display = "Description", default = String::new())]
+    description: String,
+    #[param(
+        display = "Add to the tree",
+        default = true,
+        desc = "Also add the device here."
+    )]
+    add: bool,
+    #[param(
+        display = "Expected uplink interval (s)",
+        default = 0,
+        min = 0,
+        max = 604_800
+    )]
+    expect_s: u64,
+}
 
 /// `recent_events`.
 #[derive(Args)]
@@ -1515,6 +1755,173 @@ fn folder_of(args: &Value) -> Result<FolderImport, LinkError> {
     })
 }
 
+/// An API failure as the caller reads it.
+fn api_error(e: api::ApiError) -> LinkError {
+    let status = match &e {
+        api::ApiError::Bad(_) => Status::InvalidParameter,
+        api::ApiError::Timeout(_) => Status::Timeout,
+        api::ApiError::Status { status, .. } => match status {
+            401 | 403 => Status::PermissionDenied,
+            404 => Status::NotFound,
+            429 => Status::RateLimited,
+            _ => Status::NotAvailable,
+        },
+        api::ApiError::Transport(_) | api::ApiError::Answer { .. } => Status::NotAvailable,
+    };
+    LinkError::new(status, e.to_string())
+}
+
+fn lns_row(d: &decode::LnsDevice) -> Value {
+    row([
+        ("eui", text(&d.eui)),
+        ("device_id", text(&d.device_id)),
+        ("name", text(&d.name)),
+        ("description", text(&d.description)),
+        ("profile", text(&d.profile)),
+        ("last_seen", text(&d.last_seen)),
+    ])
+}
+
+/// What an API action needs of the transport, taken on the owner task.
+struct ApiJob {
+    api: api::Api,
+    application: Option<String>,
+    shared: std::sync::Arc<Mutex<net::Shared>>,
+    import: tokio::sync::mpsc::Sender<Import>,
+}
+
+impl ApiJob {
+    fn of(t: &Transport, application: Option<String>) -> Result<ApiJob, LinkError> {
+        let api = t.api.clone().ok_or_else(|| {
+            LinkError::not_supported("the connection names no API: set api_url and api_key")
+        })?;
+        Ok(ApiJob {
+            api,
+            application: application
+                .filter(|a| !a.is_empty())
+                .or_else(|| t.application.clone()),
+            shared: t.s.shared.clone(),
+            import: t.import_tx.clone(),
+        })
+    }
+
+    /// Queue one device for the framework to add; `false` when the tree
+    /// has it already (or the queue is full).
+    fn queue(&self, ids: Ids, expect_s: u32) -> bool {
+        if lock(&self.shared).claimed(&ids) {
+            return false;
+        }
+        self.import.try_send(Import { ids, expect_s }).is_ok()
+    }
+}
+
+fn ids_of(d: &decode::LnsDevice, application: Option<&str>) -> Ids {
+    Ids {
+        eui: d.eui.clone(),
+        device_id: d.device_id.clone(),
+        name: d.name.clone(),
+        application: application.map(str::to_owned),
+    }
+}
+
+async fn lns_devices(job: ApiJob) -> Result<Value, LinkError> {
+    let list = job
+        .api
+        .devices(job.application.as_deref())
+        .await
+        .map_err(api_error)?;
+    Ok(Value::Array(list.iter().map(lns_row).collect()))
+}
+
+async fn import_devices(job: ApiJob, expect_s: u32) -> Result<Value, LinkError> {
+    let list = job
+        .api
+        .devices(job.application.as_deref())
+        .await
+        .map_err(api_error)?;
+    let found = list.len();
+    let mut queued = 0usize;
+    let mut no_id = 0usize;
+    for d in &list {
+        let ids = ids_of(d, job.application.as_deref());
+        if ids.eui.is_none() && ids.device_id.is_none() {
+            no_id = no_id.saturating_add(1);
+        } else if job.queue(ids, expect_s) {
+            queued = queued.saturating_add(1);
+        }
+    }
+    let n =
+        |v: usize| -> Option<Value> { Value::UInt(u64::try_from(v).unwrap_or(u64::MAX)).into() };
+    Ok(row([
+        ("found", n(found)),
+        ("queued", n(queued)),
+        (
+            "skipped",
+            n(found.saturating_sub(queued).saturating_sub(no_id)),
+        ),
+        ("without_id", n(no_id)),
+    ]))
+}
+
+async fn create_lns_device(job: ApiJob, a: CreateLnsDevice) -> Result<Value, LinkError> {
+    let application = job.application.clone().ok_or_else(|| {
+        LinkError::invalid_parameter(
+            "application_id: required (the connection follows every application)",
+        )
+    })?;
+    let dev_eui = decode::eui(&a.dev_eui)
+        .ok_or_else(|| LinkError::invalid_parameter("dev_eui: 16 hex digits"))?;
+    let app_key = match a
+        .app_key
+        .as_ref()
+        .and_then(Secret::expose_str)
+        .map(str::trim)
+    {
+        None | Some("") => None,
+        Some(k) => {
+            let ok = k.len() == 32 && k.bytes().all(|b| b.is_ascii_hexdigit());
+            if !ok {
+                return Err(LinkError::invalid_parameter("app_key: 32 hex digits"));
+            }
+            Some(k.to_ascii_lowercase())
+        }
+    };
+    let expect_s = u32::try_from(a.expect_s).unwrap_or(0);
+    let d = decode::NewDevice {
+        dev_eui: dev_eui.clone(),
+        name: a.name.clone(),
+        application: application.clone(),
+        profile: a.device_profile_id,
+        description: a.description,
+        app_key,
+    };
+    job.api.create(&d).await.map_err(api_error)?;
+    let added = a.add
+        && job.queue(
+            Ids {
+                eui: Some(dev_eui.clone()),
+                device_id: None,
+                name: Some(a.name),
+                application: Some(application),
+            },
+            expect_s,
+        );
+    Ok(row([
+        ("dev_eui", Value::Str(dev_eui).into()),
+        ("added", Value::Bool(added).into()),
+    ]))
+}
+
+/// The next device heard (pending for ever without `add_devices`).
+async fn next_heard(
+    rx: &mut Option<tokio::sync::mpsc::Receiver<net::Heard>>,
+) -> Option<net::Heard> {
+    match rx {
+        Some(rx) => rx.recv().await,
+        None => std::future::pending().await,
+    }
+}
+
 /// The name a device heard for the first time takes in the tree.
 /// The Things Stack's device ids are names people chose; others (Helium's
 /// UUIDs) are not, so a DevEUI goes first there.
@@ -1527,6 +1934,104 @@ fn arrival_name(ids: &Ids, by_id: bool) -> Option<String> {
     };
     wyrm_core::keyspace::validate_segment(&name).ok()?;
     Some(name)
+}
+
+fn connection_actions(map: ActionResult, list: ActionResult) -> Vec<(&'static str, ActionMeta)> {
+    vec![
+        (
+            SEEN_DEVICES,
+            // every device of the application, in the tree or not
+            <()>::action()
+                .level(Perm::Config)
+                .display("Seen devices")
+                .result(list.clone()),
+        ),
+        (
+            RECENT_EVENTS,
+            RecentEvents::action()
+                .level(Perm::Config)
+                .display("Recent events")
+                .result(list),
+        ),
+        (
+            CONNECTION_INFO,
+            <()>::action()
+                .level(Perm::Read)
+                .display("Connection info")
+                .result(map.clone()),
+        ),
+    ]
+}
+
+fn device_actions(map: ActionResult) -> Vec<(&'static str, ActionMeta)> {
+    vec![
+        (
+            LAST_UPLINK,
+            <()>::action()
+                .level(Perm::Read)
+                .display("Last uplink")
+                .result(map.clone()),
+        ),
+        (
+            SEND_DOWNLINK,
+            SendDownlink::action()
+                .level(Perm::Write)
+                .display("Send downlink")
+                .result(map.clone()),
+        ),
+        (
+            CREATE_POINTS,
+            CreatePoints::action()
+                .level(Perm::Config)
+                .display("Create points from last uplink")
+                .result(map),
+        ),
+    ]
+}
+
+/// The provisioning actions of a connection whose server has an API
+/// (shown always; they answer `not_supported` while `api_url` is empty).
+fn api_actions(
+    kind: &str,
+    map: ActionResult,
+    list: ActionResult,
+) -> Vec<(&'static str, ActionMeta)> {
+    let chirpstack = kind == "chirpstack_connection";
+    if !chirpstack && kind != "ttn_connection" {
+        return Vec::new();
+    }
+    let mut v = vec![
+        (
+            LNS_DEVICES,
+            LnsDevices::action()
+                .level(Perm::Config)
+                .display("Devices on the server")
+                .group("Server API")
+                .timeout_ms(API_MS)
+                .result(list),
+        ),
+        (
+            IMPORT_DEVICES,
+            ImportDevices::action()
+                .level(Perm::Config)
+                .display("Add devices from the server")
+                .group("Server API")
+                .timeout_ms(API_MS)
+                .result(map.clone()),
+        ),
+    ];
+    if chirpstack {
+        v.push((
+            CREATE_LNS_DEVICE,
+            CreateLnsDevice::action()
+                .level(Perm::Config)
+                .display("Create device on the server")
+                .group("Server API")
+                .timeout_ms(API_MS)
+                .result(map),
+        ));
+    }
+    v
 }
 
 pub struct LorawanDriver;
@@ -1559,9 +2064,15 @@ impl Driver for LorawanDriver {
             (_, None) => return Err(DriverError::Transport("no transport".into())),
         }
         .map_err(|e| DriverError::Transport(e.to_string()))?;
+        let api = conn.api().map_err(DriverError::Transport)?;
+        let (import_tx, import_rx) = tokio::sync::mpsc::channel(net::MAX_SEEN);
         Ok(Transport {
             s,
             opened: Instant::now(),
+            api,
+            application: conn.application().map(str::to_owned),
+            import_tx,
+            import_rx,
         })
     }
 
@@ -1714,46 +2225,49 @@ impl Driver for LorawanDriver {
     }
 
     fn listens(conn: &Conn) -> bool {
-        conn.add_devices()
+        conn.add_devices() || conn.has_api()
     }
 
     async fn arrivals(t: &mut Transport) -> Result<Arrival<Dev>, DriverError> {
         // the devices of the tree claim their names on their first polls
         tokio::time::sleep_until(t.opened + CLAIM).await;
-        let Some(rx) = t.s.heard.as_mut() else {
-            return std::future::pending().await;
-        };
-        let h = loop {
-            let Some(h) = rx.recv().await else {
-                return Err(DriverError::Transport("the session ended".into()));
+        let by_id = matches!(t.s.server, Server::Ttn { .. });
+        let (ids, expect_s, imported) = loop {
+            // both receipts are cancel-safe
+            let (ids, expect_s, imported) = tokio::select! {
+                Some(i) = t.import_rx.recv() => (i.ids, i.expect_s, true),
+                h = next_heard(&mut t.s.heard) => match h {
+                    Some(h) => (h.ids, 0, false),
+                    None => return Err(DriverError::Transport("the session ended".into())),
+                },
             };
-            if !lock(&t.s.shared).claimed(&h.ids) {
-                break h;
+            if !lock(&t.s.shared).claimed(&ids) {
+                break (ids, expect_s, imported);
             }
         };
-        let by_id = matches!(t.s.server, Server::Ttn { .. });
-        let name = arrival_name(&h.ids, by_id).ok_or_else(|| {
+        let name = arrival_name(&ids, by_id).ok_or_else(|| {
             DriverError::Device(format!(
                 "a device whose id is no key segment: {:?}",
-                h.ids.device_id
+                ids.device_id
             ))
         })?;
-        let device = h
-            .ids
-            .eui
-            .clone()
-            .or_else(|| h.ids.device_id.clone())
-            .unwrap_or_default();
+        // a device of The Things Stack's list goes by its id: a downlink
+        // before its first uplink needs it
+        let device = if imported && by_id {
+            ids.device_id.clone().or_else(|| ids.eui.clone())
+        } else {
+            ids.eui.clone().or_else(|| ids.device_id.clone())
+        };
         let dev = Dev {
             p: DevFields {
-                device,
-                expect_s: 0,
+                device: device.unwrap_or_default(),
+                expect_s,
             },
         };
         Ok(Arrival {
             name,
             dev,
-            display: h.ids.name.clone(),
+            display: ids.name.clone(),
         })
     }
 
@@ -1761,62 +2275,50 @@ impl Driver for LorawanDriver {
         usize::try_from(conn.max_devices()).unwrap_or(1000)
     }
 
-    fn actions(level: Level, _kind: &str) -> Vec<(&'static str, ActionMeta)> {
+    fn actions(level: Level, kind: &str) -> Vec<(&'static str, ActionMeta)> {
         let map = ActionResult::Type(TypeCode::Map);
         let list = ActionResult::Type(TypeCode::Array);
         match level {
-            Level::Connection => vec![
-                (
-                    SEEN_DEVICES,
-                    // every device of the application, in the tree or not
-                    <()>::action()
-                        .level(Perm::Config)
-                        .display("Seen devices")
-                        .result(list.clone()),
-                ),
-                (
-                    RECENT_EVENTS,
-                    RecentEvents::action()
-                        .level(Perm::Config)
-                        .display("Recent events")
-                        .result(list),
-                ),
-                (
-                    CONNECTION_INFO,
-                    <()>::action()
-                        .level(Perm::Read)
-                        .display("Connection info")
-                        .result(map.clone()),
-                ),
-            ],
-            Level::Device => vec![
-                (
-                    LAST_UPLINK,
-                    <()>::action()
-                        .level(Perm::Read)
-                        .display("Last uplink")
-                        .result(map.clone()),
-                ),
-                (
-                    SEND_DOWNLINK,
-                    SendDownlink::action()
-                        .level(Perm::Write)
-                        .display("Send downlink")
-                        .result(map.clone()),
-                ),
-                (
-                    CREATE_POINTS,
-                    CreatePoints::action()
-                        .level(Perm::Config)
-                        .display("Create points from last uplink")
-                        .result(map),
-                ),
-            ],
+            Level::Connection => {
+                let mut v = connection_actions(map.clone(), list.clone());
+                v.extend(api_actions(kind, map, list));
+                v
+            }
+            Level::Device => device_actions(map),
         }
     }
 
     fn reads_folder(action: &str) -> bool {
         action == CREATE_POINTS
+    }
+
+    fn invoke_later(
+        t: &mut Transport,
+        _conn: &Conn,
+        target: Target<'_, Self>,
+        action: &str,
+        args: &Value,
+    ) -> Option<Later> {
+        let args = args.clone();
+        let started: Result<Later, LinkError> = match (target, action) {
+            (Target::Connection, LNS_DEVICES) => LnsDevices::decode(args)
+                .map_err(LinkError::from)
+                .and_then(|a| ApiJob::of(t, a.application_id))
+                .map(|job| -> Later { Box::pin(lns_devices(job)) }),
+            (Target::Connection, IMPORT_DEVICES) => ImportDevices::decode(args)
+                .map_err(LinkError::from)
+                .and_then(|a| {
+                    let expect_s = u32::try_from(a.expect_s).unwrap_or(0);
+                    ApiJob::of(t, a.application_id).map(|job| (job, expect_s))
+                })
+                .map(|(job, e)| -> Later { Box::pin(import_devices(job, e)) }),
+            (Target::Connection, CREATE_LNS_DEVICE) => CreateLnsDevice::decode(args)
+                .map_err(LinkError::from)
+                .and_then(|a| ApiJob::of(t, a.application_id.clone()).map(|job| (job, a)))
+                .map(|(job, a)| -> Later { Box::pin(create_lns_device(job, a)) }),
+            _ => return None,
+        };
+        Some(started.unwrap_or_else(|e| Box::pin(std::future::ready(Err(e)))))
     }
 
     fn convert_folder(action: &str, args: &Value) -> Result<FolderImport, LinkError> {
