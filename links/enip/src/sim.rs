@@ -71,6 +71,8 @@ pub struct Counters {
     pub forward_closes: u64,
     pub unconnected_sends: u64,
     pub symbol_lists: u64,
+    /// Read Tag services by the tag's (lower-case) name.
+    pub reads: BTreeMap<String, u64>,
 }
 
 #[derive(Debug, Clone)]
@@ -746,6 +748,7 @@ impl Plc {
         let mut r = Reader::new(data);
         match service {
             cip::READ_TAG => {
+                *self.c.reads.entry(v.name.to_lowercase()).or_default() += 1;
                 let count = usize::from(r.u16().map_err(|_short| plain(refuse(0x13)))?);
                 let bytes = self.read_bytes(&v, count).map_err(plain)?;
                 let mut out = ty;

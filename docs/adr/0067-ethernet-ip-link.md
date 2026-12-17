@@ -71,3 +71,13 @@ Encapsulation status ≠ 0, a broken or garbled stream → `Transport`. A Forwar
 - Logix controllers join the list of PLCs WYRM reads, by their tag names, with the tag list in the platform and points made from it.
 - Generic EtherNet/IP devices (drives, I/O adapters, scanners) can be read by attribute, one value at a time; their assemblies (I/O) are not.
 - Tested against the simulator only (ADR 0029 (5)); no real controller yet. The register book of a real Logix may hold types the simulator does not (motion axes, `MESSAGE` and `ALARM_*` structures): those are rows without a point.
+
+## Amendment 2026-12-17: the gaps closed
+
+Owner's request of 2026-12-17: close the gaps the first version left.
+
+### Register book: arrays of structures and BOOL arrays
+
+- An array of structures (a tag, or a member of a structure) is expanded element by element in row-major order: `Motors[0].Speed`, `Grid[1,2].Run`, ids `motors_0_speed`, `grid_1_2_run`. The first 100 elements (`book::MAX_STRUCT_ELEMENTS`) make rows; one row without a point (`Motors[100]..`) names the rest. Elements do not count as a nesting level (the depth of 4 counts structures in structures).
+- A BOOL array, which Logix lists as DWORD with its size in 32-bit words (libplctag notes the same of hardware), is one `bool` row per bit `Flags[n]`, the first 256 bits (`book::MAX_BOOL_BITS`), and a row without a point for the rest. A BOOL array is told by its declaration (`dims > 0`), so a `BOOL[32]` (one word) is bits too.
+- A read plan answers points whose request is byte for byte the same (the bits of one BOOL array word, the bits of one integer) from one reply: the first of them is read, the others decode the same reply (`Plan::dups`). 64 bit points of a `BOOL[64]` are two services per poll.

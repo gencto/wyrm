@@ -145,7 +145,9 @@ connection's size (each point's reply size is learned from its first
 answer). A service's own status fails its point only. A value too large for
 one reply (a long array, a large string) is read with Read Tag Fragmented,
 at most 64 KiB. A target without the Multiple Service Packet is read one
-service per request from then on.
+service per request from then on. Points whose request is the same (the bits
+of one BOOL array word, of one integer) are read once and answered from
+that one reply.
 
 ## Writes
 
@@ -178,9 +180,14 @@ device's book (ADR 0059 part 2):
 - a structure is expanded into its members, four levels deep; a STRING-like
   structure is one row of type `string`;
 - an array of atomics of at most 1000 elements is one row read as an
-  array; BOOL arrays, arrays of structures and larger arrays are rows that
-  make no point (`point: false`), so they show in the book but
-  `create_from_book` skips them;
+  array; a larger one is a row that makes no point (`point: false`): it
+  shows in the book but `create_from_book` skips it;
+- an array of structures is expanded element by element
+  (`Motors[0].Speed`, `Grid[1,2].Run`), the first 100 elements; a row
+  without a point names the rest;
+- a BOOL array is one `bool` row per bit (`Flags[37]`, id `flags_37`),
+  the first 256 bits; Logix lists it as DWORDs, so the bits of one word
+  are read by one service per poll, whatever the number of points on it;
 - at most 10 000 rows (`truncated: true` beyond).
 
 `create_from_book` makes a folder of points from the rows that `select`
@@ -282,8 +289,9 @@ What this link does not do:
 - **PCCC**: SLC 500, PLC-5 and MicroLogix (`N7:0`, `F8:1` addresses).
 - **CIP Security** (TLS on port 2221).
 - Alarms and events of the controller (`ALARM_DIGITAL`, `ALARM_ANALOG`).
-- Arrays of structures and BOOL arrays from the register book: add those
-  points by hand (`Line[2].Motor.Speed`, `Flags[37]` with `bool`).
+- Elements of an array of structures past the 100th and bits of a BOOL
+  array past the 256th are not made rows: add those points by hand
+  (`Line[120].Motor.Speed`, `Flags[300]` with `bool`).
 - Writes of whole structures.
 - **Not run against a real controller yet**: tested against the simulator
   only (ADR 0029 (5)). The tag list of a real Logix may hold types the

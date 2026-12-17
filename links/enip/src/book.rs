@@ -24,6 +24,10 @@ pub const MAX_SYMBOLS: usize = 10_000;
 pub const MAX_DEPTH: usize = 4;
 /// The largest array read as one point.
 pub const MAX_ARRAY: u32 = 1000;
+/// Most elements of one array of structures expanded into rows.
+pub const MAX_STRUCT_ELEMENTS: u32 = 100;
+/// Most bits of one BOOL array made rows (one point each).
+pub const MAX_BOOL_BITS: u32 = 256;
 /// The prefix of a program's name in the controller's symbols.
 pub const PROGRAM: &str = "Program:";
 
@@ -257,20 +261,17 @@ impl<'a> Reading<'a> {
     }
 }
 
-/// Rows of one atomic tag or member.
-fn atomic_row(address: String, t: CipType, elements: u32) -> Row {
+/// The row of one atomic tag or member (`array`: it is declared as an
+/// array, `elements` long). A BOOL array (a DWORD array) is not one row:
+/// see [`bool_rows`].
+fn atomic_row(address: String, t: CipType, array: bool, elements: u32) -> Row {
     let id = slug(&address);
-    let (point, note) = if t == CipType::Dword && elements > 1 {
-        (
-            false,
-            "a BOOL array: add points for its elements by hand (dtype bool)",
-        )
-    } else if elements > MAX_ARRAY {
+    let (point, note) = if elements > MAX_ARRAY {
         (false, "an array of more than 1000 elements")
     } else {
         (true, "")
     };
-    let ty = if elements > 1 {
+    let ty = if array {
         RowType::Array
     } else if t == CipType::Bool {
         RowType::Bool
@@ -283,15 +284,58 @@ fn atomic_row(address: String, t: CipType, elements: u32) -> Row {
         id,
         address,
         ty,
-        dtype: Some(if t == CipType::Dword {
-            DType::Bool
-        } else {
-            DType::of(t)
-        }),
+        dtype: Some(DType::of(t)),
         count: elements,
         point,
         note: note.to_owned(),
     }
+}
+
+/// The rows of a BOOL array of `words` 32-bit words (as Logix lists it:
+/// DWORD with its size in words): one `bool` row per bit `tag[n]`, the
+/// first [`MAX_BOOL_BITS`], and a row without a point for the rest.
+fn bool_rows(address: &str, words: u32, rows: &mut Vec<Row>) {
+    let bits = words.saturating_mul(32);
+    for n in 0..bits.min(MAX_BOOL_BITS) {
+        if rows.len() >= MAX_ROWS {
+            return;
+        }
+        let a = format!("{address}[{n}]");
+        rows.push(Row {
+            id: slug(&a),
+            address: a,
+            ty: RowType::Bool,
+            dtype: Some(DType::Bool),
+            count: 1,
+            point: true,
+            note: String::new(),
+        });
+    }
+    if bits > MAX_BOOL_BITS {
+        rows.push(no_point(
+            format!("{address}[{MAX_BOOL_BITS}..{}]", bits - 1),
+            RowType::Array,
+            &format!(
+                "a BOOL array of {bits} bits: the book holds its first {MAX_BOOL_BITS}; add the \
+                 others by hand (dtype bool)"
+            ),
+        ));
+    }
+}
+
+/// The index text of element `linear` of an array of `dims` (row major):
+/// `[3]`, `[1,2]`.
+fn index_of(mut linear: u32, dims: &[u32]) -> String {
+    let mut idx = vec![0u32; dims.len()];
+    for (k, &d) in dims.iter().enumerate().rev() {
+        let d = d.max(1);
+        if let Some(slot) = idx.get_mut(k) {
+            *slot = linear % d;
+        }
+        linear /= d;
+    }
+    let parts: Vec<String> = idx.iter().map(u32::to_string).collect();
+    format!("[{}]", parts.join(","))
 }
 
 fn no_point(address: String, ty: RowType, note: &str) -> Row {
@@ -311,9 +355,16 @@ fn hidden(name: &str) -> bool {
     name.starts_with("ZZZZZZZZZZ") || name.starts_with("__") || name.is_empty()
 }
 
-fn elements(dims: &[u32; 3], n: u8) -> u32 {
+/// The declared dimensions of a symbol (empty for a scalar).
+fn dims_of(dims: &[u32; 3], n: u8) -> Vec<u32> {
     dims.iter()
         .take(usize::from(n))
+        .map(|&d| d.max(1))
+        .collect()
+}
+
+fn product(dims: &[u32]) -> u32 {
+    dims.iter()
         .fold(1u32, |acc, &d| acc.saturating_mul(d.max(1)))
 }
 
@@ -362,15 +413,7 @@ pub async fn read(r: &mut Reading<'_>, programs: &Programs) -> Result<Book, Link
             Some(p) => format!("{p}.{}", s.name),
             None => s.name.clone(),
         };
-        expand(
-            r,
-            address,
-            s.ty,
-            elements(&s.dims, s.ty.dims()),
-            0,
-            &mut rows,
-        )
-        .await?;
+        expand(r, address, s.ty, dims_of(&s.dims, s.ty.dims()), &mut rows).await?;
         if rows.len() >= MAX_ROWS {
             rows.truncate(MAX_ROWS);
             truncated = true;
@@ -389,23 +432,43 @@ pub async fn read(r: &mut Reading<'_>, programs: &Programs) -> Result<Book, Link
     Ok(Book { rows, truncated })
 }
 
-/// The rows of one tag or member (structures expanded).
+/// What is left to expand: a tag (address, type, dimensions, depth), or
+/// a row to put in its place.
+enum Work {
+    Tag(String, SymType, Vec<u32>, usize),
+    Row(Row),
+}
+
+/// The rows of one tag or member: structures expanded into their
+/// members, arrays of structures into their elements (the first
+/// [`MAX_STRUCT_ELEMENTS`]), BOOL arrays into their bits.
 async fn expand(
     r: &mut Reading<'_>,
     address: String,
     ty: SymType,
-    elems: u32,
-    depth: usize,
+    dims: Vec<u32>,
     rows: &mut Vec<Row>,
 ) -> Result<(), LinkError> {
     // an explicit stack: an async fn does not recurse
-    let mut work = vec![(address, ty, elems, depth)];
-    while let Some((address, ty, elems, depth)) = work.pop() {
+    let mut work = vec![Work::Tag(address, ty, dims, 0)];
+    while let Some(w) = work.pop() {
         if rows.len() >= MAX_ROWS {
             return Ok(());
         }
+        let (address, ty, dims, depth) = match w {
+            Work::Tag(a, t, d, n) => (a, t, d, n),
+            Work::Row(row) => {
+                rows.push(row);
+                continue;
+            }
+        };
+        let elems = product(&dims);
         if let Some(t) = ty.atomic() {
-            rows.push(atomic_row(address, t, elems));
+            if t == CipType::Dword && !dims.is_empty() {
+                bool_rows(&address, elems, rows);
+            } else {
+                rows.push(atomic_row(address, t, !dims.is_empty(), elems));
+            }
             continue;
         }
         let Some(id) = ty.template() else {
@@ -416,12 +479,27 @@ async fn expand(
             ));
             continue;
         };
-        if elems > 1 {
-            rows.push(no_point(
-                address,
-                RowType::Array,
-                "an array of structures: add points for its elements' members by hand",
-            ));
+        if !dims.is_empty() {
+            // the elements, each a structure of its own
+            let n = elems.min(MAX_STRUCT_ELEMENTS);
+            if elems > n {
+                work.push(Work::Row(no_point(
+                    format!("{address}{}..", index_of(n, &dims)),
+                    RowType::Array,
+                    &format!(
+                        "an array of {elems} structures: the book holds its first \
+                         {MAX_STRUCT_ELEMENTS}; add the others by hand"
+                    ),
+                )));
+            }
+            for k in (0..n).rev() {
+                work.push(Work::Tag(
+                    format!("{address}{}", index_of(k, &dims)),
+                    ty,
+                    Vec::new(),
+                    depth,
+                ));
+            }
             continue;
         }
         let Some((_, tpl)) = r.template(id).await? else {
@@ -457,12 +535,17 @@ async fn expand(
             if hidden(&m.name) {
                 continue;
             }
-            let n = if m.ty.dims() > 0 {
-                u32::from(m.info).max(1)
+            let dims = if m.ty.dims() > 0 {
+                vec![u32::from(m.info).max(1)]
             } else {
-                1
+                Vec::new()
             };
-            work.push((format!("{address}.{}", m.name), m.ty, n, depth + 1));
+            work.push(Work::Tag(
+                format!("{address}.{}", m.name),
+                m.ty,
+                dims,
+                depth + 1,
+            ));
         }
     }
     Ok(())
@@ -602,10 +685,25 @@ mod tests {
         assert_eq!(ids("*"), ["motor_speed", "motor_run", "level"]);
         assert_eq!(ids("motor_*, level"), ["motor_speed", "motor_run", "level"]);
         assert_eq!(ids("big"), Vec::<String>::new());
-        assert_eq!(elements(&[2, 3, 4], 2), 6);
-        assert_eq!(elements(&[0, 0, 0], 0), 1);
-        let r = atomic_row("Flags".into(), CipType::Dword, 64);
-        assert!(!r.point);
-        assert_eq!(atomic_row("A".into(), CipType::Real, 10).ty, RowType::Array);
+        assert_eq!(product(&dims_of(&[2, 3, 4], 2)), 6);
+        assert_eq!(dims_of(&[0, 0, 0], 0), Vec::<u32>::new());
+        assert_eq!(
+            atomic_row("A".into(), CipType::Real, true, 10).ty,
+            RowType::Array
+        );
+        assert_eq!(index_of(0, &[3]), "[0]");
+        assert_eq!(index_of(5, &[2, 3]), "[1,2]");
+        assert_eq!(index_of(7, &[2, 2, 2]), "[1,1,1]");
+        let mut rows = Vec::new();
+        bool_rows("Flags", 2, &mut rows);
+        assert_eq!(rows.len(), 64);
+        assert_eq!(
+            (rows[37].id.as_str(), rows[37].address.as_str()),
+            ("flags_37", "Flags[37]")
+        );
+        let mut rows = Vec::new();
+        bool_rows("Many", 9, &mut rows);
+        assert_eq!(rows.len(), 257);
+        assert!(!rows[256].point);
     }
 }

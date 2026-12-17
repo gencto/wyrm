@@ -274,6 +274,10 @@ fn demo(dev: &Device) {
         let mut p = dev.lock().unwrap();
         let t = p.tag_mut(None, "Motor").unwrap();
         sim::put_string(&mut t.data[24..112], "pump");
+        let t = p.tag_mut(None, "Motors").unwrap();
+        t.data[112..116].copy_from_slice(&(-3.25f32).to_le_bytes());
+        t.data[116] = 0b1;
+        sim::put_string(&mut t.data[224 + 24..224 + 112], "fan");
     }
     set(dev, Some("MainProgram"), "Count", 0, &77i32.to_le_bytes());
 }
@@ -781,8 +785,12 @@ async fn register_book_creates_points() {
         "motor_faults",
         "motor_label",
         "program_mainprogram_count",
-        "motors",
-        "bits",
+        "motors_0_speed",
+        "motors_2_faults",
+        "motors_1_label",
+        "bits_0",
+        "bits_37",
+        "bits_63",
     ] {
         assert!(ids.contains(&id.to_owned()), "{id} in {ids:?}");
     }
@@ -797,13 +805,23 @@ async fn register_book_creates_points() {
             .unwrap()
             .clone()
     };
-    assert_eq!(field(&row("motors"), "point"), &Value::Bool(false));
-    assert_eq!(field(&row("bits"), "point"), &Value::Bool(false));
+    assert!(!ids.contains(&"motors".to_owned()), "{ids:?}");
+    assert!(!ids.contains(&"bits_64".to_owned()), "{ids:?}");
+    assert_eq!(field(&row("bits_37"), "dtype"), &Value::from("bool"));
+    assert_eq!(field(&row("bits_37"), "address"), &Value::from("Bits[37]"));
+    assert_eq!(
+        field(&row("motors_2_speed"), "address"),
+        &Value::from("Motors[2].Speed")
+    );
+    assert_eq!(field(&row("motors_1_run"), "dtype"), &Value::from("bool"));
     assert_eq!(field(&row("motor_label"), "dtype"), &Value::from("string"));
     assert_eq!(field(&row("levels"), "count"), &Value::UInt(10));
 
     let args = map(&[
-        ("select", "motor_*, levels, program_*".into()),
+        (
+            "select",
+            "motor_*, levels, program_*, motors_*, bits_*".into(),
+        ),
         ("poll_s", Value::Float(0.1)),
     ]);
     let (st, v, msg) = act(&h, "c1/d1", "create_from_book", args, Perm::Config).await;
@@ -814,8 +832,40 @@ async fn register_book_creates_points() {
             && val(&h, "tags/motor_label") == Some(Value::from("pump"))
             && val(&h, "tags/program_mainprogram_count") == Some(Value::Int(77))
             && matches!(val(&h, "tags/motor_faults"), Some(Value::Array(a)) if a.len() == 4)
+            && val(&h, "tags/motors_1_speed") == Some(Value::Float(-3.25))
+            && val(&h, "tags/motors_1_run") == Some(Value::Bool(true))
+            && val(&h, "tags/motors_0_run") == Some(Value::Bool(false))
+            && val(&h, "tags/motors_2_label") == Some(Value::from("fan"))
+            && val(&h, "tags/bits_37") == Some(Value::Bool(true))
+            && val(&h, "tags/bits_36") == Some(Value::Bool(false))
+            && val(&h, "tags/bits_5") == Some(Value::Bool(false))
     })
     .await;
+    // the 64 bits of `Bits` are two reads of its words per poll, not 64
+    let reads = || {
+        dev.lock()
+            .unwrap()
+            .c
+            .reads
+            .get("bits")
+            .copied()
+            .unwrap_or(0)
+    };
+    let motors = || {
+        dev.lock()
+            .unwrap()
+            .c
+            .reads
+            .get("motors")
+            .copied()
+            .unwrap_or(0)
+    };
+    let (b0, m0) = (reads(), motors());
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let (b, m) = (reads() - b0, motors() - m0);
+    // ~5 polls of 2 words; the motors' rows each read once a poll
+    // (64 reads a poll without sharing, 5 times the motors' 12)
+    assert!(b > 0 && b * 3 < m, "bits {b}, motors {m}");
     // merge: only what is new
     let args = map(&[("select", "*".into())]);
     let (st, v, msg) = act(&h, "c1/d1", "create_from_book", args, Perm::Config).await;

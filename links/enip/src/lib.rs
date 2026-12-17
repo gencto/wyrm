@@ -418,6 +418,12 @@ pub struct Plan {
     /// Requests of one poll at worst: every point alone, the long ones in
     /// fragments of the smallest connection.
     worst_requests: usize,
+    /// Points whose request is the same as an earlier point's (the bits
+    /// of one BOOL array word, of one integer): by that first point. They
+    /// are answered from its reply, not read again.
+    dups: HashMap<usize, Vec<usize>>,
+    /// The first point of each of those.
+    copy_of: HashMap<usize, usize>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -426,7 +432,22 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 impl Plan {
     fn new(dev: &Dev, points: &[(PointId, Point)]) -> Plan {
-        let reqs = points.iter().map(|(_, p)| p.request()).collect();
+        let reqs: Vec<Result<Vec<u8>, String>> = points.iter().map(|(_, p)| p.request()).collect();
+        let mut first: HashMap<&[u8], usize> = HashMap::new();
+        let mut dups: HashMap<usize, Vec<usize>> = HashMap::new();
+        let mut copy_of = HashMap::new();
+        for (i, r) in reqs.iter().enumerate() {
+            let Ok(r) = r else { continue };
+            match first.get(r.as_slice()) {
+                Some(&f) => {
+                    dups.entry(f).or_default().push(i);
+                    copy_of.insert(i, f);
+                }
+                None => {
+                    first.insert(r.as_slice(), i);
+                }
+            }
+        }
         let piece = client::UNCONNECTED_LIMIT - 64;
         let worst_requests = points
             .iter()
@@ -445,7 +466,14 @@ impl Plan {
             learned: Mutex::new(HashMap::new()),
             no_multiple: AtomicBool::new(false),
             worst_requests,
+            dups,
+            copy_of,
         }
+    }
+
+    /// Point `i` and the points answered from its reply.
+    fn with_dups(&self, i: usize) -> impl Iterator<Item = usize> + '_ {
+        std::iter::once(i).chain(self.dups.get(&i).into_iter().flatten().copied())
     }
 
     /// The reply bytes of point `i`, learned or estimated.
@@ -765,12 +793,32 @@ async fn poll_multiple(
     }
     t.s.answered(rtt, status != cip::OK);
     for (&i, part) in g.iter().zip(parts) {
-        match answer(t, plan, dev, i, part) {
-            Answer::Value(v) => out[i] = Some(v),
-            Answer::Fragments => frag.push(i),
-        }
+        answer_all(t, plan, dev, i, part, out, frag);
     }
     None
+}
+
+/// Point `i`'s reply as its value and the values of the points answered
+/// from it.
+fn answer_all(
+    t: &mut Transport,
+    plan: &Plan,
+    dev: &Dev,
+    i: usize,
+    bytes: &[u8],
+    out: &mut [Option<Result<Value, DriverError>>],
+    frag: &mut Vec<usize>,
+) {
+    for k in plan.with_dups(i) {
+        match answer(t, plan, dev, k, bytes) {
+            Answer::Value(v) => {
+                if let Some(o) = out.get_mut(k) {
+                    *o = Some(v);
+                }
+            }
+            Answer::Fragments => frag.push(k),
+        }
+    }
 }
 
 /// Read one point by Read Tag Fragmented; `None` for a point that is no tag.
@@ -1228,11 +1276,24 @@ impl Driver for EnipDriver {
         let mut todo = Vec::with_capacity(n);
         for (i, r) in plan.reqs.iter().enumerate() {
             match r {
+                Ok(_) if plan.copy_of.contains_key(&i) => {}
                 Ok(_) => todo.push(i),
                 Err(e) => out[i] = Some(Err(DriverError::Point(e.clone()))),
             }
         }
-        let finish = |out: Vec<Option<Result<Value, DriverError>>>| {
+        let finish = |mut out: Vec<Option<Result<Value, DriverError>>>| {
+            // a point answered from another's reply shares that one's error
+            for (&k, &f) in &plan.copy_of {
+                let shared = match out.get(f) {
+                    Some(Some(Err(e))) if out.get(k).is_some_and(Option::is_none) => {
+                        Some(Err(e.clone()))
+                    }
+                    _ => None,
+                };
+                if let (Some(slot), Some(e)) = (out.get_mut(k), shared) {
+                    *slot = Some(e);
+                }
+            }
             plan.points
                 .iter()
                 .zip(out)
@@ -1282,10 +1343,7 @@ impl Driver for EnipDriver {
                 continue;
             };
             match t.call(&dev.route, req).await {
-                Ok(bytes) => match answer(t, plan, dev, i, &bytes) {
-                    Answer::Value(v) => out[i] = Some(v),
-                    Answer::Fragments => frag.push(i),
-                },
+                Ok(bytes) => answer_all(t, plan, dev, i, &bytes, &mut out, &mut frag),
                 Err(e) => {
                     out[i] = Some(Err(e.clone()));
                     if !matches!(e, DriverError::Point(_)) {
