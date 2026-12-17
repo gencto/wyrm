@@ -53,5 +53,6 @@ text. Formats `plain` (default) and `html` (values escaped for HTML).
 
 Any 2xx is delivered. 401, 403, 404 and 410 make the bot `failed` until a new Set Token (the URL
 is refused or gone); 429 holds it 30 s; 408 and 5xx back off and keep the message; any other 4xx
-drops that message (`failed`, the answer in `error`). The receiver authenticates by the secret
+drops that message (`failed`). `error` gives the status only, not the answer's text (it may
+repeat the secret URL): look in the receiver's log for the reason. The receiver authenticates by the secret
 URL over TLS; signed requests (Standard Webhooks HMAC) are not sent yet.

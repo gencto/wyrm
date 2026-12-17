@@ -190,23 +190,10 @@ pub fn card(m: &Outgoing) -> (String, Json) {
 
 /// A workflow's answer: 2xx (202 Accepted) is delivered; a URL refused or gone stops the bot;
 /// 429 holds it; 408 and 5xx are passing faults; any other 4xx (a card it cannot take) refuses
-/// this message.
+/// this message, with Power Automate's `error.message`. No other text of an answer is shown: an
+/// error page may repeat the request's path, which is the bot's secret.
 pub fn teams_reply(status: u16, body: &[u8]) -> Result<Json, Fail> {
-    let said = || {
-        let detail = parse_json(body)
-            .as_ref()
-            .and_then(decode::error_message)
-            .unwrap_or_else(|| {
-                String::from_utf8_lossy(&body[..body.len().min(200)])
-                    .trim()
-                    .to_owned()
-            });
-        if detail.is_empty() {
-            format!("teams {status}")
-        } else {
-            format!("teams {status}: {}", render::cut(&detail, 200))
-        }
-    };
+    let said = || format!("teams {status}");
     match status {
         200..=299 => Ok(parse_json(body).unwrap_or(Json::Null)),
         401 | 403 | 404 | 410 => Err(Fail::Auth(said())),
@@ -215,7 +202,12 @@ pub fn teams_reply(status: u16, body: &[u8]) -> Result<Json, Fail> {
             msg: said(),
         }),
         0 | 408 | 500..=599 => Err(Fail::Transient(said())),
-        _ => Err(Fail::Rejected(said())),
+        _ => Err(Fail::Rejected(
+            match parse_json(body).as_ref().and_then(decode::error_message) {
+                Some(m) => format!("teams {status}: {}", render::cut(&m, 200)),
+                None => said(),
+            },
+        )),
     }
 }
 
@@ -297,6 +289,8 @@ mod tests {
         assert!(matches!(teams_reply(502, b""), Err(Fail::Transient(_))));
         let e = teams_reply(400, br#"{"error":{"code":"x","message":"bad card"}}"#);
         assert!(matches!(e, Err(Fail::Rejected(m)) if m == "teams 400: bad card"));
+        let e = teams_reply(400, b"Cannot POST /x");
+        assert!(matches!(e, Err(Fail::Rejected(m)) if m == "teams 400"));
         assert!((TEAMS.check_thread)("1").is_err());
     }
 }

@@ -115,7 +115,7 @@ fn webhook_posts_wyrm_messages_to_its_secret_url() {
         .invoke("hooks", "send_raw", map(&[("method", s("delete"))]))
         .is_err());
     // a webhook that is gone stops the bot until a new URL
-    api.script(404, "");
+    api.script(404, &format!("Cannot POST {HOOK_PATH}"));
     h.invoke("hooks", "send", map(&[("to", s("ops")), ("text", s("x"))]))
         .unwrap();
     h.until("failed", |h| h.text("hooks/status") == "failed");

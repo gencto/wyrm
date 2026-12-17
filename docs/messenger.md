@@ -74,7 +74,7 @@ silent   false   protect false   preview false
   16 pairs in 256 bytes; a key or a value holds no `,`, `=`, `|` or braces. What it gives is
   escaped as any value.
 - Values are **escaped for the format**: a device named `<Boiler & Co>` shows as such and never
-  breaks the HTML. MarkdownV2 is strict: if Telegram cannot parse a message it is sent once more
+  breaks the HTML, also inside a quoted attribute (`href="…{{id}}"`). MarkdownV2 is strict: if Telegram cannot parse a message it is sent once more
   as plain text (the log says so).
 - `buttons`: a row per line, `;;` between buttons. `https://…` opens a link; `/command` runs a
   chat command for whoever presses it, within that person's own pairing.

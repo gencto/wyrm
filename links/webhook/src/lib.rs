@@ -158,18 +158,10 @@ pub fn message(m: &Outgoing) -> (String, Json) {
 
 /// A webhook's answer: any 2xx is delivered; a URL refused or gone stops the bot (a new URL is
 /// a new Set token); 429 holds it; 408 and 5xx are passing faults; any other 4xx refuses this
-/// message.
+/// message. An error names the status only: a receiver's error page often repeats the request's
+/// path, which is the bot's secret.
 pub fn hook_reply(status: u16, body: &[u8]) -> Result<Json, Fail> {
-    let said = || {
-        let t = String::from_utf8_lossy(&body[..body.len().min(200)])
-            .trim()
-            .to_owned();
-        if t.is_empty() {
-            format!("webhook {status}")
-        } else {
-            format!("webhook {status}: {t}")
-        }
-    };
+    let said = || format!("webhook {status}");
     match status {
         200..=299 => Ok(parse_json(body).unwrap_or(Json::Null)),
         401 | 403 | 404 | 410 => Err(Fail::Auth(said())),
@@ -256,7 +248,7 @@ mod tests {
         assert!(matches!(hook_reply(429, b""), Err(Fail::Retry { .. })));
         assert!(matches!(hook_reply(503, b""), Err(Fail::Transient(_))));
         assert!(
-            matches!(hook_reply(400, b"bad"), Err(Fail::Rejected(m)) if m == "webhook 400: bad")
+            matches!(hook_reply(400, b"Cannot POST /x"), Err(Fail::Rejected(m)) if m == "webhook 400")
         );
     }
 

@@ -89,7 +89,13 @@ fn media_text(caption: &str, media: &str, format: Format, image: bool) -> String
 /// The first line of the text with any markup taken out, cut to [`SUBJECT_MAX`].
 pub fn subject_of(text: &str, html: bool) -> String {
     let plain = if html {
+        // `&amp;` last: a value's own `&lt;` stays as it was
         strip_tags(text)
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
+            .replace("&amp;", "&")
     } else {
         text.to_owned()
     };
@@ -280,6 +286,24 @@ mod tests {
             .unwrap()
             .ends_with("<p><a href=\"https://studio.example/t?a=1&amp;b=2\">Trend</a></p>"));
         assert_eq!(subject_of("<h1>Hot</h1><p>x</p>", true), "Hot");
+        assert_eq!(
+            subject_of("<p>Boiler &quot;A&quot; &amp;lt; B</p>", true),
+            "Boiler \"A\" &lt; B"
+        );
+        // a filled-in target or media stays inside its attribute
+        let odd = "https://studio.example/\" title=\"x' y='z";
+        let kept = "\"https://studio.example/&quot; title=&quot;x&#39; y=&#39;z\"";
+        o.buttons[0][0].target = odd.into();
+        let (_, b) = request(&o);
+        assert!(b["text"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("<a href={kept}>")));
+        for image in [true, false] {
+            let t = media_text("c", odd, Format::Html, image);
+            let attr = if image { "src" } else { "href" };
+            assert!(t.contains(&format!("{attr}={kept}")), "{t}");
+        }
         assert_eq!(subject_of("", false), NO_SUBJECT);
     }
 
