@@ -5,6 +5,10 @@
 //! `0.0.96.1.0.255`, or the peer's address), and reports an [`Arrival`]
 //! named `meter_<identity>`. The device's polls go to the session of its
 //! `identity`; a second session of the same identity replaces the first.
+//! With `system_title` a meter that only pushes is named by the system
+//! title of its first ciphered data notification, with no association;
+//! what a session was pushed and no poll took outlives the session
+//! ([`Listener::pushes_of`]).
 //!
 //! Peers outside `allowed_peers` (when it is set) are closed at once. A
 //! session is identified within `identify_s` or closed; at most
@@ -23,6 +27,7 @@ use crate::acse::Auth;
 use crate::axdr::Data;
 use crate::convert;
 use crate::obis::{ClassId, Obis};
+use crate::push::{self, Pushed};
 use crate::session::{Framing, Login, Session, SessionError};
 use crate::xdlms::{AttrRef, Refusal};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -45,6 +50,9 @@ pub enum IdentifyBy {
     LogicalDeviceName,
     SerialNumber,
     PeerIp,
+    /// The system title of its first ciphered data notification: a meter
+    /// that only pushes, no association.
+    SystemTitle,
 }
 
 #[derive(Debug, Clone, PartialEq, Error)]
@@ -163,6 +171,9 @@ pub enum IdentifyError {
     Session(#[from] SessionError),
     #[error("{what}: {refusal}")]
     Refused { what: AttrRef, refusal: Refusal },
+    /// `system_title`: the first notification is not ciphered.
+    #[error("system_title: the first data notification is not ciphered")]
+    NotCiphered,
     #[error("{what}: no identity in a {}", .tag.name())]
     NoIdentity {
         what: AttrRef,
@@ -194,6 +205,9 @@ pub struct Listener {
     /// The identities devices asked for (at most `max_sessions`): a
     /// session of one of them is kept from its coming.
     wanted: HashSet<String>,
+    /// Notifications of sessions that closed before a poll took them, by
+    /// identity (at most `max_sessions` identities).
+    left: HashMap<String, Vec<Pushed>>,
     note: Option<String>,
     _task: Task,
 }
@@ -220,6 +234,7 @@ impl Listener {
             rx,
             sessions: HashMap::new(),
             wanted: HashSet::new(),
+            left: HashMap::new(),
             note,
             _task: task,
         })
@@ -238,7 +253,36 @@ impl Listener {
 
     /// Close the session of `identity` (its stream broke).
     pub fn end(&mut self, identity: &str) {
-        self.sessions.remove(identity);
+        if let Some(d) = self.sessions.remove(identity) {
+            self.keep_left(identity, d.session);
+        }
+    }
+
+    /// Keep what a closing session of `identity` was sent and no poll took.
+    fn keep_left(&mut self, identity: &str, mut session: Session) {
+        let pushes = session.take_pushes(|_| true);
+        keep_left(&mut self.left, self.cfg.max_sessions, identity, pushes);
+    }
+
+    /// Everything `identity` pushed since the last call: what its session
+    /// was sent (read now, without waiting) and what closed sessions of it
+    /// left. The identity is remembered as wanted, and its session as used.
+    pub async fn pushes_of(&mut self, identity: &str) -> Vec<Pushed> {
+        if !self.wanted.contains(identity) && self.wanted.len() < self.cfg.max_sessions.max(1) {
+            self.wanted.insert(identity.to_owned());
+        }
+        let mut out = self.left.remove(identity).unwrap_or_default();
+        if let Some(d) = self.sessions.get_mut(identity) {
+            d.used = Some(Instant::now());
+            d.session.drain().await;
+            out.extend(d.session.take_pushes(|_| true));
+        }
+        out
+    }
+
+    /// Whether a meter is known by the system title of its notifications.
+    pub fn by_title(&self) -> bool {
+        self.cfg.identify_by == IdentifyBy::SystemTitle
     }
 
     /// Every session kept.
@@ -260,11 +304,13 @@ impl Listener {
     pub fn prune(&mut self) {
         let now = Instant::now();
         let within = self.cfg.identify;
+        let (max, left) = (self.cfg.max_sessions, &mut self.left);
         self.sessions.retain(|identity, d| {
             let keep = d.session.dead().is_none()
                 && (d.used.is_some() || now.saturating_duration_since(d.came) < within);
             if !keep {
                 debug!(%identity, peer = %d.peer, "meter session closed");
+                keep_left(left, max, identity, d.session.take_pushes(|_| true));
             }
             keep
         });
@@ -285,7 +331,9 @@ impl Listener {
             used,
         };
         // a second session of the same meter replaces the first
-        self.sessions.insert(r.identity.clone(), dialled);
+        if let Some(old) = self.sessions.insert(r.identity.clone(), dialled) {
+            self.keep_left(&r.identity, old.session);
+        }
         while self.sessions.len() > self.cfg.max_sessions.max(1) {
             let victim = self
                 .sessions
@@ -295,7 +343,9 @@ impl Listener {
                 .map(|(identity, _)| identity.clone());
             let Some(victim) = victim else { break };
             debug!(identity = %victim, "too many meter sessions: the least used one closed");
-            self.sessions.remove(&victim);
+            if let Some(d) = self.sessions.remove(&victim) {
+                self.keep_left(&victim, d.session);
+            }
         }
     }
 
@@ -328,7 +378,7 @@ impl Listener {
                 crate::acse::Auth::Low(_) => "low",
                 crate::acse::Auth::HlsGmac(_) => "hls_gmac",
             };
-            let params = Value::Map(BTreeMap::from([
+            let mut params = BTreeMap::from([
                 ("identity".to_owned(), Value::Str(identity.clone())),
                 (
                     "server_address".to_owned(),
@@ -339,7 +389,12 @@ impl Listener {
                     Value::UInt(u64::from(login.key.client)),
                 ),
                 ("auth".to_owned(), Value::from(auth)),
-            ]));
+            ]);
+            if self.cfg.identify_by == IdentifyBy::SystemTitle {
+                // a meter that only pushes takes no ping
+                params.insert("ping_s".to_owned(), Value::Float(0.0));
+            }
+            let params = Value::Map(params);
             let dev = <crate::Dev as wyrm_link_sdk::driver::Params>::from_value(&params)
                 .map_err(|e| DriverError::Device(e.to_string()))?;
             return Ok(Arrival {
@@ -398,6 +453,27 @@ fn cell(c: SessionColumn, identity: &str, d: &Dialled) -> Value {
         SessionColumn::FramesOut => Value::UInt(d.session.stats.frames_out),
         SessionColumn::Connected => Value::Bool(d.session.dead().is_none()),
     }
+}
+
+/// Keep `pushes` of `identity` until a poll takes them: at most
+/// `max` identities, each at most [`push::MAX_KEPT`] (the oldest go).
+fn keep_left(
+    left: &mut HashMap<String, Vec<Pushed>>,
+    max: usize,
+    identity: &str,
+    pushes: Vec<Pushed>,
+) {
+    if pushes.is_empty() {
+        return;
+    }
+    if !left.contains_key(identity) && left.len() >= max.max(1) {
+        debug!(%identity, "notifications of a closed session dropped: too many meters");
+        return;
+    }
+    let kept = left.entry(identity.to_owned()).or_default();
+    kept.extend(pushes);
+    let over = kept.len().saturating_sub(push::MAX_KEPT);
+    kept.drain(..over);
 }
 
 /// Accept sessions, close those of peers that are not allowed, identify
@@ -462,6 +538,15 @@ async fn identify(
                 peer,
                 session,
             })
+        }
+        IdentifyBy::SystemTitle => {
+            let first = session.wait_push().await?;
+            let title = push::title_of(&first.apdu).ok_or(IdentifyError::NotCiphered)?;
+            return Ok(Ready {
+                identity: wyrm_core::hex::encode_upper(title),
+                peer,
+                session,
+            });
         }
         IdentifyBy::LogicalDeviceName => AttrRef::new(ClassId::DATA, Obis::LDN, 2),
         IdentifyBy::SerialNumber => AttrRef::new(ClassId::DATA, Obis::SERIAL, 2),

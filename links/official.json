@@ -431,6 +431,48 @@
       }
     },
     {
+      "id": "email",
+      "crate": "wyrm-link-email",
+      "title": "Email",
+      "summary": "Email over SMTP (password, XOAUTH2 for Microsoft 365 and Gmail, or a named relay): templates, To/Cc/Bcc recipients and file attachments, send only",
+      "category": "Messaging",
+      "version": "0.3.0",
+      "wyrm_link": 1,
+      "min_broker": "0.1.0",
+      "forms": {
+        "wasm": "email",
+        "process": "email-process"
+      }
+    },
+    {
+      "id": "webhook",
+      "crate": "wyrm-link-webhook",
+      "title": "Webhook",
+      "summary": "Generic webhooks: templates and recipients as JSON, optionally HMAC-signed (Stripe form or Standard Webhooks), send only",
+      "category": "Messaging",
+      "version": "0.3.0",
+      "wyrm_link": 1,
+      "min_broker": "0.1.0",
+      "forms": {
+        "wasm": "webhook",
+        "process": "webhook-process"
+      }
+    },
+    {
+      "id": "teams",
+      "crate": "wyrm-link-teams",
+      "title": "Microsoft Teams",
+      "summary": "Teams channels through a workflow: Adaptive Card templates, send only",
+      "category": "Messaging",
+      "version": "0.3.0",
+      "wyrm_link": 1,
+      "min_broker": "0.1.0",
+      "forms": {
+        "wasm": "teams",
+        "process": "teams-process"
+      }
+    },
+    {
       "id": "agent",
       "crate": "wyrm-link-agent",
       "title": "Assistant agent",
