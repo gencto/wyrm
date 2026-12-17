@@ -15,7 +15,7 @@
 
 use serde_json::{json, Value as Json};
 use wyrm_messenger::api::{
-    parse_json, BlocksShape, Body, Chat, Fail, Outgoing, Platform, RawMethod, Update,
+    parse_json, BlocksShape, Body, Chat, Extra, Fail, Outgoing, Platform, RawMethod, Update,
 };
 use wyrm_messenger::model::{parse_api, Format};
 use wyrm_messenger::render::Escape;
@@ -88,6 +88,7 @@ pub const SLACK: Platform = Platform {
     raw_refused_params: &["file", "file_comment"],
     poll: |_, _| None,
     updates: |_| Vec::<Update>::new(),
+    extra: Extra::NONE,
 };
 
 fn check_chat(chat: &str) -> Result<(), String> {
@@ -295,6 +296,7 @@ mod tests {
             preview: false,
             origin: "t".into(),
             attempts: 0,
+            attachments: Vec::new(),
         }
     }
 

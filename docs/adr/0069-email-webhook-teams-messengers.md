@@ -104,3 +104,37 @@ Three things the core could not do:
   give commands as Telegram users do.
 - **A token beside a public webhook URL** (`api_url` = the whole URL). Refused: the URL is the
   secret on most receivers; in `api_url` it would be shown to everyone who reads the tree.
+
+## Amendment 2026-12-17: email sign-in, several addresses, files
+
+Three of the "not covered" items are built (owner's follow-up list of 2026-12-16).
+
+- **The core gains `Platform::extra` (`api::Extra`)**, one struct so that a platform that needs
+  none of it writes `extra: Extra::NONE`: `attachments`, `bot_fields` (more fields of the bot's
+  forms, kept in `BotDef::more`, given to the transport as `Session::fields`), `secrets` (more
+  secrets Set Token takes beside `token`, sealed as `secret/<bot>/<name>`; a Set Token with only
+  some of them keeps the rest), `link_params` (bootstrap params the platform reads, passed
+  through), `check_bot` (checks across the bot's fields, `net` and the params, at Add and Edit),
+  `needs_token` (a bot that needs no token is ready without one) and `headers` (see the next
+  amendment). `Session` also carries `memo` (memory the transport keeps between calls, emptied
+  by Set Token, Edit and enable) and `renew` (secrets the transport got anew, sealed in place of
+  the old ones). An Edit that changes a platform's own field deletes the bot's secrets, as one
+  that moves `api_url` does: they may now go to another host.
+- **Email sign-in** (`auth` field): `password` as before; `xoauth2` — `AUTH XOAUTH2` with an
+  access token from `token_url` (client credentials for Microsoft 365 app access, a refresh token
+  for Gmail), the client secret in `token`, the refresh token in the secret `refresh_token`,
+  the access token in `memo` until two minutes before it expires, the token endpoint in `net`;
+  `none` — no AUTH, only to a relay the link param `relays` names (`host:port`; checked at Add,
+  Edit and before each connection). The rules of the connection do not change: STARTTLS off
+  loopback, plain only to loopback.
+- **Several addresses per recipient**: `chat` is a comma-separated list (≤ 10) of addresses,
+  `cc:` and `bcc:` marking the copies; Bcc goes in no header. One refused `RCPT` refuses the
+  message (all or none: a half-delivered alarm is worse than a clear error).
+- **Files**: templates' `attach` lines (`file name = alias` of a bound value, read with the
+  author's rights) and a send's `file` (binary, the Studio file picker) + `file_name` become
+  `Outgoing::attachments`; email sends them as `multipart/mixed` base64 parts. Bounds: 4 files,
+  2 MiB each, 5 MiB per message, 16 MiB of files in a bot's queue, plain file names. Telegram,
+  Slack, webhook and Teams refuse `attach` (their uploads are multipart requests the core's JSON
+  client does not make; later work if asked).
+- Tested against a fake SMTP server (XOAUTH2, no AUTH) and a fake token endpoint on loopback; no
+  real Microsoft 365 or Gmail tenant yet.

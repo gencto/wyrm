@@ -1,6 +1,6 @@
 [package]
 name = "wyrm-link-email"
-description = "Email over SMTP (ADR 0069): templates and recipients sent as mail through an SMTP server (TLS or STARTTLS, AUTH); a portable App on wyrm-messenger"
+description = "Email over SMTP (ADR 0069): templates and recipients sent as mail through an SMTP server (TLS or STARTTLS; password, XOAUTH2 or a named relay; To/Cc/Bcc, attachments); a portable App on wyrm-messenger"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -28,6 +28,8 @@ wyrm-link-api.workspace = true
 serde_json.workspace = true
 wyrm-core.workspace = true
 base64.workspace = true
+# The token endpoint of XOAUTH2: the bounded HTTP/1.1 client over the host's TCP/TLS.
+wyrm-history-sync.workspace = true
 wyrm-link-guest = { workspace = true, optional = true }
 wyrm-link-sdk = { workspace = true, optional = true }
 wyrm-link-portable = { workspace = true, optional = true }
@@ -42,7 +44,7 @@ serde_json.workspace = true
 # (`sys/links/<id>/~act/grant`, ADR 0013) and lists the server's `host:465` or `host:587` in `net`.
 [package.metadata.wyrm-link]
 name = "email"
-description = "Email over SMTP (ADR 0069): templates and recipients sent as mail through an SMTP server (TLS or STARTTLS, AUTH); a portable App on wyrm-messenger"
+description = "Email over SMTP (ADR 0069): templates and recipients sent as mail through an SMTP server (TLS or STARTTLS; password, XOAUTH2 or a named relay; To/Cc/Bcc, attachments); a portable App on wyrm-messenger"
 kind = "wasm"
 features = ["process"]
 capabilities = { store_mb = 2, call_ms = 10000 }

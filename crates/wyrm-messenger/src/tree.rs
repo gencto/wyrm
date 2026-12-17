@@ -164,6 +164,14 @@ fn bot_form(kind: Kind, add: bool) -> ActionMeta {
                 text("User", "The login, when it is not the sender's address."),
             );
     }
+    for f in kind.extra.bot_fields {
+        let p = if f.choices.is_empty() {
+            text(f.display, f.about)
+        } else {
+            choice(f.display, f.choices, f.about)
+        };
+        a = a.param(f.name, p);
+    }
     if kind.inbound {
         a = a
             .param(
@@ -292,7 +300,38 @@ fn template_form(kind: Kind, add: bool) -> ActionMeta {
             text("Blocks", kind.blocks_about).editor(Editor::Textarea),
         );
     }
+    if kind.extra.attachments {
+        a = a.param(
+            "attach",
+            text(
+                "Attach",
+                "Files, one per line: report.csv = alias (a value of Values, sent as the file's content).",
+            )
+            .editor(Editor::Textarea),
+        );
+    }
     a
+}
+
+/// A send's file ([`crate::api::Extra::attachments`]).
+fn with_file(kind: Kind, a: ActionMeta) -> ActionMeta {
+    if !kind.extra.attachments {
+        return a;
+    }
+    a.param(
+        "file",
+        ParamMeta::of(TypeCode::Binary)
+            .display("File")
+            .editor(Editor::File)
+            .description("A file sent with the message (≤ 2 MiB)."),
+    )
+    .param(
+        "file_name",
+        text(
+            "File name",
+            "Its name (report.pdf); letters, digits, ., _ and -.",
+        ),
+    )
 }
 
 fn user_form(add: bool) -> ActionMeta {
@@ -354,6 +393,30 @@ fn ad_hoc_send(kind: Kind) -> ActionMeta {
     if kind.titles {
         a = a.param("title", text("Title", "The subject or heading."));
     }
+    with_file(kind, a)
+}
+
+fn set_token(kind: Kind) -> ActionMeta {
+    let mut a = ActionMeta::new()
+        .display("Set token")
+        .group(GROUP_EDIT)
+        .level(Perm::Config)
+        .param(
+            "token",
+            ParamMeta::of(TypeCode::String)
+                .display("Token")
+                .editor(Editor::Password)
+                .description(kind.secret_about()),
+        );
+    for x in kind.extra.secrets {
+        a = a.param(
+            x.name,
+            ParamMeta::of(TypeCode::String)
+                .display(x.display)
+                .editor(Editor::Password)
+                .description(x.about),
+        );
+    }
     a
 }
 
@@ -399,20 +462,7 @@ pub fn bot_actions(kind: Kind) -> Vec<(&'static str, ActionMeta)> {
                 .display("Add template")
                 .group(GROUP_NEW),
         ),
-        (
-            "set_token",
-            ActionMeta::new()
-                .display("Set token")
-                .group(GROUP_EDIT)
-                .level(Perm::Config)
-                .param(
-                    "token",
-                    ParamMeta::of(TypeCode::String)
-                        .display("Token")
-                        .editor(Editor::Password)
-                        .description(kind.secret_about()),
-                ),
-        ),
+        ("set_token", set_token(kind)),
         (
             "test_connection",
             ActionMeta::new()
@@ -545,7 +595,8 @@ pub fn template_actions(kind: Kind, vars: &[String]) -> Vec<(&'static str, Actio
     vec![
         (
             "send",
-            with_vars(
+            with_vars(with_file(
+                kind,
                 ActionMeta::new()
                     .display("Send")
                     .level(Perm::Write)
@@ -560,7 +611,7 @@ pub fn template_actions(kind: Kind, vars: &[String]) -> Vec<(&'static str, Actio
                             "A name for one message kept up to date: the first send with it posts the message, later ones edit it in place at each recipient (text, captions, Block Kit). Empty: a new message each time.",
                         ),
                     ),
-            )
+            ))
             .result(ActionResult::Type(TypeCode::Map)),
         ),
         (

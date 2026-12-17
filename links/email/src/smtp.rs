@@ -12,8 +12,8 @@ use wyrm_link_api::{ConnId, Host, Level};
 use wyrm_messenger::api::{Fail, Session};
 
 use crate::decode;
-use crate::mail::{self, Parts, SEND};
-use crate::needs_starttls;
+use crate::mail::{self, Parts, Rcpts, SEND};
+use crate::{needs_starttls, oauth, relay_allowed, Auth};
 
 /// The method [`deliver`] signs in and out with, sending nothing.
 pub const IDENTIFY: &str = "login";
@@ -68,13 +68,13 @@ pub fn class(step: &str, r: &Reply) -> Fail {
     }
 }
 
-struct Conn<'s> {
+struct Conn {
     c: ConnId,
     buf: Vec<u8>,
-    s: &'s Session<'s>,
+    timeout_ms: u32,
 }
 
-impl Conn<'_> {
+impl Conn {
     fn read(&mut self, host: &mut dyn Host, step: &str) -> Result<Reply, Fail> {
         loop {
             match parse_reply(&self.buf) {
@@ -89,7 +89,7 @@ impl Conn<'_> {
                 return Err(Fail::Transient(format!("smtp {step}: a reply over 16 KiB")));
             }
             let more = host
-                .tcp_recv(self.c, 4096, self.s.timeout_ms)
+                .tcp_recv(self.c, 4096, self.timeout_ms)
                 .map_err(|e| Fail::Transient(format!("smtp {step}: {}", e.msg)))?;
             if more.is_empty() {
                 return Err(Fail::Transient(format!("smtp {step}: the server closed")));
@@ -143,9 +143,13 @@ fn auth_offers(ext: &[String], mech: &str) -> bool {
     })
 }
 
+/// The bot's way to sign in (`auth`, password when none is set).
+pub fn auth_of(s: &Session<'_>) -> Auth {
+    decode::auth(s.fields)
+}
+
 /// Greeting, EHLO, STARTTLS where it is due, AUTH; the server's name.
-fn open(host: &mut dyn Host, k: &mut Conn<'_>) -> Result<String, Fail> {
-    let s = k.s;
+fn open(host: &mut dyn Host, k: &mut Conn, s: &mut Session<'_>) -> Result<String, Fail> {
     let hi = k.read(host, "greeting")?;
     if hi.code != 220 {
         return Err(class("greeting", &hi));
@@ -170,11 +174,27 @@ fn open(host: &mut dyn Host, k: &mut Conn<'_>) -> Result<String, Fail> {
             s.endpoint.host
         )));
     }
-    let user = s.user.or(s.from).unwrap_or_default();
-    if auth_offers(&ext, "PLAIN") {
+    let user = s.user.or(s.from).unwrap_or_default().to_owned();
+    match auth_of(s) {
+        Auth::Password => password(host, k, &ext, s, &user)?,
+        Auth::Xoauth2 => xoauth2(host, k, &ext, s, &user)?,
+        // a relay the link's params name (checked before the connection)
+        Auth::None => {}
+    }
+    Ok(server)
+}
+
+fn password(
+    host: &mut dyn Host,
+    k: &mut Conn,
+    ext: &[String],
+    s: &Session<'_>,
+    user: &str,
+) -> Result<(), Fail> {
+    if auth_offers(ext, "PLAIN") {
         let token = B64.encode(format!("\0{user}\0{}", s.secret));
         k.expect(host, "AUTH", &format!("AUTH PLAIN {token}"), &[235])?;
-    } else if auth_offers(&ext, "LOGIN") {
+    } else if auth_offers(ext, "LOGIN") {
         k.expect(host, "AUTH", "AUTH LOGIN", &[334])?;
         k.expect(host, "AUTH", &B64.encode(user), &[334])?;
         k.expect(host, "AUTH", &B64.encode(s.secret), &[235])?;
@@ -184,17 +204,55 @@ fn open(host: &mut dyn Host, k: &mut Conn<'_>) -> Result<String, Fail> {
             s.endpoint.host
         )));
     }
-    Ok(server)
+    Ok(())
 }
 
-fn send_mail(host: &mut dyn Host, k: &mut Conn<'_>, body: &Json) -> Result<(), Fail> {
-    let s = k.s;
+/// `AUTH XOAUTH2` with the access token. A refused token that was kept (not fetched just now)
+/// may only have been revoked: it is forgotten and the message waits for a new one.
+fn xoauth2(
+    host: &mut dyn Host,
+    k: &mut Conn,
+    ext: &[String],
+    s: &mut Session<'_>,
+    user: &str,
+) -> Result<(), Fail> {
+    if !auth_offers(ext, "XOAUTH2") {
+        return Err(Fail::Auth(format!(
+            "smtp: {} offers no AUTH XOAUTH2",
+            s.endpoint.host
+        )));
+    }
+    let (token, fresh) = oauth::access_token(host, s)?;
+    let mut r = k.command(
+        host,
+        "AUTH",
+        &format!("AUTH XOAUTH2 {}", oauth::sasl(user, &token)),
+    )?;
+    if r.code == 334 {
+        // the server's error comes as a challenge (RFC 7628 §3.2.3): answer it empty
+        r = k.command(host, "AUTH", "")?;
+    }
+    if r.code == 235 {
+        return Ok(());
+    }
+    match class("AUTH", &r) {
+        Fail::Auth(m) if !fresh => {
+            oauth::forget(s);
+            Err(Fail::Transient(format!(
+                "{m} (a kept token; a new one next time)"
+            )))
+        }
+        f => Err(f),
+    }
+}
+
+fn send_mail(host: &mut dyn Host, k: &mut Conn, s: &Session<'_>, body: &Json) -> Result<(), Fail> {
     let from = s.from.unwrap_or_default();
     let q = decode::queued(body);
-    let to = q.to;
-    if to.is_empty() {
+    if q.to.is_empty() {
         return Err(Fail::Rejected("email: not a message".into()));
     }
+    let to = Rcpts::parse(&q.to).map_err(|e| Fail::Rejected(e.0))?;
     // ids: random where the host has a source, the clock where it has none
     let now = host.now_us();
     let rnd = host
@@ -211,9 +269,18 @@ fn send_mail(host: &mut dyn Host, k: &mut Conn<'_>, body: &Json) -> Result<(), F
         html: q.html,
         date: &date,
         id: &id,
+        files: &q.files,
     });
     k.expect(host, "MAIL", &format!("MAIL FROM:<{from}>"), &[250])?;
-    k.expect(host, "RCPT", &format!("RCPT TO:<{to}>"), &[250, 251])?;
+    // all or none: one refused address refuses the message (the error names it)
+    for a in to.all() {
+        k.expect(
+            host,
+            &format!("RCPT {a}"),
+            &format!("RCPT TO:<{a}>"),
+            &[250, 251],
+        )?;
+    }
     k.expect(host, "DATA", "DATA", &[354])?;
     k.send(host, "DATA", &data)?;
     k.expect(host, "DATA", ".", &[250])?;
@@ -224,11 +291,17 @@ fn send_mail(host: &mut dyn Host, k: &mut Conn<'_>, body: &Json) -> Result<(), F
 /// one message.
 pub fn deliver(
     host: &mut dyn Host,
-    s: &Session<'_>,
+    s: &mut Session<'_>,
     method: &str,
     body: &Json,
 ) -> Result<Json, Fail> {
     let ep = s.endpoint;
+    if auth_of(s) == Auth::None && !relay_allowed(ep, s.params) {
+        return Err(Fail::Auth(format!(
+            "auth none: {}:{} is not a relay of the link's params (relays)",
+            ep.host, ep.port
+        )));
+    }
     let c = if ep.tls {
         host.tls_connect(&ep.host, ep.port, s.timeout_ms, s.ca_pem)
     } else {
@@ -238,11 +311,11 @@ pub fn deliver(
     let mut k = Conn {
         c,
         buf: Vec::new(),
-        s,
+        timeout_ms: s.timeout_ms,
     };
-    let r = open(host, &mut k).and_then(|server| match method {
+    let r = open(host, &mut k, s).and_then(|server| match method {
         IDENTIFY => Ok(json!({"user": s.user.or(s.from).unwrap_or_default(), "server": server})),
-        SEND => send_mail(host, &mut k, body).map(|()| json!({})),
+        SEND => send_mail(host, &mut k, s, body).map(|()| json!({})),
         _ => Err(Fail::Rejected(format!("email: {method} is not offered"))),
     });
     // a polite end; its answer changes nothing

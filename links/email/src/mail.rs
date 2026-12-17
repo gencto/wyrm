@@ -8,7 +8,7 @@ use base64::Engine as _;
 use serde_json::{json, Value as Json};
 use wyrm_core::time::{civil_from_days, US_PER_DAY, US_PER_S};
 use wyrm_messenger::api::{Body, Outgoing};
-use wyrm_messenger::model::Format;
+use wyrm_messenger::model::{is_address, Format};
 use wyrm_messenger::render::{self, escape, Escape};
 
 /// The longest text of one message.
@@ -20,6 +20,89 @@ pub const NO_SUBJECT: &str = "Message from WYRM";
 
 /// The method of every message in the queue.
 pub const SEND: &str = "send";
+/// Addresses of one recipient (To, Cc and Bcc together).
+pub const MAX_ADDRESSES: usize = 10;
+
+/// A file a message carries, as the queue keeps it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct File {
+    pub name: String,
+    pub mime: String,
+    pub data: Vec<u8>,
+}
+
+/// The addresses a recipient's `chat` names: `ops@example.com, cc:lead@example.com,
+/// bcc:audit@example.com` (comma separated; `cc:` and `bcc:` mark the copies).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Rcpts {
+    pub to: Vec<String>,
+    pub cc: Vec<String>,
+    pub bcc: Vec<String>,
+}
+
+wyrm_core::name_enum! {
+    /// The header an address of a recipient goes in.
+    pub enum Field as "address field" {
+        Cc => "cc",
+        Bcc => "bcc",
+    }
+}
+
+/// Why a recipient's `chat` is no list of addresses.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BadChat(pub String);
+
+impl core::fmt::Display for BadChat {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl Rcpts {
+    pub fn parse(chat: &str) -> Result<Self, BadChat> {
+        Self::parse_text(chat).map_err(BadChat)
+    }
+
+    fn parse_text(chat: &str) -> Result<Self, String> {
+        let mut r = Rcpts::default();
+        let mut seen: Vec<String> = Vec::new();
+        for item in chat.split(',').map(str::trim) {
+            let (field, a) = match item.split_once(':') {
+                Some((f, a)) => {
+                    let f = Field::from_name(&f.trim().to_ascii_lowercase()).ok_or_else(|| {
+                        format!("chat {item:?}: an address, cc:<address> or bcc:<address>")
+                    })?;
+                    (Some(f), a.trim())
+                }
+                None => (None, item),
+            };
+            if !is_address(a) {
+                return Err(format!(
+                    "chat {item:?}: not an email address (name@example.com)"
+                ));
+            }
+            let low = a.to_ascii_lowercase();
+            if seen.contains(&low) {
+                return Err(format!("chat: {a} twice"));
+            }
+            seen.push(low);
+            match field {
+                None => r.to.push(a.to_owned()),
+                Some(Field::Cc) => r.cc.push(a.to_owned()),
+                Some(Field::Bcc) => r.bcc.push(a.to_owned()),
+            }
+        }
+        if seen.len() > MAX_ADDRESSES {
+            return Err(format!("chat: at most {MAX_ADDRESSES} addresses"));
+        }
+        Ok(r)
+    }
+
+    /// Every address, for `RCPT TO`.
+    pub fn all(&self) -> impl Iterator<Item = &String> {
+        self.to.iter().chain(&self.cc).chain(&self.bcc)
+    }
+}
 
 /// `(method, body)` of a message: [`SEND`] with `{to, subject, text, html}`.
 pub fn request(m: &Outgoing) -> (String, Json) {
@@ -60,9 +143,14 @@ pub fn request(m: &Outgoing) -> (String, Json) {
         }
     }
     let subject = m.title.clone().unwrap_or_else(|| subject_of(&text, html));
+    let files: Vec<Json> = m
+        .attachments
+        .iter()
+        .map(|a| json!({"name": a.name, "mime": a.mime, "data": B64.encode(&a.data)}))
+        .collect();
     (
         SEND.into(),
-        json!({"to": m.chat, "subject": subject, "text": text, "html": html}),
+        json!({"to": m.chat, "subject": subject, "text": text, "html": html, "files": files}),
     )
 }
 
@@ -72,6 +160,10 @@ pub fn map_url(lat: f64, lon: f64) -> String {
 }
 
 fn media_text(caption: &str, media: &str, format: Format, image: bool) -> String {
+    // the photo or document came as a file: the caption alone is the text
+    if media.is_empty() {
+        return caption.to_owned();
+    }
     if format == Format::Html {
         let url = escape(media, Escape::Html);
         if image {
@@ -204,7 +296,8 @@ pub fn date(us: u64) -> String {
 /// What a message is made of.
 pub struct Parts<'a> {
     pub from: &'a str,
-    pub to: &'a str,
+    /// Bcc never shows in a header.
+    pub to: &'a Rcpts,
     pub subject: &'a str,
     pub text: &'a str,
     pub html: bool,
@@ -212,35 +305,71 @@ pub struct Parts<'a> {
     pub date: &'a str,
     /// `Message-ID` without the brackets (`<hex>@<domain of from>`).
     pub id: &'a str,
+    pub files: &'a [File],
+}
+
+/// Base64 in lines of 76, each ended by CRLF.
+fn b64_lines(out: &mut String, data: &[u8]) {
+    let body = B64.encode(data);
+    for line in body.as_bytes().chunks(76) {
+        out.push_str(&String::from_utf8_lossy(line));
+        out.push_str("\r\n");
+    }
 }
 
 /// The message as SMTP `DATA` carries it, without the final `.`: CRLF lines, dot-stuffed.
 pub fn message(p: &Parts<'_>) -> Vec<u8> {
     let kind = if p.html { "text/html" } else { "text/plain" };
-    let mut out = String::new();
-    for (k, v) in [
+    let list = |a: &[String]| one_line(&a.join(", "));
+    let to = if p.to.to.is_empty() {
+        // only copies: the To header names nobody (RFC 5322 §3.4 group)
+        "undisclosed-recipients:;".to_owned()
+    } else {
+        list(&p.to.to)
+    };
+    let mut headers = vec![
         ("Date", p.date.to_owned()),
         ("From", one_line(p.from)),
-        ("To", one_line(p.to)),
+        ("To", to),
+    ];
+    if !p.to.cc.is_empty() {
+        headers.push(("Cc", list(&p.to.cc)));
+    }
+    headers.extend([
         ("Subject", encode_subject(p.subject)),
         ("Message-ID", format!("<{}>", one_line(p.id))),
         ("MIME-Version", "1.0".to_owned()),
         ("Auto-Submitted", "auto-generated".to_owned()),
-        ("Content-Type", format!("{kind}; charset=utf-8")),
-        ("Content-Transfer-Encoding", "base64".to_owned()),
-    ] {
+    ]);
+    // base64 never holds `=_`: the boundary cannot be in a part
+    let boundary = format!("=_wyrm_{}", one_line(p.id).replace(['@', '.'], "_"));
+    let text_head =
+        format!("Content-Type: {kind}; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n");
+    let mut out = String::new();
+    for (k, v) in &headers {
         out.push_str(&format!("{k}: {v}\r\n"));
     }
-    out.push_str("\r\n");
-    let body = B64.encode(
-        p.text
-            .replace("\r\n", "\n")
-            .replace('\n', "\r\n")
-            .as_bytes(),
-    );
-    for line in body.as_bytes().chunks(76) {
-        out.push_str(&String::from_utf8_lossy(line));
+    let text = p.text.replace("\r\n", "\n").replace('\n', "\r\n");
+    if p.files.is_empty() {
+        out.push_str(&text_head);
         out.push_str("\r\n");
+        b64_lines(&mut out, text.as_bytes());
+    } else {
+        out.push_str(&format!(
+            "Content-Type: multipart/mixed; boundary=\"{boundary}\"\r\n\r\n"
+        ));
+        out.push_str(&format!("--{boundary}\r\n{text_head}\r\n"));
+        b64_lines(&mut out, text.as_bytes());
+        for f in p.files {
+            // names are checked plain (letters, digits, `.`, `_`, `-`): no quoting needed
+            let name = one_line(&f.name).replace('"', "");
+            out.push_str(&format!(
+                "--{boundary}\r\nContent-Type: {}; name=\"{name}\"\r\nContent-Disposition: attachment; filename=\"{name}\"\r\nContent-Transfer-Encoding: base64\r\n\r\n",
+                one_line(&f.mime)
+            ));
+            b64_lines(&mut out, &f.data);
+        }
+        out.push_str(&format!("--{boundary}--\r\n"));
     }
     // base64 and header lines never start with a dot; stuff one anyway (RFC 5321 §4.5.2)
     out.split("\r\n")
@@ -333,14 +462,16 @@ mod tests {
 
     #[test]
     fn a_message() {
+        let to = Rcpts::parse("ops@example.com").unwrap();
         let m = message(&Parts {
             from: "plant@example.com",
-            to: "ops@example.com",
+            to: &to,
             subject: "Hot",
             text: "line 1\n.line 2",
             html: false,
             date: "Thu, 01 Jan 1970 00:00:00 +0000",
             id: "ab12@example.com",
+            files: &[],
         });
         let m = String::from_utf8(m).unwrap();
         assert!(m.contains("From: plant@example.com\r\nTo: ops@example.com\r\nSubject: Hot\r\n"));
@@ -348,5 +479,49 @@ mod tests {
         assert!(m.contains("Content-Type: text/plain; charset=utf-8\r\n"));
         let body = m.split("\r\n\r\n").nth(1).unwrap().replace("\r\n", "");
         assert_eq!(B64.decode(body).unwrap(), b"line 1\r\n.line 2");
+    }
+
+    #[test]
+    fn recipients_and_files() {
+        let r = Rcpts::parse("a@example.com, CC:b@example.com,bcc: c@example.com").unwrap();
+        assert_eq!(r.to, ["a@example.com"]);
+        assert_eq!(r.cc, ["b@example.com"]);
+        assert_eq!(r.bcc, ["c@example.com"]);
+        assert_eq!(r.all().count(), 3);
+        for bad in [
+            "a@example.com, A@example.com",
+            "to:a@example.com",
+            "a@example.com,",
+            "x",
+        ] {
+            assert!(Rcpts::parse(bad).is_err(), "{bad}");
+        }
+        let many: Vec<String> = (0..11).map(|i| format!("u{i}@example.com")).collect();
+        assert!(Rcpts::parse(&many.join(",")).is_err());
+        let to = Rcpts::parse("bcc:c@example.com").unwrap();
+        let files = [File {
+            name: "report.csv".into(),
+            mime: "text/csv".into(),
+            data: b"a,b\n1,2\n".to_vec(),
+        }];
+        let m = message(&Parts {
+            from: "plant@example.com",
+            to: &to,
+            subject: "Report",
+            text: "see the file",
+            html: false,
+            date: "Thu, 01 Jan 1970 00:00:00 +0000",
+            id: "ab12@example.com",
+            files: &files,
+        });
+        let m = String::from_utf8(m).unwrap();
+        assert!(m.contains("To: undisclosed-recipients:;\r\n"));
+        assert!(!m.contains("c@example.com"), "Bcc never in a header");
+        assert!(
+            m.contains("Content-Type: multipart/mixed; boundary=\"=_wyrm_ab12_example_com\"\r\n")
+        );
+        assert!(m.contains("Content-Disposition: attachment; filename=\"report.csv\"\r\n"));
+        assert!(m.contains(&B64.encode(b"a,b\n1,2\n")));
+        assert!(m.ends_with("--=_wyrm_ab12_example_com--\r\n"));
     }
 }

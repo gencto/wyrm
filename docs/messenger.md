@@ -9,7 +9,7 @@ they share. Design and reasoning: ADR 0039.
 |---|---|---|---|
 | `telegram` | `telegram` (WASM), `telegram-process` | [telegram.md](telegram.md) | send; chat users with `/get`, `/set`, `/do`; command buttons |
 | `slack` | `slack` (WASM), `slack-process` | [slack.md](slack.md) | send; mrkdwn and Block Kit |
-| `email` | `email` (WASM), `email-process` | [email.md](email.md) | send over SMTP; plain or HTML, subject from `title` |
+| `email` | `email` (WASM), `email-process` | [email.md](email.md) | send over SMTP (password, XOAUTH2 or a named relay); plain or HTML, subject from `title`; To/Cc/Bcc; files |
 | `webhook` | `webhook` (WASM), `webhook-process` | [webhook.md](webhook.md) | send JSON `wyrm-message/1` to a secret URL |
 | `teams` | `teams` (WASM), `teams-process` | [teams.md](teams.md) | send Adaptive Cards through a Teams workflow |
 
@@ -33,9 +33,12 @@ guide says which token).
 `status` goes `no_token → checking → ready`; `username` shows whose bot it is. ▸ Test Connection
 checks again. The token is kept in the link's sealed store, never shown. Edit fields: `api_url`, `ca_pem`, `timeout_ms`, `format` (the default markup),
 `queue_max`, on platforms that read updates `commands`, `poll_s`, `leave_unknown`,
-`rate_per_min`, and on email `from` and `user`. On webhook and Teams the token is the whole
-webhook URL, on email the password. An Edit that
-moves `api_url` or `ca_pem` deletes the token: set it again.
+`rate_per_min`, and on email `from`, `user` and the sign-in fields (`auth`, `token_url`,
+`client_id`, `scope`, `grant`). On webhook and Teams the token is the whole webhook URL, on
+email the password or the client secret. Some platforms take more secrets in the same Set Token
+form (email's `refresh_token`); a Set Token that gives only one of them keeps the others. An
+Edit that moves `api_url` or `ca_pem`, or changes a platform's own field, deletes the token and
+those secrets: set them again.
 
 ## Recipients
 
@@ -101,6 +104,17 @@ cannot use them as variables.
 
 A template keeps the rights of whoever added or last edited it: `values` must be readable by
 them.
+
+### Files
+
+On platforms that carry files (email today) a template's `attach` lines send values as files,
+`file name = alias` (an alias of its `values`: bytes as they are, text as UTF-8, other values as
+JSON; read with the template's rights, so a value it may not read refuses the send), and every
+Send form takes `file` (a file picked in Studio, or bytes from a flow) and `file_name`. A
+`photo` or `document` may then have no `media`: the file is the photo or document. Bounds: 4
+files of ≤ 2 MiB, ≤ 5 MiB per message; file names of letters, digits, `.`, `_`, `-`; a bot's
+queue holds ≤ 16 MiB of files (a send beyond it is refused until the queue drains). Files are
+held in memory only: a restart loses those still queued.
 
 ### Ad hoc and raw
 

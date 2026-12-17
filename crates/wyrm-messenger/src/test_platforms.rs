@@ -3,7 +3,7 @@
 
 use serde_json::{json, Value as Json};
 
-use crate::api::{BlocksShape, Fail, Outgoing, Platform, RawMethod, Update};
+use crate::api::{BlocksShape, Extra, Fail, Outgoing, Platform, RawMethod, Update};
 use crate::model::{parse_api, Format};
 use crate::render::Escape;
 
@@ -81,6 +81,7 @@ pub const CHATTY: Platform = Platform {
     raw_refused_params: &[],
     poll: |_, _| None,
     updates: |_| Vec::<Update>::new(),
+    extra: Extra::NONE,
 };
 
 pub const QUIET: Platform = Platform {

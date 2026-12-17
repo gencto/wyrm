@@ -24,6 +24,7 @@
 
 pub mod api;
 pub mod auth;
+mod decode;
 pub mod model;
 pub mod render;
 mod store;
@@ -43,9 +44,10 @@ use wyrm_history_sync::http::Client as HttpClient;
 use wyrm_history_sync::sigv4;
 use wyrm_link_api::{App, AppError, Host, Level, ReqId, Rights, SubId, TimerId, Who};
 
+use api::Attachment;
 use api::{Body, Fail, Outgoing, Update};
 pub use api::{Chat, Platform};
-use model::{BotDef, Form, Kind, Map, MsgKind, Recipient, Template, User, UserStatus};
+use model::{BotDef, Form, Kind, LinkCtx, Map, MsgKind, Recipient, Template, User, UserStatus};
 
 /// Messages sent in one event of a bot.
 const SENDS_PER_TICK: usize = 4;
@@ -127,6 +129,24 @@ fn check_token(def: &BotDef, t: &str) -> Result<(), AppError> {
     } else {
         Err(invalid(kind.token_hint))
     }
+}
+
+/// The longest more secret ([`api::Extra::secrets`]: a refresh token is about 2 KiB).
+const MAX_MORE_SECRET: usize = 8 << 10;
+
+fn check_more_secret(name: &str, v: &str) -> Result<(), AppError> {
+    if !v.is_empty() && v.len() <= MAX_MORE_SECRET && v.bytes().all(|b| b.is_ascii_graphic()) {
+        Ok(())
+    } else {
+        // never the value: it is a secret
+        Err(invalid(format!(
+            "{name}: printable ASCII without spaces, at most {MAX_MORE_SECRET} bytes"
+        )))
+    }
+}
+
+fn secret_names(kind: Kind) -> Vec<&'static str> {
+    kind.extra.secrets.iter().map(|x| x.name).collect()
 }
 
 /// The longest webhook URL Set Token takes.
@@ -237,6 +257,8 @@ struct Bot {
     shown: HashMap<String, Value>,
     /// The platform's id of the last message each recipient got (`last_message_id`).
     last_ids: BTreeMap<String, String>,
+    /// [`api::Session::memo`] of the platform's own transport.
+    memo: Json,
 }
 
 impl Bot {
@@ -275,7 +297,36 @@ impl Bot {
             seen: HashMap::new(),
             shown: HashMap::new(),
             last_ids: BTreeMap::new(),
+            memo: Json::Null,
         }
+    }
+
+    /// The bot has what it needs to sign in: a token, or a platform that needs none for it.
+    fn has_token(def: &BotDef, host: &dyn Host) -> bool {
+        store::secret(host, &def.name).is_some() || !(def.kind.extra.needs_token)(def)
+    }
+
+    /// [`api::Extra::secrets`] that are set.
+    fn more_secrets(&self, host: &dyn Host) -> BTreeMap<String, String> {
+        self.def
+            .kind
+            .extra
+            .secrets
+            .iter()
+            .filter_map(|f| {
+                let v = host.store_get(&store::more_secret_key(self.name(), f.name))?;
+                Some((f.name.to_owned(), String::from_utf8(v).ok()?))
+            })
+            .collect()
+    }
+
+    /// Bytes of the files waiting in the queue.
+    fn queued_files(&self) -> usize {
+        self.queue
+            .iter()
+            .flat_map(|m| &m.attachments)
+            .map(|a| a.data.len())
+            .sum()
     }
 
     fn name(&self) -> &str {
@@ -377,9 +428,10 @@ impl Bot {
         self.hold_until = 0;
         self.backoff_ms = 0;
         self.next_poll = 0;
+        self.memo = Json::Null;
         self.state = if !self.def.enabled {
             State::Disabled
-        } else if store::secret(host, self.name()).is_some() {
+        } else if Self::has_token(&self.def, host) {
             State::Checking
         } else {
             State::NoToken
@@ -387,21 +439,51 @@ impl Bot {
     }
 
     /// One API call, the token from the store.
-    fn call(&mut self, host: &mut dyn Host, method: &str, body: &Json) -> Result<Json, Fail> {
-        let token = store::secret(host, self.name())
-            .ok_or_else(|| Fail::Auth("no token: Set token".into()))?;
+    fn call(
+        &mut self,
+        host: &mut dyn Host,
+        params: &Map,
+        method: &str,
+        body: &Json,
+    ) -> Result<Json, Fail> {
         let kind = self.def.kind;
+        let token = match store::secret(host, self.name()) {
+            Some(t) => t,
+            None if !(kind.extra.needs_token)(&self.def) => String::new(),
+            None => return Err(Fail::Auth("no token: Set token".into())),
+        };
+        let secrets = self.more_secrets(host);
         if let Some(deliver) = kind.deliver {
-            let session = api::Session {
+            let mut renew = Vec::new();
+            let mut session = api::Session {
                 bot: &self.def.name,
                 endpoint: &self.def.endpoint,
                 ca_pem: self.def.ca_pem.as_deref(),
                 timeout_ms: self.def.timeout_ms,
                 secret: &token,
+                secrets: &secrets,
                 user: self.def.user.as_deref(),
                 from: self.def.from.as_deref(),
+                fields: &self.def.more,
+                params,
+                memo: &mut self.memo,
+                renew: &mut renew,
             };
-            return deliver(host, &session, method, body);
+            let r = deliver(host, &mut session, method, body);
+            for (n, v) in renew {
+                let known = kind.extra.secrets.iter().any(|x| x.name == n);
+                if known && check_more_secret(&n, &v).is_ok() {
+                    if let Err(e) =
+                        host.store_put(&store::more_secret_key(&self.def.name, &n), v.as_bytes())
+                    {
+                        host.log(
+                            Level::Warn,
+                            &format!("bot {}: {n} not kept: {}", self.def.name, e.msg),
+                        );
+                    }
+                }
+            }
+            return r;
         }
         let ep = self.def.endpoint.clone();
         let http = self.http.get_or_insert_with(|| {
@@ -425,6 +507,17 @@ impl Bot {
         }
         headers.push(("Content-Type", "application/json; charset=utf-8"));
         let bytes = body.to_string().into_bytes();
+        let signed = match kind.extra.headers {
+            Some(sign) => sign(&api::Outbound {
+                body: &bytes,
+                now_us: host.now_us(),
+                secrets: &secrets,
+                fields: &self.def.more,
+            })
+            .map_err(Fail::Auth)?,
+            None => Vec::new(),
+        };
+        headers.extend(signed.iter().map(|(k, v)| (k.as_str(), v.as_str())));
         // the path may hold the token: errors are built from the reply only, never from it
         let r = http
             .request(host, "POST", &path, &headers, &bytes)
@@ -433,17 +526,17 @@ impl Bot {
     }
 
     /// The platform's identify call (`getMe`, `auth.test`): the token works, and whose bot it is.
-    fn identify(&mut self, host: &mut dyn Host) -> Result<Json, Fail> {
+    fn identify(&mut self, host: &mut dyn Host, params: &Map) -> Result<Json, Fail> {
         let kind = self.def.kind;
         if kind.identify.is_empty() {
             // nothing to ask without sending: the first message proves the token
-            if store::secret(host, self.name()).is_none() {
+            if !Self::has_token(&self.def, host) {
                 return Err(Fail::Auth("no token: Set token".into()));
             }
             self.username = (kind.identity)(&Json::Null);
             return Ok(Json::Null);
         }
-        let me = self.call(host, kind.identify, &json!({}))?;
+        let me = self.call(host, params, kind.identify, &json!({}))?;
         self.username = (kind.identity)(&me);
         Ok(me)
     }
@@ -485,7 +578,7 @@ impl Bot {
         self.queue.push_back(m);
     }
 
-    fn flush(&mut self, host: &mut dyn Host, now: u64) {
+    fn flush(&mut self, host: &mut dyn Host, params: &Map, now: u64) {
         let mut n = 0;
         while n < SENDS_PER_TICK {
             let Some(front) = self.queue.front() else {
@@ -502,7 +595,7 @@ impl Bot {
             let (method, body) = (self.def.kind.request)(front);
             let editing = front.edit.is_some();
             n += 1;
-            let result = match self.call(host, &method, &body) {
+            let result = match self.call(host, params, &method, &body) {
                 // an edit that changed nothing is done; one whose message is gone goes anew
                 Err(Fail::Rejected(msg)) if editing && (self.def.kind.edit_unchanged)(&msg) => {
                     Ok(Json::Null)
@@ -599,7 +692,13 @@ impl Bot {
     }
 
     /// Read updates (platforms with inbound); commands of paired users come back to be run.
-    fn poll(&mut self, host: &mut dyn Host, now: u64, site: Option<&str>) -> Vec<Inbound> {
+    fn poll(
+        &mut self,
+        host: &mut dyn Host,
+        params: &Map,
+        now: u64,
+        site: Option<&str>,
+    ) -> Vec<Inbound> {
         let kind = self.def.kind;
         if !kind.inbound || !self.def.commands || now < self.next_poll {
             return Vec::new();
@@ -609,7 +708,7 @@ impl Bot {
         let Some((method, body)) = (kind.poll)(offset, UPDATES_PER_POLL) else {
             return Vec::new();
         };
-        let result = match self.call(host, &method, &body) {
+        let result = match self.call(host, params, &method, &body) {
             Ok(r) => {
                 self.poll_backoff_ms = 0;
                 if self.error.starts_with(UPDATES_FAILED) {
@@ -954,6 +1053,16 @@ struct Rendered {
     silent: bool,
     protect: bool,
     preview: bool,
+    attachments: Vec<Attachment>,
+}
+
+/// A value's bytes as a file: bytes as they are, text as UTF-8, anything else as JSON.
+fn file_bytes(v: &Value) -> Vec<u8> {
+    match v {
+        Value::Bytes(b) => b.clone(),
+        Value::Str(s) => s.clone().into_bytes(),
+        other => api::json_value(other).to_string().into_bytes(),
+    }
 }
 
 /// A messenger link on platform `C` (`Messenger<Telegram>`, `Messenger<Slack>`).
@@ -961,6 +1070,8 @@ pub struct Messenger<C: Chat> {
     site: Option<String>,
     own: Option<String>,
     net: Option<String>,
+    /// [`api::Extra::link_params`] as given.
+    params: Map,
     bots: BTreeMap<String, Bot>,
     timers: HashMap<u64, String>,
     /// Live values templates bind: key → subscription, and the latest sample.
@@ -981,25 +1092,43 @@ struct Params {
     site: Option<String>,
     own: Option<String>,
     net: Option<String>,
+    more: Map,
 }
 
-fn params_of(config: Value) -> Result<Params, AppError> {
+fn params_of(config: Value, kind: Kind) -> Result<Params, AppError> {
     let m = match config {
         Value::Map(m) => m,
         Value::Null => Map::new(),
         _ => return Err(invalid("params: a map")),
     };
     let f = Form(&m);
-    f.reject_unknown(&["site", "own", "net"])
+    let known: Vec<&str> = ["site", "own", "net"]
+        .into_iter()
+        .chain(kind.extra.link_params.iter().copied())
+        .collect();
+    f.reject_unknown(&known)
         .map_err(|e| invalid(format!("params.{e}")))?;
+    let more = m
+        .iter()
+        .filter(|(k, _)| kind.extra.link_params.contains(&k.as_str()))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
     Ok(Params {
         site: f.text("site").map_err(invalid)?,
         own: f.text("own").map_err(invalid)?,
         net: f.text("net").map_err(invalid)?,
+        more,
     })
 }
 
 impl<C: Chat> Messenger<C> {
+    fn link_ctx(&self) -> LinkCtx<'_> {
+        LinkCtx {
+            net: self.net.as_deref(),
+            params: &self.params,
+        }
+    }
+
     fn bot(&self, name: &str) -> Result<&Bot, AppError> {
         self.bots
             .get(name)
@@ -1278,6 +1407,12 @@ impl<C: Chat> Messenger<C> {
             }
             buttons.push(out);
         }
+        let attachments = self.attachments(bot, t, rights, vars)?;
+        if let Body::Photo { media, .. } | Body::Document { media, .. } = &body {
+            if media.is_empty() && attachments.is_empty() {
+                return Err(invalid("media: a URL, or a file with the send"));
+            }
+        }
         let title = if t.title.is_empty() {
             None
         } else {
@@ -1296,7 +1431,68 @@ impl<C: Chat> Messenger<C> {
             silent: t.silent,
             protect: t.protect,
             preview: t.preview,
+            attachments,
         })
+    }
+
+    /// The files of a message ([`api::Extra::attachments`]): the template's `attach` values
+    /// (read with its author's rights, as its text's values are) and the send's `file`.
+    fn attachments(
+        &self,
+        bot: &Bot,
+        t: &Template,
+        rights: Option<&Rights>,
+        vars: &Map,
+    ) -> Result<Vec<Attachment>, AppError> {
+        if !bot.def.kind.extra.attachments {
+            return Ok(Vec::new());
+        }
+        let mut out = Vec::new();
+        for (file, alias) in &t.attach {
+            let Some((_, key)) = t.values.iter().find(|(a, _)| a == alias) else {
+                return Err(invalid(format!("attach: {alias} is no value")));
+            };
+            let allowed = rights.is_some_and(|r| r.may(key, Perm::Read));
+            let Some(s) = self.latest.get(key).filter(|_| allowed) else {
+                return Err(invalid(format!(
+                    "attach: {alias} has no value to send (none yet, or outside the template's rights)"
+                )));
+            };
+            out.push(Attachment {
+                name: file.clone(),
+                mime: model::mime_of(file),
+                data: file_bytes(&s.v),
+            });
+        }
+        if let Some(file) = decode::file_arg(vars, t.kind)? {
+            if out.iter().any(|a| a.name == file.name) {
+                return Err(invalid(format!(
+                    "file_name: {} is attached already",
+                    file.name
+                )));
+            }
+            out.push(file);
+        }
+        if out.len() > model::MAX_ATTACHMENTS {
+            return Err(invalid(format!(
+                "files: at most {} per message",
+                model::MAX_ATTACHMENTS
+            )));
+        }
+        if let Some(a) = out.iter().find(|a| a.data.len() > model::MAX_ATTACHMENT) {
+            return Err(invalid(format!(
+                "{}: over {} MiB",
+                a.name,
+                model::MAX_ATTACHMENT >> 20
+            )));
+        }
+        if out.iter().map(|a| a.data.len()).sum::<usize>() > model::MAX_ATTACHED {
+            return Err(invalid(format!(
+                "files: over {} MiB in all",
+                model::MAX_ATTACHED >> 20
+            )));
+        }
+        Ok(out)
     }
 
     /// Queue one rendered message to each recipient; `{queued, to}`.
@@ -1323,6 +1519,16 @@ impl<C: Chat> Messenger<C> {
             if bot.state == State::Disabled {
                 return Err(AppError::new(Status::NotSupported, "the bot is disabled"));
             }
+            let files: usize = rendered.attachments.iter().map(|a| a.data.len()).sum();
+            if files > 0 && bot.queued_files() + files * to.len() > model::MAX_QUEUED_FILES {
+                return Err(AppError::new(
+                    Status::ResourceExhausted,
+                    format!(
+                        "files: the queue holds {} MiB of files already; send again later",
+                        model::MAX_QUEUED_FILES >> 20
+                    ),
+                ));
+            }
             for r in to {
                 let (chat, thread, silent) = bot.resolve(r).map_err(invalid)?;
                 let (edit, slot) = match update {
@@ -1346,6 +1552,7 @@ impl<C: Chat> Messenger<C> {
                     edit,
                     slot,
                     recipient: bot.recipients.contains_key(r).then(|| r.clone()),
+                    attachments: rendered.attachments.clone(),
                 });
             }
         }
@@ -1457,6 +1664,7 @@ impl<C: Chat> Messenger<C> {
                 edit: None,
                 slot: None,
                 recipient: None,
+                attachments: rendered.attachments,
             };
             let (method, body) = (b.def.kind.request)(&m);
             return Ok(Value::Map(Map::from([
@@ -1492,12 +1700,17 @@ impl<C: Chat> Messenger<C> {
         }
         let allowed = ["kind", "format", "text", "media", "lat", "lon", "silent"];
         let titled = |k: &str| kind.titles && k == "title";
+        let filed = |k: &str| kind.extra.attachments && model::FileArg::from_name(k).is_some();
         if let Some(k) = args
             .keys()
-            .find(|k| !allowed.contains(&k.as_str()) && !titled(k))
+            .find(|k| !allowed.contains(&k.as_str()) && !titled(k) && !filed(k))
         {
             return Err(invalid(format!("{k}: unknown")));
         }
+        let files: Map = model::FileArg::NAMES
+            .iter()
+            .filter_map(|k| Some(((*k).to_owned(), args.remove(*k)?)))
+            .collect();
         let t = Template::parse("send", kind, &args).map_err(invalid)?;
         if let Some(v) = t.vars().map_err(invalid)?.first() {
             return Err(invalid(format!(
@@ -1505,13 +1718,14 @@ impl<C: Chat> Messenger<C> {
             )));
         }
         let b = self.bot(bot)?;
-        let rendered = self.render(host, b, &t, None, &Map::new())?;
+        let rendered = self.render(host, b, &t, None, &files)?;
         self.deliver(host, bot, &to, rendered, "send", None)
     }
 
     fn send_raw(&mut self, host: &mut dyn Host, bot: &str, args: &Map) -> Result<Value, AppError> {
         let f = Form(args);
         let method = f.required("method").map_err(invalid)?;
+        let link_params = self.params.clone();
         let b = self.bot_mut(bot)?;
         let kind = b.def.kind;
         let m = kind.raw_method_allowed(&method).map_err(invalid)?;
@@ -1538,7 +1752,7 @@ impl<C: Chat> Messenger<C> {
                 format!("the bot is {}", b.state.name()),
             ));
         }
-        let r = b.call(host, &method, &params);
+        let r = b.call(host, &link_params, &method, &params);
         let now = host.now_us();
         let out = match r {
             Ok(j) => Ok(Value::Map(Map::from([
@@ -1731,6 +1945,7 @@ impl<C: Chat> Messenger<C> {
     fn tick(&mut self, host: &mut dyn Host, name: &str) {
         let now = host.now_us();
         let site = self.site.clone();
+        let params = &self.params;
         let Some(bot) = self.bots.get_mut(name) else {
             return;
         };
@@ -1740,7 +1955,7 @@ impl<C: Chat> Messenger<C> {
         }
         let mut inbound = Vec::new();
         match bot.state {
-            State::Checking => match bot.identify(host) {
+            State::Checking => match bot.identify(host, params) {
                 Ok(_) => {
                     bot.state = State::Ready;
                     bot.error.clear();
@@ -1762,9 +1977,9 @@ impl<C: Chat> Messenger<C> {
                 }
             },
             State::Ready | State::Waiting => {
-                bot.flush(host, now);
+                bot.flush(host, params, now);
                 if matches!(bot.state, State::Ready | State::Waiting) && now >= bot.hold_until {
-                    inbound = bot.poll(host, now, site.as_deref());
+                    inbound = bot.poll(host, params, now, site.as_deref());
                 }
             }
             _ => {}
@@ -1790,7 +2005,7 @@ impl<C: Chat> Messenger<C> {
         store::put(host, &store::bot(&def.name), &def.to_value())?;
         Self::declare_bot(host, &def);
         let name = def.name.clone();
-        let has = store::secret(host, &name).is_some();
+        let has = Bot::has_token(&def, host);
         self.bots.insert(name.clone(), Bot::new(def, has));
         self.put_bot_index(host)?;
         self.refresh(host, &name);
@@ -1811,7 +2026,7 @@ impl<C: Chat> Messenger<C> {
             };
             let kind = def.kind;
             Self::declare_bot(host, &def);
-            let has = store::secret(host, &name).is_some();
+            let has = Bot::has_token(&def, host);
             let mut bot = Bot::new(def, has);
             for r in store::index(host, &store::coll('r', &name)) {
                 match store::get(host, &store::item('r', &name, &r))
@@ -1918,7 +2133,7 @@ impl<C: Chat> Messenger<C> {
         match (segs.as_slice(), action) {
             ([], "add_bot") => {
                 let (name, fields) = named(&m)?;
-                BotDef::parse(&name, kind, &fields, self.net.as_deref()).map_err(invalid)?;
+                BotDef::parse(&name, kind, &fields, Some(&self.link_ctx())).map_err(invalid)?;
                 if self.bots.contains_key(&name) {
                     return Err(invalid(format!("name: {name} exists")));
                 }
@@ -1926,7 +2141,7 @@ impl<C: Chat> Messenger<C> {
             ([bot], "edit") => {
                 let b = self.bot(bot)?;
                 let fields = Self::merged(b.def.fields(), &m, &[]);
-                BotDef::parse(bot, kind, &fields, self.net.as_deref()).map_err(invalid)?;
+                BotDef::parse(bot, kind, &fields, Some(&self.link_ctx())).map_err(invalid)?;
             }
             ([bot], "add_recipient") => {
                 let (name, fields) = named(&m)?;
@@ -1960,6 +2175,11 @@ impl<C: Chat> Messenger<C> {
                 }
                 let mut fields = m.clone();
                 fields.remove("to");
+                if kind.extra.attachments {
+                    for k in model::FileArg::NAMES {
+                        fields.remove(*k);
+                    }
+                }
                 if !given(&fields, "format") {
                     fields.insert("format".into(), Value::Str(b.def.format.name().into()));
                 }
@@ -2104,10 +2324,33 @@ impl<C: Chat> Messenger<C> {
             "forget_update" => Self::forget_update(host, bot, &m),
             "send_raw" => self.send_raw(host, bot, &m),
             "set_token" => {
-                let token = Form(&m).required("token").map_err(invalid)?;
-                let token = token.trim().to_owned();
-                check_token(&self.bot(bot)?.def, &token)?;
-                host.store_put(&store::secret_key(bot), token.as_bytes())?;
+                let f = Form(&m);
+                let known: Vec<&str> = ["token"]
+                    .into_iter()
+                    .chain(kind.extra.secrets.iter().map(|x| x.name))
+                    .collect();
+                f.reject_unknown(&known).map_err(invalid)?;
+                let token = f.text("token").map_err(invalid)?;
+                let token = token.map(|t| t.trim().to_owned()).filter(|t| !t.is_empty());
+                let mut more = Vec::new();
+                for x in kind.extra.secrets {
+                    let Some(v) = f.text(x.name).map_err(invalid)? else {
+                        continue;
+                    };
+                    let v = v.trim().to_owned();
+                    check_more_secret(x.name, &v)?;
+                    more.push((x.name, v));
+                }
+                if token.is_none() && more.is_empty() {
+                    return Err(invalid("token: required"));
+                }
+                if let Some(t) = &token {
+                    check_token(&self.bot(bot)?.def, t)?;
+                    host.store_put(&store::secret_key(bot), t.as_bytes())?;
+                }
+                for (n, v) in &more {
+                    host.store_put(&store::more_secret_key(bot, n), v.as_bytes())?;
+                }
                 let b = self.bot_mut(bot)?;
                 b.restart(host);
                 host.log(Level::Info, &format!("bot {bot}: token set"));
@@ -2115,8 +2358,9 @@ impl<C: Chat> Messenger<C> {
                 Ok(Value::Null)
             }
             "test_connection" => {
+                let params = self.params.clone();
                 let b = self.bot_mut(bot)?;
-                let r = b.identify(host);
+                let r = b.identify(host, &params);
                 let out = match r {
                     Ok(_) => {
                         if b.state != State::Disabled {
@@ -2144,12 +2388,15 @@ impl<C: Chat> Messenger<C> {
                 let b = self.bot(bot)?;
                 let fields = Self::merged(b.def.fields(), &m, &[]);
                 let def =
-                    BotDef::parse(bot, kind, &fields, self.net.as_deref()).map_err(invalid)?;
-                let moved = def.endpoint != b.def.endpoint || def.ca_pem != b.def.ca_pem;
+                    BotDef::parse(bot, kind, &fields, Some(&self.link_ctx())).map_err(invalid)?;
+                // the platform's more fields say where secrets go too (a token endpoint)
+                let moved = def.endpoint != b.def.endpoint
+                    || def.ca_pem != b.def.ca_pem
+                    || def.more != b.def.more;
                 store::put(host, &store::bot(bot), &def.to_value())?;
                 if moved {
                     // a token never goes to a host it was not set for
-                    host.store_delete(&store::secret_key(bot));
+                    store::delete_secrets(host, bot, &secret_names(kind));
                     host.store_delete(&store::offset_key(bot));
                 }
                 let b = self.bot_mut(bot)?;
@@ -2172,7 +2419,7 @@ impl<C: Chat> Messenger<C> {
                 self.removed.1 += b.failed;
                 self.removed.2 += b.rejected;
                 host.remove_node(bot);
-                store::delete_bot(host, bot);
+                store::delete_bot(host, bot, &secret_names(kind));
                 self.put_bot_index(host)?;
                 self.resync_watches(host);
                 self.show_stats(host, now);
@@ -2464,7 +2711,12 @@ impl<C: Chat> App for Messenger<C> {
     const VERSION: &'static str = C::VERSION;
 
     fn start(host: &mut dyn Host, config: Value) -> Result<Self, AppError> {
-        let Params { site, own, net } = params_of(config)?;
+        let Params {
+            site,
+            own,
+            net,
+            more,
+        } = params_of(config, C::PLATFORM)?;
         let (name, a) = tree::add_bot(C::PLATFORM);
         host.declare_action("", &name, a);
         host.declare_node(tree::STATS, wyrm_core::NodeMeta::folder());
@@ -2478,6 +2730,7 @@ impl<C: Chat> App for Messenger<C> {
             site,
             own,
             net,
+            params: more,
             bots: BTreeMap::new(),
             timers: HashMap::new(),
             watches: BTreeMap::new(),
@@ -2542,7 +2795,7 @@ impl<C: Chat> App for Messenger<C> {
                 let name = Form(&m).required("name").map_err(invalid)?;
                 let mut fields = m.clone();
                 fields.remove("name");
-                let def = BotDef::parse(name.trim(), kind, &fields, self.net.as_deref())
+                let def = BotDef::parse(name.trim(), kind, &fields, Some(&self.link_ctx()))
                     .map_err(invalid)?;
                 self.add_bot(host, def)?;
                 Ok(Value::Null)

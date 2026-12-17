@@ -4,11 +4,13 @@
 //! can do. Telegram (`links/telegram`) and Slack (`links/slack`) are two such links; another
 //! messenger is a crate with one more `Platform`. Pure: no I/O, no clock.
 
+use std::collections::BTreeMap;
+
 use serde_json::Value as Json;
 use wyrm_core::Value;
 use wyrm_link_api::Host;
 
-use crate::model::{Button, Endpoint, Format};
+use crate::model::{BotDef, Button, Endpoint, Format, Map};
 use crate::render::Escape;
 
 /// A tree value as JSON (bytes as hex).
@@ -92,6 +94,18 @@ pub struct Outgoing {
     pub slot: Option<String>,
     /// The recipient it is for (`last_message_id`), when it is one.
     pub recipient: Option<String>,
+    /// Files that travel with it ([`Extra::attachments`]: an email's MIME parts).
+    pub attachments: Vec<Attachment>,
+}
+
+/// A file a message carries: a bound tree value or a send's `file` argument.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Attachment {
+    /// A plain file name ([`crate::model::file_name_ok`]).
+    pub name: String,
+    /// Its MIME type, from the name's extension.
+    pub mime: &'static str,
+    pub data: Vec<u8>,
 }
 
 impl Outgoing {
@@ -113,6 +127,7 @@ impl Outgoing {
             edit: None,
             slot: None,
             recipient: None,
+            attachments: Vec::new(),
         }
     }
 
@@ -208,15 +223,93 @@ pub struct Session<'a> {
     pub ca_pem: Option<&'a str>,
     pub timeout_ms: u32,
     /// The bot's secret from the sealed store (Set Token); never logged or put in an error.
+    /// Empty where the bot needs none ([`Extra::needs_token`]).
     pub secret: &'a str,
+    /// [`Extra::secrets`] that are set, by name; never logged or put in an error.
+    pub secrets: &'a BTreeMap<String, String>,
     /// [`Platform::sender`]: the login (the sender when none is set) and the sender's address.
     pub user: Option<&'a str>,
     pub from: Option<&'a str>,
+    /// [`Extra::bot_fields`] of the bot.
+    pub fields: &'a BTreeMap<String, String>,
+    /// [`Extra::link_params`] of the link.
+    pub params: &'a Map,
+    /// What the transport keeps between calls (an access token and its expiry): memory only,
+    /// emptied when the bot's token or definition changes.
+    pub memo: &'a mut Json,
+    /// [`Extra::secrets`] the transport got anew (a refresh token the server rotated): the core
+    /// seals each in place of the old one after the call.
+    pub renew: &'a mut Vec<(String, String)>,
 }
 
 /// A platform's own transport: one call (`method`, `body` as [`Platform::request`] made them,
 /// or [`Platform::identify`]) carried out on the host's connections.
-pub type Deliver = fn(&mut dyn Host, &Session<'_>, &str, &Json) -> Result<Json, Fail>;
+pub type Deliver = fn(&mut dyn Host, &mut Session<'_>, &str, &Json) -> Result<Json, Fail>;
+
+/// One more field of a platform's bots ([`Extra::bot_fields`]): text, or one of `choices`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BotField {
+    pub name: &'static str,
+    pub display: &'static str,
+    pub about: &'static str,
+    /// Empty: free text (one line, printable, ≤ 512 bytes).
+    pub choices: &'static [&'static str],
+    /// The value when none is given; empty = none.
+    pub default: &'static str,
+}
+
+/// One more secret of a platform's bots ([`Extra::secrets`]), set by Set Token beside `token`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SecretField {
+    pub name: &'static str,
+    pub display: &'static str,
+    pub about: &'static str,
+}
+
+/// What [`Extra::headers`] signs: the request the core's HTTPS client is about to send.
+pub struct Outbound<'a> {
+    pub body: &'a [u8],
+    /// UTC microseconds of the send.
+    pub now_us: u64,
+    /// The bot's secrets by name ([`Extra::secrets`]).
+    pub secrets: &'a BTreeMap<String, String>,
+    pub fields: &'a BTreeMap<String, String>,
+}
+
+/// [`Extra::headers`]: `(name, value)` pairs, or why the request cannot be signed.
+pub type Sign = fn(&Outbound<'_>) -> Result<Vec<(String, String)>, String>;
+
+/// What some platforms need beyond the rest of [`Platform`] (ADR 0069 amendment 2026-12-17).
+/// [`Extra::NONE`] for a platform that needs none of it.
+pub struct Extra {
+    /// Messages may carry files: templates' `attach` lines and a send's `file` argument.
+    pub attachments: bool,
+    /// More fields of the bot's Add and Edit forms, kept in [`BotDef::fields`].
+    pub bot_fields: &'static [BotField],
+    /// More secrets Set Token takes beside `token`, sealed in the store like it.
+    pub secrets: &'static [SecretField],
+    /// Link params (bootstrap, admin only) the platform reads, passed through as given.
+    pub link_params: &'static [&'static str],
+    /// The checks across a bot's fields and the link's params (`net` too, when it is known);
+    /// run by Add and Edit.
+    pub check_bot: fn(&BotDef, Option<&str>, &Map) -> Result<(), String>,
+    /// The bot needs Set Token's `token` before it can send (else it is ready without one).
+    pub needs_token: fn(&BotDef) -> bool,
+    /// Headers the core's HTTPS client adds to each request (a signature over the body).
+    pub headers: Option<Sign>,
+}
+
+impl Extra {
+    pub const NONE: Extra = Extra {
+        attachments: false,
+        bot_fields: &[],
+        secrets: &[],
+        link_params: &[],
+        check_bot: |_, _, _| Ok(()),
+        needs_token: |_| true,
+        headers: None,
+    };
+}
 
 /// One chat platform, as a link describes it (ADR 0039). Constant data and plain functions: the
 /// core calls them, the link owns the API.
@@ -293,6 +386,8 @@ pub struct Platform {
     /// `(method, body)` that reads updates after `offset`; `None` without inbound.
     pub poll: fn(offset: i64, limit: u64) -> Option<(String, Json)>,
     pub updates: fn(&Json) -> Vec<Update>,
+    /// The rest, which most platforms leave at [`Extra::NONE`].
+    pub extra: Extra,
 }
 
 /// The JSON a template's `blocks` must be ([`Platform::blocks_shape`]).

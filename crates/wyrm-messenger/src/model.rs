@@ -26,6 +26,16 @@ pub const MAX_TEMPLATE_TEXT: usize = 4096;
 pub const MAX_BLOCKS: usize = 16 << 10;
 /// A template's `title` (an email subject is best under 78 characters).
 pub const MAX_TITLE: usize = 256;
+/// Files of one message ([`crate::api::Extra::attachments`]).
+pub const MAX_ATTACHMENTS: usize = 4;
+/// One file of a message.
+pub const MAX_ATTACHMENT: usize = 2 << 20;
+/// All files of one message.
+pub const MAX_ATTACHED: usize = 5 << 20;
+/// Files waiting in one bot's queue: a send past it is refused until the queue drains.
+pub const MAX_QUEUED_FILES: usize = 16 << 20;
+/// One more bot field's text ([`crate::api::BotField`]).
+pub const MAX_FIELD: usize = 512;
 
 /// The chat platform of a bot: the link's [`Platform`] (one per link).
 pub type Kind = &'static Platform;
@@ -290,6 +300,8 @@ pub struct BotDef {
     pub user: Option<String>,
     /// [`Platform::sender`]: the sender's address.
     pub from: Option<String>,
+    /// [`crate::api::Extra::bot_fields`] that have a value.
+    pub more: BTreeMap<String, String>,
 }
 
 pub const BOT_FIELDS: [&str; 12] = [
@@ -326,11 +338,95 @@ pub fn is_address(a: &str) -> bool {
         })
 }
 
+/// A file name a message may carry: 1–100 bytes of letters, digits, `.`, `_` and `-`, not
+/// starting with a dot, so it needs no quoting or encoding in any header.
+pub fn file_name_ok(n: &str) -> bool {
+    (1..=100).contains(&n.len())
+        && !n.starts_with('.')
+        && n.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+/// The error of a file name that is not [`file_name_ok`].
+pub fn file_name_error(n: &str) -> String {
+    format!("file name {n:?}: 1–100 letters, digits, ., _ or -, not starting with a dot")
+}
+
+fn check_file_name(n: &str) -> Result<(), String> {
+    if file_name_ok(n) {
+        Ok(())
+    } else {
+        Err(file_name_error(n))
+    }
+}
+
+/// The MIME type of a file by its name's extension (`application/octet-stream` otherwise).
+pub fn mime_of(name: &str) -> &'static str {
+    let ext = name
+        .rsplit_once('.')
+        .map(|(_, e)| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    match ext.as_str() {
+        "txt" | "log" => "text/plain",
+        "csv" => "text/csv",
+        "json" => "application/json",
+        "xml" => "application/xml",
+        "html" | "htm" => "text/html",
+        "pdf" => "application/pdf",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "svg" => "image/svg+xml",
+        "webp" => "image/webp",
+        "zip" => "application/zip",
+        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        _ => "application/octet-stream",
+    }
+}
+
+/// What a bot's Add or Edit is checked against beyond its own form: the link's `net` and params.
+pub struct LinkCtx<'a> {
+    pub net: Option<&'a str>,
+    pub params: &'a Map,
+}
+
 impl BotDef {
-    pub fn parse(name: &str, kind: Kind, m: &Map, net: Option<&str>) -> Result<Self, String> {
+    /// `link`: run the platform's checks across fields and the link's params
+    /// ([`crate::api::Extra::check_bot`]); `None` when a stored bot is loaded.
+    pub fn parse(
+        name: &str,
+        kind: Kind,
+        m: &Map,
+        link: Option<&LinkCtx<'_>>,
+    ) -> Result<Self, String> {
         check_name(name, "name")?;
+        let net = link.and_then(|l| l.net);
         let f = Form(m);
-        f.reject_unknown(&BOT_FIELDS)?;
+        let extra = &kind.extra;
+        let known: Vec<&str> = BOT_FIELDS
+            .iter()
+            .copied()
+            .chain(extra.bot_fields.iter().map(|b| b.name))
+            .collect();
+        f.reject_unknown(&known)?;
+        let mut more = BTreeMap::new();
+        for b in extra.bot_fields {
+            let v = if b.choices.is_empty() {
+                f.text(b.name)?.map(|t| t.trim().to_owned())
+            } else {
+                f.choice(b.name, b.choices)?
+            };
+            let v = v
+                .filter(|t| !t.is_empty())
+                .or_else(|| Some(b.default.to_owned()).filter(|d| !d.is_empty()));
+            if let Some(v) = v {
+                let ok = v.len() <= MAX_FIELD && !v.chars().any(char::is_control);
+                if !ok {
+                    return Err(format!("{}: one line of at most {MAX_FIELD} bytes", b.name));
+                }
+                more.insert(b.name.to_owned(), v);
+            }
+        }
         let api_url = f
             .text("api_url")?
             .unwrap_or_else(|| kind.default_api().to_owned());
@@ -387,6 +483,13 @@ impl BotDef {
             leave_unknown: f.flag("leave_unknown", true)?,
             rate_per_min: f.uint("rate_per_min", 20, 1, 600)?,
             queue_max: f.uint("queue_max", 500, 1, 5000)?,
+            more,
+        })
+        .and_then(|def| {
+            if let Some(l) = link {
+                (extra.check_bot)(&def, l.net, l.params)?;
+            }
+            Ok(def)
         })
     }
 
@@ -410,6 +513,9 @@ impl BotDef {
             if let Some(v) = v {
                 m.insert(k.into(), Value::Str(v.clone()));
             }
+        }
+        for (k, v) in &self.more {
+            m.insert(k.clone(), Value::Str(v.clone()));
         }
         Value::Map(m)
     }
@@ -570,12 +676,54 @@ pub struct Template {
     pub preview: bool,
     /// `alias → full key`: live values the text may name.
     pub values: Vec<(String, String)>,
+    /// [`crate::api::Extra::attachments`]: `file name → alias` of a value sent as a file.
+    pub attach: Vec<(String, String)>,
 }
 
-pub const TEMPLATE_FIELDS: [&str; 14] = [
+pub const TEMPLATE_FIELDS: [&str; 15] = [
     "kind", "format", "title", "text", "media", "lat", "lon", "buttons", "blocks", "to", "silent",
-    "protect", "preview", "values",
+    "protect", "preview", "values", "attach",
 ];
+
+wyrm_core::name_enum! {
+    /// The arguments of a send that carry a file on platforms with attachments.
+    pub enum FileArg as "file argument" {
+        File => "file",
+        FileName => "file_name",
+    }
+}
+
+/// A template's `attach` lines: `file name = alias` of one of its values.
+fn parse_attach(
+    f: &Form<'_>,
+    kind: Kind,
+    values: &[(String, String)],
+) -> Result<Vec<(String, String)>, String> {
+    let mut attach = Vec::new();
+    for line in f.lines("attach")? {
+        if !kind.extra.attachments {
+            return Err(format!("attach: {} messages carry no files", kind.display));
+        }
+        let (file, alias) = line
+            .split_once('=')
+            .ok_or_else(|| format!("attach: {line:?}: file name = alias"))?;
+        let (file, alias) = (file.trim(), alias.trim());
+        check_file_name(file).map_err(|e| format!("attach: {e}"))?;
+        if !values.iter().any(|(a, _)| a == alias) {
+            return Err(format!(
+                "attach: {alias} is none of the template's values (alias = wy/<site>/…)"
+            ));
+        }
+        if attach.iter().any(|(f, _): &(String, String)| f == file) {
+            return Err(format!("attach: {file} twice"));
+        }
+        attach.push((file.to_owned(), alias.to_owned()));
+    }
+    if attach.len() > MAX_ATTACHMENTS {
+        return Err(format!("attach: at most {MAX_ATTACHMENTS} files"));
+    }
+    Ok(attach)
+}
 
 impl Template {
     pub fn parse(name: &str, kind: Kind, m: &Map) -> Result<Self, String> {
@@ -612,7 +760,8 @@ impl Template {
             MsgKind::Text if text.is_empty() && blocks.is_empty() => {
                 return Err("text: required".into())
             }
-            MsgKind::Photo | MsgKind::Document if media.is_empty() => {
+            // with attachments a send's `file` may be the photo or document
+            MsgKind::Photo | MsgKind::Document if media.is_empty() && !kind.extra.attachments => {
                 return Err("media: a URL or a file_id".into())
             }
             MsgKind::Location if lat.is_empty() || lon.is_empty() => {
@@ -691,6 +840,7 @@ impl Template {
         if values.len() > MAX_VALUES {
             return Err(format!("values: at most {MAX_VALUES}"));
         }
+        let attach = parse_attach(&f, kind, &values)?;
         let to = f.list("to")?;
         for r in &to {
             check_name(r, "to")?;
@@ -711,9 +861,17 @@ impl Template {
             protect: f.flag("protect", false)?,
             preview: f.flag("preview", false)?,
             values,
+            attach,
         };
         // every placeholder parses
-        t.vars()?;
+        let vars = t.vars()?;
+        if kind.extra.attachments {
+            if let Some(v) = vars.iter().find(|v| FileArg::from_name(v).is_some()) {
+                return Err(format!(
+                    "{{{{{v}}}}}: a name the Send form keeps for the file"
+                ));
+            }
+        }
         Ok(t)
     }
 
@@ -800,6 +958,14 @@ impl Template {
                 .map(|(a, k)| format!("{a} = {k}"))
                 .collect();
             m.insert("values".into(), s(&lines.join("\n")));
+        }
+        if !self.attach.is_empty() {
+            let lines: Vec<String> = self
+                .attach
+                .iter()
+                .map(|(f, a)| format!("{f} = {a}"))
+                .collect();
+            m.insert("attach".into(), s(&lines.join("\n")));
         }
         m.insert("silent".into(), Value::Bool(self.silent));
         m.insert("protect".into(), Value::Bool(self.protect));
@@ -1010,11 +1176,28 @@ mod tests {
 
     #[test]
     fn bot_defaults_and_bounds() {
-        let b = BotDef::parse("ops", &CHATTY, &Map::new(), Some("api.chatty.example:443")).unwrap();
+        let b = BotDef::parse(
+            "ops",
+            &CHATTY,
+            &Map::new(),
+            Some(&LinkCtx {
+                net: Some("api.chatty.example:443"),
+                params: &Map::new(),
+            }),
+        )
+        .unwrap();
         assert_eq!(b.endpoint.host, "api.chatty.example");
         assert_eq!(b.format, Format::Html);
         assert!(b.commands);
-        let e = BotDef::parse("ops", &CHATTY, &Map::new(), Some("quiet.example:443"));
+        let e = BotDef::parse(
+            "ops",
+            &CHATTY,
+            &Map::new(),
+            Some(&LinkCtx {
+                net: Some("quiet.example:443"),
+                params: &Map::new(),
+            }),
+        );
         assert!(e.unwrap_err().contains("not in the link's net"));
         let e = BotDef::parse("ops", &QUIET, &m(&[("format", "html")]), None);
         assert!(e.is_err());
