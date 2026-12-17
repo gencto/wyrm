@@ -25,6 +25,8 @@ use wyrm_link_api::{App, AppError, ConnId, ReqId, SubId, TimerId, Who};
 pub const SITE: &str = "wy/s";
 pub const TG_TOKEN: &str = "123456:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw";
 pub const SLACK_TOKEN: &str = "xoxb-1-2-abc";
+/// The path (with query) of the fake webhook: a Teams workflow URL has its secret as `sig`.
+pub const HOOK_PATH: &str = "/hook/workflows/abc/triggers/manual/paths/invoke?api-version=1&sp=%2Ftriggers%2Fmanual%2Frun&sv=1.0&sig=s3cr3t";
 
 #[derive(Default)]
 struct Shared {
@@ -599,6 +601,23 @@ impl Api {
             .push_back((status, body.to_owned()));
     }
 
+    /// Requests to the webhook ([`HOOK_PATH`]).
+    pub fn hook_calls(&self) -> Vec<Call> {
+        self.state
+            .lock()
+            .unwrap()
+            .calls
+            .iter()
+            .filter(|c| c.path.starts_with("/hook/"))
+            .cloned()
+            .collect()
+    }
+
+    /// The webhook URL with its secret ([`HOOK_PATH`]).
+    pub fn hook_url(&self) -> String {
+        format!("{}{HOOK_PATH}", self.url())
+    }
+
     /// Texts sent to `chat`.
     pub fn texts_to(&self, chat: i64) -> Vec<String> {
         self.calls("sendMessage")
@@ -677,6 +696,13 @@ fn answer(
                 .pop_front()
                 .unwrap_or_else(|| (200, json!({"ok": true, "ts": "1.2"}).to_string())),
         };
+    }
+    if path.starts_with("/hook/") {
+        // a webhook (Teams workflow, generic): the URL is the secret
+        if path != HOOK_PATH {
+            return (404, String::new());
+        }
+        return s.script.pop_front().unwrap_or((202, String::new()));
     }
     (404, "{}".into())
 }

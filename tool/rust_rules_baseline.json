@@ -476,6 +476,8 @@
     "links/enip/src/lib.rs": 1,
     "links/gdrive/src/bin/wyrm-gdrive-sim.rs": 1,
     "links/http/src/bin/wyrm-http-sim.rs": 1,
+    "links/iec104/src/decode.rs": 1,
+    "links/iec104/src/lib.rs": 1,
     "links/modbus/src/bin/wyrm-modbus-sim.rs": 1,
     "links/opcua/src/bin/wyrm-opcua-sim.rs": 1,
     "links/prometheus/src/bin/wyrm-prometheus-sim.rs": 1,
