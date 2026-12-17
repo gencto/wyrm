@@ -78,7 +78,7 @@ of a meter of a listener is the listener's.
 |---|---|---|
 | `listen_host`, `listen_port` | 127.0.0.1, 4059 | Where it listens. Off loopback the connection's `status` shows a warning (the wrapper and LLS travel in clear: put it behind a VPN or a firewall). |
 | `framing` | `wrapper` | |
-| `identify_by` | `logical_device_name` | What names a meter: its logical device name (`0.0.42.0.0.255`), its serial number (`0.0.96.1.0.255`) or its IP address. |
+| `identify_by` | `logical_device_name` | What names a meter: its logical device name (`0.0.42.0.0.255`), its serial number (`0.0.96.1.0.255`), its IP address (`peer_ip`), or `system_title`: the system title (16 hex digits) of the first ciphered data notification it sends, for a meter that only pushes and takes no association (§4.1). |
 | `server_address`, `client_address`, `auth`, `password` | 1, 16, none, "" | The association the identity is read with, and the one of the meters it adds. `none` or `low` only: a listener refuses `hls_gmac`. Give a meter of a listener `hls_gmac` and its own keys (§3.1): the identity is read with the listener's association, the polls with the meter's. |
 | `allowed_peers` | "" | IP addresses or CIDR blocks, comma-separated; another peer is closed at once. Empty: any. |
 | `auto_add` | true | Add a meter that dials in; when false only meters already in the tree (by `identity`) are served. |
@@ -119,7 +119,8 @@ without points and with `ping_s` 0 never asks.
 | `max_pdu` | 1024 | The longest APDU the link takes; a longer answer comes in blocks. |
 | `max_list` | 10 | Attributes of one `Get-Request-With-List`. |
 | `keep_open` | true | Keep the association between polls; false releases it after each poll and action (RLRQ over the wrapper, DISC over HDLC). |
-| `ping_s` | 60 | A read of the clock; 0: none. |
+| `ping_s` | 60 | A read of the clock; 0: none (a meter that only pushes). |
+| `push_timeout_s` | 0 | Points of pushes (§4.1) go `bad` when no data notification came for this long; 0: never. |
 
 ### 3.1 HLS GMAC (`auth = hls_gmac`)
 
@@ -181,8 +182,11 @@ none.
 | `element` | "" | A path into a structure or an array (`0`, `1.2`); empty: the whole value. |
 | `scaler` | `auto` | `auto` reads the register's `scaler_unit` (attribute 3 of classes 3 and 4, attribute 4 of class 5) once per plan and applies `10^scaler`; `none` takes the number as sent. |
 | `unit` | "" | The unit shown; create_from_book fills it from the book. |
-| `poll_s` | 60 | |
+| `poll_s` | 60 | With `source` push: how often the point takes the last notification (no request to the meter). |
 | `writable` | false | |
+| `source` | `poll` | `poll`: read from the meter at each poll; `push`: taken from the meter's data notifications (§4.1). |
+| `push_index` | 0 | `source` push: the element of the notification, its place in the push object list from 0. |
+| `push_setup` | "" | `source` push: only notifications of this push setup (`0.0.25.9.0.255`); empty: the latest of any. |
 
 ## 4. Values
 
@@ -204,6 +208,48 @@ The points of one meter are read in lists of `max_list` (when the meter
 offers `multiple-references` in the association). A meter that answers a
 list with an exception is asked one attribute at a time from then on (in
 that association). The scalers are read once per plan in the same way.
+
+### 4.1 Pushes (data notifications)
+
+A meter with a push setup (class 40) sends the values of its push object
+list unasked: a `DataNotification`, plain or ciphered as a
+`general-glo-ciphering` APDU (security suite 0). The link takes one on
+every stream it holds, between and during requests, to any client
+address: a TCP connection or a serial line (wrapper frames from the
+meter's logical device; HDLC UI frames), and a meter that dialled in to a
+TCP listener, including one that only opens a session to push and hangs
+up. Each stream keeps at most 64 notifications until a poll takes them.
+
+A point with `source` push takes element `push_index` of the last
+notification (of its `push_setup`, else the latest of any) at each of its
+polls; the meter is not asked, so `poll_s` only says how soon a new push
+shows. The body of a notification is usually a structure of the push
+object list's values in order, its element 0 the push setup's own logical
+name; a body of one value is its element 0. `element`, `scaler` and `unit`
+work as for polled points; `scaler` auto reads the register's
+`scaler_unit` once through an association, so give `scaler` none to a
+meter that takes no association. Until the first notification the point is
+`bad` (`no data notification yet`); with `push_timeout_s` it goes `bad`
+again when none came for that long. The meter's time of the values
+(`date-time`) is shown by **Recent pushes**, not used as the values'
+time.
+
+A ciphered notification is opened with the meter's `block_key` and
+`auth_key` (both given, whatever `auth`); its counter must grow. A meter
+with `auth` hls_gmac must cipher its notifications with at least its
+`security`. Any other meter that has both keys, or that is known by its
+system title (`identify_by` `system_title`), must send them at least
+authenticated; in the second case with that title. Other ones, and plain
+ones, are refused. A refused notification is counted and
+its reason is the point's error and **Recent pushes**' `last_error`.
+
+On a connection, a notification belongs to the meter whose
+`server_address` (wrapper source port) or HDLC address (`server_address`,
+`physical_address`) sent it; on a listener, to the meter of its
+`identity`. A meter that only pushes: a TCP listener with `identify_by`
+`system_title`, ciphered pushes, `ping_s` 0 (set by the listener on the
+meters it adds), the keys and points given by hand (**Read push setup**
+needs an association).
 
 ## 5. Writes
 
@@ -256,6 +302,9 @@ connected or a DM to the SNRM `disconnected`.
 | `read_clock` | read | — | `{time, deviation, status}` |
 | `set_clock` | write | — | the time sent |
 | `read_profile` | read | `obis`, `from`?, `to`?, `max_rows` (1000) | `{columns, rows, truncated}` |
+| `recent_pushes` | read | — | `{columns, rows, received, refused, last_error}` |
+| `read_push_setup` | read | `setup` (`0.0.25.9.0.255`) | `{columns, rows}` |
+| `create_from_push` | config | `setup` (`0.0.25.9.0.255`), `folder` (`push`), `merge` (true), `overwrite` (false), `poll_s` (10) | the import report |
 
 `read_register_book`, `create_from_book` and `read_profile` may take up to
 120 s.
@@ -298,6 +347,20 @@ attribute), its buffer (attribute 2) gives the rows. With `from` and/or
 is read with a range selection on the clock column (selective access 1).
 At most `max_rows` rows; `truncated` tells whether the meter sent more.
 
+**Recent pushes** reads what the meter pushed since the last poll and
+answers the last notification of each push setup, one row per element:
+`setup`, `received` (µs), `time` (the meter's, ISO 8601), `index`, `type`,
+`value`; with the counts `received`, `refused` and the `last_error`.
+
+**Read push setup** reads the push object list (class 40, attribute 2) of
+`setup`: rows `index`, `class_id`, `obis`, `attribute`, `data_index`,
+`name`. **Create from push** makes one point per entry in `folder`, live
+like **Create from book**: `source` push, `push_index` its place,
+`push_setup` the setup, the unit of a register read from its
+`scaler_unit`; ids are the OBIS code (`.a<n>` for another attribute,
+`.e<n>` for one element of it). The setup's own logical name makes no
+point.
+
 ### TCP listener
 
 `sessions` (read): section 3.
@@ -306,7 +369,7 @@ At most `max_rows` rows; `truncated` tells whether the meter sent more.
 
 - Association: logical name referencing, conformance proposed `00 7E 1F`
   (get, set, action, selective access, multiple references, block
-  transfer with get), the link's `max_pdu`; the meter's answer decides
+  transfer with get, set and action), the link's `max_pdu`; the meter's answer decides
   what is used.
 - HDLC: SNRM with information fields of 2030 octets and windows of 1; the
   sizes the meter answers in its UA are used, APDUs longer than them are
@@ -316,6 +379,18 @@ At most `max_rows` rows; `truncated` tells whether the meter sent more.
 - Every request has its invoke id; an answer with another id is late and
   skipped (counted in the session, not an error).
 - Blocks of one answer at most 10 000, an answer at most 16 MiB.
+- A Set or Action request longer than the meter's PDU (its `max_pdu` of
+  the AARE) goes in blocks when the meter agreed to block transfer with
+  set or action: `Set-Request-With-First-Datablock` / `-With-Datablock`
+  (each block acknowledged by `Set-Response-Datablock`, the last answered
+  by `Set-Response-Last-Datablock`), `Action-Request-With-First-Pblock` /
+  `-With-Pblock` (acknowledged by `Action-Response-Next-Pblock`, the last
+  answered as a normal action). The blocks carry the A-XDR value or
+  argument, cut so each ciphered request still fits; all blocks of a
+  request share its invoke id. A wrong block number or answer ends the
+  association. A meter that did not agree to blocks is not sent a request
+  longer than its PDU: the write or call fails with "longer than the meter
+  takes". The request frames match those of Gurux DLMS.
 - HLS GMAC: security control `0x30`, `0x10` or `0x20` of suite 0 (no
   broadcast or dedicated key, no compression); IV = sender's system title
   ‖ counter; the tag over `SC ‖ AK` and the cipher text (or `SC ‖ AK ‖
@@ -340,7 +415,22 @@ wyrm-dlms-sim --listen 127.0.0.1:4060 --hdlc     # HDLC over TCP
 wyrm-dlms-sim --dial 127.0.0.1:4061              # dials a TCP listener of the link
 wyrm-dlms-sim --password 12345678                # LLS
 DLMS_SIM_EK=<32 hex> DLMS_SIM_AK=<32 hex> wyrm-dlms-sim --hls   # HLS GMAC
+wyrm-dlms-sim --push-every 10                    # a data notification every 10 s
+DLMS_SIM_EK=… DLMS_SIM_AK=… wyrm-dlms-sim --hls --dial 127.0.0.1:4061 \
+  --push-every 10 --push-only                    # a meter that only pushes
 ```
+
+Its push setup `0.0.25.9.0.255` lists its own logical name, the logical
+device name, the energy `1.0.1.8.0.255`, the voltage `1.0.32.7.0.255` and
+the clock; notifications go to client 102 (wrapper port, HDLC address),
+ciphered (`authenticated_encrypted`, system title `5759520012345678`)
+with `--hls`.
+
+A writable octet string `0.0.128.0.0.255` (class 1) whose method 1
+stores its argument takes long Set and Action requests in blocks (up to
+64 KiB); a request longer than its PDU sent whole is refused
+(`pdu-too-long`), and `Meter::blocks = false` makes it a meter without
+block transfer for set and action.
 
 It sends answers longer than its PDU (512) in blocks and HDLC information
 fields of 128 octets, so blocks and segmentation are exercised. In tests
@@ -365,9 +455,18 @@ counter, and can answer the client's challenge wrongly
 - HLS checked against the Green Book example and the simulator; not yet
   against another implementation (Gurux) or a real meter.
 - Short name referencing is not supported (logical names only).
-- Data notifications (push) are not taken; meters are polled.
-- Set and Action with blocks are not sent: one request must fit the
-  meter's PDU.
+- Pushes: over TCP and serial only (not UDP), security suite 0 with the
+  global unicast key, `general-glo-ciphering` (not general-ciphering or a
+  dedicated key); the notification's time is not the values' time; a
+  meter is not told to push (its push setup is configured with **Write
+  object** or by its maker). The highest counter of a meter's
+  notifications is kept in memory only: after the connection opens again
+  or the link restarts, the first ciphered notification that comes is
+  taken whatever its counter. Checked against notifications of Gurux DLMS
+  (plain and ciphered) and the simulator, not yet a real meter.
+- Set and Action with blocks: checked against request frames of Gurux
+  DLMS and the simulator, not yet a real meter. A meter that answers a
+  block with an error before the last one ends that request only.
 - The meter's unit is shown for points made from the book (their `unit`
   param); a point added by hand shows the `unit` it is given.
 - Tested against the simulator only, not yet against a real meter.
