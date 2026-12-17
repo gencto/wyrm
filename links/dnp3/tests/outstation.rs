@@ -462,8 +462,19 @@ struct Raw {
 }
 
 impl Raw {
+    /// Connects once the server listens (it binds after the link starts).
     fn connect(port: u16) -> Raw {
-        let io = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let mut tries = 0;
+        let io = loop {
+            match std::net::TcpStream::connect(("127.0.0.1", port)) {
+                Ok(io) => break io,
+                Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused && tries < 100 => {
+                    tries += 1;
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                Err(e) => panic!("connect: {e}"),
+            }
+        };
         io.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         Raw {
             io,
