@@ -90,7 +90,9 @@ impl EmbeddedHost for Drivers {
             "lorawan" => Tree::from_params(params).map(|_| ()),
             "bacnet" => Tree::from_params(params).map(|_| ()),
             "knx" => Tree::from_params(params).map(|_| ()),
-            "dnp3" | "iec104" | "dlms" | "mbus" | "can" | "wmbus" => Tree::from_params(params).map(|_| ()),
+            "dnp3" | "iec104" | "dlms" | "mbus" | "can" | "wmbus" => {
+                Tree::from_params(params).map(|_| ())
+            }
             "opcua" => Tree::from_params(params).map(|_| ()),
             "prometheus" => Tree::from_params(params).map(|_| ()),
             "s3" => wyrm_filestore::store::validate::<wyrm_link_s3::S3Store>(params),
