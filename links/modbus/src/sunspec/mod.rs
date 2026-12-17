@@ -276,8 +276,9 @@ pub struct Laid {
 #[derive(Debug, Clone, Default)]
 pub struct Layout {
     pub points: Vec<Laid>,
-    /// Groups not laid out (nested groups, or after one), and points the
-    /// device's model is too short for.
+    /// Groups not laid out (nested groups, or after one), points whose scale
+    /// factor the device's model is too short for, and how many points or
+    /// groups it has no registers for.
     pub left_out: Vec<String>,
     /// Points and groups past the model's registers.
     short: usize,
@@ -296,7 +297,7 @@ pub fn layout(m: &'static Model, prefix: &str, addr: u16, words: &[u16]) -> Layo
         }
         off += u32::from(pt.size);
     }
-    resolve(&mut out.points, &HashMap::new(), &top);
+    resolve(&mut out, 0, &HashMap::new(), &top);
     for (gi, g) in m.groups.iter().enumerate() {
         if g.nested {
             out.left_out
@@ -338,7 +339,7 @@ pub fn layout(m: &'static Model, prefix: &str, addr: u16, words: &[u16]) -> Layo
                 }
                 off += u32::from(pt.size);
             }
-            resolve(&mut out.points[from..], &local, &top);
+            resolve(&mut out, from, &local, &top);
         }
     }
     if out.short > 0 {
@@ -383,10 +384,17 @@ fn place(
     Some(a)
 }
 
-/// Scale factors of `points`: a point named in their group (`local`)
-/// first, then at the model's top.
-fn resolve(points: &mut [Laid], local: &HashMap<&str, u16>, top: &HashMap<&str, (u16, u32)>) {
-    for l in points {
+/// Scale factors of the points of `out` from `from` on: a point named in
+/// their group (`local`) first, then at the model's top. A point whose
+/// scale factor the model has no register for is left out: its value has
+/// no known scale.
+fn resolve(
+    out: &mut Layout,
+    from: usize,
+    local: &HashMap<&str, u16>,
+    top: &HashMap<&str, (u16, u32)>,
+) {
+    for mut l in out.points.split_off(from) {
         match l.pt.sf {
             Sf::None => {}
             Sf::Fixed(n) => l.sf_fixed = n,
@@ -395,8 +403,14 @@ fn resolve(points: &mut [Laid], local: &HashMap<&str, u16>, top: &HashMap<&str, 
                     .get(name)
                     .copied()
                     .or_else(|| top.get(name).map(|(a, _)| *a));
+                if l.sf_reg.is_none() {
+                    out.left_out
+                        .push(format!("{} (no scale factor {name})", l.id));
+                    continue;
+                }
             }
         }
+        out.points.push(l);
     }
 }
 

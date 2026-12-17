@@ -116,7 +116,39 @@ fn a_short_model_lays_out_what_it_has() {
     let laid = layout(m, "inverter", 0, &zeros(103, 10));
     assert!(laid.points.iter().any(|l| l.id == "inverter_a_sf"));
     assert!(!laid.points.iter().any(|l| l.id == "inverter_w"));
-    assert_eq!(laid.left_out.len(), 1, "{:?}", laid.left_out);
+    // its currents keep their scale factor; the voltages' one is past its end
+    let voltages = |n: &&String| n.contains("(no scale factor V_SF)");
+    assert!(laid.left_out.iter().filter(voltages).count() > 0);
+    assert!(laid
+        .points
+        .iter()
+        .all(|l| !matches!(l.pt.sf, Sf::Point(_)) || l.sf_reg.is_some()));
+    let count = |n: &&String| n.ends_with("past the model's length");
+    assert_eq!(
+        laid.left_out.iter().filter(count).count(),
+        1,
+        "{:?}",
+        laid.left_out
+    );
+}
+
+#[test]
+fn a_point_without_its_scale_factor_is_left_out() {
+    let m = model(123).unwrap();
+    let sf = m.points.iter().filter(|p| p.kind == Kind::Sunssf).count();
+    assert_eq!(sf, 3);
+    let len = u16::try_from(Pt::total(m.points) - 2).unwrap();
+    // the model ends after its first scale factor, WMaxLimPct_SF
+    let laid = layout(m, "controls", 0, &zeros(123, len - 2));
+    let find = |id: &str| laid.points.iter().find(|l| l.id == id);
+    assert!(find("controls_w_max_lim_pct").unwrap().sf_reg.is_some());
+    // points that take no scale factor stay
+    assert!(find("controls_conn").is_some());
+    for id in ["controls_out_pf_set", "controls_v_ar_max_pct"] {
+        assert!(find(id).is_none(), "{id}");
+        let named = |n: &&String| n.starts_with(&format!("{id} "));
+        assert_eq!(laid.left_out.iter().filter(named).count(), 1, "{id}");
+    }
 }
 
 #[test]

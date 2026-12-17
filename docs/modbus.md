@@ -711,7 +711,8 @@ hand-typed points. On a device of a master connection:
 - **Values:** scaled by their scale factor register, read in the same
   request (`sf_reg`); a value the device marks "not implemented" is a
   point error, not a number (`not_implemented`). A write reads the scale
-  factor first.
+  factor first. A point whose scale factor is past the end of the device's
+  model is not made; `left_out` names it.
 - **Known models:** 1, 101–103, 111–113, 120–124, 160, 201–204, 211–214,
   701–705, 713, 714, 802–804. Others are listed as `known: false`; read
   them with `read_registers`. Curves and schedules (groups inside groups)
