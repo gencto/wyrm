@@ -44,6 +44,7 @@ pub fn single(x: f64) -> Option<f32> {
 
 /// `x` rounded into `lo..=hi` as a whole number of `T` (the simulator's
 /// own values).
+#[cfg(any(test, feature = "sim"))]
 pub fn clamped<T: TryFrom<i64> + Into<f64> + Copy>(x: f64, lo: T, hi: T) -> Option<T> {
     let whole = wyrm_core::value::whole(x.round().clamp(lo.into(), hi.into())).ok()?;
     T::try_from(whole).ok()
