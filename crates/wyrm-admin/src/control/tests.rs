@@ -188,7 +188,9 @@ fn the_repository_is_read_again_after_a_failure_and_every_hour() {
     assert_eq!(secs(u32::MAX), 300);
 }
 
-use super::{repository_retry, Control, ControlConfig, ALARM_LINK, DQL_LINK, SCHEDULER_LINK};
+use super::{
+    repository_retry, Control, ControlConfig, ALARM_LINK, DQL_LINK, SCHEDULER_LINK, UPLINK_LINK,
+};
 use crate::audit::AuditOp;
 use wyrm_core::Perm;
 
@@ -724,6 +726,29 @@ fn the_dql_key_is_pinned_and_not_trusted_by_itself() {
     let other = ctl.embedded_link_config("mock", Vec::new()).unwrap();
     assert!(other.limited_keys.iter().any(dql));
     assert!(crate::registry::validate_new_link_id(DQL_LINK).is_err());
+}
+
+/// ADR 0070: the embedded uplink's key as the DQL link's (`write`, this site's `downstream`,
+/// subject `link:uplink`), for the commands of Home Assistant upstreams; the uplink itself
+/// does not trust it, and with the uplink off nobody does.
+#[test]
+fn the_uplink_key_is_pinned_and_not_trusted_by_itself() {
+    let ctl = control("uplink-key", true, |_| {});
+    ctl.prepare_uplink();
+    assert!(ctl.uplink_runs());
+    let k = ctl.uplink_limited_key().expect("a key");
+    assert_eq!(k.cap, wyrm_core::Perm::Write);
+    assert_eq!(k.scopes, vec!["wy/s/downstream".to_owned()]);
+    assert_eq!(k.subject.as_deref(), Some("link:uplink"));
+    let uplink = |k: &wyrm_link_sdk::LimitedKey| k.subject.as_deref() == Some("link:uplink");
+    let own = ctl.embedded_link_config(UPLINK_LINK, Vec::new()).unwrap();
+    assert!(!own.limited_keys.iter().any(uplink));
+    let other = ctl.embedded_link_config("mock", Vec::new()).unwrap();
+    assert!(other.limited_keys.iter().any(uplink));
+    let off = control("uplink-off", false, |_| {});
+    off.prepare_uplink();
+    assert!(off.uplink_limited_key().is_none());
+    assert!(!off.link_trust().1.iter().any(uplink));
 }
 
 /// ADR 0034: the embedded alarm link has its keys (its sealed store) but writes nothing, so

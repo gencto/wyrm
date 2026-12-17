@@ -968,7 +968,10 @@ failover.
   the liveliness token `wy/<site>/sys/broker`: a router without the token,
   or whose token has been gone for `WYRM_BROKER_WAIT_S` (15 s), is left for
   the next endpoint. The token is one key, so two brokers that claim one
-  site are never both served by a link. Links the broker supervises get
+  site are never both served by a link. The link also remembers the
+  highest broker term it served (`hello` carries it; "Warm standby"
+  below) and passes over a broker with a lower one, a former active that
+  has not stepped down yet, at most once per endpoint in a row. Links the broker supervises get
   the broker's own endpoint and die with it, so they need no list.
 - Gateway clients: the Dart `WyrmGateway.loginAny([url1, url2], …)` logs
   in on the first gateway that answers and keeps the credentials, so its
@@ -1027,13 +1030,17 @@ Set it up once:
 
    A witness cannot tell a host whether the other host is active. When
    both hosts reach a witness but not each other (a firewall between
-   them, a hung process), both would be active. Add a lease arbiter on a
-   third host to close that case (section "Lease arbiter" below):
+   them, a hung process), both would be active. A lease arbiter on a
+   third host closes that case (section "Lease arbiter" below), and a
+   pair needs one:
    ```json5
    standby: { peer: "quic/10.0.0.2:7449", takeover_s: 10, primary: true,
               witness: ["10.0.0.254:443"], arbiter: ["10.0.0.3:7450"] },
    ```
-   Without `arbiter` the broker logs a warning at start.
+   A pair without `arbiter` is refused at start. To run one all the same
+   (a test bench, a site that accepts two active brokers until the hosts
+   see each other again), say so: `unsafe_without_arbiter: true` in the
+   `standby` section; the broker then logs a warning at start.
 2. On the broker that has run (host A), export the site's keys with a
    passphrase of at least 12 characters, and carry the file to host B:
    ```bash
@@ -1049,10 +1056,24 @@ Set it up once:
    `sys/standby_lag` 0 once it has caught up.
 
 What happens at a failover: host A goes; after `takeover_s` (three
-times that for a host that is not primary), and while a witness answers,
-host B logs `standby: promoted`, opens the broker on the followed
-`data_dir`, and the links, gateway clients and upstream brokers that know
-both addresses (section "Several endpoints") come to it.
+times that for a host that is not primary), and while a witness answers
+and the arbiters grant it the lease, host B logs `standby: promoted`,
+opens the broker on the followed `data_dir`, and the links, gateway
+clients and upstream brokers that know both addresses (section "Several
+endpoints") come to it. Count on the longer wait: when the primary is
+the one that fails, the other host takes over after three times
+`takeover_s` (30 s with the default 10), plus a few seconds for the
+router and the links (measured: `docs/backlog.md` §13,
+test `standby_cost_and_takeover`).
+
+Every promotion takes the next *term*: one more than the highest term the
+host knows (its own, or the one the active's pages carried), kept in
+`data_dir/standby/term` before the broker opens. The active shows it as
+`sys/broker_term` (0 for a broker without a standby) and puts it in the
+`promoted` audit record. A process link with several endpoints remembers
+the highest term it served and passes over a broker with a lower one (a
+former active that has not stepped down yet), at most once per endpoint
+in a row; then it serves it with a warning.
 
 There is no automatic failback. When host A comes back it finds host B
 active, follows it (`standby: following`) and stays the standby, primary
@@ -1060,10 +1081,13 @@ or not: a switch back would cost another gap. To make host A active
 again, stop `wyrmd` on host B at a quiet moment; host A takes over after
 `takeover_s` and host B, started again, follows it.
 
-The primary rule matters only when both hosts became active across a split
-that has healed: the one that is not primary sees the primary's broker
-token, steps down and follows it. What it wrote while it was active is
-moved aside on that host, not merged:
+When both hosts are active (a split that has healed, or a host that hung
+and resumed after the other took over), each asks the other for its term
+every 5 s: the one with the lower term steps down and follows the other,
+and on equal terms the one that is not primary does. The broker promoted
+later stays: the links went to it. (A peer that runs a version before
+terms is ranked by the primary rule alone.) What the one that steps down
+wrote while it was active is moved aside on that host, not merged:
 - registry, flow and user records: as `state.stale.<n>` (and
   `flows/state.stale.<n>`, `gateway/users.stale.<n>`);
 - files the active does not hold or holds otherwise (sealed stores of the
@@ -1092,9 +1116,22 @@ its standby to wait (up to 60 s, released as soon as the router is up),
 so a rebuild never looks like a failure. With a standby connected each
 rebuild starts 2.5 s later, for the standby to read that.
 
-Each change of role is an audit record by `system`: `promoted`, or
-`demoted` with the reason (the primary is back; cut off; another broker
+Each change of role is an audit record by `system`: `promoted` with the
+term, or `demoted` with the reason (the other broker is active with a
+newer term, or the primary with the same term; cut off; another broker
 holds the arbiters' lease; the lease ran out and the standby is quiet).
+
+What a pair costs: the standby runs no router and no link; it polls the
+active once a second (three WALs, the storage journal, the history
+journal; the file list every fifth poll). Without a `standby` section
+none of this runs and the active answers no replication query: a single
+broker pays nothing for the feature. Measured on an x86_64 container
+(debug build, an embedded mock link of 8 points at 20 Hz, no history
+watched): the standby 0.8 % of one core and 90 MiB RSS, the active
++1.1 % CPU and +2 MiB with its standby, the peer link about 1.3 kB/s in
+all; the history rows the active records go over it as well. Run
+`cargo test --release -p wyrmd --test e2e_standby standby_cost_and_takeover
+-- --ignored --nocapture` on the target board for its own figures.
 
 #### Lease arbiter
 

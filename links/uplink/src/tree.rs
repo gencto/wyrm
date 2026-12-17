@@ -1,13 +1,15 @@
 //! Node and action meta of the uplink's tree (ADR 0035), paths relative to the link root:
 //!
 //! ```text
-//! ""                 add_mqtt, add_sparkplug, add_thingsboard, add_azure, add_aws (config)
+//! ""                 add_mqtt, add_sparkplug, add_thingsboard, add_azure, add_aws,
+//!                    add_homeassistant (config)
 //! stats/…            upstreams, connected, published, dropped
 //! <name>             attrs kind, origin (runtime | config), select
 //!   status           connecting | connected | waiting | failed | disabled
 //!   error, url, connected_since, published, dropped, queued, last_publish,
 //!   last_sent, backlog (the names every output shows, ADR 0056)
 //!   enabled          writable at config (a runtime upstream)
+//!   entities, commands, commands_refused (Home Assistant only)
 //!   edit, set_password, test_connection, remove (config)
 //! ```
 
@@ -31,6 +33,31 @@ pub const LEAVES: [(&str, TypeCode, &str); 10] = [
     ("last_sent", TypeCode::String, "UTC time of the last send, the name every output shows (ADR 0056)."),
     ("backlog", TypeCode::Number, "Values waiting to be sent, the name every output shows (ADR 0056)."),
 ];
+wyrm_core::name_enum! {
+    /// The leaves of a Home Assistant upstream besides [`LEAVES`] (ADR 0070).
+    pub enum HaLeaf as "home assistant leaf" {
+        Entities => "entities",
+        Commands => "commands",
+        CommandsRefused => "commands_refused",
+    }
+}
+
+impl HaLeaf {
+    pub fn meta(self) -> NodeMeta {
+        NodeMeta::leaf(TypeCode::Number).attr(
+            "description",
+            match self {
+                HaLeaf::Entities => "Points announced to Home Assistant now.",
+                HaLeaf::Commands => "Commands from Home Assistant the points' links took.",
+                HaLeaf::CommandsRefused => {
+                    "Commands not sent (off, retained, not a writable entity, outside the \
+                     author's rights, a bad payload) or refused by the point's link; the log \
+                     says why."
+                }
+            },
+        )
+    }
+}
 /// Nodes one upstream takes: the folder, the leaves, `enabled`.
 pub const NODES_PER_UPSTREAM: usize = 2 + LEAVES.len();
 

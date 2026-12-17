@@ -16,9 +16,13 @@
 //! no witness is cut off and must not control the plant. A promotion is a
 //! plain `Daemon::open` on the followed `data_dir`.
 //!
+//! Every promotion takes the next term (`standby/term`, the highest term
+//! seen in the active's pages plus one), kept before the daemon opens.
+//!
 //! An active broker of a pair steps down and follows again when
-//! * it is not primary and sees the primary's broker token (both became
-//!   active across a split that has healed), or
+//! * the other host is active too with a higher term, or with the same
+//!   term while this one is not primary ([`outranked`]: a split that has
+//!   healed, or this host hung and resumed after a takeover), or
 //! * it reaches no witness and its standby has stopped asking, for half the
 //!   takeover time ([`isolated`]): it is the cut-off side, and the other
 //!   side takes over only after the full takeover time.
@@ -40,6 +44,9 @@ use wyrm_core::clock::now_ms;
 use wyrm_core::Value;
 use wyrm_state::replicate::Follower;
 use zenoh::Session;
+
+mod decode;
+use decode::term_of;
 
 /// `standby` in `wyrmd.json5`.
 #[derive(Debug, Clone, Deserialize)]
@@ -65,9 +72,17 @@ pub struct StandbySection {
     /// host): with them, a standby takes over only once a majority grants
     /// it the site's lease, and an active broker that another host has
     /// taken it from steps down (a split where both hosts still reach a
-    /// witness). Optional; one or an odd number.
+    /// witness). One or an odd number; required unless
+    /// `unsafe_without_arbiter` says that the operator accepts that split
+    /// (amendment 2026-12-16).
     #[serde(default)]
     pub arbiter: Vec<String>,
+    /// Run the pair without lease arbiters: a split where both hosts still
+    /// reach a witness but not each other makes both brokers active until
+    /// they see each other again. Off by default: a pair without
+    /// `arbiter` is refused unless this is `true`.
+    #[serde(default)]
+    pub unsafe_without_arbiter: bool,
 }
 
 /// One TCP connect to a witness may take this long.
@@ -139,6 +154,11 @@ impl StandbySection {
         }
         if self.arbiter.len() > 9 {
             return Err("standby.arbiter: at most 9".into());
+        }
+        match (self.arbiter.is_empty(), self.unsafe_without_arbiter) {
+            (true, false) => return Err("standby.arbiter: at least one lease arbiter (`wyrmd arbiter serve` on a third host): without one a split where both hosts reach a witness but not each other makes both brokers active; set standby.unsafe_without_arbiter: true to accept that".into()),
+            (false, true) => return Err("standby.unsafe_without_arbiter: true, but standby.arbiter names arbiters: drop one of the two".into()),
+            _ => {}
         }
         Ok(())
     }
@@ -470,12 +490,13 @@ enum FetchError {
 
 /// Copy what the active has beyond us, store by store. `Err` when the
 /// active did not answer (it is away or this session is dead). `hold` gets
-/// the active's hold from its registry page.
+/// the active's hold from its registry page, `term` the highest term seen.
 async fn sync_wals(
     session: &Session,
     prefix: &str,
     stores: &mut [Followed],
     hold: &mut Option<Instant>,
+    term: &mut Term,
     forks: &mut Forks,
 ) -> Result<(), SyncError> {
     for s in stores.iter_mut() {
@@ -489,6 +510,9 @@ async fn sync_wals(
             let answer = ask(session, &key).await?;
             if s.name == "state" {
                 *hold = hold_of(&answer);
+                if let Some(t) = term_of(&answer) {
+                    term.saw(t);
+                }
             }
             let page = replication::parse_page(answer).ok_or(SyncError::BadPage)?;
             if page.chain != s.follower.chain() {
@@ -523,6 +547,47 @@ async fn sync_wals(
         }
     }
     Ok(())
+}
+
+/// The highest term this host knows of (ADR 0036, amendment 2026-12-16):
+/// its own [`replication::TERM_FILE`], raised by every registry page of an
+/// active with a higher one. A promotion takes the next number.
+struct Term {
+    data_dir: PathBuf,
+    known: u64,
+}
+
+impl Term {
+    fn load(data_dir: &Path) -> Self {
+        Self {
+            data_dir: data_dir.to_owned(),
+            known: replication::read_term(data_dir),
+        }
+    }
+
+    /// The active's page carried `t`: kept when it is higher. A write that
+    /// fails is tried again with the next page; the number in memory counts
+    /// for the promotion all the same.
+    fn saw(&mut self, t: u64) {
+        if t <= self.known {
+            return;
+        }
+        if let Err(e) = replication::write_term(&self.data_dir, t) {
+            tracing::warn!("standby: {}: {e}", replication::TERM_FILE);
+        }
+        self.known = t;
+    }
+
+    /// Take the next term for a promotion and keep it before the daemon
+    /// opens: a promotion whose term is not on disk could be repeated with
+    /// the same number after a restart.
+    fn promote(&mut self) -> Result<u64, Error> {
+        let next = self.known.max(replication::read_term(&self.data_dir)) + 1;
+        replication::write_term(&self.data_dir, next)
+            .map_err(|e| format!("standby: {}: {e}", replication::TERM_FILE))?;
+        self.known = next;
+        Ok(next)
+    }
 }
 
 /// What the standby holds of the replicated files: the active's listing
@@ -1162,6 +1227,7 @@ const OPEN_WAIT: Duration = Duration::from_secs(30);
 /// The fields are in the reverse order of their opening: they are dropped last opened
 /// first.
 struct Replicas {
+    term: Term,
     forks: Forks,
     own: BTreeMap<String, u64>,
     aside: Option<Aside>,
@@ -1211,6 +1277,7 @@ impl Replicas {
         let own = own_sinks(&cfg.data_dir, was_active.then_some(&history))?;
         let forks = Forks::load(&cfg.data_dir);
         Ok(Self {
+            term: Term::load(&cfg.data_dir),
             forks,
             own,
             aside,
@@ -1234,7 +1301,15 @@ impl Replicas {
         hold: &mut Option<Instant>,
         complete: bool,
     ) -> Result<(), SyncError> {
-        sync_wals(session, prefix, &mut self.stores, hold, &mut self.forks).await?;
+        sync_wals(
+            session,
+            prefix,
+            &mut self.stores,
+            hold,
+            &mut self.term,
+            &mut self.forks,
+        )
+        .await?;
         sync_storage(
             session,
             prefix,
@@ -1439,7 +1514,8 @@ pub async fn follow_with(
             _ = &mut shutdown => return Ok(Outcome::Stopped),
             _ = async { match deadline { Some(d) => tokio::time::sleep_until(d).await, None => std::future::pending().await } } => {
                 if may_take_over(sb, arbiters.as_ref(), &mut away.no_witness_said).await {
-                    tracing::warn!("standby: the active has been away for {takeover:?}: taking over");
+                    let term = rep.term.promote()?;
+                    tracing::warn!(term, "standby: the active has been away for {takeover:?}: taking over");
                     return Ok(Outcome::Takeover);
                 }
                 away.retry_at = Some(Instant::now() + POLL);
@@ -1483,7 +1559,8 @@ pub async fn follow_with(
                 _ = async { match deadline { Some(d) => tokio::time::sleep_until(d).await, None => std::future::pending().await } } => {
                     if may_take_over(sb, arbiters.as_ref(), &mut away.no_witness_said).await {
                         let _ = session.close().await;
-                        tracing::warn!("standby: the active has been away for {takeover:?}: taking over");
+                        let term = rep.term.promote()?;
+                        tracing::warn!(term, "standby: the active has been away for {takeover:?}: taking over");
                         return Ok(Outcome::Takeover);
                     }
                     away.retry_at = Some(Instant::now() + POLL);
@@ -1517,29 +1594,58 @@ pub async fn follow_with(
     }
 }
 
-/// For a broker that is active and not primary: resolves when the
-/// primary's broker token is seen on the peer (both are active: this one
-/// steps down). Pending for ever on the primary.
-pub async fn primary_is_back(cfg: &Config) {
+/// For an active broker of a pair: resolves when the other host is active
+/// too and outranks this one (both became active across a split that has
+/// healed, or this host hung and resumed after a takeover): the caller
+/// steps down and follows it. The peer outranks this host with a higher
+/// term (it was promoted later: the links went to it), or with the same
+/// term when this host is not primary (amendment 2026-12-16). A peer
+/// built before terms is ranked as before: the primary stays. The returned
+/// text is the audit detail.
+pub async fn outranked(cfg: &Config) -> &'static str {
     let Some(sb) = cfg.standby.as_ref() else {
         return std::future::pending().await;
     };
-    if sb.primary {
-        return std::future::pending().await;
-    }
     let Ok(files) = standby_cert(cfg) else {
         return std::future::pending().await;
     };
+    let own = replication::read_term(&cfg.data_dir);
     let broker = format!("wy/{}/sys/broker", cfg.site);
+    let term_key = format!(
+        "{}/{}",
+        replication::replication_key(&cfg.site),
+        replication::TERM
+    );
     loop {
         tokio::time::sleep(PRIMARY_CHECK).await;
-        if let Ok(session) = open_session(cfg, &sb.peer, &files).await {
-            let present = token_present(&session, &broker).await;
-            let _ = session.close().await;
-            if present {
-                return;
-            }
+        let Ok(session) = open_session(cfg, &sb.peer, &files).await else {
+            continue;
+        };
+        let peer = match ask(&session, &term_key).await {
+            Ok(v) => term_of(&v),
+            Err(_) => None,
+        };
+        let why = match peer {
+            Some(t) => rank(own, sb.primary, t),
+            None => (!sb.primary && token_present(&session, &broker).await)
+                .then_some("the primary broker is back"),
+        };
+        let _ = session.close().await;
+        if let Some(why) = why {
+            return why;
         }
+    }
+}
+
+/// Whether an active broker of term `own` steps down for an active peer of
+/// term `peer`: the higher term stays, on a tie the primary.
+fn rank(own: u64, primary: bool, peer: u64) -> Option<&'static str> {
+    if peer > own {
+        Some("the other broker is active with a newer term")
+    } else if peer == own && !primary {
+        Some("the primary broker is active with the same term")
+    } else {
+        None
     }
 }
 
@@ -1627,7 +1733,48 @@ mod tests {
             primary: false,
             witness: witness.iter().map(|w| w.to_string()).collect(),
             arbiter: Vec::new(),
+            unsafe_without_arbiter: true,
         }
+    }
+
+    /// A pair needs an arbiter, or says that it runs without one
+    /// (amendment 2026-12-16); both at once is refused.
+    #[test]
+    fn an_arbiter_is_required_unless_refused_in_words() {
+        let mut s = section(&["h:1"]);
+        s.unsafe_without_arbiter = false;
+        let e = s.validate(true).unwrap_err().to_string();
+        assert!(e.contains("unsafe_without_arbiter"), "{e}");
+        s.arbiter = vec!["arb.plant:7450".into()];
+        assert!(s.validate(true).is_ok());
+        s.unsafe_without_arbiter = true;
+        assert!(s.validate(true).is_err(), "arbiters and the opt-out");
+    }
+
+    /// The higher term stays; on a tie the primary.
+    #[test]
+    fn the_higher_term_stays() {
+        assert!(
+            rank(3, true, 4).is_some(),
+            "a newer term outranks the primary"
+        );
+        assert!(rank(4, false, 3).is_none());
+        assert!(rank(4, false, 4).is_some(), "a tie: the other is primary");
+        assert!(rank(4, true, 4).is_none());
+    }
+
+    /// A promotion takes the next term above what this host kept and what
+    /// the active's pages carried, and keeps it on disk.
+    #[test]
+    fn a_promotion_takes_the_next_term() {
+        let d = scratch("term");
+        let mut t = Term::load(&d);
+        assert_eq!(t.known, 0);
+        t.saw(5);
+        t.saw(2);
+        assert_eq!(replication::read_term(&d), 5);
+        assert_eq!(t.promote().unwrap(), 6);
+        assert_eq!(Term::load(&d).known, 6);
     }
 
     #[test]

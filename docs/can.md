@@ -130,7 +130,7 @@ warning when the bridge is not on loopback).
 | `byte_order` | `little` | `little` = Intel (`@1`), the start bit is the least significant; `big` = Motorola (`@0`), the start bit is the most significant, DBC numbering. |
 | `value_type` | `unsigned` | `unsigned`, `signed`, `float32`, `float64` (`SIG_VALTYPE_`), `bool`. |
 | `factor`, `offset` | 1, 0 | physical = raw × factor + offset. |
-| `min`, `max` | 0, 0 | A write outside is refused; equal: no range. |
+| `minimum`, `maximum` | 0, 0 | A write outside is refused; equal: no range. |
 | `unit` | empty | |
 | `mux_value` | -1 | The switch value this signal belongs to; -1: every frame. |
 | `values` | empty | The value table, `0=Off,1=On`: the point is an enum. |
@@ -147,7 +147,10 @@ every J1939 PGN and source; the framework reads those tables every 100 ms
 and publishes what changed. A message sent once shows its value until the
 next one. A tx message's points show what is on the bus: the kernel's echo
 of our frame (SocketCAN) or the frame as the bridge took it — never what
-was asked before it was sent.
+was asked before it was sent. A write that cannot be sent (bus off, a
+socket error) is answered with its error and changes nothing: no later
+frame sends it. A remote frame (RTR) carries no data: it shows in
+`recent_frames` only.
 
 ## 5. Errors and quality
 
@@ -201,7 +204,8 @@ refused with its line.
 - Transport protocol: a BAM is reassembled; a CMDT between two other nodes
   is reassembled from its packets (passively); a CMDT to our address is
   answered (CTS for up to 16 packets, EOMA, Abort on a timeout). We send
-  more than 8 bytes by BAM to global only (50 ms between packets).
+  more than 8 bytes by BAM to global only (50 ms between packets), one
+  BAM after the other on a connection.
 - Address claim: with an address, a NAME and `transmit`, the link claims
   its address when the connection opens and sends nothing else for 250 ms.
   A Request for Address Claimed is answered. A claim of our address with a
