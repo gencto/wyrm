@@ -47,6 +47,7 @@ wyrm-link-dnp3.workspace = true
 wyrm-link-iec104.workspace = true
 wyrm-link-dlms.workspace = true
 wyrm-link-mbus.workspace = true
+wyrm-link-wmbus.workspace = true
 wyrm-link-opcua.workspace = true
 wyrm-link-prometheus.workspace = true
 wyrm-filestore.workspace = true
