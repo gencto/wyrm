@@ -81,6 +81,20 @@
       }
     },
     {
+      "id": "iec104",
+      "crate": "wyrm-link-iec104",
+      "title": "IEC 60870-5-104",
+      "summary": "IEC 60870-5-104 and IEC 60870-5-101 stations (interrogation, spontaneous data, commands, register book) and WYRM as an IEC 104 controlled station, with IEC 62351-3 TLS and redundancy",
+      "category": "Equipment",
+      "version": "0.3.0",
+      "wyrm_link": 1,
+      "min_broker": "0.1.0",
+      "forms": {
+        "builtin": "iec104",
+        "process": "iec104"
+      }
+    },
+    {
       "id": "dlms",
       "crate": "wyrm-link-dlms",
       "title": "DLMS/COSEM",
