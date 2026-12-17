@@ -3,8 +3,9 @@
 
 use serde_json::{json, Value as Json};
 
-use crate::api::{Fail, Outgoing, Platform, RawMethod, Update};
-use crate::model::Format;
+use crate::api::{BlocksShape, Extra, Fail, Outgoing, Platform, RawMethod, Update};
+use crate::model::{parse_api, Format};
+use crate::render::Escape;
 
 fn numeric_or_at(c: &str) -> Result<(), String> {
     let d = c.strip_prefix('-').unwrap_or(c);
@@ -44,6 +45,7 @@ pub const CHATTY: Platform = Platform {
     name: "chatty",
     display: "Chatty",
     default_api: "https://api.chatty.example",
+    api_about: "",
     formats: &[Format::Html, Format::Markdown, Format::Plain],
     token_about: "",
     token_hint: "token",
@@ -56,6 +58,14 @@ pub const CHATTY: Platform = Platform {
     blocks: false,
     per_chat_us: 0,
     bearer: false,
+    url_token: false,
+    titles: false,
+    sender: false,
+    parse_api,
+    deliver: None,
+    blocks_about: "JSON (an array)",
+    blocks_escape: Escape::JsonMrkdwn,
+    blocks_shape: BlocksShape::Array,
     check_token: |_| true,
     check_chat: numeric_or_at,
     check_thread: number,
@@ -71,12 +81,14 @@ pub const CHATTY: Platform = Platform {
     raw_refused_params: &[],
     poll: |_, _| None,
     updates: |_| Vec::<Update>::new(),
+    extra: Extra::NONE,
 };
 
 pub const QUIET: Platform = Platform {
     name: "quiet",
     display: "Quiet",
     default_api: "https://quiet.example",
+    api_about: "",
     formats: &[Format::Mrkdwn, Format::Plain],
     inbound: false,
     command_buttons: false,
