@@ -126,7 +126,7 @@
       "id": "can",
       "crate": "wyrm-link-can",
       "title": "CAN",
-      "summary": "CAN buses over SocketCAN (CAN FD) or a cannelloni UDP bridge: frames, DBC signals, J1939 with DM1",
+      "summary": "CAN buses over SocketCAN (CAN FD) or a cannelloni UDP bridge: frames, DBC signals, J1939 with DM1, CANopen nodes",
       "category": "Equipment",
       "version": "0.3.0",
       "wyrm_link": 1,

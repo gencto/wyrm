@@ -1,0 +1,177 @@
+; A small CANopen IO module (CiA 401 layout) for the CANopen tests.
+[FileInfo]
+FileName=io8.eds
+FileVersion=1
+Description=WYRM test IO module
+
+[DeviceInfo]
+VendorName=WYRM
+VendorNumber=0x12345678
+ProductName=IO 8
+ProductNumber=2
+
+[MandatoryObjects]
+SupportedObjects=2
+1=0x1000
+2=0x1018
+
+[1000]
+ParameterName=Device type
+ObjectType=0x7
+DataType=0x0007
+AccessType=ro
+DefaultValue=0x000F0191
+PDOMapping=0
+
+[1008]
+ParameterName=Manufacturer device name
+ObjectType=0x7
+DataType=0x0009
+AccessType=const
+PDOMapping=0
+
+[1400]
+ParameterName=RPDO1 communication parameter
+ObjectType=0x9
+SubNumber=2
+
+[1400sub0]
+ParameterName=Highest sub-index supported
+DataType=0x0005
+AccessType=const
+DefaultValue=2
+
+[1400sub1]
+ParameterName=COB-ID used by RPDO
+DataType=0x0007
+AccessType=rw
+DefaultValue=$NODEID+0x200
+
+[1600]
+ParameterName=RPDO1 mapping parameter
+ObjectType=0x9
+SubNumber=2
+
+[1600sub0]
+ParameterName=Number of mapped objects
+DataType=0x0005
+AccessType=rw
+DefaultValue=1
+
+[1600sub1]
+ParameterName=Mapped object 1
+DataType=0x0007
+AccessType=rw
+DefaultValue=0x62000108
+
+[1800]
+ParameterName=TPDO1 communication parameter
+ObjectType=0x9
+SubNumber=2
+
+[1800sub0]
+ParameterName=Highest sub-index supported
+DataType=0x0005
+AccessType=const
+DefaultValue=5
+
+[1800sub1]
+ParameterName=COB-ID used by TPDO
+DataType=0x0007
+AccessType=rw
+DefaultValue=$NODEID+0x180
+
+[1801]
+ParameterName=TPDO2 communication parameter
+ObjectType=0x9
+SubNumber=2
+
+[1801sub1]
+ParameterName=COB-ID used by TPDO
+DataType=0x0007
+AccessType=rw
+DefaultValue=0x80000280
+
+[1A00]
+ParameterName=TPDO1 mapping parameter
+ObjectType=0x9
+SubNumber=3
+
+[1A00sub0]
+ParameterName=Number of mapped objects
+DataType=0x0005
+AccessType=rw
+DefaultValue=2
+
+[1A00sub1]
+ParameterName=Mapped object 1
+DataType=0x0007
+AccessType=rw
+DefaultValue=0x60000108
+
+[1A00sub2]
+ParameterName=Mapped object 2
+DataType=0x0007
+AccessType=rw
+DefaultValue=0x64010110
+
+[2000]
+ParameterName=Setpoint
+ObjectType=0x7
+DataType=0x0006
+AccessType=rw
+DefaultValue=0
+PDOMapping=0
+
+[6000]
+ParameterName=Read input 8-bit
+ObjectType=0x8
+SubNumber=2
+
+[6000sub0]
+ParameterName=Number of inputs
+DataType=0x0005
+AccessType=ro
+DefaultValue=1
+
+[6000sub1]
+ParameterName=Input 1-8
+DataType=0x0005
+AccessType=ro
+PDOMapping=1
+DefaultValue=0
+
+[6200]
+ParameterName=Write output 8-bit
+ObjectType=0x8
+SubNumber=2
+
+[6200sub0]
+ParameterName=Number of outputs
+DataType=0x0005
+AccessType=ro
+DefaultValue=1
+
+[6200sub1]
+ParameterName=Output 1-8
+DataType=0x0005
+AccessType=rww
+PDOMapping=1
+DefaultValue=0
+
+[6401]
+ParameterName=Read analog input 16-bit
+ObjectType=0x8
+SubNumber=2
+
+[6401sub0]
+ParameterName=Number of analog inputs
+DataType=0x0005
+AccessType=ro
+DefaultValue=1
+
+[6401sub1]
+ParameterName=Analog input 1
+DataType=0x0003
+AccessType=ro
+PDOMapping=1

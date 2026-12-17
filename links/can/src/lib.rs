@@ -25,6 +25,7 @@
 #![forbid(unsafe_code)]
 
 pub mod bus;
+pub mod canopen;
 pub mod dbc;
 pub mod frame;
 pub mod import;
@@ -34,6 +35,8 @@ pub mod signal;
 pub mod sim;
 
 use bus::{Bus, BusCfg, BusId, BusState, J1939Cfg, PortCfg, SendError, Task};
+use canopen::node::CanopenDev;
+use canopen::{CoType, CobId};
 use frame::{Frame, Key};
 use j1939::{Dm, Lamp, LampState, Name};
 use signal::{ByteOrder, Layout, Scale, ValueType};
@@ -47,8 +50,8 @@ use wyrm_core::{ActionMeta, NodeMeta, Perm, Status, TypeCode, Value};
 use wyrm_link_sdk::driver::params::ParamSpec;
 // Traits (type namespace) beside the derive macros of the same name.
 use wyrm_link_sdk::driver::{
-    branch, Converted, Driver, DriverError, FolderImport, Framework, Level, ParamEnum, Params,
-    PointId, Target,
+    branch, Converted, Driver, DriverError, FolderImport, Framework, Later, Level, ParamEnum,
+    Params, PointId, Target,
 };
 use wyrm_link_sdk::{Args, LinkError, ParamEnum, Params};
 
@@ -118,6 +121,34 @@ pub struct SocketCanParams {
     pub name: String,
     #[param(default = 750, min = 100, max = 10000, display = "TP timeout (ms)")]
     pub tp_timeout_ms: u32,
+    #[param(
+        default = false,
+        display = "CANopen",
+        desc = "read heartbeats, emergencies and SDO answers of CANopen nodes"
+    )]
+    pub canopen: bool,
+    #[param(
+        default = 0,
+        min = 0,
+        max = 60_000,
+        display = "SYNC every (ms)",
+        desc = "CANopen: send SYNC this often (needs transmit); 0: never"
+    )]
+    pub sync_ms: u32,
+    #[param(
+        default = false,
+        display = "Add CANopen nodes",
+        desc = "a node heard (boot-up, heartbeat, emergency) is added as a device"
+    )]
+    pub add_nodes: bool,
+    #[param(
+        default = 127,
+        min = 1,
+        max = 127,
+        display = "Nodes at most",
+        desc = "nodes added by themselves at most"
+    )]
+    pub max_nodes: u32,
 }
 
 /// CAN frames in UDP datagrams (cannelloni), to a bridge on another host.
@@ -156,6 +187,54 @@ pub struct UdpParams {
     pub name: String,
     #[param(default = 750, min = 100, max = 10000, display = "TP timeout (ms)")]
     pub tp_timeout_ms: u32,
+    #[param(
+        default = false,
+        display = "CANopen",
+        desc = "read heartbeats, emergencies and SDO answers of CANopen nodes"
+    )]
+    pub canopen: bool,
+    #[param(
+        default = 0,
+        min = 0,
+        max = 60_000,
+        display = "SYNC every (ms)",
+        desc = "CANopen: send SYNC this often (needs transmit); 0: never"
+    )]
+    pub sync_ms: u32,
+    #[param(
+        default = false,
+        display = "Add CANopen nodes",
+        desc = "a node heard (boot-up, heartbeat, emergency) is added as a device"
+    )]
+    pub add_nodes: bool,
+    #[param(
+        default = 127,
+        min = 1,
+        max = 127,
+        display = "Nodes at most",
+        desc = "nodes added by themselves at most"
+    )]
+    pub max_nodes: u32,
+}
+
+/// The CANopen fields of a connection, checked.
+fn canopen_of(
+    canopen: bool,
+    sync_ms: u32,
+    add_nodes: bool,
+    transmit: bool,
+) -> wyrm_link_sdk::Result<()> {
+    if !canopen && (sync_ms > 0 || add_nodes) {
+        return Err(LinkError::invalid_parameter(
+            "canopen: SYNC and added nodes need the CANopen layer",
+        ));
+    }
+    if sync_ms > 0 && !transmit {
+        return Err(LinkError::invalid_parameter(
+            "sync_ms: SYNC is sent, so it needs transmit",
+        ));
+    }
+    Ok(())
 }
 
 /// The J1939 fields of a connection, checked.
@@ -213,6 +292,7 @@ impl Params for SocketCanConn {
             ));
         }
         let j1939 = j1939_of(p.j1939, p.address, &p.name, p.tp_timeout_ms, p.transmit)?;
+        canopen_of(p.canopen, p.sync_ms, p.add_nodes, p.transmit)?;
         Ok(SocketCanConn { p, j1939 })
     }
 
@@ -241,6 +321,7 @@ impl Params for UdpConn {
             .parse()
             .map_err(|e| LinkError::invalid_parameter(format!("host: an IP address ({e})")))?;
         let j1939 = j1939_of(p.j1939, p.address, &p.name, p.tp_timeout_ms, p.transmit)?;
+        canopen_of(p.canopen, p.sync_ms, p.add_nodes, p.transmit)?;
         Ok(UdpConn {
             remote: SocketAddr::new(ip, p.port),
             p,
@@ -273,6 +354,7 @@ impl Conn {
                 fd: c.p.fd,
                 transmit: c.p.transmit,
                 j1939: c.j1939.clone(),
+                canopen: c.p.canopen,
             },
             Conn::Udp(c) => BusCfg {
                 port: PortCfg::Udp {
@@ -282,13 +364,22 @@ impl Conn {
                 fd: c.p.fd,
                 transmit: c.p.transmit,
                 j1939: c.j1939.clone(),
+                canopen: c.p.canopen,
             },
+        }
+    }
+
+    /// `(sync_ms, add_nodes, max_nodes)` of the CANopen layer.
+    fn canopen(&self) -> (u32, bool, u32) {
+        match self {
+            Conn::SocketCan(c) => (c.p.sync_ms, c.p.add_nodes, c.p.max_nodes),
+            Conn::Udp(c) => (c.p.sync_ms, c.p.add_nodes, c.p.max_nodes),
         }
     }
 
     fn filters(&self) -> bool {
         match self {
-            Conn::SocketCan(c) => c.p.filters == Filters::Auto && c.j1939.is_none(),
+            Conn::SocketCan(c) => c.p.filters == Filters::Auto && c.j1939.is_none() && !c.p.canopen,
             Conn::Udp(_) => false,
         }
     }
@@ -518,6 +609,8 @@ pub enum Dev {
     Message(MessageDev),
     #[param(name = "pgn", display = "J1939 PGN")]
     Pgn(PgnDev),
+    #[param(name = "canopen_node", display = "CANopen node")]
+    Canopen(CanopenDev),
 }
 
 impl Dev {
@@ -525,6 +618,8 @@ impl Dev {
         match self {
             Dev::Message(d) => d.p.direction,
             Dev::Pgn(d) => d.p.direction,
+            // its RPDOs are written point by point (`rpdo`)
+            Dev::Canopen(_) => Direction::Rx,
         }
     }
 
@@ -532,6 +627,7 @@ impl Dev {
         let ms = match self {
             Dev::Message(d) => d.p.timeout_ms,
             Dev::Pgn(d) => d.p.timeout_ms,
+            Dev::Canopen(_) => 0,
         };
         (ms > 0).then(|| Duration::from_millis(ms.into()))
     }
@@ -540,6 +636,7 @@ impl Dev {
         let ms = match self {
             Dev::Message(d) => d.p.cycle_ms,
             Dev::Pgn(d) => d.p.cycle_ms,
+            Dev::Canopen(_) => 0,
         };
         (ms > 0 && self.direction() == Direction::Tx).then(|| Duration::from_millis(ms.into()))
     }
@@ -548,6 +645,7 @@ impl Dev {
         match self {
             Dev::Message(d) => &d.initial,
             Dev::Pgn(d) => &d.initial,
+            Dev::Canopen(_) => &[],
         }
     }
 
@@ -555,6 +653,10 @@ impl Dev {
         match self {
             Dev::Message(d) => TxKey::Raw(d.key),
             Dev::Pgn(d) => TxKey::Pgn(d.p.pgn, d.p.destination),
+            // never sent whole: an RPDO's payload is keyed by its COB-ID
+            Dev::Canopen(d) => TxKey::Raw(canopen::std_key(
+                canopen::COB_SDO_RX + u32::from(d.p.node_id),
+            )),
         }
     }
 }
@@ -577,6 +679,44 @@ pub enum View {
     DmCount,
     /// The trouble codes as text.
     DmFaults,
+    /// CANopen: an object read (and written) by SDO (`index`, `subindex`,
+    /// `data_type`), every `poll_s`.
+    Sdo,
+    /// CANopen: an object in a TPDO (`pdo`, `cob_id`, `start_bit`,
+    /// `length`, `data_type`).
+    Tpdo,
+    /// CANopen: an object in an RPDO the link sends (writable).
+    Rpdo,
+    /// CANopen: the node's NMT state.
+    NmtState,
+    /// CANopen: the error code of the last emergency (0: none or reset).
+    EmcyCode,
+    /// CANopen: the error register of the last emergency.
+    ErrorRegister,
+    /// CANopen: the last emergency as text.
+    Emcy,
+    /// CANopen: emergencies received.
+    EmcyCount,
+    /// CANopen: boot-ups seen.
+    BootCount,
+}
+
+impl View {
+    /// A view of a CANopen node.
+    fn canopen(self) -> bool {
+        matches!(
+            self,
+            View::Sdo
+                | View::Tpdo
+                | View::Rpdo
+                | View::NmtState
+                | View::EmcyCode
+                | View::ErrorRegister
+                | View::Emcy
+                | View::EmcyCount
+                | View::BootCount
+        )
+    }
 }
 
 wyrm_core::name_enum! {
@@ -654,6 +794,54 @@ pub struct PointParams {
         desc = "dm_lamp: mil, red_stop, amber_warning or protect"
     )]
     pub lamp: String,
+    #[param(
+        default = "",
+        display = "Index",
+        placeholder = "0x6000",
+        desc = "CANopen sdo: the object's index"
+    )]
+    pub index: String,
+    #[param(default = 0, min = 0, max = 255, display = "Sub-index")]
+    pub subindex: u8,
+    #[param(
+        enum,
+        default = "u8",
+        display = "Data type",
+        desc = "CANopen: the object's type"
+    )]
+    pub data_type: CoType,
+    #[param(
+        default = 1,
+        min = 1,
+        max = 512,
+        display = "PDO",
+        desc = "CANopen tpdo/rpdo: its number"
+    )]
+    pub pdo: u16,
+    #[param(
+        default = "",
+        display = "COB-ID",
+        placeholder = "$NODEID+0x180",
+        desc = "CANopen tpdo/rpdo; empty: the default of PDO 1-4"
+    )]
+    pub cob_id: String,
+    #[param(
+        default = 1.0,
+        min = 0.05,
+        max = 86_400.0,
+        display = "Poll every (s)",
+        desc = "CANopen sdo: how often it is read"
+    )]
+    pub poll_s: f64,
+}
+
+/// The CANopen part of a point, checked.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CoPoint {
+    pub index: u16,
+    pub sub: u8,
+    pub ty: CoType,
+    pub cob: Option<CobId>,
 }
 
 /// One point, checked: its layout, scale and value names.
@@ -665,6 +853,7 @@ pub struct Point {
     /// Value names by raw value, for an enum point: indices `0..n`.
     names: Vec<(i64, String)>,
     lamp: Lamp,
+    co: Option<CoPoint>,
 }
 
 fn value_names(text: &str) -> wyrm_link_sdk::Result<Vec<(i64, String)>> {
@@ -709,6 +898,7 @@ impl Params for Point {
                 ));
             }
         }
+        let (layout, value_type, co) = canopen::node::point_of(&p, layout)?;
         let names = value_names(&p.values)?;
         let lamp = match LampParam::from_name(p.lamp.trim()) {
             Some(LampParam::Mil) => Lamp::Mil,
@@ -723,13 +913,14 @@ impl Params for Point {
         };
         Ok(Point {
             scale: Scale {
-                ty: p.value_type,
+                ty: value_type,
                 factor: p.factor,
                 offset: p.offset,
             },
             layout,
             names,
             lamp,
+            co,
             p,
         })
     }
@@ -747,13 +938,13 @@ impl Point {
             .extract(data)
             .map_err(|e| DriverError::Point(e.to_string()))?;
         if self.p.j1939_na {
-            if let Some(why) = j1939::not_a_value(raw, self.p.length) {
+            if let Some(why) = j1939::not_a_value(raw, self.layout.len) {
                 return Err(DriverError::Point(why.into()));
             }
         }
         if !self.names.is_empty() {
             let n = match self.scale.ty {
-                ValueType::Signed => signal::sign_extend(raw, self.p.length),
+                ValueType::Signed => signal::sign_extend(raw, self.layout.len),
                 _ => i64::try_from(raw).unwrap_or(i64::MAX),
             };
             return match self.names.iter().position(|(m, _)| *m == n) {
@@ -761,7 +952,7 @@ impl Point {
                 None => Err(DriverError::Point(format!("raw value {n} has no name"))),
             };
         }
-        Ok(self.scale.decode(raw, self.p.length))
+        Ok(self.scale.decode(raw, self.layout.len))
     }
 
     /// The raw bits of `v`.
@@ -783,7 +974,7 @@ impl Point {
                 offset: 0.0,
             };
             return plain
-                .encode(&Value::Int(*n), self.p.length)
+                .encode(&Value::Int(*n), self.layout.len)
                 .map_err(|e| DriverError::Point(e.to_string()));
         }
         if self.p.min < self.p.max {
@@ -797,7 +988,7 @@ impl Point {
             }
         }
         self.scale
-            .encode(v, self.p.length)
+            .encode(v, self.layout.len)
             .map_err(|e| DriverError::Point(e.to_string()))
     }
 }
@@ -825,6 +1016,8 @@ pub struct Plan {
     running: Mutex<Option<Running>>,
     /// The layout of the multiplexer switch, when the device has one.
     mux: Option<Layout>,
+    /// How long a poll may wait for SDO answers.
+    budget: Duration,
 }
 
 /// The open bus as the driver holds it.
@@ -837,6 +1030,11 @@ pub struct Transport {
     keys: BTreeSet<Key>,
     filtered: Option<BTreeSet<Key>>,
     note: Option<String>,
+    /// CANopen: the last NMT start the link sent to each node on its own.
+    started: BTreeMap<u8, canopen::node::Started>,
+    /// CANopen: nodes heard first, for a connection that adds them.
+    arrivals: Option<tokio::sync::mpsc::Receiver<u8>>,
+    _sync: Option<Task>,
 }
 
 fn send_error(e: SendError) -> DriverError {
@@ -906,6 +1104,7 @@ impl Transport {
                 bus.send_j1939(d.p.pgn, d.p.priority, d.p.destination, &data)
                     .await
             }
+            Dev::Canopen(_) => Err(SendError::Refused),
         }
     }
 }
@@ -913,6 +1112,9 @@ impl Transport {
 /// Start what a device runs on its own: the cycle of a tx message and the
 /// requests of a PGN.
 fn start_tasks(t: &Transport, dev: &Dev) -> Vec<Task> {
+    if let Dev::Canopen(d) = dev {
+        return canopen::node::start_tasks(&t.bus, d);
+    }
     let mut tasks = Vec::new();
     if let Some(period) = dev.cycle() {
         let payloads = Arc::clone(&t.payloads);
@@ -963,6 +1165,7 @@ fn last_of(
             None => state.frames.get(&d.key),
         },
         Dev::Pgn(d) => state.pgn(d.p.pgn, d.p.source),
+        Dev::Canopen(_) => None,
     }?;
     Some((seen.data.clone(), seen.at, seen.rate(), seen.count))
 }
@@ -992,6 +1195,17 @@ fn view_value(
                 _ => Value::Str(dm.text()),
             })
         }
+        View::Sdo
+        | View::Tpdo
+        | View::Rpdo
+        | View::NmtState
+        | View::EmcyCode
+        | View::ErrorRegister
+        | View::Emcy
+        | View::EmcyCount
+        | View::BootCount => Err(DriverError::Point(
+            "a CANopen view: the device must be a canopen_node".into(),
+        )),
     }
 }
 
@@ -1313,6 +1527,15 @@ fn create_raw(a: CreateRaw) -> Result<FolderImport, LinkError> {
     })
 }
 
+wyrm_core::name_enum! {
+    /// The device actions whose answer is a folder of points.
+    pub enum FolderAction as "folder action" {
+        CreateRawPoints => "create_raw_points",
+        ReadPdoMapping => "read_pdo_mapping",
+        ImportEds => "import_eds",
+    }
+}
+
 pub struct CanDriver;
 
 impl Driver for CanDriver {
@@ -1341,6 +1564,16 @@ impl Driver for CanDriver {
         let bus = Bus::open(cfg)
             .await
             .map_err(|e| DriverError::Transport(e.to_string()))?;
+        let (sync_ms, add_nodes, _) = conn.canopen();
+        let arrivals = add_nodes.then(|| bus.arrivals());
+        let sync = (sync_ms > 0).then(|| {
+            bus.every(Duration::from_millis(sync_ms.into()), |bus| async move {
+                let f = canopen::plain(canopen::COB_SYNC, Vec::new());
+                if let Err(e) = bus.send(&f).await {
+                    tracing::debug!("SYNC not sent: {e}");
+                }
+            })
+        });
         Ok(Transport {
             bus,
             opened: Instant::now(),
@@ -1349,6 +1582,9 @@ impl Driver for CanDriver {
             keys: BTreeSet::new(),
             filtered: None,
             note,
+            started: BTreeMap::new(),
+            arrivals,
+            _sync: sync,
         })
     }
 
@@ -1374,6 +1610,7 @@ impl Driver for CanDriver {
             points: points.to_vec(),
             running: Mutex::new(None),
             mux,
+            budget: canopen::node::poll_budget(dev, points),
         }
     }
 
@@ -1398,6 +1635,10 @@ impl Driver for CanDriver {
                     _tasks: start_tasks(t, dev),
                 });
             }
+        }
+        if let Dev::Canopen(d) = dev {
+            canopen::node::size_rpdos(t, d, plan);
+            return canopen::node::poll(t, d, plan).await;
         }
         if let (Dev::Message(d), Some(layout)) = (dev, plan.mux) {
             t.bus.watch_mux(d.key, layout);
@@ -1472,6 +1713,9 @@ impl Driver for CanDriver {
         p: &Point,
         v: &Value,
     ) -> Result<(), DriverError> {
+        if let Dev::Canopen(d) = dev {
+            return canopen::node::write(t, d, p, v).await;
+        }
         if !p.p.writable || p.p.view != View::Signal {
             return Err(DriverError::Point("point is read-only".into()));
         }
@@ -1491,25 +1735,32 @@ impl Driver for CanDriver {
     }
 
     fn point_meta(p: &Point) -> NodeMeta {
+        let decoded = matches!(p.p.view, View::Signal | View::Sdo | View::Tpdo | View::Rpdo);
+        let text =
+            p.co.is_some_and(|c| matches!(c.ty, CoType::VisibleString | CoType::OctetString));
         let ty = match p.p.view {
-            View::Signal if !p.names.is_empty() => TypeCode::Enum,
-            View::Signal => match p.p.value_type {
+            _ if decoded && text && p.p.view == View::Sdo => TypeCode::String,
+            _ if decoded && !p.names.is_empty() => TypeCode::Enum,
+            _ if decoded => match p.scale.ty {
                 ValueType::Bool => TypeCode::Bool,
                 _ => TypeCode::Number,
             },
-            View::Raw | View::DmFaults => TypeCode::String,
-            View::DmLamp => TypeCode::Enum,
-            View::Count | View::Rate | View::AgeMs | View::DmCount => TypeCode::Number,
+            View::Raw | View::DmFaults | View::Emcy => TypeCode::String,
+            View::DmLamp | View::NmtState => TypeCode::Enum,
+            _ => TypeCode::Number,
         };
         let mut m = NodeMeta::leaf(ty);
-        if p.p.view == View::Signal && !p.names.is_empty() {
+        if ty == TypeCode::Enum && decoded {
             m = m.enum_values(p.names.iter().map(|(_, n)| n.as_str()));
         }
         if p.p.view == View::DmLamp {
             m = m.enum_values(LampState::NAMES.iter().copied());
         }
+        if p.p.view == View::NmtState {
+            m = m.enum_values(canopen::NmtState::NAMES.iter().copied());
+        }
         let unit = match p.p.view {
-            View::Signal => p.p.unit.as_str(),
+            _ if decoded => p.p.unit.as_str(),
             View::Rate => "1/s",
             View::AgeMs => "ms",
             _ => "",
@@ -1517,15 +1768,24 @@ impl Driver for CanDriver {
         if !unit.is_empty() {
             m = m.unit(unit);
         }
-        m.writable(if p.p.writable && p.p.view == View::Signal {
+        let writable = p.p.writable && matches!(p.p.view, View::Signal | View::Sdo | View::Rpdo);
+        m.writable(if writable {
             Writable::Write
         } else {
             Writable::Never
         })
     }
 
-    fn poll_period(_p: &Point) -> Duration {
-        TICK
+    fn poll_period(p: &Point) -> Duration {
+        if p.p.view == View::Sdo {
+            Duration::from_secs_f64(p.p.poll_s.max(0.05))
+        } else {
+            TICK
+        }
+    }
+
+    fn poll_timeout(conn: &Conn, plan: &Plan) -> Duration {
+        Self::io_timeout(conn) + plan.budget
     }
 
     fn ping_period(_dev: &Dev) -> Option<Duration> {
@@ -1575,7 +1835,11 @@ impl Driver for CanDriver {
                         .display("Send frame")
                         .result(map),
                 ),
-            ],
+            ]
+            .into_iter()
+            .chain(canopen::node::conn_actions())
+            .collect(),
+            Level::Device if kind == "canopen_node" => canopen::node::node_actions(),
             Level::Device => {
                 let mut v = vec![(
                     "create_raw_points",
@@ -1606,12 +1870,18 @@ impl Driver for CanDriver {
     }
 
     fn reads_folder(action: &str) -> bool {
-        action == "create_raw_points"
+        FolderAction::from_name(action).is_some()
     }
 
     fn convert_folder(action: &str, args: &Value) -> Result<FolderImport, LinkError> {
         match action {
             "create_raw_points" => create_raw(CreateRaw::decode(args.clone())?),
+            "read_pdo_mapping" => {
+                canopen::node::convert_mapping(canopen::node::MappingAnswer::decode(args.clone())?)
+            }
+            "import_eds" => {
+                canopen::node::import_eds(canopen::node::ImportEds::decode(args.clone())?)
+            }
             _ => Err(LinkError::not_supported(format!("action {action}"))),
         }
     }
@@ -1654,8 +1924,95 @@ impl Driver for CanDriver {
                 <()>::decode(args)?;
                 faults(t, dev)
             }
+            (Target::Connection, a) if canopen::node::is_conn_action(a) => {
+                if !t.bus.cfg().canopen {
+                    return Err(LinkError::not_supported("the connection's CANopen is off"));
+                }
+                match a {
+                    "canopen_nodes" => {
+                        <()>::decode(args)?;
+                        Ok(canopen::node::nodes(t))
+                    }
+                    "nmt_all" => canopen::node::nmt(t, 0, canopen::node::Nmt::decode(args)?).await,
+                    // `scan_nodes`: `invoke_later`
+                    _ => Err(LinkError::not_supported(format!("action {action}"))),
+                }
+            }
+            (
+                Target::Device {
+                    dev: Dev::Canopen(d),
+                    ..
+                },
+                a,
+            ) => {
+                if !t.bus.cfg().canopen {
+                    return Err(LinkError::not_supported("the connection's CANopen is off"));
+                }
+                match a {
+                    "nmt" => {
+                        canopen::node::nmt(t, d.p.node_id, canopen::node::Nmt::decode(args)?).await
+                    }
+                    "emergencies" => {
+                        <()>::decode(args)?;
+                        Ok(canopen::node::emergencies(t, d))
+                    }
+                    // `sdo_read`, `sdo_write`, `read_pdo_mapping`: `invoke_later`
+                    // the file is read by `convert_folder`, on the link task
+                    "import_eds" => Ok(args),
+                    _ => Err(LinkError::not_supported(format!("action {action}"))),
+                }
+            }
             _ => Err(LinkError::not_supported(format!("action {action}"))),
         }
+    }
+
+    /// The SDO actions: answered off the owner task, so polls and writes
+    /// go on (each transfer takes its turn with the polls of its node).
+    fn invoke_later(
+        t: &mut Transport,
+        _conn: &Conn,
+        target: Target<'_, Self>,
+        action: &str,
+        args: &Value,
+    ) -> Option<Later> {
+        let node = match (target, action) {
+            (Target::Connection, "scan_nodes") => None,
+            (
+                Target::Device {
+                    dev: Dev::Canopen(d),
+                    ..
+                },
+                "sdo_read" | "sdo_write" | "read_pdo_mapping",
+            ) => Some(d.clone()),
+            _ => return None,
+        };
+        let bus = t.bus.clone();
+        let action = action.to_owned();
+        let args = args.clone();
+        Some(Box::pin(async move {
+            if let Some(why) = bus.dead() {
+                return Err(LinkError::new(Status::Disconnected, why));
+            }
+            if !bus.cfg().canopen {
+                return Err(LinkError::not_supported("the connection's CANopen is off"));
+            }
+            match node {
+                None => canopen::node::scan(bus, canopen::node::ScanNodes::decode(args)?).await,
+                Some(d) => match action.as_str() {
+                    "sdo_read" => {
+                        canopen::node::sdo_read(bus, d, canopen::node::SdoRead::decode(args)?).await
+                    }
+                    "sdo_write" => {
+                        canopen::node::sdo_write(bus, d, canopen::node::SdoWrite::decode(args)?)
+                            .await
+                    }
+                    _ => {
+                        let a = canopen::node::ReadMapping::decode(args)?;
+                        canopen::node::read_mapping(bus, d, a).await
+                    }
+                },
+            }
+        }))
     }
 
     fn root_imports() -> Vec<(&'static str, ActionMeta)> {
@@ -1677,5 +2034,25 @@ impl Driver for CanDriver {
 
     fn status_note(t: &Transport) -> Option<String> {
         t.note.clone()
+    }
+
+    fn listens(conn: &Conn) -> bool {
+        conn.canopen().1
+    }
+
+    async fn arrivals(
+        t: &mut Transport,
+    ) -> Result<wyrm_link_sdk::driver::Arrival<Dev>, DriverError> {
+        match t.arrivals.as_mut() {
+            Some(rx) => match rx.recv().await {
+                Some(n) => canopen::node::arrival(n),
+                None => Err(DriverError::Transport("the bus stopped".into())),
+            },
+            None => std::future::pending().await,
+        }
+    }
+
+    fn max_devices(conn: &Conn) -> usize {
+        usize::try_from(conn.canopen().2).unwrap_or(127)
     }
 }

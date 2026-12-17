@@ -4,9 +4,10 @@
 //! answers J1939 requests, can contend for the link's J1939 address, and
 //! records every frame the link sends.
 
+use crate::canopen::{self, sdo};
 use crate::frame::{self, BusError, Frame, Key, Rx};
 use crate::j1939::{self, J1939Id, Name};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -32,6 +33,135 @@ struct Inner {
     /// A node that claims the same address with this NAME.
     contender: Option<(Name, u8)>,
     seq: u8,
+    /// CANopen nodes by id.
+    nodes: BTreeMap<u8, CoNode>,
+}
+
+/// A TPDO a simulated node sends: COB-ID, period, mapped objects.
+struct SimTpdo {
+    cob: u32,
+    period: Duration,
+    next: Instant,
+    map: Vec<(u16, u8)>,
+}
+
+/// A simulated CANopen node: an object dictionary behind an SDO server,
+/// NMT, heartbeat, node guarding and TPDOs (sent while operational).
+struct CoNode {
+    od: BTreeMap<(u16, u8), Vec<u8>>,
+    read_only: BTreeSet<(u16, u8)>,
+    state: u8,
+    heartbeat: Option<(Duration, Instant)>,
+    boot: bool,
+    toggle: bool,
+    silent: bool,
+    server: sdo::Server,
+    tpdos: Vec<SimTpdo>,
+}
+
+impl CoNode {
+    /// The frames this node answers `f` with.
+    fn on_frame(&mut self, n: u8, f: &Frame) -> Vec<Frame> {
+        if f.key.extended || self.silent {
+            return Vec::new();
+        }
+        let id = f.key.id;
+        if id == canopen::COB_NMT {
+            let (Some(&cs), Some(&to)) = (f.data.first(), f.data.get(1)) else {
+                return Vec::new();
+            };
+            if to != 0 && to != n {
+                return Vec::new();
+            }
+            match cs {
+                0x01 => self.state = 0x05,
+                0x02 => self.state = 0x04,
+                0x80 => self.state = 0x7F,
+                0x81 | 0x82 => {
+                    self.state = 0x7F;
+                    return vec![canopen::plain(
+                        canopen::COB_NMT_ERROR + u32::from(n),
+                        vec![0],
+                    )];
+                }
+                _ => {}
+            }
+            return Vec::new();
+        }
+        if id == canopen::COB_NMT_ERROR + u32::from(n) && f.rtr {
+            let b = self.state | if self.toggle { 0x80 } else { 0 };
+            self.toggle = !self.toggle;
+            return vec![canopen::plain(id, vec![b])];
+        }
+        if id == canopen::COB_SDO_RX + u32::from(n) {
+            let od = &self.od;
+            let ro = &self.read_only;
+            let served = self.server.on_request(
+                &f.data,
+                |i, s| od.get(&(i, s)).cloned().ok_or(0x0602_0000),
+                |i, s| {
+                    if ro.contains(&(i, s)) {
+                        Err(0x0601_0002)
+                    } else {
+                        Ok(())
+                    }
+                },
+            );
+            let answer = match served {
+                None => return Vec::new(),
+                Some(sdo::Served::Answer(a)) => a,
+                Some(sdo::Served::Stored {
+                    index,
+                    sub,
+                    data,
+                    answer,
+                }) => {
+                    self.od.insert((index, sub), data);
+                    answer
+                }
+            };
+            return vec![canopen::plain(
+                canopen::COB_SDO_TX + u32::from(n),
+                answer.to_vec(),
+            )];
+        }
+        Vec::new()
+    }
+
+    /// The frames due now: boot-up, heartbeat, TPDOs.
+    fn due(&mut self, n: u8, now: Instant) -> Vec<Frame> {
+        let mut out = Vec::new();
+        if self.silent {
+            return out;
+        }
+        let hb = canopen::COB_NMT_ERROR + u32::from(n);
+        if self.boot {
+            self.boot = false;
+            self.state = 0x7F;
+            out.push(canopen::plain(hb, vec![0]));
+        }
+        if let Some((period, next)) = &mut self.heartbeat {
+            if *next <= now {
+                *next = now + *period;
+                out.push(canopen::plain(hb, vec![self.state]));
+            }
+        }
+        if self.state == 0x05 {
+            for t in &mut self.tpdos {
+                if t.next <= now {
+                    t.next = now + t.period;
+                    let data: Vec<u8> = t
+                        .map
+                        .iter()
+                        .flat_map(|k| self.od.get(k).cloned().unwrap_or_default())
+                        .take(8)
+                        .collect();
+                    out.push(canopen::plain(t.cob, data));
+                }
+            }
+        }
+        out
+    }
 }
 
 /// A running simulator; it stops when dropped.
@@ -104,7 +234,17 @@ async fn run(sock: Arc<UdpSocket>, peer: SocketAddr, inner: Arc<Mutex<Inner>>) {
                 };
                 for r in rx {
                     let Rx::Frame(f) = r else { continue };
-                    lock(&inner).received.push(f.clone());
+                    let answers: Vec<Frame> = {
+                        let mut i = lock(&inner);
+                        i.received.push(f.clone());
+                        i.nodes
+                            .iter_mut()
+                            .flat_map(|(n, node)| node.on_frame(*n, &f))
+                            .collect()
+                    };
+                    for a in answers {
+                        put(&sock, peer, &inner, &[a]).await;
+                    }
                     if !f.key.extended {
                         continue;
                     }
@@ -134,14 +274,19 @@ async fn run(sock: Arc<UdpSocket>, peer: SocketAddr, inner: Arc<Mutex<Inner>>) {
                 let now = Instant::now();
                 let due: Vec<Frame> = {
                     let mut i = lock(&inner);
-                    i.cyclic
+                    let mut due: Vec<Frame> = i
+                        .cyclic
                         .values_mut()
                         .filter(|c| c.next <= now)
                         .map(|c| {
                             c.next = now + c.period;
                             c.frame.clone()
                         })
-                        .collect()
+                        .collect();
+                    for (n, node) in &mut i.nodes {
+                        due.extend(node.due(*n, now));
+                    }
+                    due
                 };
                 if !due.is_empty() {
                     put(&sock, peer, &inner, &due).await;
@@ -264,6 +409,83 @@ impl Sim {
     /// The frames the link sent.
     pub fn received(&self) -> Vec<Frame> {
         lock(&self.inner).received.clone()
+    }
+}
+
+impl Sim {
+    /// Add CANopen node `n` with the object dictionary `od`; it boots
+    /// (boot-up, then pre-operational) on the next step.
+    pub fn canopen(&self, n: u8, od: &[((u16, u8), Vec<u8>)]) {
+        lock(&self.inner).nodes.insert(
+            n,
+            CoNode {
+                od: od.iter().cloned().collect(),
+                read_only: BTreeSet::new(),
+                state: 0x7F,
+                heartbeat: None,
+                boot: true,
+                toggle: false,
+                silent: false,
+                server: sdo::Server::default(),
+                tpdos: Vec::new(),
+            },
+        );
+    }
+
+    fn node<R>(&self, n: u8, f: impl FnOnce(&mut CoNode) -> R) -> Option<R> {
+        lock(&self.inner).nodes.get_mut(&n).map(f)
+    }
+
+    /// Send a heartbeat of node `n` every `period`.
+    pub fn heartbeat(&self, n: u8, period: Duration) {
+        self.node(n, |c| c.heartbeat = Some((period, Instant::now())));
+    }
+
+    /// Send a TPDO of node `n` on `cob` every `period` while operational:
+    /// the bytes of the `map`ped objects, in order.
+    pub fn tpdo(&self, n: u8, cob: u32, period: Duration, map: &[(u16, u8)]) {
+        self.node(n, |c| {
+            c.tpdos.push(SimTpdo {
+                cob,
+                period,
+                next: Instant::now(),
+                map: map.to_vec(),
+            });
+        });
+    }
+
+    /// Set an object of node `n`.
+    pub fn set_object(&self, n: u8, index: u16, sub: u8, data: Vec<u8>) {
+        self.node(n, |c| c.od.insert((index, sub), data));
+    }
+
+    /// An object of node `n`.
+    pub fn object(&self, n: u8, index: u16, sub: u8) -> Option<Vec<u8>> {
+        self.node(n, |c| c.od.get(&(index, sub)).cloned()).flatten()
+    }
+
+    /// Refuse SDO writes of an object of node `n`.
+    pub fn read_only(&self, n: u8, index: u16, sub: u8) {
+        self.node(n, |c| c.read_only.insert((index, sub)));
+    }
+
+    /// Node `n` stops (or starts again) sending and answering.
+    pub fn silence(&self, n: u8, silent: bool) {
+        self.node(n, |c| c.silent = silent);
+    }
+
+    /// The NMT state byte of node `n`.
+    pub fn nmt_state(&self, n: u8) -> Option<u8> {
+        self.node(n, |c| c.state)
+    }
+
+    /// Send an emergency of node `n`.
+    pub async fn emcy(&self, n: u8, code: u16, register: u8, data: [u8; 5]) {
+        let [lo, hi] = code.to_le_bytes();
+        let mut d = vec![lo, hi, register];
+        d.extend_from_slice(&data);
+        let f = canopen::plain(canopen::COB_EMCY + u32::from(n), d);
+        put(&self.sock, self.peer, &self.inner, &[f]).await;
     }
 }
 

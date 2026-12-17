@@ -5,15 +5,20 @@ CAN FD frames on a Linux SocketCAN interface (`can0`), or frames carried
 over UDP by a cannelloni bridge from a CAN port on another host. Signals
 are decoded as a DBC file lays them out, and J1939 (SAE J1939-21/-71/-73/-81)
 is built in: parameter groups, the transport protocol up to 1785 bytes,
-the address claim, requests and the DM1/DM2 trouble codes. It runs on the
+the address claim, requests and the DM1/DM2 trouble codes. CANopen (CiA
+301) nodes are a device kind of their own (§9): NMT, heartbeat and node
+guarding, SDO, PDOs from an EDS/DCF or from the node's own mapping, and
+emergencies. It runs on the
 driver framework (ADR 0004), so connections, devices and points have the
 same actions, states and quality as every framework link
-([`docs/links.md`](links.md)). Design: ADR 0063.
+([`docs/links.md`](links.md)). Design: ADR 0063, CANopen ADR 0072.
 
 Code: `links/can` (`wyrm-link-can`). Everything is in the crate: the
 signal codec (`src/signal.rs`), the DBC reader (`src/dbc.rs`), frames and
 the cannelloni datagram (`src/frame.rs`), J1939 (`src/j1939.rs`), the bus
-task (`src/bus.rs`) and the DBC import (`src/import.rs`). SocketCAN goes
+task (`src/bus.rs`), the DBC import (`src/import.rs`) and CANopen
+(`src/canopen/`: the protocol, the SDO client `sdo.rs`, the EDS/DCF reader
+`eds.rs`, the driver's part `node.rs`). SocketCAN goes
 through the `socketcan` crate (Linux only).
 
 ## 1. Run it
@@ -65,10 +70,12 @@ warning when the bridge is not on loopback).
 ```
 <connection>              one bus: socketcan | udp_bridge
   status, error
-  bus_info, seen_ids, recent_frames, send_frame
-  <device>                one message: by CAN identifier (message) or J1939 PGN (pgn)
+  bus_info, seen_ids, recent_frames, send_frame; canopen_nodes, nmt_all, scan_nodes
+  <device>                one message: by CAN identifier (message) or J1939 PGN (pgn);
+                          or a CANopen node (canopen_node)
     status, error
     create_raw_points; pgn: request, faults
+    canopen_node: nmt, sdo_read, sdo_write, emergencies, read_pdo_mapping, import_eds
     [<folder>/…]          up to 4 folders deep
       <point>             a signal of the message, a view of the frame, or a part of DM1/DM2
 ```
@@ -88,12 +95,17 @@ warning when the bridge is not on loopback).
 | `address` | 254 | Our J1939 address; 254 is no address (listen only). |
 | `name` | empty | Our J1939 NAME as 16 hex digits; needed with an address and `transmit`. |
 | `tp_timeout_ms` | 750 | A transport session without a frame for this long is dropped. |
+| `canopen` | false | Read the heartbeats, boot-ups, emergencies and SDO answers of CANopen nodes (§9). |
+| `sync_ms` | 0 | CANopen: send SYNC (0x080) this often; needs `transmit`. 0: never. |
+| `add_nodes` | false | CANopen: a node heard for the first time (boot-up, heartbeat, emergency) is added as the device `node_<n>`. |
+| `max_nodes` | 127 | Nodes added that way at most. |
 
 ### UDP bridge (`add_udp_bridge`)
 
 `host`, `port` (the bridge, default `127.0.0.1:20000`), `listen_port`
 (ours, default 20000; 0 = any), and `fd`, `transmit`, `j1939`, `address`,
-`name`, `tp_timeout_ms` as above. Frames come only from the bridge's IP.
+`name`, `tp_timeout_ms`, `canopen`, `sync_ms`, `add_nodes`, `max_nodes` as
+above. Frames come only from the bridge's IP.
 
 ### Message (`add_message`)
 
@@ -121,11 +133,23 @@ warning when the bridge is not on loopback).
 | `direction`, `length` (up to 1785), `timeout_ms`, `cycle_ms`, `initial`, `node` | | As for a message. More than 8 bytes travel by the transport protocol (a BAM to global when we send). |
 | `request_s` | 0 | Send a Request for the PGN to `source` this often (VIN 65260, software id 65242, DM2 65227); 0: never. |
 
+### CANopen node (`add_canopen_node`)
+
+| Param | Default | Meaning |
+|---|---|---|
+| `node_id` | — | 1–127. |
+| `heartbeat_ms` | 0 | Heartbeat consumer time: no heartbeat for this long and the node is silent (device `failed`, `no heartbeat for … ms`). 0: not watched. |
+| `guard_ms` | 0 | Node guarding: ask the node (a remote frame on 0x700 + id) this often; needs `transmit`. 0: off. |
+| `life_factor` | 3 | Guarding: no answer for `guard_ms` × this and the node is silent. Answers whose toggle bit does not alternate are counted (`canopen_nodes`). |
+| `sdo_timeout_ms` | 500 | The wait for each SDO answer. A node that does not answer fails the poll's other SDO objects at once. |
+| `pdo_timeout_ms` | 0 | A TPDO not seen for this long: its points are stale. 0: never. |
+| `start_node` | false | Send NMT start once per boot-up, and again (every 2 s at most) while the node reports pre-operational; needs `transmit`. Not after a `stop` or `pre_operational` command of the link, until a `start` command or the node's next boot-up. |
+
 ### Point (`add_point`)
 
 | Param | Default | Meaning |
 |---|---|---|
-| `view` | `signal` | `signal`, `raw` (payload hex), `count` (frames seen), `rate` (frames/s), `age_ms` (since the last frame), `dm_lamp`, `dm_count`, `dm_faults`. |
+| `view` | `signal` | `signal`, `raw` (payload hex), `count` (frames seen), `rate` (frames/s), `age_ms` (since the last frame), `dm_lamp`, `dm_count`, `dm_faults`; on a CANopen node `sdo`, `tpdo`, `rpdo`, `nmt_state`, `emcy_code`, `error_register`, `emcy`, `emcy_count`, `boot_count` (§9). |
 | `start_bit`, `length` | 0, 8 | As the DBC writes them (`SG_ … : start|length@…`). |
 | `byte_order` | `little` | `little` = Intel (`@1`), the start bit is the least significant; `big` = Motorola (`@0`), the start bit is the most significant, DBC numbering. |
 | `value_type` | `unsigned` | `unsigned`, `signed`, `float32`, `float64` (`SIG_VALTYPE_`), `bool`. |
@@ -138,6 +162,10 @@ warning when the bridge is not on loopback).
 | `j1939_na` | false | All ones is `not available`, all ones minus one (top byte 0xFB–0xFE for ≥ 8 bits) `error indicator`: the point is `bad/device_error` with that text, its last value kept. An import sets it on PGN devices. |
 | `spn` | 0 | The J1939 SPN, for people. |
 | `lamp` | `mil` | `dm_lamp`: `mil`, `red_stop`, `amber_warning`, `protect`. |
+| `index`, `subindex` | empty, 0 | CANopen `sdo`: the object (`0x6000`). |
+| `data_type` | `u8` | CANopen: `bool`, `i8`…`i64`, `u8`…`u64`, `f32`, `f64`, `visible_string`, `octet_string` (hex; DOMAIN too). Little endian, as CANopen has it; `factor`, `offset`, `values` apply to numbers. |
+| `pdo`, `cob_id` | 1, empty | CANopen `tpdo`/`rpdo`: the PDO's number and COB-ID (`0x181`, `$NODEID+0x180`); empty: the default of PDO 1–4. `start_bit` and `length` are the entry's place in the PDO. |
+| `poll_s` | 1 | CANopen `sdo`: how often the object is read. |
 
 ## 4. Values
 
@@ -174,6 +202,15 @@ frame sends it. A remote frame (RTR) carries no data: it shows in
 | device | `create_raw_points {folder}` | config | Adds the points `raw`, `count`, `rate`, `age_ms` in a folder (`frame`): watch a message before there is a DBC. |
 | pgn device | `request` | write | One Request for the PGN now. |
 | pgn device | `faults` | read | DM1/DM2: the lamps and the trouble codes as a table (`spn`, `fmi`, `oc`). |
+| connection | `canopen_nodes` | read | Every CANopen node heard: NMT state, age of its last heartbeat, boot-ups, emergencies, toggle errors. |
+| connection | `nmt_all {command}` | config | One NMT command to every node (`start`, `stop`, `pre_operational`, `reset_node`, `reset_communication`). |
+| connection | `scan_nodes {first, last, timeout_ms}` | config | Ask each node of the range by SDO for its device type (0x1000), identity (0x1018) and name (0x1008). Values go on meanwhile. |
+| canopen node | `nmt {command}` | config | One NMT command to the node. |
+| canopen node | `sdo_read {index, subindex}` | read | Any object by SDO: hex, the unsigned value of up to 8 bytes, the text when it is one. |
+| canopen node | `sdo_write {index, subindex, data}` | config | Any object by SDO download, `data` as hex (little endian). |
+| canopen node | `emergencies` | read | The last 16 emergencies: time, code, register, data, meaning. |
+| canopen node | `read_pdo_mapping {folder}` | config | Reads TPDO and RPDO 1–4 (COB-ID and mapping) by SDO and adds a point per mapped object (unsigned of the entry's length; RPDO entries writable) into `folder` (`pdo`), merged. |
+| canopen node | `import_eds {eds \| file, folder, pdos, objects, writable, poll_s}` | config | Points from an EDS or DCF (§9), merged into `folder` (`eds`). |
 
 ## 7. DBC import
 
@@ -212,26 +249,78 @@ refused with its line.
   lower NAME wins: we send Cannot Claim and the connection fails. There is
   no arbitrary-address capability.
 
-## 9. Simulator
+## 9. CANopen
+
+A connection with `canopen` reads what CANopen nodes say on their own:
+heartbeats and boot-ups (0x700 + id), emergencies (0x080 + id) and the
+answers to our SDO requests (0x580 + id). The link is an NMT master and an
+SDO client; it is not a CANopen node itself (no object dictionary of its
+own, no SDO server, no LSS).
+
+- **NMT state** (`nmt_state`: `unknown`, `boot_up`, `stopped`,
+  `operational`, `pre_operational`) from the heartbeat, the boot-up or the
+  node guarding answer. `start_node` starts a node that boots or
+  reports pre-operational; `nmt` and `nmt_all` send any command by hand. A
+  stop by hand holds: the link starts the node again only after a start by
+  hand or the node's next boot-up (a pre-operational command holds the same
+  way while the connection stays open). All of these need `transmit`.
+- **Liveness**: `heartbeat_ms` watches the heartbeat (the node's producer
+  time, 0x1017, must be shorter); `guard_ms` with `life_factor` asks the
+  node itself (node guarding, for nodes without a heartbeat).
+- **SDO** (`sdo` points, `sdo_read`, `sdo_write`): expedited and segmented
+  transfers on the default SDO channel (0x600/0x580 + id), each answer
+  within `sdo_timeout_ms`, at most 64 KiB, one transfer per node at a
+  time. An abort shows its code and meaning (`SDO abort 0x06020000: object
+  does not exist …`). Block transfer is not done. An `sdo` point is read
+  every `poll_s`, a write is a download, and the next upload shows the
+  value.
+- **PDOs**: a `tpdo` point is an entry of a PDO the node sends (read from
+  the frame like a signal, little endian); an `rpdo` point is an entry of a
+  PDO the link sends: a write puts the value into the PDO's payload (sized
+  from all its entries, so the whole PDO goes out) and sends it, and the
+  point shows the frame as the bus has it. `sync_ms` sends SYNC for nodes
+  whose PDOs are synchronous.
+- **Emergencies**: `emcy_code`, `error_register`, `emcy` (the last one as
+  text: `0x8130 life guard error or heartbeat error; register 0x11; data
+  …`) and `emcy_count`; `emergencies` lists the last 16. Code 0 is the
+  node's "error reset".
+- **EDS/DCF** (`import_eds`): the PDOs the file maps (COB-IDs from
+  0x1400/0x1800 + n, entries from 0x1600/0x1A00 + n; a DCF's
+  `ParameterValue` over the EDS's `DefaultValue`; PDOs whose COB-ID has bit
+  31 set are skipped) become `tpdo`/`rpdo` points named after the objects,
+  in folders `tpdo<n>`/`rpdo<n>`; `objects` (`0x6000,0x2*`) picks objects
+  read by SDO, in folder `sdo` (writable when `writable` and the file says
+  so). An EDS with dynamic mapping maps nothing by default: use its DCF or
+  `read_pdo_mapping`.
+
+## 10. Simulator
 
 `wyrm-can-sim` is the far end of a `udp_bridge` connection: it sends
 `EngineData` (0x123: speed 0–120 km/h, gear), J1939 `EEC1` (PGN 61444
 from address 0: engine speed) every 100 ms, a DM1 with one trouble code by
 BAM every second, and answers a request for the VIN (PGN 65260). In
 tests (`src/sim.rs`, feature `sim`) it also sends error frames, CMDT
-sessions, contends for an address and records what the link sent.
+sessions, contends for an address and records what the link sent. Its
+CANopen nodes (`Sim::canopen`) hold an object dictionary behind an SDO
+server (expedited and segmented, aborts), follow NMT, answer node guarding,
+send heartbeats and, while operational, TPDOs. `wyrm-can-sim` runs node 5,
+the IO module of `links/can/tests/vectors/io8.eds`.
 
 The signal codec is checked against `cantools` 46.0 on 480 vectors
 (`links/can/tests/vectors`): little and big endian, signed, lengths across
 bytes, 37 bits, IEEE floats.
 
-## 10. Known limits
+## 11. Known limits
 
 - Not yet run on a real CAN interface: tested against the simulator over
   cannelloni, and the codec against `cantools`. The SocketCAN path compiles
   on Linux and waits for a `vcan`/board run.
 - No bit rate or interface setup (by design), no hardware timestamps.
-- No CANopen, ISO-TP/UDS, ARXML/KCD, CAN XL; DBC extended multiplexing is refused.
+- No ISO-TP/UDS, ARXML/KCD, CAN XL; DBC extended multiplexing is refused.
+- CANopen: no SDO block transfer, no SDO channels other than the default,
+  no LSS, no MPDO, no XDD/XDC (EDS/DCF only), no CANopen FD (USDO); the
+  link is no CANopen node itself. Not run against a real node or another
+  stack yet (CANopenNode, Lely): only against the simulator.
 - J1939: no CMDT sending to one destination, no arbitrary-address
   capability, DM1/DM2 conversion method 4 only.
 - `import_dbc` makes a new connection; it does not add devices to one that
