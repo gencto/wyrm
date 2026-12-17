@@ -677,6 +677,96 @@ pub fn ttn_down(f_port: u8, confirmed: bool, payload: &DownPayload) -> Vec<u8> {
     Json::Object(m).to_string().into_bytes()
 }
 
+/// A device as the network server's API lists it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct LnsDevice {
+    /// DevEUI, 16 lower-case hex digits (The Things Stack: when set).
+    pub eui: Option<String>,
+    /// The Things Stack's device id.
+    pub device_id: Option<String>,
+    pub name: Option<String>,
+    pub description: Option<String>,
+    /// ChirpStack's device profile (its name, else its id).
+    pub profile: Option<String>,
+    /// When the server last heard it (as the server wrote it).
+    pub last_seen: Option<String>,
+}
+
+/// A device to create on ChirpStack.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NewDevice {
+    pub dev_eui: String,
+    pub name: String,
+    pub application: String,
+    pub profile: String,
+    pub description: String,
+    /// The root key (LoRaWAN 1.0.x AppKey, 1.1 NwkKey), 32 hex digits.
+    pub app_key: Option<String>,
+}
+
+/// The rows of `GET /api/devices` of ChirpStack's REST API, and its
+/// `totalCount`.
+pub fn chirpstack_devices(body: &[u8]) -> Result<(Vec<LnsDevice>, Option<u64>), EventError> {
+    let j = object(body)?;
+    let rows = at(&j, "/result").and_then(Json::as_array);
+    let list = rows
+        .into_iter()
+        .flatten()
+        .map(|d| LnsDevice {
+            eui: text(d, "/devEui").and_then(|e| eui(&e)),
+            device_id: None,
+            name: text(d, "/name"),
+            description: text(d, "/description"),
+            profile: text(d, "/deviceProfileName").or_else(|| text(d, "/deviceProfileId")),
+            last_seen: text(d, "/lastSeenAt"),
+        })
+        .collect();
+    Ok((list, uint(&j, "/totalCount")))
+}
+
+/// The rows of `GET /api/v3/applications/<app>/devices` of The Things
+/// Stack (the total comes in the `X-Total-Count` header).
+pub fn ttn_devices(body: &[u8]) -> Result<(Vec<LnsDevice>, Option<u64>), EventError> {
+    let j = object(body)?;
+    let rows = at(&j, "/end_devices").and_then(Json::as_array);
+    let list = rows
+        .into_iter()
+        .flatten()
+        .map(|d| LnsDevice {
+            eui: text(d, "/ids/dev_eui").and_then(|e| eui(&e)),
+            device_id: text(d, "/ids/device_id"),
+            name: text(d, "/name"),
+            description: text(d, "/description"),
+            profile: None,
+            last_seen: None,
+        })
+        .collect();
+    Ok((list, None))
+}
+
+/// The body of ChirpStack's `POST /api/devices`.
+pub fn chirpstack_new_device(d: &NewDevice) -> Vec<u8> {
+    let mut m = Map::new();
+    m.insert("devEui".into(), Json::from(d.dev_eui.as_str()));
+    m.insert("name".into(), Json::from(d.name.as_str()));
+    m.insert("applicationId".into(), Json::from(d.application.as_str()));
+    m.insert("deviceProfileId".into(), Json::from(d.profile.as_str()));
+    m.insert("description".into(), Json::from(d.description.as_str()));
+    let mut top = Map::new();
+    top.insert("device".into(), Json::Object(m));
+    Json::Object(top).to_string().into_bytes()
+}
+
+/// The body of ChirpStack's `POST /api/devices/<DevEUI>/keys`: the root
+/// key as `nwkKey` (ChirpStack's name for the 1.0.x AppKey too).
+pub fn chirpstack_keys(app_key: &str) -> Vec<u8> {
+    let mut m = Map::new();
+    m.insert("nwkKey".into(), Json::from(app_key));
+    let mut top = Map::new();
+    top.insert("deviceKeys".into(), Json::Object(m));
+    Json::Object(top).to_string().into_bytes()
+}
+
 /// A `google.protobuf.Struct` as JSON (a whole number as an integer:
 /// the Struct holds every number as a double).
 pub fn struct_json(s: &crate::proto::Struct) -> Json {
@@ -816,6 +906,40 @@ pub fn leaves(j: &Json, max: usize) -> Vec<(Vec<String>, &Json)> {
 mod tests {
     #![allow(clippy::unwrap_used, reason = "test code")]
     use super::*;
+
+    #[test]
+    fn lns_device_lists() {
+        let cs = br#"{"totalCount": 2, "result": [
+          {"devEui": "0102030405060708", "name": "t1", "description": "",
+           "deviceProfileId": "p-1", "deviceProfileName": "Class A", "lastSeenAt": "2026-12-17T08:00:00Z"},
+          {"devEui": "zz", "name": "bad eui"}]}"#;
+        let (list, total) = chirpstack_devices(cs).unwrap();
+        assert_eq!(total, Some(2));
+        assert_eq!(list[0].eui.as_deref(), Some("0102030405060708"));
+        assert_eq!(list[0].profile.as_deref(), Some("Class A"));
+        assert_eq!(list[0].description, None);
+        assert_eq!(list[1].eui, None);
+        let tts = br#"{"end_devices": [{"ids": {"device_id": "eui-70b3d57ed0000001",
+          "application_ids": {"application_id": "app"}, "dev_eui": "70B3D57ED0000001"},
+          "name": "Room 1"}]}"#;
+        let (list, total) = ttn_devices(tts).unwrap();
+        assert_eq!(total, None);
+        assert_eq!(list[0].device_id.as_deref(), Some("eui-70b3d57ed0000001"));
+        assert_eq!(list[0].eui.as_deref(), Some("70b3d57ed0000001"));
+        assert_eq!(ttn_devices(b"{}").unwrap().0, vec![]);
+        let d = NewDevice {
+            dev_eui: "0102030405060708".into(),
+            name: "n".into(),
+            application: "a".into(),
+            profile: "p".into(),
+            description: String::new(),
+            app_key: None,
+        };
+        let j: Json = serde_json::from_slice(&chirpstack_new_device(&d)).unwrap();
+        assert_eq!(j.pointer("/device/deviceProfileId"), Some(&Json::from("p")));
+        let j: Json = serde_json::from_slice(&chirpstack_keys("00")).unwrap();
+        assert_eq!(j.pointer("/deviceKeys/nwkKey"), Some(&Json::from("00")));
+    }
 
     const CS_UP: &str = r#"{
       "deduplicationId": "3ac7e3c4-4401-4b8d-9386-a5c902f9202d",

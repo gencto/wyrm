@@ -848,3 +848,270 @@ async fn chirpstack_in_protobuf() {
     .await;
     h.stop().await;
 }
+
+const API_KEY: &str = "NNSXS.SIMKEY";
+
+fn cfg_of(m: &Option<wyrm_core::NodeMeta>, k: &str) -> Option<Value> {
+    m.as_ref()?.cfg.as_ref()?.get(k).cloned()
+}
+
+/// ChirpStack's REST API: list the application's devices, add those the
+/// tree lacks, create one on the server (with its key) and in the tree.
+#[tokio::test(flavor = "multi_thread")]
+async fn chirpstack_devices_from_its_api() {
+    use wyrm_link_lorawan::sim_api::{ApiDevice, ApiSim};
+    let sim = Sim::start(chirpstack(), Some((USER, PASS))).await.unwrap();
+    let api = ApiSim::start(
+        API_KEY,
+        vec![
+            ApiDevice::new("0101010101010101", "", "Sensor 1", "app1"),
+            ApiDevice::new("0202020202020202", "", "Sensor 2", "app1"),
+            ApiDevice::new("0303030303030303", "", "Sensor 3", "app1"),
+            ApiDevice::new("0909090909090909", "", "Elsewhere", "app2"),
+        ],
+    )
+    .await
+    .unwrap();
+    let flavor = chirpstack();
+    let points = map(&[("temp", pt("decoded.temperature", &[]))]);
+    let h = H::start(tree(
+        &sim,
+        &flavor,
+        &[("api_url", api.url().into()), ("api_key", API_KEY.into())],
+        d1("0101010101010101", &[], points),
+    ))
+    .await;
+    wait("connected", || {
+        state(&h, "c1/d1").as_deref() == Some("connected")
+    })
+    .await;
+    // the device of the tree claims its EUI on its polls
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let (st, v, msg) = act(&h, "c1", "lns_devices", map(&[]), Perm::Config).await;
+    assert_eq!(st, Some(Status::Ok), "{msg}");
+    let list = rows(v);
+    assert_eq!(list.len(), 3, "{list:?}");
+    assert_eq!(field(&list[1], "eui"), &Value::from("0202020202020202"));
+    assert_eq!(field(&list[1], "name"), &Value::from("Sensor 2"));
+    // read is not enough: the whole application
+    let (st, _, _) = act(&h, "c1", "lns_devices", map(&[]), Perm::Read).await;
+    assert_eq!(st, Some(Status::PermissionDenied));
+    // another application by its id
+    let (st, v, msg) = act(
+        &h,
+        "c1",
+        "lns_devices",
+        map(&[("application_id", "app2".into())]),
+        Perm::Config,
+    )
+    .await;
+    assert_eq!(st, Some(Status::Ok), "{msg}");
+    assert_eq!(rows(v).len(), 1);
+
+    let (st, v, msg) = act(
+        &h,
+        "c1",
+        "import_devices",
+        map(&[("expect_s", Value::UInt(600))]),
+        Perm::Config,
+    )
+    .await;
+    assert_eq!(st, Some(Status::Ok), "{msg}");
+    let v = v.unwrap();
+    assert_eq!(field(&v, "found"), &Value::UInt(3));
+    assert_eq!(field(&v, "queued"), &Value::UInt(2));
+    assert_eq!(field(&v, "skipped"), &Value::UInt(1));
+    let new = "c1/eui-0202020202020202";
+    wait_async("imported", async || h.meta(new).await.1.is_some()).await;
+    wait_async("imported too", async || {
+        h.meta("c1/eui-0303030303030303").await.1.is_some()
+    })
+    .await;
+    let m = h.meta(new).await.1;
+    let attr = m.as_ref().and_then(|m| m.attr.clone()).unwrap_or_default();
+    assert_eq!(
+        attr.get("display"),
+        Some(&Value::from("Sensor 2")),
+        "{attr:?}"
+    );
+    assert_eq!(cfg_of(&m, "device"), Some(Value::from("0202020202020202")));
+    assert_eq!(cfg_of(&m, "expect_s"), Some(Value::UInt(600)));
+    assert!(
+        h.meta("c1/eui-0101010101010101").await.1.is_none(),
+        "not twice"
+    );
+    // its uplinks reach it
+    uplink_until(
+        &sim,
+        &Device::new("0202020202020202", "s2", "Sensor 2"),
+        &reading(1, 2000, 50),
+        "imported device's uplink",
+        || state(&h, new).as_deref() == Some("connected"),
+    )
+    .await;
+
+    // a device made on the server, its key passed on, and here
+    let key = "000102030405060708090a0b0c0d0e0f";
+    let args = map(&[
+        ("dev_eui", "0A0A0A0A0A0A0A0A".into()),
+        ("name", "Made here".into()),
+        ("device_profile_id", "profile-9".into()),
+        ("app_key", key.into()),
+    ]);
+    let (st, v, msg) = act(&h, "c1", "create_lns_device", args.clone(), Perm::Config).await;
+    assert_eq!(st, Some(Status::Ok), "{msg}");
+    assert_eq!(field(&v.unwrap(), "added"), &Value::Bool(true));
+    let made = api.devices();
+    let d = made.iter().find(|d| d.eui == "0a0a0a0a0a0a0a0a").unwrap();
+    assert_eq!(
+        (d.application.as_str(), d.profile.as_str()),
+        ("app1", "profile-9")
+    );
+    assert_eq!(
+        api.keys().get("0a0a0a0a0a0a0a0a").map(String::as_str),
+        Some(key)
+    );
+    wait_async("created", async || {
+        h.meta("c1/eui-0a0a0a0a0a0a0a0a").await.1.is_some()
+    })
+    .await;
+    // the key is in no node and no answer
+    let m = h.meta("c1/eui-0a0a0a0a0a0a0a0a").await.1;
+    assert!(!format!("{m:?}").contains(key));
+    // a second time: the server has it
+    let (st, _, msg) = act(&h, "c1", "create_lns_device", args, Perm::Config).await;
+    assert_ne!(st, Some(Status::Ok));
+    assert!(msg.contains("409") && !msg.contains(key), "{msg}");
+    // a bad key is refused before anything is sent
+    let before = api.requests().len();
+    let (st, _, _) = act(
+        &h,
+        "c1",
+        "create_lns_device",
+        map(&[
+            ("dev_eui", "0B0B0B0B0B0B0B0B".into()),
+            ("name", "x".into()),
+            ("device_profile_id", "p".into()),
+            ("app_key", "12".into()),
+        ]),
+        Perm::Config,
+    )
+    .await;
+    assert_eq!(st, Some(Status::InvalidParameter));
+    assert_eq!(api.requests().len(), before);
+    assert_eq!(api.refused(), 0);
+    h.stop().await;
+}
+
+/// The Things Stack's API: pages of 100, devices named by their ids.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_things_stack_devices_from_its_api() {
+    use wyrm_link_lorawan::sim_api::{ApiDevice, ApiSim};
+    let sim = Sim::start(ttn(), Some(("app1@ttn", PASS))).await.unwrap();
+    let devices = (0..120u32)
+        .map(|i| {
+            ApiDevice::new(
+                &format!("{i:016x}"),
+                &format!("dev-{i}"),
+                &format!("Device {i}"),
+                "app1",
+            )
+        })
+        .collect();
+    let api = ApiSim::start(API_KEY, devices).await.unwrap();
+    let h = H::start(tree(
+        &sim,
+        &ttn(),
+        &[("api_url", api.url().into()), ("api_key", API_KEY.into())],
+        // a device of the tree claims its id by polling: it has a point
+        d1("dev-0", &[], map(&[("rssi", pt("rssi", &[]))])),
+    ))
+    .await;
+    wait("connected", || {
+        state(&h, "c1/d1").as_deref() == Some("connected")
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let (st, v, msg) = act(&h, "c1", "lns_devices", map(&[]), Perm::Config).await;
+    assert_eq!(st, Some(Status::Ok), "{msg}");
+    let list = rows(v);
+    assert_eq!(list.len(), 120);
+    assert_eq!(field(&list[119], "device_id"), &Value::from("dev-119"));
+    let pages: Vec<String> = api
+        .requests()
+        .into_iter()
+        .filter(|r| r.starts_with("GET /api/v3/applications/app1/devices?"))
+        .collect();
+    assert_eq!(pages.len(), 2, "{pages:?}");
+    let (st, v, msg) = act(&h, "c1", "import_devices", map(&[]), Perm::Config).await;
+    assert_eq!(st, Some(Status::Ok), "{msg}");
+    let v = v.unwrap();
+    assert_eq!(field(&v, "queued"), &Value::UInt(119));
+    wait_async("imported", async || h.meta("c1/dev-7").await.1.is_some()).await;
+    let m = h.meta("c1/dev-7").await.1;
+    assert_eq!(cfg_of(&m, "device"), Some(Value::from("dev-7")));
+    assert!(h.meta("c1/dev-0").await.1.is_none(), "d1 has dev-0");
+    // creating is ChirpStack's only
+    let actions = h.meta("c1").await.1.and_then(|m| m.actions).unwrap();
+    assert!(actions.contains_key("lns_devices"));
+    assert!(!actions.contains_key("create_lns_device"));
+    h.stop().await;
+}
+
+/// A wrong API key: refused, and the key in no error.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_wrong_api_key_is_refused() {
+    use wyrm_link_lorawan::sim_api::ApiSim;
+    let sim = Sim::start(chirpstack(), Some((USER, PASS))).await.unwrap();
+    let api = ApiSim::start(API_KEY, Vec::new()).await.unwrap();
+    let h = H::start(tree(
+        &sim,
+        &chirpstack(),
+        &[
+            ("api_url", api.url().into()),
+            ("api_key", "WRONG.KEY".into()),
+        ],
+        map(&[]),
+    ))
+    .await;
+    wait("connected", || {
+        state(&h, "c1").as_deref() == Some("connected")
+    })
+    .await;
+    let (st, _, msg) = act(&h, "c1", "lns_devices", map(&[]), Perm::Config).await;
+    assert_eq!(st, Some(Status::PermissionDenied), "{msg}");
+    assert!(msg.contains("401") && !msg.contains("WRONG"), "{msg}");
+    assert_eq!(api.refused(), 1);
+    h.stop().await;
+}
+
+#[test]
+fn an_api_key_never_goes_in_plaintext_off_loopback() {
+    use wyrm_link_sdk::driver::Params;
+    let base = |extra: &[(&str, Value)]| {
+        let mut kv = vec![
+            ("host", Value::from("127.0.0.1")),
+            ("username", "u".into()),
+            ("tls", Value::Bool(false)),
+        ];
+        kv.extend_from_slice(extra);
+        map(&kv)
+    };
+    let kind = "chirpstack_connection";
+    let ok = |c: &Value| wyrm_link_lorawan::Conn::from_kind_value(kind, c).is_ok();
+    assert!(ok(&base(&[])));
+    assert!(ok(&base(&[
+        ("api_url", "https://lns.example.com:8090".into()),
+        ("api_key", "k".into()),
+    ])));
+    assert!(!ok(&base(&[
+        ("api_url", "http://lns.example.com:8090".into()),
+        ("api_key", "k".into()),
+    ])));
+    assert!(!ok(&base(&[("api_url", "https://lns.example.com".into())])));
+    assert!(!ok(&base(&[("api_key", "k".into())])));
+    assert!(!ok(&base(&[
+        ("api_url", "https://lns.example.com/?x=1".into()),
+        ("api_key", "k".into()),
+    ])));
+}

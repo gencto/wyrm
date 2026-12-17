@@ -42,6 +42,11 @@ prost.workspace = true
 tokio-tungstenite.workspace = true
 tokio-rustls = { workspace = true, features = ["ring", "tls12"] }
 futures-util = { workspace = true, features = ["sink", "std"] }
+# The network server's management API (provisioning): hyper over tokio-rustls.
+hyper = { workspace = true, features = ["client", "http1"] }
+hyper-util = { workspace = true, features = ["tokio"] }
+http-body-util.workspace = true
+bytes.workspace = true
 rumqttd = { workspace = true, optional = true }
 clap = { workspace = true, optional = true }
 

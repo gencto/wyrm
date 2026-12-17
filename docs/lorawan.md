@@ -77,12 +77,16 @@ leaves and the actions `add_*`, `edit`, `remove`, `restart`, `stop`/`start`,
 | `marshaler` | `json` | The integration's encoding: `json` or `protobuf` (`[integration.mqtt] json = false` in `chirpstack.toml`, ChirpStack's `integration.proto` messages). |
 | `client_id`, `keepalive_s`, `timeout_ms` | `wyrm-<random>`, 30, 5000 | MQTT session. |
 | `add_devices`, `max_devices` | off, 1000 | Add devices heard for the first time (section 6). |
+| `api_url`, `api_key` | empty | ChirpStack's REST API (`chirpstack-rest-api`, e.g. `https://lns:8090`) and an API key, for the provisioning actions (section 6a); the key is secret and goes in plaintext only to loopback. |
 
 ### The Things Stack connection (`add_ttn_connection`)
 
 The same fields, with `port` 8883 and `tls` on, and no `application_id` or
 `topic_prefix`: `username` is `<application id>@<tenant id>` (the
 application id alone on an open source server) and `password` an API key.
+`api_url` (the cluster, e.g. `https://eu1.cloud.thethings.network`) and
+`api_key` (one with the right to read the application's devices; the
+MQTT password's key may have it) turn on the device list of section 6a.
 
 ### Helium connection (`add_helium_connection`) and ThingPark connection (`add_thingpark_connection`)
 
@@ -226,6 +230,39 @@ its last decoded uplink (on `f_port`, or any port), plus `rssi`, `snr`,
 decoded nothing. With `merge` (the default) only the ids the device does
 not have are added; the reply names the others as `skipped`.
 
+## 6a. Devices from the server's API
+
+With `api_url` and `api_key` set (ChirpStack and The Things Stack), the
+connection reads the application's devices from the server's management
+API, whether they have spoken or not:
+
+- **Devices on the server** (`lns_devices {application_id?}`, level
+  `config`): every device of the application (ChirpStack: the connection's
+  `application_id`, or the one named; The Things Stack: the application of
+  `username`): DevEUI, device id, name, description, profile, last seen. At
+  most 10 000, in pages of 100.
+- **Add devices from the server** (`import_devices {application_id?,
+  expect_s}`): adds every listed device the tree does not have, named and
+  shown as in section 6 (on The Things Stack the device goes by its id, so
+  a downlink works before its first uplink), each with `expect_s`. The
+  reply counts `found`, `queued`, `skipped` (in the tree already) and
+  `without_id`. A device of the tree is known by the DevEUI or id it polls
+  under: one with no point is not, and may come twice.
+- **Create device on the server** (`create_lns_device {dev_eui, name,
+  device_profile_id, application_id?, app_key?, description, add,
+  expect_s}`, ChirpStack only): `POST /api/devices`, then its root key
+  (`app_key`, 32 hex digits, OTAA; ChirpStack's `nwkKey`) by
+  `POST /api/devices/<DevEUI>/keys`; with `add` (the default) the device
+  is added to the tree too. The key is passed on and kept nowhere: not in
+  the tree, the link's store, a reply or a log. On The Things Stack a
+  device is registered in its console or CLI (four servers take part).
+
+Each call is one HTTPS request (hyper over rustls with ring; the system's
+roots and the connection's `ca_pem`), all of it within `timeout_ms`; an
+answer is read up to 4 MiB. The actions run beside the connection's polls
+and answer within 120 s. A refusal shows the HTTP status (`401` →
+`permission_denied`, `404` → `not_found`, `409`: it exists), never the key.
+
 ## 7. Actions
 
 | Node | Action | Level | What |
@@ -233,6 +270,9 @@ not have are added; the reply names the others as `skipped`.
 | connection | `seen_devices` | config | Every device heard on the session, in the tree or not: ids, name, uplinks, last port/counter/RSSI/SNR, battery, downlink state, last error. |
 | connection | `recent_events {max}` | config | The last messages (≤ 100): time, topic, size, text (≤ 8 KiB), why one was not read. |
 | connection | `connection_info` | read | Server, subscriptions, devices heard, unreadable messages. |
+| connection | `lns_devices {application_id}` | config | Section 6a. |
+| connection | `import_devices {application_id, expect_s}` | config | Section 6a. |
+| connection (ChirpStack) | `create_lns_device {dev_eui, name, device_profile_id, …}` | config | Section 6a. |
 | device | `last_uplink` | read | The last uplink: port, counter, payload, decoded, radio. |
 | device | `send_downlink {f_port, hex \| json, confirmed, replace}` | write | A downlink without a point; `replace` replaces The Things Stack's queue. |
 | device | `create_points {folder, f_port, radio, merge, overwrite}` | config | Section 6. |
@@ -262,5 +302,6 @@ as sent and, when confirmed, acknowledged. No MQTT login: leave `username` and
 - Helium tells no downlink state over MQTT; Loriot and Helium take no object
   for a codec; Loriot frames with `encdata` (the server has no AppSKey)
   carry no payload the link can read.
-- No device provisioning: register devices and their keys in the server.
+- Devices are created through the API on ChirpStack only (section 6a);
+  on The Things Stack and the others register them in the server.
 - `received` is when the link got the message, not the gateway's time.
