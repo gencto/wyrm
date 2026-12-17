@@ -42,6 +42,7 @@ pub mod book;
 pub mod cip;
 pub mod client;
 pub mod encap;
+pub mod layout;
 pub mod path;
 #[cfg(feature = "sim")]
 pub mod sim;
@@ -77,6 +78,9 @@ pub const BOOK_POLL_S: f64 = 1.0;
 const BOOK_MS: u32 = 120_000;
 /// Bound on `identity` and `read_tag`.
 const READ_MS: u32 = 30_000;
+/// Requests a poll may spend reading the layouts of its structure points
+/// (the symbol list in pages, the templates) the first time.
+const LAYOUT_REQUESTS: usize = 128;
 /// The reply size assumed for a point of unknown size (a STRING).
 const UNKNOWN_BYTES: usize = 88;
 
@@ -272,12 +276,12 @@ fn check(p: &Point) -> Result<Read, String> {
         if p.count == 1 {
             Ok(())
         } else {
-            Err("count: a bit or a string is one value".to_owned())
+            Err("count: a bit, a string or a structure is one value".to_owned())
         }
     };
     match &p.addr {
         Address::Attr(a) => {
-            if p.dtype == DType::Auto || p.dtype == DType::String {
+            if matches!(p.dtype, DType::Auto | DType::String | DType::Struct) {
                 return Err("dtype: an attribute needs an elementary type or short_string".into());
             }
             if p.dtype == DType::ShortString {
@@ -315,7 +319,7 @@ fn check(p: &Point) -> Result<Read, String> {
                     });
                 }
             }
-            if matches!(p.dtype, DType::String | DType::ShortString) {
+            if matches!(p.dtype, DType::String | DType::ShortString | DType::Struct) {
                 one()?;
             }
             Ok(Read::Tag {
@@ -438,6 +442,10 @@ impl Plan {
         let mut copy_of = HashMap::new();
         for (i, r) in reqs.iter().enumerate() {
             let Ok(r) = r else { continue };
+            // a structure point decodes by its layout, read before the poll
+            if points.get(i).is_some_and(|(_, p)| p.dtype == DType::Struct) {
+                continue;
+            }
             match first.get(r.as_slice()) {
                 Some(&f) => {
                     dups.entry(f).or_default().push(i);
@@ -458,7 +466,14 @@ impl Plan {
                     / piece
             })
             .sum::<usize>()
-            + 2;
+            + 2
+            // a structure point's layout: the symbol list and templates,
+            // read once per session
+            + if points.iter().any(|(_, p)| p.dtype == DType::Struct) {
+                LAYOUT_REQUESTS
+            } else {
+                0
+            };
         Plan {
             points: points.to_vec(),
             reqs,
@@ -527,6 +542,10 @@ pub struct Transport {
     books: HashMap<String, (Programs, Book)>,
     /// The `DATA` length of STRING-like tags, by route and tag.
     rooms: HashMap<(String, String), usize>,
+    /// The layouts of structure points, by route and tag.
+    layouts: HashMap<(String, String), layout::Layout>,
+    /// Symbol lists read for layouts, by route.
+    symbols: HashMap<String, book::SymbolCache>,
 }
 
 impl Transport {
@@ -572,51 +591,17 @@ impl Transport {
             return Ok(n);
         }
         let point = |m: String| DriverError::Point(m);
-        let mut segs = path.segments.iter();
-        let first = segs.next().ok_or_else(|| point("an empty tag".into()))?;
-        let (scope, name) = match first.name.strip_prefix(book::PROGRAM) {
-            Some(_) => {
-                let n = segs
-                    .next()
-                    .ok_or_else(|| point("a program without a tag".into()))?;
-                (Some(first.name.as_str()), n)
-            }
-            None => (None, first),
-        };
         let room = {
-            let mut r = book::Reading::new(&mut self.s, &dev.route);
-            let (symbols, _) = r
-                .symbols(scope, book::MAX_SYMBOLS)
-                .await
-                .map_err(|e| point(e.to_string()))?;
-            let sym = symbols
-                .iter()
-                .find(|s| s.name.eq_ignore_ascii_case(&name.name))
-                .ok_or_else(|| point(format!("no symbol {:?}", name.name)))?;
-            let mut ty = sym.ty;
-            for seg in segs {
-                let id = ty
-                    .template()
-                    .ok_or_else(|| point(format!("{:?} is no member of a structure", seg.name)))?;
-                let (_, t) = r
-                    .template(id)
-                    .await
-                    .map_err(|e| point(e.to_string()))?
-                    .ok_or_else(|| point(format!("no template {id}")))?;
-                ty = t
-                    .members
-                    .iter()
-                    .find(|m| m.name.eq_ignore_ascii_case(&seg.name))
-                    .map(|m| m.ty)
-                    .ok_or_else(|| point(format!("no member {:?}", seg.name)))?;
-            }
+            let kept = self.symbols.entry(dev.route.key.clone()).or_default();
+            let mut r = book::Reading::keeping(&mut self.s, &dev.route, kept);
+            let ty = layout::type_of(&mut r, path).await.map_err(driver_err)?;
             let id = ty
                 .template()
                 .ok_or_else(|| point("not a structure".into()))?;
             let (_, t) = r
                 .template(id)
                 .await
-                .map_err(|e| point(e.to_string()))?
+                .map_err(driver_err)?
                 .ok_or_else(|| point(format!("no template {id}")))?;
             t.string_capacity()
                 .map(usize::from)
@@ -624,6 +609,23 @@ impl Transport {
         };
         self.rooms.insert(key, room);
         Ok(room)
+    }
+
+    /// The layout of the structure at `path`, from its templates (read
+    /// once per session).
+    async fn layout(&mut self, dev: &Dev, path: &TagPath) -> Result<&layout::Layout, DriverError> {
+        let key = (dev.route.key.clone(), path.to_string());
+        if !self.layouts.contains_key(&key) {
+            let l = {
+                let kept = self.symbols.entry(dev.route.key.clone()).or_default();
+                let mut r = book::Reading::keeping(&mut self.s, &dev.route, kept);
+                layout::resolve(&mut r, path).await.map_err(driver_err)?
+            };
+            self.layouts.insert(key.clone(), l);
+        }
+        self.layouts
+            .get(&key)
+            .ok_or_else(|| DriverError::Point("the layout was read but is not kept".into()))
     }
 
     /// A tag read by Read Tag, and by fragments when it does not fit one
@@ -700,6 +702,15 @@ fn action_err(e: DriverError) -> LinkError {
     }
 }
 
+/// A failed book or template read as the driver's error class.
+fn driver_err(e: LinkError) -> DriverError {
+    match e.status {
+        Status::Disconnected => DriverError::Transport(e.message),
+        Status::Timeout => DriverError::Device(e.message),
+        _ => DriverError::Point(e.message),
+    }
+}
+
 /// The value of point `i`'s reply; with the bytes to learn.
 fn value_of(p: &Point, ty: Option<TagType>, data: &[u8]) -> Result<Value, DriverError> {
     let r = match (&p.read, ty) {
@@ -708,6 +719,41 @@ fn value_of(p: &Point, ty: Option<TagType>, data: &[u8]) -> Result<Value, Driver
         (Read::Tag { .. }, None) => return Err(DriverError::Point("no type in the reply".into())),
     };
     r.map_err(|e| DriverError::Point(e.to_string()))
+}
+
+/// The value of a tag's reply: a structure point by its layout.
+fn struct_or_value(
+    t: &Transport,
+    dev: &Dev,
+    p: &Point,
+    path: &TagPath,
+    ty: TagType,
+    data: &[u8],
+) -> Result<Value, DriverError> {
+    if p.dtype != DType::Struct {
+        return value_of(p, Some(ty), data);
+    }
+    let h = match ty {
+        TagType::Struct(h) => h,
+        TagType::Atomic(c) => {
+            return Err(DriverError::Point(format!(
+                "the tag is {}; the data type says struct",
+                c.name().to_uppercase()
+            )))
+        }
+    };
+    let l = t
+        .layouts
+        .get(&(dev.route.key.clone(), path.to_string()))
+        .ok_or_else(|| DriverError::Point("the structure's layout is not read".into()))?;
+    if l.handle != h {
+        return Err(DriverError::Point(format!(
+            "the tag's structure handle is 0x{h:04X}, its template's 0x{:04X}",
+            l.handle
+        )));
+    }
+    l.decode(data)
+        .map_err(|e| DriverError::Point(e.to_string()))
 }
 
 /// What one point's reply says.
@@ -840,7 +886,7 @@ async fn poll_fragmented(
         lock(&plan.learned).insert(i, data.len() + ty.wire_len());
         t.types
             .insert((dev.route.key.clone(), path.to_string()), (ty, data.len()));
-        value_of(p, Some(ty), &data)
+        struct_or_value(t, dev, p, path, ty, &data)
     }))
 }
 
@@ -864,7 +910,7 @@ fn answer(t: &mut Transport, plan: &Plan, dev: &Dev, i: usize, bytes: &[u8]) -> 
             Ok((ty, data)) => {
                 t.types
                     .insert((dev.route.key.clone(), path.to_string()), (ty, data.len()));
-                Answer::Value(value_of(p, Some(ty), data))
+                Answer::Value(struct_or_value(t, dev, p, path, ty, data))
             }
             Err(e) => Answer::Value(Err(DriverError::Point(e.to_string()))),
         },
@@ -1235,6 +1281,8 @@ impl Driver for EnipDriver {
             types: HashMap::new(),
             books: HashMap::new(),
             rooms: HashMap::new(),
+            layouts: HashMap::new(),
+            symbols: HashMap::new(),
         })
     }
 
@@ -1305,6 +1353,22 @@ impl Driver for EnipDriver {
                 })
                 .collect()
         };
+        // the layouts of structure points, read once per session
+        let mut kept = Vec::with_capacity(todo.len());
+        for i in todo {
+            let st = plan.points.get(i).and_then(|(_, p)| match &p.read {
+                Read::Tag { path, .. } if p.dtype == DType::Struct => Some(path),
+                _ => None,
+            });
+            match st {
+                Some(path) => match t.layout(dev, path).await {
+                    Ok(_) => kept.push(i),
+                    Err(e) => out[i] = Some(Err(e)),
+                },
+                None => kept.push(i),
+            }
+        }
+        let todo = kept;
         let limit = match t.s.prepare(&dev.route).await {
             Ok(l) => l,
             Err(e) => {
@@ -1406,6 +1470,15 @@ impl Driver for EnipDriver {
                     };
                     return write_bit(t, dev, path, bit, on).await;
                 }
+                if p.dtype == DType::Struct {
+                    let l = t.layout(dev, path).await?;
+                    let data = l.encode(v).map_err(|e| DriverError::Point(e.to_string()))?;
+                    let ty = TagType::Struct(l.handle);
+                    let e = path
+                        .epath()
+                        .map_err(|e| DriverError::Point(e.to_string()))?;
+                    return write_bytes(t, dev, &e, ty, 1, &data).await;
+                }
                 let (ty, size) = match p.dtype.cip() {
                     Some(c) => (TagType::Atomic(c), 0),
                     None => t.tag_type(dev, path, shape.count).await?,
@@ -1425,7 +1498,9 @@ impl Driver for EnipDriver {
                     }
                     TagType::Struct(h) => {
                         return Err(DriverError::Point(format!(
-                            "the tag is a structure (handle 0x{h:04X}): write its members"
+                            "the tag is a structure (handle 0x{h:04X}): set the data type to \
+                             struct to write it whole (a map of every member), or write its \
+                             members"
                         )))
                     }
                 }
@@ -1477,7 +1552,11 @@ impl Driver for EnipDriver {
     }
 
     fn write_timeout(conn: &Conn, p: &Point) -> Duration {
-        let parts = p.data_estimate().max(usize::from(p.count) * 8) / 400 + 1;
+        let mut parts = p.data_estimate().max(usize::from(p.count) * 8) / 400 + 1;
+        if p.dtype == DType::Struct {
+            // its layout, when no poll read it yet
+            parts += LAYOUT_REQUESTS;
+        }
         let n = u32::try_from(parts).unwrap_or(u32::MAX);
         conn.timeout().saturating_mul(n.saturating_add(4)) + Duration::from_secs(1)
     }

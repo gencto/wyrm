@@ -4,6 +4,7 @@
 
 use crate::cip::{CipType, TagType};
 use wyrm_core::{TypeCode, Value};
+use wyrm_link_sdk::driver::ParamEnum as _;
 use wyrm_link_sdk::ParamEnum;
 
 /// A point's data type.
@@ -26,6 +27,9 @@ pub enum DType {
     String,
     /// CIP SHORT_STRING: a length byte and the characters.
     ShortString,
+    /// A whole structure (UDT or built-in) as a map of its members, by
+    /// its template.
+    Struct,
 }
 
 impl DType {
@@ -44,7 +48,7 @@ impl DType {
             DType::Real => CipType::Real,
             DType::Lreal => CipType::Lreal,
             DType::ShortString => CipType::ShortString,
-            DType::Auto | DType::String => return None,
+            DType::Auto | DType::String | DType::Struct => return None,
         })
     }
 
@@ -67,7 +71,10 @@ impl DType {
     }
 
     pub fn is_number(self) -> bool {
-        !matches!(self, DType::Bool | DType::String | DType::ShortString)
+        !matches!(
+            self,
+            DType::Bool | DType::String | DType::ShortString | DType::Struct
+        )
     }
 }
 
@@ -218,8 +225,8 @@ pub fn decode(ty: TagType, b: &[u8], s: &Shape, c: &Conv) -> Result<Value, ConvE
                 return string_of(b).map(Value::Str);
             }
             Err(ConvError::Other(format!(
-                "the tag is a structure (handle 0x{h:04X}): read its members (Tag.Member), or set \
-                 the data type to string for a STRING-like one"
+                "the tag is a structure (handle 0x{h:04X}): set the data type to struct for the \
+                 whole structure, string for a STRING-like one, or read its members (Tag.Member)"
             )))
         }
         TagType::Atomic(t) => {
@@ -235,10 +242,10 @@ pub fn decode(ty: TagType, b: &[u8], s: &Shape, c: &Conv) -> Result<Value, ConvE
                         want: want.name(),
                     });
                 }
-            } else if s.dtype == DType::String {
+            } else if matches!(s.dtype, DType::String | DType::Struct) {
                 return Err(ConvError::Mismatch {
                     got: t.name().to_uppercase(),
-                    want: "string",
+                    want: s.dtype.name(),
                 });
             }
             values(t, b, s.count, c)
@@ -412,6 +419,7 @@ pub fn type_code(dtype: DType, count: u16) -> TypeCode {
         DType::Auto => TypeCode::Dynamic,
         DType::Bool => TypeCode::Bool,
         DType::String | DType::ShortString => TypeCode::String,
+        DType::Struct => TypeCode::Map,
         _ => TypeCode::Number,
     }
 }

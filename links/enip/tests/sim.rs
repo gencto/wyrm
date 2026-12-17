@@ -959,3 +959,89 @@ async fn a_stopped_connection_closes_its_connections() {
     assert!(dev.lock().unwrap().c.forward_closes >= 1);
     h.stop().await;
 }
+
+fn motor_value(speed: f64, run: bool, faults: [i64; 4], label: &str) -> Value {
+    map(&[
+        ("Speed", Value::Float(speed)),
+        ("Run", Value::Bool(run)),
+        (
+            "Faults",
+            Value::Array(faults.iter().map(|f| Value::Int(*f)).collect()),
+        ),
+        ("Label", Value::from(label)),
+    ])
+}
+
+/// A whole structure read as a map by its template and written whole
+/// with its structure handle; a map that misses a member or names an
+/// unknown one is refused before anything is sent.
+#[tokio::test(flavor = "multi_thread")]
+async fn whole_structures_read_and_write() {
+    let (addr, dev, _sim) = sim::spawn("127.0.0.1:0").await.unwrap();
+    demo(&dev);
+    let st = [
+        ("dtype", Value::from("struct")),
+        ("writable", Value::Bool(true)),
+    ];
+    let points = map(&[
+        ("motor", pt("Motor", &st)),
+        ("m1", pt("Motors[1]", &st)),
+        ("auto", pt("Motor", &[])),
+        ("not_struct", pt("D", &[("dtype", "struct".into())])),
+    ]);
+    let h = H::start(tree(addr.port(), &[], points)).await;
+    wait("motor", || val(&h, "motor").is_some()).await;
+    assert_eq!(
+        val(&h, "motor"),
+        Some(motor_value(1450.5, true, [0, 0, 42, 0], "pump"))
+    );
+    wait("auto refused", || q(&h, "auto") == Some(Quality::Bad)).await;
+    wait("a DINT is no struct", || {
+        q(&h, "not_struct") == Some(Quality::Bad)
+    })
+    .await;
+
+    let tok = || Some(h.ptok(Perm::Write));
+    let v = motor_value(-7.25, true, [1, 2, 3, 4], "conveyor");
+    let att = h.set("c1/d1/m1", v.clone(), tok()).await;
+    assert_eq!(status(&att), Some(Status::Ok), "{}", err_text(&att));
+    assert_eq!(val(&h, "m1"), Some(v));
+    {
+        let p = dev.lock().unwrap();
+        let d = &p.tag(None, "Motors").unwrap().data;
+        assert_eq!(&d[112..116], &(-7.25f32).to_le_bytes());
+        assert_eq!(d[116], 1, "Run in its host byte");
+        assert_eq!(&d[112 + 8..112 + 12], &1i32.to_le_bytes());
+        assert_eq!(&d[112 + 24..112 + 28], &8i32.to_le_bytes(), "LEN");
+        assert!(d[..112].iter().all(|b| *b == 0), "element 0 untouched");
+        assert!(p.c.writes >= 1);
+    }
+    let writes = dev.lock().unwrap().c.writes;
+    // missing and unknown members, a text too long, not a map
+    let Value::Map(mut m) = motor_value(1.0, false, [0; 4], "x") else {
+        unreachable!()
+    };
+    m.remove("Faults");
+    let att = h.set("c1/d1/motor", Value::Map(m.clone()), tok()).await;
+    assert!(
+        err_text(&att).contains("members missing: Faults"),
+        "{}",
+        err_text(&att)
+    );
+    m.insert("Faults".into(), Value::Array(vec![Value::Int(0); 4]));
+    m.insert("Torque".into(), Value::Float(1.0));
+    let att = h.set("c1/d1/motor", Value::Map(m.clone()), tok()).await;
+    assert!(err_text(&att).contains("Torque"), "{}", err_text(&att));
+    m.remove("Torque");
+    m.insert("Label".into(), Value::from("y".repeat(83)));
+    let att = h.set("c1/d1/motor", Value::Map(m), tok()).await;
+    assert!(err_text(&att).contains("Label"), "{}", err_text(&att));
+    let att = h.set("c1/d1/motor", Value::Float(1.0), tok()).await;
+    assert_ne!(status(&att), Some(Status::Ok));
+    assert_eq!(dev.lock().unwrap().c.writes, writes, "nothing sent");
+    assert_eq!(
+        val(&h, "motor"),
+        Some(motor_value(1450.5, true, [0, 0, 42, 0], "pump"))
+    );
+    h.stop().await;
+}

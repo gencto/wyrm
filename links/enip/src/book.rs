@@ -138,7 +138,12 @@ pub struct Reading<'a> {
     pub s: &'a mut Session,
     pub route: &'a Route,
     templates: HashMap<u16, Option<(TemplateInfo, Template)>>,
+    /// Whole symbol lists by scope, kept by the caller across readings.
+    kept: Option<&'a mut SymbolCache>,
 }
+
+/// Whole symbol lists of one route by scope (`None` = the controller).
+pub type SymbolCache = HashMap<Option<String>, Vec<Symbol>>;
 
 impl<'a> Reading<'a> {
     pub fn new(s: &'a mut Session, route: &'a Route) -> Reading<'a> {
@@ -146,7 +151,32 @@ impl<'a> Reading<'a> {
             s,
             route,
             templates: HashMap::new(),
+            kept: None,
         }
+    }
+
+    /// A reading that keeps whole symbol lists in `kept`.
+    pub fn keeping(s: &'a mut Session, route: &'a Route, kept: &'a mut SymbolCache) -> Reading<'a> {
+        Reading {
+            kept: Some(kept),
+            ..Reading::new(s, route)
+        }
+    }
+
+    /// Every symbol of `scope`, from the kept list when there is one.
+    pub(crate) async fn scope_symbols(
+        &mut self,
+        scope: Option<&str>,
+    ) -> Result<Vec<Symbol>, LinkError> {
+        let key = scope.map(str::to_owned);
+        if let Some(list) = self.kept.as_ref().and_then(|k| k.get(&key)) {
+            return Ok(list.clone());
+        }
+        let (list, _) = self.symbols(scope, MAX_SYMBOLS).await?;
+        if let Some(k) = self.kept.as_mut() {
+            k.insert(key, list.clone());
+        }
+        Ok(list)
     }
 
     async fn call(&mut self, req: Vec<u8>) -> Result<Vec<u8>, LinkError> {

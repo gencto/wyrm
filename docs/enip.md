@@ -121,12 +121,14 @@ Names are letters, digits and `_`, at most 82 characters per segment.
 | `real`, `lreal` | REAL, LREAL | number (REAL as the shortest decimal of the float) |
 | `string` | Logix STRING or any STRING-like UDT (`LEN` DINT + `DATA` SINT[n]) | text |
 | `short_string` | CIP SHORT_STRING | text (attributes, such as the identity's product name) |
+| `struct` | a whole structure (UDT or built-in) | map of its members, see below |
 
 - An attribute has no type on the wire: it needs a `dtype` other than
   `auto` and `string`.
 - With `auto` a tag is published as the controller answers: an atomic
   type as a number or bool, a STRING-like structure as text, another
-  structure is refused (`the tag is a structure …: read its members`).
+  structure is refused (`the tag is a structure …: set the data type to
+  struct …`).
 - A `dtype` that differs from the controller's type is an error of that
   point (`the tag is DINT; the data type says REAL`).
 - `scale` and `offset` apply to number types only. An unscaled integer is
@@ -149,6 +151,25 @@ service per request from then on. Points whose request is the same (the bits
 of one BOOL array word, of one integer) are read once and answered from
 that one reply.
 
+### Whole structures
+
+A point with `dtype: struct` on a structure tag (`Motor`, `Line[2].Motor`,
+`Program:Main.Recipe`) reads it in one Read Tag and publishes a map of its
+members by the controller's template: numbers and bools as such, arrays
+as arrays, a BOOL member as a bool, a BOOL array member as the bools of
+its words, a STRING-like member as text, a nested structure as a map (four
+levels deep). Hidden members (the host bytes of BOOLs, `__…`) are left
+out. The template is read once per session, with the tag list it is found
+by (the first poll of such a point takes that much longer).
+
+Writing it takes a map of **every** member (names compared without case)
+and no other name: the link encodes each member at its offset (BOOLs
+into their host bytes, padding as zeros) and writes the whole structure
+with Write Tag and its structure handle, in fragments when it is long. A
+missing member, an unknown name, a value of the wrong type or a text too
+long is refused before anything is sent. The point has no `scale` and a
+`count` of 1.
+
 ## Writes
 
 A write is not shown before the framework reads the point back.
@@ -164,6 +185,7 @@ A write is not shown before the framework reads the point back.
   template's length for a STRING-like UDT) is refused before anything is
   sent; so are characters outside Latin-1.
 - An attribute is written with Set Attribute Single.
+- A `struct` point is written whole, see [Whole structures](#whole-structures).
 - A value out of range for its type, or a fraction for an integer type, is
   refused and nothing is sent. A point that is not `writable` refuses
   `~set`.
@@ -292,7 +314,6 @@ What this link does not do:
 - Elements of an array of structures past the 100th and bits of a BOOL
   array past the 256th are not made rows: add those points by hand
   (`Line[120].Motor.Speed`, `Flags[300]` with `bool`).
-- Writes of whole structures.
 - **Not run against a real controller yet**: tested against the simulator
   only (ADR 0029 (5)). The tag list of a real Logix may hold types the
   simulator does not (motion axes, `MESSAGE`); those are rows without a
