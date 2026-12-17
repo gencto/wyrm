@@ -7,7 +7,9 @@ master reads and commands. No DNP3 library is used.
 
 It reads outstations over TCP or a serial line, takes outstations that dial
 in to a listener, writes binary and analog outputs, and reads an
-outstation's register book (ADR 0059 part 2).
+outstation's register book (ADR 0059 part 2). A `tcp_server` connection is
+the other side: an outstation that serves values from the tree to DNP3
+masters and takes their commands (section 11).
 
 ## 1. Run it
 
@@ -18,7 +20,7 @@ outstation's register book (ADR 0059 part 2).
 ## 2. Tree
 
 ```
-<connection>/                tcp_client | serial_connection | tcp_listener
+<connection>/                tcp_client | serial_connection | tcp_listener | tcp_server
   <outstation>/              one outstation by its link address
     [<folder>/…]<point>      one value: type + index
 ```
@@ -37,7 +39,11 @@ port that outstations dial in to; each TCP session is a channel of its own.
 | `host` | | outstation or terminal server |
 | `port` | 20000 | |
 | `master_address` | 1 | 0–65519 |
-| `timeout_ms` | 3000 | per request (100–60 000) |
+| `timeout_ms` | 3000 | per request (100–60 000); also the TLS handshake |
+| `tls` | false | DNP3 over TLS (section 8) |
+| `ca_pem` | | with `tls`: CA certificates the outstation's certificate must chain to (required) |
+| `server_name` | | with `tls`: the name checked in the outstation's certificate; empty: `host` |
+| `cert_pem`, `key_pem` | | with `tls`: the master's certificate and its key (secret); IEC 62351-3 asks for one |
 
 ### Serial connection (`serial_connection`)
 
@@ -67,7 +73,10 @@ numeric `port`.
 | `allowed_peers` | empty | IPs or networks, comma-separated (`10.0.0.0/8, 192.168.1.7`); empty = any |
 | `auto_add` | true | an outstation that dials in appears as a device by itself |
 | `max_devices` | 100 | 1–10 000 |
-| `timeout_ms` | 3000 | |
+| `timeout_ms` | 3000 | also each session's TLS handshake |
+| `tls` | false | outstations dial in over TLS (section 8) |
+| `cert_pem`, `key_pem` | | with `tls`: the master's certificate (with its chain) and key (secret); required |
+| `client_ca_pem` | | with `tls`: only outstations whose certificate these CAs signed; empty: any (warned off loopback) |
 
 `allowed_peers` is parsed when the connection is added or edited: a bad
 entry refuses the edit. An IPv4 peer seen on an IPv6 socket
@@ -85,6 +94,9 @@ bounded by `max_devices` + 16; more are closed.
 | `unsolicited` | false | enable unsolicited responses of classes 1–3 (else disabled at start) |
 | `time_sync` | `none` | `none`, `lan` (record current time + g50 v3), `non_lan` (delay measure + g50 v1) |
 | `select_before_operate` | true | false = direct operate |
+| `event_time` | true | a value from an event carries the outstation's time of the event; false = the time it was read |
+| `freeze_s` | 0 | freeze the counters this often, then read the frozen counters; 0 = never |
+| `freeze_clear` | false | the periodic freeze clears the counters (FREEZE_CLEAR instead of IMMED_FREEZE) |
 | `ping_s` | 30 | a REQUEST_LINK_STATUS this often; 0 = none |
 
 ### Point
@@ -99,7 +111,9 @@ bounded by `max_devices` + 16; more are closed.
 | `writable` | false | binary and analog outputs only |
 | `command` | `latch` | binary outputs: `latch`, `pulse`, `close_trip` |
 | `on_ms`, `off_ms` | 1000, 0 | pulse times of the CROB |
-| `ao_variation` | `int32` | analog outputs: `int32`, `int16`, `float32`, `float64` (g41 v1–v4) |
+| `ao_variation` | `int32` | analog outputs: `int32`, `int16`, `float32`, `float64` (g41 v1–v4); on a `tcp_server` also the variation an analog input or output is served in |
+| `writable_by_master` | false | on a `tcp_server`: a master's commands set this output (section 11) |
+| `event_class` | 1 | on a `tcp_server`: a change is an event of this class (1–3); 0 = no events |
 
 ## 4. Values
 
@@ -115,6 +129,20 @@ outstation, filled by:
 A framework poll sends the read that is due and answers the planned points
 from the image; a point the outstation never reported after an integrity
 poll is an error ("the outstation reports no analog input 7").
+
+**Events and their times.** Every event of a point since its last poll is
+a sample of its own, in the order the outstation sent them, so a burst
+between two polls (on, off, on) shows each change. Up to 32 events per
+point wait for the poll; beyond that the oldest go (the last value is
+always kept). The sample's time is the outstation's time of the event
+(absolute, or relative to a common time object) with `event_time` on; a
+time before 2000 (an outstation whose clock was never set) or ahead of the
+broker's clock is replaced by the time it was read, as is the time of a
+static value. A point's time only grows: an event of before the point's last
+sample (an outstation whose clock is behind, or an event that happened
+before the value the master read last) also gets the time it was read, and
+events of one millisecond follow each other by 1 µs. Set `time_sync` so the
+outstation's clock is right. A point starts keeping events at its first poll.
 
 The image is per outstation and per session: a new session of an
 outstation (a reconnect, a new dial-in) starts it empty, with the register
@@ -182,6 +210,9 @@ bit, float, double, events with and without time, packed binaries).
 | device | `read_attributes` | read | device attributes (g0, all variations) by name |
 | device | `time_sync {method}` | write | `lan` or `non_lan`; empty = the device's `time_sync` |
 | device | `enable_unsolicited` / `disable_unsolicited` | write | classes 1–3 |
+| device | `freeze {start, stop}` | write | IMMED_FREEZE of the counters (empty: every one; `stop` empty: `start` only), then the frozen counters are read |
+| device | `freeze_and_clear {start, stop}` | config | FREEZE_CLEAR: as `freeze`, and the counters go to 0 |
+| device | `freeze_at_time {at_ms, interval_s, start, stop}` | write | FREEZE_AT_TIME: the outstation freezes at `at_ms` (empty or 0: now) and every `interval_s` after it (0: once) |
 | device | `cold_restart` / `warm_restart` | config | the outstation's answer (time to wait) |
 
 ### Register book
@@ -227,14 +258,43 @@ device `outstation_<address>` (or `ip_<address>` by peer IP) with
 gone fails with "not connected" until it dials in again; a new session
 starts its schedule again (integrity poll first).
 
-DNP3 without Secure Authentication has no authentication. Therefore:
+DNP3 without Secure Authentication or TLS has no authentication. Therefore:
 
 * the listener binds to `127.0.0.1` by default;
 * bound elsewhere, the connection's status note (`attr.warning`) says so,
   and names an empty `allowed_peers`;
 * `allowed_peers` closes every other peer before a byte is read;
-* run DNP3 over a VPN or a closed network; a `tcp_client` to an outstation
-  across an open network should go through a TLS tunnel.
+* run DNP3 over a VPN or a closed network, or use TLS (below).
+
+### TLS
+
+With `tls` the TCP kinds speak DNP3 over TLS (IEC 62351-3, as IEEE 1815
+profiles it): TLS 1.2 or 1.3 (rustls with the workspace's ring provider;
+nothing older is offered) under the DNP3 frames, often on port 19999. The
+params and their checks are those of the IEC 104 link. Certificates are
+given as PEM text; a private key is a secret (sealed, never shown in
+`~meta.cfg` or echoed in an error). A form that takes a secret on one
+line drops its line ends; the link puts them back.
+
+* A `tcp_client` trusts only `ca_pem` and checks `server_name` (else
+  `host`) in the outstation's certificate; with `cert_pem` + `key_pem` it
+  shows the master's certificate, which an outstation with mutual TLS
+  requires. A refused handshake ends the connection with `TLS: …` in
+  `error` (with TLS 1.3 an outstation that refuses the master's
+  certificate is seen at the first read: `read: invalid data`) and the
+  usual back-off.
+* A `tcp_listener` is the TLS server: it shows `cert_pem` + `key_pem` and,
+  with `client_ca_pem`, takes only outstations whose certificate those
+  CAs signed. Each handshake runs in the session's own task under
+  `timeout_ms`, after `allowed_peers`; a peer refused there is logged at
+  info and never becomes a session or a device. Without `client_ca_pem`
+  any peer is taken; off loopback, `attr.warning` says so.
+* The params are checked at Add/Edit: a certificate or key without
+  `tls`, `tls` without `ca_pem` (client) or `cert_pem` + `key_pem`
+  (listener), a text that is no PEM, a key that does not fit its
+  certificate.
+* Not done: Secure Authentication (SAv5, IEEE 1815 §7), revocation lists,
+  the renegotiation rules of IEC 62351-3 edition 1 (rustls has none).
 
 ## 9. Simulator
 
@@ -249,18 +309,105 @@ The outstation has `--points` points of every type. Analog input 0 moves
 between 18 and 26 once per second and binary input 0 turns every 10 s,
 each change an event of class 1 (sent unsolicited when enabled). It
 answers reads by class and by range, CROB and analog output commands
-(select/operate/direct), restarts (with the restart bit), time sync, and
-the device attributes. The test suite (`tests/sim.rs`) also uses it to
+(select/operate/direct), counter freezes (with and without clear;
+FREEZE_AT_TIME is only recorded), restarts (with the restart bit), time
+sync, and the device attributes. Events carry their time. The test suite (`tests/sim.rs`) also uses it to
 make points go offline, to stay silent and to answer with a wrong sequence.
 
 ## 10. Known limits
 
-* No Secure Authentication (SAv5), no DNP3 over TLS (use a tunnel).
-* Master only; no outstation side.
-* No file transfer, data sets, frozen counter commands (freeze), or
-  octet strings as points.
-* Events change the image (the last value per point); the framework reads
-  points at their `poll_s`, so an event burst between two reads shows only
-  its last value. Event times are not carried into the values.
-* Tested against the in-crate simulator only, not against a real
-  outstation or another implementation.
+* No Secure Authentication (SAv5); TLS is the transport's only
+  authentication. The simulator binary has no TLS flags (the tests run it
+  over TLS in process: `sim::listen_tls`, `sim::dial_tls`).
+* The outstation side (`tcp_server`) has the limits of section 11.
+* No file transfer, data sets, or octet strings as points. Freezes are
+  the acknowledged forms; a periodic freeze runs on the master's clock
+  from the session's start (for freezes on the quarter hour use
+  `freeze_at_time`).
+* Tested against the in-crate simulator and against opendnp3 3.1.2 as
+  the outstation (`tests/interop.rs`, opt-in, see
+  `tool/dnp3-interop/README.md`): polls, events with their times,
+  CROB and analog output select/operate, freeze and freeze-and-clear,
+  time sync, the book, unsolicited on/off, mutual TLS with OpenSSL, and
+  an opendnp3 outstation dialing in to `tcp_listener`. opendnp3 has no
+  group 0 attributes and no FREEZE_AT_TIME: `read_attributes` and
+  `freeze_at_time` return its refusal. Not yet run against a real
+  outstation.
+
+## 11. Outstation side (`tcp_server`)
+
+A `tcp_server` connection serves the tree to DNP3 masters (a SCADA, a
+gateway): its devices are the outstation addresses it serves, its points the
+objects by type and index (ADR 0024 server kind, ADR 0059 amendment
+2026-12-16). Points are not polled and take `~set` at level write whatever
+`writable` says: the value set is the value served.
+
+| Param | Default | |
+|---|---|---|
+| `listen_host` | `127.0.0.1` | another address is warned (`attr.warning`) unless TLS with `client_ca_pem` |
+| `listen_port` | 20000 | |
+| `master_address` | 1 | frames from another source address are dropped |
+| `allowed_peers` | empty | as on `tcp_listener` |
+| `max_clients` | 1 | 1–16 masters at once; one more is closed at once |
+| `unsolicited` | true | a null unsolicited response at the start of each session, then events of the classes a master enables; false = ENABLE_UNSOLICITED is refused |
+| `event_buffer` | 1000 | events kept per master session and outstation; the oldest go when it is full (IIN2.3) |
+| `select_s` | 10 | an OPERATE must follow its SELECT within this time |
+| `timeout_ms` | 5000 | a confirm waited for (an unsolicited response is sent again after it, with the same sequence, until confirmed), and a master's TLS handshake |
+| `keep_alive_s` | 60 | a master quiet this long is asked for its link status; its session ends, and its place is free, when nothing comes within `timeout_ms`; 0 = never asked |
+| `tls`, `cert_pem`, `key_pem`, `client_ca_pem` | | as on `tcp_listener`: the outstation's certificate, masters whose certificate these CAs signed |
+
+Of the device params only `outstation_address` counts. Two devices with
+one address: the first by name serves it, the other fails. Within a device
+a type and index is served once.
+
+**Values.** A value set in the tree is what a master reads, in the point's
+variation: binary g1 v2, double bit g3 v2, binary output g10 v2, counter
+g20 v1, frozen counter g21 v1, analog input g30 v1/v2/v5/v6 and analog
+output g40 v1/v2/v3/v4 by `ao_variation` (`int32` rounds: 21.5 is served
+as 22, and the tree shows 22). Raw = (value − offset) / scale. A value the
+variation cannot hold is refused (`out of the variation's range`). A point
+the tree never set is served with the RESTART flag and without ONLINE
+(value 0), which masters show as not valid.
+
+**Events.** A change of a point with `event_class` 1–3 is an event of that
+class, with the host's time: g2 v2, g4 v2, g11 v2, g22 v5, g23 v5, g32 and
+g42 v3/v4/v7/v8. Each master session keeps its own events; they go out on
+a class read (or a read of the event group) or unsolicited once the master
+enabled the class, and are dropped when the fragment that carried them is
+confirmed. IIN1.1–1.3 say which classes wait.
+
+**Commands.** CROB (g12 v1) on a binary output and g41 v1–v4 on an analog
+output with `writable_by_master`, by SELECT then OPERATE (same objects, the
+next sequence number, within `select_s`), DIRECT_OPERATE or
+DIRECT_OPERATE_NR. A CROB sets true for LATCH_ON, PULSE_ON and CLOSE, false
+otherwise; an analog command sets raw × scale + offset. The value is
+published to the tree first, then the echo is sent with SUCCESS. A request
+whose objects are not all SUCCESS changes nothing: NOT_SUPPORTED (no such
+point, or not `writable_by_master`), NO_SELECT, TIMEOUT, FORMAT_ERROR (a
+value the point's variation cannot hold); the objects beside the refused one
+are answered NON_PARTICIPATING. A master's command is logged at
+info by point, never the value.
+
+**Also answered.** Integrity and class reads; reads of one type, every
+index or a range (any variation asked is answered in the point's own);
+IMMED_FREEZE and IMMED_FREEZE_NR of g20 (each frozen counter takes its
+counter's value of the same index); WRITE of IIN1.7 (clears
+DEVICE_RESTART) and of the time (confirmed, not applied to the host
+clock); RECORD_CURRENT_TIME; DELAY_MEASURE (0 ms); ENABLE and
+DISABLE_UNSOLICITED by class. Responses longer than one fragment (2048
+octets) go out in fragments, each but the last confirmed.
+
+**Refused.** COLD_RESTART, WARM_RESTART, FREEZE_CLEAR, FREEZE_AT_TIME and
+other functions: NO_FUNC_CODE_SUPPORT. Device attributes (g0), g80 reads
+and other objects: OBJECT_UNKNOWN. Broadcast addresses are not answered. A
+request that came while the tree was being re-planned: IIN2.4 (busy, ADR
+0024), nothing applied.
+
+The connection's action `sessions` (read) lists the masters connected.
+
+Limits: no Secure Authentication; no analog deadbands (every change is an
+event); no event times of the source (the host's time when the tree set
+it); no time sync of the host; values are in memory (a restarted link
+serves what the tree sets again). Tested with the link's own master
+(`tests/outstation.rs`, `tests/tls.rs`) and with an opendnp3 3.1.2 master
+(`tests/interop.rs`, TCP and mutual TLS).

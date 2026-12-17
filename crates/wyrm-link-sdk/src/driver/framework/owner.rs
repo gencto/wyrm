@@ -361,7 +361,7 @@ impl<D: Driver> Owner<D> {
         let devs = self.devs.clone();
         for (dev, id, v) in D::take_changed(t) {
             if let Some(path) = devs.get(&dev).and_then(|d| d.paths.get(&id)) {
-                put_point(&self.ctx, path, v, Quality::Good, None, None).await;
+                put_point(&self.ctx, path, v, Quality::Good, None, None, None).await;
             }
         }
     }
@@ -431,9 +431,9 @@ impl<D: Driver> Owner<D> {
                 // not `mark`, which skips a point of the same quality.
                 warn!(point = %path, "the tree's last value is not served: {why}");
                 let bad = Sample {
+                    t: next_time(Some(&last), &last.v, None, now_us()),
                     v: last.v,
                     q: Quality::Bad,
-                    t: now_us(),
                 };
                 let _ = self
                     .ctx
@@ -469,7 +469,7 @@ impl<D: Driver> Owner<D> {
     async fn publish_results(
         &mut self,
         dev: &str,
-        results: Vec<(PointId, Result<Value, DriverError>)>,
+        results: Vec<Reading>,
     ) -> std::result::Result<(), String> {
         let mut device_err = None;
         let mut any_ok = false;
@@ -478,7 +478,12 @@ impl<D: Driver> Owner<D> {
         let devs = self.devs.clone();
         let run = devs.get(dev);
         let republish = run.and_then(|d| D::republish(&d.cfg));
-        for (id, r) in results {
+        for Reading {
+            point: id,
+            value: r,
+            at_us,
+        } in results
+        {
             let path = match run.and_then(|d| d.paths.get(&id)) {
                 Some(p) => p.clone(),
                 None => format!("{}/{dev}/{id}", self.conn),
@@ -486,7 +491,7 @@ impl<D: Driver> Owner<D> {
             match r {
                 Ok(v) => {
                     any_ok = true;
-                    put_point(&self.ctx, &path, v, Quality::Good, None, republish).await;
+                    put_point(&self.ctx, &path, v, Quality::Good, None, republish, at_us).await;
                     answered.push(path);
                 }
                 Err(DriverError::Point(e)) => {
@@ -501,6 +506,7 @@ impl<D: Driver> Owner<D> {
                         Quality::Bad,
                         Some(QUAL_DEVICE_ERROR),
                         republish,
+                        at_us,
                     )
                     .await;
                 }
@@ -666,8 +672,8 @@ async fn guarded<T>(f: impl std::future::Future<Output = T>) -> Result<T, String
 }
 
 /// The first transport error among poll results.
-fn transport_error(results: &[(PointId, Result<Value, DriverError>)]) -> Option<String> {
-    results.iter().find_map(|(_, r)| match r {
+fn transport_error(results: &[Reading]) -> Option<String> {
+    results.iter().find_map(|r| match &r.value {
         Err(DriverError::Transport(e)) => Some(e.clone()),
         _ => None,
     })
@@ -809,7 +815,8 @@ async fn serve<D: Driver>(
                 };
                 inflight.store(POLL_RUNNING, Ordering::Release);
                 let bound = D::poll_timeout(cfg, &g.plan);
-                let r = tokio::time::timeout(bound, guarded(D::poll(t, &d.cfg, &g.plan))).await;
+                let r = tokio::time::timeout(bound, guarded(D::poll_readings(t, &d.cfg, &g.plan)))
+                    .await;
                 inflight.store(POLL_IDLE, Ordering::Release);
                 let r = match r {
                     Ok(Err(p)) => return Some(p),
@@ -934,7 +941,7 @@ async fn serve<D: Driver>(
                 if outcome.is_ok() || D::read_back_on_error(&d.cfg) {
                     let plan = D::plan(&d.cfg, &[(point.clone(), p.clone())]);
                     let bound = D::poll_timeout(cfg, &plan);
-                    let r = tokio::time::timeout(bound, D::poll(t, &d.cfg, &plan)).await;
+                    let r = tokio::time::timeout(bound, D::poll_readings(t, &d.cfg, &plan)).await;
                     o.record(t, Some(&dev), r.is_err());
                     if let Ok(results) = r {
                         let current = view.read().await;

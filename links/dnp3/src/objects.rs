@@ -5,7 +5,7 @@
 //! Groups and variations taken: g0 (device attributes), g1 v1/v2, g2 v1–v3,
 //! g3 v1/v2, g4 v1–v3, g10 v1/v2, g11 v1/v2, g12 v1 (CROB), g20 v1/v2/v5/v6,
 //! g21 v1/v2/v5/v6/v9/v10, g22 v1/v2/v5/v6, g23 v1/v2/v5/v6, g30 v1–v6,
-//! g32 v1–v8, g40 v1–v4, g41 v1–v4, g42 v1–v8, g43 v1–v8, g50 v1/v3,
+//! g32 v1–v8, g40 v1–v4, g41 v1–v4, g42 v1–v8, g43 v1–v8, g50 v1–v4,
 //! g51 v1/v2, g52 v1/v2, g80 v1. Qualifiers 0x00, 0x01, 0x06, 0x07, 0x08,
 //! 0x17, 0x28 and 0x5B (objects with a size prefix, read as raw octets).
 
@@ -137,7 +137,7 @@ impl Flags {
     pub const RESTART: Flags = Flags(0x02);
     pub const COMM_LOST: Flags = Flags(0x04);
     /// The state bit of a binary object (bit 7).
-    const STATE: u8 = 0x80;
+    pub const STATE: u8 = 0x80;
 
     pub fn bits(self) -> u8 {
         self.0
@@ -352,6 +352,8 @@ pub enum Data {
     Attr(Attr),
     /// Absolute time (g50, g51), ms since 1970 UTC.
     Time(u64),
+    /// A time and an interval in ms (g50 v2, FREEZE_AT_TIME).
+    TimeInterval(u64, u32),
     /// A time delay (g52), ms.
     Delay(u32),
     /// One bit of a packed IIN object (g80 v1).
@@ -636,6 +638,13 @@ fn time_and_interval(c: &mut Cursor<'_>) -> Option<Data> {
     Some(Data::Time(t))
 }
 
+/// g50 v2: a time and an interval in ms.
+fn time_and_interval_ms(c: &mut Cursor<'_>) -> Option<Data> {
+    let t = c.time()?;
+    let interval = c.u32()?;
+    Some(Data::TimeInterval(t, interval))
+}
+
 /// One object of `(g, v)` that is not packed. `None`: the octets end.
 fn object(g: u8, v: u8, c: &mut Cursor<'_>, cto: Option<u64>) -> Result<Option<Data>, ObjError> {
     if let (Some(ty), Some(l)) = (point_type(g), layout(g, v)) {
@@ -646,6 +655,7 @@ fn object(g: u8, v: u8, c: &mut Cursor<'_>, cto: Option<u64>) -> Result<Option<D
         (41, 1..=4) => analog_command_object(v, c),
         (43, 1..=8) => analog_event_object(v, c),
         (50, 1 | 3) | (51, 1 | 2) => c.time().map(Data::Time),
+        (50, 2) => time_and_interval_ms(c),
         (50, 4) => time_and_interval(c),
         (52, 1) => c.u16().map(|s| Data::Delay(u32::from(s) * 1000)),
         (52, 2) => c.u16().map(|ms| Data::Delay(u32::from(ms))),
@@ -943,6 +953,32 @@ pub fn time_write(variation: u8, ms: u64) -> Vec<u8> {
     let mut out = vec![50, variation, Qualifier::Count8.code(), 1];
     out.extend_from_slice(&time_octets(ms));
     out
+}
+
+/// The counters a freeze takes: every one (g20 v0, qualifier 0x06), or
+/// the indices `start..=stop`.
+pub fn counters(range: Option<(u16, u16)>) -> Vec<u8> {
+    match range {
+        None => all(20, 0),
+        Some((start, stop)) => range_header(20, 0, start, stop),
+    }
+}
+
+/// The objects of FREEZE_AT_TIME: the time of the first freeze and the
+/// interval of the next ones in ms, 0 = once (g50 v2, one object), then
+/// the counters.
+pub fn freeze_at_time(at_ms: u64, interval_ms: u32, range: Option<(u16, u16)>) -> Vec<u8> {
+    let mut out = vec![50, 2, Qualifier::Count8.code(), 1];
+    out.extend_from_slice(&time_octets(at_ms));
+    out.extend_from_slice(&interval_ms.to_le_bytes());
+    out.extend(counters(range));
+    out
+}
+
+/// An event object (it carries a change, not a present value): g2, g4,
+/// g11, g22, g23, g32, g42.
+pub fn is_event(group: u8) -> bool {
+    matches!(group, 2 | 4 | 11 | 22 | 23 | 32 | 42)
 }
 
 /// Clear IIN1.7 DEVICE_RESTART: g80 v1, index 7, value 0.
