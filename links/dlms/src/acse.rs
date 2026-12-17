@@ -55,6 +55,8 @@ impl Conformance {
     /// usual client proposal).
     pub const PROPOSED: Conformance = Conformance(0x00_7E_1F);
     pub const BLOCK_GET: Conformance = Conformance::bit(11);
+    pub const BLOCK_SET: Conformance = Conformance::bit(12);
+    pub const BLOCK_ACTION: Conformance = Conformance::bit(13);
     pub const MULTIPLE_REFERENCES: Conformance = Conformance::bit(14);
     pub const SELECTIVE_ACCESS: Conformance = Conformance::bit(21);
 

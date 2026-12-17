@@ -26,12 +26,13 @@ use crate::cipher::{self, CipherError, GloTag, SystemTitle};
 use crate::convert;
 use crate::hdlc::{self, Control, Frame, FrameReader, HdlcAddress, Sizes, UFrame};
 use crate::obis::{ClassId, Obis};
+use crate::push::{self, Pushed, Sender};
 use crate::wrapper::{self, WrapperError};
 use crate::xdlms::{
     self, Access, AccessResult, ActionFailure, ActionResult, AttrRef, Exception, GetResult,
     MethodRef, Refusal, Response, ServiceError, XdlmsError,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -51,6 +52,9 @@ pub const MAX_ANSWER: usize = 16 << 20;
 /// Attributes whose type a session keeps for writes at most (the
 /// writable points' attributes, [`Session::remember_type`]).
 pub const MAX_TYPES: usize = 4096;
+/// The least raw data of one block a long request sends (a meter whose
+/// PDU leaves less is sent blocks of this size and may refuse them).
+pub const MIN_BLOCK: usize = 16;
 
 /// How the APDUs travel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, wyrm_link_sdk::ParamEnum)]
@@ -165,6 +169,12 @@ pub enum ProtocolError {
     FirstBlock(u32),
     #[error("block {got} after block {after}")]
     BlockOrder { got: u32, after: u32 },
+    /// The meter took another block of a long request than was sent.
+    #[error("block {got} taken where block {sent} was sent")]
+    BlockTaken { got: u32, sent: u32 },
+    /// A long request's value is longer than the blocks may carry.
+    #[error("request too long for {MAX_BLOCKS} blocks")]
+    RequestTooLong,
     #[error("{results} results for {attrs} attributes")]
     ListLength { results: usize, attrs: usize },
     #[error("unexpected answer: {0}")]
@@ -286,6 +296,10 @@ static KEPT: AtomicU32 = AtomicU32::new(0);
 /// The client SAP of the public client (reads the invocation counter).
 pub const PUBLIC_CLIENT: u16 = 16;
 
+/// The control octet of an unnumbered information frame without the
+/// poll/final bit.
+const UI_NO_POLL: u8 = 0x03;
+
 /// An HDLC link to one server address (after its UA).
 #[derive(Debug, Clone, Copy)]
 struct Link {
@@ -313,6 +327,10 @@ pub struct Stats {
     pub frames_out: u64,
     pub late: u64,
     pub bad_frames: u64,
+    /// Data notifications that came.
+    pub pushes: u64,
+    /// Data notifications dropped before a poll took them.
+    pub pushes_dropped: u64,
 }
 
 /// The wrapper's frames from a byte stream, whole frames only (a read cut
@@ -375,6 +393,9 @@ pub struct Session {
     /// The next free client invocation counter of each HLS key, across
     /// its associations on this stream: no association starts below it.
     counters: HashMap<Key, u32>,
+    /// Data notifications that came, until a poll takes them (at most
+    /// [`push::MAX_KEPT`]).
+    pushes: VecDeque<Pushed>,
 }
 
 impl Session {
@@ -394,6 +415,7 @@ impl Session {
             types: HashMap::new(),
             tx: Vec::new(),
             counters: HashMap::new(),
+            pushes: VecDeque::new(),
         }
     }
 
@@ -510,6 +532,7 @@ impl Session {
         loop {
             while let Some(f) = self.hdlc.next_frame() {
                 match f {
+                    Ok(f) if self.hdlc_push(&f) => {}
                     Ok(f) if f.dest == me && f.src == them => {
                         self.stats.frames_in += 1;
                         return Ok(f);
@@ -668,12 +691,39 @@ impl Session {
         Ok(info)
     }
 
+    /// Keep `f` when it is a data notification (an unnumbered information
+    /// frame, to any client): whether it was one.
+    fn hdlc_push(&mut self, f: &Frame) -> bool {
+        let ui = matches!(
+            Control::of(f.control),
+            Control::U(Ok(UFrame::Ui) | Err(UI_NO_POLL))
+        );
+        if !ui {
+            return false;
+        }
+        let apdu = f
+            .info
+            .strip_prefix(&hdlc::LLC_RESPONSE)
+            .or_else(|| f.info.strip_prefix(&hdlc::LLC_REQUEST))
+            .unwrap_or(&f.info);
+        if !push::is_push(apdu) {
+            return false;
+        }
+        let apdu = apdu.to_vec();
+        self.keep_push(Sender::Hdlc(f.src), apdu);
+        true
+    }
+
     // ---- wrapper -----------------------------------------------------------
 
     async fn wrap_recv_apdu(&mut self, key: &Key) -> Result<Vec<u8>> {
         loop {
             while let Some(f) = self.wrap.next_frame() {
                 let (h, apdu) = f.map_err(|e| SessionError::Broken(Broken::Wrapper(e)))?;
+                if push::is_push(&apdu) {
+                    self.keep_push(Sender::Wrapper(h.source), apdu);
+                    continue;
+                }
                 if h.source == key.server && h.dest == key.client {
                     self.stats.frames_in += 1;
                     return Ok(apdu);
@@ -682,6 +732,103 @@ impl Session {
             }
             self.fill().await?;
         }
+    }
+
+    // ---- pushes ------------------------------------------------------------
+
+    /// Keep a data notification; beyond [`push::MAX_KEPT`] the oldest goes.
+    fn keep_push(&mut self, from: Sender, apdu: Vec<u8>) {
+        self.stats.frames_in += 1;
+        self.stats.pushes += 1;
+        if self.pushes.len() >= push::MAX_KEPT {
+            self.pushes.pop_front();
+            self.stats.pushes_dropped += 1;
+        }
+        self.pushes.push_back(Pushed {
+            from,
+            apdu,
+            at_us: wyrm_core::clock::now_us(),
+        });
+    }
+
+    /// Take the whole frames read so far while no request waits: data
+    /// notifications are kept, anything else is late.
+    fn sift(&mut self) {
+        match self.framing {
+            Framing::Hdlc => {
+                while let Some(f) = self.hdlc.next_frame() {
+                    match f {
+                        Ok(f) if self.hdlc_push(&f) => {}
+                        Ok(_) => self.stats.late += 1,
+                        Err(e) => {
+                            trace!("hdlc: {e}");
+                            self.stats.bad_frames += 1;
+                        }
+                    }
+                }
+            }
+            Framing::Wrapper => {
+                while let Some(f) = self.wrap.next_frame() {
+                    match f {
+                        Ok((h, apdu)) if push::is_push(&apdu) => {
+                            self.keep_push(Sender::Wrapper(h.source), apdu);
+                        }
+                        Ok(_) => self.stats.late += 1,
+                        Err(e) => {
+                            self.fail(SessionError::Broken(Broken::Wrapper(e)));
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Read what the meter sent since the last request, without waiting:
+    /// the data notifications are kept. A stream that ended is marked
+    /// broken once what it sent before is read.
+    pub async fn drain(&mut self) {
+        loop {
+            self.sift();
+            if self.dead.is_some() {
+                return;
+            }
+            // an elapsed zero timeout: nothing more is there now
+            let Ok(read) = tokio::time::timeout(Duration::ZERO, self.fill()).await else {
+                return;
+            };
+            if let Err(e) = read {
+                self.fail(e);
+                return;
+            }
+        }
+    }
+
+    /// Wait until a data notification came (bounded by the caller): the
+    /// first one kept.
+    pub async fn wait_push(&mut self) -> Result<&Pushed> {
+        loop {
+            self.check_alive()?;
+            self.sift();
+            if !self.pushes.is_empty() {
+                break;
+            }
+            if let Err(e) = self.fill().await {
+                return Err(self.fail(e));
+            }
+        }
+        self.pushes
+            .front()
+            .ok_or(SessionError::Protocol(ProtocolError::Unexpected("no push")))
+    }
+
+    /// Take the kept notifications whose sender `from` takes; the others
+    /// stay.
+    pub fn take_pushes(&mut self, from: impl Fn(&Sender) -> bool) -> Vec<Pushed> {
+        let (taken, kept): (Vec<Pushed>, Vec<Pushed>) =
+            self.pushes.drain(..).partition(|p| from(&p.from));
+        self.pushes = kept.into();
+        taken
     }
 
     // ---- APDUs -------------------------------------------------------------
@@ -1183,8 +1330,19 @@ impl Session {
         key: &Key,
         build: impl FnOnce(u8) -> Vec<u8>,
     ) -> Result<Response> {
-        let key = *key;
         let invoke = self.next_invoke();
+        self.request_as(key, invoke, build).await
+    }
+
+    /// One confirmed request with the invoke id `invoke` (the blocks of a
+    /// long request share theirs).
+    async fn request_as(
+        &mut self,
+        key: &Key,
+        invoke: u8,
+        build: impl FnOnce(u8) -> Vec<u8>,
+    ) -> Result<Response> {
+        let key = *key;
         let apdu = self.protect(&key, build(invoke))?;
         if let Some(a) = self.assocs.get(&key) {
             if apdu.len() > usize::from(a.max_pdu) && a.max_pdu > 0 {
@@ -1344,8 +1502,17 @@ impl Session {
 
     /// Set one attribute.
     pub async fn set(&mut self, login: &Login, attr: &AttrRef, value: &Data) -> Result<()> {
+        self.associate(login).await?;
+        let normal = xdlms::set_normal(0, attr, value);
+        if let Some(room) = self.block_room(&login.key, normal.len(), Conformance::BLOCK_SET) {
+            let raw = value.to_bytes();
+            return self
+                .long_request(&login.key, Long::Set(attr), &raw, room)
+                .await
+                .map(drop);
+        }
         let resp = self
-            .request(login, |id| xdlms::set_normal(id, attr, value))
+            .request_open(&login.key, |id| xdlms::set_normal(id, attr, value))
             .await?;
         match resp {
             Response::Set {
@@ -1366,8 +1533,17 @@ impl Session {
         method: &MethodRef,
         args: Option<&Data>,
     ) -> Result<Option<GetResult>> {
+        self.associate(login).await?;
+        let normal = xdlms::action_normal(0, method, args);
+        let room = self.block_room(&login.key, normal.len(), Conformance::BLOCK_ACTION);
+        if let (Some(room), Some(args)) = (room, args) {
+            let raw = args.to_bytes();
+            return self
+                .long_request(&login.key, Long::Action(method), &raw, room)
+                .await;
+        }
         let resp = self
-            .request(login, |id| xdlms::action_normal(id, method, args))
+            .request_open(&login.key, |id| xdlms::action_normal(id, method, args))
             .await?;
         match resp {
             Response::Action {
@@ -1381,6 +1557,129 @@ impl Session {
             other => Err(unexpected(&other)),
         }
     }
+}
+
+/// What a request in blocks writes or invokes.
+#[derive(Clone, Copy)]
+enum Long<'a> {
+    Set(&'a AttrRef),
+    Action(&'a MethodRef),
+}
+
+impl Session {
+    /// The room for a block's raw data when a request of `len` octets is
+    /// longer than the meter takes and the association agreed blocks of
+    /// `kind`; `None` when it fits (or blocks were not agreed: the request
+    /// is then refused as too long).
+    fn block_room(&self, key: &Key, len: usize, kind: Conformance) -> Option<usize> {
+        let a = self.assocs.get(key)?;
+        // a ciphered APDU adds its tag, length, security header and tag
+        let cipher = if a.cipher.is_some() {
+            1 + 3 + 5 + cipher::TAG_LEN
+        } else {
+            0
+        };
+        let max = usize::from(a.max_pdu);
+        if max == 0 || len + cipher <= max || !a.conformance.has(kind) {
+            return None;
+        }
+        Some(
+            max.saturating_sub(cipher + xdlms::BLOCK_HEADER)
+                .max(MIN_BLOCK),
+        )
+    }
+
+    /// A Set or an Action whose value or argument (`raw`, its encoding)
+    /// goes in blocks of `room` octets, each taken by the meter before the
+    /// next, all under one invoke id. The data of an Action's answer.
+    async fn long_request(
+        &mut self,
+        key: &Key,
+        what: Long<'_>,
+        raw: &[u8],
+        room: usize,
+    ) -> Result<Option<GetResult>> {
+        let parts: Vec<&[u8]> = raw.chunks(room.max(1)).collect();
+        let count = u32::try_from(parts.len()).unwrap_or(u32::MAX);
+        if count > MAX_BLOCKS {
+            return Err(SessionError::Protocol(ProtocolError::RequestTooLong));
+        }
+        let invoke = self.next_invoke();
+        for (block, part) in (1u32..).zip(parts) {
+            let last = block == count;
+            let resp = self
+                .request_as(key, invoke, |id| match (what, block) {
+                    (Long::Set(attr), 1) => xdlms::set_first_block(id, attr, last, block, part),
+                    (Long::Set(_), _) => xdlms::set_block(id, last, block, part),
+                    (Long::Action(m), 1) => xdlms::action_first_block(id, m, last, block, part),
+                    (Long::Action(_), _) => xdlms::action_block(id, last, block, part),
+                })
+                .await?;
+            match (what, resp) {
+                (Long::Set(_), Response::SetBlock { block: b, .. })
+                | (Long::Action(_), Response::ActionBlock { block: b, .. })
+                    if !last && b == block => {}
+                (
+                    Long::Set(_),
+                    Response::SetLast {
+                        result, block: b, ..
+                    },
+                ) if last && b == block => {
+                    return match result {
+                        Ok(AccessResult::Success) => Ok(None),
+                        r => Err(SessionError::Access(Denial::Access(Refusal(r)))),
+                    };
+                }
+                (Long::Action(_), Response::Action { result, data, .. }) if last => {
+                    return match result {
+                        Ok(ActionResult::Success) => Ok(data),
+                        r => Err(SessionError::Access(Denial::Action(ActionFailure(r)))),
+                    };
+                }
+                // the meter refused the long request before its end
+                (Long::Set(_), Response::Set { result, .. })
+                    if result != Ok(AccessResult::Success) =>
+                {
+                    return Err(SessionError::Access(Denial::Access(Refusal(result))));
+                }
+                (Long::Action(_), Response::Action { result, .. })
+                    if result != Ok(ActionResult::Success) =>
+                {
+                    return Err(SessionError::Access(Denial::Action(ActionFailure(result))));
+                }
+                (
+                    _,
+                    Response::SetBlock { block: b, .. }
+                    | Response::SetLast { block: b, .. }
+                    | Response::ActionBlock { block: b, .. },
+                ) => {
+                    return Err(self.forget(
+                        key,
+                        ProtocolError::BlockTaken {
+                            got: b,
+                            sent: block,
+                        },
+                    ));
+                }
+                (_, other) => return Err(self.forget(key, unexpected_of(&other))),
+            }
+        }
+        Err(SessionError::Protocol(ProtocolError::Unexpected(
+            "a long request without blocks",
+        )))
+    }
+
+    /// A long request broke off: the meter may still wait for its blocks,
+    /// so the association is opened again for the next request.
+    fn forget(&mut self, key: &Key, e: ProtocolError) -> SessionError {
+        self.assocs.remove(key);
+        self.links.remove(key);
+        SessionError::Protocol(e)
+    }
+}
+
+fn unexpected_of(r: &Response) -> ProtocolError {
+    ProtocolError::Unexpected(r.kind())
 }
 
 fn unexpected(r: &Response) -> SessionError {

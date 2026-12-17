@@ -203,6 +203,12 @@ messenger and history sync apps check the same.
   their inviter's rights and the link's grants. Not embedded: packages `telegram`,
   `telegram-process`, `slack`, `slack-process`. Guides: [`docs/messenger.md`](messenger.md),
   [`docs/telegram.md`](telegram.md), [`docs/slack.md`](slack.md).
+- **Email** (`links/email`), **Webhook** (`links/webhook`) and **Microsoft Teams**
+  (`links/teams`), ADR 0069: the same core, send only. Email over SMTP (TLS or STARTTLS, AUTH,
+  subject from the template's `title`); JSON `wyrm-message/1` to a webhook whose whole URL is the
+  sealed token; Adaptive Cards to a Teams channel through a workflow. Packages `email`,
+  `webhook`, `teams` and their `-process` forms. Guides: [`docs/email.md`](email.md),
+  [`docs/webhook.md`](webhook.md), [`docs/teams.md`](teams.md).
 - **Modbus** (`links/modbus`, built-in driver `modbus`, package `modbus`):
   a master of Modbus TCP, RTU over TCP and serial RTU devices, and a slave
   that serves the tree's values to masters (ADR 0024); `import_dsa` takes
@@ -214,6 +220,7 @@ messenger and history sync apps check the same.
 - **BACnet** (`links/bacnet`): BACnet/IP devices (driver `bacnet`, package `bacnet`). Guide: [`docs/bacnet.md`](bacnet.md).
 - **KNX** (`links/knx`, driver and package `knx`): group addresses of a KNX installation over KNXnet/IP tunnelling or routing, with datapoint types and an ETS import. Guide: [`docs/knx.md`](knx.md).
 - **DNP3** (`links/dnp3`, driver `dnp3`): outstations as an IEEE 1815 master over TCP or serial, or outstations that dial in to a listener and appear as devices by themselves, over TLS if asked (IEC 62351-3); every event is a sample at the outstation's time; counter freezes; the register book (an integrity poll) becomes points with `create_from_book` (ADR 0059); a `tcp_server` connection is an outstation that serves the tree to DNP3 masters and takes their commands. Guide: [`docs/dnp3.md`](dnp3.md).
+- **IEC 60870-5-104** (`links/iec104`, driver `iec104`): stations as a controlling station over TCP: general and counter interrogation, spontaneous data, commands and set points with select before execute; the register book (a general interrogation) becomes points with `create_from_book`; a `tcp_server` connection serves the tree to a dispatch SCADA as a controlled station; both kinds speak IEC 62351-3 TLS with certificates, and a client keeps a redundancy group of edition 2 with `backup_hosts`; `serial_101` is the controlling station of an IEC 60870-5-101 line (unbalanced or balanced FT1.2, a serial port or a terminal server) (ADR 0064). Guide: [`docs/iec104.md`](iec104.md).
 - **DLMS/COSEM** (`links/dlms`, driver `dlms`): energy meters over the IEC 62056-47 wrapper, HDLC or an optical probe, or meters that dial in; the meter's object list is its register book, its OBIS codes the point ids (ADR 0059). Guide: [`docs/dlms.md`](dlms.md).
 - **M-Bus** (`links/mbus`, driver `mbus`): wired M-Bus meters on a serial line or a TCP gateway, primary and secondary addresses, bus scans that add the meters found; a `REQ_UD2` read is the register book (ADR 0059). Guide: [`docs/mbus.md`](mbus.md).
 - **OPC UA client** (`links/opcua`, driver `opcua`, package `opcua`): nodes of OPC UA servers as points, with security and certificates. Guide: [`docs/opcua.md`](opcua.md).

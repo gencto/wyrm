@@ -7196,6 +7196,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "wyrm-link-email"
+version = "0.3.0"
+dependencies = [
+ "base64 0.22.1",
+ "serde_json",
+ "wyrm-core",
+ "wyrm-history-sync",
+ "wyrm-link-api",
+ "wyrm-link-guest",
+ "wyrm-link-portable",
+ "wyrm-link-sdk",
+ "wyrm-messenger",
+]
+
+[[package]]
 name = "wyrm-link-gdrive"
 version = "0.3.0"
 dependencies = [
@@ -7248,6 +7263,24 @@ dependencies = [
  "tracing",
  "wyrm-core",
  "wyrm-link-http",
+ "wyrm-link-sdk",
+]
+
+[[package]]
+name = "wyrm-link-iec104"
+version = "0.3.0"
+dependencies = [
+ "clap",
+ "rcgen",
+ "rustls",
+ "rustls-pki-types",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-rustls",
+ "tokio-serial",
+ "tracing",
+ "wyrm-core",
+ "wyrm-link-iec104",
  "wyrm-link-sdk",
 ]
 
@@ -7617,6 +7650,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "wyrm-link-teams"
+version = "0.3.0"
+dependencies = [
+ "serde_json",
+ "wyrm-core",
+ "wyrm-link-api",
+ "wyrm-link-guest",
+ "wyrm-link-portable",
+ "wyrm-link-sdk",
+ "wyrm-messenger",
+]
+
+[[package]]
 name = "wyrm-link-telegram"
 version = "0.3.0"
 dependencies = [
@@ -7680,6 +7726,20 @@ dependencies = [
  "wyrm-link-sdk",
  "wyrm-link-webdav",
  "zeroize",
+]
+
+[[package]]
+name = "wyrm-link-webhook"
+version = "0.3.0"
+dependencies = [
+ "base64 0.22.1",
+ "serde_json",
+ "wyrm-core",
+ "wyrm-link-api",
+ "wyrm-link-guest",
+ "wyrm-link-portable",
+ "wyrm-link-sdk",
+ "wyrm-messenger",
 ]
 
 [[package]]
@@ -7823,6 +7883,7 @@ dependencies = [
  "wyrm-link-dql",
  "wyrm-link-gdrive",
  "wyrm-link-http",
+ "wyrm-link-iec104",
  "wyrm-link-knx",
  "wyrm-link-localfs",
  "wyrm-link-lorawan",
