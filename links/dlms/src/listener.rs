@@ -280,6 +280,11 @@ impl Listener {
         out
     }
 
+    /// Whether a meter is known by the system title of its notifications.
+    pub fn by_title(&self) -> bool {
+        self.cfg.identify_by == IdentifyBy::SystemTitle
+    }
+
     /// Every session kept.
     pub fn sessions_mut(&mut self) -> impl Iterator<Item = &mut Session> {
         self.sessions.values_mut().map(|d| &mut d.session)

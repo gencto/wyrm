@@ -612,12 +612,23 @@ impl Dev {
         }
     }
 
-    /// What its data notifications must be: ciphered with its keys and
-    /// the protection of its `security` when its associations are.
-    fn push_policy(&self) -> push::Policy<'_> {
+    /// What its data notifications must be: of its system title when that
+    /// is how the meter is known (`by_title`), with the protection of its
+    /// `security` when its associations are ciphered, else at least
+    /// authenticated when it has keys or is known by its title.
+    fn push_policy(&self, by_title: bool) -> push::Policy<'_> {
+        let keys = self.push_keys.as_deref();
         push::Policy {
-            keys: self.push_keys.as_deref(),
-            least: (self.p.auth == AuthKind::HlsGmac).then(|| self.p.security.protection()),
+            keys,
+            least: match self.p.auth {
+                AuthKind::HlsGmac => Some(self.p.security.protection()),
+                AuthKind::None | AuthKind::Low => {
+                    (by_title || keys.is_some()).then_some(cipher::Protection::Authenticated)
+                }
+            },
+            title: by_title
+                .then(|| wyrm_core::hex::decode_array(self.p.identity.trim()))
+                .flatten(),
         }
     }
 
@@ -993,10 +1004,11 @@ async fn poll_session(
 
 /// Take what `dev` pushed since the last call into its image.
 async fn collect<'a>(t: &'a mut Transport, dev: &Dev) -> Result<&'a push::Image, DriverError> {
-    let (pusher, pushes) = match &mut t.line {
+    let (pusher, pushes, by_title) = match &mut t.line {
         Line::Session(s) => {
             s.drain().await;
-            (Pusher::Key(dev.key()), s.take_pushes(|f| dev.sends(f)))
+            let pushes = s.take_pushes(|f| dev.sends(f));
+            (Pusher::Key(dev.key()), pushes, false)
         }
         Line::Listener(l) => {
             let identity = dev.p.identity.trim();
@@ -1007,11 +1019,12 @@ async fn collect<'a>(t: &'a mut Transport, dev: &Dev) -> Result<&'a push::Image,
                 ));
             }
             let pushes = l.pushes_of(identity).await;
-            (Pusher::Identity(identity.to_owned()), pushes)
+            let pusher = Pusher::Identity(identity.to_owned());
+            (pusher, pushes, l.by_title())
         }
     };
     let image = t.images.entry(pusher).or_default();
-    let policy = dev.push_policy();
+    let policy = dev.push_policy(by_title);
     for p in &pushes {
         image.take(p, policy);
     }

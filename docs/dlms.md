@@ -237,7 +237,10 @@ time.
 A ciphered notification is opened with the meter's `block_key` and
 `auth_key` (both given, whatever `auth`); its counter must grow. A meter
 with `auth` hls_gmac must cipher its notifications with at least its
-`security` (a plain one is refused). A refused notification is counted and
+`security`. Any other meter that has both keys, or that is known by its
+system title (`identify_by` `system_title`), must send them at least
+authenticated; in the second case with that title. Other ones, and plain
+ones, are refused. A refused notification is counted and
 its reason is the point's error and **Recent pushes**' `last_error`.
 
 On a connection, a notification belongs to the meter whose
@@ -456,7 +459,10 @@ counter, and can answer the client's challenge wrongly
   global unicast key, `general-glo-ciphering` (not general-ciphering or a
   dedicated key); the notification's time is not the values' time; a
   meter is not told to push (its push setup is configured with **Write
-  object** or by its maker). Checked against notifications of Gurux DLMS
+  object** or by its maker). The highest counter of a meter's
+  notifications is kept in memory only: after the connection opens again
+  or the link restarts, the first ciphered notification that comes is
+  taken whatever its counter. Checked against notifications of Gurux DLMS
   (plain and ciphered) and the simulator, not yet a real meter.
 - Set and Action with blocks: checked against request frames of Gurux
   DLMS and the simulator, not yet a real meter. A meter that answers a

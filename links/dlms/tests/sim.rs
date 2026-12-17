@@ -1215,6 +1215,67 @@ async fn a_meter_that_only_pushes_dials_in_by_its_system_title() {
         h.ctx().last(&format!("{name}/ldn")).map(|s| s.v),
         Some(ldn_text())
     );
+    // after a ciphered notification one in the clear on the same stream,
+    // which is refused
+    let frames = {
+        let mut m = meter.lock().unwrap();
+        m.set(obis(ENERGY), 2, Data::DoubleLongUnsigned(1_400_000));
+        let ciphered = m.notification();
+        m.push_protection = None;
+        m.set(obis(ENERGY), 2, Data::DoubleLongUnsigned(9));
+        [ciphered, m.notification()].map(|apdu| {
+            let mut f = vec![0, 1, 0, 1, 0, 102];
+            f.extend(u16::try_from(apdu.len()).unwrap().to_be_bytes());
+            f.extend(apdu);
+            f
+        })
+    };
+    let mut stream = tokio::net::TcpStream::connect(target).await.unwrap();
+    tokio::io::AsyncWriteExt::write_all(&mut stream, &frames.concat())
+        .await
+        .unwrap();
+    let refused = || async {
+        let (_, v, _) = act(&h, &name, "recent_pushes", map(&[]), Perm::Read).await;
+        field(&v.unwrap(), "refused") == &Value::UInt(1)
+    };
+    let mut seen = false;
+    for _ in 0..100 {
+        seen = refused().await;
+        if seen {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(seen, "the notification in the clear was not refused");
+    wait("the ciphered value", || {
+        h.ctx().last(&energy).map(|s| s.v) == Some(Value::UInt(1_400_000))
+    })
+    .await;
+    h.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_meter_with_keys_must_cipher_its_pushes_whatever_its_auth() {
+    let (_, _, ek_hex, ak_hex) = test_keys();
+    let sim = start(Meter::standard(), Framing::Wrapper).await;
+    let dev = [
+        ("block_key", Value::from(ek_hex.as_str())),
+        ("auth_key", Value::from(ak_hex.as_str())),
+    ];
+    let h = H::start(tree(&sim, "wrapper", &dev, push_points())).await;
+    wait("voltage", || val(&h, "voltage").is_some()).await;
+    sim.push();
+    let mut refused = false;
+    for _ in 0..100 {
+        let (_, v, _) = act(&h, "c1/d1", "recent_pushes", map(&[]), Perm::Read).await;
+        refused = field(&v.unwrap(), "refused") == &Value::UInt(1);
+        if refused {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(refused);
+    assert!(matches!(val(&h, "e_push"), None | Some(Value::Null)));
     h.stop().await;
 }
 

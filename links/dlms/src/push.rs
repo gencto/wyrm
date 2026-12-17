@@ -73,9 +73,13 @@ pub enum PushError {
     /// A ciphered notification for a meter without keys.
     #[error("a ciphered notification: give the meter its block_key and auth_key")]
     NoKeys,
-    /// A plain notification from a meter whose associations are ciphered.
-    #[error("a notification in the clear from a meter with auth hls_gmac: refused")]
+    /// A plain notification from a meter that ciphers them: it has keys, or
+    /// is known by its system title.
+    #[error("a notification in the clear from a meter that ciphers its own: refused")]
     Plain,
+    /// A ciphered notification of another system title than the meter's.
+    #[error("a notification of system title {}: not this meter's", wyrm_core::hex::encode_upper(.0))]
+    Title(SystemTitle),
     /// The protection is weaker than the meter's `security`.
     #[error("a notification {} where the meter's security is {}", got.name(), want.name())]
     Weaker { got: Protection, want: Protection },
@@ -138,12 +142,14 @@ pub fn title_of(apdu: &[u8]) -> Option<SystemTitle> {
     r.take(len).ok()?.try_into().ok()
 }
 
-/// What a meter takes: its keys (for a ciphered notification) and the
-/// least protection it takes (`None`: plain ones too).
+/// What a meter takes: its keys (for a ciphered notification), the least
+/// protection it takes (`None`: plain ones too) and the system title it
+/// must have (`None`: any).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Policy<'a> {
     pub keys: Option<&'a Keys>,
     pub least: Option<Protection>,
+    pub title: Option<SystemTitle>,
 }
 
 /// Read a notification (open it when it is ciphered).
@@ -164,6 +170,9 @@ pub fn read(apdu: &[u8], policy: Policy<'_>) -> Result<Notification, PushError> 
                 .ok()
                 .and_then(|t| t.try_into().ok())
                 .ok_or(PushError::Malformed("system title"))?;
+            if policy.title.is_some_and(|want| want != title) {
+                return Err(PushError::Title(title));
+            }
             let protected = r
                 .length()
                 .and_then(|n| r.take(n))
@@ -416,6 +425,7 @@ mod tests {
         let strict = Policy {
             keys: Some(&k),
             least: Some(Protection::AuthenticatedEncrypted),
+            title: Some(title),
         };
         let n = read(&apdu, strict).unwrap();
         assert_eq!(n.body, body());
@@ -435,9 +445,15 @@ mod tests {
             read(&signed, strict),
             Err(PushError::Weaker { .. })
         ));
+        let another = Policy {
+            title: Some([7; 8]),
+            ..strict
+        };
+        assert_eq!(read(&apdu, another), Err(PushError::Title(title)));
         let auth_only = Policy {
             keys: Some(&k),
             least: Some(Protection::Authenticated),
+            title: None,
         };
         assert!(read(&signed, auth_only).is_ok());
         // another key
@@ -445,6 +461,7 @@ mod tests {
         let wrong = Policy {
             keys: Some(&other),
             least: None,
+            title: None,
         };
         assert_eq!(read(&apdu, wrong), Err(PushError::Cipher(CipherError::Tag)));
     }
@@ -456,6 +473,7 @@ mod tests {
         let policy = Policy {
             keys: Some(&k),
             least: None,
+            title: None,
         };
         let pushed = |ic: u32, body: &Data| Pushed {
             from: Sender::Wrapper(1),
@@ -512,6 +530,7 @@ mod tests {
         let policy = Policy {
             keys: Some(&k),
             least: None,
+            title: None,
         };
         let want = Data::Structure(vec![
             Data::OctetString(SETUP.0.to_vec()),
