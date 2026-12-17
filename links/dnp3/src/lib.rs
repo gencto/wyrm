@@ -18,8 +18,9 @@
 //! * **Event times**: the events of a polled point since its last poll
 //!   are kept (at most [`channel::MAX_PENDING`]) and each becomes a sample
 //!   of its own, stamped with the outstation's time of the event
-//!   ([`Driver::poll_readings`]; `event_time`, a time before 2000 or more
-//!   than a day ahead is replaced by the time it was read).
+//!   ([`Driver::poll_readings`]; `event_time`, a time before 2000, ahead
+//!   of the host's clock or not after the point's last sample is replaced by
+//!   the time it was read).
 //! * **Freeze**: `freeze_s` freezes the counters periodically (IMMED_FREEZE
 //!   or FREEZE_CLEAR), the actions `freeze`, `freeze_and_clear` and
 //!   `freeze_at_time` on demand; the frozen counters are read at once.
@@ -416,6 +417,15 @@ pub struct ServerParams {
     )]
     pub timeout_ms: u32,
     #[param(
+        default = 60,
+        min = 0,
+        max = 3600,
+        display = "Keep-alive (s)",
+        desc = "a master quiet this long is asked for its link status and disconnected when it \
+                does not answer within the timeout; 0: never asked"
+    )]
+    pub keep_alive_s: u32,
+    #[param(
         default = false,
         display = "TLS",
         desc = "masters connect over TLS 1.2 or 1.3 (IEC 62351-3; the port is often 19999)"
@@ -472,6 +482,8 @@ impl TcpServerConn {
             max_clients: usize::try_from(self.p.max_clients).unwrap_or(1),
             master: self.p.master_address,
             timeout: Duration::from_millis(self.p.timeout_ms.into()),
+            keep_alive: (self.p.keep_alive_s > 0)
+                .then(|| Duration::from_secs(self.p.keep_alive_s.into())),
             select: Duration::from_secs(self.p.select_s.into()),
             unsolicited: self.p.unsolicited,
             max_events: usize::try_from(self.p.event_buffer).unwrap_or(1000),
@@ -1095,15 +1107,13 @@ fn sample_value(p: &Point, s: &channel::Sample) -> Result<Value, DriverError> {
 /// Times of events before this are an outstation that never had its
 /// clock set (2000-01-01, ms since 1970).
 const EARLIEST_MS: u64 = 946_684_800_000;
-/// Times of events this far ahead of the master's clock are not taken.
-const AHEAD_MS: u64 = 86_400_000;
 
 /// The time of a sample as the value's time (µs since 1970): the
 /// outstation's time of an event, when `event_time` is on and the time is
 /// plausible; `None`: the time it was read.
 fn sample_time(dev: &Dev, s: &channel::Sample, now_ms: u64) -> Option<u64> {
     let ms = s.value.time.filter(|_| dev.p.event_time)?;
-    if !(EARLIEST_MS..=now_ms.saturating_add(AHEAD_MS)).contains(&ms) {
+    if !(EARLIEST_MS..=now_ms).contains(&ms) {
         debug!(
             time_ms = ms,
             "event time out of bounds: the time read is used"

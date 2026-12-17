@@ -12,7 +12,11 @@
 //!   fragment carried go back to the owner to be dropped.
 //! * A new request cancels the rest of a response still waiting for a
 //!   confirm (IEEE 1815 §4.5). An unsolicited response is sent again, with
-//!   the same sequence number, every `timeout` until it is confirmed.
+//!   the same sequence number, every `timeout` until it is confirmed; each
+//!   outstation address has its own.
+//! * A write takes `timeout` at most. A master quiet for `keep_alive` is
+//!   asked for its link status; any octets from it within `timeout` keep the
+//!   session, else it ends and gives its place to another master.
 
 use crate::app::{self, Function};
 use crate::channel::Io;
@@ -85,6 +89,9 @@ pub struct Served {
 pub struct Cfg {
     pub master: u16,
     pub timeout: Duration,
+    /// A master quiet this long is asked for its link status, and its
+    /// session ends without an answer; `None`: never asked.
+    pub keep_alive: Option<Duration>,
     pub served: Arc<RwLock<Served>>,
 }
 
@@ -105,7 +112,14 @@ struct Session<S> {
     /// The rest of a solicited response.
     rest: VecDeque<(u16, Fragment)>,
     solicited: Option<Waiting>,
-    unsolicited: Option<Waiting>,
+    /// By outstation address: each has one unsolicited response in flight.
+    unsolicited: HashMap<u16, Waiting>,
+    /// When the master's last octets came.
+    heard: Instant,
+    /// A link status asked of a quiet master, not answered yet.
+    asked: Option<Instant>,
+    /// The outstation address the master last sent a frame to.
+    spoken_to: Option<u16>,
 }
 
 /// Run one session until the master leaves or the owner drops its sender
@@ -123,7 +137,10 @@ pub async fn run<S: Io>(stream: S, cfg: Cfg, client: u64, peer: SocketAddr, up: 
         tseq: HashMap::new(),
         rest: VecDeque::new(),
         solicited: None,
-        unsolicited: None,
+        unsolicited: HashMap::new(),
+        heard: Instant::now(),
+        asked: None,
+        spoken_to: None,
     };
     let why = s.serve(&mut rx).await;
     debug!(client, %peer, "session ended: {why}");
@@ -154,6 +171,9 @@ impl<S: Io> Session<S> {
                     if let Err(e) = self.retry().await {
                         return format!("write: {e}");
                     }
+                    if let Err(why) = self.check_alive().await {
+                        return why;
+                    }
                     continue;
                 }
             };
@@ -162,6 +182,8 @@ impl<S: Io> Session<S> {
                 Err(e) => return format!("read: {e}"),
                 Ok(n) => n,
             };
+            self.heard = Instant::now();
+            self.asked = None;
             if let Some(bytes) = buf.get(..n) {
                 decoder.push(bytes);
             }
@@ -181,7 +203,44 @@ impl<S: Io> Session<S> {
         let bytes = f
             .encode()
             .map_err(|e| std::io::Error::other(e.to_string()))?;
-        self.stream.write_all(&bytes).await
+        match tokio::time::timeout(self.cfg.timeout, self.stream.write_all(&bytes)).await {
+            Ok(r) => r,
+            Err(_elapsed) => Err(std::io::ErrorKind::TimedOut.into()),
+        }
+    }
+
+    /// Ask a quiet master for its link status (the keep-alive of IEEE 1815
+    /// over TCP). `Err`: it did not answer, its session ends.
+    async fn check_alive(&mut self) -> Result<(), String> {
+        let Some(keep_alive) = self.cfg.keep_alive else {
+            return Ok(());
+        };
+        if let Some(at) = self.asked {
+            if at.elapsed() >= self.cfg.timeout {
+                return Err("the master does not answer".into());
+            }
+            return Ok(());
+        }
+        if self.heard.elapsed() < keep_alive {
+            return Ok(());
+        }
+        // from the address the master talks to: it may know no other
+        let from = self
+            .spoken_to
+            .filter(|a| self.served(*a))
+            .or_else(|| self.lowest_served());
+        let Some(from) = from else {
+            return Err("quiet, and no outstation is served".into());
+        };
+        self.asked = Some(Instant::now());
+        self.send_frame(Frame::new(
+            Control::primary(false, Primary::RequestLinkStatus),
+            self.cfg.master,
+            from,
+            Vec::new(),
+        ))
+        .await
+        .map_err(|e| format!("write: {e}"))
     }
 
     async fn send_apdu(&mut self, addr: u16, apdu: &[u8]) -> std::io::Result<()> {
@@ -201,11 +260,12 @@ impl<S: Io> Session<S> {
         if frags.first().is_some_and(|f| f.uns) {
             for f in frags {
                 self.send_apdu(addr, &f.apdu).await?;
-                self.unsolicited = Some(Waiting {
+                let w = Waiting {
                     addr,
                     frag: f,
                     since: Instant::now(),
-                });
+                };
+                self.unsolicited.insert(addr, w);
             }
             return Ok(());
         }
@@ -244,14 +304,16 @@ impl<S: Io> Session<S> {
             self.solicited = None;
             self.rest.clear();
         }
-        let again = match &mut self.unsolicited {
-            Some(w) if w.since.elapsed() >= timeout => {
+        let again: Vec<(u16, Vec<u8>)> = self
+            .unsolicited
+            .values_mut()
+            .filter(|w| w.since.elapsed() >= timeout)
+            .map(|w| {
                 w.since = Instant::now();
-                Some((w.addr, w.frag.apdu.clone()))
-            }
-            _ => None,
-        };
-        if let Some((addr, apdu)) = again {
+                (w.addr, w.frag.apdu.clone())
+            })
+            .collect();
+        for (addr, apdu) in again {
             debug!(client = self.client, "unsolicited response sent again");
             self.send_apdu(addr, &apdu).await?;
         }
@@ -264,6 +326,11 @@ impl<S: Io> Session<S> {
             .read()
             .map(|s| s.addresses.contains(&addr))
             .unwrap_or(false)
+    }
+
+    fn lowest_served(&self) -> Option<u16> {
+        let served = self.cfg.served.read().ok()?;
+        served.addresses.iter().min().copied()
     }
 
     async fn on_frame(
@@ -280,6 +347,7 @@ impl<S: Io> Session<S> {
             );
             return Ok(());
         }
+        self.spoken_to = Some(f.dest);
         let Some(func) = f.control.primary_func() else {
             return Ok(());
         };
@@ -319,19 +387,19 @@ impl<S: Io> Session<S> {
         };
         if req.function == Ok(Function::Confirm) {
             let (seq, uns) = (req.control.seq, req.control.uns);
-            let w = if uns {
-                &mut self.unsolicited
+            let ours = |w: &mut Waiting| w.addr == addr && w.frag.seq == seq;
+            let confirmed = if !uns {
+                self.solicited.take_if(ours)
+            } else if self.unsolicited.get_mut(&addr).is_some_and(ours) {
+                self.unsolicited.remove(&addr)
             } else {
-                &mut self.solicited
+                None
             };
-            let matched = w
-                .as_ref()
-                .is_some_and(|w| w.addr == addr && w.frag.seq == seq);
-            if !matched {
+            let Some(confirmed) = confirmed else {
                 debug!(client = self.client, seq, uns, "a confirm of nothing sent");
                 return Ok(());
-            }
-            let events = w.take().map(|w| w.frag.events).unwrap_or_default();
+            };
+            let events = confirmed.frag.events;
             if uns || !events.is_empty() {
                 self.up(Up::Confirmed {
                     client: self.client,
@@ -363,5 +431,44 @@ impl<S: Io> Session<S> {
             .send(m)
             .await
             .map_err(|_e| "the server stopped".to_owned())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A master that takes no octets ends its session once a write waited
+    /// for `timeout`.
+    #[tokio::test]
+    async fn a_master_that_reads_nothing_ends_its_session() {
+        let (io, _far) = tokio::io::duplex(64);
+        let cfg = Cfg {
+            master: 1,
+            timeout: Duration::from_millis(200),
+            keep_alive: None,
+            served: Arc::default(),
+        };
+        let (up, mut ups) = mpsc::channel(4);
+        let peer = "127.0.0.1:1".parse().unwrap();
+        let task = tokio::spawn(run(io, cfg, 7, peer, up));
+        let Some(Up::Joined { tx, .. }) = ups.recv().await else {
+            panic!("no session");
+        };
+        let frag = Fragment {
+            apdu: vec![0; 2000],
+            seq: 0,
+            con: false,
+            uns: false,
+            events: Vec::new(),
+        };
+        let send = Down::Send {
+            addr: 1024,
+            frags: vec![frag],
+        };
+        assert!(tx.send(send).await.is_ok());
+        let left = tokio::time::timeout(Duration::from_secs(5), ups.recv()).await;
+        assert!(matches!(left, Ok(Some(Up::Left { client: 7 }))));
+        task.await.unwrap();
     }
 }

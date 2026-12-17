@@ -136,10 +136,13 @@ between two polls (on, off, on) shows each change. Up to 32 events per
 point wait for the poll; beyond that the oldest go (the last value is
 always kept). The sample's time is the outstation's time of the event
 (absolute, or relative to a common time object) with `event_time` on; a
-time before 2000 (an outstation whose clock was never set) or more than a
-day ahead of the broker's clock is replaced by the time it was read, as is
-the time of a static value. Set `time_sync` so the outstation's clock is
-right. A point starts keeping events at its first poll.
+time before 2000 (an outstation whose clock was never set) or ahead of the
+broker's clock is replaced by the time it was read, as is the time of a
+static value. A point's time only grows: an event of before the point's last
+sample (an outstation whose clock is behind, or an event that happened
+before the value the master read last) also gets the time it was read, and
+events of one millisecond follow each other by 1 µs. Set `time_sync` so the
+outstation's clock is right. A point starts keeping events at its first poll.
 
 The image is per outstation and per session: a new session of an
 outstation (a reconnect, a new dial-in) starts it empty, with the register
@@ -350,6 +353,7 @@ objects by type and index (ADR 0024 server kind, ADR 0059 amendment
 | `event_buffer` | 1000 | events kept per master session and outstation; the oldest go when it is full (IIN2.3) |
 | `select_s` | 10 | an OPERATE must follow its SELECT within this time |
 | `timeout_ms` | 5000 | a confirm waited for (an unsolicited response is sent again after it, with the same sequence, until confirmed), and a master's TLS handshake |
+| `keep_alive_s` | 60 | a master quiet this long is asked for its link status; its session ends, and its place is free, when nothing comes within `timeout_ms`; 0 = never asked |
 | `tls`, `cert_pem`, `key_pem`, `client_ca_pem` | | as on `tcp_listener`: the outstation's certificate, masters whose certificate these CAs signed |
 
 Of the device params only `outstation_address` counts. Two devices with
@@ -380,7 +384,8 @@ otherwise; an analog command sets raw × scale + offset. The value is
 published to the tree first, then the echo is sent with SUCCESS. A request
 whose objects are not all SUCCESS changes nothing: NOT_SUPPORTED (no such
 point, or not `writable_by_master`), NO_SELECT, TIMEOUT, FORMAT_ERROR (a
-value the point's variation cannot hold). A master's command is logged at
+value the point's variation cannot hold); the objects beside the refused one
+are answered NON_PARTICIPATING. A master's command is logged at
 info by point, never the value.
 
 **Also answered.** Integrity and class reads; reads of one type, every

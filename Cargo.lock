@@ -7561,6 +7561,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "wyrm-bench",
+ "wyrm-client",
  "wyrm-core",
  "wyrm-link-sdk",
  "wyrm-link-sdk-derive",

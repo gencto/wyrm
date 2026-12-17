@@ -210,9 +210,11 @@ async fn the_master_works_with_an_opendnp3_outstation() {
         .declare_subscriber(h.key("c1/d1/ai_0", "~val"))
         .await
         .unwrap();
-    let base = wyrm_core::clock::now_ms() - 60_000;
+    // after the value read above, before now
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let base = wyrm_core::clock::now_ms() - 100;
     for (i, v) in [1, 2, 3].into_iter().enumerate() {
-        let t = base + 1000 * u64::try_from(i).unwrap();
+        let t = base + 10 * u64::try_from(i).unwrap();
         os.send(&format!("ai 0 {v} {t}"));
     }
     let mut seen = Vec::new();
@@ -230,8 +232,8 @@ async fn the_master_works_with_an_opendnp3_outstation() {
         seen,
         vec![
             (Value::Float(1.0), base * 1000),
-            (Value::Float(2.0), (base + 1000) * 1000),
-            (Value::Float(3.0), (base + 2000) * 1000),
+            (Value::Float(2.0), (base + 10) * 1000),
+            (Value::Float(3.0), (base + 20) * 1000),
         ]
     );
     // a binary event

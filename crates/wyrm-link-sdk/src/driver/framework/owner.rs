@@ -431,9 +431,9 @@ impl<D: Driver> Owner<D> {
                 // not `mark`, which skips a point of the same quality.
                 warn!(point = %path, "the tree's last value is not served: {why}");
                 let bad = Sample {
+                    t: next_time(Some(&last), &last.v, None, now_us()),
                     v: last.v,
                     q: Quality::Bad,
-                    t: now_us(),
                 };
                 let _ = self
                     .ctx
