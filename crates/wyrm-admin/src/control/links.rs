@@ -165,6 +165,12 @@ impl Admin {
             .record(&format!("link:{id}"), AuditOp::Hello, id, Status::Ok, "");
         let mut reply = BTreeMap::new();
         reply.insert("params".into(), decode_params(&def.params));
+        // a process link refuses a broker of a lower term than one it
+        // served (ADR 0036, amendment 2026-12-16)
+        reply.insert(
+            replication::TERM.into(),
+            Value::UInt(self.ctl.broker_term()),
+        );
         // Over the link's own mTLS session only (ACL: CN `<id>` alone may
         // query this key); never logged.
         reply.insert(

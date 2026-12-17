@@ -10,9 +10,10 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use wyrm_core::NodeMeta;
 use wyrm_core::{Perm, Quality, Sample, Status, Value};
 use wyrm_link_api::buffer::{store_cost, BufferHost, Command, Counts, Limits, Services};
-use wyrm_link_api::{App, AppError, ConnId, SubId, TimerId, Who};
+use wyrm_link_api::{App, AppError, ConnId, ListChange, ReqId, SubId, TimerId, Who};
 use wyrm_link_uplink::mqtt::{self, Packet, Parser};
 use wyrm_link_uplink::Uplink;
 
@@ -117,6 +118,8 @@ impl Services for Sim {
 
 enum Ev {
     Value(u64, String, Sample),
+    List(u64, String, Box<ListChange>),
+    Reply(u64, Result<Value, AppError>),
 }
 
 pub struct SimHost {
@@ -131,6 +134,14 @@ pub struct SimHost {
     queue: VecDeque<Ev>,
     pub net: String,
     pub params: Value,
+    /// The meta of other links' nodes, by full key (what a list of their folder gives).
+    pub metas: BTreeMap<String, NodeMeta>,
+    /// Lists open: id → listed key.
+    pub lists: BTreeMap<u64, String>,
+    /// Every `set` the link sent, `(key, value)`, in order.
+    pub sets: Vec<(String, Value)>,
+    /// Keys whose link refuses a `set`.
+    pub refuse_sets: Vec<String>,
 }
 
 pub fn engineer() -> Who {
@@ -192,6 +203,10 @@ impl SimHost {
             queue: VecDeque::new(),
             net,
             params,
+            metas: BTreeMap::new(),
+            lists: BTreeMap::new(),
+            sets: Vec::new(),
+            refuse_sets: Vec::new(),
         }
     }
 
@@ -214,7 +229,7 @@ impl SimHost {
         Counts {
             timers: self.timers.len(),
             subs: self.subs.len(),
-            lists: 0,
+            lists: self.lists.len(),
             inflight: 0,
         }
     }
@@ -262,10 +277,28 @@ impl SimHost {
                 }
                 Command::Unsubscribe(SubId(id)) => {
                     self.subs.remove(&id);
+                    self.lists.remove(&id);
                 }
-                Command::List(..) | Command::Set(..) | Command::Invoke(..) => {
-                    panic!("the uplink never lists, sets or invokes")
+                Command::List(SubId(id), key, full) => {
+                    assert!(full, "the uplink lists with the whole meta");
+                    let children = self.children(&key);
+                    self.queue.push_back(Ev::List(
+                        id,
+                        key.clone(),
+                        Box::new(ListChange::Refreshed(children)),
+                    ));
+                    self.lists.insert(id, key);
                 }
+                Command::Set(ReqId(id), key, v) => {
+                    self.sets.push((key.clone(), v.clone()));
+                    let r = if self.refuse_sets.contains(&key) {
+                        Err(AppError::new(Status::PermissionDenied, "refused (test)"))
+                    } else {
+                        Ok(Value::Null)
+                    };
+                    self.queue.push_back(Ev::Reply(id, r));
+                }
+                Command::Invoke(..) => panic!("the uplink never invokes"),
                 Command::DeclareAction(..) | Command::Log(..) => {}
             }
         }
@@ -304,6 +337,12 @@ impl SimHost {
                             app.on_value(&mut self.buf, SubId(id), &key, smp);
                         }
                     }
+                    Ev::List(id, key, change) => {
+                        if self.lists.contains_key(&id) {
+                            app.on_list(&mut self.buf, SubId(id), &key, *change);
+                        }
+                    }
+                    Ev::Reply(id, r) => app.on_reply(&mut self.buf, ReqId(id), r),
                 }
                 self.apply();
                 continue;
@@ -388,6 +427,53 @@ impl SimHost {
             if key == prefix || key.starts_with(&format!("{prefix}/")) {
                 self.queue
                     .push_back(Ev::Value(*id, key.to_owned(), sample(v.clone(), now)));
+            }
+        }
+        self.settle();
+    }
+
+    /// The children of `key` with their meta, from [`Self::metas`].
+    fn children(&self, key: &str) -> Vec<(String, NodeMeta)> {
+        let below = format!("{key}/");
+        self.metas
+            .iter()
+            .filter_map(|(k, m)| {
+                let n = k.strip_prefix(&below)?;
+                (!n.contains('/')).then(|| (n.to_owned(), m.clone()))
+            })
+            .collect()
+    }
+
+    /// A node's meta is declared or changes: every list of its folder hears it.
+    pub fn put_meta(&mut self, key: &str, m: NodeMeta) {
+        let added = self.metas.insert(key.to_owned(), m.clone()).is_none();
+        let (folder, name) = key.rsplit_once('/').unwrap();
+        for (id, k) in &self.lists {
+            if k == folder {
+                let c = if added {
+                    ListChange::Added(name.to_owned(), m.clone())
+                } else {
+                    ListChange::Changed(name.to_owned(), m.clone())
+                };
+                self.queue
+                    .push_back(Ev::List(*id, folder.to_owned(), Box::new(c)));
+            }
+        }
+        self.settle();
+    }
+
+    /// A node goes away.
+    pub fn remove_meta(&mut self, key: &str) {
+        self.metas.remove(key);
+        self.values.remove(key);
+        let (folder, name) = key.rsplit_once('/').unwrap();
+        for (id, k) in &self.lists {
+            if k == folder {
+                self.queue.push_back(Ev::List(
+                    *id,
+                    folder.to_owned(),
+                    Box::new(ListChange::Removed(name.to_owned())),
+                ));
             }
         }
         self.settle();
@@ -486,7 +572,13 @@ pub struct Broker {
     pub connack: Arc<Mutex<u8>>,
     /// A PUBLISH the broker sends to a client after its next NBIRTH (once).
     pub inject: Injected,
+    /// PUBLISHes the broker sends to its clients at their next packet, `(topic, payload,
+    /// retain)`, each once.
+    pub deliver: Delivered,
 }
+
+/// PUBLISHes to send to the next client that sends a packet: `(topic, payload, retain)`.
+pub type Delivered = Arc<Mutex<Vec<(String, Vec<u8>, bool)>>>;
 
 /// CONNECT's variable header and payload, read back.
 fn parse_connect(body: &[u8]) -> ConnectSeen {
@@ -532,11 +624,18 @@ impl Broker {
         let seen = Arc::new(Mutex::new(Seen::default()));
         let connack = Arc::new(Mutex::new(0u8));
         let inject: Injected = Arc::new(Mutex::new(None));
-        let (s2, c2, i2) = (seen.clone(), connack.clone(), inject.clone());
+        let deliver: Delivered = Arc::new(Mutex::new(Vec::new()));
+        let (s2, c2, i2, d2) = (
+            seen.clone(),
+            connack.clone(),
+            inject.clone(),
+            deliver.clone(),
+        );
         std::thread::spawn(move || {
             for stream in l.incoming().flatten() {
-                let (seen, connack, inject) = (s2.clone(), c2.clone(), i2.clone());
-                std::thread::spawn(move || serve(stream, seen, connack, inject));
+                let (seen, connack, inject, deliver) =
+                    (s2.clone(), c2.clone(), i2.clone(), d2.clone());
+                std::thread::spawn(move || serve(stream, seen, connack, inject, deliver));
             }
         });
         Broker {
@@ -544,11 +643,30 @@ impl Broker {
             seen,
             connack,
             inject,
+            deliver,
         }
     }
 
     pub fn seen(&self) -> std::sync::MutexGuard<'_, Seen> {
         self.seen.lock().unwrap()
+    }
+
+    /// Sends `(topic, payload)` to the client at its next packet (a ping at the latest).
+    pub fn send(&self, topic: &str, payload: &[u8], retain: bool) {
+        self.deliver
+            .lock()
+            .unwrap()
+            .push((topic.to_owned(), payload.to_vec(), retain));
+    }
+
+    /// The last payload published on exactly `topic`.
+    pub fn last(&self, topic: &str) -> Option<Vec<u8>> {
+        self.seen()
+            .publishes
+            .iter()
+            .rev()
+            .find(|(t, ..)| t == topic)
+            .map(|(_, p, ..)| p.clone())
     }
 
     pub fn publishes(&self, topic_part: &str) -> Vec<(String, Vec<u8>)> {
@@ -561,7 +679,13 @@ impl Broker {
     }
 }
 
-fn serve(mut stream: TcpStream, seen: Arc<Mutex<Seen>>, connack: Arc<Mutex<u8>>, inject: Injected) {
+fn serve(
+    mut stream: TcpStream,
+    seen: Arc<Mutex<Seen>>,
+    connack: Arc<Mutex<u8>>,
+    inject: Injected,
+    deliver: Delivered,
+) {
     stream
         .set_read_timeout(Some(Duration::from_secs(30)))
         .unwrap();
@@ -602,6 +726,11 @@ fn serve(mut stream: TcpStream, seen: Arc<Mutex<Seen>>, connack: Arc<Mutex<u8>>,
             parser.feed(&buf[..n]).unwrap();
         }
         while let Some(p) = parser.packet().unwrap() {
+            for (t, p, r) in std::mem::take(&mut *deliver.lock().unwrap()) {
+                stream
+                    .write_all(&mqtt::publish(&t, &p, 0, r, None))
+                    .unwrap();
+            }
             match p {
                 Packet::Publish {
                     topic,

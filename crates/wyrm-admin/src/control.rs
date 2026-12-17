@@ -289,6 +289,10 @@ pub struct Control {
     /// Until this time (unix ms; 0 = none) the standby waits: the router is
     /// being rebuilt (ADR 0036).
     standby_hold: std::sync::atomic::AtomicU64,
+    /// The term of this broker of a standby pair, read at open (ADR 0036,
+    /// amendment 2026-12-16; `wyrmd` writes it before a promotion opens
+    /// the daemon). 0 without a standby.
+    term: u64,
     /// Fork reports of the standby: how many, and the last ones (to drop a
     /// report sent again).
     standby_forks: Mutex<(u64, std::collections::VecDeque<(u64, String)>)>,
@@ -422,6 +426,7 @@ impl Control {
         let (reload, rx) = mpsc::unbounded_channel();
         let kept = backups::Backups::open(&cfg.data_dir.join("backups"));
         let update = broker_update::BrokerUpdate::open(&cfg.data_dir);
+        let term = replication::read_term(&cfg.data_dir);
         let ctl = Arc::new(Self {
             cfg,
             store: Mutex::new(store),
@@ -451,6 +456,7 @@ impl Control {
             standby_seen: Mutex::new(None),
             storage: Mutex::new(std::sync::Weak::new()),
             standby_hold: std::sync::atomic::AtomicU64::new(0),
+            term,
             standby_forks: Mutex::default(),
             arbiter_lease: Mutex::default(),
             backups: kept,

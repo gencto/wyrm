@@ -19,6 +19,7 @@
 //! Add can refuse a host it does not cover), `upstreams` (definitions from `wyrmd.json5`, shown
 //! as `origin: config`).
 
+pub mod ha;
 pub mod mqtt;
 pub mod platform;
 pub mod sparkplug;
@@ -30,7 +31,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use wyrm_core::{Perm, Quality, Sample, Status, Value};
 use wyrm_history_sync::http::Client as HttpClient;
 use wyrm_history_sync::{sigv4, TargetError};
-use wyrm_link_api::{App, AppError, ConnId, Host, Level, ReqId, Rights, SubId, TimerId, Who};
+use wyrm_link_api::{
+    App, AppError, ConnId, Host, Level, ListChange, ReqId, Rights, SubId, TimerId, Who,
+};
 
 use platform::{azure_sas, device_and_metric, json_sample, json_value, Map, Payload};
 pub use platform::{Def, Kind};
@@ -209,6 +212,9 @@ struct Up {
     rights: Option<Rights>,
     /// Keys decided against `rights`, so a sample costs one lookup.
     readable: HashMap<String, bool>,
+    /// Home Assistant: the topics and the entities (ADR 0070).
+    topics: ha::Topics,
+    ha: ha::Ha,
 }
 
 impl Up {
@@ -232,7 +238,42 @@ impl Up {
         ok
     }
 
-    fn new(def: Def, rights: Option<Rights>) -> Self {
+    /// [`Self::may_send`] without its cache.
+    fn may_send_now(&self, key: &str) -> bool {
+        self.def.from_config || self.rights.as_ref().is_some_and(|r| r.may(key, Perm::Read))
+    }
+
+    /// `key` is under one of the keys it selects.
+    fn covers(&self, key: &str) -> bool {
+        self.def.select.iter().any(|p| {
+            key == p
+                || key
+                    .strip_prefix(p.as_str())
+                    .is_some_and(|r| r.starts_with('/'))
+        })
+    }
+
+    /// The upstream's author may write `key` (an entry of `wyrmd.json5`: the operator's).
+    fn may_write(&self, key: &str) -> bool {
+        self.def.from_config
+            || self
+                .rights
+                .as_ref()
+                .is_some_and(|r| r.may(key, Perm::Write))
+    }
+
+    fn topics_of(def: &Def, own: Option<&str>, site: Option<&str>) -> ha::Topics {
+        ha::Topics::new(
+            def.str("discovery_prefix"),
+            def.str("topic_prefix"),
+            own,
+            site,
+            &def.name,
+        )
+    }
+
+    fn new(def: Def, rights: Option<Rights>, own: Option<&str>, site: Option<&str>) -> Self {
+        let topics = Self::topics_of(&def, own, site);
         let state = if def.enabled {
             State::Connecting
         } else {
@@ -258,6 +299,8 @@ impl Up {
             shown: BTreeMap::new(),
             rights,
             readable: HashMap::new(),
+            topics,
+            ha: ha::Ha::default(),
         }
     }
 
@@ -276,6 +319,9 @@ impl Up {
         }
         if self.def.kind == Kind::Sparkplug {
             self.learn(key, &s, own_site);
+        }
+        if self.def.kind == Kind::HomeAssistant && !self.ha.saw(key, &s) {
+            self.ha.full = true;
         }
         let period = self.period_us();
         if period > 0 {
@@ -389,6 +435,16 @@ impl Up {
         set("last_sent", Value::from(last), &mut shown);
         set("backlog", Value::UInt(queued), &mut shown);
         set("enabled", Value::Bool(self.def.enabled), &mut shown);
+        if self.def.kind == Kind::HomeAssistant {
+            for &l in tree::HaLeaf::ALL {
+                let n = match l {
+                    tree::HaLeaf::Entities => self.ha.announced(),
+                    tree::HaLeaf::Commands => self.ha.commands_ok,
+                    tree::HaLeaf::CommandsRefused => self.ha.commands_refused,
+                };
+                set(l.name(), Value::UInt(n), &mut shown);
+            }
+        }
         self.shown = shown;
     }
 
@@ -403,6 +459,8 @@ impl Up {
             h.close(host);
         }
         self.connected_since = 0;
+        self.ha.online_sent = false;
+        self.ha.pending.clear();
         self.sp.node_born = false;
         self.sp.born.clear();
         self.announced.clear();
@@ -440,6 +498,16 @@ impl Up {
             .ok_or("keep_alive_s: above 65535")?;
         let (username, password, sas_until, will);
         match d.kind {
+            Kind::HomeAssistant => {
+                let u = d.str("username");
+                username = (!u.is_empty()).then(|| u.to_owned());
+                password = secret.map(|s| s.as_bytes().to_vec());
+                sas_until = None;
+                will = Some((
+                    self.topics.availability.clone(),
+                    ha::OFFLINE.as_bytes().to_vec(),
+                ));
+            }
             Kind::Mqtt | Kind::Sparkplug => {
                 let u = d.str("username");
                 username = (!u.is_empty()).then(|| u.to_owned());
@@ -495,7 +563,8 @@ impl Up {
                 topic: t,
                 payload: p,
                 qos: 1,
-                retain: false,
+                // Home Assistant reads the availability topic when it starts
+                retain: d.kind == Kind::HomeAssistant,
             }),
         });
         Ok((packet, sas_until))
@@ -642,6 +711,21 @@ impl Up {
                         .map_err(|e| Lost::Reconnect(format!("send SUBSCRIBE: {}", e.msg)))?;
                     s.last_send_us = now;
                 }
+                if self.def.kind == Kind::HomeAssistant {
+                    // its birth asks for every config again; commands only when they are on
+                    let birth = self.topics.birth();
+                    let cmds = self.topics.commands_filter();
+                    let mut filters = vec![(birth.as_str(), 0)];
+                    if self.def.flag("commands", false) {
+                        filters.push((cmds.as_str(), 0));
+                    }
+                    let id = s.packet_id();
+                    host.tcp_send(s.conn, &mqtt::subscribe(id, &filters))
+                        .map_err(|e| Lost::Reconnect(format!("send SUBSCRIBE: {}", e.msg)))?;
+                    s.last_send_us = now;
+                    self.ha.announce_all = true;
+                    self.ha.online_sent = false;
+                }
             }
             mqtt::Packet::ConnAck { code, .. } => {
                 let text = mqtt::connack_text(code);
@@ -661,13 +745,16 @@ impl Up {
                 payload,
                 qos,
                 id,
-                ..
+                retain,
             } => {
                 if qos == 1 {
                     if let Some(id) = id {
                         let _ = host.tcp_send(s.conn, &mqtt::puback(id));
                         s.last_send_us = now;
                     }
+                }
+                if self.def.kind == Kind::HomeAssistant {
+                    self.ha_message(&topic, &payload, retain);
                 }
                 if self.def.kind == Kind::Sparkplug && topic.contains("CMD/") {
                     let rebirth = sparkplug::command_metrics(&payload)
@@ -688,6 +775,27 @@ impl Up {
             }
         }
         Ok(())
+    }
+
+    /// A message on a topic a Home Assistant upstream subscribed to: Home Assistant's birth, or a
+    /// command, kept for [`Uplink::run_commands`]. A retained command is old (it was left on the
+    /// broker): it is never replayed onto a point.
+    fn ha_message(&mut self, topic: &str, payload: &[u8], retain: bool) {
+        if topic == self.topics.birth() {
+            if payload == ha::BIRTH_ONLINE {
+                self.ha.announce_all = true;
+                self.ha.online_sent = false;
+            }
+            return;
+        }
+        let Some(key) = self.topics.command_key(topic) else {
+            return;
+        };
+        if retain || !self.def.flag("commands", false) || self.ha.pending.len() >= ha::MAX_PENDING {
+            self.ha.commands_refused += 1;
+            return;
+        }
+        self.ha.pending.push_back((key, payload.to_vec()));
     }
 
     fn send(&mut self, host: &mut dyn Host, now: u64, frames: &[u8]) -> Result<(), Lost> {
@@ -756,9 +864,16 @@ impl Up {
     }
 
     /// Send what is queued (and, for Sparkplug, the births that are due).
-    fn flush(&mut self, host: &mut dyn Host, now: u64, site: Option<&str>) -> Result<(), Lost> {
+    fn flush(
+        &mut self,
+        host: &mut dyn Host,
+        now: u64,
+        site: Option<&str>,
+        metas: &ha::Metas,
+    ) -> Result<(), Lost> {
         self.release(now);
         match self.def.kind {
+            Kind::HomeAssistant => self.flush_ha(host, now, site, metas),
             Kind::Mqtt => self.flush_mqtt(host, now),
             Kind::Sparkplug => self.flush_sparkplug(host, now, site),
             Kind::ThingsBoard => self.flush_thingsboard(host, now, site),
@@ -806,6 +921,171 @@ impl Up {
             sends += 1;
         }
         Ok(())
+    }
+
+    /// Home Assistant: `online`, the configs that are due (cleared ones as empty retained
+    /// messages), then the queued values, retained, as `{"v", "q", "t"}`.
+    fn flush_ha(
+        &mut self,
+        host: &mut dyn Host,
+        now: u64,
+        site: Option<&str>,
+        metas: &ha::Metas,
+    ) -> Result<(), Lost> {
+        let qos = u8::from(self.def.uint("qos", 0) == 1);
+        let commands = self.def.flag("commands", false);
+        if self.ha.full {
+            self.ha.full = false;
+            host.log(
+                Level::Warn,
+                &format!(
+                    "uplink {}: at most {} entities: further points are sent without one",
+                    self.def.name,
+                    ha::MAX_ENTITIES
+                ),
+            );
+        }
+        let mut frames = Vec::new();
+        let mut sends = 0;
+        if !self.ha.online_sent {
+            let topic = self.topics.availability.clone();
+            if let Some(f) = self.publish_frame(now, &topic, ha::ONLINE.as_bytes(), qos, true) {
+                frames.extend(f);
+                self.ha.online_sent = true;
+            }
+        }
+        if std::mem::take(&mut self.ha.announce_all) {
+            for e in self.ha.entities.values_mut() {
+                e.dirty = true;
+            }
+        }
+        let due: Vec<String> = self
+            .ha
+            .entities
+            .iter()
+            .filter(|(_, e)| e.dirty)
+            .map(|(k, _)| k.clone())
+            .collect();
+        for key in due {
+            if frames.len() >= SEND_CHUNK {
+                self.send(host, now, &std::mem::take(&mut frames))?;
+                sends += 1;
+                if sends >= SENDS_PER_FLUSH {
+                    return Ok(());
+                }
+            }
+            let Some(e) = self.ha.entities.get_mut(&key) else {
+                continue;
+            };
+            if e.gone {
+                if let Some(old) = e.announced.take() {
+                    frames.extend(mqtt::publish(&old.topic, b"", 0, true, None));
+                }
+                self.ha.entities.remove(&key);
+                continue;
+            }
+            // without its meta it waits: the list of its folder brings it
+            let Some(meta) = metas.get(&key) else {
+                continue;
+            };
+            let next = ha::announce(&self.topics, &key, meta, commands, qos, site);
+            let old = e.announced.take();
+            let first = old.is_none();
+            if let Some(old) = &old {
+                if next.as_ref().is_none_or(|n| n.topic != old.topic) {
+                    frames.extend(mqtt::publish(&old.topic, b"", 0, true, None));
+                }
+            }
+            let Some(next) = next else {
+                // a type that makes no entity
+                e.dirty = false;
+                continue;
+            };
+            let last = e.last.clone();
+            let Some(f) = self.publish_frame(now, &next.topic, next.config.as_bytes(), qos, true)
+            else {
+                // the QoS 1 window is full: on a later flush
+                if let Some(e) = self.ha.entities.get_mut(&key) {
+                    e.announced = old;
+                }
+                break;
+            };
+            frames.extend(f);
+            if let Some(e) = self.ha.entities.get_mut(&key) {
+                e.announced = Some(next);
+                e.dirty = false;
+            }
+            // a value sent before the meta came has an enum's index, not its name
+            if let (true, Some(s)) = (first, last) {
+                let p = ha::state_payload(Some(meta), &s);
+                if let Some(f) =
+                    self.publish_frame(now, &self.topics.state(&key), p.as_bytes(), qos, true)
+                {
+                    frames.extend(f);
+                }
+            }
+        }
+        while !self.queue.is_empty() {
+            if frames.len() >= SEND_CHUNK {
+                self.send(host, now, &std::mem::take(&mut frames))?;
+                sends += 1;
+                if sends >= SENDS_PER_FLUSH {
+                    return Ok(());
+                }
+            }
+            let Some(item) = self.queue.front() else {
+                break;
+            };
+            let topic = self.topics.state(&item.key);
+            let payload = ha::state_payload(metas.get(&item.key), &item.s);
+            let Some(f) = self.publish_frame(now, &topic, payload.as_bytes(), qos, true) else {
+                break;
+            };
+            frames.extend(f);
+            self.queue.pop_front();
+            self.published += 1;
+            self.last_publish = now;
+        }
+        self.send(host, now, &frames)
+    }
+
+    /// Clears, on the live session, the configs of the entities `keep` lets go (all of them:
+    /// `keep` false), so Home Assistant drops them; `offline` when all go. Best effort: an
+    /// upstream not connected leaves them on its broker.
+    fn retire_ha(&mut self, host: &mut dyn Host, now: u64, keep: &dyn Fn(&Self, &str) -> bool) {
+        if self.def.kind != Kind::HomeAssistant {
+            return;
+        }
+        let gone: Vec<String> = self
+            .ha
+            .entities
+            .keys()
+            .filter(|k| !keep(self, k))
+            .cloned()
+            .collect();
+        let all = gone.len() == self.ha.entities.len();
+        let mut frames = Vec::new();
+        for k in gone {
+            if let Some(a) = self.ha.entities.remove(&k).and_then(|e| e.announced) {
+                frames.extend(mqtt::publish(&a.topic, b"", 0, true, None));
+            }
+        }
+        if all {
+            frames.extend(mqtt::publish(
+                &self.topics.availability,
+                ha::OFFLINE.as_bytes(),
+                0,
+                true,
+                None,
+            ));
+        }
+        if self.session.as_ref().is_some_and(|s| s.up) {
+            for chunk in frames.chunks(SEND_CHUNK) {
+                if self.send(host, now, chunk).is_err() {
+                    break;
+                }
+            }
+        }
     }
 
     fn sparkplug_topic(&self, kind: &str, device: Option<&str>) -> String {
@@ -1126,13 +1406,13 @@ impl Up {
     }
 
     /// One step of the connection; what to do next is decided by the state after it.
-    fn tick(&mut self, host: &mut dyn Host, now: u64, site: Option<&str>) {
+    fn tick(&mut self, host: &mut dyn Host, now: u64, site: Option<&str>, metas: &ha::Metas) {
         match self.state {
             State::Disabled | State::Failed => {}
             State::Waiting => {
                 self.connect(host, now, site);
                 if self.state == State::Connected {
-                    if let Err(e) = self.flush(host, now, site) {
+                    if let Err(e) = self.flush(host, now, site, metas) {
                         self.lost(host, e);
                     }
                 }
@@ -1141,7 +1421,7 @@ impl Up {
                 if self.session.is_none() {
                     self.connect(host, now, site);
                     if self.state == State::Connected {
-                        if let Err(e) = self.flush(host, now, site) {
+                        if let Err(e) = self.flush(host, now, site, metas) {
                             self.lost(host, e);
                         }
                     }
@@ -1151,7 +1431,7 @@ impl Up {
                     return self.lost(host, e);
                 }
                 if self.state == State::Connected {
-                    if let Err(e) = self.flush(host, now, site) {
+                    if let Err(e) = self.flush(host, now, site, metas) {
                         self.lost(host, e);
                     }
                 } else if self
@@ -1164,10 +1444,10 @@ impl Up {
             }
             State::Connected => {
                 let r = if self.def.kind == Kind::Aws {
-                    self.flush(host, now, site)
+                    self.flush(host, now, site, metas)
                 } else {
                     self.receive(host, now)
-                        .and_then(|_| self.flush(host, now, site))
+                        .and_then(|_| self.flush(host, now, site, metas))
                         .and_then(|_| self.receive(host, now))
                         .and_then(|_| self.housekeeping(host, now))
                 };
@@ -1293,6 +1573,42 @@ impl Up {
     }
 }
 
+/// The value a Home Assistant command sets on `key`, or why it may not go.
+fn command_for(
+    up: &mut Up,
+    key: &str,
+    payload: &[u8],
+    metas: &ha::Metas,
+    site: Option<&str>,
+    own: Option<&str>,
+) -> Result<Value, String> {
+    if !up.def.flag("commands", false) {
+        return Err("commands are off".into());
+    }
+    let site = site.ok_or("this host does not know its site")?;
+    let down = format!("wy/{site}/downstream/");
+    let own_node =
+        own.is_some_and(|o| key == o || key.strip_prefix(o).is_some_and(|r| r.starts_with('/')));
+    if !key.starts_with(&down) || own_node {
+        return Err("only points of this site's downstream take commands".into());
+    }
+    if !up.covers(key) || !up.may_send(key) {
+        return Err("not a point this upstream sends".into());
+    }
+    if !up.may_write(key) {
+        return Err("outside the write rights of the upstream's author".into());
+    }
+    let announced = up
+        .ha
+        .entities
+        .get(key)
+        .and_then(|e| e.announced.as_ref())
+        .is_some_and(|a| a.component.commands());
+    let meta = metas.get(key).filter(|m| m.writable && announced);
+    let meta = meta.ok_or("not a writable entity")?;
+    ha::command_value(meta, payload).map_err(|e| e.to_string())
+}
+
 /// The link.
 pub struct Uplink {
     site: Option<String>,
@@ -1312,6 +1628,15 @@ pub struct Uplink {
     /// Stored upstreams this build could not load (a URL it refuses, a newer form): kept
     /// in the index, so a later Add or Remove does not drop them from the store.
     unloaded: Vec<String>,
+    /// Home Assistant (ADR 0070): the folders listed for their points' meta, shared by every
+    /// such upstream, folder → list; list → folder; folders whose list was refused.
+    lists: BTreeMap<String, SubId>,
+    list_owner: HashMap<u64, String>,
+    lists_refused: BTreeSet<String>,
+    /// The meta of the points in the listed folders, by key.
+    metas: ha::Metas,
+    /// Commands in flight: request → `(upstream, key)`.
+    inflight: HashMap<u64, (String, String)>,
 }
 
 /// `(site, own, net, upstreams)` of the params.
@@ -1371,6 +1696,11 @@ impl Uplink {
             &tree::leaf(&d.name, "enabled"),
             tree::enabled_node(d.from_config),
         );
+        if d.kind == Kind::HomeAssistant {
+            for &l in tree::HaLeaf::ALL {
+                host.declare_node(&tree::leaf(&d.name, l.name()), l.meta());
+            }
+        }
         for (name, a) in tree::upstream_actions(d.kind, d.from_config) {
             host.declare_action(&d.name, name, a);
         }
@@ -1491,7 +1821,7 @@ impl Uplink {
             store::put_index(host, &self.with_unloaded(names))?;
         }
         let name = def.name.clone();
-        let up = Up::new(def, rights);
+        let up = Up::new(def, rights, self.own.as_deref(), self.site.as_deref());
         self.declare(host, &up);
         self.ups.insert(name.clone(), up);
         self.subscribe_all(host, &name);
@@ -1518,7 +1848,10 @@ impl Uplink {
             host.cancel_timer(t);
             self.timers.remove(&t.0);
         }
+        let now = host.now_us();
+        up.retire_ha(host, now, &|_, _| false);
         up.close(host);
+        self.inflight.retain(|_, (n, _)| n != name);
         self.total_published += up.published;
         self.total_dropped += up.dropped;
         self.unsubscribe_all(host, name, &up.def.select);
@@ -1531,7 +1864,143 @@ impl Uplink {
             .map(|u| u.def.name.clone())
             .collect();
         store::put_index(host, &self.with_unloaded(names))?;
+        self.prune_lists(host);
         Ok(())
+    }
+
+    /// Home Assistant: the list of `key`'s folder, for its meta, unless it is there already.
+    fn ensure_list(&mut self, host: &mut dyn Host, key: &str) {
+        let Some((folder, _)) = key.rsplit_once('/') else {
+            return;
+        };
+        if self.lists.contains_key(folder) || self.lists_refused.contains(folder) {
+            return;
+        }
+        if self.lists.len() >= ha::MAX_LISTS {
+            // one warning: a folder over the bound stays without entities
+            if self.lists_refused.insert(String::new()) {
+                host.log(
+                    Level::Warn,
+                    &format!(
+                        "uplink: at most {} folders listed for Home Assistant: points of further ones get no entity",
+                        ha::MAX_LISTS
+                    ),
+                );
+            }
+            return;
+        }
+        match host.list(folder, true) {
+            Ok(id) => {
+                self.lists.insert(folder.to_owned(), id);
+                self.list_owner.insert(id.0, folder.to_owned());
+            }
+            Err(e) => {
+                host.log(
+                    Level::Warn,
+                    &format!(
+                        "uplink: list {folder}: {} (its points get no entity)",
+                        e.msg
+                    ),
+                );
+                self.lists_refused.insert(folder.to_owned());
+            }
+        }
+    }
+
+    /// Ends the lists of folders no Home Assistant upstream selects now, and forgets their meta.
+    fn prune_lists(&mut self, host: &mut dyn Host) {
+        let selects: Vec<String> = self
+            .ups
+            .values()
+            .filter(|u| u.def.kind == Kind::HomeAssistant)
+            .flat_map(|u| u.def.select.iter().cloned())
+            .collect();
+        let used = |folder: &str| {
+            selects.iter().any(|p| {
+                folder == p
+                    || folder
+                        .strip_prefix(p.as_str())
+                        .is_some_and(|r| r.starts_with('/'))
+                    || p.rsplit_once('/')
+                        .is_some_and(|(parent, _)| parent == folder)
+            })
+        };
+        let idle: Vec<String> = self.lists.keys().filter(|f| !used(f)).cloned().collect();
+        for folder in idle {
+            if let Some(id) = self.lists.remove(&folder) {
+                host.unsubscribe(id);
+                self.list_owner.remove(&id.0);
+            }
+            self.metas
+                .retain(|k, _| k.rsplit_once('/').is_none_or(|(f, _)| f != folder));
+        }
+        self.lists_refused.clear();
+    }
+
+    /// A point's meta came, changed or went: every Home Assistant upstream that has an entity
+    /// for it announces it again or clears it.
+    fn meta_of(&mut self, key: String, meta: Option<ha::PointMeta>) {
+        let changed = match meta {
+            Some(m) => {
+                let same = self.metas.get(&key) == Some(&m);
+                self.metas.insert(key.clone(), m);
+                !same
+            }
+            None => self.metas.remove(&key).is_some(),
+        };
+        if !changed {
+            return;
+        }
+        let present = self.metas.contains_key(&key);
+        for up in self.ups.values_mut() {
+            if present {
+                up.ha.meta_changed(&key);
+            } else {
+                up.ha.gone(&key);
+            }
+        }
+    }
+
+    /// Sends the commands an upstream received (at most [`ha::COMMANDS_PER_FLUSH`] at a time),
+    /// each only if it may go: commands on, a point of this site's `downstream` the upstream
+    /// selects and announced as an entity Home Assistant sets, writable at `write`, within its
+    /// author's `write`, and a value of the point's type. The point's link answers the `set`.
+    fn run_commands(&mut self, host: &mut dyn Host, name: &str) {
+        let Uplink {
+            ups,
+            metas,
+            inflight,
+            site,
+            own,
+            ..
+        } = self;
+        let Some(up) = ups.get_mut(name) else {
+            return;
+        };
+        for _ in 0..ha::COMMANDS_PER_FLUSH {
+            let Some((key, payload)) = up.ha.pending.pop_front() else {
+                return;
+            };
+            let checked = command_for(up, &key, &payload, metas, site.as_deref(), own.as_deref())
+                .and_then(|v| {
+                    if inflight.len() >= ha::MAX_INFLIGHT {
+                        return Err("too many commands in flight".into());
+                    }
+                    host.set(&key, v).map_err(|e| e.msg)
+                });
+            match checked {
+                Ok(req) => {
+                    inflight.insert(req.0, (name.to_owned(), key));
+                }
+                Err(why) => {
+                    up.ha.commands_refused += 1;
+                    host.log(
+                        Level::Warn,
+                        &format!("uplink {name}: a command to {key} refused: {why}"),
+                    );
+                }
+            }
+        }
     }
 
     /// `names` and the stored upstreams that did not load: the index to write.
@@ -1613,6 +2082,11 @@ impl App for Uplink {
             total_dropped: 0,
             stats_shown: BTreeMap::new(),
             unloaded: Vec::new(),
+            lists: BTreeMap::new(),
+            list_owner: HashMap::new(),
+            lists_refused: BTreeSet::new(),
+            metas: ha::Metas::new(),
+            inflight: HashMap::new(),
         };
         // from wyrmd.json5 first: a name there wins over a stored one
         for v in configured {
@@ -1843,12 +2317,23 @@ impl App for Uplink {
                 if moved {
                     host.store_delete(&store::secret_key(&name));
                 }
+                let ha_moved = moved
+                    || old.kind == Kind::HomeAssistant
+                        && (old.str("discovery_prefix") != def.str("discovery_prefix")
+                            || old.str("topic_prefix") != def.str("topic_prefix"));
+                let topics = Up::topics_of(&def, self.own.as_deref(), self.site.as_deref());
                 let Some(up) = self.ups.get_mut(&name) else {
                     return Err(AppError::new(Status::NotFound, name));
                 };
                 up.def = def;
                 up.rights = Some(rights);
                 up.readable.clear();
+                // entities the edit lets go are cleared on the old session (all of them when
+                // the broker or the topics move: the new place gets them anew)
+                up.retire_ha(host, now, &|u, k| {
+                    !ha_moved && u.covers(k) && u.may_send_now(k)
+                });
+                up.topics = topics;
                 // what is queued was taken with the previous author's rights: only what the
                 // editor may read goes on (to a moved endpoint too), the rest counts as dropped
                 let queue = std::mem::take(&mut up.queue);
@@ -1868,6 +2353,7 @@ impl App for Uplink {
                 // the new subscriptions, and the edit cleared what the upstream had sent
                 self.unsubscribe_all(host, &name, &old_select);
                 self.subscribe_all(host, &name);
+                self.prune_lists(host);
                 let Some(up) = self.ups.get_mut(&name) else {
                     return Err(AppError::new(Status::NotFound, name));
                 };
@@ -1897,7 +2383,14 @@ impl App for Uplink {
             return;
         }
         up.timer = None;
-        up.tick(host, now, site.as_deref());
+        up.tick(host, now, site.as_deref(), &self.metas);
+        let commands = !up.ha.pending.is_empty();
+        if commands {
+            self.run_commands(host, &name);
+        }
+        let Some(up) = self.ups.get_mut(&name) else {
+            return;
+        };
         up.show(host, now);
         self.arm(host, &name);
         self.show_stats(host, now);
@@ -1913,14 +2406,72 @@ impl App for Uplink {
             }
         }
         let now = host.now_us();
+        let mut list = false;
         if let Some(up) = self.ups.get_mut(name) {
             if up.may_send(key) {
                 up.take(now, key, sample, self.site.as_deref());
+                list = up.def.kind == Kind::HomeAssistant && up.ha.entities.contains_key(key);
             }
+        }
+        if list {
+            self.ensure_list(host, key);
         }
     }
 
-    fn on_reply(&mut self, _host: &mut dyn Host, _req: ReqId, _result: Result<Value, AppError>) {}
+    fn on_reply(&mut self, host: &mut dyn Host, req: ReqId, result: Result<Value, AppError>) {
+        let Some((name, key)) = self.inflight.remove(&req.0) else {
+            return;
+        };
+        let Some(up) = self.ups.get_mut(&name) else {
+            return;
+        };
+        match result {
+            Ok(_) => up.ha.commands_ok += 1,
+            Err(e) => {
+                up.ha.commands_refused += 1;
+                host.log(
+                    Level::Warn,
+                    &format!("uplink {name}: a command to {key}: {}", e.msg),
+                );
+            }
+        }
+        let now = host.now_us();
+        up.show(host, now);
+    }
+
+    fn on_list(&mut self, _host: &mut dyn Host, sub: SubId, _key: &str, change: ListChange) {
+        let Some(folder) = self.list_owner.get(&sub.0).cloned() else {
+            return;
+        };
+        let key = |n: &str| format!("{folder}/{n}");
+        match change {
+            ListChange::Refreshed(children) => {
+                let now: BTreeMap<String, Option<ha::PointMeta>> = children
+                    .iter()
+                    .map(|(n, m)| (key(n), ha::point_meta(m)))
+                    .collect();
+                let before: Vec<String> = self
+                    .metas
+                    .keys()
+                    .filter(|k| k.rsplit_once('/').is_some_and(|(f, _)| f == folder))
+                    .filter(|k| !now.contains_key(*k))
+                    .cloned()
+                    .collect();
+                for k in before {
+                    self.meta_of(k, None);
+                }
+                for (k, m) in now {
+                    self.meta_of(k, m);
+                }
+            }
+            ListChange::Added(n, m) | ListChange::Changed(n, m) => {
+                self.meta_of(key(&n), ha::point_meta(&m));
+            }
+            ListChange::Removed(n) => self.meta_of(key(&n), None),
+            // the link is gone: its entities stay, unavailable by quality and time
+            ListChange::Disconnected => {}
+        }
+    }
 
     fn stop(&mut self, host: &mut dyn Host) {
         for up in self.ups.values_mut() {
