@@ -5,8 +5,10 @@
 
 use clap::Parser;
 use std::net::SocketAddr;
+use std::sync::Arc;
 use std::time::Duration;
 use wyrm_link_dnp3::objects::PointType;
+use wyrm_link_dnp3::sav5::{MacAlgo, OutstationCfg, UpdateKey};
 use wyrm_link_dnp3::sim::{self, Config};
 
 #[derive(Parser, Debug)]
@@ -27,15 +29,42 @@ struct Args {
     /// Points of every type.
     #[arg(long, default_value_t = 10)]
     points: u16,
+    /// Ask the master for Secure Authentication v5 (user 1) with the update
+    /// key read from this file (32 or 64 hex digits; never an argument).
+    #[arg(long)]
+    sav5_key_file: Option<std::path::PathBuf>,
+    /// With SAv5: take aggressive mode requests.
+    #[arg(long)]
+    sav5_aggressive: bool,
 }
 
 #[tokio::main]
 async fn main() -> std::io::Result<()> {
     let args = Args::parse();
+    let sav5 = match &args.sav5_key_file {
+        None => None,
+        Some(path) => {
+            let text = std::fs::read_to_string(path)?;
+            let key = UpdateKey::parse(&text).map_err(std::io::Error::other)?;
+            if key.is_empty() {
+                return Err(std::io::Error::other("the update key file is empty"));
+            }
+            Some(Arc::new(OutstationCfg {
+                user: 1,
+                key,
+                mac: MacAlgo::Sha256Trunc16,
+                change_after: Duration::from_secs(900),
+                change_count: 1000,
+                aggressive: args.sav5_aggressive,
+                reply_wait: Duration::from_secs(5),
+            }))
+        }
+    };
     let cfg = Config {
         address: args.address,
         master: args.master,
         points: args.points,
+        sav5,
     };
     let outstation = match args.dial {
         Some(to) => {

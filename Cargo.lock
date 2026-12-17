@@ -7149,10 +7149,14 @@ dependencies = [
 name = "wyrm-link-dnp3"
 version = "0.3.0"
 dependencies = [
+ "aes",
  "clap",
+ "hmac 0.12.1",
  "rcgen",
  "rustls",
  "rustls-pki-types",
+ "sha1",
+ "subtle",
  "thiserror 2.0.21",
  "tokio",
  "tokio-rustls",
@@ -7162,6 +7166,7 @@ dependencies = [
  "wyrm-link-dnp3",
  "wyrm-link-sdk",
  "zenoh",
+ "zeroize",
 ]
 
 [[package]]

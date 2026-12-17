@@ -32,8 +32,15 @@ wyrm_core::wire_enum! {
         DisableUnsolicited = 0x15 => "DISABLE_UNSOLICITED",
         DelayMeasure = 0x17 => "DELAY_MEASURE",
         RecordCurrentTime = 0x18 => "RECORD_CURRENT_TIME",
+        /// Secure Authentication (IEEE 1815-2012 §7): a master's g120
+        /// request (challenge reply, key status request, key change).
+        AuthRequest = 0x20 => "AUTH_REQUEST",
+        AuthRequestNoAck = 0x21 => "AUTH_REQUEST_NO_ACK",
         Response = 0x81 => "RESPONSE",
         UnsolicitedResponse = 0x82 => "UNSOLICITED_RESPONSE",
+        /// Secure Authentication: an outstation's challenge, key status
+        /// or error (g120).
+        AuthResponse = 0x83 => "AUTH_RESPONSE",
     }
 }
 
@@ -307,7 +314,7 @@ pub fn parse_response(apdu: &[u8]) -> Result<Response<'_>, FragmentError> {
         return Err(FragmentError::Short(apdu.len()));
     };
     let function = match Function::try_from(*fc) {
-        Ok(f @ (Function::Response | Function::UnsolicitedResponse)) => f,
+        Ok(f @ (Function::Response | Function::UnsolicitedResponse | Function::AuthResponse)) => f,
         _ => return Err(FragmentError::NotResponse(*fc)),
     };
     Ok(Response {
