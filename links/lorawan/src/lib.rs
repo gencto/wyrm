@@ -48,6 +48,7 @@
 pub mod decode;
 pub mod field;
 pub mod net;
+pub mod proto;
 #[cfg(feature = "sim")]
 pub mod sim;
 
@@ -277,6 +278,13 @@ impl Common {
     }
 }
 
+/// The encoding of ChirpStack's MQTT integration (its `marshaler`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ParamEnum)]
+pub enum Marshaler {
+    Json,
+    Protobuf,
+}
+
 /// A ChirpStack v4 MQTT integration.
 #[derive(Debug, Clone)]
 pub struct ChirpConn {
@@ -284,6 +292,7 @@ pub struct ChirpConn {
     /// Empty: every application the user may read.
     pub application_id: String,
     pub topic_prefix: String,
+    pub marshaler: Marshaler,
 }
 
 impl PartialEq for ChirpConn {
@@ -314,6 +323,13 @@ impl Params for ChirpConn {
                 .desc("the first level of the integration's topics")
                 .display("Topic prefix"),
         );
+        s.push(
+            ParamSpec::new("marshaler", TypeCode::String)
+                .default("json")
+                .one_of(Marshaler::NAMES)
+                .desc("as the integration's marshaler in chirpstack.toml: json or protobuf")
+                .display("Encoding"),
+        );
         s
     }
 
@@ -322,6 +338,7 @@ impl Params for ChirpConn {
             common: Common::from_map(m)?,
             application_id: pf::string(m, "application_id")?.trim().to_owned(),
             topic_prefix: pf::string(m, "topic_prefix")?.trim().to_owned(),
+            marshaler: pf::enumv(m, "marshaler")?,
         };
         if !c.application_id.is_empty() && !decode::topic_level(&c.application_id) {
             return Err(bad("application_id", "one topic level: no / + # or NUL"));
@@ -339,6 +356,7 @@ impl Params for ChirpConn {
             Value::Str(self.application_id.clone()),
         );
         m.insert("topic_prefix".into(), Value::Str(self.topic_prefix.clone()));
+        m.insert("marshaler".into(), Value::from(self.marshaler.name()));
         m
     }
 }
@@ -715,6 +733,7 @@ impl Conn {
             Conn::ChirpStack(c) => Server::ChirpStack {
                 prefix: c.topic_prefix.clone(),
                 application: (!c.application_id.is_empty()).then(|| c.application_id.clone()),
+                protobuf: c.marshaler == Marshaler::Protobuf,
             },
             Conn::Ttn(c) => Server::Ttn {
                 user: c.common.username.clone(),

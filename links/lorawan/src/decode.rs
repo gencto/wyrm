@@ -31,6 +31,8 @@ pub enum EventError {
     Base64(&'static str),
     #[error("{0}: not hex")]
     Hex(&'static str),
+    #[error("not protobuf: {0}")]
+    Protobuf(String),
 }
 
 wyrm_core::name_enum! {
@@ -673,6 +675,58 @@ pub fn ttn_down(f_port: u8, confirmed: bool, payload: &DownPayload) -> Vec<u8> {
     let mut m = Map::new();
     m.insert("downlinks".into(), Json::Array(vec![Json::Object(d)]));
     Json::Object(m).to_string().into_bytes()
+}
+
+/// A `google.protobuf.Struct` as JSON (a whole number as an integer:
+/// the Struct holds every number as a double).
+pub fn struct_json(s: &crate::proto::Struct) -> Json {
+    Json::Object(
+        s.fields
+            .iter()
+            .map(|(k, v)| (k.clone(), pb_json(v)))
+            .collect(),
+    )
+}
+
+fn pb_json(v: &crate::proto::PbValue) -> Json {
+    use crate::proto::Kind;
+    match &v.kind {
+        None | Some(Kind::Null(_)) => Json::Null,
+        Some(Kind::Bool(b)) => Json::Bool(*b),
+        Some(Kind::Str(s)) => Json::String(s.clone()),
+        Some(Kind::Number(f)) => {
+            if f.fract() == 0.0 && f.abs() < 9.0e15 {
+                if let Ok(i) = format!("{f:.0}").parse::<i64>() {
+                    return Json::from(i);
+                }
+            }
+            serde_json::Number::from_f64(*f).map_or(Json::Null, Json::Number)
+        }
+        Some(Kind::Struct(s)) => struct_json(s),
+        Some(Kind::List(l)) => Json::Array(l.values.iter().map(pb_json).collect()),
+    }
+}
+
+/// A JSON object as a `google.protobuf.Struct`.
+pub fn json_struct(o: &Map<String, Json>) -> crate::proto::Struct {
+    crate::proto::Struct {
+        fields: o.iter().map(|(k, v)| (k.clone(), json_pb(v))).collect(),
+    }
+}
+
+fn json_pb(j: &Json) -> crate::proto::PbValue {
+    use crate::proto::{Kind, ListValue};
+    let kind = match j {
+        Json::Null => Kind::Null(0),
+        Json::Bool(b) => Kind::Bool(*b),
+        Json::Number(n) => Kind::Number(n.as_f64().unwrap_or(0.0)),
+        Json::String(s) => Kind::Str(s.clone()),
+        Json::Array(a) => Kind::List(ListValue {
+            values: a.iter().map(json_pb).collect(),
+        }),
+        Json::Object(o) => Kind::Struct(json_struct(o)),
+    };
+    crate::proto::PbValue { kind: Some(kind) }
 }
 
 /// A JSON value as a tree value.

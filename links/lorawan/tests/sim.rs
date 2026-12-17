@@ -795,3 +795,56 @@ async fn a_wrong_loriot_token_fails_the_connection() {
     );
     h.stop().await;
 }
+
+/// ChirpStack with `marshaler = "protobuf"`: the same points, downlinks
+/// and states.
+#[tokio::test(flavor = "multi_thread")]
+async fn chirpstack_in_protobuf() {
+    let sim = Sim::start(chirpstack(), Some((USER, PASS))).await.unwrap();
+    sim.set_protobuf(true);
+    let flavor = chirpstack();
+    let h = H::start(tree(
+        &sim,
+        &flavor,
+        &[("marshaler", "protobuf".into())],
+        d1("0101010101010101", &[], sensor_points()),
+    ))
+    .await;
+    wait("connected", || {
+        state(&h, "c1/d1").as_deref() == Some("connected")
+    })
+    .await;
+    uplink_until(&sim, &sensor(), &reading(7, 2150, 55), "temp", || {
+        val(&h, "c1/d1/temp").is_some()
+    })
+    .await;
+    assert_eq!(val(&h, "c1/d1/temp"), Some(Value::Float(21.5)));
+    assert_eq!(val(&h, "c1/d1/flag"), Some(Value::Bool(false)));
+    assert_eq!(num(val(&h, "c1/d1/temp_raw")), Some(21.5));
+    assert_eq!(num(val(&h, "c1/d1/rssi")), Some(-70.0));
+    assert_eq!(num(val(&h, "c1/d1/snr")), Some(7.5));
+    assert_eq!(num(val(&h, "c1/d1/f_cnt")), Some(7.0));
+    let tok = || Some(h.ptok(Perm::Write));
+    let a = h.set("c1/d1/interval", 600u64, tok()).await;
+    assert_eq!(status(&a), Some(Status::Ok), "{:?}", a.err);
+    wait("sim got it", || !sim.downlinks().is_empty()).await;
+    let d = sim.downlinks().remove(0);
+    assert_eq!(
+        (d.f_port, d.data.clone(), d.confirmed),
+        (11, vec![0x02, 0x58], true)
+    );
+    wait("acknowledged", || {
+        val(&h, "c1/d1/downlink_state") == Some(Value::UInt(2))
+    })
+    .await;
+    // a JSON body on a protobuf connection is unreadable, not a crash
+    sim.raw(&sim.topic(&sensor(), "up"), b"{\"fPort\": 1}")
+        .await
+        .unwrap();
+    wait_async("unreadable", async || {
+        let (st, v, _) = act(&h, "c1", "connection_info", map(&[]), Perm::Read).await;
+        st == Some(Status::Ok) && v.is_some_and(|v| field(&v, "unreadable") != &Value::UInt(0))
+    })
+    .await;
+    h.stop().await;
+}

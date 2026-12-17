@@ -25,7 +25,8 @@ and byte layouts in `src/field.rs`.
 What the server needs:
 
 - **ChirpStack v4**: the MQTT integration is on by default (`[integration.mqtt]`
-  in `chirpstack.toml`, JSON). Give the link the MQTT broker ChirpStack
+  in `chirpstack.toml`, JSON; set `marshaler` to `protobuf` when it sends
+  protobuf). Give the link the MQTT broker ChirpStack
   publishes to (often Mosquitto on the same host) and a user that may read
   `application/<id>/device/+/event/+` and write
   `application/<id>/device/+/command/down`. ChirpStack can also make a
@@ -73,6 +74,7 @@ leaves and the actions `add_*`, `edit`, `remove`, `restart`, `stop`/`start`,
 | `username`, `password` | empty | The broker's login; the password is secret and goes in plaintext only to loopback. |
 | `application_id` | empty | The application (a UUID); empty: every application the user may read. |
 | `topic_prefix` | `application` | The first topic level, if ChirpStack's `event_topic` was changed. |
+| `marshaler` | `json` | The integration's encoding: `json` or `protobuf` (`[integration.mqtt] json = false` in `chirpstack.toml`, ChirpStack's `integration.proto` messages). |
 | `client_id`, `keepalive_s`, `timeout_ms` | `wyrm-<random>`, 30, 5000 | MQTT session. |
 | `add_devices`, `max_devices` | off, 1000 | Add devices heard for the first time (section 6). |
 
@@ -255,7 +257,7 @@ as sent and, when confirmed, acknowledged. No MQTT login: leave `username` and
 
 - Tested against the simulator only, not yet against a real network
   server; the message formats follow the vendors' documentation.
-- ChirpStack's protobuf encoding, other integrations (HTTP, webhooks,
+- Other integrations (HTTP, webhooks,
   Pub/Subs; ThingPark's HTTP push), multicast and FUOTA are not supported.
 - Helium tells no downlink state over MQTT; Loriot and Helium take no object
   for a codec; Loriot frames with `encdata` (the server has no AppSKey)

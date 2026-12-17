@@ -91,6 +91,8 @@ pub struct Sim {
     out: Pub,
     downlinks: Arc<Mutex<Vec<Downlink>>>,
     acks: Arc<AtomicBool>,
+    /// ChirpStack's `marshaler = "protobuf"`.
+    protobuf: Arc<AtomicBool>,
 }
 
 fn free_port() -> io::Result<u16> {
@@ -185,6 +187,7 @@ impl Sim {
             .map_err(io::Error::other)?;
         let downlinks = Arc::new(Mutex::new(Vec::new()));
         let acks = Arc::new(AtomicBool::new(true));
+        let protobuf = Arc::new(AtomicBool::new(false));
         let (ready_tx, mut ready) = mpsc::channel(1);
         let (answer_tx, mut answers) = mpsc::unbounded_channel::<(String, Downlink)>();
         let seen = downlinks.clone();
@@ -216,15 +219,16 @@ impl Sim {
             out: Pub::Mqtt(client.clone()),
             downlinks,
             acks,
+            protobuf,
         };
         // the server's answers to downlinks
-        let (flavor, acks) = (sim.flavor.clone(), sim.acks.clone());
+        let (flavor, acks, pb) = (sim.flavor.clone(), sim.acks.clone(), sim.protobuf.clone());
         tokio::spawn(async move {
             while let Some((topic, d)) = answers.recv().await {
                 if !acks.load(Ordering::Relaxed) {
                     continue;
                 }
-                for (topic, body) in answers_to(&flavor, &topic, &d) {
+                for (topic, body) in answers_to(&flavor, &topic, &d, pb.load(Ordering::Relaxed)) {
                     if client
                         .publish(topic, QoS::AtLeastOnce, false, body)
                         .await
@@ -260,6 +264,7 @@ impl Sim {
             out: Pub::Ws(tx),
             downlinks,
             acks,
+            protobuf: Arc::new(AtomicBool::new(false)),
         })
     }
 
@@ -276,6 +281,11 @@ impl Sim {
     }
 
     /// Answer downlinks with the server's events (on by default).
+    /// ChirpStack: publish (and read) protobuf instead of JSON.
+    pub fn set_protobuf(&self, on: bool) {
+        self.protobuf.store(on, Ordering::Relaxed);
+    }
+
     pub fn set_acks(&self, on: bool) {
         self.acks.store(on, Ordering::Relaxed);
     }
@@ -319,6 +329,12 @@ impl Sim {
 
     /// An uplink of `d`.
     pub async fn uplink(&self, d: &Device, up: &Up) -> io::Result<()> {
+        if let (Flavor::ChirpStack { application }, true) =
+            (&self.flavor, self.protobuf.load(Ordering::Relaxed))
+        {
+            let body = chirpstack_proto_up(application, d, up);
+            return self.raw(&self.topic(d, "up"), &body).await;
+        }
         let body = match &self.flavor {
             Flavor::ChirpStack { application } => json!({
                 "deduplicationId": "00000000-0000-0000-0000-000000000000",
@@ -416,8 +432,57 @@ fn app_of(user: &str) -> &str {
     user.split_once('@').map_or(user, |(a, _)| a)
 }
 
+/// A ChirpStack uplink in protobuf (`integration.UplinkEvent`).
+fn chirpstack_proto_up(application: &str, d: &Device, up: &Up) -> Vec<u8> {
+    use crate::proto;
+    use prost::Message;
+    let object = match &up.decoded {
+        Some(Json::Object(o)) => Some(crate::decode::json_struct(o)),
+        _ => None,
+    };
+    // rssi/snr of the sim are whole and half numbers
+    let rssi = format!("{:.0}", up.rssi).parse::<i32>().unwrap_or(0);
+    let gw = |r: i32, s: f64| proto::UplinkRxInfo {
+        rssi: r,
+        snr: format!("{s}").parse::<f32>().unwrap_or(0.0),
+    };
+    proto::UplinkEvent {
+        device_info: Some(proto::DeviceInfo {
+            application_id: application.to_owned(),
+            device_name: d.name.clone(),
+            dev_eui: d.eui.clone(),
+        }),
+        dr: 5,
+        f_cnt: u32::try_from(up.f_cnt).unwrap_or(0),
+        f_port: up.f_port.into(),
+        data: up.data.clone(),
+        object,
+        rx_info: vec![gw(rssi, up.snr), gw(rssi.saturating_sub(20), up.snr - 5.0)],
+        tx_info: Some(proto::UplinkTxInfo {
+            frequency: 868_100_000,
+            modulation: Some(proto::Modulation {
+                lora: Some(proto::LoraModulationInfo {
+                    spreading_factor: 7,
+                }),
+            }),
+        }),
+    }
+    .encode_to_vec()
+}
+
 fn read_downlink(topic: &str, body: &[u8]) -> Option<Downlink> {
-    let j: Json = serde_json::from_slice(body).ok()?;
+    let Ok(j) = serde_json::from_slice::<Json>(body) else {
+        // ChirpStack's protobuf marshaler
+        use prost::Message;
+        let c = crate::proto::DownlinkCommand::decode(body).ok()?;
+        return Some(Downlink {
+            topic: topic.to_owned(),
+            f_port: c.f_port.into(),
+            data: c.data,
+            object: c.object.as_ref().map(crate::decode::struct_json),
+            confirmed: c.confirmed,
+        });
+    };
     if let Some(tp) = j.pointer("/DevEUI_downlink") {
         let hex = tp.pointer("/payload_hex").and_then(Json::as_str);
         return Some(Downlink {
@@ -546,22 +611,29 @@ async fn loriot_client(
 
 /// The events the server publishes for a downlink: sent, then the
 /// device's acknowledgement of a confirmed one.
-fn answers_to(flavor: &Flavor, topic: &str, d: &Downlink) -> Vec<(String, Vec<u8>)> {
+fn answers_to(flavor: &Flavor, topic: &str, d: &Downlink, pb: bool) -> Vec<(String, Vec<u8>)> {
+    use prost::Message;
     let mut out = Vec::new();
     match flavor {
         Flavor::ChirpStack { .. } => {
             let Some(base) = topic.strip_suffix("/command/down") else {
                 return out;
             };
-            out.push((
-                format!("{base}/event/txack"),
-                br#"{"fCntDown": 1}"#.to_vec(),
-            ));
-            if d.confirmed {
-                out.push((
-                    format!("{base}/event/ack"),
+            let (txack, ack) = if pb {
+                let ack = crate::proto::AckEvent {
+                    device_info: None,
+                    acknowledged: true,
+                };
+                (Vec::new(), ack.encode_to_vec())
+            } else {
+                (
+                    br#"{"fCntDown": 1}"#.to_vec(),
                     br#"{"acknowledged": true}"#.to_vec(),
-                ));
+                )
+            };
+            out.push((format!("{base}/event/txack"), txack));
+            if d.confirmed {
+                out.push((format!("{base}/event/ack"), ack));
             }
         }
         Flavor::Ttn { .. } => {

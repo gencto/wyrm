@@ -57,6 +57,8 @@ pub enum Server {
         prefix: String,
         /// One application, or every one the user may read.
         application: Option<String>,
+        /// The integration's `marshaler` is `protobuf` (else JSON).
+        protobuf: bool,
     },
     Ttn {
         /// `<application id>@<tenant id>` (just the application id on an
@@ -173,6 +175,7 @@ impl Server {
             Server::ChirpStack {
                 prefix,
                 application,
+                ..
             } => {
                 let app = application.as_deref().unwrap_or("+");
                 vec![format!("{prefix}/{app}/device/+/event/+")]
@@ -205,7 +208,9 @@ impl Server {
     /// warning).
     pub fn read(&self, topic: &str, body: &[u8]) -> Option<Result<Event, decode::EventError>> {
         match self {
-            Server::ChirpStack { prefix, .. } => {
+            Server::ChirpStack {
+                prefix, protobuf, ..
+            } => {
                 let rest = topic.strip_prefix(prefix.as_str())?.strip_prefix('/')?;
                 let mut parts = rest.split('/');
                 let app = parts.next()?;
@@ -215,6 +220,9 @@ impl Server {
                     return None;
                 }
                 let kind = ChirpEvent::from_name(kind)?;
+                if *protobuf {
+                    return crate::proto::chirpstack(kind, app, eui, body);
+                }
                 if kind == ChirpEvent::Log && !decode::chirpstack_log_level(body) {
                     return None;
                 }
@@ -245,6 +253,7 @@ impl Server {
             Server::ChirpStack {
                 prefix,
                 application,
+                protobuf,
             } => {
                 let app = application
                     .as_deref()
@@ -252,10 +261,12 @@ impl Server {
                     .ok_or(DownError::NoApplication)?;
                 let eui = ids.eui.as_deref().ok_or(DownError::NoEui)?;
                 let topic = format!("{prefix}/{app}/device/{eui}/command/down");
-                Ok((
-                    topic,
-                    decode::chirpstack_down(eui, f_port, confirmed, payload),
-                ))
+                let body = if *protobuf {
+                    crate::proto::chirpstack_down(eui, f_port, confirmed, payload)
+                } else {
+                    decode::chirpstack_down(eui, f_port, confirmed, payload)
+                };
+                Ok((topic, body))
             }
             Server::Ttn { user } => {
                 let id = ids.device_id.as_deref().ok_or(DownError::NoDeviceId)?;
@@ -1017,6 +1028,7 @@ mod tests {
         let cs = Server::ChirpStack {
             prefix: "application".into(),
             application: None,
+            protobuf: false,
         };
         assert_eq!(cs.subscriptions(), ["application/+/device/+/event/+"]);
         assert!(cs

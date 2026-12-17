@@ -7286,6 +7286,7 @@ dependencies = [
  "base64 0.22.1",
  "clap",
  "futures-util",
+ "prost",
  "rumqttc",
  "rumqttd",
  "rustls",
