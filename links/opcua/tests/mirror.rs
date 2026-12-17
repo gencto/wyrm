@@ -567,6 +567,12 @@ async fn a_mirror_of_a_link_that_is_gone_serves_no_stored_value() {
     let srv = server(port, devices, &d.0.join("srv"), Perm::Read).await;
     let src = source(&srv).await;
     let temp = format!("{SRC}/temp");
+    // the server makes its certificate when it opens; its actions wait
+    // until then, longer than an answer may take under load
+    wait("the mirror is up", || {
+        state(&srv, "srv/m").as_deref() == Some("connected")
+    })
+    .await;
     let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
     while !matches!(field(&mirror_status(&srv, "srv/m").await, "nodes"), Value::UInt(n) if n >= 3) {
         assert!(tokio::time::Instant::now() < deadline, "listed");
