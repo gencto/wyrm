@@ -11,7 +11,7 @@ use std::time::Duration;
 use tokio::net::TcpListener;
 use tokio::sync::mpsc;
 use tokio::task::JoinSet;
-use tracing::{debug, warn};
+use tracing::{debug, info, warn};
 use wyrm_link_sdk::driver::Arrival;
 
 /// Session ids, unique in the process: a new session starts an
@@ -104,6 +104,8 @@ pub struct Cfg {
     pub arrivals: Option<mpsc::Sender<Arrival<crate::Dev>>>,
     /// Sessions open at once at most.
     pub max_sessions: usize,
+    /// Sessions speak TLS (the handshake bounded by `timeout`).
+    pub tls: Option<tokio_rustls::TlsAcceptor>,
 }
 
 /// Accept sessions until aborted (the transport is dropped): the sessions
@@ -160,8 +162,29 @@ fn open(
         timeout: cfg.timeout,
         id: next_session(),
     };
-    let (_chan, task) = channel::start(Box::new(stream), ch, shared.clone(), role);
-    sessions.spawn(task);
+    let Some(tls) = cfg.tls.clone() else {
+        let (_chan, task) = channel::start(Box::new(stream), ch, shared.clone(), role);
+        sessions.spawn(task);
+        return;
+    };
+    // The handshake runs in the session's own task: a slow peer holds no
+    // other. A peer refused there never becomes a session.
+    let (shared, timeout) = (shared.clone(), cfg.timeout);
+    sessions.spawn(async move {
+        let stream = match tokio::time::timeout(timeout, tls.accept(stream)).await {
+            Ok(Ok(s)) => s,
+            Ok(Err(e)) => {
+                info!(%peer, "closed: TLS: {e}");
+                return;
+            }
+            Err(_elapsed) => {
+                info!(%peer, "closed: TLS handshake timed out");
+                return;
+            }
+        };
+        let (_chan, task) = channel::start(Box::new(stream), ch, shared, role);
+        task.await;
+    });
 }
 
 #[cfg(test)]
