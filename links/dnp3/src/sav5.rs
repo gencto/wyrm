@@ -663,8 +663,7 @@ impl Master {
     /// only with the next application sequence, which a key change between
     /// the two would use.
     pub fn needs_keys(&self, at: Instant, f: Function) -> bool {
-        let due =
-            at >= self.keys_at + self.cfg.change_after || self.count >= self.cfg.change_count;
+        let due = at >= self.keys_at + self.cfg.change_after || self.count >= self.cfg.change_count;
         self.keys.is_none() || (due && f != Function::Operate)
     }
 
