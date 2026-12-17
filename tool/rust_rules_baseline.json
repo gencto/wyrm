@@ -473,6 +473,7 @@
     "links/bacnet/src/bin/wyrm-bacnet-sim.rs": 1,
     "links/dnp3/src/lib.rs": 1,
     "links/dnp3/src/objects.rs": 1,
+    "links/enip/src/lib.rs": 1,
     "links/gdrive/src/bin/wyrm-gdrive-sim.rs": 1,
     "links/http/src/bin/wyrm-http-sim.rs": 1,
     "links/iec104/src/decode.rs": 1,
