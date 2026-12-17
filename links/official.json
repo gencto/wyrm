@@ -137,6 +137,20 @@
       }
     },
     {
+      "id": "lorawan",
+      "crate": "wyrm-link-lorawan",
+      "title": "LoRaWAN",
+      "summary": "LoRaWAN sensors through ChirpStack or The Things Stack: uplinks as points, downlinks as writes",
+      "category": "Equipment",
+      "version": "0.3.0",
+      "wyrm_link": 1,
+      "min_broker": "0.1.0",
+      "forms": {
+        "builtin": "lorawan",
+        "process": "lorawan"
+      }
+    },
+    {
       "id": "snmp",
       "crate": "wyrm-link-snmp",
       "title": "SNMP",
