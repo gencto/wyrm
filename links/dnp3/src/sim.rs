@@ -15,7 +15,10 @@
 //! go out by themselves. At the start of every session it sends a null
 //! unsolicited response (IIN1.7 DEVICE_RESTART until the master clears it).
 //!
-//! [`listen_tls`] and [`dial_tls`] run it over TLS.
+//! [`listen_tls`] and [`dial_tls`] run it over TLS. With
+//! [`Config::sav5`] it asks the master for Secure Authentication v5
+//! ([`crate::sav5`]): it challenges every critical request and runs it only
+//! after a good reply (or a good aggressive mode request).
 //!
 //! Faults: `silent` (answers nothing), `wrong_seq` (answers with the next
 //! sequence number), `command_status` (every command answers that status),
@@ -48,6 +51,8 @@ pub struct Config {
     pub master: u16,
     /// Points of every type.
     pub points: u16,
+    /// Secure Authentication (SAv5) of the master, when it is on.
+    pub sav5: Option<Arc<crate::sav5::OutstationCfg>>,
 }
 
 impl Default for Config {
@@ -56,6 +61,7 @@ impl Default for Config {
             address: 1024,
             master: 1,
             points: 10,
+            sav5: None,
         }
     }
 }
@@ -108,6 +114,9 @@ pub struct State {
     pub freeze_at: Option<(u64, u32)>,
     events: VecDeque<Event>,
     overflow: bool,
+    sav5: Option<Arc<crate::sav5::OutstationCfg>>,
+    /// SAv5 counters of every session.
+    pub sav5_stats: Arc<crate::sav5::Stats>,
 }
 
 impl State {
@@ -143,6 +152,8 @@ impl State {
             freeze_at: None,
             events: VecDeque::new(),
             overflow: false,
+            sav5: cfg.sav5.clone(),
+            sav5_stats: Arc::default(),
         }
     }
 
@@ -447,6 +458,8 @@ struct Session {
     sent: Option<(u8, bool, usize, tokio::time::Instant)>,
     /// The objects of the last SELECT.
     selected: Option<Vec<u8>>,
+    /// SAv5 of this session, when it is on.
+    sa: Option<crate::sav5::Outstation>,
 }
 
 async fn serve(
@@ -456,6 +469,12 @@ async fn serve(
     mut kick: watch::Receiver<u64>,
 ) {
     kick.mark_unchanged();
+    let sa = {
+        let st = lock(&state);
+        st.sav5
+            .clone()
+            .map(|cfg| crate::sav5::Outstation::new(cfg, st.sav5_stats.clone()))
+    };
     let mut s = Session {
         stream,
         state,
@@ -463,6 +482,7 @@ async fn serve(
         useq: 0,
         sent: None,
         selected: None,
+        sa,
     };
     let mut decoder = Decoder::default();
     let mut reasm = Reassembly::default();
@@ -606,6 +626,20 @@ impl Session {
     }
 
     async fn on_request(&mut self, apdu: &[u8]) -> std::io::Result<()> {
+        let forwarded;
+        let apdu = match self
+            .sa
+            .as_mut()
+            .map(|sa| sa.on_request(apdu, tokio::time::Instant::now()))
+        {
+            None => apdu,
+            Some(crate::sav5::Step::Forward(a)) => {
+                forwarded = a;
+                &forwarded[..]
+            }
+            Some(crate::sav5::Step::Reply(r)) => return self.send_apdu(&r).await,
+            Some(crate::sav5::Step::Drop) => return Ok(()),
+        };
         let Ok(req) = app::parse_request(apdu) else {
             return Ok(());
         };

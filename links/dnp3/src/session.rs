@@ -21,6 +21,7 @@
 use crate::app::{self, Function};
 use crate::channel::Io;
 use crate::link::{Control, Decoder, Frame, Primary, Secondary};
+use crate::sav5::{self, Step};
 use crate::transport::{self, Reassembly, Segment};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::SocketAddr;
@@ -93,6 +94,9 @@ pub struct Cfg {
     /// session ends without an answer; `None`: never asked.
     pub keep_alive: Option<Duration>,
     pub served: Arc<RwLock<Served>>,
+    /// Secure Authentication (SAv5), when it is on.
+    pub sav5: Option<Arc<sav5::OutstationCfg>>,
+    pub sav5_stats: Arc<sav5::Stats>,
 }
 
 /// A fragment waiting for its confirm.
@@ -120,6 +124,8 @@ struct Session<S> {
     asked: Option<Instant>,
     /// The outstation address the master last sent a frame to.
     spoken_to: Option<u16>,
+    /// SAv5 state per outstation address (this session's keys).
+    sa: HashMap<u16, sav5::Outstation>,
 }
 
 /// Run one session until the master leaves or the owner drops its sender
@@ -141,6 +147,7 @@ pub async fn run<S: Io>(stream: S, cfg: Cfg, client: u64, peer: SocketAddr, up: 
         heard: Instant::now(),
         asked: None,
         spoken_to: None,
+        sa: HashMap::new(),
     };
     let why = s.serve(&mut rx).await;
     debug!(client, %peer, "session ended: {why}");
@@ -381,6 +388,33 @@ impl<S: Io> Session<S> {
     }
 
     async fn on_apdu(&mut self, addr: u16, apdu: Vec<u8>) -> Result<(), String> {
+        let apdu = match &self.cfg.sav5 {
+            None => apdu,
+            Some(cfg) => {
+                let stats = self.cfg.sav5_stats.clone();
+                let sa = self
+                    .sa
+                    .entry(addr)
+                    .or_insert_with(|| sav5::Outstation::new(cfg.clone(), stats));
+                match sa.on_request(&apdu, Instant::now()) {
+                    Step::Forward(apdu) => apdu,
+                    Step::Reply(answer) => {
+                        // an authentication step ends what is left of the
+                        // last response
+                        self.solicited = None;
+                        self.rest.clear();
+                        return self
+                            .send_apdu(addr, &answer)
+                            .await
+                            .map_err(|e| format!("write: {e}"));
+                    }
+                    Step::Drop => {
+                        debug!(client = self.client, "authentication message dropped");
+                        return Ok(());
+                    }
+                }
+            }
+        };
         let Ok(req) = app::parse_request(&apdu) else {
             debug!(client = self.client, "a request that does not parse");
             return Ok(());
@@ -448,6 +482,8 @@ mod tests {
             timeout: Duration::from_millis(200),
             keep_alive: None,
             served: Arc::default(),
+            sav5: None,
+            sav5_stats: Arc::default(),
         };
         let (up, mut ups) = mpsc::channel(4);
         let peer = "127.0.0.1:1".parse().unwrap();

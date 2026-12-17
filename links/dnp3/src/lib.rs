@@ -49,7 +49,13 @@
 //! * **Outstation side**: a `tcp_server` connection serves the tree to DNP3
 //!   masters ([`outstation`]; ADR 0024 server kind).
 //!
-//! Not supported: Secure Authentication (SAv5), file transfer, data sets.
+//! * **Secure Authentication v5** ([`sav5`], IEEE 1815-2012 clause 7):
+//!   per device on the master side (session keys under the update key,
+//!   challenges answered, aggressive mode), per `tcp_server` on the
+//!   outstation side (critical requests challenged). Symmetric update keys
+//!   only.
+//!
+//! Not supported: file transfer, data sets.
 
 #![forbid(unsafe_code)]
 
@@ -61,6 +67,7 @@ pub mod link;
 pub mod listener;
 pub mod objects;
 pub mod outstation;
+pub mod sav5;
 mod session;
 #[cfg(feature = "sim")]
 pub mod sim;
@@ -81,7 +88,7 @@ use tokio::time::Instant;
 use tracing::debug;
 use wyrm_core::meta::{ActionResult, Writable};
 use wyrm_core::{ActionMeta, NodeMeta, Perm, Status, TypeCode, Value};
-use wyrm_link_sdk::driver::params::ParamSpec;
+use wyrm_link_sdk::driver::params::{field, ParamSpec};
 // Traits (type namespace) beside the derive macros of the same name.
 use wyrm_link_sdk::driver::{
     Arrival, Changed, Driver, DriverError, FolderImport, Framework, Later, Level, Outcome,
@@ -445,6 +452,63 @@ pub struct ServerParams {
         desc = "with TLS: only masters whose certificate one of these signed; empty: any"
     )]
     pub client_ca_pem: String,
+    #[param(
+        default = false,
+        display = "Secure Authentication (SAv5)",
+        desc = "IEEE 1815 SAv5 with update_key: critical requests (operate, write, freeze, \
+                restart, unsolicited, time) run only after the master answers a challenge"
+    )]
+    pub sav5: bool,
+    #[param(default = 1, min = 1, max = 65535, display = "SAv5 user number")]
+    pub sav5_user: u16,
+    #[param(enum, default = "hmac_sha256_16", display = "SAv5 MAC")]
+    pub sav5_mac: Sav5Mac,
+    #[param(
+        default = 900.0,
+        min = 10.0,
+        max = 7200.0,
+        display = "SAv5 key change (s)",
+        desc = "the master's key change interval; session keys expire after twice this"
+    )]
+    pub sav5_key_change_s: f64,
+    #[param(
+        default = 1000,
+        min = 1,
+        max = 100000,
+        display = "SAv5 key change count",
+        desc = "the master's key change count; session keys expire after twice this"
+    )]
+    pub sav5_key_change_count: u32,
+    #[param(
+        default = false,
+        display = "SAv5 aggressive mode",
+        desc = "take critical requests that carry their MAC (g120v3 + g120v9)"
+    )]
+    pub sav5_aggressive: bool,
+}
+
+/// The MAC algorithm an outstation asks for (SAv5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ParamEnum)]
+pub enum Sav5Mac {
+    #[param(name = "hmac_sha256_16")]
+    Sha256Trunc16,
+    #[param(name = "hmac_sha256_8")]
+    Sha256Trunc8,
+    #[param(name = "hmac_sha1_10")]
+    Sha1Trunc10,
+    #[param(name = "hmac_sha1_8")]
+    Sha1Trunc8,
+}
+
+impl Sav5Mac {
+    fn algo(self) -> sav5::MacAlgo {
+        match self {
+            Sav5Mac::Sha256Trunc16 => sav5::MacAlgo::Sha256Trunc16,
+            Sav5Mac::Sha256Trunc8 => sav5::MacAlgo::Sha256Trunc8,
+            Sav5Mac::Sha1Trunc10 => sav5::MacAlgo::Sha1Trunc10,
+            Sav5Mac::Sha1Trunc8 => sav5::MacAlgo::Sha1Trunc8,
+        }
+    }
 }
 
 /// The outstation side: the fields, the networks `allowed_peers` parses
@@ -454,6 +518,7 @@ pub struct TcpServerConn {
     pub p: ServerParams,
     pub allowed: Vec<listener::Net>,
     pub key: tls::Key,
+    pub update_key: sav5::UpdateKey,
 }
 
 impl TcpServerConn {
@@ -489,23 +554,42 @@ impl TcpServerConn {
             max_events: usize::try_from(self.p.event_buffer).unwrap_or(1000),
             client_auth: tls.is_some() && !self.p.client_ca_pem.trim().is_empty(),
             tls,
+            sav5: self.p.sav5.then(|| {
+                Arc::new(sav5::OutstationCfg {
+                    user: self.p.sav5_user,
+                    key: self.update_key.clone(),
+                    mac: self.p.sav5_mac.algo(),
+                    change_after: Duration::from_secs_f64(self.p.sav5_key_change_s),
+                    change_count: self.p.sav5_key_change_count,
+                    aggressive: self.p.sav5_aggressive,
+                    reply_wait: Duration::from_millis(self.p.timeout_ms.into()),
+                })
+            }),
         })
     }
 }
 
 impl Params for TcpServerConn {
     fn schema() -> Vec<ParamSpec> {
-        tls::with_key(ServerParams::schema())
+        with_update_key(tls::with_key(ServerParams::schema()), "sav5_user")
     }
 
     fn from_map(m: &BTreeMap<String, Value>) -> wyrm_link_sdk::Result<Self> {
         let p = ServerParams::from_map(m)?;
         let allowed = listener::parse_allowed(&p.allowed_peers)
             .map_err(|e| LinkError::invalid_parameter(format!("allowed_peers: {e}")))?;
+        let update_key = sav5::UpdateKey::parse(&field::string(m, UPDATE_KEY)?)
+            .map_err(|e| LinkError::invalid_parameter(e.to_string()))?;
+        if p.sav5 && update_key.is_empty() {
+            return Err(LinkError::invalid_parameter(
+                "sav5 needs update_key (32 or 64 hex digits)",
+            ));
+        }
         let c = TcpServerConn {
             p,
             allowed,
             key: tls::Key::of(m)?,
+            update_key,
         };
         c.tls()?;
         Ok(c)
@@ -514,6 +598,7 @@ impl Params for TcpServerConn {
     fn to_map(&self) -> BTreeMap<String, Value> {
         let mut m = self.p.to_map();
         m.insert(tls::KEY.into(), self.key.value());
+        m.insert(UPDATE_KEY.into(), Value::Str(self.update_key.text()));
         m
     }
 }
@@ -626,18 +711,80 @@ pub struct DevParams {
         desc = "a link status request this often; 0: none"
     )]
     pub ping_s: f64,
+    #[param(
+        default = false,
+        display = "Secure Authentication (SAv5)",
+        desc = "IEEE 1815 SAv5 with update_key: session keys, critical requests answered to \
+                the outstation's challenge"
+    )]
+    pub sav5: bool,
+    #[param(default = 1, min = 1, max = 65535, display = "SAv5 user number")]
+    pub sav5_user: u16,
+    #[param(
+        default = false,
+        display = "SAv5: allow HMAC-SHA-1",
+        desc = "take an outstation's HMAC-SHA-1 (old devices); off: HMAC-SHA-256 only"
+    )]
+    pub sav5_allow_sha1: bool,
+    #[param(
+        default = 900.0,
+        min = 10.0,
+        max = 7200.0,
+        display = "SAv5 key change (s)",
+        desc = "new session keys this often"
+    )]
+    pub sav5_key_change_s: f64,
+    #[param(
+        default = 1000,
+        min = 1,
+        max = 100000,
+        display = "SAv5 key change count",
+        desc = "new session keys after this many authentications"
+    )]
+    pub sav5_key_change_count: u32,
+    #[param(
+        default = false,
+        display = "SAv5 aggressive mode",
+        desc = "critical requests carry their MAC (no challenge round trip) once a challenge \
+                was answered"
+    )]
+    pub sav5_aggressive: bool,
 }
 
-/// An outstation: the fields and the peer IP they parse to.
+/// The name of the secret update key param (SAv5).
+pub const UPDATE_KEY: &str = "update_key";
+
+/// The secret update key of SAv5, after `after` in `schema`.
+fn with_update_key(mut schema: Vec<ParamSpec>, after: &str) -> Vec<ParamSpec> {
+    let at = schema
+        .iter()
+        .position(|s| s.name == after)
+        .map_or(schema.len(), |i| i + 1);
+    schema.insert(
+        at,
+        ParamSpec::new(UPDATE_KEY, TypeCode::String)
+            .default("")
+            .secret()
+            .display("SAv5 update key")
+            .desc("the user's update key as hex: 32 digits (AES-128) or 64 (AES-256)"),
+    );
+    schema
+}
+
+/// An outstation: the fields, the peer IP they parse to, the update key
+/// and the SAv5 settings they make.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Dev {
     pub p: DevParams,
     pub ip: Option<IpAddr>,
+    pub update_key: sav5::UpdateKey,
+    /// SAv5, when it is on.
+    pub sa: Option<Arc<sav5::MasterCfg>>,
 }
 
 impl Params for Dev {
     fn schema() -> Vec<ParamSpec> {
-        DevParams::schema()
+        with_update_key(DevParams::schema(), "sav5_user")
     }
 
     fn from_map(m: &BTreeMap<String, Value>) -> wyrm_link_sdk::Result<Self> {
@@ -650,11 +797,35 @@ impl Params for Dev {
                     .map_err(|e| LinkError::invalid_parameter(format!("peer_ip: {text:?}: {e}")))?,
             ),
         };
-        Ok(Dev { p, ip })
+        let update_key = sav5::UpdateKey::parse(&field::string(m, UPDATE_KEY)?)
+            .map_err(|e| LinkError::invalid_parameter(e.to_string()))?;
+        if p.sav5 && update_key.is_empty() {
+            return Err(LinkError::invalid_parameter(
+                "sav5 needs update_key (32 or 64 hex digits)",
+            ));
+        }
+        let sa = p.sav5.then(|| {
+            Arc::new(sav5::MasterCfg {
+                user: p.sav5_user,
+                key: update_key.clone(),
+                allow_sha1: p.sav5_allow_sha1,
+                change_after: Duration::from_secs_f64(p.sav5_key_change_s),
+                change_count: p.sav5_key_change_count,
+                aggressive: p.sav5_aggressive,
+            })
+        });
+        Ok(Dev {
+            p,
+            ip,
+            update_key,
+            sa,
+        })
     }
 
     fn to_map(&self) -> BTreeMap<String, Value> {
-        self.p.to_map()
+        let mut m = self.p.to_map();
+        m.insert(UPDATE_KEY.into(), Value::Str(self.update_key.text()));
+        m
     }
 }
 
@@ -796,6 +967,8 @@ struct Station {
     key: Identity,
     mode: Mode,
     shared: Arc<Shared>,
+    /// SAv5, when it is on for this outstation.
+    sa: Option<Arc<sav5::MasterCfg>>,
 }
 
 fn not_connected(addr: u16) -> DriverError {
@@ -837,6 +1010,7 @@ impl Master {
             key,
             mode: self.mode.clone(),
             shared: self.shared.clone(),
+            sa: dev.sa.clone(),
         })
     }
 }
@@ -848,7 +1022,9 @@ impl Station {
                 DriverError::Device(format!("outstation {} is not connected: {why}", self.addr))
             }
             ChanError::Closed(why) => DriverError::Transport(why.to_string()),
-            e @ (ChanError::Timeout(_) | ChanError::Full) => DriverError::Device(e.to_string()),
+            e @ (ChanError::Timeout(_) | ChanError::Full | ChanError::Auth(..)) => {
+                DriverError::Device(e.to_string())
+            }
         }
     }
 
@@ -877,7 +1053,7 @@ impl Station {
         keep: Keep,
     ) -> Result<Answer, DriverError> {
         self.chan
-            .request(self.addr, f, objects, keep)
+            .request_with(self.addr, f, objects, keep, self.sa.clone())
             .await
             .map_err(|e| self.error(e))
     }
@@ -1721,7 +1897,14 @@ impl Driver for Dnp3Driver {
     const FOLDERS: bool = true;
     const DIAGNOSTICS: bool = true;
     // rust-rules: allow(C6) the framework names its extra counters by this slice
-    const DIAG_EXTRA: &'static [&'static str] = &[channel::UNSOLICITED, channel::DROPPED];
+    const DIAG_EXTRA: &'static [&'static str] = &[
+        channel::UNSOLICITED,
+        channel::DROPPED,
+        sav5::CHALLENGES,
+        sav5::KEY_CHANGES,
+        sav5::AGGRESSIVE,
+        sav5::FAILURES,
+    ];
     /// A poll answers from the image the channel keeps all along.
     const STALE_WHILE_WAITING: bool = false;
 
@@ -2064,7 +2247,7 @@ impl Driver for Dnp3Driver {
     fn take_outcomes(t: &mut Transport) -> Vec<Outcome> {
         match t {
             Transport::Master(m) => m.shared.lock().take_outcomes(),
-            Transport::Outstation(_) => Vec::new(),
+            Transport::Outstation(s) => s.take_outcomes(),
         }
     }
 
