@@ -129,7 +129,7 @@ void main() {
       void connected(String pattern, String node, bool v) =>
           api.subs[pattern]!.add(
             ValSample(
-              '${pattern.replaceFirst('*', node)}',
+              pattern.replaceFirst('*', node),
               Sample(VBool(v), t: now()),
             ),
           );
