@@ -19,7 +19,10 @@ mixin _$SiteChoice {
  String? get via;/// The site whose `downstream` lists it: the broker right above it, on
 /// the way from the site logged into. Null for that site and for a site
 /// above it.
- String? get parent;
+ String? get parent;/// The name of its node in `wy/<parent>/downstream`, when it has one:
+/// the point `connected` below that node says whether the broker
+/// answers. The node's name is not always the site's (`attr.site`).
+ String? get node;
 /// Create a copy of SiteChoice
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -31,20 +34,20 @@ $SiteChoiceCopyWith<SiteChoice> get copyWith => _$SiteChoiceCopyWithImpl<SiteCho
 @override
 bool operator ==(Object other) {
   final _this = this as SiteChoice;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is SiteChoice&&(identical(other.site, _this.site) || other.site == _this.site)&&(identical(other.relation, _this.relation) || other.relation == _this.relation)&&(identical(other.via, _this.via) || other.via == _this.via)&&(identical(other.parent, _this.parent) || other.parent == _this.parent));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is SiteChoice&&(identical(other.site, _this.site) || other.site == _this.site)&&(identical(other.relation, _this.relation) || other.relation == _this.relation)&&(identical(other.via, _this.via) || other.via == _this.via)&&(identical(other.parent, _this.parent) || other.parent == _this.parent)&&(identical(other.node, _this.node) || other.node == _this.node));
 }
 
 
 @override
 int get hashCode {
   final _this = this as SiteChoice;
-  return Object.hash(runtimeType,_this.site,_this.relation,_this.via,_this.parent);
+  return Object.hash(runtimeType,_this.site,_this.relation,_this.via,_this.parent,_this.node);
 }
 
 @override
 String toString() {
   final _this = this as SiteChoice;
-  return 'SiteChoice(site: ${_this.site}, relation: ${_this.relation}, via: ${_this.via}, parent: ${_this.parent})';
+  return 'SiteChoice(site: ${_this.site}, relation: ${_this.relation}, via: ${_this.via}, parent: ${_this.parent}, node: ${_this.node})';
 }
 
 
@@ -55,7 +58,7 @@ abstract mixin class $SiteChoiceCopyWith<$Res>  {
   factory $SiteChoiceCopyWith(SiteChoice value, $Res Function(SiteChoice) _then) = _$SiteChoiceCopyWithImpl;
 @useResult
 $Res call({
- String site, SiteRelation relation, String? via, String? parent
+ String site, SiteRelation relation, String? via, String? parent, String? node
 });
 
 
@@ -72,12 +75,13 @@ class _$SiteChoiceCopyWithImpl<$Res>
 
 /// Create a copy of SiteChoice
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? site = null,Object? relation = null,Object? via = freezed,Object? parent = freezed,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? site = null,Object? relation = null,Object? via = freezed,Object? parent = freezed,Object? node = freezed,}) {
   return _then(SiteChoice(
 site: null == site ? _self.site : site // ignore: cast_nullable_to_non_nullable
 as String,relation: null == relation ? _self.relation : relation // ignore: cast_nullable_to_non_nullable
 as SiteRelation,via: freezed == via ? _self.via : via // ignore: cast_nullable_to_non_nullable
 as String?,parent: freezed == parent ? _self.parent : parent // ignore: cast_nullable_to_non_nullable
+as String?,node: freezed == node ? _self.node : node // ignore: cast_nullable_to_non_nullable
 as String?,
   ));
 }
@@ -90,7 +94,7 @@ as String?,
 
 
 class _SiteChoice implements SiteChoice {
-  const _SiteChoice({required this.site, this.relation = SiteRelation.self, this.via, this.parent});
+  const _SiteChoice({required this.site, this.relation = SiteRelation.self, this.via, this.parent, this.node});
   
 
 @override final  String site;
@@ -101,6 +105,10 @@ class _SiteChoice implements SiteChoice {
 /// the way from the site logged into. Null for that site and for a site
 /// above it.
 @override final  String? parent;
+/// The name of its node in `wy/<parent>/downstream`, when it has one:
+/// the point `connected` below that node says whether the broker
+/// answers. The node's name is not always the site's (`attr.site`).
+@override final  String? node;
 
 /// Create a copy of SiteChoice
 /// with the given fields replaced by the non-null parameter values.
@@ -112,18 +120,18 @@ _$SiteChoiceCopyWith<_SiteChoice> get copyWith => __$SiteChoiceCopyWithImpl<_Sit
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _SiteChoice&&(identical(other.site, site) || other.site == site)&&(identical(other.relation, relation) || other.relation == relation)&&(identical(other.via, via) || other.via == via)&&(identical(other.parent, parent) || other.parent == parent));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _SiteChoice&&(identical(other.site, site) || other.site == site)&&(identical(other.relation, relation) || other.relation == relation)&&(identical(other.via, via) || other.via == via)&&(identical(other.parent, parent) || other.parent == parent)&&(identical(other.node, node) || other.node == node));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,site,relation,via,parent);
+    return Object.hash(runtimeType,site,relation,via,parent,node);
 }
 
 @override
 String toString() {
-    return 'SiteChoice(site: $site, relation: $relation, via: $via, parent: $parent)';
+    return 'SiteChoice(site: $site, relation: $relation, via: $via, parent: $parent, node: $node)';
 }
 
 
@@ -134,7 +142,7 @@ abstract mixin class _$SiteChoiceCopyWith<$Res> implements $SiteChoiceCopyWith<$
   factory _$SiteChoiceCopyWith(_SiteChoice value, $Res Function(_SiteChoice) _then) = __$SiteChoiceCopyWithImpl;
 @override @useResult
 $Res call({
- String site, SiteRelation relation, String? via, String? parent
+ String site, SiteRelation relation, String? via, String? parent, String? node
 });
 
 
@@ -151,12 +159,13 @@ class __$SiteChoiceCopyWithImpl<$Res>
 
 /// Create a copy of SiteChoice
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? site = null,Object? relation = null,Object? via = freezed,Object? parent = freezed,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? site = null,Object? relation = null,Object? via = freezed,Object? parent = freezed,Object? node = freezed,}) {
   return _then(_SiteChoice(
 site: null == site ? _self.site : site // ignore: cast_nullable_to_non_nullable
 as String,relation: null == relation ? _self.relation : relation // ignore: cast_nullable_to_non_nullable
 as SiteRelation,via: freezed == via ? _self.via : via // ignore: cast_nullable_to_non_nullable
 as String?,parent: freezed == parent ? _self.parent : parent // ignore: cast_nullable_to_non_nullable
+as String?,node: freezed == node ? _self.node : node // ignore: cast_nullable_to_non_nullable
 as String?,
   ));
 }

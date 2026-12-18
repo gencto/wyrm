@@ -17,7 +17,12 @@ import 'wyrm_logo.dart';
 
 /// A site of the switcher.
 final class SiteItemVm extends Equatable {
-  const SiteItemVm({required this.site, this.detail, this.current = false});
+  const SiteItemVm({
+    required this.site,
+    this.detail,
+    this.current = false,
+    this.away = false,
+  });
 
   final String site;
 
@@ -25,8 +30,11 @@ final class SiteItemVm extends Equatable {
   final String? detail;
   final bool current;
 
+  /// Its broker does not answer.
+  final bool away;
+
   @override
-  List<Object?> get props => [site, detail, current];
+  List<Object?> get props => [site, detail, current, away];
 }
 
 /// What the top bar shows.
@@ -38,6 +46,7 @@ final class TopBarVm extends Equatable {
     required this.changes,
     required this.user,
     required this.role,
+    this.siteAway = false,
     this.siteDetail,
     this.reviewReason,
     this.locale = 'en',
@@ -56,6 +65,10 @@ final class TopBarVm extends Equatable {
   final String? siteDetail;
   final List<SiteItemVm> sites;
   final bool connected;
+
+  /// The broker of the site on screen does not answer, while the gateway
+  /// does: what the screens show of it is the last that was read.
+  final bool siteAway;
 
   /// Staged changes waiting for Review and apply.
   final int changes;
@@ -77,6 +90,7 @@ final class TopBarVm extends Equatable {
     siteDetail,
     sites,
     connected,
+    siteAway,
     changes,
     reviewReason,
     user,
@@ -228,6 +242,11 @@ class _SiteSwitcher extends StatelessWidget {
             child: Row(
               spacing: 10,
               children: [
+                StateMark(
+                  mark: s.away ? Mark.ring : Mark.dot,
+                  color: s.away ? c.bad : c.good,
+                  size: MarkSize.small,
+                ),
                 Text(
                   s.site,
                   style: mono(
@@ -256,9 +275,14 @@ class _SiteSwitcher extends StatelessWidget {
           mainAxisSize: .min,
           spacing: 10,
           children: [
+            // the gateway first: without it nothing about the site is known
             StateMark(
-              mark: vm.connected ? Mark.dot : Mark.ring,
-              color: vm.connected ? c.good : c.warn,
+              mark: vm.connected && !vm.siteAway ? Mark.dot : Mark.ring,
+              color: !vm.connected
+                  ? c.warn
+                  : vm.siteAway
+                  ? c.bad
+                  : c.good,
             ),
             Flexible(
               child: Text(

@@ -2281,6 +2281,9 @@ extension type SelectSite(AppState _state) {
   /// Returns viewedVia
   List<String> get viewedVia => viewedViaOf(_state);
 
+  /// The sites of the switcher whose broker does not answer.
+  Set<String> get away => awaySitesOf(_state);
+
   /// The user logged in, by name (`user:olena@plant` → `olena`), else the
   /// user of the log-in form.
   String get userName =>

@@ -1,4 +1,5 @@
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
+import 'package:models/live_set.dart';
 import 'package:models/site_choice.dart';
 import 'package:models/site_relation.dart';
 import 'package:wyrm_client/wyrm_client.dart';
@@ -7,6 +8,7 @@ import '../../../wyrm/decode/peers.dart';
 import '../../../wyrm/decode/unreadable.dart';
 import '../../app_state.dart';
 import '../../common/action.dart';
+import '../../live/actions/follow_action.dart';
 import '../../problems/actions/add_problem_action.dart';
 
 /// Fills the site switcher: the site logged into, every broker below it
@@ -61,6 +63,7 @@ class RetrieveSitesAction extends Action with WaitingAction {
                 relation: SiteRelation.downstream,
                 via: via ?? s,
                 parent: s,
+                node: c.name,
               ),
             );
             next.add(_Hop(d, s == home ? null : s));
@@ -88,9 +91,32 @@ class RetrieveSitesAction extends Action with WaitingAction {
       // told with what was read, in one state
       dispatchSync(AddProblemAction(p), notify: false);
     }
-    return state.copyWith.site(choices: choices.lock);
+    final listed = choices.lock;
+    final before = site.follow;
+    if (before == null) {
+      return state.copyWith.site(choices: listed);
+    }
+    // the switcher is on screen: the `connected` point of every broker
+    // found is followed too, so a broker that goes away is shown as away
+    final after = sitesLiveSet(home, listed);
+    if (after != before) {
+      dispatchSync(FollowAction(before, after), notify: false);
+    }
+    return state.copyWith.site(choices: listed, follow: after);
   }
 }
+
+/// What the site switcher keeps live: the list of the home site's
+/// `downstream` (a broker that comes or goes) and the point `connected`
+/// of the brokers below the home site and below every broker of
+/// [choices] that relays another.
+LiveSet sitesLiveSet(String home, Iterable<SiteChoice> choices) => LiveSet(
+  values: {
+    home,
+    for (final c in choices) ?c.parent,
+  }.map((p) => 'wy/$p/downstream/*/connected').toIList(),
+  lists: ['wy/$home/downstream'].lock,
+);
 
 /// A site to list the brokers below, and the site it is relayed through
 /// (null: reached directly from the home site).

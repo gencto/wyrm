@@ -19,6 +19,7 @@ import 'package:business/redux/login/actions/set_password_action.dart';
 import 'package:business/redux/login/actions/set_user_action.dart';
 import 'package:business/redux/site/actions/follow_sites_action.dart';
 import 'package:business/redux/site/actions/view_site_action.dart';
+import 'package:business/wyrm/shell.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:models/logging.dart';
 import 'package:models/logging_type.dart';
@@ -107,6 +108,56 @@ void main() {
       await s.dispatchAndWait(FollowSitesAction(show: false));
       expect(listed(), isNot(contains(down)));
       expect(s.state.site.follow, isNull);
+    });
+
+    test('a broker that stops answering is told as away, and the brokers '
+        'reached through it with it (owner report 2026-12-18)', () async {
+      const edgeDown = 'wy/edge/downstream';
+      api
+        ..children_[down] = [link('mock'), broker('edge')]
+        ..children_[edgeDown] = [broker('plant')];
+      await s.dispatchAndWait(FollowSitesAction(show: true));
+      expect(sites(), ['central', 'edge', 'plant']);
+      // every broker that has brokers below it tells of them
+      expect(
+        subscribed(),
+        containsAll(['$down/*/connected', '$edgeDown/*/connected']),
+      );
+      // nothing read yet: nothing said
+      expect(awaySitesOf(s.state), isEmpty);
+
+      void connected(String pattern, String node, bool v) =>
+          api.subs[pattern]!.add(
+            ValSample(
+              '${pattern.replaceFirst('*', node)}',
+              Sample(VBool(v), t: now()),
+            ),
+          );
+
+      connected('$down/*/connected', 'edge', true);
+      connected('$edgeDown/*/connected', 'plant', true);
+      await batch();
+      expect(awaySitesOf(s.state), isEmpty);
+
+      // the far one goes: only it is away
+      connected('$edgeDown/*/connected', 'plant', false);
+      await batch();
+      expect(awaySitesOf(s.state), {'plant'});
+
+      // the near one goes: what is behind it is away too, whatever the
+      // last value of its own point says
+      connected('$edgeDown/*/connected', 'plant', true);
+      connected('$down/*/connected', 'edge', false);
+      await batch();
+      expect(awaySitesOf(s.state), {'edge', 'plant'});
+
+      connected('$down/*/connected', 'edge', true);
+      await batch();
+      expect(awaySitesOf(s.state), isEmpty);
+
+      await s.dispatchAndWait(FollowSitesAction(show: false));
+      expect(subscribed(), isNot(contains('$down/*/connected')));
+      expect(subscribed(), isNot(contains('$edgeDown/*/connected')));
     });
   });
 

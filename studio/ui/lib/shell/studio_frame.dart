@@ -68,16 +68,24 @@ enum SiteTie {
 
 /// A site of the switcher.
 final class SiteChoiceVm extends Equatable {
-  const SiteChoiceVm({required this.site, required this.tie, this.via});
+  const SiteChoiceVm({
+    required this.site,
+    required this.tie,
+    this.via,
+    this.away = false,
+  });
 
   final String site;
   final SiteTie tie;
+
+  /// Its broker does not answer the one above it.
+  final bool away;
 
   /// The site it is reached through, when not directly.
   final String? via;
 
   @override
-  List<Object?> get props => [site, tie, via];
+  List<Object?> get props => [site, tie, via, away];
 }
 
 /// A staged change, with the level it needs and the user's on its key.
@@ -357,26 +365,36 @@ class StudioFrame extends StatelessWidget {
   /// A key below the site (`downstream/plc1/t1`).
   static String _relative(String key) => key.split('/').skip(2).join('/');
 
+  /// [detail] of a site whose broker does not answer: `offline · via edge`.
+  static String? _away(String? detail, {required bool away}) =>
+      !away ? detail : [S.current.legendOffline, ?detail].join(' · ');
+
   TopBarVm get _topBar {
     final s = S.current;
+    final siteAway = vm.sites.any((c) => c.away && c.site == vm.site);
     return TopBarVm(
       site: vm.site,
-      siteDetail: vm.via.isEmpty
-          ? (vm.home ? s.thisBroker : null)
-          : s.viaSite(vm.via.join(' · ')),
+      siteDetail: _away(
+        vm.via.isEmpty
+            ? (vm.home ? s.thisBroker : null)
+            : s.viaSite(vm.via.join(' · ')),
+        away: siteAway,
+      ),
       sites: [
         for (final c in vm.sites)
           SiteItemVm(
             site: c.site,
             current: c.site == vm.site,
-            detail: switch (c.tie) {
+            away: c.away,
+            detail: _away(switch (c.tie) {
               SiteTie.self => s.thisBroker,
               SiteTie.upstream => s.upstream,
               SiteTie.downstream => c.via == null ? null : s.viaSite(c.via!),
-            },
+            }, away: c.away),
           ),
       ],
       connected: vm.connected,
+      siteAway: siteAway,
       changes: vm.changes,
       reviewReason: s.nothingStaged,
       user: vm.user,

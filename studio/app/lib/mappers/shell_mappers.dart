@@ -41,8 +41,10 @@ extension WorkspaceTabWorkspace on WorkspaceTab {
 }
 
 extension SiteChoiceVmOf on SiteChoice {
-  SiteChoiceVm get vm => SiteChoiceVm(
+  /// [away]: its broker does not answer.
+  SiteChoiceVm vm({required bool away}) => SiteChoiceVm(
     site: site,
+    away: away,
     tie: switch (relation) {
       SiteRelation.self => .self,
       SiteRelation.downstream => .downstream,
@@ -50,6 +52,14 @@ extension SiteChoiceVmOf on SiteChoice {
     },
     via: via,
   );
+}
+
+extension SiteChoiceVmsOf on Iterable<SiteChoice> {
+  /// The switcher's rows; [away] names the sites whose broker does not
+  /// answer.
+  List<SiteChoiceVm> vms({required Set<String> away}) => [
+    for (final c in this) c.vm(away: away.contains(c.site)),
+  ];
 }
 
 extension ChangeOpTagOf on ChangeOp {

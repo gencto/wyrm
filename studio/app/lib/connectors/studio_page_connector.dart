@@ -91,7 +91,7 @@ class _Factory extends VmFactory<AppState, StudioPageConnector, _Vm>
         root: site.root ?? '',
         home: site.viewsHome,
         via: site.viewedVia,
-        sites: [for (final c in site.choices) c.vm],
+        sites: site.choices.vms(away: site.away),
         connected: site.connected,
         changes: changes.view.length,
         user: site.user ?? '',

@@ -1,5 +1,6 @@
 import 'package:models/node_glyph.dart';
 import 'package:models/node_info.dart';
+import 'package:models/plain_value.dart';
 import 'package:models/staged_change.dart';
 import 'package:models/studio_error.dart';
 import 'package:models/studio_notice.dart';
@@ -98,6 +99,33 @@ final class _Shell with Selectors, StateAlone {
     }.toList();
   }
 
+  /// The sites of the switcher whose broker does not answer: the point
+  /// `connected` of its node (`wy/<parent>/downstream/<node>/connected`)
+  /// reads false, or the broker it is reached through is away itself. A
+  /// point with no value yet says nothing, and neither does a site with no
+  /// node (the one logged into, an upstream).
+  Set<String> get awaySites {
+    final away = <String>{};
+    // the choices are listed hop by hop, so a parent comes before the
+    // sites below it
+    for (final c in site.choices) {
+      final parent = c.parent;
+      final node = c.node;
+      if (parent == null || node == null) {
+        continue;
+      }
+      final point = live.values['wy/$parent/downstream/$node/connected'];
+      final gone = switch (point?.value) {
+        PlainValueFlag(value: false) => true,
+        _ => false,
+      };
+      if (gone || away.contains(parent)) {
+        away.add(c.site);
+      }
+    }
+    return away;
+  }
+
   /// The staged changes, with the level each needs checked against the
   /// user's own grants.
   List<ReviewCard> get reviewCards => [
@@ -174,6 +202,8 @@ final class _Shell with Selectors, StateAlone {
 // What the shell shows, as functions of the state: the selectors in
 // business/lib/redux/selectors.dart call them.
 List<String> viewedViaOf(AppState s) => _Shell(s).viewedVia;
+
+Set<String> awaySitesOf(AppState s) => _Shell(s).awaySites;
 
 List<ReviewCard> reviewCardsOf(AppState s) => _Shell(s).reviewCards;
 
