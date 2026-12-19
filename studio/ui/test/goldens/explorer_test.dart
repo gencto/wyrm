@@ -101,6 +101,58 @@ void main() {
     (t) => shoot(t, 'explorer_folder', explorerFolder()),
   );
   testWidgets(
+    'the trend icons of the recorded points',
+    (t) => shoot(t, 'explorer_points_recorded', explorerPointsRecorded()),
+  );
+  testWidgets(
+    'the trend icons of the recorded points at 1024',
+    (t) => shoot(
+      t,
+      'explorer_points_recorded_1024',
+      explorerPointsRecorded(),
+      size: const Size(1024, 800),
+    ),
+  );
+  testWidgets(
+    'history: the recorded points',
+    (t) => shoot(t, 'explorer_history_list', explorerHistoryList()),
+  );
+  testWidgets(
+    'history: the recorded points at 1024',
+    (t) => shoot(
+      t,
+      'explorer_history_list_1024',
+      explorerHistoryList(),
+      size: const Size(1024, 800),
+    ),
+  );
+  testWidgets(
+    'history: a point picked',
+    (t) => shoot(t, 'explorer_history_point', explorerHistoryPoint()),
+  );
+  testWidgets(
+    'history: a point picked at 1024',
+    (t) => shoot(
+      t,
+      'explorer_history_point_1024',
+      explorerHistoryPoint(),
+      size: const Size(1024, 800),
+    ),
+  );
+  testWidgets(
+    'history: no value recorded',
+    (t) => shoot(t, 'explorer_history_empty', explorerHistoryEmpty()),
+  );
+  testWidgets(
+    'history: no value recorded at 1024',
+    (t) => shoot(
+      t,
+      'explorer_history_empty_1024',
+      explorerHistoryEmpty(),
+      size: const Size(1024, 800),
+    ),
+  );
+  testWidgets(
     'long name',
     (t) => shoot(
       t,

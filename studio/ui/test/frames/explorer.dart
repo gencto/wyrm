@@ -1,7 +1,9 @@
 // Canvas data, kept as the boards write it.
 // ignore_for_file: lines_longer_than_80_chars
 
+import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:ui/charts/trend.dart';
 import 'package:ui/containers/side_panels.dart';
 import 'package:ui/forms/param_form.dart';
 import 'package:ui/indicators/app_icon.dart';
@@ -23,6 +25,8 @@ import 'package:ui/shell/window_controls.dart';
 import 'package:ui/shell/workspace_rail.dart';
 import 'package:ui/tables/points_table.dart';
 import 'package:ui/trees/tree_row.dart';
+
+import 'trend.dart';
 
 // The data of board *Studio · Explorer* (canvas `Main.dc.html`) as the
 // connector would hand it: the shell, the tree of plant, device plc1 and
@@ -211,6 +215,7 @@ PointRowVm _p(
   bool st = false,
   bool sel = false,
   bool stale = false,
+  bool rec = false,
 }) => PointRowVm(
   id: '$_dev/$n',
   name: n,
@@ -226,6 +231,7 @@ PointRowVm _p(
   staged: st,
   selected: sel,
   stale: stale,
+  recorded: rec,
 );
 
 List<PointRowVm> _points({bool select = true, bool stale = false}) => [
@@ -453,6 +459,10 @@ ExplorerPage _page({
   ValueViewerVm? viewer,
   String title = 'plc1',
   String? titleName,
+  ExplorerTabTag tab = .points,
+  RecordedPointsVm? recorded,
+  TrendVm? trend,
+  List<HistoryRowVm> historyRows = const [],
 }) => ExplorerPage(
   site: 'plant',
   tree: tree ?? _tree(),
@@ -477,7 +487,7 @@ ExplorerPage _page({
   headerButtons: const [ToolButtonVm(.ping, disabled: NotThere(.ping))],
   onTool: _none,
   tabs: _tabs,
-  tab: .points,
+  tab: tab,
   onTab: _none,
   onTapFlowEditor: _none,
   toolbar: _toolbar,
@@ -489,6 +499,11 @@ ExplorerPage _page({
   onCheck: _none,
   onRange: _none,
   onCheckAll: () {},
+  onHistory: _none,
+  recorded: recorded,
+  trend: trend,
+  historyRows: historyRows,
+  onClear: () {},
   inspector: inspector ?? _pointInspector(),
   panels: panels,
   onViewPoint: () {},
@@ -552,6 +567,120 @@ Widget explorerViewer() => _shell(
     ),
   ),
 );
+
+/// The points whose values the historian records: a trend icon by their
+/// names (explorer.md §3.5).
+List<PointRowVm> _recordedPoints() => [
+  for (final p in _points(select: false))
+    switch (p.name) {
+      't1' || 't2' || 'p1' || 'flow' => _p(
+        p.name!,
+        p.display!,
+        p.register,
+        p.dtype!,
+        p.unit,
+        p.value,
+        poll: p.poll ?? 1,
+        was: p.pollWas,
+        q: p.mark,
+        w: p.writable,
+        st: p.staged,
+        rec: true,
+      ),
+      _ => p,
+    },
+];
+
+/// The Points tab with the trend icons of the recorded points.
+Widget explorerPointsRecorded() => _shell(
+  _page(points: _recordedPoints(), inspector: _deviceInspector()),
+);
+
+/// The device's recorded values, as the History tab lists them while no
+/// point is picked (explorer.md §3b).
+const _historyPoints = SomeRecordedVm(
+  IListConst([
+    HistoryPointVm(
+      id: '$_dev/t1',
+      name: 't1',
+      display: 'Supply temp',
+      unit: '°C',
+      value: '82.5',
+    ),
+    HistoryPointVm(
+      id: '$_dev/t2',
+      name: 't2',
+      display: 'Return temp',
+      unit: '°C',
+      value: '64.1',
+    ),
+    HistoryPointVm(
+      id: '$_dev/p1',
+      name: 'p1',
+      display: 'Pressure',
+      unit: 'bar',
+      value: '2.31',
+    ),
+    HistoryPointVm(
+      id: '$_dev/flow',
+      name: 'flow',
+      display: 'Flow rate',
+      unit: 'm³/h',
+      value: '12.8',
+    ),
+  ]),
+);
+
+/// History with no point picked: the list of the recorded points.
+Widget explorerHistoryList() => _shell(
+  _page(
+    tab: .history,
+    recorded: _historyPoints,
+    points: _recordedPoints(),
+    inspector: _deviceInspector(),
+  ),
+);
+
+/// History of a device none of whose values is recorded.
+Widget explorerHistoryEmpty() => _shell(
+  _page(
+    tab: .history,
+    recorded: const NoneRecordedVm(.addWatch),
+    inspector: _deviceInspector(),
+  ),
+);
+
+/// History with t2 picked (from its row or its trend icon; the inspector
+/// shows it): Back to the list, the range, the trend and the rows.
+Widget explorerHistoryPoint() {
+  final both = trendFrame('full').vm;
+  final t2 = both.series[1];
+  return _shell(
+    _page(
+      tab: .history,
+      trend: TrendVm(
+        title: 'Return temp',
+        series: [t2],
+        rangeStart: both.rangeStart,
+        rangeEnd: both.rangeEnd,
+        windowStart: both.windowStart,
+        windowEnd: both.windowEnd,
+        rollup: both.rollup,
+        step: both.step,
+        minWindow: both.minWindow,
+        format: both.format,
+      ),
+      historyRows: [
+        for (final (i, v) in ['64.1', '64.0', '64.3', '63.9'].indexed)
+          HistoryRowVm(
+            time: DateTime(2026, 11, 11, 23, 55 - i * 5),
+            value: v,
+            mark: .good,
+          ),
+      ],
+    ),
+  );
+}
 
 /// Nothing selected: the device's parameters and diagnostics.
 Widget explorerDevice() => _shell(
