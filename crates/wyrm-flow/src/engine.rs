@@ -1439,7 +1439,7 @@ fn proves_targets(
         let (claims, perm, scopes) = trust
             .verifier
             .verify_on_site(tok, ke, d, now)
-            .map_err(|_| denied("proof rejected"))?;
+            .map_err(|e| denied(&format!("proof rejected: {}", e.reason())))?;
         let same = sub.is_some_and(|s| claims.sub == s || claims.sub == format!("{s}@{site}"));
         if scopes.is_some() || !same || perm < needed {
             return Err(denied(&format!(

@@ -813,10 +813,10 @@ impl Admin {
                 site: site.to_owned(),
                 on,
             })
-            .map_err(|_| {
-                LinkError::not_supported(
-                    "not a runtime upstream peer; peers from wyrmd.json5 are changed there",
-                )
+            .map_err(|e| {
+                LinkError::not_supported(format!(
+                    "{e}: not a runtime upstream peer; peers from wyrmd.json5 are changed there"
+                ))
             })?;
         self.ctl.record(
             sub,

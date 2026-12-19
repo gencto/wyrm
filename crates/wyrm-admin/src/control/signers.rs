@@ -168,6 +168,15 @@ impl Control {
 }
 
 wyrm_core::name_enum! {
+    /// The sets of `sys/signing_keys` (spec 01).
+    enum KeySetName as "signing key set" without codec {
+        Write => "write",
+        Config => "config",
+        FlowConfig => "flow_config",
+    }
+}
+
+wyrm_core::name_enum! {
     /// The sections of this site where an upstream's flow key is trusted (ADR 0075).
     enum SectionOfFlowConfig as "flow config section" without codec {
         Sys => "sys",
@@ -197,9 +206,12 @@ fn set_value(set: KeySet) -> Value {
 fn keys_value(ctl: &Control) -> Value {
     let s = ctl.signing_keys();
     Value::Map(BTreeMap::from([
-        ("write".to_owned(), set_value(s.write)),
-        ("config".to_owned(), set_value(s.config)),
-        ("flow_config".to_owned(), set_value(s.flow_config)),
+        (KeySetName::Write.name().to_owned(), set_value(s.write)),
+        (KeySetName::Config.name().to_owned(), set_value(s.config)),
+        (
+            KeySetName::FlowConfig.name().to_owned(),
+            set_value(s.flow_config),
+        ),
     ]))
 }
 
@@ -337,11 +349,17 @@ async fn ask(ctx: &LinkCtx, u: &str) -> Option<Signers> {
     let Value::Map(mut m) = sample.v else {
         return None;
     };
+    let [write, config, flow_config] = [
+        KeySetName::Write,
+        KeySetName::Config,
+        KeySetName::FlowConfig,
+    ]
+    .map(|k| m.remove(k.name()));
     Some(Signers {
-        write: parse_set(m.remove("write"))?,
-        config: parse_set(m.remove("config"))?,
+        write: parse_set(write)?,
+        config: parse_set(config)?,
         // a broker before ADR 0075 publishes no such set: none of its flows reaches below
-        flow_config: match m.remove("flow_config") {
+        flow_config: match flow_config {
             None => KeySet::new(),
             v => parse_set(v)?,
         },
