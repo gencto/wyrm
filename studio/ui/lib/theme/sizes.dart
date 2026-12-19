@@ -16,6 +16,17 @@ abstract final class AppSizes {
   /// the node's name keeps the rest of the pill.
   static const double siteNodeTag = 72;
 
+  /// The least room an action row keeps for its title and note beside its
+  /// code; a longer code (`downstream/<link>` names a link of any length)
+  /// goes under the note instead.
+  static const double actionRowTitleMin = 80;
+
+  /// The square of an action row's icon.
+  static const double actionRowIcon = 30;
+
+  /// The gap between an action row's icon, its text and its code.
+  static const double actionRowGap = 12;
+
   /// A menu's width (the account menu, a node's menu, the list of sites).
   static const double menu = 300;
 

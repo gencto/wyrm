@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../indicators/app_icon.dart';
 import '../indicators/app_icon_view.dart';
+import '../indicators/key_text.dart';
 import '../models/tone.dart';
 import '../theme/extensions/colors.dart';
 import '../theme/radii.dart';
@@ -96,64 +97,100 @@ class ActionRow<T> extends StatelessWidget {
           constraints: const BoxConstraints(minHeight: 56),
           child: Padding(
             padding: Insets.actionCard,
-            child: Row(
-              spacing: 12,
-              children: [
-                if (vm.icon case final i?)
-                  Container(
-                    width: 30,
-                    height: 30,
-                    alignment: .center,
-                    decoration: BoxDecoration(
-                      color: danger
-                          ? c.badLine.withValues(alpha: 0.4)
-                          : (warn ? c.warnLine : c.ground4),
-                      borderRadius: Radii.segment,
-                    ),
-                    child: AppIconView(
-                      i,
-                      size: IconSizes.md,
-                      color: !vm.enabled
-                          ? c.muted
-                          : (danger ? c.bad : (warn ? c.warn : c.text2)),
-                    ),
-                  ),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: .start,
-                    mainAxisSize: .min,
-                    spacing: 2,
-                    children: [
-                      Text(
-                        vm.title,
-                        style: TextStyle(
-                          fontSize: FontSizes.lg,
-                          fontWeight: .w500,
-                          color: title,
+            child: LayoutBuilder(
+              builder: (context, box) {
+                final codeStyle = mono(size: FontSizes.xxs, color: c.text4);
+                final below = switch (vm.code) {
+                  final code? =>
+                    _width(
+                          code,
+                          DefaultTextStyle.of(context).style.merge(codeStyle),
+                        ) >
+                        box.maxWidth -
+                            (vm.icon == null
+                                ? 0
+                                : AppSizes.actionRowIcon +
+                                      AppSizes.actionRowGap) -
+                            AppSizes.actionRowGap -
+                            AppSizes.actionRowTitleMin,
+                  null => false,
+                };
+                return Row(
+                  spacing: AppSizes.actionRowGap,
+                  children: [
+                    if (vm.icon case final i?)
+                      Container(
+                        width: AppSizes.actionRowIcon,
+                        height: AppSizes.actionRowIcon,
+                        alignment: .center,
+                        decoration: BoxDecoration(
+                          color: danger
+                              ? c.badLine.withValues(alpha: 0.4)
+                              : (warn ? c.warnLine : c.ground4),
+                          borderRadius: Radii.segment,
+                        ),
+                        child: AppIconView(
+                          i,
+                          size: IconSizes.md,
+                          color: !vm.enabled
+                              ? c.muted
+                              : (danger ? c.bad : (warn ? c.warn : c.text2)),
                         ),
                       ),
-                      if (vm.disabledReason ?? vm.description case final d?)
-                        Text(
-                          d,
-                          style: TextStyle(
-                            fontSize: FontSizes.sm,
-                            height: LineHeights.meta,
-                            color: vm.enabled ? c.text3 : c.muted,
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: .start,
+                        mainAxisSize: .min,
+                        spacing: 2,
+                        children: [
+                          Text(
+                            vm.title,
+                            style: TextStyle(
+                              fontSize: FontSizes.lg,
+                              fontWeight: .w500,
+                              color: title,
+                            ),
                           ),
-                        ),
-                    ],
-                  ),
-                ),
-                if (vm.code case final code?)
-                  Text(
-                    code,
-                    style: mono(size: FontSizes.xxs, color: c.text4),
-                  ),
-              ],
+                          if (vm.disabledReason ?? vm.description case final d?)
+                            Text(
+                              d,
+                              style: TextStyle(
+                                fontSize: FontSizes.sm,
+                                height: LineHeights.meta,
+                                color: vm.enabled ? c.text3 : c.muted,
+                              ),
+                            ),
+                          if (vm.code case final code? when below)
+                            KeyText(
+                              code,
+                              size: FontSizes.xxs,
+                              color: c.text4,
+                              copyable: false,
+                            ),
+                        ],
+                      ),
+                    ),
+                    if (vm.code case final code? when !below)
+                      Text(code, style: codeStyle),
+                  ],
+                );
+              },
             ),
           ),
         ),
       ),
     );
   }
+}
+
+/// How wide [text] is drawn in [style] on one line.
+double _width(String text, TextStyle style) {
+  final painter = TextPainter(
+    text: TextSpan(text: text, style: style),
+    textDirection: .ltr,
+    maxLines: 1,
+  )..layout();
+  final width = painter.width;
+  painter.dispose();
+  return width;
 }

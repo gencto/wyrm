@@ -29,9 +29,13 @@ class KeyText extends StatelessWidget {
       weight: weight,
       color: color ?? context.colors.text1,
     );
+    // Measured as it is drawn: the style over the inherited one, which
+    // may carry a letter spacing `mono` does not set (Material's body
+    // styles do); measured alone, the cut text is wider than its box.
+    final drawn = DefaultTextStyle.of(context).style.merge(style);
     final body = LayoutBuilder(
       builder: (context, box) => Text(
-        middleEllipsis(text, style, box.maxWidth),
+        middleEllipsis(text, drawn, box.maxWidth),
         maxLines: 1,
         softWrap: false,
         style: style,
