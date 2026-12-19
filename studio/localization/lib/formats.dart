@@ -152,6 +152,19 @@ abstract final class Formats {
     return '${_two(u.hour)}:${_two(u.minute)}:${_two(u.second)}';
   }
 
+  /// How long a step of a flow took, or runs so far, short enough for its
+  /// pill: `0s`, `48s`, `2m 05s`, `1h 03m`.
+  static String stepTime(Duration d) {
+    final s = d.inSeconds < 0 ? 0 : d.inSeconds;
+    if (s < 60) {
+      return '${s}s';
+    }
+    if (s < 3600) {
+      return '${s ~/ 60}m ${_two(s % 60)}s';
+    }
+    return '${s ~/ 3600}h ${_two(s % 3600 ~/ 60)}m';
+  }
+
   /// How long something has run, in its two largest units: `6 d 4 h`,
   /// `3 h 12 min`, `5 min`.
   static String runFor(Duration d) {

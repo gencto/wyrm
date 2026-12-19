@@ -23447,6 +23447,153 @@ class S {
   String get stateUnknown {
     return Intl.message('unknown', name: 'stateUnknown', desc: '', args: []);
   }
+
+  /// `Progress`
+  String get colProgress {
+    return Intl.message('Progress', name: 'colProgress', desc: '', args: []);
+  }
+
+  /// `Pipeline`
+  String get flowPipeline {
+    return Intl.message('Pipeline', name: 'flowPipeline', desc: '', args: []);
+  }
+
+  /// `Pending`
+  String get flowStepPending {
+    return Intl.message('Pending', name: 'flowStepPending', desc: '', args: []);
+  }
+
+  /// `Running`
+  String get flowStepRunning {
+    return Intl.message('Running', name: 'flowStepRunning', desc: '', args: []);
+  }
+
+  /// `Done`
+  String get flowStepDone {
+    return Intl.message('Done', name: 'flowStepDone', desc: '', args: []);
+  }
+
+  /// `Failed`
+  String get flowStepFailed {
+    return Intl.message('Failed', name: 'flowStepFailed', desc: '', args: []);
+  }
+
+  /// `Cancelled`
+  String get flowStepCancelled {
+    return Intl.message(
+      'Cancelled',
+      name: 'flowStepCancelled',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Not run yet`
+  String get flowRunIdle {
+    return Intl.message('Not run yet', name: 'flowRunIdle', desc: '', args: []);
+  }
+
+  /// `Run {n}`
+  String flowRunNumber(Object n) {
+    return Intl.message('Run $n', name: 'flowRunNumber', desc: '', args: [n]);
+  }
+
+  /// `{done} of {total}`
+  String flowStepCount(Object done, Object total) {
+    return Intl.message(
+      '$done of $total',
+      name: 'flowStepCount',
+      desc: '',
+      args: [done, total],
+    );
+  }
+
+  /// `{n} failed`
+  String flowStepFailedCount(Object n) {
+    return Intl.message(
+      '$n failed',
+      name: 'flowStepFailedCount',
+      desc: '',
+      args: [n],
+    );
+  }
+
+  /// `{n, plural, =1{1 step} other{{n} steps}}`
+  String flowStepsCount(num n) {
+    return Intl.plural(
+      n,
+      one: '1 step',
+      other: '$n steps',
+      name: 'flowStepsCount',
+      desc: '',
+      args: [n],
+    );
+  }
+
+  /// `No steps`
+  String get flowNoSteps {
+    return Intl.message('No steps', name: 'flowNoSteps', desc: '', args: []);
+  }
+
+  /// `Cancel run`
+  String get flowCancelRun {
+    return Intl.message(
+      'Cancel run',
+      name: 'flowCancelRun',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Only a run in progress can be cancelled`
+  String get flowCancelRunOff {
+    return Intl.message(
+      'Only a run in progress can be cancelled',
+      name: 'flowCancelRunOff',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Hide steps`
+  String get flowStripHide {
+    return Intl.message(
+      'Hide steps',
+      name: 'flowStripHide',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Show steps`
+  String get flowStripShow {
+    return Intl.message(
+      'Show steps',
+      name: 'flowStripShow',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Show instances`
+  String get flowStepShowInstances {
+    return Intl.message(
+      'Show instances',
+      name: 'flowStepShowInstances',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Hide instances`
+  String get flowStepHideInstances {
+    return Intl.message(
+      'Hide instances',
+      name: 'flowStepHideInstances',
+      desc: '',
+      args: [],
+    );
+  }
 }
 
 class AppLocalizationDelegate extends LocalizationsDelegate<S> {

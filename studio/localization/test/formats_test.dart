@@ -100,4 +100,18 @@ void main() {
     expect(Formats.runFor(const Duration(hours: 3, minutes: 12)), '3 h 12 min');
     expect(Formats.runFor(const Duration(minutes: 5, seconds: 40)), '5 min');
   });
+
+  test('stepTime: seconds, then minutes, then hours', () {
+    expect(Formats.stepTime(Duration.zero), '0s');
+    expect(Formats.stepTime(const Duration(seconds: 48)), '48s');
+    expect(
+      Formats.stepTime(const Duration(minutes: 2, seconds: 5)),
+      '2m 05s',
+    );
+    expect(
+      Formats.stepTime(const Duration(hours: 1, minutes: 3)),
+      '1h 03m',
+    );
+    expect(Formats.stepTime(const Duration(seconds: -4)), '0s');
+  });
 }
