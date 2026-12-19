@@ -487,6 +487,31 @@ impl Verifier {
         maxperm: Option<Perm>,
         now: u64,
     ) -> Result<(PtokClaims, Perm, Option<SignerScopes>), Denied> {
+        self.verify_at(token, key, maxperm, now, &self.site)
+    }
+
+    /// [`Self::verify_signed`] of a token for another `site` (its claim `site`), with this
+    /// verifier's keys and replay cache: the flow engine checks a deployer's proof for a
+    /// command target on a site below its own (ADR 0075). Only a key whose scopes cover `key`
+    /// (an admin key) can accept it.
+    pub fn verify_on_site(
+        &self,
+        token: &[u8],
+        key: &keyexpr,
+        site: &str,
+        now: u64,
+    ) -> Result<(PtokClaims, Perm, Option<SignerScopes>), Denied> {
+        self.verify_at(token, key, None, now, site)
+    }
+
+    fn verify_at(
+        &self,
+        token: &[u8],
+        key: &keyexpr,
+        maxperm: Option<Perm>,
+        now: u64,
+        site: &str,
+    ) -> Result<(PtokClaims, Perm, Option<SignerScopes>), Denied> {
         // Before any work on it: every step below costs by the token's length, and a refused
         // token is hashed once per trusted key (spec 04 0.2.36).
         if token.len() > ptok::MAX_PTOK_LEN {
@@ -546,7 +571,7 @@ impl Verifier {
         if claims.exp > now + MAX_TOKEN_TTL_S {
             return Err(Denied::TooLong);
         }
-        if claims.site != self.site {
+        if claims.site != site {
             return Err(Denied::WrongSite);
         }
         let grant = claims
