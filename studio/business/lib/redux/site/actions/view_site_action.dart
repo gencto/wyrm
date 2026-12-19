@@ -14,6 +14,8 @@ import '../../live/actions/unwatch_keys_action.dart';
 import '../../nodes/models/nodes_state.dart';
 import '../../tasks/models/tasks_state.dart';
 import '../../updates/models/updates_state.dart';
+import 'restore_answers_action.dart';
+import 'save_answers_action.dart';
 
 /// Shows [target] (a site the switcher offers): every screen's tables are
 /// emptied and read again from `wy/<target>` (the links by
@@ -42,7 +44,12 @@ class ViewSiteAction extends Action {
     // site's state).
     final assistantWatched = state.assistant.watched;
     final drawerWatched = state.assistant.drawerWatched;
+    // what the site left showed is kept, before its tables are emptied
+    // and its values dropped (offline.md §3); what the new one showed when
+    // it was left comes back, stale, until it is read again
+    dispatchSync(SaveAnswersAction(), notify: false);
     dispatchSync(_Viewed(target), notify: false);
+    dispatchSync(RestoreAnswersAction(target), notify: false);
     afterSafely(() {
       if (assistantWatched.isNotEmpty) {
         dispatchSync(UnwatchKeysAction(assistantWatched), notify: false);

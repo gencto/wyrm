@@ -7,12 +7,14 @@ import 'package:models/login_failure.dart';
 import 'package:models/sign_in_method_kind.dart';
 import 'package:wyrm_client/wyrm_client.dart' hide Grant;
 
+import '../../../wyrm/answers.dart';
 import '../../../wyrm/failures.dart';
 import '../../../wyrm/session.dart';
 import '../../../wyrm/sign_in.dart';
 import '../../../wyrm/sso.dart';
 import '../../app_state.dart';
 import '../../common/action.dart';
+import '../../site/actions/restore_answers_action.dart';
 import '../../site/models/site_state.dart';
 import 'probe_gateway_action.dart';
 import 'set_login_progress_action.dart';
@@ -252,7 +254,12 @@ Future<AppState> openedSession(
   a.deps.idleLock.arm(Duration(minutes: a.state.device.lockAfter));
   final subject = me.sub.isEmpty ? user : me.sub;
   await a.deps.dropRoleless();
-  return a.state.copyWith(
+  // The answers kept for this user on this gateway (offline.md §3): the
+  // gateway is known by its CA code; without one they stay in memory.
+  await a.deps.answerCache.open(
+    answerIdOf(await _caCodeOf(a, session), subject),
+  );
+  final opened = a.state.copyWith(
     // what the log-in page read of the gateway (its sign-in methods, the
     // kinds of account used last) stays; an account without a role has one
     session: a.state.session.copyWith(
@@ -286,6 +293,17 @@ Future<AppState> openedSession(
       attrsState: me.attrsState,
     ),
   );
+  return RestoreAnswersAction.applied(a.deps, opened, me.site);
+}
+
+/// The CA code the gateway tells (`/api/info` `ca_fp`); null when it tells
+/// none or does not answer.
+Future<String?> _caCodeOf(Action a, WyrmSession session) async {
+  try {
+    return (await a.deps.login.info(session.base))?.caFp;
+  } on Object {
+    return null;
+  }
 }
 
 /// [gateway] in front of [recent], once, and at most five: the gateways that
