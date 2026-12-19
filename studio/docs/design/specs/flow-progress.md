@@ -72,11 +72,17 @@ Cancel is enabled only while the run is `running`. At other times it is disabled
 
 ## 4. Canvas blocks
 
-- **`step`** (category *Progress*): params `id`, `title`; inputs `running`, `done`, `failed`, `cancelled`, `message`; output `state`.
-  - The header and the border take the step's colours.
-  - The mark comes before the block name.
+- **`step`** (category *Progress*, ADR 0076):
+  - Params: `id` and `title`, plus two optional ones: `total` (for a step that repeats) and `stage` (overrides the column the graph gives).
+  - Inputs: `running`, `done`, `failed`, `cancelled` and `message`.
+  - Outputs: `state` and `changed`.
+  - On the block: `id`, `title`, the five inputs and `state`. `total`, `stage` and `changed` are unpinned, so they show only in the inspector (`flow-editor.md` §12).
+  - The header and the border take the step's colours, and the mark comes before the block name.
   - The usual wiring of an action block: `sent → running`, `ok → done`, `error → failed` (and `message`).
-- **`step_report`**: one field `step` that shows `<id> · <title>` of the step it points to. Its header takes that step's colours. No wire joins it to its step.
+- **`step_report`**:
+  - Param: `step` (the id of the step it reports into). The field shows `<id> · <title>` of that step.
+  - Inputs: the same five as `step`.
+  - Its header takes that step's colours. No wire joins it to its step.
 - **`run`**: inputs `start`, `cancel`; params `pipeline`; outputs `state`, `done`, `failed`.
 
 ## 5. Words (en / uk)

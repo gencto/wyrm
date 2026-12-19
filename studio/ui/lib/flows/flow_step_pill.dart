@@ -68,7 +68,7 @@ class FlowStepPill extends StatelessWidget {
           borderRadius: Radii.control,
           border: .all(
             color: selected ? c.ember : state.line(c),
-            width: selected ? AppSizes.flowStepWire : 1,
+            width: selected ? AppSizes.flowStepWire : AppSizes.flowStepRule,
           ),
         ),
         decoration: BoxDecoration(
