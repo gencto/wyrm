@@ -75,7 +75,11 @@ class _Viewed extends Action {
   @override
   AppState reduce() => state.copyWith(
     site: state.site.copyWith(current: target == site.name ? null : target),
-    nodes: const NodesState(),
+    // What Explorer watches stays known, at the new site: `_MoveWatched`
+    // moves those keys there, and a shown Explorer lets them go when its
+    // keys change. Emptied, Explorer would watch nothing for the next node
+    // it shows (owner report 2026-12-19: every point read "no value").
+    nodes: NodesState(watching: _moved(state.nodes.watching)),
     // whether Links is on screen is the screen's, not the site's
     links: LinksState(tab: state.links.tab, shown: state.links.shown),
     quarantine: state.quarantine.copyWith(
@@ -117,6 +121,17 @@ class _Viewed extends Action {
       shown: state.assistant.shown,
     ),
   );
+
+  /// [keys] of the site on screen now, named under [target] instead.
+  IList<String>? _moved(IList<String>? keys) {
+    final from = 'wy/${site.viewed}/';
+    return keys
+        ?.map(
+          (k) =>
+              k.startsWith(from) ? 'wy/$target/${k.substring(from.length)}' : k,
+        )
+        .toIList();
+  }
 }
 
 /// The keys a shown screen still watches on the site that was left
