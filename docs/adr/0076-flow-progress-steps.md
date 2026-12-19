@@ -1,6 +1,6 @@
 # ADR 0076 — Progress steps in a dataflow, shown as a pipeline in Studio
 
-**Status:** proposed · 2026-12-19
+**Status:** accepted · 2026-12-20 (owner); Studio prototype first, then the engine
 
 ## Context
 The owner (2026-12-19) wants to see how far a dataflow got, like the jobs of a CI run: a line of steps, each `running`, `done`, `failed` or `cancelled`, with a message. Steps do not run by themselves: a change of data starts the work (as with the action block), and the blocks only report. A block must be able to report into a step that is not its own, found by an id. Studio finds every step of a flow quickly and draws the line. How fast the work runs does not matter.
@@ -29,8 +29,11 @@ What the engine has, checked in code:
 - `~act/cancel {pipeline}` on the flow (level `write`) does what the `run` block's `cancel` does, so Studio has a Cancel button.
 
 ### The four open questions
-1. **A loop and the actions in it.** Targets are static, so a loop over brokers or devices is expanded when the flow is deployed: a `repeat` group (a custom block with a list param, e.g. sites or device keys) gives one copy per item, each copy with its own targets and proofs and its own steps `<item>/<id>`. Studio draws a repeated step as one row with `k of n` and opens it to its copies, like a CI matrix. A loop over values at run time (`for_each` over a list, one item per event) needs no expansion: its step uses `total` and counts `done` events up to it.
-2. **Symbols.** Read here as the custom-block library (`put_block`, `block:<name>`): a symbol with steps inside works because the compiler gives each copy its own step names (above). If the owner means the symbols of the views builder, a `progress` symbol there reads the same `progress` value; that is Studio work only.
+1. **A loop and the actions in it.** The design canvas already has the `Repeat` block (board `FlowRepeat`: one copy of an own block per row of data, keyed by a column; a new key starts an instance, a gone key stops it). ADR 0044 §7 left it out of the engine because the count is known only at run time while the node budget and the deploy proofs are computed at compile. This ADR keeps both limits:
+   - `repeat` gets `max_rows` (the budget is `max_rows` × the inner block's nodes, checked at compile); rows past it are refused and counted.
+   - Command targets stay static: every instance commands the same keys, with values from its row. A job whose *targets* differ per item (one broker per item, ADR 0075) takes a list param that deploy expands into one copy per item, each with its own targets and proofs.
+   - A step inside the repeated block is one step per instance, named `<repeat>/<row key>/<id>`. Studio draws it as one row with `k of n` (and how many failed) and opens it to its instances, like a CI matrix. A loop over values in one block (`for_each`, one item per event) uses `total` and counts `done` events up to it.
+2. **Symbols** (owner 2026-12-20: the library of own blocks, board `FlowSymbol`, `put_block`/`block:<name>`). A symbol with steps inside works because the compiler gives each copy its own step names (above). A symbol can expose `step` as a field, so its inner blocks report into a step of the flow that uses it. A new version of a symbol that adds or removes steps changes the line only in the places that accept that version.
 3. **Studio design.**
    - *Flow editor:* a strip above the canvas: steps as pills in columns, a column per stage; each pill shows an icon (○ pending, spinner running, ✓ done, ✗ failed, ⊘ cancelled), the title, the duration, the message on hover. A click selects the block on the canvas; the `step` block on the canvas has the same colour as its pill. The strip has the run number, the total time, and Cancel.
    - *Flows list:* a thin segmented bar per flow, one segment per step, coloured by state; hover names the step.

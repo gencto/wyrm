@@ -1,6 +1,6 @@
 # ADR 0075 — Flows of an upstream broker configure the brokers below it
 
-**Status:** proposed · 2026-12-19 · waits for the owner's yes: it changes ADR 0008 and delegated decision (8)
+**Status:** accepted · 2026-12-20 (owner: yes to the trust change, yes to the re-check of §5); not built
 
 ## Context
 The owner (2026-12-19) wants a dataflow on an upstream broker to run `config` actions on the brokers connected below it (install a link, add a device, change a setting), as a fleet job. The brokers below must still not see nodes above them.
@@ -16,7 +16,7 @@ What holds today, checked in code:
 2. **The upstream publishes its flow key** in `sys/signing_keys` under a third set `flow_config`, only while it has a flow with config targets (no key is published that nothing uses). A downstream trusts that key as a `LimitedKey` at `config`, scoped to its own `sys/**` and `downstream/**`, only while `allow_flow_config` is on for that upstream, and only when every hop allows it (the same rule as `config_signers`: a relayed site trusts it only if each broker between allows it).
 3. **On its own site, a flow stays without config.** Config targets are allowed only on downstream sites that the upstream reaches (`acl::Peers::reachable`). A flow cannot reconfigure the broker it runs on: the local admin still never trusts the flow key. This keeps ADR 0008's rule "no flow can widen itself" for the site that holds the flow.
 4. **Deploy.** `maxperm: config` is accepted only when every config target is `wy/<d>/sys/…/~act/<a>` or `wy/<d>/downstream/…/~act/<a>` of a reachable site `<d>`. Each target needs a proof at `config` with the deployer's subject, as today (the gateway already adds proofs, `ws.rs::add_flow_proofs`). The gateway's step-up (`step_up: "config"`, ADR 0050) applies to such a deploy: it carries config rights for a long time.
-5. **Revocation.** Today proofs are checked only at deploy, and the owner accepted that for `write` (2026-10-21). For config this ADR proposes a re-check: each run of a config command checks that the deployer (subject kept in `FlowStore.deployers`) still exists and still has `config` on that target. A flow whose deployer lost it stops its config commands with `permission_denied` (counted in `~val.stats`, shown in Studio). **Open for the owner:** accept this re-check, or keep the 2026-10-21 rule for config too.
+5. **Revocation.** Today proofs are checked only at deploy, and the owner accepted that for `write` (2026-10-21). For config this ADR proposes a re-check: each run of a config command checks that the deployer (subject kept in `FlowStore.deployers`) still exists and still has `config` on that target. A flow whose deployer lost it stops its config commands with `permission_denied` (counted in `~val.stats`, shown in Studio). Accepted by the owner 2026-12-20; the 2026-10-21 rule stays for `write`.
 6. **Targets stay static.** A fleet job over many brokers is one command per site. Deploy expands a loop over sites into those commands (ADR 0076 §Q1), each with its own proof.
 
 ## Consequences
