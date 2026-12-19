@@ -36,6 +36,9 @@ jobs:
       - run: cargo build -p wyrm-core -p wyrm-link-api -p wyrm-link-guest -p wyrm-schedule -p wyrm-image -p wyrm-image-web --target wasm32-unknown-unknown
       - run: cargo build -p wyrm-link-scheduler --features wasm --lib --target wasm32-unknown-unknown
       - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+      # ADR 0073: a build names the links it carries; the smaller sets must keep building
+      - run: cargo clippy -p wyrmd --no-default-features -- -D warnings
+      - run: cargo clippy -p wyrmd --no-default-features --features system,modbus,s3,uplink -- -D warnings
       # docs/rust-rules.md: C1–C10 and the baselined clippy lints, per file; counts only go down
       - run: python3 tool/check_rust_rules.py
       - name: The base of the change

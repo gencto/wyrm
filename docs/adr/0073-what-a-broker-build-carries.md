@@ -114,8 +114,7 @@ Release, macOS arm64, stripped, this commit:
 - The usual build does not change: same drivers, same tree, same tests.
 - A board that needs two protocols can run a broker about 35 MB smaller (56.2 MB against 91.4 MB), and
   a new protocol no longer makes that build larger.
-- Tests run with `full`. The other sets are checked by `clippy` (`core`,
-  `system modbus s3`, `uplink`, `opcua agent mock portable-echo`); CI does not
-  build them yet.
+- Tests run with `full`. CI also runs `clippy` on the core alone and on
+  `system modbus s3 uplink`, so a smaller build keeps compiling.
 - The alarm section's defaults are repeated in `wyrmd` (a build without the
   link still reads the section); a test holds them equal to the link's.
