@@ -26,7 +26,14 @@ board = ["system", "modbus", "mqtt", "http", "snmp", "mikrotik", "s7", "enip", "
 scheduler = ["dep:wyrm-link-scheduler"]
 dql = ["dep:wyrm-link-dql"]
 alarm = ["dep:wyrm-link-alarm"]
-uplink = ["dep:wyrm-link-uplink"]
+# the platform links (ADR 0074): one link per platform on `wyrm-uplink`
+uplink = ["uplink-mqtt", "uplink-sparkplug", "uplink-thingsboard", "uplink-azure", "uplink-aws", "uplink-homeassistant"]
+uplink-mqtt = ["dep:wyrm-link-uplink-mqtt"]
+uplink-sparkplug = ["dep:wyrm-link-uplink-sparkplug"]
+uplink-thingsboard = ["dep:wyrm-link-uplink-thingsboard"]
+uplink-azure = ["dep:wyrm-link-uplink-azure"]
+uplink-aws = ["dep:wyrm-link-uplink-aws"]
+uplink-homeassistant = ["dep:wyrm-link-uplink-homeassistant"]
 agent = ["dep:wyrm-link-agent"]
 # the test and bench drivers `mock` and `mockdev`
 mock = ["dep:wyrm-link-mock"]
@@ -109,8 +116,13 @@ wyrm-link-scheduler = { workspace = true, optional = true }
 wyrm-link-dql = { workspace = true, optional = true }
 # the embedded alarm link (ADR 0034) at `downstream/alarm`
 wyrm-link-alarm = { workspace = true, optional = true }
-# the embedded uplink (ADR 0035) at `downstream/uplink`
-wyrm-link-uplink = { workspace = true, optional = true }
+# the platform links (ADR 0035, 0074): drivers `uplink-<platform>`
+wyrm-link-uplink-mqtt = { workspace = true, optional = true }
+wyrm-link-uplink-sparkplug = { workspace = true, optional = true }
+wyrm-link-uplink-thingsboard = { workspace = true, optional = true }
+wyrm-link-uplink-azure = { workspace = true, optional = true }
+wyrm-link-uplink-aws = { workspace = true, optional = true }
+wyrm-link-uplink-homeassistant = { workspace = true, optional = true }
 wyrm-link-api.workspace = true
 # the system zone for the scheduler's `default_tz` (ruling 3)
 jiff = { workspace = true, features = ["std", "tz-system"] }
@@ -147,6 +159,8 @@ tracing-subscriber.workspace = true
 rustix = { workspace = true, features = ["system"] }
 
 [dev-dependencies]
+# the MQTT codec of the platform links, for the e2e tests' fake broker
+wyrm-uplink.workspace = true
 # the feature for the tests' second binary (see `[features]`)
 wyrmd = { path = ".", features = ["test-next"] }
 wyrm-link-modbus = { workspace = true, features = ["sim"] }

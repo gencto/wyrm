@@ -1,5 +1,5 @@
 //! The services every broker runs in process: the flow engine, the broker
-//! storage and the embedded apps (scheduler, DQL, alarm, uplink).
+//! storage and the embedded apps (scheduler, DQL, alarm).
 
 use super::*;
 
@@ -13,17 +13,11 @@ pub struct Broker {
     pub(super) scheduler: Option<Box<dyn RunningLink>>,
     pub(super) dql: Option<Box<dyn RunningLink>>,
     pub(super) alarm: Option<Box<dyn RunningLink>>,
-    pub(super) uplink: Option<Box<dyn RunningLink>>,
     pub(super) gateway: Option<(oneshot::Sender<()>, tokio::task::JoinHandle<()>)>,
 }
 
 /// One embedded portable app on its link, as something the broker can stop.
-#[cfg(any(
-    feature = "scheduler",
-    feature = "dql",
-    feature = "alarm",
-    feature = "uplink"
-))]
+#[cfg(any(feature = "scheduler", feature = "dql", feature = "alarm"))]
 async fn app<A>(
     session: &Session,
     lcfg: LinkConfig,
@@ -49,52 +43,10 @@ fn alarm_grants(site: &str) -> Vec<(String, wyrm_core::Perm)> {
         .collect()
 }
 
-/// What the embedded uplink may reach (ADR 0035): `read` on this site's `downstream`,
-/// `dataflows` and `storage` and on the sections of every downstream site this one reads (as
-/// the DQL link), and `write` on this site's `downstream` for the commands of Home Assistant
-/// upstreams (ADR 0070; each within its author's rights, checked by the link). Never `sys`.
-#[cfg(feature = "uplink")]
-pub(super) fn uplink_grants(
-    site: &str,
-    peers: &wyrm_admin::acl::Peers,
-) -> Vec<(String, wyrm_core::Perm)> {
-    // write first: a request token carries the first grant that covers its key
-    dql_grants(site, peers)
-        .into_iter()
-        .map(|(k, p)| {
-            if k == format!("wy/{site}/downstream") {
-                (k, p)
-            } else {
-                (k, wyrm_core::Perm::Read)
-            }
-        })
-        .collect()
-}
-
-/// The embedded uplink's params: the site and its own key (never sent), the allowlist as text
-/// (an Add refuses a host it does not cover) and the definitions from `wyrmd.json5`.
-#[cfg(feature = "uplink")]
-pub(super) fn uplink_params(site: &str, section: &UplinkSection) -> Value {
-    let mut m = BTreeMap::new();
-    m.insert("site".to_owned(), Value::Str(site.to_owned()));
-    m.insert(
-        "own".to_owned(),
-        Value::Str(format!("wy/{site}/downstream/{UPLINK_LINK}")),
-    );
-    m.insert("net".to_owned(), Value::Str(section.net.clone()));
-    if !section.upstreams.is_empty() {
-        m.insert(
-            "upstreams".to_owned(),
-            Value::Array(section.upstreams.iter().map(json_to_value).collect()),
-        );
-    }
-    Value::Map(m)
-}
-
 /// What the embedded DQL link may reach (ADR 0025): `read` on this site's `downstream`,
 /// `dataflows`, `storage` and `upstream` and on the sections of every downstream site this one
 /// reads (ADR 0007, 0018; D4), `write` on this site's `downstream` for its sinks. Never `sys`.
-#[cfg(any(feature = "dql", feature = "uplink"))]
+#[cfg(feature = "dql")]
 pub(super) fn dql_grants(
     site: &str,
     peers: &wyrm_admin::acl::Peers,
@@ -144,7 +96,6 @@ struct Portables {
     pub(super) scheduler: Option<Box<dyn RunningLink>>,
     pub(super) dql: Option<Box<dyn RunningLink>>,
     pub(super) alarm: Option<Box<dyn RunningLink>>,
-    pub(super) uplink: Option<Box<dyn RunningLink>>,
 }
 
 impl Embed<'_> {
@@ -241,7 +192,7 @@ impl Embed<'_> {
                 let mut params = BTreeMap::new();
                 params.insert("default_tz".to_owned(), Value::Str(system_zone()));
                 let pcfg = wyrm_link_portable::PortableConfig {
-                    params: Value::Map(params),
+                    params,
                     store_mb: cfg.scheduler.store_mb,
                     ..wyrm_link_portable::PortableConfig::default()
                 };
@@ -283,7 +234,7 @@ impl Embed<'_> {
                 );
                 params.insert("max_records".to_owned(), Value::UInt(cfg.alarm.max_records));
                 let pcfg = wyrm_link_portable::PortableConfig {
-                    params: Value::Map(params),
+                    params,
                     store_mb: cfg.alarm.store_mb,
                     ..wyrm_link_portable::PortableConfig::default()
                 };
@@ -293,41 +244,9 @@ impl Embed<'_> {
         }
     }
 
-    /// The uplink (ADR 0035): as the DQL link; it writes only the commands of Home Assistant
-    /// upstreams (ADR 0070), signed with its own key; its network is `uplink.net`.
-    #[cfg(feature = "uplink")]
-    pub(super) async fn uplink(&self) -> Result<Box<dyn RunningLink>, LinkError> {
-        let (cfg, ctl) = (self.cfg, self.ctl);
-        match ctl.embedded_link_config(UPLINK_LINK, uplink_grants(&cfg.site, &ctl.peers())) {
-            Ok(lcfg) => {
-                let net = wyrm_link_api::net::NetPolicy::parse(&cfg.uplink.net)
-                    .map_err(|e| format!("uplink.net: {e}"));
-                match net {
-                    Ok(net) => {
-                        let pcfg = wyrm_link_portable::PortableConfig {
-                            params: uplink_params(&cfg.site, &cfg.uplink),
-                            net,
-                            store_mb: cfg.uplink.store_mb,
-                            call_ms: 5_000,
-                            ..wyrm_link_portable::PortableConfig::default()
-                        };
-                        app::<wyrm_link_uplink::Uplink>(self.session, lcfg, pcfg).await
-                    }
-                    Err(e) => Err(LinkError::invalid_parameter(e)),
-                }
-            }
-            Err(e) => Err(e),
-        }
-    }
-
     /// An embedded app this build was made without (ADR 0073): the daemon never switches it
     /// on, so this is only what a caller reads if it asks all the same.
-    #[cfg(not(all(
-        feature = "scheduler",
-        feature = "dql",
-        feature = "alarm",
-        feature = "uplink"
-    )))]
+    #[cfg(not(all(feature = "scheduler", feature = "dql", feature = "alarm")))]
     fn not_built(name: &str) -> LinkError {
         LinkError::invalid_parameter(format!("{name}: not in this build of wyrmd"))
     }
@@ -347,13 +266,8 @@ impl Embed<'_> {
         Err(Self::not_built("alarm"))
     }
 
-    #[cfg(not(feature = "uplink"))]
-    pub(super) async fn uplink(&self) -> Result<Box<dyn RunningLink>, LinkError> {
-        Err(Self::not_built("uplink"))
-    }
-
-    /// The scheduler, the DQL link, the alarm link and the uplink, in this order, each one
-    /// where its section switches it on. When one does not start, the ones started before it
+    /// The scheduler, the DQL link and the alarm link, in this order, each one where its
+    /// section switches it on. When one does not start, the ones started before it
     /// are stopped, last first, and its error is returned.
     async fn portables(&self) -> Result<Portables, Error> {
         let ctl = self.ctl;
@@ -394,30 +308,10 @@ impl Embed<'_> {
         } else {
             None
         };
-        let uplink = if ctl.uplink_runs() {
-            match self.uplink().await {
-                Ok(h) => Some(h),
-                Err(e) => {
-                    if let Some(a) = alarm {
-                        a.stop().await;
-                    }
-                    if let Some(d) = dql {
-                        d.stop().await;
-                    }
-                    if let Some(s) = scheduler {
-                        s.stop().await;
-                    }
-                    return Err(format!("uplink: {e}").into());
-                }
-            }
-        } else {
-            None
-        };
         Ok(Portables {
             scheduler,
             dql,
             alarm,
-            uplink,
         })
     }
 }
@@ -555,7 +449,6 @@ impl Broker {
             scheduler: portables.scheduler,
             dql: portables.dql,
             alarm: portables.alarm,
-            uplink: portables.uplink,
             gateway,
         })
     }
@@ -582,9 +475,6 @@ impl Broker {
         // first: they send requests to the other links
         if let Some(a) = self.alarm.take() {
             a.stop().await;
-        }
-        if let Some(u) = self.uplink.take() {
-            u.stop().await;
         }
         if let Some(d) = self.dql.take() {
             d.stop().await;

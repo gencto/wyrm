@@ -53,8 +53,8 @@ pub const MAX_MEMORY_MB: u32 = 512;
 /// `params`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PortableConfig {
-    /// The app's params: a map.
-    pub params: Value,
+    /// The app's params.
+    pub params: std::collections::BTreeMap<String, Value>,
     /// TCP allowlist (ADR 0012 syntax). Empty: no network.
     pub net: NetPolicy,
     /// Store size in MiB; 0 refuses every write.
@@ -71,7 +71,7 @@ pub struct PortableConfig {
 impl Default for PortableConfig {
     fn default() -> Self {
         Self {
-            params: Value::Map(Default::default()),
+            params: Default::default(),
             net: NetPolicy::default(),
             store_mb: DEFAULT_STORE_MB,
             call_ms: DEFAULT_CALL_MS,
@@ -130,7 +130,7 @@ impl FromParams for PortableConfig {
             }
         };
         Ok(Self {
-            params: Value::Map(m),
+            params: m,
             net,
             store_mb,
             call_ms,
@@ -179,8 +179,7 @@ mod tests {
         assert_eq!(c.memory_mb, 128);
         assert_eq!(c.component.as_deref(), Some("echo"));
         assert!(!c.net.is_empty());
-        let Value::Map(p) = &c.params else { panic!() };
-        assert_eq!(p.keys().collect::<Vec<_>>(), ["rate"]);
+        assert_eq!(c.params.keys().collect::<Vec<_>>(), ["rate"]);
 
         let d = PortableConfig::from_params(&Value::Null).unwrap();
         assert_eq!(d, PortableConfig::default());

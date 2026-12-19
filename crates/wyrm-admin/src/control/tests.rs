@@ -188,9 +188,7 @@ fn the_repository_is_read_again_after_a_failure_and_every_hour() {
     assert_eq!(secs(u32::MAX), 300);
 }
 
-use super::{
-    repository_retry, Control, ControlConfig, ALARM_LINK, DQL_LINK, SCHEDULER_LINK, UPLINK_LINK,
-};
+use super::{repository_retry, Control, ControlConfig, ALARM_LINK, DQL_LINK, SCHEDULER_LINK};
 use crate::audit::AuditOp;
 use wyrm_core::Perm;
 
@@ -289,7 +287,6 @@ fn control_on(
         scheduler,
         dql: scheduler,
         alarm: scheduler,
-        uplink: scheduler,
         backups: Default::default(),
         keep_previous_days: 7,
         updates: Default::default(),
@@ -728,27 +725,68 @@ fn the_dql_key_is_pinned_and_not_trusted_by_itself() {
     assert!(crate::registry::validate_new_link_id(DQL_LINK).is_err());
 }
 
-/// ADR 0070: the embedded uplink's key as the DQL link's (`write`, this site's `downstream`,
-/// subject `link:uplink`), for the commands of Home Assistant upstreams; the uplink itself
-/// does not trust it, and with the uplink off nobody does.
+/// ADR 0074: a platform link is an ordinary link, so it has no key of its own until an
+/// operator grants it something (ADR 0013). The Home Assistant link's commands need `write`
+/// where they should land; a link granted `read` is trusted at `read` only, and a link with no
+/// grant has no key at all. The id `uplink` is no longer reserved.
 #[test]
-fn the_uplink_key_is_pinned_and_not_trusted_by_itself() {
-    let ctl = control("uplink-key", true, |_| {});
-    ctl.prepare_uplink();
-    assert!(ctl.uplink_runs());
-    let k = ctl.uplink_limited_key().expect("a key");
-    assert_eq!(k.cap, wyrm_core::Perm::Write);
-    assert_eq!(k.scopes, vec!["wy/s/downstream".to_owned()]);
-    assert_eq!(k.subject.as_deref(), Some("link:uplink"));
-    let uplink = |k: &wyrm_link_sdk::LimitedKey| k.subject.as_deref() == Some("link:uplink");
-    let own = ctl.embedded_link_config(UPLINK_LINK, Vec::new()).unwrap();
-    assert!(!own.limited_keys.iter().any(uplink));
-    let other = ctl.embedded_link_config("mock", Vec::new()).unwrap();
-    assert!(other.limited_keys.iter().any(uplink));
-    let off = control("uplink-off", false, |_| {});
-    off.prepare_uplink();
-    assert!(off.uplink_limited_key().is_none());
-    assert!(!off.link_trust().1.iter().any(uplink));
+fn a_platform_link_writes_only_by_a_grant() {
+    use crate::registry::{LinkDef, LinkGrant, Mode, Op, Origin};
+    let ctl = control("uplink-grants", true, |_| {});
+    let link = |id: &str, driver: &str, grants: Vec<LinkGrant>| LinkDef {
+        id: id.into(),
+        driver: driver.into(),
+        mode: Mode::Embedded,
+        params: Vec::new(),
+        token_hash: crate::secret::hash_token("the token").unwrap(),
+        rev: 1,
+        origin: Origin::Runtime,
+        created: 1,
+        display: None,
+        granted: None,
+        log_level: None,
+        grants,
+    };
+    let defs = [
+        link(
+            "ha",
+            "uplink-homeassistant",
+            vec![
+                LinkGrant::new("wy/{site}/downstream", Perm::Read),
+                LinkGrant::new("wy/{site}/downstream/plc", Perm::Write),
+            ],
+        ),
+        link(
+            "uns",
+            "uplink-mqtt",
+            vec![LinkGrant::new("wy/{site}/downstream", Perm::Read)],
+        ),
+        link("bare", "uplink-sparkplug", Vec::new()),
+    ];
+    for def in defs {
+        ctl.ensure_requester_key(&def).unwrap();
+        ctl.apply(Op::Install(def)).unwrap();
+    }
+    let trust = ctl.link_trust().1;
+    let of = |id: &str| -> Vec<(Perm, String)> {
+        let subject = format!("link:{id}");
+        trust
+            .iter()
+            .filter(|k| k.subject.as_deref() == Some(subject.as_str()))
+            .map(|k| (k.cap, k.scopes.join(",")))
+            .collect()
+    };
+    assert_eq!(
+        of("ha"),
+        [
+            (Perm::Read, "wy/s/downstream".to_owned()),
+            (Perm::Write, "wy/s/downstream/plc".to_owned()),
+        ]
+    );
+    assert_eq!(of("uns"), [(Perm::Read, "wy/s/downstream".to_owned())]);
+    assert!(of("bare").is_empty());
+    assert!(ctl.requester_key_of("bare").is_none());
+    assert!(crate::registry::validate_new_link_id("uplink").is_ok());
 }
 
 /// ADR 0034: the embedded alarm link has its keys (its sealed store) but writes nothing, so

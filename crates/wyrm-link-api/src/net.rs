@@ -191,6 +191,24 @@ impl NetPolicy {
         self.ips.is_empty() && self.names.is_empty()
     }
 
+    /// The policy as text [`Self::parse`] reads back to the same policy: one entry per
+    /// address or name, joined by `,`. For an app that is told its allowlist
+    /// ([`crate::App::PLACE`]).
+    pub fn text(&self) -> String {
+        let ips = self.ips.iter().map(|a| match a.net {
+            IpAddr::V4(ip) => format!("{ip}/{}:{}", a.prefix, a.port),
+            IpAddr::V6(ip) => format!("[{ip}]/{}:{}", a.prefix, a.port),
+        });
+        let names = self.names.iter().map(|n| {
+            if n.wildcard {
+                format!("*{}:{}", n.name, n.port)
+            } else {
+                format!("{}:{}", n.name, n.port)
+            }
+        });
+        ips.chain(names).collect::<Vec<_>>().join(",")
+    }
+
     /// `host` (a name the link asked for), resolved to `ip`, may be reached
     /// on `port` (plain TCP or TLS): `ip` is inside an IP entry, or `host`
     /// matches a name entry and `ip` is a public address. A name never opens
@@ -232,6 +250,23 @@ impl NetPolicy {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_text_of_a_policy_reads_back() {
+        for text in [
+            "",
+            "10.0.5.0/24:502, 192.168.1.20:1502\n[fd00::]/64:502 127.0.0.1:9",
+            "db.Example.com:5432,*.azure-devices.net:8883,[::1]:1883",
+        ] {
+            let p = NetPolicy::parse(text).unwrap();
+            assert_eq!(
+                NetPolicy::parse(&p.text()).unwrap(),
+                p,
+                "{text}: {}",
+                p.text()
+            );
+        }
+    }
 
     #[test]
     fn net_policy() {

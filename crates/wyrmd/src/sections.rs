@@ -146,36 +146,6 @@ impl Default for AlarmSection {
     }
 }
 
-/// `uplink` in `wyrmd.json5`: on by default. `net` is the link's allowlist (ADR 0012 syntax,
-/// host names allowed: `broker.example:8883, *.azure-devices.net:8883, 10.0.0.5:1883`); without
-/// it no platform is reachable. `upstreams` are definitions as the Add actions take them, with
-/// `kind` and `name` (shown as `origin: config`, read-only; the secret still goes in with Set
-/// Password).
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct UplinkSection {
-    #[serde(default = "default_true")]
-    pub enabled: bool,
-    /// Size of its store (definitions and secrets) in MiB.
-    #[serde(default = "default_uplink_store_mb")]
-    pub store_mb: u32,
-    #[serde(default)]
-    pub net: String,
-    #[serde(default)]
-    pub upstreams: Vec<serde_json::Value>,
-}
-
-impl Default for UplinkSection {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            store_mb: default_uplink_store_mb(),
-            net: String::new(),
-            upstreams: Vec::new(),
-        }
-    }
-}
-
 fn default_alarm_store_mb() -> u32 {
     64
 }
@@ -191,10 +161,6 @@ fn default_alarm_retention_days() -> u64 {
 
 fn default_alarm_max_records() -> u64 {
     ALARM_MAX_RECORDS
-}
-
-fn default_uplink_store_mb() -> u32 {
-    2
 }
 
 /// `dql` in `wyrmd.json5`: on by default.

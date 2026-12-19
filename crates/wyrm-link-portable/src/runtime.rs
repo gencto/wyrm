@@ -1392,7 +1392,20 @@ where
         Some(call_bound(cfg))
     }
 
-    async fn start(cfg: PortableConfig, ctx: LinkCtx) -> wyrm_link_sdk::Result<Self> {
+    async fn start(mut cfg: PortableConfig, ctx: LinkCtx) -> wyrm_link_sdk::Result<Self> {
+        if <E as MakeEngine>::PLACE {
+            // the host's word, over whatever the link's params say (`App::PLACE`)
+            let own = format!(
+                "{}/{}/downstream/{}",
+                keyspace::ROOT,
+                ctx.site(),
+                ctx.link()
+            );
+            let m = &mut cfg.params;
+            m.insert("site".to_owned(), Value::Str(ctx.site().to_owned()));
+            m.insert("own".to_owned(), Value::Str(own));
+            m.insert("net".to_owned(), Value::Str(cfg.net.text()));
+        }
         // a WASM engine compiles its component here: off the async workers, which serve the
         // router and every other link
         let engine = {
@@ -1446,7 +1459,7 @@ where
         let actor = Actor {
             client: client_of(&ctx),
             ctx,
-            params: cfg.params,
+            params: Value::Map(cfg.params),
             jobs: jobs_tx,
             internal: internal_tx,
             state: State::Starting,

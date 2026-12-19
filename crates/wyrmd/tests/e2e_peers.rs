@@ -124,15 +124,12 @@ async fn two_brokers_over_quic() {
             let ch = c.children("wy/edge/downstream").await.ok()?;
             let mut names: Vec<String> = ch.into_iter().map(|c| c.name).collect();
             names.sort();
-            (names.len() == 7).then_some(names)
+            (names.len() == 6).then_some(names)
         }
     })
     .await;
-    // and edge's embedded links: alarm, DQL, scheduler, uplink (ADR 0034, 0025, 0022, 0035)
-    assert_eq!(
-        names,
-        ["alarm", "dql", "mock", "pm", "scheduler", "slow", "uplink"]
-    );
+    // and edge's embedded links: alarm, DQL, scheduler (ADR 0034, 0025, 0022)
+    assert_eq!(names, ["alarm", "dql", "mock", "pm", "scheduler", "slow"]);
     // Each broker shows its peer: the downstream edge beside central's
     // links (`downstream/edge`), the upstream central at `upstream/central`, both
     // connected (liveliness of `sys/broker`).
@@ -410,7 +407,7 @@ async fn chain_of_three_brokers() {
             .filter(|n| n.contains(&"pm".to_owned()))
     })
     .await;
-    assert_eq!(pm, ["alarm", "dql", "md", "pm", "scheduler", "uplink"]);
+    assert_eq!(pm, ["alarm", "dql", "md", "pm", "scheduler"]);
     // edge shows plant beside its links, connected
     eventually(
         "edge's downstream/plant connected, seen from central",
@@ -1897,7 +1894,7 @@ async fn two_brokers_isolation() {
         .collect();
     assert_eq!(
         names,
-        ["alarm", "dql", "mock", "scheduler", "uplink"],
+        ["alarm", "dql", "mock", "scheduler"],
         "rogue link listed at central"
     );
     let _ = rs.close().await;

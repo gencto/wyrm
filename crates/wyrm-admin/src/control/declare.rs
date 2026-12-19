@@ -333,9 +333,6 @@ pub(crate) async fn publish_overlays(ctx: &LinkCtx, ctl: &Control) -> wyrm_link_
     if ctl.cfg.alarm {
         links.insert(ALARM_LINK.to_owned());
     }
-    if ctl.cfg.uplink {
-        links.insert(UPLINK_LINK.to_owned());
-    }
     links.insert(SITES_OVERLAY.to_owned());
     links.extend(maps.keys().cloned());
     drop(reg);

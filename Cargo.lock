@@ -7774,11 +7774,9 @@ dependencies = [
 ]
 
 [[package]]
-name = "wyrm-link-uplink"
+name = "wyrm-link-uplink-aws"
 version = "0.3.0"
 dependencies = [
- "base64 0.22.1",
- "hmac 0.12.1",
  "serde_json",
  "wyrm-core",
  "wyrm-history-sync",
@@ -7786,6 +7784,74 @@ dependencies = [
  "wyrm-link-guest",
  "wyrm-link-portable",
  "wyrm-link-sdk",
+ "wyrm-uplink",
+]
+
+[[package]]
+name = "wyrm-link-uplink-azure"
+version = "0.3.0"
+dependencies = [
+ "base64 0.22.1",
+ "hmac 0.12.1",
+ "serde_json",
+ "wyrm-core",
+ "wyrm-link-api",
+ "wyrm-link-guest",
+ "wyrm-link-portable",
+ "wyrm-link-sdk",
+ "wyrm-uplink",
+]
+
+[[package]]
+name = "wyrm-link-uplink-homeassistant"
+version = "0.3.0"
+dependencies = [
+ "serde_json",
+ "wyrm-core",
+ "wyrm-link-api",
+ "wyrm-link-guest",
+ "wyrm-link-portable",
+ "wyrm-link-sdk",
+ "wyrm-uplink",
+]
+
+[[package]]
+name = "wyrm-link-uplink-mqtt"
+version = "0.3.0"
+dependencies = [
+ "serde_json",
+ "wyrm-core",
+ "wyrm-link-api",
+ "wyrm-link-guest",
+ "wyrm-link-portable",
+ "wyrm-link-sdk",
+ "wyrm-uplink",
+]
+
+[[package]]
+name = "wyrm-link-uplink-sparkplug"
+version = "0.3.0"
+dependencies = [
+ "serde_json",
+ "wyrm-core",
+ "wyrm-link-api",
+ "wyrm-link-guest",
+ "wyrm-link-portable",
+ "wyrm-link-sdk",
+ "wyrm-uplink",
+]
+
+[[package]]
+name = "wyrm-link-uplink-thingsboard"
+version = "0.3.0"
+dependencies = [
+ "serde_json",
+ "wyrm-core",
+ "wyrm-link-api",
+ "wyrm-link-guest",
+ "wyrm-link-portable",
+ "wyrm-link-sdk",
+ "wyrm-uplink",
 ]
 
 [[package]]
@@ -7937,6 +8003,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "wyrm-uplink"
+version = "0.3.0"
+dependencies = [
+ "base64 0.22.1",
+ "serde_json",
+ "thiserror 2.0.21",
+ "wyrm-core",
+ "wyrm-history-sync",
+ "wyrm-link-api",
+]
+
+[[package]]
 name = "wyrm-wasm-host"
 version = "0.3.0"
 dependencies = [
@@ -8019,12 +8097,18 @@ dependencies = [
  "wyrm-link-scheduler",
  "wyrm-link-sdk",
  "wyrm-link-snmp",
- "wyrm-link-uplink",
+ "wyrm-link-uplink-aws",
+ "wyrm-link-uplink-azure",
+ "wyrm-link-uplink-homeassistant",
+ "wyrm-link-uplink-mqtt",
+ "wyrm-link-uplink-sparkplug",
+ "wyrm-link-uplink-thingsboard",
  "wyrm-link-wasm",
  "wyrm-link-webdav",
  "wyrm-link-wmbus",
  "wyrm-state",
  "wyrm-storage",
+ "wyrm-uplink",
  "wyrm-wasm-host",
  "wyrmd",
  "x509-parser",

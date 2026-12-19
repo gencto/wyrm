@@ -315,6 +315,12 @@ impl Level {
 pub trait App: Sized {
     const NAME: &'static str;
     const VERSION: &'static str;
+    /// The app is told its place: the native host (a driver of the broker, a process link)
+    /// puts `site` (the site's name), `own` (the link's own key, `wy/<site>/downstream/<link>`)
+    /// and `net` (its allowlist as text) into the params of [`Self::start`], over whatever the
+    /// link's params say there. A WASM component gets none of it (the world has no such
+    /// call): its link's params name them. ADR 0074.
+    const PLACE: bool = false;
 
     fn start(host: &mut dyn Host, config: Value) -> Result<Self, AppError>;
     fn on_set(

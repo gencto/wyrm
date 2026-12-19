@@ -164,8 +164,6 @@ pub struct ControlConfig {
     pub dql: bool,
     /// The embedded alarm link runs ([`ALARM_LINK`], ADR 0034), as the scheduler.
     pub alarm: bool,
-    /// The embedded uplink runs ([`UPLINK_LINK`], ADR 0035): platform upstreams.
-    pub uplink: bool,
     /// Backups kept on the broker (`backups` in `wyrmd.json5`, ADR 0048).
     pub backups: backups::BackupConfig,
     /// Days a replaced package version and the restore points of its links
@@ -207,11 +205,8 @@ pub const DQL_LINK: &str = "dql";
 /// Link id of the embedded alarm link (`wy/<site>/downstream/alarm`, ADR 0034): a built-in
 /// link as the scheduler; it reads the tree and writes nothing, so links need not trust its key.
 pub const ALARM_LINK: &str = "alarm";
-/// Link id of the embedded uplink (`wy/<site>/downstream/uplink`, ADR 0035): a built-in link
-/// as the scheduler; it only reads, its requester key is never trusted by anyone.
-pub const UPLINK_LINK: &str = "uplink";
 /// Built-in links: not in the registry, ids reserved, own keys made by the admin.
-pub const BUILTIN_LINKS: [&str; 4] = [SCHEDULER_LINK, DQL_LINK, ALARM_LINK, UPLINK_LINK];
+pub const BUILTIN_LINKS: [&str; 3] = [SCHEDULER_LINK, DQL_LINK, ALARM_LINK];
 /// `sys/overlays/.sites`: overlays of downstream sites' points this site
 /// records, by full key, laid on by the gateway (ADR 0020). Never a link
 /// id: those may not start with `.`.
@@ -268,8 +263,6 @@ pub struct Control {
     dql_keys: std::sync::atomic::AtomicBool,
     /// The embedded alarm link's keys are saved: it runs ([`Control::alarm_runs`]).
     alarm_keys: std::sync::atomic::AtomicBool,
-    /// The embedded uplink's keys are saved: it runs ([`Control::uplink_runs`]).
-    uplink_keys: std::sync::atomic::AtomicBool,
     /// The embedded historian (`sys/history`, ADR 0014); outlives rebuilds.
     pub(crate) history: Arc<wyrm_history::Historian>,
     /// Wakes [`enroll_upstreams`] for a new or re-enabled upstream site.
@@ -448,7 +441,6 @@ impl Control {
             scheduler_keys: Default::default(),
             dql_keys: Default::default(),
             alarm_keys: Default::default(),
-            uplink_keys: Default::default(),
             history,
             enroll_wake: tokio::sync::Notify::new(),
             enroll_seen: Mutex::default(),

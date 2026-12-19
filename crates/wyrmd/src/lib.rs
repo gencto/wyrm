@@ -23,7 +23,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::oneshot;
 use wyrm_admin::audit::AuditOp;
-use wyrm_admin::control::{ALARM_LINK, DQL_LINK, SCHEDULER_LINK, STORAGE_LINK, UPLINK_LINK};
+use wyrm_admin::control::{ALARM_LINK, DQL_LINK, SCHEDULER_LINK, STORAGE_LINK};
 use wyrm_admin::{
     Attached, ConfigLink, Control, ControlConfig, EmbeddedHost, Mode, PeerConfig, RunningLink,
     UpstreamConf,

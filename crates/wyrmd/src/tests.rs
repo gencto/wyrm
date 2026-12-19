@@ -591,7 +591,6 @@ const CONFIG_STRUCTS: &[(&str, &str)] = &[
     ("Config", ""),
     ("BackupsSection", "backups"),
     ("AlarmSection", "alarm"),
-    ("UplinkSection", "uplink"),
     ("DqlSection", "dql"),
     ("SchedulerSection", "scheduler"),
     ("GatewaySection", "gateway"),
@@ -769,13 +768,15 @@ fn the_config_copy_of_a_backup_is_masked_by_default() {
                         note: "Password = hunter2c", privkey: "hunter2d", port: 161,
                         connections: { c1: { url: "http://u:hunter2e@h/x", poll_ms: 500 } },
                     } },
+                    uns: { driver: "uplink-mqtt", params: {
+                        net: "broker.example:8883",
+                        upstreams: [{ name: "main", url: "mqtts://broker.example" }],
+                    } },
                 },
                 gateway: { listen: "0.0.0.0:8445", tls_cert: "/etc/wyrm/gw.pem",
                            tls_key: "/etc/wyrm/gw.key",
                            mcp: { public_url: "https://broker.example:8445" } },
                 packages: { repository: "https://ci:hunter2f@repo.example/index.json?sig=hunter2g" },
-                uplink: { net: "broker.example:8883",
-                          upstreams: [{ kind: "mqtt", name: "main", host: "broker.example" }] },
                 peers: { upstream: [{ site: "central", endpoint: "quic/central.example:7448",
                                       ca: "/etc/wyrm/ca.pem", cert: "/etc/wyrm/b.pem",
                                       key: "/etc/wyrm/b.key" }] },
@@ -817,8 +818,9 @@ fn the_config_copy_of_a_backup_is_masked_by_default() {
         v["packages"]["repository"],
         "https://***@repo.example/index.json?***"
     );
-    assert_eq!(v["uplink"]["net"], "broker.example:8883");
-    assert_eq!(v["uplink"]["upstreams"][0]["host"], mask);
+    // a platform link's upstreams are its params: masked as every link's (ADR 0074)
+    assert_eq!(v["links"]["uns"]["params"]["net"], mask);
+    assert_eq!(v["links"]["uns"]["params"]["upstreams"][0]["url"], mask);
     assert_eq!(
         v["peers"]["upstream"][0]["endpoint"],
         "quic/central.example:7448"
@@ -932,26 +934,15 @@ fn scheduler_section_and_reserved_ids() {
         .alarm;
     assert!(!a.enabled);
     assert_eq!((a.retention_days, a.max_records), (30, 1000));
-    let u = parse("").unwrap().uplink;
-    assert!(u.enabled && u.net.is_empty() && u.upstreams.is_empty());
-    assert_eq!(u.store_mb, 2);
-    let u = parse(
-        r#"uplink: { net: "*.example:8883", upstreams: [{ name: "x", kind: "mqtt", url: "mqtts://b.example" }] }"#,
+    // ADR 0074: no `uplink` section; the platform links are links of `links`, and the id
+    // `uplink` is free
+    assert!(parse("uplink: { net: \"b.example:8883\" }").is_err());
+    let l = parse(
+        r#"links: { uplink: { driver: "uplink-mqtt", params: { net: "*.example:8883", upstreams: [{ name: "x", url: "mqtts://b.example" }] } } }"#,
     )
     .unwrap()
-    .uplink;
-    assert_eq!(u.upstreams.len(), 1);
-    let p = uplink_params("s", &u);
-    let Value::Map(m) = p else { panic!() };
-    assert_eq!(m["own"], Value::from("wy/s/downstream/uplink"));
-    assert_eq!(m["net"], Value::from("*.example:8883"));
-    assert!(matches!(&m["upstreams"], Value::Array(a) if a.len() == 1));
-    // ADR 0070: `write` on this site's `downstream` first (Home Assistant commands), the
-    // rest read only
-    let g = uplink_grants("s", &wyrm_admin::acl::Peers::default());
-    assert_eq!(g[0], ("wy/s/downstream".to_owned(), wyrm_core::Perm::Write));
-    assert!(g[1..].iter().all(|(_, p)| *p == wyrm_core::Perm::Read));
-    assert!(g.iter().any(|(k, _)| k == "wy/s/storage"));
+    .links;
+    assert_eq!(l["uplink"].driver, "uplink-mqtt");
     let off = parse("scheduler: { enabled: false }").unwrap().scheduler;
     assert!(!off.enabled);
     assert_eq!(off.store_mb, 64);
@@ -966,9 +957,6 @@ fn scheduler_section_and_reserved_ids() {
         "alarm: { store_mb: 65 }",
         "alarm: { other: 1 }",
         r#"links: { alarm: { driver: "mock" } }"#,
-        r#"links: { uplink: { driver: "mock" } }"#,
-        "uplink: { store_mb: 0 }",
-        "uplink: { nope: true }",
         r#"links: { storage: { driver: "mock" } }"#,
     ] {
         assert!(parse(bad).is_err(), "{bad}");

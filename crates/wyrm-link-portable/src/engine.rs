@@ -94,6 +94,8 @@ pub trait MakeEngine {
     const NAME: &'static str;
     /// The driver version on the link root (`Link::VERSION`).
     const VERSION: &'static str;
+    /// The app's params get its place (`wyrm_link_api::App::PLACE`).
+    const PLACE: bool = false;
     type E: Engine;
     fn make(cfg: &PortableConfig, ctx: &LinkCtx) -> Result<Self::E, LinkError>;
 }

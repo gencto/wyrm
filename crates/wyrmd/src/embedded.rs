@@ -31,6 +31,21 @@ fn tree(params: &Value) -> Result<(), LinkError> {
     Tree::from_params(params).map(|_| ())
 }
 
+/// How a portable app's params are checked before a start: the host's keys (`net`,
+/// `store_mb`, …); the app checks its own in `start`.
+#[cfg(any(
+    feature = "portable-echo",
+    feature = "uplink-mqtt",
+    feature = "uplink-sparkplug",
+    feature = "uplink-thingsboard",
+    feature = "uplink-azure",
+    feature = "uplink-aws",
+    feature = "uplink-homeassistant"
+))]
+fn portable(params: &Value) -> Result<(), LinkError> {
+    wyrm_link_portable::PortableConfig::from_params(params).map(|_| ())
+}
+
 /// The drivers compiled into this binary, one row each: the cargo feature that brings it,
 /// its name, its link type and the check of its params. A row serves the embedded form and
 /// `wyrmd link <driver>`. A build without a row's feature does not know the driver
@@ -123,7 +138,21 @@ builtin! {
     // the portable example on the native adapter (ADR 0023); the app validates its own
     // params in `start`
     "portable-echo" "portable-echo" => wyrm_link_portable::Portable<wyrm_example_portable::Echo>,
-        |p| wyrm_link_portable::PortableConfig::from_params(p).map(|_| ());
+        portable;
+    // the platform links (ADR 0035, 0074): one portable app per platform on `wyrm-uplink`,
+    // each told its site, its own key and its allowlist by the native host (`App::PLACE`)
+    "uplink-mqtt" "uplink-mqtt" =>
+        wyrm_link_portable::Portable<wyrm_link_uplink_mqtt::MqttLink>, portable;
+    "uplink-sparkplug" "uplink-sparkplug" =>
+        wyrm_link_portable::Portable<wyrm_link_uplink_sparkplug::SparkplugLink>, portable;
+    "uplink-thingsboard" "uplink-thingsboard" =>
+        wyrm_link_portable::Portable<wyrm_link_uplink_thingsboard::ThingsBoardLink>, portable;
+    "uplink-azure" "uplink-azure" =>
+        wyrm_link_portable::Portable<wyrm_link_uplink_azure::AzureLink>, portable;
+    "uplink-aws" "uplink-aws" =>
+        wyrm_link_portable::Portable<wyrm_link_uplink_aws::AwsLink>, portable;
+    "uplink-homeassistant" "uplink-homeassistant" =>
+        wyrm_link_portable::Portable<wyrm_link_uplink_homeassistant::HomeAssistantLink>, portable;
 }
 
 /// The drivers of this build (the rows of `builtin!` whose feature is on), embedded or as
@@ -259,20 +288,12 @@ pub async fn run_link(driver: &str) -> Result<(), Error> {
         // the alarm link as a process link (ADR 0034 run modes)
         #[cfg(feature = "alarm")]
         "alarm" => Ok(run_app::<wyrm_link_alarm::Alarm>().await?),
-        // the uplink as a process link (ADR 0035)
-        #[cfg(feature = "uplink")]
-        "uplink" => Ok(run_app::<wyrm_link_uplink::Uplink>().await?),
         d => Err(format!("unknown driver {d}").into()),
     }
 }
 
 /// One portable app as a supervised process.
-#[cfg(any(
-    feature = "scheduler",
-    feature = "dql",
-    feature = "alarm",
-    feature = "uplink"
-))]
+#[cfg(any(feature = "scheduler", feature = "dql", feature = "alarm"))]
 async fn run_app<A>() -> Result<(), Error>
 where
     A: wyrm_link_api::App,

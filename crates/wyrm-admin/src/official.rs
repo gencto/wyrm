@@ -157,44 +157,36 @@ pub fn direction_of(driver: &str, repo: &[RepoEntry]) -> Direction {
 pub struct Output<'a> {
     /// The link id (`downstream/<link>`).
     pub link: &'a str,
-    /// Its driver (`pkg:<name>` for a package); empty for a link built into the broker.
+    /// Its driver (`pkg:<name>` for a package).
     pub driver: &'a str,
-    /// A link built into the broker (`uplink`): not in `sys/links`.
-    pub builtin: bool,
 }
 
 /// `attr.outputs` of `sys/upstream` (ADR 0056): one row per link whose category's
 /// direction is `out` or `both`, in the order given: `link`, `driver`, `builtin`,
 /// `title`, `category`, `direction`. The state of a link is read from its own
-/// `sys/links/<id>` (a built-in one has none there).
+/// `sys/links/<id>`. `builtin` is always false since ADR 0074 (no output is built into the
+/// broker outside `sys/links`); the field stays for the readers of ADR 0056.
 pub fn outputs(links: &[Output<'_>], repo: &[RepoEntry]) -> Value {
     let o = embedded();
     let rows = links
         .iter()
         .filter_map(|l| {
-            let (category, title) = if l.builtin {
-                let m = o.links.iter().find(|m| m.id == l.link)?;
-                (Some(OrUnknown::Known(m.category)), m.title.clone())
-            } else {
-                let title = match l.driver.strip_prefix("pkg:") {
-                    Some(name) => repo
-                        .iter()
-                        .find(|e| e.name == name && !e.title.is_empty())
-                        .map(|e| e.title.clone())
-                        .or_else(|| o.by_package(name).map(|(m, _)| m.title.clone())),
-                    None => o.by_driver(l.driver).map(|m| m.title.clone()),
-                };
-                (
-                    category_of(l.driver, repo),
-                    title.unwrap_or_else(|| l.link.to_owned()),
-                )
+            let title = match l.driver.strip_prefix("pkg:") {
+                Some(name) => repo
+                    .iter()
+                    .find(|e| e.name == name && !e.title.is_empty())
+                    .map(|e| e.title.clone())
+                    .or_else(|| o.by_package(name).map(|(m, _)| m.title.clone())),
+                None => o.by_driver(l.driver).map(|m| m.title.clone()),
             };
+            let category = category_of(l.driver, repo);
+            let title = title.unwrap_or_else(|| l.link.to_owned());
             let direction = Direction::of(category.as_ref());
             direction.is_output().then(|| {
                 Value::Map(BTreeMap::from([
                     ("link".to_owned(), s(l.link)),
                     ("driver".to_owned(), s(l.driver)),
-                    ("builtin".to_owned(), Value::Bool(l.builtin)),
+                    ("builtin".to_owned(), Value::Bool(false)),
                     ("title".to_owned(), Value::Str(title)),
                     (
                         "category".to_owned(),
@@ -225,34 +217,34 @@ mod tests {
                 ..process("robot", "1.0.0", &host, "Robot")
             },
         ];
-        let out = |link: &'static str, driver: &'static str, builtin: bool| Output {
-            link,
-            driver,
-            builtin,
-        };
+        let out = |link: &'static str, driver: &'static str| Output { link, driver };
         let v = outputs(
             &[
-                out("plc", "modbus", false),
-                out("hist", "pkg:tsdb", false),
-                out("bot", "pkg:robot", false),
-                out("files", "pkg:s3", false),
-                out("uplink", "", true),
-                out("own", "pkg:unknown-zip", false),
+                out("plc", "modbus"),
+                out("hist", "pkg:tsdb"),
+                out("bot", "pkg:robot"),
+                out("files", "pkg:s3"),
+                out("uns", "uplink-mqtt"),
+                out("ha", "pkg:uplink-homeassistant"),
+                out("own", "pkg:unknown-zip"),
             ],
             &repo,
         );
         let Value::Array(rows) = v else { panic!() };
         let links: Vec<_> = rows.iter().map(|r| field(r, "link")).collect();
-        assert_eq!(links, ["hist", "files", "uplink"]);
+        assert_eq!(links, ["hist", "files", "uns", "ha"]);
         assert_eq!(field(&rows[0], "title"), "Time series");
         assert_eq!(field(&rows[0], "direction"), "out");
         // an official package from a zip: the manifest names its category
         assert_eq!(field(&rows[1], "category"), "File stores");
         assert_eq!(field(&rows[1], "direction"), "both");
         assert_eq!(field(&rows[2], "category"), "Platforms");
-        assert_eq!(field(&rows[2], "title"), "Platform upstreams");
-        let Value::Map(m) = &rows[2] else { panic!() };
-        assert_eq!(m.get("builtin"), Some(&Value::Bool(true)));
+        assert_eq!(field(&rows[2], "title"), "MQTT (UNS)");
+        // no output is built into the broker outside `sys/links` (ADR 0074)
+        for r in &rows {
+            let Value::Map(m) = r else { panic!() };
+            assert_eq!(m.get("builtin"), Some(&Value::Bool(false)));
+        }
     }
 
     #[test]

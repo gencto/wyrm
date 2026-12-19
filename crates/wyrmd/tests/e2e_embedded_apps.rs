@@ -2500,7 +2500,7 @@ async fn dql_perf_chain() {
     }
 }
 
-/// A fake MQTT broker on loopback for the uplink (ADR 0035): CONNACK every client, record the
+/// A fake MQTT broker on loopback for the platform links (ADR 0035, 0074): CONNACK every client, record the
 /// topics published, PUBACK QoS 1.
 type Published = Arc<std::sync::Mutex<Vec<(String, Vec<u8>)>>>;
 
@@ -2513,7 +2513,7 @@ fn fake_mqtt_broker() -> (u16, Published) {
 /// (non-retained) at its next packet.
 fn fake_mqtt_broker_with_inbox() -> (u16, Published, Published) {
     use std::io::{Read, Write};
-    use wyrm_link_uplink::mqtt::{self, Packet, Parser};
+    use wyrm_uplink::mqtt::{self, Packet, Parser};
     let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = l.local_addr().unwrap().port();
     let seen: Published = Arc::default();
@@ -2571,26 +2571,45 @@ fn fake_mqtt_broker_with_inbox() -> (u16, Published, Published) {
     (port, seen, inbox)
 }
 
-/// ADR 0070: a Home Assistant upstream announces the mock's points from their meta and a
-/// command on `<prefix>/~set/<site>/<path>` reaches the point: the links trust the uplink's own
-/// key at `write` on this site's `downstream`, and the uplink sends within its author's rights.
+/// A platform link reads and writes only what an operator grants it (ADR 0013, 0074).
+async fn grant_to(env: &Env, id: &str, path: &str, level: &str) {
+    let watch = BrokerWatch::new(env).await;
+    slow_client(env)
+        .await
+        .invoke_one(
+            &format!("wy/{SITE}/sys/links/{id}"),
+            "grant",
+            args_map(&[("path", Value::from(path)), ("level", Value::from(level))]),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("grant {id}: {e}"));
+    watch
+        .rebuilt(&format!("the rebuild after the grant to {id}"))
+        .await;
+}
+
+/// ADR 0070, 0074: an upstream of the Home Assistant link announces the mock's points from
+/// their meta and a command on `<prefix>/~set/<site>/<path>` reaches the point: the link has
+/// no key of its own, an operator grants it `write` where commands should land, and it sends
+/// within its author's rights.
 #[tokio::test(flavor = "multi_thread")]
 async fn uplink_home_assistant_command_reaches_a_point() {
     let (port, seen, inbox) = fake_mqtt_broker_with_inbox();
     let env = Env::start(
         "uplink-ha",
         &format!(
-            r#"links: {{ m: {{ driver: "mock", params: {{ points: 2, rate_hz: 0, depth: 0 }} }} }},
-               uplink: {{ net: "127.0.0.1:{port}" }},"#
+            r#"links: {{ m: {{ driver: "mock", params: {{ points: 2, rate_hz: 0, depth: 0 }} }},
+                        up: {{ driver: "uplink-homeassistant", params: {{ net: "127.0.0.1:{port}" }} }} }},"#
         ),
     )
     .await;
+    grant_to(&env, "up", "wy/{site}/downstream/m", "write").await;
     let c = env.client().await.with_timeout(Duration::from_secs(30));
-    let uplink = format!("wy/{SITE}/downstream/uplink");
-    eventually("uplink up", 60, || async { c.meta(&uplink).await.ok() }).await;
+    let uplink = format!("wy/{SITE}/downstream/up");
+    eventually("the link up", 60, || async { c.meta(&uplink).await.ok() }).await;
     c.invoke_one(
         &uplink,
-        "add_homeassistant",
+        "add_upstream",
         args_map(&[
             ("name", Value::from("ha")),
             ("url", Value::from(format!("mqtt://127.0.0.1:{port}"))),
@@ -2600,11 +2619,11 @@ async fn uplink_home_assistant_command_reaches_a_point() {
         ]),
     )
     .await
-    .expect("add_homeassistant");
+    .expect("add_upstream");
     let p1 = format!("wy/{SITE}/downstream/m/p1");
     let config = format!(
         "homeassistant/number/{}/config",
-        wyrm_link_uplink::ha::unique_id(&p1)
+        wyrm_link_uplink_homeassistant::ha::unique_id(&p1)
     );
     eventually("p1 announced as a number", 60, || async {
         seen.lock()
@@ -2614,12 +2633,18 @@ async fn uplink_home_assistant_command_reaches_a_point() {
             .cloned()
     })
     .await;
+    // the availability topic is under the link's own key, which the host told the app
+    assert!(seen
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|(t, _)| *t == format!("wyrm/{SITE}/downstream/up/ha/availability")));
     inbox.lock().unwrap().push((
         format!("wyrm/~set/{SITE}/downstream/m/p1"),
         b"42.5".to_vec(),
     ));
     eventually("p1 took the command", 60, || async {
-        // a value of the site makes the uplink send, so the broker hands over the command
+        // a value of the site makes the link send, so the broker hands over the command
         c.set(&format!("wy/{SITE}/downstream/m/p0"), Value::Float(1.0))
             .await
             .ok();
@@ -2636,28 +2661,29 @@ async fn uplink_home_assistant_command_reaches_a_point() {
     env.stop().await;
 }
 
-/// ADR 0035: the embedded uplink at `downstream/uplink` takes an MQTT upstream with one action,
-/// as `sys/upstream` takes a broker, and the site's values reach the broker as topics; a host
-/// outside `uplink.net` is refused at Add.
+/// ADR 0035, 0074: a link of driver `uplink-mqtt` takes an MQTT upstream with one action and
+/// the site's values reach the broker as topics; a host outside the link's `net` is refused at
+/// Add; the link's root says what its upstreams do (ADR 0056 §4).
 #[tokio::test(flavor = "multi_thread")]
-async fn uplink_embedded_publishes_to_an_mqtt_broker() {
+async fn uplink_mqtt_publishes_to_an_mqtt_broker() {
     let (port, seen) = fake_mqtt_broker();
     let env = Env::start(
         "uplink",
         &format!(
-            r#"links: {{ m: {{ driver: "mock", params: {{ points: 3, rate_hz: 0, depth: 0 }} }} }},
-               uplink: {{ net: "127.0.0.1:{port}" }},"#
+            r#"links: {{ m: {{ driver: "mock", params: {{ points: 3, rate_hz: 0, depth: 0 }} }},
+                        up: {{ driver: "uplink-mqtt", params: {{ net: "127.0.0.1:{port}" }} }} }},"#
         ),
     )
     .await;
+    grant_to(&env, "up", "wy/{site}/downstream", "read").await;
     let c = env.client().await.with_timeout(Duration::from_secs(30));
-    let uplink = format!("wy/{SITE}/downstream/uplink");
-    eventually("uplink up", 60, || async { c.meta(&uplink).await.ok() }).await;
+    let uplink = format!("wy/{SITE}/downstream/up");
+    eventually("the link up", 60, || async { c.meta(&uplink).await.ok() }).await;
     // a host the allowlist does not cover is refused
     let r = c
         .invoke_one(
             &uplink,
-            "add_mqtt",
+            "add_upstream",
             args_map(&[
                 ("name", Value::from("far")),
                 ("url", Value::from("mqtts://broker.example")),
@@ -2665,20 +2691,26 @@ async fn uplink_embedded_publishes_to_an_mqtt_broker() {
         )
         .await;
     assert!(r.is_err(), "not in net: {r:?}");
+    // the default selection is this site's `downstream`: the link's own nodes are under it
     c.invoke_one(
         &uplink,
-        "add_mqtt",
+        "add_upstream",
         args_map(&[
             ("name", Value::from("uns")),
             ("url", Value::from(format!("mqtt://127.0.0.1:{port}"))),
-            ("select", Value::from(format!("wy/{SITE}/downstream/m"))),
             ("flush_ms", Value::UInt(100)),
         ]),
     )
     .await
-    .expect("add_mqtt");
+    .expect("add_upstream");
     eventually("connected", 60, || async {
         last_sample(&env, &format!("{uplink}/uns/status"))
+            .await
+            .filter(|s| s.v == Value::from("connected"))
+    })
+    .await;
+    eventually("the root says so", 60, || async {
+        last_sample(&env, &format!("{uplink}/status"))
             .await
             .filter(|s| s.v == Value::from("connected"))
     })
@@ -2703,11 +2735,11 @@ async fn uplink_embedded_publishes_to_an_mqtt_broker() {
         matches!(published, Some(Value::UInt(n)) if n >= 3),
         "{published:?}"
     );
-    // its own nodes never go up; the definition is in sys/… no: in the link's store
+    // its own nodes never go up
     assert!(!seen
         .lock()
         .unwrap()
         .iter()
-        .any(|(t, _)| t.contains("/uplink/")));
+        .any(|(t, _)| t.contains("/downstream/up/")));
     env.stop().await;
 }

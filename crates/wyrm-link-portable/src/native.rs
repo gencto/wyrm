@@ -121,6 +121,7 @@ impl<A: App + Send + 'static> Engine for NativeEngine<A> {
 impl<A: App + Send + 'static> MakeEngine for NativeEngine<A> {
     const NAME: &'static str = A::NAME;
     const VERSION: &'static str = A::VERSION;
+    const PLACE: bool = A::PLACE;
     type E = Self;
 
     fn make(_cfg: &PortableConfig, _ctx: &LinkCtx) -> Result<Self, LinkError> {

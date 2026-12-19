@@ -21,7 +21,6 @@ impl Control {
         limited.extend(self.requester_limited_keys());
         limited.extend(self.scheduler_limited_key());
         limited.extend(self.dql_limited_key());
-        limited.extend(self.uplink_limited_key());
         limited.extend(self.upstream_trust("downstream"));
         (self.cfg.admin_keys.clone(), limited)
     }
@@ -51,21 +50,6 @@ impl Control {
             cap: Perm::Write,
             scopes: vec![format!("wy/{}/downstream", self.cfg.site)],
             subject: Some(format!("link:{DQL_LINK}")),
-        })
-    }
-
-    /// The embedded uplink's requester key, for the commands of Home Assistant upstreams:
-    /// `write` on this site's `downstream` only, bound to the subject `link:uplink` (ADR 0070).
-    /// The uplink sends a command only within its upstream's author's rights.
-    pub(super) fn uplink_limited_key(&self) -> Option<wyrm_link_sdk::LimitedKey> {
-        if !self.uplink_runs() {
-            return None;
-        }
-        Some(wyrm_link_sdk::LimitedKey {
-            key: self.requester_key_of(UPLINK_LINK)?,
-            cap: Perm::Write,
-            scopes: vec![format!("wy/{}/downstream", self.cfg.site)],
-            subject: Some(format!("link:{UPLINK_LINK}")),
         })
     }
 
@@ -303,25 +287,6 @@ impl Control {
     /// The embedded alarm link runs: it is on and its keys are saved ([`Self::prepare_alarm`]).
     pub fn alarm_runs(&self) -> bool {
         self.alarm_keys.load(std::sync::atomic::Ordering::SeqCst)
-    }
-
-    /// The embedded uplink's keys (its store key), made once; as [`Self::prepare_scheduler`].
-    pub fn prepare_uplink(&self) {
-        let ok = self.cfg.uplink
-            && match self.ensure_builtin_keys(UPLINK_LINK) {
-                Ok(()) => true,
-                Err(e) => {
-                    error!("uplink: its keys are not saved ({e}): the broker runs without it");
-                    false
-                }
-            };
-        self.uplink_keys
-            .store(ok, std::sync::atomic::Ordering::SeqCst);
-    }
-
-    /// The embedded uplink runs: it is on and its keys are saved ([`Self::prepare_uplink`]).
-    pub fn uplink_runs(&self) -> bool {
-        self.uplink_keys.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// The embedded scheduler runs: it is on and its keys are saved ([`Self::prepare_scheduler`]).

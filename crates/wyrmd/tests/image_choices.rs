@@ -26,20 +26,19 @@ fn catalog() -> Catalog {
         .map(|link| {
             let id = link["id"].as_str().unwrap().to_owned();
             let forms = &link["forms"];
-            let (form, driver, file) =
-                if ["scheduler", "alarm", "dql", "uplink"].contains(&id.as_str()) {
-                    (LinkForm::Service, None, None)
-                } else if let Some(driver) = forms["builtin"].as_str() {
-                    (LinkForm::Builtin, Some(driver.to_owned()), None)
-                } else {
-                    let package = forms["wasm"].as_str().unwrap();
-                    let version = link["version"].as_str().unwrap();
-                    (
-                        LinkForm::Seed,
-                        None,
-                        Some(format!("{package}-{version}.zip")),
-                    )
-                };
+            let (form, driver, file) = if ["scheduler", "alarm", "dql"].contains(&id.as_str()) {
+                (LinkForm::Service, None, None)
+            } else if let Some(driver) = forms["builtin"].as_str() {
+                (LinkForm::Builtin, Some(driver.to_owned()), None)
+            } else {
+                let package = forms["wasm"].as_str().unwrap();
+                let version = link["version"].as_str().unwrap();
+                (
+                    LinkForm::Seed,
+                    None,
+                    Some(format!("{package}-{version}.zip")),
+                )
+            };
             CatalogLink {
                 id,
                 form,
@@ -83,7 +82,7 @@ fn the_config_of_choices_is_one_wyrmd_loads() {
     let catalog = catalog();
     let forms = |form| catalog.links.iter().filter(move |l| l.form == form).count();
     assert!(
-        forms(LinkForm::Builtin) > 0 && forms(LinkForm::Service) == 4 && forms(LinkForm::Seed) > 0
+        forms(LinkForm::Builtin) > 0 && forms(LinkForm::Service) == 3 && forms(LinkForm::Seed) > 0
     );
     let every: Vec<String> = catalog.links.iter().map(|l| l.id.clone()).collect();
     let networks = [
@@ -135,7 +134,6 @@ fn the_config_of_choices_is_one_wyrmd_loads() {
             assert_eq!(cfg.scheduler.enabled, on("scheduler"));
             assert_eq!(cfg.alarm.enabled, on("alarm"));
             assert_eq!(cfg.dql.enabled, on("dql"));
-            assert_eq!(cfg.uplink.enabled, on("uplink"));
         }
     }
 }

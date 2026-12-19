@@ -582,7 +582,7 @@ async fn what_does_not_exist_is_said_before_the_arguments_are_read() {
 /// installs anything.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn upstream_lists_outputs_and_add_output_takes_only_outputs() {
-    let ctl = control_tweaked("outputs", |c| c.uplink = true);
+    let ctl = control("outputs", false, |_| {});
     let entry = |name: &str, category: &str| -> packages::RepoEntry {
         serde_json::from_value(serde_json::json!({
             "name": name, "version": "1.0.0", "url": "https://x.example/a.zip",
@@ -602,6 +602,7 @@ async fn upstream_lists_outputs_and_add_output_takes_only_outputs() {
         ("plc", "modbus"),
         ("hist", "pkg:tsdb"),
         ("bot", "pkg:robot"),
+        ("uns", "uplink-mqtt"),
     ] {
         let mut def = link(id, Mode::Embedded);
         def.driver = driver.into();
@@ -622,8 +623,8 @@ async fn upstream_lists_outputs_and_add_output_takes_only_outputs() {
     let links: Vec<String> = rows.iter().map(link_of).collect();
     assert_eq!(
         links,
-        ["hist", "uplink"],
-        "outputs only, the built-in uplink last"
+        ["hist", "uns"],
+        "outputs only: a package by its category, a driver by the official manifest"
     );
     let refuse = |r: &[wyrm_link_sdk::harness::Reply]| {
         r.first()

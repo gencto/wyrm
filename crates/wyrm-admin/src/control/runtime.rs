@@ -401,7 +401,6 @@ impl Control {
         self.prepare_scheduler();
         self.prepare_dql();
         self.prepare_alarm();
-        self.prepare_uplink();
         // Agent keys first: every link started below trusts them.
         for def in self.registry().links.values() {
             if let Err(e) = self.ensure_agent_key(def) {

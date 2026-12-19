@@ -65,7 +65,6 @@ fn control_config(
         scheduler: cfg.scheduler.enabled && cfg!(feature = "scheduler"),
         dql: cfg.dql.enabled && cfg!(feature = "dql"),
         alarm: cfg.alarm.enabled && cfg!(feature = "alarm"),
-        uplink: cfg.uplink.enabled && cfg!(feature = "uplink"),
         backups: wyrm_admin::BackupConfig {
             keep_days: cfg.backups.keep_days.clamp(1, 3650),
             max_mb: cfg.backups.max_mb,
@@ -134,13 +133,6 @@ fn refuse_taken_names(cfg: &Config, ctl: &Control) -> Result<(), Error> {
     if ctl.registry().links.contains_key(ALARM_LINK) {
         return Err(format!(
             "a link with id {ALARM_LINK:?} exists; the id belongs to the embedded alarm link (ADR 0034): remove the link with the previous wyrmd first"
-        )
-        .into());
-    }
-    // And for the embedded uplink (ADR 0035): `downstream/uplink`.
-    if ctl.registry().links.contains_key(UPLINK_LINK) {
-        return Err(format!(
-            "a link with id {UPLINK_LINK:?} exists; the id belongs to the embedded uplink (ADR 0035): remove the link with the previous wyrmd first"
         )
         .into());
     }

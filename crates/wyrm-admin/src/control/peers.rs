@@ -191,22 +191,14 @@ pub(super) async fn declare_upstream_node(
     ctl: &Control,
 ) -> wyrm_link_sdk::Result<()> {
     let reg = ctl.registry();
-    let mut links: Vec<crate::official::Output<'_>> = reg
+    let links: Vec<crate::official::Output<'_>> = reg
         .links
         .values()
         .map(|d| crate::official::Output {
             link: &d.id,
             driver: &d.driver,
-            builtin: false,
         })
         .collect();
-    if ctl.cfg.uplink {
-        links.push(crate::official::Output {
-            link: UPLINK_LINK,
-            driver: "",
-            builtin: true,
-        });
-    }
     let repo = ctl.repo_entries();
     let outputs = crate::official::outputs(&links, &repo);
     ctx.declare_node("upstream", NodeMeta::folder().attr("outputs", outputs))

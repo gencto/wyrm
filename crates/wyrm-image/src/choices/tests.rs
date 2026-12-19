@@ -53,7 +53,7 @@ fn catalog() -> Catalog {
             link("scheduler", LinkForm::Service, None, None),
             link("alarm", LinkForm::Service, None, None),
             link("dql", LinkForm::Service, None, None),
-            link("uplink", LinkForm::Service, None, None),
+            link("uplink-mqtt", LinkForm::Builtin, Some("uplink-mqtt"), None),
             link("mqtt", LinkForm::Seed, None, Some("mqtt-0.1.0.zip")),
             link("telegram", LinkForm::Seed, None, Some("telegram-0.1.0.zip")),
         ],
@@ -327,12 +327,7 @@ fn seed_lists_only_seed_links() {
 #[test]
 fn service_links_are_switched() {
     let config = files(&choices(&["dql", "scheduler"])).unwrap().wyrmd_json5;
-    for (id, on) in [
-        ("scheduler", true),
-        ("alarm", false),
-        ("dql", true),
-        ("uplink", false),
-    ] {
+    for (id, on) in [("scheduler", true), ("alarm", false), ("dql", true)] {
         assert!(
             config.contains(&format!("\n  {id}: {{ enabled: {on} }},\n")),
             "{id}: {config}"
