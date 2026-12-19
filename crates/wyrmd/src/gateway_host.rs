@@ -471,3 +471,37 @@ pub(super) fn gateway_audit(ctl: &Control, e: AuditEvent) {
         e => ctl.record("gateway", AuditOp::Event, "", Status::Ok, &format!("{e:?}")),
     }
 }
+
+/// What the flow engine asks about the sites below this broker (ADR 0075): which they are, and
+/// whether a flow's deployer still holds `config` on a key there before each config command.
+/// Weak handles for the same reason as [`GatewayRoles`]; a closed control plane or gateway
+/// holds nothing (every command below is refused while the broker stops).
+pub(super) struct BrokerBelow {
+    pub(super) ctl: std::sync::Weak<wyrm_admin::Control>,
+    pub(super) gateway: Option<std::sync::Weak<Gateway>>,
+}
+
+impl wyrm_flow::Below for BrokerBelow {
+    fn sites(&self) -> Vec<String> {
+        self.ctl
+            .upgrade()
+            .map(|c| c.peers().reachable())
+            .unwrap_or_default()
+    }
+
+    fn holds_config(&self, subject: &str, signer: &wyrm_link_sdk::VerifyingKey, key: &str) -> bool {
+        // proofs the gateway signed: the user of this site, as the gateway knows them now
+        if let Some(gw) = self.gateway.as_ref().and_then(std::sync::Weak::upgrade) {
+            if gw.verifying_key() == *signer {
+                return subject
+                    .strip_prefix("user:")
+                    .filter(|n| !n.contains('@'))
+                    .is_some_and(|n| gw.level_now(n, key) >= wyrm_core::Perm::Config);
+            }
+        }
+        // proofs an admin key signed: as long as this broker still has that key
+        self.ctl
+            .upgrade()
+            .is_some_and(|c| c.config().admin_keys.contains(signer))
+    }
+}

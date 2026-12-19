@@ -28,6 +28,6 @@ pub mod store;
 pub mod watch;
 
 pub use artifacts::ArtifactError;
-pub use engine::{command_targets, Engine, EngineStart, FlowHost, HostError};
+pub use engine::{command_targets, Below, Engine, EngineStart, FlowHost, HostError};
 pub use nodes::ConfigError;
 pub use readers::QueryError;

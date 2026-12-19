@@ -297,6 +297,15 @@ impl Daemon {
             gw.set_audit(move |e| gateway_audit(&audit, e));
             ctl.set_role_grants(Arc::new(GatewayRoles(Arc::downgrade(gw))));
         }
+        // flows that run config actions on sites below (ADR 0075): the engine asks this broker
+        // which sites are below and whether a deployer still holds config there; the flow key
+        // is published to them while such a flow is deployed
+        flows.set_below(Arc::new(BrokerBelow {
+            ctl: Arc::downgrade(&ctl),
+            gateway: gateway.as_ref().map(Arc::downgrade),
+        }));
+        let host = Arc::downgrade(&flows);
+        ctl.set_flow_config_key(Arc::new(move || host.upgrade()?.config_key()));
         ctl.bootstrap(&cfg.config_links())?;
         record_restore(&ctl, &cfg.data_dir, restored);
         // an update the guard took back is recorded by the version it
