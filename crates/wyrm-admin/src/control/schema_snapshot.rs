@@ -111,6 +111,7 @@ fn state(ctl: &Control) {
             enroll: "quic/central.example:7451".into(),
             key_sha256: String::new(),
             allow_config: false,
+            allow_flow_config: false,
         }),
         // a downstream broker admitted by name, then held: no key to compare
         Op::AddPeer(PeerDef {
@@ -125,6 +126,7 @@ fn state(ctl: &Control) {
             enroll: String::new(),
             key_sha256: String::new(),
             allow_config: false,
+            allow_flow_config: false,
         }),
         Op::HoldBroker {
             site: "edge".into(),

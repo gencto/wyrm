@@ -573,6 +573,11 @@ pub enum Op {
         #[n(2)]
         #[cbor(default)]
         config: BTreeMap<String, Vec<String>>,
+        /// The flow keys it lets reach `config` (ADR 0075): its own while it has a flow with
+        /// config targets below, and those of upstream sites it allows `allow_flow_config`.
+        #[n(3)]
+        #[cbor(default)]
+        flow_config: BTreeMap<String, Vec<String>>,
     },
     /// A watch's key, as a route copied from an explorer's tree (stored
     /// before routes resolved) becomes the key of its site.
@@ -609,6 +614,15 @@ pub enum Op {
         site: String,
         #[n(1)]
         cert_pem: String,
+    },
+    /// Let the dataflows of an upstream site run `config` actions here or not (ADR 0075); in
+    /// force only while its `allow_config` is on.
+    #[n(40)]
+    SetPeerAllowFlowConfig {
+        #[n(0)]
+        site: String,
+        #[n(1)]
+        on: bool,
     },
 }
 
@@ -1031,6 +1045,12 @@ pub struct PeerDef {
     #[cbor(default)]
     #[serde(default)]
     pub allow_config: bool,
+    /// Upstream only: its dataflows may run `config` actions on our `sys` and `downstream`
+    /// (ADR 0075); in force only together with `allow_config`.
+    #[n(11)]
+    #[cbor(default)]
+    #[serde(default)]
+    pub allow_flow_config: bool,
 }
 
 /// A downstream broker's request for a certificate, waiting in quarantine
@@ -1163,6 +1183,9 @@ pub struct Registry {
     /// Upstream site → those of its keys it lets reach `config`.
     #[serde(default)]
     pub config_signers: BTreeMap<String, BTreeMap<String, Vec<String>>>,
+    /// Upstream site → the flow keys it lets reach `config` on sites below (ADR 0075).
+    #[serde(default)]
+    pub flow_config_signers: BTreeMap<String, BTreeMap<String, Vec<String>>>,
 }
 
 /// Replaced params kept per link.
@@ -1690,6 +1713,7 @@ impl Registry {
                 enroll: String::new(),
                 key_sha256: key_sha256.to_owned(),
                 allow_config: false,
+                allow_flow_config: false,
             },
         );
         Ok(())
@@ -1731,13 +1755,16 @@ impl Registry {
         upstream: &str,
         keys: &BTreeMap<String, Vec<String>>,
         config: &BTreeMap<String, Vec<String>>,
+        flow_config: &BTreeMap<String, Vec<String>>,
     ) -> Result<(), String> {
         validate_segment(upstream).map_err(|e| format!("upstream: {e}"))?;
         check_signers(keys).map_err(|e| e.to_string())?;
         check_signers(config).map_err(|e| e.to_string())?;
+        check_signers(flow_config).map_err(|e| e.to_string())?;
         for (map, v) in [
             (&mut self.signers, keys),
             (&mut self.config_signers, config),
+            (&mut self.flow_config_signers, flow_config),
         ] {
             if v.is_empty() {
                 map.remove(upstream);
@@ -1822,6 +1849,17 @@ impl Registry {
         Ok(())
     }
 
+    /// `Op::SetPeerAllowFlowConfig`: whether an upstream peer's flows reach `config`.
+    fn set_peer_allow_flow_config(&mut self, site: &str, on: bool) -> Result<(), String> {
+        let p = self
+            .peers
+            .get_mut(site)
+            .filter(|p| p.dir == PeerDir::Upstream)
+            .ok_or_else(|| format!("no upstream peer {site}"))?;
+        p.allow_flow_config = on;
+        Ok(())
+    }
+
     /// `Op::SetPeerAllowConfig`: whether an upstream peer reaches `config`.
     fn set_peer_allow_config(&mut self, site: &str, on: bool) -> Result<(), String> {
         let p = self
@@ -1849,8 +1887,9 @@ impl wyrm_state::State for Registry {
     // 15: `PeerDef::cert_pem`; 16: enrollments and tokens (ADR 0015);
     // 17: `PeerDef::allow_config`, `signers`; 18: `config_signers` (ADR 0018);
     // 19: history sinks and `keep_after_sync_days` (ADR 0026);
-    // 20: `PackageDef::{state, previous, last_update}` (ADR 0048)
-    const SCHEMA: u32 = 20;
+    // 20: `PackageDef::{state, previous, last_update}` (ADR 0048);
+    // 21: `PeerDef::allow_flow_config`, `flow_config_signers` (ADR 0075)
+    const SCHEMA: u32 = 21;
     type Op = Op;
 
     fn apply(&mut self, op: &Op) -> Result<(), String> {
@@ -1943,6 +1982,7 @@ impl wyrm_state::State for Registry {
                     .ok_or_else(|| format!("no peer {site}"))?;
                 self.signers.remove(site);
                 self.config_signers.remove(site);
+                self.flow_config_signers.remove(site);
             }
             Op::IssueBroker(site) => self.issue_broker(site)?,
             Op::HoldBroker { site, seen } => self.hold_broker(site, *seen)?,
@@ -1984,7 +2024,11 @@ impl wyrm_state::State for Registry {
                 upstream,
                 keys,
                 config,
-            } => self.set_signers(upstream, keys, config)?,
+                flow_config,
+            } => self.set_signers(upstream, keys, config, flow_config)?,
+            Op::SetPeerAllowFlowConfig { site, on } => {
+                self.set_peer_allow_flow_config(site, *on)?
+            }
             Op::SetOption { name, on } => self.options.set(*name, *on),
         }
         Ok(())
@@ -2129,7 +2173,8 @@ mod tests {
             r.apply(&Op::SetSigners {
                 upstream: "hq".into(),
                 keys: keys.clone(),
-                config: keys,
+                config: keys.clone(),
+                flow_config: keys,
             })
         };
         assert!(
@@ -2145,8 +2190,13 @@ mod tests {
         set(&mut r, one("hq", vec![key.clone()])).unwrap();
         assert_eq!(r.signers["hq"]["hq"], std::slice::from_ref(&key));
         assert_eq!(r.config_signers["hq"]["hq"], std::slice::from_ref(&key));
+        assert_eq!(
+            r.flow_config_signers["hq"]["hq"],
+            std::slice::from_ref(&key)
+        );
         set(&mut r, BTreeMap::new()).unwrap();
         assert!(r.signers.is_empty() && r.config_signers.is_empty());
+        assert!(r.flow_config_signers.is_empty());
         r.apply(&Op::AddPeer(PeerDef {
             site: "hq".into(),
             dir: PeerDir::Upstream,
@@ -2159,6 +2209,7 @@ mod tests {
             enroll: String::new(),
             key_sha256: String::new(),
             allow_config: false,
+            allow_flow_config: false,
         }))
         .unwrap();
         set(&mut r, one("hq", vec![key])).unwrap();
@@ -2168,9 +2219,23 @@ mod tests {
         })
         .unwrap();
         assert!(r.peers["hq"].allow_config);
+        // ADR 0075: the switch of its flows, stored on the peer
+        r.apply(&Op::SetPeerAllowFlowConfig {
+            site: "hq".into(),
+            on: true,
+        })
+        .unwrap();
+        assert!(r.peers["hq"].allow_flow_config);
+        assert!(r
+            .apply(&Op::SetPeerAllowFlowConfig {
+                site: "nowhere".into(),
+                on: true,
+            })
+            .is_err());
         r.apply(&Op::RemovePeer("hq".into())).unwrap();
         assert!(r.signers.is_empty(), "gone with the peer");
         assert!(r.config_signers.is_empty());
+        assert!(r.flow_config_signers.is_empty());
     }
 
     /// A watch stored with a route gets its key; a key already watched in
@@ -2452,6 +2517,7 @@ mod tests {
             enroll: String::new(),
             key_sha256: String::new(),
             allow_config: false,
+            allow_flow_config: false,
         };
         r.apply(&Op::AddPeer(peer("edge", PeerDir::Downstream, "")))
             .unwrap();
@@ -2816,6 +2882,7 @@ mod tests {
             enroll: String::new(),
             key_sha256: String::new(),
             allow_config: false,
+            allow_flow_config: false,
         };
         r.apply(&Op::IssueBroker("edge".into())).unwrap();
         r.apply(&Op::AddPeer(peer("edge", PeerDir::Downstream, "")))

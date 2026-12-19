@@ -210,6 +210,16 @@ impl Link for Admin {
             };
             return self.allow_config(site, on, &sub_of(who)).await;
         }
+        if let ["upstream", site, "allow_flow_config"] =
+            path.split('/').collect::<Vec<_>>().as_slice()
+        {
+            let Value::Bool(on) = value else {
+                return Err(LinkError::invalid_parameter(
+                    "allow_flow_config: true or false",
+                ));
+            };
+            return self.allow_flow_config(site, on, &sub_of(who)).await;
+        }
         let Some(option) = OptionName::from_name(path) else {
             return Err(LinkError::not_supported(format!("{path}/~set")));
         };

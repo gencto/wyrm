@@ -2,10 +2,13 @@
 //! requests with, published for the sites below it, and the keys of each
 //! upstream site, followed and trusted at the levels this broker allows.
 //!
-//! Keys travel in two sets, `{write: {<site>: [hex…]}, config: {…}}`: a
+//! Keys travel in sets, `{write: {<site>: [hex…]}, config: {…}, flow_config: {…}}`: a
 //! broker passes on to `config` only its own keys and those of upstream
 //! sites it allows `config`, so a site below never trusts at `config` a key
-//! that some hop on the way does not.
+//! that some hop on the way does not. `flow_config` (ADR 0075) holds flow keys: its own while
+//! one of its flows has config targets below, and those of upstream sites it allows
+//! `allow_flow_config`; a site below trusts them at `config` on its `sys` and `downstream`
+//! only, and only from an upstream it allows the same.
 
 use super::*;
 use crate::registry::{check_signers, MAX_SIGNER_KEYS, MAX_SIGNER_SITES};
@@ -21,6 +24,7 @@ type KeySet = BTreeMap<String, Vec<String>>;
 struct Signers {
     write: KeySet,
     config: KeySet,
+    flow_config: KeySet,
 }
 
 fn parse_key(h: &str) -> Option<VerifyingKey> {
@@ -33,14 +37,26 @@ impl Control {
     /// upstream sites (never under our own site's name). Cut to what a
     /// downstream accepts.
     fn key_set<'a>(&self, learned: impl Iterator<Item = &'a KeySet>) -> KeySet {
+        let own: Vec<VerifyingKey> = self
+            .cfg
+            .admin_keys
+            .iter()
+            .chain(&self.cfg.control_keys)
+            .copied()
+            .collect();
+        self.key_set_of(&own, learned)
+    }
+
+    /// [`Control::key_set`] with `own` as this site's keys.
+    fn key_set_of<'a>(
+        &self,
+        own: &[VerifyingKey],
+        learned: impl Iterator<Item = &'a KeySet>,
+    ) -> KeySet {
         let mut all: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-        all.entry(self.cfg.site.clone()).or_default().extend(
-            self.cfg
-                .admin_keys
-                .iter()
-                .chain(&self.cfg.control_keys)
-                .map(|k| hex::encode(k.to_bytes())),
-        );
+        all.entry(self.cfg.site.clone())
+            .or_default()
+            .extend(own.iter().map(|k| hex::encode(k.to_bytes())));
         for (site, keys) in learned.flatten() {
             if *site != self.cfg.site {
                 all.entry(site.clone())
@@ -61,18 +77,53 @@ impl Control {
     fn signing_keys(&self) -> Signers {
         let peers = self.peers();
         let reg = self.registry();
-        let up = |map: &BTreeMap<String, KeySet>, config_only: bool| -> Vec<KeySet> {
+        let up = |map: &BTreeMap<String, KeySet>, from: Option<&[String]>| -> Vec<KeySet> {
             peers
                 .upstream
                 .iter()
-                .filter(|u| !config_only || peers.config_from.contains(u))
+                .filter(|u| from.is_none_or(|f| f.contains(u)))
                 .filter_map(|u| map.get(u).cloned())
                 .collect()
         };
+        let flow_from = flow_config_from(&peers);
+        let own_flow: Vec<VerifyingKey> = self.flow_config_key().into_iter().collect();
         Signers {
-            write: self.key_set(up(&reg.signers, false).iter()),
-            config: self.key_set(up(&reg.config_signers, true).iter()),
+            write: self.key_set(up(&reg.signers, None).iter()),
+            config: self.key_set(up(&reg.config_signers, Some(&peers.config_from)).iter()),
+            flow_config: self.key_set_of(
+                &own_flow,
+                up(&reg.flow_config_signers, Some(&flow_from)).iter(),
+            ),
         }
+    }
+
+    /// The flow keys of upstream sites trusted on our `section` (ADR 0075): only `sys` and
+    /// `downstream`, at `config`, scoped to `wy/<site>/<section>`, and only the `flow_config`
+    /// keys of upstream sites with both `allow_config` and `allow_flow_config` (a relayed
+    /// site's key reaches us only if every hop passed it on). Apart from
+    /// [`Control::upstream_trust`], which the flow engine, the storage and the readers of
+    /// `auth` also take: a flow key from above reaches the admin and the links, nothing else.
+    pub fn upstream_flow_trust(&self, section: &str) -> Vec<wyrm_link_sdk::LimitedKey> {
+        if SectionOfFlowConfig::from_name(section).is_none() {
+            return Vec::new();
+        }
+        let peers = self.peers();
+        let from = flow_config_from(&peers);
+        let scope = format!("wy/{}/{section}", self.cfg.site);
+        let reg = self.registry();
+        from.iter()
+            .filter_map(|u| reg.flow_config_signers.get(u))
+            .flat_map(|m| m.values().flatten().cloned())
+            .collect::<BTreeSet<String>>()
+            .into_iter()
+            .filter_map(|h| parse_key(&h))
+            .map(|key| wyrm_link_sdk::LimitedKey {
+                key,
+                cap: Perm::Config,
+                scopes: vec![scope.clone()],
+                subject: None,
+            })
+            .collect()
     }
 
     /// Upstream keys trusted on our `section`: the `config` keys of upstream
@@ -116,6 +167,25 @@ impl Control {
     }
 }
 
+wyrm_core::name_enum! {
+    /// The sections of this site where an upstream's flow key is trusted (ADR 0075).
+    enum SectionOfFlowConfig as "flow config section" without codec {
+        Sys => "sys",
+        Downstream => "downstream",
+    }
+}
+
+/// The upstream sites whose flow keys this broker takes: `allow_flow_config` in force only with
+/// `allow_config` (`flow_config_from` within `config_from`).
+fn flow_config_from(peers: &acl::Peers) -> Vec<String> {
+    peers
+        .flow_config_from
+        .iter()
+        .filter(|u| peers.config_from.contains(u) && peers.upstream.contains(u))
+        .cloned()
+        .collect()
+}
+
 fn set_value(set: KeySet) -> Value {
     Value::Map(
         set.into_iter()
@@ -129,6 +199,7 @@ fn keys_value(ctl: &Control) -> Value {
     Value::Map(BTreeMap::from([
         ("write".to_owned(), set_value(s.write)),
         ("config".to_owned(), set_value(s.config)),
+        ("flow_config".to_owned(), set_value(s.flow_config)),
     ]))
 }
 
@@ -192,7 +263,10 @@ pub(super) async fn follow_signers(ctl: Arc<Control>, ctx: LinkCtx) {
             let Some(got) = ask(&ctx, &u).await else {
                 continue;
             };
-            if let Err(e) = check_signers(&got.write).and_then(|_| check_signers(&got.config)) {
+            if let Err(e) = check_signers(&got.write)
+                .and_then(|_| check_signers(&got.config))
+                .and_then(|_| check_signers(&got.flow_config))
+            {
                 let e = e.to_string();
                 if refused.insert(u.clone(), e.clone()).as_ref() != Some(&e) {
                     warn!(site = %u, "upstream signing keys refused: {e}");
@@ -204,6 +278,7 @@ pub(super) async fn follow_signers(ctl: Arc<Control>, ctx: LinkCtx) {
             let stored = Signers {
                 write: reg.signers.get(&u).cloned().unwrap_or_default(),
                 config: reg.config_signers.get(&u).cloned().unwrap_or_default(),
+                flow_config: reg.flow_config_signers.get(&u).cloned().unwrap_or_default(),
             };
             if stored == got {
                 continue;
@@ -212,6 +287,7 @@ pub(super) async fn follow_signers(ctl: Arc<Control>, ctx: LinkCtx) {
                 upstream: u.clone(),
                 keys: got.write,
                 config: got.config,
+                flow_config: got.flow_config,
             }) {
                 Ok(()) => {
                     ctl.record("system", AuditOp::Signers, &u, Status::Ok, "");
@@ -264,5 +340,124 @@ async fn ask(ctx: &LinkCtx, u: &str) -> Option<Signers> {
     Some(Signers {
         write: parse_set(m.remove("write"))?,
         config: parse_set(m.remove("config"))?,
+        // a broker before ADR 0075 publishes no such set: none of its flows reaches below
+        flow_config: match m.remove("flow_config") {
+            None => KeySet::new(),
+            v => parse_set(v)?,
+        },
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::control::tests::control;
+    use crate::registry::{PeerDef, PeerDir};
+
+    fn key(seed: u8) -> VerifyingKey {
+        ed25519_dalek::SigningKey::from_bytes(&[seed; 32]).verifying_key()
+    }
+
+    fn upstream(site: &str, allow_config: bool, allow_flow_config: bool) -> PeerDef {
+        PeerDef {
+            site: site.into(),
+            dir: PeerDir::Upstream,
+            endpoint: "quic/x:1".into(),
+            ca_pem: String::new(),
+            enabled: true,
+            created: 0,
+            via: Vec::new(),
+            cert_pem: String::new(),
+            enroll: String::new(),
+            key_sha256: String::new(),
+            allow_config,
+            allow_flow_config,
+        }
+    }
+
+    fn one(site: &str, k: VerifyingKey) -> KeySet {
+        BTreeMap::from([(site.to_owned(), vec![hex::encode(k.to_bytes())])])
+    }
+
+    /// ADR 0075: a broker's own flow key is published under `flow_config` only while a flow
+    /// uses it; an upstream's flow keys are passed on and trusted only with `allow_config` and
+    /// `allow_flow_config` on that upstream, at `config`, on `sys` and `downstream` alone.
+    #[test]
+    fn flow_keys_from_above_need_both_switches() {
+        let ctl = control("flow-config-trust", false, |_| {});
+        // a relayed site's flow key comes in the set of the upstream that passes it on
+        let (central_flow, top_flow) = (key(21), key(22));
+        let mut set = one("central", central_flow);
+        set.extend(one("top", top_flow));
+        ctl.apply(Op::AddPeer(upstream("central", true, false)))
+            .unwrap();
+        ctl.apply(Op::SetSigners {
+            upstream: "central".into(),
+            keys: one("central", key(20)),
+            config: one("central", key(20)),
+            flow_config: set,
+        })
+        .unwrap();
+        let trusted = |section: &str| -> Vec<VerifyingKey> {
+            ctl.upstream_flow_trust(section)
+                .into_iter()
+                .map(|k| k.key)
+                .collect()
+        };
+        // allow_config alone: no flow key is trusted or passed on
+        assert!(trusted("sys").is_empty() && trusted("downstream").is_empty());
+        assert!(ctl.signing_keys().flow_config.is_empty());
+        // both switches: trusted at config, scoped to this site's sys and downstream
+        ctl.apply(Op::SetPeerAllowFlowConfig {
+            site: "central".into(),
+            on: true,
+        })
+        .unwrap();
+        for section in ["sys", "downstream"] {
+            let keys = ctl.upstream_flow_trust(section);
+            assert_eq!(keys.len(), 2, "{section}");
+            for k in &keys {
+                assert_eq!(k.cap, Perm::Config);
+                assert_eq!(k.scopes, [format!("wy/s/{section}")]);
+            }
+        }
+        // never where the engine, the storage or a reader of `auth` looks
+        for section in ["dataflows", "storage", "upstream", "pub"] {
+            assert!(trusted(section).is_empty(), "{section}");
+        }
+        for section in ["sys", "downstream", "dataflows", "storage"] {
+            assert!(
+                !ctl.upstream_trust(section)
+                    .iter()
+                    .any(|k| k.key == central_flow || k.key == top_flow),
+                "{section}"
+            );
+        }
+        assert!(!ctl
+            .section_keys("x", &[("wy/s/dataflows".into(), Perm::Config)])
+            .iter()
+            .any(|k| k.key == central_flow));
+        // the links' trust and the admin's take them
+        assert!(ctl.link_trust().1.iter().any(|k| k.key == central_flow));
+        // passed on below: the upstream's flow keys (every hop allows them so far); no own key
+        // while no flow has config targets
+        let published = ctl.signing_keys().flow_config;
+        assert_eq!(published.keys().collect::<Vec<_>>(), ["central", "top"]);
+        let own = key(23);
+        ctl.set_flow_config_key(Arc::new(move || Some(own)));
+        assert_eq!(
+            ctl.signing_keys().flow_config["s"],
+            [hex::encode(own.to_bytes())]
+        );
+        ctl.set_flow_config_key(Arc::new(|| None));
+        assert!(!ctl.signing_keys().flow_config.contains_key("s"));
+        // allow_config off again: allow_flow_config alone gives nothing
+        ctl.apply(Op::SetPeerAllowConfig {
+            site: "central".into(),
+            on: false,
+        })
+        .unwrap();
+        assert!(trusted("sys").is_empty());
+        assert!(ctl.signing_keys().flow_config.is_empty());
+    }
 }

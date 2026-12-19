@@ -14,7 +14,8 @@ wyrm_core::name_enum! {
 
 impl Control {
     /// Keys a link verifies `ptok`s with: the admin keys, and capped keys
-    /// (`link_keys` plus the signing key of every agent link, at `write`).
+    /// (`link_keys` plus the signing key of every agent link, at `write`; upstream sites'
+    /// keys as `upstream_trust` says and their flow keys as `upstream_flow_trust` says).
     pub(super) fn link_trust(&self) -> (Vec<VerifyingKey>, Vec<wyrm_link_sdk::LimitedKey>) {
         let mut limited = self.cfg.link_keys.clone();
         limited.extend(self.agent_limited_keys());
@@ -22,6 +23,7 @@ impl Control {
         limited.extend(self.scheduler_limited_key());
         limited.extend(self.dql_limited_key());
         limited.extend(self.upstream_trust("downstream"));
+        limited.extend(self.upstream_flow_trust("downstream"));
         (self.cfg.admin_keys.clone(), limited)
     }
 

@@ -435,6 +435,8 @@ impl Control {
             .extend(self.cfg.control_keys.iter().copied());
         // upstream sites with `allow_config` (ADR 0018)
         lcfg.limited_keys = self.upstream_trust("sys");
+        // the flow keys of upstream sites with `allow_flow_config` (ADR 0075)
+        lcfg.limited_keys.extend(self.upstream_flow_trust("sys"));
         // each history sink's link, on its sink's node alone (ADR 0026)
         lcfg.limited_keys.extend(self.sink_limited_keys());
         lcfg.open_actions = vec!["hello".into(), "enroll".into()];

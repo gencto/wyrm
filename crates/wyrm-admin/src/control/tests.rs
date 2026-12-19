@@ -1080,6 +1080,7 @@ fn json5_peers_shadow_runtime_ones() {
         enroll: String::new(),
         key_sha256: String::new(),
         allow_config: false,
+        allow_flow_config: false,
     };
     let config = crate::acl::Peers {
         upstream: vec!["cloud".into()],

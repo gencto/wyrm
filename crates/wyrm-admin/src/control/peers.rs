@@ -34,6 +34,9 @@ pub struct UpstreamConf {
     /// Its users may run `config` actions on our site: `sys`, links,
     /// flows, storage (ADR 0018).
     pub allow_config: bool,
+    /// Its dataflows may run `config` actions on our `sys` and `downstream` (ADR 0075); in
+    /// force only with `allow_config`.
+    pub allow_flow_config: bool,
 }
 
 /// Largest accepted CA certificate (PEM).
@@ -171,6 +174,7 @@ pub(super) async fn declare_peers(ctx: &LinkCtx, ctl: &Control) -> wyrm_link_sdk
             key_sha256: "",
             enabled: true,
             allow_config: u.allow_config,
+            allow_flow_config: u.allow_flow_config,
         };
         declare_upstream(ctx, &shown, false).await?;
     }
@@ -249,6 +253,7 @@ pub(super) struct Upstream<'a> {
     pub(super) key_sha256: &'a str,
     pub(super) enabled: bool,
     pub(super) allow_config: bool,
+    pub(super) allow_flow_config: bool,
 }
 
 impl<'a> Upstream<'a> {
@@ -265,6 +270,7 @@ impl<'a> Upstream<'a> {
             key_sha256: &d.key_sha256,
             enabled: d.enabled,
             allow_config: d.allow_config,
+            allow_flow_config: d.allow_flow_config,
         }
     }
 }
@@ -323,6 +329,22 @@ pub(super) async fn declare_upstream(
     )
     .await?;
     ctx.update(&ac, Value::Bool(u.allow_config), Quality::Good, t)
+        .await?;
+    // what its dataflows may do here (ADR 0075)
+    let afc = format!("{p}/allow_flow_config");
+    let mut flow_on = NodeMeta::leaf(TypeCode::Bool);
+    if runtime {
+        flow_on = flow_on.writable(Writable::Config);
+    }
+    ctx.declare_node(
+        &afc,
+        flow_on.attr(
+            "description",
+            "Its dataflows may run config actions here (sys and links); only with allow_config",
+        ),
+    )
+    .await?;
+    ctx.update(&afc, Value::Bool(u.allow_flow_config), Quality::Good, t)
         .await?;
     if runtime {
         declare_remove(ctx, &p).await?;
@@ -446,6 +468,9 @@ impl Control {
                     p.upstream.push(d.site.clone());
                     if d.allow_config {
                         p.config_from.push(d.site.clone());
+                        if d.allow_flow_config {
+                            p.flow_config_from.push(d.site.clone());
+                        }
                     }
                 }
                 PeerDir::Upstream => {}
@@ -566,6 +591,7 @@ impl Control {
                     cert: self.peer_file(&d.site, "cert.pem"),
                     key: self.peer_file(&d.site, "key"),
                     allow_config: d.allow_config,
+                    allow_flow_config: d.allow_flow_config,
                 });
             }
         }

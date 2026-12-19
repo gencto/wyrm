@@ -502,6 +502,7 @@ impl Admin {
             enroll: url.to_owned(),
             key_sha256,
             allow_config,
+            allow_flow_config: false,
         };
         if let Err(e) = self.ctl.apply(Op::AddPeer(def.clone())) {
             self.drop_peer_secrets(&store, site, "the upstream was not added");
@@ -789,6 +790,44 @@ impl Admin {
         self.ctx
             .update(
                 &format!("upstream/{site}/enabled"),
+                Value::Bool(on),
+                Quality::Good,
+                now_us(),
+            )
+            .await?;
+        self.ctl.schedule_reload();
+        Ok(())
+    }
+
+    /// `upstream/<site>/allow_flow_config` of a runtime upstream site (ADR 0075): this
+    /// broker's trust in that site's flow key follows on the rebuild, while `allow_config` is
+    /// on too.
+    pub(super) async fn allow_flow_config(
+        &self,
+        site: &str,
+        on: bool,
+        sub: &str,
+    ) -> wyrm_link_sdk::Result<()> {
+        self.ctl
+            .apply(Op::SetPeerAllowFlowConfig {
+                site: site.to_owned(),
+                on,
+            })
+            .map_err(|_| {
+                LinkError::not_supported(
+                    "not a runtime upstream peer; peers from wyrmd.json5 are changed there",
+                )
+            })?;
+        self.ctl.record(
+            sub,
+            AuditOp::PeerAllowFlowConfig,
+            site,
+            Status::Ok,
+            &on.to_string(),
+        );
+        self.ctx
+            .update(
+                &format!("upstream/{site}/allow_flow_config"),
                 Value::Bool(on),
                 Quality::Good,
                 now_us(),

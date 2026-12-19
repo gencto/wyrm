@@ -225,6 +225,9 @@ pub struct ConfigLink {
 #[cfg(test)]
 type UpdateSaved = Box<dyn Fn(&Control) + Send + Sync>;
 
+/// The flow engine's key while a flow has config targets on sites below ([`Control::set_flow_config_key`]).
+pub type FlowConfigKey = Arc<dyn Fn() -> Option<VerifyingKey> + Send + Sync>;
+
 pub struct Control {
     cfg: ControlConfig,
     store: Mutex<Store<Registry>>,
@@ -248,6 +251,9 @@ pub struct Control {
     /// Broker start (unix seconds), `sys/start_time`; survives reloads.
     started: u64,
     role_grants: Mutex<Option<Arc<dyn RoleGrants>>>,
+    /// The flow key this broker publishes for the sites below while a flow has config targets
+    /// there (ADR 0075, [`Control::set_flow_config_key`]).
+    flow_config_key: Mutex<Option<FlowConfigKey>>,
     /// The repository index: `None` until fetched, then the entries or why
     /// it failed. Fetched in the background on every broker build.
     repo: Mutex<Option<Result<Vec<packages::RepoEntry>, String>>>,
@@ -435,6 +441,7 @@ impl Control {
             peers: Mutex::new(PeerConfig::default()),
             started: now_s(),
             role_grants: Mutex::new(None),
+            flow_config_key: Mutex::new(None),
             repo: Mutex::new(None),
             inflight: Default::default(),
             closing: Default::default(),
@@ -511,6 +518,24 @@ impl Control {
 
     /// The user gateway's roles for `sys` Get/Update Permissions; set before
     /// the broker starts.
+    /// Where the flow key comes from that `sys/signing_keys` publishes under `flow_config`
+    /// (ADR 0075): asked at each answer, `None` while no flow has config targets below.
+    pub fn set_flow_config_key(&self, key: FlowConfigKey) {
+        *self
+            .flow_config_key
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = Some(key);
+    }
+
+    fn flow_config_key(&self) -> Option<VerifyingKey> {
+        let f = self
+            .flow_config_key
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()?;
+        f()
+    }
+
     pub fn set_role_grants(&self, r: Arc<dyn RoleGrants>) {
         *self.role_grants.lock().unwrap_or_else(|p| p.into_inner()) = Some(r);
     }
