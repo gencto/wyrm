@@ -42,7 +42,8 @@ nodes, and it is kin to the dragon on Zenoh's logo.
 - 14 ready-made flows in [`examples/flows`](examples/flows/README.md): a threshold alarm, running hours, daily energy, a schedule setpoint and more. A test compiles and runs each one.
 - Every deployed flow shows its counters in `dataflows/<id>/~val.stats`: samples, drops, restarts and command results ([ADR 0045](docs/adr/0045-flow-metrics.md)).
 - An embedded historian with watch groups, rollups and one file per day ([history](docs/history.md)).
-- Built-in links: a scheduler (weekly schedules, special days, overrides; [scheduler](docs/scheduler.md)), alarms (classes, acknowledgement, escalation, export; [alarm](docs/alarm.md)), DQL (live tables over many points; [dql](docs/dql.md)) and uplink (MQTT UNS, Sparkplug B, ThingsBoard, Azure IoT Hub, AWS IoT Core; [uplink](docs/uplink.md)).
+- Built-in links: a scheduler (weekly schedules, special days, overrides; [scheduler](docs/scheduler.md)), alarms (classes, acknowledgement, escalation, export; [alarm](docs/alarm.md)), and DQL (live tables over many points; [dql](docs/dql.md)).
+- Platform links, one per platform: MQTT UNS, Sparkplug B, ThingsBoard, Azure IoT Hub, AWS IoT Core, Home Assistant ([uplink](docs/uplink.md)).
 
 **Many sites**
 - Brokers form chains and stars over QUIC with mTLS. A downstream broker enrolls with its upstream, and the upstream reads it and commands it as the downstream allows ([broker reference](docs/broker.md#two-brokers)).

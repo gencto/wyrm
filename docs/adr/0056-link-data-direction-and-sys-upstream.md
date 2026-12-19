@@ -64,3 +64,5 @@ As built in Studio, beside the text above: *Add output* shows only the choices o
 1. The direction comes from the category ("в категорію занесем").
 2. File stores and Messaging are `both` ("оба").
 3. `sys/upstream` gets `add_output` ("давай додамо додати вивід до sys/upstream"); the Studio layout of decision 5 is proposed, not yet answered.
+
+Amended 2026-12-19 by ADR 0074: no output is built into the broker outside `sys/links`. The uplink is six platform links (`uplink-<platform>`), each a row of `attr.outputs` as any other output, with `builtin: false` (the field stays for its readers). A platform link's root has `status`, `error`, `last_sent` and `backlog` for all its upstreams, so point 4 is read at `downstream/<link>/…` as for a history sync link; each upstream keeps its own leaves below.

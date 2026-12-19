@@ -189,13 +189,16 @@ messenger and history sync apps check the same.
   history sync links. Every broker runs one at `wy/<site>/downstream/alarm`;
   also the packages `alarm` (WASM) and `alarm-process`. Guide:
   [`docs/alarm.md`](alarm.md).
-- **Uplink** (`links/uplink`, ADR 0035): platform upstreams, the site's live
-  values to an MQTT broker (a Unified Namespace), a Sparkplug B host,
-  ThingsBoard, Azure IoT Hub or AWS IoT Core, added with one action each as
-  an upstream broker is. Every broker runs one at
-  `wy/<site>/downstream/uplink` (`uplink.net` lists the platforms); it is
-  also a portable link in the packages `uplink` (WASM) and
-  `uplink-process`. Guide: [`docs/uplink.md`](uplink.md).
+- **Platform links** (`links/uplink-<platform>`, ADR 0035, 0074): the site's
+  live values to an MQTT broker (a Unified Namespace, `uplink-mqtt`), a
+  Sparkplug B host (`uplink-sparkplug`), ThingsBoard (`uplink-thingsboard`),
+  Azure IoT Hub (`uplink-azure`), AWS IoT Core (`uplink-aws`) or Home
+  Assistant (`uplink-homeassistant`): one link per platform on the shared
+  core `crates/wyrm-uplink`, upstreams added with one action as an upstream
+  broker is. Each is a driver of the default `wyrmd`, a WASM package
+  `uplink-<platform>` and a process package `uplink-<platform>-process`;
+  none runs until it is added (`sys/upstream ▸ add_output`) and granted
+  what it may read. Guide: [`docs/uplink.md`](uplink.md).
 - **Telegram** (`links/telegram`) and **Slack** (`links/slack`), ADR 0039: one
   link per chat platform on the shared core `crates/wyrm-messenger`. Recipients and message
   templates are nodes (text, photo, document, location, buttons, Block Kit on Slack, live

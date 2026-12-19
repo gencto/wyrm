@@ -12,7 +12,7 @@ Start with the root [README](../README.md): what WYRM is, a quick start with one
 | [scheduler.md](scheduler.md) | switch equipment on a weekly schedule, with special days and overrides |
 | [dql.md](dql.md) | collect values from many points into one table, or write them on to a target |
 | [alarm.md](alarm.md) | raise alarms from points (range, boolean, staleness, quality), acknowledge them, send the records to a central database |
-| [uplink.md](uplink.md) | send live values to an MQTT broker (UNS), a Sparkplug B host, ThingsBoard, Azure IoT Hub or AWS IoT Core |
+| [uplink.md](uplink.md) | the platform links: send live values to an MQTT broker (UNS), a Sparkplug B host, ThingsBoard, Azure IoT Hub, AWS IoT Core or Home Assistant |
 | [messenger.md](messenger.md) | send alarms and reports to chat platforms from templates and recipients; [telegram.md](telegram.md): paired users read and set points; [slack.md](slack.md): mrkdwn and Block Kit |
 | [../deploy/docker](../deploy/docker/README.md) | run the broker and links in minimal `scratch` containers; image sizes and memory |
 | [filestores.md](filestores.md) | connect S3, Google Drive, WebDAV or a local directory and move files |

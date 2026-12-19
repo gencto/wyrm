@@ -18,6 +18,8 @@ Home Assistant is the most common front end in small sites, homes and labs next 
 - Each point costs a shared list of its folder (one request per child for the whole meta) and one retained config; a restart of Home Assistant re-sends all configs.
 - Not done: device-based discovery (`homeassistant/device/<id>/config` with `cmps`), `default_entity_id`, Home Assistant device classes from units, buttons for actions (`~act`), units given as interned codes (no unit text is shown), entities of other sites taking commands, the uplink's other kinds announcing meta.
 
+- Amended 2026-12-19 by ADR 0074: Home Assistant is a link of its own (`uplink-homeassistant`) on the uplink core, so the MQTT client, the queue, the rates and the rights are still shared and not copied. The write path changed: no key that every link trusts. The link writes only where an operator grants it `write` (`sys/links/<id> ▸ grant`, ADR 0013), and every command is still within the author's `write`. The Add action is `add_upstream`; the availability topic is under the link's own key (`…/downstream/<link>/<name>/availability`).
+
 ## Alternatives
 - **Meta in the `mqtt` kind as a flag.** One kind with two formats is harder to read in forms and in the code; a kind of its own keeps `add_mqtt` a plain UNS.
 - **A separate Home Assistant link.** It would duplicate the MQTT client, the queue, rates and rights the uplink has; refused.

@@ -14,7 +14,7 @@ its `data_dir` and from its links:
 |---|---|---|
 | Links, ACL, PKI, tokens, peers, profiles, flow definitions, users, history settings | the control-plane WAL (`state/`, `flows/`, `gateway/`, `audit/`), every append `fsync`ed; a snapshot only speeds the start up | nothing; a record cut off at the end (a crash while it was written) is dropped, `wyrmd verify` shows it as a torn last record |
 | The node tree and `~val` | the links: each one re-declares its subtree and its last values when it sees the broker's liveliness token `wy/<site>/sys/broker` again | nothing; values are back as soon as each link polls again |
-| Values of `storage`, scheduler events, alarm records, DQL queries, uplinks, runtime edits of drivers | their redb files and sealed stores in `data_dir` (every write is synced) | nothing |
+| Values of `storage`, scheduler events, alarm records, DQL queries, the platform links' upstreams, runtime edits of drivers | their redb files and sealed stores in `data_dir` (every write is synced) | nothing |
 | History rows | `history/days/*.redb` | the rows still in the write buffer: up to `buffer_flush_time` of each watch group (5 s by default) |
 | Gateway sessions | nothing: users log in again (the explorer's client reconnects and reopens its streams) | all |
 | A `set` or an action in flight | nothing: the caller gets an error and repeats it | that one request |
@@ -705,8 +705,9 @@ where the builder had a page of its own until 2026-11-29, sends to
 install page:
 
 - the board (step 1, "Where it runs");
-- the links (step 2): the built-in drivers, the broker's own links (the
-  scheduler, alarms, DQL and uplink), and the packages the image carries. A
+- the links (step 2): the built-in drivers (the platform links among them),
+  the broker's own links (the scheduler, alarms and DQL), and the packages
+  the image carries. A
   link the image does not carry is left out of the image and named beside
   Build: install it from Studio once the broker runs. An image runs every
   link inside the broker;
@@ -983,7 +984,7 @@ failover.
 Two brokers of one site on two hosts, one active, one following. The
 standby copies the control plane (the registry, flow definitions, gateway
 users), `secrets.bin`, the link tokens, the links' private data (the
-sealed stores of the scheduler, alarm, DQL and uplink links, runtime edits
+sealed stores of the scheduler, alarm, DQL and platform links, runtime edits
 of drivers, the agent's store), the installed packages, the seed's
 `seed.done` and `seed.progress.json`, and the broker storage and the
 historian's rows as they change, and takes over when
@@ -1091,7 +1092,7 @@ wrote while it was active is moved aside on that host, not merged:
 - registry, flow and user records: as `state.stale.<n>` (and
   `flows/state.stale.<n>`, `gateway/users.stale.<n>`);
 - files the active does not hold or holds otherwise (sealed stores of the
-  scheduler, alarm, DQL and uplink links, driver edits, packages): into
+  scheduler, alarm, DQL and platform links, driver edits, packages): into
   `standby/stale/<t_ms>/files/`;
 - a broker storage tree that differs from the active's: exported as
   `standby/stale/<t_ms>/storage.json` (the format of the storage's
