@@ -23352,6 +23352,51 @@ class S {
       args: [days, label, name],
     );
   }
+
+  /// `{site} does not answer. Shown: the last it answered, {ago}.`
+  String staleAway(Object site, Object ago) {
+    return Intl.message(
+      '$site does not answer. Shown: the last it answered, $ago.',
+      name: 'staleAway',
+      desc: '',
+      args: [site, ago],
+    );
+  }
+
+  /// `{site} does not answer. Shown: the last it answered.`
+  String staleAwayNoAge(Object site) {
+    return Intl.message(
+      '$site does not answer. Shown: the last it answered.',
+      name: 'staleAwayNoAge',
+      desc: '',
+      args: [site],
+    );
+  }
+
+  /// `Shown: the answers of {site} kept {ago}. Reading them again…`
+  String staleCached(Object site, Object ago) {
+    return Intl.message(
+      'Shown: the answers of $site kept $ago. Reading them again…',
+      name: 'staleCached',
+      desc: '',
+      args: [site, ago],
+    );
+  }
+
+  /// `last seen {ago}`
+  String lastSeen(Object ago) {
+    return Intl.message(
+      'last seen $ago',
+      name: 'lastSeen',
+      desc: '',
+      args: [ago],
+    );
+  }
+
+  /// `unknown`
+  String get stateUnknown {
+    return Intl.message('unknown', name: 'stateUnknown', desc: '', args: []);
+  }
 }
 
 class AppLocalizationDelegate extends LocalizationsDelegate<S> {

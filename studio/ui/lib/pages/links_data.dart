@@ -55,7 +55,11 @@ enum LinkStateWord {
   connected,
   stopping,
   stopped,
-  failed;
+  failed,
+
+  /// What the site answered is not live: its state now is not known
+  /// (docs/design/specs/offline.md §2).
+  unknown;
 
   String get label => switch (this) {
     installed => S.current.stateInstalled,
@@ -64,13 +68,21 @@ enum LinkStateWord {
     stopping => S.current.stateStopping,
     stopped => S.current.stateStopped,
     failed => S.current.stateFailed,
+    unknown => S.current.stateUnknown,
   };
 
   Tone get tone => switch (this) {
     connected => Tone.good,
     starting || stopping => Tone.warn,
     failed => Tone.bad,
-    installed || stopped => Tone.neutral,
+    installed || stopped || unknown => Tone.neutral,
+  };
+
+  /// A ring on its way, dashed when not known, else a dot.
+  Mark get mark => switch (this) {
+    unknown => Mark.dashed,
+    starting || stopping => Mark.ring,
+    _ => Mark.dot,
   };
 }
 

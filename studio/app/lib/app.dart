@@ -7,6 +7,7 @@ import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ui/theme/common.dart';
 
+import 'connectors/stale_clock_connector.dart';
 import 'connectors/step_up_dialog_connector.dart';
 import 'connectors/toast_stack_connector.dart';
 import 'connectors/top_level_page_connector.dart';
@@ -45,24 +46,28 @@ class AppConnector extends StatelessWidget {
       // NavigateAction.navigatorKey, wired in run_env), ToastStackConnector
       // the toasts, TopLevelPageConnector paints the barrier / no-internet
       // overlays over everything.
+      // StaleClockConnector moves the clock on while what is shown is not
+      // live, so the age a banner tells moves on (offline.md §2).
       builder: (context, child) => WindowControlsConnector(
-        child: TopLevelPageConnector(
-          child: ExceptionDialog<AppState>(
-            onShowUserExceptionDialog: showUserException,
-            child: Stack(
-              children: [
-                Positioned.fill(child: child ?? const SizedBox.shrink()),
-                // Quiet failures and successes, bottom right, over every
-                // page (docs/design/specs/errors.md §4).
-                const Positioned(
-                  right: 20,
-                  bottom: 20,
-                  child: ToastStackConnector(),
-                ),
-                // A request the gateway wants confirmed (ADR 0050 §1.3),
-                // over every page.
-                const Positioned.fill(child: StepUpDialogConnector()),
-              ],
+        child: StaleClockConnector(
+          child: TopLevelPageConnector(
+            child: ExceptionDialog<AppState>(
+              onShowUserExceptionDialog: showUserException,
+              child: Stack(
+                children: [
+                  Positioned.fill(child: child ?? const SizedBox.shrink()),
+                  // Quiet failures and successes, bottom right, over every
+                  // page (docs/design/specs/errors.md §4).
+                  const Positioned(
+                    right: 20,
+                    bottom: 20,
+                    child: ToastStackConnector(),
+                  ),
+                  // A request the gateway wants confirmed (ADR 0050 §1.3),
+                  // over every page.
+                  const Positioned.fill(child: StepUpDialogConnector()),
+                ],
+              ),
             ),
           ),
         ),

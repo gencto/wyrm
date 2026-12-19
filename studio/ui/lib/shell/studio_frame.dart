@@ -67,25 +67,60 @@ enum SiteTie {
 }
 
 /// A site of the switcher.
+/// Why the site on screen shows answers that are not live
+/// (docs/design/specs/offline.md §2).
+enum StaleCause {
+  /// The gateway socket is lost.
+  lost,
+
+  /// Its broker does not answer.
+  away,
+
+  /// Its answers come from the cache and are read again.
+  cached,
+}
+
+/// The shell's banner while what is shown is not live.
+final class StaleNoticeVm extends Equatable {
+  const StaleNoticeVm(this.cause, {this.since, this.now});
+
+  /// The gateway socket is lost, nothing else known.
+  static const lost = StaleNoticeVm(StaleCause.lost);
+
+  final StaleCause cause;
+
+  /// Since when it is stale, when known.
+  final DateTime? since;
+
+  /// The time its age is told at (`clock.now`).
+  final DateTime? now;
+
+  @override
+  List<Object?> get props => [cause, since, now];
+}
+
 final class SiteChoiceVm extends Equatable {
   const SiteChoiceVm({
     required this.site,
     required this.tie,
     this.via,
-    this.away = false,
+    this.state = SiteMark.up,
   });
 
   final String site;
   final SiteTie tie;
 
+  /// Whether its broker answers (docs/design/specs/offline.md §2).
+  final SiteMark state;
+
   /// Its broker does not answer the one above it.
-  final bool away;
+  bool get away => state == SiteMark.away;
 
   /// The site it is reached through, when not directly.
   final String? via;
 
   @override
-  List<Object?> get props => [site, tie, via, away];
+  List<Object?> get props => [site, tie, via, state];
 }
 
 /// A staged change, with the level it needs and the user's on its key.
@@ -202,7 +237,7 @@ final class StudioFrameVm extends Equatable {
     this.home = true,
     this.via = const [],
     this.sites = const [],
-    this.connected = true,
+    this.stale,
     this.changes = 0,
     this.problemsCount,
     this.problemsBad = false,
@@ -232,7 +267,13 @@ final class StudioFrameVm extends Equatable {
   /// The sites it is reached through.
   final List<String> via;
   final List<SiteChoiceVm> sites;
-  final bool connected;
+
+  /// What is shown is not live, and why (docs/design/specs/offline.md
+  /// §2); null while it is live.
+  final StaleNoticeVm? stale;
+
+  /// The gateway socket is up.
+  bool get connected => stale?.cause != StaleCause.lost;
   final int changes;
   final String user;
   final String role;
@@ -278,7 +319,7 @@ final class StudioFrameVm extends Equatable {
     home,
     via,
     sites,
-    connected,
+    stale,
     changes,
     user,
     role,
@@ -365,6 +406,27 @@ class StudioFrame extends StatelessWidget {
   /// A key below the site (`downstream/plc1/t1`).
   static String _relative(String key) => key.split('/').skip(2).join('/');
 
+  /// The banner's words while what is shown is not live; null while it is.
+  String? get _staleWords {
+    final s = S.current;
+    final n = vm.stale;
+    final since = n?.since;
+    final ago = since == null
+        ? null
+        : Formats.ago(since, now: _laterOf(n?.now, since));
+    return switch ((n?.cause, ago)) {
+      (null, _) => null,
+      (StaleCause.lost, _) => s.offline,
+      (StaleCause.away, final a?) => s.staleAway(vm.site, a),
+      (StaleCause.away, null) => s.staleAwayNoAge(vm.site),
+      (StaleCause.cached, final a) => s.staleCached(vm.site, a ?? s.agoNow),
+    };
+  }
+
+  /// [now], or [since] when the clock has not ticked past it yet.
+  static DateTime _laterOf(DateTime? now, DateTime since) =>
+      now == null || now.isBefore(since) ? since : now;
+
   TopBarVm get _topBar {
     final s = S.current;
     final siteAway = vm.sites.any((c) => c.away && c.site == vm.site);
@@ -378,7 +440,7 @@ class StudioFrame extends StatelessWidget {
           SiteItemVm(
             site: c.site,
             current: c.site == vm.site,
-            away: c.away,
+            state: c.state,
             detail: switch (c.tie) {
               SiteTie.self => s.thisBroker,
               SiteTie.upstream => s.upstream,
@@ -493,7 +555,7 @@ class StudioFrame extends StatelessWidget {
       selected: tabs.contains(active) ? tabs.indexOf(active) : 0,
       onSelect: (i) => onTab(tabs[i]),
       more: s.more,
-      offline: vm.connected ? null : s.offline,
+      offline: _staleWords,
       rail: [
         for (final t in tabs)
           RailItemVm(

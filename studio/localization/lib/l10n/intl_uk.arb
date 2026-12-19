@@ -2856,5 +2856,10 @@
     "unlockVia": "{last} · через {method}",
     "unlockUseSso": "Увійти через {label}",
     "unlockDueSsoTitle": "{site} просить входу через {label} кожні {days} днів",
-    "unlockDueSsoText": "Від останнього входу через {label} тут минуло {days} днів. Після нього {name} знову працює."
+    "unlockDueSsoText": "Від останнього входу через {label} тут минуло {days} днів. Після нього {name} знову працює.",
+    "staleAway": "{site} не відповідає. Показано: останнє, що він відповів, {ago}.",
+    "staleAwayNoAge": "{site} не відповідає. Показано: останнє, що він відповів.",
+    "staleCached": "Показано: відповіді {site}, збережені {ago}. Читаю їх знову…",
+    "lastSeen": "востаннє {ago}",
+    "stateUnknown": "невідомо"
 }

@@ -97,6 +97,8 @@ import 'package:models/site_reach.dart';
 import 'package:models/site_relation.dart';
 import 'package:models/sso_step.dart';
 import 'package:models/staged_change.dart';
+import 'package:models/stale_note.dart';
+import 'package:models/stale_reason.dart';
 import 'package:models/standby_state.dart';
 import 'package:models/step_up_request.dart';
 import 'package:models/studio_error.dart';
@@ -1547,8 +1549,12 @@ extension LinksTables on Selectors {
   );
 
   /// The state of [link]: its live `sys/links/<id>/state` when watched,
-  /// else what was read with the list.
-  LinkState stateOfLink(LinkInfo link) => _states[link.id] ?? link.state;
+  /// else what was read with the list; null (not known) while what the
+  /// site answered is not live (docs/design/specs/offline.md §2).
+  LinkState? stateOfLink(LinkInfo link) =>
+      site.freshnessOf(site.viewed ?? '') == Freshness.live
+      ? _states[link.id] ?? link.state
+      : null;
 
   /// The link [id] was connected when the list was read.
   bool linkListedConnected(String id) =>
@@ -1736,6 +1742,8 @@ extension SelectBrokerHealth on Selectors {
       if (links.table[id] case final l?)
         if (l.mode == LinkMode.external &&
             l.origin == LinkOrigin.runtime &&
+            // a state not known now offers nothing to clear
+            stateOfLink(l) != null &&
             stateOfLink(l) != LinkState.connected)
           l,
   ];
@@ -2318,6 +2326,11 @@ extension type SelectSite(AppState _state) {
         (c) => c.site == site && c.parent != null && c.node != null,
       );
 
+  /// Whether the broker of each site of the switcher answers.
+  Map<String, SiteReach> get siteReaches => {
+    for (final c in _state.site.choices) c.site: siteReachOf(_state, c.site),
+  };
+
   /// Whether the broker of [site] answers, as far as Studio can tell now
   /// (unknown while the socket is lost).
   SiteReach reachOf(String site) => siteReachOf(_state, site);
@@ -2328,13 +2341,45 @@ extension type SelectSite(AppState _state) {
   /// Since when the answers of [site] are stale; null while live.
   DateTime? staleSince(String site) => staleSinceOf(_state, site);
 
+  /// The broker of the site on screen answers: the gateway is up and the
+  /// site is not away (answers from the cache do not make it offline).
+  bool get viewedAnswers =>
+      _state.site.connected &&
+      siteReachOf(_state, _state.site.current ?? _state.site.name ?? '') !=
+          SiteReach.away;
+
   /// How current the answers of the site on screen are.
   Freshness get viewedFreshness =>
       siteFreshnessOf(_state, _state.site.current ?? _state.site.name ?? '');
 
+  /// Why the answers of the site on screen are not live; null while they
+  /// are.
+  StaleReason? get viewedStale {
+    final viewed = _state.site.current ?? _state.site.name ?? '';
+    if (!_state.site.connected) {
+      return StaleReason.lost;
+    }
+    if (siteFreshnessOf(_state, viewed) == Freshness.live) {
+      return null;
+    }
+    return siteReachOf(_state, viewed) == SiteReach.away
+        ? StaleReason.away
+        : StaleReason.cached;
+  }
+
   /// Since when the answers of the site on screen are stale.
   DateTime? get viewedStaleSince =>
       staleSinceOf(_state, _state.site.current ?? _state.site.name ?? '');
+
+  /// What the shell's banner tells; null while the site on screen is live.
+  StaleNote? get staleNote => switch (viewedStale) {
+    null => null,
+    final r => StaleNote(
+      reason: r,
+      since: viewedStaleSince,
+      now: _state.clock.now,
+    ),
+  };
 
   /// The user logged in, by name (`user:olena@plant` → `olena`), else the
   /// user of the log-in form.

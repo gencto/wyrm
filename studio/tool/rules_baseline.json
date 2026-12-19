@@ -69,6 +69,7 @@
     "app/lib/connectors/security_dialog_connector.dart": 103,
     "app/lib/connectors/sites_page_connector.dart": 87,
     "app/lib/connectors/splash_page_connector.dart": 15,
+    "app/lib/connectors/stale_clock_connector.dart": 47,
     "app/lib/connectors/step_up_dialog_connector.dart": 94,
     "app/lib/connectors/studio_page_connector.dart": 174,
     "app/lib/connectors/system_page_connector.dart": 289,

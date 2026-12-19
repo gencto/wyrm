@@ -261,6 +261,7 @@ ExplorerShown _shownOf(
         (connected ? NodeState.connected : NodeState.offline).pill(
           ring: false,
         ),
+      UnknownPill() => NodeState.unknown.pill(),
       DriverPill(:final name, :final status) => StatusPillVm(
         label: name,
         tone: status.tone,
@@ -398,7 +399,7 @@ TreeRowVm _treeRow(_Read r, ExplorerTreeRow row) => TreeRowVm(
   selected: row.selected,
   marked: row.marked,
   mode: row.mode?.tag,
-  state: row.linkState?.node,
+  state: row.stateUnknown ? NodeState.unknown : row.linkState?.node,
   count: row.count,
   hasHistory: row.info?.hasHistory ?? false,
   staged: row.staged,

@@ -10,7 +10,10 @@ enum NodeState {
   starting(Tone.warn),
   failed(Tone.bad),
   stopped(Tone.neutral),
-  offline(Tone.bad);
+  offline(Tone.bad),
+
+  /// What it was read as is not live (docs/design/specs/offline.md §2).
+  unknown(Tone.neutral);
 
   const NodeState(this.tone);
 
@@ -22,13 +25,18 @@ enum NodeState {
     failed => S.current.stateFailed,
     stopped => S.current.stateStopped,
     offline => S.current.stateOffline,
+    unknown => S.current.stateUnknown,
   };
 
   /// A link's pill rings while it is on its way; a broker's is a dot.
   StatusPillVm pill({bool ring = true}) => StatusPillVm(
     label: label,
     tone: tone,
-    mark: ring && tone == Tone.warn ? Mark.ring : Mark.dot,
+    mark: this == unknown
+        ? Mark.dashed
+        : ring && tone == Tone.warn
+        ? Mark.ring
+        : Mark.dot,
   );
 }
 

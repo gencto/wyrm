@@ -24,7 +24,7 @@ void main() {
             site: 'plant',
             detail: 'via edge',
             current: true,
-            away: true,
+            state: SiteMark.away,
           ),
         ],
         connected: connected,

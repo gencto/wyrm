@@ -17,13 +17,31 @@ import '../theme/typography.dart';
 import 'window_bar.dart';
 import 'wyrm_logo.dart';
 
+/// What the switcher knows of a site's broker (docs/design/specs/offline.md
+/// §2): its mark's shape and tone.
+enum SiteMark {
+  /// It answers.
+  up(Mark.dot, Tone.good),
+
+  /// It does not answer: the word *offline* beside it.
+  away(Mark.ring, Tone.bad),
+
+  /// Nothing says now: the gateway is lost, or its state was never read.
+  unknown(Mark.dashed, Tone.neutral);
+
+  const SiteMark(this.mark, this.tone);
+
+  final Mark mark;
+  final Tone tone;
+}
+
 /// A site of the switcher.
 final class SiteItemVm extends Equatable {
   const SiteItemVm({
     required this.site,
     this.detail,
     this.current = false,
-    this.away = false,
+    this.state = SiteMark.up,
   });
 
   final String site;
@@ -32,11 +50,14 @@ final class SiteItemVm extends Equatable {
   final String? detail;
   final bool current;
 
+  /// Whether its broker answers.
+  final SiteMark state;
+
   /// Its broker does not answer.
-  final bool away;
+  bool get away => state == SiteMark.away;
 
   @override
-  List<Object?> get props => [site, detail, current, away];
+  List<Object?> get props => [site, detail, current, state];
 }
 
 /// What the top bar shows.
@@ -449,8 +470,8 @@ class _SiteRow extends StatelessWidget {
           spacing: AppSpacing.siteParts,
           children: [
             StateMark(
-              mark: vm.away ? Mark.ring : Mark.dot,
-              color: vm.away ? c.bad : c.good,
+              mark: vm.state.mark,
+              color: toneColor(c, vm.state.tone),
             ),
             Expanded(
               child: Text(

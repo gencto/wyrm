@@ -5,6 +5,7 @@ import 'package:models/audit_entry.dart';
 import 'package:models/driver_status.dart';
 import 'package:models/explorer_tab.dart';
 import 'package:models/flow_summary.dart';
+import 'package:models/freshness.dart';
 import 'package:models/hist_point.dart';
 import 'package:models/link_mode.dart';
 import 'package:models/link_state.dart';
@@ -33,6 +34,8 @@ import 'decode/live_values.dart';
 import 'decode/node_glyph.dart';
 import 'decode/plain_value.dart';
 import 'decode/point_edit.dart';
+import 'failures.dart';
+import 'freshness.dart';
 import 'history_steps.dart';
 import 'kinds.dart';
 import 'labels.dart';
@@ -104,8 +107,12 @@ typedef ExplorerTreeRow = ({
   /// A link's run mode (`downstream/<l>` only).
   LinkMode? mode,
 
-  /// A link's state (`downstream/<l>` only): null with no sample yet.
+  /// A link's state (`downstream/<l>` only): null with no sample yet and
+  /// while the sample held is not live.
   Decoded<LinkState>? linkState,
+
+  /// A link's state is held but not live: drawn as not known.
+  bool stateUnknown,
   bool selected,
   bool marked,
   bool staged,
@@ -136,6 +143,12 @@ final class BrokerPill extends ExplorerPill {
   const BrokerPill({required this.connected});
 
   final bool connected;
+}
+
+/// A state read from a value that is not live (docs/design/specs/offline.md
+/// §2): the pill says it is not known now, not the last state read.
+final class UnknownPill extends ExplorerPill {
+  const UnknownPill();
 }
 
 /// A connection's or a device's framework `status`: its enum name as the
@@ -639,15 +652,26 @@ extension type ExplorerView(AppState _state) {
   LinkMode? linkModeOf(String key) =>
       _isLink(key) ? _state.links.table[key.split('/').last]?.mode : null;
 
-  /// A link's state, from `sys/links/<id>/state`; null with no sample.
+  /// A link's state, from `sys/links/<id>/state`; null with no sample, and
+  /// while the sample held is not live (it says nothing of the state now,
+  /// docs/design/specs/offline.md §2).
   Decoded<LinkState>? linkStateOf(String key) {
     if (!_isLink(key)) {
       return null;
     }
-    final v =
-        _state.live.values['$root/sys/links/${key.split('/').last}/state'];
-    return v == null ? null : linkStateSampleOf(v.value);
+    final at = '$root/sys/links/${key.split('/').last}/state';
+    final v = _state.live.values[at];
+    return v == null || !_live(at) ? null : linkStateSampleOf(v.value);
   }
+
+  /// A sample of the link [key]'s state is held, live or not.
+  bool _linkStateHeld(String key) => _state.live.values.containsKey(
+    '$root/sys/links/${key.split('/').last}/state',
+  );
+
+  /// The value of [key] is live: its site answers and the cache does not
+  /// hold it alone.
+  bool _live(String key) => freshnessOfKey(_state, key) == Freshness.live;
 
   /// The reads of [key] that failed: its value, its list, its `~meta`
   /// (docs/design/specs/errors.md §4).
@@ -705,6 +729,8 @@ extension type ExplorerView(AppState _state) {
         count: open && kids.isNotEmpty ? kids.length : null,
         mode: linkModeOf(key),
         linkState: linkStateOf(key),
+        stateUnknown:
+            _isLink(key) && _linkStateHeld(key) && linkStateOf(key) == null,
         selected: key == selected,
         marked: _nodes.marked.contains(key),
         staged: _staged(key),
@@ -886,13 +912,17 @@ extension type ExplorerView(AppState _state) {
       return null;
     }
     if (_flow case final f?) {
-      return FlowPill(f);
+      return _live(s) ? FlowPill(f) : const UnknownPill();
     }
     if (linkStateOf(s) case final l?) {
       return LinkPill(l);
     }
+    if (_isLink(s) && _linkStateHeld(s)) {
+      return const UnknownPill();
+    }
     if (kind == NodeKind.broker) {
       return switch (_state.live.values['$s/connected']) {
+        final _? when !_live('$s/connected') => const UnknownPill(),
         final v? => switch (brokerConnectedOf(v.value)) {
           Valid(:final value) => BrokerPill(connected: value),
           Invalid() => null,
@@ -903,6 +933,9 @@ extension type ExplorerView(AppState _state) {
     final v = _state.live.values['$s/status'];
     if (v == null) {
       return null;
+    }
+    if (!_live('$s/status')) {
+      return const UnknownPill();
     }
     final status = driverStatusSampleOf(v.value, choicesOf('$s/status'));
     return DriverPill(status.name, status.status);
@@ -1019,9 +1052,14 @@ extension type ExplorerView(AppState _state) {
     if (s == null) {
       return const [];
     }
-    final offline = !_site.connected;
+    // the site's freshness once, not per row
+    final siteLive =
+        siteFreshnessOf(_state, siteOf(s) ?? _site.viewed ?? '') ==
+        Freshness.live;
+    final restored = _state.live.restored;
     return [
-      for (final p in shownPoints) _pointRow(p, offline: offline),
+      for (final p in shownPoints)
+        _pointRow(p, offline: !siteLive || restored.contains(p.key)),
       for (final c in _state.changes.table.values)
         if (c.key == s && c.action == 'add_point') _added(c),
     ];
@@ -1403,8 +1441,10 @@ extension type ExplorerView(AppState _state) {
             ? null
             : valueOf(v, pd?.unit ?? info?.unit, choices: choices),
         fails: failsOf(point),
-        mark: !_site.connected ? PointMark.stale : _markOf(v),
-        time: _site.connected ? v?.time : null,
+        mark: _live(point) ? _markOf(v) : PointMark.stale,
+        // the time of the sample held, live or stale: a stale value says
+        // how old it is (docs/design/specs/offline.md §2)
+        time: v?.time,
         sections: pointSections(point),
         edit: writable == null
             ? null
@@ -1645,7 +1685,7 @@ extension type ExplorerView(AppState _state) {
       sample: _state.live.values[key],
       unit: _nodes.detail[key]?.unit ?? _nodes.table[key]?.unit,
       choices: choicesOf(key),
-      connected: _site.connected,
+      connected: _live(key),
     );
   }
 

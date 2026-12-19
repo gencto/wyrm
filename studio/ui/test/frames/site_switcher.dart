@@ -10,11 +10,15 @@ const longSite = 'north-wing-floor-2-substation-broker-000a';
 const switcherSites = [
   SiteItemVm(site: 'central', detail: 'upstream'),
   SiteItemVm(site: 'operion', detail: 'this broker'),
-  SiteItemVm(site: 'edge-bpim2u-72f1b3', away: true),
-  SiteItemVm(site: 'plant', detail: 'via edge-bpim2u-72f1b3', away: true),
+  SiteItemVm(site: 'edge-bpim2u-72f1b3', state: SiteMark.away),
+  SiteItemVm(
+    site: 'plant',
+    detail: 'via edge-bpim2u-72f1b3',
+    state: SiteMark.away,
+  ),
   SiteItemVm(site: 'pi'),
   SiteItemVm(site: longSite, detail: 'via pi'),
-  SiteItemVm(site: 'cell-7', detail: 'via $longSite', away: true),
+  SiteItemVm(site: 'cell-7', detail: 'via $longSite', state: SiteMark.away),
 ];
 
 /// The top bar on [site] of [switcherSites], in a window [width] wide.
@@ -35,7 +39,7 @@ Widget switcherBar({
             SiteItemVm(
               site: s.site,
               detail: s.detail,
-              away: s.away,
+              state: s.state,
               current: s.site == site,
             ),
         ],

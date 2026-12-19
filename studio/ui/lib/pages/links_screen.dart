@@ -271,7 +271,7 @@ class LinksScreen extends StatelessWidget {
         CellVm(
           title: s.label,
           tone: s.tone,
-          mark: s.tone == Tone.warn ? .ring : .dot,
+          mark: s.mark,
         ),
       ],
     );
@@ -423,7 +423,7 @@ class LinksScreen extends StatelessWidget {
       pill: StatusPillVm(
         label: l.state.label,
         tone: l.state.tone,
-        mark: l.state.tone == Tone.warn ? .ring : .dot,
+        mark: l.state.mark,
       ),
       keyName: 'sys/links/${l.id}',
       facts: [

@@ -125,7 +125,7 @@ class _Factory extends VmFactory<AppState, SystemPageConnector, _Vm>
   }) => _Vm(
     screen: SystemScreenVm(
       site: site.viewed ?? '',
-      connected: site.connected,
+      connected: site.viewedStale == null,
       broker: status.broker,
       tab: system.tab.sys,
       standby: standby.sys,

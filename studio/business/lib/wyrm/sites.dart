@@ -1,6 +1,7 @@
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:models/action_info.dart';
 import 'package:models/catalog_category.dart';
+import 'package:models/freshness.dart';
 import 'package:models/grant.dart';
 import 'package:models/known_link.dart';
 import 'package:models/link_direction.dart';
@@ -13,12 +14,14 @@ import 'package:models/quarantine_entry.dart';
 import 'package:models/site_node.dart';
 import 'package:models/site_output.dart';
 import 'package:models/site_pick.dart';
+import 'package:models/site_reach.dart';
 import 'package:models/upstream_state.dart';
 import 'package:wyrm_client/wyrm_client.dart' show Perm;
 
 import '../redux/app_state.dart';
 import 'decode/live_leaves.dart';
 import 'decode/outputs.dart';
+import 'freshness.dart';
 import 'mappers/value_text.dart';
 import 'rights.dart';
 
@@ -332,6 +335,19 @@ final class _Sites with Selectors, StateAlone {
 
   static const List<OutputLeaf> _upstreamLeaves = [.status, .error];
 
+  /// What the site on screen answered is live: a state read from it may be
+  /// drawn as the state now (docs/design/specs/offline.md §2). Else every
+  /// node whose state comes from it is drawn as not known (muted).
+  bool get _fresh =>
+      siteFreshnessOf(state, site.viewed ?? '') == Freshness.live;
+
+  /// The broker of the site on screen answers (a cache does not make it
+  /// offline).
+  bool get _viewedAnswers => site.viewedAnswers;
+
+  /// The broker of [s], a site below this one, answers.
+  bool _answers(String s) => siteReachOf(state, s) == SiteReach.reached;
+
   /// What an output shows of [o], read live; [picked] with what its tree
   /// says. A leaf not of its shape was recorded where it arrived
   /// (`warnUnreadLive`): here it is no value.
@@ -372,10 +388,14 @@ final class _Sites with Selectors, StateAlone {
       asks: a.params.isNotEmpty,
       answers: a.result != null && a.result != 'void',
     );
-    String? words(String key, OutputLeaf l) => outputWordsSampleOf(
-      live.values['$key/${l.wire}']?.value,
-      l.wire,
-    ).orNull;
+    // a word read while the site is not live says nothing of now
+    final fresh = _fresh;
+    String? words(String key, OutputLeaf l) => fresh
+        ? outputWordsSampleOf(
+            live.values['$key/${l.wire}']?.value,
+            l.wire,
+          ).orNull
+        : null;
     return OutputTreeFacts(
       add: switch (nodes.detail[at]?.actions.where(
         (a) => a.name == addUpstreamAction,
@@ -408,7 +428,8 @@ final class _Sites with Selectors, StateAlone {
   /// whose state is not read is not drawn offline.
   SiteMapNode _outputNode(SiteOutput o, SitePick self) {
     final f = _facts(o);
-    final down = f.linkState != null && f.linkState != LinkState.connected;
+    final down =
+        !_fresh || (f.linkState != null && f.linkState != LinkState.connected);
     return SiteMapNode(
       pick: SitePick(SiteNode.output, o.path),
       name: o.row.link,
@@ -466,9 +487,9 @@ final class _Sites with Selectors, StateAlone {
       SiteMapNode(
         pick: SitePick(SiteNode.upstream, p.site),
         name: p.site,
-        connected: p.connected,
+        connected: p.connected && _fresh,
         status: p.status,
-        offline: !p.connected,
+        offline: !p.connected || !_fresh,
         notRead: p.unreadable,
       ),
     for (final o in _outputs) _outputNode(o, self),
@@ -479,7 +500,7 @@ final class _Sites with Selectors, StateAlone {
         final p? => SitePick(SiteNode.upstream, p.site),
         null => null,
       },
-      offline: !site.connected,
+      offline: !_viewedAnswers,
     ),
     for (final p in of(PeerKind.downstream))
       SiteMapNode(
@@ -487,6 +508,9 @@ final class _Sites with Selectors, StateAlone {
         name: p.site,
         count: _relays(p.site, all),
         parent: self,
+        // its own `connected` above it, as the switcher reads it
+        connected: _answers(p.site),
+        offline: !_answers(p.site),
         notRead: p.unreadable,
       ),
     for (final q in waiting.whereType<QuarantineBroker>())
@@ -502,7 +526,8 @@ final class _Sites with Selectors, StateAlone {
         pick: SitePick(SiteNode.device, p.site),
         name: p.site,
         detail: p.url,
-        offline: !p.connected,
+        connected: p.connected && _fresh,
+        offline: !p.connected || !_fresh,
         parent: self,
       ),
     for (final q in waiting)
@@ -518,6 +543,8 @@ final class _Sites with Selectors, StateAlone {
         pick: SitePick(SiteNode.relayed, p.site),
         name: p.site,
         detail: p.parent,
+        connected: _answers(p.site),
+        offline: !_answers(p.site),
         parent: SitePick(SiteNode.downstream, p.parent ?? ''),
       ),
   ];
@@ -535,7 +562,7 @@ final class _Sites with Selectors, StateAlone {
       SiteNode.self => SelfDetail(
         name,
         '$root/sys',
-        connected: site.connected,
+        connected: _viewedAnswers,
         upstreams: [
           for (final p in all)
             if (p.kind == PeerKind.upstream) p.site,
@@ -550,7 +577,8 @@ final class _Sites with Selectors, StateAlone {
       SiteNode.upstream => UpstreamDetail(
         name,
         '$root/sys/upstream/$name',
-        connected: _peer(PeerKind.upstream, name)?.connected ?? false,
+        connected:
+            _fresh && (_peer(PeerKind.upstream, name)?.connected ?? false),
         url: _peer(PeerKind.upstream, name)?.url,
         status: _peer(PeerKind.upstream, name)?.status,
         allowConfig: _peer(PeerKind.upstream, name)?.allowConfig,
@@ -575,8 +603,8 @@ final class _Sites with Selectors, StateAlone {
       SiteNode.device => DeviceDetail(
         name,
         'sys/links/$name',
-        // live: the link's state as the broker publishes it now
-        connected: links.table[name]?.state == LinkState.connected,
+        // the link's state as it was listed, while that is live
+        connected: _fresh && links.table[name]?.state == LinkState.connected,
         device: links.table[name]?.device,
         branch: '$root/downstream/$name',
       ),

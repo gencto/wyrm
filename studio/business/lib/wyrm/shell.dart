@@ -1,6 +1,6 @@
 import 'package:models/node_glyph.dart';
 import 'package:models/node_info.dart';
-import 'package:models/plain_value.dart';
+import 'package:models/site_reach.dart';
 import 'package:models/staged_change.dart';
 import 'package:models/studio_error.dart';
 import 'package:models/studio_notice.dart';
@@ -8,6 +8,7 @@ import 'package:wyrm_client/wyrm_client.dart' show Perm;
 
 import '../redux/app_state.dart';
 import 'decode/node_glyph.dart';
+import 'freshness.dart';
 import 'keys.dart';
 
 /// A staged change as the review panel shows it: whether the user's grants
@@ -99,32 +100,14 @@ final class _Shell with Selectors, StateAlone {
     }.toList();
   }
 
-  /// The sites of the switcher whose broker does not answer: the point
-  /// `connected` of its node (`wy/<parent>/downstream/<node>/connected`)
-  /// reads false, or the broker it is reached through is away itself. A
-  /// point with no value yet says nothing, and neither does a site with no
-  /// node (the one logged into, an upstream).
-  Set<String> get awaySites {
-    final away = <String>{};
-    // the choices are listed hop by hop, so a parent comes before the
-    // sites below it
-    for (final c in site.choices) {
-      final parent = c.parent;
-      final node = c.node;
-      if (parent == null || node == null) {
-        continue;
-      }
-      final point = live.values['wy/$parent/downstream/$node/connected'];
-      final gone = switch (point?.value) {
-        PlainValueFlag(value: false) => true,
-        _ => false,
-      };
-      if (gone || away.contains(parent)) {
-        away.add(c.site);
-      }
-    }
-    return away;
-  }
+  /// The sites of the switcher whose broker does not answer
+  /// (`siteReachOf`, docs/design/specs/offline.md §2): the point
+  /// `connected` of its node reads false, the broker it is reached through
+  /// is away itself, or its reads failed for want of it.
+  Set<String> get awaySites => {
+    for (final c in site.choices)
+      if (siteReachOf(state, c.site) == SiteReach.away) c.site,
+  };
 
   /// The staged changes, with the level each needs checked against the
   /// user's own grants.

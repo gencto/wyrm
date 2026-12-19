@@ -51,7 +51,7 @@ LinkData linkDataOf(Selectors r, LinkInfo l) {
     id: l.id,
     driver: l.driver,
     mode: l.mode.ui,
-    state: r.stateOfLink(l).ui,
+    state: r.stateOfLink(l)?.ui ?? LinkStateWord.unknown,
     package: pkg?.data(
       peers: r.linksOfPackage(pkg.name).length,
       restorePoints: points,

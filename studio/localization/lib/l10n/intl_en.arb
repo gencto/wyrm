@@ -2910,5 +2910,10 @@
     "unlockVia": "{last} · via {method}",
     "unlockUseSso": "Sign in with {label} instead",
     "unlockDueSsoTitle": "{site} asks for a sign-in with {label} every {days} days",
-    "unlockDueSsoText": "It was {days} days since the last sign-in with {label} here. {name} works again after it."
+    "unlockDueSsoText": "It was {days} days since the last sign-in with {label} here. {name} works again after it.",
+    "staleAway": "{site} does not answer. Shown: the last it answered, {ago}.",
+    "staleAwayNoAge": "{site} does not answer. Shown: the last it answered.",
+    "staleCached": "Shown: the answers of {site} kept {ago}. Reading them again…",
+    "lastSeen": "last seen {ago}",
+    "stateUnknown": "unknown"
 }
