@@ -161,8 +161,8 @@ version. An operator adds the platform links and their upstreams again.
   no `site` and `own` in its params.
 - Studio: the special case for the built-in `uplink` output can go (follow-up;
   nothing breaks while it stays).
-- Which features a board image is built with (ADR 0073 §4), now with six
-  platform features.
+- Which of the six a board image carries: `board` has the feature `uplink`,
+  so all six (ADR 0073 §5); a board that sends to one platform could name it.
 
 ## Alternatives
 
