@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:models/explorer_tab.dart';
 import 'package:ui/buttons/segmented_tabs.dart';
 import 'package:ui/charts/trend.dart';
 import 'package:ui/forms/action_form.dart';
@@ -542,6 +543,119 @@ void main() {
       await tap(t, app, 'tank');
       await tap(t, app, 'Edit dataflow');
       expect(app.started.whereType<GoAction>(), hasLength(1));
+    });
+  });
+
+  // Owner request 2026-12-19: the History tab lists the recorded points;
+  // the Points tab has a trend icon by a recorded point's name.
+  group('recorded points', () {
+    Finder trendOf(String key) => find.byKey(ValueKey('trend:$key'));
+    final list = find.byKey(const ValueKey('recorded-points'));
+
+    testWidgets('the trend icon shows only by a recorded point', (t) async {
+      final semantics = t.ensureSemantics();
+      final app = ExplorerApp();
+      await app.pump(t);
+      await tap(t, app, 'plc1');
+
+      expect(trendOf(ExplorerApp.temp), findsOneWidget);
+      expect(trendOf(ExplorerApp.mode), findsNothing);
+      expect(trendOf(ExplorerApp.alarm), findsNothing);
+      expect(
+        find.bySemanticsLabel('Open the history of temp'),
+        findsOneWidget,
+      );
+      // its own label above: the tooltip adds none to the semantics, so it
+      // is found as the widget it is (`byTooltip` reads the semantics)
+      expect(
+        find.byWidgetPredicate(
+          (w) => w is Tooltip && w.message == 'Open the history of temp',
+        ),
+        findsOneWidget,
+      );
+      semantics.dispose();
+    });
+
+    testWidgets('the icon opens History with its point picked', (t) async {
+      final app = ExplorerApp();
+      await app.pump(t);
+      await tap(t, app, 'plc1');
+      final before = app.calls('history').length;
+
+      await t.tap(trendOf(ExplorerApp.temp));
+      await app.settle(t);
+
+      final nodes = app.store.state.nodes;
+      expect(nodes.tab, ExplorerTab.history);
+      expect(nodes.point, ExplorerApp.temp);
+      expect(nodes.selectedNode, ExplorerApp.dev);
+      expect(
+        [for (final c in app.calls('history').skip(before)) c.key],
+        [ExplorerApp.temp],
+      );
+      expect(find.byType(Trend), findsOneWidget);
+      expect(list, findsNothing);
+      expect(text('All recorded points'), findsOneWidget);
+    });
+
+    testWidgets('a row of the list picks its point; back shows the list', (
+      t,
+    ) async {
+      final app = ExplorerApp();
+      await app.pump(t);
+      await tap(t, app, 'plc1');
+      await tab(t, app, 'History');
+      expect(list, findsOneWidget);
+      expect(find.byType(Trend), findsNothing);
+      // only the recorded point is a row
+      expect(find.descendant(of: list, matching: text('mode')), findsNothing);
+
+      await t.tap(find.descendant(of: list, matching: text('temp')));
+      await app.settle(t);
+      expect(app.store.state.nodes.point, ExplorerApp.temp);
+      expect(find.byType(Trend), findsOneWidget);
+
+      await tap(t, app, 'All recorded points');
+      expect(app.store.state.nodes.point, isNull);
+      expect(list, findsOneWidget);
+    });
+
+    testWidgets('a node with no recorded value says how to record one', (
+      t,
+    ) async {
+      final app = ExplorerApp();
+      await app.pump(t);
+      await tap(t, app, 'tcp');
+      await tab(t, app, 'History');
+      expect(
+        find.byKey(const ValueKey('no-recorded-points')),
+        findsOneWidget,
+      );
+      expect(
+        text('The historian records no value of this node.'),
+        findsOneWidget,
+      );
+      expect(
+        text(
+          'To record a value, add it to a watch group on the History '
+          'screen.',
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('without config on sys, ask an administrator', (t) async {
+      final app = ExplorerApp(level: 'write');
+      await app.pump(t);
+      await tap(t, app, 'tcp');
+      await tab(t, app, 'History');
+      expect(
+        text(
+          'To record a value, ask an administrator to add it to a watch '
+          'group on the History screen.',
+        ),
+        findsOneWidget,
+      );
     });
   });
 }

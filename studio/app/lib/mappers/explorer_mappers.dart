@@ -286,6 +286,16 @@ extension ExplorerPointRowVm on ExplorerPointRow {
     selected: selected,
     staged: staged,
     stale: stale,
+    recorded: recorded,
+  );
+
+  /// A row of the History tab's recorded points.
+  HistoryPointVm get historyVm => HistoryPointVm(
+    id: id,
+    name: name ?? id.split('/').last,
+    display: display,
+    unit: unit,
+    value: value,
   );
 }
 

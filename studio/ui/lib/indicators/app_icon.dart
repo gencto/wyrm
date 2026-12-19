@@ -101,6 +101,7 @@ enum AppIcon {
   uiShield('ui_shield'),
   uiSpinner('ui_spinner'),
   uiSun('ui_sun'),
+  uiTrend('ui_trend'),
   uiUpload('ui_upload'),
   uiView('ui_view'),
 

@@ -4766,13 +4766,73 @@ class S {
     );
   }
 
-  /// `Select a point in the table to see its history.`
-  String get pickAPoint {
+  /// `Recorded points · {n}`
+  String recordedPoints(Object n) {
     return Intl.message(
-      'Select a point in the table to see its history.',
-      name: 'pickAPoint',
+      'Recorded points · $n',
+      name: 'recordedPoints',
+      desc: '',
+      args: [n],
+    );
+  }
+
+  /// `The values of this node that the historian records. Select one to see its trend and rows.`
+  String get recordedPointsNote {
+    return Intl.message(
+      'The values of this node that the historian records. Select one to see its trend and rows.',
+      name: 'recordedPointsNote',
       desc: '',
       args: [],
+    );
+  }
+
+  /// `The historian records no value of this node.`
+  String get noRecordedPoints {
+    return Intl.message(
+      'The historian records no value of this node.',
+      name: 'noRecordedPoints',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `To record a value, add it to a watch group on the History screen.`
+  String get noRecordedHow {
+    return Intl.message(
+      'To record a value, add it to a watch group on the History screen.',
+      name: 'noRecordedHow',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `To record a value, ask an administrator to add it to a watch group on the History screen.`
+  String get noRecordedAsk {
+    return Intl.message(
+      'To record a value, ask an administrator to add it to a watch group on the History screen.',
+      name: 'noRecordedAsk',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `All recorded points`
+  String get allRecordedPoints {
+    return Intl.message(
+      'All recorded points',
+      name: 'allRecordedPoints',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Open the history of {name}`
+  String openHistoryOf(Object name) {
+    return Intl.message(
+      'Open the history of $name',
+      name: 'openHistoryOf',
+      desc: '',
+      args: [name],
     );
   }
 

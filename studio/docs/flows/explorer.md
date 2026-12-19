@@ -256,6 +256,27 @@ sequenceDiagram
     A1->>ST: dispatchAndWait(RetrieveHistoryAction)
 ```
 
+## onHistory
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as ExplorerPage
+    participant VM as ExplorerPageConnector
+    participant A1 as OpenPointHistoryAction
+    participant ST as AppState
+
+    User->>UI: onHistory
+    UI->>VM: onHistory()
+    VM->>A1: dispatch
+    Note over A1: async
+    A1->>ST: dispatchSync(ShowPointAction)
+    A1->>ST: dispatchSync(SetTabAction)
+    A1->>ST: dispatchAndWait(RetrieveDetailsAction)
+    A1->>ST: dispatchAndWait(RetrieveHistoryAction)
+```
+
 ## onCheck
 
 ```mermaid
@@ -1074,6 +1095,7 @@ _Not drawn — these files dispatch outside any interaction:_
 | `onMenuShown` | `CloseNodeMenuAction` | `nodes.menu` |
 | `onMenuPick` | `PickNodeActionAction` | `nodes.tab, nodes.action, nodes.menu` |
 | `onPoint` | `SelectPointAction.toggle` | — |
+| `onHistory` | `OpenPointHistoryAction` | — |
 | `onCheck` | `CheckPointsAction.toggle` | `nodes.checked` |
 | `onRange` | `CheckPointsAction.range` | `nodes.checked` |
 | `onCheckAll` | `CheckPointsAction.all` | `nodes.checked` |

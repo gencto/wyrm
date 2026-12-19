@@ -304,6 +304,9 @@ class $AssetsSvgIconsGen {
   /// File path: assets/svg/icons/ui_sun.svg
   SvgGenImage get uiSun => const SvgGenImage('assets/svg/icons/ui_sun.svg');
 
+  /// File path: assets/svg/icons/ui_trend.svg
+  SvgGenImage get uiTrend => const SvgGenImage('assets/svg/icons/ui_trend.svg');
+
   /// File path: assets/svg/icons/ui_upload.svg
   SvgGenImage get uiUpload =>
       const SvgGenImage('assets/svg/icons/ui_upload.svg');
@@ -417,6 +420,7 @@ class $AssetsSvgIconsGen {
     uiShield,
     uiSpinner,
     uiSun,
+    uiTrend,
     uiUpload,
     uiView,
     wsAccess,

@@ -113,7 +113,8 @@ class ExplorerPage extends StatefulWidget {
     this.onTrendWindow,
     this.onTrendReset,
     this.historyRows = const [],
-    this.historyNoPoint = false,
+    this.recorded,
+    this.onHistory,
     this.historyFailed,
     this.auditRows = const [],
     this.auditNote,
@@ -257,8 +258,14 @@ class ExplorerPage extends StatefulWidget {
   final VoidCallback? onTrendReset;
   final List<HistoryRowVm> historyRows;
 
-  /// A node, not a point, is on screen: no history to show.
-  final bool historyNoPoint;
+  /// No point is picked: the History tab lists the node's recorded values
+  /// in place of a trend (docs/design/specs/explorer.md §3b); null with a
+  /// point picked.
+  final RecordedPointsVm? recorded;
+
+  /// Opens the history of a point (its key): a row of [recorded], the
+  /// trend icon of a recorded row in the Points tab.
+  final ValueChanged<String>? onHistory;
 
   /// Reading the history failed, and why: `history unavailable` over the
   /// chart (docs/design/specs/errors.md §4).
@@ -850,12 +857,20 @@ class _ExplorerPageState extends State<ExplorerPage> {
       ]),
       .actions => _padded(_actions(c)),
       .history => _padded([
-        if (_w.historyNoPoint)
-          Text(
-            S.current.pickAPoint,
-            style: TextStyle(fontSize: FontSizes.md, color: c.text4),
-          )
+        if (_w.recorded case final r?)
+          ..._recordedPoints(c, r)
         else ...[
+          if (_w.onClear case final back?)
+            Align(
+              alignment: .centerLeft,
+              child: Button.quiet(
+                key: const ValueKey('history-back'),
+                label: S.current.allRecordedPoints,
+                icon: AppIcon.keyLeft,
+                onPressed: back,
+                size: ButtonSize.small,
+              ),
+            ),
           if (_w.historyFailed case final f?)
             Align(
               alignment: .centerLeft,
@@ -1184,6 +1199,7 @@ class _ExplorerPageState extends State<ExplorerPage> {
                   rows: _w.points,
                   loading: _w.pointsLoading,
                   onTap: _w.onPoint,
+                  onHistory: _w.onHistory,
                   onCheck: _w.onCheck,
                   onRange: _w.onRange,
                   onCheckAll: _w.onCheckAll,
@@ -1266,6 +1282,72 @@ class _ExplorerPageState extends State<ExplorerPage> {
       ],
     ),
   );
+
+  /// The History tab with no point picked: the node's recorded values,
+  /// a click opening one's history; or, with none, how one gets recorded.
+  List<Widget> _recordedPoints(AppColors c, RecordedPointsVm r) {
+    final note = TextStyle(fontSize: FontSizes.md, color: c.text4);
+    return switch (r) {
+      NoneRecordedVm(:final how) => [
+        Container(
+          key: const ValueKey('no-recorded-points'),
+          padding: Insets.explorerEmpty,
+          decoration: BoxDecoration(
+            color: c.ground1,
+            border: .all(color: c.line1),
+            borderRadius: Radii.card,
+          ),
+          child: Column(
+            spacing: 8,
+            children: [
+              Text(
+                S.current.noRecordedPoints,
+                textAlign: .center,
+                style: TextStyle(
+                  fontSize: FontSizes.sectionTitle,
+                  fontWeight: .w600,
+                  color: c.text1,
+                ),
+              ),
+              Text(how.how, textAlign: .center, style: note),
+            ],
+          ),
+        ),
+      ],
+      SomeRecordedVm(:final points) when points.isEmpty => const [],
+      SomeRecordedVm(:final points) => [
+        Column(
+          crossAxisAlignment: .stretch,
+          spacing: 4,
+          children: [
+            SectionLabel(S.current.recordedPoints(points.length)),
+            Text(S.current.recordedPointsNote, style: note),
+          ],
+        ),
+        RowTable<String>(
+          key: const ValueKey('recorded-points'),
+          columns: [
+            ColumnVm(S.current.colPoint, flex: 4),
+            ColumnVm(S.current.colUnit),
+            ColumnVm(S.current.colValue, flex: 2),
+          ],
+          rows: [
+            for (final p in points)
+              RowVm(
+                id: p.id,
+                cells: [
+                  CellVm(title: p.name, subtitle: p.display, monospace: true),
+                  CellVm(title: p.unit ?? '—'),
+                  CellVm(title: p.value ?? '—', monospace: true),
+                ],
+              ),
+          ],
+          rowHeight: 48,
+          onTap: _w.onHistory,
+        ),
+      ],
+    };
+  }
 
   List<Widget> _actions(AppColors c) => [
     for (final g in _w.actionGroups)

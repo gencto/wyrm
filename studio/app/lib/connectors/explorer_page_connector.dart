@@ -11,6 +11,7 @@ import 'package:business/redux/nodes/actions/hide_explorer_action.dart';
 import 'package:business/redux/nodes/actions/mark_nodes_action.dart';
 import 'package:business/redux/nodes/actions/open_explorer_tab_action.dart';
 import 'package:business/redux/nodes/actions/open_node_menu_action.dart';
+import 'package:business/redux/nodes/actions/open_point_history_action.dart';
 import 'package:business/redux/nodes/actions/pick_history_range_action.dart';
 import 'package:business/redux/nodes/actions/pick_node_action_action.dart';
 import 'package:business/redux/nodes/actions/retry_read_action.dart';
@@ -47,11 +48,10 @@ import '../navigation/app_router.dart';
 import '../navigation/go_action.dart';
 import 'assistant_page_connector.dart';
 
-/// Explorer (docs/design/specs/explorer.md): the tree of the site on screen,
-/// the node on screen and the inspector. It reads `explorer` (what is shown,
-/// computed in `business/lib/wyrm/explorer.dart`), maps it through
-/// `app/lib/mappers/explorer_mappers.dart` and starts one action per intent;
-/// the page says the words (studio-rules §3, §5, §9).
+/// Explorer (docs/design/specs/explorer.md): it maps `explorer`
+/// (`business/lib/wyrm/explorer.dart`) through `explorer_shown.dart` and
+/// starts one action per intent; the page says the words (studio-rules §3,
+/// §5, §9).
 @RoutePage()
 class ExplorerPageConnector extends StatelessWidget {
   const ExplorerPageConnector({super.key});
@@ -60,8 +60,7 @@ class ExplorerPageConnector extends StatelessWidget {
   Widget build(BuildContext context) => StoreConnector<AppState, _Vm>(
     debug: this,
     vm: () => _Factory(this),
-    // The keys on screen changed (another node, a viewer): watched again,
-    // in one action that does nothing while the tab is hidden.
+    // The keys on screen changed: watched again (nothing while hidden).
     onWillChange: (_, store, before, now) {
       if (before.shown.watch != now.shown.watch) {
         store.dispatchSync(RewatchExplorerAction());
@@ -132,7 +131,8 @@ class ExplorerPageConnector extends StatelessWidget {
         onTrendWindow: (a, b) => vm.onTrendWindow(TrendWindow(a, b)),
         onTrendReset: vm.onTrendReset,
         historyRows: vm.shown.historyRows.unlockView,
-        historyNoPoint: vm.shown.historyNoPoint,
+        recorded: vm.shown.recorded,
+        onHistory: vm.onHistory,
         historyFailed: vm.shown.historyFailed,
         auditRows: vm.shown.auditRows.unlockView,
         auditNote: vm.shown.auditNote,
@@ -154,15 +154,13 @@ class ExplorerPageConnector extends StatelessWidget {
   );
 }
 
-/// Factory that creates a view-model for the StoreConnector.
 class _Factory extends VmFactory<AppState, ExplorerPageConnector, _Vm>
     with Selectors {
   _Factory(super._connector);
 
   /// What is drawn comes from [explorerShownOf], the same object while
   /// nothing it shows changed; each callback names what was done, and an
-  /// action reads the rest (the rows on screen, the inspector's target)
-  /// when it runs.
+  /// action reads the rest when it runs.
   @override
   _Vm fromStore() {
     final shown = explorerShownOf(state, waiting);
@@ -187,6 +185,7 @@ class _Factory extends VmFactory<AppState, ExplorerPageConnector, _Vm>
       onMenuShown: () => dispatchSync(CloseNodeMenuAction()),
       onMenuPick: (a) => dispatchSync(PickNodeActionAction(a)),
       onPoint: (k) => dispatch(SelectPointAction.toggle(k)),
+      onHistory: (k) => dispatch(OpenPointHistoryAction(k)),
       onCheck: (k) => dispatchSync(CheckPointsAction.toggle(k)),
       onRange: (k) => dispatchSync(CheckPointsAction.range(k)),
       onCheckAll: () => dispatchSync(CheckPointsAction.all()),
@@ -224,8 +223,7 @@ class _Factory extends VmFactory<AppState, ExplorerPageConnector, _Vm>
   }
 }
 
-/// What the page draws ([shown] and the form's [submit], compared) and what
-/// it starts (not compared).
+/// What the page draws ([shown], [submit]: compared) and starts (not).
 class _Vm extends Vm {
   _Vm({
     required this.shown,
@@ -243,6 +241,7 @@ class _Vm extends Vm {
     required this.onMenuShown,
     required this.onMenuPick,
     required this.onPoint,
+    required this.onHistory,
     required this.onCheck,
     required this.onRange,
     required this.onCheckAll,
@@ -287,6 +286,7 @@ class _Vm extends Vm {
   final VoidCallback onMenuShown;
   final ValueChanged<String> onMenuPick;
   final ValueChanged<String> onPoint;
+  final ValueChanged<String> onHistory;
   final ValueChanged<String> onCheck;
   final ValueChanged<String> onRange;
   final VoidCallback onCheckAll;

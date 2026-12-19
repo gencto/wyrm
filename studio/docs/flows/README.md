@@ -49,7 +49,7 @@ Solid arrow: `push`. Dashed: `pop` (drawn back to the only screen that pushes it
 | `LogInPage` | `/login` | yes | 27 | [logIn](logIn.md) |
 | `GalleryPage` | `/gallery` | no | 0 | [gallery](gallery.md) |
 | `StudioPage` | `/studio` | no | 18 | [studio](studio.md) |
-| `ExplorerPage` | `/studio/explorer` | no | 58 | [explorer](explorer.md) |
+| `ExplorerPage` | `/studio/explorer` | no | 59 | [explorer](explorer.md) |
 | `LinksPage` | `/studio/links` | no | 21 | [links](links.md) |
 | `FlowsPage` | `/studio/flows` | no | 5 | [flows](flows.md) |
 | `HistoryPage` | `/studio/history` | no | 10 | [history](history.md) |

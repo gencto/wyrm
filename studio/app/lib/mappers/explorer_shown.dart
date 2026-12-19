@@ -55,7 +55,7 @@ final class ExplorerShown extends Equatable {
     required this.range,
     required this.trend,
     required this.historyRows,
-    required this.historyNoPoint,
+    required this.recorded,
     required this.historyFailed,
     required this.auditRows,
     required this.auditNote,
@@ -103,7 +103,9 @@ final class ExplorerShown extends Equatable {
   final HistoryRangeTag range;
   final TrendVm? trend;
   final IList<HistoryRowVm> historyRows;
-  final bool historyNoPoint;
+
+  /// The History tab's recorded values while no point is picked.
+  final RecordedPointsVm? recorded;
   final String? historyFailed;
   final IList<AuditRowVm> auditRows;
   final AuditNote? auditNote;
@@ -158,7 +160,7 @@ final class ExplorerShown extends Equatable {
     range,
     trend,
     historyRows,
-    historyNoPoint,
+    recorded,
     historyFailed,
     auditRows,
     auditNote,
@@ -359,7 +361,7 @@ ExplorerShown _shownOf(
       for (final h in history?.rows ?? const <ExplorerHistoryRow>[])
         HistoryRowVm(time: h.time, value: h.value, mark: h.quality?.sample),
     ].lock,
-    historyNoPoint: point == null,
+    recorded: _recorded(x, point),
     historyFailed: history?.failed,
     auditRows: [
       for (final e in x.auditRows)
@@ -386,6 +388,18 @@ ExplorerShown _shownOf(
     panelWidths: WorkspacePanels.explorer.widths(r.panels.widths),
     viewer: x.viewer?.vm,
   );
+}
+
+/// The History tab with no point picked: the node's recorded values, or
+/// how one gets recorded; nothing while its values are not listed yet.
+RecordedPointsVm? _recorded(ExplorerView x, String? point) {
+  if (point != null) {
+    return null;
+  }
+  final rows = x.recordedRows;
+  return rows.isNotEmpty || x.pointsLoading
+      ? SomeRecordedVm([for (final p in rows) p.historyVm].lock)
+      : NoneRecordedVm(x.addsWatches ? .addWatch : .askAdmin);
 }
 
 /// A tree row: its kind's icon, a link's mode and state.
