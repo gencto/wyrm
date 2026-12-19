@@ -2,20 +2,42 @@ import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
+import 'package:models/ca_pin.dart';
 import 'package:models/site_answers.dart';
 
 import '../redux/app_state.dart';
 
-/// The id of the answer record of [user] on the gateway whose CA code is
-/// [caFp] (docs/design/specs/offline.md §3): neither is written as it is.
-/// Null without a CA code: what is kept stays in memory.
-String? answerIdOf(String? caFp, String user) {
-  final fp = caFp?.trim().toLowerCase() ?? '';
-  if (fp.isEmpty || user.isEmpty) {
+/// The code of the CA that a connection to [gateway] trusted alone: the
+/// SHA-256 of the DER of the CA pinned for its origin (`GatewayTrust`
+/// gives a pinned origin that CA and no other root). Null for a gateway
+/// without a pin (system roots, plain loopback): the gateway's own word
+/// (`/api/info` `ca_fp`) is never taken, since another gateway could claim
+/// it (docs/design/specs/offline.md §3).
+String? pinnedCaCodeOf(Uri gateway, IMap<String, CaPin> pins) {
+  if (gateway.scheme != 'https') {
+    return null;
+  }
+  final pin = pins[gateway.origin];
+  if (pin == null) {
+    return null;
+  }
+  try {
+    return sha256.convert(base64Decode(pin.ca)).toString();
+  } on FormatException {
+    return null;
+  }
+}
+
+/// The id of the answer record of [user] on the gateway whose pinned CA
+/// has the code [ca] ([pinnedCaCodeOf]): neither is written as it is.
+/// Null without a code: what is kept stays in memory.
+String? answerIdOf(String? ca, String user) {
+  final code = ca?.trim().toLowerCase() ?? '';
+  if (code.isEmpty || user.isEmpty) {
     return null;
   }
   return sha256
-      .convert(utf8.encode('wyrm-studio/answers/v1\n$fp\n$user'))
+      .convert(utf8.encode('wyrm-studio/answers/v1\n$code\n$user'))
       .toString();
 }
 

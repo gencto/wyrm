@@ -20,6 +20,7 @@ import 'package:business/wyrm/freshness.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:models/answer_book.dart';
+import 'package:models/ca_pin.dart';
 import 'package:models/freshness.dart';
 import 'package:models/live_value.dart';
 import 'package:models/node_detail.dart';
@@ -170,6 +171,10 @@ void main() {
     test('the id names neither the gateway nor the user, and needs a CA '
         'code', () {
       final id = answerIdOf('AB12', 'user:admin')!;
+      expect(
+        pinnedCaCodeOf(Uri.parse('http://g:8445'), const IMapConst({})),
+        isNull,
+      );
       expect(id, isNot(contains('admin')));
       expect(id, isNot(contains('ab12')));
       expect(answerIdOf('ab12', 'user:admin'), id);
@@ -197,20 +202,28 @@ void main() {
   });
 
   group('in the app', () {
-    const ca = '0123456789abcdef0123456789abcdef';
     const point = 'wy/central/downstream/m/a';
+    const origin = 'https://plant.local:8445';
+    // two CAs, DER in base64 (their bytes only matter for their hash)
+    final caA = base64Encode(utf8.encode('the CA of plant'));
+    final caB = base64Encode(utf8.encode('another CA'));
     late InMemoryKeyValueStorage disk;
 
     setUp(() => disk = InMemoryKeyValueStorage());
 
+    /// Logs [user] in to [origin] with [pinned] as the CA pinned for it
+    /// (none: system roots), the gateway claiming [claims] as its CA code.
     Future<Store<AppState>> logIn({
       String user = 'admin',
-      String? caFp = ca,
+      String? pinned,
+      String? claims,
       String password = 'pw',
+      bool usePin = true,
     }) async {
       final login =
           FakeLogin(
               session: FakeSession(
+                baseUri: Uri.parse(origin),
                 who: identityOf(
                   subject: 'user:$user',
                   site: 'central',
@@ -223,11 +236,17 @@ void main() {
               site: 'central',
               version: '0.1.0',
               tls: true,
-              caFp: caFp,
+              caFp: claims,
               devices: const DevicePolicy(enabled: true),
             );
       final s = fakeStore(login: login, settings: disk);
-      await s.dispatchAndWait(SetGatewayAction('http://g'));
+      final pin = usePin ? (pinned ?? caA) : null;
+      if (pin != null) {
+        s.dispatchSync(
+          _Pins(CaPin(origin: origin, ca: pin, code: 'c', site: 'central')),
+        );
+      }
+      await s.dispatchAndWait(SetGatewayAction(origin));
       await s.dispatchAndWait(SetUserAction(user));
       await s.dispatchAndWait(SetPasswordAction(password));
       await s.dispatchAndWait(LogInAction());
@@ -293,14 +312,44 @@ void main() {
       expect(bob.state.live.values.containsKey(point), isFalse);
       expect(bob.state.site.cachedAt, isEmpty);
 
-      final other = await logIn(caFp: 'ffffffffffffffffffffffffffffffff');
+      final other = await logIn(pinned: caB);
       expect(other.state.live.values.containsKey(point), isFalse);
     });
 
+    test('a gateway that claims the CA code of another gets none of its '
+        'answers, and opens no record without a pin of its own', () async {
+      final first = await logIn();
+      first.dispatchSync(
+        SetLiveValuesAction({point: lv(const PlainValue.number(42))}),
+      );
+      await keep(first);
+      final before = written();
+      // what the real gateway would tell: its CA code
+      final realCode = pinnedCaCodeOf(
+        Uri.parse(origin),
+        IMap({origin: CaPin(origin: origin, ca: caA, code: 'c')}),
+      );
+
+      // another CA pinned for the origin, the gateway claiming plant's code
+      final impostor = await logIn(pinned: caB, claims: realCode);
+      expect(impostor.state.live.values.containsKey(point), isFalse);
+      expect(impostor.state.site.cachedAt, isEmpty);
+
+      // no pin at all (system roots): the claim opens nothing either
+      final unpinned = await logIn(usePin: false, claims: realCode);
+      expect(unpinned.state.live.values.containsKey(point), isFalse);
+      expect(depsOf(unpinned).answerCache.id, isNull);
+      unpinned.dispatchSync(
+        SetLiveValuesAction({point: lv(const PlainValue.number(7))}),
+      );
+      await keep(unpinned);
+      expect(written(), before);
+    });
+
     test(
-      'a gateway that tells no CA code keeps answers in memory only',
+      'a gateway without a pinned CA keeps answers in memory only',
       () async {
-        final s = await logIn(caFp: null);
+        final s = await logIn(usePin: false);
         s.dispatchSync(
           SetLiveValuesAction({point: lv(const PlainValue.number(1))}),
         );
@@ -399,5 +448,17 @@ class _Seed extends Action {
     assistant: state.assistant.copyWith(
       secrets: ISet({'secret-$secret'}),
     ),
+  );
+}
+
+/// Pins [pin] for its origin, as a trust decision of the person would.
+class _Pins extends Action {
+  _Pins(this.pin);
+
+  final CaPin pin;
+
+  @override
+  AppState reduce() => state.copyWith.discovery(
+    pins: state.discovery.pins.add(pin.origin, pin),
   );
 }

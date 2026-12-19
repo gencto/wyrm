@@ -329,6 +329,7 @@ class FakeSession implements WyrmSession {
     GatewayIdentity? who,
     FakeDevices? devices,
     this.me,
+    this.baseUri,
   }) : api = api ?? FakeWyrmApi(),
        who =
            who ??
@@ -362,7 +363,11 @@ class FakeSession implements WyrmSession {
   Stream<bool> get connection => connected.stream;
 
   @override
-  GatewayAddress get base => addressOf(Uri.parse('http://127.0.0.1:8445'));
+  GatewayAddress get base =>
+      addressOf(baseUri ?? Uri.parse('http://127.0.0.1:8445'));
+
+  /// The gateway the session is with; a plain loopback one when null.
+  final Uri? baseUri;
 
   @override
   Future<GatewayIdentity> identity() async => switch (me) {

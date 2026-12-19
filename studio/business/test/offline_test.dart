@@ -1,5 +1,12 @@
 import 'package:async_redux/async_redux.dart';
+import 'package:business/redux/access/actions/retrieve_access_action.dart';
 import 'package:business/redux/app_state.dart';
+import 'package:business/redux/assistant/actions/retrieve_agent_action.dart';
+import 'package:business/redux/assistant/actions/retrieve_agent_secrets_action.dart';
+import 'package:business/redux/common/action.dart';
+import 'package:business/redux/flow_editor/actions/retrieve_block_library_action.dart';
+import 'package:business/redux/historian/actions/retrieve_series_action.dart';
+import 'package:business/redux/links/actions/retrieve_links_action.dart';
 import 'package:business/redux/live/actions/read_failed_action.dart';
 import 'package:business/redux/live/actions/set_live_values_action.dart';
 import 'package:business/redux/login/actions/log_in_action.dart';
@@ -8,23 +15,32 @@ import 'package:business/redux/login/actions/set_password_action.dart';
 import 'package:business/redux/login/actions/set_user_action.dart';
 import 'package:business/redux/nodes/actions/list_failed_action.dart';
 import 'package:business/redux/nodes/actions/set_children_action.dart';
+import 'package:business/redux/peers/actions/retrieve_output_tree_action.dart';
 import 'package:business/redux/peers/actions/retrieve_peers_action.dart';
 import 'package:business/redux/site/actions/follow_sites_action.dart';
 import 'package:business/redux/site/actions/set_connected_action.dart';
 import 'package:business/redux/site/actions/switch_site_action.dart';
+import 'package:business/redux/tasks/actions/retrieve_tasks_action.dart';
 import 'package:business/wyrm/explorer.dart';
 import 'package:business/wyrm/freshness.dart';
 import 'package:business/wyrm/shell.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:models/agent_task.dart';
+import 'package:models/block_info.dart';
 import 'package:models/freshness.dart';
+import 'package:models/hist_point.dart';
 import 'package:models/link_info.dart';
 import 'package:models/link_state.dart';
 import 'package:models/live_value.dart';
 import 'package:models/node_info.dart';
+import 'package:models/output_tree.dart';
 import 'package:models/plain_value.dart';
+import 'package:models/site_node.dart';
+import 'package:models/site_pick.dart';
 import 'package:models/site_reach.dart';
 import 'package:models/stale_reason.dart';
+import 'package:models/user_info.dart';
 import 'package:wyrm_client/wyrm_client.dart';
 
 import 'support/fake_wyrm.dart';
@@ -235,4 +251,122 @@ void main() {
       expect(calls('children', down), greaterThan(reads));
     });
   });
+
+  group('a read that loses its broker keeps what it showed', () {
+    const root = 'wy/central';
+    const agent = '$root/downstream/agent';
+    void put(AppState Function(AppState) f) => s.dispatchSync(_Put(f));
+
+    test('Links: the table and the update count', () async {
+      put(
+        (st) => st.copyWith.links(
+          table: IMap(const {'mock': LinkInfo(id: 'mock')}),
+          view: const IListConst(['mock']),
+          updatesAvailable: 3,
+        ),
+      );
+      // the list answers, then the broker goes before its meta is read
+      api
+        ..childrenInTurn['$root/sys/links'] = [const ListAnswer([])]
+        ..errors['$root/sys/links'] = lost;
+      await s.dispatchAndWait(RetrieveLinksAction());
+      expect(s.state.links.table.keys, ['mock']);
+      expect(s.state.links.updatesAvailable, 3);
+    });
+
+    test('Sites: the tree of the output picked', () async {
+      const tree = OutputTree(link: 'uns', adds: true);
+      put(
+        (st) => st.copyWith.peers(
+          selectedPeer: const SitePick(SiteNode.output, 'uns'),
+          outputTree: tree,
+        ),
+      );
+      api.errors
+        ..['$root/downstream/uns'] = lost
+        ..['$root/sys/links/uns'] = lost;
+      await s.dispatchAndWait(RetrieveOutputTreeAction());
+      expect(s.state.peers.outputTree, tree);
+    });
+
+    test('Access: users and grants', () async {
+      put(
+        (st) => st.copyWith.access(
+          users: const IListConst([UserInfo(name: 'olena')]),
+        ),
+      );
+      api.errors['$root/sys ▸ get_permissions'] = lost;
+      await s.dispatchAndWait(RetrieveAccessAction());
+      expect(s.state.access.users.map((u) => u.name), ['olena']);
+    });
+
+    test('Assistant: the agent, its secret names and its tasks', () async {
+      put(
+        (st) => st.copyWith(
+          links: st.links.copyWith(
+            table: IMap(const {
+              'agent': LinkInfo(id: 'agent', driver: 'agent'),
+            }),
+            view: const IListConst(['agent']),
+          ),
+          assistant: st.assistant.copyWith(
+            agent: agent,
+            secrets: const ISetConst({'api_key'}),
+          ),
+          tasks: st.tasks.copyWith(
+            table: IMap(const {'t1': AgentTask(id: 't1')}),
+            view: const IListConst(['t1']),
+          ),
+        ),
+      );
+      api.errors
+        ..[agent] = lost
+        ..['$agent/tasks'] = lost
+        ..['$root/sys/links/agent ▸ secrets'] = lost;
+      await s.dispatchAndWait(RetrieveAgentAction());
+      await s.dispatchAndWait(RetrieveAgentSecretsAction());
+      await s.dispatchAndWait(RetrieveTasksAction());
+      expect(s.state.assistant.agent, agent);
+      expect(s.state.assistant.secrets, {'api_key'});
+      expect(s.state.tasks.view, ['t1']);
+    });
+
+    test('the flow editor: the block library', () async {
+      put(
+        (st) => st.copyWith.flowEditor(
+          library: const IListConst([BlockInfo(name: 'pid')]),
+        ),
+      );
+      api.errors['$root/dataflows ▸ list_blocks'] = lost;
+      await s.dispatchAndWait(RetrieveBlockLibraryAction());
+      expect(s.state.flowEditor.library.map((b) => b.name), ['pid']);
+    });
+
+    test('History: the series, with the time they were read', () async {
+      const key = '$root/downstream/m/a';
+      final at = DateTime.utc(2026, 12, 19, 11);
+      final series = IListConst([HistPoint(time: at, value: 1)]);
+      put(
+        (st) => st.copyWith.historian(
+          points: const IListConst([key]),
+          series: IMap({key: series}),
+          seriesAt: at,
+        ),
+      );
+      api.errors['$key ▸ history'] = lost;
+      await s.dispatchAndWait(RetrieveSeriesAction());
+      expect(s.state.historian.series[key], series);
+      expect(s.state.historian.seriesAt, at);
+    });
+  });
+}
+
+/// Puts what a screen showed into the state, as its read had.
+class _Put extends Action {
+  _Put(this.f);
+
+  final AppState Function(AppState) f;
+
+  @override
+  AppState reduce() => f(state);
 }

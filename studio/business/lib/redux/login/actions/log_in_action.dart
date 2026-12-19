@@ -255,9 +255,14 @@ Future<AppState> openedSession(
   final subject = me.sub.isEmpty ? user : me.sub;
   await a.deps.dropRoleless();
   // The answers kept for this user on this gateway (offline.md §3): the
-  // gateway is known by its CA code; without one they stay in memory.
+  // gateway is known by the CA pinned for its origin, which this
+  // connection trusted alone, never by what the gateway says of itself;
+  // without a pin they stay in memory.
   await a.deps.answerCache.open(
-    answerIdOf(await _caCodeOf(a, session), subject),
+    answerIdOf(
+      pinnedCaCodeOf(session.base.uri, a.state.discovery.pins),
+      subject,
+    ),
   );
   final opened = a.state.copyWith(
     // what the log-in page read of the gateway (its sign-in methods, the
@@ -294,16 +299,6 @@ Future<AppState> openedSession(
     ),
   );
   return RestoreAnswersAction.applied(a.deps, opened, me.site);
-}
-
-/// The CA code the gateway tells (`/api/info` `ca_fp`); null when it tells
-/// none or does not answer.
-Future<String?> _caCodeOf(Action a, WyrmSession session) async {
-  try {
-    return (await a.deps.login.info(session.base))?.caFp;
-  } on Object {
-    return null;
-  }
 }
 
 /// [gateway] in front of [recent], once, and at most five: the gateways that
