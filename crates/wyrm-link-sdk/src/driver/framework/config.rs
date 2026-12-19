@@ -31,10 +31,12 @@ pub(super) fn map_of(v: &Value) -> Map {
     }
 }
 
-/// A node config: typed when valid, raw (with the error) when not.
-#[derive(Debug, Clone)]
-pub(super) struct Slot<P: Params> {
-    pub(super) cfg: Option<P>,
+/// A node config: parsed when valid, raw (with the error) when not.
+#[derive(Clone)]
+pub(super) struct Slot {
+    /// The params type of the node's level.
+    pub(super) lvl: &'static dyn Lvl,
+    pub(super) cfg: Option<CfgRef>,
     /// The params as given, without `kind`.
     pub(super) raw: Value,
     /// The node kind (`""` on a single-kind level).
@@ -82,24 +84,26 @@ pub(super) fn with_display(mut m: Map, display: &Option<String>) -> Map {
 }
 
 /// A level with several node kinds stores and shows `kind`.
-pub(super) fn multi_kind<P: Params>() -> bool {
-    P::kinds().len() > 1
+pub(super) fn multi_kind(lvl: &dyn Lvl) -> bool {
+    lvl.kinds().len() > 1
 }
 
-impl<P: Params> Slot<P> {
-    pub(super) fn parse(raw: Value) -> Self {
+impl Slot {
+    /// The node of level `lvl` with the params `raw`.
+    pub(super) fn parse(lvl: &'static dyn Lvl, raw: Value) -> Self {
         // `kind` is structural only on levels with several kinds (their
         // params may not use that name); elsewhere it is a driver param.
         let mut m = map_of(&raw);
         // A stored or imported name that is not text is dropped, not fatal.
         let display = take_display(&mut m).ok().flatten().flatten();
-        let given = match multi_kind::<P>().then(|| m.remove("kind")).flatten() {
+        let given = match multi_kind(lvl).then(|| m.remove("kind")).flatten() {
             Some(Value::Str(k)) => k,
             _ => String::new(),
         };
         let raw = Value::Map(m);
-        match P::from_kind_value(&given, &raw) {
+        match lvl.parse(&given, &raw) {
             Ok(cfg) => Self {
+                lvl,
                 kind: cfg.kind().to_owned(),
                 cfg: Some(cfg),
                 raw,
@@ -107,8 +111,9 @@ impl<P: Params> Slot<P> {
                 error: None,
             },
             Err(e) => Self {
+                lvl,
                 kind: if given.is_empty() {
-                    P::kinds().first().map(|k| k.id).unwrap_or("").to_owned()
+                    lvl.kinds().first().map(|k| k.id).unwrap_or("").to_owned()
                 } else {
                     given
                 },
@@ -120,8 +125,10 @@ impl<P: Params> Slot<P> {
         }
     }
 
-    pub(super) fn valid(cfg: P) -> Self {
+    /// The node of level `lvl` with the valid config `cfg`.
+    pub(super) fn valid(lvl: &'static dyn Lvl, cfg: CfgRef) -> Self {
         Self {
+            lvl,
             raw: cfg.to_value(),
             kind: cfg.kind().to_owned(),
             cfg: Some(cfg),
@@ -146,7 +153,7 @@ impl<P: Params> Slot<P> {
 
     /// The parameters of this node's kind.
     pub(super) fn schema(&self) -> Vec<ParamSpec> {
-        P::kind_schema(&self.kind).unwrap_or_default()
+        self.lvl.kind_schema(&self.kind).unwrap_or_default()
     }
 
     /// Values shown in `~meta.cfg` and pre-filled in `edit`.
@@ -156,13 +163,13 @@ impl<P: Params> Slot<P> {
             None => {
                 // An invalid config (possibly of an unknown kind): leave out
                 // the secrets of every kind of the level.
-                let secret = super::super::params::all_secret_names::<P>();
+                let secret = self.lvl.all_secret_names();
                 let mut m = map_of(&self.raw);
                 m.retain(|k, _| !secret.contains(&k.as_str()));
                 m
             }
         };
-        if multi_kind::<P>() {
+        if multi_kind(self.lvl) {
             m.insert("kind".into(), Value::Str(self.kind.clone()));
         }
         m
@@ -171,7 +178,7 @@ impl<P: Params> Slot<P> {
     /// The params with secrets and `kind` (the sealed tree only).
     pub(super) fn stored(&self) -> Map {
         let mut m = map_of(&self.raw);
-        if multi_kind::<P>() {
+        if multi_kind(self.lvl) {
             m.insert("kind".into(), Value::Str(self.kind.clone()));
         }
         with_display(m, &self.display)
@@ -189,7 +196,7 @@ impl<P: Params> Slot<P> {
                 .filter(|s| s.secret)
                 .map(|s| s.name)
                 .collect(),
-            None => all_secret_names::<P>(),
+            None => self.lvl.all_secret_names(),
         };
         for name in secret {
             if raw.get(name).is_some_and(|v| !blank(v)) {

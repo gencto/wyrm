@@ -61,14 +61,18 @@
 //!   from it ([`Driver::take_changed`]); the owner hands each plan to the
 //!   server ([`Driver::serve`], a re-plan wakes it) and applies the remote
 //!   side's requests ([`Driver::remote`]) in the same order as the sets.
+//!
+//! The framework is not generic: [`Framework`] hands its driver to one
+//! `Core` as an object (see `erased`), so a build has one copy of the tree,
+//! the tasks and the actions for all its drivers.
 
 use super::branch::{self, Node};
 use super::diag;
 use super::params::{all_secret_names, normalize, Kind, ParamSpec, Params};
 use super::persist::Persist;
 use super::{
-    backoff, jitter, Converted, Driver, DriverError, FolderImport, Level, NodeState, Outcome,
-    PointId, Reading, Served, Target, REPORT_KEYS,
+    backoff, jitter, Changed, Converted, Driver, DriverError, FolderImport, Later, Level,
+    NodeState, Outcome, PointId, Reading, Remote, Served, Target, REPORT_KEYS,
 };
 use crate::auth::Caller;
 use crate::ctx::{LinkCtx, PointPublisher};
@@ -76,6 +80,7 @@ use crate::error::{LinkError, Result};
 use crate::link::{Link, ReplySink};
 use crate::params::FromParams;
 use std::collections::{BTreeMap, BTreeSet};
+use std::marker::PhantomData;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -91,6 +96,7 @@ mod actions;
 mod branch_ops;
 mod config;
 mod declare;
+mod erased;
 mod link;
 mod load;
 mod nodes;
@@ -98,6 +104,7 @@ mod owner;
 mod status;
 pub use config::*;
 pub use declare::*;
+use erased::*;
 use load::*;
 use nodes::*;
 use owner::*;
@@ -112,12 +119,9 @@ fn run_token() -> u64 {
 
 /// What the framework's own tasks ask of its link task ([`LinkCtx::post`],
 /// ADR 0059).
-pub(super) enum FwEvent<D: Driver> {
+enum FwEvent {
     /// A device came to a listening connection: add it.
-    Arrive {
-        conn: String,
-        arrival: super::Arrival<D::Dev>,
-    },
+    Arrive { conn: String, arrival: Came },
     /// A device action answered a folder ([`Driver::reads_folder`]): import
     /// it and answer the caller.
     Import {
@@ -134,8 +138,8 @@ pub(super) enum FwEvent<D: Driver> {
 /// unboxes one (they are posted typed, [`LinkCtx::post`] boxes them). Only
 /// the framework posts there, so anything else is a bug: warned of and
 /// dropped.
-pub(super) fn fw_event<D: Driver>(ev: crate::ctx::LinkEvent) -> Option<FwEvent<D>> {
-    match ev.downcast::<FwEvent<D>>() {
+fn fw_event(ev: crate::ctx::LinkEvent) -> Option<FwEvent> {
+    match ev.downcast::<FwEvent>() {
         Ok(ev) => Some(*ev),
         Err(_) => {
             tracing::warn!("an event of an unknown type in the link's inbox: dropped");
@@ -161,23 +165,23 @@ pub const ERROR: &str = "error";
 
 /// A point and the folder it is in.
 #[derive(Clone)]
-struct PointEntry<P: Params> {
-    slot: Slot<P>,
+struct PointEntry {
+    slot: Slot,
     folder: Folder,
 }
 
-struct DevEntry<D: Driver> {
-    slot: Slot<D::Dev>,
+struct DevEntry {
+    slot: Slot,
     enabled: bool,
     /// See [`run_token`].
     token: u64,
     /// Every point of the device by id (unique across its folders).
-    points: BTreeMap<String, PointEntry<D::Point>>,
+    points: BTreeMap<String, PointEntry>,
     /// Every folder (a parent sorts before its children).
     folders: BTreeSet<Folder>,
 }
 
-impl<D: Driver> Clone for DevEntry<D> {
+impl Clone for DevEntry {
     fn clone(&self) -> Self {
         Self {
             slot: self.slot.clone(),
@@ -189,7 +193,7 @@ impl<D: Driver> Clone for DevEntry<D> {
     }
 }
 
-impl<D: Driver> DevEntry<D> {
+impl DevEntry {
     /// The key of point `id` below the device: `<f1>/…/<id>`.
     fn rel(&self, id: &str) -> String {
         match self.points.get(id) {
@@ -214,7 +218,7 @@ impl<D: Driver> DevEntry<D> {
 
     /// `{points, folders?}` of `folder`, each point as `show` gives it;
     /// `folders` only where there are some.
-    fn branch(&self, folder: &[String], show: &impl Fn(&Slot<D::Point>) -> Map) -> Map {
+    fn branch(&self, folder: &[String], show: &dyn Fn(&Slot) -> Map) -> Map {
         let pts: Map = self
             .points
             .iter()
@@ -279,18 +283,18 @@ impl<D: Driver> DevEntry<D> {
     }
 }
 
-struct ConnEntry<D: Driver> {
-    slot: Slot<D::Conn>,
+struct ConnEntry {
+    slot: Slot,
     enabled: bool,
-    devices: BTreeMap<String, DevEntry<D>>,
-    run: Option<ConnRun<D>>,
+    devices: BTreeMap<String, DevEntry>,
+    run: Option<ConnRun>,
 }
 
-impl<D: Driver> ConnEntry<D> {
+impl ConnEntry {
     /// A connection of a server kind ([`Driver::is_server`]); an invalid
     /// config is not one (it does not run).
-    fn server(&self) -> bool {
-        self.slot.cfg.as_ref().is_some_and(D::is_server)
+    fn server(&self, drv: Drv) -> bool {
+        self.slot.cfg.as_deref().is_some_and(|c| drv.is_server(c))
     }
 
     /// The connection as a branch node.
@@ -306,10 +310,10 @@ impl<D: Driver> ConnEntry<D> {
 }
 
 /// One poll group of a device.
-struct Group<D: Driver> {
+struct Group {
     period: Duration,
     ids: Vec<PointId>,
-    plan: Arc<D::Plan>,
+    plan: Arc<Plan>,
     /// Its poll request: [`POLL_IDLE`], [`POLL_QUEUED`] or [`POLL_RUNNING`].
     inflight: Arc<AtomicU8>,
 }
@@ -322,17 +326,17 @@ const POLL_QUEUED: u8 = 1;
 const POLL_RUNNING: u8 = 2;
 
 /// What the owner task needs about one device.
-struct DevRun<D: Driver> {
-    cfg: D::Dev,
+struct DevRun {
+    cfg: CfgRef,
     /// The device's run token ([`run_token`]).
     token: u64,
-    points: BTreeMap<PointId, D::Point>,
+    points: BTreeMap<PointId, CfgRef>,
     /// The node key of each point (folders included).
     paths: BTreeMap<PointId, String>,
-    groups: Vec<Group<D>>,
+    groups: Vec<Group>,
 }
 
-type DevMap<D> = BTreeMap<String, DevRun<D>>;
+type DevMap = BTreeMap<String, DevRun>;
 
 /// The devices of a running connection as planned, with the generation of
 /// that plan (ruling P19). The link task replaces it on every re-plan
@@ -343,9 +347,9 @@ type DevMap<D> = BTreeMap<String, DevRun<D>>;
 /// results, the read-back and every device status are published under the
 /// read lock, and only while their generation is still current. So once a
 /// re-plan returns, nothing of the old plan publishes any more.
-struct View<D: Driver> {
+struct View {
     gen: u64,
-    devs: Arc<DevMap<D>>,
+    devs: Arc<DevMap>,
     /// Every device of the connection, enabled, stopped or invalid (`devs`
     /// has the running ones): an arrival of one of them adds nothing.
     names: Arc<BTreeSet<String>>,
@@ -354,7 +358,7 @@ struct View<D: Driver> {
     since: tokio::time::Instant,
 }
 
-type SharedView<D> = Arc<tokio::sync::RwLock<View<D>>>;
+type SharedView = Arc<tokio::sync::RwLock<View>>;
 
 enum Req {
     Poll {
@@ -443,7 +447,7 @@ impl Drop for ActionReply {
     }
 }
 
-/// A driver action found on a node ([`Framework::find_action`]).
+/// A driver action found on a node (`Core::find_action`).
 struct FoundAction {
     conn: String,
     dev: Option<String>,
@@ -458,7 +462,7 @@ struct FoundAction {
 /// new declaration of its `status` leaf (`rescan`).
 type NoteSlot = Arc<tokio::sync::Mutex<Option<String>>>;
 
-struct ConnRun<D: Driver> {
+struct ConnRun {
     tx: mpsc::Sender<Req>,
     /// The action slot: [`SLOT_FREE`], or the level of the driver action
     /// queued or running ([`SLOT_READ`], [`SLOT_HOLD`]). Another action
@@ -468,7 +472,7 @@ struct ConnRun<D: Driver> {
     /// The note its owner shows on the `status` leaf.
     note: NoteSlot,
     /// The plan the owner serves ([`View`]) and its generation.
-    view: SharedView<D>,
+    view: SharedView,
     gen: u64,
     stop: watch::Sender<bool>,
     owner: JoinHandle<()>,
@@ -480,9 +484,19 @@ struct ConnRun<D: Driver> {
     flusher: Option<(JoinHandle<()>, diag::Nudge)>,
 }
 
+/// The [`Link`] of driver `D`: its tree, tasks and actions are a [`Core`],
+/// the same code for every driver.
 pub struct Framework<D: Driver> {
+    core: Core,
+    driver: PhantomData<fn() -> D>,
+}
+
+/// The framework of one link, whatever its driver.
+struct Core {
+    /// The link's driver, behind one object (see `erased`).
+    drv: Drv,
     ctx: LinkCtx,
-    conns: BTreeMap<String, ConnEntry<D>>,
+    conns: BTreeMap<String, ConnEntry>,
     poll_unsubscribed: bool,
     /// The sealed copy of the tree in `data_dir` (see `persist`).
     persist: Option<Persist>,

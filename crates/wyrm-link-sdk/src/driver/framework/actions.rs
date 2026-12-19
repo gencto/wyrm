@@ -2,17 +2,18 @@
 
 use super::*;
 
-impl<D: Driver> Framework<D> {
+impl Core {
     /// Add device `name` of `cfg` (checked) to `conn` and declare it; the
     /// caller re-plans the connection (once for many: arrivals).
     pub(super) async fn insert_dev(
         &mut self,
         conn: &str,
         name: String,
-        cfg: D::Dev,
+        cfg: CfgRef,
         display: Option<String>,
     ) -> Result<()> {
-        diag_reserved::<D>(&name)?;
+        diag_reserved(self.drv, &name)?;
+        let lvl = self.drv.dev();
         let c = self.conn_mut(conn)?;
         if c.devices.contains_key(&name) {
             return Err(LinkError::invalid_parameter(format!("{name} exists")));
@@ -20,7 +21,7 @@ impl<D: Driver> Framework<D> {
         c.devices.insert(
             name.clone(),
             DevEntry {
-                slot: Slot::valid(cfg).named(display),
+                slot: Slot::valid(lvl, cfg).named(display),
                 enabled: true,
                 token: run_token(),
                 points: BTreeMap::new(),
@@ -45,11 +46,12 @@ impl<D: Driver> Framework<D> {
                 if self.conns.contains_key(&name) {
                     return Err(LinkError::invalid_parameter(format!("{name} exists")));
                 }
-                let cfg = D::Conn::from_kind_value(kind, &params)?;
+                let lvl = self.drv.conn();
+                let cfg = lvl.parse(kind, &params)?;
                 self.conns.insert(
                     name.clone(),
                     ConnEntry {
-                        slot: Slot::valid(cfg).named(display),
+                        slot: Slot::valid(lvl, cfg).named(display),
                         enabled: true,
                         devices: BTreeMap::new(),
                         run: None,
@@ -59,8 +61,8 @@ impl<D: Driver> Framework<D> {
                 self.bring_up(&name).await;
             }
             At::Conn(conn) => {
-                diag_reserved::<D>(&name)?;
-                let cfg = D::Dev::from_kind_value(kind, &params)?;
+                diag_reserved(self.drv, &name)?;
+                let cfg = self.drv.dev().parse(kind, &params)?;
                 self.insert_dev(conn, name, cfg, display).await?;
                 self.replan(conn).await;
             }
@@ -69,8 +71,9 @@ impl<D: Driver> Framework<D> {
                     At::Folder(_, _, f) => f.clone(),
                     _ => Folder::new(),
                 };
-                diag_reserved::<D>(&name)?;
-                let cfg = D::Point::from_kind_value(kind, &params)?;
+                diag_reserved(self.drv, &name)?;
+                let lvl = self.drv.point();
+                let cfg = lvl.parse(kind, &params)?;
                 let d = self
                     .conn_mut(conn)?
                     .devices
@@ -90,7 +93,7 @@ impl<D: Driver> Framework<D> {
                     )));
                 }
                 let entry = PointEntry {
-                    slot: Slot::valid(cfg).named(display),
+                    slot: Slot::valid(lvl, cfg).named(display),
                     folder,
                 };
                 d.points.insert(name.clone(), entry);
@@ -116,7 +119,7 @@ impl<D: Driver> Framework<D> {
                 "{k}: unknown field (a folder has a name only)"
             )));
         }
-        folder_name::<D>(&name)?;
+        folder_name(self.drv, &name)?;
         if folder.len() >= MAX_FOLDER_DEPTH {
             return Err(LinkError::invalid_parameter(format!(
                 "folders nest at most {MAX_FOLDER_DEPTH} deep"
@@ -152,17 +155,17 @@ impl<D: Driver> Framework<D> {
             (At::Conn(..) | At::Dev(..) | At::Folder(..), "export") => {
                 return out.reply(self.export_branch(&at)?).await
             }
-            (At::Root, "rescan") if D::RESCAN.is_some() => {
+            (At::Root, "rescan") if self.drv.rescan().is_some() => {
                 return out.reply(self.rescan().await?).await
             }
-            (At::Dev(conn, dev), ADD_FOLDER) if D::FOLDERS => {
+            (At::Dev(conn, dev), ADD_FOLDER) if self.drv.folders() => {
                 self.add_folder(conn, dev, Folder::new(), &args).await?;
             }
             (At::Folder(conn, dev, f), ADD_FOLDER) => {
                 self.add_folder(conn, dev, f.clone(), &args).await?;
             }
             _ if action.starts_with("add_") => {
-                let Some(kind) = Self::add_kind(&at, action) else {
+                let Some(kind) = self.add_kind(&at, action) else {
                     return Err(LinkError::not_supported(format!("{path}/~act/{action}")));
                 };
                 self.add_child(&at, kind, &args).await?;
@@ -172,9 +175,10 @@ impl<D: Driver> Framework<D> {
                 let slot = &self.conn_mut(conn)?.slot;
                 let (old, kind, schema) = (slot.raw.clone(), slot.kind.clone(), slot.schema());
                 let (args, display) = edit_display(&args, &old, &slot.display)?;
-                let cfg = D::Conn::from_kind_value(&kind, &keep_secrets(&schema, &old, &args))?;
+                let lvl = self.drv.conn();
+                let cfg = lvl.parse(&kind, &keep_secrets(&schema, &old, &args))?;
                 let c = self.conn_mut(conn)?;
-                if c.slot.cfg.as_ref() == Some(&cfg) {
+                if c.slot.cfg.as_ref().is_some_and(|c| c.same(&*cfg)) {
                     // A new name alone restarts nothing.
                     if c.slot.display != display {
                         c.slot.display = display;
@@ -183,7 +187,7 @@ impl<D: Driver> Framework<D> {
                     return Ok(());
                 }
                 self.tear_down(conn).await;
-                self.conn_mut(conn)?.slot = Slot::valid(cfg).named(display);
+                self.conn_mut(conn)?.slot = Slot::valid(lvl, cfg).named(display);
                 self.declare_conn(conn).await?;
                 self.bring_up(conn).await;
             }
@@ -198,20 +202,21 @@ impl<D: Driver> Framework<D> {
                     })
                     .ok_or_else(|| LinkError::not_found((*dev).clone()))?;
                 let (args, display) = edit_display(&args, &old, &name)?;
-                let cfg = D::Dev::from_kind_value(&kind, &keep_secrets(&schema, &old, &args))?;
+                let lvl = self.drv.dev();
+                let cfg = lvl.parse(&kind, &keep_secrets(&schema, &old, &args))?;
                 let d = self
                     .conn_mut(conn)?
                     .devices
                     .get_mut(dev.as_str())
                     .ok_or_else(|| LinkError::not_found((*dev).clone()))?;
-                if d.slot.cfg.as_ref() == Some(&cfg) {
+                if d.slot.cfg.as_ref().is_some_and(|c| c.same(&*cfg)) {
                     if d.slot.display != display {
                         d.slot.display = display;
                         self.declare_dev(conn, dev).await?;
                     }
                     return Ok(());
                 }
-                d.slot = Slot::valid(cfg).named(display);
+                d.slot = Slot::valid(lvl, cfg).named(display);
                 d.token = run_token();
                 self.declare_dev(conn, dev).await?;
                 self.replan(conn).await;
@@ -228,21 +233,22 @@ impl<D: Driver> Framework<D> {
                     })
                     .ok_or_else(|| LinkError::not_found((*pt).clone()))?;
                 let (args, display) = edit_display(&args, &old, &name)?;
-                let cfg = D::Point::from_kind_value(&kind, &keep_secrets(&schema, &old, &args))?;
+                let lvl = self.drv.point();
+                let cfg = lvl.parse(&kind, &keep_secrets(&schema, &old, &args))?;
                 let p = self
                     .conn_mut(conn)?
                     .devices
                     .get_mut(dev.as_str())
                     .and_then(|d| d.points.get_mut(pt.as_str()))
                     .ok_or_else(|| LinkError::not_found((*pt).clone()))?;
-                if p.slot.cfg.as_ref() == Some(&cfg) {
+                if p.slot.cfg.as_ref().is_some_and(|c| c.same(&*cfg)) {
                     if p.slot.display != display {
                         p.slot.display = display;
                         self.declare_point(conn, dev, pt).await?;
                     }
                     return Ok(());
                 }
-                p.slot = Slot::valid(cfg).named(display);
+                p.slot = Slot::valid(lvl, cfg).named(display);
                 self.declare_point(conn, dev, pt).await?;
                 self.replan(conn).await;
             }

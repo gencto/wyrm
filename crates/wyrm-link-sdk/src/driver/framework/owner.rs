@@ -4,9 +4,10 @@
 use super::*;
 
 /// What a poll ticker serves: one poll group of a device.
-pub(super) struct Ticker<D: Driver> {
+pub(super) struct Ticker {
+    pub(super) drv: Drv,
     pub(super) ctx: LinkCtx,
-    pub(super) view: SharedView<D>,
+    pub(super) view: SharedView,
     pub(super) tx: mpsc::Sender<Req>,
     pub(super) dev: String,
     pub(super) group: usize,
@@ -18,18 +19,18 @@ pub(super) struct Ticker<D: Driver> {
     pub(super) paths: Vec<String>,
 }
 
-impl<D: Driver> Ticker<D> {
+impl Ticker {
     /// One more period in which the group's poll could not run (it waits
     /// in the queue behind an action or a long write series, or the queue
     /// is full): after [`Driver::stale_misses`] in a row the group's good
     /// points go `uncertain/stale` (final review M3). A poll that runs
     /// counts its own outcome instead ([`Owner::dev_miss`]).
     pub(super) async fn waited(&self, waits: &mut u32) {
-        if !D::STALE_WHILE_WAITING {
+        if !self.drv.stale_while_waiting() {
             return;
         }
         *waits = waits.saturating_add(1);
-        if *waits != D::stale_misses().max(1) {
+        if *waits != self.drv.stale_misses().max(1) {
             return;
         }
         // Only while the plan is current: nothing of an old plan publishes
@@ -41,8 +42,8 @@ impl<D: Driver> Ticker<D> {
     }
 }
 
-pub(super) async fn poll_ticker<D: Driver>(
-    t: Ticker<D>,
+pub(super) async fn poll_ticker(
+    t: Ticker,
     pubs: Vec<PointPublisher>,
     poll_unsubscribed: bool,
     mut stop: watch::Receiver<bool>,
@@ -149,12 +150,13 @@ struct DevHealth {
     pub(super) token: u64,
 }
 
-struct Owner<D: Driver> {
+struct Owner {
+    pub(super) drv: Drv,
     pub(super) ctx: LinkCtx,
     pub(super) conn: String,
-    pub(super) view: SharedView<D>,
+    pub(super) view: SharedView,
     /// The plan of [`Owner::gen`] (refreshed before every request).
-    pub(super) devs: Arc<DevMap<D>>,
+    pub(super) devs: Arc<DevMap>,
     pub(super) gen: u64,
     health: BTreeMap<String, DevHealth>,
     pub(super) book: diag::SharedBook,
@@ -162,7 +164,7 @@ struct Owner<D: Driver> {
     pub(super) server: bool,
     /// The plan the server was last handed ([`Driver::serve`]) and its
     /// generation; `None` on a transport just opened.
-    pub(super) served: Option<(u64, Arc<DevMap<D>>)>,
+    pub(super) served: Option<(u64, Arc<DevMap>)>,
     /// The [`Driver::status_note`] its `status` leaf shows.
     pub(super) note: NoteSlot,
     /// The tasks that wait for the answers of actions answered later
@@ -178,7 +180,7 @@ struct Owner<D: Driver> {
 /// bound cut it, for [`Owner::record`].
 type LaterDone = (Option<String>, bool);
 
-impl<D: Driver> Owner<D> {
+impl Owner {
     /// Take the current plan.
     pub(super) async fn refresh(&mut self) {
         let view = self.view.clone();
@@ -189,7 +191,7 @@ impl<D: Driver> Owner<D> {
     /// Use plan `v`. On a new generation, forget the state and misses of
     /// devices that left it or got a new run token (added, edited, started,
     /// restarted, replaced), so their next outcome is published afresh.
-    fn adopt(&mut self, v: &View<D>) {
+    fn adopt(&mut self, v: &View) {
         if v.gen != self.gen {
             self.health
                 .retain(|d, h| v.devs.get(d).is_some_and(|r| r.token == h.token));
@@ -213,15 +215,15 @@ impl<D: Driver> Owner<D> {
     /// Count the requests of the operation that just ran for `dev` (or the
     /// connection); `cut` = its bound cut it, which counts one timeout (the
     /// request on the wire never got its outcome).
-    pub(super) fn record(&self, t: &mut D::Transport, dev: Option<&str>, cut: bool) {
-        if !D::DIAGNOSTICS {
+    pub(super) fn record(&self, t: &mut Port, dev: Option<&str>, cut: bool) {
+        if !self.drv.diagnostics() {
             return;
         }
-        let mut out = D::take_outcomes(t);
+        let mut out = self.drv.take_outcomes(t);
         if cut {
             out.push(Outcome::Timeout);
         }
-        diag::record::<D>(&self.book, dev, &out);
+        diag::record(&self.book, dev, &out, self.drv.diag_extra());
     }
 
     fn dev_points(&self, dev: &str) -> Vec<String> {
@@ -251,7 +253,7 @@ impl<D: Driver> Owner<D> {
     /// earned stay (final review M2). Its points keep their quality until a
     /// poll answers: the ladder neither starts again nor goes back.
     async fn ping_ok(&mut self, dev: &str) {
-        let limit = D::stale_misses().max(1);
+        let limit = self.drv.stale_misses().max(1);
         let h = self.health(dev);
         h.misses = h.poll_misses;
         // A device whose polls failed stays `Failed` with its error until
@@ -278,7 +280,7 @@ impl<D: Driver> Owner<D> {
         }
         // `>=`: a ping that answered in between does not reset the misses
         // polls earned, so the limit can be passed without being met.
-        if misses >= D::stale_misses().max(1) {
+        if misses >= self.drv.stale_misses().max(1) {
             if self.health(dev).state != Some(NodeState::Failed) {
                 self.dev_state(dev, NodeState::Failed, Some(why)).await;
             }
@@ -301,7 +303,7 @@ impl<D: Driver> Owner<D> {
         answered: Vec<String>,
         missed: Vec<String>,
     ) {
-        let limit = D::stale_misses().max(1);
+        let limit = self.drv.stale_misses().max(1);
         let (mut stale, mut failed) = (Vec::new(), Vec::new());
         // A point already `bad` (the device failed, a point error) starts
         // at the limit: no answer never lifts it (M1).
@@ -357,9 +359,9 @@ impl<D: Driver> Owner<D> {
 
     /// Publish the values a server changed ([`Driver::take_changed`]) of the
     /// points in the current plan. Under the plan's read lock.
-    pub(super) async fn publish_changed(&mut self, t: &mut D::Transport) {
+    pub(super) async fn publish_changed(&mut self, t: &mut Port) {
         let devs = self.devs.clone();
-        for (dev, id, v) in D::take_changed(t) {
+        for (dev, id, v) in self.drv.take_changed(t) {
             if let Some(path) = devs.get(&dev).and_then(|d| d.paths.get(&id)) {
                 put_point(&self.ctx, path, v, Quality::Good, None, None, None).await;
             }
@@ -385,28 +387,30 @@ impl<D: Driver> Owner<D> {
     /// `bad/config_error`, its old value kept, until a value is served.
     /// Devices the server refuses show `Failed`, the others `Connected`.
     /// Under the plan's read lock; each write bounded by `bound`.
-    async fn serve_plan(&mut self, t: &mut D::Transport, bound: Duration) {
+    async fn serve_plan(&mut self, t: &mut Port, bound: Duration) {
         let devs = self.devs.clone();
         let before = self.served.take().map(|(_, d)| d);
-        let served: Vec<Served<'_, D>> = devs
+        let served: Vec<ServedDev<'_>> = devs
             .iter()
-            .map(|(name, d)| Served {
+            .map(|(name, d)| ServedDev {
                 name,
-                dev: &d.cfg,
+                dev: &*d.cfg,
                 points: &d.points,
             })
             .collect();
-        let refused: BTreeMap<String, String> = D::serve(t, &served).into_iter().collect();
+        let refused: BTreeMap<String, String> = self.drv.serve(t, &served).into_iter().collect();
         self.served = Some((self.gen, devs.clone()));
-        let same = |name: &str, d: &DevRun<D>, id: &str, p: &D::Point| {
+        let same = |name: &str, d: &DevRun, id: &str, p: &dyn Cfg| {
             before
                 .as_ref()
                 .and_then(|b| b.get(name))
-                .is_some_and(|old| old.cfg == d.cfg && old.points.get(id) == Some(p))
+                .is_some_and(|old| {
+                    old.cfg.same(&*d.cfg) && old.points.get(id).is_some_and(|o| o.same(p))
+                })
         };
         for (name, d) in devs.iter().filter(|(n, _)| !refused.contains_key(*n)) {
             for (id, p) in &d.points {
-                if same(name, d, id, p) {
+                if same(name, d, id, &**p) {
                     continue;
                 }
                 let Some(path) = d.paths.get(id) else {
@@ -415,7 +419,8 @@ impl<D: Driver> Owner<D> {
                 let Some(last) = self.ctx.last(path) else {
                     continue;
                 };
-                let w = tokio::time::timeout(bound, D::write(t, &d.cfg, id, p, &last.v));
+                let w = self.drv.write(t, &*d.cfg, id, &**p, &last.v);
+                let w = tokio::time::timeout(bound, w);
                 let why = match w.await {
                     Ok(Ok(())) => continue,
                     Ok(Err(e)) => e.to_string(),
@@ -477,7 +482,7 @@ impl<D: Driver> Owner<D> {
         let mut answered = Vec::new();
         let devs = self.devs.clone();
         let run = devs.get(dev);
-        let republish = run.and_then(|d| D::republish(&d.cfg));
+        let republish = run.and_then(|d| self.drv.republish(&*d.cfg));
         for Reading {
             point: id,
             value: r,
@@ -534,22 +539,25 @@ impl<D: Driver> Owner<D> {
     clippy::too_many_arguments,
     reason = "the owner task takes what it owns by value: one argument per channel and view"
 )]
-pub(super) async fn owner<D: Driver>(
+pub(super) async fn owner(
+    drv: Drv,
     ctx: LinkCtx,
     conn: String,
-    cfg: D::Conn,
-    view: SharedView<D>,
+    cfg: CfgRef,
+    view: SharedView,
     book: diag::SharedBook,
     note: NoteSlot,
     mut rx: mpsc::Receiver<Req>,
     mut stop: watch::Receiver<bool>,
 ) {
-    let timeout = D::io_timeout(&cfg);
+    let cfg = &*cfg;
+    let timeout = drv.io_timeout(cfg);
     let (devs, gen) = {
         let v = view.read().await;
         (v.devs.clone(), v.gen)
     };
-    let mut o = Owner::<D> {
+    let mut o = Owner {
+        drv,
         ctx,
         conn,
         view,
@@ -557,7 +565,7 @@ pub(super) async fn owner<D: Driver>(
         gen,
         health: BTreeMap::new(),
         book,
-        server: D::is_server(&cfg),
+        server: drv.is_server(cfg),
         served: None,
         note,
         later: tokio::task::JoinSet::new(),
@@ -566,15 +574,16 @@ pub(super) async fn owner<D: Driver>(
     loop {
         set_status(&o.ctx, &o.conn, NodeState::Connecting, None).await;
         let opened = tokio::select! {
-            r = tokio::time::timeout(timeout, guarded(D::open(&cfg))) => r,
+            r = tokio::time::timeout(timeout, guarded(drv.open(cfg))) => r,
             _ = stop.changed() => return,
         };
         let failure = match opened {
             Ok(Err(p)) => p,
             Ok(Ok(Ok(mut t))) => {
                 attempt = 0;
-                o.record(&mut t, None, false);
-                let note = D::status_note(&t);
+                let t = &mut *t;
+                o.record(t, None, false);
+                let note = drv.status_note(t);
                 if let Some(n) = &note {
                     warn!(conn = %o.conn, "{n}");
                 }
@@ -589,7 +598,7 @@ pub(super) async fn owner<D: Driver>(
                     if o.server {
                         // A new server: every value from the tree.
                         o.served = None;
-                        o.serve_plan(&mut t, timeout).await;
+                        o.serve_plan(t, timeout).await;
                     } else {
                         let devs: Vec<String> = o.devs.keys().cloned().collect();
                         for d in devs {
@@ -599,7 +608,7 @@ pub(super) async fn owner<D: Driver>(
                 }
                 // A panic anywhere in serving (a driver's write, action or serve) is a
                 // failure of the connection, as a transport error (security review LNK-2).
-                let served = guarded(serve::<D>(&mut o, &mut t, &mut rx, &mut stop, &cfg)).await;
+                let served = guarded(serve(&mut o, t, &mut rx, &mut stop, cfg)).await;
                 // The actions answered later end with this transport: their
                 // callers get `disconnected` (the dropped reply).
                 o.later.shutdown().await;
@@ -682,14 +691,14 @@ fn transport_error(results: &[Reading]) -> Option<String> {
 /// What the owner serves next: one of its requests, or (a server) a
 /// request of the remote side that [`Driver::remote`] took and that
 /// [`Driver::apply_remote`] answers next.
-pub(super) enum Next<D: Driver> {
+pub(super) enum Next {
     Req(Req),
     /// [`Driver::remote`] took a request.
     Remote(std::result::Result<(), DriverError>),
     /// An action answered later ([`Driver::invoke_later`]) is done.
     Later(std::result::Result<LaterDone, tokio::task::JoinError>),
     /// A device came to a listening connection ([`Driver::arrivals`]).
-    Arrival(std::result::Result<super::super::Arrival<D::Dev>, DriverError>),
+    Arrival(std::result::Result<Came, DriverError>),
 }
 
 /// Serve requests on an open transport. `None` = stopped; `Some(err)` =
@@ -697,24 +706,25 @@ pub(super) enum Next<D: Driver> {
 /// writes by [`Driver::write_timeout`], polls by [`Driver::poll_timeout`].
 /// A server also serves its remote side ([`Driver::remote`]) and gets every
 /// new plan before the next request ([`Driver::serve`]).
-async fn serve<D: Driver>(
-    o: &mut Owner<D>,
-    t: &mut D::Transport,
+async fn serve(
+    o: &mut Owner,
+    t: &mut Port,
     rx: &mut mpsc::Receiver<Req>,
     stop: &mut watch::Receiver<bool>,
-    cfg: &D::Conn,
+    cfg: &dyn Cfg,
 ) -> Option<String> {
-    let timeout = D::io_timeout(cfg);
+    let drv = o.drv;
+    let timeout = drv.io_timeout(cfg);
     let server = o.server;
-    let listens = !server && D::listens(cfg);
+    let listens = !server && drv.listens(cfg);
     loop {
         // The far side: a server's remote requests or the devices that come
         // to a listening connection (never both: a server does not listen).
         let far = async {
             if server {
-                Next::<D>::Remote(D::remote(t).await)
+                Next::Remote(drv.remote(t).await)
             } else if listens {
-                Next::Arrival(D::arrivals(t).await)
+                Next::Arrival(drv.arrivals(t).await)
             } else {
                 std::future::pending().await
             }
@@ -743,7 +753,7 @@ async fn serve<D: Driver>(
                 // case, a session that came again).
                 let known = o.view.read().await.names.contains(&a.name);
                 if !known {
-                    let ev = FwEvent::<D>::Arrive {
+                    let ev = FwEvent::Arrive {
                         conn: o.conn.clone(),
                         arrival: a,
                     };
@@ -785,7 +795,7 @@ async fn serve<D: Driver>(
                 if !o.plan_served() {
                     o.serve_plan(t, timeout).await;
                 }
-                let r = D::apply_remote(t, current.since);
+                let r = drv.apply_remote(t, current.since);
                 o.record(t, r.dev.as_deref(), false);
                 o.publish_changed(t).await;
                 drop(current);
@@ -814,9 +824,9 @@ async fn serve<D: Driver>(
                     continue;
                 };
                 inflight.store(POLL_RUNNING, Ordering::Release);
-                let bound = D::poll_timeout(cfg, &g.plan);
-                let r = tokio::time::timeout(bound, guarded(D::poll_readings(t, &d.cfg, &g.plan)))
-                    .await;
+                let bound = drv.poll_timeout(cfg, &*g.plan);
+                let poll = drv.poll_readings(t, &*d.cfg, &*g.plan);
+                let r = tokio::time::timeout(bound, guarded(poll)).await;
                 inflight.store(POLL_IDLE, Ordering::Release);
                 let r = match r {
                     Ok(Err(p)) => return Some(p),
@@ -850,7 +860,7 @@ async fn serve<D: Driver>(
                     inflight.store(false, Ordering::Release);
                     continue;
                 };
-                let r = tokio::time::timeout(timeout, guarded(D::ping(t, &d.cfg))).await;
+                let r = tokio::time::timeout(timeout, guarded(drv.ping(t, &*d.cfg))).await;
                 inflight.store(false, Ordering::Release);
                 let r = match r {
                     Ok(Err(p)) => return Some(p),
@@ -906,8 +916,10 @@ async fn serve<D: Driver>(
                     let _ = reply.send(Err(LinkError::not_found(format!("{dev}/{point}"))));
                     continue;
                 };
-                let bound = D::write_timeout(cfg, p);
-                let r = tokio::time::timeout(bound, D::write(t, &d.cfg, &point, p, &value)).await;
+                let p = &**p;
+                let bound = drv.write_timeout(cfg, p);
+                let write = drv.write(t, &*d.cfg, &point, p, &value);
+                let r = tokio::time::timeout(bound, write).await;
                 o.record(t, Some(&dev), r.is_err());
                 let r = match r {
                     Err(_) => Err(DriverError::Device("write timed out".into())),
@@ -929,7 +941,7 @@ async fn serve<D: Driver>(
                     if current.gen == gen {
                         o.publish_changed(t).await;
                     } else {
-                        let _ = D::take_changed(t);
+                        let _ = drv.take_changed(t);
                     }
                     drop(current);
                     let _ = reply.send(outcome);
@@ -938,10 +950,11 @@ async fn serve<D: Driver>(
                 // Read back: the tree shows what the device holds (after a
                 // failed write too, when the driver asks: a write may have
                 // gone through in part).
-                if outcome.is_ok() || D::read_back_on_error(&d.cfg) {
-                    let plan = D::plan(&d.cfg, &[(point.clone(), p.clone())]);
-                    let bound = D::poll_timeout(cfg, &plan);
-                    let r = tokio::time::timeout(bound, D::poll_readings(t, &d.cfg, &plan)).await;
+                if outcome.is_ok() || drv.read_back_on_error(&*d.cfg) {
+                    let plan = drv.plan(&*d.cfg, &[(point.as_str(), p)]);
+                    let bound = drv.poll_timeout(cfg, &*plan);
+                    let poll = drv.poll_readings(t, &*d.cfg, &*plan);
+                    let r = tokio::time::timeout(bound, poll).await;
                     o.record(t, Some(&dev), r.is_err());
                     if let Ok(results) = r {
                         let current = view.read().await;
@@ -987,15 +1000,15 @@ async fn serve<D: Driver>(
                 }
                 let devs = o.devs.clone();
                 let found = match (&dev, &point) {
-                    (None, _) => Ok(Target::Connection),
+                    (None, _) => Ok(Aim::Connection),
                     (Some(id), point) => match (devs.get(id), point) {
-                        (Some(d), None) => Ok(Target::Device { id, dev: &d.cfg }),
+                        (Some(d), None) => Ok(Aim::Device { id, dev: &*d.cfg }),
                         (Some(d), Some(pt)) => match d.points.get(pt) {
-                            Some(p) => Ok(Target::Point {
+                            Some(p) => Ok(Aim::Point {
                                 device: id,
-                                dev: &d.cfg,
+                                dev: &*d.cfg,
                                 id: pt,
-                                point: p,
+                                point: &**p,
                             }),
                             None => Err(LinkError::not_found(format!("{id}/{pt}"))),
                         },
@@ -1013,7 +1026,7 @@ async fn serve<D: Driver>(
                     }
                 };
                 let bound = bound.unwrap_or(timeout).min(left);
-                if let Some(later) = D::invoke_later(t, cfg, target, &action, &args) {
+                if let Some(later) = drv.invoke_later(t, cfg, target, &action, &args) {
                     // Started; its answer is waited for on a task of its own,
                     // so polls go on. The answer frees the action slot; the
                     // owner counts its requests when it is done.
@@ -1036,8 +1049,8 @@ async fn serve<D: Driver>(
                     );
                     continue;
                 }
-                let r =
-                    tokio::time::timeout(bound, D::invoke(t, cfg, target, &action, &args)).await;
+                let invoke = drv.invoke(t, cfg, target, &action, &args);
+                let r = tokio::time::timeout(bound, invoke).await;
                 o.record(t, dev.as_deref(), r.is_err());
                 match r {
                     Err(_) => {

@@ -51,14 +51,15 @@ fn stand_in(s: &ParamSpec) -> Value {
 /// An imported node's params at `at`, validated like `add_*`, without
 /// secrets: every secret the text names, and every required one, is listed
 /// in `reenter` as `<at>.<param>` (it is entered again with `edit`).
-pub(super) fn import_params<P: Params>(
+pub(super) fn import_params(
+    lvl: &dyn Lvl,
     at: &str,
     params: &Map,
     reenter: &mut Vec<String>,
 ) -> Result<Value> {
     let bad = |e: LinkError| LinkError::invalid_parameter(format!("{at}: {}", e.message));
     let mut m = params.clone();
-    let kind = match multi_kind::<P>().then(|| m.remove("kind")).flatten() {
+    let kind = match multi_kind(lvl).then(|| m.remove("kind")).flatten() {
         None => String::new(),
         Some(Value::Str(k)) => k,
         Some(_) => {
@@ -68,11 +69,11 @@ pub(super) fn import_params<P: Params>(
         }
     };
     let resolved = if kind.is_empty() {
-        P::kinds().first().map(|k| k.id).unwrap_or("").to_owned()
+        lvl.kinds().first().map(|k| k.id).unwrap_or("").to_owned()
     } else {
         kind
     };
-    let schema = P::kind_schema(&resolved).map_err(bad)?;
+    let schema = lvl.kind_schema(&resolved).map_err(bad)?;
     let mut check = m.clone();
     take_display(&mut check).map_err(bad)?;
     for s in schema.iter().filter(|s| s.secret) {
@@ -85,20 +86,20 @@ pub(super) fn import_params<P: Params>(
             check.insert(s.name.to_owned(), stand_in(s));
         }
     }
-    P::from_kind_value(&resolved, &Value::Map(check)).map_err(bad)?;
-    if multi_kind::<P>() {
+    lvl.parse(&resolved, &Value::Map(check)).map_err(bad)?;
+    if multi_kind(lvl) {
         m.insert("kind".into(), Value::Str(resolved));
     }
     Ok(Value::Map(m))
 }
 
 /// A connection node as a tree map (`load_conn`).
-fn conn_tree<D: Driver>(n: &Node, at: &str, reenter: &mut Vec<String>) -> Result<Value> {
-    let mut m = map_of(&import_params::<D::Conn>(at, &n.params, reenter)?);
+fn conn_tree(drv: Drv, n: &Node, at: &str, reenter: &mut Vec<String>) -> Result<Value> {
+    let mut m = map_of(&import_params(drv.conn(), at, &n.params, reenter)?);
     m.insert("enabled".into(), Value::Bool(n.enabled));
     let mut devs = Map::new();
     for c in &n.children {
-        let t = dev_tree::<D>(c, &format!("{at}/{}", c.name), reenter)?;
+        let t = dev_tree(drv, c, &format!("{at}/{}", c.name), reenter)?;
         if devs.insert(c.name.clone(), t).is_some() {
             return Err(twice(at, &c.name));
         }
@@ -108,27 +109,27 @@ fn conn_tree<D: Driver>(n: &Node, at: &str, reenter: &mut Vec<String>) -> Result
 }
 
 /// A device node as a tree map (`load_dev`).
-fn dev_tree<D: Driver>(n: &Node, at: &str, reenter: &mut Vec<String>) -> Result<Value> {
-    let mut m = map_of(&import_params::<D::Dev>(at, &n.params, reenter)?);
+fn dev_tree(drv: Drv, n: &Node, at: &str, reenter: &mut Vec<String>) -> Result<Value> {
+    let mut m = map_of(&import_params(drv.dev(), at, &n.params, reenter)?);
     m.insert("enabled".into(), Value::Bool(n.enabled));
-    m.extend(folder_tree::<D>(n, at, reenter)?);
+    m.extend(folder_tree(drv, n, at, reenter)?);
     Ok(Value::Map(m))
 }
 
 /// The children of a device or folder node as `{points, folders?}`
 /// (`load_branch`).
-fn folder_tree<D: Driver>(n: &Node, at: &str, reenter: &mut Vec<String>) -> Result<Map> {
+fn folder_tree(drv: Drv, n: &Node, at: &str, reenter: &mut Vec<String>) -> Result<Map> {
     let (mut points, mut folders) = (Map::new(), Map::new());
     for c in &n.children {
         let here = format!("{at}/{}", c.name);
         let (into, t) = match c.level {
             branch::Level::Point => (
                 &mut points,
-                import_params::<D::Point>(&here, &c.params, reenter)?,
+                import_params(drv.point(), &here, &c.params, reenter)?,
             ),
             _ => (
                 &mut folders,
-                Value::Map(folder_tree::<D>(c, &here, reenter)?),
+                Value::Map(folder_tree(drv, c, &here, reenter)?),
             ),
         };
         if into.insert(c.name.clone(), t).is_some() {
@@ -146,12 +147,7 @@ fn folder_tree<D: Driver>(n: &Node, at: &str, reenter: &mut Vec<String>) -> Resu
 /// Ruling P17: an overwritten connection keeps its sealed secrets for the
 /// imported one while the destination stays the same (the `keep_secrets`
 /// rule of `edit`); the kept ones leave `reenter`.
-fn keep_conn_secrets<P: Params>(
-    old: &Slot<P>,
-    new: &mut Slot<P>,
-    at: &str,
-    reenter: &mut Vec<String>,
-) {
+fn keep_conn_secrets(old: &Slot, new: &mut Slot, at: &str, reenter: &mut Vec<String>) {
     if old.kind != new.kind {
         return;
     }
@@ -167,25 +163,26 @@ fn keep_conn_secrets<P: Params>(
     }
     reenter.retain(|r| !kept.contains(r));
     let mut m = merged;
-    if multi_kind::<P>() {
+    if multi_kind(new.lvl) {
         m.insert("kind".into(), Value::Str(new.kind.clone()));
     }
     let display = new.display.take();
-    *new = Slot::parse(Value::Map(m)).named(display);
+    *new = Slot::parse(new.lvl, Value::Map(m)).named(display);
 }
 
 /// An imported connection `node` named `name` as it will load, checked like
 /// `add_*` (secrets left out, listed in `reenter`).
-pub(super) fn new_conn<D: Driver>(
+pub(super) fn new_conn(
+    drv: Drv,
     node: &Node,
     name: &str,
     reenter: &mut Vec<String>,
-) -> Result<ConnEntry<D>> {
-    let tree = conn_tree::<D>(node, name, reenter)?;
-    let entry = load_conn::<D>(name, &tree)?;
+) -> Result<ConnEntry> {
+    let tree = conn_tree(drv, node, name, reenter)?;
+    let entry = load_conn(drv, name, &tree)?;
     for (dn, d) in &entry.devices {
-        diag_reserved::<D>(dn)?;
-        check_new::<D>(d.points.keys(), &d.folders)?;
+        diag_reserved(drv, dn)?;
+        check_new(drv, d.points.keys(), &d.folders)?;
     }
     Ok(entry)
 }
@@ -214,23 +211,24 @@ fn exists_err(name: &str) -> LinkError {
 /// The names that `add_*` refuses but loading keeps (a stored tree with
 /// them still loads): new points and devices may not take a diagnostics
 /// leaf name, new folders no action name either.
-fn check_new<'a, D: Driver>(
+fn check_new<'a>(
+    drv: Drv,
     points: impl IntoIterator<Item = &'a String>,
     folders: impl IntoIterator<Item = &'a Folder>,
 ) -> Result<()> {
     for p in points {
-        diag_reserved::<D>(p)?;
+        diag_reserved(drv, p)?;
     }
     for f in folders {
         if let Some(last) = f.last() {
-            folder_name::<D>(last)?;
+            folder_name(drv, last)?;
         }
     }
     Ok(())
 }
 
-impl<D: Driver> Framework<D> {
-    pub(super) fn dev_mut(&mut self, conn: &str, dev: &str) -> Result<&mut DevEntry<D>> {
+impl Core {
+    pub(super) fn dev_mut(&mut self, conn: &str, dev: &str) -> Result<&mut DevEntry> {
         self.conn_mut(conn)?
             .devices
             .get_mut(dev)
@@ -263,7 +261,10 @@ impl<D: Driver> Framework<D> {
             At::Root | At::Point(..) => return Err(LinkError::not_supported("export")),
         };
         let mut m = Map::new();
-        m.insert("json".into(), Value::Str(branch::to_text(D::NAME, &node)?));
+        m.insert(
+            "json".into(),
+            Value::Str(branch::to_text(self.drv.name(), &node)?),
+        );
         Ok(Value::Map(m))
     }
 
@@ -301,7 +302,7 @@ impl<D: Driver> Framework<D> {
                 self.bring_up(&name).await;
             }
             At::Dev(conn, dev) => {
-                diag_reserved::<D>(&name)?;
+                diag_reserved(self.drv, &name)?;
                 let c = self.conn_mut(conn)?;
                 let src = c
                     .devices
@@ -330,9 +331,9 @@ impl<D: Driver> Framework<D> {
                 self.reset_diag(conn, &name);
             }
             At::Folder(conn, dev, folder) => {
-                folder_name::<D>(&name)?;
+                folder_name(self.drv, &name)?;
                 let parent = &folder[..folder.len() - 1];
-                let d = self.dev_mut(conn, dev)?;
+                let (drv, d) = (self.drv, self.dev_mut(conn, dev)?);
                 if d.taken(parent, &name) {
                     return Err(LinkError::invalid_parameter(format!("{name} exists")));
                 }
@@ -359,7 +360,7 @@ impl<D: Driver> Framework<D> {
                     let new_id = fresh_id(id, |c| {
                         used.contains(c)
                             || subs.contains(&child(&f, c))
-                            || diag_reserved::<D>(c).is_err()
+                            || diag_reserved(drv, c).is_err()
                     });
                     used.insert(new_id.clone());
                     renamed.insert(id.clone(), Value::Str(new_id.clone()));
@@ -393,7 +394,7 @@ impl<D: Driver> Framework<D> {
                 reply.insert("renamed".into(), Value::Map(renamed));
             }
             At::Point(conn, dev, pt) => {
-                diag_reserved::<D>(&name)?;
+                diag_reserved(self.drv, &name)?;
                 let d = self.dev_mut(conn, dev)?;
                 let src = d
                     .points
@@ -457,10 +458,10 @@ impl<D: Driver> Framework<D> {
         let top = match at {
             At::Root => branch::Level::Connection,
             At::Conn(_) => branch::Level::Device,
-            At::Dev(..) | At::Folder(..) if D::FOLDERS => branch::Level::Folder,
+            At::Dev(..) | At::Folder(..) if self.drv.folders() => branch::Level::Folder,
             _ => return Err(LinkError::not_supported("import here")),
         };
-        let node = branch::parse(text, D::NAME, D::FOLDERS, &[top])?;
+        let node = branch::parse(text, self.drv.name(), self.drv.folders(), &[top])?;
         self.import_node(at, node, name, overwrite).await
     }
 
@@ -470,7 +471,7 @@ impl<D: Driver> Framework<D> {
         let Converted {
             connections,
             mut report,
-        } = D::convert(action, args)?;
+        } = self.drv.convert(action, args)?;
         if let Some(k) = REPORT_KEYS.iter().find(|k| report.contains_key(**k)) {
             return Err(LinkError::internal(format!(
                 "{action}: the driver's report uses {k:?}, a key of the framework"
@@ -487,8 +488,9 @@ impl<D: Driver> Framework<D> {
         let mut names = BTreeSet::new();
         for n in connections {
             // The checks of `import` text: levels, nesting and bounds.
-            let text = branch::to_text(D::NAME, &n)?;
-            let n = branch::parse(&text, D::NAME, D::FOLDERS, &[branch::Level::Connection])?;
+            let (name, folders) = (self.drv.name(), self.drv.folders());
+            let text = branch::to_text(name, &n)?;
+            let n = branch::parse(&text, name, folders, &[branch::Level::Connection])?;
             valid_name(&n.name)?;
             if self.conns.contains_key(&n.name) {
                 return Err(LinkError::invalid_parameter(format!(
@@ -499,7 +501,7 @@ impl<D: Driver> Framework<D> {
             if !names.insert(n.name.clone()) {
                 return Err(twice(action, &n.name));
             }
-            new_conn::<D>(&n, &n.name, &mut Vec::new())?;
+            new_conn(self.drv, &n, &n.name, &mut Vec::new())?;
             nodes.push(n);
         }
         let (mut created, mut reenter) = (Vec::new(), Vec::new());
@@ -536,10 +538,11 @@ impl<D: Driver> Framework<D> {
             overwrite,
             merge,
             mut report,
-        } = D::convert_folder(action, args)?;
+        } = self.drv.convert_folder(action, args)?;
         // The checks of `import` text: levels, nesting and bounds.
-        let text = branch::to_text(D::NAME, &folder)?;
-        let mut node = branch::parse(&text, D::NAME, D::FOLDERS, &[branch::Level::Folder])?;
+        let (driver, folders) = (self.drv.name(), self.drv.folders());
+        let text = branch::to_text(driver, &folder)?;
+        let mut node = branch::parse(&text, driver, folders, &[branch::Level::Folder])?;
         let name = node.name.clone();
         let mut created = Vec::new();
         if merge && !overwrite {
@@ -578,6 +581,7 @@ impl<D: Driver> Framework<D> {
         node: Node,
         created: &mut Vec<Value>,
     ) -> Result<()> {
+        let drv = self.drv;
         {
             // Names first, without a copy of any: none twice, none taken.
             let d = &*self.dev_mut(conn, dev)?;
@@ -590,7 +594,7 @@ impl<D: Driver> Framework<D> {
                     )));
                 }
                 valid_name(&c.name)?;
-                diag_reserved::<D>(&c.name)?;
+                diag_reserved(drv, &c.name)?;
                 let in_folder = d.points.get(&c.name).is_some_and(|p| p.folder == folder);
                 if in_folder || !seen.insert(c.name.as_str()) {
                     return Err(exists_err(&c.name));
@@ -602,8 +606,8 @@ impl<D: Driver> Framework<D> {
         for c in node.children {
             // Checked like an imported point (secrets never taken).
             let here = format!("{conn}/{dev}/{}", c.name);
-            let tree = import_params::<D::Point>(&here, &c.params, &mut Vec::new())?;
-            let slot = Slot::parse(tree);
+            let tree = import_params(drv.point(), &here, &c.params, &mut Vec::new())?;
+            let slot = Slot::parse(drv.point(), tree);
             if slot.cfg.is_none() {
                 return Err(LinkError::invalid_parameter(format!(
                     "{here}: {}",
@@ -659,7 +663,7 @@ impl<D: Driver> Framework<D> {
         let mut reenter = Vec::new();
         match at {
             At::Root => {
-                let mut entry = new_conn::<D>(&node, &name, &mut reenter)?;
+                let mut entry = new_conn(self.drv, &node, &name, &mut reenter)?;
                 if let Some(old) = self.conns.get(&name) {
                     if !overwrite {
                         return Err(exists_err(&name));
@@ -694,10 +698,10 @@ impl<D: Driver> Framework<D> {
             At::Conn(conn) => {
                 self.conn_mut(conn)?;
                 let path = format!("{conn}/{name}");
-                diag_reserved::<D>(&name)?;
-                let tree = dev_tree::<D>(&node, &path, &mut reenter)?;
-                let mut entry = load_dev::<D>(conn, &name, &tree)?;
-                check_new::<D>(entry.points.keys(), &entry.folders)?;
+                diag_reserved(self.drv, &name)?;
+                let tree = dev_tree(self.drv, &node, &path, &mut reenter)?;
+                let mut entry = load_dev(self.drv, conn, &name, &tree)?;
+                check_new(self.drv, entry.points.keys(), &entry.folders)?;
                 let old = self.conn_mut(conn)?.devices.contains_key(&name);
                 if old && !overwrite {
                     return Err(exists_err(&name));
@@ -732,7 +736,8 @@ impl<D: Driver> Framework<D> {
                     At::Folder(_, _, f) => f.clone(),
                     _ => Folder::new(),
                 };
-                folder_name::<D>(&name)?;
+                folder_name(self.drv, &name)?;
+                let drv = self.drv;
                 let base = child(&parent, &name);
                 if base.len() > MAX_FOLDER_DEPTH {
                     return Err(LinkError::invalid_parameter(format!(
@@ -752,7 +757,7 @@ impl<D: Driver> Framework<D> {
                 }
                 // The device as it will be: without the folder it replaces,
                 // with the imported one (`load_branch` refuses an id twice).
-                let mut points: BTreeMap<String, PointEntry<D::Point>> = d
+                let mut points: BTreeMap<String, PointEntry> = d
                     .points
                     .iter()
                     .filter(|(_, p)| !p.folder.starts_with(&base))
@@ -766,9 +771,9 @@ impl<D: Driver> Framework<D> {
                     .collect();
                 let kept: BTreeSet<String> = points.keys().cloned().collect();
                 let at_base = below(&devpath, &base);
-                let mut fm = folder_tree::<D>(&node, &at_base, &mut reenter)?;
+                let mut fm = folder_tree(drv, &node, &at_base, &mut reenter)?;
                 folders.insert(base.clone());
-                load_branch::<D>(&devpath, &base, &mut fm, &mut points, &mut folders)?;
+                load_branch(drv, &devpath, &base, &mut fm, &mut points, &mut folders)?;
                 let new_ids: Vec<String> = points
                     .keys()
                     .filter(|id| !kept.contains(*id))
@@ -779,7 +784,7 @@ impl<D: Driver> Framework<D> {
                     .filter(|f| f.starts_with(&base))
                     .cloned()
                     .collect();
-                check_new::<D>(&new_ids, &new_folders)?;
+                check_new(drv, &new_ids, &new_folders)?;
                 for id in &new_ids {
                     // every new id was loaded into `points` above
                     let Some(p) = points.get_mut(id) else {
@@ -826,7 +831,7 @@ impl<D: Driver> Framework<D> {
     }
 }
 
-impl<D: Driver> DevEntry<D> {
+impl DevEntry {
     /// [`Slot::note_reenter`] for the device and its points (`at`: its key).
     pub(super) fn note_reenter(&mut self, at: &str, reenter: &[String]) {
         self.slot.note_reenter(at, reenter);
