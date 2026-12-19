@@ -1,5 +1,6 @@
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 
+import '../../../wyrm/keys.dart';
 import '../../app_state.dart';
 import '../../assistant/models/assistant_state.dart';
 import '../../backups/models/backups_state.dart';
@@ -123,6 +124,12 @@ class _Viewed extends Action {
 /// the new site: the screen stays shown, so nothing would watch them again,
 /// and its `onHide` later unwatches the keys of the site it is on then.
 /// History and Flows moved their own before this runs.
+///
+/// The site switcher's keys do not move: they name the site logged into
+/// and the brokers below it (`site.follow`), whatever site is on screen,
+/// and they keep what they read. Moved to the viewed site they would
+/// leave every broker without its `connected` value, so one that is away
+/// would read as there.
 class _MoveWatched extends Action {
   _MoveWatched(this.from, this.to);
 
@@ -134,17 +141,31 @@ class _MoveWatched extends Action {
     if (!state.live.watched.keys.any((k) => k.startsWith(from))) {
       return null;
     }
+    final kept = {...?state.site.follow?.values};
     var watched = const IMapConst<String, int>({}) as IMap<String, int>;
-    for (final e in state.live.watched.entries) {
-      final key = e.key.startsWith(from)
-          ? '$to${e.key.substring(from.length)}'
-          : e.key;
-      watched = watched.add(key, (watched[key] ?? 0) + e.value);
+    void add(String key, int n) {
+      if (n > 0) {
+        watched = watched.add(key, (watched[key] ?? 0) + n);
+      }
     }
+
+    for (final e in state.live.watched.entries) {
+      if (!e.key.startsWith(from)) {
+        add(e.key, e.value);
+        continue;
+      }
+      // the switcher's own reader of the key stays where it is
+      final stays = kept.contains(e.key) ? 1 : 0;
+      add(e.key, stays);
+      add('$to${e.key.substring(from.length)}', e.value - stays);
+    }
+    final live = watched.keys.where((k) => k.startsWith(from)).toList();
     deps.liveValues.sync(watched.keys);
     return state.copyWith.live(
       watched: watched,
-      values: state.live.values.removeWhere((k, _) => k.startsWith(from)),
+      values: state.live.values.removeWhere(
+        (k, _) => k.startsWith(from) && !live.any((p) => keyMatches(p, k)),
+      ),
     );
   }
 }

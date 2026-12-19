@@ -18,6 +18,7 @@ import 'package:business/redux/login/actions/set_gateway_action.dart';
 import 'package:business/redux/login/actions/set_password_action.dart';
 import 'package:business/redux/login/actions/set_user_action.dart';
 import 'package:business/redux/site/actions/follow_sites_action.dart';
+import 'package:business/redux/site/actions/switch_site_action.dart';
 import 'package:business/redux/site/actions/view_site_action.dart';
 import 'package:business/wyrm/shell.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -158,6 +159,29 @@ void main() {
       await s.dispatchAndWait(FollowSitesAction(show: false));
       expect(subscribed(), isNot(contains('$down/*/connected')));
       expect(subscribed(), isNot(contains('$edgeDown/*/connected')));
+    });
+
+    test('a broker that is away stays away while it is the site on screen '
+        '(owner report 2026-12-19)', () async {
+      api.children_[down] = [link('mock'), broker('edge')];
+      await s.dispatchAndWait(FollowSitesAction(show: true));
+      api.subs['$down/*/connected']!.add(
+        ValSample('$down/edge/connected', Sample(const VBool(false), t: now())),
+      );
+      await batch();
+      expect(awaySitesOf(s.state), {'edge'});
+
+      // the switcher's keys are the home site's: a change of the site on
+      // screen does not move them to that site, and keeps what they read
+      await s.dispatchAndWait(SwitchSiteAction('edge'));
+      await settle(20);
+      expect(subscribed(), contains('$down/*/connected'));
+      expect(awaySitesOf(s.state), {'edge'});
+
+      await s.dispatchAndWait(SwitchSiteAction('central'));
+      await settle(20);
+      expect(subscribed(), contains('$down/*/connected'));
+      expect(awaySitesOf(s.state), {'edge'});
     });
   });
 
