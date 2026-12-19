@@ -8,6 +8,7 @@
 #
 # Groups:
 #   sdk     cargo bench -p wyrm-link-sdk --bench verify / --bench tree   (audit items 3, 4, 5, 17)
+#           and --bench driver (the driver framework: per polled sample and per set)
 #   flow    cargo test --release -p wyrm-flow --test throughput          (items 7-10), and
 #           --test copies (the runtime alone: allocations and CPU per sample)
 #           and --test script_calls (one call of a rhai block alone)
@@ -34,7 +35,7 @@ for a in "$@"; do
     sdk | flow | broker | history) groups+=("$a") ;;
     --existing) existing=1 ;;
     -h | --help)
-      sed -n '2,23p' "$0"
+      sed -n '2,24p' "$0"
       exit 0
       ;;
     *)
@@ -74,6 +75,7 @@ for g in "${groups[@]}"; do
     sdk)
       run sdk cargo bench -p wyrm-link-sdk --bench verify
       run sdk cargo bench -p wyrm-link-sdk --bench tree
+      run sdk cargo bench -p wyrm-link-sdk --bench driver
       ;;
     flow)
       run flow cargo test --release -p wyrm-flow --test throughput -- --ignored --nocapture

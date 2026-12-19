@@ -52,7 +52,7 @@ wyrm-link-sdk = { path = ".", features = ["harness", "advanced", "process", "tls
 # tests/driver_times.rs: what a subscriber takes of the published samples
 wyrm-client.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
-# benches/verify.rs, benches/tree.rs: the counting allocator and the PERF lines
+# benches/verify.rs, benches/tree.rs, benches/driver.rs: the counting allocator and the PERF lines
 wyrm-bench.workspace = true
 
 [[bench]]
@@ -61,6 +61,10 @@ harness = false
 
 [[bench]]
 name = "tree"
+harness = false
+
+[[bench]]
+name = "driver"
 harness = false
 
 [lints]
