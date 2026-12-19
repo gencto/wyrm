@@ -34,5 +34,6 @@ One screen per pull request. The golden of every frame is committed with it.
 | App icon | [app-icon.md](app-icon.md) | `AppIcon` |
 | Offline: stale answers and the answer cache | [offline.md](offline.md) | none yet (goldens `offline_*`) |
 | Sites › Up (outputs, platform links) | [sites.md](sites.md) | `Sites` (no frame of a platform link yet: goldens `sites_platform*`, `install_platform_result`) |
+| Flow progress (prototype of ADR 0076) | [flow-progress.md](flow-progress.md) | none yet (goldens `flow_progress_*`) |
 
 The other screens follow the same template: Regions, Words, Controls, Selection and menus, States, Checklist, Found in the app.
