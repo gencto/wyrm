@@ -1,0 +1,518 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:logging/logging.dart';
+import 'package:wyrm_client/wyrm_client.dart' show GatewayIdentity, Value;
+
+import 'view_access.dart';
+import 'viewer_handoff.dart';
+
+final _log = Logger('studio.viewer');
+
+/// The published project [id] as the viewer reads it (JSON text) when it
+/// is served to [who]; null when it is not: no such project, not
+/// published, withdrawn, or not open to [who] (`viewerServes`).
+typedef ServedProject = Future<String?> Function(String id, ProjectViewer who);
+
+/// Studio's own web server for published views (ADR 0057): the broker
+/// holds no screens, Studio serves them.
+///
+/// - `/viewer/api/projects/<id>`: the published project, for a viewer the
+///   gateway knows (`Authorization: Bearer <the viewer's own session>`,
+///   checked by `/api/me` of the gateway) and the project is open to.
+///   Every refusal is the same `404`, which names no reason.
+/// - `/api/ws` and the few `/api/*` paths a viewer uses ([passedPaths]):
+///   passed to the gateway as they come. Nothing is added: a viewer reads
+///   and writes with its own session and rights, Studio never lends its
+///   own. Every other path of the gateway answers `404` here: the server
+///   is no second door to its administration.
+///
+/// It is one process with Studio's windows, so what a caller can make it
+/// hold is bounded: [maxRequests] at once, [maxBody] per request,
+/// [maxSockets] WebSockets, [quiet] without a byte.
+/// - `/viewer/...`: the files of the viewer's web build ([webRoot]); a path
+///   that is no file is the viewer's page (it reads the project's id from
+///   the address).
+///
+/// A password crosses it, so it listens on loopback, or on every address
+/// of the computer only over TLS (ADR 0057 decision 4): [start] refuses a
+/// plain listener off loopback. On loopback a request whose `Host` is not
+/// the address it listens on is refused: a page of another site that
+/// names this port must not reach the gateway through it. Over TLS a
+/// browser checks the certificate against the name it asked for, which
+/// such a page cannot pass.
+final class ViewerServer {
+  ViewerServer({
+    required this.gateway,
+    required this.client,
+    required this.project,
+    this.webRoot,
+  });
+
+  /// The gateway requests are passed to (`http(s)://host:port`).
+  final Uri gateway;
+
+  /// The client that reaches [gateway]: the one that trusts its pinned CA.
+  final HttpClient client;
+  final ServedProject project;
+
+  /// The directory of the viewer's web build; null: no viewer is packed,
+  /// only the project and the gateway are served.
+  final Directory? webRoot;
+
+  HttpServer? _server;
+
+  /// The gateway's paths a viewer uses: its log-in, who it is, its
+  /// sign-out, the WebSocket's ticket, a large invoke, a confirmation.
+  static const passedPaths = {
+    '/api/info',
+    '/api/login',
+    '/api/me',
+    '/api/me/sign-out',
+    '/api/ws-ticket',
+    '/api/invoke',
+    '/api/confirm',
+  };
+
+  /// The most requests served at once; one more answers `503`.
+  static const maxRequests = 64;
+
+  /// The largest body passed to the gateway; a larger one answers `413`.
+  static const int maxBody = 8 * 1024 * 1024;
+
+  /// The most WebSockets passed at once.
+  static const maxSockets = 32;
+
+  /// How long a request or an idle connection may send nothing.
+  static const quiet = Duration(seconds: 30);
+
+  var _busy = 0;
+
+  /// The one-time codes of *Open in browser*.
+  final handoffs = ViewerHandoffs();
+  var _secure = false;
+  final _sockets = <WebSocket>{};
+
+  /// The port it listens on; null while it does not.
+  int? get port => _server?.port;
+
+  /// Starts listening on [port] (0: any free one): on loopback, or with
+  /// [tls] on every IPv4 address of the computer.
+  Future<int> start({int port = 0, SecurityContext? tls}) async {
+    final server = tls == null
+        ? await HttpServer.bind(InternetAddress.loopbackIPv4, port)
+        : await HttpServer.bindSecure(InternetAddress.anyIPv4, port, tls);
+    _secure = tls != null;
+    server.idleTimeout = quiet;
+    _server = server;
+    server.listen(
+      (request) => unawaited(_serve(request)),
+      onError: (Object e) => _log.warning('viewer server: $e'),
+    );
+    return server.port;
+  }
+
+  /// Stops listening and closes what is open.
+  Future<void> stop() async {
+    final server = _server;
+    _server = null;
+    handoffs.clear();
+    for (final s in _sockets.toList()) {
+      await s.close(WebSocketStatus.goingAway);
+    }
+    _sockets.clear();
+    await server?.close(force: true);
+  }
+
+  Future<void> _serve(HttpRequest request) async {
+    // No page frames the viewer, no browser guesses a type, no address
+    // of it goes on as a referrer.
+    request.response.headers
+      ..set('x-content-type-options', 'nosniff')
+      ..set('x-frame-options', 'DENY')
+      ..set('content-security-policy', "frame-ancestors 'none'")
+      ..set('referrer-policy', 'no-referrer');
+    if (_busy >= maxRequests) {
+      return _plain(request, HttpStatus.serviceUnavailable);
+    }
+    _busy++;
+    try {
+      await _route(request);
+    } finally {
+      _busy--;
+    }
+  }
+
+  Future<void> _route(HttpRequest request) async {
+    try {
+      final segments = request.uri.pathSegments;
+      if (!_ownHost(request) || segments.any((s) => s == '..')) {
+        return await _plain(request, HttpStatus.notFound);
+      }
+      switch (segments) {
+        case ['api', 'ws']:
+          await _socket(request);
+        case ['api', ...] when passedPaths.contains(request.uri.path):
+          await _pass(request);
+        case ['viewer', 'api', 'handoff']:
+          await _handoff(request);
+        case ['viewer', 'api', 'projects', final id]:
+          await _project(request, id);
+        case ['viewer', ...final rest]:
+          await _file(request, rest);
+        default:
+          await _plain(request, HttpStatus.notFound);
+      }
+    } on Object catch (e) {
+      // never a value of the request: it may carry a session
+      _log.warning('viewer server: ${request.method} failed: ${e.runtimeType}');
+      try {
+        await _plain(request, HttpStatus.badGateway);
+      } on Object {
+        // the answer was already begun
+      }
+    }
+  }
+
+  /// The request names this server as its host.
+  bool _ownHost(HttpRequest request) {
+    final host = request.headers.host;
+    return request.headers.port == _server?.port &&
+        (_secure ||
+            host == 'localhost' ||
+            host == InternetAddress.loopbackIPv4.address);
+  }
+
+  Future<void> _plain(HttpRequest request, int status) async {
+    request.response
+      ..statusCode = status
+      ..headers.set(HttpHeaders.cacheControlHeader, 'no-store');
+    await request.response.close();
+  }
+
+  /// The address of [id] for a tab on this computer that takes over the
+  /// session [held] (text of `heldSessionText`); null while it does not
+  /// listen. The link is good once, for [viewerHandoffLife].
+  Uri? openLink(String id, String held) {
+    final at = _server?.port;
+    if (at == null) {
+      return null;
+    }
+    return Uri(
+      scheme: _secure ? 'https' : 'http',
+      host: InternetAddress.loopbackIPv4.address,
+      port: at,
+      pathSegments: ['viewer', id],
+      fragment: handoffFragment(handoffs.offer(held)),
+    );
+  }
+
+  /// `POST /viewer/api/handoff {code}`: the session a code stands for,
+  /// once, to a caller on this computer alone. Every refusal is the same
+  /// `404`.
+  Future<void> _handoff(HttpRequest request) async {
+    final near = request.connectionInfo?.remoteAddress.isLoopback ?? false;
+    // A page of another site must not spend or try codes: a browser
+    // names the page's origin on a POST.
+    final origin = request.headers.value('origin');
+    final own =
+        origin == null ||
+        origin ==
+            '${_secure ? 'https' : 'http'}://'
+                '${InternetAddress.loopbackIPv4.address}:${_server?.port}';
+    if (request.method != 'POST' || !near || !own) {
+      return _plain(request, HttpStatus.notFound);
+    }
+    final body = <int>[];
+    await for (final part in request) {
+      body.addAll(part);
+      if (body.length > 256) {
+        return _plain(request, HttpStatus.notFound);
+      }
+    }
+    final text = switch (handoffAsked(body)) {
+      final code? => handoffs.take(code),
+      null => null,
+    };
+    if (text == null) {
+      return _plain(request, HttpStatus.notFound);
+    }
+    request.response
+      ..statusCode = HttpStatus.ok
+      ..headers.contentType = ContentType.json
+      ..headers.set(HttpHeaders.cacheControlHeader, 'no-store')
+      ..write(text);
+    await request.response.close();
+  }
+
+  /// `/viewer/api/projects/<id>`.
+  Future<void> _project(HttpRequest request, String id) async {
+    if (request.method != 'GET') {
+      return _plain(request, HttpStatus.methodNotAllowed);
+    }
+    final who = await _viewer(request);
+    final text = who == null ? null : await project(id, who);
+    if (text == null) {
+      return _plain(request, HttpStatus.notFound);
+    }
+    request.response
+      ..statusCode = HttpStatus.ok
+      ..headers.contentType = ContentType.json
+      ..headers.set(HttpHeaders.cacheControlHeader, 'no-store')
+      ..write(text);
+    await request.response.close();
+  }
+
+  /// Who the gateway says the request's session is; null when it has no
+  /// session or the gateway does not know it.
+  Future<ProjectViewer?> _viewer(HttpRequest request) async {
+    final bearer = request.headers.value(HttpHeaders.authorizationHeader);
+    if (bearer == null || !bearer.startsWith('Bearer ')) {
+      return null;
+    }
+    final ask = await client.getUrl(gateway.resolve('/api/me'));
+    ask.headers.set(HttpHeaders.authorizationHeader, bearer);
+    final answer = await ask.close();
+    final bytes = await answer.fold(BytesBuilder(copy: false), (b, chunk) {
+      b.add(chunk);
+      return b;
+    });
+    if (answer.statusCode != HttpStatus.ok) {
+      return null;
+    }
+    try {
+      return ProjectViewer.of(
+        GatewayIdentity.fromValue(Value.fromCbor(bytes.takeBytes())),
+      );
+    } on Object {
+      // not an answer of a gateway
+      return null;
+    }
+  }
+
+  /// The headers of a request that go on to the gateway, and those of its
+  /// answer that come back: no cookie, no hop-by-hop header.
+  static const List<String> _onward = [
+    HttpHeaders.authorizationHeader,
+    HttpHeaders.contentTypeHeader,
+    HttpHeaders.acceptHeader,
+  ];
+  static const List<String> _back = [
+    HttpHeaders.contentTypeHeader,
+    HttpHeaders.wwwAuthenticateHeader,
+    HttpHeaders.retryAfterHeader,
+  ];
+
+  /// `/api/*`: the request as it came, to the gateway; its answer back.
+  Future<void> _pass(HttpRequest request) async {
+    if (request.contentLength > maxBody) {
+      return _plain(request, HttpStatus.requestEntityTooLarge);
+    }
+    final ask = await client.openUrl(request.method, _onGateway(request.uri));
+    // An answer that sends the caller elsewhere is not fetched from this
+    // computer in its place.
+    ask.followRedirects = false;
+    for (final name in _onward) {
+      if (request.headers.value(name) case final v?) {
+        ask.headers.set(name, v);
+      }
+    }
+    ask.contentLength = request.contentLength;
+    var sent = 0;
+    try {
+      // A body without a length is counted as it comes; a caller that
+      // stops sending is let go.
+      await ask.addStream(
+        request.timeout(quiet).map((part) {
+          sent += part.length;
+          if (sent > maxBody) {
+            throw const _TooLarge();
+          }
+          return part;
+        }),
+      );
+    } on _TooLarge {
+      ask.abort();
+      return _plain(request, HttpStatus.requestEntityTooLarge);
+    } on Object {
+      ask.abort();
+      rethrow;
+    }
+    final answer = await ask.close();
+    final response = request.response..statusCode = answer.statusCode;
+    for (final name in _back) {
+      if (answer.headers.value(name) case final v?) {
+        response.headers.set(name, v);
+      }
+    }
+    response.headers.set(HttpHeaders.cacheControlHeader, 'no-store');
+    response.contentLength = answer.contentLength;
+    await response.addStream(answer);
+    await response.close();
+  }
+
+  /// [uri] of a request, on the gateway: its path and query as they are.
+  Uri _onGateway(Uri uri, {String? scheme}) => gateway.replace(
+    scheme: scheme,
+    path: uri.path,
+    query: uri.hasQuery ? uri.query : null,
+  );
+
+  /// `/api/ws`: a WebSocket to the gateway with the request's ticket, the
+  /// frames passed both ways until one side closes.
+  Future<void> _socket(HttpRequest request) async {
+    if (!WebSocketTransformer.isUpgradeRequest(request)) {
+      return _plain(request, HttpStatus.badRequest);
+    }
+    if (_sockets.length >= maxSockets * 2) {
+      return _plain(request, HttpStatus.serviceUnavailable);
+    }
+    final WebSocket up;
+    try {
+      up = await WebSocket.connect(
+        _onGateway(
+          request.uri,
+          scheme: gateway.scheme == 'https' ? 'wss' : 'ws',
+        ).toString(),
+        customClient: client,
+      );
+    } on Object {
+      // the gateway refused the ticket, or is away
+      return _plain(request, HttpStatus.badGateway);
+    }
+    final WebSocket down;
+    try {
+      down = await WebSocketTransformer.upgrade(request);
+    } on Object {
+      // the caller left: the gateway's side is not kept
+      await up.close(WebSocketStatus.goingAway);
+      return;
+    }
+    // A side that is gone without a close is found by its silence.
+    up.pingInterval = quiet;
+    down.pingInterval = quiet;
+    _sockets
+      ..add(up)
+      ..add(down);
+    _join(up, down);
+    _join(down, up);
+  }
+
+  /// What [from] sends goes to [to]; when [from] closes, [to] is closed
+  /// with its code where a peer may send that code.
+  void _join(WebSocket from, WebSocket to) {
+    from.listen(
+      to.add,
+      onError: (Object _) {},
+      onDone: () {
+        _sockets
+          ..remove(from)
+          ..remove(to);
+        final code = from.closeCode;
+        unawaited(
+          to.close(_sendable(code) ? code : WebSocketStatus.goingAway),
+        );
+      },
+      cancelOnError: true,
+    );
+  }
+
+  /// A close code one side may send: normal closure, or one of the
+  /// application's (the gateway's `4001`, session ended).
+  static bool _sendable(int? code) =>
+      code != null &&
+      (code == WebSocketStatus.normalClosure || (code >= 3000 && code < 5000));
+
+  /// `/viewer/...`: a file of the web build, or the viewer's page.
+  Future<void> _file(HttpRequest request, List<String> rest) async {
+    final root = webRoot;
+    if (root == null || (request.method != 'GET' && request.method != 'HEAD')) {
+      return _plain(request, HttpStatus.notFound);
+    }
+    final file = _inBuild(root, rest) ?? _inBuild(root, const ['index.html']);
+    if (file == null) {
+      return _plain(request, HttpStatus.notFound);
+    }
+    final response = request.response
+      ..statusCode = HttpStatus.ok
+      ..headers.contentType = _typeOf(file.path)
+      ..headers.set(HttpHeaders.cacheControlHeader, 'no-cache')
+      ..contentLength = file.lengthSync();
+    if (request.method == 'GET') {
+      await response.addStream(file.openRead());
+    }
+    await response.close();
+  }
+
+  /// The file [names] name below [root], when it is a file of the build:
+  /// every name is a plain one (a decoded segment may carry a separator:
+  /// `%2F`), and the file it leads to, with every link followed, is still
+  /// inside the build.
+  static File? _inBuild(Directory root, List<String> names) {
+    final plain =
+        names.isNotEmpty &&
+        names.every(
+          (n) =>
+              n.isNotEmpty &&
+              !n.startsWith('.') &&
+              !n.contains('/') &&
+              !n.contains(r'\'),
+        );
+    if (!plain) {
+      return null;
+    }
+    final file = File([root.path, ...names].join(Platform.pathSeparator));
+    if (!file.existsSync()) {
+      return null;
+    }
+    final inside =
+        '${root.resolveSymbolicLinksSync()}${Platform.pathSeparator}';
+    return file.resolveSymbolicLinksSync().startsWith(inside) ? file : null;
+  }
+
+  static ContentType _typeOf(String path) {
+    final ending = path.substring(path.lastIndexOf('.') + 1);
+    return _FileKind.values
+            .where((k) => k.endings.contains(ending))
+            .firstOrNull
+            ?.type ??
+        ContentType.binary;
+  }
+}
+
+/// A body larger than `ViewerServer.maxBody`.
+final class _TooLarge implements Exception {
+  const _TooLarge();
+}
+
+/// The kinds of file a web build has, by the ending of their names.
+enum _FileKind {
+  html(['html']),
+  script(['js', 'mjs']),
+  wasm(['wasm']),
+  json(['json']),
+  css(['css']),
+  png(['png']),
+  svg(['svg']),
+  font(['ttf', 'otf']);
+
+  const _FileKind(this.endings);
+
+  final List<String> endings;
+
+  ContentType get type => switch (this) {
+    html => ContentType.html,
+    script => ContentType('text', 'javascript', charset: 'utf-8'),
+    wasm => ContentType('application', 'wasm'),
+    json => ContentType.json,
+    css => ContentType('text', 'css', charset: 'utf-8'),
+    png => ContentType('image', 'png'),
+    svg => ContentType('image', 'svg+xml'),
+    font => ContentType('font', 'ttf'),
+  };
+}
+
+/// The JSON text of [value], for a [ServedProject].
+String servedJson(Object? value) => jsonEncode(value);

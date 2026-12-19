@@ -255,6 +255,94 @@ abstract final class FontSizes {
   static const wordmark = FontSize._(17);
 }
 
+/// The font sizes of a WYRM view at one density (docs/design/specs/
+/// genui-views.md §3.2, board `GenStyle`): a view has its own scale, set by
+/// where it is shown, never by its document. Each density of
+/// `ViewDensity` (`ui/lib/views/view_style.dart`) carries one of
+/// [ViewTypes].
+final class ViewType {
+  const ViewType._({
+    required this.label,
+    required this.body,
+    required this.title,
+    required this.h1,
+    required this.h2,
+    required this.h3,
+    required this.caption,
+    required this.figureS,
+    required this.figureM,
+    required this.figureL,
+  });
+
+  /// A label, a unit, a menu item, a crumb.
+  final FontSize label;
+
+  /// A step above [label]: a part's title, a button, body text, the clock.
+  final FontSize body;
+
+  /// The project's name in the frame's header.
+  final FontSize title;
+
+  /// The headings of a `Text` part (`h1`, `h2`, `h3`) and its `caption`.
+  final FontSize h1;
+  final FontSize h2;
+  final FontSize h3;
+  final FontSize caption;
+
+  /// The figures of a `Value` (and the side of a `Symbol`) at the sizes a
+  /// document may choose: `s`, `m`, `l`.
+  final FontSize figureS;
+  final FontSize figureM;
+  final FontSize figureL;
+}
+
+/// The [ViewType] of each density of a view: the figures 24 px on a desk,
+/// 34 on a panel, 22 on a phone (`s` × 0.75, `l` × 1.5); a panel and a
+/// kiosk set their words 2 px larger and their headings 4 px larger.
+abstract final class ViewTypes {
+  static const desktop = ViewType._(
+    label: FontSize._(13),
+    body: FontSize._(14),
+    title: FontSize._(18),
+    h1: FontSize._(26),
+    h2: FontSize._(20),
+    h3: FontSize._(16),
+    caption: FontSize._(12),
+    figureS: FontSize._(18),
+    figureM: FontSize._(24),
+    figureL: FontSize._(36),
+  );
+
+  static const panel = ViewType._(
+    label: FontSize._(15),
+    body: FontSize._(16),
+    title: FontSize._(20),
+    h1: FontSize._(30),
+    h2: FontSize._(24),
+    h3: FontSize._(20),
+    caption: FontSize._(14),
+    figureS: FontSize._(25.5),
+    figureM: FontSize._(34),
+    figureL: FontSize._(51),
+  );
+
+  static const phone = ViewType._(
+    label: FontSize._(13),
+    body: FontSize._(14),
+    title: FontSize._(18),
+    h1: FontSize._(26),
+    h2: FontSize._(20),
+    h3: FontSize._(16),
+    caption: FontSize._(12),
+    figureS: FontSize._(16.5),
+    figureM: FontSize._(22),
+    figureL: FontSize._(33),
+  );
+
+  /// As [panel].
+  static const ViewType kiosk = panel;
+}
+
 /// The line heights of the canvas (board *Design system* §03), named for
 /// the text they set. A height off this list is a smell: it gets a name
 /// here first.

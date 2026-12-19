@@ -97,6 +97,7 @@ void main() {
       ]);
       expect(SelectSite(s.state).shownWorkspaces, [
         Workspace.explorer,
+        Workspace.views,
         Workspace.history,
         Workspace.access,
       ]);

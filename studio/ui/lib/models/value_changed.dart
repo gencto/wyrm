@@ -18,6 +18,9 @@ import 'package:flutter/widgets.dart';
 /// "Out of the model"). A single field takes a [FieldVm].
 typedef FieldEdited = void Function(String field, String text);
 
+/// A field of a closed set (an enum) edited: which one, and the text typed.
+typedef EnumFieldEdited<F extends Enum> = void Function(F field, String text);
+
 /// The field [field] was bound to [source] (a port, another block's
 /// output).
 typedef FieldBound<S> = void Function(String field, S source);
@@ -30,6 +33,9 @@ typedef MenuPicked = void Function(String entry, String item);
 
 /// [entry] was renamed to [name].
 typedef Renamed = void Function(String entry, String name);
+
+/// A log-in asked for with a user and a password.
+typedef LogInAsked = void Function(String user, String password);
 
 /// [item] was turned [on] or off: a tick of a step, a pin of a field, a row
 /// in or out of a set. With the set itself, take a [ToggleVm].

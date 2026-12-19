@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:async_redux/async_redux.dart';
 import 'package:device_key/device_key.dart';
@@ -40,15 +41,25 @@ import 'redux/services/traffic/traffic.dart';
 import 'redux/services/traffic/traffic_dispatcher.dart';
 import 'redux/services/tree_watch/tree_watch.dart';
 import 'redux/services/tree_watch/tree_watch_dispatcher.dart';
+import 'redux/services/view_bridge/view_bridge.dart';
+import 'redux/services/view_bridge/view_bridge_dispatcher.dart';
+import 'redux/services/viewer_share/viewer_share.dart';
+import 'redux/services/viewer_share/viewer_share_dispatcher.dart';
 import 'redux/services/wyrm_connection/wyrm_connection.dart';
 import 'redux/services/wyrm_connection/wyrm_connection_dispatcher.dart';
 import 'redux/site/actions/reload_shown_action.dart';
+import 'redux/views/actions/set_view_share_action.dart';
+import 'redux/views/actions/set_view_share_network_action.dart';
+import 'wyrm/decode/preview_handoff.dart';
 import 'wyrm/device_keys.dart';
 import 'wyrm/discovery.dart';
 import 'wyrm/failures.dart';
 import 'wyrm/session.dart';
 import 'wyrm/sso.dart';
 import 'wyrm/step_up.dart';
+import 'wyrm/views/served_project.dart';
+import 'wyrm/views/view_access.dart';
+import 'wyrm/views/view_projects.dart';
 
 /// The time now, as [AppDependencies.clock] gives it.
 typedef Clock = DateTime Function();
@@ -78,10 +89,15 @@ class AppDependencies {
     this.newPkce = SsoPkce.random,
     this.accessWait = const Duration(seconds: 25),
     this.accessRetry = const Duration(seconds: 5),
+    this.viewerRoot,
   }) : login =
            login ??
            GatewayLogin(trust: () => GatewayTrust(_store.state.discovery.pins)),
        gatewayInfo = gatewayInfo ?? const HttpInfoReader();
+
+  /// The directory of the viewer's web build that Studio shares
+  /// (ADR 0057); null: this build has none.
+  final String? viewerRoot;
 
   /// The DNS-SD side of the browse; bonsoir when null.
   final GatewayBrowserBackend? _browser;
@@ -186,6 +202,34 @@ class AppDependencies {
   /// Which device key is whose on this computer, and their choices.
   late final deviceRecords = DeviceRecords(settings);
 
+  /// The view projects Studio keeps on this computer (docs/studio.md §7.9).
+  late final viewProjects = ViewProjects(settings);
+
+  /// What a preview window of the kept project [id] is handed
+  /// (docs/studio.md §7.9): the project (as the views lab holds it when
+  /// the lab has it, unsaved edits included), the session in use, the CA
+  /// pinned for its gateway, the theme and language on screen. Null when
+  /// nobody is logged in, the session is not a gateway's, or no project
+  /// [id] is kept.
+  Future<PreviewHandoff?> previewHandoff(String id) async {
+    final session = _session;
+    final gateway = session == null ? null : handoffOf(session);
+    final kept = await viewProjects.read(id);
+    if (gateway == null || kept == null) {
+      return null;
+    }
+    final state = _store.state;
+    final lab = SelectViews(state).labProject;
+    return PreviewHandoff(
+      project: lab != null && lab.id == id ? lab : contentOf(kept),
+      gateway: gateway,
+      pin: state.discovery.pins[gateway.base.origin],
+      mode: state.theme.mode,
+      locale: state.language.locale,
+      writes: state.views.projects.any((p) => p.id == id && p.writes),
+    );
+  }
+
   WyrmSession? _session;
   StepUpSession? _guarded;
 
@@ -221,11 +265,19 @@ class AppDependencies {
     agentTasks.attach(session.api);
     flowWatch.attach(session.api);
     flowPreview.attach(session.api);
+    viewBridge.attach(session.api);
     // the gateway's `me` stream, when it serves one (ADR 0062)
     rights.attach(
       session.api,
       () async => (await login.info(session.base))?.features.meStream ?? false,
     );
+    if (handoffOf(session) case final gateway?) {
+      final pins = _store.state.discovery.pins;
+      await viewerShare.attach(
+        gateway.base.uri,
+        () => GatewayTrust(pins).client(),
+      );
+    }
     if (old != null && !identical(old, session)) {
       await old.close();
     }
@@ -245,7 +297,9 @@ class AppDependencies {
     agentTasks.detach();
     flowWatch.detach();
     flowPreview.detach();
+    viewBridge.detach();
     rights.detach();
+    await viewerShare.detach();
     await old?.close();
   }
 
@@ -363,6 +417,12 @@ class AppDependencies {
   );
 
   /// *Find on this network*: the `_wyrm._tcp` browse (ADR 0050 §2.3).
+  /// The values, lists and meta of the view on screen in the views lab
+  /// (docs/design/specs/genui-views.md).
+  late final viewBridge = ViewBridgeService(
+    listener: ViewBridgeDispatcher(store: _store),
+  );
+
   late final gatewayBrowser = GatewayBrowserService(
     listener: GatewayBrowserDispatcher(store: _store),
     backend: _browser,
@@ -390,6 +450,39 @@ class AppDependencies {
     channel: _ssoChannel,
   );
 
+  /// Studio's published views in a browser (ADR 0057).
+  late final viewerShare = ViewerShareService(
+    listener: ViewerShareDispatcher(store: _store),
+    project: servedProject,
+    webRoot: switch (viewerRoot) {
+      final path? => Directory(path),
+      null => null,
+    },
+    // beside Studio's settings; a store in memory keeps none
+    tlsDirectory: switch (settings) {
+      KeyValueStorage(:final path?) => File(path).parent.path,
+      _ => null,
+    },
+    clock: clock,
+  );
+
+  /// The published project [id] as the viewer server sends it to [who], or
+  /// null when it does not serve it: not kept, not published, withdrawn,
+  /// or not open to [who].
+  Future<String?> servedProject(String id, ProjectViewer who) async {
+    final entry = projectEntriesOf(
+      await viewProjects.list(),
+    ).where((e) => e.id == id).firstOrNull;
+    final version = entry?.published;
+    if (entry == null || version == null || !viewerServes(entry, who)) {
+      return null;
+    }
+    final kept = await viewProjects.readVersion(id, version.number);
+    return kept == null
+        ? null
+        : servedProjectText(contentOf(kept), writes: entry.writes);
+  }
+
   /// The idle lock's clock (ADR 0050 §1.4).
   late final idleLock = IdleLockService(
     listener: IdleLockDispatcher(store: _store),
@@ -407,10 +500,19 @@ class AppDependencies {
     await flowWatch.start();
     await flowPreview.start();
     await traffic.start();
+    await viewBridge.start();
     await rights.start();
     await idleLock.start();
     await ssoReturn.start();
     await accessWatch.start();
     await gatewayBrowser.start();
+    await viewerShare.start();
+    if (await settings.get<bool>(SetViewShareNetworkAction.key) ?? false) {
+      await _store.dispatchAndWait(SetViewShareNetworkAction(on: true));
+    }
+    final share = await settings.get<bool>(SetViewShareAction.key) ?? false;
+    if (share) {
+      await _store.dispatchAndWait(SetViewShareAction(on: true));
+    }
   }
 }

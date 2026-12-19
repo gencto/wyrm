@@ -165,6 +165,48 @@ abstract final class AppSizes {
   /// The flow editor's top bar, at its least.
   static const double flowTopBar = 52;
 
+  /// The views builder: its left side, the frames of its stage at the
+  /// tablet and phone widths, the value between a stepper's buttons.
+  static const double viewEditorSide = 336;
+
+  /// The tree of the *Bind* dialog.
+  static const double bindTree = 380;
+
+  /// A tile of the builder's palette, and the glyph on it and on a layer.
+  static const double viewEditorTile = 36;
+  static const double viewEditorGlyph = 18;
+  static const double viewEditorTablet = 820;
+  static const double viewEditorPhone = 390;
+  static const double viewEditorStep = 64;
+
+  /// A view's `Stack` where nothing gives it a height: its width over its
+  /// height.
+  static const double viewStackRatio = 16 / 9;
+
+  /// The width of the viewer's log-in form.
+  static const double viewerLogIn = 360;
+
+  /// A `Shape` or a `Pipe` of a view where nothing gives it a size: the
+  /// side of a shape, and the room a pipe's line runs through.
+  static const double viewShape = 96;
+  static const double viewPipeRoom = 24;
+
+  /// The outline of a view's `Shape`, and the line of its `Pipe`.
+  static const double viewShapeLine = 2;
+  static const double viewPipe = 6;
+
+  /// A guide of the builder's stage: the line a dragged part is aligned
+  /// to.
+  static const double viewEditorGuide = 1;
+
+  /// The handle that resizes the picked part on the builder's stage.
+  static const double viewEditorHandle = 12;
+
+  /// The top bar of a window without a title bar of its own, where macOS
+  /// draws its buttons on the centre line (`MainFlutterWindow.frameless`:
+  /// a 52 pt title bar): a preview window's header.
+  static const double windowBar = 52;
+
   /// The width the block palette opens with.
   static const double flowPalette = 220;
 
@@ -435,6 +477,22 @@ abstract final class AppSizes {
   static const double errorClose = 32;
   static const double fieldEye = 36;
   static const double reviewClose = 40;
+
+  /// A view project's menu as a row of tabs (a panel, docs/design/specs/
+  /// genui-views.md §3.3).
+  static const double viewTabs = 52;
+
+  /// The views lab's frame of a 10" panel, in logical pixels.
+  static const double viewsLabPanel = 1024;
+
+  /// The views lab's frame of a phone.
+  static const double viewsLabPhone = 390;
+
+  /// The views lab's left side: the samples and the pasted JSONL.
+  static const double viewsLabSource = 260;
+
+  /// The views lab's right side: checks, messages, data.
+  static const double viewsLabFindings = 340;
 }
 
 /// The sizes an icon is drawn at (board *Icons*: the set is drawn on 24 and

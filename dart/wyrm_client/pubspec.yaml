@@ -12,6 +12,8 @@ dependencies:
   # Typed wire models (immutable, `==`, `copyWith`). The same constraints as
   # studio/models: Studio resolves this package in its own workspace.
   freezed_annotation: ^3.1.0
+  # `fetch` and the browser's WebSocket (`src/gateway_web.dart`)
+  web: ^1.1.0
   wyrm_core:
     path: ../wyrm_core
 

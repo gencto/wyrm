@@ -2082,7 +2082,9 @@ mixin _$GatewayIdentity {
  int get exp;/// The site this gateway serves.
  String get site;/// The sign-in method of a company account, by id and as it is named;
 /// null for a local account.
- String? get source; String? get sourceLabel;/// The groups the company sent at the last sign-in or re-check.
+ String? get source; String? get sourceLabel;/// The kind of that method as the wire names it (`oidc`, `ldap`); null
+/// for a local account or a method removed since.
+ String? get sourceKind;/// The groups the company sent at the last sign-in or re-check.
  List<String> get groups;/// The roles those groups gave.
  List<String> get groupRoles;/// The roles an admin gave by hand, with their ends.
  List<HandRole> get byHand;/// What the grants reach per section; null from a gateway older than
@@ -2104,20 +2106,20 @@ $GatewayIdentityCopyWith<GatewayIdentity> get copyWith => _$GatewayIdentityCopyW
 @override
 bool operator ==(Object other) {
   final _this = this as GatewayIdentity;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is GatewayIdentity&&(identical(other.sub, _this.sub) || other.sub == _this.sub)&&const DeepCollectionEquality().equals(other.roles, _this.roles)&&const DeepCollectionEquality().equals(other.grants, _this.grants)&&(identical(other.max, _this.max) || other.max == _this.max)&&(identical(other.exp, _this.exp) || other.exp == _this.exp)&&(identical(other.site, _this.site) || other.site == _this.site)&&(identical(other.source, _this.source) || other.source == _this.source)&&(identical(other.sourceLabel, _this.sourceLabel) || other.sourceLabel == _this.sourceLabel)&&const DeepCollectionEquality().equals(other.groups, _this.groups)&&const DeepCollectionEquality().equals(other.groupRoles, _this.groupRoles)&&const DeepCollectionEquality().equals(other.byHand, _this.byHand)&&(identical(other.reach, _this.reach) || other.reach == _this.reach)&&(identical(other.admin, _this.admin) || other.admin == _this.admin)&&const DeepCollectionEquality().equals(other.attrs, _this.attrs)&&(identical(other.attrsAt, _this.attrsAt) || other.attrsAt == _this.attrsAt)&&(identical(other.attrsState, _this.attrsState) || other.attrsState == _this.attrsState));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is GatewayIdentity&&(identical(other.sub, _this.sub) || other.sub == _this.sub)&&const DeepCollectionEquality().equals(other.roles, _this.roles)&&const DeepCollectionEquality().equals(other.grants, _this.grants)&&(identical(other.max, _this.max) || other.max == _this.max)&&(identical(other.exp, _this.exp) || other.exp == _this.exp)&&(identical(other.site, _this.site) || other.site == _this.site)&&(identical(other.source, _this.source) || other.source == _this.source)&&(identical(other.sourceLabel, _this.sourceLabel) || other.sourceLabel == _this.sourceLabel)&&(identical(other.sourceKind, _this.sourceKind) || other.sourceKind == _this.sourceKind)&&const DeepCollectionEquality().equals(other.groups, _this.groups)&&const DeepCollectionEquality().equals(other.groupRoles, _this.groupRoles)&&const DeepCollectionEquality().equals(other.byHand, _this.byHand)&&(identical(other.reach, _this.reach) || other.reach == _this.reach)&&(identical(other.admin, _this.admin) || other.admin == _this.admin)&&const DeepCollectionEquality().equals(other.attrs, _this.attrs)&&(identical(other.attrsAt, _this.attrsAt) || other.attrsAt == _this.attrsAt)&&(identical(other.attrsState, _this.attrsState) || other.attrsState == _this.attrsState));
 }
 
 
 @override
 int get hashCode {
   final _this = this as GatewayIdentity;
-  return Object.hash(runtimeType,_this.sub,const DeepCollectionEquality().hash(_this.roles),const DeepCollectionEquality().hash(_this.grants),_this.max,_this.exp,_this.site,_this.source,_this.sourceLabel,const DeepCollectionEquality().hash(_this.groups),const DeepCollectionEquality().hash(_this.groupRoles),const DeepCollectionEquality().hash(_this.byHand),_this.reach,_this.admin,const DeepCollectionEquality().hash(_this.attrs),_this.attrsAt,_this.attrsState);
+  return Object.hash(runtimeType,_this.sub,const DeepCollectionEquality().hash(_this.roles),const DeepCollectionEquality().hash(_this.grants),_this.max,_this.exp,_this.site,_this.source,_this.sourceLabel,_this.sourceKind,const DeepCollectionEquality().hash(_this.groups),const DeepCollectionEquality().hash(_this.groupRoles),const DeepCollectionEquality().hash(_this.byHand),_this.reach,_this.admin,const DeepCollectionEquality().hash(_this.attrs),_this.attrsAt,_this.attrsState);
 }
 
 @override
 String toString() {
   final _this = this as GatewayIdentity;
-  return 'GatewayIdentity(sub: ${_this.sub}, roles: ${_this.roles}, grants: ${_this.grants}, max: ${_this.max}, exp: ${_this.exp}, site: ${_this.site}, source: ${_this.source}, sourceLabel: ${_this.sourceLabel}, groups: ${_this.groups}, groupRoles: ${_this.groupRoles}, byHand: ${_this.byHand}, reach: ${_this.reach}, admin: ${_this.admin}, attrs: ${_this.attrs}, attrsAt: ${_this.attrsAt}, attrsState: ${_this.attrsState})';
+  return 'GatewayIdentity(sub: ${_this.sub}, roles: ${_this.roles}, grants: ${_this.grants}, max: ${_this.max}, exp: ${_this.exp}, site: ${_this.site}, source: ${_this.source}, sourceLabel: ${_this.sourceLabel}, sourceKind: ${_this.sourceKind}, groups: ${_this.groups}, groupRoles: ${_this.groupRoles}, byHand: ${_this.byHand}, reach: ${_this.reach}, admin: ${_this.admin}, attrs: ${_this.attrs}, attrsAt: ${_this.attrsAt}, attrsState: ${_this.attrsState})';
 }
 
 
@@ -2128,7 +2130,7 @@ abstract mixin class $GatewayIdentityCopyWith<$Res>  {
   factory $GatewayIdentityCopyWith(GatewayIdentity value, $Res Function(GatewayIdentity) _then) = _$GatewayIdentityCopyWithImpl;
 @useResult
 $Res call({
- String sub, List<String> roles, List<Grant> grants, Perm max, int exp, String site, String? source, String? sourceLabel, List<String> groups, List<String> groupRoles, List<HandRole> byHand, SessionReach? reach, bool? admin, Map<String, IdentityAttr> attrs, int? attrsAt, AttrState attrsState
+ String sub, List<String> roles, List<Grant> grants, Perm max, int exp, String site, String? source, String? sourceLabel, String? sourceKind, List<String> groups, List<String> groupRoles, List<HandRole> byHand, SessionReach? reach, bool? admin, Map<String, IdentityAttr> attrs, int? attrsAt, AttrState attrsState
 });
 
 
@@ -2145,7 +2147,7 @@ class _$GatewayIdentityCopyWithImpl<$Res>
 
 /// Create a copy of GatewayIdentity
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? sub = null,Object? roles = null,Object? grants = null,Object? max = null,Object? exp = null,Object? site = null,Object? source = freezed,Object? sourceLabel = freezed,Object? groups = null,Object? groupRoles = null,Object? byHand = null,Object? reach = freezed,Object? admin = freezed,Object? attrs = null,Object? attrsAt = freezed,Object? attrsState = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? sub = null,Object? roles = null,Object? grants = null,Object? max = null,Object? exp = null,Object? site = null,Object? source = freezed,Object? sourceLabel = freezed,Object? sourceKind = freezed,Object? groups = null,Object? groupRoles = null,Object? byHand = null,Object? reach = freezed,Object? admin = freezed,Object? attrs = null,Object? attrsAt = freezed,Object? attrsState = null,}) {
   return _then(GatewayIdentity(
 sub: null == sub ? _self.sub : sub // ignore: cast_nullable_to_non_nullable
 as String,roles: null == roles ? _self.roles : roles // ignore: cast_nullable_to_non_nullable
@@ -2155,6 +2157,7 @@ as Perm,exp: null == exp ? _self.exp : exp // ignore: cast_nullable_to_non_nulla
 as int,site: null == site ? _self.site : site // ignore: cast_nullable_to_non_nullable
 as String,source: freezed == source ? _self.source : source // ignore: cast_nullable_to_non_nullable
 as String?,sourceLabel: freezed == sourceLabel ? _self.sourceLabel : sourceLabel // ignore: cast_nullable_to_non_nullable
+as String?,sourceKind: freezed == sourceKind ? _self.sourceKind : sourceKind // ignore: cast_nullable_to_non_nullable
 as String?,groups: null == groups ? _self.groups : groups // ignore: cast_nullable_to_non_nullable
 as List<String>,groupRoles: null == groupRoles ? _self.groupRoles : groupRoles // ignore: cast_nullable_to_non_nullable
 as List<String>,byHand: null == byHand ? _self.byHand : byHand // ignore: cast_nullable_to_non_nullable
@@ -2260,10 +2263,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String sub,  List<String> roles,  List<Grant> grants,  Perm max,  int exp,  String site,  String? source,  String? sourceLabel,  List<String> groups,  List<String> groupRoles,  List<HandRole> byHand,  SessionReach? reach,  bool? admin,  Map<String, IdentityAttr> attrs,  int? attrsAt,  AttrState attrsState)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String sub,  List<String> roles,  List<Grant> grants,  Perm max,  int exp,  String site,  String? source,  String? sourceLabel,  String? sourceKind,  List<String> groups,  List<String> groupRoles,  List<HandRole> byHand,  SessionReach? reach,  bool? admin,  Map<String, IdentityAttr> attrs,  int? attrsAt,  AttrState attrsState)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _GatewayIdentity() when $default != null:
-return $default(_that.sub,_that.roles,_that.grants,_that.max,_that.exp,_that.site,_that.source,_that.sourceLabel,_that.groups,_that.groupRoles,_that.byHand,_that.reach,_that.admin,_that.attrs,_that.attrsAt,_that.attrsState);case _:
+return $default(_that.sub,_that.roles,_that.grants,_that.max,_that.exp,_that.site,_that.source,_that.sourceLabel,_that.sourceKind,_that.groups,_that.groupRoles,_that.byHand,_that.reach,_that.admin,_that.attrs,_that.attrsAt,_that.attrsState);case _:
   return orElse();
 
 }
@@ -2281,10 +2284,10 @@ return $default(_that.sub,_that.roles,_that.grants,_that.max,_that.exp,_that.sit
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String sub,  List<String> roles,  List<Grant> grants,  Perm max,  int exp,  String site,  String? source,  String? sourceLabel,  List<String> groups,  List<String> groupRoles,  List<HandRole> byHand,  SessionReach? reach,  bool? admin,  Map<String, IdentityAttr> attrs,  int? attrsAt,  AttrState attrsState)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String sub,  List<String> roles,  List<Grant> grants,  Perm max,  int exp,  String site,  String? source,  String? sourceLabel,  String? sourceKind,  List<String> groups,  List<String> groupRoles,  List<HandRole> byHand,  SessionReach? reach,  bool? admin,  Map<String, IdentityAttr> attrs,  int? attrsAt,  AttrState attrsState)  $default,) {final _that = this;
 switch (_that) {
 case _GatewayIdentity():
-return $default(_that.sub,_that.roles,_that.grants,_that.max,_that.exp,_that.site,_that.source,_that.sourceLabel,_that.groups,_that.groupRoles,_that.byHand,_that.reach,_that.admin,_that.attrs,_that.attrsAt,_that.attrsState);case _:
+return $default(_that.sub,_that.roles,_that.grants,_that.max,_that.exp,_that.site,_that.source,_that.sourceLabel,_that.sourceKind,_that.groups,_that.groupRoles,_that.byHand,_that.reach,_that.admin,_that.attrs,_that.attrsAt,_that.attrsState);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -2301,10 +2304,10 @@ return $default(_that.sub,_that.roles,_that.grants,_that.max,_that.exp,_that.sit
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String sub,  List<String> roles,  List<Grant> grants,  Perm max,  int exp,  String site,  String? source,  String? sourceLabel,  List<String> groups,  List<String> groupRoles,  List<HandRole> byHand,  SessionReach? reach,  bool? admin,  Map<String, IdentityAttr> attrs,  int? attrsAt,  AttrState attrsState)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String sub,  List<String> roles,  List<Grant> grants,  Perm max,  int exp,  String site,  String? source,  String? sourceLabel,  String? sourceKind,  List<String> groups,  List<String> groupRoles,  List<HandRole> byHand,  SessionReach? reach,  bool? admin,  Map<String, IdentityAttr> attrs,  int? attrsAt,  AttrState attrsState)?  $default,) {final _that = this;
 switch (_that) {
 case _GatewayIdentity() when $default != null:
-return $default(_that.sub,_that.roles,_that.grants,_that.max,_that.exp,_that.site,_that.source,_that.sourceLabel,_that.groups,_that.groupRoles,_that.byHand,_that.reach,_that.admin,_that.attrs,_that.attrsAt,_that.attrsState);case _:
+return $default(_that.sub,_that.roles,_that.grants,_that.max,_that.exp,_that.site,_that.source,_that.sourceLabel,_that.sourceKind,_that.groups,_that.groupRoles,_that.byHand,_that.reach,_that.admin,_that.attrs,_that.attrsAt,_that.attrsState);case _:
   return null;
 
 }
@@ -2316,7 +2319,7 @@ return $default(_that.sub,_that.roles,_that.grants,_that.max,_that.exp,_that.sit
 
 
 class _GatewayIdentity extends GatewayIdentity {
-  const _GatewayIdentity({required this.sub, required  List<String> roles, required  List<Grant> grants, required this.max, required this.exp, required this.site, this.source, this.sourceLabel,  List<String> groups = const <String>[],  List<String> groupRoles = const <String>[],  List<HandRole> byHand = const <HandRole>[], this.reach, this.admin,  Map<String, IdentityAttr> attrs = const <String, IdentityAttr>{}, this.attrsAt, this.attrsState = AttrState.none}): _roles = roles,_grants = grants,_groups = groups,_groupRoles = groupRoles,_byHand = byHand,_attrs = attrs,super._();
+  const _GatewayIdentity({required this.sub, required  List<String> roles, required  List<Grant> grants, required this.max, required this.exp, required this.site, this.source, this.sourceLabel, this.sourceKind,  List<String> groups = const <String>[],  List<String> groupRoles = const <String>[],  List<HandRole> byHand = const <HandRole>[], this.reach, this.admin,  Map<String, IdentityAttr> attrs = const <String, IdentityAttr>{}, this.attrsAt, this.attrsState = AttrState.none}): _roles = roles,_grants = grants,_groups = groups,_groupRoles = groupRoles,_byHand = byHand,_attrs = attrs,super._();
   
 
 /// `user:<name>` (or `user:<name>@<site>` below an upstream).
@@ -2345,6 +2348,9 @@ class _GatewayIdentity extends GatewayIdentity {
 /// null for a local account.
 @override final  String? source;
 @override final  String? sourceLabel;
+/// The kind of that method as the wire names it (`oidc`, `ldap`); null
+/// for a local account or a method removed since.
+@override final  String? sourceKind;
 /// The groups the company sent at the last sign-in or re-check.
  final  List<String> _groups;
 /// The groups the company sent at the last sign-in or re-check.
@@ -2403,18 +2409,18 @@ _$GatewayIdentityCopyWith<_GatewayIdentity> get copyWith => __$GatewayIdentityCo
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _GatewayIdentity&&(identical(other.sub, sub) || other.sub == sub)&&const DeepCollectionEquality().equals(other.roles, _roles)&&const DeepCollectionEquality().equals(other.grants, _grants)&&(identical(other.max, max) || other.max == max)&&(identical(other.exp, exp) || other.exp == exp)&&(identical(other.site, site) || other.site == site)&&(identical(other.source, source) || other.source == source)&&(identical(other.sourceLabel, sourceLabel) || other.sourceLabel == sourceLabel)&&const DeepCollectionEquality().equals(other.groups, _groups)&&const DeepCollectionEquality().equals(other.groupRoles, _groupRoles)&&const DeepCollectionEquality().equals(other.byHand, _byHand)&&(identical(other.reach, reach) || other.reach == reach)&&(identical(other.admin, admin) || other.admin == admin)&&const DeepCollectionEquality().equals(other.attrs, _attrs)&&(identical(other.attrsAt, attrsAt) || other.attrsAt == attrsAt)&&(identical(other.attrsState, attrsState) || other.attrsState == attrsState));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _GatewayIdentity&&(identical(other.sub, sub) || other.sub == sub)&&const DeepCollectionEquality().equals(other.roles, _roles)&&const DeepCollectionEquality().equals(other.grants, _grants)&&(identical(other.max, max) || other.max == max)&&(identical(other.exp, exp) || other.exp == exp)&&(identical(other.site, site) || other.site == site)&&(identical(other.source, source) || other.source == source)&&(identical(other.sourceLabel, sourceLabel) || other.sourceLabel == sourceLabel)&&(identical(other.sourceKind, sourceKind) || other.sourceKind == sourceKind)&&const DeepCollectionEquality().equals(other.groups, _groups)&&const DeepCollectionEquality().equals(other.groupRoles, _groupRoles)&&const DeepCollectionEquality().equals(other.byHand, _byHand)&&(identical(other.reach, reach) || other.reach == reach)&&(identical(other.admin, admin) || other.admin == admin)&&const DeepCollectionEquality().equals(other.attrs, _attrs)&&(identical(other.attrsAt, attrsAt) || other.attrsAt == attrsAt)&&(identical(other.attrsState, attrsState) || other.attrsState == attrsState));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,sub,const DeepCollectionEquality().hash(_roles),const DeepCollectionEquality().hash(_grants),max,exp,site,source,sourceLabel,const DeepCollectionEquality().hash(_groups),const DeepCollectionEquality().hash(_groupRoles),const DeepCollectionEquality().hash(_byHand),reach,admin,const DeepCollectionEquality().hash(_attrs),attrsAt,attrsState);
+    return Object.hash(runtimeType,sub,const DeepCollectionEquality().hash(_roles),const DeepCollectionEquality().hash(_grants),max,exp,site,source,sourceLabel,sourceKind,const DeepCollectionEquality().hash(_groups),const DeepCollectionEquality().hash(_groupRoles),const DeepCollectionEquality().hash(_byHand),reach,admin,const DeepCollectionEquality().hash(_attrs),attrsAt,attrsState);
 }
 
 @override
 String toString() {
-    return 'GatewayIdentity(sub: $sub, roles: $roles, grants: $grants, max: $max, exp: $exp, site: $site, source: $source, sourceLabel: $sourceLabel, groups: $groups, groupRoles: $groupRoles, byHand: $byHand, reach: $reach, admin: $admin, attrs: $attrs, attrsAt: $attrsAt, attrsState: $attrsState)';
+    return 'GatewayIdentity(sub: $sub, roles: $roles, grants: $grants, max: $max, exp: $exp, site: $site, source: $source, sourceLabel: $sourceLabel, sourceKind: $sourceKind, groups: $groups, groupRoles: $groupRoles, byHand: $byHand, reach: $reach, admin: $admin, attrs: $attrs, attrsAt: $attrsAt, attrsState: $attrsState)';
 }
 
 
@@ -2425,7 +2431,7 @@ abstract mixin class _$GatewayIdentityCopyWith<$Res> implements $GatewayIdentity
   factory _$GatewayIdentityCopyWith(_GatewayIdentity value, $Res Function(_GatewayIdentity) _then) = __$GatewayIdentityCopyWithImpl;
 @override @useResult
 $Res call({
- String sub, List<String> roles, List<Grant> grants, Perm max, int exp, String site, String? source, String? sourceLabel, List<String> groups, List<String> groupRoles, List<HandRole> byHand, SessionReach? reach, bool? admin, Map<String, IdentityAttr> attrs, int? attrsAt, AttrState attrsState
+ String sub, List<String> roles, List<Grant> grants, Perm max, int exp, String site, String? source, String? sourceLabel, String? sourceKind, List<String> groups, List<String> groupRoles, List<HandRole> byHand, SessionReach? reach, bool? admin, Map<String, IdentityAttr> attrs, int? attrsAt, AttrState attrsState
 });
 
 
@@ -2442,7 +2448,7 @@ class __$GatewayIdentityCopyWithImpl<$Res>
 
 /// Create a copy of GatewayIdentity
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? sub = null,Object? roles = null,Object? grants = null,Object? max = null,Object? exp = null,Object? site = null,Object? source = freezed,Object? sourceLabel = freezed,Object? groups = null,Object? groupRoles = null,Object? byHand = null,Object? reach = freezed,Object? admin = freezed,Object? attrs = null,Object? attrsAt = freezed,Object? attrsState = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? sub = null,Object? roles = null,Object? grants = null,Object? max = null,Object? exp = null,Object? site = null,Object? source = freezed,Object? sourceLabel = freezed,Object? sourceKind = freezed,Object? groups = null,Object? groupRoles = null,Object? byHand = null,Object? reach = freezed,Object? admin = freezed,Object? attrs = null,Object? attrsAt = freezed,Object? attrsState = null,}) {
   return _then(_GatewayIdentity(
 sub: null == sub ? _self.sub : sub // ignore: cast_nullable_to_non_nullable
 as String,roles: null == roles ? _self._roles : roles // ignore: cast_nullable_to_non_nullable
@@ -2452,6 +2458,7 @@ as Perm,exp: null == exp ? _self.exp : exp // ignore: cast_nullable_to_non_nulla
 as int,site: null == site ? _self.site : site // ignore: cast_nullable_to_non_nullable
 as String,source: freezed == source ? _self.source : source // ignore: cast_nullable_to_non_nullable
 as String?,sourceLabel: freezed == sourceLabel ? _self.sourceLabel : sourceLabel // ignore: cast_nullable_to_non_nullable
+as String?,sourceKind: freezed == sourceKind ? _self.sourceKind : sourceKind // ignore: cast_nullable_to_non_nullable
 as String?,groups: null == groups ? _self._groups : groups // ignore: cast_nullable_to_non_nullable
 as List<String>,groupRoles: null == groupRoles ? _self._groupRoles : groupRoles // ignore: cast_nullable_to_non_nullable
 as List<String>,byHand: null == byHand ? _self._byHand : byHand // ignore: cast_nullable_to_non_nullable

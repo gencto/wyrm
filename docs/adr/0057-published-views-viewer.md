@@ -1,6 +1,6 @@
 # ADR 0057 — Published views: Studio serves the viewer at `/viewer/<id>`
 
-**Status:** accepted, not built · 2026-12-05. Owner 2026-12-05: Studio publishes a link to a preview page that shows only the project's view, `/viewer/<id>` (the project's id or name, "не важливо"); then, the same day: "вювер нам не потрібно зберігати на брокері, брокер це данні, сама студія повинна працювати як веб сервер, у нас є білд під васм його і використовуємо". The rest decided under ADR 0029. Touches ADR 0009 (gateway trust), ADR 0050 (device keys), PR #71 (`studio/genui-lab`), `studio/docs/design/specs/genui-views.md`, `docs/studio.md` §7.9.
+**Status:** accepted; steps 1 to 4 built 2026-12-13 … 2026-12-14 in part (the viewer with a password log-in, the server on loopback or over HTTPS with Studio's own certificate, *Share views* / *Open to the network* / *Copy link* on a project; *Open in browser* by a one-time handoff, see the amendment below; open: OIDC in the viewer for another computer, address and port settings, the tray mark, the build in the release workflows), see `studio/docs/design/specs/views-builder.md` phase 10 · 2026-12-05. Owner 2026-12-05: Studio publishes a link to a preview page that shows only the project's view, `/viewer/<id>` (the project's id or name, "не важливо"); then, the same day: "вювер нам не потрібно зберігати на брокері, брокер це данні, сама студія повинна працювати як веб сервер, у нас є білд під васм його і використовуємо". The rest decided under ADR 0029. Touches ADR 0009 (gateway trust), ADR 0050 (device keys), PR #71 (`studio/genui-lab`), `studio/docs/design/specs/genui-views.md`, `docs/studio.md` §7.9.
 
 ## Context
 
@@ -42,3 +42,15 @@ Today Studio builds for the web (`flutter build web --wasm`, 50–66 s, `main.da
 
 - **A kiosk without a login** (a wall screen): a read-only device key enrolled once in that browser, or a viewer token bound to one project; not decided.
 - **Studio on a computer that sleeps**: a wall screen needs a Studio that stays up; whether a headless "Studio server" mode is wanted later.
+
+## Amendment 2026-12-14: Open in browser hands Studio's session over (owner decision)
+
+On the computer that runs Studio the person in the browser is the person in Studio, so a second log-in buys nothing, and a browser sign-in (OIDC) of the viewer would need the gateway to allow a new return address. Instead Studio hands its own gateway session to one tab:
+
+1. *Open in browser* on a published project makes a one-time code (256 random bits, 60 s, one use, at most 8 waiting) and opens `http(s)://127.0.0.1:<port>/viewer/<id>#handoff=<code>` in the system browser. The code is in the fragment: a browser sends a fragment to no server and no access log keeps it. Studio does not give the system the link itself: a browser is started with its address as a process argument, which other users of the computer can read. It gives the path of a file only its owner reads (`open.html` in a new private directory of the temporary directory, removed after 60 s), and that file sends the browser on to the link.
+2. The viewer spends the code by `POST /viewer/api/handoff {code}` and takes the fragment out of the address bar and the history entry. The server answers only a caller on loopback whose `Origin`, when it names one, is exactly the server's own on `127.0.0.1`; every refusal is the same `404` and spends nothing.
+3. The tab keeps the session like one it logged in itself (`sessionStorage`). Closing the tab or the viewer ends nothing at the gateway: the session is Studio's.
+
+What this does not change: the server still adds nothing to a request by itself. A page of another site, or another program, that reaches the port has no session unless it holds an unspent code, which only the browser Studio opened has. Other computers never get Studio's session: they log in as themselves, and the gateway decides per person as before.
+
+Accepted risk: Studio's session is then held by a browser on the same computer, where a browser extension with access to the page can read it. Same person, same machine.

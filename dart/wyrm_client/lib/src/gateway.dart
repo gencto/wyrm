@@ -16,6 +16,9 @@ import 'package:wyrm_core/wyrm_core.dart';
 
 import 'api.dart';
 import 'frames.dart';
+import 'gateway_net.dart';
+import 'gateway_net_io.dart'
+    if (dart.library.js_interop) 'gateway_net_web.dart';
 import 'gateway_types.dart';
 import 'reconnect.dart';
 import 'sign_in_types.dart';
@@ -33,7 +36,7 @@ class WyrmGateway {
   int _current;
   String _session;
   int _expires;
-  final HttpClient _http;
+  final GatewayNet _net;
   final String? _user;
   final String? _password;
   final String? _method;
@@ -51,7 +54,7 @@ class WyrmGateway {
     this._current,
     this._session,
     this._expires,
-    this._http,
+    this._net,
     this._user,
     this._password,
     this._method, {
@@ -63,7 +66,7 @@ class WyrmGateway {
     List<Uri> bases,
     int current,
     GatewaySession s,
-    HttpClient http, {
+    GatewayNet http, {
     String? user,
     String? password,
     String? method,
@@ -86,6 +89,29 @@ class WyrmGateway {
   /// Session expiry, seconds since the Unix epoch.
   int get expires => _expires;
 
+  /// The session in use, to carry on in another engine of the same app (a
+  /// Studio preview window). [GatewaySession.toString] leaves the bearer
+  /// out; never log [GatewaySession.session].
+  GatewaySession get held => GatewaySession(session: _session, exp: _expires);
+
+  /// Carries on the session another engine of this app logged in ([held]
+  /// there), on [base], without a login of its own. No credentials are
+  /// kept: when the gateway no longer knows the session, this ends too.
+  static WyrmGateway resume(
+    Uri base,
+    GatewaySession held, {
+    HttpClient? http,
+  }) => WyrmGateway._(
+    [base],
+    0,
+    held.session,
+    held.exp,
+    platformNet(http),
+    null,
+    null,
+    null,
+  );
+
   /// Log in with [user] and [password]. Pass [http] for a custom
   /// `SecurityContext` (a private CA for the gateway certificate).
   /// [method] says which kind of account (ADR 0060): `local`, or the id of
@@ -100,7 +126,7 @@ class WyrmGateway {
     String? method,
     HttpClient? http,
   }) async {
-    final client = http ?? HttpClient();
+    final client = platformNet(http);
     final s = await _login(
       client,
       base,
@@ -127,7 +153,7 @@ class WyrmGateway {
     HttpClient? http,
   }) async {
     if (bases.isEmpty) throw ArgumentError.value(bases, 'bases', 'no gateway');
-    final client = http ?? HttpClient();
+    final client = platformNet(http);
     Object last = StateError('no gateway');
     for (var i = 0; i < bases.length; i++) {
       try {
@@ -165,7 +191,7 @@ class WyrmGateway {
   }
 
   static Future<GatewaySession> _login(
-    HttpClient c,
+    GatewayNet c,
     Uri base,
     String user,
     String password, {
@@ -194,7 +220,7 @@ class WyrmGateway {
         'session unknown; log in again',
       );
     }
-    final s = await _login(_http, bases[at], user, password, method: _method);
+    final s = await _login(_net, bases[at], user, password, method: _method);
     _session = s.session;
     _expires = s.exp;
     _current = at;
@@ -202,7 +228,7 @@ class WyrmGateway {
 
   /// `GET /api/me`: who this session is.
   Future<GatewayIdentity> identity() async => decodeReply<GatewayIdentity>(
-    await _get(_http, base.resolve('/api/me'), bearer: _session),
+    await _get(_net, base.resolve('/api/me'), bearer: _session),
     GatewayIdentity.fromValue,
   );
 
@@ -243,7 +269,7 @@ class WyrmGateway {
 
   Future<FrameClient> _connectOn(Uri base) async {
     final t = await _post(
-      _http,
+      _net,
       base.resolve('/api/ws-ticket'),
       bearer: _session,
     );
@@ -256,8 +282,7 @@ class WyrmGateway {
       path: '/api/ws',
       queryParameters: {'ticket': ticket},
     );
-    final sock = await WebSocket.connect(ws.toString(), customClient: _http);
-    return FrameClient(WebSocketTransport(sock), bulk: invoke);
+    return FrameClient(await _net.socket(ws), bulk: invoke);
   }
 
   /// A client that opens a new WebSocket (with a fresh ticket) whenever
@@ -279,7 +304,7 @@ class WyrmGateway {
         .replace(queryParameters: {'key': key, 'action': action});
     final body = args.toCbor();
     try {
-      final r = await _post(_http, url, bearer: _session, raw: body);
+      final r = await _post(_net, url, bearer: _session, raw: body);
       return r['result'] ?? const VNull();
     } on SocketException catch (e) {
       throw _cutOff(action, body.length, e.message);
@@ -297,14 +322,14 @@ class WyrmGateway {
 
   /// `GET /api/users` (admin): `[{name, roles, disabled}]`.
   Future<List<GatewayUser>> users() async => decodeReply<List<GatewayUser>>(
-    await _get(_http, base.resolve('/api/users'), bearer: _session),
+    await _get(_net, base.resolve('/api/users'), bearer: _session),
     GatewayUser.listFromValue,
   );
 
   /// `POST /api/users {name, password, roles}` (admin).
   Future<void> addUser(String name, String password, List<String> roles) =>
       _post(
-        _http,
+        _net,
         base.resolve('/api/users'),
         bearer: _session,
         body: {
@@ -316,14 +341,12 @@ class WyrmGateway {
 
   /// `DELETE /api/users/<name>` (admin).
   Future<void> removeUser(String name) async {
-    final req = await _http.deleteUrl(_userUrl(name));
-    req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $_session');
-    await _read(await req.close());
+    await _send('DELETE', _userUrl(name));
   }
 
   /// `POST /api/users/<name>/password {password}` (admin).
   Future<void> setUserPassword(String name, String password) => _post(
-    _http,
+    _net,
     _userUrl(name, 'password'),
     bearer: _session,
     body: {'password': VStr(password)},
@@ -331,7 +354,7 @@ class WyrmGateway {
 
   /// `POST /api/users/<name>/roles {roles}` (admin).
   Future<void> setUserRoles(String name, List<String> roles) => _post(
-    _http,
+    _net,
     _userUrl(name, 'roles'),
     bearer: _session,
     body: {
@@ -341,7 +364,7 @@ class WyrmGateway {
 
   /// `POST /api/users/<name>/disabled {disabled}` (admin).
   Future<void> setUserDisabled(String name, bool disabled) => _post(
-    _http,
+    _net,
     _userUrl(name, 'disabled'),
     bearer: _session,
     body: {'disabled': VBool(disabled)},
@@ -355,7 +378,7 @@ class WyrmGateway {
   /// `GET /api/info` without a session: what a log-in page needs. A reply
   /// that is not one is `invalid_message` naming the field.
   static Future<GatewayInfo> gatewayInfo(Uri base, {HttpClient? http}) async {
-    final c = http ?? HttpClient();
+    final c = platformNet(http);
     try {
       return decodeReply<GatewayInfo>(
         await _get(c, base.resolve('/api/info')),
@@ -378,7 +401,7 @@ class WyrmGateway {
     required Future<Uint8List> Function(Uint8List message) sign,
     HttpClient? http,
   }) async {
-    final client = http ?? HttpClient();
+    final client = platformNet(http);
     final (session, exp) = await _deviceLogin(
       client,
       base,
@@ -392,7 +415,7 @@ class WyrmGateway {
   }
 
   static Future<(String, int)> _deviceLogin(
-    HttpClient c,
+    GatewayNet c,
     Uri base,
     String site,
     String user,
@@ -433,7 +456,7 @@ class WyrmGateway {
     required Future<Uint8List> Function(Uint8List message) sign,
   }) async {
     final (session, exp) = await _deviceLogin(
-      _http,
+      _net,
       base,
       site,
       user,
@@ -469,7 +492,7 @@ class WyrmGateway {
     Future<Uint8List> Function(Uint8List message) sign,
   ) async {
     final ch = await _post(
-      _http,
+      _net,
       base.resolve('/api/device/challenge'),
       bearer: _session,
       body: {'purpose': const VStr('register')},
@@ -480,7 +503,7 @@ class WyrmGateway {
       deviceRegisterMessage(site, origin, user, nonce, publicKey),
     );
     final r = await _post(
-      _http,
+      _net,
       base.resolve('/api/devices'),
       bearer: _session,
       body: {
@@ -520,7 +543,7 @@ class WyrmGateway {
       deviceConfirmMessage(site, origin, user, device, nonce, request),
     );
     await _post(
-      _http,
+      _net,
       base.resolve('/api/device/confirm'),
       bearer: _session,
       body: {
@@ -536,7 +559,7 @@ class WyrmGateway {
   /// A step-up with the password (`POST /api/confirm`); a wrong one throws
   /// `bad_password`.
   Future<void> confirmWithPassword(String password) => _post(
-    _http,
+    _net,
     base.resolve('/api/confirm'),
     bearer: _session,
     body: {'password': VStr(password)},
@@ -544,28 +567,24 @@ class WyrmGateway {
 
   /// `GET /api/devices`: the devices of this session's user.
   Future<List<GatewayDevice>> devices() async => _deviceList(
-    await _get(_http, base.resolve('/api/devices'), bearer: _session),
+    await _get(_net, base.resolve('/api/devices'), bearer: _session),
   );
 
   /// `GET /api/users/<name>/devices` (admin).
   Future<List<GatewayDevice>> userDevices(String name) async => _deviceList(
-    await _get(_http, _userUrl(name, 'devices'), bearer: _session),
+    await _get(_net, _userUrl(name, 'devices'), bearer: _session),
   );
 
   /// `DELETE /api/devices/<id>`: turn off (own), forget (a tombstone) or
   /// remove (an admin, another user's device).
   Future<void> removeDevice(String id) async {
-    final req = await _http.deleteUrl(
-      base.replace(pathSegments: ['api', 'devices', id]),
-    );
-    req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $_session');
-    await _read(await req.close());
+    await _send('DELETE', base.replace(pathSegments: ['api', 'devices', id]));
   }
 
   /// `POST /api/me/sign-out`: every session of the user ends, every device
   /// is signed out (this one too).
   Future<void> signOutEverywhere() => _post(
-    _http,
+    _net,
     base.resolve('/api/me/sign-out'),
     bearer: _session,
     body: const {},
@@ -586,7 +605,7 @@ class WyrmGateway {
     String? device,
     HttpClient? http,
   }) async {
-    final c = http ?? HttpClient();
+    final c = platformNet(http);
     try {
       return decodeReply<SsoStarted>(
         await _post(
@@ -618,7 +637,7 @@ class WyrmGateway {
     required String verifier,
     HttpClient? http,
   }) async {
-    final client = http ?? HttpClient();
+    final client = platformNet(http);
     final r = await _exchange(client, base, attempt, code, verifier);
     return WyrmGateway._of(
       [base],
@@ -629,7 +648,7 @@ class WyrmGateway {
   }
 
   static Future<Value> _exchange(
-    HttpClient c,
+    GatewayNet c,
     Uri base,
     String attempt,
     String code,
@@ -653,7 +672,7 @@ class WyrmGateway {
     required String challenge,
   }) async => decodeReply(
     await _post(
-      _http,
+      _net,
       _ssoStartUrl(base, id),
       bearer: _session,
       body: {
@@ -672,7 +691,7 @@ class WyrmGateway {
     required String code,
     required String verifier,
   }) async => decodeReply(
-    await _exchange(_http, base, attempt, code, verifier),
+    await _exchange(_net, base, attempt, code, verifier),
     (v) => SsoTest.fromValue(
       VMap(WireMap.of(v, 'exchange').map('test').fields),
       'exchange.test',
@@ -686,7 +705,7 @@ class WyrmGateway {
     required String code,
     required String verifier,
   }) async {
-    final r = await _exchange(_http, base, attempt, code, verifier);
+    final r = await _exchange(_net, base, attempt, code, verifier);
     decodeReply(r, (v) {
       final m = WireMap.of(v, 'exchange');
       if (!m.boolean('confirmed')) {
@@ -699,7 +718,7 @@ class WyrmGateway {
   /// returns the request's id.
   Future<String> askAccess(String message) async => decodeReply(
     await _post(
-      _http,
+      _net,
       base.resolve('/api/access-request'),
       bearer: _session,
       body: {'message': VStr(message)},
@@ -713,7 +732,7 @@ class WyrmGateway {
   Future<AccessAsk> accessAsk({Duration? wait, AccessAskState? have}) async =>
       decodeReply(
         await _get(
-          _http,
+          _net,
           base.replace(
             path: '/api/access-request',
             queryParameters: {
@@ -728,14 +747,14 @@ class WyrmGateway {
 
   /// `GET /api/sign-in/methods` (admin).
   Future<SignInSettings> signInSettings() async => decodeReply(
-    await _get(_http, base.resolve('/api/sign-in/methods'), bearer: _session),
+    await _get(_net, base.resolve('/api/sign-in/methods'), bearer: _session),
     SignInSettings.fromValue,
   );
 
   /// `POST /api/sign-in/methods` (admin): a new method, with its secret.
   Future<void> addSignInMethod(SignInMethodRecord method, {String? secret}) =>
       _post(
-        _http,
+        _net,
         base.resolve('/api/sign-in/methods'),
         bearer: _session,
         body: method.toBody(create: true, secret: secret),
@@ -760,7 +779,7 @@ class WyrmGateway {
     String? password,
   }) async => decodeReply(
     await _post(
-      _http,
+      _net,
       _methodUrl(id, 'test'),
       bearer: _session,
       body: {
@@ -783,13 +802,13 @@ class WyrmGateway {
 
   /// `GET /api/access-requests` (admin), the newest first.
   Future<List<AccessRequest>> accessRequests() async => decodeReply(
-    await _get(_http, base.resolve('/api/access-requests'), bearer: _session),
+    await _get(_net, base.resolve('/api/access-requests'), bearer: _session),
     AccessRequest.listFromValue,
   );
 
   /// `POST /api/access-requests/<id>/give {role, until?}` (admin).
   Future<void> giveAccess(String id, String role, {int? until}) => _post(
-    _http,
+    _net,
     base.replace(pathSegments: ['api', 'access-requests', id, 'give']),
     bearer: _session,
     body: {'role': VStr(role), 'until': ?(until == null ? null : VInt(until))},
@@ -797,7 +816,7 @@ class WyrmGateway {
 
   /// `POST /api/access-requests/<id>/decline` (admin).
   Future<void> declineAccess(String id) => _post(
-    _http,
+    _net,
     base.replace(pathSegments: ['api', 'access-requests', id, 'decline']),
     bearer: _session,
     body: const {},
@@ -805,14 +824,14 @@ class WyrmGateway {
 
   /// `GET /api/users/<name>` (admin).
   Future<GatewayUserDetail> userDetail(String name) async => decodeReply(
-    await _get(_http, _userUrl(name), bearer: _session),
+    await _get(_net, _userUrl(name), bearer: _session),
     GatewayUserDetail.fromValue,
   );
 
   /// `POST /api/users/<name>/hand-roles {role, until?}` (admin): a role by
   /// hand on a company user.
   Future<void> addHandRole(String name, String role, {int? until}) => _post(
-    _http,
+    _net,
     _userUrl(name, 'hand-roles'),
     bearer: _session,
     body: {'role': VStr(role), 'until': ?(until == null ? null : VInt(until))},
@@ -826,12 +845,8 @@ class WyrmGateway {
 
   /// `POST /api/users/<name>/sign-out` (admin): every session of the user
   /// ends.
-  Future<void> signOutUser(String name) => _post(
-    _http,
-    _userUrl(name, 'sign-out'),
-    bearer: _session,
-    body: const {},
-  );
+  Future<void> signOutUser(String name) =>
+      _post(_net, _userUrl(name, 'sign-out'), bearer: _session, body: const {});
 
   Uri _methodUrl(String id, [String? what]) =>
       base.replace(pathSegments: ['api', 'sign-in', 'methods', id, ?what]);
@@ -841,17 +856,14 @@ class WyrmGateway {
     String method,
     Uri url, {
     Map<String, Value>? body,
-  }) async {
-    final req = await _http.openUrl(method, url);
-    req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $_session');
-    if (body != null) {
-      final bytes = VMap(body).toCbor();
-      req.headers.contentType = ContentType('application', 'cbor');
-      req.contentLength = bytes.length;
-      req.add(bytes);
-    }
-    return _read(await req.close());
-  }
+  }) async => _read(
+    await _net.send(
+      method,
+      url,
+      bearer: _session,
+      body: body == null ? null : VMap(body).toCbor(),
+    ),
+  );
 
   static List<GatewayDevice> _deviceList(Value v) =>
       decodeReply(v, GatewayDevice.listFromValue);
@@ -861,51 +873,35 @@ class WyrmGateway {
       decodeReply(v, (v) => WireMap.of(v, 'challenge').bytes('nonce'));
 
   /// Close the HTTP client (open sockets stay until their clients close).
-  void dispose() => _http.close();
+  void dispose() => _net.close();
 
   static Future<Value> _post(
-    HttpClient c,
+    GatewayNet c,
     Uri url, {
     Map<String, Value>? body,
     Uint8List? raw,
     String? bearer,
-  }) async {
-    final req = await c.postUrl(url);
-    req.headers.contentType = ContentType('application', 'cbor');
-    if (bearer != null) {
-      req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $bearer');
-    }
-    final bytes = raw ?? (body == null ? Uint8List(0) : VMap(body).toCbor());
-    req.contentLength = bytes.length;
-    req.add(bytes);
-    return _read(await req.close());
-  }
+  }) async => _read(
+    await c.send(
+      'POST',
+      url,
+      bearer: bearer,
+      body: raw ?? (body == null ? Uint8List(0) : VMap(body).toCbor()),
+    ),
+  );
 
-  static Future<Value> _get(HttpClient c, Uri url, {String? bearer}) async {
-    final req = await c.getUrl(url);
-    if (bearer != null) {
-      req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $bearer');
-    }
-    return _read(await req.close());
-  }
+  static Future<Value> _get(GatewayNet c, Uri url, {String? bearer}) async =>
+      _read(await c.send('GET', url, bearer: bearer));
 
-  static Future<Value> _read(HttpClientResponse resp) async {
-    final b = BytesBuilder(copy: false);
-    await for (final chunk in resp) {
-      b.add(chunk);
-    }
-    final bytes = b.takeBytes();
+  static Value _read(NetReply resp) {
     Value v;
     try {
-      v = bytes.isEmpty ? const VNull() : Value.fromCbor(bytes);
+      v = resp.body.isEmpty ? const VNull() : Value.fromCbor(resp.body);
     } on CborError catch (e) {
-      throw WyrmException.of(
-        Status.invalidMessage,
-        'HTTP ${resp.statusCode}: $e',
-      );
+      throw WyrmException.of(Status.invalidMessage, 'HTTP ${resp.status}: $e');
     }
-    if (resp.statusCode != 200) {
-      throw WyrmException.fromError(v, fallback: 'HTTP ${resp.statusCode}');
+    if (resp.status != 200) {
+      throw WyrmException.fromError(v, fallback: 'HTTP ${resp.status}');
     }
     return v;
   }
@@ -963,30 +959,3 @@ Uint8List deviceConfirmMessage(
   VBytes(nonce),
   VBytes(request),
 ]).toCbor();
-
-/// [FrameTransport] over a `dart:io` WebSocket (binary CBOR frames).
-class WebSocketTransport implements FrameTransport {
-  final WebSocket _ws;
-  late final Stream<Value> _in;
-
-  WebSocketTransport(this._ws) {
-    _in = _ws
-        .expand<Value>(
-          (Object? m) => m is List<int> ? [decodeFrame(m)] : const [],
-        )
-        .handleError((Object _) {}, test: (e) => e is CborError)
-        .asBroadcastStream();
-  }
-
-  @override
-  Stream<Value> get incoming => _in;
-
-  @override
-  void send(FrameRequest frame) => _ws.add(encodeFrame(frame));
-
-  @override
-  Future<void> close() => _ws.close();
-
-  /// Close code from the server (`4001` = session expired or revoked).
-  int? get closeCode => _ws.closeCode;
-}

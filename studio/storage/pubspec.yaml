@@ -17,4 +17,6 @@ dependencies:
   sembast_web: ^2.4.7
   
 dev_dependencies:
+  flutter_test:
+    sdk: flutter
   pro_lints: ^6.2.0

@@ -31,6 +31,8 @@ import 'system/models/system_state.dart';
 import 'tasks/models/tasks_state.dart';
 import 'theme/models/theme_state.dart';
 import 'updates/models/updates_state.dart';
+import 'view_editor/models/view_editor_state.dart';
+import 'views/models/views_state.dart';
 import 'window/models/window_state.dart';
 
 export 'common/waiting.dart';
@@ -65,12 +67,14 @@ abstract class AppState with _$AppState {
     required PanelsState panels,
     required WindowState window,
     required ProblemsState problems,
+    required ViewsState views,
     required UpdatesState updates,
     required BackupsState backups,
     required BrokerUpdateState brokerUpdate,
     required DeviceState device,
     required DiscoveryState discovery,
     required ClockState clock,
+    required ViewEditorState viewEditor,
     required SsoAttemptState ssoAttempt,
     required SignInAdminState signInAdmin,
   }) = _AppState;
@@ -100,12 +104,14 @@ abstract class AppState with _$AppState {
     panels: PanelsState(),
     window: WindowState(),
     problems: ProblemsState(),
+    views: ViewsState(),
     updates: UpdatesState(),
     backups: BackupsState(),
     brokerUpdate: BrokerUpdateState(),
     device: DeviceState(),
     discovery: DiscoveryState(),
     clock: ClockState(),
+    viewEditor: ViewEditorState(),
     ssoAttempt: SsoAttemptState(),
     signInAdmin: SignInAdminState(),
   );

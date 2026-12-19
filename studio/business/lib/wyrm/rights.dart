@@ -202,10 +202,15 @@ final class NoNeed extends WorkspaceNeed {
 /// The need of each workspace. Explorer is shown to every session (it is
 /// where a hidden workspace's route goes); History and Access are too, and
 /// show a non-admin their own pages (the history of the points they read,
-/// "My access"). The Assistant finds its agent in `sys/links`, so it
+/// "My access"). Views are kept in Studio itself, and each project says who
+/// may open it, so the workspace is shown to every session too. The
+/// Assistant finds its agent in `sys/links`, so it
 /// follows `sys` until the agent link can be found another way.
 WorkspaceNeed needOf(Workspace w) => switch (w) {
-  Workspace.explorer || Workspace.history || Workspace.access => const NoNeed(),
+  Workspace.explorer ||
+  Workspace.history ||
+  Workspace.access ||
+  Workspace.views => const NoNeed(),
   Workspace.flows => const SectionNeed(SiteSection.dataflows, Perm.list),
   Workspace.links ||
   Workspace.sites ||

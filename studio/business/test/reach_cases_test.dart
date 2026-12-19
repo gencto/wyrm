@@ -98,11 +98,17 @@ void main() {
       ('wy/s/storage/**', Perm.config),
     ]);
     final admin = of([('wy/**', Perm.config)]);
-    const always = [Workspace.explorer, Workspace.history, Workspace.access];
+    const always = [
+      Workspace.explorer,
+      Workspace.views,
+      Workspace.history,
+      Workspace.access,
+    ];
     expect(rail(viewer), always);
     expect(rail(operator), [
       Workspace.explorer,
       Workspace.flows,
+      Workspace.views,
       Workspace.history,
       Workspace.access,
     ]);

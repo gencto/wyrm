@@ -419,7 +419,8 @@ abstract class GatewayFeatures with _$GatewayFeatures {
 
 /// Who the session is (`GET /api/me`): `{sub, roles, grants, max, exp,
 /// site}`, and for a company account where its roles come from (`source`,
-/// `source_label`, `groups`, `group_roles`, `by_hand`; ADR 0060 §3.2).
+/// `source_label`, `source_kind`, `groups`, `group_roles`, `by_hand`; ADR
+/// 0060 §3.2).
 /// Levels come as names; codes are read too. Since ADR 0062 also `reach`
 /// and `admin` (null from an older gateway). The WebSocket `me` stream
 /// sends the same document.
@@ -446,6 +447,10 @@ abstract class GatewayIdentity with _$GatewayIdentity {
     /// null for a local account.
     String? source,
     String? sourceLabel,
+
+    /// The kind of that method as the wire names it (`oidc`, `ldap`); null
+    /// for a local account or a method removed since.
+    String? sourceKind,
 
     /// The groups the company sent at the last sign-in or re-check.
     @Default(<String>[]) List<String> groups,
@@ -487,6 +492,7 @@ abstract class GatewayIdentity with _$GatewayIdentity {
       site: m.str('site'),
       source: m.strOrNull('source'),
       sourceLabel: m.strOrNull('source_label'),
+      sourceKind: m.strOrNull('source_kind'),
       groups: m.stringsOr('groups'),
       groupRoles: m.stringsOr('group_roles'),
       byHand: m.listOr('by_hand', HandRole.fromValue),

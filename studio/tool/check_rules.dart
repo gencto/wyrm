@@ -167,6 +167,11 @@ final _rules = <Rule>[
     except: [
       'business/lib/wyrm/decode/',
       'business/lib/wyrm/mappers/values.dart',
+      // the decode boundary of the views catalog in `ui`: genui hands a
+      // part its props, its data model values and an event's context as
+      // `Object?` (genui's contract), and `ui` does not depend on
+      // `business` (decision of 2026-12-02 under ADR 0029)
+      'ui/lib/views/catalog/part_data.dart',
     ],
   ),
   // 9. one intent, one dispatch
