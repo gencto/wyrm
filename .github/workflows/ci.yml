@@ -39,6 +39,7 @@ jobs:
       # ADR 0073: a build names the links it carries; the smaller sets must keep building
       - run: cargo clippy -p wyrmd --no-default-features -- -D warnings
       - run: cargo clippy -p wyrmd --no-default-features --features system,modbus,s3,uplink -- -D warnings
+      - run: cargo clippy -p wyrmd --no-default-features --features board -- -D warnings
       # docs/rust-rules.md: C1–C10 and the baselined clippy lints, per file; counts only go down
       - run: python3 tool/check_rust_rules.py
       - name: The base of the change

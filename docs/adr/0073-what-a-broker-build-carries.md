@@ -92,11 +92,42 @@ request. `links/official.json` already names the forms of each link; its
   a core crate and a link for MQTT, Sparkplug, ThingsBoard, Azure, AWS and
   Home Assistant. The owner is weighing it. It changes `downstream/uplink`,
   its stored upstreams and the outputs of ADR 0056, so it needs a migration.
-- **Which features a board image is built with.** Images are built with
-  `full` until the image builder's catalog can offer the left-out links as
-  seed packages.
 - **One host process for all protocol links** beside the broker (memory paid
   once, a driver's fault does not stop the broker). Not measured.
+
+### 5. What a board image carries (2026-12-19)
+
+The owner asked for the boards at hand first: Raspberry Pi and Banana Pi
+(`rpi4`, `rpi5`, `bpi-r4` of `packaging/images/boards.json`).
+
+The broker of a board image is built with the feature `board`:
+
+```
+cargo build --release -p wyrmd --no-default-features --features board
+```
+
+| In `board` | Left out |
+|---|---|
+| `system` (`scheduler`, `dql`, `alarm`) | `opcua` |
+| every protocol but OPC UA | `s3`, `gdrive`, `webdav` |
+| `localfs` (the board's own disk, USB, SD) | `agent` |
+| `uplink` | `mock`, `portable-echo` |
+
+OPC UA is left out because its code is larger than all the other protocols
+together (7.6 MiB against about 3.5 MiB). The cloud file stores and `agent`
+need the internet, where a package can be installed too. A link left out is
+installed as a package (`packages.repository`, or from a file in Studio).
+
+`packaging/images/catalog.py` reads the feature `board` of
+`crates/wyrmd/Cargo.toml` and the rows of `builtin!`, so the image builder
+of `/install/` offers as built in only what the image's broker has. A link
+it does not offer is named there "from Studio later", as before.
+
+All boards have one set today. A set of its own for a board is one more
+feature and one more build in `images-release.yml`; it waits for a board
+that needs it. The Docker images and the release of `wyrmd` stay `full`.
+
+*If wrong:* a link goes back by one name in the list of `board`.
 
 ## Measured
 
@@ -108,6 +139,14 @@ Release, macOS arm64, stripped, this commit:
 | `system` | 53.7 MB |
 | `system modbus mqtt` | 56.2 MB |
 | `full` | 91.4 MB |
+
+After the framework's core became non-generic and with `board` (2026-12-19,
+same host):
+
+| Build | Size |
+|---|---|
+| `board` | 62.7 MB |
+| `full` | 79.8 MB |
 
 ## Consequences
 

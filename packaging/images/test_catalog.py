@@ -36,6 +36,16 @@ class CatalogTest(unittest.TestCase):
         self.assertEqual(rows["modbus"], {
             "id": "modbus", "form": "builtin", "driver": "modbus", "title": "Modbus",
             "category": "Equipment", "summary": rows["modbus"]["summary"]})
+        # a driver the images' broker does not carry is not offered (ADR 0073 §5)
+        drivers, on = catalog.board_build()
+        self.assertIn("modbus", drivers)
+        self.assertNotIn("opcua", drivers)
+        self.assertNotIn("opcua", rows)
+        self.assertNotIn("mockdev", rows)
+        self.assertEqual({r["driver"] for r in rows.values() if r["form"] == "builtin"} - drivers, set())
+        # the usual build carries every built-in form of the official links
+        full, _ = catalog.board_build("full")
+        self.assertEqual({l["forms"]["builtin"] for l in OFFICIAL["links"] if "builtin" in l["forms"]} - full, set())
         # a link that ships only as a package is offered only when the image carries it
         self.assertNotIn("postgres", rows)
         self.assertNotIn("telegram", rows)

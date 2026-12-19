@@ -363,8 +363,10 @@ page offers them on its path "USB or SD image".
 git tag images-v0.9.0 && git push origin images-v0.9.0
 ```
 
-`catalog.json` comes from `catalog.py`: a link with a `builtin` form is
-offered with its driver, `scheduler`, `alarm`, `dql` and `uplink` as the
+The broker of the images is built with the cargo feature `board` of
+`crates/wyrmd` (ADR 0073 §5: the system apps, every protocol but OPC UA,
+`localfs`, `uplink`). `catalog.json` comes from `catalog.py`: a link with a
+`builtin` form whose driver that build carries is offered with its driver, `scheduler`, `alarm`, `dql` and `uplink` as the
 broker's own links, and a package-only link only when its `wasm` package is
 a file of the seed directory the images carry (none yet: name the same
 directory as `wyr image base --seed-dir` and `catalog.py --seed-dir`).

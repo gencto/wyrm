@@ -18,6 +18,11 @@ full = ["system", "protocols", "filestores", "uplink", "agent", "mock", "portabl
 system = ["scheduler", "dql", "alarm"]
 protocols = ["modbus", "mqtt", "http", "snmp", "mikrotik", "s7", "enip", "lorawan", "bacnet", "knx", "dnp3", "iec104", "dlms", "mbus", "can", "wmbus", "opcua", "prometheus"]
 filestores = ["s3", "gdrive", "webdav", "localfs"]
+# What a board image carries (ADR 0073 §5; packaging/images): the system apps, every protocol
+# but OPC UA (its code is larger than all the other protocols together), `uplink` and the
+# host's own disk. packaging/images/catalog.py reads this list: the image builder offers
+# what the image's broker has. The rest is installed as a package.
+board = ["system", "modbus", "mqtt", "http", "snmp", "mikrotik", "s7", "enip", "lorawan", "bacnet", "knx", "dnp3", "iec104", "dlms", "mbus", "can", "wmbus", "prometheus", "localfs", "uplink"]
 scheduler = ["dep:wyrm-link-scheduler"]
 dql = ["dep:wyrm-link-dql"]
 alarm = ["dep:wyrm-link-alarm"]

@@ -51,8 +51,9 @@ jobs:
         with: { targets: aarch64-unknown-linux-gnu }
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with: { key: wyrmd-aarch64-static }
-      # static glibc (ADR 0055): the C library is linked in, the board's own (musl) is not used
-      - run: cargo build --locked --release -p wyrmd --target aarch64-unknown-linux-gnu
+      # static glibc (ADR 0055): the C library is linked in, the board's own (musl) is not used;
+      # feature `board` (ADR 0073 §5): what an image's broker carries, catalog.py reads the same list
+      - run: cargo build --locked --release -p wyrmd --no-default-features --features board --target aarch64-unknown-linux-gnu
         env:
           CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C target-feature=+crt-static"
       - name: the binary is static (no program interpreter)
