@@ -143,7 +143,7 @@ GitHub
 <p style="margin: 0; font-weight: 600; font-size: 16px">Zenoh runtime (router)</p>
 <p style="margin: 0; font-size: 13px; color: #A3ABAF; font-family: 'IBM Plex Mono', monospace">pub/sub · get/queryable · liveliness · ACL · TLS / QUIC</p>
 </div>
-<div style="padding: 14px 16px; border-radius: 10px; background: #1D2226"><p style="margin: 0; font-weight: 600; font-size: 15px">Embedded links</p><p style="margin: 4px 0 0; font-size: 13px; color: #A3ABAF">scheduler, alarms, DQL, uplink, storage: in-process sessions</p></div>
+<div style="padding: 14px 16px; border-radius: 10px; background: #1D2226"><p style="margin: 0; font-weight: 600; font-size: 15px">Embedded links</p><p style="margin: 4px 0 0; font-size: 13px; color: #A3ABAF">scheduler, alarms, DQL, storage: in-process sessions</p></div>
 </div>
 
 <div style="flex: 1 1 280px; display: flex; flex-direction: column; gap: 10px">
@@ -213,7 +213,7 @@ wy/&lt;site&gt;/sys/**   <span style="color: #8E979C"># admin only</span></pre>
 </div>
 
 <ol style="margin: 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 16px">
-<li style="flex: 1 1 250px; padding: 22px; border-radius: 12px; background: #161A1D; border: 1px solid #252B30; display: flex; flex-direction: column; gap: 10px"><span style="font-family: 'IBM Plex Mono', monospace; font-size: 13px; color: #E8893A">1 · Embedded</span><h3 style="margin: 0; font-size: 18px; font-weight: 600">Inside the broker</h3><span style="font-size: 15px; line-height: 1.55; color: #C5CBCE">A driver compiled into <code>wyrmd</code>, run as an in-process session. No network hop and one binary to ship. Every broker's scheduler, alarms, DQL, uplink and storage run this way.</span></li>
+<li style="flex: 1 1 250px; padding: 22px; border-radius: 12px; background: #161A1D; border: 1px solid #252B30; display: flex; flex-direction: column; gap: 10px"><span style="font-family: 'IBM Plex Mono', monospace; font-size: 13px; color: #E8893A">1 · Embedded</span><h3 style="margin: 0; font-size: 18px; font-weight: 600">Inside the broker</h3><span style="font-size: 15px; line-height: 1.55; color: #C5CBCE">A driver compiled into <code>wyrmd</code>, run as an in-process session. No network hop and one binary to ship. Every broker's scheduler, alarms, DQL and storage run this way.</span></li>
 <li style="flex: 1 1 250px; padding: 22px; border-radius: 12px; background: #161A1D; border: 1px solid #252B30; display: flex; flex-direction: column; gap: 10px"><span style="font-family: 'IBM Plex Mono', monospace; font-size: 13px; color: #6CC4B0">2 · WASM</span><h3 style="margin: 0; font-size: 18px; font-weight: 600">Inside, in a sandbox</h3><span style="font-size: 15px; line-height: 1.55; color: #C5CBCE">A component in wasmtime: no files, no WASI, only the TCP addresses you list, with fuel, memory and time limits. Install it while the broker runs; a fault breaks only the component.</span></li>
 <li style="flex: 1 1 250px; padding: 22px; border-radius: 12px; background: #161A1D; border: 1px solid #252B30; display: flex; flex-direction: column; gap: 10px"><span style="font-family: 'IBM Plex Mono', monospace; font-size: 13px; color: #6CC4B0">3 · Process</span><h3 style="margin: 0; font-size: 18px; font-weight: 600">Beside the broker</h3><span style="font-size: 15px; line-height: 1.55; color: #C5CBCE">The broker starts the link as a child process, watches it and restarts it with backoff. It has its own mTLS identity and reaches only its own branch and the grants you give it. As a container, the Modbus link idles at about {{modbus_idle}} of memory (linux/arm64).</span></li>
 <li style="flex: 1 1 250px; padding: 22px; border-radius: 12px; background: #161A1D; border: 1px solid #252B30; display: flex; flex-direction: column; gap: 10px"><span style="font-family: 'IBM Plex Mono', monospace; font-size: 13px; color: #6CC4B0">4 · External</span><h3 style="margin: 0; font-size: 18px; font-weight: 600">On another machine</h3><span style="font-size: 15px; line-height: 1.55; color: #C5CBCE">Anything that speaks the link protocol with a certificate from the broker's CA: a field gateway or a device. A new link can wait in quarantine until someone authorizes it.</span></li>
@@ -244,7 +244,7 @@ wy/&lt;site&gt;/sys/**   <span style="color: #8E979C"># admin only</span></pre>
 <span style="font-family: 'IBM Plex Mono', monospace; font-size: 13px; color: #E8893A">Portable links</span>
 <span style="font-size: 20px; font-weight: 600">Write it once, run it three ways</span>
 </div>
-<p style="flex: 2 1 420px; margin: 0; font-size: 15px; line-height: 1.6; color: #A3ABAF">An <code>App</code> on <code>wyrm-link-api</code> runs embedded, as a process or as a WASM component, with the same behaviour and limits. The scheduler, alarms, DQL and the platform uplink ship this way. Start with <code>wyr new link --app</code>; see <a href="{{root}}docs/links.html" class="tl">the links guide</a>.</p>
+<p style="flex: 2 1 420px; margin: 0; font-size: 15px; line-height: 1.6; color: #A3ABAF">An <code>App</code> on <code>wyrm-link-api</code> runs embedded, as a process or as a WASM component, with the same behaviour and limits. The scheduler, alarms, DQL and the platform links ship this way. Start with <code>wyr new link --app</code>; see <a href="{{root}}docs/links.html" class="tl">the links guide</a>.</p>
 </div>
 </section>
 
@@ -347,7 +347,7 @@ wy/&lt;site&gt;/sys/**   <span style="color: #8E979C"># admin only</span></pre>
 <div style="display: flex; flex-wrap: wrap; gap: 8px; font-size: 14px">
 {{chips_platforms}}
 </div>
-<p style="margin: 0; font-size: 14px; line-height: 1.6; color: #A3ABAF">The uplink sends selected live values to external platforms.</p>
+<p style="margin: 0; font-size: 14px; line-height: 1.6; color: #A3ABAF">The platform links send selected live values to external platforms, one link per platform.</p>
 </div>
 <div style="flex: 1 1 340px; padding: 26px; border-radius: 14px; background: #161A1D; border: 1px solid #252B30; display: flex; flex-direction: column; gap: 16px">
 <h3 style="margin: 0; font-size: 18px; font-weight: 600">Messengers</h3>

@@ -117,9 +117,9 @@ EXCLUDED_DIRS = {
 SECTION_GUIDES = [
     ("Overview", []),
     # the broker and the services that every `wyrmd` has inside
-    ("Architecture", ["broker", "history", "scheduler", "alarm", "dql", "uplink"]),
+    ("Architecture", ["broker", "history", "scheduler", "alarm", "dql"]),
     ("Links", ["links", "modbus", "bacnet", "knx", "can", "opcua", "s7", "enip", "lorawan", "snmp", "http",
-               "prometheus", "filestores", "messenger", "telegram", "slack",
+               "prometheus", "filestores", "uplink", "messenger", "telegram", "slack",
                "email", "webhook", "teams"]),
     ("Dataflow", ["flow-blocks"]),
     ("Studio and assistants", ["claude", "mcp", "agent"]),

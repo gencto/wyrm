@@ -15,7 +15,8 @@ package manager: nothing in an image but what the program reads.
 `<ns>` is `genctouk` for the images on Docker Hub and `wyrm` for images built on this host
 (tag `local`). The links with an image are the `LINKS` of `docker-bake.hcl`: alarm, bacnet,
 dql, dynamodb, gdrive, http, influxdb, knx, localfs, mikrotik, modbus, mongodb, mqtt, mysql,
-enip, opcua, postgres, prometheus, s3, s7, scheduler, snmp, uplink, webdav. The simulators: mikrotik,
+enip, opcua, postgres, prometheus, s3, s7, scheduler, snmp, uplink-mqtt, uplink-sparkplug,
+uplink-thingsboard, uplink-azure, uplink-aws, uplink-homeassistant, webdav. The simulators: mikrotik,
 modbus, snmp.
 
 ## On Docker Hub
@@ -211,10 +212,13 @@ nothing measurable):
 | http | 14.4 | s7 | 13.9 |
 | influxdb | 13.9 | scheduler | 14.7 |
 | knx | 14.0 ¹ | snmp | 13.9 |
-| localfs | 13.7 | uplink | 14.2 |
+| localfs | 13.7 | uplink ² | 14.2 |
 | modbus | 14.2 | webdav | 14.2 |
 | mongodb | 13.9 | `wyrm-agent` | 2.0 |
 | mqtt | 14.1 | | |
+
+² The one `uplink` link, before it became one link per platform (ADR 0074). The six
+`uplink-<platform>` binaries are not measured yet.
 
 ¹ Measured 2026-12-01, after the others, the same way: `docker buildx build -f deploy/docker/Dockerfile
 --platform linux/arm64 --target link --build-arg LINK=knx --build-arg SIMS= --build-arg JOBS=2`

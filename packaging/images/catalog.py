@@ -14,8 +14,8 @@ From `links/official.json`, in its order:
     `builtin`, with that driver. The broker of an image is built with the cargo
     feature `board` of crates/wyrmd (ADR 0073 §5); the drivers of a feature are
     the rows of `builtin!` in crates/wyrmd/src/embedded.rs;
-  - `scheduler`, `alarm`, `dql` and `uplink` are `service`: the images' `wyrmd`
-    carries them, switched by their section (crates/wyrm-image: `Service`);
+  - `scheduler`, `alarm` and `dql` are `service`: the images' `wyrmd` carries
+    them, switched by their section (crates/wyrm-image: `Service`);
   - a link whose `wasm` package is a file of `--seed-dir` (the seed packages the
     images carry in /usr/share/wyrm/seed) is `seed`, with that file. The file's
     `wyrm-link.json` names the package; a file that names no official link's
@@ -36,7 +36,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 # The broker's own links (crates/wyrm-image/src/choices.rs, `Service`).
-SERVICES = ("scheduler", "alarm", "dql", "uplink")
+SERVICES = ("scheduler", "alarm", "dql")
 MANIFEST = "wyrm-link.json"
 # The cargo feature of crates/wyrmd the images' broker is built with (ADR 0073 §5).
 FEATURE = "board"

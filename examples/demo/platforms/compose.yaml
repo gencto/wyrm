@@ -1,6 +1,6 @@
 # Platforms for the demo's upstreams (examples/demo/run.sh), on 127.0.0.1 only:
 #   docker compose -f examples/demo/platforms/compose.yaml up -d
-# MQTT 127.0.0.1:1883 (WebSocket :9001), user uplink / mq-pass-1   ← uplink: UNS, Sparkplug B
+# MQTT 127.0.0.1:1883 (WebSocket :9001), user uplink / mq-pass-1   ← platform links: UNS, Sparkplug B
 # PostgreSQL 127.0.0.1:5432, database wyrm, user wyrm / wyrm-pg-1  ← alarm records (pg link)
 # MQTTX Web http://127.0.0.1:8081 (connect to ws://127.0.0.1:9001/ with the user above)
 # Adminer   http://127.0.0.1:8082 (PostgreSQL, server postgres, the user above)

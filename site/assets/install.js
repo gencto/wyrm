@@ -29,8 +29,9 @@
 
   // Links that every `wyrmd` carries as an embedded service, switched by
   // `<id>: { enabled }` in wyrmd.json5 (crates/wyrmd: SchedulerSection,
-  // DqlSection, AlarmSection, UplinkSection).
-  var SERVICES = ['scheduler', 'dql', 'alarm', 'uplink'];
+  // DqlSection, AlarmSection). The platform links are links as the others
+  // (ADR 0074).
+  var SERVICES = ['scheduler', 'dql', 'alarm'];
   // Compressed size of the `wyrmd` image and of one link image, MiB,
   // measured for linux/arm64 (deploy/docker/README.md, "Measured").
   var BROKER_MIB = 26.6;
@@ -91,7 +92,7 @@
     { id: 'broker', t: 'Broker only', ids: [] },
     { id: 'plant', t: 'Plant floor', ids: ['modbus', 'opcua', 's7', 'mqtt', 'alarm', 'postgres'] },
     { id: 'building', t: 'Building', ids: ['bacnet', 'modbus', 'snmp', 'scheduler', 'alarm', 'telegram'] },
-    { id: 'hub', t: 'Data hub', ids: ['uplink', 'influxdb', 'dql', 's3'] }
+    { id: 'hub', t: 'Data hub', ids: ['uplink-mqtt', 'influxdb', 'dql', 's3'] }
   ];
   var STATUS = {
     available: { t: 'Available', c: '#6CC4B0', b: '#2F5A51' },

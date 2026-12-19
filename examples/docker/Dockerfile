@@ -1,5 +1,5 @@
 # Linux test bench for WYRM (examples/docker/README.md): the CI toolchain,
-# plus an MQTT broker and PostgreSQL for the uplink and the alarm sinks.
+# plus an MQTT broker and PostgreSQL for the platform links and the alarm sinks.
 FROM rust:1.99-bookworm
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \

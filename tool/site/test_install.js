@@ -33,7 +33,7 @@ const ALLOWED = new Set([
   'gateway', 'gateway.listen', 'gateway.admin_user', 'gateway.tls', 'gateway.setup_file',
   'packages', 'packages.repository', 'packages.seed_dir',
   'scheduler', 'scheduler.enabled', 'dql', 'dql.enabled',
-  'alarm', 'alarm.enabled', 'uplink', 'uplink.enabled',
+  'alarm', 'alarm.enabled',
   'links', 'links.*', 'links.*.driver', 'links.*.mode',
 ]);
 
@@ -182,7 +182,7 @@ function checkCompose(where, compose, t, published) {
   const images = [...compose.matchAll(/^ +image: (\S+)$/gm)].map((x) => x[1]).filter((i) => !i.startsWith('alpine:'));
   const [ns, tag] = published ? ['genctouk', IMAGES] : ['wyrm', 'local'];
   for (const i of images) {
-    const m = /^([a-z0-9]+)\/(wyrmd|wyrm-tools|wyrm-link-([a-z0-9]+)):(.+)$/.exec(i);
+    const m = /^([a-z0-9]+)\/(wyrmd|wyrm-tools|wyrm-link-([a-z0-9]+(?:-[a-z0-9]+)*)):(.+)$/.exec(i);
     if (!m || m[1] !== ns || m[4] !== tag) errors.push(`${where}: image ${i} is not ${ns}/<name>:${tag}`);
     else if (m[3] && !imageLinks.has(m[3])) errors.push(`${where}: image ${i}: the link ${m[3]} is not in LINKS of docker-bake.hcl`);
   }
@@ -289,7 +289,7 @@ async function builderCheck() {
   const entries = [board('rpi5', 'Raspberry Pi 5'), board('bpi-r4', 'Banana Pi BPI-R4')];
   const catalog = { links: [
     { id: 'modbus', form: 'builtin', driver: 'modbus' }, { id: 'opcua', form: 'builtin', driver: 'opcua' },
-    { id: 'scheduler', form: 'service' }, { id: 'alarm', form: 'service' }, { id: 'dql', form: 'service' }, { id: 'uplink', form: 'service' },
+    { id: 'scheduler', form: 'service' }, { id: 'alarm', form: 'service' }, { id: 'dql', form: 'service' }, { id: 'uplink-mqtt', form: 'builtin', driver: 'uplink-mqtt' },
   ] };
   const seen = { mounts: 0, given: null, updates: [], prepared: 0, files: 0, refuse: false };
   const fake = {

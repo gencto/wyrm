@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The three-site demo (examples/demo) inside the container, with Mosquitto and
-# PostgreSQL on loopback for the uplink (ADR 0035) and the alarm sinks
+# PostgreSQL on loopback for the platform links (ADR 0035, 0074) and the alarm sinks
 # (ADR 0034). Everything runs in /work; the repository stays read-only.
 #
 #   examples/docker/demo.sh          build, start, return (processes keep running)
@@ -45,16 +45,9 @@ if [[ ! -f repo/index.json ]]; then
   $BIN/wyr repo add zips/*.zip --repo repo
 fi
 
-# The demo's configs, each with the uplink's network: Mosquitto on loopback.
+# The demo's configs as they are: their platform links (ADR 0074) reach Mosquitto on loopback.
 for s in central edge plant; do
-  python3 - "$SRC/examples/demo/$s.json5" "$s.json5" <<'PY'
-import sys
-src, dst = sys.argv[1], sys.argv[2]
-t = open(src).read().rstrip()
-assert t.endswith('}')
-t = t[:-1].rstrip() + '\n  uplink: { net: "127.0.0.1:1883" },\n}\n'
-open(dst, 'w').write(t)
-PY
+  cp "$SRC/examples/demo/$s.json5" "$s.json5"
 done
 
 # PostgreSQL 15: database and user `wyrm`, SCRAM password.
@@ -64,7 +57,7 @@ su postgres -c "psql -qtAc \"select 1 from pg_roles where rolname='wyrm'\"" | gr
   su postgres -c "psql -qc 'create database wyrm owner wyrm'"
 }
 
-# Mosquitto: loopback, one user (the uplink's Set Password).
+# Mosquitto: loopback, one user (the upstreams' Set Password).
 cat >mosquitto.conf <<'CONF'
 listener 1883 127.0.0.1
 allow_anonymous false

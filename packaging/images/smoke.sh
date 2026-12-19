@@ -426,7 +426,7 @@ print(json.dumps({
     "format": "wyrm-choices/1",
     "site": site,
     "network": network,
-    "links": ["modbus", "scheduler", "alarm", "dql", "uplink"],
+    "links": ["modbus", "scheduler", "alarm", "dql", "uplink-mqtt"],
     "timezone": zone,
     "ntp": ntp.split(","),
     "ssh_keys": open(key, encoding="utf-8").read(),
