@@ -46,6 +46,7 @@ async fn env() -> Env {
         ctx: h.ctx().clone(),
         site: "test".into(),
         flow: "f".into(),
+        guard: None,
         inject: Arc::new(move |port, _| seen.lock().unwrap().push(port.to_owned())),
     };
     Env {

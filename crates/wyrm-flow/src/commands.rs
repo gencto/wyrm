@@ -375,7 +375,12 @@ impl Command {
                         let (io2, node, action) =
                             (io.clone(), io.full_key(&self.path), action.clone());
                         tokio::spawn(async move {
+                            let target = format!("{node}/~act/{action}");
                             while let Some((seq, start, args)) = rx.recv().await {
+                                if let Some(r) = guarded(&io2, &target) {
+                                    (io2.inject)("__result", internal(seq, start, Some(r)));
+                                    continue;
+                                }
                                 (io2.inject)("__sent", internal(seq, start, None));
                                 let r = io2
                                     .client
@@ -402,10 +407,15 @@ impl Command {
                         let (tx, mut rx) = tokio::sync::watch::channel::<Write>(None);
                         let (io2, node) = (io.clone(), io.full_key(&self.path));
                         tokio::spawn(async move {
+                            let target = format!("{node}/~set");
                             while rx.changed().await.is_ok() {
                                 let Some((seq, start, v)) = rx.borrow_and_update().clone() else {
                                     continue;
                                 };
+                                if let Some(r) = guarded(&io2, &target) {
+                                    (io2.inject)("__result", internal(seq, start, Some(r)));
+                                    continue;
+                                }
                                 (io2.inject)("__sent", internal(seq, start, None));
                                 let r = io2.client.set(&node, v).await.map(|()| Value::Null);
                                 if let Err(e) = &r {
@@ -453,6 +463,18 @@ impl Command {
         }
         is_event(&m.v) || prev.as_ref() != Some(&m.v)
     }
+}
+
+/// The refusal of a command its flow's guard stops before it is sent ([`Io::guard`], ADR 0075
+/// §5): its deployer no longer holds `config` on the target. `None` sends it.
+fn guarded(io: &Io, target: &str) -> Option<Result<Value, wyrm_client::ClientError>> {
+    let guard = io.guard.as_ref()?;
+    (!guard(target)).then(|| {
+        Err(wyrm_client::ClientError::new(
+            Status::PermissionDenied,
+            format!("{target}: the flow's deployer no longer holds config on it (ADR 0075)"),
+        ))
+    })
 }
 
 /// A message of the writer task to its node: `__sent` (`r` none) or `__result`.

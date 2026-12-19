@@ -266,12 +266,16 @@ fn compiler_checks() {
     }
     let e = def::compile(&d).unwrap_err();
     assert!(e.to_string().starts_with("permissions.maxperm"), "{e}");
-    // flows never get config (spec 06 step 7)
+    // config only for actions on sites below (spec 06 step 7, ADR 0075): none here
     if let Value::Map(m) = &mut d {
         m.insert("permissions".into(), map(&[("maxperm", s("config"))]));
     }
     let e = def::compile(&d).unwrap_err();
-    assert!(e.to_string().contains("at most write"), "{e}");
+    assert!(
+        e.to_string()
+            .contains("config only for actions on sites below"),
+        "{e}"
+    );
     // cycle without delay, then through delay
     let cyc = |via_delay: bool| {
         map(&[

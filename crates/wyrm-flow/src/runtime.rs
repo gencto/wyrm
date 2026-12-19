@@ -37,6 +37,9 @@ pub struct FlowStats {
     pub commands_sent: AtomicU64,
     pub commands_ok: AtomicU64,
     pub commands_error: AtomicU64,
+    /// Config commands on a site below refused before they were sent: the deployer no longer
+    /// holds `config` on the target (ADR 0075 §5). Each is an `error` event too.
+    pub commands_refused: AtomicU64,
     /// Wall time (µs) when a node last took in a sample, 0 before the first one.
     pub last_sample_t: AtomicU64,
 }
@@ -51,6 +54,7 @@ pub struct StatsSnapshot {
     pub commands_sent: u64,
     pub commands_ok: u64,
     pub commands_error: u64,
+    pub commands_refused: u64,
     pub last_sample_t: u64,
 }
 
@@ -65,6 +69,7 @@ impl FlowStats {
             commands_sent: get(&self.commands_sent),
             commands_ok: get(&self.commands_ok),
             commands_error: get(&self.commands_error),
+            commands_refused: get(&self.commands_refused),
             last_sample_t: get(&self.last_sample_t),
         }
     }

@@ -84,6 +84,7 @@ pub fn start(
             ctx: ctx.clone(),
             site: site.to_owned(),
             flow: format!("~preview/{}", def.id),
+            guard: None,
             inject,
         },
         ptx,

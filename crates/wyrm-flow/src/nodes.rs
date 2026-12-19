@@ -685,6 +685,12 @@ impl Out {
 /// Feeds a sample into a node's own inbox on an internal port.
 pub type Inject = Arc<dyn Fn(&str, Msg) + Send + Sync>;
 
+/// The check a command of a flow passes just before it is sent (ADR 0075 §5): `true` sends
+/// it. Given the full target key (`…/~act/<a>`, `…/~set`). A flow with config targets on
+/// sites below gets one that asks whether its deployer still holds `config` there (and counts
+/// a refusal); a command on the flow's own site always passes.
+pub type CommandGuard = Arc<dyn Fn(&str) -> bool + Send + Sync>;
+
 /// Side-effect handle of a node (I/O happens in spawned tasks; results
 /// come back through `inject` as inputs on internal ports `__*`).
 #[derive(Clone)]
@@ -694,6 +700,8 @@ pub struct Io {
     pub site: String,
     pub flow: String,
     pub inject: Inject,
+    /// [`CommandGuard`] of the flow's commands; `None` sends every one.
+    pub guard: Option<CommandGuard>,
 }
 
 impl Io {

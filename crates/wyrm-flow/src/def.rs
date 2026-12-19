@@ -182,9 +182,13 @@ pub enum DefError {
     Overflow { at: String },
     #[error("{at}: 1..=65536")]
     Queue { at: String },
-    /// `permissions.maxperm` above write (spec 06 step 7: flows never do config operations).
-    #[error("permissions.maxperm: at most write")]
+    /// `permissions.maxperm` `config` with no command target on a site below this broker
+    /// (spec 06 step 7, ADR 0075: a flow never does config on the broker that runs it).
+    #[error("permissions.maxperm: config only for actions on sites below this broker (ADR 0075)")]
     MaxPermConfig,
+    /// A command target on another site that the rules of ADR 0075 refuse.
+    #[error("{target}: {error}")]
+    Below { target: String, error: BelowError },
 
     // ----- the checks of the expanded definition (steps 2–8) -----
     #[error("nodes.{node}: a node and a custom block share the id")]
@@ -287,6 +291,23 @@ pub enum DefError {
         site: String,
         full: String,
     },
+}
+
+/// Why a command target on another site is refused (spec 06 step 7, ADR 0075).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum BelowError {
+    /// The flow's `maxperm` is below `config`: only a config flow reaches a site below.
+    #[error("a target on another site needs permissions.maxperm config (ADR 0075)")]
+    NeedsConfig,
+    /// The site is not one this broker reaches below it (or it is no site at all).
+    #[error("not a site below this broker")]
+    NotBelow,
+    /// Not an exact `wy/<site>/sys/…/~act/<a>` or `wy/<site>/downstream/…/~act/<a>`.
+    #[error(
+        "on a site below, only an action of sys or downstream \
+         (wy/<site>/sys/…/~act/<a>, wy/<site>/downstream/…/~act/<a>), as an exact key"
+    )]
+    NotAnAction,
 }
 
 pub type Result<T> = core::result::Result<T, DefError>;
@@ -1259,7 +1280,8 @@ fn parse_policy(m: &Map) -> Result<Policy> {
     Ok(policy)
 }
 
-/// `permissions` (spec 06): the most a flow may do, never more than `write`.
+/// `permissions` (spec 06): the most a flow may do. `config` only for actions on sites below
+/// the broker that runs it, which the engine checks with the sites it reaches (ADR 0075).
 fn parse_permissions(m: &Map) -> Result<Perm> {
     let mut maxperm = Perm::Read;
     if let Some(pv) = m.get("permissions") {
@@ -1268,10 +1290,6 @@ fn parse_permissions(m: &Map) -> Result<Perm> {
             match k.as_str() {
                 "maxperm" => {
                     maxperm = perm(v, "permissions.maxperm")?;
-                    // spec 06 step 7: flows never do config operations
-                    if maxperm > Perm::Write {
-                        return Err(DefError::MaxPermConfig);
-                    }
                 }
                 "token" => {}
                 _ => return Err(DefError::unknown_field(format!("permissions.{k}"))),
@@ -1394,6 +1412,17 @@ pub fn check(def: &FlowDef) -> Result<BTreeMap<String, Ports>> {
                 });
             }
         }
+    }
+    // 7b. `config` only for actions on sites below the broker (ADR 0075): such a target is
+    // named by its full key; the engine checks its site, its shape and that it is below
+    if def.maxperm >= Perm::Config
+        && !def
+            .nodes
+            .values()
+            .filter_map(|n| nodes::command_target(&n.ty, &n.cfg))
+            .any(|k| k.starts_with("wy/"))
+    {
+        return Err(DefError::MaxPermConfig);
     }
     // 7a. a `publish` inside a custom block has one name in every instance (ADR 0040 §3)
     let mut published: BTreeMap<&str, &str> = BTreeMap::new();

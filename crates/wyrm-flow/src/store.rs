@@ -34,6 +34,11 @@ pub enum Op {
         /// in records written before it was kept.
         #[n(2)]
         by: Option<String>,
+        /// The key of this site (an admin key or the gateway's, hex) that signed the
+        /// deployer's proofs for command targets on sites below (ADR 0075): what the re-check
+        /// of each config command asks about. Absent for a flow with none.
+        #[n(3)]
+        key: Option<String>,
     },
     #[n(1)]
     RemoveDef(#[n(0)] String),
@@ -86,6 +91,9 @@ pub struct FlowStore {
     /// deployer loses rights (owner decision, ADR 0008); this tells an
     /// operator whose flows to review.
     pub deployers: BTreeMap<String, String>,
+    /// The key (hex) that signed the deployer's proofs for the targets below the site, for a
+    /// flow with config targets (ADR 0075, `Op::PutDef.key`).
+    pub deployer_keys: BTreeMap<String, String>,
     /// The library of custom blocks (ADR 0040 §3). A flow never reads it: an editor copies a
     /// block into the definition it deploys.
     pub blocks: BTreeMap<String, BlockRec>,
@@ -95,15 +103,20 @@ pub struct FlowStore {
 pub const HISTORY: usize = 10;
 
 impl wyrm_state::State for FlowStore {
-    const SCHEMA: u32 = 4;
+    // 5: `deployer_keys` (ADR 0075)
+    const SCHEMA: u32 = 5;
     type Op = Op;
 
     fn apply(&mut self, op: &Op) -> Result<(), String> {
         match op {
-            Op::PutDef { id, cbor, by } => {
+            Op::PutDef { id, cbor, by, key } => {
                 match by {
                     Some(b) => self.deployers.insert(id.clone(), b.clone()),
                     None => self.deployers.remove(id),
+                };
+                match key {
+                    Some(k) => self.deployer_keys.insert(id.clone(), k.clone()),
+                    None => self.deployer_keys.remove(id),
                 };
                 if let Some(old) = self.defs.insert(id.clone(), cbor.clone()) {
                     let h = self.history.entry(id.clone()).or_default();
@@ -121,6 +134,7 @@ impl wyrm_state::State for FlowStore {
                 self.history.remove(id);
                 self.stopped.remove(id);
                 self.deployers.remove(id);
+                self.deployer_keys.remove(id);
             }
             Op::SetEnabled { id, on } => {
                 if !self.defs.contains_key(id) {
