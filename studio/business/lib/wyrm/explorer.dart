@@ -211,6 +211,10 @@ typedef ExplorerPointRow = ({
   bool staged,
   bool stale,
   bool adding,
+
+  /// The historian records its values ([ExplorerView.recordedOf]): the
+  /// trend icon by its name opens its history.
+  bool recorded,
 });
 
 /// One row of the Contents tab: a child value ([ExplorerValueRow]) or
@@ -1096,6 +1100,7 @@ extension type ExplorerView(AppState _state) {
       staged: _staged(p.key),
       stale: offline,
       adding: false,
+      recorded: recordedOf(p.key),
     );
   }
 
@@ -1124,6 +1129,7 @@ extension type ExplorerView(AppState _state) {
     staged: true,
     stale: false,
     adding: true,
+    recorded: false,
   );
 
   /// A staged argument as text; null when it is not given.
@@ -1595,6 +1601,45 @@ extension type ExplorerView(AppState _state) {
   /// The point whose history the History tab shows; null: none picked.
   String? get historyPoint => _nodes.point;
 
+  /// The historian records the values of [key]. Told first by the point's
+  /// own meta: `has_history` of its list row (spec 02 key 16, an overlay
+  /// the broker lays, ADR 0016) or of its full meta (`attr.history`
+  /// there), which needs no right on `sys`. Else, and only for a role that
+  /// reaches `sys`, by the watch groups History has read (`sys/history`,
+  /// a watch's `attr.path`): Explorer reads no `sys/history` of its own.
+  bool recordedOf(String key) {
+    if ((_nodes.table[key]?.hasHistory ?? false) ||
+        (_nodes.detail[key]?.hasHistory ?? false)) {
+      return true;
+    }
+    return _site.reaches(SiteSection.sys, Perm.read) &&
+        _state.historian.groups.any((g) => g.keys.contains(key));
+  }
+
+  /// The user may add a watch to the historian (`config` on
+  /// `sys/history`): the History tab's empty state says where; else it
+  /// says to ask an administrator.
+  bool get addsWatches => _site.can(Perm.config, '$root/sys/history');
+
+  /// The History tab of a node with no point picked: its values the
+  /// historian records ([recordedOf]), in the broker's order, whatever the
+  /// Points tab's filter; each with its name, unit and live value.
+  List<ExplorerPointRow> get recordedRows {
+    final s = selected;
+    if (s == null) {
+      return const [];
+    }
+    final siteLive =
+        siteFreshnessOf(_state, siteOf(s) ?? _site.viewed ?? '') ==
+        Freshness.live;
+    final restored = _state.live.restored;
+    return [
+      for (final k in _kids)
+        if (k.type != null && recordedOf(k.key))
+          _pointRow(k, offline: !siteLive || restored.contains(k.key)),
+    ];
+  }
+
   /// The rows read for the point (newest first, at most 50) and why the
   /// read failed; null until its history is read.
   ExplorerHistory? get history {
@@ -1746,12 +1791,15 @@ List<Object?> _liveOf(AppState s, List<String> keys) => [
 /// The parts of the state it reads ([SelectSite], [SelectNodes], the links'
 /// and the changes' tables), the one wait it reads (a history read: the
 /// trend's spinner, `waiting.history`) and the live values of
-/// [ExplorerView.readKeys]. It reads no clock.
+/// [ExplorerView.readKeys]. The watch groups History has read, not the
+/// rest of its state: a trend sample there builds no Explorer
+/// ([ExplorerView.recordedOf]). It reads no clock.
 List<Object?> explorerInputsOf(AppState s, Waiting w) => [
   s.site,
   s.nodes,
   s.links.table,
   s.changes.table,
+  s.historian.groups,
   w.history,
   ..._liveOf(
     s,
