@@ -3,9 +3,11 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:models/ca_pin.dart';
+import 'package:models/freshness.dart';
 import 'package:models/site_answers.dart';
 
 import '../redux/app_state.dart';
+import 'freshness.dart';
 
 /// The code of the CA that a connection to [gateway] trusted alone: the
 /// SHA-256 of the DER of the CA pinned for its origin (`GatewayTrust`
@@ -43,12 +45,19 @@ String? answerIdOf(String? ca, String user) {
 
 /// What the screens show of [site] in [s], kept at [at]: its values, the
 /// tree, Links and the Sites map. Nothing else of the state: no token, no
-/// action's answer, no node's config, no secret.
+/// action's answer, no node's config, no secret. What is stale is dated
+/// when it was last live (the cache's own time, the socket lost, the
+/// site away), never [at]: kept again, old answers do not turn new, and
+/// they still go after 7 days.
 SiteAnswers siteAnswersOf(AppState s, String site, DateTime at) {
   final prefix = 'wy/$site/';
+  final since = switch (siteFreshnessOf(s, site)) {
+    Freshness.live => null,
+    Freshness.stale || Freshness.unknown => staleSinceOf(s, site),
+  };
   return SiteAnswers(
     site: site,
-    savedAt: at.toUtc(),
+    savedAt: (since ?? at).toUtc(),
     values: s.live.values.where((k, _) => k.startsWith(prefix)),
     rows: s.nodes.table.where((k, _) => k.startsWith(prefix)),
     order: s.nodes.view.where((k) => k.startsWith(prefix)).toIList(),

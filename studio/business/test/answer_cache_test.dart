@@ -11,6 +11,7 @@ import 'package:business/redux/login/actions/set_gateway_action.dart';
 import 'package:business/redux/login/actions/set_password_action.dart';
 import 'package:business/redux/login/actions/set_user_action.dart';
 import 'package:business/redux/nodes/actions/set_children_action.dart';
+import 'package:business/redux/services/answer_cache/answer_cache.dart';
 import 'package:business/redux/session/actions/log_out_action.dart';
 import 'package:business/redux/site/actions/save_answers_action.dart';
 import 'package:business/redux/site/actions/switch_site_action.dart';
@@ -219,6 +220,7 @@ void main() {
       String? claims,
       String password = 'pw',
       bool usePin = true,
+      DateTime Function()? clock,
     }) async {
       final login =
           FakeLogin(
@@ -239,7 +241,7 @@ void main() {
               caFp: claims,
               devices: const DevicePolicy(enabled: true),
             );
-      final s = fakeStore(login: login, settings: disk);
+      final s = fakeStore(login: login, settings: disk, clock: clock);
       final pin = usePin ? (pinned ?? caA) : null;
       if (pin != null) {
         s.dispatchSync(
@@ -298,6 +300,57 @@ void main() {
       );
       expect(siteFreshnessOf(again.state, 'central'), Freshness.live);
       expect(freshnessOfKey(again.state, point), Freshness.live);
+    });
+
+    test(
+      'answers kept again while still stale keep the time they were '
+      'last live, so they are told as old and still go after 7 days',
+      () async {
+        var at = now;
+        final first = await logIn(clock: () => at);
+        first.dispatchSync(
+          SetLiveValuesAction({point: lv(const PlainValue.number(42))}),
+        );
+        await keep(first);
+
+        // six days on the site has not answered; Studio keeps it again
+        at = now.add(const Duration(days: 6));
+        final later = await logIn(clock: () => at);
+        expect(later.state.site.cachedAt['central'], now);
+        await keep(later);
+
+        at = now.add(const Duration(days: 6, hours: 1));
+        final again = await logIn(clock: () => at);
+        expect(
+          again.state.site.cachedAt['central'],
+          now,
+          reason: 'not renewed',
+        );
+
+        at = now.add(const Duration(days: 8));
+        final week = await logIn(clock: () => at);
+        expect(week.state.live.values.containsKey(point), isFalse);
+        expect(week.state.site.cachedAt, isEmpty);
+      },
+    );
+
+    test('a new session never sees what the one before kept in memory, '
+        'whatever the order of close and open', () async {
+      final cache = AnswerCacheService(
+        listener: _NoSave(),
+        records: AnswerRecords(disk),
+        clock: () => now,
+      );
+      addTearDown(cache.dispose);
+      await cache.open(null);
+      cache.keep(SiteAnswers(site: 'central', savedAt: now));
+      expect(cache.take('central'), isNotNull);
+      // the next user opens without a close in between
+      await cache.open(null);
+      expect(cache.take('central'), isNull);
+      cache.keep(SiteAnswers(site: 'central', savedAt: now));
+      await cache.open(answerIdOf('ab12', 'user:bob'));
+      expect(cache.take('central'), isNull);
     });
 
     test('another user, or another gateway, on the same computer sees '
@@ -461,4 +514,9 @@ class _Pins extends Action {
   AppState reduce() => state.copyWith.discovery(
     pins: state.discovery.pins.add(pin.origin, pin),
   );
+}
+
+class _NoSave implements AnswerCacheServiceListener {
+  @override
+  void onSaveDue() {}
 }

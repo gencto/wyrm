@@ -5,6 +5,8 @@ import 'package:business/redux/assistant/actions/retrieve_agent_action.dart';
 import 'package:business/redux/assistant/actions/retrieve_agent_secrets_action.dart';
 import 'package:business/redux/common/action.dart';
 import 'package:business/redux/flow_editor/actions/retrieve_block_library_action.dart';
+import 'package:business/redux/historian/actions/load_trend_extremes_action.dart';
+import 'package:business/redux/historian/actions/load_trend_window_action.dart';
 import 'package:business/redux/historian/actions/retrieve_series_action.dart';
 import 'package:business/redux/links/actions/retrieve_links_action.dart';
 import 'package:business/redux/live/actions/read_failed_action.dart';
@@ -14,12 +16,15 @@ import 'package:business/redux/login/actions/set_gateway_action.dart';
 import 'package:business/redux/login/actions/set_password_action.dart';
 import 'package:business/redux/login/actions/set_user_action.dart';
 import 'package:business/redux/nodes/actions/list_failed_action.dart';
+import 'package:business/redux/nodes/actions/retrieve_history_action.dart';
 import 'package:business/redux/nodes/actions/set_children_action.dart';
 import 'package:business/redux/peers/actions/retrieve_output_tree_action.dart';
 import 'package:business/redux/peers/actions/retrieve_peers_action.dart';
 import 'package:business/redux/site/actions/follow_sites_action.dart';
+import 'package:business/redux/site/actions/retrieve_sites_action.dart';
 import 'package:business/redux/site/actions/set_connected_action.dart';
 import 'package:business/redux/site/actions/switch_site_action.dart';
+import 'package:business/redux/system/actions/retrieve_profiles_action.dart';
 import 'package:business/redux/tasks/actions/retrieve_tasks_action.dart';
 import 'package:business/wyrm/explorer.dart';
 import 'package:business/wyrm/freshness.dart';
@@ -29,17 +34,23 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:models/agent_task.dart';
 import 'package:models/block_info.dart';
 import 'package:models/freshness.dart';
+import 'package:models/hist_detail.dart';
 import 'package:models/hist_point.dart';
+import 'package:models/hist_window.dart';
 import 'package:models/link_info.dart';
 import 'package:models/link_state.dart';
 import 'package:models/live_value.dart';
 import 'package:models/node_info.dart';
 import 'package:models/output_tree.dart';
 import 'package:models/plain_value.dart';
+import 'package:models/profile_info.dart';
+import 'package:models/site_choice.dart';
 import 'package:models/site_node.dart';
 import 'package:models/site_pick.dart';
 import 'package:models/site_reach.dart';
+import 'package:models/site_relation.dart';
 import 'package:models/stale_reason.dart';
+import 'package:models/trend_range.dart';
 import 'package:models/user_info.dart';
 import 'package:wyrm_client/wyrm_client.dart';
 
@@ -340,6 +351,78 @@ void main() {
       api.errors['$root/dataflows ▸ list_blocks'] = lost;
       await s.dispatchAndWait(RetrieveBlockLibraryAction());
       expect(s.state.flowEditor.library.map((b) => b.name), ['pid']);
+    });
+
+    test('the switcher: the sites listed below and above', () async {
+      const edge = SiteChoice(
+        site: 'edge',
+        relation: SiteRelation.downstream,
+        via: 'central',
+        parent: 'central',
+        node: 'edge',
+      );
+      const cloud = SiteChoice(site: 'cloud', relation: SiteRelation.upstream);
+      put(
+        (st) => st.copyWith.site(
+          choices: const IListConst([SiteChoice(site: 'central'), edge, cloud]),
+        ),
+      );
+      api.errors
+        ..['$root/downstream'] = lost
+        ..['$root/sys/upstream'] = lost;
+      await s.dispatchAndWait(RetrieveSitesAction());
+      expect(s.state.site.choices, containsAll([edge, cloud]));
+    });
+
+    test('System: the profiles', () async {
+      put(
+        (st) => st.copyWith.system(
+          profiles: const IListConst([ProfileInfo(name: 'acme:meter')]),
+        ),
+      );
+      api.errors['$root/pub'] = lost;
+      await s.dispatchAndWait(RetrieveProfilesAction());
+      expect(s.state.system.profiles.map((p) => p.name), ['acme:meter']);
+    });
+
+    test("Explorer: a point's history chart", () async {
+      const key = '$root/downstream/m/a';
+      final rows = IListConst([
+        HistPoint(time: DateTime.utc(2026, 12, 19, 10), value: 1),
+      ]);
+      put((st) => st.copyWith.nodes(historyKey: key, history: rows));
+      api.errors['$key ▸ history'] = lost;
+      await s.dispatchAndWait(RetrieveHistoryAction(key));
+      expect(s.state.nodes.history, rows);
+    });
+
+    test('History: the window drawn and its extremes', () async {
+      const key = '$root/downstream/m/a';
+      final row = IListConst([
+        HistPoint(time: DateTime.utc(2026, 12, 19, 10), value: 1),
+      ]);
+      final detail = HistDetail(
+        from: DateTime.utc(2026, 12, 19, 9),
+        to: DateTime.utc(2026, 12, 19, 11),
+        step: '1m',
+        points: IMap({key: row}),
+      );
+      put(
+        (st) => st.copyWith.historian(
+          points: const IListConst([key]),
+          range: TrendRange.week,
+          window: const HistWindow(span: Duration(hours: 2)),
+          detail: detail,
+          low: IMap({key: row}),
+          high: IMap({key: row}),
+        ),
+      );
+      api.errors['$key ▸ history'] = lost;
+      await s.dispatchAndWait(LoadTrendWindowAction());
+      expect(s.state.historian.detail?.points[key], row);
+      await s.dispatchAndWait(LoadTrendExtremesAction(detail: false));
+      expect(s.state.historian.low[key], row);
+      expect(s.state.historian.high[key], row);
     });
 
     test('History: the series, with the time they were read', () async {

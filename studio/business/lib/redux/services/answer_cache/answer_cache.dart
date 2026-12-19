@@ -17,8 +17,8 @@ abstract class AnswerCacheServiceListener {
 
 /// The answers Studio keeps per user and gateway, so a screen shows what
 /// it showed while a broker does not answer (docs/design/specs/offline.md
-/// §3). In memory always; on disk only with a record id (the gateway told
-/// its CA code). Knows nothing of Redux: what a site showed is handed in
+/// §3). In memory always; on disk only with a record id (a CA pinned for
+/// the gateway). Knows nothing of Redux: what a site showed is handed in
 /// ([keep]) and taken out ([take]) by actions.
 class AnswerCacheService extends DisposableServiceInterface {
   AnswerCacheService({
