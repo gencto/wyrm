@@ -17,12 +17,10 @@
 
 use super::*;
 use std::any::Any;
-use std::future::Future;
 use std::marker::PhantomData;
-use std::pin::Pin;
 
 /// A driver's future, boxed: the framework does not know its type.
-pub(super) type Fut<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+pub(super) use crate::link::Fut;
 
 /// The open connection ([`Driver::Transport`]).
 pub(super) type Port = dyn Any + Send;

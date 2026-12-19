@@ -21,9 +21,9 @@
 //! link leaves that router and tries the next endpoint (ADR 0036, option 2).
 
 use crate::error::{LinkError, Result};
-use crate::link::Link;
+use crate::link::{kind, Conf, Fut, Kind, Link};
 use crate::params::FromParams;
-use crate::runtime::{spawn, LinkConfig};
+use crate::runtime::{spawn_kind, LinkConfig};
 use crate::VerifyingKey;
 use std::time::Duration;
 use tracing::{info, warn};
@@ -289,6 +289,23 @@ pub fn main<L: Link>() -> std::process::ExitCode
 where
     L::Config: FromParams,
 {
+    main_kind(kind::<L>(), conf::<L>)
+}
+
+/// How a link's config is made of the params a `hello` answers.
+type Parse = fn(&Value) -> Result<Conf>;
+
+/// `L::Config` of `params` ([`FromParams`]), its type erased.
+fn conf<L: Link>(params: &Value) -> Result<Conf>
+where
+    L::Config: FromParams,
+{
+    let cfg: Conf = Box::new(L::Config::from_params(params)?);
+    Ok(cfg)
+}
+
+/// [`main`] of a link type behind its [`Kind`].
+fn main_kind(kind: &'static dyn Kind, parse: Parse) -> std::process::ExitCode {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -309,7 +326,7 @@ where
             return std::process::ExitCode::FAILURE;
         }
     };
-    match run_on_big_stack(move || rt.block_on(run::<L>())) {
+    match run_on_big_stack(move || rt.block_on(run_kind(kind, parse))) {
         Ok(Ok(())) => std::process::ExitCode::SUCCESS,
         Ok(Err(e)) => {
             tracing::error!("link: {e}");
@@ -349,6 +366,12 @@ pub async fn run<L: Link>() -> Result<()>
 where
     L::Config: FromParams,
 {
+    let run: Fut<'static, Result<()>> = Box::pin(run_kind(kind::<L>(), conf::<L>));
+    run.await
+}
+
+/// [`run`] of a link type behind its [`Kind`].
+async fn run_kind(kind: &'static dyn Kind, parse: Parse) -> Result<()> {
     // Before any network input: limits set by the supervisor (fail closed).
     // `main` applied them before the runtime (see `limits`); check here.
     if crate::limits::supervised() {
@@ -364,7 +387,7 @@ where
     // Also while waiting for the first `hello`: an orphan never lingers.
     tokio::select! {
         _ = parent_gone() => Ok(()),
-        r = run_inner::<L>() => r,
+        r = run_inner(kind, parse) => r,
     }
 }
 
@@ -381,10 +404,7 @@ enum Next {
     Rotate,
 }
 
-async fn run_inner<L: Link>() -> Result<()>
-where
-    L::Config: FromParams,
-{
+async fn run_inner(kind: &'static dyn Kind, parse: Parse) -> Result<()> {
     let env = Env::from_env()?;
     let broker = format!("wy/{}/sys/broker", env.site);
     let several = env.endpoints.len() > 1;
@@ -422,7 +442,7 @@ where
             continue;
         }
         info!(endpoint, "connected");
-        let next = serve::<L>(&env, &session, watch, &mut terms).await;
+        let next = serve(kind, parse, &env, &session, watch, &mut terms).await;
         let _ = session.close().await;
         match next? {
             Next::Stop => return Ok(()),
@@ -532,15 +552,14 @@ async fn hello_until(
 
 /// Serve the link on one session until a signal, or (with several
 /// endpoints) until the broker has been away for `broker_wait`.
-async fn serve<L: Link>(
+async fn serve(
+    kind: &'static dyn Kind,
+    parse: Parse,
     env: &Env,
     session: &Session,
     watch: zenoh::pubsub::Subscriber<zenoh::handlers::FifoChannelHandler<zenoh::sample::Sample>>,
     terms: &mut Terms,
-) -> Result<Next>
-where
-    L::Config: FromParams,
-{
+) -> Result<Next> {
     let several = env.endpoints.len() > 1;
     let patience = || several.then(|| tokio::time::Instant::now() + env.broker_wait);
     let Some(hello) = hello_until(session, env, Duration::from_secs(1), patience()).await? else {
@@ -549,7 +568,7 @@ where
     if !terms.admit(hello.term, env.endpoints.len()) {
         return Ok(Next::Rotate);
     }
-    let cfg = L::Config::from_params(&hello.params)?;
+    let cfg = parse(&hello.params)?;
     let mut lcfg = LinkConfig::new(env.site.clone(), env.link.clone());
     lcfg.admin_keys = hello.admin_keys;
     lcfg.limited_keys = hello.limited_keys;
@@ -557,8 +576,8 @@ where
     lcfg.secrets = hello.secrets;
     lcfg.data_dir = env.data_dir.clone();
     lcfg.republish_on = Some(format!("wy/{}/sys/broker", env.site));
-    let handle = spawn::<L>(session.clone(), lcfg, cfg).await?;
-    info!(link = %env.link, driver = L::NAME, "link process up");
+    let handle = spawn_kind(session.clone(), lcfg, kind, cfg).await?;
+    info!(link = %env.link, driver = kind.name(), "link process up");
     // A broker that comes back may hand out another trust list (ACL rebuild,
     // agent key rotation). Fail closed: while the broker is away the link
     // trusts no key; when it is back, `hello` is retried until it succeeds,

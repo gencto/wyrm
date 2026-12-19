@@ -80,6 +80,7 @@ use crate::error::{LinkError, Result};
 use crate::link::{Link, ReplySink};
 use crate::params::FromParams;
 use std::collections::{BTreeMap, BTreeSet};
+use std::future::Future;
 use std::marker::PhantomData;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::Arc;

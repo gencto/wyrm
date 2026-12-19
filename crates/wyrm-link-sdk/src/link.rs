@@ -4,7 +4,11 @@
 use crate::auth::Caller;
 use crate::ctx::LinkCtx;
 use crate::error::{LinkError, Result};
+use std::any::Any;
 use std::future::Future;
+use std::marker::PhantomData;
+use std::pin::Pin;
+use std::time::Duration;
 use tokio::sync::mpsc;
 use wyrm_core::Value;
 
@@ -101,6 +105,154 @@ pub trait Link: Send + Sized + 'static {
     /// Graceful stop: close device connections. Bounded to 10 s by the SDK.
     fn stop(&mut self) -> impl Future<Output = ()> + Send {
         async {}
+    }
+}
+
+/// A boxed future: whoever awaits it does not know its type.
+pub(crate) type Fut<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// A link's config with its type erased ([`Link::Config`]).
+pub(crate) type Conf = Box<dyn Any + Send>;
+
+/// What a call answers that got the config of another link type. The
+/// runtime hands a link only the config its own start took, so no caller
+/// sees this.
+fn foreign() -> LinkError {
+    LinkError::internal("internal: the config of another link type")
+}
+
+/// A link type as the runtime takes it: one object. The runtime (the
+/// responder, the link task, process mode) is so compiled once for every
+/// link, not once per [`Link`] (ADR 0004, amendment 2026-12-19).
+pub(crate) trait Kind: Send + Sync + 'static {
+    /// [`Link::NAME`].
+    fn name(&self) -> &'static str;
+    /// [`Link::VERSION`].
+    fn version(&self) -> &'static str;
+    /// [`Link::call_timeout`].
+    fn call_timeout(&self, cfg: &(dyn Any + Send)) -> Option<Duration>;
+    /// [`Link::start`].
+    fn start(&self, cfg: Conf, ctx: LinkCtx) -> Fut<'static, Result<Box<dyn Running>>>;
+}
+
+/// A started link as the runtime holds it: the calls of [`Link`], each
+/// future boxed. That is one box per request (a set, an invoke, a batch of
+/// events), none per value a link publishes.
+pub(crate) trait Running: Send + 'static {
+    /// [`Link::reconfigure`].
+    fn reconfigure(&mut self, cfg: Conf) -> Fut<'_, Result<()>>;
+    /// [`Link::on_set`].
+    fn on_set<'a>(
+        &'a mut self,
+        path: &'a str,
+        value: Value,
+        who: &'a Caller,
+    ) -> Fut<'a, Result<()>>;
+    /// [`Link::on_invoke`].
+    fn on_invoke<'a>(
+        &'a mut self,
+        path: &'a str,
+        action: &'a str,
+        args: Value,
+        who: &'a Caller,
+        out: ReplySink,
+    ) -> Fut<'a, Result<()>>;
+    /// [`Link::on_check`].
+    fn on_check<'a>(
+        &'a mut self,
+        path: &'a str,
+        action: &'a str,
+        args: Value,
+        who: &'a Caller,
+    ) -> Fut<'a, Result<()>>;
+    /// [`Link::on_events`].
+    fn on_events(&mut self, evs: Vec<crate::ctx::LinkEvent>) -> Fut<'_, ()>;
+    /// [`Link::stop`].
+    fn stop(&mut self) -> Fut<'_, ()>;
+}
+
+/// The [`Kind`] of link `L`.
+pub(crate) fn kind<L: Link>() -> &'static dyn Kind {
+    &KindOf::<L>::IT
+}
+
+struct KindOf<L>(PhantomData<fn() -> L>);
+
+impl<L: Link> KindOf<L> {
+    const IT: Self = KindOf(PhantomData);
+}
+
+impl<L: Link> Kind for KindOf<L> {
+    fn name(&self) -> &'static str {
+        L::NAME
+    }
+
+    fn version(&self) -> &'static str {
+        L::VERSION
+    }
+
+    fn call_timeout(&self, cfg: &(dyn Any + Send)) -> Option<Duration> {
+        cfg.downcast_ref::<L::Config>().and_then(L::call_timeout)
+    }
+
+    fn start(&self, cfg: Conf, ctx: LinkCtx) -> Fut<'static, Result<Box<dyn Running>>> {
+        Box::pin(async move {
+            let Ok(cfg) = cfg.downcast::<L::Config>() else {
+                return Err(foreign());
+            };
+            let link: Box<dyn Running> = Box::new(Started(L::start(*cfg, ctx).await?));
+            Ok(link)
+        })
+    }
+}
+
+/// Link `L` as a [`Running`].
+struct Started<L>(L);
+
+impl<L: Link> Running for Started<L> {
+    fn reconfigure(&mut self, cfg: Conf) -> Fut<'_, Result<()>> {
+        match cfg.downcast::<L::Config>() {
+            Ok(cfg) => Box::pin(self.0.reconfigure(*cfg)),
+            Err(_) => Box::pin(std::future::ready(Err(foreign()))),
+        }
+    }
+
+    fn on_set<'a>(
+        &'a mut self,
+        path: &'a str,
+        value: Value,
+        who: &'a Caller,
+    ) -> Fut<'a, Result<()>> {
+        Box::pin(self.0.on_set(path, value, who))
+    }
+
+    fn on_invoke<'a>(
+        &'a mut self,
+        path: &'a str,
+        action: &'a str,
+        args: Value,
+        who: &'a Caller,
+        out: ReplySink,
+    ) -> Fut<'a, Result<()>> {
+        Box::pin(self.0.on_invoke(path, action, args, who, out))
+    }
+
+    fn on_check<'a>(
+        &'a mut self,
+        path: &'a str,
+        action: &'a str,
+        args: Value,
+        who: &'a Caller,
+    ) -> Fut<'a, Result<()>> {
+        Box::pin(self.0.on_check(path, action, args, who))
+    }
+
+    fn on_events(&mut self, evs: Vec<crate::ctx::LinkEvent>) -> Fut<'_, ()> {
+        Box::pin(self.0.on_events(evs))
+    }
+
+    fn stop(&mut self) -> Fut<'_, ()> {
+        Box::pin(self.0.stop())
     }
 }
 

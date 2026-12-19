@@ -3,45 +3,51 @@
 
 use super::*;
 
-/// Each function hands the call to the [`Core`]: nothing else here is
-/// compiled once per driver.
+/// Each call goes to the [`Core`], and each future here is the `Core`'s
+/// own, so nothing of a call is compiled once per driver.
 impl<D: Driver> Link for Framework<D> {
     const NAME: &'static str = D::NAME;
     const VERSION: &'static str = D::VERSION;
     type Config = Tree;
 
     async fn start(tree: Tree, ctx: LinkCtx) -> Result<Self> {
+        let core: Fut<'static, Result<Core>> = Box::pin(Core::start(erased::<D>(), tree, ctx));
         Ok(Framework {
-            core: Core::start(erased::<D>(), tree, ctx).await?,
+            core: core.await?,
             driver: PhantomData,
         })
     }
 
-    async fn on_set(&mut self, path: &str, value: Value, _who: &Caller) -> Result<()> {
-        self.core.on_set(path, value).await
+    fn on_set(
+        &mut self,
+        path: &str,
+        value: Value,
+        _who: &Caller,
+    ) -> impl Future<Output = Result<()>> + Send {
+        self.core.on_set(path, value)
     }
 
-    async fn on_invoke(
+    fn on_invoke(
         &mut self,
         path: &str,
         action: &str,
         args: Value,
         _who: &Caller,
         out: ReplySink,
-    ) -> Result<()> {
-        self.core.on_invoke(path, action, args, out).await
+    ) -> impl Future<Output = Result<()>> + Send {
+        self.core.on_invoke(path, action, args, out)
     }
 
-    async fn on_event(&mut self, ev: crate::ctx::LinkEvent) {
-        self.core.on_events(vec![ev]).await;
+    fn on_event(&mut self, ev: crate::ctx::LinkEvent) -> impl Future<Output = ()> + Send {
+        self.core.on_events(vec![ev])
     }
 
-    async fn on_events(&mut self, evs: Vec<crate::ctx::LinkEvent>) {
-        self.core.on_events(evs).await;
+    fn on_events(&mut self, evs: Vec<crate::ctx::LinkEvent>) -> impl Future<Output = ()> + Send {
+        self.core.on_events(evs)
     }
 
-    async fn stop(&mut self) {
-        self.core.stop().await;
+    fn stop(&mut self) -> impl Future<Output = ()> + Send {
+        self.core.stop()
     }
 }
 
