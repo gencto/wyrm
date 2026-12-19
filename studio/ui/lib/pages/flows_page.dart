@@ -7,6 +7,7 @@ import '../buttons/button.dart';
 import '../containers/detail_inspector.dart';
 import '../containers/fact_grid.dart';
 import '../containers/page_header.dart';
+import '../flows/flow_progress.dart';
 import '../indicators/app_icon.dart';
 import '../indicators/flow_state_tag.dart';
 import '../models/disabled.dart';
@@ -26,6 +27,7 @@ final class FlowRowVm extends Equatable {
     this.reads = const [],
     this.writes = const [],
     this.deployedBy,
+    this.run,
   });
 
   final String id;
@@ -42,6 +44,9 @@ final class FlowRowVm extends Equatable {
   final List<String> writes;
   final String? deployedBy;
 
+  /// The last run of its steps (ADR 0076); null: the flow has no steps.
+  final FlowRunVm? run;
+
   @override
   List<Object?> get props => [
     id,
@@ -53,6 +58,7 @@ final class FlowRowVm extends Equatable {
     reads,
     writes,
     deployedBy,
+    run,
   ];
 }
 
@@ -126,6 +132,10 @@ class FlowsPage extends StatelessWidget {
     return '${short(f.reads)} → ${short(f.writes)}';
   }
 
+  /// Whether a flow on the list has steps: only then is there a Progress
+  /// column.
+  bool get _progress => vm.flows.any((f) => f.run != null);
+
   List<RowVm<String>> get _rows => [
     for (final f in vm.flows)
       RowVm(
@@ -142,6 +152,15 @@ class FlowsPage extends StatelessWidget {
             tone: f.state.tone,
             subtitle: f.problem,
           ),
+          if (_progress)
+            switch (f.run) {
+              final r? => CellVm(run: r),
+              null => CellVm(
+                title: S.current.flowNoSteps,
+                tone: Tone.neutral,
+                mark: Mark.none,
+              ),
+            },
           CellVm(title: _arrow(f), monospace: true),
           CellVm(title: f.deployedBy ?? '—'),
         ],
@@ -165,6 +184,11 @@ class FlowsPage extends StatelessWidget {
           label: S.current.factRunning,
           value: f.version == null ? '—' : 'v${f.version}',
         ),
+        if (f.run case final r?)
+          FactVm(
+            label: S.current.colProgress,
+            value: '${r.state.label} · ${r.details}',
+          ),
         FactVm(label: S.current.colReadsWrites, value: _arrow(f), mono: true),
         FactVm(label: S.current.factBlocks, value: '${f.blocks}'),
         if (f.problem case final p?)
@@ -210,6 +234,7 @@ class FlowsPage extends StatelessWidget {
           columns: [
             ColumnVm(S.current.colFlow, flex: 3),
             ColumnVm(S.current.colState, flex: 3),
+            if (_progress) ColumnVm(S.current.colProgress, flex: 4),
             ColumnVm(S.current.colReadsWrites, flex: 4),
             ColumnVm(S.current.colDeployedBy, flex: 2),
           ],
