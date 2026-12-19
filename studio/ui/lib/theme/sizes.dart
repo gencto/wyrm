@@ -340,6 +340,44 @@ abstract final class AppSizes {
   /// The tick in a field's box of the `Fields ▸` checklist.
   static const flowMenuTickIcon = IconSize._(12);
 
+  // The progress of a flow (ADR 0076, studio/docs/design/specs/
+  // flow-progress.md): the strip above the canvas and the bar of Flows.
+
+  /// A step's pill: its width, one line, two lines (a failed step's
+  /// message, a repeat step's counts).
+  static const double flowStepPill = 232;
+  static const double flowStepPillHeight = 36;
+  static const double flowStepPillTall = 52;
+
+  /// One instance of an open repeat step, under its pill.
+  static const double flowStepInstance = 26;
+
+  /// The box of a step's mark: its ring, spinner, tick, cross.
+  static const double flowStepMark = 14;
+
+  /// The line that joins one stage's steps to the next one's.
+  static const flowStepWire = 1.5;
+
+  /// The line between a repeat step's pill and its instances.
+  static const double flowStepRule = 1;
+
+  /// The strip's header row, and the tallest its steps grow before they
+  /// scroll.
+  static const double flowStripHeader = 40;
+  static const double flowStripMaxHeight = 400;
+
+  /// The bar of a run collapsed into the header, at its widest.
+  static const double flowStripBar = 220;
+
+  /// A segment of the bar of a run: its height, and its least width.
+  static const double flowStepBar = 6;
+  static const double flowStepSegment = 6;
+
+  /// The mark of a step, as an icon (a tick, a cross), and the chevron of
+  /// the strip and of a repeat step.
+  static const flowStepIcon = IconSize._(12);
+  static const flowStripChevron = IconSize._(16);
+
   /// The × that removes a list editor's row.
   static const flowRowsRemoveIcon = IconSize._(14);
 

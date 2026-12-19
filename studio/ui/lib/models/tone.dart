@@ -35,6 +35,9 @@ enum Mark {
   /// A tick: read back, ok.
   check,
 
+  /// A ring crossed by a diagonal: cancelled.
+  slashed,
+
   /// No mark.
   none,
 }

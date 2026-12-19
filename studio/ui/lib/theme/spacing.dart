@@ -45,6 +45,14 @@ abstract final class AppSpacing {
   /// Between a command's name and its keys in the shortcut card.
   static const double flowShortcutRow = 12;
 
+  /// Between two stages of the progress strip (the wires run there), and
+  /// between two parallel steps of one stage.
+  static const double flowStage = 36;
+  static const double flowLane = 8;
+
+  /// Between two segments of the bar of a run.
+  static const double flowSegment = 2;
+
   /// Between the two columns of the shortcut card.
   static const double flowShortcutColumns = 28;
 
@@ -407,6 +415,14 @@ abstract final class Insets {
   static const flowSuggestField = EdgeInsets.only(left: 10);
 
   /// Inside a kind or tag chip in a flow block's header.
+  /// Inside the progress strip: around its steps, and its header row.
+  static const flowStrip = EdgeInsets.fromLTRB(16, 4, 16, 14);
+  static const flowStripHead = EdgeInsets.symmetric(horizontal: 10);
+
+  /// Inside a step's pill, and an instance row of an open repeat step.
+  static const flowStepPill = EdgeInsets.symmetric(horizontal: 10);
+  static const flowStepInstances = EdgeInsets.fromLTRB(10, 2, 10, 6);
+
   static const flowBlockChip = EdgeInsets.symmetric(
     horizontal: AppSpacing.xs,
     vertical: 1,

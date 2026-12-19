@@ -110,7 +110,7 @@ class StateMark extends StatelessWidget {
       size: size.icon,
       color: color,
     ),
-    .dot || .ring || .dashed => CustomPaint(
+    .dot || .ring || .dashed || .slashed => CustomPaint(
       size: Size.square(size.side),
       painter: _MarkPainter(mark, color),
     ),
@@ -154,6 +154,15 @@ class _MarkPainter extends CustomPainter {
             paint,
           );
         }
+      case .slashed:
+        final paint = Paint()
+          ..color = color
+          ..style = .stroke
+          ..strokeWidth = 2;
+        final d = (r - 1) * 0.7071;
+        canvas
+          ..drawCircle(center, r - 1, paint)
+          ..drawLine(center.translate(-d, d), center.translate(d, -d), paint);
       case .cross || .check || .none:
         break;
     }
