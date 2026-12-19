@@ -1223,3 +1223,32 @@ fn val_storages_keep_only_raw_puts() {
         ]
     );
 }
+
+/// A row of the table of built-in drivers answers to the name its link type declares, and
+/// no name stands twice (ADR 0073).
+#[test]
+fn builtin_rows_carry_their_links_names() {
+    let rows = embedded::builtin_rows();
+    for (row, link) in &rows {
+        assert_eq!(row, link, "the row of {link} is named {row}");
+    }
+    let mut names = Drivers.drivers();
+    let n = names.len();
+    names.sort_unstable();
+    names.dedup();
+    assert_eq!(names.len(), n, "a driver name stands twice");
+}
+
+/// The `alarm` section's defaults are the alarm link's own, also in a build without it.
+#[cfg(feature = "alarm")]
+#[test]
+fn alarm_defaults_are_the_links() {
+    assert_eq!(
+        sections::ALARM_RETENTION_DAYS,
+        wyrm_link_alarm::limits::DEFAULT_RETENTION_DAYS
+    );
+    assert_eq!(
+        sections::ALARM_MAX_RECORDS,
+        wyrm_link_alarm::limits::DEFAULT_MAX_RECORDS
+    );
+}

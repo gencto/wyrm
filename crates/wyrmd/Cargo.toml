@@ -9,6 +9,46 @@ repository.workspace = true
 authors.workspace = true
 
 [features]
+# Which links this binary carries (ADR 0073). The usual build has all of them. A smaller
+# one names its own: `--no-default-features --features "system modbus mqtt"`. A link left
+# out is still installed as a package where the host needs it.
+default = ["full"]
+full = ["system", "protocols", "filestores", "uplink", "agent", "mock", "portable-echo"]
+# the apps that are the broker's own behaviour, embedded at reserved ids
+system = ["scheduler", "dql", "alarm"]
+protocols = ["modbus", "mqtt", "http", "snmp", "mikrotik", "s7", "enip", "lorawan", "bacnet", "knx", "dnp3", "iec104", "dlms", "mbus", "can", "wmbus", "opcua", "prometheus"]
+filestores = ["s3", "gdrive", "webdav", "localfs"]
+scheduler = ["dep:wyrm-link-scheduler"]
+dql = ["dep:wyrm-link-dql"]
+alarm = ["dep:wyrm-link-alarm"]
+uplink = ["dep:wyrm-link-uplink"]
+agent = ["dep:wyrm-link-agent"]
+# the test and bench drivers `mock` and `mockdev`
+mock = ["dep:wyrm-link-mock"]
+# the portable example app (ADR 0023): driver `portable-echo`
+portable-echo = ["dep:wyrm-example-portable"]
+modbus = ["dep:wyrm-link-modbus"]
+mqtt = ["dep:wyrm-link-mqtt"]
+http = ["dep:wyrm-link-http"]
+snmp = ["dep:wyrm-link-snmp"]
+mikrotik = ["dep:wyrm-link-mikrotik"]
+s7 = ["dep:wyrm-link-s7"]
+enip = ["dep:wyrm-link-enip"]
+lorawan = ["dep:wyrm-link-lorawan"]
+bacnet = ["dep:wyrm-link-bacnet"]
+knx = ["dep:wyrm-link-knx"]
+dnp3 = ["dep:wyrm-link-dnp3"]
+iec104 = ["dep:wyrm-link-iec104"]
+dlms = ["dep:wyrm-link-dlms"]
+mbus = ["dep:wyrm-link-mbus"]
+can = ["dep:wyrm-link-can"]
+wmbus = ["dep:wyrm-link-wmbus"]
+opcua = ["dep:wyrm-link-opcua"]
+prometheus = ["dep:wyrm-link-prometheus"]
+s3 = ["dep:wyrm-link-s3", "dep:wyrm-filestore"]
+gdrive = ["dep:wyrm-link-gdrive", "dep:wyrm-filestore"]
+webdav = ["dep:wyrm-link-webdav", "dep:wyrm-filestore"]
+localfs = ["dep:wyrm-link-localfs", "dep:wyrm-filestore"]
 # Builds `wyrmd_next`, a second broker binary that says it is a later
 # version: only for the tests of the broker's own update (ADR 0048 §2).
 # The dev-dependency on this crate below turns it on for `cargo test`; a
@@ -30,42 +70,42 @@ wyrm-storage.workspace = true
 wyrm-history.workspace = true
 wyrm-gateway.workspace = true
 zeroize.workspace = true
-wyrm-link-mock.workspace = true
+wyrm-link-mock = { workspace = true, optional = true }
 wyrm-link-wasm.workspace = true
-wyrm-link-modbus.workspace = true
-wyrm-link-s7.workspace = true
-wyrm-link-enip.workspace = true
-wyrm-link-lorawan.workspace = true
-wyrm-link-agent.workspace = true
-wyrm-link-mqtt.workspace = true
-wyrm-link-http.workspace = true
-wyrm-link-snmp.workspace = true
-wyrm-link-mikrotik.workspace = true
-wyrm-link-bacnet.workspace = true
-wyrm-link-knx.workspace = true
-wyrm-link-dnp3.workspace = true
-wyrm-link-iec104.workspace = true
-wyrm-link-dlms.workspace = true
-wyrm-link-mbus.workspace = true
-wyrm-link-can.workspace = true
-wyrm-link-wmbus.workspace = true
-wyrm-link-opcua.workspace = true
-wyrm-link-prometheus.workspace = true
-wyrm-filestore.workspace = true
-wyrm-link-s3.workspace = true
-wyrm-link-gdrive.workspace = true
-wyrm-link-webdav.workspace = true
-wyrm-link-localfs.workspace = true
+wyrm-link-modbus = { workspace = true, optional = true }
+wyrm-link-s7 = { workspace = true, optional = true }
+wyrm-link-enip = { workspace = true, optional = true }
+wyrm-link-lorawan = { workspace = true, optional = true }
+wyrm-link-agent = { workspace = true, optional = true }
+wyrm-link-mqtt = { workspace = true, optional = true }
+wyrm-link-http = { workspace = true, optional = true }
+wyrm-link-snmp = { workspace = true, optional = true }
+wyrm-link-mikrotik = { workspace = true, optional = true }
+wyrm-link-bacnet = { workspace = true, optional = true }
+wyrm-link-knx = { workspace = true, optional = true }
+wyrm-link-dnp3 = { workspace = true, optional = true }
+wyrm-link-iec104 = { workspace = true, optional = true }
+wyrm-link-dlms = { workspace = true, optional = true }
+wyrm-link-mbus = { workspace = true, optional = true }
+wyrm-link-can = { workspace = true, optional = true }
+wyrm-link-wmbus = { workspace = true, optional = true }
+wyrm-link-opcua = { workspace = true, optional = true }
+wyrm-link-prometheus = { workspace = true, optional = true }
+wyrm-filestore = { workspace = true, optional = true }
+wyrm-link-s3 = { workspace = true, optional = true }
+wyrm-link-gdrive = { workspace = true, optional = true }
+wyrm-link-webdav = { workspace = true, optional = true }
+wyrm-link-localfs = { workspace = true, optional = true }
 wyrm-link-portable.workspace = true
 # the portable example app (ADR 0023): driver `portable-echo`
-wyrm-example-portable.workspace = true
+wyrm-example-portable = { workspace = true, optional = true }
 # the embedded scheduler (ADR 0022) at `downstream/scheduler`
-wyrm-link-scheduler.workspace = true
-wyrm-link-dql.workspace = true
+wyrm-link-scheduler = { workspace = true, optional = true }
+wyrm-link-dql = { workspace = true, optional = true }
 # the embedded alarm link (ADR 0034) at `downstream/alarm`
-wyrm-link-alarm.workspace = true
+wyrm-link-alarm = { workspace = true, optional = true }
 # the embedded uplink (ADR 0035) at `downstream/uplink`
-wyrm-link-uplink.workspace = true
+wyrm-link-uplink = { workspace = true, optional = true }
 wyrm-link-api.workspace = true
 # the system zone for the scheduler's `default_tz` (ruling 3)
 jiff = { workspace = true, features = ["std", "tz-system"] }

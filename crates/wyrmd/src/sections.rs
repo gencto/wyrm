@@ -180,12 +180,17 @@ fn default_alarm_store_mb() -> u32 {
     64
 }
 
+/// The alarm link's own defaults. A build without the link (ADR 0073) still reads the
+/// section, so it carries the same numbers (test `alarm_defaults_are_the_links`).
+pub(super) const ALARM_RETENTION_DAYS: u64 = 365;
+pub(super) const ALARM_MAX_RECORDS: u64 = 100_000;
+
 fn default_alarm_retention_days() -> u64 {
-    wyrm_link_alarm::limits::DEFAULT_RETENTION_DAYS
+    ALARM_RETENTION_DAYS
 }
 
 fn default_alarm_max_records() -> u64 {
-    wyrm_link_alarm::limits::DEFAULT_MAX_RECORDS
+    ALARM_MAX_RECORDS
 }
 
 fn default_uplink_store_mb() -> u32 {

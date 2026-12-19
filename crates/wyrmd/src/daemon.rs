@@ -60,10 +60,12 @@ fn control_config(
         anchor_dir: cfg.state_anchor_dir.clone(),
         anchor_init: cfg.init_anchors,
         repository: wyrm_admin::official::repository_url(cfg.packages.repository.as_deref()),
-        scheduler: cfg.scheduler.enabled,
-        dql: cfg.dql.enabled,
-        alarm: cfg.alarm.enabled,
-        uplink: cfg.uplink.enabled,
+        // an embedded app runs where its section switches it on and this build has it
+        // (ADR 0073)
+        scheduler: cfg.scheduler.enabled && cfg!(feature = "scheduler"),
+        dql: cfg.dql.enabled && cfg!(feature = "dql"),
+        alarm: cfg.alarm.enabled && cfg!(feature = "alarm"),
+        uplink: cfg.uplink.enabled && cfg!(feature = "uplink"),
         backups: wyrm_admin::BackupConfig {
             keep_days: cfg.backups.keep_days.clamp(1, 3650),
             max_mb: cfg.backups.max_mb,
