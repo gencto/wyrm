@@ -81,6 +81,20 @@ void main() {
     'resized panels',
     (t) => shoot(t, 'explorer_resized', explorerResized()),
   );
+  testWidgets(
+    'offline: the site does not answer',
+    (t) => shoot(t, 'offline_explorer_away', explorerStale()),
+  );
+  testWidgets(
+    'offline: answers from the cache',
+    (t) => shoot(
+      t,
+      'offline_explorer_cached',
+      explorerStale(
+        banner: 'Shown: the answers of plant kept 2 h ago. Reading them again…',
+      ),
+    ),
+  );
   testWidgets('flow', (t) => shoot(t, 'explorer_flow', explorerFlow()));
   testWidgets(
     'folder',

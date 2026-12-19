@@ -257,7 +257,11 @@ class TreeRow extends StatelessWidget {
             if (vm.state case final t?)
               Tooltip(
                 message: t.label,
-                child: StateMark(mark: Mark.dot, color: toneColor(c, t.tone)),
+                child: StateMark(
+                  // a state not known now is dashed, as a stale value
+                  mark: t == NodeState.unknown ? Mark.dashed : Mark.dot,
+                  color: toneColor(c, t.tone),
+                ),
               ),
             if (sel && onMore != null)
               GestureDetector(

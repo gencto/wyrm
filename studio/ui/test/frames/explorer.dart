@@ -45,6 +45,7 @@ const _rail = [
 
 Widget _shell(
   Widget child, {
+  int selected = 0,
   String? offline,
   Widget? drawer,
   int changes = 3,
@@ -53,7 +54,7 @@ Widget _shell(
   WindowBarVm window = const WindowBarVm(),
 }) => StudioShell(
   rail: _rail,
-  selected: 0,
+  selected: selected,
   onSelect: _none,
   offline: offline,
   drawer: drawer,
@@ -443,6 +444,7 @@ NodeInspectorVm _deviceInspector() => NodeInspectorVm(
 );
 
 ExplorerPage _page({
+  List<TreeRowVm>? tree,
   List<PointRowVm>? points,
   ExplorerInspectorVm? inspector,
   PointsEmpty? empty,
@@ -453,7 +455,7 @@ ExplorerPage _page({
   String? titleName,
 }) => ExplorerPage(
   site: 'plant',
-  tree: _tree(),
+  tree: tree ?? _tree(),
   onTap: _none,
   onToggle: _none,
   onOpenMenu: _none,
@@ -636,6 +638,55 @@ Widget explorerOffline() => _shell(
   ),
   offline: 'The gateway connection is lost. Reconnecting; values on screen are the last ones received.',
 );
+
+/// What the site answered, shown while the site does not answer (case B
+/// of docs/design/specs/offline.md) or from the answer cache: the banner
+/// with its age, every value stale with the time it was last seen, link
+/// and connection states unknown (dashed), the device pill unknown.
+Widget explorerStale({String? banner}) => _shell(
+  _page(
+    points: _points(stale: true),
+    pill: NodeState.unknown.pill(),
+    inspector: PointInspectorVm(
+      key: _node,
+      name: 't2',
+      display: 'Return temp',
+      value: '64.1 °C',
+      mark: .stale,
+      time: DateTime(2026, 11, 8, 11, 52, 40),
+      sections: _pointInspector().sections,
+    ),
+    tree: _staleTree(),
+  ),
+  offline:
+      banner ??
+      'plant does not answer. Shown: the last it answered, 8 min ago.',
+);
+
+/// [_tree] with every state it shows unknown.
+List<TreeRowVm> _staleTree() => [
+  for (final r in _tree())
+    if (r.state == null)
+      r
+    else
+      TreeRowVm(
+        id: r.id,
+        name: r.name,
+        depth: r.depth,
+        icon: r.icon,
+        hasChildren: r.hasChildren,
+        expanded: r.expanded,
+        selected: r.selected,
+        mode: r.mode,
+        state: NodeState.unknown,
+        count: r.count,
+      ),
+];
+
+/// Any page in the Explorer's shell, at rail item [selected], with
+/// [offline] as its banner.
+Widget shellWith(Widget child, {int selected = 0, String? offline}) =>
+    _shell(child, selected: selected, offline: offline);
 
 /// The point frame after the viewer dragged the panel edges: a wider tree,
 /// a narrower inspector (spec §1, resizable side panels).

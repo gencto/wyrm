@@ -186,3 +186,78 @@ SitesPage sitesPage({
   onReject: _nothing,
   onOutput: _none,
 );
+
+/// Sites shown while plant's answers are stale (docs/design/specs/offline.md
+/// §2): every broker and link drawn as not reached, the outputs' link
+/// states unknown; the shell's banner tells why and since when.
+SitesPage sitesStale() => SitesPage(
+  vm: SitesVm(
+    site: 'plant',
+    outputs: true,
+    nodes: [
+      const SiteNodeData(
+        ref: SiteRef(SiteNodeKind.upstream, 'central'),
+        name: 'central',
+        offline: true,
+      ),
+      SiteNodeData(
+        ref: const SiteRef(SiteNodeKind.output, 'mqtt-cloud'),
+        name: 'mqtt-cloud',
+        parent: _self,
+        offline: true,
+        output: _stale(_mqttCard),
+      ),
+      SiteNodeData(
+        ref: const SiteRef(SiteNodeKind.output, 'pg'),
+        name: 'pg-history',
+        parent: _self,
+        selected: true,
+        offline: true,
+        output: _stale(_pg),
+      ),
+      const SiteNodeData(
+        ref: _self,
+        name: 'plant',
+        parent: SiteRef(SiteNodeKind.upstream, 'central'),
+        offline: true,
+      ),
+      const SiteNodeData(
+        ref: SiteRef(SiteNodeKind.downstream, 'line1'),
+        name: 'line1',
+        parent: _self,
+        offline: true,
+      ),
+      const SiteNodeData(
+        ref: SiteRef(SiteNodeKind.device, 'field-gw'),
+        name: 'field-gw',
+        detail: '10.0.0.7:7447',
+        parent: _self,
+        offline: true,
+      ),
+    ],
+    detail: OutputSiteVm(
+      'pg-history',
+      'wy/plant/downstream/pg-history',
+      output: _stale(_pg),
+    ),
+  ),
+  onNode: _none,
+  onConnect: _nothing,
+  onToken: _nothing,
+  onGo: _none,
+  onDeauthorize: _nothing,
+  onApprove: (_) => null,
+  onReject: _nothing,
+  onOutput: _none,
+);
+
+/// [o] as the cache or a site that does not answer shows it: no word of
+/// its state now, its counts kept.
+SiteOutputData _stale(SiteOutputData o) => SiteOutputData(
+  title: o.title,
+  link: o.link,
+  category: o.category,
+  linkState: LinkStateWord.unknown,
+  readsByGrant: o.readsByGrant,
+  backlog: o.backlog,
+);

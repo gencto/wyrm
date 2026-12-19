@@ -3,6 +3,7 @@
 import 'package:async_redux/async_redux.dart';
 import 'package:business/redux/app_state.dart';
 import 'package:business/redux/links/actions/grant_link_action.dart';
+import 'package:business/redux/live/actions/set_live_values_action.dart';
 import 'package:business/redux/login/actions/log_in_action.dart';
 import 'package:business/redux/login/actions/set_gateway_action.dart';
 import 'package:business/redux/login/actions/set_password_action.dart';
@@ -11,6 +12,7 @@ import 'package:business/redux/peers/actions/hide_sites_action.dart';
 import 'package:business/redux/peers/actions/pick_site_node_action.dart';
 import 'package:business/redux/peers/actions/retrieve_output_tree_action.dart';
 import 'package:business/redux/peers/actions/show_sites_action.dart';
+import 'package:business/redux/site/actions/set_connected_action.dart';
 import 'package:business/wyrm/catalog.dart';
 import 'package:business/wyrm/decode/decoded.dart';
 import 'package:business/wyrm/decode/link_grants.dart';
@@ -21,6 +23,8 @@ import 'package:models/catalog_category.dart';
 import 'package:models/grant.dart';
 import 'package:models/known_link.dart';
 import 'package:models/link_category.dart';
+import 'package:models/live_value.dart';
+import 'package:models/plain_value.dart';
 import 'package:models/site_node.dart';
 import 'package:models/site_pick.dart';
 import 'package:models/upstream_state.dart';
@@ -165,6 +169,33 @@ void main() {
     expect(live.error, 'bad user name or password');
     expect(siteDetailOf(s.state).offered('home', 'remove')!.asks, isFalse);
     expect(siteDetailOf(s.state).offered('home', 'none'), isNull);
+  });
+
+  test('an output says its own status while its site is live; once the '
+      'gateway is lost the word goes, the count it waits stays', () async {
+    await s.dispatchAndWait(ShowSitesAction());
+    s.dispatchSync(
+      SetLiveValuesAction({
+        '$_root/downstream/pg/status': LiveValue(
+          value: const PlainValue.text('connected'),
+          time: DateTime.utc(2026, 12, 19),
+        ),
+        '$_root/downstream/pg/backlog': LiveValue(
+          value: const PlainValue.number(120),
+          time: DateTime.utc(2026, 12, 19),
+        ),
+      }),
+    );
+    OutputFacts pg() => siteMapOf(
+      s.state,
+    ).firstWhere((n) => n.pick == _pg).output!;
+    expect(pg().status, 'connected');
+    expect(pg().backlog, 120);
+
+    s.dispatchSync(SetConnectedAction(false));
+    expect(pg().status, isNull, reason: 'a held word says nothing of now');
+    expect(pg().backlog, 120);
+    expect(siteMapOf(s.state).firstWhere((n) => n.pick == _pg).offline, isTrue);
   });
 
   test('the grants of the link (sys/links/<id> attr.grants) decide whether '

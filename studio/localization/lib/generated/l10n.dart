@@ -23383,16 +23383,6 @@ class S {
     );
   }
 
-  /// `last seen {ago}`
-  String lastSeen(Object ago) {
-    return Intl.message(
-      'last seen $ago',
-      name: 'lastSeen',
-      desc: '',
-      args: [ago],
-    );
-  }
-
   /// `unknown`
   String get stateUnknown {
     return Intl.message('unknown', name: 'stateUnknown', desc: '', args: []);

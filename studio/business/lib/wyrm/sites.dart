@@ -355,6 +355,9 @@ final class _Sites with Selectors, StateAlone {
     final at = '${site.root}/downstream/${o.path}';
     PlainValue? leaf(OutputLeaf l) => live.values['$at/${l.wire}']?.value;
     final known = KnownLink.ofDriver(o.row.driver);
+    // the link's own word of its state, read while the site is not live,
+    // says nothing of now (as [_tree]'s words); counts keep their value
+    final fresh = _fresh;
     return OutputFacts(
       title: o.row.title,
       category: o.row.category,
@@ -362,8 +365,10 @@ final class _Sites with Selectors, StateAlone {
         final l? => stateOfLink(l),
         null => null,
       },
-      status: outputWordsSampleOf(leaf(.status), 'status').orNull,
-      error: outputWordsSampleOf(leaf(.error), 'error').orNull,
+      status: fresh
+          ? outputWordsSampleOf(leaf(.status), 'status').orNull
+          : null,
+      error: fresh ? outputWordsSampleOf(leaf(.error), 'error').orNull : null,
       lastSent: lastSentSampleOf(leaf(.lastSent)).orNull,
       backlog: backlogSampleOf(leaf(.backlog)).orNull,
       link: o.row.link,
