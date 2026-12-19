@@ -1,6 +1,7 @@
 import 'package:business/redux/app_state.dart';
 import 'package:business/redux/common/action.dart';
 import 'package:business/redux/link_install/actions/back_install_step_action.dart';
+import 'package:business/redux/link_install/actions/change_install_answers_action.dart';
 import 'package:business/redux/link_install/actions/choose_install_source_action.dart';
 import 'package:business/redux/link_install/actions/continue_install_action.dart';
 import 'package:business/redux/link_install/actions/set_source_action.dart';
@@ -9,8 +10,10 @@ import 'package:models/install_path.dart';
 import 'package:models/install_source.dart';
 import 'package:models/install_step.dart';
 import 'package:models/package_method.dart';
+import 'package:ui/pages/link_install_data.dart';
 
 import '../navigation/go_action.dart';
+import '../navigation/show_installed_link_action.dart';
 import 'files.dart';
 
 // The steps of Add a link that need the system's file dialog: each is one
@@ -71,6 +74,23 @@ class StartInstallOverAction extends Action {
     return null;
   }
 }
+
+/// What a button under the result of an install starts ([a]), as [r]
+/// reads the wizard: the new link in Explorer, back to Links, another
+/// install (the backup [held] forgotten first), or back to the answers.
+Action installResultAction(
+  Selectors r,
+  HeldBackup held,
+  InstallResultAction a,
+) => switch (a) {
+  InstallResultAction.explorer => ShowInstalledLinkAction(r.installedLinkKey),
+  InstallResultAction.links => GoAction.pop(),
+  InstallResultAction.again => StartInstallOverAction(
+    held,
+    InstallPath.official,
+  ),
+  InstallResultAction.back => ChangeInstallAnswersAction(),
+};
 
 /// *Back* of Add a link, or a done step of its rail ([to]): the
 /// passphrase typed on the step left is forgotten (its field comes back

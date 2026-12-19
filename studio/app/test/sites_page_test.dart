@@ -8,6 +8,7 @@ import 'package:models/plain_value.dart';
 import 'package:models/site_node.dart';
 import 'package:models/site_pick.dart';
 import 'package:ui/buttons/button.dart';
+import 'package:ui/containers/upstream_card.dart';
 import 'package:ui/indicators/status_pill.dart';
 import 'package:ui/pages/sites_page.dart';
 import 'package:wyrm_client/wyrm_client.dart';
@@ -79,7 +80,7 @@ void main() {
       ('waiting link', const SitePick(SiteNode.waiting, 'field-x')),
       ('device', const SitePick(SiteNode.device, 'field-gw')),
       ('relayed', const SitePick(SiteNode.relayed, 'line3')),
-      ('output uplink', const SitePick(SiteNode.output, 'uplink/mqtt-cloud')),
+      ('output platform', const SitePick(SiteNode.output, 'mqtt-cloud')),
       ('output link', const SitePick(SiteNode.output, 'pg-history')),
     ]) {
       testWidgets('the map, $name picked', (t) async {
@@ -122,7 +123,7 @@ void main() {
       'device:field-gw',
     ]);
     expect(s.quarantine.view, ['line2', 'field-x']);
-    expect(s.links.view, ['modbus', 'pg-history', 'field-gw']);
+    expect(s.links.view, ['modbus', 'mqtt-cloud', 'pg-history', 'field-gw']);
     expect(s.live.watched.keys, containsAll(['$plant/sys/version']));
     await app.leave(t);
     expect(
@@ -178,8 +179,18 @@ void main() {
       containsAll([
         '$plant/sys/links/*/state',
         '$plant/downstream/*/backlog',
-        '$plant/downstream/uplink/*/status',
+        '$plant/downstream/*/status',
       ]),
+    );
+    expect(
+      app.store.state.live.watched.keys.where((k) => k.contains('/uplink/')),
+      isEmpty,
+      reason: 'no broker has a built-in uplink since ADR 0074',
+    );
+    expect(
+      app.store.state.live.watched.keys,
+      isNot(contains('$plant/downstream/mqtt-cloud/*/status')),
+      reason: "a platform link's upstreams are watched only while it is picked",
     );
     await app.leave(t);
     expect(
@@ -321,6 +332,92 @@ void main() {
     await tap(t, app, inDialog.last);
     expect(app.calls('reject').single.key, '$plant/sys/quarantine/line2');
     await app.leave(t);
+  });
+
+  group('a platform link picked (ADR 0074)', () {
+    const mqtt = SitePick(SiteNode.output, 'mqtt-cloud');
+    const node = '$plant/downstream/mqtt-cloud';
+
+    Finder onCard(String text) => find.descendant(
+      of: find.byType(UpstreamCard),
+      matching: find.widgetWithText(Button, text),
+    );
+
+    int metaReads(ScreenApp app, String key) =>
+        app.api.calls.where((c) => c.op == 'meta' && c.key == key).length;
+
+    testWidgets('its upstreams by the tree, watched while it is picked', (
+      t,
+    ) async {
+      final app = await shown(t, selected: mqtt);
+      expect(find.byType(UpstreamCard), findsOneWidget);
+      expect(
+        app.store.state.live.watched.keys,
+        containsAll(['$node/*/status', '$node/*/error']),
+      );
+      await tap(t, app, onPage('pg-history'));
+      expect(find.byType(UpstreamCard), findsNothing);
+      expect(
+        app.store.state.live.watched.keys,
+        isNot(contains('$node/*/status')),
+      );
+      await app.leave(t);
+    });
+
+    testWidgets("Add upstream is the form of the node's add_upstream", (
+      t,
+    ) async {
+      final app = await shown(t, selected: mqtt);
+      final reads = metaReads(app, node);
+      await tap(t, app, onPage('Add MQTT upstream'));
+      words.check('add upstream dialog', dialog(t, app));
+      await type(t, 0, 'factory-2');
+      await type(t, 1, 'mqtts://uns.example:8883');
+      await tap(t, app, inDialog.last);
+      final call = app.calls('add_upstream').single;
+      expect(call.key, node);
+      expect('${call.args}', contains('mqtts://uns.example:8883'));
+      expect(find.byType(Dialog), findsNothing);
+      expect(metaReads(app, node), greaterThan(reads), reason: 'read again');
+      await app.leave(t);
+    });
+
+    testWidgets('Remove of an upstream asks first; Test connection runs and '
+        'shows its answer', (t) async {
+      final app = await shown(t, selected: mqtt);
+      await tap(t, app, onCard('Remove'));
+      words.check('remove upstream dialog', dialog(t, app));
+      expect(app.calls('remove'), isEmpty);
+      await tap(t, app, inDialog.last);
+      expect(app.calls('remove').single.key, '$node/factory');
+
+      await tap(t, app, onCard('Test connection'));
+      expect(app.calls('test_connection').single.key, '$node/factory');
+      words.check('test connection answer', dialog(t, app));
+      await app.leave(t);
+    });
+
+    testWidgets('Grant access: the form filled with the site downstream; '
+        'nothing is given before it is sent', (t) async {
+      final app = await shown(t, selected: mqtt);
+      final reads = metaReads(app, '$plant/sys/links/mqtt-cloud');
+      await tap(t, app, onPage(S.current.actGrant));
+      words.check('grant dialog', dialog(t, app));
+      expect(app.calls('grant'), isEmpty);
+      await tap(t, app, inDialog.last);
+      final call = app.calls('grant').single;
+      expect(call.key, '$plant/sys/links/mqtt-cloud');
+      expect(
+        call.args,
+        Value.from({'path': 'wy/{site}/downstream', 'level': 'read'}),
+      );
+      expect(
+        metaReads(app, '$plant/sys/links/mqtt-cloud'),
+        greaterThan(reads),
+        reason: 'the grants are read again',
+      );
+      await app.leave(t);
+    });
   });
 
   testWidgets("a device's pill follows its link's state as it comes", (

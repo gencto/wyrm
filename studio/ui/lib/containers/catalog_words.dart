@@ -33,7 +33,12 @@ enum LinkWords {
   scheduler,
   alarm,
   dql,
-  uplink;
+  uplinkMqtt,
+  uplinkSparkplug,
+  uplinkThingsboard,
+  uplinkAzure,
+  uplinkAws,
+  uplinkHomeassistant;
 
   String get title {
     final s = S.current;
@@ -62,7 +67,12 @@ enum LinkWords {
       scheduler => s.linkTitleScheduler,
       alarm => s.linkTitleAlarm,
       dql => s.linkTitleDql,
-      uplink => s.linkTitleUplink,
+      uplinkMqtt => s.linkTitleUplinkMqtt,
+      uplinkSparkplug => s.linkTitleUplinkSparkplug,
+      uplinkThingsboard => s.linkTitleUplinkThingsboard,
+      uplinkAzure => s.linkTitleUplinkAzure,
+      uplinkAws => s.linkTitleUplinkAws,
+      uplinkHomeassistant => s.linkTitleUplinkHomeassistant,
     };
   }
 
@@ -93,7 +103,12 @@ enum LinkWords {
       scheduler => s.linkSummaryScheduler,
       alarm => s.linkSummaryAlarm,
       dql => s.linkSummaryDql,
-      uplink => s.linkSummaryUplink,
+      uplinkMqtt => s.linkSummaryUplinkMqtt,
+      uplinkSparkplug => s.linkSummaryUplinkSparkplug,
+      uplinkThingsboard => s.linkSummaryUplinkThingsboard,
+      uplinkAzure => s.linkSummaryUplinkAzure,
+      uplinkAws => s.linkSummaryUplinkAws,
+      uplinkHomeassistant => s.linkSummaryUplinkHomeassistant,
     };
   }
 }

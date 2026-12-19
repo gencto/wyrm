@@ -18539,21 +18539,121 @@ class S {
     );
   }
 
-  /// `Platform upstreams`
-  String get linkTitleUplink {
+  /// `MQTT (UNS)`
+  String get linkTitleUplinkMqtt {
     return Intl.message(
-      'Platform upstreams',
-      name: 'linkTitleUplink',
+      'MQTT (UNS)',
+      name: 'linkTitleUplinkMqtt',
       desc: '',
       args: [],
     );
   }
 
-  /// `MQTT, Sparkplug, ThingsBoard, Azure, AWS`
-  String get linkSummaryUplink {
+  /// `Live values to an MQTT broker as a Unified Namespace`
+  String get linkSummaryUplinkMqtt {
     return Intl.message(
-      'MQTT, Sparkplug, ThingsBoard, Azure, AWS',
-      name: 'linkSummaryUplink',
+      'Live values to an MQTT broker as a Unified Namespace',
+      name: 'linkSummaryUplinkMqtt',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Sparkplug B`
+  String get linkTitleUplinkSparkplug {
+    return Intl.message(
+      'Sparkplug B',
+      name: 'linkTitleUplinkSparkplug',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Live values to a Sparkplug B host: births, data and rebirth`
+  String get linkSummaryUplinkSparkplug {
+    return Intl.message(
+      'Live values to a Sparkplug B host: births, data and rebirth',
+      name: 'linkSummaryUplinkSparkplug',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `ThingsBoard`
+  String get linkTitleUplinkThingsboard {
+    return Intl.message(
+      'ThingsBoard',
+      name: 'linkTitleUplinkThingsboard',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Live values to ThingsBoard through its gateway API`
+  String get linkSummaryUplinkThingsboard {
+    return Intl.message(
+      'Live values to ThingsBoard through its gateway API',
+      name: 'linkSummaryUplinkThingsboard',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Azure IoT Hub`
+  String get linkTitleUplinkAzure {
+    return Intl.message(
+      'Azure IoT Hub',
+      name: 'linkTitleUplinkAzure',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Live values to Azure IoT Hub as a device`
+  String get linkSummaryUplinkAzure {
+    return Intl.message(
+      'Live values to Azure IoT Hub as a device',
+      name: 'linkSummaryUplinkAzure',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `AWS IoT Core`
+  String get linkTitleUplinkAws {
+    return Intl.message(
+      'AWS IoT Core',
+      name: 'linkTitleUplinkAws',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Live values to AWS IoT Core over HTTPS`
+  String get linkSummaryUplinkAws {
+    return Intl.message(
+      'Live values to AWS IoT Core over HTTPS',
+      name: 'linkSummaryUplinkAws',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Home Assistant`
+  String get linkTitleUplinkHomeassistant {
+    return Intl.message(
+      'Home Assistant',
+      name: 'linkTitleUplinkHomeassistant',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Live values to Home Assistant; commands back if asked`
+  String get linkSummaryUplinkHomeassistant {
+    return Intl.message(
+      'Live values to Home Assistant; commands back if asked',
+      name: 'linkSummaryUplinkHomeassistant',
       desc: '',
       args: [],
     );
@@ -18714,11 +18814,6 @@ class S {
     return Intl.message('Link', name: 'factLink', desc: '', args: []);
   }
 
-  /// `Target`
-  String get factTarget {
-    return Intl.message('Target', name: 'factTarget', desc: '', args: []);
-  }
-
   /// `Last sent`
   String get factLastSent {
     return Intl.message('Last sent', name: 'factLastSent', desc: '', args: []);
@@ -18754,23 +18849,143 @@ class S {
     );
   }
 
-  /// `Its settings, targets and counters are in its own tree.`
+  /// `Its settings and counters are in its own tree.`
   String get outputNote {
     return Intl.message(
-      'Its settings, targets and counters are in its own tree.',
+      'Its settings and counters are in its own tree.',
       name: 'outputNote',
       desc: '',
       args: [],
     );
   }
 
-  /// `built into the broker`
-  String get builtIntoBroker {
+  /// `Access`
+  String get factAccess {
+    return Intl.message('Access', name: 'factAccess', desc: '', args: []);
+  }
+
+  /// `none`
+  String get outputNoAccess {
+    return Intl.message('none', name: 'outputNoAccess', desc: '', args: []);
+  }
+
+  /// `{level} on {path}`
+  String outputAccessOn(String level, String path) {
     return Intl.message(
-      'built into the broker',
-      name: 'builtIntoBroker',
+      '$level on $path',
+      name: 'outputAccessOn',
+      desc: '',
+      args: [level, path],
+    );
+  }
+
+  /// `Upstreams`
+  String get outputUpstreams {
+    return Intl.message(
+      'Upstreams',
+      name: 'outputUpstreams',
       desc: '',
       args: [],
+    );
+  }
+
+  /// `Upstreams · {count}`
+  String outputUpstreamsCount(int count) {
+    return Intl.message(
+      'Upstreams · $count',
+      name: 'outputUpstreamsCount',
+      desc: '',
+      args: [count],
+    );
+  }
+
+  /// `No upstream yet. Add one to start sending.`
+  String get outputNoUpstreams {
+    return Intl.message(
+      'No upstream yet. Add one to start sending.',
+      name: 'outputNoUpstreams',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `One more place this link sends to.`
+  String get outputAddUpstreamNote {
+    return Intl.message(
+      'One more place this link sends to.',
+      name: 'outputAddUpstreamNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The nodes whose values it may read. It reads nothing without a grant.`
+  String get outputGrantNote {
+    return Intl.message(
+      'The nodes whose values it may read. It reads nothing without a grant.',
+      name: 'outputGrantNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `This link reads nothing yet. Grant it Read on the nodes whose values go up.`
+  String get outputReadsNothing {
+    return Intl.message(
+      'This link reads nothing yet. Grant it Read on the nodes whose values go up.',
+      name: 'outputReadsNothing',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Commands from Home Assistant also need Write on the points they may set.`
+  String get outputCommandsNeedWrite {
+    return Intl.message(
+      'Commands from Home Assistant also need Write on the points they may set.',
+      name: 'outputCommandsNeedWrite',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Run “{action}” on {name}?`
+  String outputRunConfirm(String action, String name) {
+    return Intl.message(
+      'Run “$action” on $name?',
+      name: 'outputRunConfirm',
+      desc: '',
+      args: [action, name],
+    );
+  }
+
+  /// `Done. The link said nothing more.`
+  String get outputNoAnswer {
+    return Intl.message(
+      'Done. The link said nothing more.',
+      name: 'outputNoAnswer',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `A node under wy/{site}/downstream, dataflows or storage. Write {site} as it is: the broker puts its own name in.`
+  String grantPathAbout(String site) {
+    return Intl.message(
+      'A node under wy/$site/downstream, dataflows or storage. Write $site as it is: the broker puts its own name in.',
+      name: 'grantPathAbout',
+      desc: '',
+      args: [site],
+    );
+  }
+
+  /// `{name} reads nothing yet. Grant it Read on the nodes whose values go up.`
+  String installReadsNothing(String name) {
+    return Intl.message(
+      '$name reads nothing yet. Grant it Read on the nodes whose values go up.',
+      name: 'installReadsNothing',
+      desc: '',
+      args: [name],
     );
   }
 

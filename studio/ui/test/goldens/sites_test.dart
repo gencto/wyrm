@@ -8,9 +8,9 @@ import '../frames/harness.dart';
 import '../frames/sites.dart';
 
 /// Board *Studio · Sites* with the outputs of ADR 0056: the brokers above
-/// and the outputs in the top row (a target of the built-in uplink and a
+/// and the outputs in the top row (a platform link, ADR 0074, and a
 /// history sync link, each with its category, state, last send and what
-/// waits), the output picked in the inspector.
+/// waits), the history sync link picked in the inspector.
 void main() {
   if (!Platform.isMacOS) {
     test('goldens', () {}, skip: 'goldens are compared on macOS');

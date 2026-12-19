@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:ui/buttons/button.dart';
 import 'package:wyrm_client/wyrm_client.dart';
 
 import 'link_install_page_words.dart';
@@ -287,6 +288,99 @@ void main() {
         [
           Value.from({'name': 's3', 'driver': 's3', 'mode': 'embedded'}),
         ],
+      );
+      await app.leave(t);
+    });
+  });
+
+  group('a platform link leads to its grant (ADR 0074)', () {
+    final inDialog = find.byType(Dialog);
+
+    Finder dialogButton(String label) => find.descendant(
+      of: inDialog,
+      matching: find.widgetWithText(Button, label),
+    );
+
+    // Installed through [via]: the result says the link reads nothing
+    // and that Home Assistant commands need write; Grant access opens
+    // the grant form with the site's downstream filled; nothing is given
+    // before the form is sent.
+    Future<void> leadsToGrant(
+      WidgetTester t, {
+      required bool output,
+      required String via,
+    }) async {
+      final app = LinkInstallApp(platforms: true);
+      await app.pump(t, output: output);
+      await app.tap(t, 'Home Assistant');
+      await app.press(t, S.current.continueLabel);
+      await app.press(t, S.current.install);
+      expect(app.calls(via), hasLength(1));
+      final said = S.current.installReadsNothing('uplink-homeassistant');
+      expect(find.textContaining(said), findsOneWidget);
+      expect(
+        find.textContaining(S.current.outputCommandsNeedWrite),
+        findsOneWidget,
+      );
+      expect(app.calls('grant'), isEmpty, reason: 'no right given silently');
+
+      await app.press(t, S.current.actGrant);
+      expect(inDialog, findsOneWidget);
+      expect(
+        find.descendant(
+          of: inDialog,
+          matching: find.text(S.current.grantFor('uplink-homeassistant')),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: inDialog,
+          matching: find.textContaining(S.current.outputCommandsNeedWrite),
+        ),
+        findsOneWidget,
+      );
+      final path = t.widget<EditableText>(
+        find.descendant(of: inDialog, matching: find.byType(EditableText)),
+      );
+      expect(path.controller.text, 'wy/{site}/downstream');
+      expect(app.calls('grant'), isEmpty, reason: 'the form is not sent yet');
+
+      await t.tap(dialogButton(S.current.actGrant));
+      await app.settle(t);
+      expect(
+        [for (final c in app.calls('grant')) (c.key, c.args)],
+        [
+          (
+            '$sys/links/uplink-homeassistant',
+            Value.from({'path': 'wy/{site}/downstream', 'level': 'read'}),
+          ),
+        ],
+      );
+      expect(inDialog, findsNothing);
+      await app.leave(t);
+    }
+
+    testWidgets('through Links › Add a link', (t) async {
+      await leadsToGrant(t, output: false, via: 'install');
+    });
+
+    testWidgets('through Sites › Add output', (t) async {
+      await leadsToGrant(t, output: true, via: 'add_output');
+    });
+
+    testWidgets('another link installed offers no grant', (t) async {
+      final app = LinkInstallApp(platforms: true);
+      await app.pump(t);
+      await app.tap(t, 'S3');
+      await app.press(t, S.current.continueLabel);
+      await app.press(t, S.current.install);
+      expect(
+        find.descendant(
+          of: find.byType(Button),
+          matching: find.text(S.current.actGrant),
+        ),
+        findsNothing,
       );
       await app.leave(t);
     });

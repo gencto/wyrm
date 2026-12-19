@@ -3,8 +3,8 @@ import 'dart:async';
 import 'package:async_redux/async_redux.dart';
 import 'package:auto_route/auto_route.dart';
 import 'package:business/redux/app_state.dart';
-import 'package:business/redux/live/actions/unwatch_keys_action.dart';
-import 'package:business/redux/peers/actions/set_selected_peer_action.dart';
+import 'package:business/redux/peers/actions/hide_sites_action.dart';
+import 'package:business/redux/peers/actions/pick_site_node_action.dart';
 import 'package:business/redux/peers/actions/show_sites_action.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ui/pages/sites_page.dart';
@@ -40,6 +40,7 @@ class SitesPageConnector extends StatelessWidget {
         onDeauthorize: () => unawaited(deauthorizeBroker(context)),
         onApprove: (values) => approveBroker(context, values),
         onReject: () => unawaited(rejectWaiting(context)),
+        onOutput: (ask) => unawaited(askOutput(context, ask)),
       ),
     ),
   );
@@ -51,24 +52,21 @@ class _Factory extends VmFactory<AppState, SitesPageConnector, _Vm>
   _Factory(super._connector);
 
   @override
-  _Vm fromStore() {
-    final keys = peers.sitesKeys;
-    return _Vm(
-      page: SitesVm(
-        site: site.viewed ?? '',
-        nodes: [for (final n in peers.siteMap) n.data],
-        waiting: peers.sitesWaiting,
-        detail: peers.siteDetail?.vm,
-        lack: peers.sitesLack?.disabled,
-        busy: waiting.peers || waiting.quarantine,
-        outputs: peers.outputs != null,
-      ),
-      onShow: () => dispatch(ShowSitesAction()),
-      onHide: () => dispatchSync(UnwatchKeysAction(keys)),
-      onNode: (ref) => dispatchSync(SetSelectedPeerAction(ref.pick)),
-      onGo: (go) => dispatch(SitesGoAction(go)),
-    );
-  }
+  _Vm fromStore() => _Vm(
+    page: SitesVm(
+      site: site.viewed ?? '',
+      nodes: [for (final n in peers.siteMap) n.data],
+      waiting: peers.sitesWaiting,
+      detail: peers.siteDetail?.vm,
+      lack: peers.sitesLack?.disabled,
+      busy: waiting.peers || waiting.quarantine,
+      outputs: peers.outputs != null,
+    ),
+    onShow: () => dispatch(ShowSitesAction()),
+    onHide: () => dispatchSync(HideSitesAction()),
+    onNode: (ref) => dispatch(PickSiteNodeAction(ref.pick)),
+    onGo: (go) => dispatch(SitesGoAction(go)),
+  );
 }
 
 /// What Sites draws ([page], compared) and what it starts (not).

@@ -64,15 +64,12 @@ void main() {
     expect(app.top, LinksRoute.name);
     expect(app.store.state.links.tab, LinksTab.remote);
 
-    // an output (ADR 0056): Open in Explorer, at its node — a target of
-    // the built-in uplink, and a link of its own
-    await back(pick: const SitePick(SiteNode.output, 'uplink/mqtt-cloud'));
-    await tap('downstream/uplink');
+    // an output (ADR 0056): Open in Explorer, at its node — a platform
+    // link (ADR 0074) and a history sync link, each a link of its own
+    await back(pick: const SitePick(SiteNode.output, 'mqtt-cloud'));
+    await tap('downstream/mqtt-cloud');
     expect(app.top, ExplorerRoute.name);
-    expect(
-      app.store.state.nodes.selectedNode,
-      '$plant/downstream/uplink/mqtt-cloud',
-    );
+    expect(app.store.state.nodes.selectedNode, '$plant/downstream/mqtt-cloud');
     await back(pick: const SitePick(SiteNode.output, 'pg-history'));
     await tap('downstream/pg-history');
     expect(app.top, ExplorerRoute.name);

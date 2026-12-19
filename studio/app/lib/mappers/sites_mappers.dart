@@ -1,13 +1,18 @@
+import 'package:business/wyrm/labels.dart';
 import 'package:business/wyrm/sites.dart';
 import 'package:models/quarantine_entry.dart';
 import 'package:models/site_node.dart';
 import 'package:models/site_pick.dart';
+import 'package:models/upstream_state.dart';
 import 'package:ui/charts/site_map.dart';
+import 'package:ui/containers/upstream_card.dart';
+import 'package:ui/pages/link_install_data.dart';
 import 'package:ui/pages/sites_page.dart';
 
 import '../common/forms.dart';
 import 'link_install_mappers.dart';
 import 'links_mappers.dart';
+import 'rights_mappers.dart';
 
 /// A node of the domain as the map draws it; a waiting one by what waits
 /// (`broker`: a broker, else a link).
@@ -57,15 +62,54 @@ extension OutputFactsData on OutputFacts {
   SiteOutputData get data => SiteOutputData(
     title: title,
     link: link,
-    target: target,
     category: category?.ui,
     linkState: linkState?.ui,
-    builtIn: builtIn,
     reportsSends: reportsSends,
+    readsByGrant: readsByGrant,
+    commandsByGrant: commandsByGrant,
+    readsNothing: readsNothing,
+    grants: switch (tree?.grants) {
+      final grants? => [
+        for (final g in grants) GrantRightVm(g.level.access, g.key),
+      ],
+      null => null,
+    },
+    tree: switch (tree) {
+      final t? when t.hasUpstreams => OutputTreeVm(
+        add: t.add?.vm,
+        upstreams: [for (final u in t.upstreams) u.card],
+      ),
+      _ => null,
+    },
     status: status,
     error: error,
     lastSent: lastSent,
     backlog: backlog,
+  );
+}
+
+extension OfferedActionVm on OfferedAction {
+  /// The action as its button says it: the broker's words for it.
+  NodeActionVm get vm => NodeActionVm(
+    name: name,
+    label: labelOf(name, display: display),
+    disabled: lack?.disabled,
+  );
+}
+
+extension UpstreamFactsCard on UpstreamFacts {
+  /// An upstream of a platform link, as its card draws it.
+  UpstreamCardVm get card => UpstreamCardVm(
+    name: name,
+    status: status,
+    tone: switch (state) {
+      UpstreamState.connected => .good,
+      UpstreamState.connecting || UpstreamState.waiting => .warn,
+      UpstreamState.failed => .bad,
+      UpstreamState.disabled || null => .neutral,
+    },
+    error: error,
+    actions: [for (final a in actions) a.vm],
   );
 }
 

@@ -165,15 +165,16 @@ void main() {
       // no `Z`: not a UTC time
       '$_root/downstream/pg/last_sent': _live('2026-12-04T03:30:43'),
       '$_root/downstream/pg/backlog': _live(-1),
-      '$_root/downstream/uplink/uns/backlog': _live('3'),
-      '$_root/downstream/uplink/uns/status': _live(2),
+      '$_root/downstream/mq/uns/backlog': _live('3'),
+      '$_root/downstream/mq/uns/status': _live(2),
     };
-    warnUnreadLive(bad, _root, outputs: {'pg', 'uplink/uns'});
+    // an upstream of the platform link picked is an output's node too
+    warnUnreadLive(bad, _root, outputs: {'pg', 'mq/uns'});
     expect(warned, [
       '$_root/downstream/pg/last_sent: output.last_sent: not a UTC time',
       '$_root/downstream/pg/backlog: output.backlog: not a whole number',
-      '$_root/downstream/uplink/uns/backlog: output.backlog: not a whole number',
-      '$_root/downstream/uplink/uns/status: output.status: not a text',
+      '$_root/downstream/mq/uns/backlog: output.backlog: not a whole number',
+      '$_root/downstream/mq/uns/status: output.status: not a text',
     ]);
 
     // a link that is no output keeps its own shapes: nothing recorded
@@ -196,8 +197,7 @@ void main() {
         outputs: const IListConst([
           SiteOutput(row: row),
           SiteOutput(
-            row: OutputRow(link: 'uplink', builtin: true),
-            target: 'uns',
+            row: OutputRow(link: 'mq', driver: 'uplink-mqtt'),
           ),
         ]),
       ),
@@ -207,7 +207,7 @@ void main() {
       for (final n in siteMapOf(st)) n.name: ?n.output,
     };
     expect((facts['pg']!.lastSent, facts['pg']!.backlog), (null, null));
-    expect((facts['uns']!.status, facts['uns']!.backlog), (null, null));
+    expect((facts['mq']!.status, facts['mq']!.backlog), (null, null));
     expect(warned, isEmpty);
   });
 }

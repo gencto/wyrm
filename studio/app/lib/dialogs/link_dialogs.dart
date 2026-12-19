@@ -253,14 +253,30 @@ Future<void> showLinkSecrets(BuildContext context, String key) {
   );
 }
 
-/// Grant access: read or write outside the link's own branch.
-Future<void> showLinkGrant(BuildContext context, String id, String root) {
+/// Grant access: read or write outside the link's own branch
+/// (`sys/links/<id>` ▸ `grant`, ADR 0013). The broker takes a path under
+/// `wy/{site}/` with `{site}` written so; [path] fills the field for a
+/// link whose usual grant is known (a platform link reads the site's
+/// `downstream`). With [commands] the form says that commands need
+/// `write`. Nothing is given before the user submits the form; [then]
+/// (when given) is dispatched once the grant went through.
+Future<void> showLinkGrant(
+  BuildContext context,
+  String id,
+  String root, {
+  String? path,
+  bool commands = false,
+  ReduxAction<AppState> Function()? then,
+}) {
   final store = AppStore.of(context);
   return showDialog<void>(
     context: context,
     builder: (dialog) => PanelDialog(
       title: S.current.grantFor(id),
-      note: S.current.actGrantNote,
+      note: [
+        S.current.actGrantNote,
+        if (commands) S.current.outputCommandsNeedWrite,
+      ].join(' '),
       child: ActionForm(
         fields: [
           ParamFieldVm(
@@ -268,7 +284,9 @@ Future<void> showLinkGrant(BuildContext context, String id, String root) {
             label: S.current.grantPath,
             kind: ParamKind.text,
             required: true,
-            hint: '$root/downstream/<link>/**',
+            value: ParamValue.text(path),
+            hint: '$_sitePath/downstream/<link>',
+            description: S.current.grantPathAbout(_sitePlaceholder),
             onChanged: (_) {},
           ),
           ParamFieldVm(
@@ -296,7 +314,7 @@ Future<void> showLinkGrant(BuildContext context, String id, String root) {
           }
           return sendForm(
             store.dispatchAndWait(
-              GrantLinkAction(id, path: path, level: level),
+              GrantLinkAction(id, path: path, level: level, then: then),
             ),
             onOk: () => _close(dialog),
           );
@@ -304,6 +322,29 @@ Future<void> showLinkGrant(BuildContext context, String id, String root) {
       ),
     ),
   );
+}
+
+/// *Grant access* under the result of Add a link, for a link that reads
+/// only what it is granted (a platform link, ADR 0074): the grant form of
+/// the link just installed, its path filled with the site's `downstream`.
+/// The user submits it; nothing is given before that.
+Future<void> grantInstalledLink(BuildContext context) {
+  final r = _Sel(AppStore.of(context).state);
+  return showLinkGrant(
+    context,
+    r.linkInstall.name ?? '',
+    r.site.root ?? '',
+    path: siteDownstreamPath,
+    commands: r.installedByGrant?.commandsByGrant ?? false,
+  );
+}
+
+/// The selectors over the store's state now.
+class _Sel with Selectors, StateAlone {
+  _Sel(this.state);
+
+  @override
+  final AppState state;
 }
 
 /// The fields of a link's dialogs, keyed in their forms by [key].
@@ -318,6 +359,15 @@ enum _Field {
 
   final String key;
 }
+
+/// The site in a grant's path, as the broker stores and checks it
+/// (`registry::check_grant`): the text `{site}`, not the site's name.
+const _sitePlaceholder = '{site}';
+const _sitePath = 'wy/$_sitePlaceholder';
+
+/// What a platform link is usually given to read: the site's own
+/// `downstream` (`docs/uplink.md`).
+const siteDownstreamPath = '$_sitePath/downstream';
 
 /// The levels a grant gives (no `config`: a link never gets it).
 const List<Perm> _grantLevels = [Perm.none, Perm.list, Perm.read, Perm.write];

@@ -1,5 +1,8 @@
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
+import 'package:models/action_info.dart';
 import 'package:models/catalog_category.dart';
+import 'package:models/grant.dart';
+import 'package:models/known_link.dart';
 import 'package:models/link_direction.dart';
 import 'package:models/link_state.dart';
 import 'package:models/param_spec.dart';
@@ -10,6 +13,7 @@ import 'package:models/quarantine_entry.dart';
 import 'package:models/site_node.dart';
 import 'package:models/site_output.dart';
 import 'package:models/site_pick.dart';
+import 'package:models/upstream_state.dart';
 import 'package:wyrm_client/wyrm_client.dart' show Perm;
 
 import '../redux/app_state.dart';
@@ -18,10 +22,75 @@ import 'decode/outputs.dart';
 import 'mappers/value_text.dart';
 import 'rights.dart';
 
+/// The action of a platform link's root that adds an upstream (ADR 0074
+/// §3): a link whose tree offers it shows its upstreams on Sites.
+const addUpstreamAction = 'add_upstream';
+
+/// An action a node of an output's tree offers, as the inspector of Sites
+/// offers it: its name, the broker's words for it, and what the user lacks
+/// to run it (null: they may).
+final class OfferedAction {
+  const OfferedAction({
+    required this.name,
+    this.display,
+    this.lack,
+    this.asks = false,
+    this.answers = false,
+  });
+
+  final String name;
+  final String? display;
+  final Lack? lack;
+
+  /// It has parameters: a form asks for them.
+  final bool asks;
+
+  /// It answers with something to read (a test's verdict).
+  final bool answers;
+}
+
+/// One upstream of a platform link (ADR 0074 §3): its node's name, its
+/// own `status` and `error` words, read live, and what its node offers.
+final class UpstreamFacts {
+  const UpstreamFacts({
+    required this.name,
+    this.status,
+    this.error,
+    this.actions = const [],
+  });
+
+  final String name;
+  final String? status;
+  final String? error;
+  final List<OfferedAction> actions;
+
+  /// Its state, when [status] is a word of the link's own set; a word
+  /// Studio does not know is shown as it came.
+  UpstreamState? get state => switch (status) {
+    final s? => UpstreamState.fromWire(s),
+    null => null,
+  };
+}
+
+/// What the tree of the output picked says (`peers.outputTree`, read when
+/// it is picked): whether it takes a new upstream ([add]), its upstreams,
+/// and what the link may reach ([grants]; null when the reader may not see
+/// it).
+final class OutputTreeFacts {
+  const OutputTreeFacts({this.add, this.upstreams = const [], this.grants});
+
+  final OfferedAction? add;
+  final List<UpstreamFacts> upstreams;
+  final List<Grant>? grants;
+
+  /// The tree shows upstreams: it offers a new one, or has some.
+  bool get hasUpstreams => add != null || upstreams.isNotEmpty;
+}
+
 /// What an output of the site shows (ADR 0056), read live: its title and
-/// category, the state of its link (`sys/links/<id>/state`; none for a
-/// link built into the broker) and, from its node, its own `status` and
-/// `error` words, when it last sent and what waits.
+/// category, the state of its link (`sys/links/<id>/state`) and, from its
+/// node, its own `status` and `error` words, when it last sent and what
+/// waits.
 final class OutputFacts {
   const OutputFacts({
     required this.title,
@@ -32,9 +101,10 @@ final class OutputFacts {
     this.lastSent,
     this.backlog,
     this.link = '',
-    this.target,
-    this.builtIn = false,
     this.reportsSends = true,
+    this.readsByGrant = false,
+    this.commandsByGrant = false,
+    this.tree,
   });
 
   final String title;
@@ -45,17 +115,28 @@ final class OutputFacts {
   final DateTime? lastSent;
   final int? backlog;
 
-  /// The link, and the target under it (an upstream of `uplink`).
+  /// The link: its node is `downstream/<link>`.
   final String link;
-  final String? target;
-
-  /// Built into the broker (`uplink`): it has no state in `sys/links`.
-  final bool builtIn;
 
   /// It shows when it last sent and what waits: an `out` link (ADR 0056
-  /// §4: uplink, history sync); a two-way one (file stores, messaging)
-  /// does not, and "nothing sent yet" would not be true of it.
+  /// §4: a platform link, history sync); a two-way one (file stores,
+  /// messaging) does not, and "nothing sent yet" would not be true of it.
   final bool reportsSends;
+
+  /// A platform link (ADR 0074): it reads only what an operator grants
+  /// it, and ([commandsByGrant]) sets points only under a `write` grant.
+  final bool readsByGrant;
+  final bool commandsByGrant;
+
+  /// What its tree says; null on the map, and in the inspector until it
+  /// is read.
+  final OutputTreeFacts? tree;
+
+  /// It reads nothing yet: a platform link whose grants were read and
+  /// give `read` nowhere.
+  bool get readsNothing =>
+      readsByGrant &&
+      (tree?.grants?.every((g) => g.level < Perm.read) ?? false);
 }
 
 /// One node of the Sites map, with what its line says: a peer's [status]
@@ -202,12 +283,25 @@ final class RelayedDetail extends SiteDetail {
   final String through;
 }
 
-/// An output: a link whose data leaves the site (ADR 0056), or one target
-/// of the built-in `uplink`.
+/// An output: a link whose data leaves the site (ADR 0056).
 final class OutputDetail extends SiteDetail {
   const OutputDetail(super.name, super.key, {required this.facts});
 
   final OutputFacts facts;
+}
+
+extension OfferedOfDetail on SiteDetail? {
+  /// The action [action] the upstream [upstream] of the output picked
+  /// offers; null when another node is picked or it offers none.
+  OfferedAction? offered(String upstream, String action) => switch (this) {
+    OutputDetail(:final facts) =>
+      facts.tree?.upstreams
+          .where((u) => u.name == upstream)
+          .expand((u) => u.actions)
+          .where((a) => a.name == action)
+          .firstOrNull,
+    _ => null,
+  };
 }
 
 /// What Sites shows, computed from the state.
@@ -217,56 +311,107 @@ final class _Sites with Selectors, StateAlone {
   @override
   final AppState state;
 
-  /// The values Sites watches while shown: the same keys every time it
-  /// is shown and hidden (a watch counts its readers). An output's leaves
-  /// (ADR 0056) are watched by pattern: a link's own node
-  /// (`downstream/<link>/…`), a target of the built-in `uplink`
-  /// (`downstream/uplink/<target>/…`), and the links' states.
+  /// The values Sites watches while shown. `ShowSitesAction` keeps what
+  /// it watched (`peers.watching`), so the very same keys are let go when
+  /// it is hidden (a watch counts its readers). An output's leaves (ADR
+  /// 0056) are watched by pattern on the link's own node
+  /// (`downstream/<link>/…`), with the links' states; the `status` and
+  /// `error` of the upstreams of the output picked, one level down, only
+  /// while it is picked (ADR 0074).
   List<String> get sitesKeys => [
     '${site.root}/sys/version',
     '${site.root}/sys/upstream_connected',
     '${site.root}/sys/downstream_connected',
     '${site.root}/sys/links/*/state',
-    for (final leaf in OutputLeaf.values) ...[
+    for (final leaf in OutputLeaf.values)
       '${site.root}/downstream/*/${leaf.wire}',
-      '${site.root}/downstream/$uplinkLink/*/${leaf.wire}',
-    ],
+    if (sitePicked case SitePick(node: SiteNode.output, :final name))
+      for (final leaf in _upstreamLeaves)
+        '${site.root}/downstream/$name/*/${leaf.wire}',
   ];
 
-  /// What an output shows of [o], read live. A leaf not of its shape was
-  /// recorded where it arrived (`warnUnreadLive`): here it is no value.
-  OutputFacts _facts(SiteOutput o) {
+  static const List<OutputLeaf> _upstreamLeaves = [.status, .error];
+
+  /// What an output shows of [o], read live; [picked] with what its tree
+  /// says. A leaf not of its shape was recorded where it arrived
+  /// (`warnUnreadLive`): here it is no value.
+  OutputFacts _facts(SiteOutput o, {bool picked = false}) {
     final at = '${site.root}/downstream/${o.path}';
     PlainValue? leaf(OutputLeaf l) => live.values['$at/${l.wire}']?.value;
+    final known = KnownLink.ofDriver(o.row.driver);
     return OutputFacts(
       title: o.row.title,
       category: o.row.category,
-      linkState: o.row.builtin
-          ? null
-          : switch (links.table[o.row.link]) {
-              final l? => stateOfLink(l),
-              null => null,
-            },
+      linkState: switch (links.table[o.row.link]) {
+        final l? => stateOfLink(l),
+        null => null,
+      },
       status: outputWordsSampleOf(leaf(.status), 'status').orNull,
       error: outputWordsSampleOf(leaf(.error), 'error').orNull,
       lastSent: lastSentSampleOf(leaf(.lastSent)).orNull,
       backlog: backlogSampleOf(leaf(.backlog)).orNull,
       link: o.row.link,
-      target: o.target,
-      builtIn: o.row.builtin,
       reportsSends: o.row.direction == LinkDirection.out,
+      readsByGrant: known?.readsByGrant ?? false,
+      commandsByGrant: known?.commandsByGrant ?? false,
+      tree: picked ? _tree(o.row.link, at) : null,
+    );
+  }
+
+  /// What the tree of the link [link] (its node [at]) says, from the read
+  /// of the output picked; null until it is read.
+  OutputTreeFacts? _tree(String link, String at) {
+    final tree = peers.outputTree;
+    if (tree == null || tree.link != link) {
+      return null;
+    }
+    OfferedAction offered(String key, ActionInfo a) => OfferedAction(
+      name: a.name,
+      display: a.display,
+      lack: site.lacks(a.level, key),
+      asks: a.params.isNotEmpty,
+      answers: a.result != null && a.result != 'void',
+    );
+    String? words(String key, OutputLeaf l) => outputWordsSampleOf(
+      live.values['$key/${l.wire}']?.value,
+      l.wire,
+    ).orNull;
+    return OutputTreeFacts(
+      add: switch (nodes.detail[at]?.actions.where(
+        (a) => a.name == addUpstreamAction,
+      )) {
+        Iterable(:final firstOrNull?) when tree.adds => offered(
+          at,
+          firstOrNull,
+        ),
+        _ => null,
+      },
+      upstreams: [
+        for (final name in tree.upstreams)
+          UpstreamFacts(
+            name: name,
+            status: words('$at/$name', .status),
+            error: words('$at/$name', .error),
+            actions: [
+              for (final a
+                  in nodes.detail['$at/$name']?.actions ??
+                      const IListConst<ActionInfo>([]))
+                offered('$at/$name', a),
+            ],
+          ),
+      ],
+      grants: tree.grants?.unlock,
     );
   }
 
   /// The node of the output [o], hung from this broker ([self]). A link
-  /// built into the broker has no state in `sys/links`: it is not drawn
-  /// offline.
+  /// whose state is not read is not drawn offline.
   SiteMapNode _outputNode(SiteOutput o, SitePick self) {
     final f = _facts(o);
     final down = f.linkState != null && f.linkState != LinkState.connected;
     return SiteMapNode(
       pick: SitePick(SiteNode.output, o.path),
-      name: o.target ?? o.row.link,
+      name: o.row.link,
       parent: self,
       connected: !down,
       offline: down,
@@ -442,9 +587,9 @@ final class _Sites with Selectors, StateAlone {
       ),
       SiteNode.output => switch (_outputs.where((o) => o.path == name)) {
         Iterable(:final firstOrNull?) => OutputDetail(
-          firstOrNull.target ?? firstOrNull.row.link,
+          firstOrNull.row.link,
           '$root/downstream/$name',
-          facts: _facts(firstOrNull),
+          facts: _facts(firstOrNull, picked: true),
         ),
         _ => null,
       },

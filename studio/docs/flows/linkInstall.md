@@ -246,7 +246,7 @@ sequenceDiagram
     actor User
     participant UI as LinkInstallPage
     participant VM as LinkInstallPageConnector
-    participant A1 as switch (a) {InstallResultAction.explorer => ShowInstalledLinkAction(installedLinkKey), InstallResultAction.links => GoAction.pop(), InstallResultAction.again => StartInstallOverAction(_held, InstallPath.official), InstallResultAction.back => ChangeInstallAnswersAction()}
+    participant A1 as installResultAction
 
     User->>UI: onResult
     UI->>VM: onResult()
@@ -325,7 +325,7 @@ _Not drawn — these files dispatch outside any interaction:_
 | `onMode` | `SetModeAction` | `linkInstall.mode` |
 | `onName` | `SetNameAction` | `linkInstall.name, linkInstall.refusedField, linkInstall.refusedSaid` |
 | `onAccept` | `SetAcceptRightsAction` | `linkInstall.acceptRights` |
-| `onResult` | `switch (a) {InstallResultAction.explorer => ShowInstalledLinkAction(installedLinkKey), InstallResultAction.links => GoAction.pop(), InstallResultAction.again => StartInstallOverAction(_held, InstallPath.official), InstallResultAction.back => ChangeInstallAnswersAction()}` | — |
+| `onResult` | `installResultAction` | — |
 | `onStep` | `InstallBackAction` | — |
 | `onBack` | `InstallBackAction` | — |
 | `onNext` | `ContinueInstallAction` | `linkInstall.step` |

@@ -47,6 +47,7 @@ import 'package:models/install_source.dart';
 import 'package:models/install_step.dart';
 import 'package:models/install_target.dart';
 import 'package:models/key_kind.dart';
+import 'package:models/known_link.dart';
 import 'package:models/library_off.dart';
 import 'package:models/link_direction.dart';
 import 'package:models/link_group.dart';
@@ -66,6 +67,7 @@ import 'package:models/login_failure.dart';
 import 'package:models/node_detail.dart';
 import 'package:models/node_info.dart';
 import 'package:models/node_type.dart';
+import 'package:models/output_tree.dart';
 import 'package:models/package_check.dart';
 import 'package:models/package_check_result.dart';
 import 'package:models/package_info.dart';
@@ -1320,6 +1322,25 @@ extension LinkInstallScreen on Selectors {
     InstallSourceGit(:final ref) => ref,
     _ => null,
   };
+
+  /// The link just installed, when it is one that reads only what an
+  /// operator grants it (a platform link, ADR 0074): the result says so
+  /// and leads to the grant. Null for any other install, and before it
+  /// is done.
+  KnownLink? get installedByGrant => switch (installItem) {
+    final item?
+        when linkInstall.path == InstallPath.official &&
+            linkInstall.phase == InstallPhase.done =>
+      switch (KnownLink.ofDriver(item.code)) {
+        final known? when known.readsByGrant => known,
+        _ => null,
+      },
+    _ => null,
+  };
+
+  /// The link just installed is on the site on screen: its grant can be
+  /// given from here (`sys/links/<id>` of the site viewed).
+  bool get installedHere => installBroker == site.viewed;
 
   /// The branch of the link just installed: `wy/<broker>/downstream/<name>`.
   String get installedLinkKey =>
@@ -2629,6 +2650,12 @@ extension type SelectPeers(AppState _state) {
 
   /// Returns outputs
   IList<SiteOutput>? get outputs => _state.peers.outputs;
+
+  /// Returns outputTree
+  OutputTree? get outputTree => _state.peers.outputTree;
+
+  /// Returns watching
+  IList<String>? get watching => _state.peers.watching;
 }
 
 extension type SelectFlows(AppState _state) {

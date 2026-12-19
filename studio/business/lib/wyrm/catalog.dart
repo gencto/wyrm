@@ -81,7 +81,12 @@ String _tagOf(KnownLink link) => switch (link) {
   .scheduler => 'SCH',
   .alarm => 'ALM',
   .dql => 'DQL',
-  .uplink => 'UP',
+  .uplinkMqtt => 'UNS',
+  .uplinkSparkplug => 'SPB',
+  .uplinkThingsboard => 'TB',
+  .uplinkAzure => 'AZ',
+  .uplinkAws => 'AWS',
+  .uplinkHomeassistant => 'HA',
 };
 
 /// The category of a driver Studio knows, for a broker that does not
@@ -102,7 +107,12 @@ LinkCategory _categoryOf(KnownLink link) => switch (link) {
   .mock || .mockdev => .test,
   .s3 || .gdrive || .webdav || .localfs => .fileStores,
   .agent || .scheduler || .alarm || .dql => .apps,
-  .uplink => .platforms,
+  .uplinkMqtt ||
+  .uplinkSparkplug ||
+  .uplinkThingsboard ||
+  .uplinkAzure ||
+  .uplinkAws ||
+  .uplinkHomeassistant => .platforms,
   .postgres || .influxdb || .mongodb || .mysql || .dynamodb => .historySync,
 };
 

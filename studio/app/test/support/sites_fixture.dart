@@ -11,10 +11,11 @@ const _sys = '$plant/sys';
 
 /// What the broker of `plant` holds for Sites: the upstream `central`, the
 /// broker `line1` below (relaying `line3`), two outputs (ADR 0056: the
-/// built-in `uplink` with its target `mqtt-cloud`, and the history sync
-/// link `pg-history`, with what they last sent and what waits), the
-/// external link `field-gw` on another device, the broker `line2` and the
-/// link `field-x` waiting in quarantine, and the actions Sites calls.
+/// platform link `mqtt-cloud` (ADR 0074) with its upstream `factory`, and
+/// the history sync link `pg-history`, with what they last sent and what
+/// waits), the external link `field-gw` on another device, the broker
+/// `line2` and the link `field-x` waiting in quarantine, and the actions
+/// Sites calls.
 void sitesBroker(FakeWyrmApi api) {
   ValSample at(String key, Value v) => ValSample(key, Sample(v, t: 1));
   api
@@ -45,42 +46,99 @@ void sitesBroker(FakeWyrmApi api) {
         ),
       ),
       Child('modbus', NodeMeta()),
-      Child('uplink', NodeMeta()),
-    ]
-    ..children_['$plant/downstream/uplink'] = [
-      Child('mqtt-cloud', NodeMeta(display: 'MQTT · UNS')),
-      Child('stats', NodeMeta()),
+      Child('mqtt-cloud', NodeMeta()),
     ]
     // the links (field-gw runs on another device)
     ..children_['$_sys/links'] = [
       Child('modbus', NodeMeta()),
+      Child('mqtt-cloud', NodeMeta()),
       Child('pg-history', NodeMeta()),
       Child('field-gw', NodeMeta()),
     ]
     ..metas['$_sys/links/pg-history'] = NodeMeta(
       attr: {'driver': const VStr('pkg:postgres')},
     )
+    // a platform link reads what it is granted (ADR 0074 §2)
+    ..metas['$_sys/links/mqtt-cloud'] = NodeMeta(
+      attr: {
+        'driver': const VStr('uplink-mqtt'),
+        'grants': Value.from([
+          {'path': 'wy/{site}/downstream', 'level': 'read'},
+        ]),
+      },
+    )
     ..initial['$_sys/links/*/state'] = [
       at('$_sys/links/pg-history/state', const VStr('connected')),
+      at('$_sys/links/mqtt-cloud/state', const VStr('connected')),
     ]
-    // what the outputs show (ADR 0056 §4)
+    // what the outputs show (ADR 0056 §4): a platform link's root sums
+    // its upstreams (ADR 0074 §3)
     ..initial['$plant/downstream/*/status'] = [
       at('$plant/downstream/pg-history/status', const VStr('connected')),
+      at('$plant/downstream/mqtt-cloud/status', const VStr('waiting')),
+    ]
+    ..initial['$plant/downstream/*/error'] = [
+      at(
+        '$plant/downstream/mqtt-cloud/error',
+        const VStr('factory: connection refused'),
+      ),
     ]
     ..initial['$plant/downstream/*/backlog'] = [
       at('$plant/downstream/pg-history/backlog', const VInt(120)),
+      at('$plant/downstream/mqtt-cloud/backlog', const VInt(3)),
     ]
-    ..initial['$plant/downstream/uplink/*/status'] = [
-      at('$plant/downstream/uplink/mqtt-cloud/status', const VStr('waiting')),
+    // the tree of the platform link: one Add, one upstream with its own
+    // leaves and actions (`crates/wyrm-uplink/src/tree.rs`)
+    ..metas['$plant/downstream/mqtt-cloud'] = NodeMeta(
+      actions: {
+        'add_upstream': ActionMeta(
+          level: Perm.config,
+          display: 'Add MQTT upstream',
+          params: {
+            'name': ParamMeta(ty: TypeCode.string, required: true),
+            'url': ParamMeta(ty: TypeCode.string, required: true),
+          },
+        ),
+      },
+    )
+    ..children_['$plant/downstream/mqtt-cloud'] = [
+      Child('status', NodeMeta(ty: TypeCode.string)),
+      Child('stats', NodeMeta()),
+      Child('factory', NodeMeta()),
     ]
-    ..initial['$plant/downstream/uplink/*/error'] = [
+    ..metas['$plant/downstream/mqtt-cloud/stats'] = NodeMeta()
+    ..metas['$plant/downstream/mqtt-cloud/factory'] = NodeMeta(
+      display: 'MQTT (runtime)',
+      attr: {'kind': const VStr('mqtt'), 'origin': const VStr('runtime')},
+      actions: {
+        'set_password': ActionMeta(
+          level: Perm.config,
+          display: 'Set password',
+          params: {
+            'password': ParamMeta(ty: TypeCode.string, editor: 'password'),
+          },
+        ),
+        'test_connection': ActionMeta(
+          level: Perm.config,
+          display: 'Test connection',
+          result: const ResultType(TypeCode.map),
+        ),
+        'edit': ActionMeta(
+          level: Perm.config,
+          display: 'Edit',
+          params: {'url': ParamMeta(ty: TypeCode.string)},
+        ),
+        'remove': ActionMeta(level: Perm.config, display: 'Remove'),
+      },
+    )
+    ..initial['$plant/downstream/mqtt-cloud/*/status'] = [
+      at('$plant/downstream/mqtt-cloud/factory/status', const VStr('waiting')),
+    ]
+    ..initial['$plant/downstream/mqtt-cloud/*/error'] = [
       at(
-        '$plant/downstream/uplink/mqtt-cloud/error',
+        '$plant/downstream/mqtt-cloud/factory/error',
         const VStr('connection refused'),
       ),
-    ]
-    ..initial['$plant/downstream/uplink/*/backlog'] = [
-      at('$plant/downstream/uplink/mqtt-cloud/backlog', const VInt(3)),
     ]
     ..metas['$_sys/links/modbus'] = NodeMeta(
       attr: {'driver': const VStr('modbus')},
@@ -126,10 +184,10 @@ void sitesBroker(FakeWyrmApi api) {
       attr: {
         'outputs': Value.from([
           {
-            'link': 'uplink',
-            'driver': '',
-            'builtin': true,
-            'title': 'Platform upstreams',
+            'link': 'mqtt-cloud',
+            'driver': 'uplink-mqtt',
+            'builtin': false,
+            'title': 'MQTT broker (UNS)',
             'category': 'Platforms',
             'direction': 'out',
           },
@@ -161,7 +219,17 @@ void sitesBroker(FakeWyrmApi api) {
     ..invokes['$_sys/quarantine ▸ deauthorize'] = const [VNull()]
     ..invokes['$_sys/quarantine/field-x ▸ reject'] = const [VNull()]
     ..invokes['$_sys/quarantine/line2 ▸ reject'] = const [VNull()]
-    ..invokes['$_sys/quarantine/line2 ▸ approve'] = const [VNull()];
+    ..invokes['$_sys/quarantine/line2 ▸ approve'] = const [VNull()]
+    // the platform link's actions (ADR 0074) and its grant (ADR 0013)
+    ..invokes['$plant/downstream/mqtt-cloud ▸ add_upstream'] = const [VNull()]
+    ..invokes['$plant/downstream/mqtt-cloud/factory ▸ remove'] = const [
+      VNull(),
+    ]
+    ..invokes['$plant/downstream/mqtt-cloud/factory ▸ test_connection'] =
+        const [
+          VMap({'ok': VBool(false), 'error': VStr('connection refused')}),
+        ]
+    ..invokes['$_sys/links/mqtt-cloud ▸ grant'] = const [VNull()];
 }
 
 /// [s] with the sites `plant` reaches: `line3` relayed below `line1`.

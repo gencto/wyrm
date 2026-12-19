@@ -35,6 +35,9 @@ class ApplyLiveValuesAction extends Action {
         root,
         outputs: {
           for (final o in [...?peers.outputs]) o.path,
+          // the upstreams of the output picked show the same leaves
+          if (peers.outputTree case final tree?)
+            for (final u in tree.upstreams) '${tree.link}/$u',
         },
       );
     }

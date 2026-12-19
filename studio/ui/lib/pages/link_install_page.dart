@@ -52,6 +52,7 @@ class LinkInstallPage extends StatelessWidget {
     this.onAccept,
     this.onSecret,
     this.onResult,
+    this.onGrant,
     this.onStep,
     this.onBack,
     this.onNext,
@@ -86,6 +87,10 @@ class LinkInstallPage extends StatelessWidget {
   /// The passphrase of the target step, as it is typed.
   final ValueChanged<String>? onSecret;
   final ValueChanged<InstallResultAction>? onResult;
+
+  /// *Grant access* under the result of a link that reads only what it
+  /// is granted: the composer opens the grant's form.
+  final VoidCallback? onGrant;
 
   /// Back to a done step; null when no step can be picked.
   final ValueChanged<InstallStepKey>? onStep;
@@ -768,10 +773,29 @@ class _Center extends StatelessWidget {
             detail: vm.said ?? (done ? null : S.current.installNoWords),
           ),
         ),
+        if (done && vm.readsByGrant) ...[
+          Gaps.sm,
+          Notice(
+            vm: NoticeVm(
+              tone: Tone.warn,
+              message: [
+                S.current.installReadsNothing(vm.name ?? ''),
+                if (vm.commandsByGrant) S.current.outputCommandsNeedWrite,
+              ].join(' '),
+            ),
+          ),
+        ],
         Gaps.md,
         Wrap(
           spacing: 10,
+          runSpacing: AppSpacing.sm,
           children: [
+            if (done && vm.offersGrant)
+              Button.primary(
+                label: S.current.actGrant,
+                icon: AppIcon.actionGrant,
+                onPressed: page.onGrant,
+              ),
             for (final a in InstallResultAction.of(r))
               Button.secondary(
                 label: a.label,

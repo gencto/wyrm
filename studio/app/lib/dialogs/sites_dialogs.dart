@@ -5,7 +5,10 @@ import 'package:business/redux/peers/actions/add_upstream_action.dart';
 import 'package:business/redux/peers/actions/authorize_broker_action.dart';
 import 'package:business/redux/peers/actions/deauthorize_broker_action.dart';
 import 'package:business/redux/peers/actions/issue_site_token_action.dart';
+import 'package:business/redux/peers/actions/retrieve_output_tree_action.dart';
 import 'package:business/redux/quarantine/actions/reject_quarantine_action.dart';
+import 'package:business/wyrm/labels.dart';
+import 'package:business/wyrm/sites.dart';
 import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:models/site_node.dart';
@@ -14,10 +17,13 @@ import 'package:ui/forms/param_form.dart';
 import 'package:ui/overlays/confirm_dialog.dart';
 import 'package:ui/overlays/log_view.dart';
 import 'package:ui/overlays/panel_dialog.dart';
+import 'package:ui/pages/sites_page.dart';
 import 'package:ui/theme/sizes.dart';
 
 import '../common/app_store.dart';
 import '../common/forms.dart';
+import 'link_dialogs.dart';
+import 'node_action_dialog.dart';
 
 /// The selectors over the store's state now.
 class _Sel with Selectors, StateAlone {
@@ -181,5 +187,90 @@ Future<FieldRefusal?> approveBroker(
   final node = picked.name;
   return sendForm(
     store.dispatchAndWait(AuthorizeBrokerAction(node, plainArgs(values))),
+  );
+}
+
+/// What the inspector of an output asks for ([ask]): a new upstream of a
+/// platform link (the form of its `add_upstream`), an action of one of
+/// its upstreams, or a grant for the link. Each form is the tree's own
+/// (`runNodeAction`) or the grant form of Links; the output's tree is read
+/// again once it went through.
+Future<void> askOutput(BuildContext context, OutputAsk ask) {
+  final root = _Sel(AppStore.of(context).state).site.root ?? '';
+  final node = '$root/downstream/${ask.link}';
+  return switch (ask) {
+    OutputAskAdd() => runNodeAction(
+      context,
+      node,
+      addUpstreamAction,
+      then: RetrieveOutputTreeAction.new,
+    ),
+    OutputAskAction(:final upstream, :final action) => _upstreamAction(
+      context,
+      '$node/$upstream',
+      upstream,
+      action,
+    ),
+    OutputAskGrant(:final link, :final commands) => showLinkGrant(
+      context,
+      link,
+      root,
+      path: siteDownstreamPath,
+      commands: commands,
+      then: RetrieveOutputTreeAction.new,
+    ),
+  };
+}
+
+/// Runs [action] of the upstream [upstream] (its node [key]) as the tree
+/// offers it: one with parameters through its form, one without (a
+/// removal) after a yes, one that answers (a connection test) at once,
+/// with its answer shown.
+Future<void> _upstreamAction(
+  BuildContext context,
+  String key,
+  String upstream,
+  String action,
+) async {
+  final store = AppStore.of(context);
+  final offered = _Sel(
+    store.state,
+  ).peers.siteDetail.offered(upstream, action);
+  if (offered == null) {
+    return;
+  }
+  final label = labelOf(offered.name, display: offered.display);
+  var ran = false;
+  await runNodeAction(
+    context,
+    key,
+    action,
+    confirm: offered.asks || offered.answers
+        ? null
+        : S.current.outputRunConfirm(label, upstream),
+    then: () {
+      ran = true;
+      return RetrieveOutputTreeAction();
+    },
+  );
+  if (!ran || !offered.answers || !context.mounted) {
+    return;
+  }
+  final answer =
+      store.state.nodes.answers[InvokeNodeAction.resultId(key, action)];
+  await showDialog<void>(
+    context: context,
+    builder: (_) => PanelDialog(
+      title: label,
+      width: AppSizes.wideFormDialog,
+      note: upstream,
+      child: SizedBox(
+        height: AppSizes.tokenLog,
+        child: LogView(
+          lines: answer?.lines.unlock ?? const [],
+          empty: S.current.outputNoAnswer,
+        ),
+      ),
+    ),
   );
 }

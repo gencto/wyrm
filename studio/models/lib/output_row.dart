@@ -7,19 +7,15 @@ part 'output_row.freezed.dart';
 
 /// One row of `attr.outputs` on `sys/upstream` (ADR 0056): a link whose
 /// data leaves the site. Its state is not in the row: it is read from the
-/// link's own `sys/links/<id>` and, per target, from its nodes.
+/// link's own `sys/links/<id>` and from its node.
 @freezed
 abstract class OutputRow with _$OutputRow {
   const factory OutputRow({
     /// The link id: its tree is `downstream/<link>`.
     required String link,
 
-    /// Its driver (`pkg:<name>` for a package); empty for a link built into
-    /// the broker.
+    /// Its driver (`pkg:<name>` for a package).
     @Default('') String driver,
-
-    /// Built into the broker (`uplink`): not in `sys/links`, no state there.
-    @Default(false) bool builtin,
 
     /// The broker's title of it; empty when it has none (`ui` then names
     /// the output by its link).
