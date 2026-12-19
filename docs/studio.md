@@ -396,7 +396,7 @@ Boards: *Studio · Sites*, *Sites · Chain, a broker waits*, *Sites · Star*, *S
 
 | Node | Facts | Calls |
 |---|---|---|
-| upstream | url, status, certificate, our key hash | `set('sys/upstream/<u>/enabled', bool)`, `set(…/allow_config, bool)`, `invoke('sys/upstream/<u>', 'remove')`; add: `invoke('sys/upstream', 'add', {name, url, ca, token, enabled})` |
+| upstream | url, status, certificate, our key hash | `set('sys/upstream/<u>/enabled', bool)`, `set(…/allow_config, bool)`, `set(…/allow_flow_config, bool)` (ADR 0075; no UI yet), `invoke('sys/upstream/<u>', 'remove')`; add: `invoke('sys/upstream', 'add', {name, url, ca, token, enabled})` |
 | this broker | listeners, version, counts | `invoke('sys/tokens', 'add', {count, hours})` → token shown once |
 | downstream broker | admitted how, relays, rights it gives | open its tree; `invoke('sys/quarantine', 'deauthorize', {link: <site>})` |
 | broker waiting | relays (`via`), key hash to compare | `invoke('sys/quarantine', 'authorize', {dsid, group, name, via})`, `reject` |
