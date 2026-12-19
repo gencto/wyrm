@@ -12,6 +12,7 @@ import '../../../wyrm/decode/broker_text.dart';
 import '../../../wyrm/decode/catalog_rows.dart';
 import '../../../wyrm/decode/link_info.dart';
 import '../../../wyrm/decode/outputs.dart';
+import '../../../wyrm/failures.dart';
 import '../../../wyrm/link_directions.dart';
 import '../../app_state.dart';
 import '../../common/action.dart';
@@ -131,7 +132,12 @@ class RetrieveLinksAction extends Action with WaitingAction {
       final meta = await api.meta(base);
       updatesAvailable = updatesAvailableOf(meta).orWarn(base) ?? 0;
       catalog = catalogRowsOf(meta.attr);
-    } on WyrmException {
+    } on WyrmException catch (e) {
+      // a broker lost mid-read fails the read: what is shown stays
+      // (offline.md §4), not a count of none
+      if (lostReach(e)) {
+        rethrow;
+      }
       updatesAvailable = 0;
     }
     // Where each link's data goes (ADR 0056): a broker before it, or a
@@ -139,7 +145,10 @@ class RetrieveLinksAction extends Action with WaitingAction {
     IList<OutputRow>? outputs;
     try {
       outputs = outputRowsOf((await api.meta('$root/sys/upstream')).attr);
-    } on WyrmException {
+    } on WyrmException catch (e) {
+      if (lostReach(e)) {
+        rethrow;
+      }
       outputs = null;
     }
     return _LinksRead(

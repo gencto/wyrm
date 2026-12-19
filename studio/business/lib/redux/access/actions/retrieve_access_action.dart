@@ -46,8 +46,12 @@ Future<AppState?> readAccess(Action a) async {
           companyLabel: u.sourceLabel,
         ),
     ];
-  } on WyrmException {
-    // Not an administrator of the gateway.
+  } on WyrmException catch (e) {
+    // Not an administrator of the gateway; a gateway lost keeps what is
+    // shown (docs/design/specs/offline.md §4).
+    if (lostReach(e)) {
+      rethrow;
+    }
   } on Object catch (e) {
     throw StudioException.hinted(
       ErrorKind.reach,
@@ -66,8 +70,11 @@ Future<AppState?> readAccess(Action a) async {
         grants.add(g);
       }
     }
-  } on WyrmException {
-    // No config on sys.
+  } on WyrmException catch (e) {
+    // No config on sys; a broker lost keeps what is shown.
+    if (lostReach(e)) {
+      rethrow;
+    }
   }
   final audit = <AuditLine>[];
   try {
@@ -79,8 +86,11 @@ Future<AppState?> readAccess(Action a) async {
         audit.add(l);
       }
     }
-  } on WyrmException {
-    // No config on sys.
+  } on WyrmException catch (e) {
+    // No config on sys; a broker lost keeps what is shown.
+    if (lostReach(e)) {
+      rethrow;
+    }
   }
   return a.state.copyWith.access(
     users: users.lock,

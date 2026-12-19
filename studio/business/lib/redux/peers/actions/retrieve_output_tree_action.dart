@@ -6,9 +6,11 @@ import 'package:wyrm_client/wyrm_client.dart' hide Grant;
 
 import '../../../wyrm/decode/link_grants.dart';
 import '../../../wyrm/decode/node_detail.dart';
+import '../../../wyrm/failures.dart';
 import '../../../wyrm/sites.dart';
 import '../../app_state.dart';
 import '../../common/action.dart';
+import '../../site/actions/site_unreached_action.dart';
 
 /// Reads the tree of the output picked on Sites (`peers.outputTree`): the
 /// actions of its node (`downstream/<link>`), its upstreams when it offers
@@ -25,6 +27,20 @@ import '../../common/action.dart';
 class RetrieveOutputTreeAction extends Action {
   @override
   Future<AppState?> reduce() async {
+    try {
+      return await _read();
+    } on WyrmException catch (e) {
+      if (!lostReach(e)) {
+        rethrow;
+      }
+      // Its broker is not there: the tree held stays, shown stale
+      // (docs/design/specs/offline.md §4), not one that offers nothing.
+      dispatchSync(SiteUnreachedAction(site.viewed ?? ''), notify: false);
+      return null;
+    }
+  }
+
+  Future<AppState?> _read() async {
     final root = site.root;
     final pick = peers.sitePicked;
     if (root == null || pick.node != SiteNode.output) {
@@ -85,10 +101,14 @@ class RetrieveOutputTreeAction extends Action {
   /// more than this many folders of a tree that says otherwise.
   static const _mostUpstreams = 32;
 
+  /// A node that does not answer reads as none; a broker lost is thrown.
   static Future<NodeMeta?> _meta(WyrmApi api, String key) async {
     try {
       return await api.meta(key);
-    } on WyrmException {
+    } on WyrmException catch (e) {
+      if (lostReach(e)) {
+        rethrow;
+      }
       return null;
     }
   }
@@ -96,7 +116,10 @@ class RetrieveOutputTreeAction extends Action {
   static Future<List<Child>> _children(WyrmApi api, String key) async {
     try {
       return await api.children(key);
-    } on WyrmException {
+    } on WyrmException catch (e) {
+      if (lostReach(e)) {
+        rethrow;
+      }
       return const [];
     }
   }

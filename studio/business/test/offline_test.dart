@@ -8,6 +8,7 @@ import 'package:business/redux/login/actions/set_password_action.dart';
 import 'package:business/redux/login/actions/set_user_action.dart';
 import 'package:business/redux/nodes/actions/list_failed_action.dart';
 import 'package:business/redux/nodes/actions/set_children_action.dart';
+import 'package:business/redux/peers/actions/retrieve_peers_action.dart';
 import 'package:business/redux/site/actions/follow_sites_action.dart';
 import 'package:business/redux/site/actions/set_connected_action.dart';
 import 'package:business/redux/site/actions/switch_site_action.dart';
@@ -192,6 +193,27 @@ void main() {
         ),
       );
       expect(ExplorerView(s.state).childrenOf(parent), isEmpty);
+    });
+
+    test('the Sites map keeps what it drew when its broker is lost', () async {
+      await followEdge();
+      await s.dispatchAndWait(SwitchSiteAction('edge'));
+      await settle(20);
+      api.children_['wy/edge/downstream'] = [broker('plant')];
+      await s.dispatchAndWait(RetrievePeersAction());
+      List<String> drawn() => [
+        for (final p in s.state.peers.table.values) p.site,
+      ];
+      final before = drawn();
+      expect(before, contains('plant'));
+
+      api.errors
+        ..['wy/edge/sys/upstream'] = lost
+        ..['wy/edge/downstream'] = lost;
+      await s.dispatchAndWait(RetrievePeersAction());
+      expect(drawn(), before);
+      expect(siteReachOf(s.state, 'edge'), SiteReach.away);
+      expect(SelectSite(s.state).viewedStale, StaleReason.away);
     });
 
     test('its broker says it is gone, then back: the switcher marks it and '
