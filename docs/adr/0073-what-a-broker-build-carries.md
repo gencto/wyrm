@@ -84,10 +84,10 @@ request. `links/official.json` already names the forms of each link; its
 
 ### 4. Not decided here
 
-- **The framework's generic core.** Making the driver framework's core
-  non-generic (a typed shell over a shared `dyn` core) should cut the cost of
-  each built-in link to its own code. It is the larger gain for `full` and a
-  change of the core alone; measured and decided on its own.
+- **The framework's generic core.** Done 2026-12-19 (ADR 0004 amendment of
+  that day): the driver framework and the link runtime are compiled once for
+  all links. `full` went from 87.2 MiB to 76.1 MiB with no change in the
+  framework's bench and no change in a link.
 - **`uplink` as one link per platform**, as the messengers are (ADR 0039):
   a core crate and a link for MQTT, Sparkplug, ThingsBoard, Azure, AWS and
   Home Assistant. The owner is weighing it. It changes `downstream/uplink`,
