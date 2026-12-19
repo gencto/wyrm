@@ -1929,3 +1929,300 @@ async fn two_brokers_isolation() {
     let _ = c_stop.send(());
     c_task.await.unwrap().unwrap();
 }
+
+/// A flow at `config` on `central` that adds a watch group on `site` every second.
+fn config_flow(id: &str, target: &str, group: &str) -> Value {
+    let m = |kv: Vec<(&str, Value)>| {
+        Value::Map(
+            kv.into_iter()
+                .map(|(k, v)| (k.to_owned(), v))
+                .collect::<BTreeMap<_, _>>(),
+        )
+    };
+    m(vec![
+        ("id", Value::from(id)),
+        ("version", Value::UInt(1)),
+        (
+            "nodes",
+            m(vec![(
+                "cmd",
+                m(vec![
+                    ("type", Value::from("invoke")),
+                    ("path", Value::from(target)),
+                    ("action", Value::from("add_watch_group")),
+                    ("args", m(vec![("name", Value::from(group))])),
+                    ("interval_ms", Value::UInt(1000)),
+                ]),
+            )]),
+        ),
+        ("permissions", m(vec![("maxperm", Value::from("config"))])),
+    ])
+}
+
+/// `deploy {def}` on central through a gateway connection: the gateway adds the proofs.
+async fn deploy(
+    conn: &wyrm_gateway_client::Conn,
+    def: Value,
+) -> Result<Option<Value>, wyrm_gateway_client::Error> {
+    let args = Value::Map(BTreeMap::from([("def".to_owned(), def)]));
+    conn.invoke("wy/central/dataflows", "deploy", args).await
+}
+
+/// `stats.commands.<what>` of flow `id` on central.
+async fn flow_commands(c: &WyrmClient, id: &str, what: &str) -> u64 {
+    let Some(Value::Map(v)) = last_val(c, &format!("wy/central/dataflows/{id}")).await else {
+        return 0;
+    };
+    match v.get("stats") {
+        Some(Value::Map(s)) => match s.get("commands") {
+            Some(Value::Map(n)) => match n.get(what) {
+                Some(Value::UInt(x)) => *x,
+                _ => 0,
+            },
+            _ => 0,
+        },
+        _ => 0,
+    }
+}
+
+/// ADR 0075: a dataflow on `central` runs config actions on the brokers below it, where each
+/// allows it. `central → edge → plant` with both switches on every hop; `central → side →
+/// farm` where `side` allows `config` but not its flows (and `farm` allows everything). A
+/// target refused below shows on central as `commands.error`; only the deployer's re-check
+/// counts in `commands.refused`.
+#[tokio::test(flavor = "multi_thread")]
+async fn flows_configure_brokers_below() {
+    let key = ed25519_dalek::SigningKey::from_bytes(&SEED);
+    let admin = hex::encode(key.verifying_key().to_bytes());
+    let own = |seed: u8| {
+        hex::encode(
+            ed25519_dalek::SigningKey::from_bytes(&[seed; 32])
+                .verifying_key()
+                .to_bytes(),
+        )
+    };
+    let dirs: BTreeMap<&str, PathBuf> = ["central", "edge", "plant", "side", "farm"]
+        .into_iter()
+        .map(|s| (s, temp_dir(&format!("fc-{s}"))))
+        .collect();
+    let tcp: BTreeMap<&str, u16> = dirs.keys().map(|s| (*s, free_port())).collect();
+    let quic: BTreeMap<&str, u16> = ["central", "edge", "side"]
+        .into_iter()
+        .map(|s| (s, free_port()))
+        .collect();
+    let c_gw = free_port();
+    let cfg = |text: String| Config::from_json5(&text).unwrap();
+    let both = |e: String| e.replace(" }", ", allow_config: true, allow_flow_config: true }");
+    let central = cfg(format!(
+        r#"{{ site: "central", data_dir: "{}", listen: ["tcp/127.0.0.1:{}"],
+              admin_keys: ["{admin}"], metrics_interval_ms: 1000,
+              gateway: {{ listen: "127.0.0.1:{c_gw}", admin_user: "root" }},
+              peers: {{ listen: "quic/127.0.0.1:{}",
+                        downstream: [{{ site: "edge", via: ["plant"] }},
+                                     {{ site: "side", via: ["farm"] }}] }} }}"#,
+        dirs["central"].display(),
+        tcp["central"],
+        quic["central"],
+    ));
+    let middle = |site: &str, seed: u8, up: String, below: &str| {
+        cfg(format!(
+            r#"{{ site: "{site}", data_dir: "{}", listen: ["tcp/127.0.0.1:{}"],
+                  admin_keys: ["{}"],
+                  peers: {{ listen: "quic/127.0.0.1:{}", upstream: [{up}],
+                            downstream: [{{ site: "{below}" }}] }} }}"#,
+            dirs[site].display(),
+            tcp[site],
+            own(seed),
+            quic[site],
+        ))
+    };
+    let leaf = |site: &str, seed: u8, up: String| {
+        cfg(format!(
+            r#"{{ site: "{site}", data_dir: "{}", listen: ["tcp/127.0.0.1:{}"],
+                  admin_keys: ["{}"], peers: {{ upstream: [{up}] }} }}"#,
+            dirs[site].display(),
+            tcp[site],
+            own(seed),
+        ))
+    };
+    let exe: PathBuf = env!("CARGO_BIN_EXE_wyrmd").into();
+    // upstream sites first: opening one issues the certificates of the sites below it
+    let env_lock = GATEWAY_ENV.lock().await;
+    std::env::set_var(wyrmd::GATEWAY_ADMIN_PASSWORD_ENV, "below-root-pw");
+    let central = open_daemon(central, exe.clone()).unwrap();
+    drop(env_lock);
+    let gw = central.gateway().unwrap();
+    gw.add_user("ops", "ops-password-2026", vec!["admin".into()])
+        .unwrap();
+    let up = |to: &str, me: &str| upstream_entry(to, quic[to], &dirs[to], me);
+    let edge = open_daemon(
+        middle("edge", 21, both(up("central", "edge")), "plant"),
+        exe.clone(),
+    )
+    .unwrap();
+    // side lets central run sys actions, not central's flows
+    let side_up = up("central", "side").replace(" }", ", allow_config: true }");
+    let side = open_daemon(middle("side", 22, side_up, "farm"), exe.clone()).unwrap();
+    let plant = open_daemon(leaf("plant", 23, both(up("edge", "plant"))), exe.clone()).unwrap();
+    let farm = open_daemon(leaf("farm", 24, both(up("side", "farm"))), exe).unwrap();
+    let mut senders = Vec::new();
+    let mut tasks = Vec::new();
+    for d in [central, edge, side, plant, farm] {
+        let (tx, rx) = oneshot::channel::<()>();
+        senders.push(tx);
+        tasks.push(tokio::spawn(d.run_until(async {
+            let _ = rx.await;
+        })));
+    }
+    let c = WyrmClient::new(loopback_session(tcp["central"]).await)
+        .with_timeout(Duration::from_secs(3));
+    let login = |user: &'static str, pw: &'static str| async move {
+        wyrm_gateway_client::Gateway::login(&format!("http://127.0.0.1:{c_gw}"), user, pw)
+            .await
+            .expect("gateway login")
+            .connect()
+            .await
+            .unwrap()
+    };
+    let root = login("root", "below-root-pw").await;
+    let groups = |site: &'static str| {
+        let root = &root;
+        async move {
+            root.children(&format!("wy/{site}/sys/history"))
+                .await
+                .ok()
+                .map(|v| v.into_iter().map(|(n, _)| n).collect::<Vec<_>>())
+        }
+    };
+    // every site below is up and reachable through central
+    for site in ["edge", "plant", "side", "farm"] {
+        eventually(&format!("{site}'s history from central"), 40, || async {
+            groups(site).await
+        })
+        .await;
+    }
+
+    // the flow's own site: never config there (no sys target, no device at config)
+    let e = deploy(&root, config_flow("own", "wy/central/sys/history", "g_own"))
+        .await
+        .expect_err("a config flow on its own site");
+    assert!(e.is(wyrm_core::Status::InvalidParameter), "{e}");
+    let e = deploy(&root, config_flow("own2", "downstream/x", "g_own"))
+        .await
+        .expect_err("a config flow on its own devices");
+    assert!(e.to_string().contains("sites below"), "{e}");
+    // a site that is not below: refused at deploy
+    let e = deploy(&root, config_flow("far", "wy/nowhere/sys/history", "g_far"))
+        .await
+        .expect_err("a site not below");
+    assert!(e.to_string().contains("not a site below"), "{e}");
+
+    // one flow per site below; central publishes its flow key from the first one on
+    for (id, site) in [
+        ("fe", "edge"),
+        ("fp", "plant"),
+        ("fs", "side"),
+        ("ff", "farm"),
+    ] {
+        let target = format!("wy/{site}/sys/history");
+        deploy(&root, config_flow(id, &target, &format!("g_{site}")))
+            .await
+            .unwrap_or_else(|e| panic!("deploy {id}: {e}"));
+    }
+    // the key travels where every hop allows it, and only there
+    eventually(
+        "plant learns central's flow key through edge",
+        60,
+        || async {
+            signer_sites(&c, "plant", "flow_config")
+                .await
+                .contains(&"central".to_owned())
+                .then_some(())
+        },
+    )
+    .await;
+    assert!(signer_sites(&c, "edge", "flow_config")
+        .await
+        .contains(&"central".to_owned()));
+    // with both switches on every hop: edge directly, plant through edge
+    for site in ["edge", "plant"] {
+        let g = format!("g_{site}");
+        eventually(&format!("central's flow configures {site}"), 30, || async {
+            groups(site).await.filter(|n| n.contains(&g))
+        })
+        .await;
+    }
+    // side does not allow central's flows: it trusts and passes on no flow key; farm allows
+    // side, but no hop above it passed central's key on (every hop decides)
+    assert!(signer_sites(&c, "side", "flow_config").await.is_empty());
+    assert!(signer_sites(&c, "farm", "flow_config").await.is_empty());
+    for (id, site) in [("fs", "side"), ("ff", "farm")] {
+        assert!(
+            !groups(site).await.unwrap().contains(&format!("g_{site}")),
+            "{site} took a command of central's flow"
+        );
+        // refused below: an error of the command on central, not the deployer's re-check
+        eventually(&format!("{id}'s commands refused below"), 20, || async {
+            (flow_commands(&c, id, "error").await > 0).then_some(())
+        })
+        .await;
+        assert_eq!(flow_commands(&c, id, "refused").await, 0);
+    }
+    // each broker shows its switch under sys/upstream/<u>
+    for (site, on) in [("edge", true), ("side", false)] {
+        assert_eq!(
+            last_val(
+                &c,
+                &format!("wy/{site}/sys/upstream/central/allow_flow_config")
+            )
+            .await,
+            Some(Value::Bool(on)),
+            "{site}"
+        );
+    }
+    // but side lets central's users run sys actions (allow_config): only flows are held back
+    root.invoke(
+        "wy/side/sys",
+        "get_permissions",
+        Value::Map(BTreeMap::new()),
+    )
+    .await
+    .expect("side's sys from central's admin");
+
+    // the deployer's re-check: a user deploys, then loses config on edge
+    let ops = login("ops", "ops-password-2026").await;
+    deploy(&ops, config_flow("fr", "wy/edge/sys/history", "g_ops"))
+        .await
+        .expect("ops deploys");
+    eventually("ops's flow configures edge", 30, || async {
+        groups("edge")
+            .await
+            .filter(|n| n.contains(&"g_ops".to_owned()))
+    })
+    .await;
+    assert_eq!(flow_commands(&c, "fr", "refused").await, 0);
+    gw.set_roles("ops", vec!["viewer".into()]).unwrap();
+    eventually("ops's flow refused after the role change", 30, || async {
+        (flow_commands(&c, "fr", "refused").await > 0).then_some(())
+    })
+    .await;
+    // the flow runs on (state 0 = running, spec 06); a refused command is also the block's
+    // `error` (its event fires), so `error` counts it too
+    let Some(Value::Map(v)) = last_val(&c, "wy/central/dataflows/fr").await else {
+        panic!("fr's ~val");
+    };
+    assert_eq!(v.get("state"), Some(&Value::UInt(0)), "{v:?}");
+    // root's flow on edge is not touched by that
+    let before = flow_commands(&c, "fe", "refused").await;
+    assert_eq!(before, 0);
+
+    drop(ops);
+    drop(root);
+    let _ = c.session().close().await;
+    for tx in senders.into_iter().rev() {
+        let _ = tx.send(());
+    }
+    for t in tasks.into_iter().rev() {
+        t.await.unwrap().unwrap();
+    }
+}

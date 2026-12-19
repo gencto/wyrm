@@ -460,4 +460,36 @@ mod tests {
         assert!(trusted("sys").is_empty());
         assert!(ctl.signing_keys().flow_config.is_empty());
     }
+
+    /// The same switches from `wyrmd.json5` (`PeerConfig`, merged with the runtime peers).
+    #[test]
+    fn flow_keys_from_above_by_the_config_file() {
+        let ctl = control("flow-config-json5", false, |_| {});
+        let flow = key(31);
+        let conf = |flow_config_from: Vec<String>| crate::control::PeerConfig {
+            peers: acl::Peers {
+                upstream: vec!["central".into()],
+                config_from: vec!["central".into()],
+                flow_config_from,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        ctl.set_peers(conf(Vec::new()));
+        ctl.apply(Op::SetSigners {
+            upstream: "central".into(),
+            keys: one("central", key(30)),
+            config: one("central", key(30)),
+            flow_config: one("central", flow),
+        })
+        .unwrap();
+        assert!(ctl.upstream_flow_trust("sys").is_empty());
+        ctl.set_peers(conf(vec!["central".into()]));
+        let keys = ctl.upstream_flow_trust("sys");
+        assert_eq!(keys.iter().map(|k| k.key).collect::<Vec<_>>(), [flow]);
+        assert_eq!(
+            ctl.signing_keys().flow_config.keys().collect::<Vec<_>>(),
+            ["central"]
+        );
+    }
 }

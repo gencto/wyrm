@@ -218,6 +218,14 @@ impl Link for Admin {
                     "allow_flow_config: true or false",
                 ));
             };
+            // the broker below decides what its upstream's flows may do (ADR 0075): never a
+            // caller from that upstream, whose `allow_config` lets its set through the ACL
+            if who.signer.is_some() {
+                return Err(LinkError::new(
+                    Status::PermissionDenied,
+                    "allow_flow_config is set on this broker itself, not through its upstream",
+                ));
+            }
             return self.allow_flow_config(site, on, &sub_of(who)).await;
         }
         let Some(option) = OptionName::from_name(path) else {
