@@ -365,32 +365,25 @@ class StudioFrame extends StatelessWidget {
   /// A key below the site (`downstream/plc1/t1`).
   static String _relative(String key) => key.split('/').skip(2).join('/');
 
-  /// [detail] of a site whose broker does not answer: `offline · via edge`.
-  static String? _away(String? detail, {required bool away}) =>
-      !away ? detail : [S.current.legendOffline, ?detail].join(' · ');
-
   TopBarVm get _topBar {
     final s = S.current;
     final siteAway = vm.sites.any((c) => c.away && c.site == vm.site);
     return TopBarVm(
       site: vm.site,
-      siteDetail: _away(
-        vm.via.isEmpty
-            ? (vm.home ? s.thisBroker : null)
-            : s.viaSite(vm.via.join(' · ')),
-        away: siteAway,
-      ),
+      siteDetail: vm.via.isEmpty
+          ? (vm.home ? s.thisBroker : null)
+          : s.viaSite(vm.via.join(' · ')),
       sites: [
         for (final c in vm.sites)
           SiteItemVm(
             site: c.site,
             current: c.site == vm.site,
             away: c.away,
-            detail: _away(switch (c.tie) {
+            detail: switch (c.tie) {
               SiteTie.self => s.thisBroker,
               SiteTie.upstream => s.upstream,
               SiteTie.downstream => c.via == null ? null : s.viaSite(c.via!),
-            }, away: c.away),
+            },
           ),
       ],
       connected: vm.connected,
@@ -519,6 +512,7 @@ class StudioFrame extends StatelessWidget {
           search: s.searchHint,
           review: s.reviewAndApply,
           reviewShort: s.review,
+          offline: s.legendOffline,
         ),
         onSite: onSite,
         onSearch: search,

@@ -7,11 +7,19 @@ import 'package:flutter/widgets.dart';
 abstract final class AppSpacing {
   /// No space, where a constructor asks for every side.
   static const double none = 0;
+
   static const double xs = 4;
   static const double sm = 8;
   static const double md = 16;
   static const double lg = 24;
   static const double xl = 32;
+
+  /// Between the parts of a site in the switcher: its mark, name, route
+  /// and state.
+  static const double siteParts = 10;
+
+  /// Between a site's name and the route under it.
+  static const double siteLines = 2;
 
   // The flow editor's gaps off the scale, named for what they part
   // (studio/docs/design/specs/flow-editor.md).
@@ -605,6 +613,10 @@ abstract final class Insets {
 
   /// Inside a row of a menu (the account's, a node's, the flow canvas's).
   static const menuItem = EdgeInsets.symmetric(horizontal: 14);
+
+  /// Before the route under a site's name in the list of sites: the width
+  /// of the row's mark and the gap after it.
+  static const siteRoute = EdgeInsets.only(left: 18);
 
   /// Inside a box set into a card or a sheet: a note, a tile, a section,
   /// the trend's tip.

@@ -16,8 +16,28 @@ abstract final class AppSizes {
   /// the node's name keeps the rest of the pill.
   static const double siteNodeTag = 72;
 
-  /// A menu's width (the account menu, a node's menu).
+  /// A menu's width (the account menu, a node's menu, the list of sites).
   static const double menu = 300;
+
+  /// The widest the top bar's site switcher grows: a site's name and its
+  /// route are user text.
+  static const double siteSwitcher = 320;
+
+  /// The room the top bar keeps beside the site switcher for its search
+  /// box, and as much again for the space after it: the box with its
+  /// glyph alone.
+  static const double topBarSearchMin = 44;
+
+  /// The least room a site's name needs in the switcher; with less the
+  /// switcher is its mark and its chevron, the name in the tooltip.
+  static const double siteNameMin = 24;
+
+  /// The least room the route of the site (`via edge`) needs in the
+  /// switcher; with less it is left to the tooltip.
+  static const double siteRoute = 64;
+
+  /// A row of the list of sites: a name, and its route under it.
+  static const double siteRow = 50;
 
   /// The Assistant drawer over Explorer (⌘J, board *AssistantDrawer*).
   static const double assistantDrawer = 420;
