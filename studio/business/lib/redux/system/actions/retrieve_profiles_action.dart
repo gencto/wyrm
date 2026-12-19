@@ -3,8 +3,10 @@ import 'package:models/call_refusal.dart';
 import 'package:models/profile_info.dart';
 import 'package:wyrm_client/wyrm_client.dart';
 
+import '../../../wyrm/failures.dart';
 import '../../app_state.dart';
 import '../../common/action.dart';
+import '../../site/actions/site_unreached_action.dart';
 
 /// The device profiles the admin publishes: the names under `pub` and the
 /// point count of each `pub/<name>/~meta`.
@@ -24,6 +26,12 @@ class RetrieveProfilesAction extends Action with WaitingAction {
     try {
       names = await api.children('$root/pub');
     } on WyrmException catch (e) {
+      if (lostReach(e)) {
+        // Its broker is not there: the profiles read before stay, shown
+        // stale (docs/design/specs/offline.md §4).
+        dispatchSync(SiteUnreachedAction(site.viewed ?? ''));
+        return null;
+      }
       return state.copyWith.system(
         profiles: const IListConst([]),
         profilesNote: CallRefusal(status: e.status, message: e.message),

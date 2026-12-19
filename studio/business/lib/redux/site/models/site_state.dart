@@ -61,5 +61,18 @@ abstract class SiteState with _$SiteState {
     /// connected or removed there is in the choices without a new login
     /// (`FollowSitesAction`). Null while the shell is not shown.
     LiveSet? follow,
+
+    /// When the gateway socket was lost; null while it is up
+    /// (docs/design/specs/offline.md §2, case A).
+    DateTime? lostAt,
+
+    /// The sites whose reads failed because their broker could not be
+    /// reached while the socket stayed up, and since when (case B by a
+    /// failure); a site leaves it when an answer of its own comes.
+    @Default(IMapConst({})) IMap<String, DateTime> unreached,
+
+    /// The sites whose tables were filled from the answer cache and not
+    /// answered since, and when the cache took them (§3).
+    @Default(IMapConst({})) IMap<String, DateTime> cachedAt,
   }) = _SiteState;
 }

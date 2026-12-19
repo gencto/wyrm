@@ -3,6 +3,7 @@ import 'package:models/hist_point.dart';
 import 'package:wyrm_client/wyrm_client.dart';
 
 import '../../../wyrm/decode/hist_point.dart';
+import '../../../wyrm/failures.dart';
 import '../../../wyrm/history_steps.dart';
 import '../../app_state.dart';
 import '../../common/action.dart';
@@ -55,8 +56,17 @@ class LoadTrendExtremesAction extends Action {
           limit: 1000,
         );
         return [for (final r in rows) histPointOf(r)].lock;
-      } on WyrmException {
-        return const IListConst([]);
+      } on WyrmException catch (e) {
+        // A broker that is not there keeps the extremes drawn, shown
+        // stale (docs/design/specs/offline.md §4).
+        final held = detail ? historian.detail : null;
+        final low = agg == 'min';
+        return lostReach(e)
+            ? (low
+                      ? (held?.low ?? historian.low)
+                      : (held?.high ?? historian.high))[key] ??
+                  const IListConst([])
+            : const IListConst([]);
       }
     }
 

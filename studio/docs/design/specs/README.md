@@ -32,6 +32,7 @@ One screen per pull request. The golden of every frame is committed with it.
 | Assistant chat | [assistant.md](assistant.md) | `AssistantAsk`, `Assistant`, `AssistantRun`, `AssistantDone`, `AssistantFailed`, `AssistantRights`, `AssistantDrawer` |
 | Updates and backups | [updates-backups.md](updates-backups.md) | `LinkUpdate*`, `LinkBackup`, `BrokerUpdate*`, `Backup*` |
 | App icon | [app-icon.md](app-icon.md) | `AppIcon` |
+| Offline: stale answers and the answer cache | [offline.md](offline.md) | none yet (goldens `offline_*`) |
 | Sites › Up (outputs, platform links) | [sites.md](sites.md) | `Sites` (no frame of a platform link yet: goldens `sites_platform*`, `install_platform_result`) |
 
 The other screens follow the same template: Regions, Words, Controls, Selection and menus, States, Checklist, Found in the app.

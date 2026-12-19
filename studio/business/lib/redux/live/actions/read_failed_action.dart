@@ -6,12 +6,15 @@ import '../../app_state.dart';
 import '../../common/action.dart';
 import '../../nodes/actions/retry_read_action.dart';
 import '../../problems/actions/add_problem_action.dart';
+import '../../site/actions/site_unreached_action.dart';
 import 'set_read_failed_action.dart';
 
 /// The subscription of [key] failed with [error]: the `read failed` mark on
 /// its row and a quiet problem (docs/design/specs/errors.md §4), in one
-/// state. A stream that lost its broker is one problem per site (its toast
-/// stays until values come again), not one per key. A key the user may not
+/// state; a broker that cannot be reached marks its site unreached
+/// instead, and the value held is shown stale (offline.md §4). A stream
+/// that lost its broker is one problem per site (its toast stays until
+/// values come again), not one per key. A key the user may not
 /// read is a line in Problems and the mark on its row, without a toast: a
 /// folder of such points must not raise fifty.
 class ReadFailedAction extends Action {
@@ -34,11 +37,17 @@ class ReadFailedAction extends Action {
         step: const .known(.subscribe),
       ).copyWith(key: key),
     };
-    dispatchSync(
-      SetReadFailedAction(key, e.status?.name ?? e.report?.type ?? 'failed'),
-      notify: false,
-    );
     final lost = e.kind == ErrorKind.reach && e.site != null;
+    if (lost && site.reachedThrough(e.site!)) {
+      // Its broker is not there: the value held stays, shown stale with
+      // its age (docs/design/specs/offline.md §4), not hidden.
+      dispatchSync(SiteUnreachedAction(e.site!), notify: false);
+    } else {
+      dispatchSync(
+        SetReadFailedAction(key, e.status?.name ?? e.report?.type ?? 'failed'),
+        notify: false,
+      );
+    }
     dispatchSync(
       AddProblemAction(
         lost

@@ -5,6 +5,7 @@ import 'package:wyrm_client/wyrm_client.dart';
 
 import '../../../wyrm/decode/hist_point.dart';
 import '../../../wyrm/decode/node_detail.dart';
+import '../../../wyrm/failures.dart';
 import '../../../wyrm/history_steps.dart';
 import '../../app_state.dart';
 import '../../common/action.dart';
@@ -43,8 +44,12 @@ class RetrieveSeriesAction extends Action with WaitingAction {
           limit: step == null ? rawLimit : 1000,
         );
         return [for (final r in rows) histPointOf(r)].lock;
-      } on WyrmException {
-        return const IListConst([]);
+      } on WyrmException catch (e) {
+        // A broker that is not there keeps what was drawn, shown stale
+        // (docs/design/specs/offline.md §4).
+        return lostReach(e)
+            ? historian.series[key] ?? const IListConst([])
+            : const IListConst([]);
       }
     }
 

@@ -6,6 +6,7 @@ import 'package:wyrm_client/wyrm_client.dart';
 
 import '../../../wyrm/decode/peers.dart';
 import '../../../wyrm/decode/unreadable.dart';
+import '../../../wyrm/failures.dart';
 import '../../app_state.dart';
 import '../../common/action.dart';
 import '../../live/actions/follow_action.dart';
@@ -42,7 +43,16 @@ class RetrieveSitesAction extends Action with WaitingAction {
         final List<Child> below;
         try {
           below = await api.children('wy/$s/downstream');
-        } on WyrmException {
+        } on WyrmException catch (e) {
+          if (lostReach(e)) {
+            // Its broker is not there: the sites listed below it before
+            // stay, as their marks say (docs/design/specs/offline.md §4).
+            for (final c in _below(s)) {
+              if (seen.add(c.site)) {
+                choices.add(c);
+              }
+            }
+          }
           continue;
         }
         for (final c in below) {
@@ -83,8 +93,16 @@ class RetrieveSitesAction extends Action with WaitingAction {
           );
         }
       }
-    } on WyrmException {
-      // No rights on sys: no upstream entries.
+    } on WyrmException catch (e) {
+      // No rights on sys: no upstream entries. A broker that is not there
+      // keeps the ones listed before.
+      if (lostReach(e)) {
+        for (final c in site.choices) {
+          if (c.relation == SiteRelation.upstream && seen.add(c.site)) {
+            choices.add(c);
+          }
+        }
+      }
     }
     if (unread.problem(key: 'wy/$home/downstream', call: const .known(.list))
         case final p?) {
@@ -103,6 +121,20 @@ class RetrieveSitesAction extends Action with WaitingAction {
       dispatchSync(FollowAction(before, after), notify: false);
     }
     return state.copyWith.site(choices: listed, follow: after);
+  }
+
+  /// The sites listed before below [parent], hop by hop.
+  List<SiteChoice> _below(String parent) {
+    final under = {parent};
+    final out = <SiteChoice>[];
+    // the choices are listed hop by hop: a parent before its sites
+    for (final c in site.choices) {
+      if (c.parent case final p? when under.contains(p)) {
+        under.add(c.site);
+        out.add(c);
+      }
+    }
+    return out;
   }
 }
 

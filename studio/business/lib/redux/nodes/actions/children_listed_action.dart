@@ -7,6 +7,7 @@ import '../../../wyrm/points.dart';
 import '../../app_state.dart';
 import '../../common/action.dart';
 import '../../problems/actions/resolve_stream_action.dart';
+import '../../site/actions/site_answered_action.dart';
 import 'retrieve_details_action.dart';
 import 'retrieve_enum_names_action.dart';
 import 'set_children_action.dart';
@@ -24,6 +25,8 @@ class ChildrenListedAction extends Action {
 
   @override
   Future<AppState?> reduce() async {
+    // its site answers: told with the children, in one state
+    dispatchSync(SiteAnsweredAction([?siteOf(parent)]), notify: false);
     dispatchSync(SetChildrenAction(parent, children));
     // A list answered: the streams of its site are open.
     if (siteOf(parent) case final site?

@@ -11,9 +11,11 @@ import '../../../wyrm/calls.dart';
 import '../../../wyrm/decode/outputs.dart';
 import '../../../wyrm/decode/peers.dart';
 import '../../../wyrm/decode/unreadable.dart';
+import '../../../wyrm/failures.dart';
 import '../../app_state.dart';
 import '../../common/action.dart';
 import '../../problems/actions/add_problem_action.dart';
+import '../../site/actions/site_unreached_action.dart';
 
 /// Reads what the Sites map draws around the site on screen: its upstreams
 /// (`sys/upstream/*` and their values), the ways its data leaves it
@@ -32,6 +34,20 @@ class RetrievePeersAction extends Action with WaitingAction {
     if (root == null || viewed == null) {
       return null;
     }
+    try {
+      return await _read(root, viewed);
+    } on WyrmException catch (e) {
+      if (!lostReach(e)) {
+        rethrow;
+      }
+      // Its broker is not there: the map keeps what it drew, shown stale
+      // (docs/design/specs/offline.md §4).
+      dispatchSync(SiteUnreachedAction(viewed));
+      return null;
+    }
+  }
+
+  Future<AppState?> _read(String root, String viewed) async {
     final api = deps.wyrm;
     final peers = <Peer>[];
     final unread = Unread();
@@ -141,7 +157,10 @@ class RetrievePeersAction extends Action with WaitingAction {
     final NodeMeta meta;
     try {
       meta = await api.meta('$root/sys/upstream');
-    } on WyrmException {
+    } on WyrmException catch (e) {
+      if (lostReach(e)) {
+        rethrow;
+      }
       return null;
     }
     return outputRowsOf(
@@ -152,7 +171,10 @@ class RetrievePeersAction extends Action with WaitingAction {
   static Future<List<Child>> _children(WyrmApi api, String key) async {
     try {
       return await api.children(key);
-    } on WyrmException {
+    } on WyrmException catch (e) {
+      if (lostReach(e)) {
+        rethrow;
+      }
       return const [];
     }
   }

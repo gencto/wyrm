@@ -30,6 +30,7 @@ import 'package:models/flow_frame.dart';
 import 'package:models/flow_problem.dart';
 import 'package:models/flow_summary.dart';
 import 'package:models/found_gateway.dart';
+import 'package:models/freshness.dart';
 import 'package:models/grant.dart';
 import 'package:models/grant_level.dart';
 import 'package:models/grant_source.dart';
@@ -92,6 +93,7 @@ import 'package:models/sign_in_method.dart';
 import 'package:models/site_choice.dart';
 import 'package:models/site_output.dart';
 import 'package:models/site_pick.dart';
+import 'package:models/site_reach.dart';
 import 'package:models/site_relation.dart';
 import 'package:models/sso_step.dart';
 import 'package:models/staged_change.dart';
@@ -158,6 +160,7 @@ import '../wyrm/discovery.dart' show RangeFault, codeGroups;
 import '../wyrm/explorer.dart';
 import '../wyrm/features.dart';
 import '../wyrm/flow_view/flow_view.dart';
+import '../wyrm/freshness.dart';
 import '../wyrm/gateway_label.dart';
 import '../wyrm/historian_stats.dart';
 import '../wyrm/history_steps.dart';
@@ -2305,6 +2308,34 @@ extension type SelectSite(AppState _state) {
   /// The sites of the switcher whose broker does not answer.
   Set<String> get away => awaySitesOf(_state);
 
+  /// [site] is a broker below another one, reached through it (a node of
+  /// the switcher with its parent): the one kind of site whose reads may
+  /// fail for want of its broker while the gateway answers (case B of
+  /// docs/design/specs/offline.md). The site logged into is never one.
+  bool reachedThrough(String site) =>
+      site != _state.site.name &&
+      _state.site.choices.any(
+        (c) => c.site == site && c.parent != null && c.node != null,
+      );
+
+  /// Whether the broker of [site] answers, as far as Studio can tell now
+  /// (unknown while the socket is lost).
+  SiteReach reachOf(String site) => siteReachOf(_state, site);
+
+  /// How current the answers of [site] are (docs/design/specs/offline.md).
+  Freshness freshnessOf(String site) => siteFreshnessOf(_state, site);
+
+  /// Since when the answers of [site] are stale; null while live.
+  DateTime? staleSince(String site) => staleSinceOf(_state, site);
+
+  /// How current the answers of the site on screen are.
+  Freshness get viewedFreshness =>
+      siteFreshnessOf(_state, _state.site.current ?? _state.site.name ?? '');
+
+  /// Since when the answers of the site on screen are stale.
+  DateTime? get viewedStaleSince =>
+      staleSinceOf(_state, _state.site.current ?? _state.site.name ?? '');
+
   /// The user logged in, by name (`user:olena@plant` → `olena`), else the
   /// user of the log-in form.
   String get userName =>
@@ -2363,6 +2394,16 @@ extension type SelectSite(AppState _state) {
 
   /// What the shell keeps live for the switcher (`FollowSitesAction`).
   LiveSet? get follow => _state.site.follow;
+
+  /// When the gateway socket was lost; null while it is up.
+  DateTime? get lostAt => _state.site.lostAt;
+
+  /// The sites whose broker did not answer a read, and since when.
+  IMap<String, DateTime> get unreached => _state.site.unreached;
+
+  /// The sites whose tables came from the answer cache, and when it took
+  /// them.
+  IMap<String, DateTime> get cachedAt => _state.site.cachedAt;
 }
 
 extension type SelectNodes(AppState _state) {
@@ -2481,6 +2522,12 @@ extension type SelectLive(AppState _state) {
 
   /// Returns lists
   IMap<String, int> get lists => _state.live.lists;
+
+  /// The values from the answer cache that no sample has confirmed yet.
+  ISet<String> get restored => _state.live.restored;
+
+  /// How current the value of [key] is (docs/design/specs/offline.md §2).
+  Freshness freshnessOf(String key) => freshnessOfKey(_state, key);
 }
 
 extension type SelectLinks(AppState _state) {
