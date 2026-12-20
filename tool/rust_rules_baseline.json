@@ -117,9 +117,7 @@
     "links/s3/src/sim.rs": 3,
     "links/s7/src/addr.rs": 2,
     "links/s7/src/lib.rs": 5,
-    "links/scheduler/src/lib.rs": 21,
     "links/scheduler/src/store.rs": 2,
-    "links/scheduler/src/targets.rs": 17,
     "links/slack/src/lib.rs": 5,
     "links/snmp/src/lib.rs": 3,
     "tools/wyr/src/admin.rs": 5,
@@ -358,7 +356,6 @@
     "crates/wyrm-gateway-client/src/setup.rs": 1,
     "crates/wyrm-link-api/src/args.rs": 1,
     "crates/wyrm-uplink/src/lib.rs": 1,
-    "links/scheduler/src/lib.rs": 1,
     "tools/wyr/src/image_part.rs": 3
   },
   "A1-allow": {

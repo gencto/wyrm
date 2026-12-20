@@ -28,7 +28,7 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use wyrm_core::{keyspace, Perm, Quality, Sample, Status, Value};
 use wyrm_link_api::{AppError, Host, Level, ReqId, Rights, SubId, Who};
-use wyrm_schedule::{finite, value_from_json, Micros, Source, State};
+use wyrm_schedule::{finite, Micros, Source, State};
 
 use crate::limits::{
     Counted, CONFIRM_TIMEOUT_MS, DEFAULT_TOLERANCE, FIRST_SAMPLE_MS, MAX_INFLIGHT, MAX_SUBS,
@@ -36,7 +36,8 @@ use crate::limits::{
 };
 use crate::wake::{Wake, Wakes};
 use crate::Scheduler;
-use crate::{exhausted, good, invalid, now_of, opt_bool, opt_str, req_str, store, tree, Args};
+use crate::{decode, exhausted, good, invalid, now_of, store, tree, Args};
+use wyrm_core::args::Patch;
 
 // Command costs are upper bounds: a refused call counts too.
 /// Commands one target takes when a transition (or an action) begins its write: its node, its
@@ -277,44 +278,63 @@ fn check_key(field: &str, key: &str) -> Result<(), AppError> {
     Ok(())
 }
 
-/// A map of schedule values to values: a map, or its JSON text. `None`: absent (an edit keeps
-/// it); null, `""` or `{}`: none. A value that is not finite (NaN, infinity) is refused.
-fn value_map(m: &Args, k: &str) -> Result<Option<BTreeMap<String, Value>>, AppError> {
-    let map = any_map(m, k)?;
+/// The fields a target is made of, as an action or a stored definition gives them; `None`
+/// is not given (an edit keeps the field). `map`/`feedback_map` `Some(empty)` and
+/// `tolerance` `Some(None)` take the field away.
+#[derive(Debug, Default)]
+pub struct TargetFields {
+    pub point: Option<String>,
+    pub confirm: Option<Confirm>,
+    pub feedback: Option<String>,
+    pub map: Option<BTreeMap<String, Value>>,
+    pub feedback_map: Option<BTreeMap<String, Value>>,
+    pub tolerance: Option<Option<f64>>,
+}
+
+impl From<crate::args::AddTarget> for TargetFields {
+    fn from(a: crate::args::AddTarget) -> Self {
+        Self {
+            point: Some(a.point),
+            confirm: Some(a.confirm),
+            feedback: a.feedback,
+            map: a.map.map(|m| m.0),
+            feedback_map: a.feedback_map.map(|m| m.0),
+            tolerance: a.tolerance.map(Some),
+        }
+    }
+}
+
+impl From<crate::args::EditTarget> for TargetFields {
+    fn from(a: crate::args::EditTarget) -> Self {
+        let map = |p: Patch<crate::args::ValueMap>| match p {
+            Patch::Keep => None,
+            Patch::Clear => Some(BTreeMap::new()),
+            Patch::Set(m) => Some(m.0),
+        };
+        Self {
+            point: a.point,
+            confirm: a.confirm,
+            feedback: a.feedback,
+            map: map(a.map),
+            feedback_map: map(a.feedback_map),
+            tolerance: match a.tolerance {
+                Patch::Keep => None,
+                Patch::Clear => Some(None),
+                Patch::Set(t) => Some(Some(t)),
+            },
+        }
+    }
+}
+
+/// A map of schedule values to values: a value that is not finite (NaN, infinity) is refused.
+fn finite_map(
+    k: &str,
+    map: Option<BTreeMap<String, Value>>,
+) -> Result<Option<BTreeMap<String, Value>>, AppError> {
     if map.as_ref().is_some_and(|x| !x.values().all(finite)) {
         return Err(invalid(k, "a number must be finite (no NaN or infinity)"));
     }
     Ok(map)
-}
-
-fn any_map(m: &Args, k: &str) -> Result<Option<BTreeMap<String, Value>>, AppError> {
-    let bad = || invalid(k, "a map of schedule values to values (a JSON object)");
-    match m.get(k) {
-        None => Ok(None),
-        Some(Value::Null) => Ok(Some(BTreeMap::new())),
-        Some(Value::Map(x)) => Ok(Some(x.clone())),
-        Some(Value::Str(s)) if s.trim().is_empty() => Ok(Some(BTreeMap::new())),
-        Some(Value::Str(s)) => match serde_json::from_str::<serde_json::Value>(s) {
-            Ok(j @ serde_json::Value::Object(_)) => match value_from_json(&j) {
-                Value::Map(x) => Ok(Some(x)),
-                _ => Err(bad()),
-            },
-            _ => Err(bad()),
-        },
-        Some(_) => Err(bad()),
-    }
-}
-
-/// `tolerance`: `None` absent, `Some(None)` null (the default).
-fn tolerance(m: &Args) -> Result<Option<Option<f64>>, AppError> {
-    match m.get("tolerance") {
-        None => Ok(None),
-        Some(Value::Null) => Ok(Some(None)),
-        Some(v) => match number(v) {
-            Some(t) if t.is_finite() && t >= 0.0 => Ok(Some(Some(t))),
-            _ => Err(invalid("tolerance", "a number from 0")),
-        },
-    }
 }
 
 /// The fields of `add_target` (`base` = `None`; `point` and `confirm` required) or of a
@@ -322,29 +342,23 @@ fn tolerance(m: &Args) -> Result<Option<Option<f64>>, AppError> {
 /// `feedback`).
 pub fn fields(
     id: String,
-    m: &Args,
+    f: TargetFields,
     base: Option<&TargetDef>,
     created_by: String,
     rights: Option<Rights>,
 ) -> Result<TargetDef, AppError> {
-    let point = match (opt_str(m, "point")?, base) {
+    let point = match (f.point, base) {
         (Some(p), _) => p,
         (None, Some(b)) => b.point.clone(),
         (None, None) => return Err(invalid("point", "required")),
     };
     check_key("point", &point)?;
-    let one_of = || invalid("confirm", "one of read_back, feedback, ack");
-    let confirm = match (m.get("confirm"), base) {
-        (Some(Value::UInt(i)), _) => usize::try_from(*i)
-            .ok()
-            .and_then(|i| Confirm::ALL.get(i).copied())
-            .ok_or_else(one_of)?,
-        (Some(Value::Str(c)), _) => Confirm::from_name(c).ok_or_else(one_of)?,
-        (None | Some(Value::Null), Some(b)) => b.confirm,
-        (None | Some(Value::Null), None) => return Err(invalid("confirm", "required")),
-        (Some(_), _) => return Err(one_of()),
+    let confirm = match (f.confirm, base) {
+        (Some(c), _) => c,
+        (None, Some(b)) => b.confirm,
+        (None, None) => return Err(invalid("confirm", "required")),
     };
-    let given = opt_str(m, "feedback")?;
+    let given = f.feedback;
     let feedback = match confirm {
         Confirm::Feedback => {
             let f = given
@@ -359,13 +373,18 @@ pub fn fields(
         }
         _ => None,
     };
-    let map = match value_map(m, "map")? {
+    let map = match finite_map("map", f.map)? {
         Some(x) => x,
         None => base.map(|b| b.map.clone()).unwrap_or_default(),
     };
-    let feedback_map = match value_map(m, "feedback_map")? {
+    let feedback_map = match finite_map("feedback_map", f.feedback_map)? {
         Some(x) => x,
         None => base.map(|b| b.feedback_map.clone()).unwrap_or_default(),
+    };
+    let tolerance = match f.tolerance {
+        Some(Some(t)) if t < 0.0 => return Err(invalid("tolerance", "a number from 0")),
+        Some(t) => t,
+        None => base.and_then(|b| b.tolerance),
     };
     Ok(TargetDef {
         id,
@@ -374,7 +393,7 @@ pub fn fields(
         feedback,
         map,
         feedback_map,
-        tolerance: tolerance(m)?.unwrap_or_else(|| base.and_then(|b| b.tolerance)),
+        tolerance,
         enabled: base.is_none_or(|b| b.enabled),
         created_by,
         rights,
@@ -388,11 +407,7 @@ fn within(at: &str) -> impl Fn(AppError) -> AppError + '_ {
 /// The `targets` array of a definition or an export (null: none), each checked as by
 /// `add_target`; `by` (an import): the importer and its rights, else as stored.
 pub fn defs_from_value(v: &Value, by: Option<(&str, &Rights)>) -> Result<Vec<TargetDef>, AppError> {
-    let items = match v {
-        Value::Null => return Ok(Vec::new()),
-        Value::Array(a) => a,
-        _ => return Err(invalid("targets", "must be an array")),
-    };
+    let items = decode::targets(v.clone()).map_err(|e| invalid(&e.path, e.fault))?;
     if items.len() > MAX_TARGETS {
         return Err(exhausted(format!(
             "at most {MAX_TARGETS} targets per schedule ({} given)",
@@ -400,12 +415,13 @@ pub fn defs_from_value(v: &Value, by: Option<(&str, &Rights)>) -> Result<Vec<Tar
         )));
     }
     let mut out: Vec<TargetDef> = Vec::new();
-    for (i, item) in items.iter().enumerate() {
+    for (i, item) in items.into_iter().enumerate() {
         let at = format!("targets[{i}].");
-        let Value::Map(m) = item else {
-            return Err(invalid(&format!("targets[{i}]"), "must be a map"));
-        };
-        let id = req_str(m, "id").map_err(within(&at))?;
+        let t = decode::target(item).map_err(|e| match e.path.is_empty() {
+            true => invalid(&format!("targets[{i}]"), "must be a map"),
+            false => invalid(&format!("{at}{}", e.path), e.fault),
+        })?;
+        let id = t.id;
         if keyspace::validate_segment(&id).is_err() || matches!(id.as_str(), "." | "..") {
             return Err(invalid(&format!("{at}id"), format!("{id:?} is not an id")));
         }
@@ -414,18 +430,13 @@ pub fn defs_from_value(v: &Value, by: Option<(&str, &Rights)>) -> Result<Vec<Tar
         }
         let (author, rights) = match by {
             Some((b, r)) => (b.to_owned(), Some(r.clone())),
-            None => (
-                opt_str(m, "created_by")
-                    .map_err(within(&at))?
-                    .unwrap_or_default(),
-                m.get("rights").and_then(Rights::from_value),
-            ),
+            None => (t.created_by, t.rights),
         };
-        let mut d = fields(id, m, None, author, rights).map_err(within(&at))?;
+        let mut d = fields(id, t.fields, None, author, rights).map_err(within(&at))?;
         if by.is_some() {
             d.check_rights().map_err(within(&at))?;
         }
-        d.enabled = opt_bool(m, "enabled").map_err(within(&at))?.unwrap_or(true);
+        d.enabled = t.enabled;
         out.push(d);
     }
     Ok(out)
@@ -1433,9 +1444,10 @@ impl Scheduler {
         if s.targets.iter().any(|t| t.def.id == tid) {
             return Err(invalid("id", format!("{sid}/targets/{tid} exists")));
         }
+        let a = <crate::args::AddTarget as wyrm_link_api::Args>::decode(Value::Map(m.clone()))?;
         let def = fields(
             tid.clone(),
-            m,
+            a.into(),
             None,
             who.subject.clone().unwrap_or_default(),
             Some(author_rights(who)?),
@@ -1476,9 +1488,10 @@ impl Scheduler {
         self.loaded()?;
         let base = self.target(sid, tid)?.def.clone();
         // the editor becomes the author: the target writes with its rights from now on
+        let a = <crate::args::EditTarget as wyrm_link_api::Args>::decode(Value::Map(m.clone()))?;
         let def = fields(
             tid.to_owned(),
-            m,
+            a.into(),
             Some(&base),
             who.subject.clone().unwrap_or_default(),
             Some(author_rights(who)?),

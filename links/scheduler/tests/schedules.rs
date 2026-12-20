@@ -87,6 +87,30 @@ fn add_schedule_declares_and_saves() {
     assert_eq!(st, Status::InvalidParameter);
     assert!(msg.contains("lobby exists"), "{msg}");
 
+    // a name the form does not declare, or a value of another type, names its field
+    for (args, field) in [
+        (
+            map([
+                ("id", text("hall")),
+                ("default", Value::Bool(true)),
+                ("colour", text("red")),
+            ]),
+            "colour",
+        ),
+        (
+            map([
+                ("id", text("hall")),
+                ("default", Value::Bool(true)),
+                ("tz", Value::UInt(1)),
+            ]),
+            "tz",
+        ),
+    ] {
+        let (st, msg) = status(h.invoke("", "add_schedule", args));
+        assert_eq!(st, Status::InvalidParameter);
+        assert!(msg.starts_with(field), "{msg}");
+    }
+
     let (r, cmds) = h.invoke_cmds(
         "",
         "add_schedule",
