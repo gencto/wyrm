@@ -1,0 +1,572 @@
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:business/redux/app_state.dart';
+import 'package:business/redux/flow_editor/actions/close_pipeline_action.dart';
+import 'package:business/redux/flow_editor/actions/open_pipeline_action.dart';
+import 'package:business/redux/flow_editor/actions/pick_step_action.dart';
+import 'package:business/wyrm/decode/decoded.dart';
+import 'package:business/wyrm/decode/flow_def.dart';
+import 'package:business/wyrm/decode/flow_progress.dart';
+import 'package:business/wyrm/decode/live_value.dart';
+import 'package:business/wyrm/decode/plain_value.dart';
+import 'package:business/wyrm/flow_run.dart';
+import 'package:business/wyrm/flow_steps.dart';
+import 'package:business/wyrm/flow_view/flow_view.dart';
+import 'package:fast_immutable_collections/fast_immutable_collections.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:models/flow_draft.dart';
+import 'package:models/flow_progress.dart';
+import 'package:models/flow_run_state.dart';
+import 'package:models/flow_step_state.dart';
+import 'package:models/freshness.dart';
+import 'package:models/live_value.dart';
+import 'package:models/repeat_progress.dart';
+import 'package:wyrm_client/wyrm_client.dart';
+
+import 'support/fake_wyrm.dart';
+
+/// The steps of a flow and the progress of their runs (ADR 0076): the
+/// progress map decoded at its one boundary, the steps found in `~def`
+/// before any run, their columns and lanes, the run laid over them as the
+/// broker sends it (stale and unknown kept apart), and the editor's
+/// pipeline popup.
+void main() {
+  /// A spec fixture's sample, decoded as it arrives (spec/fixtures).
+  LiveValue fixture(String name) {
+    final hex = File(
+      '../../spec/fixtures/$name.cbor.hex',
+    ).readAsStringSync().trim();
+    final bytes = Uint8List.fromList([
+      for (var i = 0; i < hex.length; i += 2)
+        int.parse(hex.substring(i, i + 2), radix: 16),
+    ]);
+    return liveValueOf(Sample.fromCbor(bytes));
+  }
+
+  FlowDraft draft(Map<String, Object?> def) =>
+      switch (flowReadOf(def['id']! as String, Value.from(def))) {
+        Valid(:final value) => value.draft,
+        final Invalid<FlowRead> i => fail('$i'),
+      };
+
+  const ts = 1760000000123456; // TS of spec/fixtures/gen.py
+  DateTime at(int us) => DateTime.fromMicrosecondsSinceEpoch(us, isUtc: true);
+
+  group('the decoder', () {
+    test('the fixture of a run: its steps, times, message and count', () {
+      final p = flowProgressOf(fixture('val_flow_progress').value).orNull!;
+      expect(
+        (p.pipeline, p.run, p.state, p.start, p.end),
+        ('main', 3, FlowRunState.running, at(ts), null),
+      );
+      expect(p.steps.keys.toList()..sort(), ['backup', 'j1/copy', 'notify']);
+      final backup = p.steps['backup']!;
+      expect(
+        (backup.state, backup.start, backup.end),
+        (FlowStepState.done, at(ts), at(ts + 400000)),
+      );
+      final copy = p.steps['j1/copy']!;
+      expect(
+        (copy.state, copy.message, copy.count, copy.total),
+        (FlowStepState.running, 'file 2 of 5', 1, 5),
+      );
+      expect(p.steps['notify']!.state, FlowStepState.pending);
+      expect(p.repeated, isEmpty);
+    });
+
+    test('the fixture of a repeat: the instances and their aggregate', () {
+      final p = flowProgressOf(
+        fixture('val_flow_progress_repeat').value,
+      ).orNull!;
+      expect(
+        p.repeated['r/work'],
+        RepeatProgress(
+          state: FlowStepState.running,
+          instances: 3,
+          done: 1,
+          failed: 1,
+          running: 1,
+          keys: {
+            'a': 'r/a/work',
+            'b/1': 'r/b%2F1/work',
+            'c': 'r/c/work',
+          }.lock,
+        ),
+      );
+      expect(p.steps['r/b%2F1/work']!.message, 'timeout');
+    });
+
+    test('a field of another type is refused with its name', () {
+      final good = <String, Object?>{
+        'pipeline': 'main',
+        'run': 1,
+        'state': 'running',
+        'steps': {
+          'backup': {'state': 'done'},
+        },
+      };
+      for (final (change, field, reason)
+          in <
+            (
+              Map<String, Object?>,
+              String,
+              String,
+            )
+          >[
+            ({'pipeline': 3}, 'pipeline', 'not a text'),
+            ({'run': '1'}, 'run', 'not a whole number'),
+            ({'state': 'cancelled'}, 'state', 'not a known name'),
+            ({'state': null}, 'state', 'missing'),
+            ({'start': 'now'}, 'start', 'not a whole number'),
+            ({'steps': 'all'}, 'steps', 'not a map'),
+            (
+              {
+                'steps': {
+                  'backup': {'state': 'skipped'},
+                },
+              },
+              'steps.backup.state',
+              'not a known name',
+            ),
+            (
+              {
+                'steps': {
+                  'backup': {'state': 'done', 'message': 4},
+                },
+              },
+              'steps.backup.message',
+              'not a text',
+            ),
+            (
+              {
+                'repeated': {
+                  'r/work': {
+                    'state': 'running',
+                    'instances': 'three',
+                    'done': 0,
+                    'failed': 0,
+                    'running': 0,
+                    'keys': <String, Object?>{},
+                  },
+                },
+              },
+              'repeated.r/work.instances',
+              'not a whole number',
+            ),
+            (
+              {
+                'repeated': {
+                  'r/work': {
+                    'state': 'running',
+                    'instances': 1,
+                    'done': 0,
+                    'failed': 0,
+                    'running': 1,
+                    'keys': {'a': 1},
+                  },
+                },
+              },
+              'repeated.r/work.keys.a',
+              'not a text',
+            ),
+          ]) {
+        final value = {...good, ...change}..removeWhere((_, v) => v == null);
+        final got = flowProgressOf(plainValueOf(value));
+        expect(got, isA<Invalid<FlowProgress>>(), reason: '$change');
+        final i = got as Invalid<FlowProgress>;
+        expect((i.field, i.reason), (field, reason), reason: '$change');
+      }
+      expect(
+        flowProgressOf(plainValueOf('running')),
+        const Invalid<FlowProgress>('flow progress', '', 'not a map'),
+      );
+      expect(flowProgressOf(plainValueOf(good)), isA<Valid<FlowProgress>>());
+    });
+  });
+
+  group('the steps of a definition', () {
+    test('step blocks, reporters and action blocks, before any run', () {
+      final steps = flowStepsOf(
+        draft({
+          'id': 'f',
+          'nodes': {
+            'start': {'type': 'run'},
+            'backup': {
+              'type': 'step',
+              'id': 'backup',
+              'title': 'Back up config',
+              'total': 3,
+            },
+            'fetch': {
+              'type': 'invoke',
+              'target': 'downstream/m/x',
+              'action': 'fetch',
+              'step': 'fetch',
+            },
+            'fetch_step': {'type': 'step', 'id': 'fetch'},
+            'report': {'type': 'step_report', 'step': 'backup'},
+            'night': {'type': 'step', 'id': 'night', 'pipeline': 'nightly'},
+          },
+          'edges': [
+            ['start.start', 'backup.running'],
+            ['backup.state', 'fetch.trigger'],
+          ],
+        }),
+      );
+      expect(
+        [for (final s in steps.steps) (s.name, s.pipeline, s.column)],
+        [('backup', 'main', 0), ('fetch', 'main', 1), ('night', 'nightly', 0)],
+      );
+      expect(steps.steps.first.title, 'Back up config');
+      expect(steps.steps.first.total, 3);
+      // the title defaults to the id
+      expect(steps.steps[1].title, 'fetch');
+      expect(steps.reports.unlock, {
+        'backup': 'backup',
+        'fetch_step': 'fetch',
+        'night': 'night',
+        'fetch': 'fetch',
+        'report': 'backup',
+      });
+    });
+
+    test('a flow without step blocks has none', () {
+      expect(
+        flowStepsOf(
+          draft({
+            'id': 'f',
+            'nodes': {
+              'a': {'type': 'add'},
+            },
+          }),
+        ),
+        FlowSteps.none,
+      );
+    });
+
+    test('steps inside a custom block, and a step id given by an input', () {
+      final steps = flowStepsOf(
+        draft({
+          'id': 'f',
+          'nodes': {
+            'j1': {
+              'type': 'block:job',
+              'values': {'which': 'outer'},
+            },
+            'outer': {'type': 'step', 'id': 'outer'},
+          },
+          'blocks': {
+            'job': {
+              'inputs': [
+                {'name': 'which', 'to': 'tell.step'},
+              ],
+              'outputs': <Object?>[],
+              'nodes': {
+                'copy': {'type': 'step', 'id': 'copy'},
+                'tell': {'type': 'step_report'},
+                'own': {'type': 'step_report', 'step': 'copy'},
+              },
+              'edges': <Object?>[],
+            },
+          },
+        }),
+      );
+      expect(
+        [for (final s in steps.steps) s.name]..sort(),
+        ['j1/copy', 'outer'],
+      );
+      // drawn as the instance on the canvas
+      expect(steps.steps.firstWhere((s) => s.name == 'j1/copy').block, 'j1');
+      expect(steps.reports['j1/own'], 'j1/copy');
+      expect(steps.reports['j1/tell'], 'outer');
+    });
+
+    test('a step inside a repeat is one row for all its instances', () {
+      final steps = flowStepsOf(
+        draft({
+          'id': 'f',
+          'nodes': {
+            'r': {'type': 'repeat', 'block': 'per_device'},
+          },
+          'blocks': {
+            'per_device': {
+              'inputs': <Object?>[],
+              'outputs': <Object?>[],
+              'nodes': {
+                'work': {'type': 'step', 'id': 'work'},
+              },
+              'edges': <Object?>[],
+            },
+          },
+        }),
+      );
+      expect(steps.steps.single.name, 'r/work');
+      expect(steps.steps.single.repeated, isTrue);
+      expect(steps.steps.single.block, 'r');
+    });
+
+    test('a named stage is one column at the least depth of its steps; '
+        'lanes go by depth, then the canvas from the top', () {
+      final steps = flowStepsOf(
+        draft({
+          'id': 'f',
+          'nodes': {
+            'go': {'type': 'run'},
+            'a': {'type': 'step', 'id': 'a', 'stage': 'prepare'},
+            'b': {'type': 'step', 'id': 'b'},
+            'c': {'type': 'step', 'id': 'c', 'stage': 'prepare'},
+            'd': {'type': 'step', 'id': 'd'},
+            'e': {'type': 'step', 'id': 'e'},
+          },
+          'edges': [
+            ['go.start', 'a.running'],
+            ['a.state', 'b.running'],
+            ['b.state', 'c.running'],
+            ['go.start', 'd.running'],
+            ['go.start', 'e.running'],
+          ],
+          'layout': {
+            'd': [0, 300],
+            'e': [0, 100],
+          },
+        }),
+      );
+      String where(String n) {
+        final s = steps.steps.firstWhere((x) => x.name == n);
+        return '${s.column}.${s.lane} ${s.stage ?? '-'}';
+      }
+
+      // `prepare` stands at the depth of `a` (1), before `d`/`e` there
+      expect(where('a'), '0.0 prepare');
+      expect(where('c'), '0.1 prepare');
+      expect(where('e'), '1.0 -');
+      expect(where('d'), '1.1 -');
+      expect(where('b'), '2.0 -');
+    });
+  });
+
+  group('the run over the steps', () {
+    final steps = flowStepsOf(
+      draft({
+        'id': 'f',
+        'nodes': {
+          'backup': {'type': 'step', 'id': 'backup'},
+          'later': {'type': 'step', 'id': 'later'},
+          'r': {'type': 'repeat', 'block': 'b'},
+        },
+        'edges': [
+          ['backup.state', 'later.running'],
+        ],
+        'blocks': {
+          'b': {
+            'inputs': <Object?>[],
+            'outputs': <Object?>[],
+            'nodes': {
+              'work': {'type': 'step', 'id': 'work'},
+            },
+            'edges': <Object?>[],
+          },
+        },
+      }),
+    );
+    final value = LiveValue(
+      time: at(ts + 900000),
+      value: plainValueOf({
+        'pipeline': 'main',
+        'run': 2,
+        'state': 'running',
+        'start': ts,
+        'steps': {
+          'backup': {'state': 'done', 'start': ts, 'end': ts + 400000},
+          'r/a/work': {'state': 'running', 'start': ts + 400000},
+        },
+        'repeated': {
+          'r/work': {
+            'state': 'running',
+            'instances': 1,
+            'done': 0,
+            'failed': 0,
+            'running': 1,
+            'keys': {'a': 'r/a/work'},
+          },
+        },
+      }),
+    );
+
+    test('live: as the broker sends it, durations at the clock', () {
+      final run = flowRunOf(
+        steps.steps,
+        value: value,
+        freshness: Freshness.live,
+        now: at(ts + 1000000),
+      )!;
+      expect(
+        (run.number, run.state, run.stale, run.elapsed, run.ticking),
+        (2, FlowRunState.running, false, const Duration(seconds: 1), true),
+      );
+      final byName = {for (final s in run.steps) s.step.name: s};
+      expect(byName['backup']!.state, FlowStepState.done);
+      expect(byName['backup']!.duration, const Duration(milliseconds: 400));
+      // a step the map does not name has not been reached
+      expect(byName['later']!.state, FlowStepState.pending);
+      final r = byName['r/work']!;
+      expect(r.state, FlowStepState.running);
+      expect(r.instances.single.key, 'a');
+      expect(r.instances.single.duration, const Duration(milliseconds: 600));
+    });
+
+    test('stale: the last states kept, the run not known, times at the '
+        'value', () {
+      final run = flowRunOf(
+        steps.steps,
+        value: value,
+        freshness: Freshness.stale,
+        now: at(ts + 9000000),
+      )!;
+      expect((run.state, run.stale, run.ticking), (null, true, false));
+      expect(run.elapsed, const Duration(milliseconds: 900));
+      expect(run.steps.first.state, FlowStepState.done);
+    });
+
+    test('no value, or one Studio cannot read: every state not known', () {
+      for (final v in [
+        null,
+        LiveValue(time: at(ts), value: plainValueOf({'run': 'x'})),
+      ]) {
+        final run = flowRunOf(
+          steps.steps,
+          value: v,
+          freshness: Freshness.live,
+          now: at(ts),
+        )!;
+        expect(run.state, isNull);
+        expect(run.number, isNull);
+        expect({for (final s in run.steps) s.state}, {null});
+      }
+    });
+
+    test('never run: no number; idle', () {
+      final run = flowRunOf(
+        steps.steps,
+        value: LiveValue(
+          time: at(ts),
+          value: plainValueOf({
+            'pipeline': 'main',
+            'run': 0,
+            'state': 'idle',
+            'steps': <String, Object?>{},
+          }),
+        ),
+        freshness: Freshness.live,
+        now: at(ts),
+      )!;
+      expect((run.number, run.state), (null, FlowRunState.idle));
+    });
+
+    test('a block that reports into a step takes its state', () {
+      final run = flowRunOf(
+        steps.steps,
+        value: value,
+        freshness: Freshness.live,
+        now: null,
+      );
+      final marks = stepMarksOf(steps, run);
+      expect(marks['backup'], const StepMark(FlowStepState.done));
+      expect(marks['later'], const StepMark(FlowStepState.pending));
+      expect(marks['r/work'], const StepMark(FlowStepState.running));
+      expect(stepMarksOf(steps, null), isEmpty);
+    });
+
+    test('progress keys', () {
+      const base = 'wy/p/dataflows';
+      expect(progressPattern(base), 'wy/p/dataflows/*/progress/*');
+      expect(flowProgressPattern(base, 'f'), 'wy/p/dataflows/f/progress/*');
+      expect(isProgressKey(base, '$base/f/progress/main'), isTrue);
+      expect(isProgressKey(base, '$base/f'), isFalse);
+      expect(isProgressKey(base, '$base/f/nodes/n'), isFalse);
+      expect(isProgressKey(base, '$base/f/progress/main/x'), isFalse);
+    });
+  });
+
+  group('the editor', () {
+    final deployed = draft({
+      'id': 'f',
+      'version': 2,
+      'nodes': {
+        'backup': {'type': 'step', 'id': 'backup'},
+        'r': {'type': 'repeat', 'block': 'b'},
+      },
+      'blocks': {
+        'b': {
+          'inputs': <Object?>[],
+          'outputs': <Object?>[],
+          'nodes': {
+            'work': {'type': 'step', 'id': 'work'},
+          },
+          'edges': <Object?>[],
+        },
+      },
+    });
+
+    AppState opened(AppState s) => s.copyWith.flowEditor(
+      flowId: 'f',
+      route: 'f',
+      draft: deployed,
+      deployed: deployed,
+    );
+
+    test('it follows its progress while open; a new flow follows none', () {
+      final s = opened(AppState.initial()).copyWith.site(name: 'p');
+      expect(
+        followOf(s, flowBaseOf(s, 'f')).watch,
+        contains('wy/p/dataflows/f/progress/*'),
+      );
+      expect(
+        followOf(
+          s.copyWith.flowEditor(route: newFlowId),
+          flowBaseOf(s, newFlowId),
+        ).watch.where((k) => k.contains('/progress/')),
+        isEmpty,
+      );
+    });
+
+    test('the pipeline: open, a repeated pill opens in place, a step pill '
+        'selects its block and closes', () {
+      final store = fakeStore(initial: opened(AppState.initial()));
+      expect(SelectFlowEditor(store.state).run!.steps.length, 2);
+
+      store.dispatchSync(OpenPipelineAction());
+      expect(store.state.flowEditor.pipelineOpen, isTrue);
+      expect(store.state.clock.now, isNotNull);
+
+      store.dispatchSync(PickStepAction('r/work'));
+      expect(store.state.flowEditor.pipelineRow, 'r/work');
+      expect(store.state.flowEditor.pipelineOpen, isTrue);
+      store.dispatchSync(PickStepAction('r/work'));
+      expect(store.state.flowEditor.pipelineRow, isNull);
+
+      store.dispatchSync(PickStepAction('backup'));
+      expect(store.state.flowEditor.pipelineOpen, isFalse);
+      expect(store.state.flowEditor.selectedBlock, 'backup');
+      expect(SelectFlowEditor(store.state).pipelineSelected, 'backup');
+
+      store
+        ..dispatchSync(OpenPipelineAction())
+        ..dispatchSync(ClosePipelineAction());
+      expect(store.state.flowEditor.pipelineOpen, isFalse);
+      // a step no longer in the flow: nothing
+      final before = store.state;
+      store.dispatchSync(PickStepAction('gone'));
+      expect(identical(store.state, before), isTrue);
+    });
+
+    test('a flow never deployed has no steps: the button is off', () {
+      final s = AppState.initial().copyWith.flowEditor(
+        draft: deployed,
+        route: newFlowId,
+      );
+      expect(SelectFlowEditor(s).run, isNull);
+    });
+  });
+}

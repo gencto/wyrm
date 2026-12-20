@@ -146,6 +146,7 @@ import 'package:wyrm_client/wyrm_client.dart'
         Status,
         StepUp;
 
+import '../common/memo.dart';
 import '../wyrm/approval.dart';
 import '../wyrm/assistant_view.dart';
 import '../wyrm/backup_plan.dart';
@@ -161,6 +162,7 @@ import '../wyrm/device_keys.dart';
 import '../wyrm/discovery.dart' show RangeFault, codeGroups;
 import '../wyrm/explorer.dart';
 import '../wyrm/features.dart';
+import '../wyrm/flow_run.dart';
 import '../wyrm/flow_view/flow_view.dart';
 import '../wyrm/freshness.dart';
 import '../wyrm/gateway_label.dart';
@@ -2795,7 +2797,35 @@ extension type SelectFlows(AppState _state) {
     final id? => shownTable[id],
     null => null,
   };
+
+  /// The last run of flow [id]'s steps (ADR 0076): its definition's steps
+  /// under the live `progress/<pipeline>` value of the pipeline shown;
+  /// null when the flow has no steps.
+  FlowRun? runOf(String id) {
+    final steps = _state.flows.table[id]?.steps;
+    final pipeline = steps == null ? null : shownPipelineOf(steps);
+    if (steps == null || pipeline == null) {
+      return null;
+    }
+    final key = '${SelectSite(_state).root}/dataflows/$id/progress/$pipeline';
+    final value = _state.live.values[key];
+    final fresh = SelectLive(_state).freshnessOf(key);
+    final now = _state.clock.now;
+    return (_runs[id] ??= Memo<FlowRun?>()).of(
+      [steps, value, fresh, now],
+      () => flowRunOf(steps, value: value, freshness: fresh, now: now),
+    );
+  }
+
+  /// A run on Flows is live and runs: its times move on every second.
+  bool get ticking => [
+    for (final id in _state.flows.view) ?runOf(id),
+  ].any((r) => r.ticking);
 }
+
+/// The last run of each flow, by id, kept while what it is made of is the
+/// same.
+final _runs = <String, Memo<FlowRun?>>{};
 
 extension type SelectFlowEditor(AppState _state) {
   /// Returns flowId
@@ -2897,6 +2927,19 @@ extension type SelectFlowEditor(AppState _state) {
   /// The blocks, fields and types of the editor's flow as the screen
   /// shows them (what an intent reads to act on a field).
   FlowBase get base => flowBaseOf(_state, route ?? newFlowId);
+
+  /// Returns pipelineOpen
+  bool get pipelineOpen => _state.flowEditor.pipelineOpen;
+
+  /// Returns pipelineRow
+  String? get pipelineRow => _state.flowEditor.pipelineRow;
+
+  /// The last run of the deployed flow's steps (ADR 0076), its durations
+  /// at the screen's clock; null when the flow has no steps.
+  FlowRun? get run => editorRunOf(_state);
+
+  /// The step whose block is selected: its pill is marked in the popup.
+  String? get pipelineSelected => pickedStepOf(_state);
 }
 
 extension type SelectTasks(AppState _state) {

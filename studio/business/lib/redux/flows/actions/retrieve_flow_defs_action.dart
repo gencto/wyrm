@@ -1,25 +1,29 @@
 import 'package:async_redux/async_redux.dart' show Store;
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
+import 'package:models/flow_step.dart';
 import 'package:wyrm_client/wyrm_client.dart';
 
 import '../../../wyrm/decode/flow_def.dart';
+import '../../../wyrm/flow_steps.dart';
 import '../../../wyrm/mappers/flow_mapper.dart';
 import '../../../wyrm/mappers/flow_value_mapper.dart';
 import '../../app_state.dart';
 import '../../common/action.dart';
 
 /// What a flow's newest definition says for its row: the keys it reads
-/// and writes, and its block count.
+/// and writes, its block count and its progress steps (ADR 0076).
 typedef FlowDefFacts = ({
   IList<String> reads,
   IList<String> writes,
   int blocks,
+  IList<FlowStep> steps,
 });
 
 /// Reads, all at once, the newest definition (`dataflows/<id>` ▸
 /// `history`) of the flows [ids]: a flow Flows has not seen, or one whose
 /// `version` changed. A row's `version` is then the live one: the version
-/// its reads, writes and blocks belong to.
+/// its reads, writes, blocks and steps belong to, so a new deployed
+/// version that adds or removes steps changes the row's bar.
 ///
 /// Not a `WaitingAction` (a live change is not a refresh of the screen, so
 /// no sweep bar). `ApplyFlowValuesAction` asks [reading] for each id, so a
@@ -57,6 +61,7 @@ class RetrieveFlowDefsAction extends Action {
           reads: k.reads.lock,
           writes: k.writes.lock,
           blocks: d.blocks.length,
+          steps: flowStepsOf(d).steps,
         );
       }
     } on WyrmException {
@@ -99,6 +104,7 @@ class RetrieveFlowDefsAction extends Action {
                 reads: f.reads,
                 writes: f.writes,
                 blocks: f.blocks,
+                steps: f.steps,
               ),
       );
     }

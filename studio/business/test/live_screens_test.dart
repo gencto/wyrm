@@ -22,6 +22,8 @@ import 'package:business/redux/site/actions/switch_site_action.dart';
 import 'package:business/redux/site/actions/view_site_action.dart';
 import 'package:business/wyrm/shell.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:models/flow_run_state.dart';
+import 'package:models/flow_step_state.dart';
 import 'package:models/logging.dart';
 import 'package:models/logging_type.dart';
 import 'package:models/trend_range.dart';
@@ -417,7 +419,8 @@ void main() {
     test('flows come from the live list and are read once', () async {
       await show();
       expect(listed(), {df});
-      expect(subscribed(), {'$df/*'});
+      // the flows' `~val`, and every run's progress (ADR 0076)
+      expect(subscribed(), {'$df/*', '$df/*/progress/*'});
       api.subs['$df/*']!.add(val('f1', 1));
       await batch();
       api.lists[df]!.add(ListRefreshed([node('f1')]));
@@ -462,11 +465,97 @@ void main() {
       expect(s.state.flows.selectedFlow, isNull);
     });
 
+    test('a new version with steps brings the progress column and its run, '
+        'without a reload; one without steps takes them away', () async {
+      await show();
+      api.subs['$df/*']!.add(val('f1', 1));
+      await batch();
+      api.lists[df]!.add(ListRefreshed([node('f1')]));
+      await settle(20);
+      expect(s.state.flows.table['f1']!.steps, isEmpty);
+      expect(SelectFlows(s.state).runOf('f1'), isNull);
+
+      // Deployed again with two steps (ADR 0076).
+      api.invokes['$df/f1 ▸ history'] = [
+        VArray([
+          Value.from({
+            'id': 'f1',
+            'version': 2,
+            'nodes': {
+              'backup': {'type': 'step', 'id': 'backup', 'title': 'Back up'},
+              'notify': {'type': 'step', 'id': 'notify'},
+            },
+            'edges': [
+              ['backup.state', 'notify.running'],
+            ],
+          }),
+        ]),
+      ];
+      api.subs['$df/*']!.add(val('f1', 2));
+      await batch();
+      await settle(20);
+      expect(
+        [for (final x in s.state.flows.table['f1']!.steps) x.name],
+        ['backup', 'notify'],
+      );
+      // No progress read yet: the steps are there, their state not known.
+      final waiting = SelectFlows(s.state).runOf('f1')!;
+      expect([for (final x in waiting.steps) x.state], [null, null]);
+
+      // The run arrives on the one pattern subscription of every flow.
+      api.subs['$df/*/progress/*']!.add(
+        ValSample(
+          '$df/f1/progress/main',
+          Sample(
+            Value.from({
+              'pipeline': 'main',
+              'run': 4,
+              'state': 'running',
+              'start': now(),
+              'steps': {
+                'backup': {'state': 'done'},
+                'notify': {'state': 'running', 'message': 'mail 1 of 2'},
+              },
+            }),
+            t: now(),
+          ),
+        ),
+      );
+      await batch();
+      final run = SelectFlows(s.state).runOf('f1')!;
+      expect(
+        (run.number, run.state, run.stale),
+        (4, FlowRunState.running, false),
+      );
+      expect(
+        [for (final x in run.steps) x.state],
+        [
+          FlowStepState.done,
+          FlowStepState.running,
+        ],
+      );
+      expect(run.steps.last.message, 'mail 1 of 2');
+      expect(SelectFlows(s.state).ticking, isTrue);
+
+      // A version without steps: no run, no column.
+      api.invokes['$df/f1 ▸ history'] = [
+        VArray([def]),
+      ];
+      api.subs['$df/*']!.add(val('f1', 3));
+      await batch();
+      await settle(20);
+      expect(s.state.flows.table['f1']!.steps, isEmpty);
+      expect(SelectFlows(s.state).runOf('f1'), isNull);
+    });
+
     test('hide and a site switch close the subscriptions', () async {
       await show();
       s.dispatchSync(ViewSiteAction('edge'));
       expect(listed(), {'wy/edge/dataflows'});
-      expect(subscribed(), {'wy/edge/dataflows/*'});
+      expect(subscribed(), {
+        'wy/edge/dataflows/*',
+        'wy/edge/dataflows/*/progress/*',
+      });
       s.dispatchSync(FollowFlowsAction(show: false));
       expect(listed(), isEmpty);
       expect(subscribed(), isEmpty);

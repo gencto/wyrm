@@ -5,6 +5,7 @@ import 'package:models/field_id.dart';
 import 'package:models/flow_block.dart';
 import 'package:models/flow_draft.dart';
 import 'package:models/flow_edge.dart';
+import 'package:models/freshness.dart';
 import 'package:models/live_value.dart';
 import 'package:models/node_type.dart';
 import 'package:models/palette_entry.dart';
@@ -19,6 +20,8 @@ import '../../redux/flow_editor/actions/remove_library_block_action.dart';
 import '../../redux/flow_editor/actions/save_block_to_library_action.dart';
 import '../../redux/flow_editor/actions/update_block_from_library_action.dart';
 import '../decode/flow_def.dart';
+import '../flow_run.dart';
+import '../flow_steps.dart';
 import '../mappers/block_cfg.dart';
 import '../mappers/flow_blocks.dart';
 import '../mappers/flow_fields.dart';
@@ -484,9 +487,11 @@ FlowView flowViewOf(AppState s, Waiting w, String routeId) {
     () => site.lacks(Perm.config, '$root/dataflows'),
   );
 
+  final marks = editorStepMarksOf(s);
   final blocks = _blocks.of(
     [
       base,
+      marks,
       previewing,
       fe.ports,
       fe.previewPorts,
@@ -514,6 +519,7 @@ FlowView flowViewOf(AppState s, Waiting w, String routeId) {
             previewFailed: fe.previewError != null,
             nodes: s.nodes.table,
             customBlocks: base.caps.blocks,
+            step: marks[engineIdOf(fe.frames, x.id) ?? x.id],
           ),
       ];
       final kept = keepSame(made, _blocksShown);
@@ -793,6 +799,80 @@ List<BlockView> keepSame(List<BlockView> made, Map<String, BlockView> before) =>
         },
     ];
 
+final _editorSteps = Memo<FlowSteps>();
+final _editorRun = Memo<FlowRun?>();
+final _editorMarks = Memo<IMap<String, StepMark>>();
+
+/// The steps of the flow the editor shows (ADR 0076): those of its
+/// deployed version, whose runs the engine publishes; none for a flow
+/// never deployed.
+FlowSteps editorStepsOf(AppState s) => _editorSteps.of(
+  [s.flowEditor.deployed],
+  () => switch (s.flowEditor.deployed) {
+    final d? => flowStepsOf(d),
+    null => FlowSteps.none,
+  },
+);
+
+/// The `progress/<pipeline>` key of the run the editor shows; null when
+/// its flow has no steps.
+String? _editorProgressKey(AppState s, FlowSteps steps) {
+  final pipeline = shownPipelineOf(steps.steps);
+  final id = s.flowEditor.deployed?.id;
+  return pipeline == null || id == null || id.isEmpty
+      ? null
+      : '${SelectSite(s).root}/dataflows/$id/progress/$pipeline';
+}
+
+/// The last run of the deployed flow's shown pipeline, its durations at
+/// the screen's clock; null when the flow has no steps.
+FlowRun? editorRunOf(AppState s) {
+  final steps = editorStepsOf(s);
+  final key = _editorProgressKey(s, steps);
+  if (key == null) {
+    return null;
+  }
+  final value = s.live.values[key];
+  final fresh = SelectLive(s).freshnessOf(key);
+  final now = s.clock.now;
+  return _editorRun.of(
+    [steps, value, fresh, now],
+    () => flowRunOf(steps.steps, value: value, freshness: fresh, now: now),
+  );
+}
+
+/// The mark of every block that reports into a step, by engine node id:
+/// made again only when a step's state can have changed, never on a tick
+/// of the clock.
+IMap<String, StepMark> editorStepMarksOf(AppState s) {
+  final steps = editorStepsOf(s);
+  final key = _editorProgressKey(s, steps);
+  final value = key == null ? null : s.live.values[key];
+  final fresh = key == null
+      ? Freshness.unknown
+      : SelectLive(s).freshnessOf(key);
+  return _editorMarks.of(
+    [steps, value, fresh],
+    () => stepMarksOf(
+      steps,
+      flowRunOf(steps.steps, value: value, freshness: fresh, now: null),
+    ),
+  );
+}
+
+/// The step whose block is selected on the flow's own level: its pill is
+/// marked in the pipeline popup; null when none is.
+String? pickedStepOf(AppState s) {
+  final fe = s.flowEditor;
+  final block = fe.selectedBlock;
+  if (block == null || fe.frames.isNotEmpty) {
+    return null;
+  }
+  return editorStepsOf(
+    s,
+  ).steps.where((x) => x.block == block && !x.repeated).firstOrNull?.name;
+}
+
 /// What the editor of [base] subscribes to and reads ([FlowFollow]).
 FlowFollow followOf(AppState s, FlowBase base) {
   final root = base.root;
@@ -816,6 +896,8 @@ FlowFollow followOf(AppState s, FlowBase base) {
         if (isPoint(b.type))
           if (pointOf(b) case final k?) fullKey(root, k),
       if (id != newFlowId) '$root/dataflows/$id',
+      // The progress of its pipelines' runs (ADR 0076).
+      if (id != newFlowId) flowProgressPattern('$root/dataflows', id),
       // What the deployed publish blocks last published: their inputs.
       if (id != newFlowId)
         for (final b in base.deployed?.blocks.values ?? const <FlowBlock>[])

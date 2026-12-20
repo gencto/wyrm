@@ -49,6 +49,7 @@ class RetrieveFlowsAction extends Action
           reads: def?.reads ?? const IListConst([]),
           writes: def?.writes ?? const IListConst([]),
           blocks: def?.blocks ?? 0,
+          steps: def?.steps ?? const IListConst([]),
         ),
       );
     }
