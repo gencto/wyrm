@@ -1,4 +1,7 @@
+import 'dart:convert';
 import 'dart:math' as math;
+
+import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 
 import 'package:models/block_category.dart';
 import 'package:models/block_type.dart';
@@ -26,6 +29,7 @@ import '../labels.dart';
 import 'block_cfg.dart';
 import 'config_text.dart';
 import 'flow_blocks.dart';
+import 'flow_canvas.dart';
 import 'flow_mapper.dart';
 import 'value_text.dart';
 
@@ -169,6 +173,7 @@ final class FlowField {
     this.operand = false,
     this.command = false,
     this.port,
+    this.readOnly = false,
   });
 
   /// Unique within the block: its kind and the engine's name for it.
@@ -227,6 +232,12 @@ final class FlowField {
   /// ([NodeType.knownInputs], [NodeType.knownOutputs]); null for any other
   /// field.
   final EnginePort? port;
+
+  /// An input of a custom block's instance that only the block feeds
+  /// (spec 06 0.2.44, `read_only`): drawn locked, with no left port and no
+  /// constant. A wire into it from before keeps its port, so it is still
+  /// drawn and the engine names it at validate.
+  final bool readOnly;
 
   /// Whether an edge out of [port] leaves this field.
   bool sends(String port) => port == outPort || outAliases.contains(port);
@@ -692,6 +703,90 @@ List<ListColumn>? listItemsOf(NodeType? t, ParamSpec p) {
       return null;
   }
 }
+
+/// Whether parameter [key] of a block of [type] binds the inputs of a
+/// `repeat`'s block (spec 06 0.2.44): `columns` `{<input>: <column>}` and
+/// `values` `{<input>: <constant>}`, which the inspector edits as rows of
+/// an input and its column or constant.
+bool isRepeatBinding(BlockType type, BlockCfgKey? key) =>
+    type.known == KnownBlock.repeat &&
+    (key == BlockCfgKey.columns || key == BlockCfgKey.operandValues);
+
+/// The row key of the block input in a repeat binding's rows.
+const repeatInputKey = 'input';
+
+/// The row key of what binds it: a column for `columns`, a constant for
+/// `values`.
+String repeatBoundKey(BlockCfgKey key) =>
+    key == BlockCfgKey.columns ? 'column' : 'value';
+
+/// The rows of a repeat binding [key]: the input picked from [inputs] (the
+/// block's inputs that are not read-only; a read-only one is never
+/// offered), and its column or constant typed.
+List<ListColumn> repeatBindingColumns(
+  BlockCfgKey key,
+  List<String> inputs,
+) => [
+  ListColumn(repeatInputKey, choices: inputs),
+  ListColumn(repeatBoundKey(key)),
+];
+
+/// The map [v] of a repeat binding [key] as its rows, in its order: a text
+/// as it is, another value as JSON.
+List<Map<String, String>> repeatBindingRows(JsonValue v, BlockCfgKey key) {
+  final bound = repeatBoundKey(key);
+  return [
+    if (v case JsonMap(:final fields))
+      for (final MapEntry(key: input, :value) in fields.entries)
+        {
+          repeatInputKey: input,
+          bound: switch (value) {
+            JsonNull() => '',
+            JsonText(:final text) => text,
+            _ => jsonEncode(value.raw),
+          },
+        },
+  ];
+}
+
+/// The rows [rows] of a repeat binding [key] (a list of maps, as the rows
+/// editor hands them) as the map the engine reads: a row without an input
+/// is left out; a column is a text, a constant is read as JSON when it is
+/// JSON, else as a text. Anything else is [rows] as it is.
+JsonValue repeatBindingOf(JsonValue rows, BlockCfgKey key) {
+  if (rows is! JsonList) {
+    return rows;
+  }
+  final bound = repeatBoundKey(key);
+  final out = <String, JsonValue>{};
+  for (final item in rows.items) {
+    if (item case JsonMap(:final fields)) {
+      final input = switch (fields[repeatInputKey]) {
+        JsonText(:final text) => text.trim(),
+        _ => '',
+      };
+      if (input.isEmpty) {
+        continue;
+      }
+      final cell = switch (fields[bound]) {
+        JsonText(:final text) => text,
+        null || JsonNull() => '',
+        final other => jsonEncode(other.raw),
+      };
+      out[input] = key == BlockCfgKey.columns
+          ? JsonText(cell.trim())
+          : _constantOf(cell);
+    }
+  }
+  return JsonMap.fields(out.lock);
+}
+
+/// A constant typed into a repeat's `values` row: JSON when it reads as
+/// JSON (`5`, `true`, `{"a": 1}`), else the text.
+JsonValue _constantOf(String cell) => cell.trim().isEmpty
+    ? const JsonNull()
+    : typedText(cell, FieldEdit.any);
+
 
 /// One key of the items of a list parameter ([listItemsOf]): the key each
 /// item map holds (`column`, `method`) and, for a choice, its choices.
@@ -1234,6 +1329,7 @@ List<FlowField> fieldsOf(
         ? port.substring(t.dynInPrefix.length)
         : port;
     final main = engine == EnginePort.in_;
+    final locked = instance && t.readOnlyInputs.contains(port);
     return FlowField(
       id: FieldId.input(port),
       port: engine,
@@ -1254,7 +1350,11 @@ List<FlowField> fieldsOf(
         _ => fieldLabel(b.type, port, port: engine, variable: variable),
       },
       kind: .input,
-      inPort: port,
+      inPort:
+          locked && !edges.any((e) => e.to == b.id && e.toPort == port)
+          ? null
+          : port,
+      readOnly: locked,
       // A writable point repeats what it writes (spec §3, tree point); a
       // case of a `router` sends on its own output; a command (a button)
       // feeds nothing, though an older wire out of its echo still draws.

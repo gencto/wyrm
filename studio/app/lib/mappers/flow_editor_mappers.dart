@@ -465,6 +465,7 @@ extension RowViewVm on RowView {
     outMark: outMark.vm,
     editScope: editScope,
     command: command,
+    locked: locked,
   );
 }
 

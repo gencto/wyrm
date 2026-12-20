@@ -15,5 +15,9 @@ abstract class BlockInfo with _$BlockInfo {
     String? description,
     @Default(IListConst([])) IList<String> inputs,
     @Default(IListConst([])) IList<String> outputs,
+
+    /// The inputs only the block itself feeds (spec 06 0.2.44,
+    /// `read_only`): nothing outside binds them.
+    @Default(IListConst([])) IList<String> readOnly,
   }) = _BlockInfo;
 }

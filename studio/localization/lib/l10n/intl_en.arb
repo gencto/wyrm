@@ -1069,6 +1069,7 @@
     "@mbVersion": {"placeholders": {"n": {"type": "int"}}},
     "mbUpdateTo": "library v{n}",
     "@mbUpdateTo": {"placeholders": {"n": {"type": "int"}}},
+    "fieldReadOnlyInput": "Set inside its block only: nothing outside binds this input",
     "openInside": "Open inside",
     "kindMyBlock": "My block",
     "kindBlockPorts": "Custom block",

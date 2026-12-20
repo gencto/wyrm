@@ -85,6 +85,7 @@ final class RowView extends Equatable {
     this.outAliases = const IListConst([]),
     this.editScope = false,
     this.command = false,
+    this.locked = false,
   });
 
   final FieldId id;
@@ -110,6 +111,10 @@ final class RowView extends Equatable {
   /// A command input, drawn as a button.
   final bool command;
 
+  /// An input only its custom block feeds (`read_only`): drawn with a lock
+  /// where its left port would be.
+  final bool locked;
+
   @override
   List<Object?> get props => [
     id,
@@ -125,6 +130,7 @@ final class RowView extends Equatable {
     outMark,
     editScope,
     command,
+    locked,
   ];
 }
 
@@ -329,6 +335,7 @@ BlockView blockViewOf(
             // The scope is typed in its prompt: the pencil opens it.
             editScope: f.name == keyed?.scope,
             command: f.command,
+            locked: f.readOnly,
             tone: switch (value) {
               _ when ghostKind != null => RowTone.ghost,
               FieldValue(bad: true) => RowTone.bad,

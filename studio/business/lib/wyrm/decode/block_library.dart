@@ -11,7 +11,8 @@ import 'decoded.dart';
 // `get_block`, `put_block`, spec 06 0.2.24, ADR 0040 §3).
 
 /// One row of `list_blocks`: `{name, version, description?, inputs,
-/// outputs}`. [Invalid] when it is no map or has no `name`.
+/// outputs, read_only?}` (`read_only`: the inputs only the block feeds,
+/// spec 06 0.2.44). [Invalid] when it is no map or has no `name`.
 Decoded<BlockInfo> blockInfoOf(Value v) {
   if (v is! VMap) {
     return const Invalid('library block', '', 'not a map');
@@ -34,6 +35,10 @@ Decoded<BlockInfo> blockInfoOf(Value v) {
       ].lock,
       outputs: [
         if (v['outputs'] case VArray(:final v))
+          for (final x in v) ?str(x),
+      ].lock,
+      readOnly: [
+        if (v['read_only'] case VArray(:final v))
           for (final x in v) ?str(x),
       ].lock,
     ),

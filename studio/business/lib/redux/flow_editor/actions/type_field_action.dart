@@ -63,7 +63,12 @@ class TypeFieldAction extends Action {
         SetBlockParamAction(b.id, BlockCfgKey.args.wire, JsonMap.fields(args)),
       );
     } else if (f.spec case final p?) {
-      dispatchSync(SetBlockParamAction(b.id, p.name, value));
+      // A repeat's `columns` and `values` come as rows of an input and
+      // what binds it: the engine reads them as a map.
+      final v = isRepeatBinding(b.type, p.key)
+          ? repeatBindingOf(value, p.key!)
+          : value;
+      dispatchSync(SetBlockParamAction(b.id, p.name, v));
     }
     return null;
   }

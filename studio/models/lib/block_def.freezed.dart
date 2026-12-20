@@ -23,7 +23,13 @@ mixin _$BlockPort {
 /// the same way.
  bool get hasDefault; String? get description;/// The definition wrote the input's `to` as one text, not a list (the
 /// spec takes both): written back the same way.
- bool get oneEnd;/// The keys of the port the editor does not read, as JSON, kept for
+ bool get oneEnd;/// An input only the block itself feeds (spec 06 0.2.44): its default,
+/// or its inner nodes (a `map` block's outputs). Nothing outside binds
+/// it — no wire, no constant of an instance, no `columns` or `values`
+/// of a repeat — though its echo may be read from outside.
+ bool get readOnly;/// The definition wrote `read_only`, a `false` one too: written back
+/// the same way.
+ bool get hasReadOnly;/// The keys of the port the editor does not read, as JSON, kept for
 /// the write back (the block's own are [BlockDef.extra]).
  IMap<String, Object?> get extra;
 /// Create a copy of BlockPort
@@ -37,20 +43,20 @@ $BlockPortCopyWith<BlockPort> get copyWith => _$BlockPortCopyWithImpl<BlockPort>
 @override
 bool operator ==(Object other) {
   final _this = this as BlockPort;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is BlockPort&&(identical(other.name, _this.name) || other.name == _this.name)&&const DeepCollectionEquality().equals(other.ends, _this.ends)&&(identical(other.defaultValue, _this.defaultValue) || other.defaultValue == _this.defaultValue)&&(identical(other.hasDefault, _this.hasDefault) || other.hasDefault == _this.hasDefault)&&(identical(other.description, _this.description) || other.description == _this.description)&&(identical(other.oneEnd, _this.oneEnd) || other.oneEnd == _this.oneEnd)&&(identical(other.extra, _this.extra) || other.extra == _this.extra));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is BlockPort&&(identical(other.name, _this.name) || other.name == _this.name)&&const DeepCollectionEquality().equals(other.ends, _this.ends)&&(identical(other.defaultValue, _this.defaultValue) || other.defaultValue == _this.defaultValue)&&(identical(other.hasDefault, _this.hasDefault) || other.hasDefault == _this.hasDefault)&&(identical(other.description, _this.description) || other.description == _this.description)&&(identical(other.oneEnd, _this.oneEnd) || other.oneEnd == _this.oneEnd)&&(identical(other.readOnly, _this.readOnly) || other.readOnly == _this.readOnly)&&(identical(other.hasReadOnly, _this.hasReadOnly) || other.hasReadOnly == _this.hasReadOnly)&&(identical(other.extra, _this.extra) || other.extra == _this.extra));
 }
 
 
 @override
 int get hashCode {
   final _this = this as BlockPort;
-  return Object.hash(runtimeType,_this.name,const DeepCollectionEquality().hash(_this.ends),_this.defaultValue,_this.hasDefault,_this.description,_this.oneEnd,_this.extra);
+  return Object.hash(runtimeType,_this.name,const DeepCollectionEquality().hash(_this.ends),_this.defaultValue,_this.hasDefault,_this.description,_this.oneEnd,_this.readOnly,_this.hasReadOnly,_this.extra);
 }
 
 @override
 String toString() {
   final _this = this as BlockPort;
-  return 'BlockPort(name: ${_this.name}, ends: ${_this.ends}, defaultValue: ${_this.defaultValue}, hasDefault: ${_this.hasDefault}, description: ${_this.description}, oneEnd: ${_this.oneEnd}, extra: ${_this.extra})';
+  return 'BlockPort(name: ${_this.name}, ends: ${_this.ends}, defaultValue: ${_this.defaultValue}, hasDefault: ${_this.hasDefault}, description: ${_this.description}, oneEnd: ${_this.oneEnd}, readOnly: ${_this.readOnly}, hasReadOnly: ${_this.hasReadOnly}, extra: ${_this.extra})';
 }
 
 
@@ -61,7 +67,7 @@ abstract mixin class $BlockPortCopyWith<$Res>  {
   factory $BlockPortCopyWith(BlockPort value, $Res Function(BlockPort) _then) = _$BlockPortCopyWithImpl;
 @useResult
 $Res call({
- String name, List<PortEnd> ends, JsonValue? defaultValue, bool hasDefault, String? description, bool oneEnd, IMap<String, Object?> extra
+ String name, List<PortEnd> ends, JsonValue? defaultValue, bool hasDefault, String? description, bool oneEnd, bool readOnly, bool hasReadOnly, IMap<String, Object?> extra
 });
 
 
@@ -78,7 +84,7 @@ class _$BlockPortCopyWithImpl<$Res>
 
 /// Create a copy of BlockPort
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? name = null,Object? ends = null,Object? defaultValue = freezed,Object? hasDefault = null,Object? description = freezed,Object? oneEnd = null,Object? extra = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? name = null,Object? ends = null,Object? defaultValue = freezed,Object? hasDefault = null,Object? description = freezed,Object? oneEnd = null,Object? readOnly = null,Object? hasReadOnly = null,Object? extra = null,}) {
   return _then(BlockPort(
 null == name ? _self.name : name // ignore: cast_nullable_to_non_nullable
 as String,ends: null == ends ? _self.ends : ends // ignore: cast_nullable_to_non_nullable
@@ -86,6 +92,8 @@ as List<PortEnd>,defaultValue: freezed == defaultValue ? _self.defaultValue : de
 as JsonValue?,hasDefault: null == hasDefault ? _self.hasDefault : hasDefault // ignore: cast_nullable_to_non_nullable
 as bool,description: freezed == description ? _self.description : description // ignore: cast_nullable_to_non_nullable
 as String?,oneEnd: null == oneEnd ? _self.oneEnd : oneEnd // ignore: cast_nullable_to_non_nullable
+as bool,readOnly: null == readOnly ? _self.readOnly : readOnly // ignore: cast_nullable_to_non_nullable
+as bool,hasReadOnly: null == hasReadOnly ? _self.hasReadOnly : hasReadOnly // ignore: cast_nullable_to_non_nullable
 as bool,extra: null == extra ? _self.extra : extra // ignore: cast_nullable_to_non_nullable
 as IMap<String, Object?>,
   ));
@@ -99,7 +107,7 @@ as IMap<String, Object?>,
 
 
 class _BlockPort extends BlockPort {
-  const _BlockPort(this.name, { List<PortEnd> ends = const [], this.defaultValue, this.hasDefault = false, this.description, this.oneEnd = false, this.extra = const IMapConst({})}): _ends = ends,super._();
+  const _BlockPort(this.name, { List<PortEnd> ends = const [], this.defaultValue, this.hasDefault = false, this.description, this.oneEnd = false, this.readOnly = false, this.hasReadOnly = false, this.extra = const IMapConst({})}): _ends = ends,super._();
   
 
 @override final  String name;
@@ -124,6 +132,14 @@ class _BlockPort extends BlockPort {
 /// The definition wrote the input's `to` as one text, not a list (the
 /// spec takes both): written back the same way.
 @override@JsonKey() final  bool oneEnd;
+/// An input only the block itself feeds (spec 06 0.2.44): its default,
+/// or its inner nodes (a `map` block's outputs). Nothing outside binds
+/// it — no wire, no constant of an instance, no `columns` or `values`
+/// of a repeat — though its echo may be read from outside.
+@override@JsonKey() final  bool readOnly;
+/// The definition wrote `read_only`, a `false` one too: written back
+/// the same way.
+@override@JsonKey() final  bool hasReadOnly;
 /// The keys of the port the editor does not read, as JSON, kept for
 /// the write back (the block's own are [BlockDef.extra]).
 @override@JsonKey() final  IMap<String, Object?> extra;
@@ -138,18 +154,18 @@ _$BlockPortCopyWith<_BlockPort> get copyWith => __$BlockPortCopyWithImpl<_BlockP
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _BlockPort&&(identical(other.name, name) || other.name == name)&&const DeepCollectionEquality().equals(other.ends, _ends)&&(identical(other.defaultValue, defaultValue) || other.defaultValue == defaultValue)&&(identical(other.hasDefault, hasDefault) || other.hasDefault == hasDefault)&&(identical(other.description, description) || other.description == description)&&(identical(other.oneEnd, oneEnd) || other.oneEnd == oneEnd)&&(identical(other.extra, extra) || other.extra == extra));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _BlockPort&&(identical(other.name, name) || other.name == name)&&const DeepCollectionEquality().equals(other.ends, _ends)&&(identical(other.defaultValue, defaultValue) || other.defaultValue == defaultValue)&&(identical(other.hasDefault, hasDefault) || other.hasDefault == hasDefault)&&(identical(other.description, description) || other.description == description)&&(identical(other.oneEnd, oneEnd) || other.oneEnd == oneEnd)&&(identical(other.readOnly, readOnly) || other.readOnly == readOnly)&&(identical(other.hasReadOnly, hasReadOnly) || other.hasReadOnly == hasReadOnly)&&(identical(other.extra, extra) || other.extra == extra));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,name,const DeepCollectionEquality().hash(_ends),defaultValue,hasDefault,description,oneEnd,extra);
+    return Object.hash(runtimeType,name,const DeepCollectionEquality().hash(_ends),defaultValue,hasDefault,description,oneEnd,readOnly,hasReadOnly,extra);
 }
 
 @override
 String toString() {
-    return 'BlockPort(name: $name, ends: $ends, defaultValue: $defaultValue, hasDefault: $hasDefault, description: $description, oneEnd: $oneEnd, extra: $extra)';
+    return 'BlockPort(name: $name, ends: $ends, defaultValue: $defaultValue, hasDefault: $hasDefault, description: $description, oneEnd: $oneEnd, readOnly: $readOnly, hasReadOnly: $hasReadOnly, extra: $extra)';
 }
 
 
@@ -160,7 +176,7 @@ abstract mixin class _$BlockPortCopyWith<$Res> implements $BlockPortCopyWith<$Re
   factory _$BlockPortCopyWith(_BlockPort value, $Res Function(_BlockPort) _then) = __$BlockPortCopyWithImpl;
 @override @useResult
 $Res call({
- String name, List<PortEnd> ends, JsonValue? defaultValue, bool hasDefault, String? description, bool oneEnd, IMap<String, Object?> extra
+ String name, List<PortEnd> ends, JsonValue? defaultValue, bool hasDefault, String? description, bool oneEnd, bool readOnly, bool hasReadOnly, IMap<String, Object?> extra
 });
 
 
@@ -177,7 +193,7 @@ class __$BlockPortCopyWithImpl<$Res>
 
 /// Create a copy of BlockPort
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? name = null,Object? ends = null,Object? defaultValue = freezed,Object? hasDefault = null,Object? description = freezed,Object? oneEnd = null,Object? extra = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? name = null,Object? ends = null,Object? defaultValue = freezed,Object? hasDefault = null,Object? description = freezed,Object? oneEnd = null,Object? readOnly = null,Object? hasReadOnly = null,Object? extra = null,}) {
   return _then(_BlockPort(
 null == name ? _self.name : name // ignore: cast_nullable_to_non_nullable
 as String,ends: null == ends ? _self._ends : ends // ignore: cast_nullable_to_non_nullable
@@ -185,6 +201,8 @@ as List<PortEnd>,defaultValue: freezed == defaultValue ? _self.defaultValue : de
 as JsonValue?,hasDefault: null == hasDefault ? _self.hasDefault : hasDefault // ignore: cast_nullable_to_non_nullable
 as bool,description: freezed == description ? _self.description : description // ignore: cast_nullable_to_non_nullable
 as String?,oneEnd: null == oneEnd ? _self.oneEnd : oneEnd // ignore: cast_nullable_to_non_nullable
+as bool,readOnly: null == readOnly ? _self.readOnly : readOnly // ignore: cast_nullable_to_non_nullable
+as bool,hasReadOnly: null == hasReadOnly ? _self.hasReadOnly : hasReadOnly // ignore: cast_nullable_to_non_nullable
 as bool,extra: null == extra ? _self.extra : extra // ignore: cast_nullable_to_non_nullable
 as IMap<String, Object?>,
   ));

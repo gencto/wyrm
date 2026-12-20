@@ -36,7 +36,10 @@ mixin _$NodeType {
 /// `arg.<name>`).
  bool get dynInKeys;/// `dataflows/<id>` ▸ `trigger {node}` runs a node of this type once
 /// (catalog `trigger: true`, ADR 0040 §2).
- bool get trigger;
+ bool get trigger;/// A custom block's inputs that only the block itself feeds (spec 06
+/// 0.2.44, `read_only`): an instance takes no wire and no constant
+/// into them; their echo may still be read.
+ ISet<String> get readOnlyInputs;
 /// Create a copy of NodeType
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -48,20 +51,20 @@ $NodeTypeCopyWith<NodeType> get copyWith => _$NodeTypeCopyWithImpl<NodeType>(thi
 @override
 bool operator ==(Object other) {
   final _this = this as NodeType;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is NodeType&&(identical(other.type, _this.type) || other.type == _this.type)&&(identical(other.category, _this.category) || other.category == _this.category)&&(identical(other.knownCategory, _this.knownCategory) || other.knownCategory == _this.knownCategory)&&(identical(other.description, _this.description) || other.description == _this.description)&&const DeepCollectionEquality().equals(other.inputs, _this.inputs)&&const DeepCollectionEquality().equals(other.outputs, _this.outputs)&&(identical(other.knownInputs, _this.knownInputs) || other.knownInputs == _this.knownInputs)&&(identical(other.knownOutputs, _this.knownOutputs) || other.knownOutputs == _this.knownOutputs)&&(identical(other.dynInParam, _this.dynInParam) || other.dynInParam == _this.dynInParam)&&(identical(other.dynInPrefix, _this.dynInPrefix) || other.dynInPrefix == _this.dynInPrefix)&&const DeepCollectionEquality().equals(other.dynInDefaults, _this.dynInDefaults)&&(identical(other.dynOutParam, _this.dynOutParam) || other.dynOutParam == _this.dynOutParam)&&(identical(other.dynOutPrefix, _this.dynOutPrefix) || other.dynOutPrefix == _this.dynOutPrefix)&&const DeepCollectionEquality().equals(other.dynOutDefaults, _this.dynOutDefaults)&&const DeepCollectionEquality().equals(other.params, _this.params)&&(identical(other.portTypes, _this.portTypes) || other.portTypes == _this.portTypes)&&(identical(other.echoInputs, _this.echoInputs) || other.echoInputs == _this.echoInputs)&&(identical(other.takesValues, _this.takesValues) || other.takesValues == _this.takesValues)&&(identical(other.dynInKeys, _this.dynInKeys) || other.dynInKeys == _this.dynInKeys)&&(identical(other.trigger, _this.trigger) || other.trigger == _this.trigger));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is NodeType&&(identical(other.type, _this.type) || other.type == _this.type)&&(identical(other.category, _this.category) || other.category == _this.category)&&(identical(other.knownCategory, _this.knownCategory) || other.knownCategory == _this.knownCategory)&&(identical(other.description, _this.description) || other.description == _this.description)&&const DeepCollectionEquality().equals(other.inputs, _this.inputs)&&const DeepCollectionEquality().equals(other.outputs, _this.outputs)&&(identical(other.knownInputs, _this.knownInputs) || other.knownInputs == _this.knownInputs)&&(identical(other.knownOutputs, _this.knownOutputs) || other.knownOutputs == _this.knownOutputs)&&(identical(other.dynInParam, _this.dynInParam) || other.dynInParam == _this.dynInParam)&&(identical(other.dynInPrefix, _this.dynInPrefix) || other.dynInPrefix == _this.dynInPrefix)&&const DeepCollectionEquality().equals(other.dynInDefaults, _this.dynInDefaults)&&(identical(other.dynOutParam, _this.dynOutParam) || other.dynOutParam == _this.dynOutParam)&&(identical(other.dynOutPrefix, _this.dynOutPrefix) || other.dynOutPrefix == _this.dynOutPrefix)&&const DeepCollectionEquality().equals(other.dynOutDefaults, _this.dynOutDefaults)&&const DeepCollectionEquality().equals(other.params, _this.params)&&(identical(other.portTypes, _this.portTypes) || other.portTypes == _this.portTypes)&&(identical(other.echoInputs, _this.echoInputs) || other.echoInputs == _this.echoInputs)&&(identical(other.takesValues, _this.takesValues) || other.takesValues == _this.takesValues)&&(identical(other.dynInKeys, _this.dynInKeys) || other.dynInKeys == _this.dynInKeys)&&(identical(other.trigger, _this.trigger) || other.trigger == _this.trigger)&&const DeepCollectionEquality().equals(other.readOnlyInputs, _this.readOnlyInputs));
 }
 
 
 @override
 int get hashCode {
   final _this = this as NodeType;
-  return Object.hashAll([runtimeType,_this.type,_this.category,_this.knownCategory,_this.description,const DeepCollectionEquality().hash(_this.inputs),const DeepCollectionEquality().hash(_this.outputs),_this.knownInputs,_this.knownOutputs,_this.dynInParam,_this.dynInPrefix,const DeepCollectionEquality().hash(_this.dynInDefaults),_this.dynOutParam,_this.dynOutPrefix,const DeepCollectionEquality().hash(_this.dynOutDefaults),const DeepCollectionEquality().hash(_this.params),_this.portTypes,_this.echoInputs,_this.takesValues,_this.dynInKeys,_this.trigger]);
+  return Object.hashAll([runtimeType,_this.type,_this.category,_this.knownCategory,_this.description,const DeepCollectionEquality().hash(_this.inputs),const DeepCollectionEquality().hash(_this.outputs),_this.knownInputs,_this.knownOutputs,_this.dynInParam,_this.dynInPrefix,const DeepCollectionEquality().hash(_this.dynInDefaults),_this.dynOutParam,_this.dynOutPrefix,const DeepCollectionEquality().hash(_this.dynOutDefaults),const DeepCollectionEquality().hash(_this.params),_this.portTypes,_this.echoInputs,_this.takesValues,_this.dynInKeys,_this.trigger,const DeepCollectionEquality().hash(_this.readOnlyInputs)]);
 }
 
 @override
 String toString() {
   final _this = this as NodeType;
-  return 'NodeType(type: ${_this.type}, category: ${_this.category}, knownCategory: ${_this.knownCategory}, description: ${_this.description}, inputs: ${_this.inputs}, outputs: ${_this.outputs}, knownInputs: ${_this.knownInputs}, knownOutputs: ${_this.knownOutputs}, dynInParam: ${_this.dynInParam}, dynInPrefix: ${_this.dynInPrefix}, dynInDefaults: ${_this.dynInDefaults}, dynOutParam: ${_this.dynOutParam}, dynOutPrefix: ${_this.dynOutPrefix}, dynOutDefaults: ${_this.dynOutDefaults}, params: ${_this.params}, portTypes: ${_this.portTypes}, echoInputs: ${_this.echoInputs}, takesValues: ${_this.takesValues}, dynInKeys: ${_this.dynInKeys}, trigger: ${_this.trigger})';
+  return 'NodeType(type: ${_this.type}, category: ${_this.category}, knownCategory: ${_this.knownCategory}, description: ${_this.description}, inputs: ${_this.inputs}, outputs: ${_this.outputs}, knownInputs: ${_this.knownInputs}, knownOutputs: ${_this.knownOutputs}, dynInParam: ${_this.dynInParam}, dynInPrefix: ${_this.dynInPrefix}, dynInDefaults: ${_this.dynInDefaults}, dynOutParam: ${_this.dynOutParam}, dynOutPrefix: ${_this.dynOutPrefix}, dynOutDefaults: ${_this.dynOutDefaults}, params: ${_this.params}, portTypes: ${_this.portTypes}, echoInputs: ${_this.echoInputs}, takesValues: ${_this.takesValues}, dynInKeys: ${_this.dynInKeys}, trigger: ${_this.trigger}, readOnlyInputs: ${_this.readOnlyInputs})';
 }
 
 
@@ -72,7 +75,7 @@ abstract mixin class $NodeTypeCopyWith<$Res>  {
   factory $NodeTypeCopyWith(NodeType value, $Res Function(NodeType) _then) = _$NodeTypeCopyWithImpl;
 @useResult
 $Res call({
- BlockType type, String category, BlockCategory? knownCategory, String description, IList<String> inputs, IList<String> outputs, IMap<String, EnginePort> knownInputs, IMap<String, EnginePort> knownOutputs, String? dynInParam, String dynInPrefix, IList<String> dynInDefaults, String? dynOutParam, String dynOutPrefix, IList<String> dynOutDefaults, IList<ParamSpec> params, IMap<String, PortType> portTypes, bool? echoInputs, bool takesValues, bool dynInKeys, bool trigger
+ BlockType type, String category, BlockCategory? knownCategory, String description, IList<String> inputs, IList<String> outputs, IMap<String, EnginePort> knownInputs, IMap<String, EnginePort> knownOutputs, String? dynInParam, String dynInPrefix, IList<String> dynInDefaults, String? dynOutParam, String dynOutPrefix, IList<String> dynOutDefaults, IList<ParamSpec> params, IMap<String, PortType> portTypes, bool? echoInputs, bool takesValues, bool dynInKeys, bool trigger, ISet<String> readOnlyInputs
 });
 
 
@@ -89,7 +92,7 @@ class _$NodeTypeCopyWithImpl<$Res>
 
 /// Create a copy of NodeType
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? type = null,Object? category = null,Object? knownCategory = freezed,Object? description = null,Object? inputs = null,Object? outputs = null,Object? knownInputs = null,Object? knownOutputs = null,Object? dynInParam = freezed,Object? dynInPrefix = null,Object? dynInDefaults = null,Object? dynOutParam = freezed,Object? dynOutPrefix = null,Object? dynOutDefaults = null,Object? params = null,Object? portTypes = null,Object? echoInputs = freezed,Object? takesValues = null,Object? dynInKeys = null,Object? trigger = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? type = null,Object? category = null,Object? knownCategory = freezed,Object? description = null,Object? inputs = null,Object? outputs = null,Object? knownInputs = null,Object? knownOutputs = null,Object? dynInParam = freezed,Object? dynInPrefix = null,Object? dynInDefaults = null,Object? dynOutParam = freezed,Object? dynOutPrefix = null,Object? dynOutDefaults = null,Object? params = null,Object? portTypes = null,Object? echoInputs = freezed,Object? takesValues = null,Object? dynInKeys = null,Object? trigger = null,Object? readOnlyInputs = null,}) {
   return _then(NodeType(
 type: null == type ? _self.type : type // ignore: cast_nullable_to_non_nullable
 as BlockType,category: null == category ? _self.category : category // ignore: cast_nullable_to_non_nullable
@@ -111,7 +114,8 @@ as IMap<String, PortType>,echoInputs: freezed == echoInputs ? _self.echoInputs :
 as bool?,takesValues: null == takesValues ? _self.takesValues : takesValues // ignore: cast_nullable_to_non_nullable
 as bool,dynInKeys: null == dynInKeys ? _self.dynInKeys : dynInKeys // ignore: cast_nullable_to_non_nullable
 as bool,trigger: null == trigger ? _self.trigger : trigger // ignore: cast_nullable_to_non_nullable
-as bool,
+as bool,readOnlyInputs: null == readOnlyInputs ? _self.readOnlyInputs : readOnlyInputs // ignore: cast_nullable_to_non_nullable
+as ISet<String>,
   ));
 }
 
@@ -123,7 +127,7 @@ as bool,
 
 
 class _NodeType implements NodeType {
-  const _NodeType({required this.type, this.category = '', this.knownCategory, this.description = '', this.inputs = const IListConst([]), this.outputs = const IListConst([]), this.knownInputs = const IMapConst({}), this.knownOutputs = const IMapConst({}), this.dynInParam, this.dynInPrefix = '', this.dynInDefaults = const IListConst([]), this.dynOutParam, this.dynOutPrefix = '', this.dynOutDefaults = const IListConst([]), this.params = const IListConst([]), this.portTypes = const IMapConst({}), this.echoInputs, this.takesValues = false, this.dynInKeys = false, this.trigger = false});
+  const _NodeType({required this.type, this.category = '', this.knownCategory, this.description = '', this.inputs = const IListConst([]), this.outputs = const IListConst([]), this.knownInputs = const IMapConst({}), this.knownOutputs = const IMapConst({}), this.dynInParam, this.dynInPrefix = '', this.dynInDefaults = const IListConst([]), this.dynOutParam, this.dynOutPrefix = '', this.dynOutDefaults = const IListConst([]), this.params = const IListConst([]), this.portTypes = const IMapConst({}), this.echoInputs, this.takesValues = false, this.dynInKeys = false, this.trigger = false, this.readOnlyInputs = const ISetConst({})});
   
 
 @override final  BlockType type;
@@ -167,6 +171,10 @@ class _NodeType implements NodeType {
 /// `dataflows/<id>` ▸ `trigger {node}` runs a node of this type once
 /// (catalog `trigger: true`, ADR 0040 §2).
 @override@JsonKey() final  bool trigger;
+/// A custom block's inputs that only the block itself feeds (spec 06
+/// 0.2.44, `read_only`): an instance takes no wire and no constant
+/// into them; their echo may still be read.
+@override@JsonKey() final  ISet<String> readOnlyInputs;
 
 /// Create a copy of NodeType
 /// with the given fields replaced by the non-null parameter values.
@@ -178,18 +186,18 @@ _$NodeTypeCopyWith<_NodeType> get copyWith => __$NodeTypeCopyWithImpl<_NodeType>
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _NodeType&&(identical(other.type, type) || other.type == type)&&(identical(other.category, category) || other.category == category)&&(identical(other.knownCategory, knownCategory) || other.knownCategory == knownCategory)&&(identical(other.description, description) || other.description == description)&&const DeepCollectionEquality().equals(other.inputs, inputs)&&const DeepCollectionEquality().equals(other.outputs, outputs)&&(identical(other.knownInputs, knownInputs) || other.knownInputs == knownInputs)&&(identical(other.knownOutputs, knownOutputs) || other.knownOutputs == knownOutputs)&&(identical(other.dynInParam, dynInParam) || other.dynInParam == dynInParam)&&(identical(other.dynInPrefix, dynInPrefix) || other.dynInPrefix == dynInPrefix)&&const DeepCollectionEquality().equals(other.dynInDefaults, dynInDefaults)&&(identical(other.dynOutParam, dynOutParam) || other.dynOutParam == dynOutParam)&&(identical(other.dynOutPrefix, dynOutPrefix) || other.dynOutPrefix == dynOutPrefix)&&const DeepCollectionEquality().equals(other.dynOutDefaults, dynOutDefaults)&&const DeepCollectionEquality().equals(other.params, params)&&(identical(other.portTypes, portTypes) || other.portTypes == portTypes)&&(identical(other.echoInputs, echoInputs) || other.echoInputs == echoInputs)&&(identical(other.takesValues, takesValues) || other.takesValues == takesValues)&&(identical(other.dynInKeys, dynInKeys) || other.dynInKeys == dynInKeys)&&(identical(other.trigger, trigger) || other.trigger == trigger));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _NodeType&&(identical(other.type, type) || other.type == type)&&(identical(other.category, category) || other.category == category)&&(identical(other.knownCategory, knownCategory) || other.knownCategory == knownCategory)&&(identical(other.description, description) || other.description == description)&&const DeepCollectionEquality().equals(other.inputs, inputs)&&const DeepCollectionEquality().equals(other.outputs, outputs)&&(identical(other.knownInputs, knownInputs) || other.knownInputs == knownInputs)&&(identical(other.knownOutputs, knownOutputs) || other.knownOutputs == knownOutputs)&&(identical(other.dynInParam, dynInParam) || other.dynInParam == dynInParam)&&(identical(other.dynInPrefix, dynInPrefix) || other.dynInPrefix == dynInPrefix)&&const DeepCollectionEquality().equals(other.dynInDefaults, dynInDefaults)&&(identical(other.dynOutParam, dynOutParam) || other.dynOutParam == dynOutParam)&&(identical(other.dynOutPrefix, dynOutPrefix) || other.dynOutPrefix == dynOutPrefix)&&const DeepCollectionEquality().equals(other.dynOutDefaults, dynOutDefaults)&&const DeepCollectionEquality().equals(other.params, params)&&(identical(other.portTypes, portTypes) || other.portTypes == portTypes)&&(identical(other.echoInputs, echoInputs) || other.echoInputs == echoInputs)&&(identical(other.takesValues, takesValues) || other.takesValues == takesValues)&&(identical(other.dynInKeys, dynInKeys) || other.dynInKeys == dynInKeys)&&(identical(other.trigger, trigger) || other.trigger == trigger)&&const DeepCollectionEquality().equals(other.readOnlyInputs, readOnlyInputs));
 }
 
 
 @override
 int get hashCode {
-    return Object.hashAll([runtimeType,type,category,knownCategory,description,const DeepCollectionEquality().hash(inputs),const DeepCollectionEquality().hash(outputs),knownInputs,knownOutputs,dynInParam,dynInPrefix,const DeepCollectionEquality().hash(dynInDefaults),dynOutParam,dynOutPrefix,const DeepCollectionEquality().hash(dynOutDefaults),const DeepCollectionEquality().hash(params),portTypes,echoInputs,takesValues,dynInKeys,trigger]);
+    return Object.hashAll([runtimeType,type,category,knownCategory,description,const DeepCollectionEquality().hash(inputs),const DeepCollectionEquality().hash(outputs),knownInputs,knownOutputs,dynInParam,dynInPrefix,const DeepCollectionEquality().hash(dynInDefaults),dynOutParam,dynOutPrefix,const DeepCollectionEquality().hash(dynOutDefaults),const DeepCollectionEquality().hash(params),portTypes,echoInputs,takesValues,dynInKeys,trigger,const DeepCollectionEquality().hash(readOnlyInputs)]);
 }
 
 @override
 String toString() {
-    return 'NodeType(type: $type, category: $category, knownCategory: $knownCategory, description: $description, inputs: $inputs, outputs: $outputs, knownInputs: $knownInputs, knownOutputs: $knownOutputs, dynInParam: $dynInParam, dynInPrefix: $dynInPrefix, dynInDefaults: $dynInDefaults, dynOutParam: $dynOutParam, dynOutPrefix: $dynOutPrefix, dynOutDefaults: $dynOutDefaults, params: $params, portTypes: $portTypes, echoInputs: $echoInputs, takesValues: $takesValues, dynInKeys: $dynInKeys, trigger: $trigger)';
+    return 'NodeType(type: $type, category: $category, knownCategory: $knownCategory, description: $description, inputs: $inputs, outputs: $outputs, knownInputs: $knownInputs, knownOutputs: $knownOutputs, dynInParam: $dynInParam, dynInPrefix: $dynInPrefix, dynInDefaults: $dynInDefaults, dynOutParam: $dynOutParam, dynOutPrefix: $dynOutPrefix, dynOutDefaults: $dynOutDefaults, params: $params, portTypes: $portTypes, echoInputs: $echoInputs, takesValues: $takesValues, dynInKeys: $dynInKeys, trigger: $trigger, readOnlyInputs: $readOnlyInputs)';
 }
 
 
@@ -200,7 +208,7 @@ abstract mixin class _$NodeTypeCopyWith<$Res> implements $NodeTypeCopyWith<$Res>
   factory _$NodeTypeCopyWith(_NodeType value, $Res Function(_NodeType) _then) = __$NodeTypeCopyWithImpl;
 @override @useResult
 $Res call({
- BlockType type, String category, BlockCategory? knownCategory, String description, IList<String> inputs, IList<String> outputs, IMap<String, EnginePort> knownInputs, IMap<String, EnginePort> knownOutputs, String? dynInParam, String dynInPrefix, IList<String> dynInDefaults, String? dynOutParam, String dynOutPrefix, IList<String> dynOutDefaults, IList<ParamSpec> params, IMap<String, PortType> portTypes, bool? echoInputs, bool takesValues, bool dynInKeys, bool trigger
+ BlockType type, String category, BlockCategory? knownCategory, String description, IList<String> inputs, IList<String> outputs, IMap<String, EnginePort> knownInputs, IMap<String, EnginePort> knownOutputs, String? dynInParam, String dynInPrefix, IList<String> dynInDefaults, String? dynOutParam, String dynOutPrefix, IList<String> dynOutDefaults, IList<ParamSpec> params, IMap<String, PortType> portTypes, bool? echoInputs, bool takesValues, bool dynInKeys, bool trigger, ISet<String> readOnlyInputs
 });
 
 
@@ -217,7 +225,7 @@ class __$NodeTypeCopyWithImpl<$Res>
 
 /// Create a copy of NodeType
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? type = null,Object? category = null,Object? knownCategory = freezed,Object? description = null,Object? inputs = null,Object? outputs = null,Object? knownInputs = null,Object? knownOutputs = null,Object? dynInParam = freezed,Object? dynInPrefix = null,Object? dynInDefaults = null,Object? dynOutParam = freezed,Object? dynOutPrefix = null,Object? dynOutDefaults = null,Object? params = null,Object? portTypes = null,Object? echoInputs = freezed,Object? takesValues = null,Object? dynInKeys = null,Object? trigger = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? type = null,Object? category = null,Object? knownCategory = freezed,Object? description = null,Object? inputs = null,Object? outputs = null,Object? knownInputs = null,Object? knownOutputs = null,Object? dynInParam = freezed,Object? dynInPrefix = null,Object? dynInDefaults = null,Object? dynOutParam = freezed,Object? dynOutPrefix = null,Object? dynOutDefaults = null,Object? params = null,Object? portTypes = null,Object? echoInputs = freezed,Object? takesValues = null,Object? dynInKeys = null,Object? trigger = null,Object? readOnlyInputs = null,}) {
   return _then(_NodeType(
 type: null == type ? _self.type : type // ignore: cast_nullable_to_non_nullable
 as BlockType,category: null == category ? _self.category : category // ignore: cast_nullable_to_non_nullable
@@ -239,7 +247,8 @@ as IMap<String, PortType>,echoInputs: freezed == echoInputs ? _self.echoInputs :
 as bool?,takesValues: null == takesValues ? _self.takesValues : takesValues // ignore: cast_nullable_to_non_nullable
 as bool,dynInKeys: null == dynInKeys ? _self.dynInKeys : dynInKeys // ignore: cast_nullable_to_non_nullable
 as bool,trigger: null == trigger ? _self.trigger : trigger // ignore: cast_nullable_to_non_nullable
-as bool,
+as bool,readOnlyInputs: null == readOnlyInputs ? _self.readOnlyInputs : readOnlyInputs // ignore: cast_nullable_to_non_nullable
+as ISet<String>,
   ));
 }
 

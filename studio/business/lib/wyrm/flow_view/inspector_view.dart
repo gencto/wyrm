@@ -603,8 +603,15 @@ InspectorRow _row(
     final keyBound =
         keyed != null &&
         d.edges.any((e) => e.to == b.id && e.toPort == keyed.port);
-    // A list of maps (`mapping`, `aggregates`): a line per item.
-    final items = listItemsOf(t, p);
+    // A list of maps (`mapping`, `aggregates`): a line per item. A
+    // repeat's `columns` and `values`: a line per input of its block,
+    // picked among those outside may bind (never a read-only one).
+    final bindable = isRepeatBinding(b.type, p.key)
+        ? repeatBindableOf(d, b)
+        : null;
+    final items = bindable != null
+        ? repeatBindingColumns(p.key!, bindable)
+        : listItemsOf(t, p);
     // A time zone or a range text: a text with the usual ones in a menu.
     final suggested = isTimeZoneParam(b.type, p)
         ? timeZoneChoicesOf(b.type)
@@ -624,7 +631,12 @@ InspectorRow _row(
                     choices: c.choices.lock,
                   ),
               ].lock,
-              rows: [for (final r in listRowsOf(v)) r.lock].lock,
+              rows: [
+                for (final r in bindable != null
+                    ? repeatBindingRows(v, p.key!)
+                    : listRowsOf(v))
+                  r.lock,
+              ].lock,
             ),
       // A scope that the engine would refuse says why, once it matters.
       scopeError: !scoped

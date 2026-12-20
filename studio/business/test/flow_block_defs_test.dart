@@ -5,10 +5,12 @@ import 'package:business/wyrm/decode/decoded.dart';
 import 'package:business/wyrm/decode/flow_def.dart';
 import 'package:business/wyrm/mappers/flow_blocks.dart';
 import 'package:business/wyrm/mappers/flow_canvas.dart';
+import 'package:business/wyrm/mappers/flow_fields.dart';
+import 'package:business/wyrm/mappers/flow_mapper.dart';
 import 'package:business/wyrm/mappers/values.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:models/engine_port.dart';
 import 'package:models/flow_draft.dart';
+import 'package:models/flow_edge.dart';
 import 'package:wyrm_client/wyrm_client.dart';
 
 /// A custom block's definition goes back to the engine, the preview and
@@ -39,7 +41,9 @@ void main() {
             'description': 'the value',
             'x_input_future': {'a': 1},
           },
-          {'name': 'k', 'to': 'm.in.1', 'default': 2},
+          {'name': 'k', 'to': 'm.in.1', 'default': 2, 'read_only': true},
+          {'name': 'note', 'to': 'm.in.1', 'read_only': false},
+          {'name': 'odd', 'to': 'm.in.1', 'read_only': 'yes'},
         ],
         'outputs': [
           {
@@ -245,5 +249,42 @@ void main() {
       'out': EnginePort.out,
       'error': EnginePort.error,
     });
+  });
+  test('a read-only input (spec 06 0.2.44): locked on an instance, no '
+      'left port and no constant, its echo kept; a wire from before keeps '
+      'its port', () {
+    final d = read(spec);
+    final def = d.defs['gain']!;
+    expect(
+      [for (final p in def.inputs) (p.name, p.readOnly)],
+      [('in', false), ('k', true), ('note', false), ('odd', false)],
+    );
+    expect(def.inputs.last.extra['read_only'], 'yes', reason: 'as it came');
+    final t = customTypeOf('gain', def);
+    expect(t.readOnlyInputs.unlock, {'k'});
+    expect(operandPortsOf(t, d.blocks['g']!), ['in', 'note', 'odd']);
+    final k = fieldsOf(
+      t,
+      d.blocks['g']!,
+      edges: d.edges,
+    ).firstWhere((f) => f.name == 'k');
+    expect(
+      (k.readOnly, k.inPort, k.outPort, k.operand),
+      (
+        true,
+        null,
+        'k',
+        false,
+      ),
+    );
+    final wired = fieldsOf(
+      t,
+      d.blocks['g']!,
+      edges: [
+        ...d.edges,
+        const FlowEdge(from: 'p', fromPort: 'out', to: 'g', toPort: 'k'),
+      ],
+    ).firstWhere((f) => f.name == 'k');
+    expect((wired.readOnly, wired.inPort), (true, 'k'));
   });
 }

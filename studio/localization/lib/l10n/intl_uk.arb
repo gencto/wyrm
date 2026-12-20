@@ -1065,6 +1065,7 @@
     "@mbVersion": {"placeholders": {"n": {"type": "int"}}},
     "mbUpdateTo": "бібліотека v{n}",
     "@mbUpdateTo": {"placeholders": {"n": {"type": "int"}}},
+    "fieldReadOnlyInput": "Задається лише всередині блоку: ззовні цей вхід не прив’язати",
     "openInside": "Відкрити вміст",
     "kindMyBlock": "Власний блок",
     "kindBlockPorts": "Власний блок",

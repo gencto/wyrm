@@ -66,9 +66,13 @@ List<String> operandPortsOf(NodeType? t, FlowBlock b) {
     return const [];
   }
   // An instance of a custom block: each declared input holds a constant
-  // (`values.<input>`, spec 06 0.2.24).
+  // (`values.<input>`, spec 06 0.2.24), but one only the block feeds
+  // (`read_only`, 0.2.44).
   if (t.type is CustomType) {
-    return t.inputs.toList();
+    return [
+      for (final p in t.inputs)
+        if (!t.readOnlyInputs.contains(p)) p,
+    ];
   }
   final paramPorts = {
     for (final p in t.params)

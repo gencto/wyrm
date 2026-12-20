@@ -3016,6 +3016,9 @@ class MessageLookup extends MessageLookupByLibrary {
     "fieldNumbered": m212,
     "fieldOffset": MessageLookupByLibrary.simpleMessage("Offset"),
     "fieldPrecision": MessageLookupByLibrary.simpleMessage("Precision"),
+    "fieldReadOnlyInput": MessageLookupByLibrary.simpleMessage(
+      "Set inside its block only: nothing outside binds this input",
+    ),
     "fieldRegisters": MessageLookupByLibrary.simpleMessage("Registers"),
     "fieldScale": MessageLookupByLibrary.simpleMessage("Scale"),
     "fieldUnit": MessageLookupByLibrary.simpleMessage("Unit"),

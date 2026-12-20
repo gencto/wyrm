@@ -10,7 +10,7 @@ import 'port_end.dart';
 part 'block_def.freezed.dart';
 
 /// One declared input or output of a custom block (spec 06 0.2.24, ADR
-/// 0040 §3): `{name, to | from, default?, description?}`.
+/// 0040 §3): `{name, to | from, default?, description?, read_only?}`.
 @freezed
 abstract class BlockPort with _$BlockPort {
   const factory BlockPort(
@@ -32,6 +32,16 @@ abstract class BlockPort with _$BlockPort {
     /// The definition wrote the input's `to` as one text, not a list (the
     /// spec takes both): written back the same way.
     @Default(false) bool oneEnd,
+
+    /// An input only the block itself feeds (spec 06 0.2.44): its default,
+    /// or its inner nodes (a `map` block's outputs). Nothing outside binds
+    /// it — no wire, no constant of an instance, no `columns` or `values`
+    /// of a repeat — though its echo may be read from outside.
+    @Default(false) bool readOnly,
+
+    /// The definition wrote `read_only`, a `false` one too: written back
+    /// the same way.
+    @Default(false) bool hasReadOnly,
 
     /// The keys of the port the editor does not read, as JSON, kept for
     /// the write back (the block's own are [BlockDef.extra]).

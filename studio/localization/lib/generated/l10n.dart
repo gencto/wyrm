@@ -8570,6 +8570,16 @@ class S {
     return Intl.message('library v$n', name: 'mbUpdateTo', desc: '', args: [n]);
   }
 
+  /// `Set inside its block only: nothing outside binds this input`
+  String get fieldReadOnlyInput {
+    return Intl.message(
+      'Set inside its block only: nothing outside binds this input',
+      name: 'fieldReadOnlyInput',
+      desc: '',
+      args: [],
+    );
+  }
+
   /// `Open inside`
   String get openInside {
     return Intl.message('Open inside', name: 'openInside', desc: '', args: []);

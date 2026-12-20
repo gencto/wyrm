@@ -152,9 +152,16 @@ List<BlockPort> _ports(Object? v, String field, String endsKey) {
             final String s => s,
             _ => throw _Bad('$field[$i].description', 'not a text'),
           },
+          readOnly: m['read_only'] == true,
+          hasReadOnly: m['read_only'] is bool,
+          // A `read_only` that is no bool is kept as it came: the engine
+          // names it when it compiles.
           extra: {
             for (final MapEntry(:key, :value) in m.entries)
-              if (!_portKeys.contains(key) && key != endsKey) key: value,
+              if (!_portKeys.contains(key) &&
+                  key != endsKey &&
+                  !(key == _readOnly && value is bool))
+                key: value,
           }.lock,
         ),
         _ => throw _Bad('$field[$i]', 'not a map'),
@@ -204,6 +211,10 @@ final class _Bad implements Exception {
 /// is kept in [BlockPort.extra].
 const _portKeys = {'name', 'default', 'description'};
 
+/// The key of an input only the block feeds (spec 06 0.2.44), read into
+/// [BlockPort.readOnly] when it is a bool.
+const _readOnly = 'read_only';
+
 /// The keys of a block's definition the editor reads; any other is kept
 /// in [BlockDef.extra].
 const _read = {'description', 'inputs', 'outputs', 'nodes', 'edges', 'layout'};
@@ -223,6 +234,7 @@ Map<String, Object?> blockDefJsonOf(BlockDef def) => {
         if (p.hasDefault || p.defaultValue != null)
           'default': p.defaultValue?.raw,
         'description': ?p.description,
+        if (p.readOnly || p.hasReadOnly) _readOnly: p.readOnly,
         ...p.extra.unlock,
       },
   ],

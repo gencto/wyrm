@@ -63,5 +63,10 @@ abstract class NodeType with _$NodeType {
     /// `dataflows/<id>` ▸ `trigger {node}` runs a node of this type once
     /// (catalog `trigger: true`, ADR 0040 §2).
     @Default(false) bool trigger,
+
+    /// A custom block's inputs that only the block itself feeds (spec 06
+    /// 0.2.44, `read_only`): an instance takes no wire and no constant
+    /// into them; their echo may still be read.
+    @Default(ISetConst({})) ISet<String> readOnlyInputs,
   }) = _NodeType;
 }

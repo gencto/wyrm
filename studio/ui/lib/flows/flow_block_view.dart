@@ -127,8 +127,13 @@ final class FieldRowVm extends Equatable {
     this.outAliases = const [],
     this.editScope = false,
     this.command = false,
+    this.locked = false,
     this.ghost,
   });
+
+  /// An input only its custom block feeds (`read_only`): a lock stands
+  /// where its left port would be, and nothing outside binds it.
+  final bool locked;
 
   /// A command input (`date_range` `next`, `table_page` `first`): drawn
   /// as a button that a sample on its wire presses, with no value.
@@ -200,6 +205,7 @@ final class FieldRowVm extends Equatable {
     editScope,
     ghost,
     command,
+    locked,
   ];
 }
 
@@ -800,7 +806,21 @@ class _FieldRow extends StatelessWidget {
             ),
           ),
           if (vm.inMark != PortMark.none)
-            Positioned(left: -_portInset, top: _portTop, child: dot(vm.inMark)),
+            Positioned(left: -_portInset, top: _portTop, child: dot(vm.inMark))
+          else if (vm.locked)
+            Positioned(
+              left: -_portInset,
+              top: _portTop,
+              child: Tooltip(
+                message: S.current.fieldReadOnlyInput,
+                child: AppIconView(
+                  AppIcon.actionLock,
+                  key: ValueKey('locked-$block-${vm.id}'),
+                  size: AppSizes.flowLockIcon,
+                  color: c.text3,
+                ),
+              ),
+            ),
           if (vm.outMark != PortMark.none)
             Positioned(
               right: -_portInset,

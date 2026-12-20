@@ -70,7 +70,8 @@ enum BlockCfgKey {
   total('total'),
   pipeline('pipeline'),
   step('step'),
-  block('block');
+  block('block'),
+  columns('columns');
 
   const BlockCfgKey(this.wire);
 

@@ -212,6 +212,7 @@ FieldRowVm _r(
   bool target = false,
   String? label,
   GhostKindVm? ghost,
+  bool locked = false,
 }) {
   PortMark mark(String s) => switch (s) {
     'free' => PortMark.free,
@@ -231,6 +232,7 @@ FieldRowVm _r(
     outMark: mark(outs),
     dropTarget: target,
     ghost: ghost,
+    locked: locked,
   );
 }
 
@@ -2340,6 +2342,8 @@ List<FlowBlockVm> _customBlocks({bool selected = true}) => [
       _r('first', '41.5', ins: 'bound', tone: ValueTone.bound),
       _r('second', '43.5', ins: 'bound', tone: ValueTone.bound),
       _r('n', '2'),
+      // fed only inside the block (spec 06 0.2.44): a lock, no left port
+      _r('row', '0', ins: '', locked: true),
       _r('out', '42.5', ins: '', outs: 'bound'),
     ],
   ),

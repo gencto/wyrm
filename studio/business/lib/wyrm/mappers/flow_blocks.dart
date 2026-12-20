@@ -401,7 +401,8 @@ FlowDraft withBlockDefs(FlowDraft d, Map<String, BlockDef> defs) =>
 
 /// The catalog entry the editor draws an instance of block [name] with:
 /// its inputs are fields with both ports that hold a constant (`values`),
-/// its outputs fields with a right port.
+/// but a read-only one (only its echo), its outputs fields with a right
+/// port.
 NodeType customTypeOf(String name, BlockDef def) => NodeType(
   type: CustomType(name),
   description: def.description ?? '',
@@ -413,6 +414,10 @@ NodeType customTypeOf(String name, BlockDef def) => NodeType(
   knownOutputs: {for (final p in def.outputs) p.name: ?p.known}.lock,
   echoInputs: true,
   takesValues: true,
+  readOnlyInputs: {
+    for (final p in def.inputs)
+      if (p.readOnly) p.name,
+  }.lock,
 );
 
 /// The two boundary blocks' types: the inputs block sends one output per
@@ -444,6 +449,26 @@ IList<NodeType> typesWithBlocks(IList<NodeType> types, FlowDraft? d) {
     if (inside) ..._boundaryTypes,
   ]);
 }
+
+/// The custom block a `repeat` [b] runs (its `block` parameter), from the
+/// blocks of [d]; null when it names none of them.
+BlockDef? repeatBlockOf(FlowDraft d, FlowBlock b) =>
+    switch (b.cfgText(BlockCfgKey.block)) {
+      final n? => d.defs[n],
+      null => null,
+    };
+
+/// The inputs of the block a `repeat` [b] runs that its `columns` and
+/// `values` may bind (spec 06 0.2.44): every input but a read-only one;
+/// null when the repeat names no block of [d].
+List<String>? repeatBindableOf(FlowDraft d, FlowBlock b) =>
+    switch (repeatBlockOf(d, b)) {
+      final def? => [
+        for (final p in def.inputs)
+          if (!p.readOnly) p.name,
+      ],
+      null => null,
+    };
 
 /// The constant an unbound input [port] of instance [b] holds: its own
 /// `values.<input>`, else the block's `default`.

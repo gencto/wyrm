@@ -3045,6 +3045,9 @@ class MessageLookup extends MessageLookupByLibrary {
     "fieldNumbered": m212,
     "fieldOffset": MessageLookupByLibrary.simpleMessage("Зсув"),
     "fieldPrecision": MessageLookupByLibrary.simpleMessage("Точність"),
+    "fieldReadOnlyInput": MessageLookupByLibrary.simpleMessage(
+      "Задається лише всередині блоку: ззовні цей вхід не прив’язати",
+    ),
     "fieldRegisters": MessageLookupByLibrary.simpleMessage("Регістри"),
     "fieldScale": MessageLookupByLibrary.simpleMessage("Масштаб"),
     "fieldUnit": MessageLookupByLibrary.simpleMessage("Одиниця"),

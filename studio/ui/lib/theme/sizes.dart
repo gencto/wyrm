@@ -376,6 +376,10 @@ abstract final class AppSizes {
   /// The action button's glyph at the end of a block row.
   static const flowRowActionIcon = IconSize._(12);
 
+  /// The lock where a read-only input's left port would be (spec 06
+  /// 0.2.44): as wide as a port.
+  static const flowLockIcon = IconSize._(10);
+
   /// The chevron of the canvas menu's `Fields ▸`.
   static const flowMenuChevron = IconSize._(14);
 
