@@ -660,7 +660,7 @@ pub async fn download_backup(c: &WyrmClient, id: &str, part: u64) -> Vec<u8> {
     loop {
         let args = args_map(&[
             ("offset", Value::UInt(out.len() as u64)),
-            ("len", Value::UInt(part)),
+            ("length", Value::UInt(part)),
         ]);
         let Some(Value::Map(m)) = c.invoke_one(&node, "download_part", args).await.unwrap() else {
             panic!("download_part: a map");

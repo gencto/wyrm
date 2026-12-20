@@ -95,7 +95,7 @@ Future<void> abortUpload(WyrmApi api, String key, String upload) async {
 }
 
 /// Reads a file of the broker in parts: `[key]` ▸ `download_part {offset,
-/// len}` → `{data, offset, size, eof}` from offset 0 until `eof`. Each part
+/// length}` → `{data, offset, size, eof}` from offset 0 until `eof`. Each part
 /// goes to [write] before the next is asked for. [onProgress] gets the
 /// bytes so far and the size. A part this client cannot read (no bytes,
 /// no size, no `eof`, another offset) is refused: nothing of it is
@@ -118,7 +118,7 @@ Future<int> downloadParts(
         api,
         key,
         'download_part',
-        valueOf({'offset': offset, 'len': part}),
+        valueOf({'offset': offset, 'length': part}),
       ),
       offset,
     ).orRefuse(key: key, call: const .known(.downloadPart));

@@ -98,7 +98,7 @@ Uint8List _bytes(int n) =>
 /// Answers `download_part` of [data] from the offset and length asked for.
 List<Value> Function(Value?) _serve(Uint8List data) => (args) {
   final offset = (args!['offset']! as VInt).v;
-  final len = (args['len']! as VInt).v;
+  final len = (args['length']! as VInt).v;
   final end = (offset + len).clamp(0, data.length);
   return [
     VMap({
@@ -347,7 +347,10 @@ void main() {
     test('by default a download asks for the 4 MiB the broker gives', () async {
       api.answers['$_b/b1 ▸ download_part'] = _serve(_bytes(10));
       await downloadParts(api, '$_b/b1', write: (_) async {});
-      expect(invokes('download_part').single.args!['len'], const VInt(4 << 20));
+      expect(
+        invokes('download_part').single.args!['length'],
+        const VInt(4 << 20),
+      );
     });
   });
 

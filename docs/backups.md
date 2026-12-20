@@ -37,7 +37,7 @@ A `.wyrm-backup` (broker) or `.wyrm-link` (one link) is a zip. Its first entry i
 | `sys/backups` | `estimate {sections, links?, history_days?}` | `{sections: {name: bytes}, total}` before compression |
 | `sys/backups` | `create {sections, links?, history_days?, passphrase?}` | `{id}`; one job at a time (`busy` beyond) |
 | `sys/backups/<id>` | values `status` (`running`, `done`, `failed`), `progress` (%), `step`, `size`, `sha256`, `created`, `expires`, `error`, `sent_to`, `send_status`, `send_progress` (%), `send_error`; attributes `kind` (`full`, `link`, `pre-update`, `pre-restore`), `name`, `sections`, `sealed`, `link` | |
-| `sys/backups/<id>` | `download_part {offset, len?}` | `{data, offset, size, eof}`; `len` at most 16 MiB, default 4 MiB |
+| `sys/backups/<id>` | `download_part {offset, length?}` | `{data, offset, size, eof}`; `length` at most 16 MiB, default 4 MiB |
 | `sys/backups/<id>` | `remove` | |
 | `sys/backups/<id>` | `send {link, connection, path?}` | `{to, upload, parts}`; the file goes to a file store in the background (§2.1) |
 
