@@ -106,6 +106,54 @@
   "note": null
  },
  {
+  "name": "val_flow_progress_repeat",
+  "description": "~val вузла progress/<pipeline> з repeat: кроки екземплярів і поле repeated",
+  "hex": "a300a66372756e016573746172741b000640b5eecfe2406573746174656772756e6e696e67657374657073a368722f612f776f726ba363656e641b000640b5eed2ef806573746172741b000640b5eecfe24065737461746564646f6e6568722f632f776f726ba26573746172741b000640b5eed168e06573746174656772756e6e696e676c722f62253246312f776f726ba463656e641b000640b5eed476206573746172741b000640b5eecfe240657374617465666661696c6564676d6573736167656774696d656f757468706970656c696e65646d61696e687265706561746564a166722f776f726ba664646f6e6501646b657973a3616168722f612f776f726b616368722f632f776f726b63622f316c722f62253246312f776f726b6573746174656772756e6e696e67666661696c6564016772756e6e696e670169696e7374616e636573030100021b000640b5eed5fcc0",
+  "len": 340,
+  "json": {
+   "0": {
+    "pipeline": "main",
+    "run": 1,
+    "state": "running",
+    "start": 1760000000123456,
+    "steps": {
+     "r/a/work": {
+      "state": "done",
+      "start": 1760000000123456,
+      "end": 1760000000323456
+     },
+     "r/b%2F1/work": {
+      "state": "failed",
+      "message": "timeout",
+      "start": 1760000000123456,
+      "end": 1760000000423456
+     },
+     "r/c/work": {
+      "state": "running",
+      "start": 1760000000223456
+     }
+    },
+    "repeated": {
+     "r/work": {
+      "state": "running",
+      "instances": 3,
+      "done": 1,
+      "failed": 1,
+      "running": 1,
+      "keys": {
+       "a": "r/a/work",
+       "b/1": "r/b%2F1/work",
+       "c": "r/c/work"
+      }
+     }
+    }
+   },
+   "1": 0,
+   "2": 1760000000523456
+  },
+  "note": null
+ },
+ {
   "name": "hist_raw",
   "description": "~val?history=: рядки [t, v, q]",
   "hex": "83831b000640b5eecfe240fb403566666666666600831b000640b5eed78360f94d6001831b000640b5eedf2480f602",

@@ -41,6 +41,18 @@ def fixtures():
                                    "count": 1, "total": 5},
                        "notify": {"state": "pending"}}},
          1: 0, 2: TS + 900000})
+    # 0.2.43 (ADR 0076 §1): the steps of a repeat's instances and their aggregate
+    add("val_flow_progress_repeat", "~val вузла progress/<pipeline> з repeat: кроки екземплярів і поле repeated",
+        {0: {"pipeline": "main", "run": 1, "state": "running", "start": TS,
+             "steps": {"r/a/work": {"state": "done", "start": TS, "end": TS + 200000},
+                       "r/b%2F1/work": {"state": "failed", "message": "timeout", "start": TS,
+                                        "end": TS + 300000},
+                       "r/c/work": {"state": "running", "start": TS + 100000}},
+             "repeated": {"r/work": {"state": "running", "instances": 3, "done": 1, "failed": 1,
+                                     "running": 1,
+                                     "keys": {"a": "r/a/work", "b/1": "r/b%2F1/work",
+                                              "c": "r/c/work"}}}},
+         1: 0, 2: TS + 400000})
 
     # ~val?history=
     add("hist_raw", "~val?history=: рядки [t, v, q]", [[TS, 21.4, 0], [TS + 500000, 21.5, 1], [TS + 1000000, None, 2]])
