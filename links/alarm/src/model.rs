@@ -398,10 +398,10 @@ impl WatchDef {
         let source: String = r.req("source").map_err(refused)?;
         let (source, subtree) = parse_source(&source)?;
         let name: String = r.req("algorithm").map_err(refused)?;
-        let params = match r.opt_record("params", Ok).map_err(refused)? {
-            Some(p) => p,
-            None => Fields::default(),
-        };
+        let params = r
+            .opt_record("params", Ok)
+            .map_err(refused)?
+            .unwrap_or_default();
         let algorithm = Algorithm::stored(&name, params)?;
         let ty = r.opt_with("type", AlarmType::field).map_err(refused)?;
         let message: Option<String> = r.opt("message").map_err(refused)?;
