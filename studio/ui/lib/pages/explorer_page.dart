@@ -517,13 +517,16 @@ class _ExplorerPageState extends State<ExplorerPage> {
                 middle: S.current.treeNoteMiddle,
                 and: S.current.andWord,
                 links: [
-                  for (final w in NoteWorkspace.values) (w.name, w.label),
+                  for (final w in NoteWorkspace.values)
+                    TreeNoteLink(
+                      label: w.label,
+                      onTap: switch (_w.onNoteLink) {
+                        final go? => () => go(w),
+                        null => null,
+                      },
+                    ),
                 ],
               ),
-              onNoteLink: switch (_w.onNoteLink) {
-                final go? => (id) => go(NoteWorkspace.values.byName(id)),
-                null => null,
-              },
               loading: _w.treeLoading,
               width: wide ? 260 : 240,
             );
@@ -723,13 +726,13 @@ class _ExplorerPageState extends State<ExplorerPage> {
     PublishSectionVm() => InspectorSectionVm(
       label: S.current.secPublish,
       code: [
-        (
+        CodeLineVm(
           '~meta',
           '{type: ${s.type?.word ?? '—'}'
               '${s.unit == null ? '' : ', unit: ${s.unit}'}, '
               'writable: ${s.writable}}',
         ),
-        (
+        CodeLineVm(
           '~val',
           switch ((s.value, s.time)) {
             (final v?, final t?) =>

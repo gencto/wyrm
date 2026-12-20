@@ -84,7 +84,7 @@ void main() {
     tester.view.physicalSize = const Size(1364, 944);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    final tapped = <String>[];
+    final tapped = <Object>[];
     final page = systemOverview();
     await tester.pumpWidget(
       frame(
@@ -124,6 +124,7 @@ void main() {
     await tester.tap(find.text('quarantined'));
     await tester.tap(find.text('sessions'));
     await tester.tap(find.text('bacnet failed'));
-    expect(tapped, ['quarantined', 'link:bacnet']);
+    // the card of bacnet is the first of the panel
+    expect(tapped, ['quarantined', 0]);
   });
 }

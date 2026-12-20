@@ -82,9 +82,18 @@ void main() {
   });
 
   test('mebibyteFigure: MiB as a figure, GiB with one decimal from 1024', () {
-    expect(Formats.mebibyteFigure(842.3), (figure: '842', unit: 'MiB'));
-    expect(Formats.mebibyteFigure(42.3), (figure: '42.3', unit: 'MiB'));
-    expect(Formats.mebibyteFigure(18432), (figure: '18.0', unit: 'GiB'));
+    expect(
+      Formats.mebibyteFigure(842.3),
+      const SizeFigure(figure: '842', unit: 'MiB'),
+    );
+    expect(
+      Formats.mebibyteFigure(42.3),
+      const SizeFigure(figure: '42.3', unit: 'MiB'),
+    );
+    expect(
+      Formats.mebibyteFigure(18432),
+      const SizeFigure(figure: '18.0', unit: 'GiB'),
+    );
     expect(Formats.mebibyteText(310), '310 MiB');
   });
 
@@ -104,14 +113,8 @@ void main() {
   test('stepTime: seconds, then minutes, then hours', () {
     expect(Formats.stepTime(Duration.zero), '0s');
     expect(Formats.stepTime(const Duration(seconds: 48)), '48s');
-    expect(
-      Formats.stepTime(const Duration(minutes: 2, seconds: 5)),
-      '2m 05s',
-    );
-    expect(
-      Formats.stepTime(const Duration(hours: 1, minutes: 3)),
-      '1h 03m',
-    );
+    expect(Formats.stepTime(const Duration(minutes: 2, seconds: 5)), '2m 05s');
+    expect(Formats.stepTime(const Duration(hours: 1, minutes: 3)), '1h 03m');
     expect(Formats.stepTime(const Duration(seconds: -4)), '0s');
   });
 }

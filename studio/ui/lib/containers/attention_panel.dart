@@ -11,15 +11,12 @@ import '../theme/typography.dart';
 /// One card of the attention panel.
 final class AttentionItemVm extends Equatable {
   const AttentionItemVm({
-    required this.id,
     required this.title,
     required this.detail,
     required this.go,
     this.tone = Tone.warn,
   });
 
-  /// What the composer gets back when the card is tapped.
-  final String id;
   final String title;
   final String detail;
 
@@ -30,7 +27,7 @@ final class AttentionItemVm extends Equatable {
   final Tone tone;
 
   @override
-  List<Object?> get props => [id, title, detail, go, tone];
+  List<Object?> get props => [title, detail, go, tone];
 }
 
 /// One row of the facts at the foot of the panel.
@@ -94,7 +91,9 @@ class AttentionPanel extends StatelessWidget {
   });
 
   final AttentionPanelVm vm;
-  final ValueChanged<String> onItem;
+
+  /// A card was tapped: its place in [AttentionPanelVm.items].
+  final ValueChanged<int> onItem;
   final bool fill;
 
   @override
@@ -141,7 +140,7 @@ class AttentionPanel extends StatelessWidget {
                 style: TextStyle(fontSize: FontSizes.md, color: c.text4),
               ),
             ),
-          for (final a in vm.items) _card(c, a),
+          for (final (i, a) in vm.items.indexed) _card(c, a, () => onItem(i)),
         ],
       ),
     );
@@ -211,7 +210,7 @@ class AttentionPanel extends StatelessWidget {
     );
   }
 
-  Widget _card(AppColors c, AttentionItemVm a) => Material(
+  Widget _card(AppColors c, AttentionItemVm a, VoidCallback onTap) => Material(
     color: c.ground2,
     shape: RoundedRectangleBorder(
       borderRadius: Radii.control,
@@ -219,7 +218,7 @@ class AttentionPanel extends StatelessWidget {
     ),
     clipBehavior: .antiAlias,
     child: InkWell(
-      onTap: () => onItem(a.id),
+      onTap: onTap,
       hoverColor: c.text1.withValues(alpha: 0.04),
       child: Padding(
         padding: Insets.box,

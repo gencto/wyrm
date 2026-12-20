@@ -383,7 +383,7 @@ class SystemPage extends StatelessWidget {
   final SystemMaintVm maintenance;
   final AttentionPanelVm attention;
 
-  final ValueChanged<String> onAttention;
+  final ValueChanged<int> onAttention;
 
   /// A tile with a destination was tapped; its key under `sys`.
   final ValueChanged<String> onTile;
@@ -912,7 +912,7 @@ class SystemPage extends StatelessWidget {
                                   ? CommandCard(
                                       vm: m.commands[j],
                                       onCopy: () =>
-                                          onCopyCommand(m.commands[j].id),
+                                          onCopyCommand(m.commands[j].code),
                                     )
                                   : const SizedBox.shrink(),
                             ),

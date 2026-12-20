@@ -119,33 +119,28 @@ SystemPage _page({
   final attention = <AttentionItemVm>[
     if (lag)
       const AttentionItemVm(
-        id: 'standby',
         title: 'Standby is 1,240 records behind',
         detail: 'And one fork was moved aside after a split',
         go: 'Open Availability ›',
       ),
     const AttentionItemVm(
-      id: 'link:bacnet',
       title: 'bacnet failed',
       detail: 'wasm component stopped: fuel limit reached during start',
       go: 'Open in Links ›',
       tone: Tone.bad,
     ),
     const AttentionItemVm(
-      id: 'quarantine:field-gw',
       title: 'field-gw waits in quarantine',
       detail: 'Unknown certificate CN link:field-gw since 01:20',
       go: 'Open Quarantine ›',
     ),
     const AttentionItemVm(
-      id: 'broker:line2',
       title: 'line2 waits for Authorize',
       detail: 'A downstream broker that relays 1 site',
       go: 'Open in Sites ›',
     ),
     if (ha == Ha.none)
       const AttentionItemVm(
-        id: 'no-standby',
         title: 'No standby follows this broker',
         detail: 'standby_connected is 0',
         go: 'Open Availability ›',
@@ -626,21 +621,18 @@ SystemPage _page({
       backupNote: "Everything the broker owns is in its `data_dir` (here 1.9 GiB). Studio does not take backups: they hold the site's keys and are made on the host. The steps, ready to copy:",
       commands: const [
         CommandCardVm(
-          id: 'backup',
           title: 'Back up (broker stopped)',
           code: 'sudo systemctl stop wyrmd\nsudo tar --same-permissions -czf /backup/wyrm-plant.tgz -C /var/lib wyrm\nsudo systemctl start wyrmd',
           note: 'Consistent and simplest. With a filesystem snapshot (LVM, btrfs, ZFS) the broker can keep running.',
           copyLabel: 'Copy: Back up (broker stopped)',
         ),
         CommandCardVm(
-          id: 'verify',
           title: 'Check a copy',
           code: 'wyrmd -c /etc/wyrm/wyrmd.json5 verify',
           note: 'Checks every control-plane store offline: CRC, HMAC chain, anchors. Run it on the restored data_dir before a start.',
           copyLabel: 'Copy: Check a copy',
         ),
         CommandCardVm(
-          id: 'check',
           title: 'Before a restart with a changed file',
           code: 'wyrmd -c /etc/wyrm/wyrmd.json5 check',
           note:

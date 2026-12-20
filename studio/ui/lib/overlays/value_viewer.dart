@@ -658,22 +658,22 @@ class _ValueViewerState extends State<ValueViewer> {
                   // Changes in the grid are saved or dropped first.
                   tabs: [
                     TabItemVm(
-                      id: 'text',
+                      id: _ViewerTab.text,
                       label: s.viewerTabText,
                       disabledReason: _draft != null
                           ? s.viewerTableHint(_keys)
                           : null,
                     ),
-                    TabItemVm(id: 'table', label: s.viewerTabTable),
+                    TabItemVm(id: _ViewerTab.table, label: s.viewerTabTable),
                   ],
-                  selected: _asTable ? 'table' : 'text',
+                  selected: _asTable ? _ViewerTab.table : _ViewerTab.text,
                   onSelect: (t) {
                     if (_draft != null ||
                         _grid.currentState?.commit() == false) {
                       return;
                     }
                     setState(() {
-                      _asTable = t == 'table';
+                      _asTable = t == _ViewerTab.table;
                       _draft = null;
                     });
                   },
@@ -1091,3 +1091,6 @@ class _Lines extends StatelessWidget {
     );
   }
 }
+
+/// The two ways a text that reads as CSV is shown.
+enum _ViewerTab { text, table }

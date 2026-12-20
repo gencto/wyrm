@@ -49,8 +49,8 @@ final class InspectorSectionVm extends Equatable {
   final String? segmentsReason;
   final List<FactVm> facts;
 
-  /// `(~meta, {type: number, …})` lines on the dark code ground.
-  final List<(String, String)> code;
+  /// Lines on the dark code ground (`~meta {type: number, …}`).
+  final List<CodeLineVm> code;
 
   /// One grey line at the end.
   final String? text;
@@ -69,6 +69,18 @@ final class InspectorSectionVm extends Equatable {
     code,
     text,
   ];
+}
+
+/// One line on an inspector's code ground: a grey [label] (`~meta`) and
+/// its [text].
+final class CodeLineVm extends Equatable {
+  const CodeLineVm(this.label, this.text);
+
+  final String label;
+  final String text;
+
+  @override
+  List<Object?> get props => [label, text];
 }
 
 /// The sections of an inspector, 18 apart.
@@ -219,7 +231,7 @@ class InspectorSections extends StatelessWidget {
         : bar;
   }
 
-  Widget _code(AppColors c, List<(String, String)> lines) => Container(
+  Widget _code(AppColors c, List<CodeLineVm> lines) => Container(
     padding: Insets.box,
     decoration: BoxDecoration(
       color: c.ground0,
@@ -229,7 +241,7 @@ class InspectorSections extends StatelessWidget {
     child: SelectableText.rich(
       TextSpan(
         children: [
-          for (final (i, (label, text)) in lines.indexed) ...[
+          for (final (i, CodeLineVm(:label, :text)) in lines.indexed) ...[
             if (i > 0) const TextSpan(text: '\n'),
             TextSpan(
               text: '$label ',

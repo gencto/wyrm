@@ -4,11 +4,7 @@
   "string-id": {
     "app/lib/dialogs/profile_dialog.dart": 1,
     "business/lib/redux/nodes/actions/stage_invoke_action.dart": 1,
-    "ui/lib/containers/inspector_sections.dart": 2,
-    "ui/lib/overlays/value_viewer.dart": 2,
-    "ui/lib/pages/gallery_page.dart": 10,
-    "ui/lib/pages/system_screen.dart": 7,
-    "ui/lib/trees/node_tree.dart": 2
+    "ui/lib/pages/gallery_page.dart": 10
   },
   "record-type": {
     "app/lib/common/value_viewer.dart": 1,
@@ -38,17 +34,14 @@
     "business/lib/wyrm/mappers/flow_mapper.dart": 2,
     "ui/lib/charts/trend.dart": 6,
     "ui/lib/charts/trend_scale.dart": 2,
-    "ui/lib/containers/inspector_sections.dart": 2,
     "ui/lib/containers/login_hero.dart": 1,
     "ui/lib/dialogs/error_dialog.dart": 1,
     "ui/lib/flows/flow_canvas.dart": 3,
     "ui/lib/flows/rows_editor.dart": 1,
     "ui/lib/pages/gallery_page.dart": 2,
-    "ui/lib/pages/system_screen.dart": 1,
     "ui/lib/tables/table_edits.dart": 1,
     "ui/lib/tables/table_grid.dart": 2,
-    "ui/lib/theme/motion.dart": 1,
-    "ui/lib/trees/node_tree.dart": 2
+    "ui/lib/theme/motion.dart": 1
   },
   "connector-lines": {
     "app/lib/connectors/access_page_connector.dart": 94,

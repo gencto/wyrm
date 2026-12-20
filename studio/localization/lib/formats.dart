@@ -127,9 +127,9 @@ abstract final class Formats {
 
   /// A size given in MiB as a tile shows it: the [figure] in MiB, or GiB
   /// with one decimal from 1024 MiB up: `(842, MiB)`, `(18.0, GiB)`.
-  static ({String figure, String unit}) mebibyteFigure(num mib) => mib >= 1024
-      ? (figure: (mib / 1024).toStringAsFixed(1), unit: 'GiB')
-      : (figure: figure(mib), unit: 'MiB');
+  static SizeFigure mebibyteFigure(num mib) => mib >= 1024
+      ? SizeFigure(figure: (mib / 1024).toStringAsFixed(1), unit: 'GiB')
+      : SizeFigure(figure: figure(mib), unit: 'MiB');
 
   /// [mebibyteFigure] as one text: `842 MiB`, `18.0 GiB`.
   static String mebibyteText(num mib) {
@@ -176,4 +176,23 @@ abstract final class Formats {
     }
     return '${d.inMinutes} min';
   }
+}
+
+/// A size as a tile shows it: its [figure] (`842`, `18.0`) and its [unit]
+/// (`MiB`, `GiB`), drawn apart.
+final class SizeFigure {
+  const SizeFigure({required this.figure, required this.unit});
+
+  final String figure;
+  final String unit;
+
+  @override
+  bool operator ==(Object other) =>
+      other is SizeFigure && other.figure == figure && other.unit == unit;
+
+  @override
+  int get hashCode => Object.hash(figure, unit);
+
+  @override
+  String toString() => '$figure $unit';
 }
