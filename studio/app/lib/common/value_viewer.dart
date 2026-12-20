@@ -264,17 +264,21 @@ final viewerTables = ViewerTables(
 
 /// The last CSV text read, by its rules, and what it gave: the viewer reads
 /// it again on every build, and a text may hold 512 KiB.
-(String, ViewerCsvVm, TableDataVm?)? _lastCsv;
+_CsvRead? _lastCsv;
+
+/// One CSV text, the rules it was read by, and the table it gave.
+final class _CsvRead {
+  const _CsvRead(this.text, this.rules, this.table);
+
+  final String text;
+  final ViewerCsvVm rules;
+  final TableDataVm? table;
+}
 
 TableDataVm? _readCsv(String text, ViewerCsvVm rules) {
-  if (_lastCsv
-      case (
-        final t,
-        final r,
-        final got,
-      )
-      when t == text && r == rules) {
-    return got;
+  if (_lastCsv case final last?
+      when last.text == text && last.rules == rules) {
+    return last.table;
   }
   final got = switch (parseCsv(
     text,
@@ -286,7 +290,7 @@ TableDataVm? _readCsv(String text, ViewerCsvVm rules) {
     ]),
     null => null,
   };
-  _lastCsv = (text, rules, got);
+  _lastCsv = _CsvRead(text, rules, got);
   return got;
 }
 

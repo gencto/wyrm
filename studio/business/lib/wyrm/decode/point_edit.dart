@@ -1,6 +1,6 @@
 import 'package:models/action_info.dart';
+import 'package:models/edit_param.dart';
 import 'package:models/modbus_area.dart';
-import 'package:models/param_spec.dart';
 import 'package:models/point_param.dart';
 import 'package:models/point_register.dart';
 import 'package:models/word_order.dart';
@@ -9,13 +9,10 @@ import 'package:models/word_order.dart';
 // them (docs/modbus.md): the parameter names, the register and the data
 // type's word order, read once from the driver's text.
 
-/// One parameter of an `edit`, with the board's name for it (null: one the
-/// board does not name).
-typedef EditParam = ({ParamSpec spec, PointParam? param});
-
 /// The parameters of [edit], in its order.
 List<EditParam> editParamsOf(ActionInfo edit) => [
-  for (final p in edit.params) (spec: p, param: PointParam.fromWire(p.name)),
+  for (final p in edit.params)
+    EditParam(spec: p, param: PointParam.fromWire(p.name)),
 ];
 
 /// Where the point of [cfg] is read: `table` and `addr` (a modbus area and

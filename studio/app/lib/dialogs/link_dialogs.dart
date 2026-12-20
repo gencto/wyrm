@@ -10,6 +10,7 @@ import 'package:business/redux/links/actions/rollback_link_params_action.dart';
 import 'package:business/redux/links/actions/update_link_params_action.dart';
 import 'package:business/redux/nodes/actions/invoke_node_action.dart';
 import 'package:business/wyrm/decode/link_params.dart';
+import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:models/link_revision.dart';
@@ -59,15 +60,17 @@ Future<void> showLinkLog(BuildContext context, String id) {
           onPressed: () => store.dispatch(GetLinkLogAction(id)),
         ),
       ],
-      child: StoreConnector<AppState, (List<String>, bool)>(
+      child: StoreConnector<AppState, _Read<String>>(
         onInit: (s) => s.dispatch(GetLinkLogAction(id)),
-        converter: (s) => (
-          s.state.links.log.unlock,
-          Waiting(s.isWaiting).linkLog,
-        ),
+        converter: (s) =>
+            _Read(s.state.links.log, reading: Waiting(s.isWaiting).linkLog),
         builder: (context, v) => SizedBox(
           height: AppSizes.logDialog,
-          child: LogView(lines: v.$1, loading: v.$2, empty: S.current.logEmpty),
+          child: LogView(
+            lines: v.rows.unlock,
+            loading: v.reading,
+            empty: S.current.logEmpty,
+          ),
         ),
       ),
     ),
@@ -145,23 +148,23 @@ Future<void> showLinkHistory(BuildContext context, String id) {
     builder: (_) => PanelDialog(
       title: S.current.historyOf(id),
       width: 820,
-      child: StoreConnector<AppState, (List<LinkRevision>, bool)>(
+      child: StoreConnector<AppState, _Read<LinkRevision>>(
         onInit: (s) => s.dispatch(RetrieveLinkHistoryAction(id)),
-        converter: (s) => (
-          s.state.links.revisions.unlock,
-          Waiting(s.isWaiting).linkHistory,
+        converter: (s) => _Read(
+          s.state.links.revisions,
+          reading: Waiting(s.isWaiting).linkHistory,
         ),
         builder: (context, v) => SizedBox(
           height: AppSizes.logDialog,
-          child: v.$1.isEmpty
+          child: v.rows.isEmpty
               ? LogView(
                   lines: const [],
-                  loading: v.$2,
+                  loading: v.reading,
                   empty: S.current.noRevisions,
                 )
               : ListView(
                   children: [
-                    for (final (i, r) in v.$1.indexed)
+                    for (final (i, r) in v.rows.indexed)
                       ExpansionTile(
                         initiallyExpanded: i == 0,
                         title: Text(
@@ -383,4 +386,20 @@ void _close(BuildContext dialog) {
   if (dialog.mounted) {
     Navigator.of(dialog).pop();
   }
+}
+
+/// What a dialog that reads a list draws: the rows read so far, and whether
+/// a read runs.
+final class _Read<T> {
+  _Read(this.rows, {required this.reading});
+
+  final IList<T> rows;
+  final bool reading;
+
+  @override
+  bool operator ==(Object other) =>
+      other is _Read<T> && other.rows == rows && other.reading == reading;
+
+  @override
+  int get hashCode => Object.hash(rows, reading);
 }

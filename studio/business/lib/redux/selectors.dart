@@ -114,6 +114,7 @@ import 'package:models/task_suggestion.dart';
 import 'package:models/traffic_measure.dart';
 import 'package:models/traffic_sample.dart';
 import 'package:models/trend_range.dart';
+import 'package:models/trend_span_view.dart';
 import 'package:models/trust_refusal.dart';
 import 'package:models/undo_tag.dart';
 import 'package:models/unlock_fallback.dart';
@@ -1049,14 +1050,14 @@ extension AssistantView on Selectors {
 
   /// The range of the history read for the timeline's point in µs (as
   /// Explorer's): its span up to the last read or the newest row since.
-  ExplorerTrendSpan _timelineSpan(IList<HistPoint> rows) {
+  TrendSpanView _timelineSpan(IList<HistPoint> rows) {
     final span = nodes.historyRange.span;
     final re = trendRangeEnd(nodes.historyAt, [rows.lastOrNull?.time]);
     final rs = re - span.inMicroseconds;
     final w = nodes.historyWindow;
     final we = w?.end?.microsecondsSinceEpoch ?? re;
     final ws = w == null ? rs : we - w.span.inMicroseconds;
-    return (
+    return TrendSpanView(
       rangeStart: rs,
       rangeEnd: re,
       windowStart: ws.clamp(rs, re),
@@ -1958,7 +1959,7 @@ extension SelectBrokerHealth on Selectors {
   /// window on it (the stored one, else all of it, clamped to the range),
   /// whether the window follows now, and the narrowest window (ten
   /// samples at the ring's pace); null before two samples.
-  TrafficTrendView? get trafficTrend {
+  TrendSpanView? get trafficTrend {
     final samples = system.samples;
     if (samples.length < 2) {
       return null;
@@ -1968,7 +1969,7 @@ extension SelectBrokerHealth on Selectors {
     final w = system.trafficWindow;
     final we = w?.end?.microsecondsSinceEpoch ?? re;
     final ws = w == null ? rs : we - w.span.inMicroseconds;
-    return (
+    return TrendSpanView(
       rangeStart: rs,
       rangeEnd: re,
       windowStart: ws.clamp(rs, re),
@@ -1982,17 +1983,6 @@ extension SelectBrokerHealth on Selectors {
 final _sysStatus = LastResult<SysStatus>();
 final _backupRows = LastResult<List<BackupJob>>();
 final _selfUpdate = LastResult<BrokerSelfUpdate>();
-
-/// The range and window of System's traffic trend (µs), as
-/// [SelectBrokerHealth.trafficTrend] gives them.
-typedef TrafficTrendView = ({
-  int rangeStart,
-  int rangeEnd,
-  int windowStart,
-  int windowEnd,
-  int minWindow,
-  bool following,
-});
 
 extension type SelectConnectivity(AppState _state) {
   bool get isConnected => _state.connectivity.isAvailable;

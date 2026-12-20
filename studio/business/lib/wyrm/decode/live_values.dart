@@ -19,9 +19,16 @@ import 'plain_value.dart';
 /// of the wire may hold bytes) or nests past [JsonValue.maxDepth]. Read
 /// once per sample: the same sample is the same instance.
 JsonValue? liveJsonOf(LiveValue s) =>
-    (_liveJson[s] ??= (jsonOfPlain(s.value),)).$1;
+    (_liveJson[s] ??= _Kept(jsonOfPlain(s.value))).value;
 
-final _liveJson = Expando<(JsonValue?,)>('live json');
+final _liveJson = Expando<_Kept<JsonValue?>>('live json');
+
+/// A value kept per sample, null too (an [Expando] holds no null).
+final class _Kept<T> {
+  const _Kept(this.value);
+
+  final T value;
+}
 
 /// `sys/links/<id>/state`: an enum code (wyrm-admin `STATES`) or its name.
 Decoded<LinkState> linkStateSampleOf(PlainValue? v) => switch (v) {

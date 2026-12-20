@@ -32,6 +32,7 @@ import 'package:models/sys_status.dart';
 import 'package:models/sys_value.dart';
 import 'package:models/system_notice.dart';
 import 'package:models/traffic_measure.dart';
+import 'package:ui/models/value_changed.dart' show TrendWindow;
 import 'package:ui/pages/system_data.dart';
 import 'package:ui/pages/system_screen.dart';
 
@@ -71,7 +72,7 @@ class SystemPageConnector extends StatelessWidget {
           onTile: vm.onTile,
           onAttention: vm.onAttention,
           onMeasure: vm.onMeasure,
-          onTrafficWindow: (start, end) => vm.onTrafficWindow((start, end)),
+          onTrafficWindow: (a, b) => vm.onTrafficWindow(TrendWindow(a, b)),
           onTrafficFollow: vm.onTrafficFollow,
           onTrafficReset: vm.onTrafficReset,
           onBanner: vm.onBanner,
@@ -136,15 +137,11 @@ class _Factory extends VmFactory<AppState, SystemPageConnector, _Vm>
       upstreamPeer: connectedPeer(PeerKind.upstream),
       downstreamPeer: connectedPeer(PeerKind.downstream),
       historySize: status[SysValue.historySize],
-      traffic: SysTrafficData(
-        measure: measure.sys,
-        inKey: measure.inward.key,
-        outKey: measure.outward.key,
-        inNow: status[measure.inward],
-        outNow: status[measure.outward],
+      traffic: measure.traffic(
+        status,
         unit: sysUnit(measure.inward),
-        samples: sysRatesOf(system.samples, measure),
-        window: trafficTrend?.sys,
+        samples: system.samples,
+        window: trafficTrend,
       ),
       log: SysLogData(
         reason: sysConfigReason?.disabled,
@@ -188,7 +185,7 @@ class _Factory extends VmFactory<AppState, SystemPageConnector, _Vm>
     },
     onAttention: (i) => dispatch(OpenAttentionAction(attention[i])),
     onMeasure: (m) => dispatch(SetMeasureAction(m.domain)),
-    onTrafficWindow: (w) => dispatch(ZoomTrafficAction(w.$1, w.$2)),
+    onTrafficWindow: (w) => dispatch(ZoomTrafficAction(w.start, w.end)),
     onTrafficFollow: () => dispatch(FollowTrafficAction()),
     onTrafficReset: () => dispatch(SetTrafficWindowAction(null)),
     onBanner: () => dispatch(GoSystemPlaceAction(SystemPlace.audit)),
@@ -266,7 +263,7 @@ class _Vm extends Vm {
   final ValueChanged<SysMeasure> onMeasure;
 
   /// The traffic trend's window, its start and end (µs).
-  final ValueChanged<(int, int)> onTrafficWindow;
+  final ValueChanged<TrendWindow> onTrafficWindow;
   final VoidCallback onTrafficFollow;
   final VoidCallback onTrafficReset;
   final VoidCallback onBanner;

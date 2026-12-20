@@ -56,9 +56,9 @@ class SampleTrafficAction extends Action {
     if (root == null) {
       return null;
     }
-    final sample = trafficSampleOf([
-      for (final k in _watch(root)) (k, live.values[k]),
-    ]).orWarn('traffic of $root');
+    final sample = trafficSampleOf({
+      for (final k in _watch(root)) k: live.values[k],
+    }).orWarn('traffic of $root');
     final last = system.samples.lastOrNull;
     if (sample == null || (last != null && !sample.time.isAfter(last.time))) {
       return null;

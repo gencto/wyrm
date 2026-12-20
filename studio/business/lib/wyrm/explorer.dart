@@ -3,6 +3,7 @@ import 'package:models/action_answer.dart';
 import 'package:models/action_info.dart';
 import 'package:models/audit_entry.dart';
 import 'package:models/driver_status.dart';
+import 'package:models/edit_param.dart';
 import 'package:models/explorer_tab.dart';
 import 'package:models/flow_summary.dart';
 import 'package:models/freshness.dart';
@@ -22,6 +23,7 @@ import 'package:models/point_register.dart';
 import 'package:models/quality.dart';
 import 'package:models/read_failure.dart';
 import 'package:models/staged_change.dart';
+import 'package:models/trend_span_view.dart';
 import 'package:models/word_order.dart';
 import 'package:wyrm_client/wyrm_client.dart' show Perm, SiteSection, TypeCode;
 
@@ -598,16 +600,6 @@ typedef ExplorerSelection = ({
   Reach remove,
 });
 
-/// The trend's range and window (µs).
-typedef ExplorerTrendSpan = ({
-  int rangeStart,
-  int rangeEnd,
-  int windowStart,
-  int windowEnd,
-  int minWindow,
-  bool following,
-});
-
 /// The point's trend (spec trend.md §4): its rows read for the range and
 /// the range and window over them.
 typedef ExplorerTrend = ({
@@ -619,7 +611,7 @@ typedef ExplorerTrend = ({
   /// The point's `cfg.precision`, when it has one.
   String? precision,
   IList<HistPoint> rows,
-  ExplorerTrendSpan span,
+  TrendSpanView span,
   bool loading,
 });
 
@@ -1232,7 +1224,7 @@ extension type ExplorerView(AppState _state) {
   List<ExplorerField> _editFields(String key, Iterable<EditParam> params) {
     final staged = _state.changes.table[StagePointEditAction.idOf(key)]?.args;
     return [
-      for (final (:spec, :param) in params)
+      for (final EditParam(:spec, :param) in params)
         ExplorerField(
           code: spec.name,
           param: param,
@@ -1680,13 +1672,13 @@ extension type ExplorerView(AppState _state) {
 
   /// The trend's range and window over the rows read (≤ 2000), zoomed on
   /// them without reading again (spec trend.md §4).
-  ExplorerTrendSpan get trendSpan {
+  TrendSpanView get trendSpan {
     final (rs, re) = historyBounds;
     final w = _nodes.historyWindow;
     final we = w?.end?.microsecondsSinceEpoch ?? re;
     final ws = w == null ? rs : we - w.span.inMicroseconds;
     final span = _nodes.historyRange.span;
-    return (
+    return TrendSpanView(
       rangeStart: rs,
       rangeEnd: re,
       windowStart: ws.clamp(rs, re),
