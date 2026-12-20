@@ -135,7 +135,6 @@
     "links/scheduler/src/targets.rs": 19,
     "links/slack/src/lib.rs": 5,
     "links/snmp/src/lib.rs": 3,
-    "links/telegram/src/lib.rs": 29,
     "tools/wyr/src/admin.rs": 5,
     "tools/wyr/src/dev.rs": 8,
     "tools/wyr/src/flow.rs": 18,

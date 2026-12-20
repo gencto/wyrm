@@ -15,9 +15,11 @@
 //! Embedded as `Portable<TelegramLink>`, as a process (`--features process`) or as a WASM
 //! component (`--features wasm`).
 
+mod decode;
+
 use serde_json::{json, Value as Json};
 use wyrm_messenger::api::{
-    parse_json, BlocksShape, Body, Chat, Extra, Fail, Outgoing, Platform, RawMethod, Update,
+    BlocksShape, Body, Chat, Extra, Fail, Outgoing, Platform, RawMethod, Update,
 };
 use wyrm_messenger::model::{parse_api, Format};
 use wyrm_messenger::render::Escape;
@@ -76,7 +78,7 @@ pub const TELEGRAM: Platform = Platform {
             || m.contains("message can't be edited")
             || m.contains("MESSAGE_ID_INVALID")
     },
-    identity: |me| me["username"].as_str().unwrap_or("").to_owned(),
+    identity: |me| decode::me(me).username,
     raw_methods: RAW_METHODS,
     // every Bot API param that names a chat or an account
     raw_chat_params: &["chat_id", "from_chat_id", "user_id", "sender_chat_id"],
@@ -341,20 +343,18 @@ fn inline_keyboard(buttons: &[Vec<wyrm_messenger::model::Button>]) -> Json {
 
 /// The `message_id` a send's result names.
 fn telegram_message_id(result: &Json) -> Option<String> {
-    result["message_id"].as_i64().map(|i| i.to_string())
+    decode::sent(result).message_id.map(|i| i.to_string())
 }
 
 /// A Telegram reply: `{ok: true, result}` or `{ok: false, error_code, description, parameters}`.
 pub fn telegram_reply(status: u16, body: &[u8]) -> Result<Json, Fail> {
-    let j = parse_json(body);
-    if let Some(j) = &j {
-        if j["ok"] == json!(true) {
-            return Ok(j["result"].clone());
-        }
+    let j = decode::reply(body);
+    if let Some(j) = j.as_ref().filter(|j| j.ok) {
+        return Ok(j.result.clone());
     }
     let desc = j
         .as_ref()
-        .and_then(|j| j["description"].as_str())
+        .and_then(|j| j.description.as_deref())
         .unwrap_or("no description")
         .chars()
         .take(200)
@@ -365,7 +365,8 @@ pub fn telegram_reply(status: u16, body: &[u8]) -> Result<Json, Fail> {
         429 => {
             let s = j
                 .as_ref()
-                .and_then(|j| j["parameters"]["retry_after"].as_u64())
+                .and_then(|j| j.parameters.as_ref())
+                .and_then(|p| p.retry_after)
                 .unwrap_or(5);
             Fail::Retry {
                 after_ms: s.clamp(1, 3600) * 1000,
@@ -383,55 +384,7 @@ pub fn telegram_reply(status: u16, body: &[u8]) -> Result<Json, Fail> {
 
 /// The `result` of `getUpdates`.
 pub fn updates(result: &Json) -> Vec<Update> {
-    let Json::Array(a) = result else {
-        return Vec::new();
-    };
-    a.iter()
-        .filter_map(|u| {
-            let update_id = u["update_id"].as_i64()?;
-            let chat_of = |c: &Json| -> Option<(i64, String)> {
-                Some((
-                    c["id"].as_i64()?,
-                    c["type"].as_str().unwrap_or("").to_owned(),
-                ))
-            };
-            if let Some(cb) = u.get("callback_query") {
-                let msg_chat = chat_of(&cb["message"]["chat"]);
-                return Some(Update::Callback {
-                    update_id,
-                    id: cb["id"].as_str().unwrap_or("").to_owned(),
-                    chat_id: msg_chat.as_ref().map(|c| c.0),
-                    chat_type: msg_chat.map(|c| c.1).unwrap_or_default(),
-                    from_id: cb["from"]["id"].as_i64()?,
-                    data: cb["data"].as_str().unwrap_or("").to_owned(),
-                });
-            }
-            let msg = u
-                .get("message")
-                .or_else(|| u.get("channel_post"))
-                .or_else(|| u.get("edited_message"));
-            if let Some(m) = msg {
-                if let (Some((chat_id, chat_type)), Some(text)) =
-                    (chat_of(&m["chat"]), m["text"].as_str())
-                {
-                    return Some(Update::Message {
-                        update_id,
-                        chat_id,
-                        chat_type,
-                        from_id: m["from"]["id"].as_i64(),
-                        from_is_bot: m["from"]["is_bot"].as_bool().unwrap_or(false),
-                        text: text.to_owned(),
-                    });
-                }
-                return Some(Update::Other {
-                    update_id,
-                    chat: chat_of(&m["chat"]),
-                });
-            }
-            let chat = u.get("my_chat_member").and_then(|c| chat_of(&c["chat"]));
-            Some(Update::Other { update_id, chat })
-        })
-        .collect()
+    decode::updates(result)
 }
 
 // Only on wasm32: natively the exports would be bare global symbols.
@@ -627,5 +580,24 @@ mod tests {
             }
         );
         assert_eq!(u[3].id(), 8);
+    }
+    #[test]
+    fn an_update_of_the_wrong_shape_still_moves_the_offset() {
+        let r = json!([
+            {"update_id": "5", "message": {}},
+            {"update_id": 9, "message": {"chat": {"id": "42"}, "text": 7}},
+            {"update_id": 10, "message": {"chat": {"id": 42, "type": "private"}, "text": "hi"}}
+        ]);
+        let u = updates(&r);
+        // no whole-number id: skipped; a body of the wrong types: an update with no chat
+        assert_eq!(u.len(), 2);
+        assert_eq!(
+            u[0],
+            Update::Other {
+                update_id: 9,
+                chat: None
+            }
+        );
+        assert!(matches!(&u[1], Update::Message { chat_id: 42, .. }));
     }
 }

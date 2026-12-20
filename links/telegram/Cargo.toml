@@ -26,6 +26,7 @@ wasm = ["dep:wyrm-link-guest"]
 wyrm-messenger.workspace = true
 wyrm-link-api.workspace = true
 serde_json.workspace = true
+serde.workspace = true
 wyrm-link-guest = { workspace = true, optional = true }
 wyrm-link-sdk = { workspace = true, optional = true }
 wyrm-link-portable = { workspace = true, optional = true }
