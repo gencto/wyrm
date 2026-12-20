@@ -56,7 +56,7 @@
 
 use super::seed::{SEED_DONE, SEED_PROGRESS};
 use super::*;
-use wyrm_core::decode::{self, ArgValue, DecodeError, Fault, Record};
+use wyrm_core::decode::{self, ArgValue, DecodeError, Record};
 use wyrm_state::replicate::records_after;
 
 /// The control-plane WALs a standby follows: name on the wire, directory
@@ -424,8 +424,15 @@ pub fn parse_changes(v: Value) -> Result<wyrm_storage::Changes, DecodeError> {
             let [node, rec] = decode::row(&path, e, "[path, record]")?;
             let node = decode::slot(&path, 0, node, String::from_value)?;
             let rec = decode::slot(&path, 1, rec, Vec::<u8>::from_value)?;
-            let rec = wyrm_storage::Rec::from_bytes(&rec).ok_or_else(|| {
-                DecodeError::new(format!("{path}[1]"), Fault::Type("a storage record"))
+            let rec = wyrm_storage::Rec::from_bytes(&rec).map_err(|e| {
+                let at = format!("{path}[1]");
+                DecodeError::new(
+                    match e.path.is_empty() {
+                        true => at,
+                        false => format!("{at}.{}", e.path),
+                    },
+                    e.fault,
+                )
             })?;
             Ok((node, rec))
         })?,

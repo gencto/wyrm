@@ -7,6 +7,7 @@ use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
+use wyrm_core::decode::{self, DecodeError, Fault, Record};
 use wyrm_core::{codec, TypeCode, Value};
 
 const NODES: TableDefinition<&str, &[u8]> = TableDefinition::new("nodes");
@@ -40,8 +41,9 @@ impl Rec {
         self.encode()
     }
 
-    /// What [`Rec::to_bytes`] made; `None` for anything else.
-    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+    /// What [`Rec::to_bytes`] made; anything else is refused with the field
+    /// that is not (a name another version wrote is left).
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, DecodeError> {
         Self::decode(bytes)
     }
 
@@ -62,27 +64,15 @@ impl Rec {
         codec::value_to_vec(&Value::Map(m))
     }
 
-    fn decode(bytes: &[u8]) -> Option<Self> {
-        let Value::Map(mut m) = codec::from_slice::<Value>(bytes).ok()? else {
-            return None;
-        };
-        let ty = match m.remove("ty") {
-            Some(Value::UInt(c)) => Some(TypeCode::try_from(u8::try_from(c).ok()?).ok()?),
-            _ => None,
-        };
-        let editor = match m.remove("editor") {
-            Some(Value::Str(e)) => Some(e),
-            _ => None,
-        };
-        let t = match m.remove("t") {
-            Some(Value::UInt(t)) => Some(t),
-            _ => None,
-        };
-        Some(Self {
-            ty,
-            editor,
-            value: m.remove("v"),
-            t,
+    fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
+        let v = codec::from_slice::<Value>(bytes)
+            .map_err(|_| DecodeError::new("", Fault::Type("a CBOR map")))?;
+        let mut r = Record::new(v)?;
+        Ok(Self {
+            ty: r.opt_with("ty", decode::code::<TypeCode>)?,
+            editor: r.opt("editor")?,
+            value: r.present("v"),
+            t: r.opt("t")?,
         })
     }
 }
@@ -179,12 +169,12 @@ impl Store {
                 for item in t.iter()? {
                     let (k, v) = item?;
                     match Rec::decode(v.value()) {
-                        Some(r) => {
+                        Ok(r) => {
                             bytes += r.size();
                             nodes.insert(k.value().to_owned(), r);
                         }
-                        None => {
-                            tracing::warn!(path = %k.value(), "storage: unreadable record skipped")
+                        Err(e) => {
+                            tracing::warn!(path = %k.value(), "storage: unreadable record skipped: {e}")
                         }
                     }
                 }
@@ -382,7 +372,7 @@ impl Store {
         let txn = self.db.begin_read().ok()?;
         let t = txn.open_table(NODES).ok()?;
         let v = t.get(path).ok()??;
-        Rec::decode(v.value())?.value
+        Rec::decode(v.value()).ok()?.value
     }
 }
 
