@@ -852,7 +852,7 @@ impl ClientSession {
             let t0 = Instant::now();
             let mut results = self
                 .session
-                .browse(&[desc], limit as u32, None)
+                .browse(&[desc], u32::try_from(limit).unwrap_or(u32::MAX), None)
                 .await
                 .map_err(|e| self.action_error(e.status(), "browse"))?;
             self.outcomes.push(Outcome::Reply(t0.elapsed()));

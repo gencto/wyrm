@@ -313,10 +313,10 @@ fn integer(v: &Value, min: i128, max: i128, name: &str) -> Result<i128, String> 
             if (f - r).abs() > 4.0 * f64::EPSILON * r.abs().max(1.0) {
                 return Err(format!("{f} has a fraction; {name} takes whole numbers"));
             }
-            if r < -1.8e19 || r > 1.9e19 {
-                return Err(format!("{f} does not fit {name}"));
-            }
-            r as i128
+            // above 2^53 a float no longer holds every integer: send it as an integer
+            i128::from(
+                wyrm_core::value::whole(r).map_err(|e| format!("{f} does not fit {name}: {e}"))?,
+            )
         }
         _ => return Err(format!("expected a number for {name}")),
     };

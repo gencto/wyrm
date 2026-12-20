@@ -1,5 +1,6 @@
 //! Varbind values → point values (`conv`), and point values → SET values.
 
+use wyrm_core::value::whole;
 use wyrm_core::{TypeCode, Value};
 use wyrm_link_sdk::driver::ParamEnum;
 use wyrm_link_sdk::ParamEnum;
@@ -269,18 +270,16 @@ pub fn encode_set(set: SetType, v: &Value, lin: Linear) -> Result<SnmpValue, Str
             }
             let raw = ((x - lin.offset) / lin.scale).round();
             match set {
-                SetType::Integer => {
-                    if raw < f64::from(i32::MIN) || raw > f64::from(i32::MAX) {
-                        return Err(format!("{raw} does not fit an INTEGER (32 bits)"));
-                    }
-                    Ok(SnmpValue::Integer(raw as i32))
-                }
-                _ => {
-                    if raw < 0.0 || raw > f64::from(u32::MAX) {
-                        return Err(format!("{raw} does not fit a Gauge32"));
-                    }
-                    Ok(SnmpValue::Gauge32(raw as u32))
-                }
+                SetType::Integer => match whole(raw).map(i32::try_from) {
+                    Ok(Ok(i)) => Ok(SnmpValue::Integer(i)),
+                    Ok(Err(e)) => Err(format!("{raw} does not fit an INTEGER (32 bits): {e}")),
+                    Err(e) => Err(format!("{raw} does not fit an INTEGER (32 bits): {e}")),
+                },
+                _ => match whole(raw).map(u32::try_from) {
+                    Ok(Ok(g)) => Ok(SnmpValue::Gauge32(g)),
+                    Ok(Err(e)) => Err(format!("{raw} does not fit a Gauge32: {e}")),
+                    Err(e) => Err(format!("{raw} does not fit a Gauge32: {e}")),
+                },
             }
         }
     }

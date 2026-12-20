@@ -946,10 +946,10 @@ impl Point {
                 if !raw.is_finite() {
                     return Err("value out of range".into());
                 }
-                if raw.fract() == 0.0 && raw.abs() < 9.0e15 {
-                    Json::from(raw as i64)
-                } else {
-                    Json::from(raw)
+                // a whole number below 9e15 goes as an integer
+                match wyrm_core::value::whole(raw) {
+                    Ok(i) if raw.abs() < 9.0e15 => Json::from(i),
+                    Ok(_) | Err(_) => Json::from(raw),
                 }
             }
             ValueType::Bool => {
