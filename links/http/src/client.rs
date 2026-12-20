@@ -240,7 +240,9 @@ async fn connect(prep: &Prepared) -> Result<Live, String> {
         }
     }
     let tcp = tcp.ok_or(last)?;
-    let _ = tcp.set_nodelay(true);
+    if let Err(e) = tcp.set_nodelay(true) {
+        debug!("http: no TCP_NODELAY on {}: {e}", o.authority());
+    }
     let handshake = |e: hyper::Error| format!("http: {e}");
     let (sender, task) = match &prep.tls {
         None => {
@@ -250,8 +252,9 @@ async fn connect(prep: &Prepared) -> Result<Live, String> {
             (sender, tokio::spawn(drive(conn)))
         }
         Some(cfg) => {
-            let name = ServerName::try_from(o.host.clone())
-                .map_err(|_| format!("tls: bad server name {}", o.host))?;
+            let name = ServerName::try_from(o.host.clone()).map_err(
+                |rustls_pki_types::InvalidDnsNameError| format!("tls: bad server name {}", o.host),
+            )?;
             let tls = tokio_rustls::TlsConnector::from(cfg.clone())
                 .connect(name, tcp)
                 .await
@@ -287,7 +290,9 @@ impl Client {
     pub async fn open(prep: Arc<Prepared>) -> Result<Self, Fail> {
         let live = tokio::time::timeout(prep.timeout, connect(&prep))
             .await
-            .map_err(|_| Fail::Transport(format!("connect {}: timeout", prep.origin.authority())))?
+            .map_err(|tokio::time::error::Elapsed { .. }| {
+                Fail::Transport(format!("connect {}: timeout", prep.origin.authority()))
+            })?
             .map_err(Fail::Transport)?;
         Ok(Client {
             prep,
@@ -378,7 +383,7 @@ impl Client {
         }
         let mut req = b
             .body(Full::new(body.cloned().unwrap_or_default()))
-            .map_err(|_| Fail::Bad(format!("{method} {}: bad request", path_only(pq))))?;
+            .map_err(|e| Fail::Bad(format!("{method} {}: bad request: {e}", path_only(pq))))?;
         for (k, v) in &p.headers {
             req.headers_mut().insert(k.clone(), v.clone());
         }

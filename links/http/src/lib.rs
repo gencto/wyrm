@@ -273,9 +273,24 @@ impl Params for Conn {
     }
 }
 
+/// Why a PEM text did not read, without its content: two of the library's
+/// errors carry a line of the text, and the text here is a private key.
+fn pem_why(e: &rustls_pki_types::pem::Error) -> &'static str {
+    use rustls_pki_types::pem::Error as E;
+    match e {
+        E::MissingSectionEnd { .. } => "a section has no END line",
+        E::IllegalSectionStart { .. } => "a BEGIN line is malformed",
+        E::Base64Decode(_) => "the base64 does not decode",
+        E::NoItemsFound => "no private key in it",
+        E::SectionTooLarge => "a section is too large",
+        _ => "unreadable",
+    }
+}
+
 fn api_key_header(name: &str) -> wyrm_link_sdk::Result<HeaderName> {
-    let h = HeaderName::from_bytes(name.as_bytes())
-        .map_err(|_| bad("api_key_name", "not a header name"))?;
+    let h = HeaderName::from_bytes(name.as_bytes()).map_err(
+        |hyper::header::InvalidHeaderName { .. }| bad("api_key_name", "not a header name"),
+    )?;
     if FORBIDDEN_HEADERS.contains(&h.as_str()) && h != hyper::header::AUTHORIZATION {
         return Err(bad("api_key_name", "not this header"));
     }
@@ -284,7 +299,10 @@ fn api_key_header(name: &str) -> wyrm_link_sdk::Result<HeaderName> {
 
 fn sensitive(v: String, param: &str) -> wyrm_link_sdk::Result<HeaderValue> {
     // Never echo the value in the error.
-    let mut h = HeaderValue::from_str(&v).map_err(|_| bad(param, "not a valid header value"))?;
+    let mut h =
+        HeaderValue::from_str(&v).map_err(|hyper::header::InvalidHeaderValue { .. }| {
+            bad(param, "not a valid header value")
+        })?;
     h.set_sensitive(true);
     Ok(h)
 }
@@ -312,8 +330,11 @@ fn prepare(p: &ConnParams) -> wyrm_link_sdk::Result<Prepared> {
             ))
         }
         n => {
-            let name = HeaderName::from_bytes(n.as_bytes())
-                .map_err(|_| bad("secret_header_name", "not a header name"))?;
+            let name = HeaderName::from_bytes(n.as_bytes()).map_err(
+                |hyper::header::InvalidHeaderName { .. }| {
+                    bad("secret_header_name", "not a header name")
+                },
+            )?;
             let auth_sets = key_header.as_ref() == Some(&name)
                 || (name == hyper::header::AUTHORIZATION
                     && matches!(p.auth, Auth::Basic | Auth::Bearer));
@@ -360,8 +381,11 @@ fn prepare(p: &ConnParams) -> wyrm_link_sdk::Result<Prepared> {
         let (k, v) = line
             .split_once(':')
             .ok_or_else(|| bad("headers", format!("line {}: expected 'Name: value'", n + 1)))?;
-        let name = HeaderName::from_bytes(k.trim().as_bytes())
-            .map_err(|_| bad("headers", format!("line {}: not a header name", n + 1)))?;
+        let name = HeaderName::from_bytes(k.trim().as_bytes()).map_err(
+            |hyper::header::InvalidHeaderName { .. }| {
+                bad("headers", format!("line {}: not a header name", n + 1))
+            },
+        )?;
         if FORBIDDEN_HEADERS.contains(&name.as_str()) || key_header.as_ref() == Some(&name) {
             return Err(bad(
                 "headers",
@@ -382,8 +406,11 @@ fn prepare(p: &ConnParams) -> wyrm_link_sdk::Result<Prepared> {
                 ),
             ));
         }
-        let value = HeaderValue::from_str(v.trim())
-            .map_err(|_| bad("headers", format!("line {}: not a header value", n + 1)))?;
+        let value = HeaderValue::from_str(v.trim()).map_err(
+            |hyper::header::InvalidHeaderValue { .. }| {
+                bad("headers", format!("line {}: not a header value", n + 1))
+            },
+        )?;
         headers.push((name, value));
     }
     let mut masks = Vec::new();
@@ -605,9 +632,9 @@ fn tls_config(p: &ConnParams) -> wyrm_link_sdk::Result<rustls::ClientConfig> {
         }
         // Never echo the key's content in an error.
         let key = PrivateKeyDer::from_pem_slice(p.key_pem.as_bytes())
-            .map_err(|_| bad("key_pem", "not a PEM private key"))?;
+            .map_err(|e| bad("key_pem", format!("not a PEM private key: {}", pem_why(&e))))?;
         b.with_client_auth_cert(chain, key)
-            .map_err(|_| bad("key_pem", "does not match cert_pem"))?
+            .map_err(|e| bad("key_pem", format!("does not match cert_pem: {e}")))?
     };
     cfg.alpn_protocols = vec![b"http/1.1".to_vec()];
     Ok(cfg)
@@ -1705,8 +1732,13 @@ fn test_selector(
             ),
         )
     })?;
-    let mut json: Json = serde_json::from_slice(body)
-        .map_err(|_| LinkError::new(Status::InvalidMessage, "the last reply is not JSON"))?;
+    let mut json: Json = serde_json::from_slice(body).map_err(|e| {
+        // the error names a position, never the reply's text
+        LinkError::new(
+            Status::InvalidMessage,
+            format!("the last reply is not JSON: {e}"),
+        )
+    })?;
     // Selected from the view with secret values masked (no filter oracle);
     // member names are masked as shown.
     let prep = &t.client.prep;

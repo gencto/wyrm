@@ -172,13 +172,18 @@ async fn spawn_with(
                 let builder = hyper::server::conn::http1::Builder::new();
                 match tls {
                     None => {
-                        let _ = builder.serve_connection(TokioIo::new(stream), svc).await;
-                    }
-                    Some(acc) => {
-                        if let Ok(s) = acc.accept(stream).await {
-                            let _ = builder.serve_connection(TokioIo::new(s), svc).await;
+                        if let Err(e) = builder.serve_connection(TokioIo::new(stream), svc).await {
+                            tracing::debug!("http sim: connection ended: {e}");
                         }
                     }
+                    Some(acc) => match acc.accept(stream).await {
+                        Ok(s) => {
+                            if let Err(e) = builder.serve_connection(TokioIo::new(s), svc).await {
+                                tracing::debug!("http sim: connection ended: {e}");
+                            }
+                        }
+                        Err(e) => tracing::debug!("http sim: TLS refused: {e}"),
+                    },
                 }
             });
         }
