@@ -273,6 +273,16 @@ async fn exists(h: &H, path: &str) -> bool {
     h.meta(path).await.1.is_some()
 }
 
+/// The node at `path` is there with its action `action`: a node that
+/// dialled in shows before its actions are declared.
+async fn has_action(h: &H, path: &str, action: &str) -> bool {
+    h.meta(path)
+        .await
+        .1
+        .and_then(|m| m.actions)
+        .is_some_and(|a| a.contains_key(action))
+}
+
 fn arrival(address: u32) -> Arrival<Dev> {
     Arrival {
         name: format!("dev_{address}"),
@@ -297,7 +307,10 @@ async fn a_device_that_dials_in_appears() {
     let tx = door(tag);
     let h = H::start(tree(tag)).await;
     tx.send(arrival(7)).await.unwrap();
-    wait("dev_7 added", async || exists(&h, "c1/dev_7").await).await;
+    wait("dev_7 added", async || {
+        has_action(&h, "c1/dev_7", "create_from_book").await
+    })
+    .await;
     tx.send(arrival(7)).await.unwrap();
     for a in [8, 9, 10] {
         tx.send(arrival(a)).await.unwrap();
@@ -329,7 +342,10 @@ async fn a_book_read_becomes_a_folder() {
     let tx = door(tag);
     let h = H::start(tree(tag)).await;
     tx.send(arrival(3)).await.unwrap();
-    wait("dev_3 added", async || exists(&h, "c1/dev_3").await).await;
+    wait("dev_3 added", async || {
+        has_action(&h, "c1/dev_3", "read_book").await
+    })
+    .await;
     let r = h
         .invoke("c1/dev_3", "read_book", map(&[]), Some(h.ptok(Perm::Read)))
         .await;
@@ -369,7 +385,10 @@ async fn a_merge_fills_the_folder() {
     let tx = door(tag);
     let h = H::start(tree(tag)).await;
     tx.send(arrival(5)).await.unwrap();
-    wait("dev_5 added", async || exists(&h, "c1/dev_5").await).await;
+    wait("dev_5 added", async || {
+        has_action(&h, "c1/dev_5", "create_from_book").await
+    })
+    .await;
     let r = h
         .invoke(
             "c1/dev_5",
