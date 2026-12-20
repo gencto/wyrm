@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ui/flows/flow_canvas.dart';
+import 'package:ui/flows/flow_row_bar.dart';
 import 'package:ui/models/disabled.dart';
 import 'package:ui/theme/common.dart';
 
@@ -322,6 +323,22 @@ void main() {
   testWidgets(
     'the inside of a custom block: the path, Back, inputs and outputs',
     (t) => shoot(t, 'flow_custom_inside', flowCustomInside()),
+  );
+  testWidgets(
+    'a repeat open at a row: the row bar over the inside of its block',
+    (t) => shoot(t, 'flow_repeat_row', flowRepeatRow()),
+  );
+  testWidgets(
+    'a row where no instance runs, its label and count not known',
+    (t) => shoot(
+      t,
+      'flow_repeat_row_stopped',
+      flowRepeatRow(state: RowRunStateVm.stopped, label: null, count: null),
+    ),
+  );
+  testWidgets(
+    'a repeat selected: Open a row, and its row binding',
+    (t) => shoot(t, 'flow_repeat_block', flowRepeatBlock()),
   );
   testWidgets(
     'Create custom block: the name and the ports of a selection',

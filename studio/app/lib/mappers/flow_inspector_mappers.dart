@@ -124,6 +124,7 @@ extension InspectorViewHead on InspectorView {
     boundary: boundary?.vm,
     note: note.vm,
     description: description,
+    opensRow: opensRow,
   );
 
   /// Its rows, in the order the inspector draws them.

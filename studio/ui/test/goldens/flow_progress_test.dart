@@ -242,6 +242,18 @@ void main() {
       ),
     );
     testWidgets(
+      'a hover on a row of the repeat says a click opens its block',
+      (t) => shoot(
+        t,
+        'flow_progress_popup_row_hover',
+        rolloutEditor(
+          FlowPipelineVm(run: manySteps(), open: manyRepeat),
+          open: true,
+        ),
+        hover: find.byKey(const ValueKey('step-row-$manyRepeat-2')),
+      ),
+    );
+    testWidgets(
       'a long pipeline at 1024 px',
       (t) => shoot(
         t,

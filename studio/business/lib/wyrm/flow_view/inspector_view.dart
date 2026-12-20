@@ -393,6 +393,7 @@ final class InspectorView extends Equatable {
     this.boundary,
     this.description = '',
     this.openInside = false,
+    this.opensRow = false,
   });
 
   /// The block's id: the title, unless it is a [boundary] block.
@@ -407,6 +408,9 @@ final class InspectorView extends Equatable {
   /// `Open inside` above the rows (an instance on a broker with custom
   /// blocks).
   final bool openInside;
+
+  /// [openInside] opens a `repeat`'s block as its row 0 runs it.
+  final bool opensRow;
   final IList<InspectorRow> rows;
 
   /// The field of the inspector's row [row] (its index, as the inspector
@@ -421,6 +425,7 @@ final class InspectorView extends Equatable {
     note,
     description,
     openInside,
+    opensRow,
     rows,
   ];
 }
@@ -495,7 +500,8 @@ InspectorView inspectorViewOf(
       null => InspectorNote.catalog,
     },
     description: t?.description ?? '',
-    openInside: customBlocks && isInstance(b.type),
+    openInside: customBlocks && opensInside(d, b),
+    opensRow: customBlocks && opensRow(d, b),
     rows: [
       if (formOf(b, edges) case final form?)
         FormRowView(
@@ -632,9 +638,10 @@ InspectorRow _row(
                   ),
               ].lock,
               rows: [
-                for (final r in bindable != null
-                    ? repeatBindingRows(v, p.key!)
-                    : listRowsOf(v))
+                for (final r
+                    in bindable != null
+                        ? repeatBindingRows(v, p.key!)
+                        : listRowsOf(v))
                   r.lock,
               ].lock,
             ),

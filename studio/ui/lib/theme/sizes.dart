@@ -224,6 +224,11 @@ abstract final class AppSizes {
   /// The width the flow inspector opens with.
   static const double flowInspector = 320;
 
+  /// The row bar under the top bar while a `repeat`'s block is open at a
+  /// row (flow-editor.md §20): its height and its row number field.
+  static const double flowRowBar = 40;
+  static const double flowRowField = 56;
+
   /// The widest the flow's state in the top bar grows.
   static const double flowStateText = 320;
 
@@ -379,6 +384,7 @@ abstract final class AppSizes {
   /// The lock where a read-only input's left port would be (spec 06
   /// 0.2.44): as wide as a port.
   static const flowLockIcon = IconSize._(10);
+  static const flowRowBarChevron = IconSize._(14);
 
   /// The chevron of the canvas menu's `Fields ▸`.
   static const flowMenuChevron = IconSize._(14);

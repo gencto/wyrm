@@ -13,8 +13,10 @@ import 'package:ui/flows/flow_block_view.dart';
 import 'package:ui/flows/flow_canvas.dart';
 import 'package:ui/flows/flow_intents.dart';
 import 'package:ui/flows/flow_menu.dart';
+import 'package:ui/flows/flow_row_bar.dart';
 import 'package:ui/flows/flow_status.dart';
 import 'package:ui/flows/flow_viewer.dart';
+import 'package:ui/flows/rows_editor.dart';
 import 'package:ui/flows/scope_prompt.dart';
 import 'package:ui/flows/shortcut_card.dart';
 import 'package:ui/indicators/app_icon.dart';
@@ -56,7 +58,12 @@ void _pinned(RowPinned _) {}
 /// The head of the inspector as a board words it (its kind, title and note
 /// in English): the kind and a note of the app's own as their values, any
 /// other note as the catalogue's description.
-InspectorHeadVm? _head(String kind, String title, String note) {
+InspectorHeadVm? _head(
+  String kind,
+  String title,
+  String note, {
+  bool opensRow = false,
+}) {
   if (kind.isEmpty) {
     return null;
   }
@@ -84,6 +91,7 @@ InspectorHeadVm? _head(String kind, String title, String note) {
     },
     note: known ?? InspectorNoteVm.catalog,
     description: known == null ? note : '',
+    opensRow: opensRow,
   );
 }
 
@@ -1709,10 +1717,13 @@ FlowEditorPage _wave2({
   int? instances,
   ScopePromptVm? prompt,
   bool openInside = false,
+  bool opensRow = false,
   String title = '',
   FlowOffReason? deployOff,
   FlowSummaryVm? summary,
+  FlowRowBar? banner,
 }) => FlowEditorPage(
+  banner: banner,
   flowName: 'line',
   selected: selected == null ? null : (title.isEmpty ? selected : title),
   status: FlowStatusVm.draft,
@@ -1742,7 +1753,12 @@ FlowEditorPage _wave2({
   onRowAction: _rowRef,
   onClear: () {},
   onMove: _moved,
-  inspector: _head(kind, title.isEmpty ? (selected ?? '') : title, note),
+  inspector: _head(
+    kind,
+    title.isEmpty ? (selected ?? '') : title,
+    note,
+    opensRow: opensRow,
+  ),
   inspectorRows: rows,
   summary: summary,
   onOpenInside: openInside ? () {} : null,
@@ -2474,7 +2490,8 @@ FlowEditorPage flowCustomCreate() => _wave2(
 /// The inside of `mean2`, opened from `mean21`: the path with the block,
 /// `Back`, the inputs block and the outputs block around its nodes, live
 /// values of that instance.
-FlowEditorPage flowCustomInside() => _wave2(
+FlowEditorPage flowCustomInside({FlowRowBar? banner}) => _wave2(
+  banner: banner,
   selected: '~in',
   title: 'Inputs',
   kind: 'Custom block',
@@ -2592,6 +2609,91 @@ FlowEditorPage flowCustomInside() => _wave2(
       hint: 'default',
       pinned: true,
       pinLocked: true,
+    ),
+  ],
+);
+
+/// The inside of `mean2` as row 3 of the repeat `brokers` runs it
+/// (flow-editor.md §20): the row bar under the top bar, with the row's
+/// label, the picker, how many rows run, how this one runs, and that an
+/// edit changes the block for every row.
+FlowEditorPage flowRepeatRow({
+  RowRunStateVm state = RowRunStateVm.running,
+  String? label = 'edge-03',
+  int? count = 16,
+}) => flowCustomInside(
+  banner: FlowRowBar(
+    vm: FlowRowBarVm(
+      repeat: 'brokers',
+      row: 3,
+      label: label,
+      count: count,
+      state: state,
+    ),
+    onRow: (_) {},
+  ),
+);
+
+/// A `repeat` selected (spec 06 0.2.44): `Open a row` on the block and in
+/// the inspector; its row binding as rows of an input of its block and a
+/// column, the inputs offered without the read-only `row`.
+FlowEditorPage flowRepeatBlock() => _wave2(
+  selected: 'brokers',
+  kind: 'Logic block',
+  note: 'One instance of the block per row of the table in',
+  openInside: true,
+  opensRow: true,
+  blocks: [
+    FlowBlockVm(
+      id: 'list',
+      title: 'list',
+      caption: const ['load_value'],
+      kind: BlockKindVm.node,
+      x: 30 + _m,
+      y: 60 + _m,
+      width: 200,
+      rows: [_r('out', '16 rows', ins: '', outs: 'bound')],
+    ),
+    FlowBlockVm(
+      id: 'brokers',
+      title: 'brokers',
+      caption: const ['repeat'],
+      x: 300 + _m,
+      y: 40 + _m,
+      selected: true,
+      openable: true,
+      opensRow: true,
+      rows: [
+        _r('in', '16 rows', ins: 'bound', tone: ValueTone.bound),
+        _r('block', 'mean2', label: 'Symbol'),
+        _r('count', '16', ins: '', label: 'Count'),
+        _r('out', '16 rows', ins: ''),
+      ],
+    ),
+  ],
+  wires: const [FlowWireVm('list', 'out', 'brokers', 'in')],
+  rows: const [
+    InspectorRowVm(
+      id: 'p:block',
+      name: 'Symbol',
+      editor: FieldEditorVm.text,
+      value: 'mean2',
+    ),
+    InspectorRowVm(
+      id: 'p:columns',
+      name: 'Row binding',
+      editor: FieldEditorVm.rows,
+      rows: RowsEditorVm(
+        id: 'p:columns',
+        columns: [
+          RowsColumnVm('input', 'Input', choices: ['first', 'second', 'n']),
+          RowsColumnVm('column', 'Column'),
+        ],
+        rows: [
+          {'input': 'first', 'column': 'ip'},
+          {'input': 'n', 'column': 'weight'},
+        ],
+      ),
     ),
   ],
 );

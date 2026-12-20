@@ -182,6 +182,7 @@ import '../wyrm/explorer.dart';
 import '../wyrm/features.dart';
 import '../wyrm/flow_run.dart';
 import '../wyrm/flow_view/flow_view.dart';
+import '../wyrm/flow_view/row_bar_view.dart';
 import '../wyrm/freshness.dart';
 import '../wyrm/gateway_label.dart';
 import '../wyrm/historian_stats.dart';
@@ -2965,6 +2966,10 @@ extension type SelectFlowEditor(AppState _state) {
 
   /// The step whose block is selected: its pill is marked in the popup.
   String? get pipelineSelected => pickedStepOf(_state);
+
+  /// The bar over the canvas while a `repeat`'s block is open at a row
+  /// (flow-editor.md §20); null otherwise.
+  RowBarView? get rowBar => rowBarViewOf(_state);
 }
 
 extension type SelectTasks(AppState _state) {

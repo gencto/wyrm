@@ -72,12 +72,15 @@ enum DeployOffReason {
 /// of the Tree tab and of the blocks, the flow's own value ([watch]); the
 /// nodes whose `~meta` its action blocks wait for ([details]); and what
 /// the draft runs as ([run], its definition with the layout aside: a
-/// change runs it again as a preview).
+/// change runs it again as a preview); the nodes of the deployed flow its
+/// live values come from ([nodes], `watchNodesOf`: one row of a `repeat`
+/// while it is open; empty: all of them).
 final class FlowFollow extends Equatable {
   const FlowFollow({
     required this.watch,
     required this.details,
     required this.run,
+    this.nodes = const IListConst([]),
   });
 
   static const none = FlowFollow(
@@ -89,9 +92,10 @@ final class FlowFollow extends Equatable {
   final ISet<String> watch;
   final ISet<String> details;
   final Value? run;
+  final IList<String> nodes;
 
   @override
-  List<Object?> get props => [watch, details, run];
+  List<Object?> get props => [watch, details, run, nodes];
 }
 
 /// The flow editor as it is drawn (flow-editor.md): every part of the page
@@ -695,7 +699,7 @@ FlowView flowViewOf(AppState s, Waiting w, String routeId) {
           );
         }();
   final follow = _follow.of(
-    [base, fe.palette, s.nodes.expanded, s.nodes.detail],
+    [base, fe.palette, s.nodes.expanded, s.nodes.detail, fe.frames],
     () => followOf(s, base),
   );
   final status = switch (d) {
@@ -881,6 +885,7 @@ FlowFollow followOf(AppState s, FlowBase base) {
       watch: const ISetConst({}),
       details: const ISetConst({}),
       run: base.run,
+      nodes: watchNodesOf(s.flowEditor.frames),
     );
   }
   final nodes = s.nodes;
@@ -914,6 +919,7 @@ FlowFollow followOf(AppState s, FlowBase base) {
             fullKey(root, k),
     }.lock,
     run: base.run,
+    nodes: watchNodesOf(s.flowEditor.frames),
   );
 }
 

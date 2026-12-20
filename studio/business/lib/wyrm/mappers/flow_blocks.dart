@@ -458,6 +458,17 @@ BlockDef? repeatBlockOf(FlowDraft d, FlowBlock b) =>
       null => null,
     };
 
+/// Whether block [b] of [d] opens to show an inside (flow-editor.md §20):
+/// an instance of a custom block, or a `repeat` whose block [d] holds
+/// (a row of it, spec 06 0.2.44).
+bool opensInside(FlowDraft d, FlowBlock b) =>
+    isInstance(b.type) || opensRow(d, b);
+
+/// Whether block [b] of [d] is a `repeat` that opens at a row of it: its
+/// block is one of [d]'s.
+bool opensRow(FlowDraft d, FlowBlock b) =>
+    b.type.known == KnownBlock.repeat && repeatBlockOf(d, b) != null;
+
 /// The inputs of the block a `repeat` [b] runs that its `columns` and
 /// `values` may bind (spec 06 0.2.44): every input but a read-only one;
 /// null when the repeat names no block of [d].
@@ -993,8 +1004,9 @@ FlowDraft? rootDraft(IList<FlowFrame> frames, FlowDraft? draft) {
 }
 
 /// The path of instance ids from the flow to the nodes the canvas shows
-/// (`m1`, `m1/k`); null when a frame was opened without an instance (from
-/// the palette): its nodes have no live values.
+/// (`m1`, `m1/k`; `r/3` for row 3 of the `repeat` `r`, spec 06 0.2.44);
+/// null when a frame was opened without an instance (from the palette):
+/// its nodes have no live values.
 String? insidePath(IList<FlowFrame> frames) {
   final parts = <String>[];
   for (final f in frames) {
@@ -1002,10 +1014,54 @@ String? insidePath(IList<FlowFrame> frames) {
     if (i == null) {
       return null;
     }
-    parts.add(i);
+    parts.add(switch (f.row) {
+      final row? => '$i/$row',
+      null => i,
+    });
   }
   return parts.join('/');
 }
+
+/// A frame opened at a row of a `repeat` ([rowFrameOf]): where it is in
+/// the frames ([at]), the frame, and the engine id of the repeat
+/// ([repeat]: `r`, `m1/r`).
+final class RowFrame {
+  const RowFrame(this.at, this.frame, this.repeat);
+
+  final int at;
+  final FlowFrame frame;
+  final String repeat;
+}
+
+/// The frame of [frames] opened at a row of a `repeat` (the first one:
+/// the block a repeat runs holds no repeat); null when none is, or when a
+/// frame before it was opened from the palette.
+RowFrame? rowFrameOf(IList<FlowFrame> frames) {
+  for (final (at, f) in frames.indexed) {
+    if (f case FlowFrame(:final instance?, row: _?)) {
+      final path = insidePath(frames.take(at).toIList());
+      if (path == null) {
+        return null;
+      }
+      return RowFrame(at, f, path.isEmpty ? instance : '$path/$instance');
+    }
+  }
+  return null;
+}
+
+/// The nodes the watch of the flow names while [frames] are open (spec 06
+/// 0.2.44): inside row `n` of a repeat `r`, that instance's nodes
+/// (`r/<n>`) and the repeat's own (`r`: its `count`, its `out`, the sign
+/// that the rows came); else none: every node of the flow.
+IList<String> watchNodesOf(IList<FlowFrame> frames) => switch (rowFrameOf(
+  frames,
+)) {
+  RowFrame(:final frame, :final repeat) => [
+    '$repeat/${frame.row}',
+    repeat,
+  ].lock,
+  null => const IListConst([]),
+};
 
 /// The id the engine knows block [id] of the canvas by: its own in the
 /// flow, `<instance>/<inner>` inside a custom block ([frames]). Null

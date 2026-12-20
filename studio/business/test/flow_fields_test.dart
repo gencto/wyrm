@@ -999,6 +999,92 @@ void main() {
       expect(heard.refused, isEmpty);
     });
 
+    test('only(nodes): opened again with them; the values stay until its '
+        'snapshot (spec 06 0.2.44)', () async {
+      svc.follow('wy/central/dataflows/tank');
+      await settle();
+      heard.batches.clear();
+      expect(svc.only(['r/3', 'r'].lock), isTrue);
+      expect(svc.only(['r/3', 'r'].lock), isFalse, reason: 'the same ones');
+      await settle();
+      expect(
+        api.calls.where((c) => c.action == 'watch').last.args,
+        Value.from({
+          'max_hz': 4,
+          'nodes': ['r/3', 'r'],
+        }),
+      );
+      expect(heard.batches, isEmpty, reason: 'the values held stay');
+      api.opened[id]!.last.add(
+        Value.from({
+          't': 1,
+          'snapshot': true,
+          'nodes': {
+            'r/3/call': {
+              'out': {'ok': 1},
+            },
+          },
+        }),
+      );
+      await settle();
+      expect(heard.batches.single.$2, isTrue, reason: 'its snapshot resets');
+      svc.follow('wy/central/dataflows/tank');
+      expect(svc.nodes, isEmpty, reason: 'follow shows every node again');
+    });
+
+    test("gone drops the nodes' values, before a value of this row", () async {
+      svc.follow('wy/central/dataflows/tank');
+      await settle();
+      heard
+        ..batches.clear()
+        ..gone.clear();
+      api.opened[id]!.single
+        ..add(
+          Value.from({
+            't': 1,
+            'nodes': {
+              'r/3/call': {
+                'out': {'ok': 1},
+              },
+              'r/4/call': {
+                'out': {'ok': 2},
+              },
+            },
+          }),
+        )
+        ..add(
+          Value.from({
+            't': 2,
+            'gone': ['r/3/call'],
+          }),
+        );
+      await settle();
+      final (changed, reset) = heard.batches.single;
+      expect(reset, isFalse);
+      expect(changed.keys, ['out:r/4/call.ok']);
+      expect(heard.gone.single, {'r/3/call'});
+    });
+
+    test('a broker that refuses one row drops the values and says so; all '
+        'of the flow is followed again after', () async {
+      svc.follow('wy/central/dataflows/tank');
+      await settle();
+      heard.batches.clear();
+      api.streamed.remove(id);
+      api.errors[id] = WyrmException.of(Status.invalidParameter, '');
+      svc.only(['r/3', 'r'].lock);
+      await settle();
+      expect(heard.refused, [Status.invalidParameter]);
+      expect(heard.batches.single.$2, isTrue, reason: 'nothing stale stays');
+      api
+        ..errors.remove(id)
+        ..streamed.add(id);
+      svc.only(const IListConst([]));
+      await settle();
+      expect(heard.refused, [Status.invalidParameter, null]);
+      expect(svc.refused, isFalse);
+    });
+
     test('a stream that fails at once backs off', () {
       // On a clock the test owns: counted against the real one, the
       // number of calls in 60 ms depended on how busy the machine was
@@ -1032,12 +1118,19 @@ void main() {
 
 class _Listener implements FlowWatchServiceListener {
   final batches = <(Map<String, LiveValue>, bool)>[];
+  final gone = <Set<String>>[];
   final refused = <Status?>[];
   final redeployed = <int?>[];
 
   @override
-  void onPorts(Map<String, LiveValue> changed, {required bool reset}) =>
-      batches.add((changed, reset));
+  void onPorts(
+    Map<String, LiveValue> changed, {
+    required bool reset,
+    Set<String> gone = const {},
+  }) {
+    batches.add((changed, reset));
+    this.gone.add(gone);
+  }
 
   @override
   void onRefused(Status? status) => refused.add(status);

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:models/live_value.dart';
 import 'package:wyrm_client/wyrm_client.dart';
 
@@ -13,8 +14,13 @@ abstract class FlowWatchServiceListener {
   /// `in:<node>.<port>`, `out:<node>.<port>`, `param:<node>.<p>`), at most
   /// every [FlowWatchService.flushEvery]. With [reset] the values held
   /// before are dropped first (a snapshot, another flow, the watch ended
-  /// for good).
-  void onPorts(Map<String, LiveValue> changed, {required bool reset});
+  /// for good). The values of the nodes [gone] go before [changed] comes
+  /// (a `repeat`'s instances that stopped, spec 06 0.2.44).
+  void onPorts(
+    Map<String, LiveValue> changed, {
+    required bool reset,
+    Set<String> gone = const {},
+  });
 
   /// The broker refused the watch for good ([status]: `permission_denied`
   /// when the caller cannot read every source of the flow, `not_supported`
@@ -28,7 +34,8 @@ abstract class FlowWatchServiceListener {
 /// The live values of one deployed flow: `dataflows/<id>` ▸ `watch
 /// {max_hz}` (ADR 0038 §3), a stream of rows — a snapshot, then changes, a
 /// heartbeat when nothing changed — that ends after its `ttl`, on a
-/// redeploy or when the caller goes; then it is opened again.
+/// redeploy or when the caller goes; then it is opened again. It shows
+/// the nodes [only] names (spec 06 0.2.44: one row of a `repeat`), or all.
 ///
 /// A broker without the action (`not_supported`, `not_found`), or one that
 /// refuses it (`permission_denied`, `invalid_parameter`), ends it for this
@@ -60,6 +67,7 @@ class FlowWatchService extends DisposableServiceInterface {
 
   WyrmApi? _api;
   String? _flow;
+  IList<String> _nodes = const IListConst([]);
   StreamSubscription<Value>? _sub;
   Timer? _retry;
   Timer? _flush;
@@ -67,9 +75,13 @@ class FlowWatchService extends DisposableServiceInterface {
   var _refused = false;
   var _reset = false;
   final _pending = <String, LiveValue>{};
+  final _gone = <String>{};
 
   /// The flow followed now (`wy/<site>/dataflows/<id>`), if any.
   String? get flow => _flow;
+
+  /// The nodes of it shown; empty: all of them.
+  IList<String> get nodes => _nodes;
 
   /// The broker has no watch for [flow] or refused it; nothing is retried.
   bool get refused => _refused;
@@ -83,22 +95,46 @@ class FlowWatchService extends DisposableServiceInterface {
     }
   }
 
-  /// Follows [flow] (a full `dataflows/<id>` key), or none for null.
+  /// Follows [flow] (a full `dataflows/<id>` key), or none for null, all
+  /// of its nodes.
   void follow(String? flow) {
-    if (flow == _flow) {
+    if (flow == _flow && _nodes.isEmpty) {
       return;
     }
-    _close();
     _flow = flow;
+    _nodes = const IListConst([]);
+    _restart(drop: true);
+  }
+
+  /// Shows only [nodes] of the flow followed (empty: all of them): the
+  /// stream opens again with them. The values held stay until its
+  /// snapshot replaces them (they are the same flow's: a row opened shows
+  /// at once), or until it is refused. False when they are the ones shown
+  /// already: nothing changes.
+  bool only(IList<String> nodes) {
+    if (nodes == _nodes) {
+      return false;
+    }
+    _nodes = nodes;
+    _restart(drop: false);
+    return true;
+  }
+
+  /// Opens the stream again; with [drop] the values held go now.
+  void _restart({required bool drop}) {
+    _close();
     if (_refused) {
       _listener.onRefused(null);
     }
     _refused = false;
     _failures = 0;
     _pending.clear();
-    _reset = true;
-    _schedule();
-    if (flow != null) {
+    _gone.clear();
+    if (drop || _flow == null) {
+      _reset = true;
+      _schedule();
+    }
+    if (_flow != null) {
       _open();
     }
   }
@@ -111,7 +147,7 @@ class FlowWatchService extends DisposableServiceInterface {
     }
     var rows = 0;
     _sub = api
-        .invoke(flow, 'watch', watchArgs(maxHz))
+        .invoke(flow, 'watch', watchArgs(maxHz, nodes: _nodes))
         .listen(
           (r) {
             rows++;
@@ -123,6 +159,11 @@ class FlowWatchService extends DisposableServiceInterface {
               _refused = true;
               unawaited(_sub?.cancel());
               _sub = null;
+              // What another stream of this flow left goes too.
+              _pending.clear();
+              _gone.clear();
+              _reset = true;
+              _schedule();
               _listener.onRefused(e.status.known);
               return;
             }
@@ -174,6 +215,7 @@ class FlowWatchService extends DisposableServiceInterface {
     if (row.redeployed) {
       // The last row of a stream: the values belong to another version.
       _pending.clear();
+      _gone.clear();
       _reset = true;
       _schedule();
       _listener.onRedeployed(row.version);
@@ -181,7 +223,14 @@ class FlowWatchService extends DisposableServiceInterface {
     }
     if (row.snapshot) {
       _pending.clear();
+      _gone.clear();
       _reset = true;
+    }
+    if (row.gone.isNotEmpty) {
+      // Before this row's values: an instance may start again at once.
+      final gone = row.gone.toSet();
+      _pending.removeWhere((k, _) => isKeyOfAny(k, gone));
+      _gone.addAll(gone);
     }
     _pending.addAll(row.ports);
     _schedule();
@@ -193,14 +242,16 @@ class FlowWatchService extends DisposableServiceInterface {
   void flush() {
     _flush?.cancel();
     _flush = null;
-    if (_pending.isEmpty && !_reset) {
+    if (_pending.isEmpty && _gone.isEmpty && !_reset) {
       return;
     }
     final changed = Map.of(_pending);
+    final gone = Set.of(_gone);
     final reset = _reset;
     _pending.clear();
+    _gone.clear();
     _reset = false;
-    _listener.onPorts(changed, reset: reset);
+    _listener.onPorts(changed, reset: reset, gone: gone);
   }
 
   void _close() {

@@ -147,6 +147,7 @@ final class InspectorHeadVm extends Equatable {
     this.boundary,
     this.note = InspectorNoteVm.catalog,
     this.description = '',
+    this.opensRow = false,
   });
 
   final InspectorKindVm kind;
@@ -157,6 +158,9 @@ final class InspectorHeadVm extends Equatable {
   /// The catalogue's description (domain text) of a [InspectorNoteVm.catalog]
   /// note.
   final String description;
+
+  /// A `repeat`: its `Open inside` opens a row (`Open a row`).
+  final bool opensRow;
 
   /// The title: the block's id, or `Inputs` / `Outputs`.
   String get title => boundary?.label ?? id;
@@ -172,7 +176,7 @@ final class InspectorHeadVm extends Equatable {
   };
 
   @override
-  List<Object?> get props => [kind, id, boundary, note, description];
+  List<Object?> get props => [kind, id, boundary, note, description, opensRow];
 }
 
 /// An input an output feeds: its block and what the input reads
@@ -676,7 +680,9 @@ class FieldInspector extends StatelessWidget {
                           child: Align(
                             alignment: .centerLeft,
                             child: Button.quiet(
-                              label: S.current.openInside,
+                              label: (head?.opensRow ?? false)
+                                  ? S.current.openRepeatRow
+                                  : S.current.openInside,
                               size: ButtonSize.small,
                               onPressed: open,
                             ),

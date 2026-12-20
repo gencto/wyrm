@@ -20,6 +20,12 @@ abstract class FlowFrame with _$FlowFrame {
     /// The instance it was opened from: its inner nodes' live values are
     /// the rows `<instance>/<inner>`. Null: opened from the palette.
     String? instance,
+
+    /// The row of a `repeat` it was opened at (spec 06 0.2.44): [instance]
+    /// is then the repeat's node, [block] the block it runs, and the inner
+    /// nodes' live values are the rows `<instance>/<row>/<inner>`. Null:
+    /// opened from an instance of a custom block, or from the palette.
+    int? row,
     @Default(IListConst([])) IList<FlowDraft> undo,
     @Default(IListConst([])) IList<FlowDraft> redo,
     @Default(ISetConst({})) ISet<String> selection,

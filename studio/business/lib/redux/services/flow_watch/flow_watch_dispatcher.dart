@@ -16,8 +16,13 @@ class FlowWatchDispatcher implements FlowWatchServiceListener {
   final Store<AppState> _store;
 
   @override
-  void onPorts(Map<String, LiveValue> changed, {required bool reset}) =>
-      _store.dispatchSync(SetFlowPortsAction(changed, reset: reset));
+  void onPorts(
+    Map<String, LiveValue> changed, {
+    required bool reset,
+    Set<String> gone = const {},
+  }) => _store.dispatchSync(
+    SetFlowPortsAction(changed, reset: reset, gone: gone),
+  );
 
   @override
   void onRefused(Status? status) =>

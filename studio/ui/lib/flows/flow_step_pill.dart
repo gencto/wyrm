@@ -16,7 +16,7 @@ import 'flow_step_mark.dart';
 /// pill in the step's colour with its mark, title and time. A failed step
 /// shows its message on a second line; a repeat step shows `7 of 12 ·
 /// 1 failed` there and, [open], its instances under it, one line per row
-/// (its number and label), in row order.
+/// (its number and label), in row order; [onRow] opens a row's block.
 /// A hover shows the whole title, the state and the message.
 class FlowStepPill extends StatelessWidget {
   const FlowStepPill({
@@ -24,6 +24,7 @@ class FlowStepPill extends StatelessWidget {
     this.selected = false,
     this.open = false,
     this.onTap,
+    this.onRow,
     super.key,
   });
 
@@ -37,6 +38,10 @@ class FlowStepPill extends StatelessWidget {
 
   /// Selects its block (and opens or closes a repeat step's instances).
   final VoidCallback? onTap;
+
+  /// An instance's line picked, by its row: the block opens as that row
+  /// runs it (flow-editor.md §20).
+  final ValueChanged<int>? onRow;
 
   /// How tall the pill of [vm] is drawn: one line, two, and the rows of
   /// its instances when [open].
@@ -212,34 +217,44 @@ class FlowStepPill extends StatelessWidget {
         if (i.duration case final d?) Formats.stepTime(d),
       ].join(' · '),
       ?i.message,
+      if (onRow != null) S.current.pipelineOpenRow,
     ].join('\n'),
     waitDuration: Motion.flowTipWait,
-    child: SizedBox(
-      height: AppSizes.flowStepInstance,
-      child: Row(
-        spacing: AppSpacing.sm,
-        children: [
-          FlowStepMark(state: i.state),
-          Expanded(
-            child: Text(
-              i.name,
-              maxLines: 1,
-              overflow: .ellipsis,
-              style: mono(
-                size: FontSizes.sm,
-                color: i.state == FlowStepStateVm.failed
-                    ? c.badText
-                    : i.state.text(c),
-              ),
+    child: InkWell(
+      key: ValueKey('step-row-${vm.id}-${i.row}'),
+      onTap: switch (onRow) {
+        final open? => () => open(i.row),
+        null => null,
+      },
+      child: _instanceLine(c, i),
+    ),
+  );
+
+  Widget _instanceLine(AppColors c, FlowStepInstanceVm i) => SizedBox(
+    height: AppSizes.flowStepInstance,
+    child: Row(
+      spacing: AppSpacing.sm,
+      children: [
+        FlowStepMark(state: i.state),
+        Expanded(
+          child: Text(
+            i.name,
+            maxLines: 1,
+            overflow: .ellipsis,
+            style: mono(
+              size: FontSizes.sm,
+              color: i.state == FlowStepStateVm.failed
+                  ? c.badText
+                  : i.state.text(c),
             ),
           ),
-          if (i.duration case final d?)
-            Text(
-              Formats.stepTime(d),
-              style: mono(size: FontSizes.xs, color: c.text4),
-            ),
-        ],
-      ),
+        ),
+        if (i.duration case final d?)
+          Text(
+            Formats.stepTime(d),
+            style: mono(size: FontSizes.xs, color: c.text4),
+          ),
+      ],
     ),
   );
 }

@@ -44,6 +44,7 @@ final class FlowPipelineHostVm extends Equatable {
     this.onOpen,
     this.onClose,
     this.onStep,
+    this.onRow,
   });
 
   final FlowPipelineVm pipeline;
@@ -60,8 +61,12 @@ final class FlowPipelineHostVm extends Equatable {
   /// A pill of the popup picked, by its step's id.
   final ValueChanged<String>? onStep;
 
+  /// A row of a repeated step's instances picked: its block opens as that
+  /// row runs it.
+  final ValueChanged<StepRowRef>? onRow;
+
   @override
-  List<Object?> get props => [pipeline, open, onOpen != null];
+  List<Object?> get props => [pipeline, open, onOpen != null, onRow != null];
 }
 
 /// The pipeline popup of the flow editor (ADR 0076, spec flow-progress.md
@@ -75,6 +80,7 @@ class FlowPipelineView extends StatefulWidget {
     required this.vm,
     required this.onClose,
     this.onStep,
+    this.onRow,
     super.key,
   });
 
@@ -86,6 +92,9 @@ class FlowPipelineView extends StatefulWidget {
   /// A pill picked, by its step's id: a repeat step opens or closes,
   /// another step selects its block and the page closes the popup.
   final ValueChanged<String>? onStep;
+
+  /// A line of an open repeat step picked, by the step's id and the row.
+  final ValueChanged<StepRowRef>? onRow;
 
   @override
   State<FlowPipelineView> createState() => _FlowPipelineViewState();
@@ -281,6 +290,10 @@ class _FlowPipelineViewState extends State<FlowPipelineView> {
                   selected: stages[i][j].id == vm.selected,
                   open: stages[i][j].id == vm.open,
                   onTap: pick == null ? null : () => pick(stages[i][j].id),
+                  onRow: switch (widget.onRow) {
+                    final row? => (n) => row(StepRowRef(stages[i][j].id, n)),
+                    null => null,
+                  },
                 ),
               ),
         ],

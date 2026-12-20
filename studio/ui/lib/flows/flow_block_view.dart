@@ -248,6 +248,7 @@ final class FlowBlockVm extends Equatable {
     this.selected = false,
     this.preview = false,
     this.openable = false,
+    this.opensRow = false,
     this.step,
   });
 
@@ -264,8 +265,10 @@ final class FlowBlockVm extends Equatable {
   final BoundaryVm? boundary;
 
   /// A link row under the fields, `Open inside`: the inside of a custom
-  /// block's instance.
+  /// block's instance; `Open a row` ([opensRow]): the block a `repeat`
+  /// runs, as its row 0 runs it.
   final bool openable;
+  final bool opensRow;
 
   /// A `preview` chip in the header after the title: a sink's value is what
   /// it would write.
@@ -315,6 +318,7 @@ final class FlowBlockVm extends Equatable {
     selected: selected ?? this.selected,
     preview: preview,
     openable: openable,
+    opensRow: opensRow,
     step: step,
   );
 
@@ -390,6 +394,7 @@ final class FlowBlockVm extends Equatable {
     selected,
     preview,
     openable,
+    opensRow,
     step,
   ];
 }
@@ -568,7 +573,9 @@ class FlowBlockView extends StatelessWidget {
                           children: [
                             Expanded(
                               child: Text(
-                                S.current.openInside,
+                                vm.opensRow
+                                    ? S.current.openRepeatRow
+                                    : S.current.openInside,
                                 maxLines: 1,
                                 overflow: .ellipsis,
                                 style: TextStyle(

@@ -1,7 +1,9 @@
 import 'package:business/wyrm/flow_run.dart';
+import 'package:business/wyrm/flow_view/row_bar_view.dart';
 import 'package:models/flow_run_state.dart';
 import 'package:models/flow_step_state.dart';
 import 'package:ui/flows/flow_progress.dart';
+import 'package:ui/flows/flow_row_bar.dart';
 
 /// A step's state as `ui` draws it; null (not known) is
 /// [FlowStepStateVm.unknown].
@@ -62,5 +64,21 @@ extension StepRunLook on StepRun {
           message: i.message,
         ),
     ],
+  );
+}
+
+/// The row bar of a `repeat`'s row as `ui` draws it (flow-editor.md §20).
+extension RowBarLook on RowBarView {
+  FlowRowBarVm get vm => FlowRowBarVm(
+    repeat: repeat,
+    row: row,
+    label: label,
+    count: count,
+    state: switch (state) {
+      RowRunState.waiting => .waiting,
+      RowRunState.running => .running,
+      RowRunState.stopped => .stopped,
+      RowRunState.unseen => .unseen,
+    },
   );
 }

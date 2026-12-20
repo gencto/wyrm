@@ -1,10 +1,17 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:async_redux/async_redux.dart';
 import 'package:business/redux/app_state.dart';
 import 'package:business/redux/flow_editor/actions/close_pipeline_action.dart';
+import 'package:business/redux/flow_editor/actions/leave_block_action.dart';
+import 'package:business/redux/flow_editor/actions/open_instance_action.dart';
 import 'package:business/redux/flow_editor/actions/open_pipeline_action.dart';
+import 'package:business/redux/flow_editor/actions/open_repeat_row_action.dart';
 import 'package:business/redux/flow_editor/actions/pick_step_action.dart';
+import 'package:business/redux/flow_editor/actions/set_flow_ports_action.dart';
+import 'package:business/redux/flow_editor/actions/set_watch_refused_action.dart';
+import 'package:business/redux/flow_editor/actions/show_repeat_row_action.dart';
 import 'package:business/wyrm/decode/decoded.dart';
 import 'package:business/wyrm/decode/flow_def.dart';
 import 'package:business/wyrm/decode/flow_progress.dart';
@@ -13,6 +20,8 @@ import 'package:business/wyrm/decode/plain_value.dart';
 import 'package:business/wyrm/flow_run.dart';
 import 'package:business/wyrm/flow_steps.dart';
 import 'package:business/wyrm/flow_view/flow_view.dart';
+import 'package:business/wyrm/flow_view/row_bar_view.dart';
+import 'package:business/wyrm/mappers/flow_blocks.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:models/flow_draft.dart';
@@ -717,6 +726,224 @@ void main() {
         route: newFlowId,
       );
       expect(SelectFlowEditor(s).run, isNull);
+    });
+    group('a row of the repeat (spec 06 0.2.44)', () {
+      LiveValue v(Object? x) => LiveValue(time: at(ts), value: plainValueOf(x));
+      RowBarView? bar(Store<AppState> s) => SelectFlowEditor(s.state).rowBar;
+
+      test(
+        'a repeat opens at row 0; the picker, the values, gone and back',
+        () {
+          final store = fakeStore(
+            initial: opened(AppState.initial()).copyWith.site(name: 'p'),
+          );
+          final r = flowViewOf(
+            store.state,
+            Waiting(store.isWaiting),
+            'f',
+          ).blocks.firstWhere((b) => b.id == 'r');
+          expect((r.openable, r.opensRow), (true, true));
+          expect(bar(store), isNull);
+
+          store.dispatchSync(OpenInstanceAction('r'));
+          final frames = store.state.flowEditor.frames;
+          expect((frames.single.instance, frames.single.row), ('r', 0));
+          expect(frames.single.block, 'b');
+          expect(engineIdOf(frames, 'work'), 'r/0/work');
+          expect(watchNodesOf(frames).unlock, ['r/0', 'r']);
+          expect(
+            followOf(store.state, flowBaseOf(store.state, 'f')).nodes.unlock,
+            ['r/0', 'r'],
+            reason: 'what the watch shows follows the frames',
+          );
+          expect(
+            bar(store),
+            const RowBarView(
+              repeat: 'r',
+              block: 'b',
+              row: 0,
+              state: RowRunState.waiting,
+            ),
+          );
+
+          store.dispatchSync(
+            SetFlowPortsAction({
+              'param:r.block': v('b'),
+              'out:r.count': v(3),
+              'param:r/0/work.id': v('work'),
+            }),
+          );
+          expect(bar(store)!.state, RowRunState.running);
+          expect((bar(store)!.count, bar(store)!.hasNext), (3, true));
+          expect(bar(store)!.hasPrevious, isFalse);
+
+          store.dispatchSync(SetFlowPortsAction(const {}, gone: {'r/0/work'}));
+          expect(bar(store)!.state, RowRunState.stopped, reason: 'not stale');
+          expect(
+            store.state.flowEditor.ports.containsKey('param:r/0/work.id'),
+            isFalse,
+          );
+
+          store.dispatchSync(ShowRepeatRowAction(2));
+          expect(store.state.flowEditor.frames.single.row, 2);
+          expect(watchNodesOf(store.state.flowEditor.frames).unlock, [
+            'r/2',
+            'r',
+          ]);
+          expect(
+            bar(store)!.state,
+            RowRunState.waiting,
+            reason: "the row before's values go",
+          );
+          final before = store.state;
+          store
+            ..dispatchSync(ShowRepeatRowAction(2))
+            ..dispatchSync(ShowRepeatRowAction(-1));
+          expect(identical(store.state, before), isTrue);
+
+          store.dispatchSync(SetWatchRefusedAction(Status.invalidParameter));
+          expect(bar(store)!.state, RowRunState.unseen);
+
+          store.dispatchSync(LeaveBlockAction());
+          expect(store.state.flowEditor.frames, isEmpty);
+          expect(watchNodesOf(store.state.flowEditor.frames), isEmpty);
+          expect(bar(store), isNull);
+        },
+      );
+
+      test('a row picked in the pipeline opens there, also from inside a '
+          'block', () {
+        final store = fakeStore(initial: opened(AppState.initial()));
+        final work = editorStepsOf(
+          store.state,
+        ).steps.firstWhere((s) => s.name == 'r/work');
+        expect(work.repeat.unlock, ['r']);
+        expect(
+          editorStepsOf(
+            store.state,
+          ).steps.firstWhere((s) => s.name == 'backup').repeat,
+          isEmpty,
+        );
+        store
+          ..dispatchSync(OpenPipelineAction())
+          ..dispatchSync(PickStepAction('r/work'))
+          ..dispatchSync(OpenRepeatRowAction.ofStep('r/work', 4));
+        final fe = store.state.flowEditor;
+        expect((fe.pipelineOpen, fe.pipelineRow), (false, null));
+        expect(fe.frames.single.row, 4);
+
+        store.dispatchSync(OpenRepeatRowAction.ofStep('r/work', 1));
+        expect(store.state.flowEditor.frames.single.row, 1);
+
+        final before = store.state;
+        store
+          ..dispatchSync(OpenRepeatRowAction.ofStep('backup', 1))
+          ..dispatchSync(OpenRepeatRowAction.ofStep('nope', 1));
+        expect(identical(store.state, before), isTrue);
+      });
+
+      test(
+        "the row's label: from the progress, else the repeat's out table",
+        () {
+          final base = opened(
+            AppState.initial(),
+          ).copyWith.site(name: 'p', connected: true);
+          final store = fakeStore(
+            initial: base.copyWith.live(
+              values: base.live.values.add(
+                'wy/p/dataflows/f/progress/main',
+                v({
+                  'pipeline': 'main',
+                  'run': 1,
+                  'state': 'running',
+                  'steps': <String, Object?>{},
+                  'repeated': {
+                    'r/work': {
+                      'state': 'running',
+                      'instances': 2,
+                      'done': 0,
+                      'failed': 0,
+                      'running': 2,
+                      'rows': [
+                        {'row': 0, 'step': 'r/0/work'},
+                        {'row': 4, 'step': 'r/4/work', 'label': 'edge-04'},
+                      ],
+                    },
+                  },
+                }),
+              ),
+            ),
+          )..dispatchSync(OpenRepeatRowAction.ofStep('r/work', 4));
+          expect(bar(store)!.label, 'edge-04');
+
+          store
+            ..dispatchSync(ShowRepeatRowAction(0))
+            ..dispatchSync(
+              SetFlowPortsAction({
+                'out:r.out': v({
+                  'columns': ['index', 'id', 'ok'],
+                  'rows': [
+                    [0, 'tank-0', true],
+                    [1, 'tank-1', false],
+                  ],
+                }),
+              }),
+            );
+          expect(bar(store)!.label, 'tank-0', reason: 'the key column, id');
+          store.dispatchSync(ShowRepeatRowAction(7));
+          expect(bar(store)!.label, isNull);
+        },
+      );
+
+      test('a repeat inside an instance of a custom block: its path', () {
+        final nested = draft({
+          'id': 'g',
+          'nodes': {
+            'm': {'type': 'block:outer'},
+          },
+          'blocks': {
+            'outer': {
+              'inputs': <Object?>[],
+              'outputs': <Object?>[],
+              'nodes': {
+                'r': {'type': 'repeat', 'block': 'b'},
+              },
+              'edges': <Object?>[],
+            },
+            'b': {
+              'inputs': <Object?>[],
+              'outputs': <Object?>[],
+              'nodes': {
+                'work': {'type': 'step', 'id': 'work'},
+              },
+              'edges': <Object?>[],
+            },
+          },
+        });
+        expect(
+          flowStepsOf(nested).steps.single.repeat.unlock,
+          ['m', 'r'],
+        );
+        final store = fakeStore(
+          initial: AppState.initial().copyWith.flowEditor(
+            flowId: 'g',
+            route: 'g',
+            draft: nested,
+            deployed: nested,
+          ),
+        )..dispatchSync(OpenRepeatRowAction(['m', 'r'].lock, 2));
+        final frames = store.state.flowEditor.frames;
+        expect(
+          [for (final f in frames) (f.instance, f.row)],
+          [
+            ('m', null),
+            ('r', 2),
+          ],
+        );
+        expect(engineIdOf(frames, 'work'), 'm/r/2/work');
+        expect(watchNodesOf(frames).unlock, ['m/r/2', 'm/r']);
+        expect(SelectFlowEditor(store.state).rowBar!.repeat, 'r');
+      });
     });
   });
 }

@@ -1,3 +1,4 @@
+import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:freezed_annotation/freezed_annotation.dart';
 
 part 'flow_step.freezed.dart';
@@ -40,5 +41,11 @@ abstract class FlowStep with _$FlowStep {
 
     /// The step of a repeated block: one instance per row of the repeat.
     @Default(false) bool repeated,
+
+    /// For a repeated step, the `repeat` that runs it, node by node from
+    /// the flow's own level (`[brokers]`; `[m1, brokers]` inside the
+    /// instance `m1` of a custom block): where a row of it opens. Empty
+    /// for any other step.
+    @Default(IListConst([])) IList<String> repeat,
   }) = _FlowStep;
 }

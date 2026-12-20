@@ -25796,6 +25796,101 @@ class S {
     );
   }
 
+  /// `Open a row`
+  String get openRepeatRow {
+    return Intl.message(
+      'Open a row',
+      name: 'openRepeatRow',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Previous row`
+  String get rowBarPrevious {
+    return Intl.message(
+      'Previous row',
+      name: 'rowBarPrevious',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Next row`
+  String get rowBarNext {
+    return Intl.message('Next row', name: 'rowBarNext', desc: '', args: []);
+  }
+
+  /// `Row number, from 0: press Enter to show it`
+  String get rowBarNumber {
+    return Intl.message(
+      'Row number, from 0: press Enter to show it',
+      name: 'rowBarNumber',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `of {count}`
+  String rowBarOf(int count) {
+    return Intl.message('of $count', name: 'rowBarOf', desc: '', args: [count]);
+  }
+
+  /// `Running`
+  String get rowBarRunning {
+    return Intl.message('Running', name: 'rowBarRunning', desc: '', args: []);
+  }
+
+  /// `No instance runs at this row`
+  String get rowBarStopped {
+    return Intl.message(
+      'No instance runs at this row',
+      name: 'rowBarStopped',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Waiting for live values`
+  String get rowBarWaiting {
+    return Intl.message(
+      'Waiting for live values',
+      name: 'rowBarWaiting',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `This broker does not show the values of one row`
+  String get rowBarUnseen {
+    return Intl.message(
+      'This broker does not show the values of one row',
+      name: 'rowBarUnseen',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `An edit here changes the block for every row`
+  String get rowBarEditsAll {
+    return Intl.message(
+      'An edit here changes the block for every row',
+      name: 'rowBarEditsAll',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Open the block as this row runs it`
+  String get pipelineOpenRow {
+    return Intl.message(
+      'Open the block as this row runs it',
+      name: 'pipelineOpenRow',
+      desc: '',
+      args: [],
+    );
+  }
+
   /// `{done} of {total}`
   String flowStepCount(Object done, Object total) {
     return Intl.message(

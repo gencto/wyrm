@@ -7,13 +7,16 @@ import '../../common/action.dart';
 
 /// `Edit custom block` / `Open inside` (flow-editor.md §20): the canvas
 /// shows the inside of block [block] of the draft, opened from [instance]
-/// (its inner nodes then show live values) or from the palette. What the
-/// canvas showed waits in `flowEditor.frames` with its history.
+/// (its inner nodes then show live values) or from the palette; with
+/// [row], [instance] is a `repeat` and its block shows as that row runs
+/// it (spec 06 0.2.44). What the canvas showed waits in
+/// `flowEditor.frames` with its history.
 class EnterBlockAction extends Action {
-  EnterBlockAction(this.block, {this.instance});
+  EnterBlockAction(this.block, {this.instance, this.row});
 
   final String block;
   final String? instance;
+  final int? row;
 
   @override
   AppState? reduce() {
@@ -33,6 +36,7 @@ class EnterBlockAction extends Action {
           draft: d,
           block: block,
           instance: instance,
+          row: row,
           undo: flowEditor.undo,
           redo: flowEditor.redo,
           selection: flowEditor.selection,

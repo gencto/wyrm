@@ -121,6 +121,35 @@ void main() {
       expect(flowEventOf(plainValueOf({'value': 1})), isNull);
       expect(flowEventOf(plainValueOf(3)), isNull);
       expect(watchArgs(4), Value.from({'max_hz': 4}));
+      expect(
+        watchArgs(4, nodes: ['r/3', 'r']),
+        Value.from({
+          'max_hz': 4,
+          'nodes': ['r/3', 'r'],
+        }),
+        reason: 'one row of a repeat (spec 06 0.2.44)',
+      );
+    });
+
+    test('gone: the nodes of instances that stopped (spec 06 0.2.44)', () {
+      final row = flowRowOf(
+        Value.from({
+          't': 1,
+          'gone': ['r/3/call', 7, 'r/3/wait'],
+        }),
+        now: now,
+      ).orNull!;
+      expect(row.gone, ['r/3/call', 'r/3/wait'], reason: 'a non-text left out');
+      expect(row.snapshot, isFalse);
+      expect(
+        flowRowOf(Value.from({'gone': 'r/3'}), now: now),
+        const Invalid<FlowRow>('flow row', 'gone', 'not an array'),
+      );
+      expect(isKeyOfAny('in:r/3/call.in', {'r/3/call'}), isTrue);
+      expect(isKeyOfAny('in:r/3/call2.in', {'r/3/call'}), isFalse);
+      expect(isKeyUnder('param:r/3/call.k', 'r/3/'), isTrue);
+      expect(isKeyUnder('param:r/30/call.k', 'r/3/'), isFalse);
+      expect(isKeyUnder('out:r.count', 'r/3/'), isFalse);
     });
   });
 

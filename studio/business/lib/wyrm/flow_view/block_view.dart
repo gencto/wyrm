@@ -148,6 +148,7 @@ final class BlockView extends Equatable {
     this.boundary,
     this.ghost = false,
     this.openable = false,
+    this.opensRow = false,
     this.variadic,
     this.step,
   });
@@ -169,8 +170,10 @@ final class BlockView extends Equatable {
   /// A sink in the preview: it shows what it would do (a `preview` tag).
   final bool ghost;
 
-  /// An instance of a custom block on a broker with them: `Open inside`.
+  /// An instance of a custom block on a broker with them: `Open inside`;
+  /// a `repeat` ([opensRow]): its block as row 0 runs it.
   final bool openable;
+  final bool opensRow;
   final IList<RowView> rows;
   final VariadicView? variadic;
 
@@ -192,6 +195,7 @@ final class BlockView extends Equatable {
     selected,
     ghost,
     openable,
+    opensRow,
     rows,
     variadic,
   ];
@@ -285,7 +289,8 @@ BlockView blockViewOf(
         _ => [b.type.wire],
       },
     ].where((x) => x.isNotEmpty).toIList(),
-    openable: isInstance(b.type) && customBlocks,
+    openable: customBlocks && opensInside(d, b),
+    opensRow: customBlocks && opensRow(d, b),
     step: step,
     x: b.x,
     y: b.y,

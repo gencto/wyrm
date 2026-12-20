@@ -39,6 +39,7 @@ final class FlowRow {
     this.version,
     this.ports = const {},
     this.sinks = const {},
+    this.gone = const [],
   });
 
   /// When the engine made it.
@@ -58,6 +59,10 @@ final class FlowRow {
 
   /// What a sink of a preview WOULD write, by node (`sinks`).
   final Map<String, LiveValue> sinks;
+
+  /// The nodes of a `repeat`'s instances that stopped since the row before
+  /// (`gone`, spec 06 0.2.44): their values go.
+  final List<String> gone;
 }
 
 const _shape = 'flow row';
@@ -119,12 +124,29 @@ Decoded<FlowRow> flowRowOf(Value r, {required DateTime now}) {
     default:
       return const Invalid(_shape, 'sinks', 'not an array');
   }
+  final gone = <String>[];
+  switch (r['gone']) {
+    case null || VNull():
+      break;
+    case VArray(:final v):
+      for (final (i, n) in v.indexed) {
+        switch (n) {
+          case VStr(:final v):
+            gone.add(v);
+          default:
+            decodeLog.warning('$_shape: gone[$i]: not a text');
+        }
+      }
+    default:
+      return const Invalid(_shape, 'gone', 'not an array');
+  }
   return Valid(
     FlowRow(
       t: t,
       snapshot: boolean(r['snapshot']) ?? false,
       ports: ports,
       sinks: sinks,
+      gone: gone,
     ),
   );
 }
@@ -148,8 +170,22 @@ LiveValue flowSample(Value s, DateTime t) {
   );
 }
 
-/// The arguments of `watch {max_hz}`.
-Value watchArgs(int maxHz) => VMap({'max_hz': VInt(maxHz)});
+/// The arguments of `watch {max_hz, nodes?}`: [nodes] names the nodes
+/// shown (spec 06 0.2.44: `r/3` an instance of a repeat); empty, all of
+/// them.
+Value watchArgs(int maxHz, {Iterable<String> nodes = const []}) => VMap({
+  'max_hz': VInt(maxHz),
+  if (nodes.isNotEmpty) 'nodes': VArray([for (final n in nodes) VStr(n)]),
+});
+
+/// Whether [key] ([portKey]) is a key of a node under [prefix] (`r/3/`:
+/// every node of instance 3 of the repeat `r`).
+bool isKeyUnder(String key, String prefix) =>
+    PortSide.values.any((side) => key.startsWith('${side.prefix}:$prefix'));
+
+/// Whether [key] ([portKey]) is a key of one of [nodes].
+bool isKeyOfAny(String key, Set<String> nodes) =>
+    nodes.any((n) => sideOfKey(key, n) != null);
 
 /// What an event output (`sent`, `ok`, `error`, ADR 0040 §2) last sent:
 /// `{event, id, code?, message?}`.

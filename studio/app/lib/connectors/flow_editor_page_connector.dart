@@ -51,6 +51,7 @@ import '../mappers/flow_queries.dart';
 import '../navigation/app_router.dart';
 import '../navigation/go_action.dart';
 import 'flow_pipeline_connector.dart';
+import 'flow_row_bar_connector.dart';
 
 @RoutePage()
 class FlowEditorPageConnector extends StatelessWidget {
@@ -78,6 +79,7 @@ class FlowEditorPageConnector extends StatelessWidget {
   Widget _page(_Vm vm, FlowPipelineHostVm pipeline) => FlowEditorPage(
     window: vm.window,
     pipeline: pipeline,
+    banner: const FlowRowBarConnector(),
     flowName: vm.view.flowName,
     selected: vm.view.selected,
     selectedCount: vm.view.selectedCount,
@@ -230,11 +232,7 @@ class _Factory extends VmFactory<AppState, FlowEditorPageConnector, _Vm>
   }
 
   /// Runs what a gesture does; null: it does nothing.
-  void _run(Action? action) {
-    if (action != null) {
-      dispatchSync(action);
-    }
-  }
+  void _run(Action? action) => action == null ? null : dispatchSync(action);
 }
 
 /// Everything drawn is made of [view] (memoized: identical while nothing it

@@ -122,8 +122,13 @@ class FlowEditorPage extends StatelessWidget {
     this.onForm,
     this.onOpenInside,
     this.pipeline,
+    this.banner,
     super.key,
   });
+
+  /// Under the top bar, over the panels and the canvas: the row bar while
+  /// the block a `repeat` runs is open at a row (flow-editor.md §20).
+  final Widget? banner;
 
   /// The pipeline of the flow (ADR 0076, spec flow-progress.md §3): its
   /// last run and its steps, whether the popup shows and what it does.
@@ -503,6 +508,7 @@ class FlowEditorPage extends StatelessWidget {
                 ),
               ),
             ),
+            ?banner,
             Expanded(
               child: Stack(
                 children: [
@@ -584,6 +590,7 @@ class FlowEditorPage extends StatelessWidget {
                       vm: p.pipeline,
                       onClose: close,
                       onStep: p.onStep,
+                      onRow: p.onRow,
                     ),
                   ),
                 );

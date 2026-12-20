@@ -615,6 +615,7 @@ FlowEditorPage rolloutEditor(
       onOpen: () {},
       onClose: () {},
       onStep: _none,
+      onRow: (_) {},
     ),
   );
 }

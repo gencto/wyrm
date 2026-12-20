@@ -94,6 +94,21 @@ enum FlowRunStateVm {
   };
 }
 
+/// Row [row] of the repeated step [step] picked in the pipeline: the
+/// repeat's block opens as that row runs it (flow-editor.md §20).
+final class StepRowRef extends Equatable {
+  const StepRowRef(this.step, this.row);
+
+  /// The id of the step.
+  final String step;
+
+  /// The instance's row number, from 0.
+  final int row;
+
+  @override
+  List<Object?> get props => [step, row];
+}
+
 /// One instance of a repeat step (a CI matrix row): the row number of the
 /// data it runs for (its step `<repeat>/<row>/<id>`) and the label of that
 /// row (`edge-01`), when the repeat has a label column.

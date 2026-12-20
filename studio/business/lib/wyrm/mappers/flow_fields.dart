@@ -783,10 +783,8 @@ JsonValue repeatBindingOf(JsonValue rows, BlockCfgKey key) {
 
 /// A constant typed into a repeat's `values` row: JSON when it reads as
 /// JSON (`5`, `true`, `{"a": 1}`), else the text.
-JsonValue _constantOf(String cell) => cell.trim().isEmpty
-    ? const JsonNull()
-    : typedText(cell, FieldEdit.any);
-
+JsonValue _constantOf(String cell) =>
+    cell.trim().isEmpty ? const JsonNull() : typedText(cell, FieldEdit.any);
 
 /// One key of the items of a list parameter ([listItemsOf]): the key each
 /// item map holds (`column`, `method`) and, for a choice, its choices.
@@ -1350,8 +1348,7 @@ List<FlowField> fieldsOf(
         _ => fieldLabel(b.type, port, port: engine, variable: variable),
       },
       kind: .input,
-      inPort:
-          locked && !edges.any((e) => e.to == b.id && e.toPort == port)
+      inPort: locked && !edges.any((e) => e.to == b.id && e.toPort == port)
           ? null
           : port,
       readOnly: locked,

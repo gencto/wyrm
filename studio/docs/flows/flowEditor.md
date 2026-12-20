@@ -69,9 +69,7 @@ sequenceDiagram
 
     User->>UI: onPlace
     UI->>VM: onPlace()
-    alt action != null
-        VM->>A1: dispatchSync
-    end
+    VM->>A1: dispatchSync
 ```
 
 ## onPaletteMenu
@@ -86,9 +84,7 @@ sequenceDiagram
 
     User->>UI: onPaletteMenu
     UI->>VM: onPaletteMenu()
-    alt action != null
-        VM->>A1: dispatchSync
-    end
+    VM->>A1: dispatchSync
 ```
 
 ## onRenameBlock
@@ -103,9 +99,7 @@ sequenceDiagram
 
     User->>UI: onRenameBlock
     UI->>VM: onRenameBlock()
-    alt action != null
-        VM->>A1: dispatchSync
-    end
+    VM->>A1: dispatchSync
 ```
 
 ## onTreePlace
@@ -120,9 +114,7 @@ sequenceDiagram
 
     User->>UI: onTreePlace
     UI->>VM: onTreePlace()
-    alt action != null
-        VM->>A1: dispatchSync
-    end
+    VM->>A1: dispatchSync
 ```
 
 ## onCreateBlock
@@ -190,9 +182,7 @@ sequenceDiagram
 
     User->>UI: onRowAction
     UI->>VM: onRowAction()
-    alt action != null
-        VM->>A1: dispatchSync
-    end
+    VM->>A1: dispatchSync
 ```
 
 ## onOpen
@@ -210,6 +200,7 @@ sequenceDiagram
     UI->>VM: onOpen()
     VM->>A1: dispatchSync
     A1->>ST: dispatchSync(EnterBlockAction)
+    A1->>ST: dispatchSync(EnterBlockAction)
 ```
 
 ## onRun
@@ -224,9 +215,7 @@ sequenceDiagram
 
     User->>UI: onRun
     UI->>VM: onRun()
-    alt action != null
-        VM->>A1: dispatchSync
-    end
+    VM->>A1: dispatchSync
 ```
 
 ## onForm
@@ -241,9 +230,7 @@ sequenceDiagram
 
     User->>UI: onForm
     UI->>VM: onForm()
-    alt action != null
-        VM->>A1: dispatchSync
-    end
+    VM->>A1: dispatchSync
 ```
 
 ## onOpenInside
@@ -260,6 +247,7 @@ sequenceDiagram
     User->>UI: onOpenInside
     UI->>VM: onOpenInside()
     VM->>A1: dispatchSync
+    A1->>ST: dispatchSync(EnterBlockAction)
     A1->>ST: dispatchSync(EnterBlockAction)
 ```
 
@@ -292,9 +280,7 @@ sequenceDiagram
 
     User->>UI: onView
     UI->>VM: onView()
-    alt action != null
-        VM->>A1: dispatchSync
-    end
+    VM->>A1: dispatchSync
 ```
 
 ## onCloseViewer
@@ -463,9 +449,7 @@ sequenceDiagram
 
     User->>UI: onCommand
     UI->>VM: onCommand()
-    alt action != null
-        VM->>A1: dispatchSync
-    end
+    VM->>A1: dispatchSync
 ```
 
 ## onPin
@@ -497,9 +481,7 @@ sequenceDiagram
 
     User->>UI: onFieldPin
     UI->>VM: onFieldPin()
-    alt action != null
-        VM->>A1: dispatchSync
-    end
+    VM->>A1: dispatchSync
 ```
 
 ## onViewField
@@ -514,9 +496,7 @@ sequenceDiagram
 
     User->>UI: onViewField
     UI->>VM: onViewField()
-    alt action != null
-        VM->>A1: dispatchSync
-    end
+    VM->>A1: dispatchSync
 ```
 
 ## onSaveViewer
@@ -531,9 +511,7 @@ sequenceDiagram
 
     User->>UI: onSaveViewer
     UI->>VM: onSaveViewer()
-    alt action != null
-        VM->>A1: dispatchSync
-    end
+    VM->>A1: dispatchSync
 ```
 
 ## onBind
@@ -565,9 +543,7 @@ sequenceDiagram
 
     User->>UI: onUnbind
     UI->>VM: onUnbind()
-    alt action != null
-        VM->>A1: dispatchSync
-    end
+    VM->>A1: dispatchSync
 ```
 
 ## onRebind
@@ -616,9 +592,7 @@ sequenceDiagram
 
     User->>UI: onFieldChanged
     UI->>VM: onFieldChanged()
-    alt action != null
-        VM->>A1: dispatchSync
-    end
+    VM->>A1: dispatchSync
 ```
 
 ## onFieldUnbind
@@ -633,9 +607,7 @@ sequenceDiagram
 
     User->>UI: onFieldUnbind
     UI->>VM: onFieldUnbind()
-    alt action != null
-        VM->>A1: dispatchSync
-    end
+    VM->>A1: dispatchSync
 ```
 
 ## onFieldBind
@@ -650,9 +622,7 @@ sequenceDiagram
 
     User->>UI: onFieldBind
     UI->>VM: onFieldBind()
-    alt action != null
-        VM->>A1: dispatchSync
-    end
+    VM->>A1: dispatchSync
 ```
 
 ## onRemove
@@ -715,6 +685,7 @@ sequenceDiagram
     participant A1 as OpenPipelineAction
     participant A2 as ClosePipelineAction
     participant A3 as PickStepAction
+    participant A4 as OpenRepeatRowAction.ofStep
     participant ST as AppState
 
     User->>UI: FlowPipeline ▸ host
@@ -726,6 +697,11 @@ sequenceDiagram
     R1->>A3: dispatchSync
     A3->>ST: copyWith(flowEditor.pipelineRow)
     A3->>ST: dispatchSync(LeaveBlockAction)
+    R1->>A4: dispatchSync
+    A4->>ST: copyWith(flowEditor.pipelineOpen, flowEditor.pipelineRow)
+    A4->>ST: dispatchSync(LeaveBlockAction)
+    A4->>ST: dispatchSync(EnterBlockAction)
+    A4->>ST: dispatchSync(EnterBlockAction)
 ```
 
 ## FlowPipeline ▸ onTick
@@ -745,6 +721,23 @@ sequenceDiagram
     A1->>ST: copyWith(clock.now)
 ```
 
+## FlowRowBar ▸ onRow
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as FlowEditorPage
+    participant R1 as FlowRowBarConnector
+    participant A1 as ShowRepeatRowAction
+    participant ST as AppState
+
+    User->>UI: FlowRowBar ▸ onRow
+    UI->>R1: onRow()
+    R1->>A1: dispatchSync
+    A1->>ST: copyWith(flowEditor.frames, flowEditor.ports)
+```
+
 _Not drawn — these files dispatch outside any interaction:_
 
 - `FlowEditorPageConnector` — 3 dispatches
@@ -754,20 +747,20 @@ _Not drawn — these files dispatch outside any interaction:_
 | `onBack` | `LeaveBlockAction` | `flowEditor.frames, flowEditor.draft, flowEditor.undo, flowEditor.redo, flowEditor.undoTag, flowEditor.selection, flowEditor.selectedBlock, flowEditor.viewedField, flowEditor.scopePrompt` |
 | `onTreeToggle` | `ToggleTreeNodeAction` | — |
 | `onTreeQuery` | `SetTreeQueryAction` | `flowEditor.treeQuery` |
-| `onPlace` | `action` ? | — |
-| `onPaletteMenu` | `action` ? | — |
-| `onRenameBlock` | `action` ? | — |
-| `onTreePlace` | `action` ? | — |
+| `onPlace` | `action` | — |
+| `onPaletteMenu` | `action` | — |
+| `onRenameBlock` | `action` | — |
+| `onTreePlace` | `action` | — |
 | `onCreateBlock` | `CreateCustomBlockAction.selected` | `flowEditor.draft, flowEditor.selection, flowEditor.selectedBlock, flowEditor.dirty, flowEditor.undo, flowEditor.redo, flowEditor.undoTag` |
 | `onPromptSave` | `SaveScopePromptAction` | `flowEditor.scopePrompt` |
 | `onPromptCancel` | `CancelScopePromptAction` | `flowEditor.scopePrompt` |
-| `onRowAction` | `action` ? | — |
+| `onRowAction` | `action` | — |
 | `onOpen` | `OpenInstanceAction` | — |
-| `onRun` | `action` ? | — |
-| `onForm` | `action` ? | — |
+| `onRun` | `action` | — |
+| `onForm` | `action` | — |
 | `onOpenInside` | `OpenInstanceAction` | — |
 | `newFlowName.onChanged` | `NewFlowAction` | `flowEditor.flowId, flowEditor.draft, flowEditor.dirty` |
-| `onView` | `action` ? | — |
+| `onView` | `action` | — |
 | `onCloseViewer` | `SetViewedFieldAction` | `flowEditor.viewedField` |
 | `onDeploy` | `DeployShownFlowAction` | — |
 | `onValidate` | `ValidateFlowAction` | `flowEditor.problems` |
@@ -777,23 +770,24 @@ _Not drawn — these files dispatch outside any interaction:_
 | `onMove` | `m.action` | — |
 | `onSelect` | `SetSelectedBlockAction` | `flowEditor.selectedBlock, flowEditor.selection` |
 | `onSelectMany` | `SelectBlocksAction` | `flowEditor.selection, flowEditor.selectedBlock` |
-| `onCommand` | `action` ? | — |
+| `onCommand` | `action` | — |
 | `onPin` | `SetFieldPinAction` | `flowEditor.draft, flowEditor.dirty, flowEditor.undo, flowEditor.redo, flowEditor.undoTag` |
-| `onFieldPin` | `action` ? | — |
-| `onViewField` | `action` ? | — |
-| `onSaveViewer` | `action` ? | — |
+| `onFieldPin` | `action` | — |
+| `onViewField` | `action` | — |
+| `onSaveViewer` | `action` | — |
 | `onBind` | `ConnectPortsAction` | `flowEditor.scopePrompt, flowEditor.draft, flowEditor.dirty, flowEditor.undo, flowEditor.redo, flowEditor.undoTag` |
-| `onUnbind` | `action` ? | — |
+| `onUnbind` | `action` | — |
 | `onRebind` | `RebindFieldAction` | — |
 | `onResize` | `ResizeBlockAction` | — |
-| `onFieldChanged` | `action` ? | — |
-| `onFieldUnbind` | `action` ? | — |
-| `onFieldBind` | `action` ? | — |
+| `onFieldChanged` | `action` | — |
+| `onFieldUnbind` | `action` | — |
+| `onFieldBind` | `action` | — |
 | `onRemove` | `RemoveBlocksAction` | `flowEditor.draft, flowEditor.selection, flowEditor.selectedBlock, flowEditor.dirty, flowEditor.undo, flowEditor.redo, flowEditor.undoTag` |
 | `onLogo` | `GoAction.navigate` | — |
 | `onPanelWidth` | `SetPanelWidthAction` | `panels.widths` |
-| `FlowPipeline ▸ host` | `OpenPipelineAction`, `ClosePipelineAction`, `PickStepAction` | `flowEditor.pipelineOpen, flowEditor.pipelineRow`, `flowEditor.pipelineRow` |
+| `FlowPipeline ▸ host` | `OpenPipelineAction`, `ClosePipelineAction`, `PickStepAction`, `OpenRepeatRowAction.ofStep` | `flowEditor.pipelineOpen, flowEditor.pipelineRow`, `flowEditor.pipelineRow` |
 | `FlowPipeline ▸ onTick` | `TickClockAction` | `clock.now` |
+| `FlowRowBar ▸ onRow` | `ShowRepeatRowAction` | `flowEditor.frames, flowEditor.ports` |
 
 `?` marks a dispatch that only runs under a condition.
 

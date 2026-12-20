@@ -524,6 +524,9 @@ abstract final class Insets {
   /// Above and below the flow editor's top bar.
   static const flowTopBar = EdgeInsets.symmetric(vertical: 6);
 
+  /// At the sides of the row bar (flow-editor.md §20), as the top bar's.
+  static const flowRowBar = EdgeInsets.symmetric(horizontal: AppSpacing.md);
+
   /// The scrolling body of a workspace page with a header (Flows, Access,
   /// Sites): roomy at the sides and the top, more below the last row.
   static const workspace = EdgeInsets.fromLTRB(28, 28, 28, 40);

@@ -55,7 +55,7 @@ final class FlowSteps extends Equatable {
 /// own columns.
 FlowSteps flowStepsOf(FlowDraft flow) {
   final g = _Graph(flow.defs)
-    ..expand(flow, prefix: '', top: null, depth: 0, repeated: false);
+    ..expand(flow, prefix: '', top: null, depth: 0, path: const []);
   if (g.found.isEmpty) {
     return FlowSteps.none;
   }
@@ -129,7 +129,8 @@ FlowSteps flowStepsOf(FlowDraft flow) {
             total: s.total,
             column: c,
             lane: lane,
-            repeated: s.repeated,
+            repeated: s.repeat != null,
+            repeat: s.repeat ?? const IListConst([]),
           ),
         );
       }
@@ -189,7 +190,7 @@ final class _Found {
     required this.pipeline,
     required this.stage,
     required this.total,
-    required this.repeated,
+    required this.repeat,
   });
 
   final String node;
@@ -199,7 +200,10 @@ final class _Found {
   final String pipeline;
   final String? stage;
   final int? total;
-  final bool repeated;
+
+  /// The `repeat` it is inside of, node by node ([FlowStep.repeat]); null
+  /// when it is inside none.
+  final IList<String>? repeat;
 }
 
 /// A block that reports into a step it names.
@@ -242,7 +246,8 @@ final class _Graph {
     required String prefix,
     required String? top,
     required int depth,
-    required bool repeated,
+    required List<String> path,
+    IList<String>? repeat,
   }) {
     _levels[prefix] = body;
     for (final b in body.blocks.values) {
@@ -262,7 +267,8 @@ final class _Graph {
             prefix: '$node/',
             top: at,
             depth: depth + 1,
-            repeated: repeated,
+            path: [...path, b.id],
+            repeat: repeat,
           );
         case BoundaryType():
           continue;
@@ -281,7 +287,8 @@ final class _Graph {
             prefix: '$node/',
             top: at,
             depth: depth + 1,
-            repeated: true,
+            path: [...path, b.id],
+            repeat: [...path, b.id].lock,
           );
           // The rows reach every node of the model through the repeat.
           for (final n in _into.keys.toList()) {
@@ -315,7 +322,7 @@ final class _Graph {
                 JsonNumber(:final value) when value > 0 => value.toInt(),
                 _ => null,
               },
-              repeated: repeated,
+              repeat: repeat,
             ),
           );
         case EngineType(

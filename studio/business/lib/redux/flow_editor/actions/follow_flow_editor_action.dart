@@ -11,7 +11,9 @@ import 'validate_flow_action.dart';
 /// watches (the Tree tab's open nodes, the points its blocks read and
 /// write, the flow's own `~val`), the draft it runs as a preview (the
 /// service debounces it) and the engine checks ([ValidateFlowAction], also
-/// debounced), and the nodes whose `~meta` its action blocks wait for. One
+/// debounced), the nodes whose `~meta` its action blocks wait for, and the
+/// nodes of the deployed flow its watch shows (one row of a `repeat`, or
+/// all; `FlowWatchService.only`). One
 /// step for all: every edit of the definition (its layout aside) is
 /// followed here, once the page drew it.
 ///
@@ -29,6 +31,9 @@ class FollowFlowEditorAction extends Action {
   Future<AppState?> reduce() async {
     final watch = was.watch != now.watch;
     final run = was.run != now.run;
+    if (was.nodes != now.nodes) {
+      deps.flowWatch.only(now.nodes);
+    }
     if (watch) {
       // The new keys first: a key in both is never let go in between.
       dispatchSync(WatchKeysAction(now.watch), notify: false);

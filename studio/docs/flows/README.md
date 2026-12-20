@@ -16,7 +16,6 @@ flowchart LR
         explorer["ExplorerPage · /studio/explorer"]
         links["LinksPage · /studio/links"]
         flows["FlowsPage · /studio/flows"]
-        views["ViewsPage · /studio/views"]
         history["HistoryPage · /studio/history"]
         access["AccessPage · /studio/access"]
         sites["SitesPage · /studio/sites"]
@@ -25,9 +24,6 @@ flowchart LR
     end
     linkInstall["LinkInstallPage · /link-install"]
     flowEditor["FlowEditorPage · /flow-editor/:id"]
-    viewsLab["ViewsLabPage · /views-lab"]
-    viewRun["ViewRunPage · /view-run"]
-    viewEditor["ViewEditorPage · /view-editor/:id"]
     frxBack(["◀ back"])
 
     logIn ==>|"⚡ EnterStudioAction (replace)"| studio
@@ -40,11 +36,9 @@ flowchart LR
     linkInstall -.->|"onClose"| frxBack
     flowEditor -.->|"onClose"| frxBack
     flowEditor ==>|"onLogo (navigate)"| explorer
-    viewsLab -.->|"onBack"| frxBack
-    viewRun -.->|"onBack"| frxBack
 
     classDef frxEntry stroke-dasharray: 5 3
-    class logIn,gallery,studio,viewsLab,viewRun,viewEditor frxEntry
+    class logIn,gallery,studio frxEntry
 ```
 
 Solid arrow: `push`. Dashed: `pop` (drawn back to the only screen that pushes it, when there is exactly one). Thick: a hop that replaces the stack. `⚡` marks navigation dispatched from a reducer rather than the view-model. A dashed border means nothing pushes that screen — you arrive by path, deep link or a guard redirect.
@@ -58,14 +52,10 @@ Solid arrow: `push`. Dashed: `pop` (drawn back to the only screen that pushes it
 | `ExplorerPage` | `/studio/explorer` | no | 59 | [explorer](explorer.md) |
 | `LinksPage` | `/studio/links` | no | 21 | [links](links.md) |
 | `FlowsPage` | `/studio/flows` | no | 6 | [flows](flows.md) |
-| `ViewsPage` | `/studio/views` | no | 2 | [views](views.md) |
 | `HistoryPage` | `/studio/history` | no | 10 | [history](history.md) |
 | `AccessPage` | `/studio/access` | no | 5 | [access](access.md) |
 | `SitesPage` | `/studio/sites` | no | 4 | [sites](sites.md) |
 | `AssistantPage` | `/studio/assistant` | no | 23 | [assistant](assistant.md) |
 | `SystemPage` | `/studio/system` | no | 27 | [system](system.md) |
 | `LinkInstallPage` | `/link-install` | no | 18 | [linkInstall](linkInstall.md) |
-| `FlowEditorPage` | `/flow-editor/:id` | no | 43 | [flowEditor](flowEditor.md) |
-| `ViewsLabPage` | `/views-lab` | no | 16 | [viewsLab](viewsLab.md) |
-| `ViewRunPage` | `/view-run` | no | 8 | [viewRun](viewRun.md) |
-| `ViewEditorPage` | `/view-editor/:id` | no | 6 | [viewEditor](viewEditor.md) |
+| `FlowEditorPage` | `/flow-editor/:id` | no | 44 | [flowEditor](flowEditor.md) |

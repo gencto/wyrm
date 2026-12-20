@@ -489,6 +489,7 @@ extension BlockViewVm on BlockView {
     selected: selected,
     preview: ghost,
     openable: openable,
+    opensRow: this.opensRow,
     rows: [for (final r in rows) r.vm],
     variadic: variadic?.vm,
     step: step?.state.vm,
