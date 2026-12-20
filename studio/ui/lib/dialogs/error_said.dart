@@ -650,7 +650,6 @@ final class ErrorSaid extends Equatable {
         ErrorButton.log => s.errOpenLog,
       },
       countdown: countdown,
-      countdownLabel: s.errTryAgainIn,
       close: s.closeLabel,
     );
   }

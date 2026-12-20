@@ -276,8 +276,7 @@ final class _CsvRead {
 }
 
 TableDataVm? _readCsv(String text, ViewerCsvVm rules) {
-  if (_lastCsv case final last?
-      when last.text == text && last.rules == rules) {
+  if (_lastCsv case final last? when last.text == text && last.rules == rules) {
     return last.table;
   }
   final got = switch (parseCsv(

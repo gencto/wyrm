@@ -70,13 +70,25 @@ const _months = [
 String _two(int n) => n.toString().padLeft(2, '0');
 
 /// The board's clock: UTC, so a frame draws the same everywhere.
-final trendFormat = TrendFormat(
-  locale: 'en UTC',
-  clock: (t) => '${_two(t.hour)}:${_two(t.minute)}',
-  clockSeconds: (t) => '${_two(t.hour)}:${_two(t.minute)}:${_two(t.second)}',
-  day: (t) => '${_weekdays[t.weekday - 1]} ${t.day} ${_months[t.month - 1]}',
-  weekday: (t) => _weekdays[t.weekday - 1],
-);
+const TrendFormat trendFormat = _BoardFormat();
+
+final class _BoardFormat extends TrendFormat {
+  const _BoardFormat() : super(locale: 'en UTC');
+
+  @override
+  String clock(DateTime t) => '${_two(t.hour)}:${_two(t.minute)}';
+
+  @override
+  String clockSeconds(DateTime t) =>
+      '${_two(t.hour)}:${_two(t.minute)}:${_two(t.second)}';
+
+  @override
+  String day(DateTime t) =>
+      '${_weekdays[t.weekday - 1]} ${t.day} ${_months[t.month - 1]}';
+
+  @override
+  String weekday(DateTime t) => _weekdays[t.weekday - 1];
+}
 
 /// One frame of the board: the window `a`…`b` (fractions of the range),
 /// the crosshair at `hover` of the window, marker A at `pin` of the range.

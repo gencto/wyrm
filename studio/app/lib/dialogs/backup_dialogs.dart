@@ -393,27 +393,26 @@ class _BackupDialogState extends State<_BackupDialog> {
   }
 
   @override
-  Widget build(BuildContext context) =>
-      StoreConnector<AppState, _Seen>(
-        // The sheet is built here, not in the converter: it also reads the
-        // passphrase's length from this widget's own state. The waits are read
-        // in the converter, so one that starts or ends builds the sheet again.
-        converter: (s) => _Seen(s.state, _Busy(Waiting(s.isWaiting))),
-        // The step that needed the passphrase is done once the stage moves on
-        // (a backup made, a restore applied): it is kept no longer.
-        onDidChange: (_, _, seen) {
-          final stage = seen.state.backups.stage;
-          if (stage != _stage) {
-            _stage = stage;
-            _forget();
-          }
-        },
-        builder: (context, seen) => TaskSheet(
-          vm: _vm(seen.state, seen.busy),
-          dialog: true,
-          width: 680,
-          onPrimary: _primary,
-          onSecondary: _close,
-        ),
-      );
+  Widget build(BuildContext context) => StoreConnector<AppState, _Seen>(
+    // The sheet is built here, not in the converter: it also reads the
+    // passphrase's length from this widget's own state. The waits are read
+    // in the converter, so one that starts or ends builds the sheet again.
+    converter: (s) => _Seen(s.state, _Busy(Waiting(s.isWaiting))),
+    // The step that needed the passphrase is done once the stage moves on
+    // (a backup made, a restore applied): it is kept no longer.
+    onDidChange: (_, _, seen) {
+      final stage = seen.state.backups.stage;
+      if (stage != _stage) {
+        _stage = stage;
+        _forget();
+      }
+    },
+    builder: (context, seen) => TaskSheet(
+      vm: _vm(seen.state, seen.busy),
+      dialog: true,
+      width: 680,
+      onPrimary: _primary,
+      onSecondary: _close,
+    ),
+  );
 }

@@ -2,13 +2,13 @@ import 'dart:async';
 
 import 'package:equatable/equatable.dart';
 import 'package:flutter/services.dart';
+import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../buttons/button.dart';
 import '../indicators/app_icon.dart';
 import '../indicators/app_icon_view.dart';
 import '../models/tone.dart';
-import '../models/value_changed.dart';
 import '../theme/extensions/colors.dart';
 import '../theme/radii.dart';
 import '../theme/shades.dart';
@@ -62,7 +62,6 @@ final class ErrorDialogVm extends Equatable {
     this.copy = 'Copy details',
     this.secondary,
     this.countdown,
-    this.countdownLabel,
     this.close = 'Close',
   });
 
@@ -111,12 +110,9 @@ final class ErrorDialogVm extends Equatable {
   final String primary;
 
   /// Seconds the main button waits, disabled, before it presses itself
-  /// (`busy`); null for a button that is enabled at once.
+  /// (`busy`), saying `Try again in 4 s` meanwhile; null for a button that
+  /// is enabled at once.
   final int? countdown;
-
-  /// The main button's label while it counts (`Try again in 4 s`).
-  /// Behaviour of the text, so out of [props].
-  final Worded<int>? countdownLabel;
 
   /// The close button's name for a screen reader.
   final String close;
@@ -640,7 +636,7 @@ class _ErrorDialogState extends State<ErrorDialog> {
                   ),
                   alignment: .center,
                   child: Text(
-                    vm.countdownLabel?.call(_left) ?? vm.primary,
+                    S.current.errTryAgainIn(_left),
                     style: boardText(weight: .w600, color: c.text4),
                   ),
                 ),

@@ -133,31 +133,25 @@ final class TrendSeriesVm extends Equatable {
   ];
 }
 
-/// How a [Trend] writes times: resolved where the locale lives (the
-/// connector), used for the buckets only the widget knows.
-final class TrendFormat extends Equatable {
-  const TrendFormat({
-    required this.locale,
-    required this.clock,
-    required this.clockSeconds,
-    required this.day,
-    required this.weekday,
-  });
+/// How a [Trend] writes times: chosen where the locale lives
+/// (`trendFormat()`), used for the buckets only the widget knows.
+abstract class TrendFormat extends Equatable {
+  const TrendFormat({required this.locale});
 
   /// `14:25`.
-  final Worded<DateTime> clock;
+  String clock(DateTime t);
 
   /// `14:25:07`.
-  final Worded<DateTime> clockSeconds;
+  String clockSeconds(DateTime t);
 
   /// `Wed 11 Nov`.
-  final Worded<DateTime> day;
+  String day(DateTime t);
 
   /// `Wed`.
-  final Worded<DateTime> weekday;
+  String weekday(DateTime t);
 
-  /// The locale and zone the functions write in: two formats are equal
-  /// when they write the same.
+  /// The locale and zone the format writes in: two formats are equal when
+  /// they write the same.
   final String locale;
 
   @override
