@@ -718,8 +718,8 @@ writes a point. Both are commands, and both have the same behaviour fields
 
 | Type | Inputs | Outputs | Parameters |
 |---|---|---|---|
-| `invoke` | `in`, `trigger`, `in.interval_ms`, `in.auto_run`, `in.enabled`, `arg.<name>` | `out`, `result`, `sent`, `ok`, `error`, `running`, `last_run` | `path`, `action`, `args`, `on`, `allow_bad`, `interval_ms` (default 0), `auto_run` (default false), `enabled` (default true), `run_on_start` (default false) |
-| `set` | `in`, `trigger`, `in.interval_ms`, `in.auto_run`, `in.enabled` | `sent`, `ok`, `error`, `running`, `last_run` | `path`, `on`, `deadband`, `allow_bad`, `interval_ms` (default 0), `auto_run` (default true), `enabled` (default true), `run_on_start` (default false) |
+| `invoke` | `in`, `trigger`, `in.interval_ms`, `in.auto_run`, `in.enabled`, `arg.<name>` | `out`, `result`, `sent`, `ok`, `error`, `running`, `last_run` | `path`, `action`, `args`, `on`, `allow_bad`, `interval_ms` (default 0), `auto_run` (default false), `enabled` (default true), `run_on_start` (default false), `step` (default none) |
+| `set` | `in`, `trigger`, `in.interval_ms`, `in.auto_run`, `in.enabled` | `sent`, `ok`, `error`, `running`, `last_run` | `path`, `on`, `deadband`, `allow_bad`, `interval_ms` (default 0), `auto_run` (default true), `enabled` (default true), `run_on_start` (default false), `step` (default none) |
 
 Arguments of `invoke`:
 
@@ -774,6 +774,70 @@ The `trigger` action is the block's button in the editor. It needs level
 (the flow's `maxperm` when that is higher).
 It works on a deployed flow that runs. In a preview a command block shows what
 it would send (`sinks`), fires `sent`, and never `ok` or `error`.
+
+## Progress steps (spec 06 0.2.42, ADR 0076)
+
+Steps are the chain of stages Studio draws for a flow: "back up the config",
+"copy the files", "notify". A step runs nothing. The flow's own blocks do the
+work, and they report into a step by its id.
+
+| Block | Inputs | Outputs | Parameters |
+|---|---|---|---|
+| `step` | `running`, `done`, `failed`, `cancelled`, `message` | `state`, `changed` | `id` (required), `title`, `stage`, `total`, `pipeline` (default `main`) |
+| `step_report` | `running`, `done`, `failed`, `cancelled`, `message` | — | `step` (required) |
+| `run` | `start` | `state`, `done`, `failed` | `pipeline` (default `main`) |
+
+- `id` is letters, digits and `_`, unique in the flow. The editor makes it from
+  the title (`back_up_config`). `title` and `stage` are for Studio only.
+- The shortest way: give an action block (`invoke`, `set`) the field `step`.
+  Its `sent` sets the step `running`, `ok` sets it `done`, `error` sets it
+  `failed` with the error's message. No wires are needed.
+- A sample on `running`, `done`, `failed` or `cancelled` reports when it is an
+  event (`{event, id}`, as an action block's `ok`) or a true value that was not
+  born at the start. `null` never reports. `message` takes a text (`null`
+  clears it); a map gives its field `message`. A message has at most 256
+  characters; a longer one is cut.
+- `total`: the step repeats. Each `done` adds 1 to `count`; the step is `done`
+  when `count` reaches `total`, and `running` until then.
+- `step.state` is the step's state as a name; `step.changed` is an event
+  `{event: "changed", id, state, run}` on each change, whoever reported it.
+  `run.state` is `idle`, `running`, `done` or `failed`; `run.done` and
+  `run.failed` are events when the run ends.
+- `pipeline`: a flow can have more than one chain of steps. `step_report` and
+  the `step` field take the pipeline of the step they name.
+
+A run:
+- A run starts with every step `pending`. With a `run` block, only its `start`
+  starts a run. Without one, the first `running` report after the last run
+  ended (or the first ever) starts a run.
+- A report of a state counts only while the run is open. A report while no run
+  is open is dropped (but the `running` that starts a run without a `run`
+  block).
+- A run is `failed` when a step failed and no step is running. It is `done`
+  when every step is `done` or `cancelled`. A step the flow's logic cancelled
+  counts as finished, not as a failure. Steps the run never reached stay
+  `pending`, and the run stays `running`.
+- Every sample carries the run it was made in. Wire the run's work from the
+  echo of `run.start`: then a late answer of an action from an older run is
+  dropped, and it cannot change the new run. A pipeline without a `run` block
+  reads no run number.
+
+Inside a custom block, a step is named `<instance>/<id>` (`j1/copy`), so two
+copies of a block are two steps. A reference (`step_report.step`, the `step`
+field) finds the nearest step: first on its own level, then outwards. A
+block's input wired to `<inner>.step` passes the id of a step of the flow that
+uses the block.
+
+The compiler refuses a flow when a step id is not a name, when two steps have
+one full name, when a reference names no step, or when a pipeline has two `run`
+blocks.
+
+The engine publishes each pipeline at `dataflows/<id>/progress/<pipeline>`:
+the last run, its state, start and end, and each step's state, message, start,
+end and `count`/`total`. It publishes at once on a change and at most 10 times
+a second. A deploy, `start` and `reload` start it over at `idle`; `stop` and a
+restart after a panic keep it. Every change of a step is also a log line
+(`info`, target `wyrm_flow::progress`).
 
 ## Custom blocks
 
