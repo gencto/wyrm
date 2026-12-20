@@ -13,12 +13,12 @@ import '../mappers/flow_mappers.dart';
 import '../mappers/rights_mappers.dart';
 import '../navigation/app_router.dart';
 import '../navigation/go_action.dart';
+import 'flow_run_clock_connector.dart';
 
 export 'package:business/wyrm/flow_view/flow_view.dart' show newFlowId;
 
-/// Flows: the site's flows from the live list of `dataflows`, mapped
-/// through `app/lib/mappers/flow_mappers.dart`; `FlowsPage` words them.
-/// One action per intent.
+/// Flows: the site's flows and their runs, live while shown, mapped by
+/// `flow_mappers.dart`; `FlowsPage` words them. One action per intent.
 @RoutePage()
 class FlowsPageConnector extends StatelessWidget {
   const FlowsPageConnector({super.key});
@@ -30,11 +30,13 @@ class FlowsPageConnector extends StatelessWidget {
     builder: (context, vm) => TabVisibility(
       onShow: vm.onShow,
       onHide: vm.onHide,
-      child: FlowsPage(
-        vm: vm.page,
-        onNew: vm.onNew,
-        onRow: vm.onRow,
-        onEdit: vm.onEdit,
+      child: FlowRunClockConnector(
+        child: FlowsPage(
+          vm: vm.page,
+          onNew: vm.onNew,
+          onRow: vm.onRow,
+          onEdit: vm.onEdit,
+        ),
       ),
     ),
   );
@@ -53,7 +55,7 @@ class _Factory extends VmFactory<AppState, FlowsPageConnector, _Vm>
     return _Vm(
       page: FlowsVm(
         site: site.viewed ?? '',
-        flows: [for (final f in flows.shown) f.row],
+        flows: [for (final f in flows.shown) f.row(flows.runOf(f.id))],
         picked: picked?.id,
         pickedKey: key,
         newDisabled: site.lacks(Perm.config, '$root/dataflows')?.disabled,
@@ -61,8 +63,6 @@ class _Factory extends VmFactory<AppState, FlowsPageConnector, _Vm>
             ? null
             : site.lacks(Perm.read, key)?.disabled,
       ),
-      // The live list of `dataflows` fills and keeps the table; a
-      // definition is read only for a new flow or a new version.
       onShow: () => dispatchSync(FollowFlowsAction(show: true)),
       onHide: () => dispatchSync(FollowFlowsAction(show: false)),
       onRow: (id) => dispatchSync(SetSelectedFlowAction(id)),

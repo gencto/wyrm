@@ -704,6 +704,47 @@ sequenceDiagram
     A1->>ST: copyWith(panels.widths)
 ```
 
+## FlowPipeline ▸ host
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as FlowEditorPage
+    participant R1 as FlowPipelineConnector
+    participant A1 as OpenPipelineAction
+    participant A2 as ClosePipelineAction
+    participant A3 as PickStepAction
+    participant ST as AppState
+
+    User->>UI: FlowPipeline ▸ host
+    UI->>R1: host()
+    R1->>A1: dispatchSync
+    A1->>ST: copyWith(flowEditor.pipelineOpen, flowEditor.pipelineRow)
+    R1->>A2: dispatchSync
+    A2->>ST: copyWith(flowEditor.pipelineOpen, flowEditor.pipelineRow)
+    R1->>A3: dispatchSync
+    A3->>ST: copyWith(flowEditor.pipelineRow)
+    A3->>ST: dispatchSync(LeaveBlockAction)
+```
+
+## FlowPipeline ▸ onTick
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as FlowEditorPage
+    participant R1 as FlowPipelineConnector
+    participant A1 as TickClockAction
+    participant ST as AppState
+
+    User->>UI: FlowPipeline ▸ onTick
+    UI->>R1: onTick()
+    R1->>A1: dispatchSync
+    A1->>ST: copyWith(clock.now)
+```
+
 _Not drawn — these files dispatch outside any interaction:_
 
 - `FlowEditorPageConnector` — 3 dispatches
@@ -751,6 +792,8 @@ _Not drawn — these files dispatch outside any interaction:_
 | `onRemove` | `RemoveBlocksAction` | `flowEditor.draft, flowEditor.selection, flowEditor.selectedBlock, flowEditor.dirty, flowEditor.undo, flowEditor.redo, flowEditor.undoTag` |
 | `onLogo` | `GoAction.navigate` | — |
 | `onPanelWidth` | `SetPanelWidthAction` | `panels.widths` |
+| `FlowPipeline ▸ host` | `OpenPipelineAction`, `ClosePipelineAction`, `PickStepAction` | `flowEditor.pipelineOpen, flowEditor.pipelineRow`, `flowEditor.pipelineRow` |
+| `FlowPipeline ▸ onTick` | `TickClockAction` | `clock.now` |
 
 `?` marks a dispatch that only runs under a condition.
 

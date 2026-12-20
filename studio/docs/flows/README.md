@@ -51,11 +51,11 @@ Solid arrow: `push`. Dashed: `pop` (drawn back to the only screen that pushes it
 | `StudioPage` | `/studio` | no | 18 | [studio](studio.md) |
 | `ExplorerPage` | `/studio/explorer` | no | 59 | [explorer](explorer.md) |
 | `LinksPage` | `/studio/links` | no | 21 | [links](links.md) |
-| `FlowsPage` | `/studio/flows` | no | 5 | [flows](flows.md) |
+| `FlowsPage` | `/studio/flows` | no | 6 | [flows](flows.md) |
 | `HistoryPage` | `/studio/history` | no | 10 | [history](history.md) |
 | `AccessPage` | `/studio/access` | no | 5 | [access](access.md) |
 | `SitesPage` | `/studio/sites` | no | 4 | [sites](sites.md) |
 | `AssistantPage` | `/studio/assistant` | no | 23 | [assistant](assistant.md) |
 | `SystemPage` | `/studio/system` | no | 27 | [system](system.md) |
 | `LinkInstallPage` | `/link-install` | no | 18 | [linkInstall](linkInstall.md) |
-| `FlowEditorPage` | `/flow-editor/:id` | no | 41 | [flowEditor](flowEditor.md) |
+| `FlowEditorPage` | `/flow-editor/:id` | no | 43 | [flowEditor](flowEditor.md) |

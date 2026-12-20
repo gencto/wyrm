@@ -1,6 +1,6 @@
 # Flow progress: the bar on Flows, the pipeline popup, `step` blocks
 
-Prototype of **ADR 0076** (accepted; revised after the owner's review of 2026-12-20): the look only, from fixed data. No engine, no broker, nothing in `business` or `app`. There is no board yet: the reference is the goldens `ui/test/goldens/flow_progress_*.png` (test `flow_progress_test.dart`, frames `ui/test/frames/flow_progress.dart`). The colours follow the progress steps of `LinkUpdate` and the state colours of `Icons`. The repeat step follows `FlowRepeat`.
+Built from the prototype of **ADR 0076** (accepted; revised after the owner's review of 2026-12-20) and wired to live broker data since 2026-12-20 (§9). There is no board yet: the reference is the goldens `ui/test/goldens/flow_progress_*.png` (test `flow_progress_test.dart`, frames `ui/test/frames/flow_progress.dart`). The colours follow the progress steps of `LinkUpdate` and the state colours of `Icons`. The repeat step follows `FlowRepeat`.
 
 Widgets (all in `ui/lib/flows/`, all take view models):
 
@@ -23,8 +23,10 @@ Models (`flow_progress.dart`): `FlowStepStateVm`, `FlowRunStateVm`, `FlowStepIns
 | done | check | good | `toneTint(good)` | `toneLine(good)` |
 | failed | cross | bad | `toneTint(bad)` | `toneLine(bad)` |
 | cancelled | ring with a diagonal (`Mark.slashed`, new) | `text4` | `ground3` | `line2` |
+| unknown | dashed ring (`Mark.dashed`) | muted | `ground2` | `line2` |
 
 - The run state (`FlowRunStateVm`) is `idle` (never run), `running`, `done` or `failed`. It is drawn with the step state of the same name (`idle` = pending).
+- Two more run states come from Studio, never from the broker (offline.md §2): `stale` (the site is away or the value comes from the answer cache: word "stale", dashed ring) and `unknown` (no progress read yet, or a value Studio cannot read). `unknown` is also a step state: a step whose state is not known is an outline in the bar, like a pending one.
 - **No run is cancelled** (ADR 0076). There is no Cancel button, and nothing says that a flow can stop a run.
 - `cancelled` is only a step state. The flow's own logic sets it, for example a branch that decides not to do its work.
 - A run ends when no step runs and every step is done, or one step failed. Steps that the run never reached stay pending (`flow_progress_run_5`).
@@ -141,6 +143,8 @@ The colours of a step stay on the canvas: a `step` block and a `step_report` blo
 | `flow_progress_popup_hover` | the tooltip of the failed pill |
 | `flow_progress_popup_short`, `_short_1024` | a pipeline of three steps: a narrow popup |
 | `flow_progress_popup_long`, `_long_1024` | 14 steps in 6 stages, long titles, a long pipeline name, a repeat of 16 tank controllers open: it scrolls both ways |
+| `flow_progress_list_offline` | the site away: `rollout` stale (steps as last sent), `nightly-backup` not known |
+| `flow_progress_popup_stale` | the popup of a stale run |
 | `flow_progress_run_1` … `_5` | one run in the popup: all pending → first stage running → lanes running, one done → one failed while one still runs → failed, the later steps pending |
 
 A spinner is shot 600 ms into its turn, so every frame is the same each time.
@@ -153,7 +157,7 @@ A spinner is shot 600 ms into its turn, so every frame is the same each time.
 4. **`FlowRepeat` board** shows instances without step states. The states and durations of the rows are added here. **(proposed)**
 5. **Pipeline icon.** `ui_pipeline.svg` is new and drawn here, not taken from the canvas set. **(proposed)**
 6. **The popup and the top bar.** The barrier covers the editor's body only. Validate and Deploy stay usable while the popup is open. **(proposed)**
-7. **Several pipelines.** A flow with more than one `run` pipeline has one popup per pipeline. The prototype shows `main` only; a switcher in the header is still open.
+7. **Several pipelines.** A flow with more than one `run` pipeline has one popup per pipeline. Studio shows one pipeline: `main` when the flow has steps there, else the first other one by name. A switcher in the header is still open.
 
 ## 8. Checklist
 - [x] Bar per flow, with tooltips; Progress column only while a flow has steps; empty cell without steps
@@ -165,4 +169,12 @@ A spinner is shot 600 ms into its turn, so every frame is the same each time.
 - [x] Readable step ids; `step_report` shows the step by its id
 - [x] `step`, `step_report`, action wiring on the canvas, coloured by state
 - [x] 1440 and 1024 wide; long titles cut
-- [ ] Wiring in `business`/`app` (after the engine side of ADR 0076)
+- [x] Wiring in `business`/`app` (§9)
+
+## 9. Live data (2026-12-20)
+
+- **Decode.** `business/lib/wyrm/decode/flow_progress.dart` (`flowProgressOf`) reads the map of spec 06 into `FlowProgress` (`models`): `pipeline`, `run`, `state`, `start`/`end` (µs → UTC), `steps` (`StepProgress`), `repeated` (`RepeatProgress`). A field of another type, a missing field or a state name the spec does not have is `Invalid` with the dotted field (`steps.backup.state`, `repeated.r/work.keys.a`). Tested against `spec/fixtures/val_flow_progress*.cbor.hex`. A value that cannot be read is recorded once where it arrives (`warnUnreadLive`); the selectors use `orNull`.
+- **Steps from `~def`.** `business/lib/wyrm/flow_steps.dart` (`flowStepsOf`) finds the `step` blocks (id, title, stage, total, pipeline), the steps inside custom blocks (`<instance>/<id>`, depth ≤ 4) and inside a `repeat` (one row `<repeat>/<id>`), and the reporters: `step_report`, `invoke`/`set` with `step`, and a custom block's (or repeat's) input whose `to` is `<inner>.step`, resolved from the inside out. A reference counts as a wire. Columns: a named stage at the least depth of its steps, else the depth (longest path from the sources, a loop cut where it closes). Lanes: depth, then the block's `y`, then the name. `FlowSummary.steps` holds them; `RetrieveFlowDefsAction` reads them with each new version, so the column and the bar follow a deploy without a reload.
+- **Flows.** `FollowFlowsAction` subscribes `wy/<site>/dataflows/*/progress/*` beside `dataflows/*` while the tab is shown, and lets it go on hide or a site switch. `SelectFlows.runOf(id)` lays the progress of the shown pipeline over the steps (`flowRunOf`, memoized). The durations of a running run move with `clock.now`: `FlowRunClockConnector` ticks every second only while a shown run runs.
+- **Editor.** The steps are those of the **deployed** version (`flowEditor.deployed`): the engine publishes the runs of what runs, not of the draft. A flow never deployed has none, so its button is off. The editor follows `dataflows/<id>/progress/*` while open (`followOf`). `FlowPipelineConnector` gives the page its `FlowPipelineHostVm`: `OpenPipelineAction` (stamps the clock), `ClosePipelineAction`, `PickStepAction` (a repeated step opens or closes in place; another step leaves custom-block frames, selects its top block when the draft has it, and closes the popup, in one state). `step`, `step_report` and action blocks with `step` take their step's state (`BlockView.step`, by engine node id).
+- **Offline.** A stale progress value keeps the last step states and draws the run as `stale`, its times measured to the value's time. No value, or one that cannot be read: every state `unknown`. Studio computes no run state: run end, a cancelled step and the message (≤ 256 chars) are shown as the broker sends them.

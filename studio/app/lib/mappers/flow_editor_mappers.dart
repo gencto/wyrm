@@ -35,6 +35,7 @@ import 'package:ui/models/disabled.dart';
 
 import 'explorer_mappers.dart' show TypeCodeValueType;
 import 'field_label_mappers.dart';
+import 'flow_progress_mappers.dart';
 import 'icon_mappers.dart';
 import 'rights_mappers.dart';
 
@@ -489,6 +490,7 @@ extension BlockViewVm on BlockView {
     openable: openable,
     rows: [for (final r in rows) r.vm],
     variadic: variadic?.vm,
+    step: step?.state.vm,
   );
 }
 
