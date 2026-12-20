@@ -1,0 +1,275 @@
+import 'package:equatable/equatable.dart';
+import 'package:fast_immutable_collections/fast_immutable_collections.dart';
+import 'package:models/flow_progress.dart';
+import 'package:models/flow_run_state.dart';
+import 'package:models/flow_step.dart';
+import 'package:models/flow_step_state.dart';
+import 'package:models/freshness.dart';
+import 'package:models/live_value.dart';
+
+import 'decode/decoded.dart';
+import 'decode/flow_progress.dart';
+import 'flow_steps.dart';
+
+/// One instance of a repeated step: its row key and its own step.
+final class StepInstanceRun extends Equatable {
+  const StepInstanceRun({
+    required this.key,
+    required this.state,
+    this.duration,
+    this.message,
+  });
+
+  final String key;
+
+  /// Null: not known (the instance's step is not in the map).
+  final FlowStepState? state;
+  final Duration? duration;
+  final String? message;
+
+  @override
+  List<Object?> get props => [key, state, duration, message];
+}
+
+/// One step of a flow in the run shown: where it is drawn (its
+/// definition) and where it stands (the progress map).
+final class StepRun extends Equatable {
+  const StepRun({
+    required this.step,
+    required this.state,
+    this.duration,
+    this.message,
+    this.count,
+    this.total,
+    this.instances = const IListConst([]),
+  });
+
+  final FlowStep step;
+
+  /// Null: not known (no progress read, or it could not be read).
+  final FlowStepState? state;
+
+  /// How long it ran, or runs so far; null: it has not started.
+  final Duration? duration;
+  final String? message;
+
+  /// A step with `total`: the `done` events counted, and the total.
+  final int? count;
+  final int? total;
+
+  /// A repeated step's instances, in the map's order; none for another.
+  final IList<StepInstanceRun> instances;
+
+  @override
+  List<Object?> get props => [
+    step,
+    state,
+    duration,
+    message,
+    count,
+    total,
+    instances,
+  ];
+}
+
+/// The last run of a flow's pipeline, as Studio shows it: the engine's
+/// number, state and times (never worked out again here), and each step
+/// of the definition in its place.
+final class FlowRun extends Equatable {
+  const FlowRun({
+    required this.pipeline,
+    required this.steps,
+    this.number,
+    this.state,
+    this.stale = false,
+    this.elapsed,
+  });
+
+  final String pipeline;
+
+  /// Its number; null: it never ran (`run: 0`) or it is not known.
+  final int? number;
+
+  /// Null: not known — no value was read, or it could not be read
+  /// (offline.md §2, rule 1).
+  final FlowRunState? state;
+
+  /// The value is held from before (offline.md §2, rule 2): shown with
+  /// its mark, its state not taken as current.
+  final bool stale;
+
+  /// From its start to its end, or to now while it runs.
+  final Duration? elapsed;
+  final IList<StepRun> steps;
+
+  /// A step (or the run) runs, live: its time moves on.
+  bool get ticking =>
+      !stale &&
+      (state == FlowRunState.running ||
+          steps.any((s) => s.state == FlowStepState.running));
+
+  @override
+  List<Object?> get props => [pipeline, number, state, stale, elapsed, steps];
+}
+
+/// The state of the step a `step`, `step_report` or action block reports
+/// into, as its block on the canvas takes its colours; [state] null: not
+/// known.
+final class StepMark extends Equatable {
+  const StepMark(this.state);
+
+  final FlowStepState? state;
+
+  @override
+  List<Object?> get props => [state];
+}
+
+/// The mark of each reporter of [steps] in [run], by its engine node id
+/// (`FlowSteps.reports`); none without a run.
+IMap<String, StepMark> stepMarksOf(FlowSteps steps, FlowRun? run) {
+  if (run == null) {
+    return const IMapConst({});
+  }
+  final states = {for (final s in run.steps) s.step.name: s.state};
+  return {
+    for (final MapEntry(:key, value: name) in steps.reports.entries)
+      if (states.containsKey(name)) key: StepMark(states[name]),
+  }.lock;
+}
+
+/// The pattern of the progress values of every flow under [base]
+/// (`wy/<site>/dataflows`): one subscription for all of them.
+String progressPattern(String base) => '$base/*/progress/*';
+
+/// The progress pattern of flow [flow] under [base]: its pipelines.
+String flowProgressPattern(String base, String flow) =>
+    '$base/$flow/progress/*';
+
+/// Whether [key] is a progress value of a flow under [base]
+/// (`<base>/<id>/progress/<pipeline>`).
+bool isProgressKey(String base, String key) {
+  if (!key.startsWith('$base/')) {
+    return false;
+  }
+  final parts = key.substring(base.length + 1).split('/');
+  return parts.length == 3 && parts[1] == _progress;
+}
+
+/// The node under a flow that holds its pipelines' progress.
+const _progress = 'progress';
+
+/// The pipeline the flow's run is shown for: `main` when it has steps
+/// there, else the first other one by name ([flowStepsOf] orders them so).
+/// One pipeline is shown; a switcher is not built (flow-progress.md §7).
+String? shownPipelineOf(IList<FlowStep> steps) => steps.firstOrNull?.pipeline;
+
+final _decoded = Expando<Decoded<FlowProgress>>('flow progress');
+
+/// [value] (a `progress/<pipeline>` sample) decoded, once per sample.
+Decoded<FlowProgress> progressOf(LiveValue value) =>
+    _decoded[value] ??= flowProgressOf(value.value);
+
+/// The run of [steps]' shown pipeline ([shownPipelineOf]) from its
+/// `progress/<pipeline>` [value] (null: none read yet) of [freshness],
+/// its running times at [now] (the screen's clock; a stale value's at the
+/// time it was last sent); null when [steps] has none.
+FlowRun? flowRunOf(
+  IList<FlowStep> steps, {
+  required LiveValue? value,
+  required Freshness freshness,
+  required DateTime? now,
+}) {
+  final pipeline = shownPipelineOf(steps);
+  if (pipeline == null) {
+    return null;
+  }
+  final mine = [
+    for (final s in steps)
+      if (s.pipeline == pipeline) s,
+  ];
+  final p = value == null ? null : progressOf(value).orNull;
+  if (p == null) {
+    return FlowRun(
+      pipeline: pipeline,
+      steps: [for (final s in mine) StepRun(step: s, state: null)].lock,
+    );
+  }
+  final stale = freshness != Freshness.live;
+  final at = stale ? value?.time : now;
+  return FlowRun(
+    pipeline: pipeline,
+    number: p.run == 0 ? null : p.run,
+    state: stale ? null : p.state,
+    stale: stale,
+    elapsed: _span(
+      p.start,
+      p.end,
+      at,
+      running: p.state == FlowRunState.running,
+    ),
+    steps: [for (final s in mine) _stepRun(s, p, at)].lock,
+  );
+}
+
+StepRun _stepRun(FlowStep s, FlowProgress p, DateTime? at) {
+  if (s.repeated) {
+    final r = p.repeated[s.name];
+    return StepRun(
+      step: s,
+      state: r?.state ?? FlowStepState.pending,
+      instances: [
+        for (final MapEntry(:key, value: name)
+            in r?.keys.entries ?? const <MapEntry<String, String>>[])
+          switch (p.steps[name]) {
+            final i? => StepInstanceRun(
+              key: key,
+              state: i.state,
+              duration: _span(
+                i.start,
+                i.end,
+                at,
+                running: i.state == FlowStepState.running,
+              ),
+              message: i.message,
+            ),
+            null => StepInstanceRun(key: key, state: null),
+          },
+      ].lock,
+    );
+  }
+  final x = p.steps[s.name];
+  if (x == null) {
+    // A step the map does not name yet (a definition newer than the run)
+    // waits.
+    return StepRun(step: s, state: FlowStepState.pending);
+  }
+  return StepRun(
+    step: s,
+    state: x.state,
+    duration: _span(
+      x.start,
+      x.end,
+      at,
+      running: x.state == FlowStepState.running,
+    ),
+    message: x.message,
+    count: x.count,
+    total: x.total ?? s.total,
+  );
+}
+
+/// From [start] to [end], or to [at] while it runs; null when it has not
+/// started or its end is not known.
+Duration? _span(
+  DateTime? start,
+  DateTime? end,
+  DateTime? at, {
+  required bool running,
+}) {
+  final until = end ?? (running ? at : null);
+  if (start == null || until == null) {
+    return null;
+  }
+  final d = until.difference(start);
+  return d.isNegative ? Duration.zero : d;
+}

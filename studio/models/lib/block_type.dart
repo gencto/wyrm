@@ -180,7 +180,13 @@ enum KnownBlock {
   tableRecorder('table_recorder'),
   tableFilter('table_filter'),
   tableRemoveRows('table_remove_rows'),
-  tableEditRows('table_edit_rows');
+  tableEditRows('table_edit_rows'),
+
+  // Progress (ADR 0076): steps, their reporters, runs and repeats.
+  step('step'),
+  stepReport('step_report'),
+  run('run'),
+  repeat('repeat');
 
   const KnownBlock(this.wire);
 

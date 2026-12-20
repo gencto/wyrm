@@ -62,7 +62,15 @@ enum BlockCfgKey {
   inputMin('input_min'),
   inputMax('input_max'),
   outputMin('output_min'),
-  outputMax('output_max');
+  outputMax('output_max'),
+  // Progress steps (ADR 0076): what Studio reads to draw the pipeline.
+  stepId('id'),
+  title('title'),
+  stage('stage'),
+  total('total'),
+  pipeline('pipeline'),
+  step('step'),
+  block('block');
 
   const BlockCfgKey(this.wire);
 
