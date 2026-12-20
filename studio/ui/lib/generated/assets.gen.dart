@@ -72,6 +72,573 @@ class $AssetsSvgIconsGen {
   SvgGenImage get actionUp =>
       const SvgGenImage('assets/svg/icons/action_up.svg');
 
+  /// File path: assets/svg/icons/block_abs.svg
+  SvgGenImage get blockAbs =>
+      const SvgGenImage('assets/svg/icons/block_abs.svg');
+
+  /// File path: assets/svg/icons/block_acos.svg
+  SvgGenImage get blockAcos =>
+      const SvgGenImage('assets/svg/icons/block_acos.svg');
+
+  /// File path: assets/svg/icons/block_add.svg
+  SvgGenImage get blockAdd =>
+      const SvgGenImage('assets/svg/icons/block_add.svg');
+
+  /// File path: assets/svg/icons/block_alarm.svg
+  SvgGenImage get blockAlarm =>
+      const SvgGenImage('assets/svg/icons/block_alarm.svg');
+
+  /// File path: assets/svg/icons/block_asin.svg
+  SvgGenImage get blockAsin =>
+      const SvgGenImage('assets/svg/icons/block_asin.svg');
+
+  /// File path: assets/svg/icons/block_atan.svg
+  SvgGenImage get blockAtan =>
+      const SvgGenImage('assets/svg/icons/block_atan.svg');
+
+  /// File path: assets/svg/icons/block_average.svg
+  SvgGenImage get blockAverage =>
+      const SvgGenImage('assets/svg/icons/block_average.svg');
+
+  /// File path: assets/svg/icons/block_base64_decode.svg
+  SvgGenImage get blockBase64Decode =>
+      const SvgGenImage('assets/svg/icons/block_base64_decode.svg');
+
+  /// File path: assets/svg/icons/block_base64_encode.svg
+  SvgGenImage get blockBase64Encode =>
+      const SvgGenImage('assets/svg/icons/block_base64_encode.svg');
+
+  /// File path: assets/svg/icons/block_bool.svg
+  SvgGenImage get blockBool =>
+      const SvgGenImage('assets/svg/icons/block_bool.svg');
+
+  /// File path: assets/svg/icons/block_bound.svg
+  SvgGenImage get blockBound =>
+      const SvgGenImage('assets/svg/icons/block_bound.svg');
+
+  /// File path: assets/svg/icons/block_case.svg
+  SvgGenImage get blockCase =>
+      const SvgGenImage('assets/svg/icons/block_case.svg');
+
+  /// File path: assets/svg/icons/block_catch_error.svg
+  SvgGenImage get blockCatchError =>
+      const SvgGenImage('assets/svg/icons/block_catch_error.svg');
+
+  /// File path: assets/svg/icons/block_changed.svg
+  SvgGenImage get blockChanged =>
+      const SvgGenImage('assets/svg/icons/block_changed.svg');
+
+  /// File path: assets/svg/icons/block_concat.svg
+  SvgGenImage get blockConcat =>
+      const SvgGenImage('assets/svg/icons/block_concat.svg');
+
+  /// File path: assets/svg/icons/block_const.svg
+  SvgGenImage get blockConst =>
+      const SvgGenImage('assets/svg/icons/block_const.svg');
+
+  /// File path: assets/svg/icons/block_constant.svg
+  SvgGenImage get blockConstant =>
+      const SvgGenImage('assets/svg/icons/block_constant.svg');
+
+  /// File path: assets/svg/icons/block_cos.svg
+  SvgGenImage get blockCos =>
+      const SvgGenImage('assets/svg/icons/block_cos.svg');
+
+  /// File path: assets/svg/icons/block_cot.svg
+  SvgGenImage get blockCot =>
+      const SvgGenImage('assets/svg/icons/block_cot.svg');
+
+  /// File path: assets/svg/icons/block_counter.svg
+  SvgGenImage get blockCounter =>
+      const SvgGenImage('assets/svg/icons/block_counter.svg');
+
+  /// File path: assets/svg/icons/block_custom.svg
+  SvgGenImage get blockCustom =>
+      const SvgGenImage('assets/svg/icons/block_custom.svg');
+
+  /// File path: assets/svg/icons/block_date_format.svg
+  SvgGenImage get blockDateFormat =>
+      const SvgGenImage('assets/svg/icons/block_date_format.svg');
+
+  /// File path: assets/svg/icons/block_date_math.svg
+  SvgGenImage get blockDateMath =>
+      const SvgGenImage('assets/svg/icons/block_date_math.svg');
+
+  /// File path: assets/svg/icons/block_date_parse.svg
+  SvgGenImage get blockDateParse =>
+      const SvgGenImage('assets/svg/icons/block_date_parse.svg');
+
+  /// File path: assets/svg/icons/block_date_range.svg
+  SvgGenImage get blockDateRange =>
+      const SvgGenImage('assets/svg/icons/block_date_range.svg');
+
+  /// File path: assets/svg/icons/block_date_time.svg
+  SvgGenImage get blockDateTime =>
+      const SvgGenImage('assets/svg/icons/block_date_time.svg');
+
+  /// File path: assets/svg/icons/block_deadband.svg
+  SvgGenImage get blockDeadband =>
+      const SvgGenImage('assets/svg/icons/block_deadband.svg');
+
+  /// File path: assets/svg/icons/block_debounce.svg
+  SvgGenImage get blockDebounce =>
+      const SvgGenImage('assets/svg/icons/block_debounce.svg');
+
+  /// File path: assets/svg/icons/block_delay.svg
+  SvgGenImage get blockDelay =>
+      const SvgGenImage('assets/svg/icons/block_delay.svg');
+
+  /// File path: assets/svg/icons/block_divide.svg
+  SvgGenImage get blockDivide =>
+      const SvgGenImage('assets/svg/icons/block_divide.svg');
+
+  /// File path: assets/svg/icons/block_event_gate.svg
+  SvgGenImage get blockEventGate =>
+      const SvgGenImage('assets/svg/icons/block_event_gate.svg');
+
+  /// File path: assets/svg/icons/block_expression.svg
+  SvgGenImage get blockExpression =>
+      const SvgGenImage('assets/svg/icons/block_expression.svg');
+
+  /// File path: assets/svg/icons/block_factorial.svg
+  SvgGenImage get blockFactorial =>
+      const SvgGenImage('assets/svg/icons/block_factorial.svg');
+
+  /// File path: assets/svg/icons/block_falling_edge.svg
+  SvgGenImage get blockFallingEdge =>
+      const SvgGenImage('assets/svg/icons/block_falling_edge.svg');
+
+  /// File path: assets/svg/icons/block_filter.svg
+  SvgGenImage get blockFilter =>
+      const SvgGenImage('assets/svg/icons/block_filter.svg');
+
+  /// File path: assets/svg/icons/block_format_number.svg
+  SvgGenImage get blockFormatNumber =>
+      const SvgGenImage('assets/svg/icons/block_format_number.svg');
+
+  /// File path: assets/svg/icons/block_from_camel_case.svg
+  SvgGenImage get blockFromCamelCase =>
+      const SvgGenImage('assets/svg/icons/block_from_camel_case.svg');
+
+  /// File path: assets/svg/icons/block_generic.svg
+  SvgGenImage get blockGeneric =>
+      const SvgGenImage('assets/svg/icons/block_generic.svg');
+
+  /// File path: assets/svg/icons/block_get.svg
+  SvgGenImage get blockGet =>
+      const SvgGenImage('assets/svg/icons/block_get.svg');
+
+  /// File path: assets/svg/icons/block_get_node.svg
+  SvgGenImage get blockGetNode =>
+      const SvgGenImage('assets/svg/icons/block_get_node.svg');
+
+  /// File path: assets/svg/icons/block_group_codecs.svg
+  SvgGenImage get blockGroupCodecs =>
+      const SvgGenImage('assets/svg/icons/block_group_codecs.svg');
+
+  /// File path: assets/svg/icons/block_group_data.svg
+  SvgGenImage get blockGroupData =>
+      const SvgGenImage('assets/svg/icons/block_group_data.svg');
+
+  /// File path: assets/svg/icons/block_group_date_and_time.svg
+  SvgGenImage get blockGroupDateAndTime =>
+      const SvgGenImage('assets/svg/icons/block_group_date_and_time.svg');
+
+  /// File path: assets/svg/icons/block_group_logic.svg
+  SvgGenImage get blockGroupLogic =>
+      const SvgGenImage('assets/svg/icons/block_group_logic.svg');
+
+  /// File path: assets/svg/icons/block_group_math.svg
+  SvgGenImage get blockGroupMath =>
+      const SvgGenImage('assets/svg/icons/block_group_math.svg');
+
+  /// File path: assets/svg/icons/block_group_outputs.svg
+  SvgGenImage get blockGroupOutputs =>
+      const SvgGenImage('assets/svg/icons/block_group_outputs.svg');
+
+  /// File path: assets/svg/icons/block_group_sources.svg
+  SvgGenImage get blockGroupSources =>
+      const SvgGenImage('assets/svg/icons/block_group_sources.svg');
+
+  /// File path: assets/svg/icons/block_group_statistics.svg
+  SvgGenImage get blockGroupStatistics =>
+      const SvgGenImage('assets/svg/icons/block_group_statistics.svg');
+
+  /// File path: assets/svg/icons/block_group_text.svg
+  SvgGenImage get blockGroupText =>
+      const SvgGenImage('assets/svg/icons/block_group_text.svg');
+
+  /// File path: assets/svg/icons/block_group_trigonometry.svg
+  SvgGenImage get blockGroupTrigonometry =>
+      const SvgGenImage('assets/svg/icons/block_group_trigonometry.svg');
+
+  /// File path: assets/svg/icons/block_group_variables.svg
+  SvgGenImage get blockGroupVariables =>
+      const SvgGenImage('assets/svg/icons/block_group_variables.svg');
+
+  /// File path: assets/svg/icons/block_hash.svg
+  SvgGenImage get blockHash =>
+      const SvgGenImage('assets/svg/icons/block_hash.svg');
+
+  /// File path: assets/svg/icons/block_hub.svg
+  SvgGenImage get blockHub =>
+      const SvgGenImage('assets/svg/icons/block_hub.svg');
+
+  /// File path: assets/svg/icons/block_if.svg
+  SvgGenImage get blockIf => const SvgGenImage('assets/svg/icons/block_if.svg');
+
+  /// File path: assets/svg/icons/block_invoke.svg
+  SvgGenImage get blockInvoke =>
+      const SvgGenImage('assets/svg/icons/block_invoke.svg');
+
+  /// File path: assets/svg/icons/block_join.svg
+  SvgGenImage get blockJoin =>
+      const SvgGenImage('assets/svg/icons/block_join.svg');
+
+  /// File path: assets/svg/icons/block_json_parse.svg
+  SvgGenImage get blockJsonParse =>
+      const SvgGenImage('assets/svg/icons/block_json_parse.svg');
+
+  /// File path: assets/svg/icons/block_json_stringify.svg
+  SvgGenImage get blockJsonStringify =>
+      const SvgGenImage('assets/svg/icons/block_json_stringify.svg');
+
+  /// File path: assets/svg/icons/block_latch.svg
+  SvgGenImage get blockLatch =>
+      const SvgGenImage('assets/svg/icons/block_latch.svg');
+
+  /// File path: assets/svg/icons/block_left.svg
+  SvgGenImage get blockLeft =>
+      const SvgGenImage('assets/svg/icons/block_left.svg');
+
+  /// File path: assets/svg/icons/block_length.svg
+  SvgGenImage get blockLength =>
+      const SvgGenImage('assets/svg/icons/block_length.svg');
+
+  /// File path: assets/svg/icons/block_list_children.svg
+  SvgGenImage get blockListChildren =>
+      const SvgGenImage('assets/svg/icons/block_list_children.svg');
+
+  /// File path: assets/svg/icons/block_liveliness.svg
+  SvgGenImage get blockLiveliness =>
+      const SvgGenImage('assets/svg/icons/block_liveliness.svg');
+
+  /// File path: assets/svg/icons/block_load_history.svg
+  SvgGenImage get blockLoadHistory =>
+      const SvgGenImage('assets/svg/icons/block_load_history.svg');
+
+  /// File path: assets/svg/icons/block_load_value.svg
+  SvgGenImage get blockLoadValue =>
+      const SvgGenImage('assets/svg/icons/block_load_value.svg');
+
+  /// File path: assets/svg/icons/block_log.svg
+  SvgGenImage get blockLog =>
+      const SvgGenImage('assets/svg/icons/block_log.svg');
+
+  /// File path: assets/svg/icons/block_make_array.svg
+  SvgGenImage get blockMakeArray =>
+      const SvgGenImage('assets/svg/icons/block_make_array.svg');
+
+  /// File path: assets/svg/icons/block_make_object.svg
+  SvgGenImage get blockMakeObject =>
+      const SvgGenImage('assets/svg/icons/block_make_object.svg');
+
+  /// File path: assets/svg/icons/block_map.svg
+  SvgGenImage get blockMap =>
+      const SvgGenImage('assets/svg/icons/block_map.svg');
+
+  /// File path: assets/svg/icons/block_max.svg
+  SvgGenImage get blockMax =>
+      const SvgGenImage('assets/svg/icons/block_max.svg');
+
+  /// File path: assets/svg/icons/block_median.svg
+  SvgGenImage get blockMedian =>
+      const SvgGenImage('assets/svg/icons/block_median.svg');
+
+  /// File path: assets/svg/icons/block_min.svg
+  SvgGenImage get blockMin =>
+      const SvgGenImage('assets/svg/icons/block_min.svg');
+
+  /// File path: assets/svg/icons/block_mode.svg
+  SvgGenImage get blockMode =>
+      const SvgGenImage('assets/svg/icons/block_mode.svg');
+
+  /// File path: assets/svg/icons/block_modulo.svg
+  SvgGenImage get blockModulo =>
+      const SvgGenImage('assets/svg/icons/block_modulo.svg');
+
+  /// File path: assets/svg/icons/block_multiply.svg
+  SvgGenImage get blockMultiply =>
+      const SvgGenImage('assets/svg/icons/block_multiply.svg');
+
+  /// File path: assets/svg/icons/block_not.svg
+  SvgGenImage get blockNot =>
+      const SvgGenImage('assets/svg/icons/block_not.svg');
+
+  /// File path: assets/svg/icons/block_now.svg
+  SvgGenImage get blockNow =>
+      const SvgGenImage('assets/svg/icons/block_now.svg');
+
+  /// File path: assets/svg/icons/block_number.svg
+  SvgGenImage get blockNumber =>
+      const SvgGenImage('assets/svg/icons/block_number.svg');
+
+  /// File path: assets/svg/icons/block_parse_number.svg
+  SvgGenImage get blockParseNumber =>
+      const SvgGenImage('assets/svg/icons/block_parse_number.svg');
+
+  /// File path: assets/svg/icons/block_power.svg
+  SvgGenImage get blockPower =>
+      const SvgGenImage('assets/svg/icons/block_power.svg');
+
+  /// File path: assets/svg/icons/block_publish.svg
+  SvgGenImage get blockPublish =>
+      const SvgGenImage('assets/svg/icons/block_publish.svg');
+
+  /// File path: assets/svg/icons/block_repeat.svg
+  SvgGenImage get blockRepeat =>
+      const SvgGenImage('assets/svg/icons/block_repeat.svg');
+
+  /// File path: assets/svg/icons/block_replace.svg
+  SvgGenImage get blockReplace =>
+      const SvgGenImage('assets/svg/icons/block_replace.svg');
+
+  /// File path: assets/svg/icons/block_right.svg
+  SvgGenImage get blockRight =>
+      const SvgGenImage('assets/svg/icons/block_right.svg');
+
+  /// File path: assets/svg/icons/block_rising_edge.svg
+  SvgGenImage get blockRisingEdge =>
+      const SvgGenImage('assets/svg/icons/block_rising_edge.svg');
+
+  /// File path: assets/svg/icons/block_root.svg
+  SvgGenImage get blockRoot =>
+      const SvgGenImage('assets/svg/icons/block_root.svg');
+
+  /// File path: assets/svg/icons/block_round.svg
+  SvgGenImage get blockRound =>
+      const SvgGenImage('assets/svg/icons/block_round.svg');
+
+  /// File path: assets/svg/icons/block_round_down.svg
+  SvgGenImage get blockRoundDown =>
+      const SvgGenImage('assets/svg/icons/block_round_down.svg');
+
+  /// File path: assets/svg/icons/block_round_up.svg
+  SvgGenImage get blockRoundUp =>
+      const SvgGenImage('assets/svg/icons/block_round_up.svg');
+
+  /// File path: assets/svg/icons/block_router.svg
+  SvgGenImage get blockRouter =>
+      const SvgGenImage('assets/svg/icons/block_router.svg');
+
+  /// File path: assets/svg/icons/block_run.svg
+  SvgGenImage get blockRun =>
+      const SvgGenImage('assets/svg/icons/block_run.svg');
+
+  /// File path: assets/svg/icons/block_sample_and_hold.svg
+  SvgGenImage get blockSampleAndHold =>
+      const SvgGenImage('assets/svg/icons/block_sample_and_hold.svg');
+
+  /// File path: assets/svg/icons/block_scale.svg
+  SvgGenImage get blockScale =>
+      const SvgGenImage('assets/svg/icons/block_scale.svg');
+
+  /// File path: assets/svg/icons/block_select.svg
+  SvgGenImage get blockSelect =>
+      const SvgGenImage('assets/svg/icons/block_select.svg');
+
+  /// File path: assets/svg/icons/block_set.svg
+  SvgGenImage get blockSet =>
+      const SvgGenImage('assets/svg/icons/block_set.svg');
+
+  /// File path: assets/svg/icons/block_sin.svg
+  SvgGenImage get blockSin =>
+      const SvgGenImage('assets/svg/icons/block_sin.svg');
+
+  /// File path: assets/svg/icons/block_split.svg
+  SvgGenImage get blockSplit =>
+      const SvgGenImage('assets/svg/icons/block_split.svg');
+
+  /// File path: assets/svg/icons/block_stats.svg
+  SvgGenImage get blockStats =>
+      const SvgGenImage('assets/svg/icons/block_stats.svg');
+
+  /// File path: assets/svg/icons/block_std_deviation.svg
+  SvgGenImage get blockStdDeviation =>
+      const SvgGenImage('assets/svg/icons/block_std_deviation.svg');
+
+  /// File path: assets/svg/icons/block_step.svg
+  SvgGenImage get blockStep =>
+      const SvgGenImage('assets/svg/icons/block_step.svg');
+
+  /// File path: assets/svg/icons/block_step_report.svg
+  SvgGenImage get blockStepReport =>
+      const SvgGenImage('assets/svg/icons/block_step_report.svg');
+
+  /// File path: assets/svg/icons/block_stopwatch.svg
+  SvgGenImage get blockStopwatch =>
+      const SvgGenImage('assets/svg/icons/block_stopwatch.svg');
+
+  /// File path: assets/svg/icons/block_string.svg
+  SvgGenImage get blockString =>
+      const SvgGenImage('assets/svg/icons/block_string.svg');
+
+  /// File path: assets/svg/icons/block_subscribe.svg
+  SvgGenImage get blockSubscribe =>
+      const SvgGenImage('assets/svg/icons/block_subscribe.svg');
+
+  /// File path: assets/svg/icons/block_substring.svg
+  SvgGenImage get blockSubstring =>
+      const SvgGenImage('assets/svg/icons/block_substring.svg');
+
+  /// File path: assets/svg/icons/block_subtract.svg
+  SvgGenImage get blockSubtract =>
+      const SvgGenImage('assets/svg/icons/block_subtract.svg');
+
+  /// File path: assets/svg/icons/block_table.svg
+  SvgGenImage get blockTable =>
+      const SvgGenImage('assets/svg/icons/block_table.svg');
+
+  /// File path: assets/svg/icons/block_table_add_row.svg
+  SvgGenImage get blockTableAddRow =>
+      const SvgGenImage('assets/svg/icons/block_table_add_row.svg');
+
+  /// File path: assets/svg/icons/block_table_aggregate.svg
+  SvgGenImage get blockTableAggregate =>
+      const SvgGenImage('assets/svg/icons/block_table_aggregate.svg');
+
+  /// File path: assets/svg/icons/block_table_columns.svg
+  SvgGenImage get blockTableColumns =>
+      const SvgGenImage('assets/svg/icons/block_table_columns.svg');
+
+  /// File path: assets/svg/icons/block_table_edit_rows.svg
+  SvgGenImage get blockTableEditRows =>
+      const SvgGenImage('assets/svg/icons/block_table_edit_rows.svg');
+
+  /// File path: assets/svg/icons/block_table_filter.svg
+  SvgGenImage get blockTableFilter =>
+      const SvgGenImage('assets/svg/icons/block_table_filter.svg');
+
+  /// File path: assets/svg/icons/block_table_from_csv.svg
+  SvgGenImage get blockTableFromCsv =>
+      const SvgGenImage('assets/svg/icons/block_table_from_csv.svg');
+
+  /// File path: assets/svg/icons/block_table_from_json.svg
+  SvgGenImage get blockTableFromJson =>
+      const SvgGenImage('assets/svg/icons/block_table_from_json.svg');
+
+  /// File path: assets/svg/icons/block_table_from_map.svg
+  SvgGenImage get blockTableFromMap =>
+      const SvgGenImage('assets/svg/icons/block_table_from_map.svg');
+
+  /// File path: assets/svg/icons/block_table_group_by.svg
+  SvgGenImage get blockTableGroupBy =>
+      const SvgGenImage('assets/svg/icons/block_table_group_by.svg');
+
+  /// File path: assets/svg/icons/block_table_join.svg
+  SvgGenImage get blockTableJoin =>
+      const SvgGenImage('assets/svg/icons/block_table_join.svg');
+
+  /// File path: assets/svg/icons/block_table_map_columns.svg
+  SvgGenImage get blockTableMapColumns =>
+      const SvgGenImage('assets/svg/icons/block_table_map_columns.svg');
+
+  /// File path: assets/svg/icons/block_table_page.svg
+  SvgGenImage get blockTablePage =>
+      const SvgGenImage('assets/svg/icons/block_table_page.svg');
+
+  /// File path: assets/svg/icons/block_table_recorder.svg
+  SvgGenImage get blockTableRecorder =>
+      const SvgGenImage('assets/svg/icons/block_table_recorder.svg');
+
+  /// File path: assets/svg/icons/block_table_remove_rows.svg
+  SvgGenImage get blockTableRemoveRows =>
+      const SvgGenImage('assets/svg/icons/block_table_remove_rows.svg');
+
+  /// File path: assets/svg/icons/block_table_rollup.svg
+  SvgGenImage get blockTableRollup =>
+      const SvgGenImage('assets/svg/icons/block_table_rollup.svg');
+
+  /// File path: assets/svg/icons/block_table_row_cells.svg
+  SvgGenImage get blockTableRowCells =>
+      const SvgGenImage('assets/svg/icons/block_table_row_cells.svg');
+
+  /// File path: assets/svg/icons/block_table_select_columns.svg
+  SvgGenImage get blockTableSelectColumns =>
+      const SvgGenImage('assets/svg/icons/block_table_select_columns.svg');
+
+  /// File path: assets/svg/icons/block_table_select_rows.svg
+  SvgGenImage get blockTableSelectRows =>
+      const SvgGenImage('assets/svg/icons/block_table_select_rows.svg');
+
+  /// File path: assets/svg/icons/block_table_sort.svg
+  SvgGenImage get blockTableSort =>
+      const SvgGenImage('assets/svg/icons/block_table_sort.svg');
+
+  /// File path: assets/svg/icons/block_table_to_csv.svg
+  SvgGenImage get blockTableToCsv =>
+      const SvgGenImage('assets/svg/icons/block_table_to_csv.svg');
+
+  /// File path: assets/svg/icons/block_table_to_json.svg
+  SvgGenImage get blockTableToJson =>
+      const SvgGenImage('assets/svg/icons/block_table_to_json.svg');
+
+  /// File path: assets/svg/icons/block_table_transpose.svg
+  SvgGenImage get blockTableTranspose =>
+      const SvgGenImage('assets/svg/icons/block_table_transpose.svg');
+
+  /// File path: assets/svg/icons/block_tan.svg
+  SvgGenImage get blockTan =>
+      const SvgGenImage('assets/svg/icons/block_tan.svg');
+
+  /// File path: assets/svg/icons/block_throttle.svg
+  SvgGenImage get blockThrottle =>
+      const SvgGenImage('assets/svg/icons/block_throttle.svg');
+
+  /// File path: assets/svg/icons/block_timer.svg
+  SvgGenImage get blockTimer =>
+      const SvgGenImage('assets/svg/icons/block_timer.svg');
+
+  /// File path: assets/svg/icons/block_to_camel_case.svg
+  SvgGenImage get blockToCamelCase =>
+      const SvgGenImage('assets/svg/icons/block_to_camel_case.svg');
+
+  /// File path: assets/svg/icons/block_to_degrees.svg
+  SvgGenImage get blockToDegrees =>
+      const SvgGenImage('assets/svg/icons/block_to_degrees.svg');
+
+  /// File path: assets/svg/icons/block_to_radians.svg
+  SvgGenImage get blockToRadians =>
+      const SvgGenImage('assets/svg/icons/block_to_radians.svg');
+
+  /// File path: assets/svg/icons/block_toggle.svg
+  SvgGenImage get blockToggle =>
+      const SvgGenImage('assets/svg/icons/block_toggle.svg');
+
+  /// File path: assets/svg/icons/block_trace.svg
+  SvgGenImage get blockTrace =>
+      const SvgGenImage('assets/svg/icons/block_trace.svg');
+
+  /// File path: assets/svg/icons/block_trim.svg
+  SvgGenImage get blockTrim =>
+      const SvgGenImage('assets/svg/icons/block_trim.svg');
+
+  /// File path: assets/svg/icons/block_url_decode.svg
+  SvgGenImage get blockUrlDecode =>
+      const SvgGenImage('assets/svg/icons/block_url_decode.svg');
+
+  /// File path: assets/svg/icons/block_url_encode.svg
+  SvgGenImage get blockUrlEncode =>
+      const SvgGenImage('assets/svg/icons/block_url_encode.svg');
+
+  /// File path: assets/svg/icons/block_variance.svg
+  SvgGenImage get blockVariance =>
+      const SvgGenImage('assets/svg/icons/block_variance.svg');
+
+  /// File path: assets/svg/icons/block_window.svg
+  SvgGenImage get blockWindow =>
+      const SvgGenImage('assets/svg/icons/block_window.svg');
+
   /// File path: assets/svg/icons/err_broker.svg
   SvgGenImage get errBroker =>
       const SvgGenImage('assets/svg/icons/err_broker.svg');
@@ -363,6 +930,148 @@ class $AssetsSvgIconsGen {
     actionStop,
     actionTrash,
     actionUp,
+    blockAbs,
+    blockAcos,
+    blockAdd,
+    blockAlarm,
+    blockAsin,
+    blockAtan,
+    blockAverage,
+    blockBase64Decode,
+    blockBase64Encode,
+    blockBool,
+    blockBound,
+    blockCase,
+    blockCatchError,
+    blockChanged,
+    blockConcat,
+    blockConst,
+    blockConstant,
+    blockCos,
+    blockCot,
+    blockCounter,
+    blockCustom,
+    blockDateFormat,
+    blockDateMath,
+    blockDateParse,
+    blockDateRange,
+    blockDateTime,
+    blockDeadband,
+    blockDebounce,
+    blockDelay,
+    blockDivide,
+    blockEventGate,
+    blockExpression,
+    blockFactorial,
+    blockFallingEdge,
+    blockFilter,
+    blockFormatNumber,
+    blockFromCamelCase,
+    blockGeneric,
+    blockGet,
+    blockGetNode,
+    blockGroupCodecs,
+    blockGroupData,
+    blockGroupDateAndTime,
+    blockGroupLogic,
+    blockGroupMath,
+    blockGroupOutputs,
+    blockGroupSources,
+    blockGroupStatistics,
+    blockGroupText,
+    blockGroupTrigonometry,
+    blockGroupVariables,
+    blockHash,
+    blockHub,
+    blockIf,
+    blockInvoke,
+    blockJoin,
+    blockJsonParse,
+    blockJsonStringify,
+    blockLatch,
+    blockLeft,
+    blockLength,
+    blockListChildren,
+    blockLiveliness,
+    blockLoadHistory,
+    blockLoadValue,
+    blockLog,
+    blockMakeArray,
+    blockMakeObject,
+    blockMap,
+    blockMax,
+    blockMedian,
+    blockMin,
+    blockMode,
+    blockModulo,
+    blockMultiply,
+    blockNot,
+    blockNow,
+    blockNumber,
+    blockParseNumber,
+    blockPower,
+    blockPublish,
+    blockRepeat,
+    blockReplace,
+    blockRight,
+    blockRisingEdge,
+    blockRoot,
+    blockRound,
+    blockRoundDown,
+    blockRoundUp,
+    blockRouter,
+    blockRun,
+    blockSampleAndHold,
+    blockScale,
+    blockSelect,
+    blockSet,
+    blockSin,
+    blockSplit,
+    blockStats,
+    blockStdDeviation,
+    blockStep,
+    blockStepReport,
+    blockStopwatch,
+    blockString,
+    blockSubscribe,
+    blockSubstring,
+    blockSubtract,
+    blockTable,
+    blockTableAddRow,
+    blockTableAggregate,
+    blockTableColumns,
+    blockTableEditRows,
+    blockTableFilter,
+    blockTableFromCsv,
+    blockTableFromJson,
+    blockTableFromMap,
+    blockTableGroupBy,
+    blockTableJoin,
+    blockTableMapColumns,
+    blockTablePage,
+    blockTableRecorder,
+    blockTableRemoveRows,
+    blockTableRollup,
+    blockTableRowCells,
+    blockTableSelectColumns,
+    blockTableSelectRows,
+    blockTableSort,
+    blockTableToCsv,
+    blockTableToJson,
+    blockTableTranspose,
+    blockTan,
+    blockThrottle,
+    blockTimer,
+    blockToCamelCase,
+    blockToDegrees,
+    blockToRadians,
+    blockToggle,
+    blockTrace,
+    blockTrim,
+    blockUrlDecode,
+    blockUrlEncode,
+    blockVariance,
+    blockWindow,
     errBroker,
     errBusy,
     errChevron,

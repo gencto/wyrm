@@ -22,6 +22,7 @@ import '../models/value_changed.dart';
 import '../theme/extensions/colors.dart';
 import '../theme/radii.dart';
 import '../theme/sizes.dart';
+import '../theme/spacing.dart';
 import '../theme/typography.dart';
 import '../trees/tree_row.dart';
 
@@ -820,9 +821,16 @@ class IconGrid extends StatelessWidget {
               spacing: 10,
               children: [
                 AppIconView(n, size: IconSizes.xxl, color: c.text1),
-                Text(
-                  n.asset ?? '',
-                  style: mono(size: FontSizes.xs, color: c.text3),
+                // A long name (a block's sign) stays on one line, smaller.
+                Padding(
+                  padding: const .symmetric(horizontal: AppSpacing.sm),
+                  child: FittedBox(
+                    fit: .scaleDown,
+                    child: Text(
+                      n.asset ?? '',
+                      style: mono(size: FontSizes.xs, color: c.text3),
+                    ),
+                  ),
                 ),
               ],
             ),
