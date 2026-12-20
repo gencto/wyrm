@@ -33,6 +33,14 @@ def fixtures():
     add("val_enum_idx", "~val: enum як індекс", {0: 2, 1: 0, 2: TS})
     add("val_binary", "~val: сирі байти", {0: b"\x01\x02\x03\x04", 1: 0, 2: TS})
     add("val_uncertain", "~val: uncertain/stale після рестарту", {0: 21.4, 1: 1, 2: TS})
+    # 0.2.42 (ADR 0076): dataflows/<id>/progress/<pipeline>
+    add("val_flow_progress", "~val вузла progress/<pipeline>: останній запуск і його кроки",
+        {0: {"pipeline": "main", "run": 3, "state": "running", "start": TS,
+             "steps": {"backup": {"state": "done", "start": TS, "end": TS + 400000},
+                       "j1/copy": {"state": "running", "message": "file 2 of 5", "start": TS + 400000,
+                                   "count": 1, "total": 5},
+                       "notify": {"state": "pending"}}},
+         1: 0, 2: TS + 900000})
 
     # ~val?history=
     add("hist_raw", "~val?history=: рядки [t, v, q]", [[TS, 21.4, 0], [TS + 500000, 21.5, 1], [TS + 1000000, None, 2]])

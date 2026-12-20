@@ -72,6 +72,40 @@
   "note": null
  },
  {
+  "name": "val_flow_progress",
+  "description": "~val вузла progress/<pipeline>: останній запуск і його кроки",
+  "hex": "a300a56372756e036573746172741b000640b5eecfe2406573746174656772756e6e696e67657374657073a3666261636b7570a363656e641b000640b5eed5fcc06573746172741b000640b5eecfe24065737461746564646f6e65666e6f74696679a16573746174656770656e64696e67676a312f636f7079a565636f756e74016573746172741b000640b5eed5fcc06573746174656772756e6e696e6765746f74616c05676d6573736167656b66696c652032206f66203568706970656c696e65646d61696e0100021b000640b5eedd9de0",
+  "len": 211,
+  "json": {
+   "0": {
+    "pipeline": "main",
+    "run": 3,
+    "state": "running",
+    "start": 1760000000123456,
+    "steps": {
+     "backup": {
+      "state": "done",
+      "start": 1760000000123456,
+      "end": 1760000000523456
+     },
+     "j1/copy": {
+      "state": "running",
+      "message": "file 2 of 5",
+      "start": 1760000000523456,
+      "count": 1,
+      "total": 5
+     },
+     "notify": {
+      "state": "pending"
+     }
+    }
+   },
+   "1": 0,
+   "2": 1760000001023456
+  },
+  "note": null
+ },
+ {
   "name": "hist_raw",
   "description": "~val?history=: рядки [t, v, q]",
   "hex": "83831b000640b5eecfe240fb403566666666666600831b000640b5eed78360f94d6001831b000640b5eedf2480f602",

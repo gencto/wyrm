@@ -7,7 +7,7 @@ site       = seg
 branch     = "downstream/" link ("/" path)? ("/" suffix)?
            | "downstream/" site ("/connected")? ("/" suffix)?  ; downstream broker node
            | "upstream/" site ("/connected")? ("/" suffix)?    ; upstream broker node
-           | "dataflows/" flowid ("/" ("~def" | "~meta" | "~val" | "~act/" name | "nodes/" seg "/" suffix))?
+           | "dataflows/" flowid ("/" ("~def" | "~meta" | "~val" | "~act/" name | "nodes/" seg "/" suffix | "progress/" seg "/" suffix))?
            | "storage" ("/" path)? ("/" suffix)?                ; broker storage (0.2.2)
            | "pub/" profile "/~meta"
            | "sys/" syspath
