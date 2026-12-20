@@ -12,7 +12,9 @@ use wyrm_core::{Quality, Sample, TypeCode, Value};
 use wyrm_link_api::net::NetPolicy;
 use wyrm_link_api::{AppError, Host, ListChange, ReqId, SubId};
 
+use crate::decode::{self, FormFlag, FormNumber, FormText, Keys};
 use crate::{Lost, Up, Upstream};
+use wyrm_core::args::Fault;
 
 pub type Map = BTreeMap<String, Value>;
 
@@ -390,22 +392,15 @@ impl From<FieldError> for String {
 }
 
 pub fn text(m: &Map, k: &str) -> Result<Option<String>, FieldError> {
-    match m.get(k) {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::Str(s)) if s.trim().is_empty() => Ok(None),
-        Some(Value::Str(s)) => Ok(Some(s.trim().to_owned())),
-        Some(_) => Err(FieldError::Text(k.to_owned())),
-    }
+    decode::field::<FormText>(m, k)
+        .map(|t| t.and_then(|t| t.0))
+        .map_err(|_fault| FieldError::Text(k.to_owned()))
 }
 
 pub fn number(m: &Map, k: &str) -> Result<Option<f64>, FieldError> {
-    let bad = || FieldError::Number(k.to_owned());
-    match m.get(k) {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::Str(s)) if s.trim().is_empty() => Ok(None),
-        Some(Value::Str(s)) => s.trim().parse::<f64>().map(Some).map_err(|_| bad()),
-        Some(v) => v.as_f64().map(Some).ok_or_else(bad),
-    }
+    decode::field::<FormNumber>(m, k)
+        .map(|n| n.and_then(|n| n.0))
+        .map_err(|_fault| FieldError::Number(k.to_owned()))
 }
 
 pub fn bounded(m: &Map, k: &str, default: f64, min: f64, max: f64) -> Result<f64, FieldError> {
@@ -441,38 +436,17 @@ where
 }
 
 pub fn boolean(m: &Map, k: &str, default: bool) -> Result<bool, FieldError> {
-    let bad = || FieldError::Bool(k.to_owned());
-    match m.get(k) {
-        None | Some(Value::Null) => Ok(default),
-        Some(Value::Bool(b)) => Ok(*b),
-        Some(Value::Str(s)) if s.is_empty() => Ok(default),
-        Some(Value::Str(s)) => match s.trim().to_ascii_lowercase().as_str() {
-            "true" | "1" | "on" | "yes" => Ok(true),
-            "false" | "0" | "off" | "no" => Ok(false),
-            _ => Err(bad()),
-        },
-        Some(_) => Err(bad()),
-    }
+    decode::field::<FormFlag>(m, k)
+        .map(|b| b.and_then(|b| b.0).unwrap_or(default))
+        .map_err(|_fault| FieldError::Bool(k.to_owned()))
 }
 
 /// `select` as a list: an array of keys, or text with one key per line or comma.
 fn select_of(m: &Map, site: Option<&str>) -> Result<Vec<String>, String> {
-    let items: Vec<String> = match m.get("select") {
-        None | Some(Value::Null) => Vec::new(),
-        Some(Value::Array(a)) => a
-            .iter()
-            .map(|v| match v {
-                Value::Str(s) => Ok(s.trim().to_owned()),
-                _ => Err("select: text keys".to_owned()),
-            })
-            .collect::<Result<_, _>>()?,
-        Some(Value::Str(s)) => s
-            .split([',', '\n', ';', ' '])
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
-            .collect(),
-        Some(_) => return Err("select: keys".into()),
+    let items = match decode::field::<Keys>(m, "select") {
+        Ok(k) => k.map(|k| k.0).unwrap_or_default(),
+        Err(Fault::Type(what)) => return Err(format!("select: {what}")),
+        Err(_) => return Err("select: keys".into()),
     };
     let mut out: Vec<String> = Vec::new();
     for k in items {
@@ -705,18 +679,8 @@ impl Def {
 
     /// A stored or configured upstream back: `name` is in the map.
     pub fn from_value<P: Platform>(v: &Value, site: Option<&str>) -> Result<Self, String> {
-        let Value::Map(m) = v else {
-            return Err("not a map".into());
-        };
-        let name = match m.get("name") {
-            Some(Value::Str(n)) => n.clone(),
-            _ => return Err("name: missing".into()),
-        };
-        let from_config = matches!(m.get("from_config"), Some(Value::Bool(true)));
-        let mut m = m.clone();
-        m.remove("from_config");
-        m.remove("name");
-        Self::parse::<P>(&name, &m, site, None, from_config)
+        let up = decode::stored_upstream(v).map_err(|e| e.to_string())?;
+        Self::parse::<P>(&up.name, &up.fields, site, None, up.from_config)
     }
 }
 

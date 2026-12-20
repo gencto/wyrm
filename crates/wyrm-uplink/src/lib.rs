@@ -20,6 +20,7 @@
 //! host it does not cover). A native host gives the place itself ([`App::PLACE`]); a WASM
 //! component has no such call, so its link's params name `site` and `own`.
 
+mod decode;
 pub mod mqtt;
 pub mod platform;
 pub mod store;
@@ -31,6 +32,7 @@ pub mod tree;
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
+use wyrm_core::args::ArgValue;
 use wyrm_core::{Perm, Quality, Sample, Status, Value};
 pub use wyrm_history_sync::http::Client as HttpClient;
 use wyrm_history_sync::sigv4;
@@ -959,21 +961,15 @@ fn params_of(config: Value) -> Result<Params, AppError> {
             return Err(invalid(format!("params.{k}: unknown")));
         }
     }
-    let ups = match m.get("upstreams") {
-        None | Some(Value::Null) => Vec::new(),
-        Some(Value::Array(a)) => a.clone(),
-        Some(_) => return Err(invalid("params.upstreams: an array of upstreams")),
-    };
+    let ups = decode::field::<decode::List>(&m, "upstreams")
+        .map_err(|_fault| invalid("params.upstreams: an array of upstreams"))?;
+    // an empty allowlist is an allowlist: every Add is refused until `net` names a host
+    let net = decode::field::<String>(&m, "net").map_err(|_fault| invalid("params.net: text"))?;
     Ok(Params {
         site: text("site")?,
         own: text("own")?,
-        // an empty allowlist is an allowlist: every Add is refused until `net` names a host
-        net: match m.get("net") {
-            None | Some(Value::Null) => None,
-            Some(Value::Str(s)) => Some(s.clone()),
-            Some(_) => return Err(invalid("params.net: text")),
-        },
-        upstreams: ups,
+        net,
+        upstreams: ups.map(|u| u.0).unwrap_or_default(),
     })
 }
 
@@ -1400,9 +1396,9 @@ impl<P: Platform> App for Uplink<P> {
         let Some(name) = path.strip_suffix("/enabled") else {
             return Err(AppError::new(Status::NotSupported, path));
         };
-        let Value::Bool(on) = value else {
-            return Err(invalid("enabled: true or false"));
-        };
+        let mut value = value;
+        let on = <bool as ArgValue>::from_value(&mut value)
+            .map_err(|_fault| invalid("enabled: true or false"))?;
         let up = self
             .ups
             .get_mut(name)
@@ -1437,12 +1433,12 @@ impl<P: Platform> App for Uplink<P> {
             if action != tree::ADD {
                 return Err(AppError::new(Status::NotSupported, action));
             }
-            let name = match m.get("name") {
-                Some(Value::Str(s)) if !s.trim().is_empty() => s.trim().to_owned(),
-                _ => return Err(invalid("name: required")),
-            };
-            let mut fields = m.clone();
-            fields.remove("name");
+            let mut fields = m;
+            let name = platform::text(&fields, "name")
+                .ok()
+                .flatten()
+                .ok_or_else(|| invalid("name: required"))?;
+            fields.retain(|k, _| k != "name");
             let def = Def::parse::<P>(
                 &name,
                 &fields,
@@ -1470,11 +1466,9 @@ impl<P: Platform> App for Uplink<P> {
         }
         match action {
             "set_password" => {
-                let pw = match m.get("password") {
-                    Some(Value::Str(s)) => s.clone(),
-                    None | Some(Value::Null) => String::new(),
-                    Some(_) => return Err(invalid("password: text")),
-                };
+                let pw = decode::field::<String>(&m, "password")
+                    .map_err(|_fault| invalid("password: text"))?
+                    .unwrap_or_default();
                 if pw.is_empty() {
                     host.store_delete(&store::secret_key(&name));
                 } else {
